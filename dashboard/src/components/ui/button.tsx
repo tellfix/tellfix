@@ -1,21 +1,18 @@
-import * as React from "react"
-import { Slot } from "@radix-ui/react-slot"
-import { cva, type VariantProps } from "class-variance-authority"
+import * as React from "react";
+import { Slot } from "@radix-ui/react-slot";
+import { cva, type VariantProps } from "class-variance-authority";
 
-import { cn } from "@/lib/utils"
+import { cn } from "@/lib/utils";
 
 const buttonVariants = cva(
   "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-lg text-sm disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 focus-ring",
   {
     variants: {
       variant: {
-        default:
-          "bg-brand text-on-brand shadow-button hover:bg-brand-hover",
-        secondary:
-          "bg-elevated text-emphasis border border-default hover:bg-interactive-hover",
+        default: "bg-brand text-on-brand shadow-button hover:bg-brand-hover",
+        secondary: "bg-elevated text-emphasis border border-default hover:bg-interactive-hover",
         ghost: "hover:bg-interactive-hover hover:text-emphasis",
-        outline:
-          "border border-default bg-transparent hover:bg-interactive-hover hover:text-emphasis",
+        outline: "border border-default bg-transparent hover:bg-interactive-hover hover:text-emphasis",
         link: "text-emphasis underline underline-offset-4",
       },
       size: {
@@ -29,8 +26,8 @@ const buttonVariants = cva(
       variant: "default",
       size: "default",
     },
-  }
-)
+  },
+);
 
 function Button({
   className,
@@ -40,17 +37,11 @@ function Button({
   ...props
 }: React.ComponentProps<"button"> &
   VariantProps<typeof buttonVariants> & {
-    asChild?: boolean
+    asChild?: boolean;
   }) {
-  const Comp = asChild ? Slot : "button"
+  const Comp = asChild ? Slot : "button";
 
-  return (
-    <Comp
-      data-slot="button"
-      className={cn(buttonVariants({ variant, size, className }))}
-      {...props}
-    />
-  )
+  return <Comp data-slot="button" className={cn(buttonVariants({ variant, size, className }))} {...props} />;
 }
 
-export { Button }
+export { Button };

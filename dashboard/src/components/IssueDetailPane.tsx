@@ -1,7 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { useSession } from "@hono/auth-js/react";
-import { ArrowLeft, Check, ChevronDown, ChevronUp, ExternalLink, GitMerge, Inbox, Lightbulb, RotateCcw, ZoomIn } from "lucide-react";
+import {
+  ArrowLeft,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  ExternalLink,
+  GitMerge,
+  Inbox,
+  Lightbulb,
+  RotateCcw,
+  ZoomIn,
+} from "lucide-react";
 import { toast } from "sonner";
 import type {
   DuplicateTarget,
@@ -26,7 +37,15 @@ import { consumeBootIssue, forgetIssueLists } from "../lib/boot-cache";
 import { cachedIssue, forgetIssue, prefetchIssue } from "../lib/issue-cache";
 import { formatAriaKeyShortcuts, formatShortcutHint, notForShortcuts, shortcutKey, useShortcutMode } from "../lib/keys";
 import { trailCursor, trailTimes } from "../lib/trail";
-import { environmentMeta, importanceLabel, importSourceName, isAppReport, issueTitle, openableUrl, pageLabel } from "../lib/issue";
+import {
+  environmentMeta,
+  importanceLabel,
+  importSourceName,
+  isAppReport,
+  issueTitle,
+  openableUrl,
+  pageLabel,
+} from "../lib/issue";
 import { requestGate } from "../lib/latest";
 import { afterTriage, issuePath, position, readQueue, type Queue, type QueueItem } from "../lib/queue";
 import { applyTriage, revertTriage, statusLabel, TRIAGE_TABS, undoPatch } from "../lib/triage";
@@ -56,24 +75,10 @@ import { Loading } from "./ui/loading";
 import { Tip } from "./ui/tooltip";
 
 function renderReplayFallback(error: Error, reset: () => void) {
-  return (
-    <LoadError
-      variant="inline"
-      message={`Session replay failed: ${error.message}`}
-      onRetry={reset}
-    />
-  );
+  return <LoadError variant="inline" message={`Session replay failed: ${error.message}`} onRetry={reset} />;
 }
 
-function Figure({
-  label,
-  aside,
-  children,
-}: {
-  label: string;
-  aside?: string;
-  children: React.ReactNode;
-}) {
+function Figure({ label, aside, children }: { label: string; aside?: string; children: React.ReactNode }) {
   return (
     <figure>
       <div className="flex items-baseline justify-between px-1 pb-2">
@@ -1058,13 +1063,10 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
               canManageTags={teamAdmin}
               onTriage={(patch) => void changeTriage(withNotify(issue, notifyReporter, patch))}
               onProjectTagCreated={(tag) =>
-                setProjectTags((prev) =>
-                  [...prev, tag].sort((a, b) => a.name.localeCompare(b.name)),
-                )
+                setProjectTags((prev) => [...prev, tag].sort((a, b) => a.name.localeCompare(b.name)))
               }
             />
           )}
-
 
           <SimilarReports
             key={`similar-${issue.id}`}

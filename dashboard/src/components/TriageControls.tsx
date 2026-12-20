@@ -1,5 +1,16 @@
 import { useCallback, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { Check, ChevronDown, Minus, OctagonAlert, SignalHigh, SignalLow, SignalMedium, Tag, User, UserX } from "lucide-react";
+import {
+  Check,
+  ChevronDown,
+  Minus,
+  OctagonAlert,
+  SignalHigh,
+  SignalLow,
+  SignalMedium,
+  Tag,
+  User,
+  UserX,
+} from "lucide-react";
 import type {
   IssueCloseReason,
   IssuePriority,

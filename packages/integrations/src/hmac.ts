@@ -2,7 +2,12 @@ import { fromBase64, fromHex, utf8 } from "./encoding.ts";
 
 /** An HMAC of `payload` keyed with `secret` checked against `mac`, in
  *  constant time (WebCrypto's verify). False for an empty secret. */
-async function verifyHmac(hash: "SHA-1" | "SHA-256", secret: string, payload: string, mac: Uint8Array<ArrayBuffer>): Promise<boolean> {
+async function verifyHmac(
+  hash: "SHA-1" | "SHA-256",
+  secret: string,
+  payload: string,
+  mac: Uint8Array<ArrayBuffer>,
+): Promise<boolean> {
   if (!secret) return false;
   const key = await crypto.subtle.importKey("raw", utf8(secret), { name: "HMAC", hash }, false, ["verify"]);
   return crypto.subtle.verify("HMAC", key, mac, utf8(payload));
@@ -24,7 +29,11 @@ export async function verifyHmacSha256Hex(secret: string, payload: string, hexSi
  * anything that isn't 32 bytes of base64, without trimming whitespace.
  * Never throws.
  */
-export async function verifyHmacSha256Base64(secret: string, payload: string, base64Signature: string): Promise<boolean> {
+export async function verifyHmacSha256Base64(
+  secret: string,
+  payload: string,
+  base64Signature: string,
+): Promise<boolean> {
   if (!/^[A-Za-z0-9+/]{43}=$/.test(base64Signature)) return false;
   return verifyHmac("SHA-256", secret, payload, fromBase64(base64Signature));
 }

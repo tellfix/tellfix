@@ -104,7 +104,9 @@ describe("merging duplicate reports", () => {
     const dupeB = await makeIssue(project.id, { text: "Bad coupon disables submit" });
     await send("PATCH", `/api/issues/${kept.id}`, cookie, { status: "open" });
 
-    const patched = (await (await send("PATCH", `/api/issues/${dupeA.id}`, cookie, { duplicateOf: kept.id })).json()) as Issue;
+    const patched = (await (
+      await send("PATCH", `/api/issues/${dupeA.id}`, cookie, { duplicateOf: kept.id })
+    ).json()) as Issue;
     expect(patched.duplicateTarget).toEqual({
       id: kept.id,
       title: "Checkout form freezes on invalid coupon",
@@ -170,7 +172,11 @@ describe("finding similar reports", () => {
     });
     const closed = await makeIssue(project.id, invoicesBroken);
     await send("PATCH", `/api/issues/${closed.id}`, cookie, { status: "closed", closeReason: "wont_fix" });
-    await makeIssue(project.id, { ...invoicesBroken, text: "Please add dark mode", metadata: { ...invoicesBroken.metadata, url: "https://app.example.com/settings", consoleErrors: [] } });
+    await makeIssue(project.id, {
+      ...invoicesBroken,
+      text: "Please add dark mode",
+      metadata: { ...invoicesBroken.metadata, url: "https://app.example.com/settings", consoleErrors: [] },
+    });
     await makeIssue((await makeProject(me.id)).id, invoicesBroken);
 
     const res = await send("GET", `/api/issues/${first.id}/similar`, cookie);
@@ -209,7 +215,13 @@ describe("a project's own AI key", () => {
 
   it("is kept sealed, and the project only says it has one", async () => {
     const { project, cookie } = await signedIn();
-    const res = await send("PATCH", `/api/projects/${project.id}`, cookie, { aiKey: "sk-test-0123456789abcdefghij" }, withAi);
+    const res = await send(
+      "PATCH",
+      `/api/projects/${project.id}`,
+      cookie,
+      { aiKey: "sk-test-0123456789abcdefghij" },
+      withAi,
+    );
     expect(res.status).toBe(200);
     const body = (await res.json()) as Project & Record<string, unknown>;
     expect(body.aiKey).toBe(true);
@@ -225,7 +237,13 @@ describe("a project's own AI key", () => {
   it("can't be saved on a server that can't seal it", async () => {
     const { project, cookie } = await signedIn();
     const without = createApp({ ...fromEnv(), ai: undefined });
-    const res = await send("PATCH", `/api/projects/${project.id}`, cookie, { aiKey: "sk-test-0123456789abcdefghij" }, without);
+    const res = await send(
+      "PATCH",
+      `/api/projects/${project.id}`,
+      cookie,
+      { aiKey: "sk-test-0123456789abcdefghij" },
+      without,
+    );
     expect(res.status).toBe(409);
     expect((await getStore().projects.get(project.id))?.aiKey).toBeNull();
   });
@@ -239,7 +257,10 @@ describe("a project's own AI key", () => {
     const ids: string[] = [];
     for (const text of ["Checkout is broken", "I cannot complete my purchase"]) {
       const fd = new FormData();
-      fd.append("json", JSON.stringify({ projectKey: project.key, text, metadata: { ...invoicesBroken.metadata, consoleErrors: [] } }));
+      fd.append(
+        "json",
+        JSON.stringify({ projectKey: project.key, text, metadata: { ...invoicesBroken.metadata, consoleErrors: [] } }),
+      );
       fd.append("screenshot", new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "s.png", { type: "image/png" }));
       const res = await withAi.request("/ingest", { method: "POST", body: fd });
       expect(res.status).toBe(201);
@@ -248,9 +269,14 @@ describe("a project's own AI key", () => {
     await vi.waitFor(async () => {
       for (const id of ids) expect((await getStore().issues.get(id))?.embedding).not.toBeNull();
     });
-    expect(embedder).toHaveBeenCalledWith("Invoices\nCheckout is broken", expect.objectContaining({ apiKey: "sk-test-0123456789abcdefghij" }));
+    expect(embedder).toHaveBeenCalledWith(
+      "Invoices\nCheckout is broken",
+      expect.objectContaining({ apiKey: "sk-test-0123456789abcdefghij" }),
+    );
 
-    const similar = (await (await send("GET", `/api/issues/${ids[0]}/similar`, cookie, undefined, withAi)).json()) as SimilarIssue[];
+    const similar = (await (
+      await send("GET", `/api/issues/${ids[0]}/similar`, cookie, undefined, withAi)
+    ).json()) as SimilarIssue[];
     expect(similar.map((s) => [s.issue.id, s.reasons])).toEqual([[ids[1], ["same_page", "similar_meaning"]]]);
   });
 

@@ -18,10 +18,8 @@ vi.mock("../../../packages/core/src/audio.ts", () => ({
   startAudioRecording: () => {
     mic.calls += 1;
     return new Promise((resolve, reject) => {
-      mic.grant = () =>
-        resolve({ stream: { getAudioTracks: () => [], getTracks: () => [] }, stop: mic.stop });
-      mic.deny = (reason: Error = new DOMException("Permission denied", "NotAllowedError")) =>
-        reject(reason);
+      mic.grant = () => resolve({ stream: { getAudioTracks: () => [], getTracks: () => [] }, stop: mic.stop });
+      mic.deny = (reason: Error = new DOMException("Permission denied", "NotAllowedError")) => reject(reason);
     });
   },
 }));
@@ -47,9 +45,10 @@ const button = (label: string) =>
   Array.from(container.querySelectorAll("button")).find((b) =>
     (b.getAttribute("aria-label") ?? b.textContent?.trim() ?? "").startsWith(label),
   );
-const settle = () => act(async () => {
-  await new Promise((r) => setTimeout(r, 0));
-});
+const settle = () =>
+  act(async () => {
+    await new Promise((r) => setTimeout(r, 0));
+  });
 function typeInto(el: HTMLTextAreaElement, value: string) {
   const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
   setter?.call(el, value);
@@ -168,10 +167,7 @@ describe("VoiceNote", () => {
     // the label row wraps the message instead of cutting it off
     expect(alert?.parentElement?.className).toContain("leading-snug");
     expect(alert?.parentElement?.className).not.toContain("truncate");
-    expect(onError).toHaveBeenCalledWith(
-      "Mic blocked - allow microphone access, or type instead",
-      "mic",
-    );
+    expect(onError).toHaveBeenCalledWith("Mic blocked - allow microphone access, or type instead", "mic");
     expect(button("Record a voice note")?.disabled).toBe(false);
   });
 
@@ -181,11 +177,7 @@ describe("VoiceNote", () => {
     const phases: string[] = [];
     mic.stop.mockResolvedValueOnce(new Blob([], { type: "audio/mp4" }));
 
-    act(() =>
-      root.render(
-        <VoiceNote onChange={onChange} onPhaseChange={(p) => phases.push(p)} onError={onError} />,
-      ),
-    );
+    act(() => root.render(<VoiceNote onChange={onChange} onPhaseChange={(p) => phases.push(p)} onError={onError} />));
     act(() => button("Record a voice note")?.click());
     mic.grant();
     await settle();
@@ -264,9 +256,7 @@ describe("VoiceNote", () => {
 
 describe("Composer mic failure fallback", () => {
   it("opens and focuses the textarea on mic denial, and keeps it open on retry", async () => {
-    act(() =>
-      root.render(<Composer position="bottom-right" onCancel={() => {}} onSubmit={() => {}} />),
-    );
+    act(() => root.render(<Composer position="bottom-right" onCancel={() => {}} onSubmit={() => {}} />));
     expect(container.querySelector("textarea")).toBeNull();
     expect(button("Prefer to type?")).toBeDefined();
 
@@ -299,9 +289,7 @@ describe("Composer mic failure fallback", () => {
     ["insecure page (no mediaDevices)", new TypeError("navigator.mediaDevices is undefined")],
     ["blocked by the browser", new DOMException("The operation is insecure", "SecurityError")],
   ])("falls back to typing when the mic fails: %s", async (_case, reason) => {
-    act(() =>
-      root.render(<Composer position="bottom-right" onCancel={() => {}} onSubmit={() => {}} />),
-    );
+    act(() => root.render(<Composer position="bottom-right" onCancel={() => {}} onSubmit={() => {}} />));
     act(() => button("Record a voice note")?.click());
     mic.deny(reason);
     await settle();
@@ -318,9 +306,7 @@ describe("Composer mic failure fallback", () => {
 
   it("opens the textarea but keeps focus on the mic when a clip is lost", async () => {
     mic.stop.mockResolvedValueOnce(new Blob([], { type: "audio/mp4" }));
-    act(() =>
-      root.render(<Composer position="bottom-right" onCancel={() => {}} onSubmit={() => {}} />),
-    );
+    act(() => root.render(<Composer position="bottom-right" onCancel={() => {}} onSubmit={() => {}} />));
     act(() => button("Record a voice note")?.click());
     mic.grant();
     await settle();
@@ -343,14 +329,7 @@ describe("Composer mic failure fallback", () => {
     const host = document.createElement("input");
     document.body.appendChild(host);
     const render = (active: boolean) =>
-      root.render(
-        <Composer
-          position="bottom-right"
-          onCancel={() => {}}
-          onSubmit={() => {}}
-          active={active}
-        />,
-      );
+      root.render(<Composer position="bottom-right" onCancel={() => {}} onSubmit={() => {}} active={active} />);
     try {
       act(() => render(true));
       act(() => button("Record a voice note")?.click());
@@ -374,9 +353,7 @@ describe("Composer mic failure fallback", () => {
 describe("Send while a voice note records", () => {
   it("goes ahead while the mic prompt is up, and lets the mic go if it comes later", async () => {
     const onSubmit = vi.fn();
-    act(() =>
-      root.render(<Composer position="bottom-right" onCancel={() => {}} onSubmit={onSubmit} />),
-    );
+    act(() => root.render(<Composer position="bottom-right" onCancel={() => {}} onSubmit={onSubmit} />));
     act(() => button("Prefer to type?")?.click());
     act(() => typeInto(container.querySelector("textarea")!, "Total is wrong"));
     act(() => button("Record a voice note")?.click());
@@ -393,9 +370,7 @@ describe("Send while a voice note records", () => {
 
   it("is held in the bug composer until the clip is in", async () => {
     const onSubmit = vi.fn();
-    act(() =>
-      root.render(<Composer position="bottom-right" onCancel={() => {}} onSubmit={onSubmit} />),
-    );
+    act(() => root.render(<Composer position="bottom-right" onCancel={() => {}} onSubmit={onSubmit} />));
     act(() => button("Record a voice note")?.click());
     mic.grant();
     await settle();
@@ -584,9 +559,7 @@ describe("Composer with the recording's voice", () => {
       onSubmit,
       onDeleteVoice,
     };
-    act(() =>
-      root.render(<Composer {...props} voiceCaptured voiceClip={new Blob(["voice"])} />),
-    );
+    act(() => root.render(<Composer {...props} voiceCaptured voiceClip={new Blob(["voice"])} />));
     expect(container.textContent).toContain("Session recorded with voice");
     expect(button("Play voice note")).toBeDefined();
     expect(button("Record a voice note")).toBeUndefined();

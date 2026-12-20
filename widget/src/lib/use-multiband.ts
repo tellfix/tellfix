@@ -34,10 +34,7 @@ const DEFAULTS: Required<MultibandOptions> = {
  * The meter is decoration: if the browser gives us no AudioContext the hook
  * stays flat and the recording carries on regardless.
  */
-export function useMultibandVolume(
-  stream: MediaStream | null,
-  options: MultibandOptions = {},
-): number[] {
+export function useMultibandVolume(stream: MediaStream | null, options: MultibandOptions = {}): number[] {
   const { bands, loPass, hiPass, updateInterval, fftSize } = { ...DEFAULTS, ...options };
   const silent = useMemo(() => Array.from({ length: bands }, () => 0), [bands]);
   const [levels, setLevels] = useState<number[]>(silent);

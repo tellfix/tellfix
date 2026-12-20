@@ -115,8 +115,7 @@ function DangerZone({
       {confirming ? (
         <form onSubmit={destroy} className="space-y-3">
           <p className="text-sm text-default">
-            Type <span className="text-emphasis">{project.name}</span> to confirm.
-            All of its reports go with it.
+            Type <span className="text-emphasis">{project.name}</span> to confirm. All of its reports go with it.
           </p>
           <Input
             value={name}
@@ -176,8 +175,8 @@ function ReviewLinksSection({ project, admin }: { project: Project; admin: boole
       label="Review links"
       hint={
         <>
-          A link per person outside your team, such as a client. Opening your site through it names them on every
-          report they send, with no account. Revoke it and it stops working at once.
+          A link per person outside your team, such as a client. Opening your site through it names them on every report
+          they send, with no account. Revoke it and it stops working at once.
           {!admin && " Team admins make and revoke links."}
         </>
       }
@@ -265,7 +264,11 @@ export function Settings() {
         <div>
           <SettingsSection
             label="Name"
-            hint={admin ? "Shown in the sidebar and across reports." : "Shown in the sidebar and across reports. Team admins change settings."}
+            hint={
+              admin
+                ? "Shown in the sidebar and across reports."
+                : "Shown in the sidebar and across reports. Team admins change settings."
+            }
           >
             <ProjectName
               key={`${project.id}:${project.name}`}
@@ -396,9 +399,9 @@ export function Settings() {
               label="Feature requests"
               hint={
                 <>
-                  Put a button anywhere in your app. A click opens the widget's feature-request form. From
-                  script: <code>window.Tellfix.start("feature")</code>. In React:{" "}
-                  <code>useTellfix().start("feature")</code>. The widget's own chooser offers it too.
+                  Put a button anywhere in your app. A click opens the widget's feature-request form. From script:{" "}
+                  <code>window.Tellfix.start("feature")</code>. In React: <code>useTellfix().start("feature")</code>.
+                  The widget's own chooser offers it too.
                 </>
               }
             >

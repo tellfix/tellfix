@@ -343,9 +343,7 @@ export async function setProjectKey(shop: string, accessToken: string, installat
     accessToken,
     SET_METAFIELD,
     {
-      metafields: [
-        { ownerId: installationId, ...KEY_METAFIELD, type: "single_line_text_field", value: key },
-      ],
+      metafields: [{ ownerId: installationId, ...KEY_METAFIELD, type: "single_line_text_field", value: key }],
     },
   );
   const error = data.metafieldsSet.userErrors[0];

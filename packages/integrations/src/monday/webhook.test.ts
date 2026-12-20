@@ -13,7 +13,13 @@ function jwt(claims: object, key = secret, header: object = { alg: "HS256", typ:
 }
 
 const NOW = 1_800_000_000_000;
-const claims = { accountId: 9001, userId: 77, aud: "https://api.tellfix.app/webhooks/monday/c/p", iat: NOW / 1000 - 5, exp: NOW / 1000 + 60 };
+const claims = {
+  accountId: 9001,
+  userId: 77,
+  aud: "https://api.tellfix.app/webhooks/monday/c/p",
+  iat: NOW / 1000 - 5,
+  exp: NOW / 1000 + 60,
+};
 
 describe("verifyMondayJwt", () => {
   it("accepts a token signed with the Signing Secret, with or without Bearer, and gives its claims", async () => {
@@ -37,14 +43,22 @@ describe("verifyMondayJwt", () => {
   it("rejects a token with no exp, or issued in the future", async () => {
     const { exp: _exp, ...forever } = claims;
     expect(await verifyMondayJwt(jwt(forever), secret, { now: NOW })).toBeNull();
-    expect(await verifyMondayJwt(jwt({ ...claims, iat: NOW / 1000 + 3600, exp: NOW / 1000 + 4000 }), secret, { now: NOW })).toBeNull();
+    expect(
+      await verifyMondayJwt(jwt({ ...claims, iat: NOW / 1000 + 3600, exp: NOW / 1000 + 4000 }), secret, { now: NOW }),
+    ).toBeNull();
   });
 
   it("checks aud against the address the event came to", async () => {
     const token = jwt(claims);
-    expect(await verifyMondayJwt(token, secret, { now: NOW, audience: claims.aud })).toMatchObject({ accountId: "9001" });
-    expect(await verifyMondayJwt(token, secret, { now: NOW, audience: `${claims.aud}/` })).toMatchObject({ accountId: "9001" });
-    expect(await verifyMondayJwt(token, secret, { now: NOW, audience: "https://api.tellfix.app/webhooks/monday/c/other" })).toBeNull();
+    expect(await verifyMondayJwt(token, secret, { now: NOW, audience: claims.aud })).toMatchObject({
+      accountId: "9001",
+    });
+    expect(await verifyMondayJwt(token, secret, { now: NOW, audience: `${claims.aud}/` })).toMatchObject({
+      accountId: "9001",
+    });
+    expect(
+      await verifyMondayJwt(token, secret, { now: NOW, audience: "https://api.tellfix.app/webhooks/monday/c/other" }),
+    ).toBeNull();
     const { aud: _aud, ...noAud } = claims;
     expect(await verifyMondayJwt(jwt(noAud), secret, { now: NOW, audience: claims.aud })).toBeNull();
   });
@@ -52,7 +66,9 @@ describe("verifyMondayJwt", () => {
 
 describe("mondayChallenge", () => {
   it("is the challenge a new webhook is checked with, and nothing for an event", () => {
-    expect(mondayChallenge({ challenge: "3eZbrw1aBm2rZgRNFdxV2595E9CY3gmdALWMmHkvFXO7tYXAYM8P" })).toBe("3eZbrw1aBm2rZgRNFdxV2595E9CY3gmdALWMmHkvFXO7tYXAYM8P");
+    expect(mondayChallenge({ challenge: "3eZbrw1aBm2rZgRNFdxV2595E9CY3gmdALWMmHkvFXO7tYXAYM8P" })).toBe(
+      "3eZbrw1aBm2rZgRNFdxV2595E9CY3gmdALWMmHkvFXO7tYXAYM8P",
+    );
     expect(mondayChallenge({ event: { type: "update_column_value" } })).toBeNull();
     expect(mondayChallenge(null)).toBeNull();
   });
@@ -87,7 +103,11 @@ describe("mondayStatusEvent", () => {
 
   it("ignores other events and other column types", () => {
     expect(mondayStatusEvent({ event: { type: "create_pulse", boardId: 1, pulseId: 2 } })).toBeNull();
-    expect(mondayStatusEvent({ event: { type: "update_column_value", boardId: 1, pulseId: 2, columnId: "text", columnType: "text" } })).toBeNull();
+    expect(
+      mondayStatusEvent({
+        event: { type: "update_column_value", boardId: 1, pulseId: 2, columnId: "text", columnType: "text" },
+      }),
+    ).toBeNull();
     expect(mondayStatusEvent({ challenge: "x" })).toBeNull();
   });
 });

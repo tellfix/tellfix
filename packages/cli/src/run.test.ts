@@ -34,7 +34,11 @@ describe("run", () => {
   });
 
   it("shows a command's own help, by --help or by help <command>, without running it", async () => {
-    for (const argv of [["issue", "list", "--help"], ["help", "issue", "list"], ["issue", "list", "-h", "--status", "new"]]) {
+    for (const argv of [
+      ["issue", "list", "--help"],
+      ["help", "issue", "list"],
+      ["issue", "list", "-h", "--status", "new"],
+    ]) {
       const io = fakeIo();
       expect(await run(argv, io)).toBe(EXIT.ok);
       const help = io.stdout.join("\n");

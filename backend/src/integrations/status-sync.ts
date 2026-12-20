@@ -1,7 +1,13 @@
 import type { IntegrationProvider, IssueStatus, IssueTriagePatch } from "@tellfix/shared";
 
 import type { Deps } from "../deps.ts";
-import type { ConnectionRecord, DeliveryRecord, DestinationRecord, IntegrationStore, IssueRecord } from "../store/types.ts";
+import type {
+  ConnectionRecord,
+  DeliveryRecord,
+  DestinationRecord,
+  IntegrationStore,
+  IssueRecord,
+} from "../store/types.ts";
 import { PROVIDER_NAME } from "./tokens.ts";
 import type { IssueStatusMove } from "./webhook-events.ts";
 
@@ -154,7 +160,11 @@ export async function pullStatus(
   if (!store.integrations || !store.triage) return null;
   let delivery: DeliveryRecord | null = null;
   if ("externalId" in event) {
-    delivery = await store.integrations.findSentDeliveryByExternalId(sync.provider, event.externalId, event.destinationId);
+    delivery = await store.integrations.findSentDeliveryByExternalId(
+      sync.provider,
+      event.externalId,
+      event.destinationId,
+    );
   } else {
     for (const externalUrl of new Set(event.externalUrls)) {
       delivery = await store.integrations.findSentDelivery(sync.provider, externalUrl);

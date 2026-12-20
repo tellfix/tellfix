@@ -45,7 +45,8 @@ async function opened(deps: Deps, target: SyncTarget, { externalId, externalUrl 
   const settings = deps.integrations.wrike;
   const { destination, connection } = target;
   const integrations = deps.store.integrations;
-  if (!settings || !integrations || destination.provider !== "wrike" || connection.status === "needs_reauth") return null;
+  if (!settings || !integrations || destination.provider !== "wrike" || connection.status === "needs_reauth")
+    return null;
   // By the task's id, whatever address its permalink was made with.
   const taskId = externalId && isWrikeId(externalId) ? externalId : null;
   if (!taskId && externalUrl === null) return null;
@@ -91,7 +92,10 @@ export const wrikeSync: StatusSync = {
     try {
       found = await opened(deps, target, item);
     } catch (err) {
-      console.error(`[integrations] could not get a Wrike token to sync ${item.externalUrl}:`, err instanceof Error ? err.message : err);
+      console.error(
+        `[integrations] could not get a Wrike token to sync ${item.externalUrl}:`,
+        err instanceof Error ? err.message : err,
+      );
       return null;
     }
     if (!found) return null;

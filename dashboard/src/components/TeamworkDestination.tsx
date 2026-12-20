@@ -138,7 +138,13 @@ function ConnectionForm({
           setConfirmAction(null);
         }}
         selectLabel="Teamwork sign-in"
-        status={<DestinationStatusBadge errorLabel={rejected ? "Needs reconnecting" : null} active={Boolean(saved)} enabled={saved?.enabled} />}
+        status={
+          <DestinationStatusBadge
+            errorLabel={rejected ? "Needs reconnecting" : null}
+            active={Boolean(saved)}
+            enabled={saved?.enabled}
+          />
+        }
         addLabel="Add account"
         showAdd={false}
         busy={busy}
@@ -238,7 +244,9 @@ function TaskSettings({
   const [twProjectId, setTwProjectId] = useState(saved?.project.id ?? "");
   const [tasklistId, setTasklistId] = useState(saved?.tasklist.id ?? "");
   // Null until someone picks: then the saved one, else a list for feature requests.
-  const [featureTasklistId, setFeatureTasklistId] = useState<string | null>(saved ? (saved.featureTasklist?.id ?? SAME_LIST) : null);
+  const [featureTasklistId, setFeatureTasklistId] = useState<string | null>(
+    saved ? (saved.featureTasklist?.id ?? SAME_LIST) : null,
+  );
   const [syncStatus, setSyncStatus] = useState(syncsStatus(saved));
   const { busy, error, run } = useDestinationAction({ pending, setPending });
   // The test report, with the form as it stood when sent: once the form is
@@ -253,7 +261,10 @@ function TaskSettings({
     : projects.data?.length === 1
       ? (projects.data[0]?.id ?? "")
       : "";
-  const tasklists = usePick(useCallback(() => api.teamworkTasklists(conn, project), [conn, project]), !!project);
+  const tasklists = usePick(
+    useCallback(() => api.teamworkTasklists(conn, project), [conn, project]),
+    !!project,
+  );
 
   // Teamwork turned the token down just now: the card has more to say about
   // that than these lists do.
@@ -295,7 +306,12 @@ function TaskSettings({
 
   if (projects.error) return <p className="text-xs text-error">{projects.error}</p>;
   if (!projects.data) return <Loading />;
-  if (projects.data.length === 0) return <p className="text-sm text-muted">This Teamwork user can't reach any active project. Join one in Teamwork first.</p>;
+  if (projects.data.length === 0)
+    return (
+      <p className="text-sm text-muted">
+        This Teamwork user can't reach any active project. Join one in Teamwork first.
+      </p>
+    );
 
   const listOptions = options.map((l) => ({ value: l.id, label: l.name }));
   return (
@@ -330,7 +346,13 @@ function TaskSettings({
             value={tasklist}
             disabled={busy || !tasklists.data}
             className={selectClass}
-            placeholder={project ? (tasklists.data?.length === 0 ? "Add a task list in Teamwork first" : "Choose a task list…") : "Pick a project first"}
+            placeholder={
+              project
+                ? tasklists.data?.length === 0
+                  ? "Add a task list in Teamwork first"
+                  : "Choose a task list…"
+                : "Pick a project first"
+            }
             options={listOptions}
             onValueChange={setTasklistId}
           />
@@ -407,7 +429,13 @@ function TaskSettings({
         </div>
       )}
       {(error ?? loadError) && <p className="text-xs text-error">{error ?? loadError}</p>}
-      <TestReportLink sent={sent} draftKey={draftKey} prefix="Test report created:" linkText="see the task in Teamwork" suffix=". It's safe to delete." />
+      <TestReportLink
+        sent={sent}
+        draftKey={draftKey}
+        prefix="Test report created:"
+        linkText="see the task in Teamwork"
+        suffix=". It's safe to delete."
+      />
     </form>
   );
 }

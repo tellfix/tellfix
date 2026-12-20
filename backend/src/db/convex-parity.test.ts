@@ -302,7 +302,9 @@ const CONVEX_ONLY_TABLES = ["files"];
 
 const convexTables = (schema as unknown as { tables: Record<string, { validator: GenericValidator }> }).tables;
 
-const pgTables = Object.entries(pg as Record<string, unknown>).filter((entry): entry is [string, PgTable] => is(entry[1], PgTable));
+const pgTables = Object.entries(pg as Record<string, unknown>).filter((entry): entry is [string, PgTable] =>
+  is(entry[1], PgTable),
+);
 
 describe("the Convex schema and the Postgres schema", () => {
   it("have the same tables", () => {
@@ -329,7 +331,8 @@ describe("the Convex schema and the Postgres schema", () => {
           continue;
         }
         const takesNull =
-          field.shape.type === "null" || (field.shape.type === "union" && field.shape.of.some((m) => m.type === "null"));
+          field.shape.type === "null" ||
+          (field.shape.type === "union" && field.shape.of.some((m) => m.type === "null"));
         // Auth.js leaves its optional account fields out rather than null
         if (!def.notNull && !takesNull && !field.optional) {
           problems.push(`${convexName}.${column}: nullable in Postgres, never null in Convex`);

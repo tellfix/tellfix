@@ -30,7 +30,8 @@ export function teamworkTaskIdOf(url: string, apiBase: string): string | undefin
     return undefined;
   }
   if (u.origin !== apiBase) return undefined;
-  const m = /^\/app\/tasks\/(\d+)\/?$/.exec(u.pathname) ?? (u.pathname === "/" ? /^#\/tasks\/(\d+)$/.exec(u.hash) : null);
+  const m =
+    /^\/app\/tasks\/(\d+)\/?$/.exec(u.pathname) ?? (u.pathname === "/" ? /^#\/tasks\/(\d+)$/.exec(u.hash) : null);
   return idOf(m?.[1]);
 }
 
@@ -59,7 +60,8 @@ export function teamworkTasks(options: TeamworkTasksOptions): Destination {
           path: `/projects/api/v3/tasklists/${seg(list)}/tasks.json`,
           json: { task: { name: rendered.title, description: rendered.body, descriptionContentType: "HTML" } },
         });
-        if (res.status !== 200 && res.status !== 201) return { ok: false, status: res.status, error: teamworkErrorMessage(res.status, res.body) };
+        if (res.status !== 200 && res.status !== 201)
+          return { ok: false, status: res.status, error: teamworkErrorMessage(res.status, res.body) };
         const id = isRecord(res.body) && isRecord(res.body.task) ? idOf(res.body.task.id) : undefined;
         if (!id) return { ok: false, status: res.status, error: "Teamwork returned an unexpected task body" };
         await attachImage(options, id, ticket);
@@ -84,10 +86,19 @@ async function attachImage(options: TeamworkTasksOptions, taskId: string, ticket
       method: "POST",
       path: `/tasks/${seg(taskId)}/files.json`,
       // v1 takes its lists as comma-separated strings, the refs' as the categories'.
-      json: { task: { pendingFileAttachments: ref, pendingFileAttachmentsCategoryIds: "0", updateFiles: true, removeOtherFiles: false } },
+      json: {
+        task: {
+          pendingFileAttachments: ref,
+          pendingFileAttachmentsCategoryIds: "0",
+          updateFiles: true,
+          removeOtherFiles: false,
+        },
+      },
     });
     if (res.status !== 200 && res.status !== 201) {
-      console.error(`[integrations] Teamwork would not attach ${file.name}: ${teamworkErrorMessage(res.status, res.body)}`);
+      console.error(
+        `[integrations] Teamwork would not attach ${file.name}: ${teamworkErrorMessage(res.status, res.body)}`,
+      );
     }
   } catch (err) {
     console.error(`[integrations] Teamwork would not take ${file.name}:`, errorMessage(err));
@@ -97,17 +108,26 @@ async function attachImage(options: TeamworkTasksOptions, taskId: string, ticket
 /** Uploads a file the way Teamwork's guide prefers, returning the pending
  *  file's reference: a presigned URL for its name and size, then the bytes
  *  PUT there, public-read, as the URL was signed for. Throws on failure. */
-export async function uploadPending(options: Pick<TeamworkTasksOptions, "token" | "apiBase" | "fetch" | "sleep">, file: TicketFile): Promise<string> {
+export async function uploadPending(
+  options: Pick<TeamworkTasksOptions, "token" | "apiBase" | "fetch" | "sleep">,
+  file: TicketFile,
+): Promise<string> {
   const bytes = await file.load();
   const query = new URLSearchParams({ fileName: file.name, fileSize: String(bytes.byteLength) });
-  const res = await teamworkRequest({ ...via(options), method: "GET", path: `/projects/api/v1/pendingfiles/presignedurl.json?${query.toString()}` });
+  const res = await teamworkRequest({
+    ...via(options),
+    method: "GET",
+    path: `/projects/api/v1/pendingfiles/presignedurl.json?${query.toString()}`,
+  });
   if (res.status !== 200) throw new Error(teamworkErrorMessage(res.status, res.body));
   const ref = isRecord(res.body) ? str(res.body.ref) : undefined;
   const url = isRecord(res.body) ? str(res.body.url) : undefined;
-  if (!ref || !url || !/^[A-Za-z0-9_.-]{1,200}$/.test(ref)) throw new Error("Teamwork returned an unexpected upload body");
+  if (!ref || !url || !/^[A-Za-z0-9_.-]{1,200}$/.test(ref))
+    throw new Error("Teamwork returned an unexpected upload body");
   const target = new URL(url);
   // Storage Teamwork names: anywhere over HTTPS, or the site itself (a local fake).
-  if (target.protocol !== "https:" && target.origin !== options.apiBase) throw new Error("Refusing an upload URL that isn't HTTPS");
+  if (target.protocol !== "https:" && target.origin !== options.apiBase)
+    throw new Error("Refusing an upload URL that isn't HTTPS");
   // No token here: the URL is signed for this one file.
   const put = await (options.fetch ?? fetch)(target.toString(), {
     method: "PUT",
@@ -117,7 +137,8 @@ export async function uploadPending(options: Pick<TeamworkTasksOptions, "token" 
     signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS),
   });
   await put.arrayBuffer().catch(() => undefined);
-  if (put.status !== 200 && put.status !== 201 && put.status !== 204) throw new Error(`Teamwork's file storage answered HTTP ${put.status}`);
+  if (put.status !== 200 && put.status !== 201 && put.status !== 204)
+    throw new Error(`Teamwork's file storage answered HTTP ${put.status}`);
   return ref;
 }
 
@@ -139,7 +160,10 @@ export type TeamworkResult<T> = ({ ok: true } & T) | { ok: false; status?: numbe
 /** A task by its id (`GET /projects/api/v3/tasks/<id>.json`). Done when its
  *  status is `completed` (or, without a status, it has a completion time).
  *  A deleted task is out of play: answered as a 404. */
-export async function getTeamworkTask(ref: TeamworkTaskRef, taskId: string): Promise<TeamworkResult<{ task: TeamworkTaskState }>> {
+export async function getTeamworkTask(
+  ref: TeamworkTaskRef,
+  taskId: string,
+): Promise<TeamworkResult<{ task: TeamworkTaskState }>> {
   let res;
   try {
     res = await teamworkRequest({ ...via(ref), method: "GET", path: `/projects/api/v3/tasks/${seg(taskId)}.json` });
@@ -158,14 +182,23 @@ export async function getTeamworkTask(ref: TeamworkTaskRef, taskId: string): Pro
 
 /** Completes a task or reopens it (`PUT /tasks/<id>/complete.json` or
  *  `uncomplete.json`), unless it is already there, without firing webhooks. */
-export async function setTeamworkTaskDone(ref: TeamworkTaskRef, task: TeamworkTaskState, done: boolean): Promise<TeamworkResult<object>> {
+export async function setTeamworkTaskDone(
+  ref: TeamworkTaskRef,
+  task: TeamworkTaskState,
+  done: boolean,
+): Promise<TeamworkResult<object>> {
   if (task.done === done) return { ok: true };
   let res;
   try {
-    res = await teamworkRequest({ ...via(ref), method: "PUT", path: `/tasks/${seg(task.id)}/${done ? "complete" : "uncomplete"}.json?fireWebhook=false` });
+    res = await teamworkRequest({
+      ...via(ref),
+      method: "PUT",
+      path: `/tasks/${seg(task.id)}/${done ? "complete" : "uncomplete"}.json?fireWebhook=false`,
+    });
   } catch (err) {
     return { ok: false, error: errorMessage(err) };
   }
-  if (res.status < 200 || res.status >= 300) return { ok: false, status: res.status, error: teamworkErrorMessage(res.status, res.body) };
+  if (res.status < 200 || res.status >= 300)
+    return { ok: false, status: res.status, error: teamworkErrorMessage(res.status, res.body) };
   return { ok: true };
 }

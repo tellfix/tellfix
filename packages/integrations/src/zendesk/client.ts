@@ -71,7 +71,10 @@ export function zendeskRequest(req: ZendeskRequest): Promise<ZendeskResponse> {
 }
 
 /** GET, throwing `ZendeskApiError` on anything but a 200. */
-export async function zendeskGet(path: string, opts: { token: string; baseUrl: string; fetch?: FetchLike }): Promise<unknown> {
+export async function zendeskGet(
+  path: string,
+  opts: { token: string; baseUrl: string; fetch?: FetchLike },
+): Promise<unknown> {
   const res = await zendeskRequest({ method: "GET", path, ...opts });
   if (res.status !== 200) throw new ZendeskApiError(res.status, res.body);
   return res.body;

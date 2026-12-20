@@ -44,7 +44,8 @@ export interface Cover {
 }
 
 /** Inputs that show what was typed or picked. Buttons and toggles show nothing private. */
-const VALUE_INPUT = 'input:not([type="button"],[type="submit"],[type="reset"],[type="checkbox"],[type="radio"],[type="hidden"],[type="image"],[type="range"],[type="color"])';
+const VALUE_INPUT =
+  'input:not([type="button"],[type="submit"],[type="reset"],[type="checkbox"],[type="radio"],[type="hidden"],[type="image"],[type="range"],[type="color"])';
 const FIELDS = `${VALUE_INPUT}, textarea, select, ${EDITABLE}`;
 /** Inputs whose label is their `value` attribute, not a text node: masked
  *  like text, since that is what they show. */
@@ -203,8 +204,10 @@ export function screenshotCovers(privacy: PrivacyOptions = {}, exclude?: HTMLEle
         coverText(node);
         continue;
       }
-      if (node.nodeType === Node.ELEMENT_NODE && (node === exclude || (node as Element).matches(SKIP_SUBTREE))) continue;
-      const children = node.nodeType === Node.ELEMENT_NODE ? renderedChildren(node as Element) : Array.from(node.childNodes);
+      if (node.nodeType === Node.ELEMENT_NODE && (node === exclude || (node as Element).matches(SKIP_SUBTREE)))
+        continue;
+      const children =
+        node.nodeType === Node.ELEMENT_NODE ? renderedChildren(node as Element) : Array.from(node.childNodes);
       for (const child of children) stack.push(child);
     }
   }

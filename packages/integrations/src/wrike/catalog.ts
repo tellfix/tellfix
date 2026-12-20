@@ -141,7 +141,8 @@ export function folderTree(rows: Record<string, unknown>[], spaceId: string): Wr
     const id = idOf(r.id);
     if (id) byId.set(id, r);
   }
-  const usable = (r: Record<string, unknown>) => str(r.scope) === "WsFolder" && r.space !== true && idOf(r.id) !== spaceId;
+  const usable = (r: Record<string, unknown>) =>
+    str(r.scope) === "WsFolder" && r.space !== true && idOf(r.id) !== spaceId;
   const children = (r: Record<string, unknown> | undefined) =>
     Array.isArray(r?.childIds) ? r.childIds.flatMap((c) => (idOf(c) ? [c as string] : [])) : [];
   const out: WrikeFolderRef[] = [];
@@ -152,7 +153,13 @@ export function folderTree(rows: Record<string, unknown>[], spaceId: string): Wr
     if (!r) return;
     placed.add(id);
     const here = usable(r) ? [...path, str(r.title) ?? id] : path;
-    if (usable(r)) out.push({ id, name: here.join(" / "), project: r.project !== undefined && r.project !== null, ...(parentId && { parentId }) });
+    if (usable(r))
+      out.push({
+        id,
+        name: here.join(" / "),
+        project: r.project !== undefined && r.project !== null,
+        ...(parentId && { parentId }),
+      });
     for (const child of children(r)) walk(child, here, depth + 1, usable(r) ? id : parentId);
   };
   walk(spaceId, [], 0);
@@ -165,7 +172,9 @@ export function folderTree(rows: Record<string, unknown>[], spaceId: string): Wr
   const rest = rows
     .flatMap((r) => {
       const id = idOf(r.id);
-      return id && !placed.has(id) && usable(r) ? [{ id, name: str(r.title) ?? id, project: r.project !== undefined && r.project !== null }] : [];
+      return id && !placed.has(id) && usable(r)
+        ? [{ id, name: str(r.title) ?? id, project: r.project !== undefined && r.project !== null }]
+        : [];
     })
     .sort((a, b) => a.name.localeCompare(b.name));
   return [...out, ...rest];
@@ -180,7 +189,15 @@ function workflowOf(v: Record<string, unknown>): WrikeWorkflow | null {
     const sid = idOf(r.id);
     const group = str(r.group);
     if (!sid || !group || !GROUPS.has(group)) return [];
-    return [{ id: sid, name: str(r.name) ?? sid, group: group as WrikeCustomStatus["group"], standard: r.standard === true, hidden: r.hidden === true }];
+    return [
+      {
+        id: sid,
+        name: str(r.name) ?? sid,
+        group: group as WrikeCustomStatus["group"],
+        standard: r.standard === true,
+        hidden: r.hidden === true,
+      },
+    ];
   });
   return { id, name: str(v.name) ?? id, statuses };
 }

@@ -33,9 +33,15 @@ function tag(attrs: Record<string, string>): HTMLScriptElement {
 
 describe("the WordPress plugin's script tag", () => {
   it("sets only attributes readConfig() reads", () => {
-    expect(printed.sort()).toEqual(
-      ["data-endpoint", "data-feature-requests", "data-mode", "data-mount", "data-position", "data-project", "data-theme"],
-    );
+    expect(printed.sort()).toEqual([
+      "data-endpoint",
+      "data-feature-requests",
+      "data-mode",
+      "data-mount",
+      "data-position",
+      "data-project",
+      "data-theme",
+    ]);
     for (const attr of printed) {
       const key = attr.slice("data-".length).replace(/-([a-z])/g, (_, c: string) => c.toUpperCase());
       const name = attr.slice("data-".length);

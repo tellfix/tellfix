@@ -37,7 +37,10 @@ function file(name: string): TicketFile {
   return { name, contentType: "image/png", load: async () => new Uint8Array([1, 2, 3]) };
 }
 
-const created = { status: 201, body: { id: 3001, content: "x", completed: false, app_url: "https://3.basecamp.com/999/buckets/20/todos/3001" } };
+const created = {
+  status: 201,
+  body: { id: 3001, content: "x", completed: false, app_url: "https://3.basecamp.com/999/buckets/20/todos/3001" },
+};
 const attachment = { status: 201, body: { id: 1, attachable_sgid: "BAh7sgid", filename: "screenshot.png" } };
 
 type Todo = { content: string; description: string };
@@ -64,9 +67,15 @@ describe("basecampTodos", () => {
 
   it("uploads the screenshot first and puts it in the description with its sgid", async () => {
     const fetch = fakeFetch(attachment, created);
-    const result = await basecampTodos({ ...base, fetch }).deliver({ ...ticket, files: { screenshot: file("screenshot.png") } });
+    const result = await basecampTodos({ ...base, fetch }).deliver({
+      ...ticket,
+      files: { screenshot: file("screenshot.png") },
+    });
     expect(result.ok).toBe(true);
-    expect(fetch.calls[0]).toMatchObject({ method: "POST", url: "https://3.basecampapi.com/999/attachments.json?name=screenshot.png" });
+    expect(fetch.calls[0]).toMatchObject({
+      method: "POST",
+      url: "https://3.basecampapi.com/999/attachments.json?name=screenshot.png",
+    });
     expect(fetch.calls[0]!.headers["content-type"]).toBe("image/png");
     const description = (fetch.calls[1]!.body as Todo).description;
     expect(description).toContain('<bc-attachment sgid="BAh7sgid" caption="Screenshot"></bc-attachment>');
@@ -87,14 +96,22 @@ describe("basecampTodos", () => {
   it("links the screenshot when it won't upload", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const fetch = fakeFetch({ status: 507, body: null }, created);
-    const result = await basecampTodos({ ...base, fetch }).deliver({ ...ticket, files: { screenshot: file("screenshot.png") } });
+    const result = await basecampTodos({ ...base, fetch }).deliver({
+      ...ticket,
+      files: { screenshot: file("screenshot.png") },
+    });
     expect(result.ok).toBe(true);
-    expect((fetch.calls[1]!.body as Todo).description).toContain('<a href="https://api.tellfix.app/f/shot">View the screenshot</a>');
+    expect((fetch.calls[1]!.body as Todo).description).toContain(
+      '<a href="https://api.tellfix.app/f/shot">View the screenshot</a>',
+    );
   });
 
   it("files the to-do with the link when Basecamp won't take the attachment in it", async () => {
     const fetch = fakeFetch(attachment, { status: 422, body: { error: "Attachment not ready" } }, created);
-    const result = await basecampTodos({ ...base, fetch }).deliver({ ...ticket, files: { screenshot: file("screenshot.png") } });
+    const result = await basecampTodos({ ...base, fetch }).deliver({
+      ...ticket,
+      files: { screenshot: file("screenshot.png") },
+    });
     expect(result.ok).toBe(true);
     expect((fetch.calls[2]!.body as Todo).description).not.toContain("bc-attachment");
     expect((fetch.calls[2]!.body as Todo).description).toContain("/f/shot");
@@ -117,7 +134,10 @@ describe("basecampTodos", () => {
 
   it("returns network errors as data", async () => {
     const fetch = fakeFetch(new Error("ECONNRESET"));
-    expect(await basecampTodos({ ...base, fetch }).deliver(ticket)).toEqual({ ok: false, error: "Basecamp could not be reached: ECONNRESET" });
+    expect(await basecampTodos({ ...base, fetch }).deliver(ticket)).toEqual({
+      ok: false,
+      error: "Basecamp could not be reached: ECONNRESET",
+    });
   });
 });
 
@@ -126,7 +146,11 @@ describe("to-do links", () => {
     const url = basecampTodoUrl("999", "20", "3001");
     expect(url).toBe("https://3.basecamp.com/999/buckets/20/todos/3001");
     expect(parseBasecampTodoUrl(url)).toEqual({ accountId: "999", projectId: "20", todoId: "3001" });
-    expect(parseBasecampTodoUrl(basecampTodoUrl("1", "2", "3", "http://localhost:8805"))).toEqual({ accountId: "1", projectId: "2", todoId: "3" });
+    expect(parseBasecampTodoUrl(basecampTodoUrl("1", "2", "3", "http://localhost:8805"))).toEqual({
+      accountId: "1",
+      projectId: "2",
+      todoId: "3",
+    });
     expect(parseBasecampTodoUrl("https://3.basecamp.com/999/buckets/20/messages/3001")).toBeNull();
   });
 });

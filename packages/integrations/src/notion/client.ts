@@ -81,7 +81,12 @@ export function notionErrorCode(body: unknown): string {
 
 /** Notion's own message when it gives one. A revoked token is a 401. */
 export function notionErrorMessage(status: number, body: unknown): string {
-  const own = isRecord(body) && typeof body.message === "string" ? body.message.trim() : typeof body === "string" ? body.trim() : "";
+  const own =
+    isRecord(body) && typeof body.message === "string"
+      ? body.message.trim()
+      : typeof body === "string"
+        ? body.trim()
+        : "";
   if (own && own.length <= 300) return status === 401 ? `Notion rejected the token (${own})` : own;
   if (status === 401) return "Notion rejected the token";
   if (status === 403) return "The integration can't do this in Notion";

@@ -1,4 +1,11 @@
-import { getNotionPageStatus, NotionApiError, notionId, parseNotionPageUrl, setNotionPageDone, type NotionPageRef } from "@tellfix/integrations";
+import {
+  getNotionPageStatus,
+  NotionApiError,
+  notionId,
+  parseNotionPageUrl,
+  setNotionPageDone,
+  type NotionPageRef,
+} from "@tellfix/integrations";
 import type { IssueStatus } from "@tellfix/shared";
 
 import type { Deps } from "../deps.ts";
@@ -31,14 +38,18 @@ async function opened(deps: Deps, target: SyncTarget, { externalId, externalUrl 
   const settings = deps.integrations.notion;
   const { destination, connection } = target;
   const integrations = deps.store.integrations;
-  if (!settings || !integrations || destination.provider !== "notion" || connection.status === "needs_reauth") return null;
+  if (!settings || !integrations || destination.provider !== "notion" || connection.status === "needs_reauth")
+    return null;
   const status = destination.config.status;
   // By the page's id, whatever address NOTION_URL gave its link.
   const pageId = (externalId && notionId(externalId)) || (externalUrl ? parseNotionPageUrl(externalUrl) : null);
   if (!status || pageId === null) return null;
   try {
     const access = await notionAccess(settings, integrations, connection);
-    return { ref: { pageId, token: access.token, status, apiUrl: apiUrlOf(settings) }, credentials: access.credentials };
+    return {
+      ref: { pageId, token: access.token, status, apiUrl: apiUrlOf(settings) },
+      credentials: access.credentials,
+    };
   } catch (err) {
     if (err instanceof UnreadableCredentialsError) {
       reportUnreadableToken(connection, err);
@@ -72,7 +83,10 @@ export const notionSync: StatusSync = {
     try {
       o = await opened(deps, target, item);
     } catch (err) {
-      console.error(`[integrations] could not get a Notion token to sync ${item.externalUrl}:`, err instanceof Error ? err.message : err);
+      console.error(
+        `[integrations] could not get a Notion token to sync ${item.externalUrl}:`,
+        err instanceof Error ? err.message : err,
+      );
       return null;
     }
     if (!o) return null;

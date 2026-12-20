@@ -13,10 +13,7 @@ export interface BarRowProps {
 
 export const BarRow = memo(function BarRow({ levels, dimFrom }: BarRowProps) {
   return (
-    <span
-      className="flex h-8 flex-1 items-center justify-center gap-[2px] overflow-hidden"
-      aria-hidden="true"
-    >
+    <span className="flex h-8 flex-1 items-center justify-center gap-[2px] overflow-hidden" aria-hidden="true">
       {levels.map((level, i) => (
         <Bar key={i} height={barHeight(level)} dim={dimFrom !== undefined && i >= dimFrom} />
       ))}

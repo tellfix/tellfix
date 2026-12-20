@@ -18,8 +18,7 @@ function mount(node: React.ReactElement) {
 }
 
 function setInputValue(input: HTMLInputElement | HTMLTextAreaElement, value: string) {
-  const proto =
-    input instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+  const proto = input instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
   const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
   act(() => {
     setter?.call(input, value);
@@ -60,26 +59,17 @@ describe("widget email helpers", () => {
 
 describe("Composer email capture", () => {
   it("hides email input when emailMode is off", () => {
-    const host = mount(
-      <Composer position="bottom-right" onCancel={() => {}} onSubmit={() => {}} emailMode="off" />,
-    );
+    const host = mount(<Composer position="bottom-right" onCancel={() => {}} onSubmit={() => {}} emailMode="off" />);
     expect(host.querySelector('input[type="email"]')).toBeNull();
   });
 
   it("blocks submission until a valid email is entered when emailMode is required", () => {
     const onSubmit = vi.fn();
     const host = mount(
-      <Composer
-        position="bottom-right"
-        onCancel={() => {}}
-        onSubmit={onSubmit}
-        emailMode="required"
-      />,
+      <Composer position="bottom-right" onCancel={() => {}} onSubmit={onSubmit} emailMode="required" />,
     );
     const emailInput = host.querySelector<HTMLInputElement>('input[type="email"]')!;
-    const sendBtn = Array.from(host.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("Send"),
-    )!;
+    const sendBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.includes("Send"))!;
     expect(emailInput).not.toBeNull();
     expect(sendBtn.disabled).toBe(true);
 
@@ -100,17 +90,10 @@ describe("Composer email capture", () => {
   it("allows empty email when optional, but blocks invalid non-empty email", () => {
     const onSubmit = vi.fn();
     const host = mount(
-      <Composer
-        position="bottom-right"
-        onCancel={() => {}}
-        onSubmit={onSubmit}
-        emailMode="optional"
-      />,
+      <Composer position="bottom-right" onCancel={() => {}} onSubmit={onSubmit} emailMode="optional" />,
     );
     const emailInput = host.querySelector<HTMLInputElement>('input[type="email"]')!;
-    const sendBtn = Array.from(host.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("Send"),
-    )!;
+    const sendBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.includes("Send"))!;
     expect(sendBtn.disabled).toBe(false);
 
     setInputValue(emailInput, "not-valid");
@@ -136,9 +119,7 @@ describe("Composer email capture", () => {
     );
     const textarea = host.querySelector("textarea")!;
     const emailInput = host.querySelector<HTMLInputElement>('input[type="email"]')!;
-    const sendBtn = Array.from(host.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("Send idea"),
-    )!;
+    const sendBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.includes("Send idea"))!;
 
     setInputValue(textarea, "Dark mode toggle");
     expect(sendBtn.disabled).toBe(true);

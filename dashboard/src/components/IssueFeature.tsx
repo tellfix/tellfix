@@ -69,7 +69,10 @@ export function IssueFeature({
         ]}
       />
       {current ? (
-        <Link to={`/projects/${projectId}/features/${current.id}`} className="text-emphasis underline underline-offset-4">
+        <Link
+          to={`/projects/${projectId}/features/${current.id}`}
+          className="text-emphasis underline underline-offset-4"
+        >
           Open feature
         </Link>
       ) : (

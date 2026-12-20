@@ -37,7 +37,14 @@ vi.mock("./lib/load-app.ts", () => ({
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 const altShiftS = () =>
-  new KeyboardEvent("keydown", { key: "Í", code: "KeyS", altKey: true, shiftKey: true, bubbles: true, cancelable: true });
+  new KeyboardEvent("keydown", {
+    key: "Í",
+    code: "KeyS",
+    altKey: true,
+    shiftKey: true,
+    bubbles: true,
+    cancelable: true,
+  });
 
 describe("widget.js page-wide shortcuts before the UI loads", () => {
   it("follow the user's mode: nothing in off, and the first press loads the UI once it's back on", async () => {

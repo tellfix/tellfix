@@ -22,7 +22,7 @@ describe("renderCtaButton", () => {
   it("renders the white CTA button table with escaped href and label", () => {
     const html = renderCtaButton("https://app.tellfix.app/invite?a=1&b=2", `Join <Acme> & "Co"'s team`);
     expect(html).toContain('role="presentation"');
-    expect(html).toContain('background:#fafafa;');
+    expect(html).toContain("background:#fafafa;");
     expect(html).toContain('href="https://app.tellfix.app/invite?a=1&amp;b=2"');
     expect(html).toContain("Join &lt;Acme&gt; &amp; &quot;Co&quot;&#39;s team");
     expect(html).not.toContain("&amp;amp;");
@@ -41,7 +41,9 @@ describe("renderEmailLayout", () => {
     const html = renderEmailLayout({ body: "<p>Hello</p>" });
     expect(html).toContain("<!doctype html>");
     expect(html).toContain("background:#0a0a0a;");
-    expect(html).toContain("max-width:480px;background:#111111;border:1px solid #262626;border-radius:16px;padding:32px;");
+    expect(html).toContain(
+      "max-width:480px;background:#111111;border:1px solid #262626;border-radius:16px;padding:32px;",
+    );
     expect(html).toContain("<td>\n                <p>Hello</p>\n              </td>");
     expect(html).not.toContain("overflow:hidden;");
     expect(html).not.toContain("color:#6b6b6b;");

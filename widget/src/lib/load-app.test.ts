@@ -12,12 +12,8 @@ afterEach(() => {
 
 describe("appUrl", () => {
   it("resolves widget-app.js beside widget.js and drops any query string", () => {
-    expect(appUrl("https://app.tellfix.app/widget.js?v=3")).toBe(
-      "https://app.tellfix.app/widget-app.js",
-    );
-    expect(appUrl("https://cdn.test/tellfix/1.2/widget.js")).toBe(
-      "https://cdn.test/tellfix/1.2/widget-app.js",
-    );
+    expect(appUrl("https://app.tellfix.app/widget.js?v=3")).toBe("https://app.tellfix.app/widget-app.js");
+    expect(appUrl("https://cdn.test/tellfix/1.2/widget.js")).toBe("https://cdn.test/tellfix/1.2/widget-app.js");
   });
 });
 

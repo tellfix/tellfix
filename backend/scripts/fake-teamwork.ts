@@ -81,7 +81,8 @@ const server = createServer((req, res) => {
   });
 });
 
-const v3error = (res: ServerResponse, status: number, detail: string) => send(res, status, { errors: [{ id: "", code: "", title: detail, detail }] });
+const v3error = (res: ServerResponse, status: number, detail: string) =>
+  send(res, status, { errors: [{ id: "", code: "", title: detail, detail }] });
 
 async function handle(req: IncomingMessage, res: ServerResponse) {
   const url = new URL(req.url ?? "/", ORIGIN);
@@ -130,7 +131,8 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   const up = /^\/upload\/(tf_[a-z0-9-]+)$/.exec(p);
   if (method === "PUT" && up) {
     const slot = pending.get(up[1] ?? "");
-    if (!slot || url.searchParams.get("X-Amz-Signature") !== "fake" || req.headers["x-amz-acl"] !== "public-read") return send(res, 403, { error: "AccessDenied" });
+    if (!slot || url.searchParams.get("X-Amz-Signature") !== "fake" || req.headers["x-amz-acl"] !== "public-read")
+      return send(res, 403, { error: "AccessDenied" });
     const bytes = await body(req);
     if (bytes.length !== slot.size) return send(res, 403, { error: "SignatureDoesNotMatch" });
     slot.bytes = bytes;
@@ -145,7 +147,8 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   const raw = method === "GET" || method === "DELETE" ? "" : (await body(req)).toString("utf8");
   const json = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
 
-  if (method === "GET" && p === "/projects/api/v3/me.json") return send(res, 200, { person: { ...USER, email: "demo@teamwork.test", installationId: INSTALLATION.id } });
+  if (method === "GET" && p === "/projects/api/v3/me.json")
+    return send(res, 200, { person: { ...USER, email: "demo@teamwork.test", installationId: INSTALLATION.id } });
   if (method === "GET" && p === "/projects/api/v3/projects.json") {
     return send(res, 200, { projects: PROJECTS, meta: { page: { pageOffset: 0, pageSize: 500, hasMore: false } } });
   }
@@ -153,7 +156,12 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   if (method === "GET" && lists) {
     const project = PROJECTS.find((x) => x.id === Number(lists[1]));
     if (!project) return v3error(res, 404, "Project not found");
-    const rows = LISTS.filter((l) => l.project === project.id).map((l) => ({ id: l.id, name: l.name, status: l.status, projectId: l.project }));
+    const rows = LISTS.filter((l) => l.project === project.id).map((l) => ({
+      id: l.id,
+      name: l.name,
+      status: l.status,
+      projectId: l.project,
+    }));
     return send(res, 200, { tasklists: rows, meta: { page: { pageOffset: 0, pageSize: 500, hasMore: false } } });
   }
   const create = /^\/projects\/api\/v3\/tasklists\/(\d+)\/tasks\.json$/.exec(p);
@@ -181,10 +189,14 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   if (method === "GET" && p === "/projects/api/v1/pendingfiles/presignedurl.json") {
     const name = url.searchParams.get("fileName") ?? "";
     const size = Number(url.searchParams.get("fileSize"));
-    if (!name || !Number.isFinite(size) || size <= 0) return send(res, 400, { MESSAGE: "fileName and fileSize are required" });
+    if (!name || !Number.isFinite(size) || size <= 0)
+      return send(res, 400, { MESSAGE: "fileName and fileSize are required" });
     const ref = `tf_${randomBytes(8).toString("hex")}`;
     pending.set(ref, { name, size });
-    return send(res, 200, { ref, url: `${ORIGIN}/upload/${ref}?X-Amz-Expires=600&X-Amz-SignedHeaders=content-length%3Bhost%3Bx-amz-acl&X-Amz-Signature=fake` });
+    return send(res, 200, {
+      ref,
+      url: `${ORIGIN}/upload/${ref}?X-Amz-Expires=600&X-Amz-SignedHeaders=content-length%3Bhost%3Bx-amz-acl&X-Amz-Signature=fake`,
+    });
   }
   const attach = /^\/tasks\/(\d+)\/files\.json$/.exec(p);
   if (method === "POST" && attach) {
@@ -192,7 +204,8 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     if (!task) return send(res, 404, { MESSAGE: "Task not found" });
     // A comma-separated string, as Teamwork's v1 takes lists.
     const listed = (json.task as { pendingFileAttachments?: unknown } | undefined)?.pendingFileAttachments;
-    if (listed !== undefined && typeof listed !== "string") return send(res, 400, { MESSAGE: "pendingFileAttachments must be a string" });
+    if (listed !== undefined && typeof listed !== "string")
+      return send(res, 400, { MESSAGE: "pendingFileAttachments must be a string" });
     const refs = (listed ?? "").split(",").filter(Boolean);
     const ids: string[] = [];
     for (const ref of refs) {
@@ -208,8 +221,17 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   if (method === "POST" && projectHooks) {
     if (FREE_PLAN) return send(res, 403, { MESSAGE: "Webhooks are only available on paid plans" });
     const w = (json.webhook ?? {}) as Record<string, string>;
-    if (!w.event || !w.url || !/^https?:\/\//.test(w.url)) return send(res, 400, { MESSAGE: "A valid event and url are required" });
-    const hook: Hook = { id: nextHook++, project: Number(projectHooks[1]), event: w.event, url: w.url, token: w.version === "2" ? (w.token ?? "") : "", status: "ACTIVE", dropped: 0 };
+    if (!w.event || !w.url || !/^https?:\/\//.test(w.url))
+      return send(res, 400, { MESSAGE: "A valid event and url are required" });
+    const hook: Hook = {
+      id: nextHook++,
+      project: Number(projectHooks[1]),
+      event: w.event,
+      url: w.url,
+      token: w.version === "2" ? (w.token ?? "") : "",
+      status: "ACTIVE",
+      dropped: 0,
+    };
     hooks.set(hook.id, hook);
     return send(res, 200, { id: String(hook.id), STATUS: "OK" });
   }
@@ -217,7 +239,11 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   if (hook) {
     const found = hooks.get(Number(hook[1]));
     if (!found) return send(res, 404, { MESSAGE: "Webhook not found" });
-    if (method === "GET" && !hook[2]) return send(res, 200, { webhook: { id: String(found.id), event: found.event, status: found.status, url: found.url, validated: "1" }, STATUS: "OK" });
+    if (method === "GET" && !hook[2])
+      return send(res, 200, {
+        webhook: { id: String(found.id), event: found.event, status: found.status, url: found.url, validated: "1" },
+        STATUS: "OK",
+      });
     if (method === "PUT" && hook[2]) {
       found.status = "ACTIVE";
       found.dropped = 0;
@@ -244,13 +270,23 @@ async function token(req: IncomingMessage, res: ServerResponse) {
   if (b.client_secret !== CLIENT_SECRET) return send(res, 401, { errors: ["client_secret is invalid"] });
   const asked = codes.get(b.code ?? "");
   codes.delete(b.code ?? "");
-  if (!asked) return send(res, 401, { message: "The token provided is invalid or has expired", status: "Invalid Token" });
-  if (asked !== b.redirect_uri) return send(res, 401, { errors: ["provided redirect_uri does not match the one in token"] });
+  if (!asked)
+    return send(res, 401, { message: "The token provided is invalid or has expired", status: "Invalid Token" });
+  if (asked !== b.redirect_uri)
+    return send(res, 401, { errors: ["provided redirect_uri does not match the one in token"] });
   const access = `fake-tw-${randomBytes(16).toString("hex")}`;
   tokens.add(access);
   return send(res, 200, {
     access_token: access,
-    installation: { apiEndPoint: `${ORIGIN}/`, company: { id: 1, logo: "", name: INSTALLATION.company }, id: INSTALLATION.id, logo: "", name: INSTALLATION.name, region: "US", url: `${ORIGIN}/` },
+    installation: {
+      apiEndPoint: `${ORIGIN}/`,
+      company: { id: 1, logo: "", name: INSTALLATION.company },
+      id: INSTALLATION.id,
+      logo: "",
+      name: INSTALLATION.name,
+      region: "US",
+      url: `${ORIGIN}/`,
+    },
     status: "ok",
   });
 }
@@ -302,7 +338,15 @@ async function deliver(hook: Hook, task: Task) {
 }
 
 function taskJson(t: Task) {
-  return { id: t.id, name: t.name, description: t.description, descriptionContentType: "HTML", status: t.status, tasklistId: t.list, completedAt: t.status === "completed" ? new Date().toISOString() : null };
+  return {
+    id: t.id,
+    name: t.name,
+    description: t.description,
+    descriptionContentType: "HTML",
+    status: t.status,
+    tasklistId: t.list,
+    completedAt: t.status === "completed" ? new Date().toISOString() : null,
+  };
 }
 
 // Pages
@@ -310,8 +354,15 @@ function taskJson(t: Task) {
 function login(url: URL): string {
   const redirectUri = url.searchParams.get("redirect_uri") ?? "";
   const state = url.searchParams.get("state") ?? "";
-  const problems = [url.searchParams.get("client_id") !== CLIENT_ID && "unknown client_id", !/^https?:\/\//.test(redirectUri) && "invalid redirect_uri"].filter(Boolean);
-  if (problems.length > 0) return shell("Something went wrong", `<div class="consent"><h1>Something went wrong</h1><p>${esc(problems.join(", "))}</p></div>`);
+  const problems = [
+    url.searchParams.get("client_id") !== CLIENT_ID && "unknown client_id",
+    !/^https?:\/\//.test(redirectUri) && "invalid redirect_uri",
+  ].filter(Boolean);
+  if (problems.length > 0)
+    return shell(
+      "Something went wrong",
+      `<div class="consent"><h1>Something went wrong</h1><p>${esc(problems.join(", "))}</p></div>`,
+    );
   const code = randomBytes(12).toString("hex");
   codes.set(code, redirectUri);
   const back = (params: Record<string, string>) => {
@@ -319,7 +370,9 @@ function login(url: URL): string {
     for (const [k, v] of Object.entries({ ...params, ...(state && { state }) })) to.searchParams.set(k, v);
     return esc(to.toString());
   };
-  return shell("Log in", `
+  return shell(
+    "Log in",
+    `
     <div class="consent">
       <h1>Tellfix would like to access your Teamwork.com account</h1>
       <p>Signed in as ${esc(`${USER.firstName} ${USER.lastName}`)} on the site ${esc(INSTALLATION.company)} (${esc(ORIGIN)}).</p>
@@ -327,13 +380,16 @@ function login(url: URL): string {
         <a class="button plain" href="${back({ error: "access_denied" })}">Cancel</a>
         <a class="button" href="${back({ code })}">Authorize</a>
       </div>
-    </div>`);
+    </div>`,
+  );
 }
 
 function appsPage(): string {
   const connected = tokens.size > 0;
   const all = [...hooks.values()];
-  return shell("Apps", `
+  return shell(
+    "Apps",
+    `
     <div class="consent">
       <h1>Tellfix</h1>
       <p>${connected ? "Has access to your Teamwork.com site." : "Not connected."}</p>
@@ -341,14 +397,20 @@ function appsPage(): string {
       <p>Webhooks: ${all.filter((h) => h.status === "ACTIVE").length} active, ${all.filter((h) => h.status !== "ACTIVE").length} inactive</p>
       ${all.length > 0 ? `<form method="post" action="/apps/webhooks-off"><button class="button" type="submit">Turn off webhooks</button></form>` : ""}
       <ul>${all.map((h) => `<li>${esc(h.event)}${h.token ? " (signed)" : ""}</li>`).join("")}</ul>
-    </div>`);
+    </div>`,
+  );
 }
 
 function listView(list: List): string {
   const rows = tasks
     .filter((t) => t.list === list.id)
-    .map((t) => `<a class="row" href="/app/tasks/${t.id}"><span class="pill">${esc(t.status)}</span> ${esc(t.name)}</a>`);
-  return shell(list.name, `<h1>${esc(list.name)}</h1><section>${rows.join("") || `<p class="empty">No tasks</p>`}</section><p><a href="/apps">Apps</a></p>`);
+    .map(
+      (t) => `<a class="row" href="/app/tasks/${t.id}"><span class="pill">${esc(t.status)}</span> ${esc(t.name)}</a>`,
+    );
+  return shell(
+    list.name,
+    `<h1>${esc(list.name)}</h1><section>${rows.join("") || `<p class="empty">No tasks</p>`}</section><p><a href="/apps">Apps</a></p>`,
+  );
 }
 
 function taskView(t: Task): string {
@@ -356,11 +418,18 @@ function taskView(t: Task): string {
   const attached = files
     .map((f, i) => ({ ...f, i }))
     .filter((f) => f.task === t.id)
-    .map((f) => `<figure><img alt="${esc(f.name)}" src="/files/${f.i}"><figcaption>${esc(f.name)}</figcaption></figure>`)
+    .map(
+      (f) => `<figure><img alt="${esc(f.name)}" src="/files/${f.i}"><figcaption>${esc(f.name)}</figcaption></figure>`,
+    )
     .join("");
-  const action = t.status === "completed" ? `<button class="button plain" name="action" value="reopen">Reopen task</button>` : `<button class="button" name="action" value="complete">Complete task</button>`;
+  const action =
+    t.status === "completed"
+      ? `<button class="button plain" name="action" value="reopen">Reopen task</button>`
+      : `<button class="button" name="action" value="complete">Complete task</button>`;
   // The description is what the backend sent (it escaped every value).
-  return shell(t.name, `
+  return shell(
+    t.name,
+    `
     <div class="crumbs"><a href="/app/tasklists/${list?.id}">← ${esc(list?.name ?? "")}</a></div>
     <div class="grid">
       <main><h1>${esc(t.name)}</h1><div class="rich">${t.description}</div><h3>Files</h3><div data-testid="files">${attached || "<p>None</p>"}</div></main>
@@ -368,7 +437,8 @@ function taskView(t: Task): string {
         <dl><dt>List</dt><dd data-testid="tasklist">${esc(list?.name ?? "")}</dd><dt>Status</dt><dd data-testid="status">${esc(t.status)}</dd></dl>
         <form method="post" action="/app/tasks/${t.id}">${action}</form>
       </aside>
-    </div>`);
+    </div>`,
+  );
 }
 
 function shell(title: string, content: string): string {
@@ -389,5 +459,7 @@ function shell(title: string, content: string): string {
 }
 
 server.listen(PORT, () => {
-  console.log(`[fake-teamwork] Teamwork.com stand-in on ${ORIGIN} (site "${INSTALLATION.company}", client id "${CLIENT_ID}"${FREE_PLAN ? ", free plan: no webhooks" : ""})`);
+  console.log(
+    `[fake-teamwork] Teamwork.com stand-in on ${ORIGIN} (site "${INSTALLATION.company}", client id "${CLIENT_ID}"${FREE_PLAN ? ", free plan: no webhooks" : ""})`,
+  );
 });

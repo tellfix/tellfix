@@ -13,13 +13,7 @@ import { DismissContext, type DismissLayer, type DismissRegistry } from "./use-d
  * taken in the capture phase, before the page's handlers can act on it or
  * stop it.
  */
-export function DismissLayerProvider({
-  hostEl,
-  children,
-}: {
-  hostEl?: HTMLElement | null;
-  children: ReactNode;
-}) {
+export function DismissLayerProvider({ hostEl, children }: { hostEl?: HTMLElement | null; children: ReactNode }) {
   const layersRef = useRef<DismissLayer[]>([]);
 
   const registry = useMemo<DismissRegistry>(

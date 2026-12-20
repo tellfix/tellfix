@@ -145,7 +145,11 @@ export function nextPage(link: string | null): string | null {
 
 /** Basecamp's own message when it gives one. A revoked token is a 401. */
 export function basecampErrorMessage(status: number, body: unknown): string {
-  const own = isRecord(body) ? (str(body.error) ?? str(body.message)) : typeof body === "string" && !body.trimStart().startsWith("<") ? body.trim() : undefined;
+  const own = isRecord(body)
+    ? (str(body.error) ?? str(body.message))
+    : typeof body === "string" && !body.trimStart().startsWith("<")
+      ? body.trim()
+      : undefined;
   if (own && own.length <= 300) return status === 401 ? `Basecamp rejected the token (${own})` : own;
   if (status === 401) return "Basecamp rejected the token";
   if (status === 403) return "The connected Basecamp person can't do this";

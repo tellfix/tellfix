@@ -10,7 +10,14 @@
 export { createTellfix, type Tellfix, type TellfixOptions } from "./tellfix.ts";
 export type { BeforeSend, Draft, DraftOptions, DraftState, Recording, SubmitInput } from "./draft.ts";
 export type { PrivacyOptions } from "./privacy.ts";
-export { RateLimitedError, SHOW_WIDGET, tellfixTransport, type Report, type SubmitResult, type Transport } from "./transport.ts";
+export {
+  RateLimitedError,
+  SHOW_WIDGET,
+  tellfixTransport,
+  type Report,
+  type SubmitResult,
+  type Transport,
+} from "./transport.ts";
 export { REVIEW_LINK_PARAM } from "./review.ts";
 export type { FixedReports } from "./fixed.ts";
 export { createAnnotations, type Annotations } from "./annotate.ts";

@@ -137,7 +137,13 @@ function ConnectionForm({
           setConfirmAction(null);
         }}
         selectLabel="Intercom workspace"
-        status={<DestinationStatusBadge errorLabel={rejected ? "Needs reconnecting" : null} active={Boolean(saved)} enabled={saved?.enabled} />}
+        status={
+          <DestinationStatusBadge
+            errorLabel={rejected ? "Needs reconnecting" : null}
+            active={Boolean(saved)}
+            enabled={saved?.enabled}
+          />
+        }
         addLabel="Add account"
         showAdd={false}
         busy={busy}
@@ -176,8 +182,8 @@ function ConnectionForm({
         {rejected ? (
           <div className="space-y-3">
             <p className="text-sm text-error">
-              Intercom no longer accepts Tellfix for {connection.label}: the app was uninstalled. Reports aren't being sent.
-              Connect Intercom again; the team you picked stays as it is.
+              Intercom no longer accepts Tellfix for {connection.label}: the app was uninstalled. Reports aren't being
+              sent. Connect Intercom again; the team you picked stays as it is.
             </p>
             <div className="flex justify-end">
               <Button type="button" variant="outline" size="sm" disabled={busy || connecting} onClick={reconnect}>
@@ -279,15 +285,18 @@ function ConversationSettings({
           value={inbox}
           disabled={busy}
           className={selectClass}
-          options={[{ value: NO_TEAM, label: "Nobody (unassigned)" }, ...teams.data.map((t) => ({ value: t.id, label: t.name }))]}
+          options={[
+            { value: NO_TEAM, label: "Nobody (unassigned)" },
+            ...teams.data.map((t) => ({ value: t.id, label: t.name })),
+          ]}
           onValueChange={setInboxId}
         />
       </label>
       <p className="pt-1 text-xs text-muted">
-        Each conversation starts from a new lead with the sender's name and what they wrote; the page, console errors and
-        screenshot follow as an internal note{saved ? ` from ${saved.admin.name}` : ""}. Tellfix can't prove who sent a
-        report, so it never files one as a contact you already have, and the lead gets the sender's email (so Intercom
-        emails them) only while this project sends reporter emails, under General → Notifications.
+        Each conversation starts from a new lead with the sender's name and what they wrote; the page, console errors
+        and screenshot follow as an internal note{saved ? ` from ${saved.admin.name}` : ""}. Tellfix can't prove who
+        sent a report, so it never files one as a contact you already have, and the lead gets the sender's email (so
+        Intercom emails them) only while this project sends reporter emails, under General → Notifications.
       </p>
 
       <div className="pt-3">
@@ -342,7 +351,13 @@ function ConversationSettings({
         </div>
       )}
       {error && <p className="text-xs text-error">{error}</p>}
-      <TestReportLink sent={sent} draftKey={draftKey} prefix="Test report created:" linkText="see the conversation in Intercom" suffix=". It's safe to close." />
+      <TestReportLink
+        sent={sent}
+        draftKey={draftKey}
+        prefix="Test report created:"
+        linkText="see the conversation in Intercom"
+        suffix=". It's safe to close."
+      />
     </form>
   );
 }

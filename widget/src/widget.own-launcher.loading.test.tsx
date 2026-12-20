@@ -18,8 +18,7 @@ vi.mock("./widget-ui.tsx", () => {
 
 const transport: Transport = { send: async () => ({ id: "r1" }) };
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
-const rootEl = () =>
-  document.getElementById("tellfix-widget")?.shadowRoot?.querySelector(".bb-root") ?? null;
+const rootEl = () => document.getElementById("tellfix-widget")?.shadowRoot?.querySelector(".bb-root") ?? null;
 
 function MyLauncher({ onClick }: { onClick: () => void }) {
   return (

@@ -1,11 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { CaptureLoader } from "./loader.ts";
 import { EDITABLE } from "./privacy.ts";
-import {
-  micOffsetMs,
-  startSessionRecording as startWith,
-  type SessionRecordingOptions,
-} from "./session.ts";
+import { micOffsetMs, startSessionRecording as startWith, type SessionRecordingOptions } from "./session.ts";
 
 const stopRecorder = vi.fn();
 const record = vi.fn(() => stopRecorder);
@@ -13,12 +9,13 @@ const record = vi.fn(() => stopRecorder);
 let recorderGate: Promise<void> = Promise.resolve();
 const loader: CaptureLoader = {
   recorder: () =>
-    recorderGate.then(() => ({ record: record as unknown as Awaited<ReturnType<CaptureLoader["recorder"]>>["record"] })),
+    recorderGate.then(() => ({
+      record: record as unknown as Awaited<ReturnType<CaptureLoader["recorder"]>>["record"],
+    })),
   rasteriser: () => Promise.reject(new Error("not in these tests")),
 };
 /** Every recording here gets rrweb from the stub above. */
-const startSessionRecording = (options: SessionRecordingOptions = {}) =>
-  startWith({ loader, ...options });
+const startSessionRecording = (options: SessionRecordingOptions = {}) => startWith({ loader, ...options });
 
 const startAudio = vi.hoisted(() => vi.fn());
 /** Set to make the mic's stop() never settle or return a 0-byte clip. */

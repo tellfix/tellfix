@@ -55,9 +55,7 @@ describe("widget.js lazy app loading and API queuing", () => {
     // Floating launcher is rendered inside the Shadow DOM without loading widget-app.js.
     const host = document.getElementById("tellfix-widget");
     expect(host).not.toBeNull();
-    const launcher = host?.shadowRoot?.querySelector<HTMLButtonElement>(
-      'button[aria-label="Send feedback"]',
-    );
+    const launcher = host?.shadowRoot?.querySelector<HTMLButtonElement>('button[aria-label="Send feedback"]');
     expect(launcher).not.toBeNull();
     expect(state.loadCalls).toBe(0);
     expect(mount).not.toHaveBeenCalled();
@@ -76,9 +74,7 @@ describe("widget.js lazy app loading and API queuing", () => {
 
     // Vanilla launcher remains intact and clickable after failure.
     expect(mount).not.toHaveBeenCalled();
-    expect(
-      host?.shadowRoot?.querySelector('button[aria-label="Send feedback"]'),
-    ).not.toBeNull();
+    expect(host?.shadowRoot?.querySelector('button[aria-label="Send feedback"]')).not.toBeNull();
 
     // Retry with start("feature"), then supersede with start("screenshot") while in flight.
     window.Tellfix.start("feature");
@@ -101,9 +97,7 @@ describe("widget.js lazy app loading and API queuing", () => {
     expect(options.sentry).toBe(false);
     expect(options.shortcuts).toBe(true);
     expect((options.consoleErrors as ErrorLog).snapshot()).toContain("pre-open crash");
-    expect((options.trail as Trail).snapshot().console?.map((m) => m.text)).toContain(
-      "pre-open crash",
-    );
+    expect((options.trail as Trail).snapshot().console?.map((m) => m.text)).toContain("pre-open crash");
     expect(handle.start).toHaveBeenCalledWith("screenshot");
     expect(handle.open).not.toHaveBeenCalled();
 

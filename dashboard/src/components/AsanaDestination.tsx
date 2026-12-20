@@ -137,7 +137,13 @@ function ConnectionForm({
           setConfirmAction(null);
         }}
         selectLabel="Asana account"
-        status={<DestinationStatusBadge errorLabel={rejected ? "Needs reconnecting" : null} active={Boolean(saved)} enabled={saved?.enabled} />}
+        status={
+          <DestinationStatusBadge
+            errorLabel={rejected ? "Needs reconnecting" : null}
+            active={Boolean(saved)}
+            enabled={saved?.enabled}
+          />
+        }
         addLabel="Add account"
         showAdd={false}
         busy={busy}
@@ -176,8 +182,8 @@ function ConnectionForm({
         {rejected ? (
           <div className="space-y-3">
             <p className="text-sm text-error">
-              Asana no longer accepts Tellfix for {connection.label}: its access was revoked or has lapsed. Reports aren't
-              being sent. Connect Asana again; the project and sections you picked stay as they are.
+              Asana no longer accepts Tellfix for {connection.label}: its access was revoked or has lapsed. Reports
+              aren't being sent. Connect Asana again; the project and sections you picked stay as they are.
             </p>
             <div className="flex justify-end">
               <Button type="button" variant="outline" size="sm" disabled={busy || connecting} onClick={onConnect}>
@@ -238,7 +244,9 @@ function TaskSettings({
   const [asanaProjectId, setAsanaProjectId] = useState(saved?.project.id ?? "");
   const [sectionId, setSectionId] = useState(saved?.section?.id ?? NO_SECTION);
   // Null until someone picks: then the saved one, else a section for feature requests.
-  const [featureSectionId, setFeatureSectionId] = useState<string | null>(saved ? (saved.featureSection?.id ?? NO_SECTION) : null);
+  const [featureSectionId, setFeatureSectionId] = useState<string | null>(
+    saved ? (saved.featureSection?.id ?? NO_SECTION) : null,
+  );
   const [syncStatus, setSyncStatus] = useState(syncsStatus(saved));
   const { busy, error, run } = useDestinationAction({ pending, setPending });
   // The test report, with the form as it stood when sent: once the form is
@@ -248,9 +256,15 @@ function TaskSettings({
   const workspaces = usePick(useCallback(() => api.asanaWorkspaces(conn), [conn]));
   // Only one workspace: nothing to choose.
   const workspace = workspaceId || (workspaces.data?.length === 1 ? (workspaces.data[0]?.id ?? "") : "");
-  const projects = usePick(useCallback(() => api.asanaProjects(conn, workspace), [conn, workspace]), !!workspace);
+  const projects = usePick(
+    useCallback(() => api.asanaProjects(conn, workspace), [conn, workspace]),
+    !!workspace,
+  );
   const project = projects.data?.some((p) => p.id === asanaProjectId) ? asanaProjectId : "";
-  const sections = usePick(useCallback(() => api.asanaSections(conn, project), [conn, project]), !!project);
+  const sections = usePick(
+    useCallback(() => api.asanaSections(conn, project), [conn, project]),
+    !!project,
+  );
 
   // Asana turned the token down just now: the card has more to say about
   // that than these lists do.
@@ -295,7 +309,9 @@ function TaskSettings({
   if (workspaces.error) return <p className="text-xs text-error">{workspaces.error}</p>;
   if (!workspaces.data) return <Loading />;
   if (workspaces.data.length === 0) {
-    return <p className="text-sm text-muted">This Asana account is in no workspace. Join one in Asana, then come back.</p>;
+    return (
+      <p className="text-sm text-muted">This Asana account is in no workspace. Join one in Asana, then come back.</p>
+    );
   }
 
   return (
@@ -332,7 +348,11 @@ function TaskSettings({
             disabled={busy || !projects.data}
             className={selectClass}
             placeholder={
-              workspace ? (projects.data?.length === 0 ? "This workspace has no projects" : "Choose a project…") : "Pick a workspace first"
+              workspace
+                ? projects.data?.length === 0
+                  ? "This workspace has no projects"
+                  : "Choose a project…"
+                : "Pick a workspace first"
             }
             options={(projects.data ?? []).map((p) => ({ value: p.id, label: p.name }))}
             onValueChange={(id) => {
@@ -349,7 +369,10 @@ function TaskSettings({
             value={section}
             disabled={busy || !sections.data}
             className={selectClass}
-            options={[{ value: NO_SECTION, label: "The project's first section" }, ...options.map((s) => ({ value: s.id, label: s.name }))]}
+            options={[
+              { value: NO_SECTION, label: "The project's first section" },
+              ...options.map((s) => ({ value: s.id, label: s.name })),
+            ]}
             onValueChange={setSectionId}
           />
         </label>
@@ -360,7 +383,10 @@ function TaskSettings({
             value={featureSection}
             disabled={busy || !sections.data}
             className={selectClass}
-            options={[{ value: NO_SECTION, label: "Where bugs go" }, ...options.map((s) => ({ value: s.id, label: s.name }))]}
+            options={[
+              { value: NO_SECTION, label: "Where bugs go" },
+              ...options.map((s) => ({ value: s.id, label: s.name })),
+            ]}
             onValueChange={setFeatureSectionId}
           />
         </label>
@@ -425,7 +451,13 @@ function TaskSettings({
         </div>
       )}
       {(error ?? loadError) && <p className="text-xs text-error">{error ?? loadError}</p>}
-      <TestReportLink sent={sent} draftKey={draftKey} prefix="Test report created:" linkText="see the task in Asana" suffix=". It's safe to delete." />
+      <TestReportLink
+        sent={sent}
+        draftKey={draftKey}
+        prefix="Test report created:"
+        linkText="see the task in Asana"
+        suffix=". It's safe to delete."
+      />
     </form>
   );
 }

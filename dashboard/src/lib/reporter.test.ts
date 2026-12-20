@@ -1,13 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  cleanIdentity,
-  fieldHref,
-  hasReporter,
-  highlightLine,
-  initials,
-  reporterSummary,
-} from "./reporter.ts";
+import { cleanIdentity, fieldHref, hasReporter, highlightLine, initials, reporterSummary } from "./reporter.ts";
 
 const fields = [
   { label: "Clinic", value: "Acme Vet", highlight: true },

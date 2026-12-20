@@ -35,10 +35,7 @@ export function unsubscribeUrl(
 
 /** Verifies a signed unsubscribe token and returns `{ projectId, email }`, or
  *  null when the token is invalid or tampered with. */
-export function verifyUnsubscribeToken(
-  token: string,
-  secret: string,
-): { projectId: string; email: string } | null {
+export function verifyUnsubscribeToken(token: string, secret: string): { projectId: string; email: string } | null {
   const verified = verify(token, secret);
   if (!verified || !verified.startsWith(UNSUB_PREFIX)) return null;
   try {

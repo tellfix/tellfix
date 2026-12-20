@@ -192,7 +192,15 @@ describe("a webhook whose status events keep failing", () => {
     await sendFeatureStatusEvent(
       deps,
       "under_review",
-      { id: crypto.randomUUID(), projectId, title: "CSV export", status: "planned", requestCount: 0, createdAt: now, updatedAt: now },
+      {
+        id: crypto.randomUUID(),
+        projectId,
+        title: "CSV export",
+        status: "planned",
+        requestCount: 0,
+        createdAt: now,
+        updatedAt: now,
+      },
       nobody,
     );
   }

@@ -62,7 +62,15 @@ export interface FakeHook {
  * to sign in as someone else); `failDeletes`, webhook ids it won't delete;
  * `failHookEvents`, events it won't make a webhook for.
  */
-export function fakeTeamwork(opts: { host?: string; site?: string; rejectAll?: boolean; failWebhooks?: boolean | number; failUploads?: boolean } = {}) {
+export function fakeTeamwork(
+  opts: {
+    host?: string;
+    site?: string;
+    rejectAll?: boolean;
+    failWebhooks?: boolean | number;
+    failUploads?: boolean;
+  } = {},
+) {
   const host = opts.host ?? "acme.teamwork.com";
   const calls: TeamworkCall[] = [];
   const tasks = new Map<string, FakeTask>();
@@ -81,30 +89,45 @@ export function fakeTeamwork(opts: { host?: string; site?: string; rejectAll?: b
   const realFetch = globalThis.fetch;
   vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : String(input));
-    if (url.host !== "www.teamwork.com" && url.host !== host && url.host !== "tw-bucket.s3.amazonaws.com") return realFetch(input, init);
+    if (url.host !== "www.teamwork.com" && url.host !== host && url.host !== "tw-bucket.s3.amazonaws.com")
+      return realFetch(input, init);
     const method = init?.method ?? "GET";
     const headers = new Headers(init?.headers);
     const raw = init?.body;
-    const body = raw instanceof Uint8Array ? { bytes: raw.byteLength } : typeof raw === "string" ? (JSON.parse(raw) as unknown) : undefined;
+    const body =
+      raw instanceof Uint8Array
+        ? { bytes: raw.byteLength }
+        : typeof raw === "string"
+          ? (JSON.parse(raw) as unknown)
+          : undefined;
     calls.push({ method, host: url.host, path: url.pathname + url.search, body, headers });
-    if (control.holdReads && method === "GET" && /^\/projects\/api\/v3\/tasks\/\d+\.json$/.test(url.pathname)) await control.holdReads;
+    if (control.holdReads && method === "GET" && /^\/projects\/api\/v3\/tasks\/\d+\.json$/.test(url.pathname))
+      await control.holdReads;
     const reply =
       url.host === "www.teamwork.com"
         ? token(method, url.pathname, body as Record<string, string>)
         : url.host === "tw-bucket.s3.amazonaws.com"
           ? upload(method, url, body as { bytes: number }, headers)
           : api(method, url, body as Record<string, unknown> | undefined, headers);
-    return new Response(reply.body === undefined ? null : JSON.stringify(reply.body), { status: reply.status, headers: { "content-type": "application/json" } });
+    return new Response(reply.body === undefined ? null : JSON.stringify(reply.body), {
+      status: reply.status,
+      headers: { "content-type": "application/json" },
+    });
   });
 
   function token(method: string, path: string, b: Record<string, string>): Reply {
     if (method !== "POST" || path !== "/launchpad/v1/token.json") return { status: 404 };
     if (b.client_id !== testEnv.TEAMWORK_CLIENT_ID) return { status: 401, body: { errors: ["client_id is invalid"] } };
-    if (b.client_secret !== testEnv.TEAMWORK_CLIENT_SECRET) return { status: 401, body: { errors: ["client_secret is invalid"] } };
+    if (b.client_secret !== testEnv.TEAMWORK_CLIENT_SECRET)
+      return { status: 401, body: { errors: ["client_secret is invalid"] } };
     if (b.redirect_uri !== `${testEnv.PUBLIC_API_URL}/api/integrations/teamwork/callback`) {
       return { status: 401, body: { errors: ["provided redirect_uri does not match the one in token"] } };
     }
-    if (b.code !== "good-code") return { status: 401, body: { message: "The token provided is invalid or has expired", status: "Invalid Token" } };
+    if (b.code !== "good-code")
+      return {
+        status: 401,
+        body: { message: "The token provided is invalid or has expired", status: "Invalid Token" },
+      };
     state.issued++;
     const access = `tw-token-${state.issued}`;
     state.tokens.add(access);
@@ -136,19 +159,36 @@ export function fakeTeamwork(opts: { host?: string; site?: string; rejectAll?: b
     return { status: 200 };
   }
 
-  const v3err = (status: number, detail: string): Reply => ({ status, body: { errors: [{ id: "", code: "", title: detail, detail }] } });
-  const taskJson = (t: FakeTask) => ({ id: Number(t.id), name: t.name, status: t.status, tasklistId: Number(t.tasklist), completedAt: t.status === "completed" ? "2026-12-16T10:00:00Z" : null });
+  const v3err = (status: number, detail: string): Reply => ({
+    status,
+    body: { errors: [{ id: "", code: "", title: detail, detail }] },
+  });
+  const taskJson = (t: FakeTask) => ({
+    id: Number(t.id),
+    name: t.name,
+    status: t.status,
+    tasklistId: Number(t.tasklist),
+    completedAt: t.status === "completed" ? "2026-12-16T10:00:00Z" : null,
+  });
   const hookJson = (h: FakeHook) => ({ id: h.id, event: h.event, status: h.status, url: h.url, validated: "1" });
 
   function api(method: string, url: URL, body: Record<string, unknown> | undefined, headers: Headers): Reply {
     const auth = headers.get("authorization") ?? "";
-    if (opts.rejectAll || !auth.startsWith("Bearer ") || !state.tokens.has(auth.slice(7))) return { status: 401, body: { MESSAGE: "Invalid token" } };
+    if (opts.rejectAll || !auth.startsWith("Bearer ") || !state.tokens.has(auth.slice(7)))
+      return { status: 401, body: { MESSAGE: "Invalid token" } };
     const p = url.pathname;
-    if (method === "GET" && p === "/projects/api/v3/me.json") return { status: 200, body: { person: { ...who.user, email: "ada@fabrikam.example" } } };
+    if (method === "GET" && p === "/projects/api/v3/me.json")
+      return { status: 200, body: { person: { ...who.user, email: "ada@fabrikam.example" } } };
     if (method === "GET" && p === "/projects/api/v3/projects.json") {
       return {
         status: 200,
-        body: { projects: [{ id: 101, name: "Website", status: "active" }, { id: 102, name: "Old", status: "inactive" }], meta: { page: { pageOffset: 0, pageSize: 500, hasMore: false } } },
+        body: {
+          projects: [
+            { id: 101, name: "Website", status: "active" },
+            { id: 102, name: "Old", status: "inactive" },
+          ],
+          meta: { page: { pageOffset: 0, pageSize: 500, hasMore: false } },
+        },
       };
     }
     const lists = /^\/projects\/api\/v3\/projects\/(\d+)\/tasklists\.json$/.exec(p);
@@ -171,7 +211,14 @@ export function fakeTeamwork(opts: { host?: string; site?: string; rejectAll?: b
       if (!Object.values(TW_LISTS).includes(create[1]!)) return v3err(404, "Task list not found");
       const t = (body?.task ?? {}) as Record<string, string>;
       if (!t.name) return v3err(400, "name is required");
-      const task: FakeTask = { id: String(nextTask++), tasklist: create[1]!, name: t.name, description: t.description ?? "", descriptionContentType: t.descriptionContentType, status: "new" };
+      const task: FakeTask = {
+        id: String(nextTask++),
+        tasklist: create[1]!,
+        name: t.name,
+        description: t.description ?? "",
+        descriptionContentType: t.descriptionContentType,
+        status: "new",
+      };
       tasks.set(task.id, task);
       return { status: 201, body: { task: taskJson(task) } };
     }
@@ -192,30 +239,46 @@ export function fakeTeamwork(opts: { host?: string; site?: string; rejectAll?: b
       const name = url.searchParams.get("fileName") ?? "";
       const ref = `tf_${String(nextRef++).padStart(6, "0")}`;
       uploads.set(ref, { name });
-      return { status: 200, body: { ref, url: `https://tw-bucket.s3.amazonaws.com/${ref}?X-Amz-Expires=600&X-Amz-Signature=abc` } };
+      return {
+        status: 200,
+        body: { ref, url: `https://tw-bucket.s3.amazonaws.com/${ref}?X-Amz-Expires=600&X-Amz-Signature=abc` },
+      };
     }
     const files = /^\/tasks\/(\d+)\/files\.json$/.exec(p);
     if (method === "POST" && files) {
       if (!tasks.has(files[1]!)) return { status: 404, body: { MESSAGE: "Task not found" } };
       // A comma-separated string, as Teamwork's v1 takes lists.
       const listed = (body?.task as { pendingFileAttachments?: unknown } | undefined)?.pendingFileAttachments;
-      if (listed !== undefined && typeof listed !== "string") return { status: 400, body: { MESSAGE: "pendingFileAttachments must be a string" } };
+      if (listed !== undefined && typeof listed !== "string")
+        return { status: 400, body: { MESSAGE: "pendingFileAttachments must be a string" } };
       const refs = (listed ?? "").split(",").filter(Boolean);
       for (const ref of refs) {
         const up = uploads.get(ref);
         if (!up || up.bytes === undefined) return { status: 400, body: { MESSAGE: `Pending file ${ref} not found` } };
         attachments.push({ task: files[1]!, ref, name: up.name, bytes: up.bytes });
       }
-      return { status: 201, body: { affectedTaskIds: files[1], assignedFileIds: refs.map((_, i) => String(i + 1)), STATUS: "OK" } };
+      return {
+        status: 201,
+        body: { affectedTaskIds: files[1], assignedFileIds: refs.map((_, i) => String(i + 1)), STATUS: "OK" },
+      };
     }
     const projectHooks = /^\/projects\/(\d+)\/webhooks$/.exec(p);
     if (method === "POST" && projectHooks) {
-      if (typeof opts.failWebhooks === "number") return { status: opts.failWebhooks, body: { MESSAGE: "Service unavailable" } };
+      if (typeof opts.failWebhooks === "number")
+        return { status: opts.failWebhooks, body: { MESSAGE: "Service unavailable" } };
       if (opts.failWebhooks) return { status: 403, body: { MESSAGE: "Webhooks are not enabled for this site" } };
       const w = (body?.webhook ?? {}) as Record<string, string>;
       if (!w.event || !w.url) return { status: 400, body: { MESSAGE: "event and url are required" } };
       if (failHookEvents.has(w.event)) return { status: 400, body: { MESSAGE: `Can't add a webhook for ${w.event}` } };
-      const hook: FakeHook = { id: String(nextHook++), project: projectHooks[1]!, event: w.event, url: w.url, token: w.token ?? "", version: w.version ?? "1", status: "ACTIVE" };
+      const hook: FakeHook = {
+        id: String(nextHook++),
+        project: projectHooks[1]!,
+        event: w.event,
+        url: w.url,
+        token: w.token ?? "",
+        version: w.version ?? "1",
+        status: "ACTIVE",
+      };
       hooks.set(hook.id, hook);
       return { status: 200, body: { id: hook.id, STATUS: "OK" } };
     }

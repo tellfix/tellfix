@@ -83,7 +83,11 @@ function must<T>(value: T | undefined, what: string): T {
   if (value === undefined) throw new Error(`fake Wrike: no ${what}`);
   return value;
 }
-const workflowOf = (folder: Folder) => must(WORKFLOWS.find((w) => w.id === folder.workflow), "workflow");
+const workflowOf = (folder: Folder) =>
+  must(
+    WORKFLOWS.find((w) => w.id === folder.workflow),
+    "workflow",
+  );
 
 interface Task {
   id: string;
@@ -184,20 +188,37 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   const auth = req.headers.authorization ?? "";
   const bearer = /^bearer /i.test(auth) ? auth.slice("bearer ".length) : "";
   const until = access.get(bearer);
-  if (until === undefined || until < Date.now()) return error(res, 401, "not_authorized", "Access token is unknown or invalid");
+  if (until === undefined || until < Date.now())
+    return error(res, 401, "not_authorized", "Access token is unknown or invalid");
   const a = p.slice("/api/v4".length);
   const raw = method === "GET" || method === "DELETE" ? Buffer.alloc(0) : await body(req);
   const isFile = req.headers["content-type"] === "application/octet-stream";
   const form = isFile ? new URLSearchParams() : new URLSearchParams(raw.toString("utf8"));
 
   if (method === "GET" && a === "/contacts" && url.searchParams.get("me") === "true") {
-    return data(res, "contacts", [{ ...USER, type: "Person", profiles: [{ accountId: ACCOUNT.id, email: "demo@wrike.test", role: "User", external: false, admin: true, owner: true }], me: true }]);
+    return data(res, "contacts", [
+      {
+        ...USER,
+        type: "Person",
+        profiles: [
+          { accountId: ACCOUNT.id, email: "demo@wrike.test", role: "User", external: false, admin: true, owner: true },
+        ],
+        me: true,
+      },
+    ]);
   }
   if (method === "GET" && a === "/account") return data(res, "accounts", [ACCOUNT]);
-  if (method === "GET" && a === "/spaces") return data(res, "spaces", [{ id: SPACE.id, title: SPACE.title, accessType: "Public", archived: false }]);
+  if (method === "GET" && a === "/spaces")
+    return data(res, "spaces", [{ id: SPACE.id, title: SPACE.title, accessType: "Public", archived: false }]);
   if (method === "GET" && a === `/spaces/${SPACE.id}/folders`) {
     return data(res, "folderTree", [
-      { id: SPACE.id, title: SPACE.title, scope: "WsFolder", space: true, childIds: FOLDERS.filter((f) => f.parent === SPACE.id).map((f) => f.id) },
+      {
+        id: SPACE.id,
+        title: SPACE.title,
+        scope: "WsFolder",
+        space: true,
+        childIds: FOLDERS.filter((f) => f.parent === SPACE.id).map((f) => f.id),
+      },
       ...FOLDERS.map((f) => ({
         id: f.id,
         title: f.title,
@@ -207,8 +228,10 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       })),
     ]);
   }
-  if (method === "GET" && a === "/workflows") return data(res, "workflows", WORKFLOWS.filter((w) => !w.space).map(workflowJson));
-  if (method === "GET" && a === `/spaces/${SPACE.id}/workflows`) return data(res, "workflows", WORKFLOWS.filter((w) => w.space).map(workflowJson));
+  if (method === "GET" && a === "/workflows")
+    return data(res, "workflows", WORKFLOWS.filter((w) => !w.space).map(workflowJson));
+  if (method === "GET" && a === `/spaces/${SPACE.id}/workflows`)
+    return data(res, "workflows", WORKFLOWS.filter((w) => w.space).map(workflowJson));
   const create = /^\/folders\/([A-Z0-9]+)\/tasks$/.exec(a);
   if (method === "POST" && create) {
     const folder = FOLDERS.find((f) => f.id === create[1]);
@@ -216,7 +239,14 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     const title = form.get("title");
     if (!title) return error(res, 400, "parameter_required", "Parameter 'title' is required");
     const first = must(workflowOf(folder).statuses[0], "status");
-    const task: Task = { id: newId("IEAFAKE1KQ"), n: 4000 + tasks.length + 1, folder: folder.id, title, description: form.get("description") ?? "", status: first.id };
+    const task: Task = {
+      id: newId("IEAFAKE1KQ"),
+      n: 4000 + tasks.length + 1,
+      folder: folder.id,
+      title,
+      description: form.get("description") ?? "",
+      status: first.id,
+    };
     tasks.unshift(task);
     return data(res, "tasks", [taskJson(task)]);
   }
@@ -232,7 +262,10 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     if (method === "PUT") {
       const custom = form.get("customStatus");
       const legacy = form.get("status");
-      const folder = must(FOLDERS.find((f) => f.id === task.folder), "folder");
+      const folder = must(
+        FOLDERS.find((f) => f.id === task.folder),
+        "folder",
+      );
       if (custom) {
         if (!statusOf(custom)) return error(res, 400, "invalid_parameter", "Parameter 'customStatus' value is invalid");
         setStatus(task, custom);
@@ -250,13 +283,27 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     if (!task) return error(res, 404, "resource_not_found", "Task not found");
     if (isFile && raw.length > 0) {
       const name = decodeURIComponent(String(req.headers["x-file-name"] ?? "file"));
-      const stored: StoredFile = { id: newId("IEAFAKE1IY"), task: task.id, name, contentType: name.endsWith(".png") ? "image/png" : "application/octet-stream", bytes: raw };
+      const stored: StoredFile = {
+        id: newId("IEAFAKE1IY"),
+        task: task.id,
+        name,
+        contentType: name.endsWith(".png") ? "image/png" : "application/octet-stream",
+        bytes: raw,
+      };
       files.push(stored);
-      return data(res, "attachments", [{ id: stored.id, name, contentType: stored.contentType, size: raw.length, taskId: task.id, type: "Wrike" }]);
+      return data(res, "attachments", [
+        { id: stored.id, name, contentType: stored.contentType, size: raw.length, taskId: task.id, type: "Wrike" },
+      ]);
     }
     const link = form.get("url");
     if (link) {
-      const stored: StoredFile = { id: newId("IEAFAKE1IY"), task: task.id, name: link.split("/").pop() ?? "file", contentType: "application/octet-stream", url: link };
+      const stored: StoredFile = {
+        id: newId("IEAFAKE1IY"),
+        task: task.id,
+        name: link.split("/").pop() ?? "file",
+        contentType: "application/octet-stream",
+        url: link,
+      };
       files.push(stored);
       return data(res, "attachments", [{ id: stored.id, name: stored.name, size: -1, taskId: task.id, type: "Wrike" }]);
     }
@@ -268,8 +315,10 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     if (!folder) return error(res, 404, "resource_not_found", "Folder not found");
     const hookUrl = form.get("hookUrl") ?? "";
     const secret = form.get("secret") ?? "";
-    if (!/^https?:\/\//.test(hookUrl)) return error(res, 400, "invalid_parameter", "Parameter 'hookUrl' value is invalid");
-    if (secret && !(await handshake(hookUrl, secret))) return error(res, 400, "invalid_request", "Webhook secret verification failed");
+    if (!/^https?:\/\//.test(hookUrl))
+      return error(res, 400, "invalid_parameter", "Parameter 'hookUrl' value is invalid");
+    if (secret && !(await handshake(hookUrl, secret)))
+      return error(res, 400, "invalid_request", "Webhook secret verification failed");
     const hook: Hook = { id: newId("IEAFAKE1JA"), folder: folder.id, hookUrl, secret, status: "Active", failures: 0 };
     hooks.set(hook.id, hook);
     return data(res, "webhooks", [hookJson(hook)]);
@@ -296,15 +345,18 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
  *  asked with) or a refresh token once, a new token pair out. */
 async function token(req: IncomingMessage, res: ServerResponse) {
   const b = Object.fromEntries(new URLSearchParams((await body(req)).toString("utf8")));
-  if (b.client_id !== CLIENT_ID || b.client_secret !== CLIENT_SECRET) return send(res, 401, { error: "invalid_client" });
+  if (b.client_id !== CLIENT_ID || b.client_secret !== CLIENT_SECRET)
+    return send(res, 401, { error: "invalid_client" });
   if (b.grant_type === "authorization_code") {
     const asked = codes.get(b.code ?? "");
     codes.delete(b.code ?? "");
-    if (!asked || asked !== b.redirect_uri) return send(res, 400, { error: "invalid_grant", error_description: "Authorization code is invalid" });
+    if (!asked || asked !== b.redirect_uri)
+      return send(res, 400, { error: "invalid_grant", error_description: "Authorization code is invalid" });
     return send(res, 200, issue());
   }
   if (b.grant_type === "refresh_token") {
-    if (!refreshes.delete(b.refresh_token ?? "")) return send(res, 400, { error: "invalid_grant", error_description: "Refresh token is invalid" });
+    if (!refreshes.delete(b.refresh_token ?? ""))
+      return send(res, 400, { error: "invalid_grant", error_description: "Refresh token is invalid" });
     return send(res, 200, issue());
   }
   return send(res, 400, { error: "unsupported_grant_type" });
@@ -315,7 +367,13 @@ function issue() {
   const refreshToken = `fake-wr-rt-${randomBytes(12).toString("hex")}`;
   access.set(accessToken, Date.now() + TOKEN_TTL * 1000);
   refreshes.add(refreshToken);
-  return { access_token: accessToken, refresh_token: refreshToken, token_type: "bearer", expires_in: String(TOKEN_TTL), host: HOST };
+  return {
+    access_token: accessToken,
+    refresh_token: refreshToken,
+    token_type: "bearer",
+    expires_in: String(TOKEN_TTL),
+    host: HOST,
+  };
 }
 
 const hmac = (secret: string, value: string | Buffer) => createHmac("sha256", secret).update(value).digest("hex");
@@ -327,7 +385,11 @@ async function handshake(hookUrl: string, secret: string): Promise<boolean> {
   try {
     const res = await fetch(hookUrl, {
       method: "POST",
-      headers: { "content-type": "application/json", "x-hook-secret": challenge, "x-hook-signature": hmac(secret, payload) },
+      headers: {
+        "content-type": "application/json",
+        "x-hook-secret": challenge,
+        "x-hook-signature": hmac(secret, payload),
+      },
       body: payload,
       redirect: "manual",
     });
@@ -369,7 +431,11 @@ async function deliver(hook: Hook, events: object[]) {
   try {
     const res = await fetch(hook.hookUrl, {
       method: "POST",
-      headers: { "content-type": "application/json", "x-hook-signature": hmac(hook.secret, payload), "idempotency-key": randomBytes(8).toString("hex") },
+      headers: {
+        "content-type": "application/json",
+        "x-hook-signature": hmac(hook.secret, payload),
+        "idempotency-key": randomBytes(8).toString("hex"),
+      },
       body: payload,
       redirect: "manual",
     });
@@ -384,7 +450,13 @@ async function deliver(hook: Hook, events: object[]) {
 }
 
 function workflowJson(w: (typeof WORKFLOWS)[number]) {
-  return { id: w.id, name: w.name, standard: !w.space, hidden: false, customStatuses: w.statuses.map((s) => ({ ...s, hidden: false, standardName: s.standard, color: "Blue" })) };
+  return {
+    id: w.id,
+    name: w.name,
+    standard: !w.space,
+    hidden: false,
+    customStatuses: w.statuses.map((s) => ({ ...s, hidden: false, standardName: s.standard, color: "Blue" })),
+  };
 }
 
 function taskJson(t: Task) {
@@ -402,7 +474,13 @@ function taskJson(t: Task) {
   };
 }
 
-const hookJson = (h: Hook) => ({ id: h.id, accountId: ACCOUNT.id, folderId: h.folder, hookUrl: h.hookUrl, status: h.status });
+const hookJson = (h: Hook) => ({
+  id: h.id,
+  accountId: ACCOUNT.id,
+  folderId: h.folder,
+  hookUrl: h.hookUrl,
+  status: h.status,
+});
 
 function permalink(t: Task): string {
   return `${ORIGIN}/open.htm?id=${t.n}`;
@@ -418,7 +496,11 @@ function authorize(url: URL): string {
     !/^https?:\/\//.test(redirectUri) && "invalid redirect_uri",
     url.searchParams.get("response_type") !== "code" && "response_type must be code",
   ].filter(Boolean);
-  if (problems.length > 0) return shell("Something went wrong", `<div class="consent"><h1>Something went wrong</h1><p>${esc(problems.join(", "))}</p></div>`);
+  if (problems.length > 0)
+    return shell(
+      "Something went wrong",
+      `<div class="consent"><h1>Something went wrong</h1><p>${esc(problems.join(", "))}</p></div>`,
+    );
   const code = randomBytes(12).toString("hex");
   codes.set(code, redirectUri);
   const back = (params: Record<string, string>) => {
@@ -426,7 +508,9 @@ function authorize(url: URL): string {
     for (const [k, v] of Object.entries({ ...params, ...(state && { state }) })) to.searchParams.set(k, v);
     return esc(to.toString());
   };
-  return shell("Authorize", `
+  return shell(
+    "Authorize",
+    `
     <div class="consent">
       <h1>Tellfix wants to access your Wrike account</h1>
       <p>Signed in as ${esc(`${USER.firstName} ${USER.lastName}`)}, account ${esc(ACCOUNT.name)}.</p>
@@ -435,40 +519,62 @@ function authorize(url: URL): string {
         <a class="button plain" href="${back({ error: "access_denied" })}">Deny</a>
         <a class="button" href="${back({ code })}">Accept</a>
       </div>
-    </div>`);
+    </div>`,
+  );
 }
 
 function appsPage(): string {
   const connected = access.size > 0 || refreshes.size > 0;
-  return shell("Apps", `
+  return shell(
+    "Apps",
+    `
     <div class="consent">
       <h1>Tellfix</h1>
       <p>${connected ? "Has access to your Wrike account." : "Not connected."}</p>
       ${connected ? `<form method="post" action="/apps/revoke"><button class="button danger" type="submit">Revoke access</button></form>` : ""}
       <p>Webhooks: ${[...hooks.values()].filter((h) => h.status === "Active").length} active, ${[...hooks.values()].filter((h) => h.status === "Suspended").length} suspended</p>
       ${hooks.size > 0 ? `<form method="post" action="/apps/webhooks-suspend"><button class="button" type="submit">Suspend webhooks</button></form>` : ""}
-    </div>`);
+    </div>`,
+  );
 }
 
 function folderView(folder: Folder): string {
   const rows = tasks
     .filter((t) => t.folder === folder.id)
-    .map((t) => `<a class="row" href="/open.htm?id=${t.n}"><span class="pill">${esc(statusOf(t.status)?.name ?? "")}</span> ${esc(t.title)}</a>`);
-  return shell(folder.title, `<h1>${esc(folder.title)}</h1><section>${rows.join("") || `<p class="empty">No tasks</p>`}</section><p><a href="/apps">Apps</a></p><script>setTimeout(() => location.reload(), 4000)</script>`);
+    .map(
+      (t) =>
+        `<a class="row" href="/open.htm?id=${t.n}"><span class="pill">${esc(statusOf(t.status)?.name ?? "")}</span> ${esc(t.title)}</a>`,
+    );
+  return shell(
+    folder.title,
+    `<h1>${esc(folder.title)}</h1><section>${rows.join("") || `<p class="empty">No tasks</p>`}</section><p><a href="/apps">Apps</a></p><script>setTimeout(() => location.reload(), 4000)</script>`,
+  );
 }
 
 function taskView(t: Task): string {
-  const folder = must(FOLDERS.find((f) => f.id === t.folder), "folder");
+  const folder = must(
+    FOLDERS.find((f) => f.id === t.folder),
+    "folder",
+  );
   const status = statusOf(t.status);
   const options = workflowOf(folder)
-    .statuses.map((s) => `<button class="button${s.id === t.status ? " plain" : ""}" name="status" value="${s.id}">${esc(s.name)}</button>`)
+    .statuses.map(
+      (s) =>
+        `<button class="button${s.id === t.status ? " plain" : ""}" name="status" value="${s.id}">${esc(s.name)}</button>`,
+    )
     .join(" ");
   const attached = files
     .filter((f) => f.task === t.id)
-    .map((f) => (f.bytes ? `<figure><img alt="${esc(f.name)}" src="/files/${f.id}"><figcaption>${esc(f.name)}</figcaption></figure>` : `<p>Attached from <a href="${esc(f.url ?? "")}">${esc(f.url ?? "")}</a></p>`))
+    .map((f) =>
+      f.bytes
+        ? `<figure><img alt="${esc(f.name)}" src="/files/${f.id}"><figcaption>${esc(f.name)}</figcaption></figure>`
+        : `<p>Attached from <a href="${esc(f.url ?? "")}">${esc(f.url ?? "")}</a></p>`,
+    )
     .join("");
   // The description is what the backend sent (it escaped every value).
-  return shell(t.title, `
+  return shell(
+    t.title,
+    `
     <div class="crumbs"><a href="/folders/${folder.id}">← ${esc(folder.title)}</a></div>
     <div class="grid">
       <main><h1>${esc(t.title)}</h1><div class="rich">${t.description}</div><h3>Attachments</h3><div data-testid="attachments">${attached || "<p>None</p>"}</div></main>
@@ -476,7 +582,8 @@ function taskView(t: Task): string {
         <dl><dt>Folder</dt><dd data-testid="folder">${esc(folder.title)}</dd><dt>Status</dt><dd data-testid="status">${esc(status?.name ?? "")}</dd><dt>Group</dt><dd data-testid="group">${esc(status?.group ?? "")}</dd></dl>
         <form method="post" action="/open.htm?id=${t.n}">${options}</form>
       </aside>
-    </div>`);
+    </div>`,
+  );
 }
 
 function shell(title: string, content: string): string {
@@ -497,5 +604,7 @@ function shell(title: string, content: string): string {
 }
 
 server.listen(PORT, () => {
-  console.log(`[fake-wrike] Wrike stand-in on ${ORIGIN} (account "${ACCOUNT.name}", client id "${CLIENT_ID}", tokens last ${TOKEN_TTL}s)`);
+  console.log(
+    `[fake-wrike] Wrike stand-in on ${ORIGIN} (account "${ACCOUNT.name}", client id "${CLIENT_ID}", tokens last ${TOKEN_TTL}s)`,
+  );
 });

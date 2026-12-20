@@ -221,9 +221,9 @@ describe("withReadableFonts", () => {
   });
 
   it("removes the stylesheet afterwards, even when the capture throws", async () => {
-    await expect(
-      withReadableFonts(() => Promise.reject(new Error("capture failed")), [crossOrigin]),
-    ).rejects.toThrow("capture failed");
+    await expect(withReadableFonts(() => Promise.reject(new Error("capture failed")), [crossOrigin])).rejects.toThrow(
+      "capture failed",
+    );
     expect(injected()).toBeNull();
   });
 
@@ -546,9 +546,7 @@ describe("captureViewport and bakeMarks", () => {
     drawCalls.length = 0;
     fills.length = 0;
     encoded.length = 0;
-    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (
-      this: HTMLCanvasElement,
-    ) {
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (this: HTMLCanvasElement) {
       return makeCtx(this) as never;
     });
     vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(function (
@@ -611,9 +609,14 @@ describe("captureViewport and bakeMarks", () => {
     const origScrollY = window.scrollY;
     Object.defineProperty(window, "scrollX", { value: 40, configurable: true });
     Object.defineProperty(window, "scrollY", { value: 2400, configurable: true });
-    vi.spyOn(document.documentElement, "getBoundingClientRect").mockReturnValue(
-      { left: -40, top: -2400, width: 1440, height: 20000, right: 1400, bottom: 17600 } as DOMRect,
-    );
+    vi.spyOn(document.documentElement, "getBoundingClientRect").mockReturnValue({
+      left: -40,
+      top: -2400,
+      width: 1440,
+      height: 20000,
+      right: 1400,
+      bottom: 17600,
+    } as DOMRect);
 
     try {
       const { loader, domToCanvas } = fakeLoader();
@@ -637,9 +640,7 @@ describe("captureViewport and bakeMarks", () => {
       svg.append(fo);
       opts.onCreateForeignObjectSvg?.(svg);
 
-      expect(svg.getAttribute("viewBox")).toBe(
-        `40 2400 ${window.innerWidth} ${window.innerHeight}`,
-      );
+      expect(svg.getAttribute("viewBox")).toBe(`40 2400 ${window.innerWidth} ${window.innerHeight}`);
       expect(Number(fo.getAttribute("width"))).toBeGreaterThanOrEqual(1440);
       expect(Number(fo.getAttribute("height"))).toBeGreaterThanOrEqual(20000);
       expect(clonedRoot.style.width).toBe("1440px");
@@ -653,9 +654,14 @@ describe("captureViewport and bakeMarks", () => {
   it("starts the viewBox where <html>'s box is on screen, so a margin on <html> doesn't shift the shot", async () => {
     // e.g. WordPress's admin bar: html { margin-top: 32px }. modern-screenshot
     // drops the root's margins, so the clone starts at the root's border box.
-    vi.spyOn(document.documentElement, "getBoundingClientRect").mockReturnValue(
-      { left: 0, top: 32, width: 1024, height: 3000, right: 1024, bottom: 3032 } as DOMRect,
-    );
+    vi.spyOn(document.documentElement, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 32,
+      width: 1024,
+      height: 3000,
+      right: 1024,
+      bottom: 3032,
+    } as DOMRect);
     const { loader, domToCanvas } = fakeLoader();
     await captureViewport({ loader });
     const opts = domToCanvas.mock.calls[0]?.[1] as { onCreateForeignObjectSvg?: (svg: SVGSVGElement) => void };
@@ -682,9 +688,7 @@ describe("captureViewport and bakeMarks", () => {
         recorder: () => Promise.reject(new Error("not here")),
         rasteriser: async () => ({ domToCanvas: domToCanvas as never }),
       };
-      await expect(captureViewport({ loader, privacy: { maskScreenshots: true } })).rejects.toThrow(
-        "privacy masking",
-      );
+      await expect(captureViewport({ loader, privacy: { maskScreenshots: true } })).rejects.toThrow("privacy masking");
       // Without masking there is nothing to confirm.
       await expect(captureViewport({ loader })).resolves.toBeInstanceOf(Blob);
     } finally {
@@ -757,9 +761,16 @@ describe("captureViewport and bakeMarks", () => {
   it("paints privacy covers onto a source's image at its own scale", async () => {
     const field = document.createElement("input");
     document.body.appendChild(field);
-    vi.spyOn(field, "getBoundingClientRect").mockReturnValue(
-      { left: 10, top: 20, width: 30, height: 40, right: 40, bottom: 60, x: 10, y: 20 } as DOMRect,
-    );
+    vi.spyOn(field, "getBoundingClientRect").mockReturnValue({
+      left: 10,
+      top: 20,
+      width: 30,
+      height: 40,
+      right: 40,
+      bottom: 60,
+      x: 10,
+      y: 20,
+    } as DOMRect);
     try {
       const { loader } = fakeLoader();
       await captureViewport({
@@ -786,7 +797,16 @@ describe("captureViewport and bakeMarks", () => {
         loader,
         // the page scrolls while the picture is taken
         source: async () => {
-          rect.mockReturnValue({ left: 10, top: 120, width: 30, height: 40, right: 40, bottom: 160, x: 10, y: 120 } as DOMRect);
+          rect.mockReturnValue({
+            left: 10,
+            top: 120,
+            width: 30,
+            height: 40,
+            right: 40,
+            bottom: 160,
+            x: 10,
+            y: 120,
+          } as DOMRect);
           return new Blob(["tab"]);
         },
         privacy: { maskScreenshots: true },

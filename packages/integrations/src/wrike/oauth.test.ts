@@ -4,8 +4,18 @@ import { OAuth2Error } from "../oauth2.ts";
 import { fakeFetch } from "../test/fake-fetch.ts";
 import { wrikeApp, wrikeIdentity } from "./oauth.ts";
 
-const options = { clientId: "wr-cid", clientSecret: "wr-secret", redirectUri: "https://api.tellfix.app/api/integrations/wrike/callback" };
-const tokenBody = { access_token: "at", refresh_token: "rt", token_type: "bearer", expires_in: "3600", host: "app-eu.wrike.com" };
+const options = {
+  clientId: "wr-cid",
+  clientSecret: "wr-secret",
+  redirectUri: "https://api.tellfix.app/api/integrations/wrike/callback",
+};
+const tokenBody = {
+  access_token: "at",
+  refresh_token: "rt",
+  token_type: "bearer",
+  expires_in: "3600",
+  host: "app-eu.wrike.com",
+};
 
 describe("wrikeApp", () => {
   it("sends people to Wrike's v4 authorize page with a code request, the Default scope and the state, no PKCE", () => {
@@ -64,10 +74,16 @@ describe("wrikeApp", () => {
 
   it("says a refused refresh token is a dead grant, but not a refusal of our app", async () => {
     const refusal = async (status: number, body: unknown) =>
-      (await wrikeApp({ ...options, fetch: fakeFetch({ status, body }) }).refresh("rt", "www.wrike.com").catch((e: unknown) => e)) as OAuth2Error;
+      (await wrikeApp({ ...options, fetch: fakeFetch({ status, body }) })
+        .refresh("rt", "www.wrike.com")
+        .catch((e: unknown) => e)) as OAuth2Error;
     expect((await refusal(400, { error: "invalid_grant" })).rejected).toBe(true);
-    expect((await refusal(400, { error: "invalid_request", errorDescription: "Invalid refresh token" })).rejected).toBe(true);
-    expect((await refusal(401, { error: "not_authorized", errorDescription: "Refresh token is invalid" })).rejected).toBe(true);
+    expect((await refusal(400, { error: "invalid_request", errorDescription: "Invalid refresh token" })).rejected).toBe(
+      true,
+    );
+    expect(
+      (await refusal(401, { error: "not_authorized", errorDescription: "Refresh token is invalid" })).rejected,
+    ).toBe(true);
     expect((await refusal(401, { error: "invalid_client" })).rejected).toBe(false);
     expect((await refusal(500, {})).rejected).toBe(false);
     expect((await refusal(429, { error: "too_many_requests" })).rejected).toBe(false);
@@ -85,7 +101,10 @@ describe("wrikeApp", () => {
 describe("wrikeIdentity", () => {
   it("names the user and the account", async () => {
     const fetch = fakeFetch(
-      { status: 200, body: { kind: "contacts", data: [{ id: "KUAAAAAA", firstName: "Ada", lastName: "Lovelace", me: true }] } },
+      {
+        status: 200,
+        body: { kind: "contacts", data: [{ id: "KUAAAAAA", firstName: "Ada", lastName: "Lovelace", me: true }] },
+      },
       { status: 200, body: { kind: "accounts", data: [{ id: "IEAAAAAA", name: "Fabrikam" }] } },
     );
     expect(await wrikeIdentity({ token: "t", apiBase: "https://www.wrike.com/api/v4", fetch })).toEqual({
@@ -94,11 +113,16 @@ describe("wrikeIdentity", () => {
       accountId: "IEAAAAAA",
       accountName: "Fabrikam",
     });
-    expect(fetch.calls.map((c) => c.url)).toEqual(["https://www.wrike.com/api/v4/contacts?me=true", "https://www.wrike.com/api/v4/account"]);
+    expect(fetch.calls.map((c) => c.url)).toEqual([
+      "https://www.wrike.com/api/v4/contacts?me=true",
+      "https://www.wrike.com/api/v4/account",
+    ]);
   });
 
   it("throws Wrike's 401 for a token it doesn't take", async () => {
     const fetch = fakeFetch({ status: 401, body: { error: "not_authorized" } });
-    await expect(wrikeIdentity({ token: "t", apiBase: "https://www.wrike.com/api/v4", fetch })).rejects.toMatchObject({ status: 401 });
+    await expect(wrikeIdentity({ token: "t", apiBase: "https://www.wrike.com/api/v4", fetch })).rejects.toMatchObject({
+      status: 401,
+    });
   });
 });

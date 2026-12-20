@@ -106,7 +106,11 @@ export interface WrikeIdentity {
 
 /** The token's user (`GET /contacts?me=true`) and account (`GET /account`).
  *  Throws `WrikeApiError`; a 401 is a token Wrike no longer takes. */
-export async function wrikeIdentity(opts: { token: string; apiBase: string; fetch?: FetchLike }): Promise<WrikeIdentity> {
+export async function wrikeIdentity(opts: {
+  token: string;
+  apiBase: string;
+  fetch?: FetchLike;
+}): Promise<WrikeIdentity> {
   const via = { token: opts.token, apiBase: opts.apiBase, ...(opts.fetch && { fetch: opts.fetch }) };
   const me = await wrikeRequest({ ...via, method: "GET", path: "/contacts?me=true" });
   if (me.status !== 200) throw new WrikeApiError(me.status, me.body);
@@ -116,7 +120,8 @@ export async function wrikeIdentity(opts: { token: string; apiBase: string; fetc
   const acc = dataOf(account.body)[0];
   const userId = idOf(person?.id);
   const accountId = idOf(acc?.id);
-  if (!person || !userId || !acc || !accountId) throw new WrikeApiError(502, "Wrike returned an unexpected contact or account body");
+  if (!person || !userId || !acc || !accountId)
+    throw new WrikeApiError(502, "Wrike returned an unexpected contact or account body");
   const name = [str(person.firstName), str(person.lastName)].filter(Boolean).join(" ").trim();
   return { userId, name: name || userId, accountId, accountName: str(acc.name) || accountId };
 }

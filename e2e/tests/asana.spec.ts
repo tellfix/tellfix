@@ -82,7 +82,11 @@ test("a report becomes an Asana task, and its status syncs both ways", async ({ 
   let issueId = "";
   await test.step("the app sends a report", async () => {
     await dorothy.say("a customer reports a problem from the app, with a screenshot");
-    issueId = await sendReport(request, page, { projectKey, text: "Coupon code is ignored at checkout", site: "hooli" });
+    issueId = await sendReport(request, page, {
+      projectKey,
+      text: "Coupon code is ignored at checkout",
+      site: "hooli",
+    });
   });
 
   let taskUrl = "";
@@ -115,7 +119,10 @@ test("a report becomes an Asana task, and its status syncs both ways", async ({ 
     await dorothy.say("the report in Tellfix is resolved");
     await expect(async () => {
       await page.goto(`/projects/${projectId}/issues/${issueId}`);
-      await expect(page.locator("ol", { hasText: "Reported" })).toContainText("Tellfix changed status from New to Resolved", { timeout: 1000 });
+      await expect(page.locator("ol", { hasText: "Reported" })).toContainText(
+        "Tellfix changed status from New to Resolved",
+        { timeout: 1000 },
+      );
     }).toPass({ timeout: 15_000 });
   });
 

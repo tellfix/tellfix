@@ -94,7 +94,8 @@ export async function asanaList(
 
 /** Asana's own message when it gives one. A revoked token is a 401. */
 export function asanaErrorMessage(status: number, body: unknown): string {
-  const first = isRecord(body) && Array.isArray(body.errors) && isRecord(body.errors[0]) ? str(body.errors[0].message) : undefined;
+  const first =
+    isRecord(body) && Array.isArray(body.errors) && isRecord(body.errors[0]) ? str(body.errors[0].message) : undefined;
   const own = first ?? (typeof body === "string" ? body.trim() : undefined);
   if (own && own.length <= 300) return status === 401 ? `Asana rejected the token (${own})` : own;
   if (status === 401) return "Asana rejected the token";

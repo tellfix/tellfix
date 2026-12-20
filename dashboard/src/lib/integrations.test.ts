@@ -89,7 +89,15 @@ const base: Delivery = {
 
 describe("unsentDestinations", () => {
   const dest = (id: string, provider: ProjectDestination["provider"], config: unknown = {}) =>
-    ({ id, projectId: "p1", connectionId: `c-${id}`, provider, config, enabled: true, createdAt: "" }) as ProjectDestination;
+    ({
+      id,
+      projectId: "p1",
+      connectionId: `c-${id}`,
+      provider,
+      config,
+      enabled: true,
+      createdAt: "",
+    }) as ProjectDestination;
   const github = dest("gh", "github");
   const slack = dest("sl", "slack");
   const hookA = dest("wa", "webhook", { url: "https://a.example", events: ["issue.created"] });
@@ -101,7 +109,11 @@ describe("unsentDestinations", () => {
   });
 
   it("leaves out destinations with a sent, failed or pending delivery, matched by destination", () => {
-    expect(unsentDestinations([github, slack, hookA, hookB], [{ destinationId: "sl" }, { destinationId: "wa" }]).map((d) => d.id)).toEqual(["gh", "wb"]);
+    expect(
+      unsentDestinations([github, slack, hookA, hookB], [{ destinationId: "sl" }, { destinationId: "wa" }]).map(
+        (d) => d.id,
+      ),
+    ).toEqual(["gh", "wb"]);
   });
 
   it("still offers a destination when the delivery of its provider went to one since removed", () => {
@@ -115,9 +127,11 @@ describe("unsentDestinations", () => {
 
 describe("deliveryLabel", () => {
   it("links a sent delivery by issue number", () => {
-    expect(
-      deliveryLabel({ ...base, externalId: "42", url: "https://github.com/a/b/issues/42" }),
-    ).toEqual({ text: "GitHub #42", tone: "ok", href: "https://github.com/a/b/issues/42" });
+    expect(deliveryLabel({ ...base, externalId: "42", url: "https://github.com/a/b/issues/42" })).toEqual({
+      text: "GitHub #42",
+      tone: "ok",
+      href: "https://github.com/a/b/issues/42",
+    });
   });
 
   it("shows only a GitLab issue's number from its key", () => {
@@ -163,7 +177,9 @@ describe("deliveryLabel", () => {
       text: "Sent to Microsoft Teams",
       tone: "ok",
     });
-    expect(deliveryLabel({ ...base, provider: "discord", externalId: "1", url: "https://discord.com/channels/1/2/3" })).toEqual({
+    expect(
+      deliveryLabel({ ...base, provider: "discord", externalId: "1", url: "https://discord.com/channels/1/2/3" }),
+    ).toEqual({
       text: "Discord message",
       tone: "ok",
       href: "https://discord.com/channels/1/2/3",
@@ -175,9 +191,9 @@ describe("deliveryLabel", () => {
       text: "Sent to webhook",
       tone: "ok",
     });
-    expect(deliveryLabel({ ...base, provider: "webhook", status: "failed", error: "The webhook answered HTTP 404" }).text).toBe(
-      "Webhook: The webhook answered HTTP 404",
-    );
+    expect(
+      deliveryLabel({ ...base, provider: "webhook", status: "failed", error: "The webhook answered HTTP 404" }).text,
+    ).toBe("Webhook: The webhook answered HTTP 404");
   });
 
   it("names the webhook endpoint, of a project's several", () => {
@@ -190,7 +206,12 @@ describe("deliveryLabel", () => {
 
   it("names Azure DevOps work items by id", () => {
     expect(
-      deliveryLabel({ ...base, provider: "azure-devops", externalId: "4821", url: "https://dev.azure.com/a/p/_workitems/edit/4821" }),
+      deliveryLabel({
+        ...base,
+        provider: "azure-devops",
+        externalId: "4821",
+        url: "https://dev.azure.com/a/p/_workitems/edit/4821",
+      }),
     ).toEqual({ text: "Azure DevOps #4821", tone: "ok", href: "https://dev.azure.com/a/p/_workitems/edit/4821" });
   });
 
@@ -201,15 +222,20 @@ describe("deliveryLabel", () => {
       tone: "ok",
       href: url,
     });
-    expect(deliveryLabel({ ...base, provider: "slack", status: "failed", error: "That Slack channel is archived" }).text).toBe(
-      "Slack: That Slack channel is archived",
-    );
+    expect(
+      deliveryLabel({ ...base, provider: "slack", status: "failed", error: "That Slack channel is archived" }).text,
+    ).toBe("Slack: That Slack channel is archived");
     expect(deliveryLabel({ ...base, provider: "slack", status: "pending" }).text).toBe("Sending to Slack…");
   });
 
   it("names Shortcut stories by id", () => {
     expect(
-      deliveryLabel({ ...base, provider: "shortcut", externalId: "128", url: "https://app.shortcut.com/acme/story/128" }),
+      deliveryLabel({
+        ...base,
+        provider: "shortcut",
+        externalId: "128",
+        url: "https://app.shortcut.com/acme/story/128",
+      }),
     ).toEqual({ text: "Shortcut #128", tone: "ok", href: "https://app.shortcut.com/acme/story/128" });
   });
 
@@ -401,9 +427,13 @@ describe("Jira", () => {
       { id: "customfield_3", name: "Area", kind: "text" as const, allowedValues: [] },
     ];
     const values = { customfield_1: "10", customfield_2: "lots", customfield_3: "  " };
-    expect(jiraFieldValues(required, values)).toEqual([{ id: "customfield_1", name: "Team", kind: "option", value: "10" }]);
+    expect(jiraFieldValues(required, values)).toEqual([
+      { id: "customfield_1", name: "Team", kind: "option", value: "10" },
+    ]);
     expect(missingJiraFields(required, values).map((f) => f.name)).toEqual(["Points", "Area"]);
-    expect(jiraFieldValues(required, { customfield_1: "99", customfield_2: "3" }).map((f) => f.id)).toEqual(["customfield_2"]);
+    expect(jiraFieldValues(required, { customfield_1: "99", customfield_2: "3" }).map((f) => f.id)).toEqual([
+      "customfield_2",
+    ]);
   });
 
   it("names a delivered issue by its key", () => {
@@ -502,7 +532,9 @@ describe("GitLab", () => {
     expect(gitlabCanSync({ accessLevel: 50 })).toBe(true);
     expect(gitlabCanSync({ accessLevel: 0 })).toBe(true);
     expect(gitlabCanSync({ accessLevel: 30 })).toBe(false);
-    expect(gitlabProjectLabel({ pathWithNamespace: "acme/web", accessLevel: 30 })).toBe("acme/web (no sync: not a Maintainer)");
+    expect(gitlabProjectLabel({ pathWithNamespace: "acme/web", accessLevel: 30 })).toBe(
+      "acme/web (no sync: not a Maintainer)",
+    );
     expect(gitlabProjectLabel({ pathWithNamespace: "acme/web", accessLevel: 40 })).toBe("acme/web");
   });
 
@@ -571,15 +603,17 @@ describe("ClickUp setup", () => {
   it("finishes tasks in the list's closed status, else its first done one", () => {
     const open = { name: "to do", type: "open" as const };
     const review = { name: "review", type: "custom" as const };
-    expect(clickupDoneStatus([open, review, { name: "shipped", type: "done" }, { name: "complete", type: "closed" }])?.name).toBe(
-      "complete",
-    );
+    expect(
+      clickupDoneStatus([open, review, { name: "shipped", type: "done" }, { name: "complete", type: "closed" }])?.name,
+    ).toBe("complete");
     expect(clickupDoneStatus([open, { name: "shipped", type: "done" }])?.name).toBe("shipped");
     expect(clickupDoneStatus([open, review])).toBeUndefined();
   });
 
   it("shows a list under its folder", () => {
-    expect(clickupListLabel({ id: "1", name: "Bugs", folder: { id: "f", name: "Engineering" } })).toBe("Engineering / Bugs");
+    expect(clickupListLabel({ id: "1", name: "Bugs", folder: { id: "f", name: "Engineering" } })).toBe(
+      "Engineering / Bugs",
+    );
     expect(clickupListLabel({ id: "2", name: "Inbox" })).toBe("Inbox");
   });
 });
@@ -750,7 +784,12 @@ describe("Asana setup", () => {
 describe("Monday.com setup", () => {
   it("says a report was sent to Monday.com, linking the item", () => {
     expect(
-      deliveryLabel({ ...base, provider: "monday", externalId: "5001", url: "https://fabrikam.monday.com/boards/4001/pulses/5001" }),
+      deliveryLabel({
+        ...base,
+        provider: "monday",
+        externalId: "5001",
+        url: "https://fabrikam.monday.com/boards/4001/pulses/5001",
+      }),
     ).toEqual({ text: "Sent to Monday.com", tone: "ok", href: "https://fabrikam.monday.com/boards/4001/pulses/5001" });
   });
 
@@ -764,16 +803,38 @@ describe("Monday.com setup", () => {
   });
 
   it("suggests a group for feature requests by its name", () => {
-    expect(mondayFeatureGroup([{ id: "topics", name: "New" }, { id: "group_ideas", name: "Ideas" }])?.id).toBe("group_ideas");
+    expect(
+      mondayFeatureGroup([
+        { id: "topics", name: "New" },
+        { id: "group_ideas", name: "Ideas" },
+      ])?.id,
+    ).toBe("group_ideas");
     expect(mondayFeatureGroup([{ id: "topics", name: "New" }])).toBeUndefined();
   });
 
   it("suggests the label monday marks done, else one named like it, and another label for new items", () => {
-    const column = (labels: Array<{ id: number; name: string; isDone?: boolean }>) => ({ id: "status", name: "Status", labels });
+    const column = (labels: Array<{ id: number; name: string; isDone?: boolean }>) => ({
+      id: "status",
+      name: "Status",
+      labels,
+    });
     expect(
-      mondaySuggestedStatus(column([{ id: 0, name: "Working on it" }, { id: 1, name: "Shipped", isDone: true }, { id: 2, name: "Stuck" }])),
+      mondaySuggestedStatus(
+        column([
+          { id: 0, name: "Working on it" },
+          { id: 1, name: "Shipped", isDone: true },
+          { id: 2, name: "Stuck" },
+        ]),
+      ),
     ).toEqual({ doneId: 1, openId: 0 });
-    expect(mondaySuggestedStatus(column([{ id: 1, name: "Done" }, { id: 4, name: "To do" }]))).toEqual({ doneId: 1, openId: 4 });
+    expect(
+      mondaySuggestedStatus(
+        column([
+          { id: 1, name: "Done" },
+          { id: 4, name: "To do" },
+        ]),
+      ),
+    ).toEqual({ doneId: 1, openId: 4 });
     expect(mondaySuggestedStatus(column([{ id: 3, name: "Waiting" }]))).toEqual({ doneId: null, openId: 3 });
     expect(mondaySuggestedStatus(undefined)).toEqual({ doneId: null, openId: null });
   });
@@ -782,10 +843,19 @@ describe("Monday.com setup", () => {
 describe("Zendesk and Intercom setup", () => {
   it("cites a Zendesk ticket by its number, and says a report was sent to Intercom", () => {
     expect(
-      deliveryLabel({ ...base, provider: "zendesk", externalId: "101", url: "https://acme.zendesk.com/agent/tickets/101" }),
+      deliveryLabel({
+        ...base,
+        provider: "zendesk",
+        externalId: "101",
+        url: "https://acme.zendesk.com/agent/tickets/101",
+      }),
     ).toEqual({ text: "Zendesk #101", tone: "ok", href: "https://acme.zendesk.com/agent/tickets/101" });
     const url = "https://app.intercom.com/a/inbox/ws1/inbox/conversation/7001";
-    expect(deliveryLabel({ ...base, provider: "intercom", externalId: "7001", url })).toEqual({ text: "Sent to Intercom", tone: "ok", href: url });
+    expect(deliveryLabel({ ...base, provider: "intercom", externalId: "7001", url })).toEqual({
+      text: "Sent to Intercom",
+      tone: "ok",
+      href: url,
+    });
   });
 
   it("reads how each sign-in ended", () => {
@@ -815,7 +885,12 @@ describe("Zendesk and Intercom setup", () => {
 describe("Basecamp setup", () => {
   it("says a report was sent to Basecamp, linking the to-do", () => {
     expect(
-      deliveryLabel({ ...base, provider: "basecamp", externalId: "3001", url: "https://3.basecamp.com/999/buckets/20/todos/3001" }),
+      deliveryLabel({
+        ...base,
+        provider: "basecamp",
+        externalId: "3001",
+        url: "https://3.basecamp.com/999/buckets/20/todos/3001",
+      }),
     ).toEqual({ text: "Sent to Basecamp", tone: "ok", href: "https://3.basecamp.com/999/buckets/20/todos/3001" });
   });
 
@@ -830,7 +905,12 @@ describe("Basecamp setup", () => {
   });
 
   it("suggests a to-do list for feature requests by its name", () => {
-    expect(basecampFeatureTodolist([{ id: "1", name: "Bugs" }, { id: "2", name: "Feature ideas" }])?.id).toBe("2");
+    expect(
+      basecampFeatureTodolist([
+        { id: "1", name: "Bugs" },
+        { id: "2", name: "Feature ideas" },
+      ])?.id,
+    ).toBe("2");
     expect(basecampFeatureTodolist([{ id: "1", name: "Bugs" }])).toBeUndefined();
   });
 });
@@ -838,7 +918,12 @@ describe("Basecamp setup", () => {
 describe("Notion setup", () => {
   it("says a report was sent to Notion, linking the page", () => {
     expect(
-      deliveryLabel({ ...base, provider: "notion", externalId: "p1", url: "https://www.notion.so/1429989fe8ac4effbc8f57f56486db54" }),
+      deliveryLabel({
+        ...base,
+        provider: "notion",
+        externalId: "p1",
+        url: "https://www.notion.so/1429989fe8ac4effbc8f57f56486db54",
+      }),
     ).toEqual({ text: "Sent to Notion", tone: "ok", href: "https://www.notion.so/1429989fe8ac4effbc8f57f56486db54" });
   });
 
@@ -872,16 +957,37 @@ describe("Notion setup", () => {
         { id: "x", name: "Tags", type: "multi_select" as const, options: [] },
       ],
     };
-    expect(notionSuggestedMapping(schema)).toEqual({ titleId: "t", statusId: "s", doneId: "c", openId: "a", kindId: "k", importanceId: "p" });
+    expect(notionSuggestedMapping(schema)).toEqual({
+      titleId: "t",
+      statusId: "s",
+      doneId: "c",
+      openId: "a",
+      kindId: "k",
+      importanceId: "p",
+    });
     // Without groups, by name; nothing to suggest leaves picks empty.
     const plain = { id: "ds", name: "Ideas", properties: [{ id: "t", name: "Name", type: "title" as const }] };
-    expect(notionSuggestedMapping(plain)).toEqual({ titleId: "t", statusId: "", doneId: "", openId: "", kindId: "", importanceId: "" });
+    expect(notionSuggestedMapping(plain)).toEqual({
+      titleId: "t",
+      statusId: "",
+      doneId: "",
+      openId: "",
+      kindId: "",
+      importanceId: "",
+    });
   });
 });
 
 describe("Wrike setup", () => {
   it("says a report was sent to Wrike, linking the task's permalink", () => {
-    expect(deliveryLabel({ ...base, provider: "wrike", externalId: "IEAAAFABKQTK0001", url: "https://www.wrike.com/open.htm?id=1001" })).toEqual({
+    expect(
+      deliveryLabel({
+        ...base,
+        provider: "wrike",
+        externalId: "IEAAAFABKQTK0001",
+        url: "https://www.wrike.com/open.htm?id=1001",
+      }),
+    ).toEqual({
       text: "Sent to Wrike",
       tone: "ok",
       href: "https://www.wrike.com/open.htm?id=1001",
@@ -898,7 +1004,12 @@ describe("Wrike setup", () => {
   });
 
   it("suggests a folder for feature requests by its name, and labels projects", () => {
-    expect(wrikeFeatureFolder([{ id: "1", name: "Bugs", project: false }, { id: "2", name: "Web / Ideas", project: false }])?.id).toBe("2");
+    expect(
+      wrikeFeatureFolder([
+        { id: "1", name: "Bugs", project: false },
+        { id: "2", name: "Web / Ideas", project: false },
+      ])?.id,
+    ).toBe("2");
     expect(wrikeFeatureFolder([{ id: "1", name: "Bugs", project: false }])).toBeUndefined();
     expect(wrikeFolderLabel({ name: "Roadmap", project: true })).toBe("Roadmap (project)");
     expect(wrikeFolderLabel({ name: "Web / Bugs", project: false })).toBe("Web / Bugs");
@@ -907,7 +1018,14 @@ describe("Wrike setup", () => {
 
 describe("Teamwork setup", () => {
   it("says a report was sent to Teamwork, linking the task's page", () => {
-    expect(deliveryLabel({ ...base, provider: "teamwork", externalId: "501", url: "https://acme.teamwork.com/app/tasks/501" })).toEqual({
+    expect(
+      deliveryLabel({
+        ...base,
+        provider: "teamwork",
+        externalId: "501",
+        url: "https://acme.teamwork.com/app/tasks/501",
+      }),
+    ).toEqual({
       text: "Sent to Teamwork",
       tone: "ok",
       href: "https://acme.teamwork.com/app/tasks/501",
@@ -924,8 +1042,12 @@ describe("Teamwork setup", () => {
   });
 
   it("suggests a task list for feature requests by its name", () => {
-    expect(teamworkFeatureTasklist([{ id: "1", name: "Bugs" }, { id: "2", name: "Feature requests" }])?.id).toBe("2");
+    expect(
+      teamworkFeatureTasklist([
+        { id: "1", name: "Bugs" },
+        { id: "2", name: "Feature requests" },
+      ])?.id,
+    ).toBe("2");
     expect(teamworkFeatureTasklist([{ id: "1", name: "Bugs" }])).toBeUndefined();
   });
 });
-

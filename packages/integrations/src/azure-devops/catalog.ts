@@ -163,7 +163,9 @@ export function azureDevops(options: AzureDevopsCatalogOptions): AzureDevopsCata
 
     async workItemType(organization, project, type) {
       const body = await get(
-        adoUrl(base, [organization, project, { raw: "_apis/wit/workitemtypes" }, type, "fields"], { $expand: "allowedValues" }),
+        adoUrl(base, [organization, project, { raw: "_apis/wit/workitemtypes" }, type, "fields"], {
+          $expand: "allowedValues",
+        }),
       );
       const fields = listOf(body);
       const has = (ref: string) => fields.some((f) => f.referenceName === ref);
@@ -182,9 +184,7 @@ export function azureDevops(options: AzureDevopsCatalogOptions): AzureDevopsCata
     },
 
     async workItemTypeStates(organization, project, type) {
-      const body = await get(
-        adoUrl(base, [organization, project, { raw: "_apis/wit/workitemtypes" }, type, "states"]),
-      );
+      const body = await get(adoUrl(base, [organization, project, { raw: "_apis/wit/workitemtypes" }, type, "states"]));
       return listOf(body).flatMap((s): AzureDevopsWorkItemState[] => {
         const name = str(s.name);
         const category = str(s.category);

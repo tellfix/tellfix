@@ -20,7 +20,6 @@ import { TeamworkApiError, idOf, str, teamworkApiBase, teamworkRequest } from ".
 
 export const TEAMWORK_LOGIN_URL = "https://www.teamwork.com";
 
-
 export interface TeamworkAppOptions {
   clientId: string;
   clientSecret: string;
@@ -52,7 +51,11 @@ export function teamworkApp(options: TeamworkAppOptions): TeamworkApp {
   return {
     authorizeUrl({ state }) {
       const url = new URL(`${login}/launchpad/login`);
-      url.search = new URLSearchParams({ client_id: options.clientId, redirect_uri: options.redirectUri, state }).toString();
+      url.search = new URLSearchParams({
+        client_id: options.clientId,
+        redirect_uri: options.redirectUri,
+        state,
+      }).toString();
       return url.toString();
     },
     async exchangeCode(code) {
@@ -63,7 +66,12 @@ export function teamworkApp(options: TeamworkAppOptions): TeamworkApp {
           method: "POST",
           url: `${login}/launchpad/v1/token.json`,
           headers: { accept: "application/json" },
-          body: { code, client_id: options.clientId, client_secret: options.clientSecret, redirect_uri: options.redirectUri },
+          body: {
+            code,
+            client_id: options.clientId,
+            client_secret: options.clientSecret,
+            redirect_uri: options.redirectUri,
+          },
           ...(options.fetch && { fetch: options.fetch }),
         });
       } catch (err) {
@@ -74,12 +82,19 @@ export function teamworkApp(options: TeamworkAppOptions): TeamworkApp {
       const token = str(b.access_token);
       const installation = isRecord(b.installation) ? b.installation : undefined;
       if (res.status < 200 || res.status >= 300 || !token) {
-        const own = Array.isArray(b.errors) && typeof b.errors[0] === "string" ? b.errors[0] : (str(b.message) ?? str(b.status));
-        throw new OAuth2Error(res.status, str(b.status) ?? "", own || `Teamwork sign-in answered HTTP ${res.status}`, false);
+        const own =
+          Array.isArray(b.errors) && typeof b.errors[0] === "string" ? b.errors[0] : (str(b.message) ?? str(b.status));
+        throw new OAuth2Error(
+          res.status,
+          str(b.status) ?? "",
+          own || `Teamwork sign-in answered HTTP ${res.status}`,
+          false,
+        );
       }
       const endpoint = str(installation?.apiEndPoint);
       const id = idOf(installation?.id);
-      if (!installation || !endpoint || !id) throw new OAuth2Error(res.status, "no_installation", "Teamwork's sign-in named no site", false);
+      if (!installation || !endpoint || !id)
+        throw new OAuth2Error(res.status, "no_installation", "Teamwork's sign-in named no site", false);
       const company = isRecord(installation.company) ? str(installation.company.name) : undefined;
       return {
         accessToken: token,
@@ -98,8 +113,18 @@ export interface TeamworkIdentity {
 
 /** The token's user (`GET /projects/api/v3/me.json`). Throws
  *  `TeamworkApiError`; a 401 is a token Teamwork no longer takes. */
-export async function teamworkIdentity(opts: { token: string; apiBase: string; fetch?: FetchLike }): Promise<TeamworkIdentity> {
-  const res = await teamworkRequest({ token: opts.token, apiBase: opts.apiBase, ...(opts.fetch && { fetch: opts.fetch }), method: "GET", path: "/projects/api/v3/me.json" });
+export async function teamworkIdentity(opts: {
+  token: string;
+  apiBase: string;
+  fetch?: FetchLike;
+}): Promise<TeamworkIdentity> {
+  const res = await teamworkRequest({
+    token: opts.token,
+    apiBase: opts.apiBase,
+    ...(opts.fetch && { fetch: opts.fetch }),
+    method: "GET",
+    path: "/projects/api/v3/me.json",
+  });
   if (res.status !== 200) throw new TeamworkApiError(res.status, res.body);
   const person = isRecord(res.body) && isRecord(res.body.person) ? res.body.person : undefined;
   const userId = idOf(person?.id);

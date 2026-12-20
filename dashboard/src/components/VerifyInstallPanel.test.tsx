@@ -45,12 +45,7 @@ async function renderPanel(project: Project, onProjectChange = vi.fn()) {
   await act(async () => {
     root.render(
       <MemoryRouter>
-        <VerifyInstallPanel
-          project={project}
-          onProjectChange={onProjectChange}
-          showSettingsLink
-          pollIntervalMs={0}
-        />
+        <VerifyInstallPanel project={project} onProjectChange={onProjectChange} showSettingsLink pollIntervalMs={0} />
       </MemoryRouter>,
     );
   });

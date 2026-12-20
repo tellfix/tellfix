@@ -41,7 +41,12 @@ export const injectTellfix: () => TellfixControls<StartMode> = angular.injectTel
 
 export type { AngularOptions, Live, TellfixControls } from "@tellfix/angular";
 export type { InitOptions, TellfixHandle } from "./index.ts";
-export { TELLFIX_CLOUD_ENDPOINT, type CustomDestination, type Destination, type ProjectDestination } from "./destination.ts";
+export {
+  TELLFIX_CLOUD_ENDPOINT,
+  type CustomDestination,
+  type Destination,
+  type ProjectDestination,
+} from "./destination.ts";
 export type {
   CaptureMode,
   Position,

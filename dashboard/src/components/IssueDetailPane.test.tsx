@@ -16,7 +16,10 @@ import { IssueDetailPane } from "./IssueDetailPane";
 
 vi.mock("@hono/auth-js/react", () => ({
   authConfigManager: { setConfig: () => {} },
-  useSession: () => ({ data: { user: { id: "u1", name: "Alex Rivera", email: "alex@acme.io" } }, status: "authenticated" }),
+  useSession: () => ({
+    data: { user: { id: "u1", name: "Alex Rivera", email: "alex@acme.io" } },
+    status: "authenticated",
+  }),
 }));
 
 type ReplayProps = {
@@ -121,17 +124,20 @@ const OUTLET: ProjectOutletContext = {
 
 function paneTree(issueId: string) {
   return (
-      <ModulesContext.Provider value={TEST_MODULES}>
-        <TooltipProvider>
-          <MemoryRouter initialEntries={[`/projects/p1/issues/${issueId}`]}>
-            <Routes>
-              <Route element={<Outlet context={OUTLET} />}>
-                <Route path="/projects/:projectId/issues/:issueId" element={<IssueDetailPane issueId={issueId} projectId="p1" />} />
-              </Route>
-            </Routes>
-          </MemoryRouter>
-        </TooltipProvider>
-      </ModulesContext.Provider>
+    <ModulesContext.Provider value={TEST_MODULES}>
+      <TooltipProvider>
+        <MemoryRouter initialEntries={[`/projects/p1/issues/${issueId}`]}>
+          <Routes>
+            <Route element={<Outlet context={OUTLET} />}>
+              <Route
+                path="/projects/:projectId/issues/:issueId"
+                element={<IssueDetailPane issueId={issueId} projectId="p1" />}
+              />
+            </Route>
+          </Routes>
+        </MemoryRouter>
+      </TooltipProvider>
+    </ModulesContext.Provider>
   );
 }
 
@@ -436,7 +442,11 @@ describe("IssueDetailPane note display", () => {
   });
 });
 
-const APP = { platform: "ios", title: "CheckoutViewController", app: { id: "com.acme.app", name: "Acme", version: "2.3.0", build: "45" } } as const;
+const APP = {
+  platform: "ios",
+  title: "CheckoutViewController",
+  app: { id: "com.acme.app", name: "Acme", version: "2.3.0", build: "45" },
+} as const;
 
 /** Mounts the pane on a report sent from `url`, with any other metadata. */
 async function mountAt(id: string, url: string, metadata: Partial<CapturedMetadata> = {}) {

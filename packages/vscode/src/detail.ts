@@ -37,8 +37,19 @@ export function escape(text: string): string {
 export function imageUrl(bytes: Uint8Array | null): string | undefined {
   if (!bytes || bytes.byteLength < 12) return undefined;
   const starts = (...magic: number[]) => magic.every((b, i) => bytes[i] === b);
-  const riff = starts(0x52, 0x49, 0x46, 0x46) && bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50;
-  const mime = starts(0x89, 0x50, 0x4e, 0x47) ? "image/png" : starts(0xff, 0xd8, 0xff) ? "image/jpeg" : riff ? "image/webp" : null;
+  const riff =
+    starts(0x52, 0x49, 0x46, 0x46) &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50;
+  const mime = starts(0x89, 0x50, 0x4e, 0x47)
+    ? "image/png"
+    : starts(0xff, 0xd8, 0xff)
+      ? "image/jpeg"
+      : riff
+        ? "image/webp"
+        : null;
   return mime ? `data:${mime};base64,${Buffer.from(bytes).toString("base64")}` : undefined;
 }
 
@@ -105,7 +116,12 @@ export function detailHtml(issue: Issue, extras: Extras, nonce: string): string 
     </header>`,
     extras.crop ? section("Close-up", `<img alt="The part of the page the user marked" src="${extras.crop}">`) : "",
     extras.screenshot ? section("Screenshot", `<img alt="Screenshot of the page" src="${extras.screenshot}">`) : "",
-    issue.video ? section("Recording", `<p class="muted">This report has a screen recording. Open it in the dashboard to watch it.</p>`) : "",
+    issue.video
+      ? section(
+          "Recording",
+          `<p class="muted">This report has a screen recording. Open it in the dashboard to watch it.</p>`,
+        )
+      : "",
     section(
       "Details",
       `<dl>${facts.map(([name, value]) => `<dt>${escape(name)}</dt><dd>${escape(value)}</dd>`).join("")}</dl>`,
@@ -115,7 +131,9 @@ export function detailHtml(issue: Issue, extras: Extras, nonce: string): string 
       ? section(
           "Steps",
           list(steps.slice(0, STEPS_SHOWN)) +
-            (steps.length > STEPS_SHOWN ? `<p class="muted">${steps.length - STEPS_SHOWN} more in the dashboard's replay.</p>` : ""),
+            (steps.length > STEPS_SHOWN
+              ? `<p class="muted">${steps.length - STEPS_SHOWN} more in the dashboard's replay.</p>`
+              : ""),
         )
       : "",
   ].join("\n");

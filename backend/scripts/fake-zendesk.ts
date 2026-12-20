@@ -125,27 +125,51 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   if (!p.startsWith("/api/v2/")) return send(res, 404, { error: "InvalidEndpoint", description: `No route for ${p}` });
   const auth = req.headers.authorization ?? "";
   const token = auth.startsWith("Bearer ") ? auth.slice("Bearer ".length) : "";
-  if (!tokens.has(token)) return send(res, 401, { error: "invalid_token", description: "The access token provided is expired, revoked, malformed or invalid for other reasons." });
+  if (!tokens.has(token))
+    return send(res, 401, {
+      error: "invalid_token",
+      description: "The access token provided is expired, revoked, malformed or invalid for other reasons.",
+    });
 
   if (method === "GET" && p === "/api/v2/users/me") return send(res, 200, { user: ADMIN });
   if (method === "GET" && p === "/api/v2/groups/assignable") {
-    return send(res, 200, { groups: GROUPS.map((g) => ({ ...g, deleted: false })), meta: { has_more: false }, links: { next: null } });
+    return send(res, 200, {
+      groups: GROUPS.map((g) => ({ ...g, deleted: false })),
+      meta: { has_more: false },
+      links: { next: null },
+    });
   }
   if (method === "POST" && p === "/api/v2/uploads") return upload(req, res, url.searchParams.get("filename") ?? "file");
-  if (method === "POST" && p === "/api/v2/tickets") return create(res, JSON.parse((await body(req)).toString("utf8")) as { ticket?: Record<string, unknown> });
+  if (method === "POST" && p === "/api/v2/tickets")
+    return create(res, JSON.parse((await body(req)).toString("utf8")) as { ticket?: Record<string, unknown> });
   const one = /^\/api\/v2\/tickets\/(\d+)$/.exec(p);
   if (one) {
     const ticket = tickets.find((t) => t.id === Number(one[1]));
     if (!ticket) return send(res, 404, { error: "RecordNotFound", description: "Not found" });
     if (method === "PUT") {
-      const b = (JSON.parse((await body(req)).toString("utf8")) as { ticket?: { status?: string; assignee_id?: number } }).ticket ?? {};
-      if (ticket.status === "closed") return send(res, 422, { error: "RecordInvalid", description: "Record validation errors", details: { status: [{ description: "Status: closed prevents ticket update" }] } });
+      const b =
+        (JSON.parse((await body(req)).toString("utf8")) as { ticket?: { status?: string; assignee_id?: number } })
+          .ticket ?? {};
+      if (ticket.status === "closed")
+        return send(res, 422, {
+          error: "RecordInvalid",
+          description: "Record validation errors",
+          details: { status: [{ description: "Status: closed prevents ticket update" }] },
+        });
       if (b.status !== undefined && !(STATUSES as readonly string[]).includes(b.status)) {
-        return send(res, 422, { error: "RecordInvalid", description: "Record validation errors", details: { status: [{ description: "Status: is invalid" }] } });
+        return send(res, 422, {
+          error: "RecordInvalid",
+          description: "Record validation errors",
+          details: { status: [{ description: "Status: is invalid" }] },
+        });
       }
       if (typeof b.assignee_id === "number") ticket.assigneeId = b.assignee_id;
       if (b.status === "solved" && !ticket.assigneeId) {
-        return send(res, 422, { error: "RecordInvalid", description: "Record validation errors", details: { assignee_id: [{ description: "Assignee: is required when solving" }] } });
+        return send(res, 422, {
+          error: "RecordInvalid",
+          description: "Record validation errors",
+          details: { assignee_id: [{ description: "Assignee: is required when solving" }] },
+        });
       }
       // A change made through the API fires the triggers too, as Zendesk's does.
       if (b.status !== undefined) await setStatus(ticket, b.status);
@@ -153,8 +177,13 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     return send(res, 200, { ticket: ticketBody(ticket) });
   }
   if (method === "POST" && p === "/api/v2/webhooks") {
-    const b = (JSON.parse((await body(req)).toString("utf8")) as { webhook: { endpoint: string; name: string } }).webhook;
-    const hook: Hook = { id: `01FAKE${randomBytes(6).toString("hex").toUpperCase()}`, endpoint: b.endpoint, secret: randomBytes(24).toString("base64") };
+    const b = (JSON.parse((await body(req)).toString("utf8")) as { webhook: { endpoint: string; name: string } })
+      .webhook;
+    const hook: Hook = {
+      id: `01FAKE${randomBytes(6).toString("hex").toUpperCase()}`,
+      endpoint: b.endpoint,
+      secret: randomBytes(24).toString("base64"),
+    };
     hooks.set(hook.id, hook);
     return send(res, 201, { webhook: { id: hook.id, name: b.name, status: "active", endpoint: hook.endpoint } });
   }
@@ -162,8 +191,10 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   if (hook) {
     const found = hooks.get(hook[1] ?? "");
     if (!found) return send(res, 404, { errors: [{ code: "WebhookNotFound", title: "Webhook not found" }] });
-    if (method === "GET" && hook[2]) return send(res, 200, { signing_secret: { algorithm: "SHA256", secret: found.secret } });
-    if (method === "GET") return send(res, 200, { webhook: { id: found.id, status: "active", endpoint: found.endpoint } });
+    if (method === "GET" && hook[2])
+      return send(res, 200, { signing_secret: { algorithm: "SHA256", secret: found.secret } });
+    if (method === "GET")
+      return send(res, 200, { webhook: { id: found.id, status: "active", endpoint: found.endpoint } });
     if (method === "DELETE") {
       hooks.delete(found.id);
       res.writeHead(204);
@@ -171,20 +202,33 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     }
   }
   if (method === "POST" && p === "/api/v2/triggers") {
-    const b = (JSON.parse((await body(req)).toString("utf8")) as { trigger: { title: string; actions: Array<{ field: string; value: [string, string] }> } }).trigger;
+    const b = (
+      JSON.parse((await body(req)).toString("utf8")) as {
+        trigger: { title: string; actions: Array<{ field: string; value: [string, string] }> };
+      }
+    ).trigger;
     const action = b.actions.find((a) => a.field === "notification_webhook");
-    if (!action || !hooks.has(action.value[0])) return send(res, 422, { error: "RecordInvalid", description: "Webhook not found" });
-    const trigger: Trigger = { id: nextTrigger++, title: b.title, webhookId: action.value[0], payload: action.value[1] };
+    if (!action || !hooks.has(action.value[0]))
+      return send(res, 422, { error: "RecordInvalid", description: "Webhook not found" });
+    const trigger: Trigger = {
+      id: nextTrigger++,
+      title: b.title,
+      webhookId: action.value[0],
+      payload: action.value[1],
+    };
     triggers.set(trigger.id, trigger);
     return send(res, 201, { trigger: { id: trigger.id, title: trigger.title, active: true } });
   }
   const trigger = /^\/api\/v2\/triggers\/(\d+)$/.exec(p);
   if (trigger && method === "GET") {
     const found = triggers.get(Number(trigger[1]));
-    return found ? send(res, 200, { trigger: { id: found.id, title: found.title, active: true } }) : send(res, 404, { error: "RecordNotFound", description: "Not found" });
+    return found
+      ? send(res, 200, { trigger: { id: found.id, title: found.title, active: true } })
+      : send(res, 404, { error: "RecordNotFound", description: "Not found" });
   }
   if (trigger && method === "DELETE") {
-    if (!triggers.delete(Number(trigger[1]))) return send(res, 404, { error: "RecordNotFound", description: "Not found" });
+    if (!triggers.delete(Number(trigger[1])))
+      return send(res, 404, { error: "RecordNotFound", description: "Not found" });
     res.writeHead(204);
     return res.end();
   }
@@ -193,12 +237,18 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
 
 async function exchange(req: IncomingMessage, res: ServerResponse) {
   const b = JSON.parse((await body(req)).toString("utf8")) as Record<string, string>;
-  if (b.client_id !== CLIENT_ID || b.client_secret !== CLIENT_SECRET) return send(res, 401, { error: "invalid_client", error_description: "Client authentication failed" });
+  if (b.client_id !== CLIENT_ID || b.client_secret !== CLIENT_SECRET)
+    return send(res, 401, { error: "invalid_client", error_description: "Client authentication failed" });
   // A code works once, and only with the verifier its challenge came from.
   const challenge = codes.get(b.code ?? "");
   codes.delete(b.code ?? "");
-  const proved = challenge !== undefined && createHash("sha256").update(b.code_verifier ?? "").digest("base64url") === challenge;
-  if (!proved) return send(res, 400, { error: "invalid_grant", error_description: "The provided authorization grant is invalid" });
+  const proved =
+    challenge !== undefined &&
+    createHash("sha256")
+      .update(b.code_verifier ?? "")
+      .digest("base64url") === challenge;
+  if (!proved)
+    return send(res, 400, { error: "invalid_grant", error_description: "The provided authorization grant is invalid" });
   const token = randomBytes(24).toString("hex");
   tokens.add(token);
   return send(res, 200, { access_token: token, token_type: "bearer", scope: "read write" });
@@ -207,7 +257,8 @@ async function exchange(req: IncomingMessage, res: ServerResponse) {
 function create(res: ServerResponse, b: { ticket?: Record<string, unknown> }) {
   const t = b.ticket ?? {};
   const comment = (t.comment ?? {}) as { html_body?: string; body?: string; uploads?: string[] };
-  if (typeof t.subject !== "string" || !t.subject) return send(res, 422, { error: "RecordInvalid", description: "Subject is required" });
+  if (typeof t.subject !== "string" || !t.subject)
+    return send(res, 422, { error: "RecordInvalid", description: "Subject is required" });
   const requester = (t.requester ?? null) as { email?: string } | null;
   const ticket: Ticket = {
     id: nextTicket++,
@@ -229,11 +280,18 @@ function create(res: ServerResponse, b: { ticket?: Record<string, unknown> }) {
 
 /** The raw file is the body, its name in `?filename`, as Zendesk takes them. */
 async function upload(req: IncomingMessage, res: ServerResponse, name: string) {
-  const stored: StoredFile = { id: nextFile++, name, contentType: req.headers["content-type"] ?? "application/octet-stream", bytes: await body(req) };
+  const stored: StoredFile = {
+    id: nextFile++,
+    name,
+    contentType: req.headers["content-type"] ?? "application/octet-stream",
+    bytes: await body(req),
+  };
   files.set(stored.id, stored);
   const token = randomBytes(12).toString("hex");
   uploads.set(token, stored.id);
-  return send(res, 201, { upload: { token, attachment: { id: stored.id, file_name: name, content_url: fileUrl(stored) } } });
+  return send(res, 201, {
+    upload: { token, attachment: { id: stored.id, file_name: name, content_url: fileUrl(stored) } },
+  });
 }
 
 /** Changes a ticket's status and runs the triggers, which call their webhooks signed as Zendesk signs. */
@@ -246,7 +304,9 @@ async function setStatus(ticket: Ticket, to: string) {
     if (!hook) continue;
     const event = trigger.payload.replaceAll("{{ticket.id}}", String(ticket.id));
     const timestamp = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
-    const signature = createHmac("sha256", hook.secret).update(timestamp + event).digest("base64");
+    const signature = createHmac("sha256", hook.secret)
+      .update(timestamp + event)
+      .digest("base64");
     try {
       const res = await fetch(hook.endpoint, {
         method: "POST",
@@ -287,8 +347,16 @@ function authorize(url: URL): string {
   const redirectUri = url.searchParams.get("redirect_uri") ?? "";
   const state = url.searchParams.get("state") ?? "";
   const challenge = url.searchParams.get("code_challenge") ?? "";
-  if (url.searchParams.get("client_id") !== CLIENT_ID || !/^https?:\/\//.test(redirectUri) || url.searchParams.get("code_challenge_method") !== "S256" || !challenge) {
-    return shell("Something went wrong", `<div class="consent"><h1>Something went wrong</h1><p>invalid client_id, redirect_uri or code_challenge</p></div>`);
+  if (
+    url.searchParams.get("client_id") !== CLIENT_ID ||
+    !/^https?:\/\//.test(redirectUri) ||
+    url.searchParams.get("code_challenge_method") !== "S256" ||
+    !challenge
+  ) {
+    return shell(
+      "Something went wrong",
+      `<div class="consent"><h1>Something went wrong</h1><p>invalid client_id, redirect_uri or code_challenge</p></div>`,
+    );
   }
   const code = randomBytes(12).toString("hex");
   codes.set(code, challenge);
@@ -297,7 +365,9 @@ function authorize(url: URL): string {
     for (const [k, v] of Object.entries({ ...params, state })) to.searchParams.set(k, v);
     return esc(to.toString());
   };
-  return shell("Allow access", `
+  return shell(
+    "Allow access",
+    `
     <div class="consent">
       <h1>Tellfix is requesting access to your Zendesk account</h1>
       <p>Signed in as ${esc(ADMIN.name)} (${esc(ADMIN.email)}). Tellfix will be able to read and write your account's data.</p>
@@ -305,37 +375,52 @@ function authorize(url: URL): string {
         <a class="button plain" href="${back({ error: "access_denied", error_description: "The end-user or authorization server denied the request." })}">Deny</a>
         <a class="button" href="${back({ code })}">Allow</a>
       </div>
-    </div>`);
+    </div>`,
+  );
 }
 
 function clientsPage(): string {
   const connected = tokens.size > 0;
-  return shell("OAuth clients", `
+  return shell(
+    "OAuth clients",
+    `
     <div class="consent">
       <h1>Tellfix</h1>
       <p>${connected ? "Has access to this account." : "Not connected."}</p>
       <p id="hooks">${hooks.size === 1 ? "1 webhook." : `${hooks.size} webhooks.`} ${triggers.size === 1 ? "1 trigger." : `${triggers.size} triggers.`}</p>
       ${connected ? `<form method="post" action="/admin/oauth/revoke"><button class="button danger" type="submit">Revoke access</button></form>` : ""}
-    </div>`);
+    </div>`,
+  );
 }
 
 function listView(): string {
   const rows = tickets
-    .map((t) => `<a class="row" href="/agent/tickets/${t.id}">#${t.id} ${esc(t.subject)} <span class="tag">${esc(t.status)}</span></a>`)
+    .map(
+      (t) =>
+        `<a class="row" href="/agent/tickets/${t.id}">#${t.id} ${esc(t.subject)} <span class="tag">${esc(t.status)}</span></a>`,
+    )
     .join("");
-  return shell("Tickets", `<h1>All tickets</h1>${rows || `<p class="empty">No tickets</p>`}<p><a href="/admin/oauth">OAuth clients</a></p><script>setTimeout(() => location.reload(), 4000)</script>`);
+  return shell(
+    "Tickets",
+    `<h1>All tickets</h1>${rows || `<p class="empty">No tickets</p>`}<p><a href="/admin/oauth">OAuth clients</a></p><script>setTimeout(() => location.reload(), 4000)</script>`,
+  );
 }
 
 function ticketView(t: Ticket): string {
   const buttons = STATUSES.filter((s) => s !== "new")
-    .map((s) => `<button name="status" value="${s}" ${s === t.status || t.status === "closed" ? "disabled" : ""}>${s}</button>`)
+    .map(
+      (s) =>
+        `<button name="status" value="${s}" ${s === t.status || t.status === "closed" ? "disabled" : ""}>${s}</button>`,
+    )
     .join("");
   const attached = t.attachments.flatMap((id) => {
     const f = files.get(id);
     return f ? [`<a href="${esc(fileUrl(f))}">📎 ${esc(f.name)}</a>`] : [];
   });
   const group = GROUPS.find((g) => g.id === t.groupId)?.name ?? "-";
-  return shell(t.subject, `
+  return shell(
+    t.subject,
+    `
     <div class="crumbs"><a href="/agent">← All tickets</a></div>
     <div class="grid">
       <main><h1>${esc(t.subject)}</h1><p class="note">Internal note</p><div class="rich">${t.html}</div></main>
@@ -346,7 +431,8 @@ function ticketView(t: Ticket): string {
         <h2>Submit as</h2><form method="post" action="/agent/tickets/${t.id}/status" class="moves">${buttons}</form>
         <h2>Attachments (${attached.length})</h2>${attached.join("<br>")}
       </aside>
-    </div>`);
+    </div>`,
+  );
 }
 
 // The ticket's HTML is Tellfix's own render, whose report text it escapes.

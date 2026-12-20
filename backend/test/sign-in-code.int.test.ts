@@ -243,7 +243,8 @@ describe("signInCodeEmail", () => {
   });
 
   it("escapes the link's query separators in the html, once", () => {
-    const url = "https://api.test/api/auth/callback/magic-link?callbackUrl=https%3A%2F%2Fapp.test&token=042137&email=a%40b.test";
+    const url =
+      "https://api.test/api/auth/callback/magic-link?callbackUrl=https%3A%2F%2Fapp.test&token=042137&email=a%40b.test";
     const mail = signInCodeEmail("042137", url, 15);
     expect(mail.html).toContain(
       'href="https://api.test/api/auth/callback/magic-link?callbackUrl=https%3A%2F%2Fapp.test&amp;token=042137&amp;email=a%40b.test"',

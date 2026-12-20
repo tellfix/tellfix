@@ -274,9 +274,7 @@ export function createPostgresStore(db: DB): FullStore {
           if (!member) return "not_found";
           if (actor === "gone" || (actor && !mayManage(actor.role, member.role))) return "forbidden";
           if (leavesNoOwner(owners, member.role, null)) return "last_owner";
-          await tx
-            .delete(teamMembers)
-            .where(and(eq(teamMembers.teamId, teamId), eq(teamMembers.userId, userId)));
+          await tx.delete(teamMembers).where(and(eq(teamMembers.teamId, teamId), eq(teamMembers.userId, userId)));
           return "done";
         });
       },
@@ -305,18 +303,10 @@ export function createPostgresStore(db: DB): FullStore {
         return row ?? null;
       },
       async listInvites(teamId) {
-        return db
-          .select()
-          .from(teamInvites)
-          .where(eq(teamInvites.teamId, teamId))
-          .orderBy(desc(teamInvites.createdAt));
+        return db.select().from(teamInvites).where(eq(teamInvites.teamId, teamId)).orderBy(desc(teamInvites.createdAt));
       },
       async invitesForEmail(email) {
-        return db
-          .select()
-          .from(teamInvites)
-          .where(eq(teamInvites.email, email))
-          .orderBy(desc(teamInvites.createdAt));
+        return db.select().from(teamInvites).where(eq(teamInvites.email, email)).orderBy(desc(teamInvites.createdAt));
       },
       async revokeInvite(teamId, id) {
         await db.delete(teamInvites).where(and(eq(teamInvites.teamId, teamId), eq(teamInvites.id, id)));
@@ -325,11 +315,7 @@ export function createPostgresStore(db: DB): FullStore {
         return db.transaction(async (tx): Promise<InviteAcceptance> => {
           // Of two accepts at once, the second waits here and then finds the
           // invite gone.
-          const [invite] = await tx
-            .select()
-            .from(teamInvites)
-            .where(eq(teamInvites.id, id))
-            .for("update");
+          const [invite] = await tx.select().from(teamInvites).where(eq(teamInvites.id, id)).for("update");
           if (!invite) return { status: "not_found" };
           if (invite.expiresAt <= now) return { status: "expired" };
           await tx.delete(teamInvites).where(eq(teamInvites.id, id));
@@ -400,10 +386,7 @@ export function createPostgresStore(db: DB): FullStore {
           .select({ email: emailUnsubscribes.email })
           .from(emailUnsubscribes)
           .where(
-            and(
-              eq(emailUnsubscribes.projectId, projectId),
-              eq(emailUnsubscribes.email, email.trim().toLowerCase()),
-            ),
+            and(eq(emailUnsubscribes.projectId, projectId), eq(emailUnsubscribes.email, email.trim().toLowerCase())),
           )
           .limit(1);
         return row !== undefined;
@@ -608,12 +591,30 @@ export function createPostgresStore(db: DB): FullStore {
               assignee_id = v.assignee_id,
               status_changed_at = v.status_changed_at
             from unnest(
-              array[${sql.join(writes.map(({ current }) => sql`${current.id}`), sql`, `)}]::text[],
-              array[${sql.join(writes.map(({ write }) => sql`${write.values.status}`), sql`, `)}]::text[],
-              array[${sql.join(writes.map(({ write }) => sql`${write.values.priority}`), sql`, `)}]::text[],
-              array[${sql.join(writes.map(({ write }) => sql`${write.values.closeReason}`), sql`, `)}]::text[],
-              array[${sql.join(writes.map(({ write }) => sql`${write.values.duplicateOf}`), sql`, `)}]::text[],
-              array[${sql.join(writes.map(({ write }) => sql`${write.values.assigneeId}`), sql`, `)}]::text[],
+              array[${sql.join(
+                writes.map(({ current }) => sql`${current.id}`),
+                sql`, `,
+              )}]::text[],
+              array[${sql.join(
+                writes.map(({ write }) => sql`${write.values.status}`),
+                sql`, `,
+              )}]::text[],
+              array[${sql.join(
+                writes.map(({ write }) => sql`${write.values.priority}`),
+                sql`, `,
+              )}]::text[],
+              array[${sql.join(
+                writes.map(({ write }) => sql`${write.values.closeReason}`),
+                sql`, `,
+              )}]::text[],
+              array[${sql.join(
+                writes.map(({ write }) => sql`${write.values.duplicateOf}`),
+                sql`, `,
+              )}]::text[],
+              array[${sql.join(
+                writes.map(({ write }) => sql`${write.values.assigneeId}`),
+                sql`, `,
+              )}]::text[],
               array[${sql.join(
                 writes.map(({ current, write }) => {
                   const at = write.values.statusChangedAt ?? current.statusChangedAt;
@@ -646,7 +647,10 @@ export function createPostgresStore(db: DB): FullStore {
           .orderBy(asc(issueEvents.createdAt));
       },
       async setEmbedding(issueId, embedding) {
-        await db.update(issues).set({ embedding: [...embedding] }).where(eq(issues.id, issueId));
+        await db
+          .update(issues)
+          .set({ embedding: [...embedding] })
+          .where(eq(issues.id, issueId));
       },
     },
 
@@ -725,7 +729,10 @@ export function createPostgresStore(db: DB): FullStore {
           }
           await tx.delete(issueTags).where(eq(issueTags.issueId, issueId));
           if (unique.length > 0) {
-            await tx.insert(issueTags).values(unique.map((tagId) => ({ issueId, tagId }))).onConflictDoNothing();
+            await tx
+              .insert(issueTags)
+              .values(unique.map((tagId) => ({ issueId, tagId })))
+              .onConflictDoNothing();
           }
           const afterRows =
             unique.length === 0
@@ -762,7 +769,13 @@ export function createPostgresStore(db: DB): FullStore {
           const addedTags =
             toAdd.length > 0 ? await tx.select().from(projectTags).where(inArray(projectTags.id, toAdd)) : [];
           const addedById = new Map(addedTags.map((t) => [t.id, t]));
-          const events: Array<{ issueId: string; actorId: string | null; kind: "tags"; from: string | null; to: string | null }> = [];
+          const events: Array<{
+            issueId: string;
+            actorId: string | null;
+            kind: "tags";
+            from: string | null;
+            to: string | null;
+          }> = [];
           const inserts: Array<{ issueId: string; tagId: string }> = [];
           const removes: Array<{ issueId: string; tagId: string }> = [];
 
@@ -785,7 +798,9 @@ export function createPostgresStore(db: DB): FullStore {
               }
             }
             if (changed) {
-              const after = [...nextMap.values()].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+              const after = [...nextMap.values()].sort(
+                (a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id),
+              );
               events.push({
                 issueId,
                 actorId,
@@ -816,7 +831,12 @@ export function createPostgresStore(db: DB): FullStore {
         const mentions = await db
           .select()
           .from(commentMentions)
-          .where(inArray(commentMentions.commentId, rows.map((r) => r.id)));
+          .where(
+            inArray(
+              commentMentions.commentId,
+              rows.map((r) => r.id),
+            ),
+          );
         const mentionMap = new Map<string, string[]>();
         for (const m of mentions) {
           const list = mentionMap.get(m.commentId);
@@ -885,7 +905,10 @@ export function createPostgresStore(db: DB): FullStore {
         });
       },
       async deleteComment(id) {
-        const deleted = await db.delete(issueComments).where(eq(issueComments.id, id)).returning({ id: issueComments.id });
+        const deleted = await db
+          .delete(issueComments)
+          .where(eq(issueComments.id, id))
+          .returning({ id: issueComments.id });
         return deleted.length > 0;
       },
       async setCommentResolved(id, resolved, actorId) {
@@ -1018,11 +1041,7 @@ export function createPostgresStore(db: DB): FullStore {
         return rows.map((row) => ({ ...row, usedByProjects: byConnection.get(row.id) ?? [] }));
       },
       async getConnection(id) {
-        const [row] = await db
-          .select()
-          .from(integrationConnections)
-          .where(eq(integrationConnections.id, id))
-          .limit(1);
+        const [row] = await db.select().from(integrationConnections).where(eq(integrationConnections.id, id)).limit(1);
         return row ?? null;
       },
       async saveConnection(input) {
@@ -1030,11 +1049,7 @@ export function createPostgresStore(db: DB): FullStore {
           .insert(integrationConnections)
           .values({ ...input, status: "active" })
           .onConflictDoUpdate({
-            target: [
-              integrationConnections.teamId,
-              integrationConnections.provider,
-              integrationConnections.externalId,
-            ],
+            target: [integrationConnections.teamId, integrationConnections.provider, integrationConnections.externalId],
             set: { label: input.label, auth: input.auth, credentials: input.credentials, status: "active" },
           })
           .returning();
@@ -1079,10 +1094,7 @@ export function createPostgresStore(db: DB): FullStore {
       },
 
       async listDestinations(projectId) {
-        const rows = await db
-          .select()
-          .from(projectDestinations)
-          .where(eq(projectDestinations.projectId, projectId));
+        const rows = await db.select().from(projectDestinations).where(eq(projectDestinations.projectId, projectId));
         return rows.map(toDestination);
       },
       async listDestinationsByConnection(connectionId) {
@@ -1114,7 +1126,10 @@ export function createPostgresStore(db: DB): FullStore {
               and(
                 eq(projectDestinations.projectId, input.projectId),
                 webhook
-                  ? and(eq(projectDestinations.provider, "webhook"), eq(projectDestinations.connectionId, input.connectionId))
+                  ? and(
+                      eq(projectDestinations.provider, "webhook"),
+                      eq(projectDestinations.connectionId, input.connectionId),
+                    )
                   : eq(projectDestinations.provider, input.provider),
               ),
             )
@@ -1152,10 +1167,7 @@ export function createPostgresStore(db: DB): FullStore {
         const rows = await db
           .select({ destination: projectDestinations, connection: integrationConnections })
           .from(projectDestinations)
-          .innerJoin(
-            integrationConnections,
-            eq(integrationConnections.id, projectDestinations.connectionId),
-          )
+          .innerJoin(integrationConnections, eq(integrationConnections.id, projectDestinations.connectionId))
           .where(
             includePaused
               ? eq(projectDestinations.projectId, projectId)
@@ -1169,7 +1181,10 @@ export function createPostgresStore(db: DB): FullStore {
       },
       async listDeliveriesForIssues(issueIds) {
         if (issueIds.length === 0) return [];
-        return db.select().from(deliveries).where(inArray(deliveries.issueId, [...issueIds]));
+        return db
+          .select()
+          .from(deliveries)
+          .where(inArray(deliveries.issueId, [...issueIds]));
       },
       async findSentDelivery(provider, externalUrl) {
         const [row] = await db
@@ -1280,11 +1295,7 @@ export function createPostgresStore(db: DB): FullStore {
             updatedAt: new Date(),
           })
           .where(
-            and(
-              eq(deliveries.id, claim.id),
-              eq(deliveries.status, "pending"),
-              eq(deliveries.attempts, claim.attempts),
-            ),
+            and(eq(deliveries.id, claim.id), eq(deliveries.status, "pending"), eq(deliveries.attempts, claim.attempts)),
           )
           .returning();
         return row ?? null;
@@ -1352,11 +1363,7 @@ export function createPostgresStore(db: DB): FullStore {
 
     billing: {
       async subscriptionFor(userId) {
-        const [row] = await db
-          .select()
-          .from(subscriptions)
-          .where(eq(subscriptions.userId, userId))
-          .limit(1);
+        const [row] = await db.select().from(subscriptions).where(eq(subscriptions.userId, userId)).limit(1);
         return row ?? null;
       },
       async subscriptionsForUsers(userIds) {
@@ -1478,9 +1485,7 @@ export function createPostgresStore(db: DB): FullStore {
         await db
           .update(waitlistSignups)
           .set(
-            outcome.status === "sent"
-              ? { emailStatus: "sent" }
-              : { emailStatus: "failed", emailError: outcome.error },
+            outcome.status === "sent" ? { emailStatus: "sent" } : { emailStatus: "failed", emailError: outcome.error },
           )
           .where(eq(waitlistSignups.id, id));
       },
@@ -1517,10 +1522,7 @@ export function createPostgresStore(db: DB): FullStore {
         return gone.length;
       },
       async countWebhookEvents(before) {
-        const [row] = await db
-          .select({ n: count() })
-          .from(webhookEvents)
-          .where(lt(webhookEvents.receivedAt, before));
+        const [row] = await db.select({ n: count() }).from(webhookEvents).where(lt(webhookEvents.receivedAt, before));
         return row?.n ?? 0;
       },
       async deleteWebhookEvents(before, limit) {
@@ -1587,11 +1589,7 @@ export function createPostgresStore(db: DB): FullStore {
       async decideGrant(userCode, decision, now) {
         const [row] = await db
           .update(deviceGrants)
-          .set(
-            decision.status === "approved"
-              ? { status: "approved", userId: decision.userId }
-              : { status: "denied" },
-          )
+          .set(decision.status === "approved" ? { status: "approved", userId: decision.userId } : { status: "denied" })
           .where(
             and(
               eq(deviceGrants.userCode, userCode),
@@ -1688,7 +1686,10 @@ export function createPostgresStore(db: DB): FullStore {
             .update(issueShares)
             .set({ revokedAt: now })
             .where(and(eq(issueShares.issueId, input.issueId), isNull(issueShares.revokedAt)));
-          const [row] = await tx.insert(issueShares).values({ ...input, createdAt: now }).returning();
+          const [row] = await tx
+            .insert(issueShares)
+            .values({ ...input, createdAt: now })
+            .returning();
           if (!row) throw new Error("issue share insert returned no row");
           return row;
         });

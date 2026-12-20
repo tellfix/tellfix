@@ -138,7 +138,13 @@ function ConnectionForm({
           setConfirmAction(null);
         }}
         selectLabel="Basecamp sign-in"
-        status={<DestinationStatusBadge errorLabel={rejected ? "Needs reconnecting" : null} active={Boolean(saved)} enabled={saved?.enabled} />}
+        status={
+          <DestinationStatusBadge
+            errorLabel={rejected ? "Needs reconnecting" : null}
+            active={Boolean(saved)}
+            enabled={saved?.enabled}
+          />
+        }
         addLabel="Add account"
         showAdd={false}
         busy={busy}
@@ -177,8 +183,8 @@ function ConnectionForm({
         {rejected ? (
           <div className="space-y-3">
             <p className="text-sm text-error">
-              Basecamp no longer accepts Tellfix for {connection.label}: its access was revoked or has lapsed. Reports aren't
-              being sent. Connect Basecamp again; the project and to-do lists you picked stay as they are.
+              Basecamp no longer accepts Tellfix for {connection.label}: its access was revoked or has lapsed. Reports
+              aren't being sent. Connect Basecamp again; the project and to-do lists you picked stay as they are.
             </p>
             <div className="flex justify-end">
               <Button type="button" variant="outline" size="sm" disabled={busy || connecting} onClick={onConnect}>
@@ -239,7 +245,9 @@ function TodoSettings({
   const [basecampProjectId, setBasecampProjectId] = useState(saved?.project.id ?? "");
   const [todolistId, setTodolistId] = useState(saved?.todolist.id ?? "");
   // Null until someone picks: then the saved one, else a list for feature requests.
-  const [featureTodolistId, setFeatureTodolistId] = useState<string | null>(saved ? (saved.featureTodolist?.id ?? SAME_LIST) : null);
+  const [featureTodolistId, setFeatureTodolistId] = useState<string | null>(
+    saved ? (saved.featureTodolist?.id ?? SAME_LIST) : null,
+  );
   const [syncStatus, setSyncStatus] = useState(syncsStatus(saved));
   const { busy, error, run } = useDestinationAction({ pending, setPending });
   // The test report, with the form as it stood when sent: once the form is
@@ -254,11 +262,17 @@ function TodoSettings({
     : accounts.data?.length === 1
       ? (accounts.data[0]?.id ?? "")
       : "";
-  const projects = usePick(useCallback(() => api.basecampProjects(conn, account), [conn, account]), !!account);
+  const projects = usePick(
+    useCallback(() => api.basecampProjects(conn, account), [conn, account]),
+    !!account,
+  );
   // The saved project and lists stay pickable even past the pages the lists read.
   const projectList = withSaved(projects.data, saved && saved.account.id === account ? [saved.project] : []);
   const project = projectList?.some((p) => p.id === basecampProjectId) ? basecampProjectId : "";
-  const lists = usePick(useCallback(() => api.basecampTodolists(conn, account, project), [conn, account, project]), !!project);
+  const lists = usePick(
+    useCallback(() => api.basecampTodolists(conn, account, project), [conn, account, project]),
+    !!project,
+  );
 
   // Basecamp turned the token down just now: the card has more to say about
   // that than these lists do.
@@ -306,7 +320,11 @@ function TodoSettings({
   if (accounts.error) return <p className="text-xs text-error">{accounts.error}</p>;
   if (!accounts.data) return <Loading />;
   if (accounts.data.length === 0) {
-    return <p className="text-sm text-muted">This sign-in has no Basecamp 4 account. Basecamp 2 and Classic aren't supported.</p>;
+    return (
+      <p className="text-sm text-muted">
+        This sign-in has no Basecamp 4 account. Basecamp 2 and Classic aren't supported.
+      </p>
+    );
   }
 
   return (
@@ -343,7 +361,11 @@ function TodoSettings({
             disabled={busy || !projects.data}
             className={selectClass}
             placeholder={
-              account ? (projects.data?.length === 0 ? "No project here has To-dos" : "Choose a project…") : "Pick an account first"
+              account
+                ? projects.data?.length === 0
+                  ? "No project here has To-dos"
+                  : "Choose a project…"
+                : "Pick an account first"
             }
             options={(projectList ?? []).map((p) => ({ value: p.id, label: p.name }))}
             onValueChange={(id) => {
@@ -360,7 +382,13 @@ function TodoSettings({
             value={todolist}
             disabled={busy || !lists.data}
             className={selectClass}
-            placeholder={project ? (lists.data?.length === 0 ? "Add a to-do list in Basecamp first" : "Choose a to-do list…") : "Pick a project first"}
+            placeholder={
+              project
+                ? lists.data?.length === 0
+                  ? "Add a to-do list in Basecamp first"
+                  : "Choose a to-do list…"
+                : "Pick a project first"
+            }
             options={options.map((l) => ({ value: l.id, label: l.name }))}
             onValueChange={setTodolistId}
           />
@@ -372,7 +400,10 @@ function TodoSettings({
             value={featureTodolist}
             disabled={busy || !lists.data}
             className={selectClass}
-            options={[{ value: SAME_LIST, label: "Where bugs go" }, ...options.map((l) => ({ value: l.id, label: l.name }))]}
+            options={[
+              { value: SAME_LIST, label: "Where bugs go" },
+              ...options.map((l) => ({ value: l.id, label: l.name })),
+            ]}
             onValueChange={setFeatureTodolistId}
           />
         </label>
@@ -437,7 +468,13 @@ function TodoSettings({
         </div>
       )}
       {(error ?? loadError) && <p className="text-xs text-error">{error ?? loadError}</p>}
-      <TestReportLink sent={sent} draftKey={draftKey} prefix="Test report created:" linkText="see the to-do in Basecamp" suffix=". It's safe to delete." />
+      <TestReportLink
+        sent={sent}
+        draftKey={draftKey}
+        prefix="Test report created:"
+        linkText="see the to-do in Basecamp"
+        suffix=". It's safe to delete."
+      />
     </form>
   );
 }
@@ -446,6 +483,8 @@ function TodoSettings({
  *  loading (null) stays so. */
 function withSaved<T extends { id: string }>(list: T[] | null, savedPicks: T[]): T[] | null {
   if (!list) return list;
-  const missing = savedPicks.filter((p, i) => !list.some((l) => l.id === p.id) && savedPicks.findIndex((q) => q.id === p.id) === i);
+  const missing = savedPicks.filter(
+    (p, i) => !list.some((l) => l.id === p.id) && savedPicks.findIndex((q) => q.id === p.id) === i,
+  );
   return missing.length > 0 ? [...missing, ...list] : list;
 }

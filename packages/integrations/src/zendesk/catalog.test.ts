@@ -19,7 +19,10 @@ describe("zendesk catalog", () => {
       {
         status: 200,
         body: {
-          groups: [{ id: 2, name: "Support" }, { id: 3, name: "Old", deleted: true }],
+          groups: [
+            { id: 2, name: "Support" },
+            { id: 3, name: "Old", deleted: true },
+          ],
           meta: { has_more: true },
           links: { next: `${baseUrl}/api/v2/groups/assignable?page[size]=100&page[after]=x` },
         },
@@ -47,7 +50,10 @@ describe("zendesk catalog", () => {
       { status: 201, body: { webhook: { id: "01HWH", status: "active" } } },
       { status: 200, body: { signing_secret: { algorithm: "SHA256", secret: "sig-secret" } } },
     );
-    const made = await zendesk({ token: "t", baseUrl, fetch }).addWebhook({ name: "Tellfix", endpoint: "https://api.tellfix.app/webhooks/zendesk/c/p" });
+    const made = await zendesk({ token: "t", baseUrl, fetch }).addWebhook({
+      name: "Tellfix",
+      endpoint: "https://api.tellfix.app/webhooks/zendesk/c/p",
+    });
     expect(made).toEqual({ id: "01HWH", secret: "sig-secret" });
     expect(fetch.calls[0]!.body).toEqual({
       webhook: {
@@ -63,15 +69,23 @@ describe("zendesk catalog", () => {
   });
 
   it("removes a webhook whose secret it can't read", async () => {
-    const fetch = fakeFetch({ status: 201, body: { webhook: { id: "01HWH" } } }, { status: 403, body: { error: "Forbidden" } }, { status: 204 });
-    await expect(zendesk({ token: "t", baseUrl, fetch }).addWebhook({ name: "x", endpoint: "https://x" })).rejects.toThrow("Forbidden");
+    const fetch = fakeFetch(
+      { status: 201, body: { webhook: { id: "01HWH" } } },
+      { status: 403, body: { error: "Forbidden" } },
+      { status: 204 },
+    );
+    await expect(
+      zendesk({ token: "t", baseUrl, fetch }).addWebhook({ name: "x", endpoint: "https://x" }),
+    ).rejects.toThrow("Forbidden");
     expect(fetch.calls[2]!.method).toBe("DELETE");
     expect(fetch.calls[2]!.url).toBe(`${baseUrl}/api/v2/webhooks/01HWH`);
   });
 
   it("makes the status trigger: a status change on a tellfix ticket calls the webhook with its id", async () => {
     const fetch = fakeFetch({ status: 201, body: { trigger: { id: 900 } } });
-    expect(await zendesk({ token: "t", baseUrl, fetch }).addStatusTrigger({ title: "Tellfix", webhookId: "01HWH" })).toEqual({ id: "900" });
+    expect(
+      await zendesk({ token: "t", baseUrl, fetch }).addStatusTrigger({ title: "Tellfix", webhookId: "01HWH" }),
+    ).toEqual({ id: "900" });
     expect(fetch.calls[0]!.body).toEqual({
       trigger: {
         title: "Tellfix",
@@ -117,7 +131,11 @@ describe("zendesk catalog", () => {
 });
 
 describe("zendesk OAuth", () => {
-  const app = zendeskApp({ clientId: "zdg-tellfix", clientSecret: "shh", redirectUri: "https://api.tellfix.app/api/integrations/zendesk/callback" });
+  const app = zendeskApp({
+    clientId: "zdg-tellfix",
+    clientSecret: "shh",
+    redirectUri: "https://api.tellfix.app/api/integrations/zendesk/callback",
+  });
 
   it("sends the browser to the account's own sign-in, with PKCE", () => {
     const url = new URL(app.authorizeUrl({ baseUrl, state: "st", codeChallenge: "ch" }));
@@ -138,7 +156,12 @@ describe("zendesk OAuth", () => {
     const withFetch = zendeskApp({ clientId: "zdg-tellfix", clientSecret: "shh", redirectUri: "https://r", fetch });
     expect(await withFetch.exchangeCode({ baseUrl, code: "c0de", codeVerifier: "v" })).toBe("zd-token");
     expect(fetch.calls[0]!.url).toBe("https://acme.zendesk.com/oauth/tokens");
-    expect(fetch.calls[0]!.body).toMatchObject({ grant_type: "authorization_code", code: "c0de", client_secret: "shh", code_verifier: "v" });
+    expect(fetch.calls[0]!.body).toMatchObject({
+      grant_type: "authorization_code",
+      code: "c0de",
+      client_secret: "shh",
+      code_verifier: "v",
+    });
   });
 
   it("throws Zendesk's refusal", async () => {

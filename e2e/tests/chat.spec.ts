@@ -68,8 +68,10 @@ const PLATFORMS = {
 
 type Platform = (typeof PLATFORMS)[keyof typeof PLATFORMS];
 
-test("a report from the app is posted in the Microsoft Teams channel the Customer added", ({ browser, request }, testInfo) =>
-  postsIn(PLATFORMS.teams, { browser, request }, testInfo));
+test("a report from the app is posted in the Microsoft Teams channel the Customer added", ({
+  browser,
+  request,
+}, testInfo) => postsIn(PLATFORMS.teams, { browser, request }, testInfo));
 
 test("a report from the app is posted in the Discord channel the Customer added", ({ browser, request }, testInfo) =>
   postsIn(PLATFORMS.discord, { browser, request }, testInfo));

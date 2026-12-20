@@ -308,9 +308,10 @@ describe("parseIngest", () => {
   });
 
   it("rejects a feature request with no words, even with a screenshot", async () => {
-    expect(
-      await parse(upload({ ...payload, text: "  ", kind: "feature" }, { screenshot: png() })),
-    ).toMatchObject({ status: 400, body: { error: "Missing text or audio" } });
+    expect(await parse(upload({ ...payload, text: "  ", kind: "feature" }, { screenshot: png() }))).toMatchObject({
+      status: 400,
+      body: { error: "Missing text or audio" },
+    });
   });
 
   it("accepts a text-only bug report with no capture", async () => {

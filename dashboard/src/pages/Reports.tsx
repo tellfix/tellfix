@@ -1,8 +1,29 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
-import { Camera, ChevronDown, CircleAlert, Copy, GitMerge, MessageSquare, Mic, Play, Search, Tag, User, Video } from "lucide-react";
+import {
+  Camera,
+  ChevronDown,
+  CircleAlert,
+  Copy,
+  GitMerge,
+  MessageSquare,
+  Mic,
+  Play,
+  Search,
+  Tag,
+  User,
+  Video,
+} from "lucide-react";
 import { toast } from "sonner";
-import type { Issue, IssueCounts, IssuePriority, IssueStatus, IssueTriagePatch, ProjectTag, TeamMember } from "@tellfix/shared";
+import type {
+  Issue,
+  IssueCounts,
+  IssuePriority,
+  IssueStatus,
+  IssueTriagePatch,
+  ProjectTag,
+  TeamMember,
+} from "@tellfix/shared";
 
 import { BulkBar } from "../components/BulkBar";
 import { EmptyState } from "../components/EmptyState";
@@ -61,7 +82,14 @@ import { cn, isToday, timeAgo } from "../lib/utils";
 import { useModules } from "../lib/modules";
 import { hoverIntent } from "../lib/intent";
 import { forgetIssue, prefetchIssue } from "../lib/issue-cache";
-import { formatAriaKeyShortcuts, formatShortcutHint, notForShortcuts, shortcutKey, useShortcut, useShortcutMode } from "../lib/keys";
+import {
+  formatAriaKeyShortcuts,
+  formatShortcutHint,
+  notForShortcuts,
+  shortcutKey,
+  useShortcut,
+  useShortcutMode,
+} from "../lib/keys";
 import { readFrom, readTab, stepIndex, type Queue } from "../lib/queue";
 import {
   appendPage,
@@ -89,11 +117,7 @@ function Chip({ error, children }: { error?: boolean; children: React.ReactNode 
 }
 
 function GroupLabel({ children }: { children: React.ReactNode }) {
-  return (
-    <div className="mb-2 mt-6 px-0.5 text-xs text-muted first:mt-0">
-      {children}
-    </div>
-  );
+  return <div className="mb-2 mt-6 px-0.5 text-xs text-muted first:mt-0">{children}</div>;
 }
 
 const EMPTY_SET: ReadonlySet<string> = new Set();
@@ -197,11 +221,7 @@ const ReportRow = memo(function ReportRow({
   // The project pins the domain, so the meta line shows only the path (or an
   // app's screen) - and not even that when issueTitle already fell back to it.
   // In the all view the project name leads the meta line instead.
-  const meta = [
-    ...(projectLabel ? [projectLabel] : []),
-    ...(path ? [path] : []),
-    ...(reporter ? [reporter] : []),
-  ];
+  const meta = [...(projectLabel ? [projectLabel] : []), ...(path ? [path] : []), ...(reporter ? [reporter] : [])];
   const thumb = issue.crop?.url ?? issue.screenshot?.url;
   // A row the pointer rests on, or J lands on, is fetched before it's opened,
   // so the report paints at once instead of through a skeleton.
@@ -263,21 +283,20 @@ const ReportRow = memo(function ReportRow({
         )}
         <span className="truncate text-sm text-emphasis">{title}</span>
         {meta.length > 0 && (
-          <span className="hidden min-w-0 truncate text-xs text-muted sm:block">
-            {meta.join(" · ")}
-          </span>
+          <span className="hidden min-w-0 truncate text-xs text-muted sm:block">{meta.join(" · ")}</span>
         )}
       </span>
       <span className="hidden shrink-0 items-center gap-1.5 sm:flex">
-        {issue.tags && issue.tags.slice(0, 2).map((tag) => (
-          <span
-            key={tag.id}
-            className="inline-flex max-w-28 items-center gap-1 truncate rounded-md bg-background px-1.5 py-0.5 text-xs text-default"
-          >
-            <Tag className="size-2.5 shrink-0 text-muted" aria-hidden />
-            <span className="truncate">{tag.name}</span>
-          </span>
-        ))}
+        {issue.tags &&
+          issue.tags.slice(0, 2).map((tag) => (
+            <span
+              key={tag.id}
+              className="inline-flex max-w-28 items-center gap-1 truncate rounded-md bg-background px-1.5 py-0.5 text-xs text-default"
+            >
+              <Tag className="size-2.5 shrink-0 text-muted" aria-hidden />
+              <span className="truncate">{tag.name}</span>
+            </span>
+          ))}
         {issue.tags && issue.tags.length > 2 && (
           <span className="text-xs text-muted tabular-nums">+{issue.tags.length - 2}</span>
         )}
@@ -290,7 +309,9 @@ const ReportRow = memo(function ReportRow({
           </Tip>
         )}
         {issue.unresolvedThreadCount !== undefined && issue.unresolvedThreadCount > 0 && (
-          <Tip label={`${issue.unresolvedThreadCount} unresolved ${issue.unresolvedThreadCount === 1 ? "thread" : "threads"}`}>
+          <Tip
+            label={`${issue.unresolvedThreadCount} unresolved ${issue.unresolvedThreadCount === 1 ? "thread" : "threads"}`}
+          >
             <span className="flex">
               <Chip>
                 <MessageSquare className="h-2.5 w-2.5" aria-hidden />
@@ -341,8 +362,7 @@ const ReportRow = memo(function ReportRow({
       {errorCount > 0 && (
         // just the count on a phone, so a big one can't squeeze the title out
         <Chip error>
-          {errorCount}{" "}
-          <span className="sr-only sm:not-sr-only">{errorCount === 1 ? "error" : "errors"}</span>
+          {errorCount} <span className="sr-only sm:not-sr-only">{errorCount === 1 ? "error" : "errors"}</span>
         </Chip>
       )}
       {failedProviders.length > 0 && (
@@ -355,9 +375,7 @@ const ReportRow = memo(function ReportRow({
           </span>
         </Tip>
       )}
-      <span className="w-14 shrink-0 text-right text-xs text-muted">
-        {timeAgo(issue.createdAt)}
-      </span>
+      <span className="w-14 shrink-0 text-right text-xs text-muted">{timeAgo(issue.createdAt)}</span>
     </Link>
   );
 });
@@ -618,9 +636,7 @@ export function Reports() {
   }, [location.state]);
   const [ticks, setTicks] = useState<{ scope: string; ids: ReadonlySet<string> } | null>(null);
   // keyed by scope too: another project doesn't inherit this one's error
-  const [bulkState, setBulk] = useState<{ scope: string; busy: boolean; error: string | null } | null>(
-    null,
-  );
+  const [bulkState, setBulk] = useState<{ scope: string; busy: boolean; error: string | null } | null>(null);
   const [debouncedQuery, setDebouncedQuery] = useState(() => params.q.trim());
   // keyed by (scope, tab, q) so switching projects, tabs, or searches reads as
   // loading rather than stale data
@@ -643,10 +659,7 @@ export function Reports() {
   const activeTab: TriageTabKey = !triageOn
     ? "all"
     : (pickedTab ?? (fallbackTab?.scope === scope ? fallbackTab.tab : "inbox"));
-  const tabDef = useMemo(
-    () => TRIAGE_TABS.find((t) => t.key === activeTab) ?? TRIAGE_TABS[0],
-    [activeTab],
-  );
+  const tabDef = useMemo(() => TRIAGE_TABS.find((t) => t.key === activeTab) ?? TRIAGE_TABS[0], [activeTab]);
   const anchorRef = useRef<string | null>(null);
   const visibleIdsRef = useRef<string[]>([]);
   const hasSelectionRef = useRef(false);
@@ -1013,9 +1026,7 @@ export function Reports() {
 
   // the list read for this project, tab and search
   const fresh =
-    result && result.scope === scope && result.tab === activeTab && result.q === debouncedQuery
-      ? result
-      : null;
+    result && result.scope === scope && result.tab === activeTab && result.q === debouncedQuery ? result : null;
   const typedQuery = query.trim();
   // While a narrower search is on its way, the last one's list stays, searched
   // again here, rather than a spinner on every pause in typing.
@@ -1043,10 +1054,7 @@ export function Reports() {
     if (!issues) return pickedFilter;
     return visibleFilters.some((f) => f.key === pickedFilter) ? pickedFilter : "all";
   }, [issues, pickedFilter, visibleFilters]);
-  const active = useMemo(
-    () => REPORT_FILTERS.find((f) => f.key === filter) ?? REPORT_FILTERS[0],
-    [filter],
-  );
+  const active = useMemo(() => REPORT_FILTERS.find((f) => f.key === filter) ?? REPORT_FILTERS[0], [filter]);
   // all view: apply the project tick/untick before anything else, so the
   // filter buttons and counts reflect what's actually on screen
   const hidden = project ? undefined : hiddenProjects;
@@ -1057,7 +1065,13 @@ export function Reports() {
   // across projects, a report older than where a project's unread pages start
   // waits for them: shown now, newer ones would land above it later
   const boundary = useMemo(
-    () => (current && visibleProjects.length > 1 ? readBoundary(visibleProjects.map((p) => p.id), current.pages) : null),
+    () =>
+      current && visibleProjects.length > 1
+        ? readBoundary(
+            visibleProjects.map((p) => p.id),
+            current.pages,
+          )
+        : null,
     [current, visibleProjects],
   );
   const scoped = useMemo(
@@ -1101,10 +1115,7 @@ export function Reports() {
     if (counts.failed) return true;
     return Object.values(counts.byProject).some((byStatus) => Object.values(byStatus).some((n) => n > 0));
   }, [counts, scope]);
-  const tabIssues = useMemo(
-    () => (scoped ? scoped.filter(tabDef.match) : null),
-    [scoped, tabDef],
-  );
+  const tabIssues = useMemo(() => (scoped ? scoped.filter(tabDef.match) : null), [scoped, tabDef]);
   const priorityCounts = useMemo(() => {
     const counts: Record<IssuePriority, number> = { urgent: 0, high: 0, medium: 0, low: 0, none: 0 };
     if (!tabIssues) return counts;
@@ -1143,8 +1154,7 @@ export function Reports() {
     // The API has searched for what the list was read with (in console
     // errors and transcripts too); what was typed since is searched here,
     // among those, until its own list arrives.
-    const clientSearch =
-      typedQuery !== "" && searchWords(typedQuery).join(" ") !== searchWords(listedFor).join(" ");
+    const clientSearch = typedQuery !== "" && searchWords(typedQuery).join(" ") !== searchWords(listedFor).join(" ");
     const hasCollabFilter = assigneeFilter !== "all" || tagFilter !== "all" || unresolvedOnly;
     if (!clientSearch && active.key === "all" && !hasCollabFilter) return priorityIssues;
     const { match: matchesFilter } = active;
@@ -1161,10 +1171,7 @@ export function Reports() {
       return indexed ? matchesSearch(indexed.searchHaystack, typedQuery) : matchesIssue(issue, typedQuery);
     });
   }, [priorityIssues, active, typedQuery, listedFor, issueIndex, assigneeFilter, tagFilter, unresolvedOnly]);
-  const visible = useMemo(
-    () => (filtered && sort === "priority" ? byPriority(filtered) : filtered),
-    [filtered, sort],
-  );
+  const visible = useMemo(() => (filtered && sort === "priority" ? byPriority(filtered) : filtered), [filtered, sort]);
   const visibleIds = useMemo(() => visible?.map((i) => i.id) ?? [], [visible]);
   const { today, earlier } = useMemo(() => {
     if (!visible || sort === "priority") {
@@ -1176,10 +1183,7 @@ export function Reports() {
   const grouped = sort === "newest" && today.length > 0 && earlier.length > 0;
   const selected: ReadonlySet<string> = ticks?.scope === scope ? ticks.ids : EMPTY_SET;
   // a ticked row that has left the view (another tab, a search) isn't edited
-  const ticked = useMemo(
-    () => visible?.filter((i) => selected.has(i.id)).map((i) => i.id) ?? [],
-    [visible, selected],
-  );
+  const ticked = useMemo(() => visible?.filter((i) => selected.has(i.id)).map((i) => i.id) ?? [], [visible, selected]);
   useEffect(() => {
     visibleIdsRef.current = visibleIds;
     hasSelectionRef.current = ticked.length > 0;
@@ -1388,9 +1392,7 @@ export function Reports() {
   }, [from, fresh, hasMore, loadMore]);
 
   if (error) {
-    return (
-      <LoadError variant="page" message={error} onRetry={retryAll} className="min-h-0 flex-1" />
-    );
+    return <LoadError variant="page" message={error} onRetry={retryAll} className="min-h-0 flex-1" />;
   }
 
   const projectReportCount = (p: { issueCount?: number; featureRequestCount?: number }) =>
@@ -1416,9 +1418,7 @@ export function Reports() {
     return (
       <div className="flex flex-1 items-center justify-center p-6 py-16">
         <EmptyState icon={<Camera />} title="No reports yet">
-          <p className="mt-1 text-sm text-muted">
-            Reports from all your projects land here as end-users send them.
-          </p>
+          <p className="mt-1 text-sm text-muted">Reports from all your projects land here as end-users send them.</p>
         </EmptyState>
       </div>
     );
@@ -1459,7 +1459,10 @@ export function Reports() {
                     const byStatus = prev?.byProject[project.id];
                     if (!prev || !byStatus) return prev;
                     const status = created.status;
-                    return { ...prev, byProject: { ...prev.byProject, [project.id]: { ...byStatus, [status]: byStatus[status] + 1 } } };
+                    return {
+                      ...prev,
+                      byProject: { ...prev.byProject, [project.id]: { ...byStatus, [status]: byStatus[status] + 1 } },
+                    };
                   });
                   setResult((prev) => {
                     if (!prev || prev.scope !== scope) return prev;
@@ -1627,9 +1630,7 @@ export function Reports() {
                   onClick={() => setFilter(f.key)}
                   className={cn(
                     "rounded-md px-3 py-1 text-xs",
-                    filter === f.key
-                      ? "bg-interactive-hover text-emphasis"
-                      : "text-muted hover:text-emphasis",
+                    filter === f.key ? "bg-interactive-hover text-emphasis" : "text-muted hover:text-emphasis",
                   )}
                 >
                   {f.label} <span className="tabular-nums">{filterCounts[f.key]}</span>
@@ -1732,9 +1733,7 @@ export function Reports() {
                   onClick={toggleUnresolvedOnly}
                   className={cn(
                     "inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs",
-                    unresolvedOnly
-                      ? "bg-interactive-hover text-emphasis"
-                      : "text-muted hover:text-emphasis",
+                    unresolvedOnly ? "bg-interactive-hover text-emphasis" : "text-muted hover:text-emphasis",
                   )}
                 >
                   <MessageSquare className="size-3" aria-hidden />
@@ -1763,16 +1762,11 @@ export function Reports() {
                     >
                       <PriorityIcon priority={p.value} />
                       <span>{p.label}</span>
-                      <span className="ml-auto pl-3 text-xs tabular-nums text-muted">
-                        {priorityCounts[p.value]}
-                      </span>
+                      <span className="ml-auto pl-3 text-xs tabular-nums text-muted">{priorityCounts[p.value]}</span>
                     </DropdownMenuCheckboxItem>
                   ))}
                   {activePriorities.size > 0 && (
-                    <DropdownMenuItem
-                      onSelect={() => clearPriorities()}
-                      className="mt-1 text-xs text-muted"
-                    >
+                    <DropdownMenuItem onSelect={() => clearPriorities()} className="mt-1 text-xs text-muted">
                       Clear priorities
                     </DropdownMenuItem>
                   )}
@@ -1799,17 +1793,47 @@ export function Reports() {
         {/* Room under the last row for the floating bar, kept while triage is on:
             taking it away as the bar leaves would shorten the page and, scrolled
             to the bottom, move every row under the pointer. */}
-        <div ref={lists} className={cn("mt-6", triageOn ? "pb-[calc(9rem+env(safe-area-inset-bottom))] sm:pb-24" : "pb-6")}>
+        <div
+          ref={lists}
+          className={cn("mt-6", triageOn ? "pb-[calc(9rem+env(safe-area-inset-bottom))] sm:pb-24" : "pb-6")}
+        >
           {!visible && <Loading className="block pt-10 text-center" />}
           {visible && visible.length > 0 && !grouped && (
-            <ReportList issues={visible} issueIndex={issueIndex} projectNames={projectNames} selected={selected} onToggle={triageOn ? toggle : undefined} locked={bulk.busy} queue={queue} onOpen={noteOpened} />
+            <ReportList
+              issues={visible}
+              issueIndex={issueIndex}
+              projectNames={projectNames}
+              selected={selected}
+              onToggle={triageOn ? toggle : undefined}
+              locked={bulk.busy}
+              queue={queue}
+              onOpen={noteOpened}
+            />
           )}
           {visible && grouped && (
             <>
               <GroupLabel>Today</GroupLabel>
-              <ReportList issues={today} issueIndex={issueIndex} projectNames={projectNames} selected={selected} onToggle={triageOn ? toggle : undefined} locked={bulk.busy} queue={queue} onOpen={noteOpened} />
+              <ReportList
+                issues={today}
+                issueIndex={issueIndex}
+                projectNames={projectNames}
+                selected={selected}
+                onToggle={triageOn ? toggle : undefined}
+                locked={bulk.busy}
+                queue={queue}
+                onOpen={noteOpened}
+              />
               <GroupLabel>Earlier</GroupLabel>
-              <ReportList issues={earlier} issueIndex={issueIndex} projectNames={projectNames} selected={selected} onToggle={triageOn ? toggle : undefined} locked={bulk.busy} queue={queue} onOpen={noteOpened} />
+              <ReportList
+                issues={earlier}
+                issueIndex={issueIndex}
+                projectNames={projectNames}
+                selected={selected}
+                onToggle={triageOn ? toggle : undefined}
+                locked={bulk.busy}
+                queue={queue}
+                onOpen={noteOpened}
+              />
             </>
           )}
           {visible && visible.length === 0 && !hasMore && failedProjects.length === 0 && (

@@ -15,12 +15,8 @@ describe("parseSessionPayload", () => {
   });
 
   it("ignores a negative or non-numeric offset", () => {
-    expect(
-      parseSessionPayload(JSON.stringify({ events: [], audioOffsetMs: -50 })).audioOffsetMs,
-    ).toBe(0);
-    expect(
-      parseSessionPayload(JSON.stringify({ events: [], audioOffsetMs: "9" })).audioOffsetMs,
-    ).toBe(0);
+    expect(parseSessionPayload(JSON.stringify({ events: [], audioOffsetMs: -50 })).audioOffsetMs).toBe(0);
+    expect(parseSessionPayload(JSON.stringify({ events: [], audioOffsetMs: "9" })).audioOffsetMs).toBe(0);
   });
 
   it("returns empty events for a malformed payload", () => {

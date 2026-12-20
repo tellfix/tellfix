@@ -79,7 +79,10 @@ function fit(body: string): string {
 
 /** Uploads the ticket's files, one request each: the tokens the comment
  *  attaches them with, and the links to Zendesk's copies. */
-async function upload(options: ZendeskTicketsOptions, ticket: Ticket): Promise<{ tokens: string[]; urls: UploadedFiles }> {
+async function upload(
+  options: ZendeskTicketsOptions,
+  ticket: Ticket,
+): Promise<{ tokens: string[]; urls: UploadedFiles }> {
   const tokens: string[] = [];
   const urls: UploadedFiles = {};
   for (const key of UPLOADS) {
@@ -96,7 +99,10 @@ async function upload(options: ZendeskTicketsOptions, ticket: Ticket): Promise<{
         timeoutMs: UPLOAD_TIMEOUT_MS,
         fetch: options.fetch,
       });
-      const up = (res.status === 201 || res.status === 200) && isRecord(res.body) && isRecord(res.body.upload) ? res.body.upload : null;
+      const up =
+        (res.status === 201 || res.status === 200) && isRecord(res.body) && isRecord(res.body.upload)
+          ? res.body.upload
+          : null;
       const token = str(up?.token);
       if (!token) continue;
       tokens.push(token);

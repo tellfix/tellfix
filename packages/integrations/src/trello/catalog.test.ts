@@ -62,10 +62,20 @@ describe("trello catalog", () => {
   });
 
   it("makes and removes webhooks", async () => {
-    const fetch = fakeFetch({ status: 200, body: { id: "wh1", idModel: "c1", active: true } }, { status: 200, body: {} }, { status: 404, body: "model not found" });
+    const fetch = fakeFetch(
+      { status: 200, body: { id: "wh1", idModel: "c1", active: true } },
+      { status: 200, body: {} },
+      { status: 404, body: "model not found" },
+    );
     const catalog = trello({ token: "t", fetch });
-    expect(await catalog.addWebhook({ callbackURL: "https://x.test/webhooks/trello/c", idModel: "c1", description: "d" })).toEqual({ id: "wh1" });
-    expect(fetch.calls[0]!.body).toEqual({ callbackURL: "https://x.test/webhooks/trello/c", idModel: "c1", description: "d" });
+    expect(
+      await catalog.addWebhook({ callbackURL: "https://x.test/webhooks/trello/c", idModel: "c1", description: "d" }),
+    ).toEqual({ id: "wh1" });
+    expect(fetch.calls[0]!.body).toEqual({
+      callbackURL: "https://x.test/webhooks/trello/c",
+      idModel: "c1",
+      description: "d",
+    });
     expect(await catalog.deleteWebhook("wh1")).toBe(true);
     expect(fetch.calls[1]!.method).toBe("DELETE");
     expect(await catalog.deleteWebhook("wh1")).toBe(false);
@@ -78,7 +88,10 @@ describe("trello catalog", () => {
     expect(revoked).toBeInstanceOf(TrelloApiError);
     expect((revoked as TrelloApiError).status).toBe(401);
     expect((revoked as TrelloApiError).message).toBe("Trello rejected the token (invalid token)");
-    const hook = await trello({ token: "t", fetch: fakeFetch({ status: 400, body: { message: "URL (x) did not return 200 status code, got 404" } }) })
+    const hook = await trello({
+      token: "t",
+      fetch: fakeFetch({ status: 400, body: { message: "URL (x) did not return 200 status code, got 404" } }),
+    })
       .addWebhook({ callbackURL: "x", idModel: "c", description: "d" })
       .catch((e: unknown) => e);
     expect((hook as Error).message).toBe("URL (x) did not return 200 status code, got 404");

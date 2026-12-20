@@ -39,14 +39,15 @@ describe("/api/projects", () => {
       }),
     });
     expect(res.status).toBe(201);
-    const project = (await res.json()) as { key: string; name: string; allowedOrigins: string[]; allowedApps: string[] };
+    const project = (await res.json()) as {
+      key: string;
+      name: string;
+      allowedOrigins: string[];
+      allowedApps: string[];
+    };
     expect(project.key).toMatch(/^pk_/);
     expect(project.name).toBe("My App");
-    expect(project.allowedOrigins).toEqual([
-      "https://app.example",
-      "https://*.app.example",
-      "http://localhost:*",
-    ]);
+    expect(project.allowedOrigins).toEqual(["https://app.example", "https://*.app.example", "http://localhost:*"]);
     expect(project.allowedApps).toEqual([]);
   });
 
@@ -89,8 +90,7 @@ describe("/api/projects", () => {
       body: JSON.stringify({ status: "resolved" }),
     });
     expect(resolved.status).toBe(200);
-    const get = (query: string) =>
-      app.request(`/api/projects/${project.id}/issues?${query}`, { headers: { cookie } });
+    const get = (query: string) => app.request(`/api/projects/${project.id}/issues?${query}`, { headers: { cookie } });
 
     const page = await get("kind=bug&status=new,open&limit=1");
     expect(page.status).toBe(200);
@@ -507,7 +507,11 @@ describe("GET /api/projects/:id/install-status", () => {
     const cookie = await authCookie(me.id);
 
     const initial = await app.request(`/api/projects/${p.id}/install-status`, { headers: { cookie } });
-    expect(await initial.json()).toEqual({ allowedOrigins: ["https://allowed.example.com"], lastOk: null, lastBlocked: null });
+    expect(await initial.json()).toEqual({
+      allowedOrigins: ["https://allowed.example.com"],
+      lastOk: null,
+      lastBlocked: null,
+    });
 
     expect((await ping(p.key, "https://allowed.example.com")).status).toBe(200);
     const afterOk = await statusWhen(p.id, cookie, (s) => s.lastOk !== null);

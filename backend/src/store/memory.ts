@@ -90,7 +90,10 @@ export function createMemoryStore(): Store {
         return copyProject(row);
       },
       async get(id) {
-        return maybe(projects.find((p) => p.id === id), copyProject);
+        return maybe(
+          projects.find((p) => p.id === id),
+          copyProject,
+        );
       },
       async getByKey(key) {
         return maybe(
@@ -152,7 +155,10 @@ export function createMemoryStore(): Store {
           .filter((i) => {
             if (i.projectId !== projectId || !matches(i)) return false;
             if (after && newerFirst(after, i) >= 0) return false;
-            if (filter.tagId !== undefined && !issueTagLinks.some((l) => l.issueId === i.id && l.tagId === filter.tagId)) {
+            if (
+              filter.tagId !== undefined &&
+              !issueTagLinks.some((l) => l.issueId === i.id && l.tagId === filter.tagId)
+            ) {
               return false;
             }
             if (
@@ -210,7 +216,9 @@ export function createMemoryStore(): Store {
         if (issues.some((i) => i.id === input.id)) throw new Error(`issue ${input.id} already exists`);
         if (
           importSource != null &&
-          issues.some((i) => i.projectId === input.projectId && i.importSource === importSource && i.importId === importId)
+          issues.some(
+            (i) => i.projectId === input.projectId && i.importSource === importSource && i.importId === importId,
+          )
         ) {
           throw new Error(`issue ${importSource}:${importId} already imported`);
         }
@@ -320,7 +328,10 @@ export function createMemoryStore(): Store {
           .map(copyTag);
       },
       async getTag(id) {
-        return maybe(projectTags.find((t) => t.id === id), copyTag);
+        return maybe(
+          projectTags.find((t) => t.id === id),
+          copyTag,
+        );
       },
       async createTag(input) {
         if (projectTags.some((t) => t.projectId === input.projectId && t.slug === input.slug)) {
@@ -407,7 +418,10 @@ export function createMemoryStore(): Store {
           .map(copyComment);
       },
       async getComment(id) {
-        return maybe(issueComments.find((c) => c.id === id), copyComment);
+        return maybe(
+          issueComments.find((c) => c.id === id),
+          copyComment,
+        );
       },
       async createComment({ issueId, authorId, parentCommentId, body, mentionedUserIds }) {
         if (parentCommentId !== null) {

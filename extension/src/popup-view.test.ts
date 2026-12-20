@@ -62,7 +62,10 @@ describe("the popup", () => {
   });
 
   it("shows the code to check while a sign-in waits", () => {
-    const { root, actions, buttonNamed } = draw({ ...signedOut, login: { userCode: "BCDF-GHJK", verificationUrl: "x" } });
+    const { root, actions, buttonNamed } = draw({
+      ...signedOut,
+      login: { userCode: "BCDF-GHJK", verificationUrl: "x" },
+    });
     expect(root.querySelector(".code")?.textContent).toBe("BCDF-GHJK");
     buttonNamed("Cancel")!.click();
     expect(actions.cancelSignIn).toHaveBeenCalled();
@@ -156,7 +159,8 @@ describe("the popup", () => {
     const pending = draw({ ...signedIn, projectId: "p1", hasPageWidget: true }, { pending: "refresh-projects" });
     for (const button of pending.root.querySelectorAll("button")) expect(button.disabled).toBe(true);
     expect(pending.root.querySelector("select")!.disabled).toBe(true);
-    for (const radio of pending.root.querySelectorAll<HTMLInputElement>('input[type="radio"]')) expect(radio.disabled).toBe(true);
+    for (const radio of pending.root.querySelectorAll<HTMLInputElement>('input[type="radio"]'))
+      expect(radio.disabled).toBe(true);
     expect(pending.root.querySelector(".status-note")?.textContent).toBe("Refreshing...");
 
     const done = draw({ ...signedIn, projectId: "p1" }, { notice: "Projects updated" });

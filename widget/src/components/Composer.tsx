@@ -94,8 +94,7 @@ export function Composer({
     setFocusTyping(focus);
     setTyping(true);
   };
-  const onVoiceError = (_message: string, kind: VoiceNoteErrorKind) =>
-    openTyping(kind === "mic" && active);
+  const onVoiceError = (_message: string, kind: VoiceNoteErrorKind) => openTyping(kind === "mic" && active);
 
   // Held while a voice note is recording or handing over its clip: sending
   // then would leave out what the user is in the middle of saying. Not while
@@ -154,17 +153,13 @@ export function Composer({
           aria-live="assertive"
           className="mb-3 flex items-center gap-2 rounded-lg bg-background p-3 text-xs text-default"
         >
-          <ImageOff className="h-3.5 w-3.5 shrink-0" /> Couldn&apos;t grab the screenshot - your
-          note still gets through.
+          <ImageOff className="h-3.5 w-3.5 shrink-0" /> Couldn&apos;t grab the screenshot - your note still gets
+          through.
         </p>
       ) : sessionReady && screenshotUrl ? (
         <>
           <div className="relative mb-3 overflow-hidden rounded-lg">
-            <img
-              src={screenshotUrl}
-              alt="Recording preview"
-              className="max-h-44 w-full bg-background object-contain"
-            />
+            <img src={screenshotUrl} alt="Recording preview" className="max-h-44 w-full bg-background object-contain" />
             <span className="absolute inset-0 flex items-center justify-center">
               <span className="flex h-10 w-10 items-center justify-center rounded-full bg-brand">
                 <Play className="h-4 w-4 text-on-brand" />
@@ -177,11 +172,7 @@ export function Composer({
         </>
       ) : screenshotUrl ? (
         <div className="relative mb-3 overflow-hidden rounded-lg">
-          <img
-            src={screenshotUrl}
-            alt="Captured screenshot"
-            className="max-h-44 w-full bg-background object-contain"
-          />
+          <img src={screenshotUrl} alt="Captured screenshot" className="max-h-44 w-full bg-background object-contain" />
           {onEditMarkup && (
             <button
               type="button"

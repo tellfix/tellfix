@@ -105,13 +105,20 @@ export async function fetchFixedReports(
   }
   if (answer.forget.length > 0) {
     const forget = new Set(answer.forget);
-    write(projectKey, read(projectKey).filter((id) => !forget.has(id)));
+    write(
+      projectKey,
+      read(projectKey).filter((id) => !forget.has(id)),
+    );
   }
   const fixed = new Set(answer.fixed.filter((id) => ids.includes(id)));
   if (fixed.size === 0) return null;
   return {
     count: fixed.size,
     message: typeof answer.message === "string" && answer.message ? answer.message : null,
-    dismiss: () => write(projectKey, read(projectKey).filter((id) => !fixed.has(id))),
+    dismiss: () =>
+      write(
+        projectKey,
+        read(projectKey).filter((id) => !fixed.has(id)),
+      ),
   };
 }

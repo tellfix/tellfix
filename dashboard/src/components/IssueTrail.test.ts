@@ -56,10 +56,7 @@ describe("IssueTrail", () => {
     expect(text).toContain("Stock is low ×3");
 
     const rows = [...host.querySelectorAll("li[title]")];
-    expect(rows.map((row) => row.textContent)).toEqual([
-      "GET /api/cart200 · 40 ms",
-      "POST /api/pay500 · 1.2 s",
-    ]);
+    expect(rows.map((row) => row.textContent)).toEqual(["GET /api/cart200 · 40 ms", "POST /api/pay500 · 1.2 s"]);
     // only the failed request is red
     expect(rows.map((row) => row.querySelectorAll(".text-error").length > 0)).toEqual([false, true]);
   });
@@ -221,11 +218,20 @@ describe("IssueTrail", () => {
     const error = vi.spyOn(toast, "error").mockImplementation(() => "");
     const host = render({
       requests: [
-        { at: T0, method: "POST", url: "https://shop.test/api/pay", status: 500, requestBody: "{}", responseBody: "{}" },
+        {
+          at: T0,
+          method: "POST",
+          url: "https://shop.test/api/pay",
+          status: 500,
+          requestBody: "{}",
+          responseBody: "{}",
+        },
       ],
     });
     act(() => host.querySelector<HTMLButtonElement>("li[title] > button")?.click());
-    const copyBtn = [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Copy as cURL");
+    const copyBtn = [...host.querySelectorAll<HTMLButtonElement>("button")].find(
+      (b) => b.textContent === "Copy as cURL",
+    );
     await act(async () => {
       copyBtn?.click();
       await Promise.resolve();

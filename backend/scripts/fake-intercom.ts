@@ -64,7 +64,10 @@ let nextContact = 1;
 let nextConversation = 215000001;
 
 const unauthorized = { type: "error.list", errors: [{ code: "unauthorized", message: "Access Token Invalid" }] };
-const notFound = (what: string) => ({ type: "error.list", errors: [{ code: "not_found", message: `${what} Not Found` }] });
+const notFound = (what: string) => ({
+  type: "error.list",
+  errors: [{ code: "not_found", message: `${what} Not Found` }],
+});
 
 const server = createServer((req, res) => {
   handle(req, res).catch((err: unknown) => {
@@ -110,8 +113,14 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   if (method === "GET" && p === "/teams") return send(res, 200, { type: "team.list", teams: TEAMS });
   if (method === "POST" && p === "/contacts/search") {
     const q = ((await json()).query ?? {}) as { field?: string; value?: string };
-    const data = [...contacts.values()].filter((c) => (q.field === "email" || q.field === "external_id") && c[q.field] === q.value);
-    return send(res, 200, { type: "list", data: data.map((c) => ({ type: "contact", ...c })), total_count: data.length });
+    const data = [...contacts.values()].filter(
+      (c) => (q.field === "email" || q.field === "external_id") && c[q.field] === q.value,
+    );
+    return send(res, 200, {
+      type: "list",
+      data: data.map((c) => ({ type: "contact", ...c })),
+      total_count: data.length,
+    });
   }
   if (method === "POST" && p === "/contacts") {
     const b = await json();
@@ -129,29 +138,57 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     const b = (await json()) as { from?: { id?: string }; body?: string };
     const contact = contacts.get(b.from?.id ?? "");
     if (!contact) return send(res, 404, notFound("User"));
-    const conversation: Conversation = { id: String(nextConversation++), state: "open", contactId: contact.id, message: b.body ?? "", parts: [] };
+    const conversation: Conversation = {
+      id: String(nextConversation++),
+      state: "open",
+      contactId: contact.id,
+      message: b.body ?? "",
+      parts: [],
+    };
     conversations.unshift(conversation);
-    return send(res, 200, { type: "user_message", id: `40300${conversation.id}`, created_at: Math.floor(Date.now() / 1000), body: conversation.message, message_type: "inapp", conversation_id: conversation.id });
+    return send(res, 200, {
+      type: "user_message",
+      id: `40300${conversation.id}`,
+      created_at: Math.floor(Date.now() / 1000),
+      body: conversation.message,
+      message_type: "inapp",
+      conversation_id: conversation.id,
+    });
   }
   const part = /^\/conversations\/(\d+)\/(reply|parts)$/.exec(p);
   if (method === "POST" && part) {
     const conversation = conversations.find((c) => c.id === part[1]);
     if (!conversation) return send(res, 404, notFound("Conversation"));
     const b = await json();
-    if (b.admin_id !== ADMIN.id) return send(res, 400, { type: "error.list", errors: [{ code: "parameter_invalid", message: "Admin not found" }] });
+    if (b.admin_id !== ADMIN.id)
+      return send(res, 400, {
+        type: "error.list",
+        errors: [{ code: "parameter_invalid", message: "Admin not found" }],
+      });
     const type = String(b.message_type ?? "");
     if (part[2] === "reply" && type === "note") {
-      conversation.parts.push({ type: "note", body: String(b.body ?? ""), attachments: Array.isArray(b.attachment_urls) ? b.attachment_urls.map(String) : [] });
+      conversation.parts.push({
+        type: "note",
+        body: String(b.body ?? ""),
+        attachments: Array.isArray(b.attachment_urls) ? b.attachment_urls.map(String) : [],
+      });
     } else if (part[2] === "parts" && type === "assignment") {
       // As Intercom: `type` is what the assignee is, so a team is assigned as one.
-      if (b.type !== "team") return send(res, 400, { type: "error.list", errors: [{ code: "parameter_invalid", message: "Admin not found" }] });
+      if (b.type !== "team")
+        return send(res, 400, {
+          type: "error.list",
+          errors: [{ code: "parameter_invalid", message: "Admin not found" }],
+        });
       conversation.teamId = String(b.assignee_id ?? "");
       conversation.parts.push({ type: "assignment", attachments: [] });
     } else if (part[2] === "parts" && (type === "close" || type === "open")) {
       // A change made through the API is told to the webhook too, as Intercom does.
       await setState(conversation, type === "close" ? "closed" : "open");
     } else {
-      return send(res, 400, { type: "error.list", errors: [{ code: "parameter_invalid", message: `message_type ${type} isn't supported here` }] });
+      return send(res, 400, {
+        type: "error.list",
+        errors: [{ code: "parameter_invalid", message: `message_type ${type} isn't supported here` }],
+      });
     }
     return send(res, 200, conversationBody(conversation));
   }
@@ -169,7 +206,8 @@ async function exchange(req: IncomingMessage, res: ServerResponse) {
     return send(res, 401, { type: "error.list", errors: [{ code: "unauthorized", message: "Client invalid" }] });
   }
   // A code works once.
-  if (!codes.delete(b.get("code") ?? "")) return send(res, 400, { type: "error.list", errors: [{ code: "parameter_invalid", message: "Code invalid" }] });
+  if (!codes.delete(b.get("code") ?? ""))
+    return send(res, 400, { type: "error.list", errors: [{ code: "parameter_invalid", message: "Code invalid" }] });
   const token = `dG9r${randomBytes(20).toString("hex")}`;
   tokens.add(token);
   return send(res, 200, { token_type: "Bearer", token, access_token: token });
@@ -192,7 +230,11 @@ async function setState(conversation: Conversation, to: "open" | "closed") {
   });
   const signature = `sha1=${createHmac("sha1", CLIENT_SECRET).update(event).digest("hex")}`;
   try {
-    const res = await fetch(WEBHOOK_URL, { method: "POST", headers: { "content-type": "application/json", "x-hub-signature": signature }, body: event });
+    const res = await fetch(WEBHOOK_URL, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-hub-signature": signature },
+      body: event,
+    });
     console.log(`[fake-intercom] webhook ${WEBHOOK_URL} answered ${res.status}`);
   } catch (err) {
     console.error(`[fake-intercom] webhook ${WEBHOOK_URL} failed:`, err);
@@ -216,7 +258,10 @@ function authorize(url: URL): string {
   const redirectUri = url.searchParams.get("redirect_uri") ?? "";
   const state = url.searchParams.get("state") ?? "";
   if (url.searchParams.get("client_id") !== CLIENT_ID || !/^https?:\/\//.test(redirectUri)) {
-    return shell("Something went wrong", `<div class="consent"><h1>Something went wrong</h1><p>invalid client_id or redirect_uri</p></div>`);
+    return shell(
+      "Something went wrong",
+      `<div class="consent"><h1>Something went wrong</h1><p>invalid client_id or redirect_uri</p></div>`,
+    );
   }
   const code = randomBytes(12).toString("hex");
   codes.add(code);
@@ -225,7 +270,9 @@ function authorize(url: URL): string {
     for (const [k, v] of Object.entries({ ...params, state })) to.searchParams.set(k, v);
     return esc(to.toString());
   };
-  return shell("Install Tellfix", `
+  return shell(
+    "Install Tellfix",
+    `
     <div class="consent">
       <h1>Install Tellfix on ${esc(WORKSPACE.name)}</h1>
       <p>Tellfix will be able to read and write conversations and contacts, and read teammates and teams.</p>
@@ -233,24 +280,34 @@ function authorize(url: URL): string {
         <a class="button plain" href="${back({ error: "access_denied" })}">Cancel</a>
         <a class="button" href="${back({ code })}">Authorize access</a>
       </div>
-    </div>`);
+    </div>`,
+  );
 }
 
 function appsPage(): string {
   const installed = tokens.size > 0;
-  return shell("Apps", `
+  return shell(
+    "Apps",
+    `
     <div class="consent">
       <h1>Tellfix</h1>
       <p>${installed ? `Installed on ${esc(WORKSPACE.name)}.` : "Not installed."}</p>
       ${installed ? `<form method="post" action="/apps/uninstall"><button class="button danger" type="submit">Uninstall</button></form>` : ""}
-    </div>`);
+    </div>`,
+  );
 }
 
 function inboxView(): string {
   const rows = conversations
-    .map((c) => `<a class="row" href="/a/inbox/${WORKSPACE.id_code}/inbox/conversation/${c.id}">${esc(c.message.slice(0, 80))} <span class="tag">${c.state}</span></a>`)
+    .map(
+      (c) =>
+        `<a class="row" href="/a/inbox/${WORKSPACE.id_code}/inbox/conversation/${c.id}">${esc(c.message.slice(0, 80))} <span class="tag">${c.state}</span></a>`,
+    )
     .join("");
-  return shell("Inbox", `<h1>Inbox</h1>${rows || `<p class="empty">No conversations</p>`}<p><a href="/apps">Apps</a></p><script>setTimeout(() => location.reload(), 4000)</script>`);
+  return shell(
+    "Inbox",
+    `<h1>Inbox</h1>${rows || `<p class="empty">No conversations</p>`}<p><a href="/apps">Apps</a></p><script>setTimeout(() => location.reload(), 4000)</script>`,
+  );
 }
 
 function conversationView(c: Conversation): string {
@@ -259,10 +316,15 @@ function conversationView(c: Conversation): string {
   // A note's HTML is Tellfix's own render, whose report text it escapes.
   const notes = c.parts
     .filter((part) => part.type === "note")
-    .map((part) => `<div class="note"><small>Note by ${esc(ADMIN.name)}</small>${part.body ?? ""}${part.attachments.map((a) => `<img alt="attachment" src="${esc(a)}">`).join("")}</div>`)
+    .map(
+      (part) =>
+        `<div class="note"><small>Note by ${esc(ADMIN.name)}</small>${part.body ?? ""}${part.attachments.map((a) => `<img alt="attachment" src="${esc(a)}">`).join("")}</div>`,
+    )
     .join("");
   const next = c.state === "open" ? "closed" : "open";
-  return shell(c.message.slice(0, 60), `
+  return shell(
+    c.message.slice(0, 60),
+    `
     <div class="crumbs"><a href="/a/inbox/${WORKSPACE.id_code}/inbox">← Inbox</a></div>
     <div class="grid">
       <main><div class="msg"><small>${esc(contact?.name ?? contact?.email ?? "Lead")}</small><p>${esc(c.message)}</p></div>${notes}</main>
@@ -271,7 +333,8 @@ function conversationView(c: Conversation): string {
         <dt>Team</dt><dd data-testid="team">${esc(team)}</dd></dl>
         <form method="post" action="/a/inbox/${WORKSPACE.id_code}/inbox/conversation/${c.id}/state"><button name="state" value="${next}">${next === "closed" ? "Close" : "Reopen"}</button></form>
       </aside>
-    </div>`);
+    </div>`,
+  );
 }
 
 function shell(title: string, content: string): string {

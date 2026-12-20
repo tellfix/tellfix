@@ -313,10 +313,7 @@ describe("boot-cache", () => {
   it("shares one-shot single-page issue prefetches across StrictMode double-consume and tracks triage module for defaultIssueStatuses", async () => {
     const page1 = { issues: [sampleIssue("i1")], next: "c1", total: 10 };
     const page2 = { issues: [sampleIssue("i2")], next: null, total: 1 };
-    const listIssuesPage = vi
-      .spyOn(api, "listIssuesPage")
-      .mockResolvedValueOnce(page1)
-      .mockResolvedValueOnce(page2);
+    const listIssuesPage = vi.spyOn(api, "listIssuesPage").mockResolvedValueOnce(page1).mockResolvedValueOnce(page2);
 
     expect(defaultIssueStatuses()).toEqual(["new"]);
     expect(defaultIssueStatuses("open")).toEqual(["open", "in_progress"]);

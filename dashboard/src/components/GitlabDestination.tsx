@@ -15,7 +15,14 @@ import {
   syncsStatus,
 } from "../lib/integrations";
 import { useInstallCard } from "../lib/use-install-card";
-import { Checkbox, DESTINATION_SELECT_CLASS, InlineConfirm, SendTest, SendToggle, StopSending } from "./DestinationControls";
+import {
+  Checkbox,
+  DESTINATION_SELECT_CLASS,
+  InlineConfirm,
+  SendTest,
+  SendToggle,
+  StopSending,
+} from "./DestinationControls";
 import { GitlabMark } from "./ProviderMark";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
@@ -90,7 +97,12 @@ export function GitlabDestination({
                   <GitlabMark className="size-4" /> {connecting ? "Connecting…" : `Connect ${host}`}
                 </Button>
               )}
-              <Button type="button" variant={oauth ? "ghost" : "outline"} size="sm" onClick={() => setAddingServer((v) => !v)}>
+              <Button
+                type="button"
+                variant={oauth ? "ghost" : "outline"}
+                size="sm"
+                onClick={() => setAddingServer((v) => !v)}
+              >
                 {addingServer ? "Cancel" : oauth ? "Use your own GitLab server" : "Connect GitLab"}
               </Button>
             </div>
@@ -155,10 +167,10 @@ function TokenForm({
   return (
     <form onSubmit={(e) => void submit(e)} className="space-y-3">
       <p className="text-sm text-muted">
-        Paste your GitLab server's address and an access token with the <span className="text-default">api</span>{" "}
-        scope. Issues are filed, closed and reopened as the token's user: a project or group access token makes that a
-        bot, which keeps working when people leave. GitLab 15.0 or later, at a public https address: Tellfix can't
-        reach a server only on a private network. The token is stored encrypted and never shown again.
+        Paste your GitLab server's address and an access token with the <span className="text-default">api</span> scope.
+        Issues are filed, closed and reopened as the token's user: a project or group access token makes that a bot,
+        which keeps working when people leave. GitLab 15.0 or later, at a public https address: Tellfix can't reach a
+        server only on a private network. The token is stored encrypted and never shown again.
       </p>
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="block text-xs text-muted">
@@ -433,7 +445,8 @@ function ProjectSettings({
   }
   const project = listed.find((p) => String(p.id) === picked);
   const canSync = project ? gitlabCanSync(project) : true;
-  const name = project?.pathWithNamespace ?? (saved && String(saved.project.id) === picked ? saved.project.pathWithNamespace : "");
+  const name =
+    project?.pathWithNamespace ?? (saved && String(saved.project.id) === picked ? saved.project.pathWithNamespace : "");
 
   function save() {
     if (!picked) return;
@@ -490,7 +503,13 @@ function ProjectSettings({
         </label>
         <label className="block text-xs text-muted">
           Labels
-          <Input value={labels} onChange={(e) => setLabels(e.target.value)} placeholder="bug" disabled={busy} className="mt-1" />
+          <Input
+            value={labels}
+            onChange={(e) => setLabels(e.target.value)}
+            placeholder="bug"
+            disabled={busy}
+            className="mt-1"
+          />
         </label>
         <label className="block text-xs text-muted">
           Feature request labels

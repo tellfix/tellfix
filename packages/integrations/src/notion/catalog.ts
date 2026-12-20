@@ -33,7 +33,11 @@ export function notion(options: NotionCatalogOptions): NotionCatalog {
         const body = await notionData({
           method: "POST",
           path: "/search",
-          body: { filter: { property: "object", value: "data_source" }, page_size: 100, ...(cursor && { start_cursor: cursor }) },
+          body: {
+            filter: { property: "object", value: "data_source" },
+            page_size: 100,
+            ...(cursor && { start_cursor: cursor }),
+          },
           ...options,
         });
         for (const r of arrayOf(body.results)) {
@@ -49,7 +53,8 @@ export function notion(options: NotionCatalogOptions): NotionCatalog {
     async schema(dataSourceId) {
       const body = await notionData({ method: "GET", path: `/data_sources/${seg(dataSourceId)}`, ...options });
       const id = str(body.id);
-      if (!id || !isRecord(body.properties)) throw new NotionApiError(502, "Notion returned an unexpected data source body");
+      if (!id || !isRecord(body.properties))
+        throw new NotionApiError(502, "Notion returned an unexpected data source body");
       if (body.in_trash === true) throw new NotionApiError(404, "That data source is in Notion's trash");
       const properties: NotionProperty[] = [];
       for (const [name, raw] of Object.entries(body.properties)) {

@@ -24,7 +24,12 @@ export const WR_ACCOUNT = { id: "IEAAAFAB", name: "Fabrikam" };
 export const WR_SPACE = "IEAAAFABI4SP0001";
 /** Bugs (a folder, on the Bugs workflow), Web / Ideas (a folder in a
  *  folder) and Roadmap (a project), in the Engineering space. */
-export const WR_FOLDERS = { bugs: "IEAAAFABI4FB0001", web: "IEAAAFABI4FW0001", ideas: "IEAAAFABI4FI0001", roadmap: "IEAAAFABI4PR0001" };
+export const WR_FOLDERS = {
+  bugs: "IEAAAFABI4FB0001",
+  web: "IEAAAFABI4FW0001",
+  ideas: "IEAAAFABI4FI0001",
+  roadmap: "IEAAAFABI4PR0001",
+};
 
 interface Status {
   id: string;
@@ -102,7 +107,16 @@ export interface FakeHook {
  * `deadGrant`: the token endpoint refuses refreshes.
  * `failUploads`: file uploads are refused (a URL attachment still works).
  */
-export function fakeWrike(opts: { host?: string; rejectAll?: boolean; deadGrant?: boolean; failWebhooks?: boolean; failUploads?: boolean; failActivation?: boolean } = {}) {
+export function fakeWrike(
+  opts: {
+    host?: string;
+    rejectAll?: boolean;
+    deadGrant?: boolean;
+    failWebhooks?: boolean;
+    failUploads?: boolean;
+    failActivation?: boolean;
+  } = {},
+) {
   const host = opts.host ?? "www.wrike.com";
   const calls: WrikeCall[] = [];
   const tasks = new Map<string, FakeTask>();
@@ -126,7 +140,12 @@ export function fakeWrike(opts: { host?: string; rejectAll?: boolean; deadGrant?
     const method = init?.method ?? "GET";
     const headers = new Headers(init?.headers);
     const raw = init?.body;
-    const body = raw instanceof Uint8Array ? { bytes: raw.byteLength } : typeof raw === "string" ? Object.fromEntries(new URLSearchParams(raw)) : undefined;
+    const body =
+      raw instanceof Uint8Array
+        ? { bytes: raw.byteLength }
+        : typeof raw === "string"
+          ? Object.fromEntries(new URLSearchParams(raw))
+          : undefined;
     calls.push({ method, host: url.host, path: url.pathname + url.search, body, headers });
     const reply =
       url.pathname === "/oauth2/token" && method === "POST"
@@ -145,11 +164,15 @@ export function fakeWrike(opts: { host?: string; rejectAll?: boolean; deadGrant?
     state.access = `wr-access-${state.issued}`;
     const refresh = `wr-refresh-${state.issued}`;
     state.refreshes.add(refresh);
-    return { status: 200, body: { access_token: state.access, refresh_token: refresh, token_type: "bearer", expires_in: "3600", host } };
+    return {
+      status: 200,
+      body: { access_token: state.access, refresh_token: refresh, token_type: "bearer", expires_in: "3600", host },
+    };
   }
 
   function token(at: string, b: Record<string, string>): Reply {
-    if (b.client_id !== testEnv.WRIKE_CLIENT_ID || b.client_secret !== testEnv.WRIKE_CLIENT_SECRET) return { status: 401, body: { error: "invalid_client" } };
+    if (b.client_id !== testEnv.WRIKE_CLIENT_ID || b.client_secret !== testEnv.WRIKE_CLIENT_SECRET)
+      return { status: 401, body: { error: "invalid_client" } };
     if (b.grant_type === "authorization_code") {
       if (at !== "login.wrike.com") return { status: 400, body: { error: "invalid_request" } };
       if (b.code !== "good-code" || b.redirect_uri !== `${testEnv.PUBLIC_API_URL}/api/integrations/wrike/callback`) {
@@ -159,26 +182,63 @@ export function fakeWrike(opts: { host?: string; rejectAll?: boolean; deadGrant?
     }
     if (b.grant_type === "refresh_token") {
       // Each refresh token works once: the next refresh voids it.
-      if (opts.deadGrant || !state.refreshes.delete(b.refresh_token ?? "")) return { status: 400, body: { error: "invalid_grant", error_description: "Refresh token is invalid" } };
+      if (opts.deadGrant || !state.refreshes.delete(b.refresh_token ?? ""))
+        return { status: 400, body: { error: "invalid_grant", error_description: "Refresh token is invalid" } };
       return issue();
     }
     return { status: 400, body: { error: "unsupported_grant_type" } };
   }
 
-  const err = (status: number, error: string, errorDescription = error): Reply => ({ status, body: { error, errorDescription } });
+  const err = (status: number, error: string, errorDescription = error): Reply => ({
+    status,
+    body: { error, errorDescription },
+  });
   const data = (kind: string, rows: unknown[]): Reply => ({ status: 200, body: { kind, data: rows } });
 
   function taskJson(t: FakeTask) {
-    return { id: t.id, accountId: WR_ACCOUNT.id, title: t.title, description: t.description, status: statusById(t.customStatusId)?.group, customStatusId: t.customStatusId, permalink: t.permalink, scope: t.scope, parentIds: [t.folder] };
+    return {
+      id: t.id,
+      accountId: WR_ACCOUNT.id,
+      title: t.title,
+      description: t.description,
+      status: statusById(t.customStatusId)?.group,
+      customStatusId: t.customStatusId,
+      permalink: t.permalink,
+      scope: t.scope,
+      parentIds: [t.folder],
+    };
   }
-  const hookJson = (h: FakeHook) => ({ id: h.id, accountId: WR_ACCOUNT.id, folderId: h.folder, hookUrl: h.hookUrl, status: h.status });
+  const hookJson = (h: FakeHook) => ({
+    id: h.id,
+    accountId: WR_ACCOUNT.id,
+    folderId: h.folder,
+    hookUrl: h.hookUrl,
+    status: h.status,
+  });
 
   async function api(method: string, url: URL, body: WrikeCall["body"], headers: Headers): Promise<Reply> {
-    if (opts.rejectAll || headers.get("authorization") !== `bearer ${state.access}`) return err(401, "not_authorized", "Access token is unknown or invalid");
+    if (opts.rejectAll || headers.get("authorization") !== `bearer ${state.access}`)
+      return err(401, "not_authorized", "Access token is unknown or invalid");
     const p = url.pathname.slice("/api/v4".length);
     const form = (body && !("bytes" in body) ? body : {}) as Record<string, string>;
     if (method === "GET" && p === "/contacts" && url.searchParams.get("me") === "true") {
-      return data("contacts", [{ ...who.user, type: "Person", profiles: [{ accountId: who.account.id, email: "ada@fabrikam.example", role: "User", external: false, admin: true, owner: false }], me: true }]);
+      return data("contacts", [
+        {
+          ...who.user,
+          type: "Person",
+          profiles: [
+            {
+              accountId: who.account.id,
+              email: "ada@fabrikam.example",
+              role: "User",
+              external: false,
+              admin: true,
+              owner: false,
+            },
+          ],
+          me: true,
+        },
+      ]);
     }
     if (method === "GET" && p === "/account") return data("accounts", [who.account]);
     if (method === "GET" && p === "/spaces") {
@@ -189,16 +249,36 @@ export function fakeWrike(opts: { host?: string; rejectAll?: boolean; deadGrant?
     }
     if (method === "GET" && p === `/spaces/${WR_SPACE}/folders`) {
       return data("folderTree", [
-        { id: WR_SPACE, title: "Engineering", scope: "WsFolder", space: true, childIds: [WR_FOLDERS.bugs, WR_FOLDERS.web, WR_FOLDERS.roadmap] },
+        {
+          id: WR_SPACE,
+          title: "Engineering",
+          scope: "WsFolder",
+          space: true,
+          childIds: [WR_FOLDERS.bugs, WR_FOLDERS.web, WR_FOLDERS.roadmap],
+        },
         { id: WR_FOLDERS.bugs, title: "Bugs", scope: "WsFolder", childIds: [] },
         { id: WR_FOLDERS.web, title: "Web", scope: "WsFolder", childIds: [WR_FOLDERS.ideas] },
         { id: WR_FOLDERS.ideas, title: "Ideas", scope: "WsFolder", childIds: [] },
-        { id: WR_FOLDERS.roadmap, title: "Roadmap", scope: "WsFolder", childIds: [], project: { status: "Green", ownerIds: [WR_USER.id] } },
+        {
+          id: WR_FOLDERS.roadmap,
+          title: "Roadmap",
+          scope: "WsFolder",
+          childIds: [],
+          project: { status: "Green", ownerIds: [WR_USER.id] },
+        },
       ]);
     }
     if (/^\/spaces\/[A-Z0-9]+\/folders$/.test(p)) return err(404, "resource_not_found", "Space not found");
-    if (method === "GET" && p === "/workflows") return data("workflows", WORKFLOWS.filter((w) => !w.space).map(({ space: _s, ...w }) => w));
-    if (method === "GET" && p === `/spaces/${WR_SPACE}/workflows`) return data("workflows", WORKFLOWS.filter((w) => w.space).map(({ space: _s, ...w }) => w));
+    if (method === "GET" && p === "/workflows")
+      return data(
+        "workflows",
+        WORKFLOWS.filter((w) => !w.space).map(({ space: _s, ...w }) => w),
+      );
+    if (method === "GET" && p === `/spaces/${WR_SPACE}/workflows`)
+      return data(
+        "workflows",
+        WORKFLOWS.filter((w) => w.space).map(({ space: _s, ...w }) => w),
+      );
     const create = /^\/folders\/([A-Z0-9]+)\/tasks$/.exec(p);
     if (method === "POST" && create) {
       const folder = create[1]!;
@@ -219,7 +299,10 @@ export function fakeWrike(opts: { host?: string; rejectAll?: boolean; deadGrant?
     }
     if (method === "GET" && p === "/tasks") {
       const permalink = url.searchParams.get("permalink");
-      return data("tasks", [...tasks.values()].filter((t) => t.permalink === permalink && t.scope === "WsTask").map(taskJson));
+      return data(
+        "tasks",
+        [...tasks.values()].filter((t) => t.permalink === permalink && t.scope === "WsTask").map(taskJson),
+      );
     }
     const one = /^\/tasks\/([A-Z0-9]+)$/.exec(p);
     if (one) {
@@ -228,7 +311,8 @@ export function fakeWrike(opts: { host?: string; rejectAll?: boolean; deadGrant?
       if (method === "GET") return data("tasks", [taskJson(task)]);
       if (method === "PUT") {
         if (form.customStatus) {
-          if (!statusById(form.customStatus)) return err(400, "invalid_parameter", "Parameter 'customStatus' value is invalid");
+          if (!statusById(form.customStatus))
+            return err(400, "invalid_parameter", "Parameter 'customStatus' value is invalid");
           task.customStatusId = form.customStatus;
         } else if (form.status) {
           const own = WORKFLOWS.find((w) => w.customStatuses.some((s) => s.id === task.customStatusId))!;
@@ -244,30 +328,52 @@ export function fakeWrike(opts: { host?: string; rejectAll?: boolean; deadGrant?
         if (opts.failUploads) return err(400, "invalid_request", "no attachment body");
         const name = decodeURIComponent(headers.get("x-file-name") ?? "");
         attachments.push({ task: attach[1]!, name, bytes: Number(body.bytes) });
-        return data("attachments", [{ id: `IEAAAFABIYAT${attachments.length}`, name, contentType: "image/png", size: body.bytes, taskId: attach[1] }]);
+        return data("attachments", [
+          {
+            id: `IEAAAFABIYAT${attachments.length}`,
+            name,
+            contentType: "image/png",
+            size: body.bytes,
+            taskId: attach[1],
+          },
+        ]);
       }
       if (form.url) {
         attachments.push({ task: attach[1]!, url: form.url });
-        return data("attachments", [{ id: `IEAAAFABIYAT${attachments.length}`, name: "attachment", size: -1, taskId: attach[1] }]);
+        return data("attachments", [
+          { id: `IEAAAFABIYAT${attachments.length}`, name: "attachment", size: -1, taskId: attach[1] },
+        ]);
       }
       return err(400, "invalid_request", "no attachment body");
     }
     const folderHooks = /^\/folders\/([A-Z0-9]+)\/webhooks$/.exec(p);
     if (method === "POST" && folderHooks) {
-      if (opts.failWebhooks || failHookFolders.has(folderHooks[1]!)) return err(400, "invalid_parameter", "Parameter 'hookUrl' value is invalid");
+      if (opts.failWebhooks || failHookFolders.has(folderHooks[1]!))
+        return err(400, "invalid_parameter", "Parameter 'hookUrl' value is invalid");
       if (!form.hookUrl || !form.secret) return err(400, "parameter_required", "hookUrl is required");
       // The handshake: a challenge, signed, and its HMAC back.
       const challenge = randomBytes(16).toString("hex");
       const hsBody = JSON.stringify({ requestType: "WebHook secret verification" });
       const res = await app.request(form.hookUrl.slice(testEnv.PUBLIC_API_URL!.length), {
         method: "POST",
-        headers: { "content-type": "application/json", "x-hook-secret": challenge, "x-hook-signature": sign(form.secret, hsBody) },
+        headers: {
+          "content-type": "application/json",
+          "x-hook-secret": challenge,
+          "x-hook-signature": sign(form.secret, hsBody),
+        },
         body: hsBody,
       });
       const ok = res.status === 200 && res.headers.get("x-hook-secret") === sign(form.secret, challenge);
       handshakes.push({ hookUrl: form.hookUrl, ok });
       if (!ok) return err(400, "invalid_request", "Webhook secret verification failed");
-      const hook: FakeHook = { id: `IEAAAFABJAWH${String(nextHook++).padStart(4, "0")}`, folder: folderHooks[1]!, hookUrl: form.hookUrl, secret: form.secret, events: form.events ?? "", status: "Active" };
+      const hook: FakeHook = {
+        id: `IEAAAFABJAWH${String(nextHook++).padStart(4, "0")}`,
+        folder: folderHooks[1]!,
+        hookUrl: form.hookUrl,
+        secret: form.secret,
+        events: form.events ?? "",
+        status: "Active",
+      };
       hooks.set(hook.id, hook);
       return data("webhooks", [hookJson(hook)]);
     }
@@ -280,7 +386,8 @@ export function fakeWrike(opts: { host?: string; rejectAll?: boolean; deadGrant?
         hooks.delete(found.id);
         return data("webhooks", []);
       }
-      if (method === "PUT" && form.status === "Active" && opts.failActivation) return err(400, "invalid_request", "Webhook verification failed");
+      if (method === "PUT" && form.status === "Active" && opts.failActivation)
+        return err(400, "invalid_request", "Webhook verification failed");
       if (method === "PUT" && (form.status === "Active" || form.status === "Suspended")) found.status = form.status;
       return data("webhooks", [hookJson(found)]);
     }
@@ -298,9 +405,15 @@ export function fakeWrike(opts: { host?: string; rejectAll?: boolean; deadGrant?
     who,
     state,
     /** Each task-status change asked for, with its form. */
-    statusChanges: () => calls.filter((c) => c.method === "PUT" && /\/api\/v4\/tasks\/[A-Z0-9]+$/.test(c.path)).map((c) => c.body as Record<string, string>),
+    statusChanges: () =>
+      calls
+        .filter((c) => c.method === "PUT" && /\/api\/v4\/tasks\/[A-Z0-9]+$/.test(c.path))
+        .map((c) => c.body as Record<string, string>),
     /** Each refresh the token endpoint was asked for. */
-    refreshes: () => calls.filter((c) => c.path === "/oauth2/token" && (c.body as { grant_type?: string }).grant_type === "refresh_token"),
+    refreshes: () =>
+      calls.filter(
+        (c) => c.path === "/oauth2/token" && (c.body as { grant_type?: string }).grant_type === "refresh_token",
+      ),
   };
 }
 
@@ -309,7 +422,11 @@ export function sign(secret: string, data: string): string {
 }
 
 /** What Wrike sends a webhook when a task's status changes. */
-export function statusEvent(task: Pick<FakeTask, "id" | "customStatusId">, hook: Pick<FakeHook, "id">, oldCustomStatusId = WR_STATUS.triage) {
+export function statusEvent(
+  task: Pick<FakeTask, "id" | "customStatusId">,
+  hook: Pick<FakeHook, "id">,
+  oldCustomStatusId = WR_STATUS.triage,
+) {
   return {
     oldStatus: statusById(oldCustomStatusId)?.name ?? "Active",
     status: statusById(task.customStatusId)?.name ?? "Completed",

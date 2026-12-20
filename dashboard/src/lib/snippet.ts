@@ -104,7 +104,13 @@ const INSTALL_TABS: readonly InstallTab[] = [
     code: wordpressSteps,
   },
   // The app isn't on the Shopify App Store yet; the tag in the theme does the same job.
-  { platform: "shopify", label: "Shopify", file: "layout/theme.liquid, before </body>", shipped: true, code: snippetFor },
+  {
+    platform: "shopify",
+    label: "Shopify",
+    file: "layout/theme.liquid, before </body>",
+    shipped: true,
+    code: snippetFor,
+  },
   { platform: "gtm", label: "GTM", file: "Google Tag Manager: Custom HTML tag", shipped: true, code: gtmTag },
 ];
 

@@ -15,7 +15,16 @@ describe("readQueue", () => {
   });
 
   it("is null for no state, or state that isn't a queue", () => {
-    for (const state of [null, undefined, "x", {}, { queue: null }, { queue: { items: "a", back: "/" } }, { queue: { items: [{ id: 1, projectId: "p" }], back: "/" } }, { queue: { items: [], back: 3 } }]) {
+    for (const state of [
+      null,
+      undefined,
+      "x",
+      {},
+      { queue: null },
+      { queue: { items: "a", back: "/" } },
+      { queue: { items: [{ id: 1, projectId: "p" }], back: "/" } },
+      { queue: { items: [], back: 3 } },
+    ]) {
       expect(readQueue(state)).toBeNull();
     }
   });
@@ -51,7 +60,10 @@ describe("afterTriage", () => {
   });
 
   it("keeps a report the change leaves in the list, and steps past it", () => {
-    expect(afterTriage(q("a", "b", "c"), "b", true)).toEqual({ item: { id: "c", projectId: "p1" }, queue: q("a", "b", "c") });
+    expect(afterTriage(q("a", "b", "c"), "b", true)).toEqual({
+      item: { id: "c", projectId: "p1" },
+      queue: q("a", "b", "c"),
+    });
     expect(afterTriage(q("a", "b"), "b", true)).toBeNull();
   });
 

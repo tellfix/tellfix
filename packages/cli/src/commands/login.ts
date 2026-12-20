@@ -22,7 +22,12 @@ const HINTS: Partial<Record<DeviceFlowFailure, string>> = {
 };
 
 /** The device flow as the CLI runs it: through its `Io`, failing with a `CliError`. */
-async function deviceLogin(io: Io, url: string, clientName: string, shown: (login: DeviceAuthorization) => void): Promise<string> {
+async function deviceLogin(
+  io: Io,
+  url: string,
+  clientName: string,
+  shown: (login: DeviceAuthorization) => void,
+): Promise<string> {
   const deps = {
     fetch: (input: string, init?: RequestInit) => io.fetch(input, init),
     sleep: (ms: number) => io.sleep(ms),
@@ -65,7 +70,11 @@ export const login: Command = {
     "In CI or a sandbox, skip login: set TELLFIX_TOKEN to a token from the",
     "dashboard's API tokens page.",
   ],
-  examples: ["tellfix login", "tellfix login --url https://tellfix.example.com", "tellfix login --with-token < token.txt"],
+  examples: [
+    "tellfix login",
+    "tellfix login --url https://tellfix.example.com",
+    "tellfix login --with-token < token.txt",
+  ],
   async run(invocation) {
     const { io } = invocation;
     const { url } = await sessionFor(invocation);

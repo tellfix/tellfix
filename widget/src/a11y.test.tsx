@@ -53,10 +53,7 @@ function PinsHarness({ initialPins }: { initialPins: CommentPin[] }) {
   return (
     <div>
       {pins.length > 0 && (
-        <CommentPins
-          pins={pins}
-          onRemove={(id) => setPins((prev) => prev.filter((p) => p.id !== id))}
-        />
+        <CommentPins pins={pins} onRemove={(id) => setPins((prev) => prev.filter((p) => p.id !== id))} />
       )}
       <Launcher position="bottom-right" onClick={() => {}} />
     </div>
@@ -253,13 +250,7 @@ describe("widget keyboard accessibility and live regions", () => {
     act(() => {
       root.render(
         <div>
-          <Chooser
-            position="bottom-right"
-            canRecord
-            onScreenshot={() => {}}
-            onRecord={() => {}}
-            onCancel={() => {}}
-          />
+          <Chooser position="bottom-right" canRecord onScreenshot={() => {}} onRecord={() => {}} onCancel={() => {}} />
           <Composer position="bottom-right" onCancel={() => {}} onSubmit={() => {}} />
           <Composer voiceCaptured position="bottom-right" onCancel={() => {}} onSubmit={() => {}} />
           <FeatureComposer
@@ -328,9 +319,7 @@ describe("widget keyboard accessibility and live regions", () => {
       .filter((label) => Object.values(MARK_COLOR_NAMES).includes(label));
     expect(swatchLabels).toEqual(["Red", "Yellow", "Green", "Blue", "White"]);
     expect(
-      Array.from(container.querySelectorAll("button")).some((b) =>
-        (b.getAttribute("aria-label") ?? "").includes("#"),
-      ),
+      Array.from(container.querySelectorAll("button")).some((b) => (b.getAttribute("aria-label") ?? "").includes("#")),
     ).toBe(false);
 
     // RecordOverlay colour name updates when cycled
@@ -343,20 +332,13 @@ describe("widget keyboard accessibility and live regions", () => {
     };
     act(() => {
       root.render(
-        <RecordOverlay
-          annotations={annotations}
-          onStop={() => {}}
-          micActive={() => false}
-          onMuteChange={() => {}}
-        />,
+        <RecordOverlay annotations={annotations} onStop={() => {}} micActive={() => false} onMuteChange={() => {}} />,
       );
     });
     const recColour = container.querySelector<HTMLButtonElement>('button[aria-label="Colour: Red"]');
     expect(recColour).not.toBeNull();
     act(() => recColour?.click());
-    expect(
-      container.querySelector<HTMLButtonElement>('button[aria-label="Colour: Yellow"]'),
-    ).not.toBeNull();
+    expect(container.querySelector<HTMLButtonElement>('button[aria-label="Colour: Yellow"]')).not.toBeNull();
 
     // Step-specific DialogMark aria-label across widget steps
     const transport: Transport = { send: async () => ({ id: "r1" }) };
@@ -431,13 +413,9 @@ describe("widget keyboard accessibility and live regions", () => {
 
       // Pick non-focusable paragraph -> closing via button restores focus to PickBar button
       act(() => para.click());
-      const closeBtn2 = container.querySelector<HTMLButtonElement>(
-        'button[aria-label="Pick something else"]',
-      )!;
+      const closeBtn2 = container.querySelector<HTMLButtonElement>('button[aria-label="Pick something else"]')!;
       act(() => closeBtn2.click());
-      const stopBtn = container.querySelector<HTMLButtonElement>(
-        'button[aria-label="Stop commenting"]',
-      )!;
+      const stopBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Stop commenting"]')!;
       expect(document.activeElement).toBe(stopBtn);
     } finally {
       pageEl.remove();
@@ -459,8 +437,22 @@ describe("widget keyboard accessibility and live regions", () => {
 
     const here = pageOf();
     const initialPins: CommentPin[] = [
-      { id: "p1", text: "First note", comment: { element: 'button "Alpha"' }, element: a, selector: "#pin-el-a", page: here },
-      { id: "p2", text: "Second note", comment: { element: 'button "Beta"' }, element: b, selector: "#pin-el-b", page: here },
+      {
+        id: "p1",
+        text: "First note",
+        comment: { element: 'button "Alpha"' },
+        element: a,
+        selector: "#pin-el-a",
+        page: here,
+      },
+      {
+        id: "p2",
+        text: "Second note",
+        comment: { element: 'button "Beta"' },
+        element: b,
+        selector: "#pin-el-b",
+        page: here,
+      },
     ];
 
     // Inside a shadow root, as the widget renders pins.
@@ -563,7 +555,6 @@ describe("widget keyboard accessibility and live regions", () => {
     expect(onMove).toHaveBeenCalledWith("top-left");
     expect(container.querySelector('[aria-live="polite"]')?.textContent).toContain("Top left");
 
-
     // Already at the left edge: ArrowLeft goes nowhere and says nothing new.
     renderLauncher();
     onMove.mockClear();
@@ -587,9 +578,7 @@ describe("widget keyboard accessibility and live regions", () => {
 
     const pressSurface = (key: string, shiftKey = false) =>
       act(() => {
-        surface.dispatchEvent(
-          new KeyboardEvent("keydown", { key, shiftKey, bubbles: true, cancelable: true }),
-        );
+        surface.dispatchEvent(new KeyboardEvent("keydown", { key, shiftKey, bubbles: true, cancelable: true }));
       });
 
     // Place a box mark with Enter -> Shift+ArrowRight -> Shift+ArrowDown -> Enter
@@ -642,9 +631,7 @@ describe("widget keyboard accessibility and live regions", () => {
     });
     expect(liveStatus?.textContent).toContain("Box 1 deleted");
 
-    const nextBtn = Array.from(container.querySelectorAll("button")).find(
-      (b) => b.textContent?.trim() === "Next",
-    )!;
+    const nextBtn = Array.from(container.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Next")!;
     act(() => nextBtn.click());
     expect(onDone).toHaveBeenCalledTimes(1);
     const kinds = onDone.mock.calls[0]?.[0].map((m) => m.kind);
@@ -661,12 +648,7 @@ describe("widget keyboard accessibility and live regions", () => {
     };
     act(() => {
       root.render(
-        <RecordOverlay
-          annotations={annotations}
-          onStop={() => {}}
-          micActive={() => false}
-          onMuteChange={() => {}}
-        />,
+        <RecordOverlay annotations={annotations} onStop={() => {}} micActive={() => false} onMuteChange={() => {}} />,
       );
     });
     const boxToolBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Box"]')!;

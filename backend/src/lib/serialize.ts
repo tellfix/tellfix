@@ -181,13 +181,7 @@ export async function toIssues(
   const orgOption = options?.sentryOrg;
   return rows.map((row) => {
     const org = typeof orgOption === "function" ? orgOption(row) : orgOption;
-    return buildIssue(
-      row,
-      urls,
-      options?.deliveries?.get(row.id),
-      org,
-      options?.duplicateTarget?.(row),
-    );
+    return buildIssue(row, urls, options?.deliveries?.get(row.id), org, options?.duplicateTarget?.(row));
   });
 }
 

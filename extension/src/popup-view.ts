@@ -157,11 +157,18 @@ export function drawPopup(
 
   if (!status.account && status.login) {
     body.push(
-      el(doc, "p", { className: "notice" }, "Approve the sign-in in the Tellfix tab that just opened. It should show this code:"),
+      el(
+        doc,
+        "p",
+        { className: "notice" },
+        "Approve the sign-in in the Tellfix tab that just opened. It should show this code:",
+      ),
       el(doc, "p", { className: "code" }, status.login.userCode),
       el(doc, "p", { className: "muted" }, "Never approve a code you didn't ask for."),
     );
-    footerActions.push(button(doc, pending === "cancel-sign-in" ? "Cancelling..." : "Cancel", "link", actions.cancelSignIn, busy));
+    footerActions.push(
+      button(doc, pending === "cancel-sign-in" ? "Cancelling..." : "Cancel", "link", actions.cancelSignIn, busy),
+    );
   } else if (!status.account) {
     if (canUsePageWidget) {
       body.push(
@@ -179,31 +186,29 @@ export function drawPopup(
           () => actions.open("page"),
           busy,
         ),
-        button(
-          doc,
-          pending === "sign-in" ? "Signing in..." : "Sign in to Tellfix",
-          "secondary",
-          actions.signIn,
-          busy,
-        ),
+        button(doc, pending === "sign-in" ? "Signing in..." : "Sign in to Tellfix", "secondary", actions.signIn, busy),
       );
     } else {
       body.push(
-        el(doc, "p", { className: "notice" }, "Report bugs on any page, with a screenshot of what you see, to a project in your Tellfix account."),
-        status.loginError && el(doc, "p", { className: "error" }, status.loginError),
-        button(
+        el(
           doc,
-          pending === "sign-in" ? "Signing in..." : "Sign in to Tellfix",
-          "primary",
-          actions.signIn,
-          busy,
+          "p",
+          { className: "notice" },
+          "Report bugs on any page, with a screenshot of what you see, to a project in your Tellfix account.",
         ),
+        status.loginError && el(doc, "p", { className: "error" }, status.loginError),
+        button(doc, pending === "sign-in" ? "Signing in..." : "Sign in to Tellfix", "primary", actions.signIn, busy),
       );
     }
   } else if (status.projects.length === 0) {
     body.push(
       status.loginError && el(doc, "p", { className: "error" }, status.loginError),
-      el(doc, "p", { className: "notice" }, "You don't have a project yet. Create one in the Tellfix dashboard, then come back."),
+      el(
+        doc,
+        "p",
+        { className: "notice" },
+        "You don't have a project yet. Create one in the Tellfix dashboard, then come back.",
+      ),
       button(
         doc,
         pending === "open-dashboard" ? "Opening dashboard..." : "Open Tellfix dashboard",
@@ -221,7 +226,13 @@ export function drawPopup(
         ),
     );
     footerActions.push(
-      button(doc, pending === "refresh-projects" ? "Checking..." : "Check again", "link", actions.refreshProjects, busy),
+      button(
+        doc,
+        pending === "refresh-projects" ? "Checking..." : "Check again",
+        "link",
+        actions.refreshProjects,
+        busy,
+      ),
       button(doc, pending === "sign-out" ? "Signing out..." : "Sign out", "link", actions.signOut, busy),
     );
   } else {
@@ -233,8 +244,24 @@ export function drawPopup(
       group.setAttribute("aria-label", "Report destination");
       const pick = (next: OpenTarget) => actions.chooseDestination?.(next);
       group.append(
-        destinationOption(doc, "page", "This site's widget", "Send to this page's Tellfix project", destination === "page", busy, pick),
-        destinationOption(doc, "extension", "My Tellfix project", "Use your own Tellfix project", destination === "extension", busy, pick),
+        destinationOption(
+          doc,
+          "page",
+          "This site's widget",
+          "Send to this page's Tellfix project",
+          destination === "page",
+          busy,
+          pick,
+        ),
+        destinationOption(
+          doc,
+          "extension",
+          "My Tellfix project",
+          "Use your own Tellfix project",
+          destination === "extension",
+          busy,
+          pick,
+        ),
       );
       body.push(
         el(doc, "p", { className: "notice" }, "This page already has a Tellfix widget. Choose where reports go."),
@@ -275,20 +302,27 @@ export function drawPopup(
     if (pending === "open") {
       reportLabel = "Opening...";
     } else if (canUsePageWidget) {
-      reportLabel = destination === "page" ? "Report to this site's widget" : selectedProject ? `Report to ${selectedProject.name}` : "Report a bug on this page";
+      reportLabel =
+        destination === "page"
+          ? "Report to this site's widget"
+          : selectedProject
+            ? `Report to ${selectedProject.name}`
+            : "Report a bug on this page";
     }
 
     const reportDisabled = busy || !status.page.ok || (destination === "extension" && !status.projectId);
     const report = button(doc, reportLabel, "primary", () => actions.open(destination), reportDisabled);
 
-    body.push(
-      field,
-      !status.page.ok && el(doc, "p", { className: "muted" }, status.page.reason),
-      report,
-    );
+    body.push(field, !status.page.ok && el(doc, "p", { className: "muted" }, status.page.reason), report);
 
     footerActions.push(
-      button(doc, pending === "refresh-projects" ? "Refreshing..." : "Refresh projects", "link", actions.refreshProjects, busy),
+      button(
+        doc,
+        pending === "refresh-projects" ? "Refreshing..." : "Refresh projects",
+        "link",
+        actions.refreshProjects,
+        busy,
+      ),
       button(doc, pending === "sign-out" ? "Signing out..." : "Sign out", "link", actions.signOut, busy),
     );
   }
@@ -301,13 +335,7 @@ export function drawPopup(
   if (footerActions.length > 0 || statusText) {
     const statusNote = el(doc, "span", { className: "status-note" }, statusText ?? "");
     statusNote.setAttribute("role", "status");
-    footer = el(
-      doc,
-      "footer",
-      {},
-      el(doc, "div", { className: "footer-actions" }, ...footerActions),
-      statusNote,
-    );
+    footer = el(doc, "footer", {}, el(doc, "div", { className: "footer-actions" }, ...footerActions), statusNote);
   }
 
   root.replaceChildren(...[header, content, footer].filter((c): c is HTMLElement => Boolean(c)));

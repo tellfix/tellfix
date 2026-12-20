@@ -15,8 +15,15 @@ const labels = [
 
 describe("monday catalog", () => {
   it("asks who the token is, as a GraphQL POST with the pinned API version", async () => {
-    const fetch = fakeFetch({ status: 200, body: { data: { me: { id: "77", name: "Ada", account: { id: 9001, name: "Fabrikam", slug: "fabrikam" } } } } });
-    expect(await monday({ token: "tok", fetch }).me()).toEqual({ id: "77", name: "Ada", account: { id: "9001", name: "Fabrikam", slug: "fabrikam" } });
+    const fetch = fakeFetch({
+      status: 200,
+      body: { data: { me: { id: "77", name: "Ada", account: { id: 9001, name: "Fabrikam", slug: "fabrikam" } } } },
+    });
+    expect(await monday({ token: "tok", fetch }).me()).toEqual({
+      id: "77",
+      name: "Ada",
+      account: { id: "9001", name: "Fabrikam", slug: "fabrikam" },
+    });
     const call = fetch.calls[0]!;
     expect(call.url).toBe("https://api.monday.com/v2");
     expect(call.method).toBe("POST");
@@ -27,11 +34,18 @@ describe("monday catalog", () => {
   });
 
   it("lists active boards by name, page by page, without subitem boards, workdocs or custom objects", async () => {
-    const page1 = Array.from({ length: 100 }, (_, i) => ({ id: String(1000 + i), name: `Board ${String(i).padStart(3, "0")}`, type: "board" }));
+    const page1 = Array.from({ length: 100 }, (_, i) => ({
+      id: String(1000 + i),
+      name: `Board ${String(i).padStart(3, "0")}`,
+      type: "board",
+    }));
     page1[3] = { id: "1003", name: "Subitems of Board 002", type: "sub_items_board" };
     page1[4] = { id: "1004", name: "Triage notes", type: "document" };
     page1[5] = { id: "1005", name: "Vendors", type: "custom_object" };
-    const fetch = fakeFetch({ status: 200, body: { data: { boards: page1 } } }, { status: 200, body: { data: { boards: [{ id: "2000", name: "Aardvark", type: "board" }] } } });
+    const fetch = fakeFetch(
+      { status: 200, body: { data: { boards: page1 } } },
+      { status: 200, body: { data: { boards: [{ id: "2000", name: "Aardvark", type: "board" }] } } },
+    );
     const boards = await monday({ token: "tok", fetch }).boards();
     expect(boards).toHaveLength(98);
     expect(boards[0]).toEqual({ id: "2000", name: "Aardvark" });
@@ -49,7 +63,10 @@ describe("monday catalog", () => {
               id: "4001",
               name: "Bugs",
               state: "active",
-              groups: [{ id: "topics", title: "New" }, { id: "group_ideas", title: "Ideas" }],
+              groups: [
+                { id: "topics", title: "New" },
+                { id: "group_ideas", title: "Ideas" },
+              ],
               columns: [
                 { id: "name", title: "Name", type: "name", settings: {} },
                 { id: "status", title: "Status", type: "status", settings: { labels } },
@@ -64,7 +81,10 @@ describe("monday catalog", () => {
     expect(board).toEqual({
       id: "4001",
       name: "Bugs",
-      groups: [{ id: "topics", name: "New" }, { id: "group_ideas", name: "Ideas" }],
+      groups: [
+        { id: "topics", name: "New" },
+        { id: "group_ideas", name: "Ideas" },
+      ],
       statusColumns: [
         {
           id: "status",
@@ -83,18 +103,30 @@ describe("monday catalog", () => {
   it("says a board that's gone, archived or out of reach is not found", async () => {
     const none = fakeFetch({ status: 200, body: { data: { boards: [] } } });
     await expect(monday({ token: "tok", fetch: none }).board("1")).rejects.toMatchObject({ status: 404 });
-    const archived = fakeFetch({ status: 200, body: { data: { boards: [{ id: "1", name: "Old", state: "archived", groups: [], columns: [] }] } } });
+    const archived = fakeFetch({
+      status: 200,
+      body: { data: { boards: [{ id: "1", name: "Old", state: "archived", groups: [], columns: [] }] } },
+    });
     await expect(monday({ token: "tok", fetch: archived }).board("1")).rejects.toMatchObject({ status: 404 });
   });
 
   it("adds a status webhook on the column, and lists and deletes the app's webhooks", async () => {
     const fetch = fakeFetch(
       { status: 200, body: { data: { create_webhook: { id: "12", board_id: 4001 } } } },
-      { status: 200, body: { data: { webhooks: [{ id: "12", event: "change_status_column_value", board_id: "4001" }] } } },
+      {
+        status: 200,
+        body: { data: { webhooks: [{ id: "12", event: "change_status_column_value", board_id: "4001" }] } },
+      },
       { status: 200, body: { data: { delete_webhook: { id: "12" } } } },
     );
     const catalog = monday({ token: "tok", fetch });
-    expect(await catalog.addWebhook({ boardId: "4001", url: "https://api.tellfix.app/webhooks/monday/c/p", columnId: "status" })).toEqual({ id: "12" });
+    expect(
+      await catalog.addWebhook({
+        boardId: "4001",
+        url: "https://api.tellfix.app/webhooks/monday/c/p",
+        columnId: "status",
+      }),
+    ).toEqual({ id: "12" });
     const made = fetch.calls[0]!.body as Gql;
     expect(made.query).toContain("event: change_status_column_value");
     expect(made.variables).toEqual({
@@ -102,7 +134,9 @@ describe("monday catalog", () => {
       url: "https://api.tellfix.app/webhooks/monday/c/p",
       config: JSON.stringify({ columnId: "status", columnValue: { $any$: true } }),
     });
-    expect(await catalog.webhooks("4001")).toEqual([{ id: "12", event: "change_status_column_value", boardId: "4001" }]);
+    expect(await catalog.webhooks("4001")).toEqual([
+      { id: "12", event: "change_status_column_value", boardId: "4001" },
+    ]);
     expect((fetch.calls[1]!.body as Gql).query).toContain("app_webhooks_only: true");
     expect(await catalog.deleteWebhook("12")).toBe(true);
   });
@@ -110,16 +144,28 @@ describe("monday catalog", () => {
   it("throws monday's own error, whether it answers 200 with errors or a 401", async () => {
     const errored = fakeFetch({
       status: 200,
-      body: { errors: [{ message: "User unauthorized to perform action", extensions: { code: "UserUnauthorizedException", status_code: 403 } }], account_id: 1 },
+      body: {
+        errors: [
+          {
+            message: "User unauthorized to perform action",
+            extensions: { code: "UserUnauthorizedException", status_code: 403 },
+          },
+        ],
+        account_id: 1,
+      },
     });
-    const err = (await monday({ token: "tok", fetch: errored }).boards().catch((e: unknown) => e)) as MondayApiError;
+    const err = (await monday({ token: "tok", fetch: errored })
+      .boards()
+      .catch((e: unknown) => e)) as MondayApiError;
     expect(err).toBeInstanceOf(MondayApiError);
     expect(err.status).toBe(403);
     expect(err.code).toBe("UserUnauthorizedException");
     expect(err.message).toBe("User unauthorized to perform action");
 
     const revoked = fakeFetch({ status: 401, body: { errors: [{ message: "Not Authenticated" }] } });
-    const r = (await monday({ token: "tok", fetch: revoked }).me().catch((e: unknown) => e)) as MondayApiError;
+    const r = (await monday({ token: "tok", fetch: revoked })
+      .me()
+      .catch((e: unknown) => e)) as MondayApiError;
     expect(r.status).toBe(401);
     expect(r.message).toBe("Monday.com rejected the token (Not Authenticated)");
   });
@@ -136,7 +182,8 @@ describe("statusLabels", () => {
   });
 
   it("reads an error sent without a status as one to retry when monday failed or is limiting, and as refused otherwise", () => {
-    const statusOf = (code?: string) => failure({ status: 200, data: null, errors: [{ message: "x", ...(code && { code }) }] })?.status;
+    const statusOf = (code?: string) =>
+      failure({ status: 200, data: null, errors: [{ message: "x", ...(code && { code }) }] })?.status;
     expect(statusOf()).toBe(500);
     expect(statusOf("INTERNAL_SERVER_ERROR")).toBe(500);
     expect(statusOf("ComplexityException")).toBe(429);

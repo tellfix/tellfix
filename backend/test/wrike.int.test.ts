@@ -26,7 +26,17 @@ import {
   makeWrikeDestination,
   settled,
 } from "./helpers.ts";
-import { WR_FOLDERS, WR_SPACE, WR_STATUS, WR_TOKEN, fakeWrike, sendWrikeEvents, sign, statusEvent, type FakeHook } from "./wrike-fake.ts";
+import {
+  WR_FOLDERS,
+  WR_SPACE,
+  WR_STATUS,
+  WR_TOKEN,
+  fakeWrike,
+  sendWrikeEvents,
+  sign,
+  statusEvent,
+  type FakeHook,
+} from "./wrike-fake.ts";
 
 vi.mock("../src/lib/transcription.ts", () => ({
   transcribeAudio: vi.fn(),
@@ -80,7 +90,9 @@ describe("Wrike availability", () => {
     const raw = await res.text();
     const body = JSON.parse(raw) as { wrike: unknown; connections: unknown[] };
     expect(body.wrike).toEqual({ available: true });
-    expect(body.connections).toMatchObject([{ provider: "wrike", externalId: "IEAAAFAB:KUAAAADA", auth: "oauth", status: "active" }]);
+    expect(body.connections).toMatchObject([
+      { provider: "wrike", externalId: "IEAAAFAB:KUAAAADA", auth: "oauth", status: "active" },
+    ]);
     expect(raw).not.toContain(WR_TOKEN);
     expect(raw).not.toContain("wr-refresh-1");
   });
@@ -91,7 +103,11 @@ describe("Wrike availability", () => {
     const { project, cookie, headers } = await setup();
     const res = await without.request(`/api/integrations?teamId=${project.teamId}`, { headers: { cookie } });
     expect(((await res.json()) as { wrike: unknown }).wrike).toEqual({ available: false });
-    const install = await without.request("/api/integrations/wrike/install", { method: "POST", headers, body: JSON.stringify({ projectId: project.id }) });
+    const install = await without.request("/api/integrations/wrike/install", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ projectId: project.id }),
+    });
     expect(install.status).toBe(503);
     expect((await without.request("/webhooks/wrike/c/p/k", { method: "POST", body: "[]" })).status).toBe(503);
   });
@@ -123,20 +139,39 @@ describe("connecting Wrike", () => {
     expect(res.headers.get("location")).toBe(`${DASHBOARD}/projects/${project.id}/settings?wrike=connected`);
 
     const [conn] = await stored.connections(project.teamId);
-    expect(conn).toMatchObject({ provider: "wrike", externalId: "IEAAAFAB:KUAAAADA", label: "Ada Lovelace (Fabrikam)", auth: "oauth", status: "active" });
+    expect(conn).toMatchObject({
+      provider: "wrike",
+      externalId: "IEAAAFAB:KUAAAADA",
+      label: "Ada Lovelace (Fabrikam)",
+      auth: "oauth",
+      status: "active",
+    });
     expect(String(conn?.credentials)).not.toContain("wr-access");
     const tokens = await openStoredTokens<StoredWrikeTokens>(KEY, conn!);
-    expect(tokens).toMatchObject({ accessToken: "wr-access-2", refreshToken: "wr-refresh-2", host: "app-eu.wrike.com" });
+    expect(tokens).toMatchObject({
+      accessToken: "wr-access-2",
+      refreshToken: "wr-refresh-2",
+      host: "app-eu.wrike.com",
+    });
     expect(tokens.expiresAt).toBeGreaterThan(Date.now() + 3_500_000);
 
     expect(wr.calls[0]).toMatchObject({
       method: "POST",
       host: "login.wrike.com",
       path: "/oauth2/token",
-      body: { grant_type: "authorization_code", code: "good-code", redirect_uri: CALLBACK, client_id: testEnv.WRIKE_CLIENT_ID, client_secret: testEnv.WRIKE_CLIENT_SECRET },
+      body: {
+        grant_type: "authorization_code",
+        code: "good-code",
+        redirect_uri: CALLBACK,
+        client_id: testEnv.WRIKE_CLIENT_ID,
+        client_secret: testEnv.WRIKE_CLIENT_SECRET,
+      },
     });
     // Who signed in is asked of the EU data centre the token named.
-    expect(wr.calls.slice(1).map((c) => `${c.host}${c.path}`)).toEqual([`app-eu.wrike.com${API}/contacts?me=true`, `app-eu.wrike.com${API}/account`]);
+    expect(wr.calls.slice(1).map((c) => `${c.host}${c.path}`)).toEqual([
+      `app-eu.wrike.com${API}/contacts?me=true`,
+      `app-eu.wrike.com${API}/account`,
+    ]);
   });
 
   it("reconnects a connection that needs it, keeping its destination", async () => {
@@ -165,7 +200,9 @@ describe("connecting Wrike", () => {
     // Still delivering: reconnecting keeps them.
     await callback(cookie, { code: "good-code", state: await stateFor(cookie, project.id) });
     // The check runs in the background: give it time to (not) act.
-    await vi.waitFor(() => expect(wr.calls.some((c) => c.method === "GET" && c.path === `${API}/webhooks/${first[1]}`)).toBe(true));
+    await vi.waitFor(() =>
+      expect(wr.calls.some((c) => c.method === "GET" && c.path === `${API}/webhooks/${first[1]}`)).toBe(true),
+    );
     await new Promise((r) => setTimeout(r, 100));
     expect([...wr.hooks.keys()]).toEqual(first);
 
@@ -182,7 +219,9 @@ describe("connecting Wrike", () => {
     expect([...wr.hooks.values()].map((h) => h.folder).sort()).toEqual([WR_FOLDERS.bugs, WR_FOLDERS.ideas].sort());
     await vi.waitFor(async () => {
       const [dest] = await stored.destinations();
-      expect(dest?.provider === "wrike" && dest.config.webhook?.hooks.map((h) => h.id).sort()).toEqual([...wr.hooks.keys()].sort());
+      expect(dest?.provider === "wrike" && dest.config.webhook?.hooks.map((h) => h.id).sort()).toEqual(
+        [...wr.hooks.keys()].sort(),
+      );
     });
   });
 
@@ -216,7 +255,11 @@ describe("connecting Wrike", () => {
     const state = await stateFor(cookie, project.id);
     expect((await callback(cookie, { code: "good-code", state: `${state}x` })).status).toBe(400);
     expect((await callback(await authCookie((await makeUser()).id), { code: "good-code", state })).status).toBe(400);
-    const other = await app.request("/api/integrations/basecamp/install", { method: "POST", headers: { cookie, ...JSON_HEADERS }, body: JSON.stringify({ projectId: project.id }) });
+    const other = await app.request("/api/integrations/basecamp/install", {
+      method: "POST",
+      headers: { cookie, ...JSON_HEADERS },
+      body: JSON.stringify({ projectId: project.id }),
+    });
     const otherState = new URL(((await other.json()) as { url: string }).url).searchParams.get("state")!;
     expect((await callback(cookie, { code: "good-code", state: otherState })).status).toBe(400);
   });
@@ -227,13 +270,24 @@ describe("refreshing Wrike tokens", () => {
     const wr = fakeWrike({ host: "app-eu.wrike.com" });
     wr.state.access = "wr-access-0";
     const { me, headers } = await setup();
-    const conn = await makeWrikeConnection(me.id, { accessToken: "wr-access-0", expiresAt: Date.now() - 1000, host: "app-eu.wrike.com" });
+    const conn = await makeWrikeConnection(me.id, {
+      accessToken: "wr-access-0",
+      expiresAt: Date.now() - 1000,
+      host: "app-eu.wrike.com",
+    });
     const res = await app.request(`/api/integrations/connections/${conn.id}/wrike-spaces`, { headers });
     expect(res.status).toBe(200);
     expect(wr.refreshes()).toHaveLength(1);
-    expect(wr.refreshes()[0]).toMatchObject({ host: "app-eu.wrike.com", body: { grant_type: "refresh_token", refresh_token: "wr-refresh-1" } });
+    expect(wr.refreshes()[0]).toMatchObject({
+      host: "app-eu.wrike.com",
+      body: { grant_type: "refresh_token", refresh_token: "wr-refresh-1" },
+    });
     const now = (await getStore().integrations.getConnection(conn.id))!;
-    expect(await openStoredTokens<StoredWrikeTokens>(KEY, now)).toMatchObject({ accessToken: "wr-access-2", refreshToken: "wr-refresh-2", host: "app-eu.wrike.com" });
+    expect(await openStoredTokens<StoredWrikeTokens>(KEY, now)).toMatchObject({
+      accessToken: "wr-access-2",
+      refreshToken: "wr-refresh-2",
+      host: "app-eu.wrike.com",
+    });
     // The old refresh token is void now.
     expect(wr.state.refreshes.has("wr-refresh-1")).toBe(false);
 
@@ -247,17 +301,24 @@ describe("refreshing Wrike tokens", () => {
     const { me, headers } = await setup();
     const conn = await makeWrikeConnection(me.id, { accessToken: "wr-access-0", expiresAt: Date.now() - 1000 });
     const all = await Promise.all(
-      [1, 2, 3].map(async () => (await app.request(`/api/integrations/connections/${conn.id}/wrike-spaces`, { headers })).status),
+      [1, 2, 3].map(
+        async () => (await app.request(`/api/integrations/connections/${conn.id}/wrike-spaces`, { headers })).status,
+      ),
     );
     expect(all).toEqual([200, 200, 200]);
     // One new pair. A request that read the connection before it was stored
     // may still try the voided refresh token: Wrike refuses it, and that
     // request uses the pair the first one stored instead of marking anything.
     expect(wr.state.issued).toBe(2);
-    expect(wr.refreshes().filter((c) => (c.body as { refresh_token?: string }).refresh_token !== "wr-refresh-1")).toEqual([]);
+    expect(
+      wr.refreshes().filter((c) => (c.body as { refresh_token?: string }).refresh_token !== "wr-refresh-1"),
+    ).toEqual([]);
     const now = (await getStore().integrations.getConnection(conn.id))!;
     expect(now.status).toBe("active");
-    expect(await openStoredTokens<StoredWrikeTokens>(KEY, now)).toMatchObject({ accessToken: "wr-access-2", refreshToken: "wr-refresh-2" });
+    expect(await openStoredTokens<StoredWrikeTokens>(KEY, now)).toMatchObject({
+      accessToken: "wr-access-2",
+      refreshToken: "wr-refresh-2",
+    });
   });
 
   it("marks the connection when the refresh token is refused, and answers 409", async () => {
@@ -305,7 +366,9 @@ describe("Wrike pickers", () => {
     const { me, headers } = await setup();
     const conn = await makeWrikeConnection(me.id);
     for (const bad of ["..", `${WR_SPACE}%2F..%2Fcontacts`, `${WR_SPACE}%3Fx`, "not-an-id"]) {
-      const res = await app.request(`/api/integrations/connections/${conn.id}/wrike-spaces/${bad}/folders`, { headers });
+      const res = await app.request(`/api/integrations/connections/${conn.id}/wrike-spaces/${bad}/folders`, {
+        headers,
+      });
       expect(res.status, bad).toBe(404);
     }
     expect(wr.calls).toEqual([]);
@@ -315,10 +378,15 @@ describe("Wrike pickers", () => {
     fakeWrike();
     const { me, project, headers } = await setup();
     const conn = await makeWrikeConnection(me.id);
-    expect((await app.request(`/api/integrations/connections/${conn.id}/wrike-spaces/IEAAAFABI4SP0077/folders`, { headers })).status).toBe(404);
+    expect(
+      (await app.request(`/api/integrations/connections/${conn.id}/wrike-spaces/IEAAAFABI4SP0077/folders`, { headers }))
+        .status,
+    ).toBe(404);
     const member = await makeUser();
     await addMember(project.teamId, member.id, "member");
-    const res = await app.request(`/api/integrations/connections/${conn.id}/wrike-spaces`, { headers: { cookie: await authCookie(member.id) } });
+    const res = await app.request(`/api/integrations/connections/${conn.id}/wrike-spaces`, {
+      headers: { cookie: await authCookie(member.id) },
+    });
     expect(res.status).toBe(403);
   });
 });
@@ -326,7 +394,11 @@ describe("Wrike pickers", () => {
 const input = { spaceId: WR_SPACE, folderId: WR_FOLDERS.bugs, featureFolderId: WR_FOLDERS.ideas };
 
 function put(headers: Record<string, string>, projectId: string, connectionId: string, config: unknown) {
-  return app.request(`/api/projects/${projectId}/destinations/wrike`, { method: "PUT", headers, body: JSON.stringify({ connectionId, config }) });
+  return app.request(`/api/projects/${projectId}/destinations/wrike`, {
+    method: "PUT",
+    headers,
+    body: JSON.stringify({ connectionId, config }),
+  });
 }
 
 describe("saving a Wrike destination", () => {
@@ -337,7 +409,9 @@ describe("saving a Wrike destination", () => {
     const res = await put(headers, project.id, conn.id, input);
     expect(res.status).toBe(200);
     const raw = await res.text();
-    const saved = JSON.parse(raw) as { config: { webhook?: { hooks: { id: string; folderId: string }[] } } & Record<string, unknown> };
+    const saved = JSON.parse(raw) as {
+      config: { webhook?: { hooks: { id: string; folderId: string }[] } } & Record<string, unknown>;
+    };
     expect(saved.config).toMatchObject({
       space: { id: WR_SPACE, name: "Engineering" },
       folder: { id: WR_FOLDERS.bugs, name: "Bugs" },
@@ -349,7 +423,9 @@ describe("saving a Wrike destination", () => {
     expect(wr.handshakes.every((h) => h.ok)).toBe(true);
     for (const hook of hooks) {
       expect(hook.events).toBe("[TaskStatusChanged]");
-      expect(hook.hookUrl).toMatch(new RegExp(`^${testEnv.PUBLIC_API_URL}/webhooks/wrike/${conn.id}/${project.id}/[0-9a-z]+-[0-9a-f]{32}$`));
+      expect(hook.hookUrl).toMatch(
+        new RegExp(`^${testEnv.PUBLIC_API_URL}/webhooks/wrike/${conn.id}/${project.id}/[0-9a-z]+-[0-9a-f]{32}$`),
+      );
     }
     // One address, one secret made for it; neither the key nor the secret is kept or shown.
     expect(new Set(hooks.map((h) => h.hookUrl)).size).toBe(1);
@@ -405,14 +481,18 @@ describe("saving a Wrike destination", () => {
     const conn = await makeWrikeConnection(me.id);
     await put(headers, project.id, conn.id, input);
     expect(wr.hooks.size).toBe(2);
-    const off = (await (await put(headers, project.id, conn.id, { ...input, syncStatus: false })).json()) as { config: object };
+    const off = (await (await put(headers, project.id, conn.id, { ...input, syncStatus: false })).json()) as {
+      config: object;
+    };
     expect(off.config).not.toHaveProperty("webhook");
     expect(off.config).toMatchObject({ syncStatus: false });
     expect(wr.hooks.size).toBe(0);
 
     await put(headers, project.id, conn.id, input);
     expect(wr.hooks.size).toBe(2);
-    expect((await app.request(`/api/projects/${project.id}/destinations/wrike`, { method: "DELETE", headers })).status).toBe(200);
+    expect(
+      (await app.request(`/api/projects/${project.id}/destinations/wrike`, { method: "DELETE", headers })).status,
+    ).toBe(200);
     expect(wr.hooks.size).toBe(0);
 
     await put(headers, project.id, conn.id, input);
@@ -428,7 +508,9 @@ describe("saving a Wrike destination", () => {
     const other = await makeProject(me.id);
     await put(headers, other.id, conn.id, { ...input, featureFolderId: undefined });
     expect(wr.hooks.size).toBe(3);
-    expect((await app.request(`/api/integrations/connections/${conn.id}`, { method: "DELETE", headers })).status).toBe(200);
+    expect((await app.request(`/api/integrations/connections/${conn.id}`, { method: "DELETE", headers })).status).toBe(
+      200,
+    );
     expect(wr.hooks.size).toBe(0);
   });
 
@@ -442,9 +524,14 @@ describe("saving a Wrike destination", () => {
     await put(headers, other.id, conn.id, { ...input, featureFolderId: undefined });
     const [stuck] = [...wr.hooks.keys()];
     wr.failDeletes.add(stuck!);
-    expect((await app.request(`/api/integrations/connections/${conn.id}`, { method: "DELETE", headers })).status).toBe(200);
+    expect((await app.request(`/api/integrations/connections/${conn.id}`, { method: "DELETE", headers })).status).toBe(
+      200,
+    );
     expect([...wr.hooks.keys()]).toEqual([stuck]);
-    expect(error).toHaveBeenCalledWith(expect.stringContaining(`could not remove Wrike webhook ${stuck}`), expect.any(String));
+    expect(error).toHaveBeenCalledWith(
+      expect.stringContaining(`could not remove Wrike webhook ${stuck}`),
+      expect.any(String),
+    );
   });
 
   it("422s when the token now speaks for another Wrike user or account than the connection's", async () => {
@@ -454,7 +541,9 @@ describe("saving a Wrike destination", () => {
     wr.who.user = { id: "KUAAAAZZ", firstName: "Grace", lastName: "Hopper" };
     const res = await put(headers, project.id, conn.id, input);
     expect(res.status).toBe(422);
-    expect(((await res.json()) as { error: string }).error).toContain("another Wrike user or account than Grace Hopper (Fabrikam)");
+    expect(((await res.json()) as { error: string }).error).toContain(
+      "another Wrike user or account than Grace Hopper (Fabrikam)",
+    );
     wr.who.user = { ...wr.who.user, id: "KUAAAADA" };
     wr.who.account = { id: "IEAAAFZZ", name: "Contoso" };
     expect((await put(headers, project.id, conn.id, input)).status).toBe(422);
@@ -509,7 +598,10 @@ describe("saving a Wrike destination", () => {
     const res = await put(headers, project.id, conn.id, input);
     expect(res.status).toBe(200);
     expect(((await res.json()) as { config: object }).config).not.toHaveProperty("webhook");
-    expect(error).toHaveBeenCalledWith(expect.stringContaining("would not add the webhook"), expect.stringContaining("hookUrl"));
+    expect(error).toHaveBeenCalledWith(
+      expect.stringContaining("would not add the webhook"),
+      expect.stringContaining("hookUrl"),
+    );
   });
 
   it("422s a space out of reach, an archived one, and folders not in the space; 400s ids that aren't Wrike's", async () => {
@@ -569,7 +661,12 @@ describe("delivering to Wrike", () => {
 
     const [delivery] = await settled(id);
     const [task] = [...wr.tasks.values()];
-    expect(delivery).toMatchObject({ status: "sent", provider: "wrike", externalId: task!.id, externalUrl: "https://www.wrike.com/open.htm?id=1001" });
+    expect(delivery).toMatchObject({
+      status: "sent",
+      provider: "wrike",
+      externalId: task!.id,
+      externalUrl: "https://www.wrike.com/open.htm?id=1001",
+    });
     expect(task).toMatchObject({ folder: WR_FOLDERS.bugs, title: "Invoice total is wrong" });
     expect(task!.description).toContain("TypeError: total is undefined");
     expect(task!.description).toContain("View the screenshot");
@@ -580,7 +677,9 @@ describe("delivering to Wrike", () => {
     const wr = fakeWrike();
     const { me, project } = await setup();
     const conn = await makeWrikeConnection(me.id);
-    await makeWrikeDestination(project.id, conn, { config: { featureFolder: { id: WR_FOLDERS.roadmap, name: "Roadmap" } } });
+    await makeWrikeDestination(project.id, conn, {
+      config: { featureFolder: { id: WR_FOLDERS.roadmap, name: "Roadmap" } },
+    });
     await deliverIssue(testDeps, (await makeIssue(project.id, { screenshotKey: null, kind: "feature" })).id);
     expect([...wr.tasks.values()][0]?.folder).toBe(WR_FOLDERS.roadmap);
   });
@@ -615,7 +714,10 @@ describe("delivering to Wrike", () => {
     const conn = await makeWrikeConnection(me.id);
     await makeWrikeDestination(project.id, conn);
     const [failed] = await deliverIssue(testDeps, (await makeIssue(project.id, { screenshotKey: null })).id);
-    expect(failed).toMatchObject({ status: "failed", error: "Wrike rejected the token. Connect Wrike again in Settings." });
+    expect(failed).toMatchObject({
+      status: "failed",
+      error: "Wrike rejected the token. Connect Wrike again in Settings.",
+    });
     expect((await getStore().integrations.getConnection(conn.id))?.status).toBe("needs_reauth");
 
     const callsBefore = wr.calls.length;
@@ -668,7 +770,10 @@ async function filed(opts: { syncStatus?: boolean } = {}) {
   const cookie = await authCookie(me.id);
   const headers = { cookie, ...JSON_HEADERS };
   const conn = await makeWrikeConnection(me.id);
-  await put(headers, project.id, conn.id, { ...input, ...(opts.syncStatus !== undefined && { syncStatus: opts.syncStatus }) });
+  await put(headers, project.id, conn.id, {
+    ...input,
+    ...(opts.syncStatus !== undefined && { syncStatus: opts.syncStatus }),
+  });
   const issue = await makeIssue(project.id, { screenshotKey: null });
   const [delivery] = await deliverIssue(testDeps, issue.id);
   const task = wr.tasks.get(delivery!.externalId!)!;
@@ -682,10 +787,15 @@ async function statusOf(issueId: string) {
 }
 
 function triage(issueId: string, cookie: string, body: unknown) {
-  return app.request(`/api/issues/${issueId}`, { method: "PATCH", headers: { cookie, ...JSON_HEADERS }, body: JSON.stringify(body) });
+  return app.request(`/api/issues/${issueId}`, {
+    method: "PATCH",
+    headers: { cookie, ...JSON_HEADERS },
+    body: JSON.stringify(body),
+  });
 }
 
-const pushToWrike = (before: IssueStatus, issue: Parameters<typeof pushStatus>[3]) => pushStatus(testDeps, wrikeSync, before, issue);
+const pushToWrike = (before: IssueStatus, issue: Parameters<typeof pushStatus>[3]) =>
+  pushStatus(testDeps, wrikeSync, before, issue);
 
 describe("Tellfix to Wrike", () => {
   it("moves the task to its workflow's Completed status when the report is resolved, and to its Active one when reopened", async () => {
@@ -742,7 +852,9 @@ describe("Wrike to Tellfix", () => {
     const res = await sendWrikeEvents(hook!, [statusEvent(task, hook!)]);
     expect(await res.json()).toEqual({ received: true });
     expect(await statusOf(issue.id)).toEqual({ status: "resolved", closeReason: null });
-    expect(await getStore().triage.listEvents(issue.id)).toMatchObject([{ kind: "status", from: "new", to: "resolved", actorId: null }]);
+    expect(await getStore().triage.listEvents(issue.id)).toMatchObject([
+      { kind: "status", from: "new", to: "resolved", actorId: null },
+    ]);
     expect(wr.calls.some((c) => c.method === "GET" && c.path === `${API}/tasks/${task.id}`)).toBe(true);
 
     task.customStatusId = WR_STATUS.triage;
@@ -852,7 +964,12 @@ describe("Wrike to Tellfix", () => {
     const handshake = async (key: string, challenge = "abc123", signature?: string | null) => {
       const secret = wrikeWebhookSecret({ encryptionKey: KEY }, conn.id, project.id, key);
       const body = JSON.stringify({ requestType: "WebHook secret verification" });
-      const signed: Record<string, string> = signature === undefined ? { "x-hook-signature": sign(secret, body) } : signature === null ? {} : { "x-hook-signature": signature };
+      const signed: Record<string, string> =
+        signature === undefined
+          ? { "x-hook-signature": sign(secret, body) }
+          : signature === null
+            ? {}
+            : { "x-hook-signature": signature };
       const res = await app.request(`/webhooks/wrike/${conn.id}/${project.id}/${key}`, {
         method: "POST",
         headers: { "x-hook-secret": challenge, ...signed },
@@ -878,7 +995,9 @@ describe("Wrike to Tellfix", () => {
     const { me, project } = await setup();
     const conn = await makeWrikeConnection(me.id);
     const key = newWebhookKey(Date.now() - 3_600_000);
-    await makeWrikeDestination(project.id, conn, { webhook: { hooks: [{ id: "IEAAAFABJAWH0001", folderId: WR_FOLDERS.bugs }], key } });
+    await makeWrikeDestination(project.id, conn, {
+      webhook: { hooks: [{ id: "IEAAAFABJAWH0001", folderId: WR_FOLDERS.bugs }], key },
+    });
     const secret = wrikeWebhookSecret({ encryptionKey: KEY }, conn.id, project.id, key);
     const res = await app.request(`/webhooks/wrike/${conn.id}/${project.id}/${key}`, {
       method: "POST",
@@ -906,7 +1025,9 @@ describe("Wrike to Tellfix", () => {
       const secret = wrikeWebhookSecret({ encryptionKey: KEY }, conn.id, project.id, key);
       return { hookUrl: `${testEnv.PUBLIC_API_URL}/webhooks/wrike/${conn.id}/${project.id}/${key}`, secret };
     };
-    expect((await sendWrikeEvents(at(newWebhookKey(Date.now() - 3_600_000)), [statusEvent(task, hook!)])).status).toBe(410);
+    expect((await sendWrikeEvents(at(newWebhookKey(Date.now() - 3_600_000)), [statusEvent(task, hook!)])).status).toBe(
+      410,
+    );
     expect((await sendWrikeEvents(at(newWebhookKey()), [statusEvent(task, hook!)])).status).toBe(200);
     expect(await statusOf(issue.id)).toEqual({ status: "new", closeReason: null });
 
@@ -924,8 +1045,18 @@ describe("Wrike to Tellfix", () => {
     const foreign = { ...statusEvent(task, hook!), webhookId: "IEAAAFABJAWH9999" };
     expect((await sendWrikeEvents(hook!, [title, foreign])).status).toBe(200);
     // A task in the folder someone else made.
-    wr.tasks.set("IEAAAFABKQTK9999", { ...task, id: "IEAAAFABKQTK9999", permalink: "https://www.wrike.com/open.htm?id=9999" });
-    expect((await sendWrikeEvents(hook!, [statusEvent({ id: "IEAAAFABKQTK9999", customStatusId: WR_STATUS.shipped }, hook!)])).status).toBe(200);
+    wr.tasks.set("IEAAAFABKQTK9999", {
+      ...task,
+      id: "IEAAAFABKQTK9999",
+      permalink: "https://www.wrike.com/open.htm?id=9999",
+    });
+    expect(
+      (
+        await sendWrikeEvents(hook!, [
+          statusEvent({ id: "IEAAAFABKQTK9999", customStatusId: WR_STATUS.shipped }, hook!),
+        ])
+      ).status,
+    ).toBe(200);
     expect(await statusOf(issue.id)).toEqual({ status: "new", closeReason: null });
   });
 
@@ -954,7 +1085,10 @@ describe("Wrike to Tellfix", () => {
     const hooks = [{ id: "IEAAAFABJAWH0900", folderId: WR_FOLDERS.bugs }];
     await makeWrikeDestination(project.id, conn, { config: { syncStatus: false }, webhook: { hooks, key } });
     const secret = wrikeWebhookSecret({ encryptionKey: KEY }, conn.id, project.id, key);
-    const res = await sendWrikeEvents({ hookUrl: `${testEnv.PUBLIC_API_URL}/webhooks/wrike/${conn.id}/${project.id}/${key}`, secret }, [statusEvent(task, { id: hooks[0]!.id })]);
+    const res = await sendWrikeEvents(
+      { hookUrl: `${testEnv.PUBLIC_API_URL}/webhooks/wrike/${conn.id}/${project.id}/${key}`, secret },
+      [statusEvent(task, { id: hooks[0]!.id })],
+    );
     expect(res.status).toBe(200);
     expect(await statusOf(issue.id)).toEqual({ status: "new", closeReason: null });
   });

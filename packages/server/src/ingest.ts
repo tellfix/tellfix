@@ -93,13 +93,7 @@ export type RasterImageMime = "image/png" | "image/jpeg" | "image/webp";
 /** Detect a supported raster image format from its leading magic bytes, or
  *  return null for anything else (including SVG, HTML, or truncated files). */
 export function detectRasterImageMime(bytes: Uint8Array): RasterImageMime | null {
-  if (
-    bytes.byteLength >= 4 &&
-    bytes[0] === 0x89 &&
-    bytes[1] === 0x50 &&
-    bytes[2] === 0x4e &&
-    bytes[3] === 0x47
-  ) {
+  if (bytes.byteLength >= 4 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
     return "image/png";
   }
   if (bytes.byteLength >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {

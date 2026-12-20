@@ -7,11 +7,7 @@ import {
   type ShortcutMode,
 } from "../lib/keys";
 import { cn } from "../lib/utils";
-import {
-  DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-} from "./ui/dropdown-menu";
+import { DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem } from "./ui/dropdown-menu";
 
 function onModeChange(value: string) {
   if (isShortcutMode(value)) setShortcutMode(value);

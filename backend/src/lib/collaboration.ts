@@ -32,10 +32,7 @@ export function toProjectTag(row: ProjectTagRecord): ProjectTag {
   };
 }
 
-export function toIssueComment(
-  row: IssueCommentRecord,
-  users: ReadonlyMap<string, CommentUser>,
-): IssueComment {
+export function toIssueComment(row: IssueCommentRecord, users: ReadonlyMap<string, CommentUser>): IssueComment {
   const author = row.authorId ? users.get(row.authorId) : undefined;
   const resolvedByUser = row.resolvedBy ? users.get(row.resolvedBy) : undefined;
   return {

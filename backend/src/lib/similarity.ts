@@ -55,7 +55,8 @@ function saidOf(row: Pick<IssueRecord, "text" | "audioTranscript" | "videoTransc
 }
 
 // Segments that name one record rather than a page: numbers, UUIDs, hashes.
-const ID_SEGMENT = /^(\d+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{16,}|[A-Za-z0-9_-]{20,})$/i;
+const ID_SEGMENT =
+  /^(\d+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{16,}|[A-Za-z0-9_-]{20,})$/i;
 
 /** The page a report was sent from, without what varies between visits to
  *  it: the query, the fragment, and ids in the path (`/orders/42` and
@@ -80,7 +81,10 @@ export function pageOf(url: string): string | null {
 /** A selector without its positions, so the third row's button and the
  *  fourth's are one element. */
 export function elementOf(selector: string | undefined | null): string | null {
-  const plain = selector?.trim().replace(/:nth-(child|of-type)\(\d+\)/g, "").replace(/\s+/g, " ");
+  const plain = selector
+    ?.trim()
+    .replace(/:nth-(child|of-type)\(\d+\)/g, "")
+    .replace(/\s+/g, " ");
   return plain || null;
 }
 
@@ -101,14 +105,19 @@ export function errorOf(message: string): string {
 const STOP_WORDS = new Set(
   `a an and are as at be but by can cant did didnt do does doesnt dont for from had has have i if in into is isnt it
   its just me my no not of on or our please so that the their them then there this to too was wasnt we were what when
-  where which while why will with wont you your im ive get got also all any some very really still again here`.split(/\s+/),
+  where which while why will with wont you your im ive get got also all any some very really still again here`.split(
+    /\s+/,
+  ),
 );
 
 /** The words of a text worth comparing: lower case, no stop words, a
  *  plural's trailing s dropped. */
 export function wordsOf(text: string): Set<string> {
   const words = new Set<string>();
-  for (const raw of text.toLowerCase().replace(/['’]/g, "").split(/[^\p{L}\p{N}]+/u)) {
+  for (const raw of text
+    .toLowerCase()
+    .replace(/['’]/g, "")
+    .split(/[^\p{L}\p{N}]+/u)) {
     if (raw.length < 2 || STOP_WORDS.has(raw)) continue;
     words.add(raw.length > 3 && raw.endsWith("s") && !raw.endsWith("ss") ? raw.slice(0, -1) : raw);
   }

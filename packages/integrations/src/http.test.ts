@@ -22,7 +22,12 @@ describe("http helpers", () => {
 
   it("jsonRequest sends URLSearchParams as a urlencoded form", async () => {
     const fetch = fakeFetch({ status: 200, body: { ok: 1 } });
-    await jsonRequest({ method: "POST", url: "https://example.test/form", body: new URLSearchParams({ title: "A & B" }), fetch });
+    await jsonRequest({
+      method: "POST",
+      url: "https://example.test/form",
+      body: new URLSearchParams({ title: "A & B" }),
+      fetch,
+    });
     expect(fetch.calls[0]?.headers["content-type"]).toBe("application/x-www-form-urlencoded");
     expect(fetch.calls[0]?.body).toBe("title=A+%26+B");
   });
@@ -100,7 +105,13 @@ describe("http helpers", () => {
   it("jsonRequest times out after the caller's timeoutMs, else the default", async () => {
     const timeout = vi.spyOn(AbortSignal, "timeout");
     const fetch = fakeFetch({ status: 200 }, { status: 200 });
-    await jsonRequest({ method: "POST", url: "https://example.test/upload", body: {}, timeoutMs: UPLOAD_TIMEOUT_MS, fetch });
+    await jsonRequest({
+      method: "POST",
+      url: "https://example.test/upload",
+      body: {},
+      timeoutMs: UPLOAD_TIMEOUT_MS,
+      fetch,
+    });
     await jsonRequest({ method: "GET", url: "https://example.test/ping", fetch });
     expect(timeout.mock.calls).toEqual([[UPLOAD_TIMEOUT_MS], [DEFAULT_TIMEOUT_MS]]);
   });

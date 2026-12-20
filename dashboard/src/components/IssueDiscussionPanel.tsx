@@ -88,10 +88,7 @@ export function IssueDiscussionPanel({
     }));
   }, [comments]);
 
-  const unresolvedCount = useMemo(
-    () => threads.filter((t) => !t.root.resolvedAt).length,
-    [threads],
-  );
+  const unresolvedCount = useMemo(() => threads.filter((t) => !t.root.resolvedAt).length, [threads]);
 
   const mentionQuery = activeMentionQuery(draft);
   const mentionCandidates = useMemo(() => {
@@ -231,9 +228,7 @@ export function IssueDiscussionPanel({
           Activity <span className="text-xs tabular-nums">{events.length + 1}</span>
         </button>
         {collaborationOn && effectiveTab === "discussion" && unresolvedCount > 0 && (
-          <span className="ml-auto text-xs text-muted tabular-nums">
-            {unresolvedCount} open
-          </span>
+          <span className="ml-auto text-xs text-muted tabular-nums">{unresolvedCount} open</span>
         )}
       </div>
 

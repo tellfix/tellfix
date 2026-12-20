@@ -101,7 +101,11 @@ describe("useViewportTick", () => {
     });
 
     expect(renders).toBe(1);
-    expect(addListener.mock.calls.some(([type, , opts]) => type === "scroll" && typeof opts === "object" && opts?.capture === true)).toBe(true);
+    expect(
+      addListener.mock.calls.some(
+        ([type, , opts]) => type === "scroll" && typeof opts === "object" && opts?.capture === true,
+      ),
+    ).toBe(true);
     expect(addListener.mock.calls.some(([type]) => type === "resize")).toBe(true);
     expect(setInt).toHaveBeenCalledWith(expect.any(Function), 1000);
 
@@ -119,7 +123,11 @@ describe("useViewportTick", () => {
 
     expect(cancelRaf).toHaveBeenCalledWith(42);
     expect(clearInt).toHaveBeenCalled();
-    expect(removeListener.mock.calls.some(([type, , opts]) => type === "scroll" && typeof opts === "object" && opts?.capture === true)).toBe(true);
+    expect(
+      removeListener.mock.calls.some(
+        ([type, , opts]) => type === "scroll" && typeof opts === "object" && opts?.capture === true,
+      ),
+    ).toBe(true);
     expect(removeListener.mock.calls.some(([type]) => type === "resize")).toBe(true);
 
     const rendersAfterDisable = renders;
@@ -160,7 +168,11 @@ describe("useViewportTick", () => {
     setInt.mockClear();
     act(() => root!.render(createElement(Probe, { enabled: true })));
 
-    expect(addListener.mock.calls.some(([type, , opts]) => type === "scroll" && typeof opts === "object" && opts?.capture === true)).toBe(true);
+    expect(
+      addListener.mock.calls.some(
+        ([type, , opts]) => type === "scroll" && typeof opts === "object" && opts?.capture === true,
+      ),
+    ).toBe(true);
     expect(addListener.mock.calls.some(([type]) => type === "resize")).toBe(true);
     expect(setInt).toHaveBeenCalledWith(expect.any(Function), 1000);
 

@@ -166,7 +166,11 @@ describe("requests", () => {
     expect(fake).toHaveBeenCalledWith("/api/pay?token=abc&step=2", { method: "post", body: "secret body" });
     await settle();
     const [entry] = made(trail);
-    expect(entry).toMatchObject({ method: "POST", url: `${location.origin}/api/pay?token=redacted&step=2`, status: 500 });
+    expect(entry).toMatchObject({
+      method: "POST",
+      url: `${location.origin}/api/pay?token=redacted&step=2`,
+      status: 500,
+    });
     expect(entry?.ms).toBeGreaterThanOrEqual(0);
     // nothing of the body or headers is kept
     expect(JSON.stringify(entry)).not.toContain("secret");
@@ -460,9 +464,7 @@ describe("capturePayloads", () => {
       if (path === "/api/img") {
         return Promise.resolve(new Response("binary-bytes", { status: 500, headers: { "content-type": "image/png" } }));
       }
-      return Promise.resolve(
-        new Response("a".repeat(200), { status: 200, headers: { "content-type": "text/plain" } }),
-      );
+      return Promise.resolve(new Response("a".repeat(200), { status: 200, headers: { "content-type": "text/plain" } }));
     });
     vi.stubGlobal("fetch", fake);
 
@@ -485,7 +487,10 @@ describe("capturePayloads", () => {
         throw new Error("Body already disturbed");
       },
     } as unknown as Response;
-    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(brokenResponse)));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.resolve(brokenResponse)),
+    );
 
     const trail = start({ console: false, capturePayloads: "errors" });
     const res = await fetch("/api/broken");
@@ -542,7 +547,10 @@ describe("capturePayloads", () => {
   });
 
   it("redacts a URLSearchParams body as a form when the page sets no type", async () => {
-    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(new Response("no", { status: 401 }))));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.resolve(new Response("no", { status: 401 }))),
+    );
     const trail = start({ console: false, capturePayloads: "errors" });
     await fetch("/login", { method: "POST", body: new URLSearchParams({ user: "maya", password: "hunter2" }) });
     await settle();
@@ -586,7 +594,12 @@ describe("capturePayloads", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn((input: RequestInfo | URL) =>
-        Promise.resolve(new Response(big, { status: String(input).includes("fail") ? 500 : 200, headers: { "content-type": "text/plain" } })),
+        Promise.resolve(
+          new Response(big, {
+            status: String(input).includes("fail") ? 500 : 200,
+            headers: { "content-type": "text/plain" },
+          }),
+        ),
       ),
     );
     const trail = start({ console: false, capturePayloads: "all", maxBodyBytes: 8_192 });

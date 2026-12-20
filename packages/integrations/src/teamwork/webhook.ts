@@ -23,7 +23,11 @@ async function hmac(secret: string, data: string | Uint8Array): Promise<Uint8Arr
 
 /** Whether `header` is the HMAC-SHA256 of the raw body keyed with `token`,
  *  as hex. Checked in constant time, by WebCrypto's verify. */
-export async function verifyTeamworkSignature(rawBody: string, header: string | undefined, token: string): Promise<boolean> {
+export async function verifyTeamworkSignature(
+  rawBody: string,
+  header: string | undefined,
+  token: string,
+): Promise<boolean> {
   if (!header || !token) return false;
   return verifyHmacSha256Hex(token, rawBody, header.trim());
 }
@@ -39,10 +43,14 @@ const TASK_EVENTS = new Set(["TASK.COMPLETED", "TASK.REOPENED"]);
 /** The task a delivery is about, when it is a completed or reopened task:
  *  the event from `X-Projects-Event` (or the body's `event`), the id from
  *  the body. Null for anything else. */
-export function teamworkTaskEvent(payload: unknown, eventHeader: string | undefined): { event: string; taskId: string } | null {
+export function teamworkTaskEvent(
+  payload: unknown,
+  eventHeader: string | undefined,
+): { event: string; taskId: string } | null {
   if (!isRecord(payload)) return null;
   const event = (eventHeader ?? str(payload.event) ?? "").trim().toUpperCase();
   if (!TASK_EVENTS.has(event)) return null;
-  const taskId = (isRecord(payload.task) ? idOf(payload.task.id) : undefined) ?? idOf(payload.id) ?? idOf(payload.taskId);
+  const taskId =
+    (isRecord(payload.task) ? idOf(payload.task.id) : undefined) ?? idOf(payload.id) ?? idOf(payload.taskId);
   return taskId ? { event, taskId } : null;
 }

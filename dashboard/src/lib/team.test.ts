@@ -64,7 +64,11 @@ describe("inviteExpired", () => {
 
 describe("groupByTeam", () => {
   it("groups in the order Teams first appear", () => {
-    const groups = groupByTeam([project("a", "t1", "owner"), project("b", "t2", "member"), project("c", "t1", "owner")]);
+    const groups = groupByTeam([
+      project("a", "t1", "owner"),
+      project("b", "t2", "member"),
+      project("c", "t1", "owner"),
+    ]);
     expect(groups.map((g) => [g.team.id, g.projects.map((p) => p.id)])).toEqual([
       ["t1", ["a", "c"]],
       ["t2", ["b"]],

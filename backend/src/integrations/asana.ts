@@ -86,7 +86,10 @@ export function asanaAppFor(settings: AsanaSettings, publicUrl: string): OAuth2C
     clientId: settings.clientId,
     clientSecret: settings.clientSecret,
     redirectUri: asanaRedirectUri(publicUrl),
-    ...(settings.url && { authorizeUrl: `${settings.url}/-/oauth_authorize`, tokenUrl: `${settings.url}/-/oauth_token` }),
+    ...(settings.url && {
+      authorizeUrl: `${settings.url}/-/oauth_authorize`,
+      tokenUrl: `${settings.url}/-/oauth_token`,
+    }),
   });
 }
 
@@ -220,7 +223,11 @@ export function openWebhookSecret(
 }
 
 /** A stored destination as the options `asanaTasks()` takes. */
-export function tasksOptions(settings: AsanaSettings, config: AsanaDestinationConfig, token: string): AsanaTasksOptions {
+export function tasksOptions(
+  settings: AsanaSettings,
+  config: AsanaDestinationConfig,
+  token: string,
+): AsanaTasksOptions {
   return {
     token,
     workspaceId: config.workspace.id,
@@ -279,7 +286,8 @@ export async function prepareAsanaDestination(
       }
       throw err;
     }
-    if (project.workspaceId !== workspace.id) return invalid(`${project.name} isn't in ${workspace.name}. Pick another project.`);
+    if (project.workspaceId !== workspace.id)
+      return invalid(`${project.name} isn't in ${workspace.name}. Pick another project.`);
     if (project.archived) return invalid(`${project.name} is archived in Asana. Pick another project.`);
     const wanted = [input.sectionId, input.featureSectionId].filter((s) => s !== undefined);
     const sections = wanted.length > 0 ? await catalog.sections(project.id) : [];
@@ -360,7 +368,12 @@ export async function syncWebhook(
 /** Whether Asana still has the webhook and still sends to it. Saving again
  *  is how a deleted one (24 hours of failed deliveries) is made again. A
  *  lookup that fails counts as yes: the webhook is kept, as it would have been. */
-async function stillDelivers(settings: AsanaSettings, token: string, workspaceId: string, webhookId: string): Promise<boolean> {
+async function stillDelivers(
+  settings: AsanaSettings,
+  token: string,
+  workspaceId: string,
+  webhookId: string,
+): Promise<boolean> {
   try {
     const hook = (await asanaCatalogFor(settings, token).webhooks(workspaceId)).find((w) => w.id === webhookId);
     return hook?.active === true;
@@ -384,7 +397,10 @@ export async function removeWebhook(
     const { token } = await asanaAccess(settings, store, publicUrl, conn);
     await asanaCatalogFor(settings, token).deleteWebhook(webhookId);
   } catch (err) {
-    console.error(`[integrations] could not remove Asana webhook ${webhookId}:`, err instanceof Error ? err.message : err);
+    console.error(
+      `[integrations] could not remove Asana webhook ${webhookId}:`,
+      err instanceof Error ? err.message : err,
+    );
   }
 }
 

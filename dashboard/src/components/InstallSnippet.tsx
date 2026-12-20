@@ -65,8 +65,9 @@ export function InstallSnippet({ projectKey, projectId }: { projectKey: string; 
               <CopyButton text={EARLY_TAG} label="Copy" />
             </CodePane>
             <p className="text-muted">
-              If your Content Security Policy blocks inline scripts, add <code className="break-all">{EARLY_SNIPPET_HASH}</code> to{" "}
-              <code>script-src</code> (it matches only the snippet pasted unchanged), or give the script your nonce.
+              If your Content Security Policy blocks inline scripts, add{" "}
+              <code className="break-all">{EARLY_SNIPPET_HASH}</code> to <code>script-src</code> (it matches only the
+              snippet pasted unchanged), or give the script your nonce.
             </p>
           </div>
         </details>

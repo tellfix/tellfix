@@ -54,11 +54,7 @@ const createSchema = z.object({
   allowedApps: z.array(appId).max(20).optional(),
 });
 
-const alertEmail = z
-  .string()
-  .trim()
-  .toLowerCase()
-  .refine(isValidEmail, "must be a valid email address");
+const alertEmail = z.string().trim().toLowerCase().refine(isValidEmail, "must be a valid email address");
 
 /** The longest `resolutionMessage` a project may set, in characters. */
 export const RESOLUTION_MESSAGE_MAX = 1000;
@@ -205,8 +201,7 @@ export async function createProject(
   const deps = c.get("deps");
   const { store } = deps;
   const teamId =
-    input.teamId ??
-    (store.teams ? (await teamsOf(c, uid)).find((t) => t.role === "owner")?.id : EVERYONE_TEAM.id);
+    input.teamId ?? (store.teams ? (await teamsOf(c, uid)).find((t) => t.role === "owner")?.id : EVERYONE_TEAM.id);
   let team: ProjectTeam;
   if (teamId || !store.teams) {
     const access = await teamAccess(c, teamId ?? EVERYONE_TEAM.id, "admin");
@@ -271,7 +266,10 @@ export const projectsRoute = new Hono<AppEnv>()
     const { aiKey, ...rest } = parsed.data;
     const { ai } = c.get("deps");
     if (aiKey && !ai) {
-      return c.json({ error: "This server can't keep AI keys: set INTEGRATIONS_ENCRYPTION_KEY", code: "ai_unavailable" }, 409);
+      return c.json(
+        { error: "This server can't keep AI keys: set INTEGRATIONS_ENCRYPTION_KEY", code: "ai_unavailable" },
+        409,
+      );
     }
     const patch = {
       ...rest,
@@ -305,7 +303,8 @@ export const projectsRoute = new Hono<AppEnv>()
       title: `Checkout - ${access.project.name}`,
       viewport: { width: 1280, height: 800 },
       devicePixelRatio: 2,
-      userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+      userAgent:
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
       language: "en-US",
       timezone: "UTC",
       consoleErrors: [
@@ -351,12 +350,36 @@ export const projectsRoute = new Hono<AppEnv>()
     // Wrike and Teamwork webhooks are removed in those tools (Zendesk's with its trigger).
     const deps = c.get("deps");
     const removeClickupWebhook = await projectWebhookRemover(deps.store, deps.integrations.clickup, access.project.id);
-    const removeAsanaWebhook = await asanaWebhookRemover(deps.store, deps.integrations.asana, deps.options.publicUrl, access.project.id);
+    const removeAsanaWebhook = await asanaWebhookRemover(
+      deps.store,
+      deps.integrations.asana,
+      deps.options.publicUrl,
+      access.project.id,
+    );
     const removeZendeskWebhook = await zendeskWebhookRemover(deps.store, deps.integrations.zendesk, access.project.id);
-    const removeMondayWebhook = await mondayWebhookRemover(deps.store, deps.integrations.monday, deps.options.publicUrl, access.project.id);
-    const removeBasecampWebhook = await basecampWebhookRemover(deps.store, deps.integrations.basecamp, deps.options.publicUrl, access.project.id);
-    const removeWrikeWebhook = await wrikeWebhookRemover(deps.store, deps.integrations.wrike, deps.options.publicUrl, access.project.id);
-    const removeTeamworkWebhook = await teamworkWebhookRemover(deps.store, deps.integrations.teamwork, access.project.id);
+    const removeMondayWebhook = await mondayWebhookRemover(
+      deps.store,
+      deps.integrations.monday,
+      deps.options.publicUrl,
+      access.project.id,
+    );
+    const removeBasecampWebhook = await basecampWebhookRemover(
+      deps.store,
+      deps.integrations.basecamp,
+      deps.options.publicUrl,
+      access.project.id,
+    );
+    const removeWrikeWebhook = await wrikeWebhookRemover(
+      deps.store,
+      deps.integrations.wrike,
+      deps.options.publicUrl,
+      access.project.id,
+    );
+    const removeTeamworkWebhook = await teamworkWebhookRemover(
+      deps.store,
+      deps.integrations.teamwork,
+      access.project.id,
+    );
     await deps.store.projects.delete(access.project.id);
     await removeClickupWebhook();
     await removeAsanaWebhook();
@@ -413,7 +436,10 @@ export const projectsRoute = new Hono<AppEnv>()
     const listsOpen = rows.some((r) => OPEN_STATUSES.includes(r.status));
     const [candidates, deliveriesByIssue] = await Promise.all([
       listsOpen ? store.issues.listForProject(projectId, { status: OPEN_STATUSES, limit: CANDIDATE_LIMIT }) : [],
-      deliveriesForIssues(store, rows.map((r) => r.id)),
+      deliveriesForIssues(
+        store,
+        rows.map((r) => r.id),
+      ),
     ]);
     const pool = new Set(candidates.map((r) => r.id));
     const similar = similarCounts(

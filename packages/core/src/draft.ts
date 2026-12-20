@@ -16,12 +16,7 @@ import { DEFAULT_COLOR, unionBounds, type Mark } from "./marks.ts";
 import { captureMetadata } from "./metadata.ts";
 import type { PrivacyOptions } from "./privacy.ts";
 import { componentPath, cssPath, elementIn } from "./selector.ts";
-import {
-  startSessionRecording,
-  type RecordingOptions,
-  type SessionCapture,
-  type SessionRecording,
-} from "./session.ts";
+import { startSessionRecording, type RecordingOptions, type SessionCapture, type SessionRecording } from "./session.ts";
 import type { TrailSnapshot } from "./trail.ts";
 import type { Report, SubmitResult, Transport } from "./transport.ts";
 
@@ -194,8 +189,7 @@ export type BeforeSend = (report: Report) => Report | null | Promise<Report | nu
 export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): Draft {
   const { privacy, screenshot, recording: recordingOptions, loader } = ctx;
   const shoot = () => captureViewport({ ...screenshot, exclude, privacy, loader });
-  const bake = (blob: Blob, marks: Mark[]) =>
-    bakeMarks(blob, marks, { maxBytes: screenshot?.maxBytes });
+  const bake = (blob: Blob, marks: Mark[]) => bakeMarks(blob, marks, { maxBytes: screenshot?.maxBytes });
   const listeners = new Set<() => void>();
   let state = EMPTY;
   const set = (patch: Partial<DraftState>) => {
@@ -523,9 +517,7 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
         // any screenshot, so submit waits for it. Best-effort, and a failed
         // bake still leaves the plain frame.
         const hasBlur = marks.some((m) => m.kind === "blur");
-        const thumb = shoot().then((frame) =>
-          hasBlur ? bake(frame, marks) : bake(frame, marks).catch(() => frame),
-        );
+        const thumb = shoot().then((frame) => (hasBlur ? bake(frame, marks) : bake(frame, marks).catch(() => frame)));
         base = thumb;
         track(thumb, () => {
           /* the composer falls back to a text note */

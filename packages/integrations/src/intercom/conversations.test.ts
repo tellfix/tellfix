@@ -44,7 +44,11 @@ type Body = Record<string, unknown>;
 describe("intercomConversations", () => {
   it("starts a voice report's conversation with what was said, when nothing was typed", async () => {
     const fetch = fakeFetch(lead, message, ok);
-    await intercomConversations({ ...base, fetch }).deliver({ ...ticket, text: "  ", transcript: "The pay button does nothing" });
+    await intercomConversations({ ...base, fetch }).deliver({
+      ...ticket,
+      text: "  ",
+      transcript: "The pay button does nothing",
+    });
     expect(fetch.calls[1]!.body).toMatchObject({ body: "The pay button does nothing" });
   });
 
@@ -54,7 +58,11 @@ describe("intercomConversations", () => {
     const result = await dest.deliver(ticket);
 
     expect(dest.kind).toBe("intercom");
-    expect(result).toEqual({ ok: true, externalId: "777", url: "https://app.intercom.com/a/inbox/abc123/inbox/conversation/777" });
+    expect(result).toEqual({
+      ok: true,
+      externalId: "777",
+      url: "https://app.intercom.com/a/inbox/abc123/inbox/conversation/777",
+    });
     const [contact, create, note, assign] = fetch.calls;
     expect(contact!.url).toBe("https://api.intercom.io/contacts");
     expect(contact!.headers.authorization).toBe("Bearer ic-token");
@@ -88,7 +96,13 @@ describe("intercomConversations", () => {
     expect((await intercomConversations({ ...base, emailLead: true, fetch: notEmail }).deliver(jdoe)).ok).toBe(true);
     expect(notEmail.calls[0]!.body).toEqual({ role: "lead", name: "J Doe" });
 
-    const conflict = { status: 409, body: { type: "error.list", errors: [{ code: "conflict", message: "A contact matching those details already exists" }] } };
+    const conflict = {
+      status: 409,
+      body: {
+        type: "error.list",
+        errors: [{ code: "conflict", message: "A contact matching those details already exists" }],
+      },
+    };
     const archived = fakeFetch(conflict, lead, message, ok);
     expect((await intercomConversations({ ...base, emailLead: true, fetch: archived }).deliver(ticket)).ok).toBe(true);
     expect(archived.calls[1]!.body).toEqual({ role: "lead", name: "Ada" });
@@ -107,16 +121,25 @@ describe("intercomConversations", () => {
     const bare = fakeFetch(lead, { status: 200, body: { type: "user_message", id: "403918330" } });
     expect((await intercomConversations({ ...base, fetch: bare }).deliver(ticket)).ok).toBe(false);
     const conversation = fakeFetch(lead, { status: 200, body: { type: "conversation", id: "888" } }, ok);
-    expect(await intercomConversations({ ...base, fetch: conversation }).deliver(ticket)).toMatchObject({ ok: true, externalId: "888" });
+    expect(await intercomConversations({ ...base, fetch: conversation }).deliver(ticket)).toMatchObject({
+      ok: true,
+      externalId: "888",
+    });
   });
 
   it("is filed even when Intercom won't take the note", async () => {
-    const fetch = fakeFetch(lead, message, { status: 400, body: { type: "error.list", errors: [{ code: "parameter_invalid", message: "Bad URL" }] } });
+    const fetch = fakeFetch(lead, message, {
+      status: 400,
+      body: { type: "error.list", errors: [{ code: "parameter_invalid", message: "Bad URL" }] },
+    });
     expect((await intercomConversations({ ...base, fetch }).deliver(ticket)).ok).toBe(true);
   });
 
   it("returns Intercom's error and status when it won't start the conversation", async () => {
-    const fetch = fakeFetch({ status: 401, body: { type: "error.list", errors: [{ code: "unauthorized", message: "Access Token Invalid" }] } });
+    const fetch = fakeFetch({
+      status: 401,
+      body: { type: "error.list", errors: [{ code: "unauthorized", message: "Access Token Invalid" }] },
+    });
     expect(await intercomConversations({ ...base, fetch }).deliver(ticket)).toEqual({
       ok: false,
       status: 401,
@@ -138,7 +161,10 @@ describe("status", () => {
 
   it("reads the conversation's state", async () => {
     const fetch = fakeFetch({ status: 200, body: { type: "conversation", id: "777", state: "closed", open: false } });
-    expect(await getIntercomConversation({ ...ref, fetch })).toEqual({ ok: true, conversation: { id: "777", state: "closed" } });
+    expect(await getIntercomConversation({ ...ref, fetch })).toEqual({
+      ok: true,
+      conversation: { id: "777", state: "closed" },
+    });
   });
 
   it("closes and reopens as the admin", async () => {

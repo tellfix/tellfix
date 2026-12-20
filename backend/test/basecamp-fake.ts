@@ -17,10 +17,27 @@ type Reply = { status: number; body?: unknown; headers?: Record<string, string> 
 
 export const BC_TOKEN = "bc-access-1";
 export const BC_REFRESH = "bc-refresh-1";
-export const BC_IDENTITY = { id: 1100, first_name: "Ada", last_name: "Lovelace", email_address: "ada@fabrikam.example" };
+export const BC_IDENTITY = {
+  id: 1100,
+  first_name: "Ada",
+  last_name: "Lovelace",
+  email_address: "ada@fabrikam.example",
+};
 /** Fabrikam, a Basecamp 4 account; and a Basecamp 2 one that isn't offered. */
-export const BC_ACCOUNT = { product: "bc3", id: 999, name: "Fabrikam", href: "https://3.basecampapi.com/999", app_href: "https://3.basecamp.com/999" };
-const BC2_ACCOUNT = { product: "bcx", id: 998, name: "Old Basecamp", href: "https://basecamp.com/998/api/v1", app_href: "https://basecamp.com/998" };
+export const BC_ACCOUNT = {
+  product: "bc3",
+  id: 999,
+  name: "Fabrikam",
+  href: "https://3.basecampapi.com/999",
+  app_href: "https://3.basecamp.com/999",
+};
+const BC2_ACCOUNT = {
+  product: "bcx",
+  id: 998,
+  name: "Old Basecamp",
+  href: "https://basecamp.com/998/api/v1",
+  app_href: "https://basecamp.com/998",
+};
 const TODOSET = 2010;
 const dock = (todoset?: number) => [
   { id: 2011, title: "Message Board", name: "message_board", enabled: true },
@@ -67,7 +84,15 @@ export interface FakeHook {
  * `deadGrant`: the token endpoint refuses refreshes (Launchpad's own error
  * isn't documented: this answers a 400 without `invalid_grant`).
  */
-export function fakeBasecamp(opts: { rejectAll?: boolean; deadGrant?: boolean; failWebhooks?: boolean; failUploads?: boolean; refuseAttachments?: boolean } = {}) {
+export function fakeBasecamp(
+  opts: {
+    rejectAll?: boolean;
+    deadGrant?: boolean;
+    failWebhooks?: boolean;
+    failUploads?: boolean;
+    refuseAttachments?: boolean;
+  } = {},
+) {
   const calls: BasecampCall[] = [];
   const todos = new Map<number, FakeTodo>();
   const hooks = new Map<number, FakeHook>();
@@ -96,15 +121,19 @@ export function fakeBasecamp(opts: { rejectAll?: boolean; deadGrant?: boolean; f
           : undefined;
     const userAgent = headers.get("user-agent");
     calls.push({ method, host: url.host, path: url.pathname + url.search, body, userAgent });
-    const reply: Reply = !userAgent || !/\(.+\)/.test(userAgent)
-      ? { status: 400, body: "Bad Request: a User-Agent naming your app and how to reach you is required" }
-      : url.host === "launchpad.37signals.com"
-        ? launchpad(method, url, body as Record<string, string>, headers.get("authorization"))
-        : api(method, url, body, headers);
-    return new Response(reply.body === undefined ? null : typeof reply.body === "string" ? reply.body : JSON.stringify(reply.body), {
-      status: reply.status,
-      headers: { "content-type": "application/json", ...reply.headers },
-    });
+    const reply: Reply =
+      !userAgent || !/\(.+\)/.test(userAgent)
+        ? { status: 400, body: "Bad Request: a User-Agent naming your app and how to reach you is required" }
+        : url.host === "launchpad.37signals.com"
+          ? launchpad(method, url, body as Record<string, string>, headers.get("authorization"))
+          : api(method, url, body, headers);
+    return new Response(
+      reply.body === undefined ? null : typeof reply.body === "string" ? reply.body : JSON.stringify(reply.body),
+      {
+        status: reply.status,
+        headers: { "content-type": "application/json", ...reply.headers },
+      },
+    );
   });
 
   function issue(): Reply {
@@ -112,15 +141,23 @@ export function fakeBasecamp(opts: { rejectAll?: boolean; deadGrant?: boolean; f
     state.access = `bc-access-${state.issued}`;
     const refresh = `bc-refresh-${state.issued}`;
     state.refreshes.add(refresh);
-    return { status: 200, body: { access_token: state.access, token_type: "Bearer", expires_in: 1209600, refresh_token: refresh } };
+    return {
+      status: 200,
+      body: { access_token: state.access, token_type: "Bearer", expires_in: 1209600, refresh_token: refresh },
+    };
   }
 
   function launchpad(method: string, url: URL, b: Record<string, string>, authorization: string | null): Reply {
     if (method === "GET" && url.pathname === "/authorization.json") {
-      if (opts.rejectAll || authorization !== `Bearer ${state.access}`) return { status: 401, body: { error: "OAuth token is invalid" } };
-      return { status: 200, body: { expires_at: "2026-12-30T12:00:00Z", identity: BC_IDENTITY, accounts: [BC2_ACCOUNT, BC_ACCOUNT] } };
+      if (opts.rejectAll || authorization !== `Bearer ${state.access}`)
+        return { status: 401, body: { error: "OAuth token is invalid" } };
+      return {
+        status: 200,
+        body: { expires_at: "2026-12-30T12:00:00Z", identity: BC_IDENTITY, accounts: [BC2_ACCOUNT, BC_ACCOUNT] },
+      };
     }
-    if (method !== "POST" || url.pathname !== "/authorization/token") return { status: 404, body: { error: "not_found" } };
+    if (method !== "POST" || url.pathname !== "/authorization/token")
+      return { status: 404, body: { error: "not_found" } };
     if (b.client_id !== testEnv.BASECAMP_CLIENT_ID || b.client_secret !== testEnv.BASECAMP_CLIENT_SECRET) {
       return { status: 401, body: { error: "invalid_client" } };
     }
@@ -131,7 +168,8 @@ export function fakeBasecamp(opts: { rejectAll?: boolean; deadGrant?: boolean; f
       return issue();
     }
     if (b.grant_type === "refresh_token") {
-      if (opts.deadGrant || !state.refreshes.delete(b.refresh_token ?? "")) return { status: 400, body: { error: "authorization_expired" } };
+      if (opts.deadGrant || !state.refreshes.delete(b.refresh_token ?? ""))
+        return { status: 400, body: { error: "authorization_expired" } };
       return issue();
     }
     return { status: 400, body: { error: "unsupported_grant_type" } };
@@ -140,11 +178,13 @@ export function fakeBasecamp(opts: { rejectAll?: boolean; deadGrant?: boolean; f
   const err = (status: number, error: string): Reply => ({ status, body: { error } });
 
   function api(method: string, url: URL, body: unknown, headers: Headers): Reply {
-    if (opts.rejectAll || headers.get("authorization") !== `Bearer ${state.access}`) return err(401, "OAuth token expired (old age)");
+    if (opts.rejectAll || headers.get("authorization") !== `Bearer ${state.access}`)
+      return err(401, "OAuth token expired (old age)");
     const prefix = `/${BC_ACCOUNT.id}`;
     if (!url.pathname.startsWith(`${prefix}/`)) return err(404, "Account not found");
     const p = url.pathname.slice(prefix.length);
-    if (method === "GET" && p === "/projects.json") return { status: 200, body: PROJECTS.filter((x) => x.status === "active") };
+    if (method === "GET" && p === "/projects.json")
+      return { status: 200, body: PROJECTS.filter((x) => x.status === "active") };
     const project = /^\/projects\/(\d+)\.json$/.exec(p);
     if (method === "GET" && project) {
       const found = PROJECTS.find((x) => x.id === Number(project[1]));
@@ -162,15 +202,21 @@ export function fakeBasecamp(opts: { rejectAll?: boolean; deadGrant?: boolean; f
     const list = /^\/todolists\/(\d+)\.json$/.exec(p);
     if (method === "GET" && list) {
       const found = BC_TODOLISTS.find((l) => l.id === Number(list[1]));
-      return found ? { status: 200, body: { ...found, status: "active", bucket: { id: 2001, name: "Website", type: "Project" } } } : err(404, "Not found");
+      return found
+        ? { status: 200, body: { ...found, status: "active", bucket: { id: 2001, name: "Website", type: "Project" } } }
+        : err(404, "Not found");
     }
     if (method === "POST" && p === "/attachments.json") {
       if (opts.failUploads) return err(507, "Insufficient Storage");
       const name = url.searchParams.get("name");
-      if (!name || !headers.get("content-type") || !headers.get("content-length")) return err(400, "name, Content-Type and Content-Length are required");
+      if (!name || !headers.get("content-type") || !headers.get("content-length"))
+        return err(400, "name, Content-Type and Content-Length are required");
       const sgid = `BAh7sgid-${nextFile++}`;
       attachments.set(sgid, { name, used: false });
-      return { status: 201, body: { id: nextFile, attachable_sgid: sgid, filename: name, content_type: headers.get("content-type") } };
+      return {
+        status: 201,
+        body: { id: nextFile, attachable_sgid: sgid, filename: name, content_type: headers.get("content-type") },
+      };
     }
     const create = /^\/todolists\/(\d+)\/todos\.json$/.exec(p);
     if (method === "POST" && create) {
@@ -183,9 +229,24 @@ export function fakeBasecamp(opts: { rejectAll?: boolean; deadGrant?: boolean; f
         if (opts.refuseAttachments || !att || att.used) return err(422, "Attachment is invalid");
         att.used = true;
       }
-      const todo: FakeTodo = { id: nextTodo++, list, content: b.content, description: b.description ?? "", completed: false, status: "active" };
+      const todo: FakeTodo = {
+        id: nextTodo++,
+        list,
+        content: b.content,
+        description: b.description ?? "",
+        completed: false,
+        status: "active",
+      };
       todos.set(todo.id, todo);
-      return { status: 201, body: { id: todo.id, content: todo.content, completed: false, app_url: `https://3.basecamp.com${prefix}/buckets/2001/todos/${todo.id}` } };
+      return {
+        status: 201,
+        body: {
+          id: todo.id,
+          content: todo.content,
+          completed: false,
+          app_url: `https://3.basecamp.com${prefix}/buckets/2001/todos/${todo.id}`,
+        },
+      };
     }
     const completion = /^\/todos\/(\d+)\/completion\.json$/.exec(p);
     if (completion && (method === "POST" || method === "DELETE")) {
@@ -198,18 +259,32 @@ export function fakeBasecamp(opts: { rejectAll?: boolean; deadGrant?: boolean; f
     if (method === "GET" && one) {
       const todo = todos.get(Number(one[1]));
       if (!todo) return err(404, "Not found");
-      return { status: 200, body: { id: todo.id, status: todo.status, type: "Todo", content: todo.content, completed: todo.completed } };
+      return {
+        status: 200,
+        body: { id: todo.id, status: todo.status, type: "Todo", content: todo.content, completed: todo.completed },
+      };
     }
     const bucketHooks = /^\/buckets\/(\d+)\/webhooks\.json$/.exec(p);
     if (bucketHooks && method === "POST") {
       if (opts.failWebhooks) return err(400, "Payload URL must use HTTPS");
       const b = body as { payload_url: string; types?: string[] };
-      const hook: FakeHook = { id: nextHook++, project: Number(bucketHooks[1]), payloadUrl: b.payload_url, types: b.types ?? ["all"], active: true };
+      const hook: FakeHook = {
+        id: nextHook++,
+        project: Number(bucketHooks[1]),
+        payloadUrl: b.payload_url,
+        types: b.types ?? ["all"],
+        active: true,
+      };
       hooks.set(hook.id, hook);
       return { status: 201, body: { id: hook.id, active: true, payload_url: hook.payloadUrl, types: hook.types } };
     }
     if (bucketHooks && method === "GET") {
-      return { status: 200, body: [...hooks.values()].filter((h) => h.project === Number(bucketHooks[1])).map((h) => ({ id: h.id, active: h.active, payload_url: h.payloadUrl })) };
+      return {
+        status: 200,
+        body: [...hooks.values()]
+          .filter((h) => h.project === Number(bucketHooks[1]))
+          .map((h) => ({ id: h.id, active: h.active, payload_url: h.payloadUrl })),
+      };
     }
     const hook = /^\/webhooks\/(\d+)\.json$/.exec(p);
     if (hook) {
@@ -220,7 +295,10 @@ export function fakeBasecamp(opts: { rejectAll?: boolean; deadGrant?: boolean; f
         hooks.delete(found.id);
         return { status: 204 };
       }
-      return { status: 200, body: { id: found.id, active: found.active, payload_url: found.payloadUrl, types: found.types } };
+      return {
+        status: 200,
+        body: { id: found.id, active: found.active, payload_url: found.payloadUrl, types: found.types },
+      };
     }
     return err(404, `No route for ${method} ${p}`);
   }
@@ -233,17 +311,29 @@ export function fakeBasecamp(opts: { rejectAll?: boolean; deadGrant?: boolean; f
     attachments,
     state,
     /** The body of each to-do made. */
-    created: () => calls.filter((c) => c.method === "POST" && /\/todolists\/\d+\/todos\.json$/.test(c.path)).map((c) => c.body as Record<string, string>),
+    created: () =>
+      calls
+        .filter((c) => c.method === "POST" && /\/todolists\/\d+\/todos\.json$/.test(c.path))
+        .map((c) => c.body as Record<string, string>),
     /** Each completion or uncompletion. */
     completions: () =>
-      calls.filter((c) => c.path.endsWith("/completion.json")).map((c) => ({ path: c.path, completed: c.method === "POST" })),
+      calls
+        .filter((c) => c.path.endsWith("/completion.json"))
+        .map((c) => ({ path: c.path, completed: c.method === "POST" })),
     /** Each refresh the token endpoint was asked for. */
-    refreshes: () => calls.filter((c) => c.path === "/authorization/token" && (c.body as { grant_type?: string }).grant_type === "refresh_token"),
+    refreshes: () =>
+      calls.filter(
+        (c) => c.path === "/authorization/token" && (c.body as { grant_type?: string }).grant_type === "refresh_token",
+      ),
   };
 }
 
 /** What Basecamp sends a project webhook when a to-do is completed (or uncompleted). */
-export function todoEvent(todoId: number, kind: "todo_completed" | "todo_uncompleted" = "todo_completed", projectId = 2001) {
+export function todoEvent(
+  todoId: number,
+  kind: "todo_completed" | "todo_uncompleted" = "todo_completed",
+  projectId = 2001,
+) {
   return {
     id: 9007199254741210,
     kind,
@@ -267,7 +357,11 @@ export function todoEvent(todoId: number, kind: "todo_completed" | "todo_uncompl
 export function sendBasecampEvent(payloadUrl: string, body: object, to: { request: typeof app.request } = app) {
   return to.request(payloadUrl.slice(testEnv.PUBLIC_API_URL!.length), {
     method: "POST",
-    headers: { "content-type": "application/json", "user-agent": "Basecamp3 Webhook", "x-request-id": crypto.randomUUID() },
+    headers: {
+      "content-type": "application/json",
+      "user-agent": "Basecamp3 Webhook",
+      "x-request-id": crypto.randomUUID(),
+    },
     body: JSON.stringify(body),
   });
 }

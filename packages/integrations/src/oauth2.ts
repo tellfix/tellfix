@@ -130,7 +130,12 @@ export function oauth2Client(options: OAuth2ClientOptions): OAuth2Client {
       const code = str(b.error) ?? "";
       const description = str(b.error_description) ?? str(b.message);
       const rejected = options.rejects?.({ status: res.status, code });
-      throw new OAuth2Error(res.status, code, description || code || `${options.name} sign-in answered HTTP ${res.status}`, rejected);
+      throw new OAuth2Error(
+        res.status,
+        code,
+        description || code || `${options.name} sign-in answered HTTP ${res.status}`,
+        rejected,
+      );
     }
     const refresh = str(b.refresh_token) ?? previous;
     if (!refresh && !options.refreshTokenOptional) {

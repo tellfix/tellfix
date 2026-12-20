@@ -47,11 +47,7 @@ export interface KeyboardReticleState {
  * and `RecordOverlay`). Moves in 16px steps on Arrow keys (64px with Shift,
  * 4px with Alt), clamped inside the viewport, and activates on Enter or Space.
  */
-export function useKeyboardReticle({
-  active,
-  onMove,
-  onActivate,
-}: KeyboardReticleOptions): KeyboardReticleState {
+export function useKeyboardReticle({ active, onMove, onActivate }: KeyboardReticleOptions): KeyboardReticleState {
   const [position, setPosition] = useState<Point>(viewportCenter);
   const [focused, setFocused] = useState(false);
   const posRef = useRef<Point>(position);

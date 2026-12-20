@@ -1,4 +1,10 @@
-import { TeamworkApiError, getTeamworkTask, setTeamworkTaskDone, teamworkTaskIdOf, type TeamworkTaskRef } from "@tellfix/integrations";
+import {
+  TeamworkApiError,
+  getTeamworkTask,
+  setTeamworkTaskDone,
+  teamworkTaskIdOf,
+  type TeamworkTaskRef,
+} from "@tellfix/integrations";
 import type { IssueStatus } from "@tellfix/shared";
 
 import type { Deps } from "../deps.ts";
@@ -26,11 +32,17 @@ async function opened(
   const settings = deps.integrations.teamwork;
   const { destination, connection } = target;
   const integrations = deps.store.integrations;
-  if (!settings || !integrations || destination.provider !== "teamwork" || connection.status === "needs_reauth") return null;
+  if (!settings || !integrations || destination.provider !== "teamwork" || connection.status === "needs_reauth")
+    return null;
   try {
     const grant = await teamworkGrant(settings, connection);
     // By the task's id, whatever address its page was linked with.
-    const taskId = externalId && isTeamworkId(externalId) ? externalId : externalUrl ? teamworkTaskIdOf(externalUrl, grant.apiBase) : undefined;
+    const taskId =
+      externalId && isTeamworkId(externalId)
+        ? externalId
+        : externalUrl
+          ? teamworkTaskIdOf(externalUrl, grant.apiBase)
+          : undefined;
     if (!taskId) return null;
     return { ref: { token: grant.token, apiBase: grant.apiBase }, taskId, integrations };
   } catch (err) {
@@ -55,7 +67,10 @@ export const teamworkSync: StatusSync = {
     try {
       found = await opened(deps, target, item);
     } catch (err) {
-      console.error(`[integrations] could not get a Teamwork token to sync ${item.externalUrl}:`, err instanceof Error ? err.message : err);
+      console.error(
+        `[integrations] could not get a Teamwork token to sync ${item.externalUrl}:`,
+        err instanceof Error ? err.message : err,
+      );
       return null;
     }
     if (!found) return null;

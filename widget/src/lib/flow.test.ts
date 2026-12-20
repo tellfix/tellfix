@@ -20,8 +20,7 @@ const recording = (): Recording => ({
   isPaused: () => false,
   stop: async () => {},
 });
-const run = (actions: FlowAction[], from: Flow = initialFlow(true)) =>
-  actions.reduce(reduceFlow, from);
+const run = (actions: FlowAction[], from: Flow = initialFlow(true)) => actions.reduce(reduceFlow, from);
 
 describe("reduceFlow", () => {
   it("starts one report at a time", () => {
@@ -45,13 +44,14 @@ describe("reduceFlow", () => {
 
   it("drops a result from a run the user has closed", () => {
     const rec = recording();
-    const stopping = run([{ type: "record", recording: rec }, { type: "stop", recording: rec }]);
+    const stopping = run([
+      { type: "record", recording: rec },
+      { type: "stop", recording: rec },
+    ]);
     const reopened = run([{ type: "reset" }, { type: "open" }], stopping);
     expect(reopened.run).toBe(1);
     expect(reduceFlow(reopened, { type: "stopped", run: 0 })).toBe(reopened);
-    expect(reduceFlow(reopened, { type: "failed", run: 0, message: "x", retry: false })).toBe(
-      reopened,
-    );
+    expect(reduceFlow(reopened, { type: "failed", run: 0, message: "x", retry: false })).toBe(reopened);
 
     const submitting = run([{ type: "feature" }, { type: "submit" }]);
     const closed = reduceFlow(submitting, { type: "reset" });

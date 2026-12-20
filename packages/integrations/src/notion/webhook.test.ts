@@ -40,7 +40,10 @@ describe("Notion webhooks", () => {
       entity: { id: "1429989fe8ac4effbc8f57f56486db54", type: "page" },
       data: { parent: { id: "ds", type: "data_source" }, updated_properties: ["XGe%40"] },
     };
-    expect(notionPropertiesEvent(event)).toEqual({ pageId: "1429989f-e8ac-4eff-bc8f-57f56486db54", workspaceId: "w-1" });
+    expect(notionPropertiesEvent(event)).toEqual({
+      pageId: "1429989f-e8ac-4eff-bc8f-57f56486db54",
+      workspaceId: "w-1",
+    });
     expect(notionPropertiesEvent({ ...event, type: "page.content_updated" })).toBeNull();
     expect(notionPropertiesEvent({ ...event, entity: { id: "x", type: "page" } })).toBeNull();
     expect(notionPropertiesEvent({ ...event, entity: { ...event.entity, type: "database" } })).toBeNull();

@@ -1,7 +1,13 @@
 import { verifyGitlabToken } from "@tellfix/integrations";
 import { describe, expect, it } from "vitest";
 
-import { checkGitlabServer, GITLAB_NOT_PUBLIC, gitlabHookSecret, parseGitlabServer, type GitlabSettings } from "./gitlab.ts";
+import {
+  checkGitlabServer,
+  GITLAB_NOT_PUBLIC,
+  gitlabHookSecret,
+  parseGitlabServer,
+  type GitlabSettings,
+} from "./gitlab.ts";
 
 const settings: GitlabSettings = { encryptionKey: "k".repeat(32), resolveHost: async () => ["203.0.113.10"] };
 
@@ -35,7 +41,10 @@ describe("a Team's own GitLab server", () => {
 
   it("is refused when its name resolves to a private address", async () => {
     const internal = { ...settings, resolveHost: async () => ["203.0.113.10", "10.1.2.3"] };
-    expect(await checkGitlabServer(internal, "https://gitlab.acme.com")).toEqual({ ok: false, error: GITLAB_NOT_PUBLIC });
+    expect(await checkGitlabServer(internal, "https://gitlab.acme.com")).toEqual({
+      ok: false,
+      error: GITLAB_NOT_PUBLIC,
+    });
   });
 
   it("may be private only where the deployment allows it", async () => {

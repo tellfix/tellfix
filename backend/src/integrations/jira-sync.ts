@@ -5,7 +5,14 @@ import type { Deps } from "../deps.ts";
 import { UnreadableCredentialsError } from "../store/credentials.ts";
 import type { ConnectionRecord } from "../store/types.ts";
 import { closeReasonForResolution, jiraAccess, openJira, type JiraSettings } from "./jira.ts";
-import { isDone, pullStatus, type SentItem, type StatusSync, type SyncTarget, type TrackerSide } from "./status-sync.ts";
+import {
+  isDone,
+  pullStatus,
+  type SentItem,
+  type StatusSync,
+  type SyncTarget,
+  type TrackerSide,
+} from "./status-sync.ts";
 import { reportUnreadableToken } from "./tokens.ts";
 import type { IssueStatusMove } from "./webhook-events.ts";
 
@@ -26,7 +33,11 @@ export function jiraSide(issue: { category: string; resolution?: string }): Trac
 
 /** A refused grant: marks the connection, for the credentials that were
  *  refused only, so a reconnect since isn't undone. */
-async function rejected(deps: Deps, conn: ConnectionRecord, credentials: ConnectionRecord["credentials"]): Promise<void> {
+async function rejected(
+  deps: Deps,
+  conn: ConnectionRecord,
+  credentials: ConnectionRecord["credentials"],
+): Promise<void> {
   try {
     await deps.store.integrations?.setConnectionStatus(conn.id, "needs_reauth", { credentials });
   } catch (err) {
@@ -94,7 +105,9 @@ export const jiraSync: StatusSync = {
       if (!moved.moved) {
         // Not something trying again would change: the account can't
         // transition issues, or the workflow has no way there from here.
-        console.warn(`[integrations] no Jira transition takes ${url} to ${isDone(status) ? "done" : "to do"}; left as it is`);
+        console.warn(
+          `[integrations] no Jira transition takes ${url} to ${isDone(status) ? "done" : "to do"}; left as it is`,
+        );
       }
       return { ok: true };
     };

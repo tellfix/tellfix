@@ -18,7 +18,10 @@ describe.skipIf(TEST_STORE !== "postgres")("Postgres store", () => {
     const ids = [];
     for (const at of times) {
       const { id } = await makeIssue(project.id);
-      await getDb().update(issues).set({ createdAt: sql`${at}::timestamptz` }).where(eq(issues.id, id));
+      await getDb()
+        .update(issues)
+        .set({ createdAt: sql`${at}::timestamptz` })
+        .where(eq(issues.id, id));
       ids.push(id);
     }
     const seen: string[] = [];

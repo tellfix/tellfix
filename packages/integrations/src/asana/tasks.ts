@@ -53,7 +53,8 @@ export function asanaTasks(options: AsanaTasksOptions): Destination {
           plain = true;
           res = await create({ notes: renderTicket(ticket).body });
         }
-        if (res.status !== 201 && res.status !== 200) return { ok: false, status: res.status, error: asanaErrorMessage(res.status, res.body) };
+        if (res.status !== 201 && res.status !== 200)
+          return { ok: false, status: res.status, error: asanaErrorMessage(res.status, res.body) };
         const data = dataOf(res.body);
         const id = isRecord(data) ? str(data.gid) : undefined;
         if (!id) return { ok: false, status: res.status, error: "Asana returned an unexpected task body" };
@@ -83,7 +84,9 @@ async function addToSection(options: AsanaTasksOptions, sectionId: string, taskI
       fetch: options.fetch,
     });
     if (res.status !== 200 && res.status !== 201) {
-      console.error(`[integrations] Asana would not put task ${taskId} in section ${sectionId}: ${asanaErrorMessage(res.status, res.body)}`);
+      console.error(
+        `[integrations] Asana would not put task ${taskId} in section ${sectionId}: ${asanaErrorMessage(res.status, res.body)}`,
+      );
     }
   } catch (err) {
     console.error(`[integrations] Asana would not put task ${taskId} in section ${sectionId}:`, errorMessage(err));
@@ -205,7 +208,12 @@ export async function getAsanaTask(ref: AsanaTaskRef): Promise<AsanaResult<{ com
 export async function setAsanaTaskCompleted(ref: AsanaTaskRef, completed: boolean): Promise<AsanaResult<object>> {
   let res;
   try {
-    res = await asanaRequest({ method: "PUT", path: `/tasks/${seg(ref.taskId)}?opt_fields=completed`, body: { completed }, ...via(ref) });
+    res = await asanaRequest({
+      method: "PUT",
+      path: `/tasks/${seg(ref.taskId)}?opt_fields=completed`,
+      body: { completed },
+      ...via(ref),
+    });
   } catch (err) {
     return { ok: false, error: errorMessage(err) };
   }

@@ -70,10 +70,13 @@ export function bindVue<Options extends BoundOptions, Mode extends string>(
 ): VueBindings<Options, Mode> {
   const names = Object.keys(kinds) as (keyof Options & string)[];
   // A bare attribute is "", which init() would read as false.
-  const read = (name: keyof Options & string, value: unknown) => (kinds[name] === "flag" && value === "" ? true : value);
+  const read = (name: keyof Options & string, value: unknown) =>
+    kinds[name] === "flag" && value === "" ? true : value;
   // `type: null` takes any value: init() checks them. The default keeps an
   // absent boolean prop undefined, so init() applies its own default.
-  const props = Object.fromEntries(names.map((name) => [name, { type: null as unknown as PropType<unknown>, default: undefined }]));
+  const props = Object.fromEntries(
+    names.map((name) => [name, { type: null as unknown as PropType<unknown>, default: undefined }]),
+  );
 
   const Tellfix = defineComponent({
     name: "Tellfix",
@@ -84,7 +87,9 @@ export function bindVue<Options extends BoundOptions, Mode extends string>(
 
       // Every prop that is set, read now: init() takes a snapshot.
       const options = () =>
-        Object.fromEntries(names.flatMap((name) => (props[name] === undefined ? [] : [[name, read(name, props[name])]]))) as unknown as Options;
+        Object.fromEntries(
+          names.flatMap((name) => (props[name] === undefined ? [] : [[name, read(name, props[name])]])),
+        ) as unknown as Options;
       const start = () => {
         handle = init(options());
       };

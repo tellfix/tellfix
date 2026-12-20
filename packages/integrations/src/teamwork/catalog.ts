@@ -54,7 +54,11 @@ export function teamwork(options: TeamworkCatalogOptions): TeamworkCatalog {
     const rows: Record<string, unknown>[] = [];
     for (let page = 1; page <= MAX_PAGES; page++) {
       const sep = path.includes("?") ? "&" : "?";
-      const body = await teamworkJson({ ...opts, method: "GET", path: `${path}${sep}page=${page}&pageSize=${PAGE_SIZE}` });
+      const body = await teamworkJson({
+        ...opts,
+        method: "GET",
+        path: `${path}${sep}page=${page}&pageSize=${PAGE_SIZE}`,
+      });
       const list = body[key];
       if (!Array.isArray(list)) throw unexpected(key);
       rows.push(...list.filter(isRecord));
@@ -102,7 +106,11 @@ export function teamwork(options: TeamworkCatalogOptions): TeamworkCatalog {
       const hook = isRecord(res.body) && isRecord(res.body.webhook) ? res.body.webhook : undefined;
       const found = idOf(hook?.id);
       if (!hook || !found) return null;
-      return { id: found, event: str(hook.event) ?? "", active: (str(hook.status) ?? "ACTIVE").toUpperCase() === "ACTIVE" };
+      return {
+        id: found,
+        event: str(hook.event) ?? "",
+        active: (str(hook.status) ?? "ACTIVE").toUpperCase() === "ACTIVE",
+      };
     },
     async resumeWebhook(id) {
       await teamworkJson({ ...opts, method: "PUT", path: `/webhooks/${seg(id)}/resume.json` });

@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
 
 import { fakeFetch } from "../test/fake-fetch.ts";
-import { WrikeApiError, formOf, isWrikeHost, wrikeApiBase, wrikeData, wrikeErrorMessage, wrikeRequest } from "./client.ts";
+import {
+  WrikeApiError,
+  formOf,
+  isWrikeHost,
+  wrikeApiBase,
+  wrikeData,
+  wrikeErrorMessage,
+  wrikeRequest,
+} from "./client.ts";
 
 const apiBase = "https://app-eu.wrike.com/api/v4";
 
@@ -30,7 +38,14 @@ describe("wrikeApiBase", () => {
 describe("wrikeRequest", () => {
   it("sends the bearer token and a form, arrays as JSON", async () => {
     const fetch = fakeFetch({ status: 200, body: { kind: "tasks", data: [{ id: "T1" }] } });
-    const data = await wrikeData({ method: "POST", path: "/folders/F1/tasks", token: "tok", apiBase, form: { title: "A & B", ids: ["x"] }, fetch });
+    const data = await wrikeData({
+      method: "POST",
+      path: "/folders/F1/tasks",
+      token: "tok",
+      apiBase,
+      form: { title: "A & B", ids: ["x"] },
+      fetch,
+    });
     expect(data).toEqual([{ id: "T1" }]);
     const call = fetch.calls[0]!;
     expect(call.url).toBe(`${apiBase}/folders/F1/tasks`);
@@ -41,7 +56,9 @@ describe("wrikeRequest", () => {
 
   it("turns a fetch that fails or times out into a 502 WrikeApiError", async () => {
     const fetch = fakeFetch(new Error("The operation timed out"));
-    const err = (await wrikeRequest({ method: "GET", path: "/spaces", token: "tok", apiBase, fetch }).catch((e: unknown) => e)) as WrikeApiError;
+    const err = (await wrikeRequest({ method: "GET", path: "/spaces", token: "tok", apiBase, fetch }).catch(
+      (e: unknown) => e,
+    )) as WrikeApiError;
     expect(err).toBeInstanceOf(WrikeApiError);
     expect(err.status).toBe(502);
     expect(err.message).toBe("Wrike could not be reached: The operation timed out");
@@ -49,7 +66,14 @@ describe("wrikeRequest", () => {
 
   it("sends a file as the body with its name in X-File-Name", async () => {
     const fetch = fakeFetch({ status: 200, body: { kind: "attachments", data: [{ id: "A1" }] } });
-    await wrikeRequest({ method: "POST", path: "/tasks/T1/attachments", token: "tok", apiBase, file: { bytes: new Uint8Array([1, 2]), name: "shot one.png", contentType: "image/png" }, fetch });
+    await wrikeRequest({
+      method: "POST",
+      path: "/tasks/T1/attachments",
+      token: "tok",
+      apiBase,
+      file: { bytes: new Uint8Array([1, 2]), name: "shot one.png", contentType: "image/png" },
+      fetch,
+    });
     const call = fetch.calls[0]!;
     expect(call.headers["x-file-name"]).toBe("shot%20one.png");
     expect(call.headers["content-type"]).toBe("application/octet-stream");
@@ -59,7 +83,13 @@ describe("wrikeRequest", () => {
   it("waits out a 429, with or without Retry-After, then gives up", async () => {
     const waits: number[] = [];
     const sleep = async (ms: number) => void waits.push(ms);
-    const limited = { status: 429, body: { error: "too_many_requests", errorDescription: "IP or access token exceeded limit: 400 requests per minute" } };
+    const limited = {
+      status: 429,
+      body: {
+        error: "too_many_requests",
+        errorDescription: "IP or access token exceeded limit: 400 requests per minute",
+      },
+    };
     const fetch = fakeFetch({ ...limited, headers: { "retry-after": "3" } }, limited, limited);
     const res = await wrikeRequest({ method: "GET", path: "/spaces", token: "tok", apiBase, fetch, sleep });
     expect(res.status).toBe(429);
@@ -67,12 +97,19 @@ describe("wrikeRequest", () => {
     expect(fetch.calls).toHaveLength(3);
     // A long wait isn't waited.
     const long = fakeFetch({ ...limited, headers: { "retry-after": "120" } });
-    expect((await wrikeRequest({ method: "GET", path: "/spaces", token: "tok", apiBase, fetch: long, sleep })).status).toBe(429);
+    expect(
+      (await wrikeRequest({ method: "GET", path: "/spaces", token: "tok", apiBase, fetch: long, sleep })).status,
+    ).toBe(429);
   });
 
   it("throws Wrike's own message, and its code", async () => {
-    const fetch = fakeFetch({ status: 401, body: { error: "not_authorized", errorDescription: "Access token is unknown or invalid" } });
-    const err = (await wrikeData({ method: "GET", path: "/spaces", token: "tok", apiBase, fetch }).catch((e: unknown) => e)) as WrikeApiError;
+    const fetch = fakeFetch({
+      status: 401,
+      body: { error: "not_authorized", errorDescription: "Access token is unknown or invalid" },
+    });
+    const err = (await wrikeData({ method: "GET", path: "/spaces", token: "tok", apiBase, fetch }).catch(
+      (e: unknown) => e,
+    )) as WrikeApiError;
     expect(err).toBeInstanceOf(WrikeApiError);
     expect(err.status).toBe(401);
     expect(err.code).toBe("not_authorized");
@@ -81,7 +118,9 @@ describe("wrikeRequest", () => {
   });
 
   it("refuses a path that doesn't start at the API base", async () => {
-    await expect(wrikeRequest({ method: "GET", path: "@evil.example/x", token: "tok", apiBase, fetch: fakeFetch() })).rejects.toThrow();
+    await expect(
+      wrikeRequest({ method: "GET", path: "@evil.example/x", token: "tok", apiBase, fetch: fakeFetch() }),
+    ).rejects.toThrow();
   });
 
   it("leaves undefined fields out of a form", () => {

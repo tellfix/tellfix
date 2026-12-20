@@ -232,7 +232,10 @@ async function adminConnection<TSettings>(
     unavailable: string;
     rejected?: string;
   },
-): Promise<{ deps: AppEnv["Variables"]["deps"]; integrations: IntegrationStore; conn: ConnectionRecord; settings: TSettings } | Response> {
+): Promise<
+  | { deps: AppEnv["Variables"]["deps"]; integrations: IntegrationStore; conn: ConnectionRecord; settings: TSettings }
+  | Response
+> {
   const deps = c.get("deps");
   const integrations = requireModule(deps.store, "integrations");
   const conn = await integrations.getConnection(c.req.param("id") ?? "");
@@ -694,7 +697,10 @@ class BasecampAccountGoneError extends Error {
  */
 async function basecampLookup<T>(
   c: Context<AppEnv>,
-  run: (use: { token: string; catalog: (accountId: string) => Promise<ReturnType<typeof basecampCatalogFor>> }) => Promise<T>,
+  run: (use: {
+    token: string;
+    catalog: (accountId: string) => Promise<ReturnType<typeof basecampCatalogFor>>;
+  }) => Promise<T>,
 ): Promise<Response> {
   const deps = c.get("deps");
   const integrations = requireModule(deps.store, "integrations");
@@ -756,7 +762,10 @@ const WRIKE_REJECTED = "Wrike rejected the connection. Connect Wrike again.";
  * connection. Never a 401, which the dashboard reads as its own session
  * ending.
  */
-async function wrikeLookup<T>(c: Context<AppEnv>, run: (catalog: ReturnType<typeof wrikeCatalogFor>) => Promise<T>): Promise<Response> {
+async function wrikeLookup<T>(
+  c: Context<AppEnv>,
+  run: (catalog: ReturnType<typeof wrikeCatalogFor>) => Promise<T>,
+): Promise<Response> {
   const deps = c.get("deps");
   const integrations = requireModule(deps.store, "integrations");
   const conn = await integrations.getConnection(c.req.param("id") ?? "");
@@ -805,7 +814,10 @@ const TEAMWORK_REJECTED = "Teamwork rejected the connection. Connect Teamwork ag
  * site this server won't send it to) marks the connection. Never a 401,
  * which the dashboard reads as its own session ending.
  */
-async function teamworkLookup<T>(c: Context<AppEnv>, run: (catalog: ReturnType<typeof teamworkCatalogFor>) => Promise<T>): Promise<Response> {
+async function teamworkLookup<T>(
+  c: Context<AppEnv>,
+  run: (catalog: ReturnType<typeof teamworkCatalogFor>) => Promise<T>,
+): Promise<Response> {
   const deps = c.get("deps");
   const integrations = requireModule(deps.store, "integrations");
   const conn = await integrations.getConnection(c.req.param("id") ?? "");
@@ -828,7 +840,8 @@ async function teamworkLookup<T>(c: Context<AppEnv>, run: (catalog: ReturnType<t
       reportUnreadableToken(conn, err);
       return c.json({ error: unreadableToken(conn.provider), code: "credentials_unreadable" }, 409);
     }
-    if (err instanceof TeamworkApiError && err.status === 401) return c.json({ error: TEAMWORK_REJECTED, code: "needs_reauth" }, 409);
+    if (err instanceof TeamworkApiError && err.status === 401)
+      return c.json({ error: TEAMWORK_REJECTED, code: "needs_reauth" }, 409);
     throw err;
   }
   try {
@@ -853,14 +866,46 @@ const stateSchema = z.object({
   projectId: z.string(),
   exp: z.number(),
   /** Which tool's sign-in this is for. Absent on GitHub's, which came first. */
-  provider: z.enum(["github", "slack", "linear", "gitlab", "jira", "clickup", "trello", "asana", "notion", "zendesk", "intercom", "monday", "basecamp", "wrike", "teamwork"]).optional(),
+  provider: z
+    .enum([
+      "github",
+      "slack",
+      "linear",
+      "gitlab",
+      "jira",
+      "clickup",
+      "trello",
+      "asana",
+      "notion",
+      "zendesk",
+      "intercom",
+      "monday",
+      "basecamp",
+      "wrike",
+      "teamwork",
+    ])
+    .optional(),
   /** A Zendesk sign-in's account: where its code is exchanged. */
   subdomain: z.string().optional(),
 });
 
 type InstallProvider = Extract<
   IntegrationProvider,
-  "github" | "slack" | "linear" | "gitlab" | "jira" | "clickup" | "trello" | "asana" | "notion" | "zendesk" | "intercom" | "monday" | "basecamp" | "wrike" | "teamwork"
+  | "github"
+  | "slack"
+  | "linear"
+  | "gitlab"
+  | "jira"
+  | "clickup"
+  | "trello"
+  | "asana"
+  | "notion"
+  | "zendesk"
+  | "intercom"
+  | "monday"
+  | "basecamp"
+  | "wrike"
+  | "teamwork"
 >;
 
 /** The `state` that goes out with a sign-in and has to come back with it:
@@ -974,7 +1019,18 @@ type GitlabInstallResult = "connected" | "cancelled" | "error";
 /** The providers whose OAuth callback runs through `oauthCallback`. */
 type OauthCallbackProvider = Extract<
   InstallProvider,
-  "github" | "slack" | "linear" | "gitlab" | "asana" | "notion" | "zendesk" | "intercom" | "monday" | "basecamp" | "wrike" | "teamwork"
+  | "github"
+  | "slack"
+  | "linear"
+  | "gitlab"
+  | "asana"
+  | "notion"
+  | "zendesk"
+  | "intercom"
+  | "monday"
+  | "basecamp"
+  | "wrike"
+  | "teamwork"
 >;
 
 type CallbackResult<P extends OauthCallbackProvider> = P extends "github"
@@ -1084,7 +1140,8 @@ async function linearLookup<T>(
 }
 
 const GITLAB_UNAVAILABLE = "GitLab is not configured on this deployment";
-const GITLAB_OAUTH_UNAVAILABLE = "Signing in to GitLab is not set up on this deployment. Connect with an access token instead.";
+const GITLAB_OAUTH_UNAVAILABLE =
+  "Signing in to GitLab is not set up on this deployment. Connect with an access token instead.";
 const GITLAB_REJECTED = "GitLab rejected the token. Connect GitLab again.";
 
 const gitlabTokenSchema = z.object({
@@ -1185,9 +1242,7 @@ export const integrationsRoute = new Hono<AppEnv>()
     try {
       const github = deps.integrations.githubApp();
       const userToken = await github.userToken(code);
-      const mine = (await github.userInstallations(userToken)).find(
-        (i) => String(i.id) === installationId,
-      );
+      const mine = (await github.userInstallations(userToken)).find((i) => String(i.id) === installationId);
       if (!mine) return back("error");
       await requireModule(deps.store, "integrations").saveConnection({
         teamId: state.teamId,
@@ -1281,7 +1336,10 @@ export const integrationsRoute = new Hono<AppEnv>()
     const refused = c.req.query("error");
     if (refused === "access_denied") return back("cancelled");
     if (refused) {
-      console.error("[integrations] Atlassian sent the sign-in back with an error:", JSON.stringify(refused.slice(0, 100)));
+      console.error(
+        "[integrations] Atlassian sent the sign-in back with an error:",
+        JSON.stringify(refused.slice(0, 100)),
+      );
       return back("error");
     }
     const code = c.req.query("code");
@@ -1305,7 +1363,10 @@ export const integrationsRoute = new Hono<AppEnv>()
         // A site connected again keeps its webhook: it is the same site.
         const before = existing.find((conn) => conn.provider === "jira" && conn.externalId === site.id);
         let webhook: StoredJira["webhook"];
-        if (before) webhook = await openJira(settings, before).then((s) => s.webhook).catch(() => undefined);
+        if (before)
+          webhook = await openJira(settings, before)
+            .then((s) => s.webhook)
+            .catch(() => undefined);
         const stored: StoredJira = {
           accessToken: tokens.accessToken,
           ...(tokens.refreshToken && { refreshToken: tokens.refreshToken }),
@@ -1402,7 +1463,10 @@ export const integrationsRoute = new Hono<AppEnv>()
     if (refused === "access_denied") return back("cancelled");
     if (refused) {
       // Quoted so a line break in it can't forge a log line.
-      console.error("[integrations] ClickUp sent the sign-in back with an error:", JSON.stringify(refused.slice(0, 100)));
+      console.error(
+        "[integrations] ClickUp sent the sign-in back with an error:",
+        JSON.stringify(refused.slice(0, 100)),
+      );
       return back("error");
     }
     const code = c.req.query("code");
@@ -1443,7 +1507,9 @@ export const integrationsRoute = new Hono<AppEnv>()
   .get("/connections/:id/clickup-spaces/:spaceId/tags", (c) =>
     clickupLookup(c, (catalog) => catalog.tags(c.req.param("spaceId"))),
   )
-  .get("/connections/:id/clickup-lists/:listId", (c) => clickupLookup(c, (catalog) => catalog.list(c.req.param("listId"))))
+  .get("/connections/:id/clickup-lists/:listId", (c) =>
+    clickupLookup(c, (catalog) => catalog.list(c.req.param("listId"))),
+  )
   // Where to send the browser to approve our Trello app, on Atlassian's
   // sign-in. The state ties what comes back to the person, Team and project
   // that started it; the PKCE challenge is worked out from it (trelloPkce).
@@ -1453,7 +1519,9 @@ export const integrationsRoute = new Hono<AppEnv>()
     const state = await installState(c, "trello");
     if (state instanceof Response) return state;
     const { challenge } = await trelloPkce(options.secret, state);
-    return c.json({ url: trelloAppFor(integrations.trello, options.publicUrl).authorizeUrl({ state, codeChallenge: challenge }) });
+    return c.json({
+      url: trelloAppFor(integrations.trello, options.publicUrl).authorizeUrl({ state, codeChallenge: challenge }),
+    });
   })
   // Atlassian redirects the browser here once someone approves the app. The
   // code is only worth anything with our client secret and the PKCE verifier,
@@ -1477,7 +1545,10 @@ export const integrationsRoute = new Hono<AppEnv>()
     if (refused === "access_denied") return back("cancelled");
     if (refused) {
       // Quoted so a line break in it can't forge a log line.
-      console.error("[integrations] Trello sent the sign-in back with an error:", JSON.stringify(refused.slice(0, 100)));
+      console.error(
+        "[integrations] Trello sent the sign-in back with an error:",
+        JSON.stringify(refused.slice(0, 100)),
+      );
       return back("error");
     }
     const code = c.req.query("code");
@@ -1507,8 +1578,12 @@ export const integrationsRoute = new Hono<AppEnv>()
   // What a Trello connection offers the destination pickers: the member's
   // open boards, and a board's open lists and labels.
   .get("/connections/:id/trello-boards", (c) => trelloLookup(c, (catalog) => catalog.boards()))
-  .get("/connections/:id/trello-boards/:boardId/lists", (c) => trelloLookup(c, (catalog) => catalog.lists(c.req.param("boardId"))))
-  .get("/connections/:id/trello-boards/:boardId/labels", (c) => trelloLookup(c, (catalog) => catalog.labels(c.req.param("boardId"))))
+  .get("/connections/:id/trello-boards/:boardId/lists", (c) =>
+    trelloLookup(c, (catalog) => catalog.lists(c.req.param("boardId"))),
+  )
+  .get("/connections/:id/trello-boards/:boardId/labels", (c) =>
+    trelloLookup(c, (catalog) => catalog.labels(c.req.param("boardId"))),
+  )
   // Where to send the browser to approve our Asana app. The state ties what
   // comes back to the person, Team and project that started it; the PKCE
   // challenge is worked out from it (asanaPkce).
@@ -1518,7 +1593,9 @@ export const integrationsRoute = new Hono<AppEnv>()
     const state = await installState(c, "asana");
     if (state instanceof Response) return state;
     const { challenge } = await asanaPkce(options.secret, state);
-    return c.json({ url: asanaAppFor(integrations.asana, options.publicUrl).authorizeUrl({ state, codeChallenge: challenge }) });
+    return c.json({
+      url: asanaAppFor(integrations.asana, options.publicUrl).authorizeUrl({ state, codeChallenge: challenge }),
+    });
   })
   // Asana redirects the browser here once someone approves the app. The code
   // is only worth anything with our client secret and the PKCE verifier,
@@ -1584,7 +1661,13 @@ export const integrationsRoute = new Hono<AppEnv>()
     });
     const { challenge } = await zendeskPkce(options.secret, state);
     const baseUrl = zendeskBaseUrlOf(integrations.zendesk, parsed.data.subdomain);
-    return c.json({ url: zendeskAppFor(integrations.zendesk, options.publicUrl).authorizeUrl({ baseUrl, state, codeChallenge: challenge }) });
+    return c.json({
+      url: zendeskAppFor(integrations.zendesk, options.publicUrl).authorizeUrl({
+        baseUrl,
+        state,
+        codeChallenge: challenge,
+      }),
+    });
   })
   // Zendesk redirects the browser here once someone allows the client, or
   // declines (`?error=access_denied`). The code is only worth anything with
@@ -1607,7 +1690,11 @@ export const integrationsRoute = new Hono<AppEnv>()
     try {
       const { verifier } = await zendeskPkce(deps.options.secret, stateToken);
       const baseUrl = zendeskBaseUrlOf(settings, subdomain);
-      const token = await zendeskAppFor(settings, deps.options.publicUrl).exchangeCode({ baseUrl, code, codeVerifier: verifier });
+      const token = await zendeskAppFor(settings, deps.options.publicUrl).exchangeCode({
+        baseUrl,
+        code,
+        codeVerifier: verifier,
+      });
       // Proves the token works on that account.
       await zendeskCatalogFor(settings, subdomain, token).me();
       const identity = { teamId: state.teamId, provider: "zendesk" as const, externalId: subdomain };
@@ -1745,7 +1832,9 @@ export const integrationsRoute = new Hono<AppEnv>()
     const state = await installState(c, "monday");
     if (state instanceof Response) return state;
     const { challenge } = await mondayPkce(options.secret, state);
-    return c.json({ url: mondayAppFor(integrations.monday, options.publicUrl).authorizeUrl({ state, codeChallenge: challenge }) });
+    return c.json({
+      url: mondayAppFor(integrations.monday, options.publicUrl).authorizeUrl({ state, codeChallenge: challenge }),
+    });
   })
   // monday redirects the browser here once someone approves the app. The
   // code is only worth anything with our client secret and the PKCE
@@ -1786,7 +1875,9 @@ export const integrationsRoute = new Hono<AppEnv>()
   // What a monday connection offers the destination pickers: its boards, and
   // one board's groups and status columns (with their labels).
   .get("/connections/:id/monday-boards", (c) => mondayLookup(c, (catalog) => catalog.boards()))
-  .get("/connections/:id/monday-boards/:boardId", (c) => mondayLookup(c, (catalog) => catalog.board(c.req.param("boardId"))))
+  .get("/connections/:id/monday-boards/:boardId", (c) =>
+    mondayLookup(c, (catalog) => catalog.board(c.req.param("boardId"))),
+  )
   // Where to send the browser to approve our Basecamp app on 37signals
   // Launchpad (no scopes, no PKCE). The state ties what comes back to the
   // person, Team and project that started it.
@@ -1883,7 +1974,9 @@ export const integrationsRoute = new Hono<AppEnv>()
   // What a Wrike connection offers the destination pickers: its spaces, and
   // a space's folders and projects.
   .get("/connections/:id/wrike-spaces", (c) => wrikeLookup(c, (catalog) => catalog.spaces()))
-  .get("/connections/:id/wrike-spaces/:spaceId/folders", (c) => wrikeLookup(c, (catalog) => catalog.folders(c.req.param("spaceId"))))
+  .get("/connections/:id/wrike-spaces/:spaceId/folders", (c) =>
+    wrikeLookup(c, (catalog) => catalog.folders(c.req.param("spaceId"))),
+  )
   // Where to send the browser to sign in to Teamwork and approve our app.
   // The state ties what comes back to the person, Team and project that
   // started it.
@@ -1913,7 +2006,11 @@ export const integrationsRoute = new Hono<AppEnv>()
       const signedIn = await teamworkAppFor(settings, deps.options.publicUrl).exchangeCode(code);
       const grant = { token: signedIn.accessToken, apiBase: signedIn.apiBase };
       const who = await teamworkIdentityFor(grant);
-      const identity = { teamId: state.teamId, provider: "teamwork" as const, externalId: teamworkExternalId(signedIn.installation.id, who.userId) };
+      const identity = {
+        teamId: state.teamId,
+        provider: "teamwork" as const,
+        externalId: teamworkExternalId(signedIn.installation.id, who.userId),
+      };
       row = await store.saveConnection({
         ...identity,
         label: `${who.name} (${signedIn.installation.name})`,
@@ -1934,7 +2031,9 @@ export const integrationsRoute = new Hono<AppEnv>()
   // What a Teamwork connection offers the destination pickers: its
   // projects, and a project's task lists.
   .get("/connections/:id/teamwork-projects", (c) => teamworkLookup(c, (catalog) => catalog.projects()))
-  .get("/connections/:id/teamwork-projects/:projectId/tasklists", (c) => teamworkLookup(c, (catalog) => catalog.tasklists(c.req.param("projectId"))))
+  .get("/connections/:id/teamwork-projects/:projectId/tasklists", (c) =>
+    teamworkLookup(c, (catalog) => catalog.tasklists(c.req.param("projectId"))),
+  )
   // What a Basecamp connection offers the destination pickers: its Basecamp
   // 4 accounts, an account's projects, and a project's to-do lists.
   .get("/connections/:id/basecamp-accounts", (c) =>
@@ -1947,7 +2046,9 @@ export const integrationsRoute = new Hono<AppEnv>()
     basecampLookup(c, async ({ catalog }) => (await catalog(c.req.param("accountId"))).projects()),
   )
   .get("/connections/:id/basecamp-accounts/:accountId/projects/:projectId/todolists", (c) =>
-    basecampLookup(c, async ({ catalog }) => (await catalog(c.req.param("accountId"))).todolists(c.req.param("projectId"))),
+    basecampLookup(c, async ({ catalog }) =>
+      (await catalog(c.req.param("accountId"))).todolists(c.req.param("projectId")),
+    ),
   )
   // What a Linear connection offers the destination pickers: its teams, then
   // one team's states, labels and projects.
@@ -1986,7 +2087,11 @@ export const integrationsRoute = new Hono<AppEnv>()
       const tokens = await gitlabAppFor(settings, deps.options.publicUrl).exchangeCode(code, verifier);
       const server = gitlabOauthServer(settings);
       const user = await gitlabCatalogFor(settings, server, tokens.accessToken).user();
-      const identity = { teamId: state.teamId, provider: "gitlab" as const, externalId: gitlabExternalId(server, user.id) };
+      const identity = {
+        teamId: state.teamId,
+        provider: "gitlab" as const,
+        externalId: gitlabExternalId(server, user.id),
+      };
       await requireModule(deps.store, "integrations").saveConnection({
         ...identity,
         label: gitlabLabel(server, user.username),
@@ -2025,7 +2130,13 @@ export const integrationsRoute = new Hono<AppEnv>()
       user = await catalog.user();
       const scopes = await catalog.tokenScopes();
       if (scopes && !scopes.includes("api")) {
-        return c.json({ error: "That token doesn't have the api scope, which filing issues and adding the sync webhook need. Make one that has it." }, 400);
+        return c.json(
+          {
+            error:
+              "That token doesn't have the api scope, which filing issues and adding the sync webhook need. Make one that has it.",
+          },
+          400,
+        );
       }
     } catch (err) {
       if (!(err instanceof GitlabApiError)) throw err;
@@ -2037,7 +2148,11 @@ export const integrationsRoute = new Hono<AppEnv>()
             : `Couldn't reach GitLab at ${server}: ${err.message}`;
       return c.json({ error }, err.status === 401 || err.status === 403 || err.status === 404 ? 400 : 502);
     }
-    const identity = { teamId: access.team.id, provider: "gitlab" as const, externalId: gitlabExternalId(server, user.id) };
+    const identity = {
+      teamId: access.team.id,
+      provider: "gitlab" as const,
+      externalId: gitlabExternalId(server, user.id),
+    };
     const row = await requireModule(deps.store, "integrations").saveConnection({
       ...identity,
       label: gitlabLabel(server, user.username),
@@ -2077,7 +2192,11 @@ export const integrationsRoute = new Hono<AppEnv>()
             : err.message;
       return c.json({ error }, err.status === 401 || err.status === 404 ? 400 : 502);
     }
-    const identity = { teamId: access.team.id, provider: "azure-devops" as const, externalId: patExternalId(organization) };
+    const identity = {
+      teamId: access.team.id,
+      provider: "azure-devops" as const,
+      externalId: patExternalId(organization),
+    };
     const row = await requireModule(deps.store, "integrations").saveConnection({
       ...identity,
       label: organization,
@@ -2111,7 +2230,10 @@ export const integrationsRoute = new Hono<AppEnv>()
       if (!(err instanceof ShortcutApiError)) throw err;
       if (err.status === 401) {
         return c.json(
-          { error: "Shortcut rejected the token. Check it's a current API token, from Settings → API Tokens in Shortcut." },
+          {
+            error:
+              "Shortcut rejected the token. Check it's a current API token, from Settings → API Tokens in Shortcut.",
+          },
           400,
         );
       }
@@ -2119,7 +2241,9 @@ export const integrationsRoute = new Hono<AppEnv>()
     }
     const integrations = requireModule(deps.store, "integrations");
     const identity = { teamId: access.team.id, provider: "shortcut" as const, externalId: workspace.id };
-    const connections = (await integrations.listConnections(access.team.id)).filter((conn) => conn.provider === "shortcut");
+    const connections = (await integrations.listConnections(access.team.id)).filter(
+      (conn) => conn.provider === "shortcut",
+    );
     const replacing = connections.find((conn) => conn.id === parsed.data.replaces);
     if (replacing && replacing.externalId !== workspace.id) {
       return c.json(
@@ -2140,7 +2264,9 @@ export const integrationsRoute = new Hono<AppEnv>()
     const creds: ShortcutCredentials = {
       token,
       slug: workspace.slug,
-      pastSlugs: prior ? [prior.slug, ...prior.pastSlugs].filter((slug, i, all) => slug !== workspace.slug && all.indexOf(slug) === i) : [],
+      pastSlugs: prior
+        ? [prior.slug, ...prior.pastSlugs].filter((slug, i, all) => slug !== workspace.slug && all.indexOf(slug) === i)
+        : [],
       webhookSecret: prior?.webhookSecret ?? newShortcutSecret(),
       webhookRegistered: prior?.webhookRegistered ?? false,
     };
@@ -2155,7 +2281,10 @@ export const integrationsRoute = new Hono<AppEnv>()
     let row = await save();
     if (!creds.webhookRegistered) {
       try {
-        creds.webhookRegistered = await catalog.addWebhook(shortcutWebhookUrl(deps.options.publicUrl, row.id), creds.webhookSecret);
+        creds.webhookRegistered = await catalog.addWebhook(
+          shortcutWebhookUrl(deps.options.publicUrl, row.id),
+          creds.webhookSecret,
+        );
       } catch (err) {
         console.error("[integrations] could not add the Shortcut webhook:", err instanceof Error ? err.message : err);
       }
@@ -2308,9 +2437,7 @@ export const integrationsRoute = new Hono<AppEnv>()
     try {
       const repos = await integrations.githubApp().installationRepos(conn.externalId);
       return c.json(
-        repos.map(
-          (r): IntegrationRepo => ({ owner: r.owner, name: r.name, fullName: r.fullName, private: r.private }),
-        ),
+        repos.map((r): IntegrationRepo => ({ owner: r.owner, name: r.name, fullName: r.fullName, private: r.private })),
       );
     } catch (err) {
       console.error("[integrations] listing repos failed:", err);

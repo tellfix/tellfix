@@ -28,7 +28,8 @@ export interface IntercomCatalog {
 }
 
 export function intercom(options: IntercomCatalogOptions): IntercomCatalog {
-  const unexpected = (what: string) => new IntercomApiError(502, { errors: [{ message: `Intercom returned an unexpected ${what} body` }] });
+  const unexpected = (what: string) =>
+    new IntercomApiError(502, { errors: [{ message: `Intercom returned an unexpected ${what} body` }] });
   return {
     async me() {
       const body = await intercomGet("/me", options);

@@ -158,7 +158,8 @@ export async function teamworkJson(req: TeamworkRequest): Promise<Record<string,
 /** Teamwork's own message when it gives one. */
 export function teamworkErrorMessage(status: number, body: unknown): string {
   const own = ownMessage(body);
-  if (status === 401) return own && own.length <= 300 ? `Teamwork rejected the token (${own})` : "Teamwork rejected the token";
+  if (status === 401)
+    return own && own.length <= 300 ? `Teamwork rejected the token (${own})` : "Teamwork rejected the token";
   if (status === 429) return "Teamwork is rate limiting requests; try again in a minute";
   if (own && own.length <= 300) return own;
   if (status === 403) return "The connected Teamwork user can't do this";

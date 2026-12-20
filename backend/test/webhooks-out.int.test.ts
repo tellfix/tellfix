@@ -150,7 +150,11 @@ async function sendingTo(
   return { connection, endpoint, destination: (await saved.json()) as { id: string; config: { events?: string[] } } };
 }
 
-function saveWebhook(s: { project: { id: string }; headers: Record<string, string> }, connectionId: string, body: object = {}) {
+function saveWebhook(
+  s: { project: { id: string }; headers: Record<string, string> },
+  connectionId: string,
+  body: object = {},
+) {
   return app.request(`/api/projects/${s.project.id}/destinations/webhook`, {
     method: "PUT",
     headers: s.headers,
@@ -230,7 +234,12 @@ describe("adding a webhook", () => {
 
   it("refuses an address that isn't public https", async () => {
     const { headers, teamId } = await setup();
-    for (const url of ["http://hooks.zapier.com/x", "https://localhost:5678/webhook/x", "https://169.254.169.254/", "nope"]) {
+    for (const url of [
+      "http://hooks.zapier.com/x",
+      "https://localhost:5678/webhook/x",
+      "https://169.254.169.254/",
+      "nope",
+    ]) {
       const res = await addWebhook(headers, teamId, url);
       expect(res.status, url).toBe(400);
     }
@@ -240,7 +249,10 @@ describe("adding a webhook", () => {
   it("refuses a public name that resolves to a private address", async () => {
     const internal = createApp({
       ...options,
-      integrations: { ...configured, webhook: { ...configured.webhook!, resolveHost: async () => ["169.254.169.254"] } },
+      integrations: {
+        ...configured,
+        webhook: { ...configured.webhook!, resolveHost: async () => ["169.254.169.254"] },
+      },
     });
     const { headers, teamId } = await setup();
 
@@ -318,10 +330,27 @@ describe("sending reports to a webhook", () => {
     const received = fakeReceiver();
     const { project } = await connected();
     const fd = new FormData();
-    fd.append("json", JSON.stringify({ projectKey: project.key, kind: "bug", metadata: { ...REPORT_METADATA, platform: "android" } }));
-    const events = { v: 1, events: [{ at: 9_000, type: "screen", name: "Checkout" }, { at: 3_000, type: "tap", label: "Pay now", element: "button" }] };
+    fd.append(
+      "json",
+      JSON.stringify({ projectKey: project.key, kind: "bug", metadata: { ...REPORT_METADATA, platform: "android" } }),
+    );
+    const events = {
+      v: 1,
+      events: [
+        { at: 9_000, type: "screen", name: "Checkout" },
+        { at: 3_000, type: "tap", label: "Pay now", element: "button" },
+      ],
+    };
     fd.append("events", new File([JSON.stringify(events)], "events.json", { type: "application/json" }));
-    const crash = { kind: "crash", at: 1_000, reason: "REASON_CRASH", exception: "IllegalStateException", stack: "boom\n\tat Pay.pay", appVersion: "2.3.0", build: "45" };
+    const crash = {
+      kind: "crash",
+      at: 1_000,
+      reason: "REASON_CRASH",
+      exception: "IllegalStateException",
+      stack: "boom\n\tat Pay.pay",
+      appVersion: "2.3.0",
+      build: "45",
+    };
     fd.append("crash", new File([JSON.stringify(crash)], "crash.json", { type: "application/json" }));
     const res = await app.request("/ingest", { method: "POST", body: fd });
     expect(res.status).toBe(201);
@@ -336,7 +365,12 @@ describe("sending reports to a webhook", () => {
       { at: 8_000, text: "the app crashed" },
       { at: 9_000, text: "started the report" },
     ]);
-    expect(data.crash).toMatchObject({ kind: "crash", reason: "REASON_CRASH", stackHead: "boom\n\tat Pay.pay", stackLines: 2 });
+    expect(data.crash).toMatchObject({
+      kind: "crash",
+      reason: "REASON_CRASH",
+      stackHead: "boom\n\tat Pay.pay",
+      stackLines: 2,
+    });
     expect(data.markdown).toContain("| Crashed | Crash: IllegalStateException, 1 s before the report, in 2.3.0 (45) |");
   });
 
@@ -351,7 +385,10 @@ describe("sending reports to a webhook", () => {
     expect(patched.status).toBe(200);
     const eventId = "a".repeat(32);
 
-    const id = await ingest(project.key, { ...REPORT_METADATA, sentry: { eventId, orgId: "1", host: "o1.ingest.sentry.io" } });
+    const id = await ingest(project.key, {
+      ...REPORT_METADATA,
+      sentry: { eventId, orgId: "1", host: "o1.ingest.sentry.io" },
+    });
     await settled(id);
 
     expect(received[0]?.body).toMatchObject({
@@ -595,7 +632,9 @@ describe("several webhooks per project", () => {
     const a = await sendingTo(s, HOOK);
     const b = await sendingTo(s, OTHER);
 
-    const listed = (await (await app.request(`/api/projects/${s.project.id}/destinations`, { headers: s.headers })).json()) as Array<{
+    const listed = (await (
+      await app.request(`/api/projects/${s.project.id}/destinations`, { headers: s.headers })
+    ).json()) as Array<{
       connectionId: string;
       label: string;
     }>;
@@ -614,10 +653,13 @@ describe("several webhooks per project", () => {
     expect(test.status).toBe(200);
     expect(received.map((r) => r.url)).toEqual([OTHER]);
 
-    const removed = await app.request(`/api/projects/${s.project.id}/destinations/webhook?connectionId=${a.connection.id}`, {
-      method: "DELETE",
-      headers: s.headers,
-    });
+    const removed = await app.request(
+      `/api/projects/${s.project.id}/destinations/webhook?connectionId=${a.connection.id}`,
+      {
+        method: "DELETE",
+        headers: s.headers,
+      },
+    );
     expect(removed.status).toBe(200);
     expect((await stored.destinations()).map((d) => d.connectionId)).toEqual([b.connection.id]);
   });
@@ -776,7 +818,11 @@ describe("status change events", () => {
     const s = await setup();
     const { connection } = await sendingTo(s, HOOK, ["issue.status_changed"]);
     const [a, b, c] = [await makeIssue(s.project.id), await makeIssue(s.project.id), await makeIssue(s.project.id)];
-    await app.request(`/api/issues/${c.id}`, { method: "PATCH", headers: s.headers, body: JSON.stringify({ status: "open" }) });
+    await app.request(`/api/issues/${c.id}`, {
+      method: "PATCH",
+      headers: s.headers,
+      body: JSON.stringify({ status: "open" }),
+    });
     await vi.waitFor(() => expect(received).toHaveLength(1));
 
     const res = await app.request("/api/issues", {
@@ -786,11 +832,20 @@ describe("status change events", () => {
     });
     expect(res.status).toBe(200);
     await vi.waitFor(() => expect(received).toHaveLength(3));
-    expect(received.slice(1).map((r) => (r.body.data as { id: string }).id).sort()).toEqual([a.id, b.id].sort());
+    expect(
+      received
+        .slice(1)
+        .map((r) => (r.body.data as { id: string }).id)
+        .sort(),
+    ).toEqual([a.id, b.id].sort());
     expect(new Set(received.map((r) => r.headers["webhook-id"])).size).toBe(3);
 
     await saveWebhook(s, connection.id, { enabled: false });
-    await app.request(`/api/issues/${a.id}`, { method: "PATCH", headers: s.headers, body: JSON.stringify({ status: "resolved" }) });
+    await app.request(`/api/issues/${a.id}`, {
+      method: "PATCH",
+      headers: s.headers,
+      body: JSON.stringify({ status: "resolved" }),
+    });
     await new Promise((r) => setTimeout(r, 200));
     expect(received).toHaveLength(3);
   });
@@ -802,7 +857,11 @@ describe("status change events", () => {
     await sendingTo(s, "https://hooks.zapier.com/hooks/catch/456/ghijkl/", ["issue.created", "issue.status_changed"]);
     const issue = await makeIssue(s.project.id);
 
-    await app.request(`/api/issues/${issue.id}`, { method: "PATCH", headers: s.headers, body: JSON.stringify({ status: "resolved" }) });
+    await app.request(`/api/issues/${issue.id}`, {
+      method: "PATCH",
+      headers: s.headers,
+      body: JSON.stringify({ status: "resolved" }),
+    });
     await vi.waitFor(() => expect(received).toHaveLength(2));
 
     expect(received[0]!.headers["webhook-id"]).toBe(received[1]!.headers["webhook-id"]);
@@ -849,12 +908,15 @@ describe("status change events", () => {
     await sendingTo(s, HOOK, ["issue.status_changed"]);
 
     linear.move(delivery!.externalId!, "st-done");
-    const res = await sendLinearEvent({
-      type: "Issue",
-      action: "update",
-      data: { id: delivery!.externalId },
-      updatedFrom: { stateId: "st-triage" },
-    }, { to: app });
+    const res = await sendLinearEvent(
+      {
+        type: "Issue",
+        action: "update",
+        data: { id: delivery!.externalId },
+        updatedFrom: { stateId: "st-triage" },
+      },
+      { to: app },
+    );
     expect(res.status).toBe(200);
     await vi.waitFor(() => expect(received).toHaveLength(1));
 
@@ -890,7 +952,12 @@ describe("status change events", () => {
       type: "issue.status_changed",
       data: {
         id: issue.id,
-        change: { from: "new", to: "resolved", closeReason: null, actor: { type: "shortcut", id: null, name: "Shortcut" } },
+        change: {
+          from: "new",
+          to: "resolved",
+          closeReason: null,
+          actor: { type: "shortcut", id: null, name: "Shortcut" },
+        },
       },
     });
   });
@@ -935,7 +1002,10 @@ describe("status change events", () => {
 
     const task = as.tasks.get(delivery!.externalId!)!;
     task.completed = true;
-    const hook = { target: `${testEnv.PUBLIC_API_URL}/webhooks/asana/${conn.id}/${s.project.id}/${key}`, secret: "hook-secret" };
+    const hook = {
+      target: `${testEnv.PUBLIC_API_URL}/webhooks/asana/${conn.id}/${s.project.id}/${key}`,
+      secret: "hook-secret",
+    };
     const res = await sendAsanaEvent(hook, taskCompleted(task.gid), undefined, app);
     expect(res.status).toBe(200);
     await vi.waitFor(() => expect(received).toHaveLength(1));
@@ -997,7 +1067,12 @@ describe("status change events", () => {
       type: "issue.status_changed",
       data: {
         id: issue.id,
-        change: { from: "new", to: "resolved", closeReason: null, actor: { type: "monday", id: null, name: "Monday.com" } },
+        change: {
+          from: "new",
+          to: "resolved",
+          closeReason: null,
+          actor: { type: "monday", id: null, name: "Monday.com" },
+        },
       },
     });
   });
@@ -1025,7 +1100,12 @@ describe("status change events", () => {
       type: "issue.status_changed",
       data: {
         id: issue.id,
-        change: { from: "new", to: "resolved", closeReason: null, actor: { type: "basecamp", id: null, name: "Basecamp" } },
+        change: {
+          from: "new",
+          to: "resolved",
+          closeReason: null,
+          actor: { type: "basecamp", id: null, name: "Basecamp" },
+        },
       },
     });
   });
@@ -1040,7 +1120,9 @@ describe("status change events", () => {
       hookUrl: wrikeWebhookUrl(testEnv.PUBLIC_API_URL!, conn.id, s.project.id, key),
       secret: wrikeWebhookSecret({ encryptionKey: testEnv.INTEGRATIONS_ENCRYPTION_KEY! }, conn.id, s.project.id, key),
     };
-    await makeWrikeDestination(s.project.id, conn, { webhook: { hooks: [{ id: hook.id, folderId: WR_FOLDERS.bugs }], key } });
+    await makeWrikeDestination(s.project.id, conn, {
+      webhook: { hooks: [{ id: hook.id, folderId: WR_FOLDERS.bugs }], key },
+    });
     const issue = await makeIssue(s.project.id, { screenshotKey: null });
     const [delivery] = await deliverIssue(testDeps, issue.id);
     expect(delivery).toMatchObject({ provider: "wrike", status: "sent" });
@@ -1090,7 +1172,12 @@ describe("status change events", () => {
       type: "issue.status_changed",
       data: {
         id: issue.id,
-        change: { from: "new", to: "resolved", closeReason: null, actor: { type: "teamwork", id: null, name: "Teamwork" } },
+        change: {
+          from: "new",
+          to: "resolved",
+          closeReason: null,
+          actor: { type: "teamwork", id: null, name: "Teamwork" },
+        },
       },
     });
   });
@@ -1107,7 +1194,11 @@ describe("status change events", () => {
     const feature = (await created.json()) as { id: string };
 
     // A title change isn't a status change.
-    await app.request(`/api/features/${feature.id}`, { method: "PATCH", headers: s.headers, body: JSON.stringify({ title: "CSV and Excel export" }) });
+    await app.request(`/api/features/${feature.id}`, {
+      method: "PATCH",
+      headers: s.headers,
+      body: JSON.stringify({ title: "CSV and Excel export" }),
+    });
     const moved = await app.request(`/api/features/${feature.id}`, {
       method: "PATCH",
       headers: s.headers,
@@ -1142,7 +1233,12 @@ describe("rolling a webhook's secret", () => {
       headers: s.headers,
     });
     expect(res.status).toBe(200);
-    const rolled = (await res.json()) as { url: string; secret: string; previousSecret: string; previousSecretUntil: string };
+    const rolled = (await res.json()) as {
+      url: string;
+      secret: string;
+      previousSecret: string;
+      previousSecretUntil: string;
+    };
     expect(rolled.url).toBe(HOOK);
     expect(rolled.secret).toMatch(/^whsec_/);
     expect(rolled.secret).not.toBe(s.endpoint.secret);
@@ -1151,7 +1247,9 @@ describe("rolling a webhook's secret", () => {
     expect(until).toBeGreaterThan(23.9 * 3600_000);
     expect(until).toBeLessThanOrEqual(24 * 3600_000);
 
-    const shown = await app.request(`/api/integrations/connections/${s.connection.id}/webhook`, { headers: { cookie: s.cookie } });
+    const shown = await app.request(`/api/integrations/connections/${s.connection.id}/webhook`, {
+      headers: { cookie: s.cookie },
+    });
     expect(await shown.json()).toEqual(rolled);
 
     const id = await ingest(s.project.key);

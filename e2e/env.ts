@@ -149,8 +149,7 @@ export const PARTS_BACKEND_LOG = fileURLToPath(new URL("logs/parts-backend.log",
 
 export const backendEnv: Record<string, string> = {
   DATABASE_DRIVER: "postgres",
-  DATABASE_URL:
-    process.env.E2E_DATABASE_URL ?? `postgres://tellfix:tellfix@localhost:5432/tellfix_e2e_${checkout}`,
+  DATABASE_URL: process.env.E2E_DATABASE_URL ?? `postgres://tellfix:tellfix@localhost:5432/tellfix_e2e_${checkout}`,
   AUTH_SECRET: "e2e-secret-not-for-production-0000000000000000=",
   AUTH_URL: `${API_URL}/api/auth`,
   DASHBOARD_ORIGIN: DASHBOARD_URL,

@@ -65,10 +65,33 @@ describe("wrike catalog", () => {
   });
 
   it("reads the account's and the space's workflows, once each", async () => {
-    const status = (id: string, group: string, standard = true) => ({ id, name: id, group, standard, hidden: false, color: "Blue", standardName: false });
+    const status = (id: string, group: string, standard = true) => ({
+      id,
+      name: id,
+      group,
+      standard,
+      hidden: false,
+      color: "Blue",
+      standardName: false,
+    });
     const fetch = fakeFetch(
-      { status: 200, body: { kind: "workflows", data: [{ id: "W1", name: "Default", customStatuses: [status("S1", "Active"), status("S2", "Completed")] }] } },
-      { status: 200, body: { kind: "workflows", data: [{ id: "W1", name: "Default", customStatuses: [] }, { id: "W2", name: "Bugs", customStatuses: [status("S3", "Cancelled")] }] } },
+      {
+        status: 200,
+        body: {
+          kind: "workflows",
+          data: [{ id: "W1", name: "Default", customStatuses: [status("S1", "Active"), status("S2", "Completed")] }],
+        },
+      },
+      {
+        status: 200,
+        body: {
+          kind: "workflows",
+          data: [
+            { id: "W1", name: "Default", customStatuses: [] },
+            { id: "W2", name: "Bugs", customStatuses: [status("S3", "Cancelled")] },
+          ],
+        },
+      },
     );
     const flows = await wrike({ token: "t", apiBase, fetch }).workflows("SP1");
     expect(flows.map((w) => w.id)).toEqual(["W1", "W2"]);
@@ -77,8 +100,20 @@ describe("wrike catalog", () => {
   });
 
   it("makes a folder webhook for status changes, signed with the secret", async () => {
-    const fetch = fakeFetch({ status: 200, body: { kind: "webhooks", data: [{ id: "WH1", accountId: "A", folderId: "F1", hookUrl: "https://x", status: "Active" }] } });
-    expect(await wrike({ token: "t", apiBase, fetch }).addWebhook("F1", "https://api.tellfix.app/webhooks/wrike/c/p/k", "sec")).toEqual({ id: "WH1" });
+    const fetch = fakeFetch({
+      status: 200,
+      body: {
+        kind: "webhooks",
+        data: [{ id: "WH1", accountId: "A", folderId: "F1", hookUrl: "https://x", status: "Active" }],
+      },
+    });
+    expect(
+      await wrike({ token: "t", apiBase, fetch }).addWebhook(
+        "F1",
+        "https://api.tellfix.app/webhooks/wrike/c/p/k",
+        "sec",
+      ),
+    ).toEqual({ id: "WH1" });
     const call = fetch.calls[0]!;
     expect(call).toMatchObject({ method: "POST", url: `${apiBase}/folders/F1/webhooks` });
     expect(Object.fromEntries(new URLSearchParams(call.body as string))).toEqual({

@@ -139,7 +139,8 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   if (until === undefined || until < Date.now()) return error(res, 401, "Not Authorized");
   const a = p.slice("/api/1.0".length);
   const list = (data: unknown[]) => send(res, 200, { data, next_page: null });
-  const json = async () => ((JSON.parse((await body(req)).toString("utf8")) as { data?: Record<string, unknown> }).data ?? {});
+  const json = async () =>
+    (JSON.parse((await body(req)).toString("utf8")) as { data?: Record<string, unknown> }).data ?? {};
 
   if (method === "GET" && a === "/users/me") return send(res, 200, { data: USER });
   if (method === "GET" && a === "/workspaces") return list([WORKSPACE]);
@@ -161,7 +162,10 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     if (!into) return error(res, 400, "projects: Not a valid project");
     const html = typeof b.html_notes === "string" ? b.html_notes : undefined;
     // Asana's rule: one <body>, and only its tags.
-    if (html !== undefined && (!html.startsWith("<body>") || !html.endsWith("</body>") || /<(p|br|table|div|span)\b/.test(html))) {
+    if (
+      html !== undefined &&
+      (!html.startsWith("<body>") || !html.endsWith("</body>") || /<(p|br|table|div|span)\b/.test(html))
+    ) {
       return error(res, 400, "html_notes: XML is invalid");
     }
     const task: Task = {
@@ -174,14 +178,17 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       attachments: [],
     };
     tasks.unshift(task);
-    return send(res, 201, { data: { gid: task.gid, resource_type: "task", permalink_url: `${ORIGIN}${taskUrl(task)}` } });
+    return send(res, 201, {
+      data: { gid: task.gid, resource_type: "task", permalink_url: `${ORIGIN}${taskUrl(task)}` },
+    });
   }
   const addTask = /^\/sections\/(\d+)\/addTask$/.exec(a);
   if (method === "POST" && addTask) {
     const b = await json();
     const task = tasks.find((t) => t.gid === b.task);
     if (!task) return error(res, 400, "task: Not a valid task");
-    if (!(SECTIONS[task.project] ?? []).some((s) => s.gid === addTask[1])) return error(res, 404, `section: Unknown object: ${addTask[1]}`);
+    if (!(SECTIONS[task.project] ?? []).some((s) => s.gid === addTask[1]))
+      return error(res, 404, `section: Unknown object: ${addTask[1]}`);
     task.section = addTask[1];
     return send(res, 200, { data: {} });
   }
@@ -203,7 +210,8 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     const b = await json();
     const resource = String(b.resource ?? "");
     const target = String(b.target ?? "");
-    if (!PROJECTS.some((x) => x.gid === resource) && !tasks.some((t) => t.gid === resource)) return error(res, 400, "resource: Not a valid object");
+    if (!PROJECTS.some((x) => x.gid === resource) && !tasks.some((t) => t.gid === resource))
+      return error(res, 400, "resource: Not a valid object");
     // The handshake: a POST to the target with a secret it has to send back.
     const secret = randomBytes(32).toString("hex");
     let echoed: string | null = null;
@@ -218,13 +226,19 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     hooks.set(hook.gid, hook);
     // A heartbeat right away, as Asana sends.
     void deliver(hook, []);
-    return send(res, 201, { data: { gid: hook.gid, active: true, target, resource: { gid: resource } }, "X-Hook-Secret": secret });
+    return send(res, 201, {
+      data: { gid: hook.gid, active: true, target, resource: { gid: resource } },
+      "X-Hook-Secret": secret,
+    });
   }
   if (method === "GET" && a === "/webhooks") {
-    return list([...hooks.values()].map((h) => ({ gid: h.gid, target: h.target, active: true, resource: { gid: h.resource } })));
+    return list(
+      [...hooks.values()].map((h) => ({ gid: h.gid, target: h.target, active: true, resource: { gid: h.resource } })),
+    );
   }
   const hook = /^\/webhooks\/(\d+)$/.exec(a);
-  if (hook && method === "DELETE") return hooks.delete(hook[1] ?? "") ? send(res, 200, { data: {} }) : error(res, 404, "webhook: Unknown object");
+  if (hook && method === "DELETE")
+    return hooks.delete(hook[1] ?? "") ? send(res, 200, { data: {} }) : error(res, 404, "webhook: Unknown object");
   return error(res, 404, `No route for ${method} ${a}`);
 }
 
@@ -238,7 +252,9 @@ async function token(req: IncomingMessage, res: ServerResponse) {
   if (b.grant_type === "authorization_code") {
     const asked = codes.get(b.code ?? "");
     codes.delete(b.code ?? "");
-    const challenge = createHash("sha256").update(b.code_verifier ?? "").digest("base64url");
+    const challenge = createHash("sha256")
+      .update(b.code_verifier ?? "")
+      .digest("base64url");
     if (!asked || asked.challenge !== challenge || asked.redirectUri !== b.redirect_uri) {
       return send(res, 400, { error: "invalid_grant", error_description: "The code is invalid." });
     }
@@ -247,9 +263,13 @@ async function token(req: IncomingMessage, res: ServerResponse) {
     return send(res, 200, { ...issue(), refresh_token: refreshToken });
   }
   if (b.grant_type === "refresh_token") {
-    if (!b.redirect_uri) return send(res, 400, { error: "invalid_request", error_description: "redirect_uri is required." });
+    if (!b.redirect_uri)
+      return send(res, 400, { error: "invalid_request", error_description: "redirect_uri is required." });
     if (!refreshes.has(b.refresh_token ?? "")) {
-      return send(res, 400, { error: "invalid_grant", error_description: "The refresh token is invalid or has been revoked." });
+      return send(res, 400, {
+        error: "invalid_grant",
+        error_description: "The refresh token is invalid or has been revoked.",
+      });
     }
     return send(res, 200, issue());
   }
@@ -259,7 +279,12 @@ async function token(req: IncomingMessage, res: ServerResponse) {
 function issue() {
   const accessToken = `fake-asana-at-${randomBytes(12).toString("hex")}`;
   access.set(accessToken, Date.now() + TOKEN_TTL * 1000);
-  return { access_token: accessToken, expires_in: TOKEN_TTL, token_type: "bearer", data: { id: Number(USER.gid), gid: USER.gid, name: USER.name, email: USER.email } };
+  return {
+    access_token: accessToken,
+    expires_in: TOKEN_TTL,
+    token_type: "bearer",
+    data: { id: Number(USER.gid), gid: USER.gid, name: USER.name, email: USER.email },
+  };
 }
 
 /** Multipart `parent` and `file`, one file per request. */
@@ -274,10 +299,17 @@ async function upload(req: IncomingMessage, res: ServerResponse) {
   const value = form.get("file");
   if (!task) return error(res, 400, "parent: Not a valid task");
   if (!value || typeof value === "string") return error(res, 400, "file: Missing input");
-  const stored: StoredFile = { gid: gid(), name: value.name, contentType: value.type || "application/octet-stream", bytes: Buffer.from(await value.arrayBuffer()) };
+  const stored: StoredFile = {
+    gid: gid(),
+    name: value.name,
+    contentType: value.type || "application/octet-stream",
+    bytes: Buffer.from(await value.arrayBuffer()),
+  };
   files.set(stored.gid, stored);
   task.attachments.push(stored.gid);
-  return send(res, 200, { data: { gid: stored.gid, name: stored.name, resource_subtype: "asana", permanent_url: fileUrl(stored) } });
+  return send(res, 200, {
+    data: { gid: stored.gid, name: stored.name, resource_subtype: "asana", permanent_url: fileUrl(stored) },
+  });
 }
 
 /** Marks a task complete or not, and tells its project's webhooks. */
@@ -305,7 +337,11 @@ async function deliver(hook: Hook, events: unknown[]) {
   const raw = JSON.stringify({ events });
   const signature = createHmac("sha256", hook.secret).update(raw).digest("hex");
   try {
-    const res = await fetch(hook.target, { method: "POST", headers: { "content-type": "application/json", "x-hook-signature": signature }, body: raw });
+    const res = await fetch(hook.target, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-hook-signature": signature },
+      body: raw,
+    });
     console.log(`[fake-asana] webhook ${hook.target} answered ${res.status}`);
     // A 410 tells Asana to delete the webhook.
     if (res.status === 410) hooks.delete(hook.gid);
@@ -340,7 +376,10 @@ function authorize(url: URL): string {
     !scopes.includes("tasks:write") && "scope needs tasks:write",
   ].filter(Boolean);
   if (problems.length > 0) {
-    return shell("Something went wrong", `<div class="consent"><h1>Something went wrong</h1><p>${esc(problems.join(", "))}</p></div>`);
+    return shell(
+      "Something went wrong",
+      `<div class="consent"><h1>Something went wrong</h1><p>${esc(problems.join(", "))}</p></div>`,
+    );
   }
   const code = randomBytes(12).toString("hex");
   codes.set(code, { challenge, redirectUri });
@@ -349,7 +388,9 @@ function authorize(url: URL): string {
     for (const [k, v] of Object.entries({ ...params, state })) to.searchParams.set(k, v);
     return esc(to.toString());
   };
-  return shell("Grant permission", `
+  return shell(
+    "Grant permission",
+    `
     <div class="consent">
       <h1>Tellfix would like to access your Asana account</h1>
       <p>Signed in as ${esc(USER.name)}. Tellfix will be able to:</p>
@@ -358,29 +399,50 @@ function authorize(url: URL): string {
         <a class="button plain" href="${back({ error: "access_denied", error_description: "The user denied the request." })}">Deny</a>
         <a class="button" href="${back({ code })}">Allow</a>
       </div>
-    </div>`);
+    </div>`,
+  );
 }
 
 function appsPage(): string {
   const connected = access.size > 0 || refreshes.size > 0;
-  return shell("Apps", `
+  return shell(
+    "Apps",
+    `
     <div class="consent">
       <h1>Tellfix</h1>
       <p>${connected ? "Has access to your Asana account." : "Not connected."}</p>
       ${connected ? `<form method="post" action="/apps/revoke"><button class="button danger" type="submit">Revoke access</button></form>` : ""}
       <p>Webhooks: ${hooks.size}</p>
-    </div>`);
+    </div>`,
+  );
 }
 
 function projectView(project: { gid: string; name: string }): string {
   const sections = SECTIONS[project.gid] ?? [];
-  const row = (t: Task) => `<a class="row${t.completed ? " done" : ""}" href="${taskUrl(t)}">${t.completed ? "✓ " : ""}${esc(t.name)}</a>`;
+  const row = (t: Task) =>
+    `<a class="row${t.completed ? " done" : ""}" href="${taskUrl(t)}">${t.completed ? "✓ " : ""}${esc(t.name)}</a>`;
   const ours = tasks.filter((t) => t.project === project.gid);
   const columns = [
-    ...sections.map((s) => `<section><h3>${esc(s.name)}</h3>${ours.filter((t) => t.section === s.gid).map(row).join("") || `<p class="empty">No tasks</p>`}</section>`),
-    `<section><h3>No section</h3>${ours.filter((t) => !t.section).map(row).join("") || `<p class="empty">No tasks</p>`}</section>`,
+    ...sections.map(
+      (s) =>
+        `<section><h3>${esc(s.name)}</h3>${
+          ours
+            .filter((t) => t.section === s.gid)
+            .map(row)
+            .join("") || `<p class="empty">No tasks</p>`
+        }</section>`,
+    ),
+    `<section><h3>No section</h3>${
+      ours
+        .filter((t) => !t.section)
+        .map(row)
+        .join("") || `<p class="empty">No tasks</p>`
+    }</section>`,
   ];
-  return shell(project.name, `<h1>${esc(project.name)}</h1><div class="board">${columns.join("")}</div><p><a href="/apps">Apps</a></p><script>setTimeout(() => location.reload(), 4000)</script>`);
+  return shell(
+    project.name,
+    `<h1>${esc(project.name)}</h1><div class="board">${columns.join("")}</div><p><a href="/apps">Apps</a></p><script>setTimeout(() => location.reload(), 4000)</script>`,
+  );
 }
 
 function taskView(t: Task): string {
@@ -390,7 +452,9 @@ function taskView(t: Task): string {
     const f = files.get(id);
     return f ? [`<a href="${esc(fileUrl(f))}">📎 ${esc(f.name)}</a>`] : [];
   });
-  return shell(t.name, `
+  return shell(
+    t.name,
+    `
     <div class="crumbs"><a href="/0/${project.gid}">← ${esc(project.name)}</a></div>
     <div class="grid">
       <main><h1>${esc(t.name)}</h1><div class="rich">${t.html_notes !== undefined ? rich(t.html_notes) : esc(t.notes ?? "")}</div></main>
@@ -399,18 +463,17 @@ function taskView(t: Task): string {
         <form method="post" action="${taskUrl(t)}/complete"><button class="button" name="completed" value="${t.completed ? "false" : "true"}">${t.completed ? "Mark incomplete" : "Mark complete"}</button></form>
         <h2>Attachments (${attached.length})</h2>${attached.join("<br>")}
       </aside>
-    </div>`);
+    </div>`,
+  );
 }
 
 /** A description as Asana shows it: the backend's tags (it escaped every
  *  value), inline images by their attachment gid, line breaks as written. */
 function rich(html: string): string {
-  return html
-    .replace(/^<body>|<\/body>$/g, "")
-    .replace(/<img data-asana-gid="(\d+)"\/>/g, (_m, id: string) => {
-      const f = files.get(id);
-      return f ? `<img alt="${esc(f.name)}" src="${esc(fileUrl(f))}">` : "";
-    });
+  return html.replace(/^<body>|<\/body>$/g, "").replace(/<img data-asana-gid="(\d+)"\/>/g, (_m, id: string) => {
+    const f = files.get(id);
+    return f ? `<img alt="${esc(f.name)}" src="${esc(fileUrl(f))}">` : "";
+  });
 }
 
 function shell(title: string, content: string): string {
@@ -432,5 +495,7 @@ function shell(title: string, content: string): string {
 }
 
 server.listen(PORT, () => {
-  console.log(`[fake-asana] Asana stand-in on ${ORIGIN} (workspace "${WORKSPACE.name}", client id "${CLIENT_ID}", tokens last ${TOKEN_TTL}s)`);
+  console.log(
+    `[fake-asana] Asana stand-in on ${ORIGIN} (workspace "${WORKSPACE.name}", client id "${CLIENT_ID}", tokens last ${TOKEN_TTL}s)`,
+  );
 });

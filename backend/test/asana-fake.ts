@@ -90,7 +90,7 @@ export function fakeAsana(
         : typeof raw === "string"
           ? url.pathname === "/-/oauth_token"
             ? Object.fromEntries(new URLSearchParams(raw))
-            : ((JSON.parse(raw) as { data: unknown }).data)
+            : (JSON.parse(raw) as { data: unknown }).data
           : undefined;
     calls.push({ method, path: url.pathname + url.search, body });
     const reply =
@@ -110,7 +110,13 @@ export function fakeAsana(
     state.refreshes.add(refresh);
     return {
       status: 200,
-      body: { access_token: state.access, refresh_token: refresh, expires_in: state.expiresIn, token_type: "bearer", data: { id: 1100, gid: AS_USER.gid, name: AS_USER.name, email: AS_USER.email } },
+      body: {
+        access_token: state.access,
+        refresh_token: refresh,
+        expires_in: state.expiresIn,
+        token_type: "bearer",
+        data: { id: 1100, gid: AS_USER.gid, name: AS_USER.name, email: AS_USER.email },
+      },
     };
   }
 
@@ -120,20 +126,32 @@ export function fakeAsana(
       return { status: 401, body: { error: "invalid_client", error_description: "The client is not valid." } };
     }
     if (b.grant_type === "authorization_code") {
-      if (b.code !== "good-code" || !b.code_verifier) return { status: 400, body: { error: "invalid_grant", error_description: "The code is invalid." } };
+      if (b.code !== "good-code" || !b.code_verifier)
+        return { status: 400, body: { error: "invalid_grant", error_description: "The code is invalid." } };
       return issue();
     }
     if (b.grant_type === "refresh_token") {
-      if (!b.redirect_uri) return { status: 400, body: { error: "invalid_request", error_description: "redirect_uri is required." } };
+      if (!b.redirect_uri)
+        return { status: 400, body: { error: "invalid_request", error_description: "redirect_uri is required." } };
       if (opts.deadGrant || !state.refreshes.delete(b.refresh_token ?? "")) {
-        return { status: 400, body: { error: "invalid_grant", error_description: "The refresh token is invalid or has been revoked." } };
+        return {
+          status: 400,
+          body: { error: "invalid_grant", error_description: "The refresh token is invalid or has been revoked." },
+        };
       }
       return issue();
     }
     return { status: 400, body: { error: "unsupported_grant_type" } };
   }
 
-  const err = (status: number, message: string): Reply => ({ status, body: { errors: [{ message, help: "For more information on API status codes and how to handle them, read the docs on errors." }] } });
+  const err = (status: number, message: string): Reply => ({
+    status,
+    body: {
+      errors: [
+        { message, help: "For more information on API status codes and how to handle them, read the docs on errors." },
+      ],
+    },
+  });
   const list = (data: unknown[]): Reply => ({ status: 200, body: { data, next_page: null } });
 
   async function api(method: string, url: URL, body: unknown, authorization: string | null): Promise<Reply> {
@@ -142,12 +160,21 @@ export function fakeAsana(
     if (method === "GET" && p === "/users/me") return { status: 200, body: { data: AS_USER } };
     if (method === "GET" && p === "/workspaces") return list([AS_WORKSPACE]);
     if (method === "GET" && p === `/workspaces/${AS_WORKSPACE.gid}/projects`) {
-      const all = [{ ...AS_PROJECT, archived: false }, { gid: "2009", name: "Old", archived: true }];
+      const all = [
+        { ...AS_PROJECT, archived: false },
+        { gid: "2009", name: "Old", archived: true },
+      ];
       return list(url.searchParams.get("archived") === "false" ? all.filter((x) => !x.archived) : all);
     }
     const project = /^\/projects\/(\d+)(\/sections)?$/.exec(p);
     if (method === "GET" && project) {
-      if (project[1] === "2009") return project[2] ? list([]) : { status: 200, body: { data: { gid: "2009", name: "Old", archived: true, workspace: { gid: AS_WORKSPACE.gid } } } };
+      if (project[1] === "2009")
+        return project[2]
+          ? list([])
+          : {
+              status: 200,
+              body: { data: { gid: "2009", name: "Old", archived: true, workspace: { gid: AS_WORKSPACE.gid } } },
+            };
       if (project[1] !== AS_PROJECT.gid) return err(404, `project: Unknown object: ${project[1]}`);
       if (project[2]) return list(AS_SECTIONS);
       return { status: 200, body: { data: { ...AS_PROJECT, archived: false, workspace: { gid: AS_WORKSPACE.gid } } } };
@@ -155,7 +182,8 @@ export function fakeAsana(
     if (method === "POST" && p === "/tasks") {
       const b = body as { name: string; projects: string[]; html_notes?: string; notes?: string };
       if (!b.projects.every((g) => g === AS_PROJECT.gid)) return err(400, "projects: Not a valid project");
-      if (b.html_notes !== undefined && (opts.refuseRichText || !b.html_notes.startsWith("<body>"))) return err(400, "XML is invalid");
+      if (b.html_notes !== undefined && (opts.refuseRichText || !b.html_notes.startsWith("<body>")))
+        return err(400, "XML is invalid");
       const task: FakeTask = {
         gid: String(nextTask++),
         name: b.name,
@@ -182,7 +210,12 @@ export function fakeAsana(
       if (!task) return err(400, "parent: Not a valid task");
       task.attachments.push(b.file);
       const gid = String(nextFile++);
-      return { status: 200, body: { data: { gid, name: b.file, permanent_url: `https://app.asana.com/app/asana/-/get_asset?asset_id=${gid}` } } };
+      return {
+        status: 200,
+        body: {
+          data: { gid, name: b.file, permanent_url: `https://app.asana.com/app/asana/-/get_asset?asset_id=${gid}` },
+        },
+      };
     }
     const one = /^\/tasks\/(\d+)$/.exec(p);
     if (one) {
@@ -205,18 +238,41 @@ export function fakeAsana(
       const secret = randomBytes(32).toString("hex");
       const path = b.target.slice(testEnv.PUBLIC_API_URL!.length);
       const shake = await app.request(path, { method: "POST", headers: { "x-hook-secret": secret } });
-      if (shake.status !== 200 && shake.status !== 204) return err(400, "Could not complete the handshake: the target did not answer 200.");
-      if (shake.headers.get("x-hook-secret") !== secret) return err(400, "The remote server did not respond with the handshake secret.");
-      const hook: FakeHook = { gid: String(nextHook++), resource: b.resource, target: b.target, secret, active: true, filters: b.filters };
+      if (shake.status !== 200 && shake.status !== 204)
+        return err(400, "Could not complete the handshake: the target did not answer 200.");
+      if (shake.headers.get("x-hook-secret") !== secret)
+        return err(400, "The remote server did not respond with the handshake secret.");
+      const hook: FakeHook = {
+        gid: String(nextHook++),
+        resource: b.resource,
+        target: b.target,
+        secret,
+        active: true,
+        filters: b.filters,
+      };
       hooks.set(hook.gid, hook);
-      return { status: 201, body: { data: { gid: hook.gid, active: false, target: hook.target, resource: { gid: hook.resource } }, "X-Hook-Secret": secret } };
+      return {
+        status: 201,
+        body: {
+          data: { gid: hook.gid, active: false, target: hook.target, resource: { gid: hook.resource } },
+          "X-Hook-Secret": secret,
+        },
+      };
     }
     if (method === "GET" && p === "/webhooks") {
-      return list([...hooks.values()].map((h) => ({ gid: h.gid, target: h.target, active: h.active, resource: { gid: h.resource } })));
+      return list(
+        [...hooks.values()].map((h) => ({
+          gid: h.gid,
+          target: h.target,
+          active: h.active,
+          resource: { gid: h.resource },
+        })),
+      );
     }
     const hook = /^\/webhooks\/(\d+)$/.exec(p);
     if (hook && method === "DELETE" && hook[1] === opts.failDeleteOf) return err(500, "Server Error");
-    if (hook && method === "DELETE") return hooks.delete(hook[1]!) ? { status: 200, body: { data: {} } } : err(404, "webhook: Unknown object");
+    if (hook && method === "DELETE")
+      return hooks.delete(hook[1]!) ? { status: 200, body: { data: {} } } : err(404, "webhook: Unknown object");
     return err(404, `No route for ${method} ${p}`);
   }
 
@@ -226,14 +282,20 @@ export function fakeAsana(
     hooks,
     state,
     /** The `data` of each task made. */
-    created: () => calls.filter((c) => c.method === "POST" && c.path.startsWith("/api/1.0/tasks?")).map((c) => c.body as Record<string, unknown>),
+    created: () =>
+      calls
+        .filter((c) => c.method === "POST" && c.path.startsWith("/api/1.0/tasks?"))
+        .map((c) => c.body as Record<string, unknown>),
     /** Each change to a task's `completed`. */
     completions: () =>
       calls
         .filter((c) => c.method === "PUT" && c.body && "completed" in (c.body as object))
         .map((c) => ({ path: c.path, completed: (c.body as { completed: boolean }).completed })),
     /** Each refresh the token endpoint was asked for. */
-    refreshes: () => calls.filter((c) => c.path === "/-/oauth_token" && (c.body as { grant_type?: string }).grant_type === "refresh_token"),
+    refreshes: () =>
+      calls.filter(
+        (c) => c.path === "/-/oauth_token" && (c.body as { grant_type?: string }).grant_type === "refresh_token",
+      ),
   };
 }
 
@@ -247,7 +309,10 @@ export function sendAsanaEvent(
   const raw = JSON.stringify(body);
   return to.request(hook.target.slice(testEnv.PUBLIC_API_URL!.length), {
     method: "POST",
-    headers: { "content-type": "application/json", "x-hook-signature": createHmac("sha256", secret).update(raw).digest("hex") },
+    headers: {
+      "content-type": "application/json",
+      "x-hook-signature": createHmac("sha256", secret).update(raw).digest("hex"),
+    },
     body: raw,
   });
 }

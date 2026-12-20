@@ -18,7 +18,15 @@ export const CU_USER = { id: 183, username: "Ada Lovelace", email: "ada@acme.tes
 export const CU_TEAMS = [{ id: "108", name: "Acme" }];
 
 /** The Bugs list (in the Engineering folder) and the folderless Inbox. */
-export const CU_LISTS: Record<string, { id: string; name: string; folder?: { id: string; name: string }; statuses: Array<{ status: string; type: string; orderindex: number }> }> = {
+export const CU_LISTS: Record<
+  string,
+  {
+    id: string;
+    name: string;
+    folder?: { id: string; name: string };
+    statuses: Array<{ status: string; type: string; orderindex: number }>;
+  }
+> = {
   "900100": {
     id: "900100",
     name: "Bugs",
@@ -68,7 +76,9 @@ interface Hook {
  * host go to the real fetch. Returns the recorded calls, and the tasks and
  * webhooks, which a test can change.
  */
-export function fakeClickup(opts: { rejectAll?: boolean; failUploads?: boolean; failWebhooks?: boolean; teams?: typeof CU_TEAMS } = {}) {
+export function fakeClickup(
+  opts: { rejectAll?: boolean; failUploads?: boolean; failWebhooks?: boolean; teams?: typeof CU_TEAMS } = {},
+) {
   const calls: ClickupCall[] = [];
   const tasks = new Map<string, Task>();
   const hooks = new Map<string, Hook>();
@@ -109,8 +119,12 @@ export function fakeClickup(opts: { rejectAll?: boolean; failUploads?: boolean; 
     if (method === "POST" && p === "/api/v2/oauth/token") {
       const b = body as Record<string, string>;
       const ok =
-        b.client_id === testEnv.CLICKUP_CLIENT_ID && b.client_secret === testEnv.CLICKUP_CLIENT_SECRET && b.code === "good-code";
-      return ok ? { status: 200, body: { access_token: CU_TOKEN } } : { status: 401, body: { err: "Code invalid", ECODE: "OAUTH_014" } };
+        b.client_id === testEnv.CLICKUP_CLIENT_ID &&
+        b.client_secret === testEnv.CLICKUP_CLIENT_SECRET &&
+        b.code === "good-code";
+      return ok
+        ? { status: 200, body: { access_token: CU_TOKEN } }
+        : { status: 401, body: { err: "Code invalid", ECODE: "OAUTH_014" } };
     }
     if (opts.rejectAll || authorization !== `Bearer ${CU_TOKEN}`) {
       return { status: 401, body: { err: "Token invalid", ECODE: "OAUTH_025" } };
@@ -118,13 +132,26 @@ export function fakeClickup(opts: { rejectAll?: boolean; failUploads?: boolean; 
     if (method === "GET" && p === "/api/v2/user") return { status: 200, body: { user: CU_USER } };
     if (method === "GET" && p === "/api/v2/team") return { status: 200, body: { teams: opts.teams ?? CU_TEAMS } };
     if (method === "GET" && p === "/api/v2/team/108/space") {
-      return { status: 200, body: { spaces: [{ id: "s1", name: "Product" }, { id: "s0", name: "Archive", archived: true }] } };
+      return {
+        status: 200,
+        body: {
+          spaces: [
+            { id: "s1", name: "Product" },
+            { id: "s0", name: "Archive", archived: true },
+          ],
+        },
+      };
     }
     if (method === "GET" && p === "/api/v2/space/s1/folder") {
-      return { status: 200, body: { folders: [{ id: "f1", name: "Engineering", hidden: false, lists: [{ id: "900100", name: "Bugs" }] }] } };
+      return {
+        status: 200,
+        body: { folders: [{ id: "f1", name: "Engineering", hidden: false, lists: [{ id: "900100", name: "Bugs" }] }] },
+      };
     }
-    if (method === "GET" && p === "/api/v2/space/s1/list") return { status: 200, body: { lists: [{ id: "900200", name: "Inbox" }] } };
-    if (method === "GET" && p === "/api/v2/space/s1/tag") return { status: 200, body: { tags: [{ name: "tellfix" }, { name: "ux" }] } };
+    if (method === "GET" && p === "/api/v2/space/s1/list")
+      return { status: 200, body: { lists: [{ id: "900200", name: "Inbox" }] } };
+    if (method === "GET" && p === "/api/v2/space/s1/tag")
+      return { status: 200, body: { tags: [{ name: "tellfix" }, { name: "ux" }] } };
     const list = /^\/api\/v2\/list\/(\w+)$/.exec(p);
     if (method === "GET" && list) {
       const found = CU_LISTS[list[1]!];
@@ -176,13 +203,30 @@ export function fakeClickup(opts: { rejectAll?: boolean; failUploads?: boolean; 
     if (teamHooks && method === "POST") {
       if (opts.failWebhooks) return { status: 400, body: { err: "Webhook could not be created", ECODE: "WH_001" } };
       const b = body as { endpoint: string; events: string[]; list_id: number };
-      const hook = { id: `wh-${nextHook}`, teamId: teamHooks[1]!, endpoint: b.endpoint, listId: String(b.list_id), events: b.events, secret: `whsec-${nextHook}` };
+      const hook = {
+        id: `wh-${nextHook}`,
+        teamId: teamHooks[1]!,
+        endpoint: b.endpoint,
+        listId: String(b.list_id),
+        events: b.events,
+        secret: `whsec-${nextHook}`,
+      };
       nextHook++;
       hooks.set(hook.id, hook);
-      return { status: 200, body: { id: hook.id, webhook: { id: hook.id, endpoint: hook.endpoint, secret: hook.secret } } };
+      return {
+        status: 200,
+        body: { id: hook.id, webhook: { id: hook.id, endpoint: hook.endpoint, secret: hook.secret } },
+      };
     }
     if (teamHooks && method === "GET") {
-      return { status: 200, body: { webhooks: [...hooks.values()].filter((h) => h.teamId === teamHooks[1]).map((h) => ({ id: h.id, endpoint: h.endpoint, health: { status: h.health ?? "active", fail_count: 0 } })) } };
+      return {
+        status: 200,
+        body: {
+          webhooks: [...hooks.values()]
+            .filter((h) => h.teamId === teamHooks[1])
+            .map((h) => ({ id: h.id, endpoint: h.endpoint, health: { status: h.health ?? "active", fail_count: 0 } })),
+        },
+      };
     }
     const hook = /^\/api\/v2\/webhook\/([\w-]+)$/.exec(p);
     if (hook && method === "DELETE") {
@@ -197,7 +241,9 @@ export function fakeClickup(opts: { rejectAll?: boolean; failUploads?: boolean; 
     hooks,
     /** The JSON body of each task made. */
     created: () =>
-      calls.filter((c) => c.method === "POST" && /^\/api\/v2\/list\/\w+\/task$/.test(c.path)).map((c) => c.body as Record<string, unknown>),
+      calls
+        .filter((c) => c.method === "POST" && /^\/api\/v2\/list\/\w+\/task$/.test(c.path))
+        .map((c) => c.body as Record<string, unknown>),
     /** Each status a task was moved to. */
     moves: () =>
       calls
@@ -211,7 +257,10 @@ export function sendClickupEvent(connectionId: string, projectId: string, body: 
   const raw = JSON.stringify(body);
   return app.request(`/webhooks/clickup/${connectionId}/${projectId}`, {
     method: "POST",
-    headers: { "content-type": "application/json", "x-signature": createHmac("sha256", secret).update(raw).digest("hex") },
+    headers: {
+      "content-type": "application/json",
+      "x-signature": createHmac("sha256", secret).update(raw).digest("hex"),
+    },
     body: raw,
   });
 }

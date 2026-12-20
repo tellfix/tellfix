@@ -38,10 +38,11 @@ function createStubStorage(opts: StubStorageOptions = {}) {
       try {
         if (opts.barrier) {
           if (startedKeys.length >= opts.barrier) for (const release of waiting.splice(0)) release();
-          else await new Promise<void>((resolve) => {
-            waiting.push(resolve);
-            setTimeout(resolve, 1000);
-          });
+          else
+            await new Promise<void>((resolve) => {
+              waiting.push(resolve);
+              setTimeout(resolve, 1000);
+            });
         }
         const delay = typeof opts.delayMs === "function" ? opts.delayMs(key) : (opts.delayMs ?? 0);
         if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
@@ -81,9 +82,7 @@ const PUBLIC_URL = "http://localhost:8787";
 const SVG_MARKER = '<svg xmlns="http://www.w3.org/2000/svg"><text>svg-upload-test</text></svg>';
 const PNG_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const JPEG_BYTES = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
-const WEBP_BYTES = new Uint8Array([
-  0x52, 0x49, 0x46, 0x46, 0x00, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50,
-]);
+const WEBP_BYTES = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x00, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50]);
 
 function makePayload(projectKey: string, opts: { region?: boolean } = {}) {
   return {

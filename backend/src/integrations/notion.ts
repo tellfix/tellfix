@@ -79,7 +79,10 @@ export function notionAppFor(settings: NotionSettings, publicUrl: string): OAuth
     clientId: settings.clientId,
     clientSecret: settings.clientSecret,
     redirectUri: notionRedirectUri(publicUrl),
-    ...(settings.url && { authorizeUrl: `${settings.url}/v1/oauth/authorize`, tokenUrl: `${settings.url}/v1/oauth/token` }),
+    ...(settings.url && {
+      authorizeUrl: `${settings.url}/v1/oauth/authorize`,
+      tokenUrl: `${settings.url}/v1/oauth/token`,
+    }),
   });
 }
 
@@ -108,7 +111,11 @@ export function sealNotionTokens(settings: NotionSettings, conn: ConnectionIdent
  * connecting again), and `OAuth2Error` when Notion can't be reached or
  * refuses our integration, which is ours to fix and marks nothing.
  */
-export function notionAccess(settings: NotionSettings, store: CredentialStore, conn: ConnectionRecord): Promise<FreshAccess<OAuthTokenSet>> {
+export function notionAccess(
+  settings: NotionSettings,
+  store: CredentialStore,
+  conn: ConnectionRecord,
+): Promise<FreshAccess<OAuthTokenSet>> {
   // A refresh sends no redirect URI, so no public URL is needed here.
   const app = notionAppFor(settings, "");
   return freshAccess<OAuthTokenSet>({
@@ -128,7 +135,11 @@ export function notionAccess(settings: NotionSettings, store: CredentialStore, c
 }
 
 /** A stored destination as the options `notionPages()` takes. */
-export function pagesOptions(settings: NotionSettings, config: NotionDestinationConfig, token: string): NotionPagesOptions {
+export function pagesOptions(
+  settings: NotionSettings,
+  config: NotionDestinationConfig,
+  token: string,
+): NotionPagesOptions {
   return {
     token,
     dataSourceId: config.dataSource.id,
@@ -180,7 +191,9 @@ export async function prepareNotionDestination(
   } catch (err) {
     if (!(err instanceof NotionApiError)) throw err;
     if (err.status === 404 || err.status === 400 || err.status === 403) {
-      return invalid("Tellfix can't reach that database any more. Share it with the Tellfix connection in Notion, or pick another.");
+      return invalid(
+        "Tellfix can't reach that database any more. Share it with the Tellfix connection in Notion, or pick another.",
+      );
     }
     // Only the tokens this request used: a refresh on the way, or a reconnect since, sealed new ones.
     if (err.status === 401) await store.setConnectionStatus(conn.id, "needs_reauth", { credentials });
@@ -203,7 +216,8 @@ export async function prepareNotionDestination(
     if ((input.status.doneOptionId && !done) || (input.status.openOptionId && !open)) {
       return invalid(`An option you picked isn't one of ${p.name}'s any more. Pick it again.`);
     }
-    if (done && open && done.id === open.id) return invalid(`Pick a different value for done and not done in ${p.name}.`);
+    if (done && open && done.id === open.id)
+      return invalid(`Pick a different value for done and not done in ${p.name}.`);
     const named = (o: { id: string; name: string }) => ({ id: o.id, name: o.name });
     if (p.type === "checkbox") {
       status = { property: { ...ref(p), type: "checkbox" } };
@@ -222,7 +236,8 @@ export async function prepareNotionDestination(
     if (id === undefined) return undefined;
     const p = byId.get(id);
     if (!p) return `The ${what} property ${gone}`;
-    if (p.type !== "select" && p.type !== "multi_select") return `${p.name} isn't a select or multi-select property. Pick another for ${what}.`;
+    if (p.type !== "select" && p.type !== "multi_select")
+      return `${p.name} isn't a select or multi-select property. Pick another for ${what}.`;
     return ref(p);
   };
   const kind = choice(input.kindPropertyId, "kind");

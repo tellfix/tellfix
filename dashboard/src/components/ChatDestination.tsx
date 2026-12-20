@@ -41,15 +41,14 @@ const COPY: Record<ChatProvider, Copy> = {
         <span className="text-default">Workflows</span>.
       </>,
       <>
-        Choose the template <span className="text-default">Send webhook alerts to a channel</span>, name it, and pick the
-        team and channel.
+        Choose the template <span className="text-default">Send webhook alerts to a channel</span>, name it, and pick
+        the team and channel.
       </>,
       <>Copy the URL it shows at the end and paste it here.</>,
     ],
     placeholder: "https://….powerplatform.com/powerautomate/automations/direct/workflows/…",
     docs: "https://tellfix.app/integrations/microsoft-teams",
-    gone:
-      "Teams answered that the workflow is gone: it was deleted or turned off, or the person who made it left. Reports aren't being sent. Remove it and add a new Workflows URL.",
+    gone: "Teams answered that the workflow is gone: it was deleted or turned off, or the person who made it left. Reports aren't being sent. Remove it and add a new Workflows URL.",
   },
   discord: {
     name: "Discord",
@@ -61,15 +60,14 @@ const COPY: Record<ChatProvider, Copy> = {
         <span className="text-default">Integrations</span>, then <span className="text-default">Webhooks</span>.
       </>,
       <>
-        Click <span className="text-default">New Webhook</span>, name it (Tellfix posts as "Tellfix" either way), and click{" "}
-        <span className="text-default">Copy Webhook URL</span>.
+        Click <span className="text-default">New Webhook</span>, name it (Tellfix posts as "Tellfix" either way), and
+        click <span className="text-default">Copy Webhook URL</span>.
       </>,
       <>Paste it here. A forum channel works too: each report starts its own post.</>,
     ],
     placeholder: "https://discord.com/api/webhooks/…",
     docs: "https://tellfix.app/integrations/discord",
-    gone:
-      "Discord answered that the webhook is gone: it was deleted, or its URL was reset. Reports aren't being sent. Remove it and add its new URL.",
+    gone: "Discord answered that the webhook is gone: it was deleted, or its URL was reset. Reports aren't being sent. Remove it and add its new URL.",
   },
 };
 
@@ -87,7 +85,15 @@ export function DiscordDestination(props: { projectId: string; teamId: string })
   return <ChatDestination provider="discord" {...props} />;
 }
 
-function ChatDestination({ provider, projectId, teamId }: { provider: ChatProvider; projectId: string; teamId: string }) {
+function ChatDestination({
+  provider,
+  projectId,
+  teamId,
+}: {
+  provider: ChatProvider;
+  projectId: string;
+  teamId: string;
+}) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reload, setReload] = useState(0);

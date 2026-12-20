@@ -76,7 +76,11 @@ export function isWrikeId(value: string): boolean {
 
 /** Seals a connection's token pair with its host: it won't open on any
  *  other connection. */
-export function sealWrikeTokens(settings: Pick<WrikeSettings, "encryptionKey">, conn: ConnectionIdentity, tokens: StoredWrikeTokens) {
+export function sealWrikeTokens(
+  settings: Pick<WrikeSettings, "encryptionKey">,
+  conn: ConnectionIdentity,
+  tokens: StoredWrikeTokens,
+) {
   const stored: StoredWrikeTokens = {
     accessToken: tokens.accessToken,
     ...(tokens.refreshToken && { refreshToken: tokens.refreshToken }),
@@ -207,8 +211,15 @@ export function webhookKeyMatches(key: string, keyHash: string | undefined): boo
 
 /** The secret the webhooks at one address are signed with: made from the
  *  address's parts and the deployment's key, never stored. */
-export function wrikeWebhookSecret(settings: Pick<WrikeSettings, "encryptionKey">, connectionId: string, projectId: string, key: string): string {
-  return createHmac("sha256", settings.encryptionKey).update(`wrike-webhook\n${connectionId}\n${projectId}\n${key}`).digest("hex");
+export function wrikeWebhookSecret(
+  settings: Pick<WrikeSettings, "encryptionKey">,
+  connectionId: string,
+  projectId: string,
+  key: string,
+): string {
+  return createHmac("sha256", settings.encryptionKey)
+    .update(`wrike-webhook\n${connectionId}\n${projectId}\n${key}`)
+    .digest("hex");
 }
 
 /** Where one destination's webhooks send status changes. */
@@ -274,7 +285,9 @@ export async function prepareWrikeDestination(
     // connection's.
     const who = await wrikeIdentityFor(grant);
     if (wrikeExternalId(who) !== conn.externalId) {
-      return invalid(`This connection is for another Wrike user or account than ${who.name} (${who.accountName}). Connect Wrike again.`);
+      return invalid(
+        `This connection is for another Wrike user or account than ${who.name} (${who.accountName}). Connect Wrike again.`,
+      );
     }
     const catalog = wrikeCatalogFor(grant);
     const space = (await catalog.spaces()).find((s) => s.id === input.spaceId);
@@ -299,7 +312,8 @@ export async function prepareWrikeDestination(
   } catch (err) {
     if (!(err instanceof WrikeApiError)) throw err;
     // Only the tokens this request used: a refresh on the way, or a reconnect since, sealed new ones.
-    if (err.status === 401) await store.setConnectionStatus(conn.id, "needs_reauth", { credentials: grant.credentials ?? conn.credentials });
+    if (err.status === 401)
+      await store.setConnectionStatus(conn.id, "needs_reauth", { credentials: grant.credentials ?? conn.credentials });
     return { ok: false, rejected: err.status === 401, status: 502, error: err.message };
   }
 }
@@ -318,7 +332,10 @@ export function destinationFolders(config: Pick<WrikeDestinationConfig, "folder"
  * tasks, and a second would deliver each change twice. Without the tree,
  * every folder.
  */
-export function webhookFolders(config: Pick<WrikeDestinationConfig, "folder" | "featureFolder">, folders: readonly WrikeFolderRef[] | null): string[] {
+export function webhookFolders(
+  config: Pick<WrikeDestinationConfig, "folder" | "featureFolder">,
+  folders: readonly WrikeFolderRef[] | null,
+): string[] {
   const own = destinationFolders(config);
   if (!folders || own.length < 2) return own;
   const parentOf = new Map(folders.map((f) => [f.id, f.parentId]));
@@ -350,7 +367,13 @@ export function webhookFolders(config: Pick<WrikeDestinationConfig, "folder" | "
 export async function syncWebhook(
   settings: WrikeSettings,
   publicUrl: string,
-  target: { projectId: string; conn: ConnectionRecord; config: WrikeDestinationConfig; grant: WrikeGrant; folders?: WrikeFolderRef[] },
+  target: {
+    projectId: string;
+    conn: ConnectionRecord;
+    config: WrikeDestinationConfig;
+    grant: WrikeGrant;
+    folders?: WrikeFolderRef[];
+  },
   previous: { destination: WrikeDestination; connection: ConnectionRecord } | null,
 ): Promise<{ config: WrikeDestinationConfig; obsolete: { conn: ConnectionRecord; webhookIds: string[] } | null }> {
   const { projectId, conn, grant } = target;
@@ -400,7 +423,10 @@ export async function syncWebhook(
       }
     }
   }
-  const obsolete = before && previous && before.hooks.length > 0 ? { conn: previous.connection, webhookIds: before.hooks.map((h) => h.id) } : null;
+  const obsolete =
+    before && previous && before.hooks.length > 0
+      ? { conn: previous.connection, webhookIds: before.hooks.map((h) => h.id) }
+      : null;
   return { config, obsolete };
 }
 
@@ -515,7 +541,10 @@ export async function resyncConnectionWebhooks(
         });
         if (obsolete) await removeWebhooks(settings, store, publicUrl, obsolete.conn, obsolete.webhookIds);
       } catch (err) {
-        console.error(`[integrations] could not check the Wrike webhooks of destination ${destination.id}:`, errorText(err));
+        console.error(
+          `[integrations] could not check the Wrike webhooks of destination ${destination.id}:`,
+          errorText(err),
+        );
       }
     }
   } catch (err) {

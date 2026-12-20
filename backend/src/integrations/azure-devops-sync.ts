@@ -12,7 +12,14 @@ import type { Deps } from "../deps.ts";
 import { UnreadableCredentialsError } from "../store/credentials.ts";
 import type { ConnectionRecord, DestinationRecord } from "../store/types.ts";
 import { authFor, baseUrlOf, catalogFor, type AzureDevopsSettings } from "./azure-devops.ts";
-import { isDone, pullStatus, type SentItem, type StatusSync, type SyncTarget, type TrackerSide } from "./status-sync.ts";
+import {
+  isDone,
+  pullStatus,
+  type SentItem,
+  type StatusSync,
+  type SyncTarget,
+  type TrackerSide,
+} from "./status-sync.ts";
 import { reportUnreadableToken } from "./tokens.ts";
 import type { IssueStatusMove } from "./webhook-events.ts";
 

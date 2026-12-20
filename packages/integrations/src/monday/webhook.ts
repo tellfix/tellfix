@@ -13,7 +13,9 @@ import { idOf, str } from "./client.ts";
 
 /** The `challenge` of a webhook being made; null for anything else. */
 export function mondayChallenge(payload: unknown): string | null {
-  return isRecord(payload) && typeof payload.challenge === "string" && !isRecord(payload.event) ? payload.challenge : null;
+  return isRecord(payload) && typeof payload.challenge === "string" && !isRecord(payload.event)
+    ? payload.challenge
+    : null;
 }
 
 /** What a verified JWT from monday says. */
@@ -49,7 +51,9 @@ export async function verifyMondayJwt(
     const header = JSON.parse(new TextDecoder().decode(fromBase64url(head))) as unknown;
     // Only the algorithm we check with: never `none`, or one an attacker picks.
     if (!isRecord(header) || header.alg !== "HS256") return null;
-    const key = await crypto.subtle.importKey("raw", utf8(signingSecret), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
+    const key = await crypto.subtle.importKey("raw", utf8(signingSecret), { name: "HMAC", hash: "SHA-256" }, false, [
+      "verify",
+    ]);
     if (!(await crypto.subtle.verify("HMAC", key, fromBase64url(sig), utf8(`${head}.${body}`)))) return null;
     const claims = JSON.parse(new TextDecoder().decode(fromBase64url(body))) as unknown;
     if (!isRecord(claims)) return null;

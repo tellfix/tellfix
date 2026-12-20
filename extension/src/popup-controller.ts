@@ -42,8 +42,18 @@ export function createPopupController({
     if (!status) return;
     const current = status;
     const actions: PopupActions = {
-      signIn: () => void run("sign-in", () => send({ type: "sign-in" }), () => "Sign-in started"),
-      cancelSignIn: () => void run("cancel-sign-in", () => send({ type: "cancel-sign-in" }), () => "Sign-in cancelled"),
+      signIn: () =>
+        void run(
+          "sign-in",
+          () => send({ type: "sign-in" }),
+          () => "Sign-in started",
+        ),
+      cancelSignIn: () =>
+        void run(
+          "cancel-sign-in",
+          () => send({ type: "cancel-sign-in" }),
+          () => "Sign-in cancelled",
+        ),
       signOut: () =>
         void run(
           "sign-out",
@@ -53,10 +63,19 @@ export function createPopupController({
           },
           () => "Signed out",
         ),
-      refreshProjects: () => void run("refresh-projects", () => send({ type: "refresh-projects" }), () => "Projects updated"),
+      refreshProjects: () =>
+        void run(
+          "refresh-projects",
+          () => send({ type: "refresh-projects" }),
+          () => "Projects updated",
+        ),
       chooseProject: (projectId) => {
         if (!projectId) return;
-        void run("choose-project", () => send({ type: "choose-project", tabId, projectId }), () => "Project saved");
+        void run(
+          "choose-project",
+          () => send({ type: "choose-project", tabId, projectId }),
+          () => "Project saved",
+        );
       },
       chooseDestination: (next) => {
         if (pending !== null) return;

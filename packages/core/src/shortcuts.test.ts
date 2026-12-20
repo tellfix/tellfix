@@ -151,7 +151,10 @@ describe("typing never fires a shortcut", () => {
     expect(shortcutEventKey(new KeyboardEvent("keydown", { key: "k", isComposing: true }), "single")).toBeNull();
     expect(shortcutEventKey(new KeyboardEvent("keydown", { key: "Process", keyCode: 229 }), "single")).toBeNull();
     expect(
-      shortcutEventKey(new KeyboardEvent("keydown", { key: "å", code: "KeyA", altKey: true, isComposing: true }), "alt"),
+      shortcutEventKey(
+        new KeyboardEvent("keydown", { key: "å", code: "KeyA", altKey: true, isComposing: true }),
+        "alt",
+      ),
     ).toBeNull();
   });
 });
@@ -216,7 +219,9 @@ describe("shortcutEventKey", () => {
     expect(shortcutEventKey(new KeyboardEvent("keydown", { key: "a", altKey: true }), "alt")).toBe("a");
     expect(shortcutEventKey(new KeyboardEvent("keydown", { key: "E", altKey: true }), "alt")).toBe("e");
     // macOS Option+E dead key
-    expect(shortcutEventKey(new KeyboardEvent("keydown", { key: "Dead", code: "KeyE", altKey: true }), "alt")).toBe("e");
+    expect(shortcutEventKey(new KeyboardEvent("keydown", { key: "Dead", code: "KeyE", altKey: true }), "alt")).toBe(
+      "e",
+    );
     // macOS Option+A -> å
     expect(shortcutEventKey(new KeyboardEvent("keydown", { key: "å", code: "KeyA", altKey: true }), "alt")).toBe("a");
     // macOS Option+/ -> ÷
@@ -263,24 +268,41 @@ describe("captureShortcut", () => {
   it("needs both Alt and Shift, and no other modifier", () => {
     expect(captureShortcut(down({ key: "s", code: "KeyS", altKey: true }), "single")).toBeNull();
     expect(captureShortcut(down({ key: "S", code: "KeyS", shiftKey: true }), "single")).toBeNull();
-    expect(captureShortcut(down({ key: "S", code: "KeyS", altKey: true, shiftKey: true, metaKey: true }), "single")).toBeNull();
+    expect(
+      captureShortcut(down({ key: "S", code: "KeyS", altKey: true, shiftKey: true, metaKey: true }), "single"),
+    ).toBeNull();
     // Ctrl+Alt is Windows' AltGr
-    expect(captureShortcut(down({ key: "S", code: "KeyS", altKey: true, shiftKey: true, ctrlKey: true }), "single")).toBeNull();
+    expect(
+      captureShortcut(down({ key: "S", code: "KeyS", altKey: true, shiftKey: true, ctrlKey: true }), "single"),
+    ).toBeNull();
     expect(captureShortcut(down({ key: "X", code: "KeyX", altKey: true, shiftKey: true }), "single")).toBeNull();
   });
 
   it("reads Option+Shift's character on a Mac by the key, as this layout names it", async () => {
-    expect(captureShortcut(down({ key: "Í", code: "KeyS", altKey: true, shiftKey: true }), "single")).toBe("screenshot");
+    expect(captureShortcut(down({ key: "Í", code: "KeyS", altKey: true, shiftKey: true }), "single")).toBe(
+      "screenshot",
+    );
     // where the browser has the layout map, it names the key: on French AZERTY the
     // key in the US Q position prints "a", which is no capture shortcut
     vi.stubGlobal("navigator", {
       ...navigator,
-      keyboard: { getLayoutMap: () => Promise.resolve(new Map([["KeyQ", "a"], ["KeyA", "q"], ["KeyS", "s"]])) },
+      keyboard: {
+        getLayoutMap: () =>
+          Promise.resolve(
+            new Map([
+              ["KeyQ", "a"],
+              ["KeyA", "q"],
+              ["KeyS", "s"],
+            ]),
+          ),
+      },
     });
     captureShortcut(down({ key: "Í", code: "KeyS", altKey: true, shiftKey: true }), "single");
     await Promise.resolve();
     await Promise.resolve();
-    expect(captureShortcut(down({ key: "Í", code: "KeyS", altKey: true, shiftKey: true }), "single")).toBe("screenshot");
+    expect(captureShortcut(down({ key: "Í", code: "KeyS", altKey: true, shiftKey: true }), "single")).toBe(
+      "screenshot",
+    );
     expect(captureShortcut(down({ key: "Æ", code: "KeyQ", altKey: true, shiftKey: true }), "single")).toBeNull();
   });
 
@@ -291,7 +313,9 @@ describe("captureShortcut", () => {
     input.addEventListener("keydown", (e) => (seen = captureShortcut(e, "single")));
     input.dispatchEvent(down({ key: "Í", code: "KeyS", altKey: true, shiftKey: true }));
     expect(seen).toBeNull();
-    expect(captureShortcut(down({ key: "S", code: "KeyS", altKey: true, shiftKey: true, isComposing: true }), "single")).toBeNull();
+    expect(
+      captureShortcut(down({ key: "S", code: "KeyS", altKey: true, shiftKey: true, isComposing: true }), "single"),
+    ).toBeNull();
 
     const handled = down({ key: "S", code: "KeyS", altKey: true, shiftKey: true });
     handled.preventDefault();

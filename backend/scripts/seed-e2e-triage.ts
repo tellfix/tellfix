@@ -13,7 +13,14 @@ const HOUR = 3_600_000;
 
 /** [note, page path, page title, console errors, reporter, hours ago] */
 const REPORTS: Array<[string, string, string, string[], string | null, number]> = [
-  ["Save button does nothing on the billing page", "/billing", "Billing", ["TypeError: cannot read properties of undefined (reading 'plan')"], "Grace", 0.1],
+  [
+    "Save button does nothing on the billing page",
+    "/billing",
+    "Billing",
+    ["TypeError: cannot read properties of undefined (reading 'plan')"],
+    "Grace",
+    0.1,
+  ],
   ["Chart labels overlap on small screens", "/dashboard", "Dashboard", [], "Linus", 0.5],
   ["Typo in the onboarding email step", "/onboarding", "Onboarding", [], null, 3],
   ["Export to CSV times out for large teams", "/reports", "Reports", ["Error: 504 Gateway Timeout"], "Margaret", 26],

@@ -31,23 +31,69 @@
   ],
   "contributes": {
     "commands": [
-      { "command": "tellfix.signIn", "title": "Sign In", "category": "Tellfix", "icon": "$(sign-in)" },
-      { "command": "tellfix.signOut", "title": "Sign Out", "category": "Tellfix", "icon": "$(sign-out)" },
-      { "command": "tellfix.refresh", "title": "Refresh Reports", "category": "Tellfix", "icon": "$(refresh)" },
-      { "command": "tellfix.openReport", "title": "Open Report", "category": "Tellfix" },
-      { "command": "tellfix.fixWithAgent", "title": "Fix with Agent", "category": "Tellfix", "icon": "$(sparkle)" },
-      { "command": "tellfix.setStatus", "title": "Change Status", "category": "Tellfix", "icon": "$(check)" },
-      { "command": "tellfix.openInDashboard", "title": "Open in Dashboard", "category": "Tellfix", "icon": "$(link-external)" },
-      { "command": "tellfix.setUpMcp", "title": "Set Up MCP Server", "category": "Tellfix" }
+      {
+        "command": "tellfix.signIn",
+        "title": "Sign In",
+        "category": "Tellfix",
+        "icon": "$(sign-in)"
+      },
+      {
+        "command": "tellfix.signOut",
+        "title": "Sign Out",
+        "category": "Tellfix",
+        "icon": "$(sign-out)"
+      },
+      {
+        "command": "tellfix.refresh",
+        "title": "Refresh Reports",
+        "category": "Tellfix",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "tellfix.openReport",
+        "title": "Open Report",
+        "category": "Tellfix"
+      },
+      {
+        "command": "tellfix.fixWithAgent",
+        "title": "Fix with Agent",
+        "category": "Tellfix",
+        "icon": "$(sparkle)"
+      },
+      {
+        "command": "tellfix.setStatus",
+        "title": "Change Status",
+        "category": "Tellfix",
+        "icon": "$(check)"
+      },
+      {
+        "command": "tellfix.openInDashboard",
+        "title": "Open in Dashboard",
+        "category": "Tellfix",
+        "icon": "$(link-external)"
+      },
+      {
+        "command": "tellfix.setUpMcp",
+        "title": "Set Up MCP Server",
+        "category": "Tellfix"
+      }
     ],
     "viewsContainers": {
       "activitybar": [
-        { "id": "tellfix", "title": "Tellfix", "icon": "media/tellfix.svg" }
+        {
+          "id": "tellfix",
+          "title": "Tellfix",
+          "icon": "media/tellfix.svg"
+        }
       ]
     },
     "views": {
       "tellfix": [
-        { "id": "tellfix.reports", "name": "Reports", "contextualTitle": "Tellfix" }
+        {
+          "id": "tellfix.reports",
+          "name": "Reports",
+          "contextualTitle": "Tellfix"
+        }
       ]
     },
     "viewsWelcome": [
@@ -59,24 +105,72 @@
     ],
     "menus": {
       "view/title": [
-        { "command": "tellfix.refresh", "when": "view == tellfix.reports && tellfix.signedIn", "group": "navigation" },
-        { "command": "tellfix.signOut", "when": "view == tellfix.reports && tellfix.signedIn" },
-        { "command": "tellfix.setUpMcp", "when": "view == tellfix.reports && tellfix.signedIn" }
+        {
+          "command": "tellfix.refresh",
+          "when": "view == tellfix.reports && tellfix.signedIn",
+          "group": "navigation"
+        },
+        {
+          "command": "tellfix.signOut",
+          "when": "view == tellfix.reports && tellfix.signedIn"
+        },
+        {
+          "command": "tellfix.setUpMcp",
+          "when": "view == tellfix.reports && tellfix.signedIn"
+        }
       ],
       "view/item/context": [
-        { "command": "tellfix.fixWithAgent", "when": "view == tellfix.reports && viewItem == report", "group": "inline@1" },
-        { "command": "tellfix.setStatus", "when": "view == tellfix.reports && viewItem == report", "group": "inline@2" },
-        { "command": "tellfix.fixWithAgent", "when": "view == tellfix.reports && viewItem == report", "group": "1_report@1" },
-        { "command": "tellfix.setStatus", "when": "view == tellfix.reports && viewItem == report", "group": "1_report@2" },
-        { "command": "tellfix.openInDashboard", "when": "view == tellfix.reports && viewItem == report", "group": "1_report@3" }
+        {
+          "command": "tellfix.fixWithAgent",
+          "when": "view == tellfix.reports && viewItem == report",
+          "group": "inline@1"
+        },
+        {
+          "command": "tellfix.setStatus",
+          "when": "view == tellfix.reports && viewItem == report",
+          "group": "inline@2"
+        },
+        {
+          "command": "tellfix.fixWithAgent",
+          "when": "view == tellfix.reports && viewItem == report",
+          "group": "1_report@1"
+        },
+        {
+          "command": "tellfix.setStatus",
+          "when": "view == tellfix.reports && viewItem == report",
+          "group": "1_report@2"
+        },
+        {
+          "command": "tellfix.openInDashboard",
+          "when": "view == tellfix.reports && viewItem == report",
+          "group": "1_report@3"
+        }
       ],
       "commandPalette": [
-        { "command": "tellfix.openReport", "when": "false" },
-        { "command": "tellfix.fixWithAgent", "when": "false" },
-        { "command": "tellfix.setStatus", "when": "false" },
-        { "command": "tellfix.openInDashboard", "when": "false" },
-        { "command": "tellfix.signOut", "when": "tellfix.signedIn" },
-        { "command": "tellfix.refresh", "when": "tellfix.signedIn" }
+        {
+          "command": "tellfix.openReport",
+          "when": "false"
+        },
+        {
+          "command": "tellfix.fixWithAgent",
+          "when": "false"
+        },
+        {
+          "command": "tellfix.setStatus",
+          "when": "false"
+        },
+        {
+          "command": "tellfix.openInDashboard",
+          "when": "false"
+        },
+        {
+          "command": "tellfix.signOut",
+          "when": "tellfix.signedIn"
+        },
+        {
+          "command": "tellfix.refresh",
+          "when": "tellfix.signedIn"
+        }
       ]
     },
     "configuration": {
@@ -91,7 +185,10 @@
       }
     },
     "mcpServerDefinitionProviders": [
-      { "id": "tellfix.mcp", "label": "Tellfix" }
+      {
+        "id": "tellfix.mcp",
+        "label": "Tellfix"
+      }
     ]
   },
   "scripts": {

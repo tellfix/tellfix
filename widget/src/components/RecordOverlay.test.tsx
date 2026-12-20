@@ -78,9 +78,7 @@ describe("RecordOverlay", () => {
       vi.advanceTimersByTime(1_000);
     });
     expect(container.textContent).toContain("0:50 / 1:00");
-    const warning = Array.from(container.querySelectorAll("span")).find(
-      (el) => el.textContent === "Ending soon",
-    );
+    const warning = Array.from(container.querySelectorAll("span")).find((el) => el.textContent === "Ending soon");
     expect(warning?.className).toContain("text-error");
     expect(warning?.parentElement?.className).toContain("text-error");
     // Spoken through the overlay's always-mounted status region, which a

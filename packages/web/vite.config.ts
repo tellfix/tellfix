@@ -18,7 +18,9 @@ const external = (id: string) => installed.some((name) => id === name || id.star
 
 const widgetBuild = here("../../widget/dist/index.js");
 if (!existsSync(widgetBuild)) {
-  throw new Error(`${widgetBuild} is missing: build this package with its dependencies, pnpm -F "@tellfix/web..." build`);
+  throw new Error(
+    `${widgetBuild} is missing: build this package with its dependencies, pnpm -F "@tellfix/web..." build`,
+  );
 }
 
 // The widget is taken from its own ES build (`widget/dist`, built first: it is

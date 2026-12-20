@@ -164,7 +164,11 @@ export function basecampWebhookUrl(publicUrl: string, connectionId: string, proj
 }
 
 /** A stored destination as the options `basecampTodos()` takes. */
-export function todosOptions(settings: BasecampSettings, config: BasecampDestinationConfig, token: string): BasecampTodosOptions {
+export function todosOptions(
+  settings: BasecampSettings,
+  config: BasecampDestinationConfig,
+  token: string,
+): BasecampTodosOptions {
   return {
     token,
     accountId: config.account.id,
@@ -224,7 +228,9 @@ export async function prepareBasecampDestination(
     // The token now speaks for someone else (another person approved the
     // app since): their accounts aren't this connection's.
     if (who.identity.id !== conn.externalId) {
-      return invalid(`This connection is for another Basecamp person than ${who.identity.name}. Connect Basecamp again.`);
+      return invalid(
+        `This connection is for another Basecamp person than ${who.identity.name}. Connect Basecamp again.`,
+      );
     }
     const account = who.accounts.find((a) => a.id === input.accountId);
     if (!account) return invalid("Tellfix can't reach that Basecamp account any more. Pick another.");
@@ -238,8 +244,10 @@ export async function prepareBasecampDestination(
       }
       throw err;
     }
-    if (!project.active) return invalid(`${project.name} is archived or in the trash in Basecamp. Pick another project.`);
-    if (!project.todosetId) return invalid(`${project.name} has its To-dos turned off in Basecamp. Turn them on, or pick another project.`);
+    if (!project.active)
+      return invalid(`${project.name} is archived or in the trash in Basecamp. Pick another project.`);
+    if (!project.todosetId)
+      return invalid(`${project.name} has its To-dos turned off in Basecamp. Turn them on, or pick another project.`);
     // Each list read on its own: one past the pages the picker reads still counts.
     const todolist = await catalog.todolist(project.id, input.todolistId);
     const featureTodolist =
@@ -293,7 +301,10 @@ export async function syncWebhook(
   publicUrl: string,
   target: { projectId: string; conn: ConnectionRecord; config: BasecampDestinationConfig; token: string },
   previous: { destination: BasecampDestination; connection: ConnectionRecord } | null,
-): Promise<{ config: BasecampDestinationConfig; obsolete: { conn: ConnectionRecord; accountId: string; webhookId: string } | null }> {
+): Promise<{
+  config: BasecampDestinationConfig;
+  obsolete: { conn: ConnectionRecord; accountId: string; webhookId: string } | null;
+}> {
   const { projectId, conn, token } = target;
   const config: BasecampDestinationConfig = { ...target.config };
   delete config.webhook;
@@ -307,18 +318,28 @@ export async function syncWebhook(
     previous.connection.id === conn.id &&
     previous.destination.config.account.id === config.account.id &&
     previous.destination.config.project.id === config.project.id;
-  if (keep && (await stillDelivers(catalog, before.id))) return { config: { ...config, webhook: before }, obsolete: null };
+  if (keep && (await stillDelivers(catalog, before.id)))
+    return { config: { ...config, webhook: before }, obsolete: null };
   if (syncing) {
     const key = newWebhookKey();
     try {
-      const made = await catalog.addWebhook(config.project.id, basecampWebhookUrl(publicUrl, conn.id, projectId, key), BASECAMP_WEBHOOK_TYPES);
+      const made = await catalog.addWebhook(
+        config.project.id,
+        basecampWebhookUrl(publicUrl, conn.id, projectId, key),
+        BASECAMP_WEBHOOK_TYPES,
+      );
       config.webhook = { id: made.id, keyHash: webhookKeyHash(key) };
     } catch (err) {
-      console.error(`[integrations] Basecamp would not add the webhook for project ${config.project.id}:`, errorText(err));
+      console.error(
+        `[integrations] Basecamp would not add the webhook for project ${config.project.id}:`,
+        errorText(err),
+      );
     }
   }
   const obsolete =
-    before && previous ? { conn: previous.connection, accountId: previous.destination.config.account.id, webhookId: before.id } : null;
+    before && previous
+      ? { conn: previous.connection, accountId: previous.destination.config.account.id, webhookId: before.id }
+      : null;
   return { config, obsolete };
 }
 
@@ -416,9 +437,13 @@ export async function resyncConnectionWebhooks(
           config,
           enabled: destination.enabled,
         });
-        if (obsolete) await removeWebhook(settings, store, publicUrl, obsolete.conn, obsolete.accountId, obsolete.webhookId);
+        if (obsolete)
+          await removeWebhook(settings, store, publicUrl, obsolete.conn, obsolete.accountId, obsolete.webhookId);
       } catch (err) {
-        console.error(`[integrations] could not check Basecamp webhook of destination ${destination.id}:`, errorText(err));
+        console.error(
+          `[integrations] could not check Basecamp webhook of destination ${destination.id}:`,
+          errorText(err),
+        );
       }
     }
   } catch (err) {
@@ -437,7 +462,9 @@ export async function removeConnectionWebhooks(
 ): Promise<void> {
   try {
     const webhooks = (await store.listDestinationsByConnection(conn.id)).flatMap((d) =>
-      d.provider === "basecamp" && d.config.webhook ? [{ accountId: d.config.account.id, id: d.config.webhook.id }] : [],
+      d.provider === "basecamp" && d.config.webhook
+        ? [{ accountId: d.config.account.id, id: d.config.webhook.id }]
+        : [],
     );
     if (webhooks.length === 0) return;
     const { token } = await basecampAccess(settings, store, publicUrl, conn);
@@ -445,7 +472,10 @@ export async function removeConnectionWebhooks(
       try {
         await basecampCatalogFor(settings, token, hook.accountId).deleteWebhook(hook.id);
       } catch (err) {
-        console.error(`[integrations] could not remove Basecamp webhook ${hook.id} of connection ${conn.id}:`, errorText(err));
+        console.error(
+          `[integrations] could not remove Basecamp webhook ${hook.id} of connection ${conn.id}:`,
+          errorText(err),
+        );
       }
     }
   } catch (err) {

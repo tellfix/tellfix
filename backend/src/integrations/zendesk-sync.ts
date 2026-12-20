@@ -68,18 +68,23 @@ export const zendeskSync: StatusSync = {
       }
       const done = isDone(status);
       if (isZendeskDone(now.ticket.status) === done) return { ok: true };
-      if (now.ticket.status === "closed") return { ok: false, error: `ticket ${ref.ticketId} is closed, and Zendesk can't reopen a closed ticket` };
+      if (now.ticket.status === "closed")
+        return { ok: false, error: `ticket ${ref.ticketId} is closed, and Zendesk can't reopen a closed ticket` };
       let assigneeId: string | undefined;
       if (done && !now.ticket.assigneeId) {
         const settings = deps.integrations.zendesk;
         try {
-          if (settings) assigneeId = (await zendeskCatalogFor(settings, target.connection.externalId, ref.token).me()).id;
+          if (settings)
+            assigneeId = (await zendeskCatalogFor(settings, target.connection.externalId, ref.token).me()).id;
         } catch (err) {
           if (err instanceof ZendeskApiError && err.status === 401) await rejected(deps, target.connection);
           return { ok: false, error: err instanceof Error ? err.message : String(err) };
         }
       }
-      const moved = await setZendeskTicketStatus(ref, { status: done ? "solved" : "open", ...(assigneeId && { assigneeId }) });
+      const moved = await setZendeskTicketStatus(ref, {
+        status: done ? "solved" : "open",
+        ...(assigneeId && { assigneeId }),
+      });
       if (!moved.ok && moved.status === 401) await rejected(deps, target.connection);
       return moved.ok ? { ok: true } : { ok: false, error: moved.error };
     };

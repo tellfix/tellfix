@@ -41,15 +41,7 @@ export function StandaloneSettingsShell({ children }: { children?: ReactNode }) 
   );
 }
 
-export function SettingsSection({
-  label,
-  hint,
-  children,
-}: {
-  label: string;
-  hint: ReactNode;
-  children?: ReactNode;
-}) {
+export function SettingsSection({ label, hint, children }: { label: string; hint: ReactNode; children?: ReactNode }) {
   return (
     <section className="mt-10 first:mt-0">
       <h2 className="text-sm font-bold tracking-tight text-emphasis">{label}</h2>

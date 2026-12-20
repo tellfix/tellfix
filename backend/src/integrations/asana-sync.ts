@@ -1,4 +1,10 @@
-import { AsanaApiError, getAsanaTask, parseAsanaTaskUrl, setAsanaTaskCompleted, type AsanaTaskRef } from "@tellfix/integrations";
+import {
+  AsanaApiError,
+  getAsanaTask,
+  parseAsanaTaskUrl,
+  setAsanaTaskCompleted,
+  type AsanaTaskRef,
+} from "@tellfix/integrations";
 import type { IssueStatus } from "@tellfix/shared";
 
 import type { Deps } from "../deps.ts";
@@ -28,7 +34,8 @@ async function opened(deps: Deps, target: SyncTarget, { externalUrl }: SentItem)
   const settings = deps.integrations.asana;
   const { destination, connection } = target;
   const integrations = deps.store.integrations;
-  if (!settings || !integrations || destination.provider !== "asana" || connection.status === "needs_reauth") return null;
+  if (!settings || !integrations || destination.provider !== "asana" || connection.status === "needs_reauth")
+    return null;
   const taskId = externalUrl === null ? null : parseAsanaTaskUrl(externalUrl);
   if (taskId === null) return null;
   try {
@@ -66,7 +73,10 @@ export const asanaSync: StatusSync = {
     try {
       o = await opened(deps, target, item);
     } catch (err) {
-      console.error(`[integrations] could not get an Asana token to sync ${item.externalUrl}:`, err instanceof Error ? err.message : err);
+      console.error(
+        `[integrations] could not get an Asana token to sync ${item.externalUrl}:`,
+        err instanceof Error ? err.message : err,
+      );
       return null;
     }
     if (!o) return null;

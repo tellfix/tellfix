@@ -16,7 +16,9 @@ import { arrayOf, str } from "./client.ts";
 /** What a destination's webhook listens for: a task in the project being
  *  marked complete or incomplete. Asana lets a `changed` filter name the
  *  fields it is for. */
-export const ASANA_WEBHOOK_FILTERS: AsanaWebhookFilter[] = [{ resource_type: "task", action: "changed", fields: ["completed"] }];
+export const ASANA_WEBHOOK_FILTERS: AsanaWebhookFilter[] = [
+  { resource_type: "task", action: "changed", fields: ["completed"] },
+];
 
 /**
  * Checks `X-Hook-Signature` against the raw body: the hex HMAC-SHA256 of the
@@ -45,7 +47,12 @@ export function asanaCompletedTasks(payload: unknown): string[] {
   for (const event of arrayOf(payload.events)) {
     const resource = isRecord(event.resource) ? event.resource : null;
     const change = isRecord(event.change) ? event.change : null;
-    if (str(resource?.resource_type) !== "task" || str(event.action) !== "changed" || str(change?.field) !== "completed") continue;
+    if (
+      str(resource?.resource_type) !== "task" ||
+      str(event.action) !== "changed" ||
+      str(change?.field) !== "completed"
+    )
+      continue;
     const id = str(resource?.gid);
     if (id && !ids.includes(id)) ids.push(id);
   }

@@ -18,9 +18,7 @@ export function EmailField({ mode, value, onChange }: EmailFieldProps) {
   const invalid =
     touched && (mode === "required" ? !isValidEmail(trimmed) : trimmed.length > 0 && !isValidEmail(trimmed));
   const errorMessage =
-    mode === "required" && trimmed.length === 0
-      ? "Email is required"
-      : "Enter a valid email address";
+    mode === "required" && trimmed.length === 0 ? "Email is required" : "Enter a valid email address";
 
   return (
     <div className="mt-3">

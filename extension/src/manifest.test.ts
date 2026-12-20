@@ -29,7 +29,9 @@ describe("manifest", () => {
       browser_specific_settings: { gecko: { id: string; data_collection_permissions: { required: string[] } } };
     };
     expect(m.browser_specific_settings.gecko.id).toBe(GECKO_ID);
-    expect(m.browser_specific_settings.gecko.data_collection_permissions.required).toEqual([...FIREFOX_DATA_COLLECTION]);
+    expect(m.browser_specific_settings.gecko.data_collection_permissions.required).toEqual([
+      ...FIREFOX_DATA_COLLECTION,
+    ]);
     expect(m.browser_specific_settings.gecko.data_collection_permissions.required).toContain("websiteContent");
     expect(manifest({ browser: "chrome", ...options })).not.toHaveProperty("browser_specific_settings");
   });

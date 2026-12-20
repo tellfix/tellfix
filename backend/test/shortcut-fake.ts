@@ -94,7 +94,9 @@ export function fakeShortcut(opts: { webhooks?: "admin" | "member"; rejectAll?: 
       return found ? { status: 200, body: found } : { status: 404, body: { message: "Resource not found" } };
     }
     if (method === "GET" && p === "/api/v3/groups") {
-      return { status: 200, body: [
+      return {
+        status: 200,
+        body: [
           { id: "g-web", name: "Web", archived: false, workflow_ids: [500000010] },
           { id: "g-mobile", name: "Mobile", archived: false, workflow_ids: [500000020] },
         ],
@@ -113,7 +115,12 @@ export function fakeShortcut(opts: { webhooks?: "admin" | "member"; rejectAll?: 
         status: 201,
         body: names.map((name) => {
           const id = nextFile++;
-          return { id, name, filename: name, url: `https://media.app.shortcut.com/api/attachments/files/clubhouse-assets/${id}/${name}` };
+          return {
+            id,
+            name,
+            filename: name,
+            url: `https://media.app.shortcut.com/api/attachments/files/clubhouse-assets/${id}/${name}`,
+          };
         }),
       };
     }
@@ -147,7 +154,10 @@ export function fakeShortcut(opts: { webhooks?: "admin" | "member"; rejectAll?: 
     calls,
     stories,
     /** The JSON body of each story made. */
-    created: () => calls.filter((c) => c.method === "POST" && c.path === "/api/v3/stories").map((c) => c.body as Record<string, unknown>),
+    created: () =>
+      calls
+        .filter((c) => c.method === "POST" && c.path === "/api/v3/stories")
+        .map((c) => c.body as Record<string, unknown>),
     moves: () =>
       calls
         .filter((c) => c.method === "PUT" && c.path.startsWith("/api/v3/stories/"))
@@ -166,7 +176,10 @@ export function sendShortcutEvent(
   const raw = JSON.stringify(body);
   return to.request(`/webhooks/shortcut/${connectionId}`, {
     method: "POST",
-    headers: { "content-type": "application/json", "payload-signature": createHmac("sha256", secret).update(raw).digest("hex") },
+    headers: {
+      "content-type": "application/json",
+      "payload-signature": createHmac("sha256", secret).update(raw).digest("hex"),
+    },
     body: raw,
   });
 }

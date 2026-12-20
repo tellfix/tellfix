@@ -49,7 +49,8 @@ const PAGE = 100;
 const MAX_PAGES = 20;
 
 export function monday(options: MondayCatalogOptions): MondayCatalog {
-  const run = (query: string, variables?: Record<string, unknown>) => mondayData({ query, ...(variables && { variables }), ...options });
+  const run = (query: string, variables?: Record<string, unknown>) =>
+    mondayData({ query, ...(variables && { variables }), ...options });
   const unexpected = (what: string) => new MondayApiError(502, `Monday.com returned an unexpected ${what}`);
   return {
     async me() {
@@ -105,16 +106,23 @@ export function monday(options: MondayCatalogOptions): MondayCatalog {
       const data = await run(
         "mutation ($board: ID!, $url: String!, $config: JSON) { create_webhook(board_id: $board, url: $url, event: change_status_column_value, config: $config) { id board_id } }",
         // Any change to this column, whatever the new label.
-        { board: hook.boardId, url: hook.url, config: JSON.stringify({ columnId: hook.columnId, columnValue: { $any$: true } }) },
+        {
+          board: hook.boardId,
+          url: hook.url,
+          config: JSON.stringify({ columnId: hook.columnId, columnValue: { $any$: true } }),
+        },
       );
       const id = isRecord(data.create_webhook) ? idOf(data.create_webhook.id) : undefined;
       if (!id) throw unexpected("webhook");
       return { id };
     },
     async webhooks(boardId) {
-      const data = await run("query ($board: ID!) { webhooks(board_id: $board, app_webhooks_only: true) { id event board_id } }", {
-        board: boardId,
-      });
+      const data = await run(
+        "query ($board: ID!) { webhooks(board_id: $board, app_webhooks_only: true) { id event board_id } }",
+        {
+          board: boardId,
+        },
+      );
       return arrayOf(data.webhooks).flatMap((w) => {
         const id = idOf(w.id);
         return id ? [{ id, event: str(w.event) ?? "", boardId: idOf(w.board_id) ?? boardId }] : [];

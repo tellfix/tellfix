@@ -93,7 +93,10 @@ describe("tellfix login", () => {
   it("names the machine as --name says, and logs in to --url", async () => {
     const io = fakeIo(server([approved]));
     expect(await run(["login", "--name", "ci box", "--url", "tellfix.example.com/"], io)).toBe(EXIT.ok);
-    expect(io.calls[0]).toMatchObject({ url: "https://tellfix.example.com/api/oauth/device", body: { client_name: "ci box" } });
+    expect(io.calls[0]).toMatchObject({
+      url: "https://tellfix.example.com/api/oauth/device",
+      body: { client_name: "ci box" },
+    });
     expect(saved(io)).toMatchObject({ current: "https://tellfix.example.com" });
   });
 
@@ -166,7 +169,9 @@ describe("tellfix login", () => {
   });
 
   it("says the server cannot be reached when it cannot", async () => {
-    const io = fakeIo(() => new TypeError("fetch failed", { cause: new Error("getaddrinfo ENOTFOUND app.tellfix.app") }));
+    const io = fakeIo(
+      () => new TypeError("fetch failed", { cause: new Error("getaddrinfo ENOTFOUND app.tellfix.app") }),
+    );
     expect(await run(["login"], io)).toBe(EXIT.failure);
     expect(io.stderr[0]).toBe(`error: Could not reach ${URL}: getaddrinfo ENOTFOUND app.tellfix.app`);
   });

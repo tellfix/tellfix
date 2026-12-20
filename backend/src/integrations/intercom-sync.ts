@@ -43,7 +43,10 @@ async function opened(deps: Deps, target: SyncTarget, { externalUrl }: SentItem)
     reportUnreadableToken(connection, err);
     return null;
   }
-  return { ref: { conversationId: parsed.conversationId, token, apiUrl: apiUrlOf(settings) }, config: destination.config };
+  return {
+    ref: { conversationId: parsed.conversationId, token, apiUrl: apiUrlOf(settings) },
+    config: destination.config,
+  };
 }
 
 /** A 401: the app was uninstalled. Marks the connection, unless it has been
