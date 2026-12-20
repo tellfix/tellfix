@@ -25,26 +25,32 @@ checks it against the release's SHA-256 checksums, and puts it in
 your PATH). Run it again to update. `TELLFIX_VERSION=0.3.0` installs a given
 version, and `TELLFIX_INSTALL_DIR` another folder.
 
-Each standalone release also publishes GitHub build provenance attestations for
-all platform `.gz` archives and `SHA256SUMS`. To verify provenance during
-installation with the GitHub CLI (`gh`), set `TELLFIX_VERIFY_ATTESTATION=1`:
+### Verify a standalone download
 
-```sh
-curl -fsSL https://tellfix.app/install.sh | TELLFIX_VERIFY_ATTESTATION=1 sh
-```
-
-On Windows, in PowerShell:
-
-```powershell
-$env:TELLFIX_VERIFY_ATTESTATION = "1"
-irm https://tellfix.app/install.ps1 | iex
-```
-
-You can also verify any downloaded archive or `SHA256SUMS` manually:
+The release workflow publishes GitHub build provenance attestations for new
+standalone archives and `SHA256SUMS`. Versions 0.5.0 and earlier have no
+attestations. To verify a download with the GitHub CLI before installing it,
+use the filename for your platform.
 
 ```sh
 gh attestation verify tellfix-linux-x64.gz --repo tellfix/tellfix
 gh attestation verify SHA256SUMS --repo tellfix/tellfix
+```
+
+The installers in this directory can also require verification. They stop
+before installing if `gh` is missing or the archive fails verification,
+including when it has no attestation. Older hosted installers ignore this
+setting. Run the following from `packages/cli` in an updated checkout.
+
+```sh
+TELLFIX_VERIFY_ATTESTATION=1 sh install/install.sh
+```
+
+On Windows, use PowerShell.
+
+```powershell
+$env:TELLFIX_VERIFY_ATTESTATION = "1"
+./install/install.ps1
 ```
 
 ## Log in
