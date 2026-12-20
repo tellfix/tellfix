@@ -80,6 +80,9 @@ importers:
       '@tellfix/integrations':
         specifier: workspace:*
         version: link:../packages/integrations
+      '@tellfix/pricing':
+        specifier: workspace:*
+        version: link:../packages/pricing
       '@tellfix/server':
         specifier: workspace:*
         version: link:../packages/server
@@ -180,6 +183,9 @@ importers:
       '@tellfix/core':
         specifier: workspace:*
         version: link:../packages/core
+      '@tellfix/pricing':
+        specifier: workspace:*
+        version: link:../packages/pricing
       '@tellfix/replay':
         specifier: workspace:*
         version: link:../packages/replay
@@ -376,6 +382,22 @@ importers:
       '@tellfix/cli':
         specifier: workspace:*
         version: link:../cli
+      '@tellfix/shared':
+        specifier: workspace:*
+        version: link:../shared
+    devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 24.13.2
+      bun-types:
+        specifier: 'catalog:'
+        version: 1.4.5-canary.20261130T141318
+      typescript:
+        specifier: 'catalog:'
+        version: 7.0.2
+
+  packages/pricing:
+    dependencies:
       '@tellfix/shared':
         specifier: workspace:*
         version: link:../shared
