@@ -28,7 +28,7 @@ test("a report becomes a Zendesk ticket, and its status syncs both ways", async 
 
   await test.step("deny on Zendesk's screen", async () => {
     await page.goto(`/projects/${projectId}/settings?tab=destinations`);
-    await card.getByRole("button", { name: "Configure" }).click();
+    await page.getByRole("button", { name: "Zendesk", exact: true }).click();
     await grace.say("types the account's address and starts connecting, then denies on Zendesk's screen");
     await card.getByRole("textbox", { name: "Zendesk address" }).fill("https://acme.zendesk.com/agent");
     await card.getByRole("button", { name: "Connect Zendesk" }).click();
@@ -60,7 +60,6 @@ test("a report becomes a Zendesk ticket, and its status syncs both ways", async 
     await page.goto(`${FAKE_ZENDESK_URL}/admin/oauth`);
     await expect(page.locator("#hooks")).toHaveText("1 webhook. 1 trigger.");
     await page.goto(`/projects/${projectId}/settings?tab=destinations`);
-    await card.getByRole("button", { name: "Configure" }).click();
   });
 
   await test.step("send a test report", async () => {
@@ -145,7 +144,6 @@ test("a report becomes a Zendesk ticket, and its status syncs both ways", async 
     await sendReport(request, page, { projectKey, text: "Totals are rounded wrong", site: "hooli" });
     await expect(async () => {
       await page.goto(`/projects/${projectId}/settings?tab=destinations`);
-      await card.getByRole("button", { name: "Configure" }).click();
       await expect(card.getByText("Needs reconnecting")).toBeVisible({ timeout: 2000 });
     }).toPass({ timeout: 15_000 });
 

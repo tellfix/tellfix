@@ -32,7 +32,7 @@ test("a report becomes an Intercom conversation, and its status syncs both ways"
 
   await test.step("cancel on Intercom's screen", async () => {
     await page.goto(`/projects/${projectId}/settings?tab=destinations`);
-    await card.getByRole("button", { name: "Configure" }).click();
+    await page.getByRole("button", { name: "Intercom", exact: true }).click();
     await grace.say("starts installing Intercom, then cancels on Intercom's screen");
     await card.getByRole("button", { name: "Connect Intercom" }).click();
     await expect(page.getByRole("heading", { name: "Install Tellfix on Acme" })).toBeVisible();
@@ -139,7 +139,6 @@ test("a report becomes an Intercom conversation, and its status syncs both ways"
     await sendReport(request, page, { projectKey, text: "Totals are rounded wrong", site: "hooli" });
     await expect(async () => {
       await page.goto(`/projects/${projectId}/settings?tab=destinations`);
-      await card.getByRole("button", { name: "Configure" }).click();
       await expect(card.getByText("Needs reconnecting")).toBeVisible({ timeout: 2000 });
     }).toPass({ timeout: 15_000 });
 

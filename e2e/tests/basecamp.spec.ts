@@ -32,7 +32,7 @@ test("a report becomes a Basecamp to-do, and its status syncs both ways", async 
 
   await test.step("decline on Launchpad's screen", async () => {
     await page.goto(`/projects/${projectId}/settings?tab=destinations`);
-    await card.getByRole("button", { name: "Configure" }).click();
+    await page.getByRole("button", { name: "Basecamp", exact: true }).click();
     await mary.say("starts connecting Basecamp, then declines on its screen");
     await card.getByRole("button", { name: "Connect Basecamp" }).click();
     await expect(
@@ -70,7 +70,6 @@ test("a report becomes a Basecamp to-do, and its status syncs both ways", async 
     await mary.say("Basecamp has the webhook Tellfix added to the project");
     await expect(page.getByText("Webhooks: 1")).toBeVisible();
     await page.goto(`/projects/${projectId}/settings?tab=destinations`);
-    await card.getByRole("button", { name: "Configure" }).click();
   });
 
   await test.step("send a test report", async () => {
@@ -152,7 +151,6 @@ test("a report becomes a Basecamp to-do, and its status syncs both ways", async 
     await sendReport(request, page, { projectKey, text: "Totals are rounded wrong", site: "initech" });
     await expect(async () => {
       await page.goto(`/projects/${projectId}/settings?tab=destinations`);
-      await card.getByRole("button", { name: "Configure" }).click();
       await expect(card.getByText("Needs reconnecting")).toBeVisible({ timeout: 2000 });
     }).toPass({ timeout: 15_000 });
 

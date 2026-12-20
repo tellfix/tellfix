@@ -26,7 +26,7 @@ test("a report from the app is posted in the Slack channel the Customer picked",
 
   await test.step("cancel on Slack's screen", async () => {
     await page.goto(`/projects/${projectId}/settings?tab=destinations`);
-    await card.getByRole("button", { name: "Configure" }).click();
+    await page.getByRole("button", { name: "Slack", exact: true }).click();
     await ada.say("starts connecting Slack, then cancels on Slack's screen");
     await card.getByRole("button", { name: "Connect Slack" }).click();
     await expect(page.getByRole("heading", { name: /Tellfix is requesting permission/ })).toBeVisible();
@@ -118,7 +118,7 @@ test("a report from the app is posted in the Slack channel the Customer picked",
     await ada.say("back in Settings, Slack is no longer connected");
     await expect(async () => {
       await page.goto(`/projects/${projectId}/settings?tab=destinations`);
-      await card.getByRole("button", { name: "Configure" }).click();
+      await page.getByRole("button", { name: "Slack", exact: true }).click();
       await expect(card.getByRole("button", { name: "Connect Slack" })).toBeVisible({ timeout: 2000 });
     }).toPass({ timeout: 15_000 });
   });
