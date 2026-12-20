@@ -34,6 +34,7 @@ Run `tellfix whoami` first.
 
 ```sh
 tellfix project list                        # projects, with ids and report counts
+tellfix project create <name>               # create a project and print its key
 tellfix issue list                          # newest reports of the project
 tellfix issue list --status new,open --kind bug
 tellfix issue list --for-agent --status new # sent for an agent: take these first

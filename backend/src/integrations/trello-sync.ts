@@ -85,7 +85,7 @@ async function rejected(deps: Deps, conn: ConnectionRecord, credentials: SealedC
 }
 
 /** Where a card is, as far as its report cares. */
-export function sideOf(card: TrelloCardNow, config: TrelloDestinationConfig): TrackerSide {
+function sideOf(card: TrelloCardNow, config: TrelloDestinationConfig): TrackerSide {
   // Archived counts as finished too. It resolves the report rather than
   // closing it: a closed report needs a reason (won't fix, duplicate...),
   // which archiving doesn't give.
