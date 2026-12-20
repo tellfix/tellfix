@@ -2,6 +2,7 @@ import type { CapturedMetadata } from "@tellfix/shared";
 import { describe, expect, it } from "vitest";
 
 import {
+  actionLine,
   ago,
   componentText,
   consoleLine,
@@ -174,11 +175,43 @@ describe("timelines", () => {
     expect(timelineLines(trailTimeline(slow))).toContain("0:06  slow click on button#pay took 900 ms");
   });
 
+  it("formats user actions and interleaves them chronologically on the timeline", () => {
+    const page = "https://shop.test/checkout";
+    expect(actionLine({ at: T0, type: "click", target: "button#pay", label: "Pay now" }, page)).toBe(
+      'clicked "Pay now" (button#pay)',
+    );
+    expect(actionLine({ at: T0, type: "click", target: "div#card" }, page)).toBe("clicked div#card");
+    expect(actionLine({ at: T0, type: "input", target: "input#email", repeats: 3 }, page)).toBe(
+      "input on input#email (x3)",
+    );
+    expect(actionLine({ at: T0, type: "navigate", url: "https://shop.test/cart?step=1" }, page)).toBe(
+      "navigated to /cart?step=1",
+    );
+
+    const withActions = metadata({
+      ...trail,
+      actions: [
+        { at: T0 - 4_000, type: "navigate", url: "https://shop.test/checkout" },
+        { at: T0, type: "input", target: "input#email", repeats: 2 },
+        { at: T0 + 1_000, type: "click", target: "button#pay", label: "Pay" },
+      ],
+    });
+    expect(timelineLines(trailTimeline(withActions))).toEqual([
+      "0:00  GET /api/cart → 200 (40 ms)",
+      "0:01  navigated to /checkout",
+      "0:05  input on input#email (x2)",
+      '0:06  clicked "Pay" (button#pay)',
+      "0:07  console.error: cart is undefined",
+      "0:07  POST /api/pay → 500 (120 ms)",
+    ]);
+  });
+
   it("tells a report with a trail from an older one", () => {
     expect(hasTrail(metadata())).toBe(false);
     expect(hasTrail(metadata({ requests: [] }))).toBe(true);
-    // the console and requests turned off, slow interactions kept
+    // the console and requests turned off, slow interactions or actions kept
     expect(hasTrail(metadata({ slowInteractions: [] }))).toBe(true);
+    expect(hasTrail(metadata({ actions: [] }))).toBe(true);
   });
 
   it("lists on their own the console errors the trail doesn't hold", () => {

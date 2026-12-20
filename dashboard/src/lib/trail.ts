@@ -1,4 +1,4 @@
-import type { CapturedMetadata, ConsoleLevel } from "@tellfix/shared";
+import type { ActionType, CapturedMetadata, ConsoleLevel } from "@tellfix/shared";
 import {
   ago,
   duration,
@@ -118,9 +118,53 @@ export function slowInteractionRows(metadata: CapturedMetadata, reportedAt?: str
   });
 }
 
+export interface ActionRow {
+  /** Epoch milliseconds when the action happened. */
+  at: number;
+  type: ActionType;
+  /** `Click`, `Input`, `Navigate`. */
+  kind: string;
+  /** CSS path of the element (`click` or `input`). */
+  target?: string;
+  /** Safe non-PII label for a non-input interactive element (`click`). */
+  label?: string;
+  /** A path on the page's own origin, else the whole redacted address (`navigate`). */
+  address?: string;
+  /** The full redacted URL (`navigate`), for tooltip and search. */
+  url?: string;
+  /** How many times the same input repeated in a row; 1 for once. */
+  repeats: number;
+  /** `12 s before`, said against `reportedAt`; absent without it. */
+  before?: string;
+}
+
+/** User actions (clicks, form inputs, SPA route navigations), oldest first. */
+export function actionRows(metadata: CapturedMetadata, reportedAt?: string): ActionRow[] {
+  const reported = reportedAt ? Date.parse(reportedAt) : Number.NaN;
+  return (metadata.actions ?? []).map((action) => {
+    const before = Number.isNaN(reported) ? undefined : ago(reported - action.at);
+    const kind = action.type === "click" ? "Click" : action.type === "input" ? "Input" : "Navigate";
+    return {
+      at: action.at,
+      type: action.type,
+      kind,
+      ...(action.target && { target: action.target }),
+      ...(action.label && { label: action.label }),
+      ...(action.url && { address: requestAddress(action.url, metadata.url), url: action.url }),
+      repeats: action.repeats ?? 1,
+      ...(before && { before: `${before} before` }),
+    };
+  });
+}
+
 /** When each timed trail entry happened (epoch ms), in order. */
 export function trailTimes(metadata: CapturedMetadata): number[] {
-  return [...(metadata.console ?? []), ...(metadata.requests ?? []), ...(metadata.slowInteractions ?? [])]
+  return [
+    ...(metadata.console ?? []),
+    ...(metadata.requests ?? []),
+    ...(metadata.slowInteractions ?? []),
+    ...(metadata.actions ?? []),
+  ]
     .map((entry) => entry.at)
     .sort((x, y) => x - y);
 }

@@ -1,4 +1,11 @@
-import type { CapturedMetadata, ComponentInfo, ConsoleEntry, RequestEntry, SlowInteraction } from "@tellfix/shared";
+import type {
+  ActionEntry,
+  CapturedMetadata,
+  ComponentInfo,
+  ConsoleEntry,
+  RequestEntry,
+  SlowInteraction,
+} from "@tellfix/shared";
 
 import { oneLine } from "./format.ts";
 import type { Step } from "./steps.ts";
@@ -89,6 +96,25 @@ export function interactionName(type: SlowInteraction["type"]): string {
   return type === "keypress" ? "key press" : "click";
 }
 
+/** `clicked "Pay" (button#pay)`, `input on input#email (x3)`, or
+ *  `navigated to /checkout`, on one line. */
+export function actionLine(entry: ActionEntry, pageUrl: string): string {
+  if (entry.type === "navigate") {
+    return entry.url ? `navigated to ${requestAddress(entry.url, pageUrl)}` : "navigated";
+  }
+  if (entry.type === "input") {
+    const repeats = entry.repeats && entry.repeats > 1 ? ` (x${entry.repeats})` : "";
+    const on = entry.target ? ` on ${oneLine(entry.target, CONSOLE_LINE_MAX)}` : "";
+    return `input${on}${repeats}`;
+  }
+  const label = entry.label ? `"${oneLine(entry.label, CONSOLE_LINE_MAX)}"` : undefined;
+  const target = entry.target ? oneLine(entry.target, CONSOLE_LINE_MAX) : undefined;
+  if (label && target) return `clicked ${label} (${target})`;
+  if (label) return `clicked ${label}`;
+  if (target) return `clicked ${target}`;
+  return "clicked";
+}
+
 /** `12 s`, `3 min`, `2 h`; undefined for a time after the report, which only
  *  a clock out of step can give. Rounded before the unit is picked, so 59.6 s
  *  reads `1 min`, not `60 s`. */
@@ -105,7 +131,12 @@ export function ago(ms: number): string | undefined {
  *  reports have only `consoleErrors`. Slow interactions count: a host can
  *  turn the console and requests off and still keep them. */
 export function hasTrail(metadata: CapturedMetadata): boolean {
-  return metadata.console !== undefined || metadata.requests !== undefined || metadata.slowInteractions !== undefined;
+  return (
+    metadata.console !== undefined ||
+    metadata.requests !== undefined ||
+    metadata.slowInteractions !== undefined ||
+    metadata.actions !== undefined
+  );
 }
 
 /** Where core's trail cuts a console line: a longer error kept whole in
@@ -129,6 +160,7 @@ function trailSteps(metadata: CapturedMetadata): Step[] {
     ...(metadata.console ?? []).map((entry) => ({ at: entry.at, text: consoleLine(entry) })),
     ...(metadata.requests ?? []).map((request) => ({ at: request.at, text: requestLine(request, metadata.url) })),
     ...(metadata.slowInteractions ?? []).map((slow) => ({ at: slow.at, text: `slow ${slowInteractionLine(slow)}` })),
+    ...(metadata.actions ?? []).map((action) => ({ at: action.at, text: actionLine(action, metadata.url) })),
   ].sort((a, b) => a.at - b.at);
 }
 

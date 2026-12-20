@@ -1,6 +1,8 @@
-import type { ConsoleEntry, ConsoleLevel, RequestEntry } from "@tellfix/shared";
+import type { ActionEntry, ConsoleEntry, ConsoleLevel, RequestEntry } from "@tellfix/shared";
+import { textHidden } from "./comment.ts";
 import { earlyErrors } from "./early.ts";
 import { BODY_SCAN_MAX, redactBody, redactHeaders, redactUrl } from "./redact.ts";
+import { cssPath, ownUi } from "./selector.ts";
 import { stringify } from "./stringify.ts";
 
 // The page's recent past, for a bug report: console messages and the requests
@@ -19,6 +21,11 @@ export const TRAIL_MAX = 50;
 /** The longest a console message or an address is kept. */
 export const TEXT_MAX = 2_000;
 const URL_MAX = 500;
+const ACTION_TARGET_MAX = 500;
+const ACTION_LABEL_MAX = 80;
+/** Back-to-back identical navigations within this window (ms) collapse into one
+ *  (e.g. a hash click firing both `popstate` and `hashchange`). */
+const NAV_DEDUP_WINDOW = 100;
 /** Default and maximum per-request body character cap for opt-in payload capture. */
 const DEFAULT_MAX_BODY_BYTES = 4_096;
 const MAX_BODY_BYTES_CAP = 8_192;
@@ -529,6 +536,194 @@ function onRequest(listen: RequestListener, payload: RequestPayloadConfig): () =
   };
 }
 
+// --- actions -----------------------------------------------------------------
+
+type ActionListener = (entry: ActionEntry) => void;
+
+const INTERACTIVE = 'button, a, summary, [role="button"], [role="link"], [role="tab"], [role="menuitem"]';
+const FORM_FIELD = "input, textarea, select, [contenteditable]";
+
+const actionListeners = new Set<ActionListener>();
+let actionUnpatch: (() => void) | null = null;
+
+function emitAction(entry: ActionEntry): void {
+  for (const listen of actionListeners) listen(entry);
+}
+
+function isOwnEvent(e: Event, el: Element): boolean {
+  if (ownUi(el)) return true;
+  if (typeof e.composedPath === "function") {
+    for (const node of e.composedPath()) {
+      if (node instanceof Element && ownUi(node)) return true;
+    }
+  }
+  return false;
+}
+
+function squashWhitespace(text: string): string {
+  return text.replace(/\s+/g, " ").trim();
+}
+
+function visibleText(el: Element, max: number): string {
+  let text = "";
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node && text.length <= max; node = walker.nextNode()) {
+    const parent = node.parentElement;
+    if (parent && !textHidden(parent)) text = squashWhitespace(`${text} ${node.textContent ?? ""}`);
+  }
+  return text;
+}
+
+/** Optional safe non-PII label for a non-input interactive element. Never reads
+ *  form fields, contenteditable elements, or `.rr-mask`/`.rr-block` subtrees. */
+function actionLabel(interactive: Element): string | undefined {
+  if (textHidden(interactive)) return undefined;
+  const raw =
+    squashWhitespace(interactive.getAttribute("aria-label") ?? "") ||
+    squashWhitespace(interactive.getAttribute("title") ?? "") ||
+    visibleText(interactive, ACTION_LABEL_MAX);
+  return raw ? cut(raw, ACTION_LABEL_MAX) : undefined;
+}
+
+function isFormField(el: Element): boolean {
+  if (el.matches(FORM_FIELD)) return true;
+  return (el as HTMLElement).isContentEditable === true;
+}
+
+function patchActions(): () => void {
+  const undo: (() => void)[] = [];
+
+  const onClick = (e: Event) => {
+    try {
+      const el = e.target instanceof Element ? e.target : null;
+      if (!el || isOwnEvent(e, el)) return;
+      const interactive = el.closest(INTERACTIVE);
+      const subject = interactive ?? el;
+      const target = cssPath(subject);
+      const label = interactive ? actionLabel(interactive) : undefined;
+      emitAction({
+        at: Date.now(),
+        type: "click",
+        ...(target && { target: cut(target, ACTION_TARGET_MAX) }),
+        ...(label && { label }),
+      });
+    } catch {
+      // swallow internal capture errors so host page behavior is never affected
+    }
+  };
+
+  const onInput = (e: Event) => {
+    try {
+      const el = e.target instanceof Element ? e.target : null;
+      if (!el || isOwnEvent(e, el) || !isFormField(el)) return;
+      const target = cssPath(el);
+      emitAction({
+        at: Date.now(),
+        type: "input",
+        ...(target && { target: cut(target, ACTION_TARGET_MAX) }),
+      });
+    } catch {
+      // swallow internal capture errors so host page behavior is never affected
+    }
+  };
+
+  const emitNavigation = () => {
+    const url = cut(redactUrl(location.href), URL_MAX);
+    emitAction({ at: Date.now(), type: "navigate", url });
+  };
+
+  const onNavigate = () => {
+    try {
+      emitNavigation();
+    } catch {
+      // swallow internal capture errors
+    }
+  };
+
+  if (typeof document !== "undefined") {
+    const opts: AddEventListenerOptions = { capture: true, passive: true };
+    document.addEventListener("click", onClick, opts);
+    document.addEventListener("input", onInput, opts);
+    document.addEventListener("change", onInput, opts);
+    undo.push(() => {
+      document.removeEventListener("click", onClick, opts);
+      document.removeEventListener("input", onInput, opts);
+      document.removeEventListener("change", onInput, opts);
+    });
+  }
+
+  if (typeof window !== "undefined") {
+    window.addEventListener("popstate", onNavigate);
+    window.addEventListener("hashchange", onNavigate);
+    undo.push(() => {
+      window.removeEventListener("popstate", onNavigate);
+      window.removeEventListener("hashchange", onNavigate);
+    });
+  }
+
+  if (typeof history !== "undefined") {
+    if (typeof history.pushState === "function") {
+      const origPush = history.pushState;
+      const patchedPush: History["pushState"] = function (this: History, ...args) {
+        const result = origPush.apply(this, args);
+        try {
+          emitNavigation();
+        } catch {
+          // swallow internal capture errors
+        }
+        return result;
+      };
+      try {
+        history.pushState = patchedPush;
+        undo.push(() => {
+          if (history.pushState === patchedPush) history.pushState = origPush;
+        });
+      } catch {
+        // host froze history
+      }
+    }
+    if (typeof history.replaceState === "function") {
+      const origReplace = history.replaceState;
+      const patchedReplace: History["replaceState"] = function (this: History, ...args) {
+        const result = origReplace.apply(this, args);
+        try {
+          // A replaceState without a URL argument only updates history.state, not the route.
+          if (args[2] !== undefined && args[2] !== null) emitNavigation();
+        } catch {
+          // swallow internal capture errors
+        }
+        return result;
+      };
+      try {
+        history.replaceState = patchedReplace;
+        undo.push(() => {
+          if (history.replaceState === patchedReplace) history.replaceState = origReplace;
+        });
+      } catch {
+        // host froze history
+      }
+    }
+  }
+
+  return () => {
+    for (const step of undo) step();
+  };
+}
+
+/** Hear clicks, form inputs/changes, and SPA route navigations. Listeners and
+ *  history wrappers are installed once, however many trails listen, and
+ *  restored when the last of them unsubscribes. */
+function onAction(listen: ActionListener): () => void {
+  actionListeners.add(listen);
+  actionUnpatch ??= patchActions();
+  return () => {
+    actionListeners.delete(listen);
+    if (actionListeners.size > 0) return;
+    actionUnpatch?.();
+    actionUnpatch = null;
+  };
+}
+
 // --- the trail -----------------------------------------------------------------
 
 export interface TrailOptions {
@@ -539,6 +734,9 @@ export interface TrailOptions {
   /** Keep the requests the page makes (method, address, status, time).
    *  Default true. */
   network?: boolean;
+  /** Keep recent user actions (clicks, form inputs, SPA route navigations).
+   *  Default true. Never captures typed input values. */
+  actions?: boolean;
   /** Requests to leave out: an address containing the string, or matching
    *  the pattern. */
   ignore?: readonly (string | RegExp)[];
@@ -568,6 +766,8 @@ export interface TrailSnapshot {
   console?: ConsoleEntry[];
   /** Absent when requests are turned off. */
   requests?: RequestEntry[];
+  /** Absent when user actions are turned off. */
+  actions?: ActionEntry[];
 }
 
 /** The page's recent console messages and requests, kept from the moment
@@ -629,6 +829,7 @@ function fitPayloads(requests: RequestEntry[]): RequestEntry[] {
 export function captureTrail({
   console: levels = "warn",
   network = true,
+  actions = true,
   ignore = [],
   capturePayloads = false,
   maxBodyBytes = DEFAULT_MAX_BODY_BYTES,
@@ -636,6 +837,7 @@ export function captureTrail({
 }: TrailOptions = {}): Trail {
   const messages: ConsoleEntry[] = [];
   const requests: RequestEntry[] = [];
+  const actionEntries: ActionEntry[] = [];
   const stops: (() => void)[] = [];
 
   if (levels) {
@@ -687,15 +889,47 @@ export function captureTrail({
     );
   }
 
+  if (actions) {
+    stops.push(
+      onAction((entry) => {
+        const last = actionEntries.at(-1);
+        // Rapid repeated input/change events on the same target within a second:
+        // one entry that counts, not fifty copies.
+        if (
+          entry.type === "input" &&
+          last?.type === "input" &&
+          last.target === entry.target &&
+          entry.at - last.at <= REPEAT_WINDOW
+        ) {
+          last.repeats = (last.repeats ?? 1) + 1;
+          return;
+        }
+        // A hash click can fire both popstate and hashchange for the same URL.
+        if (
+          entry.type === "navigate" &&
+          last?.type === "navigate" &&
+          last.url === entry.url &&
+          entry.at - last.at <= NAV_DEDUP_WINDOW
+        ) {
+          return;
+        }
+        actionEntries.push(entry);
+        if (actionEntries.length > TRAIL_MAX) actionEntries.shift();
+      }),
+    );
+  }
+
   const hold = (until = Date.now()) => {
-    // Console lines are copied now: a later repeat isn't part of what was
-    // held. Requests are kept by reference, so a status that arrives later
-    // still lands; their copies are made when the snapshot is read.
+    // Console lines and actions are copied now: a later repeat isn't part of
+    // what was held. Requests are kept by reference, so a status that arrives
+    // later still lands; their copies are made when the snapshot is read.
     const logged = levels ? messages.filter((m) => m.at <= until).map((m) => ({ ...m })) : undefined;
     const made = network ? requests.filter((r) => r.at <= until) : undefined;
+    const did = actions ? actionEntries.filter((a) => a.at <= until).map((a) => ({ ...a })) : undefined;
     return (): TrailSnapshot => ({
       ...(logged && { console: logged.map((m) => ({ ...m })) }),
       ...(made && { requests: fitPayloads(made.map(cloneRequest)) }),
+      ...(did && { actions: did.map((a) => ({ ...a })) }),
     });
   };
 

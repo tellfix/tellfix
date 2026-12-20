@@ -68,6 +68,26 @@ export interface RequestEntry {
   responseBody?: string;
 }
 
+/** A kind of user action the trail records. */
+export type ActionType = "click" | "input" | "navigate";
+
+/** One user action the page saw: a click, a form input/change, or an SPA route
+ *  navigation. Never carries typed input values. */
+export interface ActionEntry {
+  /** Epoch milliseconds, the clock rrweb's events and the rest of the trail use. */
+  at: number;
+  type: ActionType;
+  /** CSS path of the element (`click` or `input`), when the element could be named. */
+  target?: string;
+  /** Safe non-PII label for a non-input interactive element (`click`). */
+  label?: string;
+  /** Redacted destination URL (`navigate`). */
+  url?: string;
+  /** How many times the same input repeated in a row within a short window,
+   *  when more than once. */
+  repeats?: number;
+}
+
 /** One interaction (a click or tap, or a key press) the page was slow to
  *  answer: from the input to the next frame painted, its worst moment. */
 export interface SlowInteraction {
@@ -190,6 +210,9 @@ export interface CapturedMetadata {
   /** Recent requests the page made, oldest first. Absent from widgets older
    *  than it, and when the host turned it off. */
   requests?: RequestEntry[];
+  /** Recent user actions (clicks, form inputs, SPA route navigations), oldest
+   *  first. Absent from widgets older than it, and when the host turned it off. */
+  actions?: ActionEntry[];
   /** Recent interactions the page took 200 ms or more to answer, oldest
    *  first. Absent from widgets older than it, from browsers that can't time
    *  them (Safari), and when the host turned it off. */

@@ -130,6 +130,20 @@ export const slowInteractionSchema = z.object({
   ms: z.number().min(0),
 });
 
+/** Caps on user action breadcrumbs. The widget keeps 50 and cuts targets at
+ *  500 characters, labels at 80, and URLs at 500. Like `slowInteractions`,
+ *  more is cut to fit, never a reason to refuse the report. */
+export const ACTION_LIMITS = { entries: 100, target: 1_000, label: 200, url: 2_000 } as const;
+
+export const actionEntrySchema = z.object({
+  at: z.number(),
+  type: z.enum(["click", "input", "navigate"]),
+  target: clipped(ACTION_LIMITS.target).optional(),
+  label: clipped(ACTION_LIMITS.label).optional(),
+  url: clipped(ACTION_LIMITS.url).optional(),
+  repeats: z.number().int().positive().optional(),
+});
+
 /** Caps on what a native SDK says about the app, device and SDK. */
 export const APP_LIMITS = { id: 255, name: 100, version: 50, model: 100, osName: 30, sdkName: 50 } as const;
 
@@ -195,6 +209,11 @@ export const metadataSchema = z.object({
   consoleErrors: z.array(clipped(TRAIL_LIMITS.text)).transform((errors) => errors.slice(-TRAIL_LIMITS.entries)),
   console: z.array(consoleEntrySchema).max(TRAIL_LIMITS.entries).optional(),
   requests: z.array(requestEntrySchema).max(TRAIL_LIMITS.entries).optional(),
+  // The newest are kept, as with the console errors and slow interactions.
+  actions: z
+    .array(actionEntrySchema)
+    .transform((actions) => actions.slice(-ACTION_LIMITS.entries))
+    .optional(),
   // The newest are kept, as with the console errors.
   slowInteractions: z
     .array(slowInteractionSchema)

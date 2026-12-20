@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { captureMetadata } from "./metadata.ts";
 import { captureTrail, cut, PAYLOAD_BUDGET_BYTES, TRAIL_MAX, untracked, type Trail } from "./trail.ts";
 
 const live: Trail[] = [];
@@ -50,7 +51,7 @@ describe("console", () => {
 
   it("keeps none when told not to, and leaves the console alone", () => {
     const warn = console.warn;
-    const trail = start({ network: false, console: false });
+    const trail = start({ network: false, console: false, actions: false });
     expect(console.warn).toBe(warn);
     console.warn("x");
     // left out, not empty: "none kept" mustn't read as "none logged"
@@ -308,7 +309,7 @@ describe("requests", () => {
   });
 
   it("leaves requests out, rather than empty, when they're turned off", () => {
-    const trail = start({ console: "warn", network: false });
+    const trail = start({ console: "warn", network: false, actions: false });
     expect(trail.snapshot()).toEqual({ console: [] });
   });
 
@@ -619,5 +620,222 @@ describe("capturePayloads", () => {
     expect(requests.at(-1)?.responseBody).toBe(big);
     // every request is still listed
     expect(requests.every((r) => r.status !== undefined)).toBe(true);
+  });
+});
+
+describe("actions", () => {
+  const acted = (trail: Trail, until?: number) => trail.snapshot(until).actions ?? [];
+
+  afterEach(() => {
+    document.body.innerHTML = "";
+    history.replaceState(null, "", "/");
+  });
+
+  it("captures clicks with CSS selector and safe non-PII label on interactive elements", () => {
+    const trail = start({ console: false, network: false });
+    const btn = document.createElement("button");
+    btn.id = "checkout-btn";
+    btn.innerHTML = "<span>Place Order</span>";
+    const maskedBtn = document.createElement("button");
+    maskedBtn.id = "secret-btn";
+    maskedBtn.className = "rr-mask";
+    maskedBtn.textContent = "Card 4242";
+    const card = document.createElement("div");
+    card.id = "promo-card";
+    card.textContent = "Private user note";
+    document.body.append(btn, maskedBtn, card);
+
+    btn.querySelector("span")?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    maskedBtn.click();
+    card.click();
+
+    expect(acted(trail).map(({ type, target, label }) => ({ type, target, label }))).toEqual([
+      { type: "click", target: "button#checkout-btn", label: "Place Order" },
+      { type: "click", target: "button#secret-btn", label: undefined },
+      { type: "click", target: "div#promo-card", label: undefined },
+    ]);
+    expect(JSON.stringify(acted(trail))).not.toContain("Card 4242");
+    expect(JSON.stringify(acted(trail))).not.toContain("Private user note");
+  });
+
+  it("captures form input and change events without ever recording typed values, and coalesces rapid repeats", () => {
+    const trail = start({ console: false, network: false });
+    const now = vi.spyOn(Date, "now");
+
+    const email = document.createElement("input");
+    email.id = "email";
+    email.type = "email";
+    email.value = "alice@example.com";
+
+    const password = document.createElement("input");
+    password.id = "pwd";
+    password.type = "password";
+    password.value = "hunter2-secret";
+
+    const notes = document.createElement("textarea");
+    notes.id = "notes";
+    notes.value = "Confidential medical details";
+
+    document.body.append(email, password, notes);
+
+    // Rapid typing + blur change on the same input within 1s collapses into one entry
+    for (const at of [1_000, 1_200, 1_500]) {
+      now.mockReturnValue(at);
+      email.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    now.mockReturnValue(1_700);
+    email.dispatchEvent(new Event("change", { bubbles: true }));
+
+    // Typing again after > 1s creates a new entry
+    now.mockReturnValue(3_500);
+    email.dispatchEvent(new Event("input", { bubbles: true }));
+
+    now.mockReturnValue(4_000);
+    password.dispatchEvent(new Event("input", { bubbles: true }));
+
+    now.mockReturnValue(5_000);
+    notes.dispatchEvent(new Event("input", { bubbles: true }));
+
+    expect(acted(trail)).toEqual([
+      { at: 1_000, type: "input", target: "input#email", repeats: 4 },
+      { at: 3_500, type: "input", target: "input#email" },
+      { at: 4_000, type: "input", target: "input#pwd" },
+      { at: 5_000, type: "input", target: "textarea#notes" },
+    ]);
+    const serialized = JSON.stringify(acted(trail));
+    expect(serialized).not.toContain("alice@example.com");
+    expect(serialized).not.toContain("hunter2-secret");
+    expect(serialized).not.toContain("Confidential");
+  });
+
+  it("captures SPA navigations via pushState, replaceState, popstate, and hashchange with redacted URLs", () => {
+    const trail = start({ console: false, network: false });
+    const now = vi.spyOn(Date, "now");
+
+    now.mockReturnValue(1_000);
+    history.pushState({ step: 1 }, "", "/checkout?token=secret123&step=1");
+
+    // State-only replaceState (no URL) is not a navigation
+    now.mockReturnValue(1_500);
+    history.replaceState({ step: 1, dirty: true }, "");
+
+    now.mockReturnValue(2_000);
+    history.replaceState({ step: 2 }, "", "/checkout?api_key=abc&step=2");
+
+    now.mockReturnValue(3_000);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+
+    // Hash click firing both popstate and hashchange within 100ms deduplicates
+    now.mockReturnValue(4_000);
+    history.pushState(null, "", "/checkout#summary");
+    now.mockReturnValue(4_010);
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+
+    expect(acted(trail)).toEqual([
+      { at: 1_000, type: "navigate", url: `${location.origin}/checkout?token=redacted&step=1` },
+      { at: 2_000, type: "navigate", url: `${location.origin}/checkout?api_key=redacted&step=2` },
+      { at: 3_000, type: "navigate", url: `${location.origin}/checkout?api_key=redacted&step=2` },
+      { at: 4_000, type: "navigate", url: `${location.origin}/checkout#summary` },
+    ]);
+    expect(JSON.stringify(acted(trail))).not.toContain("secret123");
+    expect(JSON.stringify(acted(trail))).not.toContain("abc");
+  });
+
+  it("excludes clicks and inputs inside Tellfix shadow DOM and own UI controls", () => {
+    const trail = start({ console: false, network: false });
+
+    const host = document.createElement("div");
+    host.setAttribute("data-tellfix-host", "");
+    const shadow = host.attachShadow({ mode: "open" });
+    const shadowBtn = document.createElement("button");
+    shadowBtn.textContent = "Submit feedback";
+    const shadowInput = document.createElement("input");
+    shadow.append(shadowBtn, shadowInput);
+
+    const trigger = document.createElement("button");
+    trigger.setAttribute("data-tellfix", "");
+    trigger.textContent = "Report bug";
+
+    const pageBtn = document.createElement("button");
+    pageBtn.id = "real-btn";
+    pageBtn.textContent = "Save";
+
+    document.body.append(host, trigger, pageBtn);
+
+    shadowBtn.dispatchEvent(new MouseEvent("click", { bubbles: true, composed: true }));
+    shadowInput.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+    trigger.click();
+    pageBtn.click();
+
+    expect(acted(trail).map(({ type, target, label }) => ({ type, target, label }))).toEqual([
+      { type: "click", target: "button#real-btn", label: "Save" },
+    ]);
+  });
+
+  it("caps the action ring buffer at TRAIL_MAX and supports hold(until)", () => {
+    const trail = start({ console: false, network: false });
+    const now = vi.spyOn(Date, "now");
+    const btn = document.createElement("button");
+    btn.id = "step";
+    document.body.append(btn);
+
+    for (let i = 0; i < TRAIL_MAX + 5; i++) {
+      now.mockReturnValue((i + 1) * 1_000);
+      btn.id = `step-${i}`;
+      btn.click();
+    }
+
+    const kept = acted(trail);
+    expect(kept).toHaveLength(TRAIL_MAX);
+    expect(kept[0]?.target).toBe("button#step-5");
+    expect(kept.at(-1)?.target).toBe(`button#step-${TRAIL_MAX + 4}`);
+
+    const held = trail.hold(10_000);
+    now.mockReturnValue(999_000);
+    btn.id = "after-hold";
+    btn.click();
+    expect(held().actions?.every((a) => a.at <= 10_000)).toBe(true);
+    expect(held().actions?.some((a) => a.target === "button#after-hold")).toBe(false);
+  });
+
+  it("attaches no DOM or history listeners and omits actions when actions: false", () => {
+    const origPush = history.pushState;
+    const origReplace = history.replaceState;
+    const docListen = vi.spyOn(document, "addEventListener");
+    const winListen = vi.spyOn(window, "addEventListener");
+
+    const trail = start({ console: false, network: false, actions: false });
+    expect(history.pushState).toBe(origPush);
+    expect(history.replaceState).toBe(origReplace);
+    expect(docListen).not.toHaveBeenCalled();
+    expect(winListen).not.toHaveBeenCalled();
+
+    const btn = document.createElement("button");
+    btn.id = "ignored";
+    document.body.append(btn);
+    btn.click();
+    history.pushState({}, "", "/ignored");
+
+    expect(trail.snapshot()).toEqual({});
+    expect(captureMetadata({ trail: trail.snapshot() })).not.toHaveProperty("actions");
+  });
+
+  it("restores history methods once the last trail stops and forwards actions in captureMetadata", () => {
+    const origPush = history.pushState;
+    const origReplace = history.replaceState;
+    const a = captureTrail({ console: false, network: false });
+    const b = captureTrail({ console: false, network: false });
+
+    expect(history.pushState).not.toBe(origPush);
+    history.pushState({}, "", "/cart");
+
+    const meta = captureMetadata({ trail: a.snapshot() });
+    expect(meta.actions).toMatchObject([{ type: "navigate", url: `${location.origin}/cart` }]);
+
+    a.stop();
+    expect(history.pushState).not.toBe(origPush);
+    b.stop();
+    expect(history.pushState).toBe(origPush);
+    expect(history.replaceState).toBe(origReplace);
   });
 });
