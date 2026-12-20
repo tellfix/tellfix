@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { parseReportsParams, priorityFilterLabel, updateReportsParams } from "./reports-params";
+import { parseHide, parseReportsParams, priorityFilterLabel, updateReportsParams } from "./reports-params";
 
 describe("reports-params", () => {
   it("parses valid URL params and ignores unknown tokens", () => {
@@ -58,5 +58,11 @@ describe("reports-params", () => {
     expect(priorityFilterLabel(new Set(["urgent"]))).toBe("Priority: Urgent");
     expect(priorityFilterLabel(new Set(["high", "urgent"]))).toBe("Priority: Urgent, High");
     expect(priorityFilterLabel(new Set(["urgent", "high", "low"]))).toBe("Priority: 3 selected");
+  });
+
+  it("drops stale or unknown project IDs when parseHide receives validIds", () => {
+    const valid = new Set(["p1", "p2"]);
+    expect([...parseHide("p1,stale,p2, ", valid)]).toEqual(["p1", "p2"]);
+    expect([...parseHide("stale_only", valid)]).toEqual([]);
   });
 });
