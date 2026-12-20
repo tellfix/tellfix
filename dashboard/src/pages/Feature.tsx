@@ -5,6 +5,7 @@ import type { Feature, FeatureDetail, Issue } from "@tellfix/shared";
 
 import { Eyebrow } from "../components/Eyebrow";
 import { Button } from "../components/ui/button";
+import { FormField } from "../components/ui/form-field";
 import { LoadError } from "../components/ui/load-error";
 import { Select } from "../components/ui/select";
 import { Loading } from "../components/ui/loading";
@@ -219,16 +220,18 @@ function FeatureView({
         {error && <p className="mt-4 text-sm text-error">{error}</p>}
 
         <section className="mt-6">
-          <Eyebrow as="h2" className="block px-1 pb-2">
-            Description
-          </Eyebrow>
-          <textarea
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            maxLength={5000}
-            placeholder="What it does and why, in your words. One day your users will read this."
-            className="h-28 w-full resize-y rounded-lg border border-default bg-elevated p-3 text-sm text-default forced-focus-ring placeholder:text-muted focus:border-interactive"
-          />
+          <FormField label="Description" labelClassName="block px-1 pb-2 text-xs text-muted">
+            {(control) => (
+              <textarea
+                {...control}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                maxLength={5000}
+                placeholder="What it does and why, in your words. One day your users will read this."
+                className="h-28 w-full resize-y rounded-lg border border-default bg-elevated p-3 text-sm text-default forced-focus-ring placeholder:text-muted focus:border-interactive aria-invalid:border-error"
+              />
+            )}
+          </FormField>
           {descriptionDirty && (
             <div className="mt-2 flex gap-2">
               <Button

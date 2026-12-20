@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, Link2 } from "lucide-react";
+import { Check, ExternalLink, Link2 } from "lucide-react";
 import type { IssueShare } from "@tellfix/shared";
 
 import { api, isAuthRedirect } from "../lib/api";
+import { cachedShareUrl, rememberShare } from "../lib/ai-handoff";
 import { useFlash } from "../lib/flash";
 import { Button } from "./ui/button";
 import { Select } from "./ui/select";
@@ -15,10 +16,6 @@ const EXPIRY_OPTIONS = [
 ] as const;
 
 const DEFAULT_EXPIRY = "30";
-
-/** Remember URLs minted in this browser session per issue so reopening the
- *  popover keeps the link copyable without ever storing the token on disk. */
-const sessionUrls = new Map<string, string>();
 
 function expiryToDays(value: string): number | null {
   if (value === "never") return null;
@@ -44,7 +41,7 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
   const [open, setOpen] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [share, setShare] = useState<IssueShare | null>(null);
-  const [url, setUrl] = useState<string | null>(() => sessionUrls.get(issueId) ?? null);
+  const [url, setUrl] = useState<string | null>(() => cachedShareUrl(issueId));
   const [includeReporter, setIncludeReporter] = useState(false);
   const [expiry, setExpiry] = useState<string>(DEFAULT_EXPIRY);
   const [busy, setBusy] = useState(false);
@@ -52,7 +49,6 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
   const [copied, flashCopied] = useFlash(1500);
 
   const containerRef = useRef<HTMLDivElement>(null);
-
   // Load the share's state each time the popover opens: a teammate may have
   // revoked or replaced the link, or it may have expired, since last time.
   useEffect(() => {
@@ -65,19 +61,14 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
         setError(null);
         setShare(current);
         setLoaded(true);
-        if (current) {
-          setIncludeReporter(current.includeReporter);
-          setExpiry(expiryOptionFor(current));
-          setUrl(sessionUrls.get(issueId) ?? null);
-        } else {
-          sessionUrls.delete(issueId);
-          setUrl(null);
-        }
+        setUrl(rememberShare(issueId, current));
+        setIncludeReporter(current?.includeReporter ?? false);
+        setExpiry(current ? expiryOptionFor(current) : DEFAULT_EXPIRY);
       })
       .catch((err: Error) => {
         if (!cancelled && !isAuthRedirect(err)) {
           setError(err.message);
-          setLoaded(true);
+          setLoaded(false);
         }
       });
     return () => {
@@ -106,9 +97,19 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
     };
   }, [open]);
 
-  function copyUrl(link: string) {
-    if (navigator.clipboard?.writeText) {
-      void navigator.clipboard.writeText(link).then(flashCopied);
+  async function copyUrl() {
+    const link = cachedShareUrl(issueId);
+    if (!link) {
+      setUrl(null);
+      setError("This link is no longer available. Create a new link to share this report.");
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(link);
+      setError(null);
+      flashCopied();
+    } catch {
+      setError("Couldn't copy to the clipboard. Select and copy the link manually.");
     }
   }
 
@@ -121,10 +122,9 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
         expiresInDays: expiryToDays(expiry),
       });
       setShare(created);
-      setUrl(created.url);
-      sessionUrls.set(issueId, created.url);
+      setUrl(rememberShare(issueId, created));
       setLoaded(true);
-      copyUrl(created.url);
+      void copyUrl();
     } catch (err) {
       if (!isAuthRedirect(err)) setError((err as Error).message);
     } finally {
@@ -141,6 +141,7 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
     try {
       const { share: updated } = await api.updateIssueShare(issueId, { includeReporter: next });
       setShare(updated);
+      setUrl(rememberShare(issueId, updated));
       setIncludeReporter(updated.includeReporter);
     } catch (err) {
       setIncludeReporter(!next);
@@ -159,6 +160,7 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
     try {
       const { share: updated } = await api.updateIssueShare(issueId, { expiresInDays: expiryToDays(next) });
       setShare(updated);
+      setUrl(rememberShare(issueId, updated));
     } catch (err) {
       setExpiry(prev);
       if (!isAuthRedirect(err)) setError((err as Error).message);
@@ -174,7 +176,7 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
       await api.revokeIssueShare(issueId);
       setShare(null);
       setUrl(null);
-      sessionUrls.delete(issueId);
+      rememberShare(issueId, null);
       setIncludeReporter(false);
       setExpiry(DEFAULT_EXPIRY);
     } catch (err) {
@@ -191,7 +193,13 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
         variant="secondary"
         aria-expanded={open}
         aria-haspopup="dialog"
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => {
+          if (!open) {
+            setLoaded(false);
+            setError(null);
+          }
+          setOpen((v) => !v);
+        }}
       >
         <Link2 className="size-3.5" />
         Share
@@ -210,7 +218,9 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
             </div>
 
             {!loaded ? (
-              <p className="text-xs text-muted">Loading…</p>
+              error ? null : (
+                <p className="text-xs text-muted">Loading…</p>
+              )
             ) : share ? (
               <div className="space-y-1.5">
                 {url ? (
@@ -223,7 +233,7 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
                       onFocus={(e) => e.currentTarget.select()}
                       className="h-8 min-w-0 flex-1 rounded-md border border-default bg-background px-2.5 text-xs text-emphasis focus-ring"
                     />
-                    <Button size="sm" onClick={() => copyUrl(url)}>
+                    <Button size="sm" onClick={() => void copyUrl()}>
                       {copied ? (
                         <>
                           <Check className="size-3.5" />
@@ -242,7 +252,20 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
                     </Button>
                   </div>
                 )}
-                <p className="text-xs text-muted">{formatExpiry(share.expiresAt)}</p>
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs text-muted">{formatExpiry(share.expiresAt)}</p>
+                  {url && (
+                    <a
+                      href={url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-xs text-emphasis hover:underline underline-offset-4"
+                    >
+                      Preview
+                      <ExternalLink className="size-3" aria-hidden />
+                    </a>
+                  )}
+                </div>
               </div>
             ) : (
               <Button size="sm" className="w-full" disabled={busy} onClick={() => void handleCreate()}>
@@ -262,7 +285,7 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
                 role="switch"
                 aria-label="Include reporter details"
                 aria-checked={includeReporter}
-                disabled={busy}
+                disabled={busy || !loaded}
                 onClick={() => void handleToggleReporter()}
                 className={`flex h-5 w-9 shrink-0 items-center rounded-md border border-default p-0.5 disabled:opacity-50 ${
                   includeReporter ? "justify-end bg-brand" : "justify-start bg-background"
@@ -280,7 +303,7 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
               <Select
                 value={expiry}
                 onValueChange={(v) => void handleExpiryChange(v)}
-                disabled={busy}
+                disabled={busy || !loaded}
                 aria-label="Link expires"
                 align="end"
                 className="h-8 w-28 rounded-md border border-default bg-background px-2.5 text-xs text-emphasis focus-ring"
@@ -288,9 +311,13 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
               />
             </div>
 
-            {error && <p className="text-xs text-error">{error}</p>}
+            {error && (
+              <p role="alert" className="text-xs text-error">
+                {error}
+              </p>
+            )}
 
-            {share && (
+            {loaded && share && (
               <div className="pt-1">
                 <button
                   type="button"

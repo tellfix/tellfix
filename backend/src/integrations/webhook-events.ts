@@ -60,13 +60,13 @@ export interface IssueStatusMove {
 
 /** At most this many requests at once: Workers lets a request have six
  *  connections open, and a bulk change can make hundreds of events. */
-const CONCURRENCY = 6;
+export const CONCURRENCY = 6;
 
 /** No send starts later than this after the change. Workers keeps work
  *  going for about 30 seconds after the response, and one send can take 17
  *  (8 s, a second, 8 s again), so one started by then still finishes. What
  *  hasn't started is logged as not sent. */
-const START_WITHIN_MS = 12_000;
+export const START_WITHIN_MS = 12_000;
 
 type WebhookTarget = { destination: DestinationRecord & { provider: "webhook" }; connection: ConnectionRecord };
 
@@ -276,7 +276,11 @@ async function resolveActor(deps: Deps, actor: ChangeActor): Promise<WebhookActo
 
 /** Runs `tasks`, at most `limit` at a time, starting none after `deadline`
  *  (epoch ms). Each handles its own errors. Returns how many never started. */
-async function pool(tasks: ReadonlyArray<() => Promise<void>>, limit: number, deadline: number): Promise<number> {
+export async function pool(
+  tasks: ReadonlyArray<() => Promise<void>>,
+  limit: number,
+  deadline: number,
+): Promise<number> {
   const queue = [...tasks];
   const worker = async () => {
     while (queue.length > 0 && Date.now() < deadline) await queue.shift()?.();
