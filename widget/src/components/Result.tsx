@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { CompactActionButton } from "./Buttons.tsx";
 import { Check, X } from "./icons.tsx";
 import { panelClass, type Position } from "../lib/position.ts";
 
@@ -63,9 +64,9 @@ export function Result({
             <Check className="mt-0.5 h-4 w-4 shrink-0" />
             <span className="min-w-0 [overflow-wrap:anywhere]">{thanks}</span>
           </p>
-          <button onClick={onClose} className="mt-3 rounded-md text-xs text-muted focus-ring hover:text-emphasis">
+          <CompactActionButton onClick={onClose} className="mt-3 text-muted hover:text-emphasis">
             Close
-          </button>
+          </CompactActionButton>
         </div>
       )}
 
@@ -80,13 +81,13 @@ export function Result({
           </p>
           <div className="mt-3 flex gap-3">
             {onRetry && (
-              <button onClick={onRetry} className="rounded-md text-xs text-emphasis focus-ring hover:text-default">
+              <CompactActionButton onClick={onRetry} className="text-emphasis hover:text-default">
                 Try again
-              </button>
+              </CompactActionButton>
             )}
-            <button onClick={onClose} className="rounded-md text-xs text-muted focus-ring hover:text-emphasis">
+            <CompactActionButton onClick={onClose} className="text-muted hover:text-emphasis">
               Dismiss
-            </button>
+            </CompactActionButton>
           </div>
         </div>
       )}

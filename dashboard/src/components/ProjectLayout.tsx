@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
 import { Link, Outlet, useLocation, useParams } from "react-router";
-import { LayoutGrid, Lightbulb, Settings, Users } from "lucide-react";
+import { LayoutGrid, LifeBuoy, Lightbulb, Settings, Users } from "lucide-react";
 import type { BillingState, Project } from "@tellfix/shared";
 
 import { api, isAuthRedirect } from "../lib/api";
 import { cachedProjects, loadProjects, setCachedProjects } from "../lib/boot-cache";
 import { useModules } from "../lib/modules";
+import { SUPPORT_URL } from "../lib/support";
 import { ALL_PROJECTS, LAST_PROJECT_KEY, type ProjectOutletContext } from "../lib/useProject";
 import { cn } from "../lib/utils";
 import { ProjectSwitcher } from "./ProjectSwitcher";
@@ -202,6 +203,17 @@ export function ProjectLayout() {
           )}
           {project && <NavItem to={`${base}/settings`} active={isSettings} icon={<Settings />} label="Settings" />}
           {project && has("teams") && <NavItem to={`${base}/team`} active={isTeam} icon={<Users />} label="Team" />}
+          {SUPPORT_URL && (
+            <a
+              href={SUPPORT_URL}
+              target="_blank"
+              rel="noreferrer"
+              className="flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-sm text-muted hover:text-emphasis [&_svg]:size-4 [&_svg]:shrink-0"
+            >
+              <LifeBuoy />
+              <span className="flex-1">Help &amp; support</span>
+            </a>
+          )}
         </nav>
         <div className="mt-auto flex flex-col gap-2 p-2">
           {billing && !billing.exempt && !billing.subscription?.hasAccess && billing.trial?.status === "active" && (
@@ -224,6 +236,16 @@ export function ProjectLayout() {
               {project && <MobileTab to={`${base}/settings`} active={isSettings} label="Settings" />}
               {project && has("teams") && <MobileTab to={`${base}/team`} active={isTeam} label="Team" />}
               {has("billing") && <MobileTab to="/billing" active={location.pathname === "/billing"} label="Billing" />}
+              {SUPPORT_URL && (
+                <a
+                  href={SUPPORT_URL}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="shrink-0 rounded-md px-3 py-1.5 text-sm text-muted hover:text-emphasis focus-visible:outline-offset-[-2px]"
+                >
+                  Support
+                </a>
+              )}
             </nav>
             <UserMenu compact />
           </div>

@@ -432,7 +432,7 @@ describe("steps that can't be taken back", () => {
     expect(on.length).toBeGreaterThanOrEqual(MIN_RULES_ON);
   });
 
-  it("never leaves a lint rule at warn: `pnpm lint` only fails on errors", () => {
+  it("never leaves a lint rule at warn and fails lint on warnings", () => {
     const config = JSON.parse(read(".oxlintrc.json")) as LintConfig;
     const all = [
       ...Object.entries(config.categories ?? {}).map(([category, v]) => [`category ${category}`, v] as const),
@@ -440,6 +440,7 @@ describe("steps that can't be taken back", () => {
       ...(config.overrides ?? []).flatMap((override) => Object.entries(override.rules ?? {})),
     ];
     expect(all.filter(([, v]) => severity(v) === "warn").map(([name]) => name)).toEqual([]);
+    expect((JSON.parse(read("package.json")) as Manifest).scripts?.lint).toMatch(/\s--deny-warnings(\s|$)/);
   });
 });
 
@@ -659,6 +660,15 @@ describe("typecheck", () => {
     expect(scripts.typecheck).toContain("bun check -p tsconfig.json");
     expect(scripts.typecheck).toContain("bun check -p convex/tsconfig.json");
     expect(scripts["typecheck:convex"]).toBe("bun check -p convex/tsconfig.json");
+  });
+});
+
+describe("Self-hosted support links", () => {
+  it("hides hosted support by default and accepts a Compose override before the dashboard build", () => {
+    const build = read("Dockerfile").split('RUN pnpm --filter "@tellfix/backend..."')[0];
+    expect(build).toMatch(/^ARG VITE_SUPPORT_URL=$/m);
+    const args = read("compose.yaml").split("x-build: &build")[1]?.split("\n\n")[0];
+    expect(args).toContain("    - VITE_SUPPORT_URL");
   });
 });
 
