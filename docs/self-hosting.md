@@ -69,6 +69,7 @@ accounts let past the paywall without a subscription).
 | Monday.com destinations | `MONDAY_CLIENT_ID`, `MONDAY_CLIENT_SECRET`, `MONDAY_SIGNING_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below) |
 | Basecamp destinations | `BASECAMP_CLIENT_ID`, `BASECAMP_CLIENT_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below) |
 | Wrike destinations | `WRIKE_CLIENT_ID`, `WRIKE_CLIENT_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below) |
+| Teamwork destinations | `TEAMWORK_CLIENT_ID`, `TEAMWORK_CLIENT_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below) |
 | Slack destinations | `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET`, `SLACK_SIGNING_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below) |
 | Linear destinations | `LINEAR_CLIENT_ID`, `LINEAR_CLIENT_SECRET`, `LINEAR_WEBHOOK_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below); see [`linear.md`](linear.md) |
 | GitLab destinations | `INTEGRATIONS_ENCRYPTION_KEY` (below) for a GitLab server of a Team's own, connected with a token; `GITLAB_CLIENT_ID` and `GITLAB_CLIENT_SECRET` to sign in to gitlab.com; see [`gitlab.md`](gitlab.md) |
@@ -709,6 +710,83 @@ uses it for the local fake: `pnpm -F @tellfix/backend fake:wrike`, then
 its workflow's statuses (and send the signed event), its "Revoke access" and
 "Suspend webhooks" page is at `http://localhost:8808/apps`, and `FAKE_WRIKE_TOKEN_TTL=30` makes every
 call refresh (and rotate) the token first.
+
+## Teamwork
+
+A Team connects Teamwork.com (Projects) by signing in through your Developer
+Portal app (Settings → Destinations → Connect Teamwork), choosing its site on
+Teamwork's screen, and each project then files every new report as a task in
+the task list it picks in one Teamwork project, with feature requests in
+another list if you like
+(`POST /projects/api/v3/tasklists/<id>/tasks.json`). The task's name is the
+report's title, and its description is the report as HTML
+(`descriptionContentType: "HTML"`: paragraphs, line breaks, headings, bold,
+italic, links, lists and `pre`). The screenshot (or the highlighted crop) is
+uploaded the way Teamwork's guide prefers: a presigned URL and a reference
+(`GET /projects/api/v1/pendingfiles/presignedurl.json`), the file PUT there
+(`X-Amz-Acl: public-read`, no token), and the reference attached to the task
+(`POST /tasks/<id>/files.json`, `pendingFileAttachments`). If any step fails,
+the description's link to the screenshot is what the task has. The report
+links the task's page, `<site>/app/tasks/<id>`.
+
+Teamwork's App Login Flow sends people to
+`https://www.teamwork.com/launchpad/login` and exchanges the code at
+`https://www.teamwork.com/launchpad/v1/token.json` (JSON; no scopes, no
+PKCE). The token doesn't expire and there is no refresh token. The answer
+names the installation and its `apiEndPoint` (`https://<site>.teamwork.com/`,
+for an EU site `https://<site>.eu.teamwork.com/`, or an older site's
+`https://<site>.teamworkpm.net/`): Tellfix seals the
+token with that site with `INTEGRATIONS_ENCRYPTION_KEY`, and sends the token
+only there, over HTTPS. A site on any other host (a custom domain, or
+anything that only looks like Teamwork's, such as
+`acme.teamwork.com.example`) is refused, and that sign-in fails. When Teamwork
+answers 401, deliveries stop and the dashboard asks to connect again;
+reconnecting keeps what was picked. A 429 (Teamwork allows a site 150 or 300
+requests a minute) is waited out and retried twice when the wait is a few
+seconds. Without both `TEAMWORK_CLIENT_ID` and `TEAMWORK_CLIENT_SECRET` the
+dashboard says Teamwork isn't set up.
+
+To set it up:
+
+1. Create an app in the Teamwork Developer Portal with the redirect URI
+   `<PUBLIC_API_URL>/api/integrations/teamwork/callback`.
+2. Copy its client id and client secret into `TEAMWORK_CLIENT_ID` and
+   `TEAMWORK_CLIENT_SECRET` on the backend, and deploy.
+
+Status syncs both ways while "Mark tasks and reports done, and not done, on
+both sides" is on. Resolving or closing a report completes its task
+(`PUT /tasks/<id>/complete.json`), and reopening it reopens the task
+(`uncomplete.json`), both with `fireWebhook=false`. For the way back, saving
+the destination adds two version 2 webhooks to its Teamwork project
+(`POST /projects/<id>/webhooks`, events `TASK.COMPLETED` and `TASK.REOPENED`)
+at one address, `<PUBLIC_API_URL>/webhooks/teamwork/<connection id>/<project id>/<key>`,
+with a token made for that address (HMAC-SHA256 of its parts, keyed with
+`INTEGRATIONS_ENCRYPTION_KEY`; never stored). Teamwork signs every delivery
+with it (`X-Projects-Signature`, HMAC-SHA256 of the body as hex); an unsigned
+or wrongly signed one is refused. Tellfix finds the report by the task's id
+among that destination's deliveries, and reads the task back from Teamwork
+before it changes a report, so a late or repeated event changes nothing.
+Webhooks need a paid Teamwork plan, turned on for the site: when Teamwork
+refuses them, the destination is saved without them, Tellfix still completes
+and reopens tasks, and the dashboard's card says the way back is off until
+the destination is saved again. Teamwork counts only a 200 within 5 seconds
+as delivered, retries a failed delivery hourly three times, then drops it,
+and turns off a webhook that drops several; saving the destination again, or
+connecting Teamwork again, resumes it, or makes new ones if they were
+deleted. Tellfix has no scheduler, so an
+event Teamwork dropped is not re-checked later. Changing project, turning
+sync off, removing the destination, deleting the project or disconnecting
+Teamwork deletes the webhooks.
+
+`TEAMWORK_URL` points the backend at another Teamwork (default: sign-in at
+`https://www.teamwork.com`, the API at the site each installation names).
+Development uses it for the local fake: `pnpm -F @tellfix/backend fake:teamwork`,
+then `TEAMWORK_URL=http://localhost:8809`,
+`TEAMWORK_CLIENT_ID=fake-teamwork-client` and
+`TEAMWORK_CLIENT_SECRET=fake-teamwork-secret`. Its task pages complete and
+reopen a task (and send the signed event), its "Revoke access" page is at
+`http://localhost:8809/apps`, and `FAKE_TEAMWORK_FREE_PLAN=1` refuses
+webhooks as a plan without them does.
 
 ## Slack
 

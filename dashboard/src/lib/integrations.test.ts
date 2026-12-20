@@ -10,6 +10,9 @@ import {
   MONDAY_INSTALL_NOTICE,
   BASECAMP_INSTALL_NOTICE,
   WRIKE_INSTALL_NOTICE,
+  TEAMWORK_INSTALL_NOTICE,
+  teamworkFeatureTasklist,
+  teamworkInstallResult,
   wrikeFeatureFolder,
   wrikeFolderLabel,
   wrikeInstallResult,
@@ -901,3 +904,28 @@ describe("Wrike setup", () => {
     expect(wrikeFolderLabel({ name: "Web / Bugs", project: false })).toBe("Web / Bugs");
   });
 });
+
+describe("Teamwork setup", () => {
+  it("says a report was sent to Teamwork, linking the task's page", () => {
+    expect(deliveryLabel({ ...base, provider: "teamwork", externalId: "501", url: "https://acme.teamwork.com/app/tasks/501" })).toEqual({
+      text: "Sent to Teamwork",
+      tone: "ok",
+      href: "https://acme.teamwork.com/app/tasks/501",
+    });
+  });
+
+  it("reads how the sign-in ended, and has something to say for each", () => {
+    expect(teamworkInstallResult(new URLSearchParams("teamwork=connected"))).toBe("connected");
+    expect(teamworkInstallResult(new URLSearchParams("teamwork=cancelled"))).toBe("cancelled");
+    expect(teamworkInstallResult(new URLSearchParams("teamwork=other"))).toBeNull();
+    expect(teamworkInstallResult(new URLSearchParams("wrike=connected"))).toBeNull();
+    expect(TEAMWORK_INSTALL_NOTICE.error.error).toBe(true);
+    expect(TEAMWORK_INSTALL_NOTICE.cancelled.error).toBe(false);
+  });
+
+  it("suggests a task list for feature requests by its name", () => {
+    expect(teamworkFeatureTasklist([{ id: "1", name: "Bugs" }, { id: "2", name: "Feature requests" }])?.id).toBe("2");
+    expect(teamworkFeatureTasklist([{ id: "1", name: "Bugs" }])).toBeUndefined();
+  });
+});
+

@@ -11,6 +11,8 @@ import {
   verifyMondayJwt,
   basecampTodoEvent,
   verifyWrikeSignature,
+  teamworkTaskEvent,
+  verifyTeamworkSignature,
   wrikeHandshakeAnswer,
   wrikeStatusEvents,
   clickupTaskEvent,
@@ -52,6 +54,12 @@ import { webhookKeyMatches } from "../integrations/basecamp.ts";
 import { pullStatusFromBasecamp } from "../integrations/basecamp-sync.ts";
 import { staleWebhookKey as staleWrikeWebhookKey, webhookKeyMatches as wrikeWebhookKeyMatches, wrikeWebhookSecret } from "../integrations/wrike.ts";
 import { pullStatusFromWrike } from "../integrations/wrike-sync.ts";
+import {
+  staleWebhookKey as staleTeamworkWebhookKey,
+  teamworkWebhookToken,
+  webhookKeyMatches as teamworkWebhookKeyMatches,
+} from "../integrations/teamwork.ts";
+import { pullStatusFromTeamwork } from "../integrations/teamwork-sync.ts";
 import { appUrlOf as clickupAppUrlOf, openWebhookSecret } from "../integrations/clickup.ts";
 import { pullStatusFromClickup } from "../integrations/clickup-sync.ts";
 import { pullStatusFromGithub } from "../integrations/github-sync.ts";
@@ -1101,6 +1109,84 @@ export const wrikeWebhook = new Hono<AppEnv>().post("/wrike/:connectionId/:proje
   }
   return c.json({ received: true });
 });
+
+// A Teamwork destination's webhooks on its project, one for TASK.COMPLETED
+// and one for TASK.REOPENED: the path names the connection, the project and
+// the webhooks' key, whose token signs every delivery
+// (`X-Projects-Signature`, HMAC-SHA256 of the raw body, checked in constant
+// time); one that isn't signed with it is refused. A key the project's
+// Teamwork destination doesn't keep is answered 410 once it is past being
+// saved (Teamwork drops the event, and turns off a webhook that drops
+// three); one still being saved is answered 200. A completed or reopened
+// task only says which task to look at: it is found by its id among this
+// destination's deliveries and read back from Teamwork before its report
+// moves (integrations/teamwork-sync.ts). Only a 200 within 5 seconds counts
+// as delivered, so anything Tellfix can't use is answered 200, a slow one is
+// answered 200 and finished after, and a change is applied as the task is
+// when it is read, so one handled twice changes nothing.
+export const teamworkWebhook = new Hono<AppEnv>().post("/teamwork/:connectionId/:projectId/:key", async (c) => {
+  const deps = c.get("deps");
+  const settings = deps.integrations.teamwork;
+  if (!settings) {
+    console.error("[webhooks] Teamwork isn't set up (TEAMWORK_CLIENT_ID, TEAMWORK_CLIENT_SECRET, INTEGRATIONS_ENCRYPTION_KEY) - rejecting");
+    return c.json({ error: "Webhooks not configured" }, 503);
+  }
+  const { connectionId, projectId, key } = c.req.param();
+  if (key.length > 200) return c.json({ error: "Unknown webhook" }, 404);
+  const raw = await c.req.text();
+  const token = teamworkWebhookToken(settings, connectionId, projectId, key);
+  if (!(await verifyTeamworkSignature(raw, c.req.header("x-projects-signature"), token))) {
+    return c.json({ error: "Invalid signature" }, 401);
+  }
+  const integrations = requireModule(c.get("store"), "integrations");
+  const target = (await integrations.deliveryTargets(projectId, { includePaused: true })).find((t) => t.destination.provider === "teamwork");
+  const config = target?.destination.provider === "teamwork" ? target.destination.config : null;
+  const kept = !!target && !!config?.webhook && target.connection.id === connectionId && teamworkWebhookKeyMatches(key, config.webhook.keyHash);
+  if (!kept || !target) {
+    // One whose destination is still being saved is kept; any other
+    // (replaced, or its destination changed or went) Teamwork turns off.
+    return staleTeamworkWebhookKey(key) ? c.json({ error: "Unknown webhook" }, 410) : c.json({ received: true });
+  }
+  // Nothing can be read until someone connects again.
+  if (target.connection.status === "needs_reauth") return c.json({ received: true });
+  let payload: unknown;
+  try {
+    payload = JSON.parse(raw);
+  } catch {
+    return c.json({ received: true });
+  }
+  const event = teamworkTaskEvent(payload, c.req.header("x-projects-event"));
+  if (!event) return c.json({ received: true });
+  const work = pullStatusFromTeamwork(deps, { connectionId, destinationId: target.destination.id, taskId: event.taskId }).then(
+    (moved) => {
+      if (moved) {
+        runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "teamwork"));
+        runInBackground(c, sendIssueStatusEvents(deps, [moved], { type: "teamwork" }));
+        runInBackground(c, sendResolutionEmailsForMoves(deps, [moved]));
+      }
+      return true;
+    },
+    (err: unknown) => {
+      console.error(`[webhooks] failed to sync Teamwork task ${event.taskId}'s status:`, err);
+      return false;
+    },
+  );
+  // Teamwork counts a delivery as failed when it takes over 5 seconds (a
+  // rate-limited read can), so a slow one is answered 200 and finished
+  // after; one that fails in time is answered 500, to be sent again.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<"late">((resolve) => {
+    timer = setTimeout(() => resolve("late"), TEAMWORK_ANSWER_MS);
+  });
+  const outcome = await Promise.race([work, late]);
+  clearTimeout(timer);
+  if (outcome === "late") runInBackground(c, work);
+  else if (!outcome) return c.json({ error: "Processing failed" }, 500);
+  return c.json({ received: true });
+});
+
+/** How long a Teamwork delivery is worked on before it is answered. */
+const TEAMWORK_ANSWER_MS = 4_000;
 
 /**
  * What a Dodo event asks the store to change. Null for events that are only

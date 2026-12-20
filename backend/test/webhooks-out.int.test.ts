@@ -20,6 +20,7 @@ import { fakeNotion, propertiesUpdated, sendNotionEvent } from "./notion-fake.ts
 import { fakeShortcut, sendShortcutEvent, storyMoved } from "./shortcut-fake.ts";
 import { cardMoved, fakeTrello, sendTrelloEvent } from "./trello-fake.ts";
 import { WR_FOLDERS, WR_STATUS, fakeWrike, sendWrikeEvents, statusEvent } from "./wrike-fake.ts";
+import { TW_LISTS, TW_PROJECT, fakeTeamwork, sendTeamworkEvent } from "./teamwork-fake.ts";
 import { stored, testDeps } from "./harness.ts";
 import {
   addMember,
@@ -41,6 +42,7 @@ import {
   makeShortcutConnection,
   makeShortcutDestination,
   makeWrikeConnection,
+  makeTeamworkConnection,
   makeWrikeDestination,
   makeTrelloConnection,
   makeTrelloDestination,
@@ -1056,6 +1058,39 @@ describe("status change events", () => {
       data: {
         id: issue.id,
         change: { from: "new", to: "resolved", closeReason: null, actor: { type: "wrike", id: null, name: "Wrike" } },
+      },
+    });
+  });
+
+  it("sends issue.status_changed when Teamwork two-way sync moves the report", async () => {
+    const tw = fakeTeamwork();
+    const s = await setup();
+    const conn = await makeTeamworkConnection(s.me.id);
+    // Saved through the API, so it has its signed webhooks.
+    const saved = await app.request(`/api/projects/${s.project.id}/destinations/teamwork`, {
+      method: "PUT",
+      headers: s.headers,
+      body: JSON.stringify({ connectionId: conn.id, config: { projectId: TW_PROJECT, tasklistId: TW_LISTS.bugs } }),
+    });
+    expect(saved.status).toBe(200);
+    const issue = await makeIssue(s.project.id, { screenshotKey: null });
+    const [delivery] = await deliverIssue(testDeps, issue.id);
+    expect(delivery).toMatchObject({ provider: "teamwork", status: "sent" });
+    const received = fakeReceiver();
+    await sendingTo(s, HOOK, ["issue.status_changed"]);
+
+    const task = tw.tasks.get(delivery!.externalId!)!;
+    task.status = "completed";
+    const completed = [...tw.hooks.values()].find((h) => h.event === "TASK.COMPLETED")!;
+    const res = await sendTeamworkEvent(completed, task, undefined, app);
+    expect(res.status).toBe(200);
+    await vi.waitFor(() => expect(received).toHaveLength(1));
+
+    expect(received[0]!.body).toMatchObject({
+      type: "issue.status_changed",
+      data: {
+        id: issue.id,
+        change: { from: "new", to: "resolved", closeReason: null, actor: { type: "teamwork", id: null, name: "Teamwork" } },
       },
     });
   });

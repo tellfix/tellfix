@@ -294,6 +294,17 @@ function integrationsFromEnv(): IntegrationsOptions {
           ...(env.WRIKE_URL && { url: env.WRIKE_URL }),
         },
       }),
+    // Tokens are sealed and webhook signing tokens made with the key, so Teamwork needs it too.
+    ...(env.INTEGRATIONS_ENCRYPTION_KEY &&
+      env.TEAMWORK_CLIENT_ID &&
+      env.TEAMWORK_CLIENT_SECRET && {
+        teamwork: {
+          clientId: env.TEAMWORK_CLIENT_ID,
+          clientSecret: env.TEAMWORK_CLIENT_SECRET,
+          encryptionKey: env.INTEGRATIONS_ENCRYPTION_KEY,
+          ...(env.TEAMWORK_URL && { url: env.TEAMWORK_URL }),
+        },
+      }),
     ...(env.INTEGRATIONS_ENCRYPTION_KEY && {
       shortcut: { encryptionKey: env.INTEGRATIONS_ENCRYPTION_KEY, ...(env.SHORTCUT_URL && { url: env.SHORTCUT_URL }) },
     }),

@@ -4,6 +4,7 @@ import {
   GitlabApiError,
   LinearApiError,
   BasecampApiError,
+  TeamworkApiError,
   WrikeApiError,
   MondayApiError,
   NotionApiError,
@@ -243,7 +244,8 @@ async function sendThrough(
       reportUnreadableToken(conn, err);
       return { ok: false, error: unreadableToken(conn.provider) };
     }
-    // A refresh token Linear, GitLab, Trello, Asana, Notion, Monday.com, Basecamp or Wrike won't take is a rejected token like any other.
+    // A refresh token Linear, GitLab, Trello, Asana, Notion, Monday.com, Basecamp or Wrike won't take is a rejected token like any other,
+    // and so is a Teamwork site this server won't send a token to.
     const status =
       err instanceof LinearApiError ||
       err instanceof GitlabApiError ||
@@ -252,7 +254,8 @@ async function sendThrough(
       err instanceof NotionApiError ||
       err instanceof MondayApiError ||
       err instanceof BasecampApiError ||
-      err instanceof WrikeApiError
+      err instanceof WrikeApiError ||
+      err instanceof TeamworkApiError
         ? err.status
         : undefined;
     result = { ok: false, ...(status !== undefined && { status }), error: err instanceof Error ? err.message : String(err) };

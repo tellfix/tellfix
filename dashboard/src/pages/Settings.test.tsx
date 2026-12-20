@@ -391,6 +391,27 @@ describe("destinationSummary and oauthCallbackProvider", () => {
     expect(withoutOauthParams(new URLSearchParams("tab=destinations&wrike=connected")).toString()).toBe("tab=destinations");
   });
 
+  it("summarizes a Teamwork destination, and reads its OAuth return", () => {
+    const at = "2026-01-01T00:00:00.000Z";
+    const connections: IntegrationConnection[] = [
+      { id: "c-tw", provider: "teamwork", externalId: "4242:77", label: "Ada (Fabrikam)", auth: "oauth", status: "active", createdAt: at },
+    ];
+    const destinations: ProjectDestination[] = [
+      {
+        id: "dt",
+        projectId: "p1",
+        connectionId: "c-tw",
+        provider: "teamwork",
+        config: { project: { id: "101", name: "Website" }, tasklist: { id: "201", name: "Bugs" } },
+        enabled: true,
+        createdAt: at,
+      },
+    ];
+    expect(destinationSummary("teamwork", destinations, connections)).toEqual({ target: "Website / Bugs", status: "Sending" });
+    expect(oauthCallbackProvider(new URLSearchParams("teamwork=cancelled"))).toBe("teamwork");
+    expect(withoutOauthParams(new URLSearchParams("tab=destinations&teamwork=connected")).toString()).toBe("tab=destinations");
+  });
+
   it("detects OAuth callback providers from URL search params", () => {
     expect(oauthCallbackProvider(new URLSearchParams("github=connected"))).toBe("github");
     expect(oauthCallbackProvider(new URLSearchParams("slack=denied"))).toBe("slack");

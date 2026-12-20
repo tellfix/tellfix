@@ -8,6 +8,7 @@ import { projectWebhookRemover as mondayWebhookRemover } from "../integrations/m
 import { zendeskWebhookRemover } from "../integrations/zendesk.ts";
 import { projectWebhookRemover as basecampWebhookRemover } from "../integrations/basecamp.ts";
 import { projectWebhookRemover as wrikeWebhookRemover } from "../integrations/wrike.ts";
+import { projectWebhookRemover as teamworkWebhookRemover } from "../integrations/teamwork.ts";
 import {
   cachedTeamsWithAccess,
   EVERYONE_TEAM,
@@ -346,8 +347,8 @@ export const projectsRoute = new Hono<AppEnv>()
     if (access instanceof Response) return access;
     // Issues go with it, and what the store's modules keep for them; stored
     // media is orphaned for now (the Storage
-    // interface has no delete yet). Its ClickUp, Asana, Zendesk, monday, Basecamp
-    // and Wrike webhooks are removed in those tools (Zendesk's with its trigger).
+    // interface has no delete yet). Its ClickUp, Asana, Zendesk, monday, Basecamp,
+    // Wrike and Teamwork webhooks are removed in those tools (Zendesk's with its trigger).
     const deps = c.get("deps");
     const removeClickupWebhook = await projectWebhookRemover(deps.store, deps.integrations.clickup, access.project.id);
     const removeAsanaWebhook = await asanaWebhookRemover(deps.store, deps.integrations.asana, deps.options.publicUrl, access.project.id);
@@ -355,6 +356,7 @@ export const projectsRoute = new Hono<AppEnv>()
     const removeMondayWebhook = await mondayWebhookRemover(deps.store, deps.integrations.monday, deps.options.publicUrl, access.project.id);
     const removeBasecampWebhook = await basecampWebhookRemover(deps.store, deps.integrations.basecamp, deps.options.publicUrl, access.project.id);
     const removeWrikeWebhook = await wrikeWebhookRemover(deps.store, deps.integrations.wrike, deps.options.publicUrl, access.project.id);
+    const removeTeamworkWebhook = await teamworkWebhookRemover(deps.store, deps.integrations.teamwork, access.project.id);
     await deps.store.projects.delete(access.project.id);
     await removeClickupWebhook();
     await removeAsanaWebhook();
@@ -362,6 +364,7 @@ export const projectsRoute = new Hono<AppEnv>()
     await removeMondayWebhook();
     await removeBasecampWebhook();
     await removeWrikeWebhook();
+    await removeTeamworkWebhook();
     return c.json({ ok: true });
   })
   // How many of the project's issues match the list's filters, in each status

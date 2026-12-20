@@ -11,6 +11,7 @@ import type {
   ZendeskDestinationConfig,
   TrelloDestinationConfig,
   WrikeDestinationConfig,
+  TeamworkDestinationConfig,
   MondayDestinationConfig,
   NotionDestinationConfig,
   GithubDestinationConfig,
@@ -31,6 +32,7 @@ import { sealShortcut, type ShortcutCredentials } from "../src/integrations/shor
 import { webhookKeyHash } from "../src/integrations/basecamp.ts";
 import { sealStoredTokens } from "../src/integrations/oauth-tokens.ts";
 import { sealWrikeTokens, webhookKeyHash as wrikeKeyHash } from "../src/integrations/wrike.ts";
+import { sealTeamworkGrant } from "../src/integrations/teamwork.ts";
 import { sealToken } from "../src/integrations/tokens.ts";
 import { getStore, type NewIssue } from "../src/store/index.ts";
 import { testEnv } from "./env.ts";
@@ -892,3 +894,36 @@ export function makeWrikeDestination(
     enabled: over.enabled ?? true,
   });
 }
+
+/** A Teamwork connection for the Team `userId` owns, its token sealed with
+ *  its site as the callback seals them. The defaults are the fake's user and
+ *  the token it accepts (test/teamwork-fake.ts). */
+export async function makeTeamworkConnection(userId: string, grant: { token?: string; apiBase?: string } = {}, externalId = "4242:77") {
+  const identity = { teamId: await teamOf(userId), provider: "teamwork" as const, externalId };
+  return getStore().integrations.saveConnection({
+    ...identity,
+    label: "Ada Lovelace (Fabrikam)",
+    auth: "oauth",
+    credentials: await sealTeamworkGrant(testEnv.INTEGRATIONS_ENCRYPTION_KEY!, identity, {
+      token: grant.token ?? "tw-token-1",
+      apiBase: grant.apiBase ?? "https://acme.teamwork.com",
+    }),
+  });
+}
+
+/** The fake's Website project, new tasks in Bugs. */
+export const TEAMWORK_CONFIG: TeamworkDestinationConfig = {
+  project: { id: "101", name: "Website" },
+  tasklist: { id: "201", name: "Bugs" },
+};
+
+export function makeTeamworkDestination(projectId: string, conn: { id: string }, over: { config?: Partial<TeamworkDestinationConfig>; enabled?: boolean } = {}) {
+  return getStore().integrations.saveDestination({
+    projectId,
+    connectionId: conn.id,
+    provider: "teamwork",
+    config: { ...TEAMWORK_CONFIG, ...over.config },
+    enabled: over.enabled ?? true,
+  });
+}
+

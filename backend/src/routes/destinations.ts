@@ -31,6 +31,13 @@ import {
   syncWebhook as syncWrikeWebhook,
 } from "../integrations/wrike.ts";
 import {
+  isTeamworkId,
+  prepareTeamworkDestination,
+  projectWebhookRemover as teamworkWebhookRemover,
+  removeWebhooks as removeTeamworkWebhooks,
+  syncWebhook as syncTeamworkWebhook,
+} from "../integrations/teamwork.ts";
+import {
   isMondayId,
   prepareMondayDestination,
   projectWebhookRemover as mondayWebhookRemover,
@@ -68,7 +75,7 @@ import type { AppEnv } from "../types.ts";
  *  the response, so the number is bounded. */
 const MAX_WEBHOOKS_PER_PROJECT = 5;
 
-const provider = z.enum(["github", "azure-devops", "slack", "linear", "jira", "webhook", "teams", "discord", "shortcut", "gitlab", "clickup", "trello", "asana", "notion", "zendesk", "intercom", "monday", "basecamp", "wrike"]);
+const provider = z.enum(["github", "azure-devops", "slack", "linear", "jira", "webhook", "teams", "discord", "shortcut", "gitlab", "clickup", "trello", "asana", "notion", "zendesk", "intercom", "monday", "basecamp", "wrike", "teamwork"]);
 
 const ghName = z.string().min(1).max(100).regex(/^[A-Za-z0-9_.-]+$/);
 
@@ -281,6 +288,16 @@ const wrikeConfig = z.object({
   syncStatus: z.boolean().optional(),
 });
 
+/** A Teamwork id: a positive whole number. It goes into an API path. */
+const teamworkId = z.string().trim().refine(isTeamworkId, "Not a Teamwork id");
+
+const teamworkConfig = z.object({
+  projectId: teamworkId,
+  tasklistId: teamworkId,
+  featureTasklistId: teamworkId.optional(),
+  syncStatus: z.boolean().optional(),
+});
+
 /** A Basecamp id: digits. It goes into an API path. */
 const basecampId = z.string().trim().refine(isBasecampId, "Not a Basecamp id");
 
@@ -393,6 +410,12 @@ const destinationSchema = z.discriminatedUnion("provider", [
     enabled: z.boolean().default(true),
   }),
   z.object({
+    provider: z.literal("teamwork"),
+    connectionId: z.string().min(1),
+    config: teamworkConfig,
+    enabled: z.boolean().default(true),
+  }),
+  z.object({
     provider: z.literal("webhook"),
     connectionId: z.string().min(1),
     // The connection is the endpoint; all a project picks is what it's sent.
@@ -440,6 +463,7 @@ const NOTION_REJECTED = { error: "Notion rejected the connection. Connect Notion
 const MONDAY_REJECTED = { error: "Monday.com rejected the connection. Connect Monday.com again.", code: "needs_reauth" };
 const BASECAMP_REJECTED = { error: "Basecamp rejected the connection. Connect Basecamp again.", code: "needs_reauth" };
 const WRIKE_REJECTED = { error: "Wrike rejected the connection. Connect Wrike again.", code: "needs_reauth" };
+const TEAMWORK_REJECTED = { error: "Teamwork rejected the connection. Connect Teamwork again.", code: "needs_reauth" };
 
 function rejectedBody(prov: IntegrationProvider) {
   const name = PROVIDER_NAME[prov];
@@ -788,6 +812,40 @@ export const destinationsRoute = new Hono<AppEnv>()
       if (obsolete) await removeWrikeWebhooks(settings, integrations, publicUrl, obsolete.conn, obsolete.webhookIds);
       return c.json(toDestination(row));
     }
+    if (input.provider === "teamwork") {
+      const settings = deps.integrations.teamwork;
+      if (!settings) return c.json({ error: "Teamwork is not configured on this deployment" }, 503);
+      if (conn.status === "needs_reauth") return c.json(TEAMWORK_REJECTED, 409);
+      const publicUrl = deps.options.publicUrl;
+      const prepared = await prepareTeamworkDestination(settings, integrations, conn, input.config);
+      if (!prepared.ok) {
+        if (prepared.unreadable) return c.json({ error: prepared.error, code: "credentials_unreadable" }, prepared.status);
+        // A rejected token has marked the connection already.
+        if (prepared.rejected) return c.json(TEAMWORK_REJECTED, 409);
+        return c.json({ error: prepared.error }, prepared.status);
+      }
+      const previous = (await integrations.deliveryTargets(access.project.id, { includePaused: true })).find(
+        (t): t is typeof t & { destination: { provider: "teamwork" } } => t.destination.provider === "teamwork",
+      );
+      const { config, obsolete } = await syncTeamworkWebhook(
+        settings,
+        publicUrl,
+        { projectId: access.project.id, conn, config: prepared.config, grant: prepared.grant },
+        previous ?? null,
+      );
+      let row;
+      try {
+        row = await integrations.saveDestination({ ...common, provider: "teamwork", config });
+      } catch (err) {
+        // Webhooks just made, that nothing stored names, would never be removed.
+        const kept = new Set(previous?.destination.config.webhook?.ids);
+        const made = (config.webhook?.ids ?? []).filter((id) => !kept.has(id));
+        await removeTeamworkWebhooks(settings, conn, made);
+        throw err;
+      }
+      if (obsolete) await removeTeamworkWebhooks(settings, obsolete.conn, obsolete.webhookIds);
+      return c.json(toDestination(row));
+    }
     if (input.provider === "clickup") {
       const settings = deps.integrations.clickup;
       if (!settings) return c.json({ error: "ClickUp is not configured on this deployment" }, 503);
@@ -1015,6 +1073,9 @@ export const destinationsRoute = new Hono<AppEnv>()
       prov.data === "wrike"
         ? await wrikeWebhookRemover(deps.store, deps.integrations.wrike, deps.options.publicUrl, access.project.id, connectionId)
         : null;
+    // And a Teamwork destination's, one per event.
+    const removeTeamworkHooks =
+      prov.data === "teamwork" ? await teamworkWebhookRemover(deps.store, deps.integrations.teamwork, access.project.id, connectionId) : null;
     if (connectionId === undefined) {
       const before = (await integrations.listDestinations(access.project.id)).find((d) => d.provider === prov.data);
       await integrations.deleteDestination(access.project.id, prov.data);
@@ -1024,6 +1085,7 @@ export const destinationsRoute = new Hono<AppEnv>()
       await removeMondayHook?.();
       await removeBasecampHook?.();
       await removeWrikeHooks?.();
+      await removeTeamworkHooks?.();
       // Its project leaves the site's webhook.
       if (before?.provider === "jira") await syncJiraWebhook(c.get("deps"), before.connectionId);
       return c.json({ ok: true });
@@ -1038,6 +1100,7 @@ export const destinationsRoute = new Hono<AppEnv>()
     if (dest) await removeMondayHook?.();
     if (dest) await removeBasecampHook?.();
     if (dest) await removeWrikeHooks?.();
+    if (dest) await removeTeamworkHooks?.();
     if (dest?.provider === "jira") await syncJiraWebhook(c.get("deps"), dest.connectionId);
     return c.json({ ok: true });
   });

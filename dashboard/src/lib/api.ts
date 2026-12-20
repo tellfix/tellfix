@@ -58,6 +58,7 @@ import type {
   AsanaRef,
   BasecampRef,
   WrikeFolderRef,
+  TeamworkRef,
   WrikeRef,
   MondayBoardDetail,
   MondayRef,
@@ -511,6 +512,16 @@ export const api = {
   wrikeSpaces: (connectionId: string) => req<WrikeRef[]>(`/api/integrations/connections/${connectionId}/wrike-spaces`),
   wrikeFolders: (connectionId: string, spaceId: string) =>
     req<WrikeFolderRef[]>(`/api/integrations/connections/${connectionId}/wrike-spaces/${encodeURIComponent(spaceId)}/folders`),
+  /** Returns Teamwork's sign-in url to send the browser to. */
+  startTeamworkInstall: (projectId: string) =>
+    req<{ url: string }>("/api/integrations/teamwork/install", {
+      method: "POST",
+      body: JSON.stringify({ projectId }),
+    }),
+  // What a Teamwork connection offers the destination pickers.
+  teamworkProjects: (connectionId: string) => req<TeamworkRef[]>(`/api/integrations/connections/${connectionId}/teamwork-projects`),
+  teamworkTasklists: (connectionId: string, projectId: string) =>
+    req<TeamworkRef[]>(`/api/integrations/connections/${connectionId}/teamwork-projects/${encodeURIComponent(projectId)}/tasklists`),
   basecampTodolists: (connectionId: string, accountId: string, projectId: string) =>
     req<BasecampRef[]>(
       `/api/integrations/connections/${connectionId}/basecamp-accounts/${encodeURIComponent(accountId)}/projects/${encodeURIComponent(projectId)}/todolists`,

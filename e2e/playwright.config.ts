@@ -13,6 +13,9 @@ import {
   FAKE_BASECAMP_PORT,
   FAKE_BASECAMP_URL,
   FAKE_WRIKE_APP,
+  FAKE_TEAMWORK_APP,
+  FAKE_TEAMWORK_PORT,
+  FAKE_TEAMWORK_URL,
   FAKE_WRIKE_PORT,
   FAKE_WRIKE_URL,
   FAKE_ASANA_PORT,
@@ -207,6 +210,18 @@ export default defineConfig({
         // Under a minute: every call the backend makes refreshes the token
         // first, so each one rotates the refresh token.
         FAKE_WRIKE_TOKEN_TTL: "30",
+      },
+      reuseExistingServer: false,
+      timeout: 60_000,
+    },
+    {
+      command: "pnpm exec tsx scripts/fake-teamwork.ts",
+      cwd: "../backend",
+      url: `${FAKE_TEAMWORK_URL}/apps`,
+      env: {
+        FAKE_TEAMWORK_PORT: String(FAKE_TEAMWORK_PORT),
+        FAKE_TEAMWORK_CLIENT_ID: FAKE_TEAMWORK_APP.clientId,
+        FAKE_TEAMWORK_CLIENT_SECRET: FAKE_TEAMWORK_APP.clientSecret,
       },
       reuseExistingServer: false,
       timeout: 60_000,

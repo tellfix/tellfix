@@ -34,6 +34,7 @@ export const PROVIDER_NAME: Record<IntegrationProvider, string> = {
   monday: "Monday.com",
   basecamp: "Basecamp",
   wrike: "Wrike",
+  teamwork: "Teamwork",
 };
 
 type ConnectionIdentity = Pick<ConnectionRecord, "teamId" | "provider" | "externalId">;

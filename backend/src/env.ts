@@ -471,6 +471,21 @@ export const env = {
   // from one address.
   WRIKE_URL: process.env.WRIKE_URL ? trimTrailingSlashes(process.env.WRIKE_URL) : "",
 
+  // Teamwork (Teamwork.com Projects) app, made in the Teamwork Developer
+  // Portal (https://apidocs.teamwork.com/guides/teamwork/app-login-flow).
+  // Optional: without the client id and client secret (and
+  // INTEGRATIONS_ENCRYPTION_KEY, which seals each connection's token and
+  // makes its webhooks' signing tokens) the Teamwork section answers 503 and the
+  // dashboard hides its Connect button. The app's redirect URL is
+  // <PUBLIC_API_URL>/api/integrations/teamwork/callback; status sync needs a
+  // paid Teamwork plan and Teamwork to reach <PUBLIC_API_URL>/webhooks/teamwork/...
+  TEAMWORK_CLIENT_ID: process.env.TEAMWORK_CLIENT_ID ?? "",
+  TEAMWORK_CLIENT_SECRET: process.env.TEAMWORK_CLIENT_SECRET ?? "",
+  // Teamwork itself unless set, e.g. to the local fake (`pnpm fake:teamwork`,
+  // http://localhost:8809), which serves the sign-in page, the token endpoint,
+  // the API (as the installation's site) and task pages from one address.
+  TEAMWORK_URL: process.env.TEAMWORK_URL ? trimTrailingSlashes(process.env.TEAMWORK_URL) : "",
+
   // Accounts allowed past the paywall without a subscription (ours). Kept in
   // env rather than the codebase so access can be granted or revoked without a
   // deploy, and so no personal address is committed.

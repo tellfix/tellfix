@@ -52,6 +52,7 @@ import {
   notionWebhook,
   shortcutWebhook,
   slackWebhook,
+  teamworkWebhook,
   trelloWebhook,
   wrikeWebhook,
 } from "./routes/webhooks.ts";
@@ -122,6 +123,7 @@ export function createApp(input: AppDeps): Hono<AppEnv> {
     app.route("/webhooks", mondayWebhook);
     app.route("/webhooks", basecampWebhook);
     app.route("/webhooks", wrikeWebhook);
+    app.route("/webhooks", teamworkWebhook);
   }
 
   const { auth } = deps;

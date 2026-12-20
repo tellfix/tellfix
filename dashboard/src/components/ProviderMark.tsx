@@ -178,6 +178,16 @@ export function BasecampMark({ className }: { className?: string }) {
   );
 }
 
+/** Teamwork's mark, a lowercase t with a dot beside it, in one colour like the others here. */
+export function TeamworkMark({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} aria-hidden>
+      <path fill="currentColor" d="M7.5 3h3.2v4.3H15v3.1h-4.3v5.3c0 1.3.6 1.9 1.8 1.9.9 0 1.7-.3 2.4-.7l.9 2.9c-1.1.7-2.5 1.2-4 1.2-3 0-4.3-1.8-4.3-4.8v-5.8H5.3V7.3h2.2z" />
+      <circle fill="currentColor" cx="18.6" cy="17.6" r="2.2" />
+    </svg>
+  );
+}
+
 /** The logo of the tool a delivery or destination belongs to. */
 export function ProviderMark({ provider, className }: { provider: IntegrationProvider; className?: string }) {
   switch (provider) {
@@ -219,5 +229,7 @@ export function ProviderMark({ provider, className }: { provider: IntegrationPro
       return <BasecampMark className={className} />;
     case "wrike":
       return <WrikeMark className={className} />;
+    case "teamwork":
+      return <TeamworkMark className={className} />;
   }
 }
