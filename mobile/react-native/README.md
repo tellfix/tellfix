@@ -188,3 +188,13 @@ upload. Open Checkout, choose Report a bug, confirm the private row is
 covered, draw a box and send. Verify the receiver shows Checkout, the
 demo identity, the Plan and Source fields, React Native version and SDK name.
 The Source field is added asynchronously through the bridge.
+
+## Optional mobile diagnostics
+
+Pass `optIn`, `trail`, `crashContext`, `crashPrompt` and `replaySeconds={30}` to TellfixProvider as needed. Use `useTellfixScreenTracking` for route changes. A beforeSend hook can set `keepEvents`, `keepCrash` or `keepVideo` to false.
+
+Steps, crash context and replay default to off. Obtain consent before calling
+`Tellfix.enable()`. Replay also needs the user to choose **Start masked replay**
+in the feedback chooser. Update your privacy notice and review the
+[masking, storage and device limitations](https://github.com/tellfix/tellfix/blob/main/mobile/REPLAY.md)
+before enabling these options. Custom rendering can appear as solid blocks.
