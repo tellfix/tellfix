@@ -34,6 +34,14 @@ function chooseOption(host: HTMLElement, ariaLabel: string, optionLabel: string)
   act(() => void item.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
 }
 
+function selectTab(tab: HTMLButtonElement | undefined) {
+  if (!tab) throw new Error("Missing install tab");
+  act(() => {
+    tab.dispatchEvent(new MouseEvent("mousedown", { button: 0, bubbles: true }));
+    tab.click();
+  });
+}
+
 describe("InstallSnippet", () => {
   it("renders all six shipped install tabs with HTML Script selected first", () => {
     const host = mount({ projectId: "p-1" });
@@ -80,7 +88,7 @@ describe("InstallSnippet", () => {
     const tab = (label: string) =>
       [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((b) => b.textContent === label);
 
-    act(() => tab("React & Next.js")?.click());
+    selectTab(tab("React & Next.js"));
     const reactCode = host.querySelector("code")?.textContent ?? "";
     expect(reactCode).toContain('position="top-left"');
     expect(reactCode).toContain('theme="light"');
@@ -88,7 +96,7 @@ describe("InstallSnippet", () => {
     expect(reactCode).toContain("featureRequests={false}");
     expect(reactCode).toContain('trail={{ network: false, console: "all" }}');
 
-    act(() => tab("Vue, Svelte & Vite")?.click());
+    selectTab(tab("Vue, Svelte & Vite"));
     const frameworkCode = host.querySelector("code")?.textContent ?? "";
     expect(frameworkCode).toContain('position: "top-left"');
     expect(frameworkCode).toContain('theme: "light"');
@@ -102,20 +110,20 @@ describe("InstallSnippet", () => {
     const tab = (label: string) =>
       [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((b) => b.textContent === label);
 
-    act(() => tab("CLI")?.click());
+    selectTab(tab("CLI"));
     const cli = host.querySelector("code")?.textContent ?? "";
     expect(cli).toContain("npx -y @tellfix/cli login --url ");
     expect(cli).toContain("npx -y @tellfix/cli init --project p-1 --url ");
     expect(host.querySelector("details")).toBeNull();
 
-    act(() => tab("CMS & Tag Managers")?.click());
+    selectTab(tab("CMS & Tag Managers"));
     expect(host.querySelector("code")?.textContent).toContain("project=pk_abc123");
     const radio = (label: string) =>
       [...host.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find((b) => b.textContent === label);
     act(() => radio("Segment")?.click());
     expect(host.querySelector("code")?.textContent).toContain("Segment");
 
-    act(() => tab("Browser Extension")?.click());
+    selectTab(tab("Browser Extension"));
     expect(host.querySelector("code")?.textContent).toContain("browser extension");
   });
 
@@ -138,5 +146,56 @@ describe("InstallSnippet", () => {
     expect(codes).toContain(EARLY_TAG);
     expect(codes).toContain(EARLY_SNIPPET_HASH);
     expect(details?.textContent).toContain("script-src");
+  });
+
+  it("links tabs to tabpanels with ARIA attributes, roving tabIndex, and arrow/Home/End navigation", async () => {
+    const host = mount({ projectId: "p-1" });
+    const tablist = host.querySelector('[role="tablist"]');
+    expect(tablist?.getAttribute("aria-label")).toBe("Choose an install channel");
+
+    const tabs = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+    expect(tabs.length).toBe(6);
+    const [htmlTab, reactTab, , , cmsTab, extensionTab] = tabs;
+    if (!htmlTab || !reactTab || !cmsTab || !extensionTab) throw new Error("Expected 6 tabs");
+
+    // Active tab has aria-selected="true" and aria-controls matches active tabpanel id
+    expect(htmlTab.getAttribute("aria-selected")).toBe("true");
+
+    const activePanel = host.querySelector<HTMLElement>('[role="tabpanel"][data-state="active"]');
+    expect(activePanel).not.toBeNull();
+    expect(htmlTab.getAttribute("aria-controls")).toBe(activePanel?.id);
+    expect(activePanel?.getAttribute("aria-labelledby")).toBe(htmlTab.id);
+
+    const press = async (target: HTMLElement, key: string) => {
+      await act(async () => {
+        target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+        await new Promise((r) => setTimeout(r, 0));
+      });
+    };
+
+    await act(async () => {
+      htmlTab.focus();
+      await Promise.resolve();
+    });
+    expect(htmlTab.tabIndex).toBe(0);
+    expect(reactTab.tabIndex).toBe(-1);
+
+    await press(htmlTab, "ArrowRight");
+    expect(document.activeElement).toBe(reactTab);
+    expect(reactTab.getAttribute("aria-selected")).toBe("true");
+    expect(reactTab.tabIndex).toBe(0);
+    expect(htmlTab.tabIndex).toBe(-1);
+
+    await press(reactTab, "End");
+    expect(document.activeElement).toBe(extensionTab);
+    expect(extensionTab.getAttribute("aria-selected")).toBe("true");
+
+    await press(extensionTab, "ArrowLeft");
+    expect(document.activeElement).toBe(cmsTab);
+    expect(cmsTab.getAttribute("aria-selected")).toBe("true");
+
+    await press(cmsTab, "Home");
+    expect(document.activeElement).toBe(htmlTab);
+    expect(htmlTab.getAttribute("aria-selected")).toBe("true");
   });
 });

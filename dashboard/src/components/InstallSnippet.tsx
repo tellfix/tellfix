@@ -19,6 +19,7 @@ import {
 } from "../lib/snippet";
 import { cn } from "../lib/utils";
 import { CopyButton } from "./CopyButton";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
 import { Select } from "./ui/select";
 
 const POSITION_OPTIONS: ReadonlyArray<{ value: WidgetPosition; label: string }> = [
@@ -75,30 +76,8 @@ export function InstallSnippet({ projectKey, projectId, allowedOrigins, manageDo
     ? activeCms.code(projectKey, endpoint, options)
     : tab.code(projectKey, endpoint, projectId, options);
 
-  return (
+  const panel = (
     <div className="space-y-3">
-      {tabs.length > 1 && (
-        <div role="tablist" aria-label="Choose an install channel" className="flex flex-wrap gap-1.5">
-          {tabs.map((t) => (
-            <button
-              key={t.platform}
-              type="button"
-              role="tab"
-              aria-selected={t.platform === tab.platform}
-              onClick={() => setPicked(t.platform)}
-              className={cn(
-                "h-7 rounded-md px-2.5 text-xs focus-ring",
-                t.platform === tab.platform
-                  ? "bg-interactive-hover font-bold text-emphasis"
-                  : "text-muted hover:bg-interactive-hover hover:text-default",
-              )}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
-      )}
-
       {tab.platform === "cms" && providers.length > 1 && activeCms && (
         <div role="radiogroup" aria-label="Choose a CMS or tag manager" className="flex flex-wrap gap-1.5">
           {providers.map((provider) => {
@@ -166,6 +145,24 @@ export function InstallSnippet({ projectKey, projectId, allowedOrigins, manageDo
         </details>
       )}
     </div>
+  );
+
+  if (tabs.length === 1) return panel;
+  return (
+    <Tabs value={tab.platform} onValueChange={(value) => setPicked(value as InstallPlatform)}>
+      <TabsList aria-label="Choose an install channel" className="mb-3">
+        {tabs.map((t) => (
+          <TabsTrigger key={t.platform} value={t.platform}>
+            {t.label}
+          </TabsTrigger>
+        ))}
+      </TabsList>
+      {tabs.map((t) => (
+        <TabsContent key={t.platform} value={t.platform}>
+          {t.platform === tab.platform && panel}
+        </TabsContent>
+      ))}
+    </Tabs>
   );
 }
 
