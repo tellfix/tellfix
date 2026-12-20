@@ -1,5 +1,5 @@
 import { errorMessage, type DeliveryResult, type Destination, type FetchLike } from "../destination.ts";
-import { isRecord } from "../github/client.ts";
+import { isRecord } from "../json.ts";
 import { renderTicketMonday, type Ticket, type TicketFiles } from "../ticket.ts";
 import { arrayOf, failure, idOf, mondayErrorMessage, mondayRequest, mondayUpload, unreachable } from "./client.ts";
 

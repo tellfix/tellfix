@@ -7,7 +7,7 @@ import { API_URL, CLIENT_NAME } from "./config.ts";
 // background (background-core.ts) to the browser and to Tellfix.
 
 const ext = browserApi();
-const background = createBackground({ ext, api: createApi(API_URL), clientName: CLIENT_NAME });
+const background = createBackground({ ext, api: createApi(API_URL), clientName: CLIENT_NAME, dashboardUrl: API_URL });
 
 ext.runtime.onMessage.addListener((message, sender, respond) => {
   background.handle(message, sender).then(

@@ -12,6 +12,7 @@ export type { BeforeSend, Draft, DraftOptions, DraftState, Recording, SubmitInpu
 export type { PrivacyOptions } from "./privacy.ts";
 export { RateLimitedError, SHOW_WIDGET, tellfixTransport, type Report, type SubmitResult, type Transport } from "./transport.ts";
 export { REVIEW_LINK_PARAM } from "./review.ts";
+export type { FixedReports } from "./fixed.ts";
 export { createAnnotations, type Annotations } from "./annotate.ts";
 export {
   canSessionRecord,
@@ -31,10 +32,23 @@ export {
   type ScreenshotSource,
   type ScreenshotSourceContext,
 } from "./capture.ts";
-export { captureErrors, captureMetadata, type ErrorLog, type MetadataInput } from "./metadata.ts";
+export {
+  captureErrors,
+  captureMetadata,
+  captureSlowInteractions,
+  type ErrorLog,
+  type MetadataInput,
+  type SlowInteractionLog,
+} from "./metadata.ts";
 export { EARLY_SNIPPET, EARLY_SNIPPET_HASH } from "./early.ts";
-export { redactUrl } from "./redact.ts";
-export { captureTrail, type Trail, type TrailOptions, type TrailSnapshot } from "./trail.ts";
+export { isSecretHeader, redactBody, redactHeaders, redactUrl } from "./redact.ts";
+export {
+  captureTrail,
+  type PayloadCaptureMode,
+  type Trail,
+  type TrailOptions,
+  type TrailSnapshot,
+} from "./trail.ts";
 export { componentPath, cssPath, elementAt } from "./selector.ts";
 export { elementName, pointAt, textHidden, QUOTE_MAX, type CommentTarget, type Pointed } from "./comment.ts";
 export {
@@ -55,6 +69,21 @@ export {
   takeOptInLink,
   type OptInChoice,
 } from "./opt-in.ts";
+export {
+  SHORTCUT_MODE_KEY,
+  SHORTCUT_MODE_LABELS,
+  SHORTCUT_MODES,
+  formatAriaKeyShortcuts,
+  formatShortcutHint,
+  isShortcutMode,
+  isTyping,
+  loadShortcutMode,
+  saveShortcutMode,
+  shortcutEventKey,
+  shortcutModeKey,
+  shortcutModePreference,
+  type ShortcutModePreference,
+} from "./shortcuts.ts";
 export * from "./marks.ts";
 export type {
   CapturedMetadata,
@@ -67,5 +96,6 @@ export type {
   ReportField,
   ReportFieldType,
   SentryContext,
+  ShortcutMode,
   WidgetAccess,
 } from "@tellfix/shared";

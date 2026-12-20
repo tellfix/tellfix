@@ -8,9 +8,11 @@ import {
   type SentrySource,
 } from "@tellfix/core";
 import { TellfixProvider } from "@tellfix/react";
-import type { TriggerMode, WidgetTheme } from "@tellfix/shared";
+import type { EmailCaptureMode, TriggerMode, WidgetTheme } from "@tellfix/shared";
 import type { Position } from "./lib/position.ts";
+import { LoaderHandoffContext, type LoaderHandoff } from "./lib/host-context.ts";
 import { keepOnPage } from "./lib/keep-on-page.ts";
+import { keepCorner } from "./lib/launcher-corner.ts";
 import { widgetStore, type StartMode } from "./lib/widget-store.ts";
 import type { WidgetComponents } from "./slots.ts";
 import { TellfixWidget } from "./widget.tsx";
@@ -29,8 +31,8 @@ export interface MountOptions extends TellfixOptions {
   /** With `optIn`, whether `?tellfix=on` / `?tellfix=off` opts the user in
    *  or out (default `true`). */
   optInLink?: boolean;
-  /** Names the remembered choice: pass your project key, so two projects on
-   *  one site keep their own. */
+  /** Names the remembered choices (opt-in and keyboard shortcut mode): pass
+   *  your project key, so two projects on one site keep their own. */
   optInScope?: string;
   /** Let the end user drag the launcher to another corner (default `true`). */
   draggable?: boolean;
@@ -39,6 +41,8 @@ export interface MountOptions extends TellfixOptions {
   components?: WidgetComponents;
   /** A line under each panel's title, such as "Reporting to Acme staging". */
   caption?: string;
+  /** Override the project's reporter email capture mode (`"off" | "optional" | "required"`). */
+  emailCapture?: EmailCaptureMode;
 }
 
 /** The mounted widget, for a host with no React tree of its own. */
@@ -72,27 +76,35 @@ export interface WidgetHandle {
 }
 
 /** Put the widget on the page. This is what the script-tag bundle calls; a
- *  React host should render `<TellfixWidget />` instead. */
-export function mount({
-  trigger,
-  position,
-  theme,
-  featureRequests,
-  commentsForAgent,
-  optIn,
-  optInLink,
-  optInScope,
-  draggable,
-  components,
-  caption,
-  ...options
-}: MountOptions): WidgetHandle {
+ *  React host should render `<TellfixWidget />` instead. `handoff` is for
+ *  the script tag's own `widget.js`, taking over the shadow host and state of
+ *  the launcher it drew before this bundle arrived. */
+export function mount(
+  {
+    trigger,
+    position,
+    theme,
+    featureRequests,
+    commentsForAgent,
+    optIn,
+    optInLink,
+    optInScope,
+    draggable,
+    components,
+    caption,
+    emailCapture,
+    ...options
+  }: MountOptions,
+  handoff?: LoaderHandoff,
+): WidgetHandle {
   const tellfix = createTellfix(options);
   const store = widgetStore(tellfix);
-  const choice = optInChoice(optInScope);
+  const choice = handoff?.optIn ?? optInChoice(optInScope);
+  if (handoff?.corner !== undefined) keepCorner(handoff.corner);
 
   // The React root itself renders nothing visible: the widget portals into
-  // the shadow host it creates. This element only anchors the tree.
+  // the shadow host it creates (or takes over from the thin script-tag loader).
+  // This element only anchors the tree.
   const anchor = document.createElement("div");
   anchor.setAttribute("data-tellfix-root", "");
   // A page's `div { padding: 1rem }` or `div { min-height: 100vh }` would
@@ -105,19 +117,22 @@ export function mount({
   const root = createRoot(anchor);
   root.render(
     <TellfixProvider tellfix={tellfix}>
-      <TellfixWidget
-        trigger={trigger}
-        position={position}
-        theme={theme}
-        featureRequests={featureRequests}
-        commentsForAgent={commentsForAgent}
-        optIn={optIn}
-        optInLink={optInLink}
-        optInScope={optInScope}
-        draggable={draggable}
-        components={components}
-        caption={caption}
-      />
+      <LoaderHandoffContext.Provider value={handoff}>
+        <TellfixWidget
+          trigger={trigger}
+          position={position}
+          theme={theme}
+          featureRequests={featureRequests}
+          commentsForAgent={commentsForAgent}
+          optIn={optIn}
+          optInLink={optInLink}
+          optInScope={optInScope}
+          draggable={draggable}
+          components={components}
+          caption={caption}
+          emailCapture={emailCapture}
+        />
+      </LoaderHandoffContext.Provider>
     </TellfixProvider>,
   );
 

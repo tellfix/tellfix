@@ -27,12 +27,13 @@ test("a report becomes a Trello card, and its status syncs both ways", async ({ 
   });
 
   await test.step("cancel on Atlassian's screen", async () => {
-    await page.goto(`/projects/${projectId}/settings`);
+    await page.goto(`/projects/${projectId}/settings?tab=destinations`);
+    await card.getByRole("button", { name: "Configure" }).click();
     await katherine.say("starts connecting Trello, then cancels on Atlassian's screen");
     await card.getByRole("button", { name: "Connect Trello" }).click();
     await expect(page.getByRole("heading", { name: "Tellfix is requesting access to your Atlassian account" })).toBeVisible();
     await page.getByRole("link", { name: "Cancel" }).click();
-    await expect(page).toHaveURL(new RegExp(`/projects/${projectId}/settings$`));
+    await expect(page).toHaveURL(new RegExp(`/projects/${projectId}/settings\\?tab=destinations$`));
     await expect(card.getByText("Trello wasn't connected")).toBeVisible();
   });
 
@@ -135,7 +136,8 @@ test("a report becomes a Trello card, and its status syncs both ways", async ({ 
     await katherine.say("the next report can't be sent, and Settings asks to reconnect");
     await sendReport(request, page, { projectKey, text: "Totals are rounded wrong", site: "piedpiper" });
     await expect(async () => {
-      await page.goto(`/projects/${projectId}/settings`);
+      await page.goto(`/projects/${projectId}/settings?tab=destinations`);
+      await card.getByRole("button", { name: "Configure" }).click();
       await expect(card.getByText("Needs reconnecting")).toBeVisible({ timeout: 2000 });
     }).toPass({ timeout: 15_000 });
 

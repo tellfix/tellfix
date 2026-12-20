@@ -59,7 +59,17 @@ export interface FakeHook {
  * `rejectAll`: the API refuses every token, as for a revoked grant.
  * `deadGrant`: the token endpoint refuses refreshes with invalid_grant.
  */
-export function fakeAsana(opts: { rejectAll?: boolean; deadGrant?: boolean; failWebhooks?: boolean; hangWebhooks?: boolean; refuseRichText?: boolean } = {}) {
+export function fakeAsana(
+  opts: {
+    rejectAll?: boolean;
+    deadGrant?: boolean;
+    failWebhooks?: boolean;
+    hangWebhooks?: boolean;
+    refuseRichText?: boolean;
+    /** A webhook whose DELETE answers 500. */
+    failDeleteOf?: string;
+  } = {},
+) {
   const calls: AsanaCall[] = [];
   const tasks = new Map<string, FakeTask>();
   const hooks = new Map<string, FakeHook>();
@@ -205,6 +215,7 @@ export function fakeAsana(opts: { rejectAll?: boolean; deadGrant?: boolean; fail
       return list([...hooks.values()].map((h) => ({ gid: h.gid, target: h.target, active: h.active, resource: { gid: h.resource } })));
     }
     const hook = /^\/webhooks\/(\d+)$/.exec(p);
+    if (hook && method === "DELETE" && hook[1] === opts.failDeleteOf) return err(500, "Server Error");
     if (hook && method === "DELETE") return hooks.delete(hook[1]!) ? { status: 200, body: { data: {} } } : err(404, "webhook: Unknown object");
     return err(404, `No route for ${method} ${p}`);
   }

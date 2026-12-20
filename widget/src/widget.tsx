@@ -1,19 +1,33 @@
-import { lazy, Suspense, useEffect, useState, useSyncExternalStore } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useContext,
+  useEffect,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { createPortal } from "react-dom";
-import { optInChoice, takeOptInLink } from "@tellfix/core";
-import type { TriggerMode, WidgetTheme } from "@tellfix/shared";
-import type { Tellfix } from "@tellfix/core";
+import { optInChoice, shortcutModePreference, takeOptInLink } from "@tellfix/core";
+import type { EmailCaptureMode, TriggerMode, WidgetTheme } from "@tellfix/shared";
+import type { FixedReports, Tellfix } from "@tellfix/core";
 import { useTellfix } from "@tellfix/react";
+import { Launcher } from "./components/Launcher.tsx";
+import { LoaderHandoffContext } from "./lib/host-context.ts";
+import { loadCorner, saveCorner } from "./lib/launcher-corner.ts";
+import { launcherCss } from "./lib/launcher-css.ts";
 import type { Position } from "./lib/position.ts";
 import { TELLFIX_HOST_ID } from "./lib/shadow-host.ts";
+import { ShortcutModeContext } from "./lib/shortcut-mode.ts";
 import { useShadowHost } from "./lib/use-shadow-host.ts";
 import { widgetStore } from "./lib/widget-store.ts";
 import type { WidgetComponents } from "./slots.ts";
 import { useTellfixWidget } from "./use-tellfix-widget.ts";
 
 // The screens and their stylesheet are most of the widget's weight, and most
-// page views never open it. A bundler host gets them as a split chunk; the
-// script-tag build inlines it.
+// page views never open it. A bundler host gets them as a split chunk loaded
+// only when the visitor opens the widget; the floating launcher renders from
+// this wrapper with minimal CSS until then.
 const WidgetUi = lazy(() => import("./widget-ui.tsx"));
 
 export interface TellfixWidgetProps {
@@ -39,8 +53,10 @@ export interface TellfixWidgetProps {
   /** With `optIn`, whether `?tellfix=on` / `?tellfix=off` in the page address
    *  opts the user in or out (default `true`). */
   optInLink?: boolean;
-  /** Names the remembered choice, so two projects on one site keep their own.
-   *  `mount()`, the script tag and `@tellfix/web` pass the project key. */
+  /** Names the remembered choices (opt-in and keyboard shortcut mode), so two
+   *  projects on one site keep their own. `mount()`, the script tag and
+   *  `@tellfix/web` pass the project key. It also names the draft kept for
+   *  this tab, so a reload doesn't lose what the user was typing. */
   optInScope?: string;
   /** Let the end user drag the launcher to another corner (default `true`).
    *  Where they drop it is remembered on this site, over `position`; `false`
@@ -52,6 +68,8 @@ export interface TellfixWidgetProps {
   components?: WidgetComponents;
   /** A line under each panel's title, such as "Reporting to Acme staging". */
   caption?: string;
+  /** Override the project's reporter email capture mode (`"off" | "optional" | "required"`). */
+  emailCapture?: EmailCaptureMode;
 }
 
 /**
@@ -72,13 +90,15 @@ export function TellfixWidget({
   draggable = true,
   components,
   caption,
+  emailCapture,
 }: TellfixWidgetProps) {
   const tellfix = useTellfix();
-  const host = useShadowHost(theme, { id: TELLFIX_HOST_ID });
+  const handoff = useContext(LoaderHandoffContext);
+  const host = useShadowHost(theme, { given: handoff?.host, id: TELLFIX_HOST_ID });
 
   // Opt-in: the launcher waits for the user's remembered choice. Off on the
   // server, so a server render never shows it.
-  const choice = optInChoice(optInScope);
+  const choice = handoff?.optIn ?? optInChoice(optInScope);
   const enabled = useSyncExternalStore(choice.subscribe, choice.isEnabled, optedOutOnServer);
   useEffect(() => {
     if (optIn && optInLink) takeOptInLink(choice);
@@ -95,20 +115,75 @@ export function TellfixWidget({
     });
   }, [optIn, choice, tellfix]);
   const launcher = trigger === "floating" && (!optIn || enabled);
+  const shortcuts = handoff?.shortcuts ?? shortcutModePreference(optInScope);
 
-  // Our launcher has to show, so it loads the UI straight away; without one
-  // (`manual`, or opt-in before the user opts in) the UI waits until the host
-  // first opens or starts a capture, and keeps it from then on (the UI's own
-  // state, e.g. a draft, outlives a close).
-  const { isOpen } = useTellfixWidget();
+  // Our floating launcher renders directly from this wrapper with minimal
+  // CSS, so `widget-ui.tsx` (all seven screens and the full stylesheet) is
+  // only fetched when the visitor first opens the widget, and kept from then
+  // on (its draft and state outlive a close). A host's own launcher is
+  // promised the widget's stylesheet (its reset and utility classes), which
+  // only the UI brings, so with one the UI loads straight away as before.
+  const { isOpen, open } = useTellfixWidget();
+  const ownLauncher = launcher && !!components?.Launcher;
   const [wanted, setWanted] = useState(false);
-  if (!wanted && (launcher || isOpen)) setWanted(true);
+  const [moved, setMoved] = useState<Position | null>(loadCorner);
+  const movable = draggable && launcher;
+  const corner = movable ? (moved ?? position) : position;
+  const moveLauncher = useCallback(
+    (to: Position) => {
+      const next = to === position ? null : to;
+      setMoved(next);
+      saveCorner(next);
+    },
+    [position],
+  );
 
-  const shown = useShown(tellfix);
+  const access = useAccess(tellfix);
+  // "Fixed since you reported it", asked once per instance, and only on a
+  // page view that gets the widget, for a user who hasn't opted out. The UI
+  // dismisses it once it is on screen, so the next page doesn't repeat it.
+  // `widget.js` may have asked already, and hands over what it heard.
+  const tells = !optIn || enabled;
+  const [fixed, setFixed] = useState<FixedReports | null>(handoff?.fixed ?? null);
+  const asked = handoff?.fixed !== undefined;
+  useEffect(() => {
+    if (!tellfix || !access.show || !tells || asked) return;
+    let live = true;
+    void tellfix.fixedReports().then((found) => {
+      if (live && found) setFixed(found);
+    });
+    return () => {
+      live = false;
+    };
+  }, [tellfix, access.show, tells, asked]);
+  const clearFixed = useCallback(() => setFixed(null), []);
+  const notice = tells ? fixed : null;
+  // The notice is drawn by the UI, so a fixed report loads it too.
+  if (!wanted && (isOpen || ownLauncher || notice)) setWanted(true);
 
-  if (!tellfix || !host || !wanted || !shown) return null;
+  if (!tellfix || !host || !access.show) return null;
+
+  const LauncherButton = components?.Launcher ?? Launcher;
+  const idleLauncher = launcher ? (
+    <>
+      <style>{launcherCss}</style>
+      <LauncherButton
+        position={corner}
+        onClick={open}
+        onMove={movable ? moveLauncher : undefined}
+      />
+    </>
+  ) : null;
+
+  if (!wanted) {
+    if (!idleLauncher) return null;
+    return createPortal(idleLauncher, host.container);
+  }
+
   return createPortal(
-    <Suspense fallback={null}>
+    // a host's own launcher waits for the stylesheet, as it always has
+    <Suspense fallback={ownLauncher ? null : idleLauncher}>
+      <ShortcutModeContext.Provider value={shortcuts}>
       <WidgetUi
         tellfix={tellfix}
         hostEl={host.element}
@@ -120,33 +195,48 @@ export function TellfixWidget({
         draggable={draggable}
         components={components}
         caption={caption}
+        emailCapture={emailCapture ?? access.emailCapture ?? "off"}
+        reviewerEmail={access.reviewerEmail}
+        fixed={notice}
+        onFixedClose={clearFixed}
+        draftScope={optInScope ?? "default"}
       />
+      </ShortcutModeContext.Provider>
     </Suspense>,
     host.container,
   );
 }
 
-/** Whether this page view gets the widget at all. A project can be for
- *  review-link visitors only, which only the transport's access check knows.
- *  Until it answers, the widget shows, as it did before review links, unless
- *  the transport says to hold it back (a project that hid it last time, so a
- *  link-only site's launcher doesn't flash up and vanish on every page). The
- *  transport answers yes when it can't find out. */
-function useShown(tellfix: Tellfix | null): boolean {
-  const [answer, setAnswer] = useState<{ for: Tellfix; show: boolean } | null>(null);
+/** Whether this page view gets the widget, and what the project's access
+ *  check says about email capture and any verified review link. */
+function useAccess(tellfix: Tellfix | null): {
+  show: boolean;
+  emailCapture?: EmailCaptureMode;
+  reviewerEmail?: string;
+} {
+  const [answer, setAnswer] = useState<{
+    for: Tellfix;
+    show: boolean;
+    emailCapture?: EmailCaptureMode;
+    reviewerEmail?: string;
+  } | null>(null);
   useEffect(() => {
     if (!tellfix) return;
     let current = true;
-    void tellfix.access().then(({ show }) => {
-      if (current) setAnswer({ for: tellfix, show });
+    void tellfix.access().then(({ show, emailCapture, reviewer }) => {
+      if (current) {
+        setAnswer({ for: tellfix, show, emailCapture, reviewerEmail: reviewer?.email });
+      }
     });
     return () => {
       current = false;
     };
   }, [tellfix]);
-  if (!tellfix) return false;
-  if (answer?.for === tellfix) return answer.show;
-  return !tellfix.holdForAccess();
+  if (!tellfix) return { show: false };
+  if (answer?.for === tellfix) {
+    return { show: answer.show, emailCapture: answer.emailCapture, reviewerEmail: answer.reviewerEmail };
+  }
+  return { show: !tellfix.holdForAccess() };
 }
 
 const optedOutOnServer = () => false;

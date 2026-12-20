@@ -1,5 +1,6 @@
 import type { FetchLike } from "../destination.ts";
-import { isRecord } from "../github/client.ts";
+import { jsonRequest, seg, UPLOAD_TIMEOUT_MS } from "../http.ts";
+import { isRecord, records as arrayOf, str } from "../json.ts";
 
 // Notion's REST API (https://developers.notion.com/reference). Tellfix signs
 // in as our public integration (oauth.ts): the access token goes as
@@ -19,10 +20,6 @@ export const NOTION_APP_URL = "https://www.notion.so";
  * https://developers.notion.com/reference/versioning
  */
 export const NOTION_VERSION = "2026-12-01";
-
-const TIMEOUT_MS = 15_000;
-/** A screenshot on a slow link. */
-export const UPLOAD_TIMEOUT_MS = 120_000;
 
 export interface NotionRequest {
   method: "GET" | "POST" | "PATCH" | "DELETE";
@@ -56,31 +53,19 @@ export class NotionApiError extends Error {
 }
 
 /** Resolves on any status; throws only when fetch itself fails. */
-export async function notionRequest(req: NotionRequest): Promise<NotionResponse> {
-  const doFetch = req.fetch ?? fetch;
-  const form = req.body instanceof FormData;
-  const res = await doFetch(`${req.apiUrl ?? NOTION_API_URL}${req.path}`, {
+export function notionRequest(req: NotionRequest): Promise<NotionResponse> {
+  return jsonRequest({
     method: req.method,
+    url: `${req.apiUrl ?? NOTION_API_URL}${req.path}`,
     headers: {
       accept: "application/json",
       authorization: `Bearer ${req.token}`,
       "notion-version": NOTION_VERSION,
-      // A form sets its own, with the boundary.
-      ...(req.body !== undefined && !form ? { "content-type": "application/json" } : {}),
     },
-    body: req.body === undefined ? undefined : form ? (req.body as FormData) : JSON.stringify(req.body),
-    signal: AbortSignal.timeout(req.timeoutMs ?? TIMEOUT_MS),
+    body: req.body,
+    timeoutMs: req.timeoutMs,
+    fetch: req.fetch,
   });
-  const text = await res.text();
-  let body: unknown = null;
-  if (text) {
-    try {
-      body = JSON.parse(text);
-    } catch {
-      body = text;
-    }
-  }
-  return { status: res.status, body };
 }
 
 /** The body of a 2xx answer; throws `NotionApiError` on anything else. */
@@ -105,25 +90,11 @@ export function notionErrorMessage(status: number, body: unknown): string {
   return `Notion answered HTTP ${status}`;
 }
 
-export function str(v: unknown): string | undefined {
-  return typeof v === "string" ? v : undefined;
-}
-
-export function arrayOf(v: unknown): Record<string, unknown>[] {
-  return Array.isArray(v) ? v.filter(isRecord) : [];
-}
-
 /** Rich text as plain text: the `plain_text` of each item. */
 export function plainText(v: unknown): string {
   return arrayOf(v)
     .map((r) => str(r.plain_text) ?? (isRecord(r.text) ? (str(r.text.content) ?? "") : ""))
     .join("");
-}
-
-/** A Notion id as a path segment: its 32 hex digits, dashes or not. Anything
- *  else is encoded, and Notion answers it 400 or 404. */
-export function seg(id: string): string {
-  return encodeURIComponent(id);
 }
 
 /** An id in Notion's dashed form, from one with or without dashes; null for
@@ -133,3 +104,5 @@ export function notionId(raw: string): string | null {
   if (!/^[0-9a-f]{32}$/.test(hex)) return null;
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
+
+export { UPLOAD_TIMEOUT_MS, arrayOf, seg, str };

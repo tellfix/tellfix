@@ -87,6 +87,7 @@ export function NotionDestination({
           teamName={teamName}
           connections={loaded.connections}
           destination={loaded.destination}
+          hearsNotion={loaded.state.notion.webhooks !== false}
           connecting={connecting}
           onConnect={connect}
           onChanged={changed}
@@ -103,6 +104,7 @@ function ConnectionForm({
   teamName,
   connections,
   destination,
+  hearsNotion,
   connecting,
   onConnect,
   onChanged,
@@ -112,6 +114,8 @@ function ConnectionForm({
   teamName: string;
   connections: IntegrationConnection[];
   destination: NotionDestinationRecord | null;
+  /** Whether this deployment takes Notion's webhook events (NOTION_WEBHOOK_TOKEN). */
+  hearsNotion: boolean;
   connecting: boolean;
   onConnect: () => void;
   onChanged: () => void;
@@ -195,6 +199,7 @@ function ConnectionForm({
             teamName={teamName}
             connectionId={connectionId}
             destination={saved}
+            hearsNotion={hearsNotion}
             pending={pending}
             setPending={setPending}
             confirmingStop={confirmAction === "stop"}
@@ -255,6 +260,7 @@ function PageSettings({
   teamName,
   connectionId: conn,
   destination,
+  hearsNotion,
   pending,
   setPending,
   confirmingStop,
@@ -267,6 +273,7 @@ function PageSettings({
   teamName: string;
   connectionId: string;
   destination: NotionDestinationRecord | null;
+  hearsNotion: boolean;
   /** The card's: shared with its Disconnect. */
   pending: DestinationAction | null;
   setPending: (pending: DestinationAction | null) => void;
@@ -462,11 +469,18 @@ function PageSettings({
           <Checkbox checked={syncStatus} onChange={setSyncStatus} disabled={busy}>
             Mark pages and reports done, and not done, on both sides
           </Checkbox>
-          <p className="mt-2 text-xs text-muted">
-            {syncStatus
-              ? "When the page's status changes in Notion, Tellfix hears within a few minutes: Notion gathers edits for about a minute before it says."
-              : "Pages and reports stay as they are on each side."}
-          </p>
+          {syncStatus && !hearsNotion ? (
+            <p className="mt-2 text-xs text-error">
+              This deployment has no Notion webhook set up (NOTION_WEBHOOK_TOKEN), so a page changed in Notion doesn't
+              move its report yet. Reports still move their pages.
+            </p>
+          ) : (
+            <p className="mt-2 text-xs text-muted">
+              {syncStatus
+                ? "When the page's status changes in Notion, Tellfix hears within a few minutes: Notion gathers edits for about a minute before it says."
+                : "Pages and reports stay as they are on each side."}
+            </p>
+          )}
         </div>
       )}
 

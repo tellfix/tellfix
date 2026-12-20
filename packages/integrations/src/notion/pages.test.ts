@@ -148,6 +148,21 @@ describe("notionPages", () => {
     expect(((await notionPages(options(retyped, { title: MAPPING.title, kind: MAPPING.kind })).deliver(ticket())) as { error: string }).error).toBe(
       'The Notion property "Kind" is no longer a select property. Map it again in Settings.',
     );
+    // A select turned multi-select takes its value in another shape: named too.
+    const multi = fakeFetch(refused, {
+      status: 200,
+      body: {
+        object: "data_source",
+        id: "ds-1",
+        properties: {
+          Name: { id: "title", name: "Name", type: "title" },
+          Kind: { id: "kd", name: "Kind", type: "multi_select", multi_select: { options: [] } },
+        },
+      },
+    });
+    expect(((await notionPages(options(multi, { title: MAPPING.title, kind: MAPPING.kind })).deliver(ticket())) as { error: string }).error).toBe(
+      'The Notion property "Kind" is no longer a select property. Map it again in Settings.',
+    );
     // The done option is only sent later, when a report is resolved: still caught now.
     const optionGone = fakeFetch({
       status: 200,

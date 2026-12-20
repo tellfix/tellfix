@@ -23,7 +23,7 @@ import {
 } from "../store/credentials.ts";
 import type { ConnectionRecord, DestinationRecord, IntegrationStore, Store } from "../store/types.ts";
 import { freshAccess, sealStoredTokens, type FreshAccess, type OAuthTokenSet } from "./oauth-tokens.ts";
-import { reportUnreadableToken, unreadableToken } from "./tokens.ts";
+import { unreadableDestination, type PreparedDestination } from "./tokens.ts";
 
 // The backend's side of Asana: our OAuth app's settings, a connection's
 // tokens (sealed at rest, and refreshed when the hour-long access token runs
@@ -232,10 +232,10 @@ export function tasksOptions(settings: AsanaSettings, config: AsanaDestinationCo
   };
 }
 
+/** As other tools', with the token it used: adding the webhook needs it next. */
 export type PreparedAsanaDestination =
   | { ok: true; config: AsanaDestinationConfig; token: string }
-  | { ok: false; rejected: false; unreadable: true; status: 409; error: string }
-  | { ok: false; rejected: boolean; unreadable?: false; status: 409 | 422 | 502; error: string };
+  | Extract<PreparedDestination<AsanaDestinationConfig>, { ok: false }>;
 
 /**
  * What the dashboard picked, by id, as a destination to save: the workspace
@@ -259,10 +259,7 @@ export async function prepareAsanaDestination(
     credentials = access.credentials;
     token = access.token;
   } catch (err) {
-    if (err instanceof UnreadableCredentialsError) {
-      reportUnreadableToken(conn, err);
-      return { ok: false, rejected: false, unreadable: true, status: 409, error: unreadableToken(conn.provider) };
-    }
+    if (err instanceof UnreadableCredentialsError) return unreadableDestination(conn, err);
     if (err instanceof OAuth2Error) return { ok: false, rejected: false, status: 502, error: err.message };
     if (!(err instanceof AsanaApiError)) throw err;
     if (err.status === 401) await store.setConnectionStatus(conn.id, "needs_reauth", { credentials });
@@ -415,6 +412,49 @@ export async function projectWebhookRemover(
   return () => removeWebhook(settings, integrations, publicUrl, target.connection, webhook.id);
 }
 
+/**
+ * After a connection is connected again: each of its destinations that syncs
+ * gets its webhook checked, and made again when Asana no longer delivers to
+ * it (Asana removes a webhook with the token that made it, so a revoked
+ * grant can take them all). A webhook Asana still delivers to is kept, and
+ * one it won't make leaves the destination as it was, for a save to try
+ * again. Never throws.
+ */
+export async function resyncConnectionWebhooks(
+  settings: AsanaSettings,
+  store: CredentialStore & Pick<IntegrationStore, "listDestinationsByConnection" | "saveDestination">,
+  publicUrl: string,
+  conn: ConnectionRecord,
+): Promise<void> {
+  try {
+    const syncing = (await store.listDestinationsByConnection(conn.id)).filter(
+      (d): d is AsanaDestination => d.provider === "asana" && d.config.syncStatus !== false,
+    );
+    if (syncing.length === 0) return;
+    const { token } = await asanaAccess(settings, store, publicUrl, conn);
+    for (const destination of syncing) {
+      const { config, obsolete } = await syncWebhook(
+        settings,
+        publicUrl,
+        { projectId: destination.projectId, conn, config: destination.config, token },
+        { destination, connection: conn },
+      );
+      // Kept, or none made: nothing to save.
+      if (config.webhook?.id === destination.config.webhook?.id) continue;
+      await store.saveDestination({
+        projectId: destination.projectId,
+        connectionId: conn.id,
+        provider: "asana",
+        config,
+        enabled: destination.enabled,
+      });
+      if (obsolete) await removeWebhook(settings, store, publicUrl, obsolete.conn, obsolete.webhookId);
+    }
+  } catch (err) {
+    console.error(`[integrations] could not check Asana connection ${conn.id}'s webhooks:`, errorText(err));
+  }
+}
+
 /** Removes every webhook a connection made, in every workspace its token
  *  reaches, before it is disconnected. Never throws. */
 export async function removeConnectionWebhooks(
@@ -426,9 +466,23 @@ export async function removeConnectionWebhooks(
   try {
     const catalog = asanaCatalogFor(settings, (await asanaAccess(settings, store, publicUrl, conn)).token);
     const prefix = webhookPrefix(publicUrl, conn.id);
+    // One that fails is logged and the rest still go: a leftover one's next
+    // event is answered 410, which makes Asana delete it.
     for (const workspace of await catalog.workspaces()) {
-      for (const hook of await catalog.webhooks(workspace.id)) {
-        if (hook.target.startsWith(prefix)) await catalog.deleteWebhook(hook.id);
+      let hooks;
+      try {
+        hooks = await catalog.webhooks(workspace.id);
+      } catch (err) {
+        console.error(`[integrations] could not list Asana webhooks in workspace ${workspace.id}:`, errorText(err));
+        continue;
+      }
+      for (const hook of hooks) {
+        if (!hook.target.startsWith(prefix)) continue;
+        try {
+          await catalog.deleteWebhook(hook.id);
+        } catch (err) {
+          console.error(`[integrations] could not remove Asana webhook ${hook.id}:`, errorText(err));
+        }
       }
     }
   } catch (err) {

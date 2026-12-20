@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Navigate, useParams } from "react-router-dom";
+import { Navigate, useParams } from "react-router";
 import { useSession } from "@hono/auth-js/react";
 import type {
   CreatedInvite,
@@ -20,15 +20,17 @@ import {
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
+import { LoadError } from "../components/ui/load-error";
 import { Select } from "../components/ui/select";
 import { Loading } from "../components/ui/loading";
 import { api, isAuthRedirect } from "../lib/api";
+import { forgetProjects } from "../lib/boot-cache";
 import { assignableRoles, canAdmin, inviteExpired, mayManage, ROLE_HINTS, ROLE_LABELS } from "../lib/team";
 import { LAST_PROJECT_KEY, useProject } from "../lib/useProject";
 import { timeAgo, userInitial } from "../lib/utils";
 
 const selectClass =
-  "h-8 rounded-md border border-interactive px-2 text-xs text-emphasis outline-none focus-visible:ring-[3px] focus-visible:ring-focus disabled:opacity-50 data-[state=open]:ring-[3px] data-[state=open]:ring-focus";
+  "h-8 rounded-md border border-interactive px-2 text-xs text-emphasis focus-ring disabled:opacity-50 data-[state=open]:ring-[3px] data-[state=open]:ring-focus";
 
 function Avatar({ member }: { member: TeamMember }) {
   if (member.image) {
@@ -57,7 +59,7 @@ function TeamName({ teamId, name, editable, onRenamed }: {
     );
   }
 
-  async function save(e: React.FormEvent) {
+  async function save(e: React.SubmitEvent) {
     e.preventDefault();
     if (!value.trim() || value.trim() === name) return;
     setBusy(true);
@@ -89,7 +91,7 @@ function InviteForm({ teamId, onInvited }: { teamId: string; onInvited: (created
   const [error, setError] = useState<string | null>(null);
   const [sent, setSent] = useState<CreatedInvite | null>(null);
 
-  async function invite(e: React.FormEvent) {
+  async function invite(e: React.SubmitEvent) {
     e.preventDefault();
     if (!email.trim()) return;
     setBusy(true);
@@ -128,7 +130,7 @@ function InviteForm({ teamId, onInvited }: { teamId: string; onInvited: (created
           disabled={busy}
           aria-label="Role"
           align="end"
-          className="h-10 rounded-lg border border-interactive px-3 text-sm text-emphasis outline-none focus-visible:ring-[3px] focus-visible:ring-focus data-[state=open]:ring-[3px] data-[state=open]:ring-focus"
+          className="h-10 rounded-lg border border-interactive px-3 text-sm text-emphasis focus-ring data-[state=open]:ring-[3px] data-[state=open]:ring-focus"
           options={[
             { value: "member", label: "Member" },
             { value: "admin", label: "Admin" },
@@ -239,7 +241,15 @@ function TeamSettings({ team, onRenamed }: { team: ProjectTeam; onRenamed: (name
       )}
 
       <SettingsSection label="Members" hint={admin ? "Change what people can do, or remove them." : "Who's in this team."}>
-        <SettingsListCard loading={!members} error={error} actionError={actionError}>
+        <SettingsListCard
+          loading={!members}
+          error={error}
+          onRetry={() => {
+            setError(null);
+            setReload((n) => n + 1);
+          }}
+          actionError={actionError}
+        >
           {members?.map((m) => {
             const self = m.email.toLowerCase() === myEmail;
             // The API refuses to leave a Team without an Owner, so the
@@ -362,6 +372,7 @@ export function StandaloneTeam() {
   const { teamId } = useParams<{ teamId: string }>();
   const [team, setTeam] = useState<ProjectTeam | null>();
   const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -376,12 +387,17 @@ export function StandaloneTeam() {
     return () => {
       cancelled = true;
     };
-  }, [teamId]);
+  }, [teamId, attempt]);
+
+  const retry = () => {
+    setError(null);
+    setAttempt((n) => n + 1);
+  };
 
   return (
     <StandaloneSettingsShell>
       {error ? (
-        <p className="p-8 text-center text-sm text-error">{error}</p>
+        <LoadError variant="page" message={error} onRetry={retry} className="min-h-0 flex-1" />
       ) : team === undefined ? (
         <div className="grid flex-1 place-items-center">
           <Loading />
@@ -389,7 +405,15 @@ export function StandaloneTeam() {
       ) : team === null ? (
         <p className="p-8 text-center text-sm text-default">This team doesn't exist, or you're not in it.</p>
       ) : (
-        <TeamSettings key={team.name} team={team} onRenamed={(name) => setTeam({ ...team, name })} />
+        <TeamSettings
+          key={team.name}
+          team={team}
+          onRenamed={(name) => {
+            // the projects' copy of the Team's name, kept for the project pages
+            forgetProjects();
+            setTeam({ ...team, name });
+          }}
+        />
       )}
     </StandaloneSettingsShell>
   );

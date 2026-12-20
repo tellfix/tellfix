@@ -1,5 +1,5 @@
-import { fromHex, utf8 } from "../encoding.ts";
-import { isRecord } from "../github/client.ts";
+import { verifyHmacSha256Hex } from "../hmac.ts";
+import { isRecord } from "../json.ts";
 import { notionId, str } from "./client.ts";
 
 // Notion's webhooks (https://developers.notion.com/reference/webhooks). A
@@ -25,7 +25,7 @@ export function notionVerificationToken(payload: unknown): string | null {
 /**
  * Checks `X-Notion-Signature` against the raw body: `sha256=` and the hex
  * HMAC-SHA256 of the body, keyed with the subscription's verification
- * token. Never throws.
+ * token. Constant time (WebCrypto's verify). Never throws.
  */
 export async function verifyNotionSignature(
   rawBody: string,
@@ -35,8 +35,7 @@ export async function verifyNotionSignature(
   if (!verificationToken || !signatureHeader) return false;
   const match = /^sha256=([0-9a-f]{64})$/i.exec(signatureHeader.trim());
   if (!match?.[1]) return false;
-  const key = await crypto.subtle.importKey("raw", utf8(verificationToken), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
-  return crypto.subtle.verify("HMAC", key, fromHex(match[1]), utf8(rawBody));
+  return verifyHmacSha256Hex(verificationToken, rawBody, match[1]);
 }
 
 /** A page's properties changed: which page, in which workspace. */

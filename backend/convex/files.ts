@@ -40,6 +40,21 @@ export const url = serverQuery({
   },
 });
 
+/** URLs for many keys in one query; `url` is null when nothing is stored under `key`. */
+export const urls = serverQuery({
+  args: { keys: v.array(v.string()) },
+  handler: async (ctx, { keys }) =>
+    Promise.all(
+      keys.map(async (key) => {
+        const file = await ctx.db
+          .query("files")
+          .withIndex("by_key", (q) => q.eq("key", key))
+          .unique();
+        return { key, url: file ? await ctx.storage.getUrl(file.storageId) : null };
+      }),
+    ),
+});
+
 /** Deletes the files stored under these keys. A key with nothing stored is skipped. */
 export const remove = serverMutation({
   args: { keys: v.array(v.string()) },

@@ -1,5 +1,5 @@
 import { fromBase64url, utf8 } from "../encoding.ts";
-import { isRecord } from "../github/client.ts";
+import { isRecord } from "../json.ts";
 import { idOf, str } from "./client.ts";
 
 // monday.com's board webhooks (https://developer.monday.com/api-reference/reference/webhooks).

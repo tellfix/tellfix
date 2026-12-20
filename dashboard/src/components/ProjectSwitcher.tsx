@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router";
 import { Check, ChevronsUpDown, Plus } from "lucide-react";
 import type { Project } from "@tellfix/shared";
 
@@ -108,7 +108,7 @@ export function ProjectSwitcher({
     };
   }, [open, busy]);
 
-  async function create(e: React.FormEvent) {
+  async function create(e: React.SubmitEvent) {
     e.preventDefault();
     if (!name.trim() || busy) return;
     const origin = domain.trim() ? normalizeOrigin(domain) : null;
@@ -159,7 +159,7 @@ export function ProjectSwitcher({
             handleListKeyDown(e);
           }
         }}
-        className="flex w-full min-w-0 items-center gap-2 rounded-lg border border-interactive px-2.5 py-2 text-left text-sm text-emphasis outline-none hover:bg-interactive-hover focus-visible:ring-[3px] focus-visible:ring-focus"
+        className="flex w-full min-w-0 items-center gap-2 rounded-lg border border-interactive px-2.5 py-2 text-left text-sm text-emphasis focus-ring hover:bg-interactive-hover"
       >
         <span className="min-w-0 flex-1 truncate">
           {current?.name ?? "All projects"}
@@ -192,7 +192,7 @@ export function ProjectSwitcher({
                       if (current !== null) navigate("/projects/all");
                     }}
                     className={cn(
-                      "flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm outline-none hover:bg-interactive-hover focus-visible:ring-[3px] focus-visible:ring-focus focus-visible:ring-inset",
+                      "flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm focus-ring hover:bg-interactive-hover focus-ring-inset",
                       current === null ? "text-emphasis" : "text-default",
                     )}
                   >
@@ -226,7 +226,7 @@ export function ProjectSwitcher({
                             if (p.id !== current?.id) navigate(`/projects/${p.id}`);
                           }}
                           className={cn(
-                            "flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm outline-none hover:bg-interactive-hover focus-visible:ring-[3px] focus-visible:ring-focus focus-visible:ring-inset",
+                            "flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm focus-ring hover:bg-interactive-hover focus-ring-inset",
                             p.id === current?.id ? "text-emphasis" : "text-default",
                           )}
                         >
@@ -254,7 +254,7 @@ export function ProjectSwitcher({
                     placeholder="Project name"
                     autoFocus
                     disabled={busy}
-                    className="h-8 w-full min-w-0 rounded-md border border-interactive bg-transparent px-2.5 text-sm text-emphasis placeholder:text-muted outline-none focus-visible:ring-[3px] focus-visible:ring-focus"
+                    className="h-8 w-full min-w-0 rounded-md border border-interactive bg-transparent px-2.5 text-sm text-emphasis placeholder:text-muted focus-ring"
                   />
                 </div>
                 <div className="space-y-1">
@@ -270,13 +270,13 @@ export function ProjectSwitcher({
                     }}
                     placeholder="myapp.com or *.myapp.com"
                     disabled={busy}
-                    className="h-8 w-full min-w-0 rounded-md border border-interactive bg-transparent px-2.5 text-sm text-emphasis placeholder:text-muted outline-none focus-visible:ring-[3px] focus-visible:ring-focus"
+                    className="h-8 w-full min-w-0 rounded-md border border-interactive bg-transparent px-2.5 text-sm text-emphasis placeholder:text-muted focus-ring"
                   />
                 </div>
                 <button
                   type="submit"
                   disabled={busy || !name.trim()}
-                  className="h-8 w-full rounded-md bg-brand text-sm text-on-brand outline-none hover:bg-brand-hover focus-visible:ring-[3px] focus-visible:ring-focus disabled:pointer-events-none disabled:opacity-50"
+                  className="h-8 w-full rounded-md bg-brand text-sm text-on-brand focus-ring hover:bg-brand-hover disabled:pointer-events-none disabled:opacity-50"
                 >
                   {busy ? "Creating…" : "Create project"}
                 </button>
@@ -286,7 +286,7 @@ export function ProjectSwitcher({
               <button
                 type="button"
                 onClick={() => setCreating(true)}
-                className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-muted outline-none hover:bg-interactive-hover hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus focus-visible:ring-inset"
+                className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-muted focus-ring hover:bg-interactive-hover hover:text-emphasis focus-ring-inset"
               >
                 <Plus className="h-3.5 w-3.5" /> New project
               </button>

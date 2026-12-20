@@ -1,7 +1,7 @@
 import type { MondayBoardDetail, MondayRef, MondayStatusColumn } from "@tellfix/shared";
 
 import type { FetchLike } from "../destination.ts";
-import { isRecord } from "../github/client.ts";
+import { isRecord } from "../json.ts";
 import { MondayApiError, arrayOf, idOf, mondayData, str } from "./client.ts";
 
 export interface MondayCatalogOptions {

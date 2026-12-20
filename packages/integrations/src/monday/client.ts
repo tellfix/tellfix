@@ -1,5 +1,6 @@
 import { errorMessage, type FetchLike } from "../destination.ts";
-import { isRecord } from "../github/client.ts";
+import { jsonRequest, UPLOAD_TIMEOUT_MS } from "../http.ts";
+import { isRecord, records as arrayOf, str } from "../json.ts";
 
 // monday.com's GraphQL API (https://developer.monday.com/api-reference).
 // Every call is a POST to /v2 with `{ query, variables }`, the OAuth access
@@ -16,9 +17,6 @@ export const MONDAY_API_URL = "https://api.monday.com/v2";
  * current stable one (https://developer.monday.com/api-reference/docs/api-versioning).
  */
 export const MONDAY_API_VERSION = "2026-10";
-const TIMEOUT_MS = 15_000;
-/** A 50 MB screen recording on a slow link. */
-export const UPLOAD_TIMEOUT_MS = 120_000;
 
 export interface MondayRequest {
   /** A GraphQL document. Values from elsewhere go in `variables`, never in it. */
@@ -61,7 +59,7 @@ export class MondayApiError extends Error {
 
 /** Resolves on any answer; throws only when fetch itself fails. */
 export async function mondayRequest(req: MondayRequest): Promise<MondayResponse> {
-  return send(req.apiUrl ?? MONDAY_API_URL, req, JSON.stringify({ query: req.query, variables: req.variables ?? {} }));
+  return send(req.apiUrl ?? MONDAY_API_URL, req, { query: req.query, variables: req.variables ?? {} });
 }
 
 /**
@@ -78,30 +76,16 @@ export async function mondayUpload(
   return send(`${req.apiUrl ?? MONDAY_API_URL}/file`, { ...req, timeoutMs: req.timeoutMs ?? UPLOAD_TIMEOUT_MS }, form);
 }
 
-async function send(url: string, req: Omit<MondayRequest, "query">, body: string | FormData): Promise<MondayResponse> {
-  const doFetch = req.fetch ?? fetch;
-  const res = await doFetch(url, {
+async function send(url: string, req: Omit<MondayRequest, "query">, body: { query: string; variables: Record<string, unknown> } | FormData): Promise<MondayResponse> {
+  const res = await jsonRequest({
     method: "POST",
-    headers: {
-      accept: "application/json",
-      authorization: `Bearer ${req.token}`,
-      "api-version": MONDAY_API_VERSION,
-      // A form sets its own, with the boundary.
-      ...(typeof body === "string" && { "content-type": "application/json" }),
-    },
+    url,
+    headers: { accept: "application/json", authorization: `Bearer ${req.token}`, "api-version": MONDAY_API_VERSION },
     body,
-    signal: AbortSignal.timeout(req.timeoutMs ?? TIMEOUT_MS),
+    timeoutMs: req.timeoutMs,
+    fetch: req.fetch,
   });
-  const text = await res.text();
-  let parsed: unknown = null;
-  if (text) {
-    try {
-      parsed = JSON.parse(text);
-    } catch {
-      parsed = text;
-    }
-  }
-  return { status: res.status, data: isRecord(parsed) && isRecord(parsed.data) ? parsed.data : null, errors: errorsOf(parsed) };
+  return { status: res.status, data: isRecord(res.body) && isRecord(res.body.data) ? res.body.data : null, errors: errorsOf(res.body) };
 }
 
 /** The errors monday sent, in GraphQL's shape or its older `error_message`. */
@@ -171,10 +155,6 @@ export function unreachable(err: unknown): { ok: false; error: string } {
   return { ok: false, error: errorMessage(err) };
 }
 
-export function str(v: unknown): string | undefined {
-  return typeof v === "string" ? v : undefined;
-}
-
 /** An id monday sends as a string or (in webhook payloads) a number. */
 export function idOf(v: unknown): string | undefined {
   if (typeof v === "string" && v) return v;
@@ -182,6 +162,4 @@ export function idOf(v: unknown): string | undefined {
   return undefined;
 }
 
-export function arrayOf(v: unknown): Record<string, unknown>[] {
-  return Array.isArray(v) ? v.filter(isRecord) : [];
-}
+export { UPLOAD_TIMEOUT_MS, arrayOf, isRecord, str };

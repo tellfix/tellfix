@@ -362,6 +362,63 @@ describe("renderTicket with uploaded files", () => {
   });
 });
 
+describe("slow interactions", () => {
+  // The ticket's createdAt is 2026-10-11T09:30:00Z.
+  const reported = Date.parse("2026-10-11T09:30:00.000Z");
+  const slowInteractions = [
+    { at: reported - 95_000, type: "keypress" as const, ms: 240 },
+    { at: reported - 12_000, type: "click" as const, target: "form#pay > button<b>", ms: 1_480 },
+  ];
+  const slow = ticket({ metadata: { ...metadata, slowInteractions, consoleErrors: ["TypeError: x"] } });
+
+  it("lists them newest first with how long before the report, folded below the console errors", () => {
+    const body = renderTicket(slow).body;
+    expect(body).toContain(
+      [
+        "<details>",
+        "<summary>2 slow interactions</summary>",
+        "",
+        "```",
+        "Click on form#pay > button<b> took 1.5 s (12 s before the report)",
+        "Key press took 240 ms (2 min before the report)",
+        "```",
+        "",
+        "</details>",
+      ].join("\n"),
+    );
+    expect(body.indexOf("console error")).toBeLessThan(body.indexOf("slow interactions"));
+  });
+
+  it("caps the list at 10 and says how many more there were", () => {
+    const many = Array.from({ length: 12 }, (_, i) => ({ at: reported - 1_000 * (12 - i), type: "click" as const, ms: 300 }));
+    const body = renderTicket(ticket({ metadata: { ...metadata, slowInteractions: many } })).body;
+    expect(body).toContain("<summary>12 slow interactions</summary>");
+    expect(body).toContain("Click took 300 ms (1 s before the report)");
+    expect(body).not.toContain("(11 s before");
+    expect(body).toContain("… and 2 more");
+  });
+
+  it("says the same in HTML and in Slack, escaped", () => {
+    const html = renderTicketHtml(slow).body;
+    expect(html).toContain(
+      "<p><strong>2 slow interactions</strong></p>\n<pre>Click on form#pay &gt; button&lt;b&gt; took 1.5 s (12 s before the report)\nKey press took 240 ms (2 min before the report)</pre>",
+    );
+    const contexts = renderTicketBlocks(slow).blocks.flatMap((b) =>
+      b.type === "context" ? b.elements.map((e) => e.text) : [],
+    );
+    expect(contexts).toContain(
+      "*2 slow interactions* · `Click on form#pay &gt; button&lt;b&gt; took 1.5 s (12 s before the report)`",
+    );
+  });
+
+  it("adds nothing for a report with none, or from an older widget or a browser that can't time them", () => {
+    for (const m of [metadata, { ...metadata, slowInteractions: [] }]) {
+      expect(renderTicket(ticket({ metadata: m })).body).not.toContain("slow interaction");
+      expect(renderTicketHtml(ticket({ metadata: m })).body).not.toContain("slow interaction");
+    }
+  });
+});
+
 describe("renderTicketHtml", () => {
   it("says what the Markdown says, as HTML", () => {
     const { title, body } = renderTicketHtml(
@@ -1174,6 +1231,13 @@ describe("renderTicketAsana", () => {
     expect(body).toContain("<li><strong>Page:</strong> javascript:alert(1)</li>");
     expect(body).not.toContain('href="javascript:');
   });
+
+  it("drops half an emoji that a long report's cut leaves, keeping whole ones", () => {
+    // No space to cut at: the cut falls inside the emoji.
+    const { body } = renderTicketAsana(ticket({ text: `${"a".repeat(19_998)}\u{1F600}${"b".repeat(5_000)}` }));
+    expect(renderTicketAsana(ticket({ text: "ok \u{1F44D}" })).body).toContain("ok \u{1F44D}");
+    expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(body)).toBe(false);
+  });
 });
 
 describe("renderTicketNotion", () => {
@@ -1235,6 +1299,21 @@ describe("renderTicketNotion", () => {
     expect(text(blocks)).not.toContain("\\u0007");
     expect(text(blocks)).toContain('{"content":"javascript:alert(1)"}');
     expect(text(blocks)).not.toContain('"url":"javascript:');
+  });
+
+  it("leaves no half of an emoji where a title, the words or a link's text is cut", () => {
+    const lone = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+    // An emoji across the title's cut, and across the 20,000-character cut of the words.
+    const words = `${"a".repeat(70)}😀${"b".repeat(19_927)}😀${"c".repeat(100)}`;
+    const { title, blocks } = renderTicketNotion(
+      ticket({ text: words, metadata: { ...metadata, title: `${"t".repeat(1999)}😀 page` } }),
+    );
+    expect(lone.test(title)).toBe(false);
+    expect(lone.test(text(blocks))).toBe(false);
+    for (const item of blocks.flatMap((b) => Object.values(b).flatMap((v) => (v as { rich_text?: { text: { content: string } }[] })?.rich_text ?? []))) {
+      expect(item.text.content.length).toBeLessThanOrEqual(2000);
+      expect(lone.test(item.text.content)).toBe(false);
+    }
   });
 
   it("names a report's kind and importance as a tracker's field shows them", () => {

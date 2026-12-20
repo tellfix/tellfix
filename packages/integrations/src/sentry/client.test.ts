@@ -176,8 +176,13 @@ describe("verifySentrySignature", () => {
     const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(body)));
     const hex = [...mac].map((b) => b.toString(16).padStart(2, "0")).join("");
     expect(await verifySentrySignature("secret", body, hex)).toBe(true);
+    expect(await verifySentrySignature("secret", body, hex.toUpperCase())).toBe(true);
+    expect(await verifySentrySignature("secret", body, ` ${hex} `)).toBe(true);
     expect(await verifySentrySignature("secret", `${body} `, hex)).toBe(false);
     expect(await verifySentrySignature("other", body, hex)).toBe(false);
     expect(await verifySentrySignature("secret", body, null)).toBe(false);
+    expect(await verifySentrySignature("secret", body, "nothex")).toBe(false);
+    expect(await verifySentrySignature("secret", body, `sha256=${hex}`)).toBe(false);
+    expect(await verifySentrySignature("", body, hex)).toBe(false);
   });
 });
