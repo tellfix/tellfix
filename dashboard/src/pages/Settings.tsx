@@ -17,6 +17,7 @@ import { VerifyInstallPanel } from "../components/VerifyInstallPanel";
 import { Button } from "../components/ui/button";
 import { FormField } from "../components/ui/form-field";
 import { Input } from "../components/ui/input";
+import { StatusBanner } from "../components/ui/status-banner";
 import { api, isAuthRedirect } from "../lib/api";
 import { oauthCallbackProvider, withoutOauthParams } from "../lib/destinations";
 import { useModules } from "../lib/modules";
@@ -76,7 +77,7 @@ function ProjectName({
           {busy ? "Saving…" : "Save"}
         </Button>
       </form>
-      {error && <p className="mt-2 text-xs text-error">{error}</p>}
+      {error && <StatusBanner className="mt-2 text-xs">{error}</StatusBanner>}
     </div>
   );
 }

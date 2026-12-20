@@ -74,6 +74,7 @@ import { SimilarReports } from "./SimilarReports";
 import { Lightbox } from "./Lightbox";
 import { StatusDot } from "./TriageControls";
 import { Button } from "./ui/button";
+import { StatusBanner } from "./ui/status-banner";
 import { LoadError } from "./ui/load-error";
 import { Loading } from "./ui/loading";
 import { Tip } from "./ui/tooltip";
@@ -184,7 +185,11 @@ function TriageBar({
           <RotateCcw /> Reopen
         </Button>
       )}
-      {error && <span className="text-xs text-error">{error}</span>}
+      {error && (
+        <StatusBanner as="span" className="text-xs">
+          {error}
+        </StatusBanner>
+      )}
     </div>
   );
 }

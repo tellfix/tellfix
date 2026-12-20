@@ -9,6 +9,7 @@ import { Input } from "./ui/input";
 import { LoadError } from "./ui/load-error";
 import { Loading } from "./ui/loading";
 import { Select } from "./ui/select";
+import { StatusBanner } from "./ui/status-banner";
 import { api, isAuthRedirect } from "../lib/api";
 import {
   DEFAULT_REVIEW_EXPIRY,
@@ -37,10 +38,10 @@ function NewLinkShown({ link, allowedOrigins }: { link: CreatedReviewLink; allow
   const wildcardHint = !url && showWildcardHint(page, allowedOrigins);
   return (
     <div className="mt-3 space-y-2">
-      <p className="text-sm text-default">
+      <StatusBanner variant="status" className="text-sm">
         Copy the link for {link.name} now. It is not shown again. Anyone who opens it reports as {link.name}, so send it
         to them only.
-      </p>
+      </StatusBanner>
       <Input
         value={page}
         onChange={(e) => setPage(e.target.value)}
@@ -134,7 +135,7 @@ function NewLink({
           </Button>
         </div>
       </form>
-      {error && <p className="mt-2 text-xs text-error">{error}</p>}
+      {error && <StatusBanner className="mt-2 text-xs">{error}</StatusBanner>}
       {created && <NewLinkShown key={created.id} link={created} allowedOrigins={allowedOrigins} />}
     </div>
   );
@@ -297,13 +298,13 @@ export function ReviewLinks({
           Everyone else sees no widget, and reports without a working link are refused.
         </p>
         {state.required && countActive() === 0 && (
-          <p className="mt-3 text-xs text-error" role="alert">
+          <StatusBanner className="mt-3 text-xs">
             No active review links exist. The widget is currently hidden for all visitors and all reports will be
             refused.{admin && " Create a link above or turn off link-only mode."}
-          </p>
+          </StatusBanner>
         )}
       </div>
-      {actionError && <p className="text-xs text-error">{actionError}</p>}
+      {actionError && <StatusBanner className="text-xs">{actionError}</StatusBanner>}
     </div>
   );
 }

@@ -8,6 +8,7 @@ import { Button } from "../components/ui/button";
 import { FormField } from "../components/ui/form-field";
 import { LoadError } from "../components/ui/load-error";
 import { Select } from "../components/ui/select";
+import { StatusBanner } from "../components/ui/status-banner";
 import { Loading } from "../components/ui/loading";
 import { api, isAuthRedirect } from "../lib/api";
 import { byDemand, FEATURE_STATUSES, syncDraft } from "../lib/feature";
@@ -217,7 +218,7 @@ function FeatureView({
           </label>
         </div>
 
-        {error && <p className="mt-4 text-sm text-error">{error}</p>}
+        {error && <StatusBanner className="mt-4 text-sm">{error}</StatusBanner>}
 
         <section className="mt-6">
           <FormField label="Description" labelClassName="block px-1 pb-2 text-xs text-muted">

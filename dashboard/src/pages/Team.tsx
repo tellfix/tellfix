@@ -11,6 +11,7 @@ import { FormField } from "../components/ui/form-field";
 import { Input } from "../components/ui/input";
 import { LoadError } from "../components/ui/load-error";
 import { Select } from "../components/ui/select";
+import { StatusBanner } from "../components/ui/status-banner";
 import { Loading } from "../components/ui/loading";
 import { api, isAuthRedirect } from "../lib/api";
 import { forgetProjects } from "../lib/boot-cache";
@@ -157,12 +158,14 @@ function InviteForm({ teamId, onInvited }: { teamId: string; onInvited: (created
       </form>
       {sent &&
         (sent.emailed ? (
-          <p className="mt-3 text-sm text-default">Invite emailed to {sent.invite.email}.</p>
+          <StatusBanner variant="status" className="mt-3 text-sm">
+            Invite emailed to {sent.invite.email}.
+          </StatusBanner>
         ) : (
           <div className="mt-3 space-y-2">
-            <p className="text-sm text-default">
+            <StatusBanner variant="status" className="text-sm">
               This deployment doesn't send email. Send {sent.invite.email} this link. Only that address can use it.
-            </p>
+            </StatusBanner>
             <div className="flex items-center justify-between gap-3 rounded-lg bg-interactive-hover px-3 py-2">
               <code className="truncate text-xs text-default">{sent.invite.url}</code>
               <CopyButton text={sent.invite.url} label="Copy link" />

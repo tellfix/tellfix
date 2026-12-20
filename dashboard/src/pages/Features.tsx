@@ -16,6 +16,7 @@ import { FormField } from "../components/ui/form-field";
 import { Input } from "../components/ui/input";
 import { LoadError } from "../components/ui/load-error";
 import { Loading } from "../components/ui/loading";
+import { StatusBanner } from "../components/ui/status-banner";
 import { api, isAuthRedirect } from "../lib/api";
 import { byDemand, FEATURE_FILTERS, type FeatureFilterKey, titleFromRequest, waitingRequests } from "../lib/feature";
 import { importanceLabel } from "../lib/issue";
@@ -251,11 +252,7 @@ function FeaturesBoard({ projectId }: { projectId: string }) {
 
         {loadError && <LoadError message={loadError} onRetry={retry} className="mt-4" />}
 
-        {error && (
-          <p role="alert" className="mt-4 text-sm text-error">
-            {error}
-          </p>
-        )}
+        {error && <StatusBanner className="mt-4 text-sm">{error}</StatusBanner>}
 
         {!data && !loadError && <Loading className="mt-6 block" />}
 

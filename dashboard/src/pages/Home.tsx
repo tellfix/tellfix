@@ -10,6 +10,7 @@ import { FormField } from "../components/ui/form-field";
 import { Input } from "../components/ui/input";
 import { LoadError } from "../components/ui/load-error";
 import { Loading } from "../components/ui/loading";
+import { StatusBanner } from "../components/ui/status-banner";
 import { track } from "../lib/analytics";
 import { api, isAuthRedirect } from "../lib/api";
 import { consumeInvites, setCachedProjects } from "../lib/boot-cache";
@@ -122,11 +123,7 @@ function Onboarding({ teams }: { teams: Team[] }) {
               </div>
             )}
           </FormField>
-          {error && (
-            <p role="alert" className="mt-3 text-center text-sm text-error">
-              {error}
-            </p>
-          )}
+          {error && <StatusBanner className="mt-3 text-center text-sm">{error}</StatusBanner>}
         </form>
         {teams.length > 0 && (
           <ul className="mt-10 space-y-1 text-center text-xs text-muted">
@@ -185,7 +182,7 @@ function PendingInvites({ invites, onSkip }: { invites: ReceivedInvite[]; onSkip
             </li>
           ))}
         </ul>
-        {error && <p className="mt-3 text-center text-sm text-error">{error}</p>}
+        {error && <StatusBanner className="mt-3 text-center text-sm">{error}</StatusBanner>}
         <button type="button" onClick={onSkip} className="mx-auto mt-6 block text-xs text-muted hover:text-emphasis">
           Not now
         </button>

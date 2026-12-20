@@ -4,6 +4,7 @@ import { Link } from "react-router";
 import { SkipLink } from "./SkipLink";
 import { LoadError } from "./ui/load-error";
 import { Loading } from "./ui/loading";
+import { StatusBanner } from "./ui/status-banner";
 import { Wordmark } from "./Wordmark";
 
 export function SettingsPage({
@@ -87,7 +88,7 @@ export function SettingsListCard({
           <ul>{children}</ul>
         )}
       </div>
-      {actionError && <p className="mt-2 text-xs text-error">{actionError}</p>}
+      {actionError && <StatusBanner className="mt-2 text-xs">{actionError}</StatusBanner>}
     </>
   );
 }
