@@ -343,7 +343,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     expect(picked.disk.get(`${CWD}/index.html`)).toContain('data-project="pk_blog"');
 
     const unsure = app({ "index.html": "<body></body>" }, [SHOP, BLOG]);
+    unsure.interactive = true;
     expect(await run(["init", "--yes"], unsure)).toBe(EXIT.usage);
+    expect(unsure.asked).toEqual([]);
     expect(unsure.stderr[0]).toBe("error: Which project? This account has more than one");
   });
 
@@ -363,6 +365,18 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     expect(io.calls.find((call) => call.method === "POST")?.body).toEqual({ name: "acme-shop" });
     expect(io.disk.get(`${CWD}/src/main.ts`)).toContain('init({ projectKey: "pk_acmeshop" });');
     expect(io.stderr).toContain(`Created project acme-shop (${P1}).`);
+  });
+
+  it("never prompts to create a project with --dry-run or --yes at a terminal", async () => {
+    for (const flag of ["--dry-run", "--yes"]) {
+      const io = app({ "index.html": "<body></body>" }, []);
+      io.interactive = true;
+      io.answers = ["y", "Shop"];
+      expect(await run(["init", flag], io)).toBe(EXIT.failure);
+      expect(io.asked).toEqual([]);
+      expect(io.calls.map((call) => call.method)).toEqual(["GET"]);
+      expect(io.stderr.at(-1)).toContain("tellfix project create");
+    }
   });
 
   it("defaults the inline project name to the folder name without package.json, and lets the user override it", async () => {

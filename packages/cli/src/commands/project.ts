@@ -22,11 +22,8 @@ export function noProjectsError(url: string): CliError {
 function listFlag(invocation: Invocation, flag: string, example: string): string[] | undefined {
   const raw = texts(invocation, flag);
   if (!raw) return undefined;
-  const items = raw
-    .flatMap((entry) => entry.split(","))
-    .map((item) => item.trim())
-    .filter(Boolean);
-  if (items.length === 0) throw usageError(`--${flag} needs a value, like ${example}`);
+  const items = raw.flatMap((entry) => entry.split(",")).map((item) => item.trim());
+  if (items.includes("")) throw usageError(`--${flag} needs a value, like ${example}`);
   return items;
 }
 

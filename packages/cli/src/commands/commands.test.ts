@@ -333,6 +333,8 @@ describe("project create", () => {
       ["project", "create", "   "],
       ["project", "create", "Acme", "Web"],
       ["project", "create", "Acme Web", "--origin", " , "],
+      ["project", "create", "Acme Web", "--origin", "https://acme.example", "--origin", ""],
+      ["project", "create", "Acme Web", "--app", "com.a.app, ,com.b.app"],
       ["project", "create", "Acme Web", "--app", ""],
       ["project", "create", "Acme Web", "--team", "   "],
     ]) {

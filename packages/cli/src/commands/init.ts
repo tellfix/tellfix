@@ -42,9 +42,10 @@ async function pickProject(invocation: Invocation, client: Client): Promise<Proj
   const projects = await client.get<Project[]>("/api/projects");
   const wanted = (text(invocation, "project") ?? io.env.TELLFIX_PROJECT)?.trim();
   if (wanted) return findProject(projects, wanted);
+  const canPrompt = io.interactive && !invocation.json && !invocation.flags.yes;
   const [only, ...others] = projects;
   if (!only) {
-    if (io.interactive && !invocation.json) {
+    if (canPrompt && !invocation.flags["dry-run"]) {
       io.err("This account has no projects yet.");
       const answer = await io.ask("Create one now? [Y/n] ");
       if (answer === null || !/^\s*(y(es)?)?\s*$/i.test(answer)) {
@@ -64,7 +65,7 @@ async function pickProject(invocation: Invocation, client: Client): Promise<Proj
     throw noProjectsError(client.url);
   }
   if (others.length === 0) return only;
-  if (io.interactive && !invocation.json) {
+  if (canPrompt) {
     io.err("Which project should the widget report to?");
     projects.forEach((project, index) => io.err(`  ${index + 1}. ${project.name} (${project.team.name})`));
     const answer = (await io.ask(`Project [1-${projects.length}]: `))?.trim();
