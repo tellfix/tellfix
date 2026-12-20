@@ -10,7 +10,7 @@ import {
   type IngestResult,
   type RasterImageMime,
 } from "@tellfix/server";
-import type { CapturedMetadata, FixedReportsAnswer, ProjectKey, WidgetAccess } from "@tellfix/shared";
+import type { CapturedMetadata, FixedReportsAnswer, ProjectKey, Region, WidgetAccess } from "@tellfix/shared";
 import { z } from "zod";
 
 import { deliverIssue } from "../integrations/dispatch.ts";
@@ -432,7 +432,7 @@ export async function acceptReport(
   const base = `${project.id}/${issueId}`;
 
   let screenshotKey: string | null = null;
-  let cropKey: string | null;
+  let cropSource: Uint8Array | null = null;
   let videoKey: string | null = null;
   let videoMime: string | null = null;
   let videoBytes: Uint8Array | null = null;
@@ -443,7 +443,6 @@ export async function acceptReport(
   let audioMime: string | null = null;
   let audioBytes: Uint8Array | null = null;
   try {
-    let cropUpload: Promise<string | null> | null = null;
     if (screenshot) {
       const screenshotBytes = new Uint8Array(await screenshot.arrayBuffer());
       // parseIngest has read the format from the bytes; a caller that built
@@ -456,26 +455,10 @@ export async function acceptReport(
       screenshotKey = `${base}/screenshot.${SCREENSHOT_EXT[screenshotMime]}`;
       files.put(screenshotKey, screenshotBytes, screenshotMime);
 
-      // Auto-crop the highlighted region into a second image (best-effort,
-      // PNG only). Decoded before the larger parts are read, so the decoded
-      // image and their copies are never in memory at once.
+      // Auto-crop the highlighted region in the background after the issue is
+      // created (best-effort, PNG only) so cropping never delays HTTP 201.
       if (feedback.region && screenshotMime === "image/png") {
-        const cropBytes = await cropRegion(screenshotBytes, feedback.region, feedback.metadata.viewport.width).catch(
-          (err: unknown) => {
-            console.error("[ingest] region crop failed:", err);
-            return null;
-          },
-        );
-        if (cropBytes) {
-          const key = `${base}/crop.png`;
-          cropUpload = files.put(key, cropBytes, "image/png", { optional: true }).then(
-            () => key,
-            (err: unknown) => {
-              console.error("[ingest] region crop failed:", err);
-              return null;
-            },
-          );
-        }
+        cropSource = screenshotBytes;
       }
     }
 
@@ -517,7 +500,6 @@ export async function acceptReport(
     }
 
     await files.settled();
-    cropKey = cropUpload ? await cropUpload : null;
   } catch (err) {
     await files.discard();
     throw err;
@@ -534,7 +516,7 @@ export async function acceptReport(
     importance: feedback.kind === "feature" ? (feedback.importance ?? null) : null,
     text: feedback.text ?? null,
     screenshotKey,
-    cropKey,
+    cropKey: null,
     videoKey,
     videoMime,
     sessionKey,
@@ -557,25 +539,40 @@ export async function acceptReport(
     return { id: storedId, created: false };
   }
 
-  // In the background: transcription must never delay or fail the submission.
-  // Delivery waits for it so the ticket carries the transcript.
-  const transcriptions: Promise<void>[] = [];
+  // In the background: transcription and region cropping must never delay or
+  // fail the submission. Delivery waits for both so the ticket carries the
+  // transcript and cropped region image.
+  const preDelivery: Promise<void>[] = [];
   const timeoutMs = deps.options.transcriptionTimeoutMs;
   if (transcriber && audioBytes && willTranscribeAudio) {
-    transcriptions.push(transcribeAndStore(store, transcriber, issueId, audioBytes, "audio", timeoutMs));
+    preDelivery.push(transcribeAndStore(store, transcriber, issueId, audioBytes, "audio", timeoutMs));
   }
   if (transcriber && videoBytes && willTranscribeVideo) {
-    transcriptions.push(transcribeAndStore(store, transcriber, issueId, videoBytes, "video", timeoutMs));
+    preDelivery.push(transcribeAndStore(store, transcriber, issueId, videoBytes, "video", timeoutMs));
+  }
+  if (cropSource && feedback.region) {
+    preDelivery.push(
+      cropAndStore(
+        store,
+        storage,
+        issueId,
+        `${base}/crop.png`,
+        cropSource,
+        feedback.region,
+        feedback.metadata.viewport.width,
+      ),
+    );
   }
   // With the project's own AI key, what the report says (transcripts
   // included) is embedded for duplicate detection, beside its delivery.
   const { ai } = deps;
   const embedding = ai && project.aiKey ? () => embedIssue(ai, store, project, issueId) : null;
-  // Without the integrations module there is nowhere to deliver to.
-  if (transcriptions.length > 0 || store.integrations || embedding) {
+  // Without the integrations module there is nowhere to deliver to, but
+  // background transcription or cropping still runs.
+  if (preDelivery.length > 0 || store.integrations || embedding) {
     runInBackground(
       c,
-      Promise.allSettled(transcriptions).then(() =>
+      Promise.allSettled(preDelivery).then(() =>
         Promise.all([
           embedding?.(),
           deliverIssue(deps, issueId).catch((err: unknown) =>
@@ -655,6 +652,28 @@ async function transcribeAndStore(
     await store.issues.setTranscript(issueId, kind, { status: "failed" }).catch((dbErr: unknown) => {
       console.error(`[ingest] failed to mark transcription failed for ${issueId}:`, dbErr);
     });
+  }
+}
+
+/** Crops the highlighted region out of a PNG screenshot, uploads `crop.png`,
+ *  and records `cropKey` on the issue. Never throws so crop failures never fail
+ *  ingest or ticket delivery. */
+async function cropAndStore(
+  store: Store,
+  storage: Storage,
+  issueId: string,
+  cropKey: string,
+  screenshot: Uint8Array,
+  region: Region,
+  viewportWidth: number,
+): Promise<void> {
+  try {
+    const cropBytes = await cropRegion(screenshot, region, viewportWidth);
+    if (!cropBytes) return;
+    await storage.put(cropKey, cropBytes, "image/png");
+    await store.issues.setCropKey(issueId, cropKey);
+  } catch (err) {
+    console.error("[ingest] region crop failed:", err);
   }
 }
 

@@ -329,6 +329,21 @@ export const setTranscript = serverMutation({
   },
 });
 
+export const setCropKey = serverMutation({
+  args: {
+    id: v.string(),
+    cropKey: v.string(),
+  },
+  handler: async (ctx, { id, cropKey }) => {
+    const row = await ctx.db
+      .query("issues")
+      .withIndex("with_id", (q) => q.eq("id", id))
+      .unique();
+    if (!row) return;
+    await ctx.db.patch(row._id, { cropKey });
+  },
+});
+
 export const markEmailSent = serverMutation({
   args: {
     id: v.string(),

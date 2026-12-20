@@ -2,7 +2,12 @@ import { defineConfig } from "tsup";
 
 export default defineConfig({
   // index.ts: the Node server. azure.ts: the Azure Functions app (package.json "main").
-  entry: ["src/index.ts", "src/azure.ts"],
+  // crop-worker.ts: Node worker_threads entry for off-main-thread PNG cropping.
+  entry: {
+    index: "src/index.ts",
+    azure: "src/azure.ts",
+    "crop-worker": "src/lib/crop-worker.ts",
+  },
   format: ["esm"],
   target: "node22",
   clean: true,

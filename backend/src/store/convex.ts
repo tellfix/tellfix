@@ -174,6 +174,9 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
           ...(outcome.status === "done" && { text: outcome.text }),
         });
       },
+      async setCropKey(id, cropKey) {
+        await convex.mutation(api.issues.setCropKey, { id, cropKey });
+      },
       async markEmailSent(id, kind, at) {
         await convex.mutation(api.issues.markEmailSent, { id, kind, at: at.getTime() });
       },

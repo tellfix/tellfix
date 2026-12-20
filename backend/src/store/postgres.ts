@@ -537,6 +537,9 @@ export function createPostgresStore(db: DB): FullStore {
           )
           .where(eq(issues.id, id));
       },
+      async setCropKey(id, cropKey) {
+        await db.update(issues).set({ cropKey }).where(eq(issues.id, id));
+      },
       async markEmailSent(id, kind, at) {
         await db
           .update(issues)

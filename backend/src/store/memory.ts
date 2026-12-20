@@ -266,6 +266,11 @@ export function createMemoryStore(): Store {
           if (text !== undefined) row.videoTranscript = text;
         }
       },
+      async setCropKey(id, cropKey) {
+        const row = issues.find((i) => i.id === id);
+        if (!row) return;
+        row.cropKey = cropKey;
+      },
       async markEmailSent(id, kind, at) {
         const row = issues.find((i) => i.id === id);
         if (!row) return;

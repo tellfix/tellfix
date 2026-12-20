@@ -876,6 +876,20 @@ function issueTests(get: () => Store) {
       videoTranscript: null,
     });
   });
+
+  it("records a cropKey after the issue is created, and ignores an unknown id", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const issue = await newIssue(store, project.id, { cropKey: null });
+    expect(issue.cropKey).toBeNull();
+
+    const cropKey = `${project.id}/${issue.id}/crop.png`;
+    await store.issues.setCropKey(issue.id, cropKey);
+    expect((await store.issues.get(issue.id))?.cropKey).toBe(cropKey);
+
+    // Unknown issue id is a no-op.
+    await expect(store.issues.setCropKey(crypto.randomUUID(), cropKey)).resolves.toBeUndefined();
+  });
 }
 
 // --- modules ---
