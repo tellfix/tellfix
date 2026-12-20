@@ -19,10 +19,12 @@ RUN --mount=type=cache,id=pnpm,target=/pnpm/store pnpm install --frozen-lockfile
 # Unset by default so the committed dashboard/.env.production applies;
 # compose.yaml passes it through to point the dashboard at another host.
 ARG VITE_API_URL
-# Empty by default, unlike the others: dashboard/.env.production links the
+# Empty by default: dashboard/.env.production links the
 # sign-in page to Tellfix's own terms and privacy policy, which don't cover a
 # self-hosted copy. Set it to your own legal pages' base URL to show the line.
 ARG VITE_LEGAL_URL=
+# Self-hosters can supply their own help page or leave support links hidden.
+ARG VITE_SUPPORT_URL=
 # What the image ships, and the workspace packages those are built from.
 RUN pnpm --filter "@tellfix/backend..." --filter "@tellfix/dashboard..." --filter "@tellfix/widget..." build
 # Production-only node_modules for the API. dist is gitignored, so pnpm deploy

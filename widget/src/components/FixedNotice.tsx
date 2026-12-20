@@ -1,3 +1,4 @@
+import { CompactActionButton } from "./Buttons.tsx";
 import { Check } from "./icons.tsx";
 import { panelClass, type Position } from "../lib/position.ts";
 
@@ -31,9 +32,9 @@ export function FixedNotice({ count, message, position, aboveLauncher, onClose }
       <p className="mt-2 whitespace-pre-line text-sm text-default [overflow-wrap:anywhere]">
         {message ?? DEFAULT_FIXED_NOTICE}
       </p>
-      <button onClick={onClose} className="mt-3 rounded-md text-xs text-muted hover:text-emphasis focus-ring">
+      <CompactActionButton onClick={onClose} className="mt-3 text-muted hover:text-emphasis">
         Dismiss
-      </button>
+      </CompactActionButton>
     </div>
   );
 }

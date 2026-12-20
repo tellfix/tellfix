@@ -151,6 +151,31 @@ describe("compare", () => {
     const plain = compare(fingerprint({ ...a, embedding: null }), fingerprint({ ...b, embedding: null }));
     expect(plain.score).toBeLessThan(0.5);
   });
+
+  it("falls back to heuristics for null, empty, zero, or mismatched-length embeddings", () => {
+    const base = { text: "The invoice list never loads, it keeps spinning" };
+    const peer = { text: "Invoice list keeps spinning and never loads" };
+    const cases: Array<[number[] | null, number[] | null]> = [
+      [null, [1, 0, 0]],
+      [[], []],
+      [
+        [0, 0, 0],
+        [1, 0, 0],
+      ],
+      [
+        [1, 0],
+        [1, 0, 0],
+      ],
+    ];
+    for (const [embA, embB] of cases) {
+      const a = report({ ...base, embedding: embA });
+      const b = report({ ...peer, embedding: embB });
+      expect(compare(fingerprint(a), fingerprint(b))).toEqual({
+        score: 0.7,
+        reasons: ["same_page", "similar_text"],
+      });
+    }
+  });
 });
 
 describe("cosine", () => {
@@ -169,6 +194,19 @@ describe("findSimilar and similarCounts", () => {
   const other = report({ text: "dark mode please", url: "https://app.example.com/settings" });
   const merged = report({ ...closer, id: "merged", duplicateOf: closer.id });
 
+  function bruteForceSimilarCounts(rows: readonly IssueRecord[], candidates: readonly IssueRecord[]) {
+    const pool = candidates.filter((row) => row.duplicateOf === null).map(fingerprint);
+    const counts = new Map<string, number>();
+    for (const row of rows) {
+      if (row.status !== "new" && row.status !== "open" && row.status !== "in_progress") continue;
+      const mark = fingerprint(row);
+      let n = 0;
+      for (const item of pool) if (compare(mark, item).score >= 0.5) n++;
+      if (n > 0) counts.set(row.id, n);
+    }
+    return counts;
+  }
+
   it("lists the alike, most alike first, without itself or merged reports", () => {
     const found = findSimilar(target, [target, same, closer, other, merged]);
     expect(found.map((m) => m.row.id)).toEqual([closer.id, same.id]);
@@ -179,6 +217,91 @@ describe("findSimilar and similarCounts", () => {
     const resolved = { ...target, id: "done", status: "resolved" as const };
     const counts = similarCounts([target, other, resolved], [target, same, closer, other, merged]);
     expect(Object.fromEntries(counts)).toEqual({ [target.id]: 2 });
+  });
+
+  it("keeps the cosine rounding boundary for reports with the same error", () => {
+    const a = report({ errors: ["Oops"], embedding: [1, 1] });
+    const b = report({
+      url: "https://app.example.com/settings",
+      errors: ["Oops"],
+      embedding: [7.066060555964672, -0.26606055596467115],
+    });
+    // A cosine of 0.68 gives 0.495 before rounding, just enough to count.
+    expect(cosine(a.embedding, b.embedding)).toBe(0.68);
+    expect(compare(fingerprint(a), fingerprint(b)).score).toBe(0.5);
+    expect(similarCounts([a], [a, b]).get(a.id)).toBe(1);
+  });
+
+  it("uses the listed report when a transcript or embedding arrives between reads", () => {
+    const a = report();
+    const b = report({ text: "Checkout stuck", embedding: [1, 0] });
+    for (const updated of [
+      { ...a, audioTranscript: b.text },
+      { ...a, embedding: b.embedding },
+    ]) {
+      // Only b sees the newer version of a in its candidates.
+      expect(Object.fromEntries(similarCounts([a, b], [updated, b]))).toEqual({ [b.id]: 1 });
+    }
+  });
+
+  it("matches brute-force compare on overlapping and non-overlapping rows and candidates", () => {
+    const embA = [1, 0.05, 0, 0];
+    const embB = [0.99, 0.08, 0.01, 0];
+    const embC = [0, 1, 0, 0];
+    const rows: IssueRecord[] = [
+      report({ text: "Checkout is broken", embedding: embA, status: "open" }),
+      report({ text: "Cannot finish purchase", embedding: embB, status: "in_progress" }),
+      report({ text: "Billing page crashes", errors: ["TypeError: x"], embedding: embC, status: "new" }),
+      report({
+        text: "Unrelated settings note",
+        url: "https://app.example.com/settings",
+        embedding: [],
+        status: "open",
+      }),
+      report({ text: "Zero vector bug", embedding: [0, 0, 0, 0], status: "open" }),
+      report({ text: "Mismatched vector bug", embedding: [1, 0], status: "open" }),
+      report({ text: "Closed bug", embedding: embA, status: "closed" }),
+    ];
+    const extraCandidate = report({
+      text: "Payment fails at checkout",
+      embedding: embA,
+      errors: ["TypeError: x"],
+      status: "open",
+    });
+    const extraRow = report({
+      text: "Checkout fails on submit",
+      embedding: embB,
+      status: "open",
+    });
+    const candidates = [...rows.slice(0, 5), extraCandidate];
+    const listed = [...rows.slice(1), extraRow];
+
+    expect(Object.fromEntries(similarCounts(listed, candidates))).toEqual(
+      Object.fromEntries(bruteForceSimilarCounts(listed, candidates)),
+    );
+    expect(Object.fromEntries(similarCounts([extraRow], candidates))).toEqual(
+      Object.fromEntries(bruteForceSimilarCounts([extraRow], candidates)),
+    );
+    expect(Object.fromEntries(similarCounts(candidates, candidates))).toEqual(
+      Object.fromEntries(bruteForceSimilarCounts(candidates, candidates)),
+    );
+  });
+
+  it("still counts open rows with duplicateOf !== null against the non-duplicate pool", () => {
+    const openDuplicate = report({
+      text: "Invoice list never loads",
+      errors: ["Error: 500 from /api/invoices"],
+      status: "open",
+      duplicateOf: target.id,
+    });
+    const candidates = [target, same, closer, other, openDuplicate];
+    const rows = [target, openDuplicate, other];
+
+    const counts = similarCounts(rows, candidates);
+    expect(Object.fromEntries(counts)).toEqual(Object.fromEntries(bruteForceSimilarCounts(rows, candidates)));
+    // openDuplicate is excluded from pool, so target doesn't count it, while openDuplicate counts target, same, and closer
+    expect(counts.get(target.id)).toBe(2);
+    expect(counts.get(openDuplicate.id)).toBe(3);
   });
 });
 
