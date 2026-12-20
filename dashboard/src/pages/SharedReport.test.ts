@@ -21,6 +21,7 @@ vi.mock("../lib/api", () => ({
   fileText: vi.fn(),
 }));
 
+import { pageLabel } from "../lib/issue";
 import { SharedReport } from "./SharedReport";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -125,5 +126,98 @@ describe("SharedReport", () => {
 
     expect(document.head.querySelector('meta[name="robots"]')?.getAttribute("content")).toBe("noindex, nofollow");
     expect(document.head.querySelector('meta[name="referrer"]')?.getAttribute("content")).toBe("no-referrer");
+  });
+});
+
+const APP = {
+  platform: "ios",
+  title: "CheckoutViewController",
+  app: { id: "com.acme.app", name: "Acme", version: "2.3.0", build: "45" },
+} as const;
+
+async function renderSharedUrl(token: string, url: string, metadata: Partial<SharedIssue["metadata"]> = {}) {
+  getSharedIssueMock.mockResolvedValue({
+    id: `iss_${token}`,
+    projectName: "Acme Web",
+    createdAt: "2026-12-15T10:42:00Z",
+    status: "open",
+    priority: "medium",
+    kind: "bug",
+    text: "Something broke",
+    metadata: {
+      url,
+      title: "Checkout",
+      viewport: { width: 1440, height: 900 },
+      devicePixelRatio: 2,
+      userAgent: "Mozilla/5.0",
+      language: "en-US",
+      timezone: "UTC",
+      consoleErrors: [],
+      ...metadata,
+    },
+  });
+
+  const host = renderAt(`/share/${token}`);
+  await act(async () => {
+    await Promise.resolve();
+  });
+  return host;
+}
+
+describe("SharedReport page link", () => {
+  it("links an http or https page as an external link", async () => {
+    for (const [token, url, href] of [
+      ["tfs_https", "https://app.example.com/settings?tab=team", "https://app.example.com/settings?tab=team"],
+      ["tfs_http", "http://app.example.com/billing", "http://app.example.com/billing"],
+      ["tfs_padded", "  https://app.example.com/settings  ", "https://app.example.com/settings"],
+      ["tfs_upper", "HTTPS://APP.EXAMPLE.COM/Case", "https://app.example.com/Case"],
+    ] as const) {
+      const host = await renderSharedUrl(token, url);
+      const link = host.querySelector<HTMLAnchorElement>('header a[target="_blank"]');
+      expect(link?.getAttribute("href")).toBe(href);
+      expect(link?.getAttribute("rel")).toBe("noreferrer");
+      expect(link?.textContent).toBe(pageLabel(url));
+    }
+  });
+
+  it("shows non-HTTP schemes, relative paths, and unparseable values as plain text with no header anchor", async () => {
+    for (const [index, url] of [
+      "custom-scheme:test",
+      "custom-handler://example/test",
+      "javascript:alert(1)",
+      "  javascript:alert(1)  ",
+      "data:text/html,<script>alert(1)</script>",
+      "/api/auth/signout",
+      "//example.com/path",
+      "not a url",
+    ].entries()) {
+      const host = await renderSharedUrl(`tfs_unsafe_${index}`, url);
+      const header = host.querySelector("header");
+      expect([...(header?.querySelectorAll("a") ?? [])]).toEqual([]);
+      const page = [...(header?.querySelectorAll("span") ?? [])].find((span) => span.textContent === pageLabel(url));
+      expect(page).toBeDefined();
+      const aside = host.querySelector("aside");
+      expect(aside?.textContent).toContain(url);
+      expect(aside?.querySelector("a")).toBeNull();
+    }
+  });
+
+  it("omits the header link when metadata.url is empty or whitespace", async () => {
+    for (const [index, url] of ["", "   "].entries()) {
+      const host = await renderSharedUrl(`tfs_empty_${index}`, url);
+      const header = host.querySelector("header");
+      expect([...(header?.querySelectorAll("a") ?? [])]).toEqual([]);
+    }
+  });
+
+  it("names an app's screen, linking it only when the app gave a web address", async () => {
+    const deep = await renderSharedUrl("tfs_app_deep", "acme://checkout", APP);
+    expect([...(deep.querySelector("header")?.querySelectorAll("a") ?? [])]).toEqual([]);
+    expect(deep.querySelector("header")?.textContent).toContain("CheckoutViewController");
+
+    const web = await renderSharedUrl("tfs_app_web", "https://acme.test/checkout", APP);
+    const link = web.querySelector<HTMLAnchorElement>('header a[target="_blank"]');
+    expect(link?.getAttribute("href")).toBe("https://acme.test/checkout");
+    expect(link?.textContent).toBe("CheckoutViewController");
   });
 });
