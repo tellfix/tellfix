@@ -289,7 +289,11 @@ export function DestinationsList({
 
   const activeProviders = DESTINATION_PROVIDERS.filter(({ provider }) => activeSet.has(provider));
   const pickedProviders = openedProviders.filter((provider) => !activeSet.has(provider));
-  const shownSet = new Set<IntegrationProvider>([...activeSet, ...openedProviders]);
+  const shownProviders: IntegrationProvider[] = [
+    ...activeProviders.map(({ provider }) => provider),
+    ...pickedProviders,
+  ];
+  const shownSet = new Set<IntegrationProvider>(shownProviders);
 
   const availableToAdd = DESTINATION_PROVIDERS.filter(
     ({ provider }) => !shownSet.has(provider) && isProviderAvailable(provider, data.state),
@@ -311,10 +315,7 @@ export function DestinationsList({
             <LoadError variant="inline" compact message={error} onRetry={retry} />
           </div>
         )}
-        {activeProviders.map(({ provider }) => (
-          <DestinationFormPanel key={provider} provider={provider} project={project} />
-        ))}
-        {pickedProviders.map((provider) => (
+        {shownProviders.map((provider) => (
           <DestinationFormPanel key={provider} provider={provider} project={project} />
         ))}
         {availableToAdd.length > 0 && (

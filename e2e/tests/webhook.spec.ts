@@ -205,7 +205,7 @@ test("a report from the app is POSTed, signed, to the webhook the Customer added
     await expect(zap).toHaveCount(0);
     await agent.getByRole("button", { name: "Remove", exact: true }).click();
     await agent.getByRole("button", { name: "Remove webhook", exact: true }).click();
-    await expect(card.getByRole("button", { name: "Add webhook" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Webhook", exact: true })).toBeVisible();
   });
 
   await ada.context.close();

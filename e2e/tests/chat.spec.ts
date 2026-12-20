@@ -141,7 +141,7 @@ async function postsIn(
 
   await test.step("remove it", async () => {
     await card.getByRole("button", { name: "Remove" }).click();
-    await expect(card.getByRole("button", { name: `Add ${p.name}` })).toBeVisible();
+    await expect(page.getByRole("button", { name: p.name, exact: true })).toBeVisible();
   });
 
   await ada.context.close();

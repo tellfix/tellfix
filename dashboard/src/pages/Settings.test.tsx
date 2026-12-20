@@ -742,6 +742,55 @@ describe("Settings page", () => {
     expect(listDestinations).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps a newly added webhook secret visible when Webhook transitions from picked to active", async () => {
+    const conn: IntegrationConnection = {
+      id: "c-wh",
+      provider: "webhook",
+      externalId: "wh_1",
+      label: "hooks.example.com/…toso",
+      auth: "secret",
+      status: "active",
+      createdAt: "2026-01-01T00:00:00.000Z",
+    };
+    const dest: ProjectDestination = {
+      id: "d-wh",
+      projectId: "p1",
+      connectionId: "c-wh",
+      provider: "webhook",
+      config: { events: ["issue.created"] },
+      enabled: true,
+      createdAt: "2026-01-01T00:00:00.000Z",
+    };
+    const getIntegrations = vi
+      .spyOn(api, "getIntegrations")
+      .mockResolvedValueOnce(makeIntegrationsState([]))
+      .mockResolvedValue(makeIntegrationsState([conn]));
+    vi.spyOn(api, "listDestinations").mockResolvedValueOnce([]).mockResolvedValue([dest]);
+    vi.spyOn(api, "addWebhook").mockResolvedValue({
+      connection: conn,
+      endpoint: { url: "https://hooks.example.com/catch/1/contoso", secret: "whsec_new_secret_123" },
+    });
+    vi.spyOn(api, "saveDestination").mockResolvedValue(dest);
+
+    const { host, click } = mountSettings({ initialEntry: "/projects/p1/settings?tab=destinations" });
+    await flush();
+
+    await click("Webhook");
+    await click("Add webhook");
+    const urlInput = host.querySelector('input[type="url"]') as HTMLInputElement;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      setter?.call(urlInput, "https://hooks.example.com/catch/1/contoso");
+      urlInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await click("Send reports here");
+    await flush();
+
+    expect(getIntegrations).toHaveBeenCalledTimes(2);
+    expect(host.textContent).toContain("https://hooks.example.com/catch/1/contoso");
+    expect(host.textContent).toContain("whsec_new_secret_123");
+  });
+
   it("auto-selects Destinations and opens the matching provider card on OAuth callback and keeps it open after URL cleanup", async () => {
     const getIntegrations = vi.spyOn(api, "getIntegrations").mockResolvedValue(makeIntegrationsState());
     const listDestinations = vi.spyOn(api, "listDestinations").mockResolvedValue([]);
