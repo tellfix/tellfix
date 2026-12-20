@@ -191,6 +191,31 @@ export async function createCustomerPortalSession(
   return { portalUrl: json.link };
 }
 
+export type ProrationBillingMode = "prorated_immediately" | "full_immediately" | "difference_immediately";
+
+/**
+ * Change an active Dodo subscription to another product (tier or billing
+ * period). Dodo emits a `subscription.plan_changed` webhook once applied,
+ * which updates our stored subscription row.
+ */
+export async function changeSubscriptionPlan(
+  dodo: DodoSettings,
+  opts: {
+    subscriptionId: string;
+    productId: string;
+    prorationBillingMode?: ProrationBillingMode;
+  },
+): Promise<void> {
+  await dodoFetch(dodo, `/subscriptions/${encodeURIComponent(opts.subscriptionId)}/change-plan`, {
+    method: "POST",
+    body: JSON.stringify({
+      product_id: opts.productId,
+      proration_billing_mode: opts.prorationBillingMode ?? "prorated_immediately",
+      quantity: 1,
+    }),
+  });
+}
+
 /**
  * Report one billable report to Dodo's meter. `eventId` is the report's id:
  * Dodo ignores an event id it has seen, so a retry never bills twice. Dodo

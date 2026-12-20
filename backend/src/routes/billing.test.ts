@@ -304,3 +304,133 @@ describe("POST /api/billing/checkout", () => {
     expect(body.product_cart[0]?.product_id).toBe("pdt_agency_a");
   });
 });
+
+describe("POST /api/billing/change-plan", () => {
+  const changePlan = (app: ReturnType<typeof makeApp>, body: unknown) =>
+    app.request("/api/billing/change-plan", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+  it("returns 401 when unauthenticated", async () => {
+    const app = makeApp({ token: null });
+    const res = await changePlan(app, { plan: "team", period: "annual" });
+    expect(res.status).toBe(401);
+  });
+
+  it("returns 400 for invalid plan or period, including Founding and legacy Business", async () => {
+    const app = makeApp({
+      token: { sub: "user_1", email: "user@example.com" },
+      store: { subscriptionFor: vi.fn().mockResolvedValue(makeSubscription({ plan: "starter", period: "monthly" })) },
+    });
+    for (const body of [
+      { plan: "pro", period: "monthly" },
+      { plan: "business", period: "annual" },
+      { plan: "enterprise", period: "monthly" },
+      { plan: "team", period: "weekly" },
+      null,
+    ]) {
+      expect((await changePlan(app, body)).status).toBe(400);
+    }
+  });
+
+  it("returns 404 when the user has no subscription or no dodoSubscriptionId", async () => {
+    const noSubApp = makeApp({ token: { sub: "user_1", email: "user@example.com" } });
+    expect((await changePlan(noSubApp, { plan: "team", period: "monthly" })).status).toBe(404);
+
+    const noIdApp = makeApp({
+      token: { sub: "user_1", email: "user@example.com" },
+      store: { subscriptionFor: vi.fn().mockResolvedValue(makeSubscription({ dodoSubscriptionId: "" })) },
+    });
+    expect((await changePlan(noIdApp, { plan: "team", period: "monthly" })).status).toBe(404);
+  });
+
+  it("returns 409 for exempt accounts, non-active subscriptions, or unchanged plan and period", async () => {
+    const exemptApp = makeApp({
+      token: { sub: "user_1", email: "founder@tellfix.io" },
+      billing: { exemptEmails: ["founder@tellfix.io"] },
+    });
+    expect((await changePlan(exemptApp, { plan: "team", period: "monthly" })).status).toBe(409);
+
+    const onHoldApp = makeApp({
+      token: { sub: "user_1", email: "user@example.com" },
+      store: { subscriptionFor: vi.fn().mockResolvedValue(makeSubscription({ plan: "starter", status: "on_hold" })) },
+    });
+    expect((await changePlan(onHoldApp, { plan: "team", period: "monthly" })).status).toBe(409);
+
+    const samePlanApp = makeApp({
+      token: { sub: "user_1", email: "user@example.com" },
+      store: { subscriptionFor: vi.fn().mockResolvedValue(makeSubscription({ plan: "team", period: "annual" })) },
+    });
+    expect((await changePlan(samePlanApp, { plan: "team", period: "annual" })).status).toBe(409);
+  });
+
+  it("returns 503 when Dodo billing is not configured", async () => {
+    const app = makeApp({
+      token: { sub: "user_1", email: "user@example.com" },
+      store: { subscriptionFor: vi.fn().mockResolvedValue(makeSubscription({ plan: "starter", period: "monthly" })) },
+      billing: {
+        dodo: {
+          apiKey: "",
+          environment: "test_mode",
+          products: {},
+        },
+      },
+    });
+    expect((await changePlan(app, { plan: "team", period: "monthly" })).status).toBe(503);
+  });
+
+  it("changes an active subscriber's tier or billing period via Dodo and returns 200", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const app = makeApp({
+      token: { sub: "user_1", email: "user@example.com" },
+      store: { subscriptionFor: vi.fn().mockResolvedValue(makeSubscription({ plan: "starter", period: "monthly" })) },
+    });
+
+    const res = await changePlan(app, { plan: "team", period: "annual" });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true, plan: "team", period: "annual" });
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://test.dodopayments.com/subscriptions/dodo_sub_1/change-plan",
+      expect.objectContaining({ method: "POST" }),
+    );
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({
+      product_id: "pdt_team_a",
+      proration_billing_mode: "prorated_immediately",
+      quantity: 1,
+    });
+  });
+
+  it("allows switching billing cycle on the same tier", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const app = makeApp({
+      token: { sub: "user_1", email: "user@example.com" },
+      store: { subscriptionFor: vi.fn().mockResolvedValue(makeSubscription({ plan: "starter", period: "monthly" })) },
+    });
+
+    const res = await changePlan(app, { plan: "starter", period: "annual" });
+    expect(res.status).toBe(200);
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({
+      product_id: "pdt_starter_a",
+      proration_billing_mode: "prorated_immediately",
+      quantity: 1,
+    });
+  });
+
+  it("returns 502 without leaking upstream details when Dodo fails", async () => {
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("secret provider trace", { status: 500 })));
+    const app = makeApp({
+      token: { sub: "user_1", email: "user@example.com" },
+      store: { subscriptionFor: vi.fn().mockResolvedValue(makeSubscription({ plan: "starter", period: "monthly" })) },
+    });
+
+    const res = await changePlan(app, { plan: "team", period: "monthly" });
+    expect(res.status).toBe(502);
+    expect(await res.json()).toEqual({ error: "Could not change plan" });
+    errSpy.mockRestore();
+  });
+});

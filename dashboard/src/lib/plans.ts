@@ -12,6 +12,7 @@ export {
   overProjectLimit,
   planHighlights,
   projectsLabel,
+  reportsPerPeriod,
   tierForProjects,
 } from "@tellfix/pricing";
 

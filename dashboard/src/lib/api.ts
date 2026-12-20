@@ -791,6 +791,12 @@ export const api = {
       method: "PUT",
       body: JSON.stringify({ spendCapCents }),
     }),
+  /** Changes an active subscription's tier or billing period in-app. */
+  changePlan: (plan: PlanId, period: BillingPeriod) =>
+    req<{ ok: boolean; plan: PlanId; period: BillingPeriod }>("/api/billing/change-plan", {
+      method: "POST",
+      body: JSON.stringify({ plan, period }),
+    }),
   /** Returns the hosted Dodo Customer Portal url to send the browser to. */
   openBillingPortal: () => req<{ portalUrl: string }>("/api/billing/portal", { method: "POST" }),
 };

@@ -4,7 +4,13 @@ import { hasOverage, planFor, TIER_IDS } from "@tellfix/pricing";
 import type { BillingPeriod, PlanId } from "@tellfix/shared";
 
 import { billingStateFor, isExempt, requireBilling } from "../lib/billing.ts";
-import { billingConfigured, createCheckoutSession, createCustomerPortalSession, productIdFor } from "../lib/dodo.ts";
+import {
+  billingConfigured,
+  changeSubscriptionPlan,
+  createCheckoutSession,
+  createCustomerPortalSession,
+  productIdFor,
+} from "../lib/dodo.ts";
 import type { AppEnv } from "../types.ts";
 
 // Only the tiers on sale: Founding (pro) is kept by those who have it, never
@@ -130,5 +136,50 @@ export const billing = new Hono<AppEnv>()
       // Never surface the provider error verbatim: it can echo request details.
       console.error("[billing] checkout failed:", err);
       return c.json({ error: "Could not start checkout" }, 502);
+    }
+  })
+
+  .post("/change-plan", async (c) => {
+    const token = c.get("authUser").token;
+    const uid = token?.sub;
+    if (!uid) return c.json({ error: "Unauthorized" }, 401);
+
+    const parsed = checkoutSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json({ error: "Invalid plan or period" }, 400);
+    }
+    const { plan, period } = parsed.data as { plan: PlanId; period: BillingPeriod };
+
+    const billing = requireBilling(c);
+    const row = await billing.store.subscriptionFor(uid);
+    if (!row || !row.dodoSubscriptionId) {
+      if (isExempt(billing, token?.email)) {
+        return c.json({ error: "Comped accounts do not have a paid subscription to change" }, 409);
+      }
+      return c.json({ error: "No active subscription found" }, 404);
+    }
+
+    if (row.status !== "active") {
+      return c.json({ error: "Only active subscriptions can change plans" }, 409);
+    }
+
+    if (row.plan === plan && row.period === period) {
+      return c.json({ error: "Already on this plan and billing period" }, 409);
+    }
+
+    if (!billingConfigured(billing.dodo)) {
+      return c.json({ error: "Billing is not configured" }, 503);
+    }
+
+    try {
+      await changeSubscriptionPlan(billing.dodo, {
+        subscriptionId: row.dodoSubscriptionId,
+        productId: productIdFor(billing.dodo, plan, period),
+      });
+      return c.json({ ok: true, plan, period });
+    } catch (err) {
+      // Never surface the provider error verbatim: it can echo request details.
+      console.error("[billing] change-plan failed:", err);
+      return c.json({ error: "Could not change plan" }, 502);
     }
   });
