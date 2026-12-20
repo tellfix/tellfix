@@ -428,12 +428,6 @@ export function createMemoryStore(): Store {
           .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
           .map(copyTag);
       },
-      async getTag(id) {
-        return maybe(
-          projectTags.find((t) => t.id === id),
-          copyTag,
-        );
-      },
       async createTag(input) {
         if (projectTags.some((t) => t.projectId === input.projectId && t.slug === input.slug)) {
           throw new TagConflictError(input.slug);
