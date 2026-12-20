@@ -12,7 +12,7 @@ import type { Context } from "hono";
 
 import type { Deps, ResolvedBilling } from "../deps.ts";
 import { usageAlertEmail } from "../email/templates/usage-alert.ts";
-import type { SubscriptionRecord, TeamOwnerRecord, TrialRecord } from "../store/types.ts";
+import type { ResolvedShareOwner, SubscriptionRecord, TeamOwnerRecord, TrialRecord } from "../store/types.ts";
 import type { AppEnv } from "../types.ts";
 
 // Allowances, overage prices and project caps come from @tellfix/pricing, the
@@ -391,6 +391,20 @@ export async function teamsWithAccess(
  */
 export async function teamHasAccess(deps: Deps, teamId: string, now?: Date): Promise<boolean> {
   return (await teamsWithAccess(deps, [teamId], now)).has(teamId);
+}
+
+/**
+ * Whether a Team's pre-fetched Owners grant product access at `now`, using the
+ * same guard and `ownerHasAccess` rule as `teamsWithAccess`.
+ */
+export function teamOwnersHaveAccess(
+  deps: Deps,
+  owners: readonly ResolvedShareOwner[],
+  now: Date = new Date(),
+): boolean {
+  const { billing, store } = deps;
+  if (!billing || billing.disabled || !store.teams) return true;
+  return owners.some((owner) => ownerHasAccess(billing, owner.email, owner.subscription, owner.trial, now));
 }
 
 /** How `userCoveredByTeam` looks up a user's Teams and which of them have

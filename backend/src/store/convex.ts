@@ -735,6 +735,21 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       async findByTokenHash(tokenHash) {
         return maybe(await convex.query(api.shares.findByTokenHash, { tokenHash }), toIssueShare);
       },
+      async resolveByTokenHash(tokenHash) {
+        const row = await convex.query(api.shares.resolveByTokenHash, { tokenHash });
+        if (!row) return null;
+        return {
+          share: toIssueShare(row.share),
+          issue: toIssue(row.issue),
+          project: toProject(row.project),
+          owners: row.owners.map((owner) => ({
+            userId: owner.userId,
+            email: owner.email,
+            subscription: maybe(owner.subscription, toSubscription),
+            trial: maybe(owner.trial, toTrial),
+          })),
+        };
+      },
       async updateForIssue(issueId, patch) {
         const hasExpiresAt = patch.expiresAt !== undefined;
         return maybe(
