@@ -22,13 +22,20 @@ export { REVIEW_LINK_PARAM } from "./review.ts";
 export type { FixedReports } from "./fixed.ts";
 export { createAnnotations, type Annotations } from "./annotate.ts";
 export {
+  DEFAULT_REPLAY_WINDOW_MS,
+  MAX_REPLAY_WINDOW_MS,
   canSessionRecord,
+  startReplayBuffer,
   startSessionRecording,
   type RecordingOptions,
+  type ReplayBuffer,
+  type ReplayBufferOptions,
+  type ReplayBufferSnapshot,
   type RrwebRecordOptions,
   type SessionCapture,
   type SessionRecording,
   type SessionRecordingOptions,
+  type StartReplayBufferOptions,
 } from "./session.ts";
 export {
   bakeMarks,

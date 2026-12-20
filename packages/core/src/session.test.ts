@@ -1,7 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
 import type { CaptureLoader } from "./loader.ts";
 import { EDITABLE } from "./privacy.ts";
-import { micOffsetMs, startSessionRecording as startWith, type SessionRecordingOptions } from "./session.ts";
+import {
+  DEFAULT_REPLAY_WINDOW_MS,
+  MAX_REPLAY_WINDOW_MS,
+  micOffsetMs,
+  startReplayBuffer as startReplayWith,
+  startSessionRecording as startWith,
+  type SessionRecordingOptions,
+  type StartReplayBufferOptions,
+} from "./session.ts";
 
 const stopRecorder = vi.fn();
 const record = vi.fn(() => stopRecorder);
@@ -16,6 +24,7 @@ const loader: CaptureLoader = {
 };
 /** Every recording here gets rrweb from the stub above. */
 const startSessionRecording = (options: SessionRecordingOptions = {}) => startWith({ loader, ...options });
+const startReplayBuffer = (options: StartReplayBufferOptions = {}) => startReplayWith({ loader, ...options });
 
 const startAudio = vi.hoisted(() => vi.fn());
 /** Set to make the mic's stop() never settle or return a 0-byte clip. */
@@ -534,5 +543,131 @@ describe("pause and resume", () => {
       micControls.gate = Promise.resolve();
       vi.useRealTimers();
     }
+  });
+});
+
+describe("startReplayBuffer", () => {
+  it("configures checkoutEveryNms, clamps windowMs to 120s max, and never requests the mic", async () => {
+    record.mockClear();
+    startAudio.mockClear();
+    const buf = startReplayBuffer({ windowMs: 300_000, checkoutMs: 30_000 });
+    await buf.ready;
+    expect(buf.windowMs).toBe(MAX_REPLAY_WINDOW_MS);
+    expect(startAudio).not.toHaveBeenCalled();
+    expect(record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        checkoutEveryNms: 30_000,
+        maskAllInputs: true,
+        blockClass: "rr-block",
+        ignoreClass: "rr-ignore",
+        maskTextClass: "rr-mask",
+        maskTextSelector: EDITABLE,
+      }),
+    );
+    buf.stop();
+
+    record.mockClear();
+    const def = startReplayBuffer();
+    await def.ready;
+    expect(def.windowMs).toBe(DEFAULT_REPLAY_WINDOW_MS);
+    expect(record).toHaveBeenCalledWith(expect.objectContaining({ checkoutEveryNms: DEFAULT_REPLAY_WINDOW_MS }));
+    def.stop();
+  });
+
+  it("retains at most two full-snapshot generations and scrubs Meta URLs", async () => {
+    let emit: ((event: Record<string, unknown>, isCheckout?: boolean) => void) | undefined;
+    const customLoader: CaptureLoader = {
+      recorder: async () => ({
+        record: ((opts: { emit?: typeof emit }) => {
+          emit = opts.emit;
+          return stopRecorder;
+        }) as unknown as Awaited<ReturnType<CaptureLoader["recorder"]>>["record"],
+      }),
+      rasteriser: () => Promise.reject(new Error("unused")),
+    };
+    const buf = startReplayWith({ loader: customLoader, privacy: { maskAllText: true } });
+    const changes: boolean[] = [];
+    buf.subscribe(() => changes.push(buf.hasEvents()));
+    await buf.ready;
+
+    // Only Meta so far: not attachable until a FullSnapshot arrives.
+    emit?.({ type: 4, timestamp: 100, data: { href: "https://app.test/?token=secret1" } }, false);
+    expect(buf.hasEvents()).toBe(false);
+
+    // Generation 1
+    emit?.({ type: 2, timestamp: 101, data: { gen: 1 } }, false);
+    emit?.({ type: 3, timestamp: 102, data: { inc: 1 } }, false);
+    expect(buf.hasEvents()).toBe(true);
+    expect(changes).toEqual([true]);
+
+    // Generation 2 (checkout Meta + FullSnapshot pair)
+    emit?.({ type: 4, timestamp: 200, data: { href: "https://app.test/?token=secret2" } }, true);
+    emit?.({ type: 2, timestamp: 201, data: { gen: 2 } }, true);
+    emit?.({ type: 3, timestamp: 202, data: { inc: 2 } }, false);
+
+    // Generation 3 (drops Generation 1)
+    emit?.({ type: 4, timestamp: 300, data: { href: "https://app.test/?token=secret3" } }, true);
+    emit?.({ type: 2, timestamp: 301, data: { gen: 3 } }, true);
+    emit?.({ type: 3, timestamp: 302, data: { inc: 3 } }, false);
+
+    const snap = buf.snapshot(301);
+    expect(snap.generations).toHaveLength(2);
+    expect(snap.generations[0]).toEqual([
+      { type: 4, timestamp: 200, data: { href: "https://app.test/?token=redacted" } },
+      { type: 2, timestamp: 201, data: { gen: 2 } },
+      { type: 3, timestamp: 202, data: { inc: 2 } },
+    ]);
+    // Event at timestamp 302 excluded by until=301
+    expect(snap.generations[1]).toEqual([
+      { type: 4, timestamp: 300, data: { href: "https://app.test/?token=redacted" } },
+      { type: 2, timestamp: 301, data: { gen: 3 } },
+    ]);
+
+    stopRecorder.mockClear();
+    buf.stop();
+    expect(stopRecorder).toHaveBeenCalledOnce();
+    expect(buf.hasEvents()).toBe(false);
+    expect(buf.snapshot().generations).toEqual([]);
+  });
+
+  it("ignores mutations while paused and takes a fresh full snapshot on resume", async () => {
+    let emit: ((event: Record<string, unknown>, isCheckout?: boolean) => void) | undefined;
+    const takeFullSnapshot = vi.fn();
+    const recordStub = Object.assign(
+      (opts: { emit?: typeof emit }) => {
+        emit = opts.emit;
+        return stopRecorder;
+      },
+      { takeFullSnapshot },
+    );
+    const customLoader: CaptureLoader = {
+      recorder: async () => ({
+        record: recordStub as unknown as Awaited<ReturnType<CaptureLoader["recorder"]>>["record"],
+      }),
+      rasteriser: () => Promise.reject(new Error("unused")),
+    };
+    const buf = startReplayWith({ loader: customLoader });
+    await buf.ready;
+
+    emit?.({ type: 2, timestamp: 100, data: { gen: 1 } }, false);
+    buf.pause();
+    emit?.({ type: 3, timestamp: 150, data: { dropped: true } }, false);
+    expect(buf.snapshot(200).generations.flat()).toHaveLength(1);
+
+    buf.resume();
+    expect(takeFullSnapshot).toHaveBeenCalledWith(true);
+    buf.stop();
+  });
+
+  it("never starts rrweb if stop() beats loader.recorder()", async () => {
+    record.mockClear();
+    let release = () => {};
+    recorderGate = new Promise((r) => (release = r));
+    const buf = startReplayBuffer();
+    buf.stop();
+    release();
+    await buf.ready;
+    expect(record).not.toHaveBeenCalled();
+    recorderGate = Promise.resolve();
   });
 });

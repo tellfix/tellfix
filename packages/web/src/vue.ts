@@ -31,6 +31,7 @@ const OPTIONS: Kinds = {
   trail: "flag",
   slowInteractions: "flag",
   recording: "value",
+  replayBuffer: "flag",
   screenshot: "value",
   loader: "value",
   beforeSend: "value",

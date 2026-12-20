@@ -8,6 +8,7 @@ import {
   type Identity,
   type PrivacyOptions,
   type RecordingOptions,
+  type ReplayBufferOptions,
   type ReportField,
   type ScreenshotOptions,
   type SentrySource,
@@ -54,6 +55,8 @@ interface OwnedProps {
   slowInteractions?: boolean;
   /** Record narration with sessions (default yes), and extra rrweb options. */
   recording?: RecordingOptions;
+  /** Opt-in rolling rrweb ring buffer for attaching recent activity. Default false. */
+  replayBuffer?: boolean | ReplayBufferOptions;
   /** Screenshot pixel density, asset timeout and size budget. */
   screenshot?: ScreenshotOptions;
   /** How rrweb and modern-screenshot are loaded. Default `import()`. */
@@ -80,6 +83,7 @@ interface GivenProps {
   trail?: never;
   slowInteractions?: never;
   recording?: never;
+  replayBuffer?: never;
   screenshot?: never;
   loader?: never;
   beforeSend?: never;
@@ -115,6 +119,7 @@ function OwnedProvider({
   trail,
   slowInteractions,
   recording,
+  replayBuffer,
   screenshot,
   loader,
   beforeSend,
@@ -139,6 +144,7 @@ function OwnedProvider({
     trail,
     slowInteractions,
     recording,
+    replayBuffer,
     screenshot,
     loader,
     sentryFeedback,
@@ -150,11 +156,12 @@ function OwnedProvider({
       trail,
       slowInteractions,
       recording,
+      replayBuffer,
       screenshot,
       loader,
       sentryFeedback,
     };
-  }, [privacy, consoleErrors, trail, slowInteractions, recording, screenshot, loader, sentryFeedback]);
+  }, [privacy, consoleErrors, trail, slowInteractions, recording, replayBuffer, screenshot, loader, sentryFeedback]);
   const sentryRef = useRef(sentry);
   useEffect(() => {
     sentryRef.current = sentry;

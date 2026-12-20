@@ -345,6 +345,25 @@ export function App({
     });
   }, [draft, dispatch, finishRecording]);
 
+  const subscribeReplay = useCallback((cb: () => void) => tellfix.subscribeReplay?.(cb) ?? noopUnsubscribe, [tellfix]);
+  const getHasReplay = useCallback(() => tellfix.hasReplay?.() ?? false, [tellfix]);
+  const replayReady = useSyncExternalStore(subscribeReplay, getHasReplay, getFalseOnServer);
+  const replayWindowSeconds = useMemo(() => {
+    const ms = tellfix.replayWindowMs?.();
+    return ms ? Math.max(1, Math.round(ms / 1_000)) : undefined;
+  }, [tellfix]);
+
+  const attachReplay = useCallback(async () => {
+    if (!dispatch({ type: "attachReplay" })) return;
+    const { run } = flowRef.current;
+    try {
+      await draft.attachReplay();
+      dispatch({ type: "attached", run });
+    } catch (e) {
+      dispatch({ type: "failed", run, message: reason(e, "Couldn't attach replay"), retry: false });
+    }
+  }, [draft, dispatch]);
+
   // Page-wide capture shortcuts: Alt+Shift+F (chooser), Alt+Shift+S
   // (screenshot), Alt+Shift+R (record), in any mode but off (the host's or
   // the user's). They start a report only from idle or the chooser, and bring
@@ -606,6 +625,8 @@ export function App({
           canRecord={canSessionRecord()}
           onScreenshot={startMarkup}
           onRecord={startRecord}
+          onAttachReplay={replayReady ? () => void attachReplay() : undefined}
+          replayWindowSeconds={replayWindowSeconds}
           onFeature={featureRequests ? startFeature : undefined}
           onComment={startComment}
           onCancel={reset}
@@ -732,6 +753,8 @@ export function App({
           the corner the first just left. */}
       {parked ? null : step.name === "stopping" ? (
         <Result kind="loading" message="Finishing the recording…" position={corner} />
+      ) : step.name === "attaching" ? (
+        <Result kind="loading" message="Attaching replay…" position={corner} />
       ) : step.name === "submitting" ? (
         <Result kind="loading" position={corner} />
       ) : step.name === "done" ? (
@@ -809,6 +832,7 @@ function ModalDismissLayer({ active, onDismiss }: { active: boolean; onDismiss: 
 
 const noopUnsubscribe = () => {};
 const getNoIdentityOnServer = () => undefined;
+const getFalseOnServer = () => false;
 
 /**
  * While a panel is up the widget is a dialog over the page, and says so on the
@@ -834,6 +858,8 @@ function dialogLabelFor(step: StepName, kind: Flow["kind"]): string {
       return "Suggest a feature";
     case "stopping":
       return "Finishing recording";
+    case "attaching":
+      return "Attaching replay";
     case "submitting":
       return kind === "feature" ? "Sending idea" : "Sending feedback";
     case "done":

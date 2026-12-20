@@ -16,7 +16,14 @@ import { DEFAULT_COLOR, unionBounds, type Mark } from "./marks.ts";
 import { captureMetadata } from "./metadata.ts";
 import type { PrivacyOptions } from "./privacy.ts";
 import { componentPath, cssPath, elementIn } from "./selector.ts";
-import { startSessionRecording, type RecordingOptions, type SessionCapture, type SessionRecording } from "./session.ts";
+import {
+  gzipJson,
+  startSessionRecording,
+  type RecordingOptions,
+  type ReplayBuffer,
+  type SessionCapture,
+  type SessionRecording,
+} from "./session.ts";
 import type { TrailSnapshot } from "./trail.ts";
 import type { Report, SubmitResult, Transport } from "./transport.ts";
 
@@ -119,6 +126,12 @@ export interface Draft {
    *  still running or stopping: a second one would leave the first one's
    *  observers and mic running with nothing to stop them. */
   startRecording(options?: { onAutoStop?: () => void; maxMs?: number; audio?: boolean }): Recording;
+  /** Snapshot the rolling replay buffer up to now, gzip and attach it as the
+   *  draft's session (pruning to the newest full-snapshot generation if the
+   *  full buffer exceeds `MAX_SESSION_BYTES`), capture a last-frame thumbnail,
+   *  and hold the page trail and Sentry context. Rejects if the buffer is
+   *  disabled, empty, or still exceeds the size cap after pruning. */
+  attachReplay(): Promise<void>;
   /** Send the report. Waits for a bake in flight rather than sending the
    *  un-marked shot. Rejects if there is nothing to send, `beforeSend` drops
    *  it, or the transport fails. A feature request (`kind: "feature"`) needs
@@ -180,6 +193,7 @@ interface DraftContext {
   privacy?: PrivacyOptions;
   screenshot?: ScreenshotOptions;
   recording?: RecordingOptions;
+  replayBuffer?: ReplayBuffer;
   loader?: CaptureLoader;
   beforeSend?: BeforeSend;
   onSubmitted?: (result: SubmitResult) => void;
@@ -225,7 +239,7 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
   /** The recording in progress, until its `stop()` has attached the session:
    *  the handle the UI holds and the rrweb recorder behind it, which
    *  `cancel()` has to stop directly. */
-  let recording: { handle: Recording; raw: SessionRecording } | null = null;
+  let recording: { handle: Recording; raw: SessionRecording; releaseBuffer: () => void } | null = null;
   /** The run whose `submit` is in flight, so a second one can't send twice. */
   let submitting: number | null = null;
   /** The run whose report went out. It is not sent again until `cancel()`. */
@@ -483,6 +497,13 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
     startRecording({ onAutoStop, maxMs, audio } = {}) {
       if (recording) throw new Error("A recording is already running - stop it first");
       const annotations = createAnnotations();
+      ctx.replayBuffer?.pause();
+      let bufferReleased = false;
+      const releaseBuffer = () => {
+        if (bufferReleased) return;
+        bufferReleased = true;
+        ctx.replayBuffer?.resume();
+      };
       const rec = startSessionRecording({
         ...recordingOptions,
         audio: audio ?? recordingOptions?.audio,
@@ -505,6 +526,7 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
         } finally {
           marks = annotations.inView();
           annotations.clear();
+          releaseBuffer();
           // Stopped, one way or another: submit and a new recording may go.
           if (recording?.handle === handle) recording = null;
         }
@@ -548,8 +570,40 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
           return stopping;
         },
       };
-      recording = { handle, raw: rec };
+      recording = { handle, raw: rec, releaseBuffer };
       return handle;
+    },
+
+    async attachReplay() {
+      if (recording) throw new Error("A recording is already running - stop it first");
+      if (!ctx.replayBuffer) throw new Error("Replay buffer is not enabled");
+      const r = run;
+      holdPage();
+      const { generations } = ctx.replayBuffer.snapshot(until ?? Date.now());
+      if (generations.length === 0) {
+        throw new Error("No recent activity captured yet");
+      }
+      let blob = await gzipJson(JSON.stringify({ v: 1, events: generations.flat() }));
+      if (run !== r) return;
+      if (blob.size > MAX_SESSION_BYTES && generations.length > 1) {
+        const newest = generations[generations.length - 1] ?? [];
+        blob = await gzipJson(JSON.stringify({ v: 1, events: newest }));
+        if (run !== r) return;
+      }
+      if (blob.size > MAX_SESSION_BYTES) {
+        throw new Error("Replay too large - try recording a shorter clip");
+      }
+      session = blob;
+      voice = null;
+      region = null;
+      comment = null;
+      set({ hasSession: true, hasVoice: false, voice: null });
+      const thumb = shoot();
+      base = thumb;
+      track(thumb, () => {
+        /* the composer falls back to a text note */
+      });
+      await thumb.catch(() => {});
     },
 
     async submit(input) {
@@ -595,6 +649,7 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
       recording = null;
       if (rec) {
         rec.handle.annotations.clear();
+        rec.releaseBuffer();
         void rec.raw.stop().catch(() => {});
       }
       if (state.screenshotUrl) URL.revokeObjectURL(state.screenshotUrl);

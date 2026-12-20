@@ -6,7 +6,13 @@ import { defaultCaptureLoader, preloadCapture, type CaptureLoader } from "./load
 import { captureErrors, captureSlowInteractions, type ErrorLog, type SlowInteractionLog } from "./metadata.ts";
 import { captureTrail, type Trail, type TrailOptions } from "./trail.ts";
 import type { PrivacyOptions } from "./privacy.ts";
-import type { RecordingOptions } from "./session.ts";
+import {
+  canSessionRecord,
+  startReplayBuffer,
+  type RecordingOptions,
+  type ReplayBuffer,
+  type ReplayBufferOptions,
+} from "./session.ts";
 import { readSentry, sendSentryFeedback, type SentrySource } from "./sentry.ts";
 import { SHOW_WIDGET, type SubmitResult, type Transport } from "./transport.ts";
 
@@ -55,6 +61,11 @@ export interface TellfixOptions {
   /** Session recordings: whether to record narration over the mic (default
    *  yes), and extra rrweb options. */
   recording?: RecordingOptions;
+  /** Opt-in rolling rrweb ring buffer so users can attach recent browser
+   *  activity after an unexpected bug occurs. Default `false` (zero background
+   *  overhead and rrweb stays lazy-loaded until first capture). Pass `true`
+   *  for a 60 000 ms window or `{ windowMs, checkoutMs }` (up to 120 000 ms). */
+  replayBuffer?: boolean | ReplayBufferOptions;
   /** Screenshot tuning: pixel density, asset timeout, size budget. */
   screenshot?: ScreenshotOptions;
   /** How rrweb and modern-screenshot are loaded. Default `import()`, which a
@@ -81,6 +92,12 @@ export interface Tellfix {
   getIdentity?(): Identity | undefined;
   /** Subscribe to changes made via `identify()`. */
   subscribeIdentity?(listener: () => void): () => void;
+  /** Whether a rolling replay buffer is enabled and has captured events ready to attach. */
+  hasReplay?(): boolean;
+  /** Configured rolling replay window in milliseconds, when `replayBuffer` is enabled. */
+  replayWindowMs?(): number | undefined;
+  /** Subscribe to changes in rolling replay availability. */
+  subscribeReplay?(listener: () => void): () => void;
   /** Replaces the details sent with every report from now on. */
   setFields(fields: ReportField[]): void;
   /** Where Sentry ids come from from now on: your Sentry namespace, ids
@@ -122,6 +139,7 @@ export function createTellfix({
   sentry = true,
   sentryFeedback = false,
   recording,
+  replayBuffer: replayBufferOption = false,
   screenshot,
   loader = defaultCaptureLoader,
   beforeSend,
@@ -134,6 +152,15 @@ export function createTellfix({
   const errors = consoleErrors === true ? captureErrors() : consoleErrors || null;
   const trail = startTrail(trailOption, consoleErrors !== false);
   const slow = slowInteractions === true ? captureSlowInteractions() : slowInteractions || null;
+  const replayBuffer: ReplayBuffer | null =
+    replayBufferOption && canSessionRecord()
+      ? startReplayBuffer({
+          ...(typeof replayBufferOption === "object" ? replayBufferOption : {}),
+          privacy,
+          rrweb: recording?.rrweb,
+          loader,
+        })
+      : null;
   const drafts = new Set<Draft>();
   let destroyed = false;
 
@@ -151,6 +178,16 @@ export function createTellfix({
       return () => {
         identityListeners.delete(listener);
       };
+    },
+    hasReplay() {
+      return !destroyed && (replayBuffer?.hasEvents() ?? false);
+    },
+    replayWindowMs() {
+      return replayBuffer?.windowMs;
+    },
+    subscribeReplay(listener) {
+      if (destroyed || !replayBuffer) return () => {};
+      return replayBuffer.subscribe(listener);
     },
     setFields(next) {
       if (!destroyed) details = next;
@@ -175,6 +212,7 @@ export function createTellfix({
           privacy,
           screenshot,
           recording,
+          replayBuffer: replayBuffer ?? undefined,
           loader,
           beforeSend,
           onSubmitted,
@@ -218,6 +256,7 @@ export function createTellfix({
       errors?.stop();
       trail?.stop();
       slow?.stop();
+      replayBuffer?.stop();
     },
   };
 }

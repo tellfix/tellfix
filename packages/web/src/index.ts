@@ -191,6 +191,7 @@ export type {
   Identity,
   PrivacyOptions,
   ProjectKey,
+  ReplayBufferOptions,
   ReportField,
   ReportFieldType,
   SentryIds,
