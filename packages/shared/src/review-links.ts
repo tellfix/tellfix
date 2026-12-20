@@ -60,4 +60,6 @@ export interface WidgetAccess {
   reviewer?: { name: string; email?: string };
   /** The project's widget email capture mode (`off`, `optional`, or `required`). */
   emailCapture?: EmailCaptureMode;
+  /** Whether the widget asks unauthenticated visitors for an optional name. */
+  nameCapture?: boolean;
 }

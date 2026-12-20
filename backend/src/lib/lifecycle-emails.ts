@@ -2,9 +2,10 @@ import { hashToken } from "../auth/tokens.ts";
 import type { Deps, ResolvedOptions } from "../deps.ts";
 import { reporterReceiptEmail } from "../email/templates/reporter-receipt.ts";
 import { reporterResolvedEmail } from "../email/templates/reporter-resolved.ts";
+import { reporterShippedEmail } from "../email/templates/reporter-shipped.ts";
 import { teamAlertEmail } from "../email/templates/team-alert.ts";
 import type { IssueStatusMove } from "../integrations/webhook-events.ts";
-import type { IssueRecord, ProjectRecord } from "../store/types.ts";
+import type { FeatureRecord, IssueRecord, ProjectRecord } from "../store/types.ts";
 import { isValidEmail, normalizeEmail } from "./email-validation.ts";
 import { checkRateLimit, type RateRule } from "./rate-limit.ts";
 import { sign, verify } from "./signed.ts";
@@ -106,10 +107,11 @@ async function sendReporterReceipt(
     kind: issue.kind,
     unsubscribeUrl: unsubscribeUrl(deps.options, project.id, email),
   });
+  const replyTo = replyToFor(deps, project);
   await deps.emailer.send({
     to: email,
     ...rendered,
-    ...(deps.options.replyTo && { replyTo: deps.options.replyTo }),
+    ...(replyTo && { replyTo }),
   });
   await deps.store.issues.markEmailSent(issue.id, "receipt", new Date());
 }
@@ -193,15 +195,73 @@ export async function sendResolutionEmail(
       message: project.resolutionMessage,
       unsubscribeUrl: unsubscribeUrl(deps.options, project.id, normalized),
     });
+    const replyTo = replyToFor(deps, project);
     await deps.emailer.send({
       to: normalized,
       ...rendered,
-      ...(deps.options.replyTo && { replyTo: deps.options.replyTo }),
+      ...(replyTo && { replyTo }),
     });
     await deps.store.issues.markEmailSent(issue.id, "resolution", new Date());
   } catch (err) {
     console.error(`[email] resolution email failed for issue ${issue.id}:`, err);
   }
+}
+
+/** Sends a shipped email to attached feature-request reporters when a feature
+ *  moves to `shipped` and resolution emails are enabled. Deduplicates by
+ *  recipient email per feature and marks each attached issue so rapid status
+ *  toggles never spam reporters. Runs in the background and never throws. */
+export async function sendFeatureShippedEmails(
+  deps: Deps,
+  project: ProjectRecord,
+  feature: Pick<FeatureRecord, "id" | "title" | "description">,
+): Promise<void> {
+  if (!project.sendResolutionEmail) return;
+  try {
+    const attached = await deps.store.issues.listForProject(project.id, { featureId: feature.id });
+    const byEmail = new Map<string, string[]>();
+    for (const issue of attached) {
+      if (issue.resolutionEmailSentAt) continue;
+      const raw = issue.metadata.identity?.email?.trim();
+      if (!raw || !isValidEmail(raw)) continue;
+      const normalized = normalizeEmail(raw);
+      const list = byEmail.get(normalized);
+      if (list) list.push(issue.id);
+      else byEmail.set(normalized, [issue.id]);
+    }
+    if (byEmail.size === 0) return;
+
+    const replyTo = replyToFor(deps, project);
+    await Promise.allSettled(
+      [...byEmail.entries()].map(async ([email, issueIds]) => {
+        try {
+          if (await deps.store.projects.isEmailUnsubscribed(project.id, email)) return;
+          const rendered = reporterShippedEmail({
+            projectName: project.name,
+            featureTitle: feature.title,
+            featureDescription: feature.description,
+            message: project.resolutionMessage,
+            unsubscribeUrl: unsubscribeUrl(deps.options, project.id, email),
+          });
+          await deps.emailer.send({
+            to: email,
+            ...rendered,
+            ...(replyTo && { replyTo }),
+          });
+          const sentAt = new Date();
+          await Promise.all(issueIds.map((id) => deps.store.issues.markEmailSent(id, "resolution", sentAt)));
+        } catch (err) {
+          console.error(`[email] shipped email failed for feature ${feature.id}:`, err);
+        }
+      }),
+    );
+  } catch (err) {
+    console.error(`[email] shipped emails failed for feature ${feature.id}:`, err);
+  }
+}
+
+function replyToFor(deps: Deps, project: ProjectRecord): string | undefined {
+  return project.replyToEmail?.trim() || deps.options.replyTo?.trim() || undefined;
 }
 
 /** Resolution emails for status moves made elsewhere, such as a linked

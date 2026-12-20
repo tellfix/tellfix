@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { Importance } from "@tellfix/core";
 import type { EmailCaptureMode } from "@tellfix/shared";
 import { Camera, ImageOff, Send } from "./icons.tsx";
-import { EmailField } from "./EmailField.tsx";
+import { EmailField, NameField } from "./EmailField.tsx";
 import { PanelHeader } from "./PanelHeader.tsx";
 import { VoiceNote, type VoiceNotePhase } from "./VoiceNote.tsx";
 import { loadStoredDraft, saveStoredDraft } from "../lib/draft-storage.ts";
@@ -33,14 +33,24 @@ export interface FeatureComposerProps {
   onCancel: () => void;
   /** Send it. A feature request needs text or a voice note. Send is held
    *  while a voice note is still recording. */
-  onSubmit: (text: string, audio: Blob | null, importance: Importance | undefined, email?: string) => void;
+  onSubmit: (
+    text: string,
+    audio: Blob | null,
+    importance: Importance | undefined,
+    email?: string,
+    name?: string,
+  ) => void;
   /** A line under the panel's title, such as which project reports go to.
    *  The browser extension sets it; a page's own widget has none. */
   caption?: string;
   /** Whether to collect the reporter's email address in this composer. */
   emailMode?: EmailCaptureMode;
-  /** Prefilled email remembered from an earlier report in this session. */
+  /** Prefilled email remembered from an earlier report for this project. */
   defaultEmail?: string;
+  /** Whether to collect an optional guest name in this composer. */
+  showName?: boolean;
+  /** Prefilled guest name remembered from an earlier report for this project. */
+  defaultName?: string;
   /** Whether the form holds something the user typed, said or picked, each
    *  time that changes. */
   onDirtyChange?: (dirty: boolean) => void;
@@ -68,6 +78,8 @@ export function FeatureComposer({
   caption,
   emailMode = "off",
   defaultEmail = "",
+  showName = false,
+  defaultName = "",
   onDirtyChange,
   draftScope,
   active = true,
@@ -77,6 +89,7 @@ export function FeatureComposer({
   const [audio, setAudio] = useState<Blob | null>(null);
   const [importance, setImportance] = useState<Importance | undefined>(restored?.importance);
   const [email, setEmail] = useState(defaultEmail);
+  const [name, setName] = useState(defaultName);
 
   // Held while a voice note is recording or handing over its clip: sending
   // then would leave out what the user is in the middle of saying. Not while
@@ -110,8 +123,10 @@ export function FeatureComposer({
   const submit = () => {
     if (!canSend) return;
     dropMicRequest();
-    const trimmed = email.trim();
-    if (emailMode !== "off" && trimmed) onSubmit(text, audio, importance, trimmed);
+    const trimmedEmail = emailMode !== "off" ? email.trim() || undefined : undefined;
+    const trimmedName = showName ? name.trim() || undefined : undefined;
+    if (trimmedName) onSubmit(text, audio, importance, trimmedEmail, trimmedName);
+    else if (trimmedEmail) onSubmit(text, audio, importance, trimmedEmail);
     else onSubmit(text, audio, importance);
   };
 
@@ -207,6 +222,7 @@ export function FeatureComposer({
       )}
 
       {emailMode !== "off" && <EmailField mode={emailMode} value={email} onChange={setEmail} />}
+      {showName && <NameField value={name} onChange={setName} />}
 
       <button
         onClick={submit}

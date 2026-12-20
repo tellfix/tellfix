@@ -78,8 +78,10 @@ export function createMemoryStore(): Store {
           sentryOrg: null,
           aiKey: null,
           emailCapture: input.emailCapture ?? "off",
+          nameCapture: input.nameCapture ?? false,
           sendReceiptEmail: input.sendReceiptEmail ?? false,
           sendResolutionEmail: input.sendResolutionEmail ?? false,
+          replyToEmail: input.replyToEmail ?? null,
           showFixedNotice: input.showFixedNotice ?? false,
           resolutionMessage: input.resolutionMessage ?? null,
           teamAlertEmails: [...(input.teamAlertEmails ?? [])],
@@ -110,8 +112,10 @@ export function createMemoryStore(): Store {
         if (patch.sentryOrg !== undefined) row.sentryOrg = patch.sentryOrg;
         if (patch.aiKey !== undefined) row.aiKey = patch.aiKey;
         if (patch.emailCapture !== undefined) row.emailCapture = patch.emailCapture;
+        if (patch.nameCapture !== undefined) row.nameCapture = patch.nameCapture;
         if (patch.sendReceiptEmail !== undefined) row.sendReceiptEmail = patch.sendReceiptEmail;
         if (patch.sendResolutionEmail !== undefined) row.sendResolutionEmail = patch.sendResolutionEmail;
+        if (patch.replyToEmail !== undefined) row.replyToEmail = patch.replyToEmail;
         if (patch.showFixedNotice !== undefined) row.showFixedNotice = patch.showFixedNotice;
         if (patch.resolutionMessage !== undefined) row.resolutionMessage = patch.resolutionMessage;
         if (patch.teamAlertEmails !== undefined) row.teamAlertEmails = [...patch.teamAlertEmails];

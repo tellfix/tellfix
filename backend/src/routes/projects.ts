@@ -79,8 +79,21 @@ const updateSchema = z
     /** The project's own OpenAI key, for duplicate detection; null removes it. */
     aiKey: z.string().trim().min(20).max(400).regex(/^\S+$/, "must be one key, no spaces").nullable().optional(),
     emailCapture: z.enum(["off", "optional", "required"]).optional(),
+    nameCapture: z.boolean().optional(),
     sendReceiptEmail: z.boolean().optional(),
     sendResolutionEmail: z.boolean().optional(),
+    /** Optional Reply-To email address for automated reporter emails; blank or null clears it. */
+    replyToEmail: z
+      .union([
+        alertEmail,
+        z
+          .string()
+          .trim()
+          .length(0)
+          .transform(() => null),
+        z.null(),
+      ])
+      .optional(),
     showFixedNotice: z.boolean().optional(),
     /** The project's own words for a resolved report; blank or null clears it. */
     resolutionMessage: z
@@ -103,8 +116,10 @@ const updateSchema = z
       b.sentryOrg !== undefined ||
       b.aiKey !== undefined ||
       b.emailCapture !== undefined ||
+      b.nameCapture !== undefined ||
       b.sendReceiptEmail !== undefined ||
       b.sendResolutionEmail !== undefined ||
+      b.replyToEmail !== undefined ||
       b.showFixedNotice !== undefined ||
       b.resolutionMessage !== undefined ||
       b.teamAlertEmails !== undefined,

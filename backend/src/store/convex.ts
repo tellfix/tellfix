@@ -741,8 +741,10 @@ function toProject(
       | "sentryOrg"
       | "aiKey"
       | "emailCapture"
+      | "nameCapture"
       | "sendReceiptEmail"
       | "sendResolutionEmail"
+      | "replyToEmail"
       | "showFixedNotice"
       | "resolutionMessage"
       | "teamAlertEmails"
@@ -757,8 +759,10 @@ function toProject(
     sentryOrg?: string | null;
     aiKey?: string | null;
     emailCapture?: ProjectRecord["emailCapture"];
+    nameCapture?: boolean;
     sendReceiptEmail?: boolean;
     sendResolutionEmail?: boolean;
+    replyToEmail?: string | null;
     showFixedNotice?: boolean;
     resolutionMessage?: string | null;
     teamAlertEmails?: string[];
@@ -776,8 +780,10 @@ function toProject(
     sentryOrg: row.sentryOrg ?? null,
     aiKey: row.aiKey ? asSealedCredentials(row.aiKey) : null,
     emailCapture: row.emailCapture ?? "off",
+    nameCapture: row.nameCapture ?? false,
     sendReceiptEmail: row.sendReceiptEmail ?? false,
     sendResolutionEmail: row.sendResolutionEmail ?? false,
+    replyToEmail: row.replyToEmail ?? null,
     showFixedNotice: row.showFixedNotice ?? false,
     resolutionMessage: row.resolutionMessage ?? null,
     teamAlertEmails: row.teamAlertEmails ?? [],

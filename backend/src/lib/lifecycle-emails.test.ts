@@ -9,6 +9,7 @@ import type { Storage } from "../storage/types.ts";
 import { isValidEmail, MAX_TEAM_ALERT_EMAILS, normalizeEmail } from "./email-validation.ts";
 import {
   RECEIPT_EMAIL_LIMITS,
+  sendFeatureShippedEmails,
   sendIngestEmails,
   sendResolutionEmail,
   sendResolutionEmailsForMoves,
@@ -101,7 +102,7 @@ describe("email validation and unsubscribe tokens", () => {
 });
 
 describe("email capture & lifecycle emails integration", () => {
-  it("returns emailCapture in POST /ingest/access", async () => {
+  it("returns emailCapture and nameCapture in POST /ingest/access", async () => {
     const store = createMemoryStore();
     const project = await store.projects.create({
       teamId: "t1",
@@ -109,6 +110,7 @@ describe("email capture & lifecycle emails integration", () => {
       key: "pk_access_test",
       allowedOrigins: [],
       emailCapture: "required",
+      nameCapture: true,
     });
     const app = createApp({ store, storage, options: baseOptions });
     const res = await app.request("/ingest/access", {
@@ -116,7 +118,7 @@ describe("email capture & lifecycle emails integration", () => {
       body: JSON.stringify({ projectKey: project.key }),
     });
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ show: true, review: "none", emailCapture: "required" });
+    expect(await res.json()).toEqual({ show: true, review: "none", emailCapture: "required", nameCapture: true });
   });
 
   it("takes a report whose identity email isn't an address, and emails nobody", async () => {
@@ -420,6 +422,102 @@ describe("email capture & lifecycle emails integration", () => {
     expect(sent).toHaveLength(0);
     await sendResolutionEmailsForMoves(deps, [{ from: "open", issue: { ...row, status: "resolved" } }]);
     expect(sent.map((e) => e.to)).toEqual(["customer@example.com"]);
+  });
+
+  it("uses project replyToEmail on receipt, resolution, and shipped emails", async () => {
+    const store = createMemoryStore();
+    const project = await store.projects.create({
+      teamId: "t1",
+      name: "Acme Web",
+      key: "pk_reply_to",
+      allowedOrigins: [],
+      sendReceiptEmail: true,
+      sendResolutionEmail: true,
+      replyToEmail: "support@acme.test",
+    });
+    const id = await store.issues.create(issueInput("iss_reply", project.id, "customer@example.com"));
+    const row = (await store.issues.get(id))!;
+    const { emailer, sent } = fakeEmailer();
+    const deps = resolveDeps({
+      store,
+      storage,
+      emailer,
+      options: { ...baseOptions, replyTo: "default@tellfix.test" },
+    });
+
+    await sendIngestEmails(deps, project, row);
+    await sendResolutionEmail(deps, project, (await store.issues.get(id))!);
+    expect(sent).toHaveLength(2);
+    expect(sent.every((m) => m.replyTo === "support@acme.test")).toBe(true);
+  });
+
+  it("sends shipped emails to attached feature reporters once, honors unsubscribes, and escapes HTML", async () => {
+    const base = createMemoryStore();
+    const project = await base.projects.create({
+      teamId: "t1",
+      name: "Acme <Web>",
+      key: "pk_shipped",
+      allowedOrigins: [],
+      sendResolutionEmail: true,
+      replyToEmail: "product@acme.test",
+    });
+    const feature = {
+      id: "feat_dark_mode",
+      title: "Dark <script>mode</script>",
+      description: "Switch themes in <b>settings</b>",
+    };
+
+    const id1 = await base.issues.create({ ...issueInput("iss_f1", project.id, "alice@example.com"), kind: "feature" });
+    const id2 = await base.issues.create({ ...issueInput("iss_f2", project.id, "ALICE@example.com"), kind: "feature" });
+    const id3 = await base.issues.create({ ...issueInput("iss_f3", project.id, "bob@example.com"), kind: "feature" });
+    const attached = new Set<string>([id1, id2, id3]);
+    const store: Store = {
+      ...base,
+      issues: {
+        ...base.issues,
+        async listForProject(projectId, filter) {
+          if (filter?.featureId === feature.id) {
+            const all = await base.issues.listForProject(projectId);
+            return all.filter((i) => attached.has(i.id));
+          }
+          return base.issues.listForProject(projectId, filter);
+        },
+      },
+    };
+
+    // Bob unsubscribed from this project
+    await store.projects.unsubscribeEmail(project.id, "bob@example.com");
+
+    const { emailer, sent } = fakeEmailer();
+    const deps = resolveDeps({ store, storage, emailer, options: baseOptions });
+    await sendFeatureShippedEmails(deps, project, feature);
+
+    // Alice gets exactly 1 email despite 2 attached requests; Bob gets none
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.to).toBe("alice@example.com");
+    expect(sent[0]?.replyTo).toBe("product@acme.test");
+    expect(sent[0]?.html).toContain("/unsubscribe/");
+    expect(sent[0]?.html).toContain("Dark &lt;script&gt;mode&lt;/script&gt;");
+    expect(sent[0]?.html).not.toContain("<script>");
+    expect(sent[0]?.html).not.toContain("/projects/");
+    expect(sent[0]?.text).not.toContain("/projects/");
+
+    // Both of Alice's issues are marked so toggling status again does not resend
+    expect((await store.issues.get(id1))?.resolutionEmailSentAt).toBeInstanceOf(Date);
+    expect((await store.issues.get(id2))?.resolutionEmailSentAt).toBeInstanceOf(Date);
+
+    await sendFeatureShippedEmails(deps, project, feature);
+    expect(sent).toHaveLength(1);
+
+    // Disabled sendResolutionEmail sends nothing
+    const disabledProject = { ...project, sendResolutionEmail: false };
+    const id4 = await store.issues.create({
+      ...issueInput("iss_f4", project.id, "carol@example.com"),
+      kind: "feature",
+    });
+    attached.add(id4);
+    await sendFeatureShippedEmails(deps, disabledProject, feature);
+    expect(sent).toHaveLength(1);
   });
 });
 

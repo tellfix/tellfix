@@ -67,6 +67,8 @@ export interface TellfixWidgetProps {
   caption?: string;
   /** Override the project's reporter email capture mode (`"off" | "optional" | "required"`). */
   emailCapture?: EmailCaptureMode;
+  /** Override whether to show the optional guest name field. */
+  nameCapture?: boolean;
 }
 
 /**
@@ -89,6 +91,7 @@ export function TellfixWidget({
   components,
   caption,
   emailCapture,
+  nameCapture,
 }: TellfixWidgetProps) {
   const tellfix = useTellfix();
   const handoff = useContext(LoaderHandoffContext);
@@ -211,7 +214,9 @@ export function TellfixWidget({
           components={components}
           caption={caption}
           emailCapture={emailCapture ?? access.emailCapture ?? "off"}
+          nameCapture={nameCapture ?? access.nameCapture ?? false}
           reviewerEmail={access.reviewerEmail}
+          reviewerName={access.reviewerName}
           fixed={notice}
           onFixedClose={clearFixed}
           draftScope={optInScope ?? "default"}
@@ -227,20 +232,31 @@ export function TellfixWidget({
 function useAccess(tellfix: Tellfix | null): {
   show: boolean;
   emailCapture?: EmailCaptureMode;
+  nameCapture?: boolean;
   reviewerEmail?: string;
+  reviewerName?: string;
 } {
   const [answer, setAnswer] = useState<{
     for: Tellfix;
     show: boolean;
     emailCapture?: EmailCaptureMode;
+    nameCapture?: boolean;
     reviewerEmail?: string;
+    reviewerName?: string;
   } | null>(null);
   useEffect(() => {
     if (!tellfix) return;
     let current = true;
-    void tellfix.access().then(({ show, emailCapture, reviewer }) => {
+    void tellfix.access().then(({ show, emailCapture, nameCapture, reviewer }) => {
       if (current) {
-        setAnswer({ for: tellfix, show, emailCapture, reviewerEmail: reviewer?.email });
+        setAnswer({
+          for: tellfix,
+          show,
+          emailCapture,
+          nameCapture,
+          reviewerEmail: reviewer?.email,
+          reviewerName: reviewer?.name,
+        });
       }
     });
     return () => {
@@ -249,7 +265,13 @@ function useAccess(tellfix: Tellfix | null): {
   }, [tellfix]);
   if (!tellfix) return { show: false };
   if (answer?.for === tellfix) {
-    return { show: answer.show, emailCapture: answer.emailCapture, reviewerEmail: answer.reviewerEmail };
+    return {
+      show: answer.show,
+      emailCapture: answer.emailCapture,
+      nameCapture: answer.nameCapture,
+      reviewerEmail: answer.reviewerEmail,
+      reviewerName: answer.reviewerName,
+    };
   }
   return { show: !tellfix.holdForAccess() };
 }

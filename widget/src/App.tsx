@@ -12,7 +12,7 @@ import {
 } from "@tellfix/core";
 import { useDraft } from "@tellfix/react";
 import type { EmailCaptureMode, TriggerMode } from "@tellfix/shared";
-import { loadReporterEmail, saveReporterEmail } from "./lib/email.ts";
+import { loadReporterEmail, loadReporterName, saveReporterEmail, saveReporterName } from "./lib/email.ts";
 import {
   canStart,
   formMounted,
@@ -54,7 +54,9 @@ export function App({
   components = {},
   caption,
   emailCapture = "off",
+  nameCapture = false,
   reviewerEmail,
+  reviewerName,
   fixed = null,
   onFixedClose,
   draftScope,
@@ -82,8 +84,12 @@ export function App({
   caption?: string;
   /** Whether to ask unauthenticated visitors for an email address. */
   emailCapture?: EmailCaptureMode;
+  /** Whether to ask unauthenticated visitors for an optional name. */
+  nameCapture?: boolean;
   /** Verified email from a review link, when present (suppresses prompt). */
   reviewerEmail?: string;
+  /** Verified name from a review link, when present (suppresses name prompt). */
+  reviewerName?: string;
   /** Reports of this browser's fixed since, for the notice; null for none. */
   fixed?: FixedReports | null;
   onFixedClose?: () => void;
@@ -425,27 +431,38 @@ export function App({
     [tellfix],
   );
   const getHostEmail = useCallback(() => tellfix.getIdentity?.()?.email?.trim() || undefined, [tellfix]);
+  const getHostName = useCallback(() => tellfix.getIdentity?.()?.name?.trim() || undefined, [tellfix]);
   const hostEmail = useSyncExternalStore(subscribeIdentity, getHostEmail, getNoEmailOnServer);
+  const hostName = useSyncExternalStore(subscribeIdentity, getHostName, getNoEmailOnServer);
   const effectiveEmailMode: EmailCaptureMode = hostEmail || reviewerEmail?.trim() ? "off" : emailCapture;
-  const [savedEmail, setSavedEmail] = useState<string>(loadReporterEmail);
+  const effectiveNameCapture =
+    nameCapture && !hostEmail && !reviewerEmail?.trim() && !hostName && !reviewerName?.trim();
+  const [savedEmail, setSavedEmail] = useState<string>(() => loadReporterEmail(draftScope));
+  const [savedName, setSavedName] = useState<string>(() => loadReporterName(draftScope));
 
   const send = useCallback(
     async (input: SubmitInput, onSent?: (id: string) => void) => {
       const { run, comment } = flowRef.current;
       if (!dispatch({ type: "submit" })) return;
       const trimmedEmail = effectiveEmailMode !== "off" ? input.email?.trim() : undefined;
+      const trimmedName = effectiveNameCapture ? input.name?.trim() : undefined;
       try {
         const { id } = await draft.submit({
           ...input,
           ...(trimmedEmail ? { email: trimmedEmail } : { email: undefined }),
+          ...(trimmedName ? { name: trimmedName } : { name: undefined }),
         });
         // A comment's words were never kept: a bug or feature draft saved
         // for later stays.
         if (!comment) clearStoredDraft(draftScope);
         formDirty.current = false;
         if (trimmedEmail) {
-          saveReporterEmail(trimmedEmail);
+          saveReporterEmail(trimmedEmail, draftScope);
           setSavedEmail(trimmedEmail);
+        }
+        if (trimmedName) {
+          saveReporterName(trimmedName, draftScope);
+          setSavedName(trimmedName);
         }
         onSent?.(id ?? "");
         dispatch({ type: "sent", run, issueId: id ?? "" });
@@ -454,15 +471,15 @@ export function App({
         dispatch({ type: "failed", run, message: reason(e, "Upload failed"), retry: true });
       }
     },
-    [draft, dispatch, effectiveEmailMode, draftScope],
+    [draft, dispatch, effectiveEmailMode, effectiveNameCapture, draftScope],
   );
 
   const sendComment = useCallback(
-    (text: string, audio: Blob | null, email?: string) => {
+    (text: string, audio: Blob | null, email?: string, name?: string) => {
       const at = pointed.current;
       const page = pageOf();
       // The site's call, not the visitor's: they may not know an agent exists.
-      void send({ text, audio, forAgent: commentsForAgent, email }, (id) => {
+      void send({ text, audio, forAgent: commentsForAgent, email, name }, (id) => {
         // Sent: a fresh draft for the next comment, which the user picks now.
         draft.cancel();
         pointed.current = null;
@@ -620,6 +637,8 @@ export function App({
               onCancel={reset}
               emailMode={effectiveEmailMode}
               defaultEmail={savedEmail}
+              showName={effectiveNameCapture}
+              defaultName={savedName}
             />
           </div>
         </FormHiddenContext.Provider>
@@ -638,13 +657,15 @@ export function App({
               position={corner}
               onCancel={requestDismiss}
               onEditMarkup={!report.hasSession ? editMarkup : undefined}
-              onSubmit={(text, audio, email) => void send({ text, audio, email })}
+              onSubmit={(text, audio, email, name) => void send({ text, audio, email, name })}
               onDirtyChange={setFormDirty}
               draftScope={draftScope}
               active={!parked}
               caption={caption}
               emailMode={effectiveEmailMode}
               defaultEmail={savedEmail}
+              showName={effectiveNameCapture}
+              defaultName={savedName}
             />
           </div>
         </FormHiddenContext.Provider>
@@ -660,8 +681,8 @@ export function App({
               onScreenshot={startMarkup}
               onRemoveScreenshot={dropScreenshot}
               onCancel={requestDismiss}
-              onSubmit={(text, audio, importance, email) =>
-                void send({ text, audio, kind: "feature", importance, email })
+              onSubmit={(text, audio, importance, email, name) =>
+                void send({ text, audio, kind: "feature", importance, email, name })
               }
               onDirtyChange={setFormDirty}
               draftScope={draftScope}
@@ -669,6 +690,8 @@ export function App({
               caption={caption}
               emailMode={effectiveEmailMode}
               defaultEmail={savedEmail}
+              showName={effectiveNameCapture}
+              defaultName={savedName}
             />
           </div>
         </FormHiddenContext.Provider>

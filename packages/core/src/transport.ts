@@ -259,11 +259,13 @@ async function askAccess(
       answer.emailCapture === "off" || answer.emailCapture === "optional" || answer.emailCapture === "required"
         ? answer.emailCapture
         : undefined;
+    const nameCapture = typeof answer.nameCapture === "boolean" ? answer.nameCapture : undefined;
     return {
       show: answer.show,
       review: answer.review === "valid" || answer.review === "invalid" ? answer.review : "none",
       ...(answer.reviewer && { reviewer: answer.reviewer }),
       ...(emailCapture && { emailCapture }),
+      ...(nameCapture && { nameCapture }),
     };
   } catch {
     return null;

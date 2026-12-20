@@ -32,10 +32,15 @@ export interface Project {
   /** Whether the widget asks unauthenticated visitors for their email before
    *  sending. Default `"off"`. */
   emailCapture: EmailCaptureMode;
+  /** Whether the widget asks unauthenticated visitors for an optional name.
+   *  Default `false`. */
+  nameCapture: boolean;
   /** Send an automated confirmation email to reporters who supply an email. */
   sendReceiptEmail: boolean;
   /** Send an automated update email to reporters when their issue is resolved. */
   sendResolutionEmail: boolean;
+  /** Optional Reply-To email address used on automated reporter emails. */
+  replyToEmail: string | null;
   /** Show "Fixed since you reported it" in the widget, the next time the
    *  browser that sent a bug report loads it after the report is resolved. */
   showFixedNotice: boolean;

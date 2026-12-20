@@ -106,6 +106,7 @@ function ensureApp(): void {
           draggable: config.draggable,
           shortcuts: config.shortcuts,
           emailCapture: config.emailCapture,
+          nameCapture: config.nameCapture,
           consoleErrors: listening?.errors ?? true,
           trail: listening?.trail ?? { network: config.network, console: config.console },
           // The built widget-app.js fetches modern-screenshot and rrweb as

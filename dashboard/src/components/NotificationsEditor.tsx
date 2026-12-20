@@ -34,6 +34,8 @@ export function NotificationsEditor({
   onChange: (next: Project) => void;
 }) {
   const [input, setInput] = useState("");
+  const [replyTo, setReplyTo] = useState(project.replyToEmail ?? "");
+  const replyToDirty = replyTo.trim().toLowerCase() !== (project.replyToEmail ?? "");
   const [message, setMessage] = useState(project.resolutionMessage ?? "");
   const messageDirty = message.trim() !== (project.resolutionMessage ?? "");
   const [saving, setSaving] = useState(false);
@@ -46,8 +48,10 @@ export function NotificationsEditor({
       Pick<
         Project,
         | "emailCapture"
+        | "nameCapture"
         | "sendReceiptEmail"
         | "sendResolutionEmail"
+        | "replyToEmail"
         | "showFixedNotice"
         | "resolutionMessage"
         | "teamAlertEmails"
@@ -60,11 +64,22 @@ export function NotificationsEditor({
       const updated = await api.updateProject(project.id, body);
       onChange(updated);
       if (body.resolutionMessage !== undefined) setMessage(updated.resolutionMessage ?? "");
+      if (body.replyToEmail !== undefined) setReplyTo(updated.replyToEmail ?? "");
     } catch (err) {
       if (!isAuthRedirect(err)) setError((err as Error).message);
     } finally {
       setSaving(false);
     }
+  }
+
+  function saveReplyTo(e: React.FormEvent) {
+    e.preventDefault();
+    const normalized = replyTo.trim().toLowerCase();
+    if (normalized && !isValidEmail(normalized)) {
+      setError("Enter a valid reply-to email address.");
+      return;
+    }
+    void patch({ replyToEmail: normalized || null });
   }
 
   function addEmail(e: React.FormEvent) {
@@ -128,6 +143,14 @@ export function NotificationsEditor({
         </div>
       </div>
 
+      <ToggleRow
+        label="Ask for visitor name (optional)"
+        description="Show an optional name field for unauthenticated visitors"
+        checked={project.nameCapture}
+        disabled={!admin || saving}
+        onChange={(nameCapture) => void patch({ nameCapture })}
+      />
+
       {/* 2. Reporter emails */}
       <div className="space-y-4">
         <p className="text-sm font-bold text-emphasis">Reporter emails</p>
@@ -142,11 +165,37 @@ export function NotificationsEditor({
 
         <ToggleRow
           label="Email reporter when resolved"
-          description="Notify the visitor when status changes to resolved"
+          description="Notify the visitor when an issue resolves or a requested feature ships"
           checked={project.sendResolutionEmail}
           disabled={!admin || saving}
           onChange={(sendResolutionEmail) => void patch({ sendResolutionEmail })}
         />
+
+        <form onSubmit={saveReplyTo}>
+          <label className="block text-sm text-emphasis" htmlFor={`reply-to-email-${project.id}`}>
+            Reply-to email
+          </label>
+          <p className="mt-0.5 text-xs text-muted">Optional address used as Reply-To on automated reporter emails.</p>
+          <div className="mt-2 flex items-center gap-2">
+            <Input
+              id={`reply-to-email-${project.id}`}
+              type="email"
+              value={replyTo}
+              disabled={!admin || saving}
+              onChange={(e) => {
+                setReplyTo(e.target.value);
+                setError(null);
+              }}
+              placeholder="support@company.com"
+              className="flex-1"
+            />
+            {admin && (
+              <Button type="submit" variant="outline" size="sm" disabled={saving || !replyToDirty}>
+                Save
+              </Button>
+            )}
+          </div>
+        </form>
 
         <ToggleRow
           label="Show fixed notice in the widget"

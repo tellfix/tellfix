@@ -30,10 +30,14 @@ export const projects = pgTable("projects", {
   reviewLinksOnly: boolean("review_links_only").notNull().default(false),
   // Whether the widget asks unauthenticated visitors for an email address.
   emailCapture: text("email_capture").$type<EmailCaptureMode>().notNull().default("off"),
+  // Whether the widget asks unauthenticated visitors for an optional name.
+  nameCapture: boolean("name_capture").notNull().default(false),
   // Automated confirmation email sent to reporters who supply an email.
   sendReceiptEmail: boolean("send_receipt_email").notNull().default(false),
   // Automated resolution email sent to reporters when an issue is resolved.
   sendResolutionEmail: boolean("send_resolution_email").notNull().default(false),
+  // Optional Reply-To email address for automated reporter emails.
+  replyToEmail: text("reply_to_email"),
   // "Fixed since you reported it" in the widget, on the reporter's next visit.
   showFixedNotice: boolean("show_fixed_notice").notNull().default(false),
   // The project's own words for a resolved report (email and widget notice).

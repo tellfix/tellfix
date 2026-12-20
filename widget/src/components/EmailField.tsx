@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { isValidEmail } from "../lib/email.ts";
+import { isValidEmail, MAX_NAME_LENGTH } from "../lib/email.ts";
 
 export interface EmailFieldProps {
   mode: "optional" | "required";
@@ -47,6 +47,34 @@ export function EmailField({ mode, value, onChange }: EmailFieldProps) {
           {errorMessage}
         </p>
       )}
+    </div>
+  );
+}
+
+export interface NameFieldProps {
+  value: string;
+  onChange: (value: string) => void;
+}
+
+/** Compact optional name input shown inside widget composers when the project
+ *  collects guest names from unauthenticated visitors. */
+export function NameField({ value, onChange }: NameFieldProps) {
+  const id = useId();
+  return (
+    <div className="mt-3">
+      <label htmlFor={id} className="mb-1 block text-xs text-muted">
+        Your name (optional)
+      </label>
+      <input
+        id={id}
+        type="text"
+        autoComplete="name"
+        value={value}
+        maxLength={MAX_NAME_LENGTH}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder="Jane Doe"
+        className="w-full rounded-xl border border-default bg-background px-3 py-2 text-sm text-default pointer-coarse:text-[16px] forced-focus-ring focus:border-interactive placeholder:text-muted"
+      />
     </div>
   );
 }

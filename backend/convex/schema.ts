@@ -117,8 +117,10 @@ export default defineSchema({
     // detection. Absent or null without one.
     aiKey: v.optional(nullable(v.string())),
     emailCapture: v.optional(emailCaptureMode),
+    nameCapture: v.optional(v.boolean()),
     sendReceiptEmail: v.optional(v.boolean()),
     sendResolutionEmail: v.optional(v.boolean()),
+    replyToEmail: v.optional(nullable(v.string())),
     showFixedNotice: v.optional(v.boolean()),
     resolutionMessage: v.optional(nullable(v.string())),
     teamAlertEmails: v.optional(v.array(v.string())),

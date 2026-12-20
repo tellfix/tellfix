@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { EmailCaptureMode } from "@tellfix/shared";
 import { ImageOff, Pencil, Play, Send } from "./icons.tsx";
-import { EmailField } from "./EmailField.tsx";
+import { EmailField, NameField } from "./EmailField.tsx";
 import { PanelHeader } from "./PanelHeader.tsx";
 import { VoiceNote, type VoiceNoteErrorKind, type VoiceNotePhase } from "./VoiceNote.tsx";
 import { loadStoredDraft, saveStoredDraft } from "../lib/draft-storage.ts";
@@ -34,15 +34,19 @@ export interface ComposerProps {
   /** Return to the markup overlay to adjust screenshot annotations. */
   onEditMarkup?: () => void;
   /** Send the report with what the user typed, the voice note, and their
-   *  optional email. Send is held while a voice note is still recording. */
-  onSubmit: (text: string, audio: Blob | null, email?: string) => void;
+   *  optional email and name. Send is held while a voice note is still recording. */
+  onSubmit: (text: string, audio: Blob | null, email?: string, name?: string) => void;
   /** A line under the panel's title, such as which project reports go to.
    *  The browser extension sets it; a page's own widget has none. */
   caption?: string;
   /** Whether to collect the reporter's email address in this composer. */
   emailMode?: EmailCaptureMode;
-  /** Prefilled email remembered from an earlier report in this session. */
+  /** Prefilled email remembered from an earlier report for this project. */
   defaultEmail?: string;
+  /** Whether to collect an optional guest name in this composer. */
+  showName?: boolean;
+  /** Prefilled guest name remembered from an earlier report for this project. */
+  defaultName?: string;
   /** Whether the form holds something the user typed or said, each time
    *  that changes. */
   onDirtyChange?: (dirty: boolean) => void;
@@ -71,6 +75,8 @@ export function Composer({
   caption,
   emailMode = "off",
   defaultEmail = "",
+  showName = false,
+  defaultName = "",
   onDirtyChange,
   draftScope,
   active = true,
@@ -81,6 +87,7 @@ export function Composer({
   const [text, setText] = useState(initialText);
   const [audio, setAudio] = useState<Blob | null>(null);
   const [email, setEmail] = useState(defaultEmail);
+  const [name, setName] = useState(defaultName);
   // The record flow already captures voice, so the composer only offers a mic
   // when there isn't one attached already, or plays back the one there is.
   const voiceDone = !!voiceCaptured;
@@ -124,8 +131,10 @@ export function Composer({
   const submit = () => {
     if (!canSend) return;
     dropMicRequest();
-    const trimmed = email.trim();
-    if (emailMode !== "off" && trimmed) onSubmit(text, audio, trimmed);
+    const trimmedEmail = emailMode !== "off" ? email.trim() || undefined : undefined;
+    const trimmedName = showName ? name.trim() || undefined : undefined;
+    if (trimmedName) onSubmit(text, audio, trimmedEmail, trimmedName);
+    else if (trimmedEmail) onSubmit(text, audio, trimmedEmail);
     else onSubmit(text, audio);
   };
 
@@ -229,6 +238,7 @@ export function Composer({
       )}
 
       {emailMode !== "off" && <EmailField mode={emailMode} value={email} onChange={setEmail} />}
+      {showName && <NameField value={name} onChange={setName} />}
 
       <button
         onClick={submit}

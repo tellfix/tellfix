@@ -37,6 +37,7 @@ const OPTIONS: Kinds = {
   onSubmitted: "value",
   caption: "value",
   emailCapture: "value",
+  nameCapture: "flag",
   commentsForAgent: "flag",
   draggable: "flag",
   shortcuts: "flag",
