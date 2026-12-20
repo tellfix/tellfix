@@ -73,4 +73,52 @@ describe("TooltipProvider and Tip", () => {
     expect(document.body.querySelector('[role="tooltip"]')).toBeNull();
     expect(document.activeElement).toBe(trigger);
   });
+
+  it("switches immediately when moving from one trigger to an adjacent trigger", () => {
+    vi.useFakeTimers();
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+
+    act(() => {
+      root.render(
+        <TooltipProvider>
+          <Tip label="Previous report" keys="K">
+            <button type="button">Previous</button>
+          </Tip>
+          <Tip label="Next report" keys="J">
+            <button type="button">Next</button>
+          </Tip>
+        </TooltipProvider>,
+      );
+    });
+
+    const buttons = host.querySelectorAll("button");
+    const prevTrigger = buttons[0];
+    const nextTrigger = buttons[1];
+    expect(prevTrigger).toBeDefined();
+    expect(nextTrigger).toBeDefined();
+
+    // Hover "Next" and wait for its tooltip to open.
+    const moveNext = new MouseEvent("pointermove", { bubbles: true });
+    Object.defineProperty(moveNext, "pointerType", { value: "mouse" });
+    act(() => {
+      nextTrigger?.dispatchEvent(moveNext);
+      vi.advanceTimersByTime(600);
+    });
+    expect(document.body.querySelector('[role="tooltip"]')?.textContent).toContain("Next report");
+
+    // Leave "Next" (which starts Radix's hoverable grace area) and move directly onto "Previous".
+    const leaveNext = new MouseEvent("pointerleave", { bubbles: false, clientX: 10, clientY: 10 });
+    Object.defineProperty(leaveNext, "pointerType", { value: "mouse" });
+    const movePrev = new MouseEvent("pointermove", { bubbles: true, clientX: 5, clientY: 10 });
+    Object.defineProperty(movePrev, "pointerType", { value: "mouse" });
+    act(() => {
+      nextTrigger?.dispatchEvent(leaveNext);
+      prevTrigger?.dispatchEvent(movePrev);
+    });
+
+    expect(document.body.querySelector('[role="tooltip"]')?.textContent).toContain("Previous report");
+    expect(prevTrigger?.getAttribute("data-state")).toBe("instant-open");
+  });
 });

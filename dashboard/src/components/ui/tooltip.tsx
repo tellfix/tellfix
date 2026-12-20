@@ -1,8 +1,28 @@
 import * as TooltipPrimitive from "@radix-ui/react-tooltip";
-import type { ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent,
+  type ReactNode,
+} from "react";
+import { flushSync } from "react-dom";
 
 import { formatShortcutHint, useShortcutMode } from "@/lib/keys";
 import { cn } from "@/lib/utils";
+
+type ActiveTipContextValue = {
+  setActive: (id: string, close: () => void) => void;
+  clearActive: (id: string) => void;
+  closeOther: (id: string) => void;
+};
+
+const ActiveTipContext = createContext<ActiveTipContextValue | null>(null);
 
 /**
  * One for the app. The first tooltip waits a beat, so sweeping the pointer
@@ -10,12 +30,40 @@ import { cn } from "@/lib/utils";
  * shows at once, since the pointer is now reading along a row of them.
  */
 export function TooltipProvider({ children }: { children: ReactNode }) {
+  const activeRef = useRef<{ id: string; close: () => void } | null>(null);
+
+  const setActive = useCallback((id: string, close: () => void) => {
+    activeRef.current = { id, close };
+  }, []);
+
+  const clearActive = useCallback((id: string) => {
+    if (activeRef.current?.id === id) {
+      activeRef.current = null;
+    }
+  }, []);
+
+  const closeOther = useCallback((id: string) => {
+    const active = activeRef.current;
+    if (!active || active.id === id) return;
+    activeRef.current = null;
+    flushSync(() => {
+      active.close();
+    });
+  }, []);
+
+  const value = useMemo(() => ({ setActive, clearActive, closeOther }), [setActive, clearActive, closeOther]);
+
   return (
     // Keep hoverable content enabled (Radix default) so low-vision and pointer
     // users can move over tooltip text without dismissing it (WCAG 2.2 SC 1.4.13).
-    <TooltipPrimitive.Provider delayDuration={500} skipDelayDuration={400}>
-      {children}
-    </TooltipPrimitive.Provider>
+    // ActiveTipContext closes an open tooltip when the pointer enters another
+    // trigger so Radix's hoverable grace area does not hold the previous tooltip
+    // open over adjacent controls.
+    <ActiveTipContext.Provider value={value}>
+      <TooltipPrimitive.Provider delayDuration={500} skipDelayDuration={400}>
+        {children}
+      </TooltipPrimitive.Provider>
+    </ActiveTipContext.Provider>
   );
 }
 
@@ -45,6 +93,41 @@ export function Tip({
   onOpenChange?: (open: boolean) => void;
   children: ReactNode;
 }) {
+  const id = useId();
+  const activeTip = useContext(ActiveTipContext);
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
+  const isControlled = open !== undefined;
+  const resolvedOpen = isControlled ? open : uncontrolledOpen;
+
+  const handleOpenChange = useCallback(
+    (next: boolean) => {
+      if (!isControlled) setUncontrolledOpen(next);
+      onOpenChange?.(next);
+    },
+    [isControlled, onOpenChange],
+  );
+
+  const close = useCallback(() => {
+    handleOpenChange(false);
+  }, [handleOpenChange]);
+
+  useEffect(() => {
+    if (!activeTip || !resolvedOpen) {
+      activeTip?.clearActive(id);
+      return undefined;
+    }
+    activeTip.setActive(id, close);
+    return () => activeTip.clearActive(id);
+  }, [activeTip, id, resolvedOpen, close]);
+
+  const handlePointerEnter = useCallback(
+    (event: PointerEvent) => {
+      if (event.pointerType === "touch") return;
+      activeTip?.closeOther(id);
+    },
+    [activeTip, id],
+  );
+
   const mode = useShortcutMode();
   const formattedKeys = keys
     ? keys
@@ -54,8 +137,10 @@ export function Tip({
     : [];
 
   return (
-    <TooltipPrimitive.Root open={open} onOpenChange={onOpenChange}>
-      <TooltipPrimitive.Trigger asChild>{children}</TooltipPrimitive.Trigger>
+    <TooltipPrimitive.Root open={resolvedOpen} onOpenChange={handleOpenChange}>
+      <TooltipPrimitive.Trigger asChild onPointerEnter={handlePointerEnter} onPointerMove={handlePointerEnter}>
+        {children}
+      </TooltipPrimitive.Trigger>
       <TooltipPrimitive.Portal>
         <TooltipPrimitive.Content
           side={side}
