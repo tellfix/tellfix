@@ -48,9 +48,11 @@ event is refused), the tier product ids `DODO_PRODUCT_STARTER_MONTHLY`,
 `DODO_PRODUCT_BUSINESS_MONTHLY` and `DODO_PRODUCT_BUSINESS_ANNUAL`), which only
 let their subscriptions' webhooks be read, and `BILLING_EXEMPT_EMAILS` (comma-separated
 accounts let past the paywall without a subscription). The backend sends each
-report counted toward a plan to Dodo as a `tellfix.report` usage event; a meter
-on each product turns the ones past its free threshold into overage, and an
-Owner's spend cap stops the events once it is reached.
+report counted toward a Starter, Team or Agency plan to Dodo as a
+`tellfix.report` usage event; a meter on each of those products turns the ones
+past its free threshold into overage, and an Owner's spend cap stops the events
+once it is reached. The Founding and Business plans have no overage: nothing is
+sent for them.
 
 | Option | Needs |
 |---|---|

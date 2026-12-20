@@ -220,15 +220,19 @@ function ActiveBilling({ subscription }: { subscription: Subscription }) {
 
             <p className="mt-5 text-xs text-muted">
               We never drop your users&rsquo; feedback when you pass your{" "}
-              {subscription.period === "annual" ? "annual" : "monthly"} allowance: each report past it costs{" "}
-              {formatUsd(subscription.overageCentsPerTicket)}. We email you at 80% and 100%.
+              {subscription.period === "annual" ? "annual" : "monthly"} allowance
+              {subscription.overageCentsPerTicket === null
+                ? ", and your plan never charges for reports past it."
+                : `: each report past it costs ${formatUsd(subscription.overageCentsPerTicket)}. We email you at 80% and 100%.`}
             </p>
           </div>
         </section>
 
         <ProjectsSection subscription={subscription} />
 
-        <SpendCapSection subscription={subscription} />
+        {/* Founding and legacy Business bill nothing past the allowance, so
+            there is nothing to cap. */}
+        {subscription.overageCentsPerTicket !== null && <SpendCapSection subscription={subscription} />}
       </div>
     </main>
   );

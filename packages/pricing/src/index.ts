@@ -30,8 +30,10 @@ export interface Plan {
   annualCents: number;
   /** Reports included each month before overage. Annual plans get 12x per year. */
   reportsPerMonth: number;
-  /** Charged per report past the allowance. */
-  overageCentsPerReport: number;
+  /** Charged per report past the allowance; null when the plan has no
+   *  overage (Founding and legacy Business: reports past the allowance are
+   *  free, and nothing is sent to Dodo's meter for them). */
+  overageCentsPerReport: number | null;
   /** Projects (apps or sites) included; null is unlimited. Going over is a
    *  nudge to upgrade, never a block. */
   projectLimit: number | null;
@@ -130,7 +132,9 @@ export const FOUNDING: Plan = {
   monthlyCents: 1_900,
   annualCents: 19_000,
   reportsPerMonth: 1_000,
-  overageCentsPerReport: 5,
+  // Founding never had overage and keeps it that way: its Dodo products
+  // carry no `tellfix.report` meter.
+  overageCentsPerReport: null,
   projectLimit: null,
   historyMonths: 12,
   branding: "powered-by",
@@ -222,9 +226,20 @@ export function historyLabel(plan: Plan): string {
   return `${plan.historyMonths} months of history`;
 }
 
-/** "1,000 reports a month, then $0.05 each". */
+/** A plan whose reports past the allowance are billed. */
+export type MeteredPlan = Plan & { overageCentsPerReport: number };
+
+/** Whether reports past the plan's allowance are billed (the three tiers on
+ *  sale), so are sent to Dodo's meter and earn usage emails and a spend cap. */
+export function hasOverage(plan: Plan): plan is MeteredPlan {
+  return plan.overageCentsPerReport !== null;
+}
+
+/** "1,000 reports a month, then $0.05 each"; "1,000 reports a month" on a
+ *  plan without overage. */
 export function reportsLabel(plan: Plan): string {
-  return `${plan.reportsPerMonth.toLocaleString("en-US")} reports a month, then ${formatUsd(plan.overageCentsPerReport)} each`;
+  const included = `${plan.reportsPerMonth.toLocaleString("en-US")} reports a month`;
+  return hasOverage(plan) ? `${included}, then ${formatUsd(plan.overageCentsPerReport)} each` : included;
 }
 
 /** The plan's own lines, before what every plan includes. */
@@ -249,9 +264,11 @@ export type UsageAlertThreshold = (typeof USAGE_ALERT_THRESHOLDS)[number];
 /**
  * How many reports in a cycle may be billed under a monthly overage spend
  * cap: the allowance plus as many extra as the cap pays for. Null cap: no
- * limit. Annual cycles get twelve months of cap.
+ * limit. Annual cycles get twelve months of cap. A plan without overage
+ * bills nothing past its allowance, whatever the cap.
  */
 export function billableReportLimit(plan: Plan, period: BillingPeriod, spendCapCents: number | null): number | null {
+  if (!hasOverage(plan)) return reportsPerPeriod(plan, period);
   if (spendCapCents === null) return null;
   const months = period === "annual" ? 12 : 1;
   return reportsPerPeriod(plan, period) + Math.floor((spendCapCents * months) / plan.overageCentsPerReport);

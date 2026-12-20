@@ -54,6 +54,6 @@ describe("formatUsd", () => {
 
   it("keeps them on part dollars and below a dollar", () => {
     expect(formatUsd(1_583)).toBe("$15.83");
-    expect(formatUsd(byId("agency").overageCentsPerReport)).toBe("$0.03");
+    expect(formatUsd(byId("agency").overageCentsPerReport ?? 0)).toBe("$0.03");
   });
 });

@@ -827,6 +827,23 @@ describe("POST /ingest: usage for the paying Owner (#422)", () => {
     countUsage.mockRestore();
   });
 
+  it("bills nothing for Founding or legacy Business, which have no overage", async () => {
+    for (const plan of ["pro", "business"] as const) {
+      const user = await makeUser(undefined, { subscribed: false });
+      await subscribeUser(user.id, "active", { plan });
+      const project = await makeProject(user.id);
+      // Past the whole allowance: a metered plan would be billed and emailed.
+      const countUsage = vi.spyOn(getStore().billing, "countUsageForUser").mockResolvedValue(20_000);
+      try {
+        expect((await post(form(payload(project.key)))).status).toBe(201);
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      } finally {
+        countUsage.mockRestore();
+      }
+      expect(usageEvents, plan).toHaveLength(0);
+    }
+  });
+
   it("bills nothing for an Account on its free trial", async () => {
     const user = await makeUser(undefined, { subscribed: false });
     await seedTrial(user);

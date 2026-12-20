@@ -168,7 +168,8 @@ describe("billingStateFor", () => {
         ticketsUsed: 1_140,
         projectsUsed: 0,
         projectLimit: null,
-        overageCentsPerTicket: 5,
+        // Founding has no overage.
+        overageCentsPerTicket: null,
         spendCapCents: null,
         currentPeriodStart: "2026-12-15T00:00:00.000Z",
         currentPeriodEnd: "2027-01-15T00:00:00.000Z",
@@ -629,6 +630,26 @@ describe("recordBillableReport", () => {
     const { deps, send } = setup({ plan: "team", used: 1_000 });
     await recordBillableReport(deps, "team_1", report);
     expect(send).not.toHaveBeenCalled();
+  });
+
+  it("sends no usage event and no usage email for Founding or legacy Business, which have no overage", async () => {
+    for (const plan of ["pro", "business"] as const) {
+      for (const used of [10, 800, 5_000, 20_000]) {
+        const { deps, billing, send } = setup({ plan, used, cap: 0 });
+        await recordBillableReport(deps, "team_1", report);
+        expect(billing.reportUsage, `${plan} ${used}`).not.toHaveBeenCalled();
+        expect(send, `${plan} ${used}`).not.toHaveBeenCalled();
+        expect(billing.store.claimUsageAlert).not.toHaveBeenCalled();
+      }
+    }
+  });
+
+  it("reports Founding with no overage price in its billing state", async () => {
+    const billing = makeBilling({ subscriptionFor: vi.fn().mockResolvedValue(makeSubscription({ plan: "pro" })) });
+    const state = await billingStateFor(billing, "user_1", "owner@acme.test");
+    expect(state.subscription).toMatchObject({ plan: "pro", overageCentsPerTicket: null, ticketsPerPeriod: 1_000 });
+    const starter = makeBilling({ subscriptionFor: vi.fn().mockResolvedValue(makeSubscription({ plan: "starter" })) });
+    expect((await billingStateFor(starter, "user_1", "owner@acme.test")).subscription?.overageCentsPerTicket).toBe(5);
   });
 
   it("bills nothing for an exempt owner", async () => {

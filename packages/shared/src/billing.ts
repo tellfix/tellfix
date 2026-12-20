@@ -33,8 +33,9 @@ export interface Subscription {
   /** The plan's project cap; null is unlimited. Past it is a nudge to
    *  upgrade, never a block. */
   projectLimit: number | null;
-  /** Charged per ticket past the allowance, in cents. */
-  overageCentsPerTicket: number;
+  /** Charged per ticket past the allowance, in cents; null on a plan without
+   *  overage (Founding, legacy Business), which shows no price or spend cap. */
+  overageCentsPerTicket: number | null;
   /** The Owner's monthly cap on overage spend, in cents; null when none is
    *  set. Past it reports are still stored, just no longer billed. */
   spendCapCents: number | null;

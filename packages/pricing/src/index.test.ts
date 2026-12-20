@@ -9,10 +9,12 @@ import {
   entryPlan,
   formatUsd,
   FOUNDING,
+  hasOverage,
   overProjectLimit,
   planFor,
   planHighlights,
   PUBLIC_PLANS,
+  reportsLabel,
   reportsPerPeriod,
   STARTER,
   TEAM,
@@ -102,5 +104,27 @@ describe("helpers", () => {
     // $10 at $0.05 buys 200 extra reports
     expect(billableReportLimit(STARTER, "monthly", 1_000)).toBe(1_200);
     expect(billableReportLimit(TEAM, "annual", 1_000)).toBe(60_000 + 12 * 250);
+  });
+});
+
+describe("plans without overage (Founding and legacy Business)", () => {
+  const business = planFor("business");
+
+  it("only the three tiers on sale bill reports past the allowance", () => {
+    expect(ALL_PLANS.filter(hasOverage).map((p) => p.id)).toEqual(["starter", "team", "agency"]);
+    expect(FOUNDING.overageCentsPerReport).toBeNull();
+    expect(business.overageCentsPerReport).toBeNull();
+  });
+
+  it("never bill past the allowance, whatever the spend cap", () => {
+    expect(billableReportLimit(FOUNDING, "monthly", null)).toBe(1_000);
+    expect(billableReportLimit(FOUNDING, "annual", 10_000)).toBe(12_000);
+    expect(billableReportLimit(business, "monthly", null)).toBe(5_000);
+  });
+
+  it("quote no overage price", () => {
+    expect(reportsLabel(FOUNDING)).toBe("1,000 reports a month");
+    expect(planHighlights(business).join(" ")).not.toMatch(/\$0\.0|each/);
+    expect(reportsLabel(STARTER)).toBe("1,000 reports a month, then $0.05 each");
   });
 });

@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { TIER_IDS } from "@tellfix/pricing";
+import { hasOverage, planFor, TIER_IDS } from "@tellfix/pricing";
 import type { BillingPeriod, PlanId } from "@tellfix/shared";
 
 import { billingStateFor, isExempt, requireBilling } from "../lib/billing.ts";
@@ -42,8 +42,12 @@ export const billing = new Hono<AppEnv>()
       return c.json({ error: "spendCapCents must be a whole number of cents from 0 to 1000000, or null" }, 400);
     }
     const billing = requireBilling(c);
-    if (!(await billing.store.subscriptionFor(uid))) {
+    const row = await billing.store.subscriptionFor(uid);
+    if (!row) {
       return c.json({ error: "No subscription: a spend cap applies to a paid plan" }, 404);
+    }
+    if (!hasOverage(planFor(row.plan))) {
+      return c.json({ error: "Your plan has no overage, so there is nothing to cap" }, 409);
     }
     await billing.store.setSpendCap(uid, parsed.data.spendCapCents);
     return c.json({ spendCapCents: parsed.data.spendCapCents });

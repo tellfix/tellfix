@@ -1,4 +1,11 @@
-import { billableReportLimit, formatUsd, planFor, reportsPerPeriod, USAGE_ALERT_THRESHOLDS } from "@tellfix/pricing";
+import {
+  billableReportLimit,
+  formatUsd,
+  hasOverage,
+  planFor,
+  reportsPerPeriod,
+  USAGE_ALERT_THRESHOLDS,
+} from "@tellfix/pricing";
 import type { BillingPeriod, BillingState, Subscription, SubscriptionStatus, Trial } from "@tellfix/shared";
 
 import type { Context } from "hono";
@@ -456,7 +463,8 @@ export async function releaseTranscriptionSlot(deps: Deps, slot: TranscriptionSl
 /**
  * After a report counted toward a plan arrives: emails the paying Owner at 80%
  * and 100% of the included reports, and sends the report to Dodo's meter
- * unless the Owner's spend cap is reached. The report itself is already
+ * unless the Owner's spend cap is reached. A plan without overage (Founding,
+ * legacy Business) gets neither: no event, no email. The report itself is already
  * stored; nothing here can drop it. Runs in the background, and logs rather
  * than throws.
  */
@@ -476,6 +484,9 @@ export async function recordBillableReport(
     if (!row || !grantsAccess(row.status)) continue;
 
     const plan = planFor(row.plan);
+    // The Team's plan bills nothing past its allowance: nothing to meter, and
+    // no usage email, which would quote an overage price.
+    if (!hasOverage(plan)) return;
     const periodStart = periodStartFor(row);
     const [used, spendCapCents] = await Promise.all([
       billing.store.countUsageForUser(owner.userId, periodStart, row.currentPeriodEnd ?? undefined),

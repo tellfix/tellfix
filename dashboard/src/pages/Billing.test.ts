@@ -170,7 +170,7 @@ describe("Billing page", () => {
         ticketsUsed: 0,
         projectsUsed: 1,
         projectLimit: null,
-        overageCentsPerTicket: 5,
+        overageCentsPerTicket: null,
         spendCapCents: null,
         currentPeriodStart: "2026-12-01T00:00:00.000Z",
         currentPeriodEnd: null,
@@ -222,7 +222,7 @@ describe("Billing page", () => {
         ticketsUsed: 0,
         projectsUsed: 1,
         projectLimit: null,
-        overageCentsPerTicket: 5,
+        overageCentsPerTicket: null,
         spendCapCents: null,
         currentPeriodStart: "2026-11-01T00:00:00.000Z",
         currentPeriodEnd: "2026-12-01T00:00:00.000Z",
@@ -271,7 +271,7 @@ describe("Billing page", () => {
         ticketsUsed: 1_140,
         projectsUsed: 1,
         projectLimit: null,
-        overageCentsPerTicket: 5,
+        overageCentsPerTicket: null,
         spendCapCents: null,
         currentPeriodStart: "2026-12-15T00:00:00.000Z",
         currentPeriodEnd: "2027-01-15T00:00:00.000Z",
@@ -286,9 +286,12 @@ describe("Billing page", () => {
     expect(host.textContent).toContain("Log out");
     expect(host.textContent).toContain("Founding · Monthly");
     expect(host.textContent).toContain("Your launch price and unlimited projects stay locked");
-    expect(host.textContent).toContain("each report past it costs $0.05");
+    // Founding has no overage: no price, no usage emails, no spend cap.
+    expect(host.textContent).toContain("and your plan never charges for reports past it.");
+    expect(host.textContent).not.toMatch(/\$0\.0\d|each report past it costs|We email you at 80%/);
+    expect(host.textContent).not.toMatch(/spend cap|No cap/i);
+    expect(host.querySelector("input")).toBeNull();
     expect(host.textContent).toContain("Unlimited on your plan.");
-    expect(host.textContent).toContain("No cap: every report past your allowance is billed.");
     expect(host.textContent).toContain("$19 / month · Current period ends Jan 15, 2027 · Active");
     expect(host.textContent).toContain("1,140 / 1,000 tickets");
     expect(host.textContent).toContain("Dec 15 – Jan 15");
@@ -325,7 +328,7 @@ describe("Billing page", () => {
         ticketsUsed: 4_200,
         projectsUsed: 1,
         projectLimit: null,
-        overageCentsPerTicket: 5,
+        overageCentsPerTicket: null,
         spendCapCents: null,
         currentPeriodStart: "2026-12-15T00:00:00.000Z",
         currentPeriodEnd: "2027-12-15T00:00:00.000Z",
@@ -375,7 +378,7 @@ describe("Billing page", () => {
         ticketsUsed: 50,
         projectsUsed: 1,
         projectLimit: null,
-        overageCentsPerTicket: 5,
+        overageCentsPerTicket: null,
         spendCapCents: null,
         currentPeriodStart: "2026-12-15T00:00:00.000Z",
         currentPeriodEnd: "2027-01-15T00:00:00.000Z",
@@ -418,6 +421,7 @@ describe("Billing page", () => {
     const host = await renderBilling();
     expect(host.textContent).toContain("Starter · Monthly");
     expect(host.textContent).not.toContain("launch price");
+    expect(host.textContent).toContain("each report past it costs $0.05. We email you at 80% and 100%.");
     expect(host.textContent).toContain("5 / 3 projects");
     expect(host.textContent).toContain(
       "You have 5 projects; Starter includes 3. Everything keeps working and no report is ever blocked. Move to Team for up to 15.",

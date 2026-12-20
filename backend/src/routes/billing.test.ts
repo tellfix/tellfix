@@ -233,7 +233,7 @@ describe("PUT /api/billing/spend-cap", () => {
     const setSpendCap = vi.fn().mockResolvedValue(undefined);
     const app = makeApp({
       token: { sub: "user_1", email: "user@example.com" },
-      store: { subscriptionFor: vi.fn().mockResolvedValue(makeSubscription()), setSpendCap },
+      store: { subscriptionFor: vi.fn().mockResolvedValue(makeSubscription({ plan: "starter" })), setSpendCap },
     });
     const res = await put(app, { spendCapCents: 2_500 });
     expect(res.status).toBe(200);
@@ -251,6 +251,20 @@ describe("PUT /api/billing/spend-cap", () => {
     });
     for (const spendCapCents of [-1, 1.5, 1_000_001, "10"]) {
       expect((await put(app, { spendCapCents })).status).toBe(400);
+    }
+  });
+
+  it("refuses a cap on Founding and legacy Business, which have no overage", async () => {
+    for (const plan of ["pro", "business"] as const) {
+      const setSpendCap = vi.fn();
+      const app = makeApp({
+        token: { sub: "user_1", email: "user@example.com" },
+        store: { subscriptionFor: vi.fn().mockResolvedValue(makeSubscription({ plan })), setSpendCap },
+      });
+      const res = await put(app, { spendCapCents: 2_500 });
+      expect(res.status, plan).toBe(409);
+      expect(await res.json()).toEqual({ error: "Your plan has no overage, so there is nothing to cap" });
+      expect(setSpendCap).not.toHaveBeenCalled();
     }
   });
 
