@@ -1,3 +1,4 @@
+import { TIER_IDS } from "@tellfix/pricing";
 import type { BillingPeriod, PlanId } from "@tellfix/shared";
 
 /** A Dodo Payments account. One key + one environment flag rather than
@@ -6,11 +7,17 @@ import type { BillingPeriod, PlanId } from "@tellfix/shared";
 export interface DodoSettings {
   apiKey: string;
   environment: "test_mode" | "live_mode";
-  /** The product id of each (plan, period). Ids are per environment. */
-  products: Record<PlanPeriod, string>;
+  /** The product id of each (plan, period). Ids are per environment. Every
+   *  tier on sale needs both of its products; `pro` (Founding) and `business`
+   *  are only read back from webhooks, so they may be missing. */
+  products: Partial<Record<PlanPeriod, string>>;
 }
 
-type PlanPeriod = `${PlanId}:${BillingPeriod}`;
+export type PlanPeriod = `${PlanId}:${BillingPeriod}`;
+
+/** The event name each billable report is sent to Dodo as. The meter on every
+ *  product counts events with this name (see the PR for #422). */
+export const USAGE_EVENT_NAME = "tellfix.report";
 
 // Host is derived from the environment, never passed in by a caller: the two
 // catalogues are separate and a key is scoped to one of them, so choosing the
@@ -21,12 +28,26 @@ const HOSTS = {
 } as const;
 
 /** The env var that sets each product, named in errors. */
-const PRODUCT_ENV_KEYS = {
+export const PRODUCT_ENV_KEYS = {
+  "starter:monthly": "DODO_PRODUCT_STARTER_MONTHLY",
+  "starter:annual": "DODO_PRODUCT_STARTER_ANNUAL",
+  "team:monthly": "DODO_PRODUCT_TEAM_MONTHLY",
+  "team:annual": "DODO_PRODUCT_TEAM_ANNUAL",
+  "agency:monthly": "DODO_PRODUCT_AGENCY_MONTHLY",
+  "agency:annual": "DODO_PRODUCT_AGENCY_ANNUAL",
   "pro:monthly": "DODO_PRODUCT_PRO_MONTHLY",
   "pro:annual": "DODO_PRODUCT_PRO_ANNUAL",
   "business:monthly": "DODO_PRODUCT_BUSINESS_MONTHLY",
   "business:annual": "DODO_PRODUCT_BUSINESS_ANNUAL",
 } as const satisfies Record<PlanPeriod, string>;
+
+/** The products checkout sells: both periods of every tier on sale. */
+const SOLD: readonly PlanPeriod[] = TIER_IDS.flatMap((tier) => [`${tier}:monthly`, `${tier}:annual`] as const);
+
+/** The env vars of the products checkout needs that are not set. */
+export function missingProducts(dodo: DodoSettings): string[] {
+  return SOLD.filter((pair) => !dodo.products[pair]).map((pair) => PRODUCT_ENV_KEYS[pair]);
+}
 
 function dodoHost(dodo: DodoSettings): string {
   return HOSTS[dodo.environment];
@@ -41,7 +62,7 @@ function dodoHost(dodo: DodoSettings): string {
  */
 export function billingConfigured(dodo: DodoSettings): boolean {
   if (dodo.apiKey === "") return false;
-  return Object.values(dodo.products).every((id) => id !== "");
+  return missingProducts(dodo).length === 0;
 }
 
 /**
@@ -50,7 +71,7 @@ export function billingConfigured(dodo: DodoSettings): boolean {
  *         silently sell the wrong thing, so it must fail loudly.
  */
 export function productIdFor(dodo: DodoSettings, plan: PlanId, period: BillingPeriod): string {
-  const id = dodo.products[`${plan}:${period}`];
+  const id = dodo.products[`${plan}:${period}`] ?? "";
   if (id === "") {
     throw new Error(`No Dodo product configured for ${plan}/${period} (set ${PRODUCT_ENV_KEYS[`${plan}:${period}`]})`);
   }
@@ -63,7 +84,7 @@ export function planForProductId(
   productId: string,
 ): { plan: PlanId; period: BillingPeriod } | null {
   for (const [pair, id] of Object.entries(dodo.products)) {
-    if (id === productId && productId !== "") {
+    if (id && id === productId) {
       const [plan, period] = pair.split(":");
       return { plan: plan as PlanId, period: period as BillingPeriod };
     }
@@ -168,4 +189,35 @@ export async function createCustomerPortalSession(
     throw new Error(`Dodo customer portal returned no link: ${JSON.stringify(json)}`);
   }
   return { portalUrl: json.link };
+}
+
+/**
+ * Report one billable report to Dodo's meter. `eventId` is the report's id:
+ * Dodo ignores an event id it has seen, so a retry never bills twice. Dodo
+ * applies each product's free threshold, so every billable report is sent,
+ * not only the overage.
+ */
+export async function ingestUsageEvent(
+  dodo: DodoSettings,
+  event: {
+    eventId: string;
+    customerId: string;
+    timestamp: Date;
+    projectId: string;
+  },
+): Promise<void> {
+  await dodoFetch(dodo, "/events/ingest", {
+    method: "POST",
+    body: JSON.stringify({
+      events: [
+        {
+          event_id: event.eventId,
+          customer_id: event.customerId,
+          event_name: USAGE_EVENT_NAME,
+          timestamp: event.timestamp.toISOString(),
+          metadata: { project_id: event.projectId },
+        },
+      ],
+    }),
+  });
 }

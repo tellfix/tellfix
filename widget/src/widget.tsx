@@ -8,6 +8,7 @@ import { Launcher } from "./components/Launcher.tsx";
 import { LoaderHandoffContext } from "./lib/host-context.ts";
 import { loadCorner, saveCorner } from "./lib/launcher-corner.ts";
 import { launcherCss } from "./lib/launcher-css.ts";
+import { preloadable } from "./lib/preload.ts";
 import type { Position } from "./lib/position.ts";
 import { TELLFIX_HOST_ID } from "./lib/shadow-host.ts";
 import { SHORTCUTS_OFF, ShortcutModeContext } from "./lib/shortcut-mode.ts";
@@ -16,11 +17,9 @@ import { widgetStore } from "./lib/widget-store.ts";
 import type { WidgetComponents } from "./slots.ts";
 import { useTellfixWidget } from "./use-tellfix-widget.ts";
 
-// The screens and their stylesheet are most of the widget's weight, and most
-// page views never open it. A bundler host gets them as a split chunk loaded
-// only when the visitor opens the widget; the floating launcher renders from
-// this wrapper with minimal CSS until then.
-const WidgetUi = lazy(() => import("./widget-ui.tsx"));
+// Keep the heavy screens and stylesheet out of the idle launcher bundle.
+const ui = preloadable(() => import("./widget-ui.tsx"));
+const WidgetUi = lazy(ui.load);
 
 export interface TellfixWidgetProps {
   /** `floating` renders our launcher button; `manual` waits for
@@ -119,7 +118,7 @@ export function TellfixWidget({
 
   // Our floating launcher renders directly from this wrapper with minimal
   // CSS, so `widget-ui.tsx` (all seven screens and the full stylesheet) is
-  // only fetched when the visitor first opens the widget, and kept from then
+  // fetched on hover, focus or first open, and kept from then
   // on (its draft and state outlive a close). A host's own launcher is
   // promised the widget's stylesheet (its reset and utility classes), which
   // only the UI brings, so with one the UI loads straight away as before.
@@ -181,13 +180,13 @@ export function TellfixWidget({
 
   if (!tellfix || !host || !access.show) return null;
 
-  const LauncherButton = components?.Launcher ?? Launcher;
-  const idleLauncher = launcher ? (
-    <>
-      <style>{launcherCss}</style>
-      <LauncherButton position={corner} onClick={open} onMove={movable ? moveLauncher : undefined} />
-    </>
-  ) : null;
+  const idleLauncher =
+    launcher && !ownLauncher ? (
+      <>
+        <style>{launcherCss}</style>
+        <Launcher position={corner} onClick={open} onMove={movable ? moveLauncher : undefined} onIntent={ui.preload} />
+      </>
+    ) : null;
 
   if (!wanted) {
     if (!idleLauncher) return null;
@@ -197,7 +196,7 @@ export function TellfixWidget({
   return createPortal(
     // a host's own launcher waits for the stylesheet, as it always has
     <Suspense fallback={ownLauncher ? null : idleLauncher}>
-      <ShortcutModeContext.Provider value={shortcutMode}>
+      <ShortcutModeContext value={shortcutMode}>
         <WidgetUi
           tellfix={tellfix}
           hostEl={host.element}
@@ -216,7 +215,7 @@ export function TellfixWidget({
           onFixedClose={clearFixed}
           draftScope={optInScope ?? "default"}
         />
-      </ShortcutModeContext.Provider>
+      </ShortcutModeContext>
     </Suspense>,
     host.container,
   );

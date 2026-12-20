@@ -86,7 +86,7 @@ export function hasGitlabOauth(
 
 /** Where GitLab sends the browser back after someone approves the app: the
  *  app's redirect URI. */
-export function gitlabRedirectUri(publicUrl: string): string {
+function gitlabRedirectUri(publicUrl: string): string {
   return `${publicUrl}/api/integrations/gitlab/callback`;
 }
 
@@ -159,7 +159,7 @@ const ANSWER_MAX = 4 * 1024 * 1024;
 /** How calls to `baseUrl` are sent: the runtime's fetch for our OAuth app's
  *  server, and a pinned one, which checks each address it connects to, for
  *  any other. */
-export function gitlabFetch(settings: GitlabSettings, baseUrl: string): FetchLike | undefined {
+function gitlabFetch(settings: GitlabSettings, baseUrl: string): FetchLike | undefined {
   if (baseUrl === gitlabOauthServer(settings)) return undefined;
   if (settings.fetch) return settings.fetch;
   if (settings.allowPrivateUrls || globalThis.navigator?.userAgent === "Cloudflare-Workers") return undefined;
@@ -227,7 +227,7 @@ async function openGitlabCredentials(settings: GitlabSettings, conn: ConnectionR
 const REFRESH_MARGIN_MS = 5 * 60 * 1000;
 
 /** A working token for a connection, and where and how to call its server. */
-export interface GitlabAccess {
+interface GitlabAccess {
   token: string;
   baseUrl: string;
   fetch: FetchLike | undefined;
@@ -329,7 +329,7 @@ export function issuesOptions(config: GitlabDestinationConfig, access: GitlabAcc
 
 /** Where a connection's project webhooks post. The connection in the path
  *  says whose secret to check the event's token against. */
-export function gitlabHookUrl(publicUrl: string, connectionId: string): string {
+function gitlabHookUrl(publicUrl: string, connectionId: string): string {
   return `${publicUrl}/webhooks/gitlab/${encodeURIComponent(connectionId)}`;
 }
 
@@ -347,7 +347,7 @@ export async function gitlabHookSecret(
   return base64url(await hmac(settings.encryptionKey, `gitlab-hook:${connectionId}:${projectId}`));
 }
 
-export type PreparedGitlabDestination =
+type PreparedGitlabDestination =
   | { ok: true; config: GitlabDestinationConfig; notice?: string }
   | { ok: false; rejected: false; unreadable: true; status: 409; error: string }
   | {

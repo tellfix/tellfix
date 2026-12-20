@@ -1,6 +1,6 @@
 import type { BillingPeriod, BillingState, PlanId } from "@tellfix/shared";
 
-import { PLAN_OPTIONS, formatUsd } from "./plans";
+import { formatUsd, planOption } from "./plans";
 
 /**
  * The plan picker as one state. It used to be four separate values, and the
@@ -74,17 +74,23 @@ export function billingReducer(page: BillingPage, action: BillingAction): Billin
   }
 }
 
+/** Whether the Account already has paid or comped access (excluding active trials). */
+export function hasPaidAccess(state: BillingState): boolean {
+  return state.exempt || Boolean(state.subscription?.hasAccess);
+}
+
 /** The deep link's checkout, when it should start now: the lookup said they
- *  have no access, and nothing has happened since that rules it out. */
+ *  are not already paying, and nothing has happened since that rules it out. */
 export function autoStartDue(page: BillingPage): { plan: PlanId; period: BillingPeriod } | null {
   if (!page.pendingAuto || page.checkout.kind !== "idle") return null;
-  if (page.load.kind !== "ready" || page.load.state.hasAccess) return null;
+  if (page.load.kind !== "ready") return null;
+  if (hasPaidAccess(page.load.state) || page.load.state.coveredByTeam) return null;
   if (page.load.state.subscription?.status === "on_hold") return null;
   return { plan: page.pendingAuto, period: page.period };
 }
 
 export function planPriceLabel(plan: PlanId, period: BillingPeriod): string | null {
-  const option = PLAN_OPTIONS.find((p) => p.id === plan);
+  const option = planOption(plan);
   if (!option) return null;
   return period === "annual" ? `${formatUsd(option.annualCents)} / year` : `${formatUsd(option.monthlyCents)} / month`;
 }
@@ -140,4 +146,13 @@ export function usageBarSegments(ticketsUsed: number, ticketsPerPeriod: number):
     overageTickets: 0,
     remainingTickets,
   };
+}
+
+/** Dollars typed by a person, to whole cents; null for blank (no cap). */
+export function parseSpendCap(input: string): number | null | "invalid" {
+  const trimmed = input.trim().replace(/^\$/, "");
+  if (trimmed === "") return null;
+  if (!/^\d{1,5}(\.\d{1,2})?$/.test(trimmed)) return "invalid";
+  const cents = Math.round(Number(trimmed) * 100);
+  return cents > 1_000_000 ? "invalid" : cents;
 }
