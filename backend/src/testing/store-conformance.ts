@@ -3483,6 +3483,25 @@ function collaborationTests(get: () => StoreWith<"collaboration">) {
     const store = get();
     const project = await newProject(store);
     const issue = await newIssue(store, project.id);
+    let destinationId: string | null = null;
+    if (store.integrations) {
+      const conn = await store.integrations.saveConnection({
+        teamId: project.teamId,
+        provider: "github",
+        externalId: `inst-${unique()}`,
+        label: "acme",
+        auth: "app",
+        credentials: null,
+      });
+      const dest = await store.integrations.saveDestination({
+        projectId: project.id,
+        connectionId: conn.id,
+        provider: "github",
+        config: { owner: "acme", repo: "web", labels: [], syncComments: true },
+        enabled: true,
+      });
+      destinationId = dest.id;
+    }
 
     // Outbound comment linked to multiple external trackers
     const local = await store.collaboration.createComment({
@@ -3496,14 +3515,14 @@ function collaborationTests(get: () => StoreWith<"collaboration">) {
     await store.collaboration.recordExternalCommentLink({
       commentId: local.id,
       provider: "github",
-      destinationId: null,
+      destinationId,
       externalCommentId: "gh-100",
     });
     // Recording the same link again is idempotent
     await store.collaboration.recordExternalCommentLink({
       commentId: local.id,
       provider: "github",
-      destinationId: null,
+      destinationId,
       externalCommentId: "gh-100",
     });
     await store.collaboration.recordExternalCommentLink({
@@ -3521,7 +3540,7 @@ function collaborationTests(get: () => StoreWith<"collaboration">) {
       issueId: issue.id,
       body: "Echoed back",
       provider: "github",
-      destinationId: "dest-gh",
+      destinationId,
       externalCommentId: "gh-100",
       externalAuthorName: "Alice",
     });
@@ -3532,7 +3551,7 @@ function collaborationTests(get: () => StoreWith<"collaboration">) {
       issueId: issue.id,
       body: "From GitHub",
       provider: "github",
-      destinationId: "dest-gh",
+      destinationId,
       externalCommentId: "gh-101",
       externalAuthorName: "octocat",
     });
@@ -3540,7 +3559,7 @@ function collaborationTests(get: () => StoreWith<"collaboration">) {
     expect(inbound?.parentCommentId).toBeNull();
     expect(inbound?.authorId).toBeNull();
     expect(inbound?.externalProvider).toBe("github");
-    expect(inbound?.externalDestinationId).toBe("dest-gh");
+    expect(inbound?.externalDestinationId).toBe(destinationId);
     expect(inbound?.externalCommentId).toBe("gh-101");
     expect(inbound?.externalAuthorName).toBe("octocat");
     expect(await store.collaboration.hasExternalComment("github", "gh-101")).toBe(true);
@@ -3550,7 +3569,7 @@ function collaborationTests(get: () => StoreWith<"collaboration">) {
       issueId: issue.id,
       body: "From GitHub",
       provider: "github",
-      destinationId: "dest-gh",
+      destinationId,
       externalCommentId: "gh-101",
       externalAuthorName: "octocat",
     });
