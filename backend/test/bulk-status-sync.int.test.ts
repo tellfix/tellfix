@@ -91,13 +91,14 @@ describe("bulk status sync worker pool and batch reads", () => {
     }
   });
 
-  it("executes at most 1 deliveryTargets query and at most 100 listDeliveries queries for a 100-issue batch", async () => {
+  it("shares the route’s single delivery batch and reads targets once for 100 issues", async () => {
     const { issues, github, cookie, peakInFlight } = await setupProjectWithFiledIssues(100, { setDelayMs: 5 });
 
     const integrations = getStore().integrations;
     const deliveryTargetsSpy = vi.spyOn(integrations, "deliveryTargets");
     const listDeliveriesSpy = vi.spyOn(integrations, "listDeliveries");
 
+    const batchSpy = vi.spyOn(integrations, "listDeliveriesForIssues");
     const res = await bulkTriage(
       cookie,
       issues.map((i) => i.id),
@@ -109,7 +110,9 @@ describe("bulk status sync worker pool and batch reads", () => {
 
     const statusSyncTargetCalls = deliveryTargetsSpy.mock.calls.filter(([, opts]) => opts.includePaused === true);
     expect(statusSyncTargetCalls).toHaveLength(1);
-    expect(listDeliveriesSpy.mock.calls.length).toBeLessThanOrEqual(100);
+    expect(listDeliveriesSpy).not.toHaveBeenCalled();
+    expect(batchSpy).toHaveBeenCalledTimes(1);
+    expect(batchSpy.mock.calls[0]?.[0]).toHaveLength(100);
     expect(peakInFlight()).toBeLessThanOrEqual(6);
   });
 
@@ -145,35 +148,55 @@ describe("bulk status sync worker pool and batch reads", () => {
     expect(github.stateCalls()).toEqual([]);
   });
 
-  it("stops cleanly and logs a structured warning with skipped count when start deadline expires", async () => {
-    const { issues, github } = await setupProjectWithFiledIssues(12, { setDelayMs: 60 });
+  it("counts time spent loading targets against the start deadline", async () => {
+    const { issues, github } = await setupProjectWithFiledIssues(2);
     const store = getStore();
     const updated = await store.triage.apply(
       issues.map((i) => i.id),
       { status: "resolved" },
       null,
     );
-
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
-
+    const clock = vi.spyOn(Date, "now").mockReturnValue(1000);
+    const load = store.integrations.deliveryTargets.bind(store.integrations);
+    vi.spyOn(store.integrations, "deliveryTargets").mockImplementationOnce(async (...args) => {
+      const targets = await load(...args);
+      clock.mockReturnValue(1025);
+      return targets;
+    });
     await pushStatusBatch(
       testDeps,
       updated.map((issue) => ({ from: "new", issue })),
-      { concurrency: 2, startWithinMs: 25 },
+      { startWithinMs: 25 },
     );
+    expect(github.stateCalls()).toHaveLength(0);
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("deadline"), {
+      skipped: 2,
+      total: 2,
+      startWithinMs: 25,
+    });
+  });
 
-    const started = github.stateCalls().length;
-    expect(started).toBeGreaterThan(0);
-    expect(started).toBeLessThan(12);
-
-    expect(warnSpy).toHaveBeenCalledWith(
-      expect.stringContaining("deadline"),
-      expect.objectContaining({
-        skipped: 12 - started,
-        total: 12,
-        startWithinMs: 25,
-      }),
+  it("still syncs a healthy project when a different project fails to load", async () => {
+    const { issues, github, me } = await setupProjectWithFiledIssues(1);
+    const other = await makeProject(me.id);
+    const failed = await makeIssue(other.id, { screenshotKey: null });
+    const store = getStore();
+    const [healthy] = await store.triage.apply(
+      issues.map((i) => i.id),
+      { status: "resolved" },
+      null,
     );
+    if (!healthy) throw new Error("Missing updated issue");
+    const error = new Error("target lookup failed");
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(store.integrations, "deliveryTargets").mockRejectedValueOnce(error);
+    await pushStatusBatch(testDeps, [
+      { from: "new", issue: { ...failed, status: "resolved" } },
+      { from: "new", issue: healthy },
+    ]);
+    expect(github.stateCalls()).toHaveLength(1);
+    expect(log).toHaveBeenCalledWith(expect.stringContaining(other.id), error);
   });
 
   it("deduplicates deliveryTargets per distinct project and respects syncStatus: false and except", async () => {
@@ -205,7 +228,7 @@ describe("bulk status sync worker pool and batch reads", () => {
 
     const integrations = getStore().integrations;
     const deliveryTargetsSpy = vi.spyOn(integrations, "deliveryTargets");
-    const listDeliveriesSpy = vi.spyOn(integrations, "listDeliveries");
+    const listDeliveriesSpy = vi.spyOn(integrations, "listDeliveriesForIssues");
 
     // `except: "github"` should skip GitHub completely
     await pushStatusBatch(
@@ -225,13 +248,20 @@ describe("bulk status sync worker pool and batch reads", () => {
       updated.map((issue) => ({ from: "new", issue })),
     );
     expect(deliveryTargetsSpy).toHaveBeenCalledTimes(3);
-    expect(listDeliveriesSpy).toHaveBeenCalledTimes(4);
+    expect(listDeliveriesSpy).toHaveBeenCalledTimes(1);
+    expect(listDeliveriesSpy.mock.calls[0]?.[0]).toHaveLength(4);
     expect(first.github.stateCalls()).toHaveLength(4);
   });
 
   it("preserves the MAX_PUSHES re-read convergence loop and isolates per-delivery failures", async () => {
     const { issues } = await setupProjectWithFiledIssues(2);
-    const [firstIssue, secondIssue] = issues;
+    const updated = await getStore().triage.apply(
+      issues.map((i) => i.id),
+      { status: "resolved" },
+      null,
+    );
+
+    const [firstIssue, secondIssue] = updated;
     expect(firstIssue).toBeDefined();
     expect(secondIssue).toBeDefined();
 
@@ -253,12 +283,6 @@ describe("bulk status sync worker pool and batch reads", () => {
     });
 
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-    const updated = await getStore().triage.apply(
-      issues.map((i) => i.id),
-      { status: "resolved" },
-      null,
-    );
-
     await pushStatusBatch(
       testDeps,
       updated.map((issue) => ({ from: "new", issue })),

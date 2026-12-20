@@ -1,6 +1,7 @@
 import type { IntegrationProvider, IssueStatus } from "@tellfix/shared";
 
 import type { Deps } from "../deps.ts";
+import { deliveriesForIssues } from "../lib/collaboration.ts";
 import type { IssueRecord } from "../store/types.ts";
 import { asanaSync } from "./asana-sync.ts";
 import { intercomSync } from "./intercom-sync.ts";
@@ -57,6 +58,8 @@ export function pushStatusEverywhere(
 }
 
 export interface PushStatusBatchOptions {
+  /** The bulk route also needs these deliveries to build its response. */
+  deliveriesByIssue?: ReturnType<typeof deliveriesForIssues>;
   /** Skip this provider (for example, the one a pulled change came from). */
   except?: IntegrationProvider;
   /** Maximum concurrent outbound sync tasks (default: 6). */
@@ -68,7 +71,7 @@ export interface PushStatusBatchOptions {
 /**
  * After a bulk triage change: move what each crossed issue was sent as across
  * every available tracker, deduplicating `deliveryTargets` per project and
- * `listDeliveries` per issue, and running outbound updates through a bounded
+ * batching delivery reads, and running outbound updates through a bounded
  * worker pool with a start deadline. Never throws.
  */
 export async function pushStatusBatch(
@@ -85,33 +88,36 @@ export async function pushStatusBatch(
     if (active.length === 0) return;
     const syncByProvider = new Map(active.map((s) => [s.provider, s]));
 
+    const startWithinMs = opts.startWithinMs ?? START_WITHIN_MS;
+    const deadline = Date.now() + startWithinMs;
     const byProject = new Map<string, SyncTarget[]>();
-    const hasSyncingTarget = new Map<string, boolean>();
     for (const projectId of new Set(crossed.map((m) => m.issue.projectId))) {
-      const targets = await integrations.deliveryTargets(projectId, { includePaused: true });
-      byProject.set(projectId, targets);
-      hasSyncingTarget.set(
-        projectId,
-        targets.some((t) => {
-          const sync = syncByProvider.get(t.destination.provider);
-          return sync !== undefined && syncing(sync.provider, targets, t.destination.id) !== undefined;
-        }),
-      );
-    }
-    if ([...hasSyncingTarget.values()].every((has) => !has)) return;
-
-    const tasks: Array<() => Promise<void>> = [];
-    for (const { issue } of crossed) {
-      if (!hasSyncingTarget.get(issue.projectId)) continue;
-      const targets = byProject.get(issue.projectId) ?? [];
-      let deliveries: Awaited<ReturnType<typeof integrations.listDeliveries>>;
       try {
-        deliveries = await integrations.listDeliveries(issue.id);
+        const targets = await integrations.deliveryTargets(projectId, { includePaused: true });
+        if (
+          targets.some(
+            ({ destination }) =>
+              syncByProvider.has(destination.provider) && syncing(destination.provider, targets, destination.id),
+          )
+        )
+          byProject.set(projectId, targets);
       } catch (err) {
-        console.error(`[integrations] could not load deliveries for issue ${issue.id} during bulk status sync:`, err);
-        continue;
+        console.error(`[integrations] could not load targets for project ${projectId} during bulk status sync`, err);
       }
-      for (const delivery of deliveries) {
+    }
+    if (byProject.size === 0) return;
+
+    const eligible = crossed.filter(({ issue }) => byProject.has(issue.projectId));
+    const deliveries = await (opts.deliveriesByIssue ??
+      deliveriesForIssues(
+        deps.store,
+        eligible.map(({ issue }) => issue.id),
+      ));
+    if (!deliveries) return;
+    const tasks: Array<() => Promise<void>> = [];
+    for (const { issue } of eligible) {
+      const targets = byProject.get(issue.projectId) ?? [];
+      for (const delivery of deliveries.get(issue.id) ?? []) {
         if (delivery.status !== "sent" || delivery.destinationId === null) continue;
         const sync = syncByProvider.get(delivery.provider);
         if (!sync) continue;
@@ -123,8 +129,7 @@ export async function pushStatusBatch(
     if (tasks.length === 0) return;
 
     const concurrency = opts.concurrency ?? CONCURRENCY;
-    const startWithinMs = opts.startWithinMs ?? START_WITHIN_MS;
-    const skipped = await pool(tasks, concurrency, Date.now() + startWithinMs);
+    const skipped = await pool(tasks, concurrency, deadline);
     if (skipped > 0) {
       console.warn("[integrations] bulk status sync start deadline expired, skipping remaining tasks", {
         skipped,

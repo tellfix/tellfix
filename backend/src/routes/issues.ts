@@ -338,7 +338,11 @@ export const triageRoute = new Hono<AppEnv>()
     }
     const deps = c.get("deps");
     const moves = updated.map((row) => ({ from: before.get(row.id) ?? row.status, issue: row }));
-    runInBackground(c, pushStatusBatch(deps, moves));
+    const deliveriesByIssue = deliveriesForIssues(
+      deps.store,
+      updated.map((row) => row.id),
+    );
+    runInBackground(c, pushStatusBatch(deps, moves, { deliveriesByIssue }));
     runInBackground(c, sendIssueStatusEvents(deps, moves, { type: "user", id: uid }));
     if (notifyReporter !== false) {
       const newlyResolved = updated.filter((row) => before.get(row.id) !== "resolved" && row.status === "resolved");
@@ -356,10 +360,7 @@ export const triageRoute = new Hono<AppEnv>()
     }
     return c.json(
       await enrichIssues(deps, updated, {
-        deliveriesByIssue: await deliveriesForIssues(
-          deps.store,
-          updated.map((r) => r.id),
-        ),
+        deliveriesByIssue: await deliveriesByIssue,
         sentryOrgByIssue: sentryOrgs,
         duplicateTargets: true,
         teamIds: affectedProjects.map((p) => p.teamId),
