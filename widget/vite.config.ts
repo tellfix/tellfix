@@ -99,93 +99,93 @@ export default defineConfig(({ command, mode }) => {
           emptyOutDir: false,
         }
       : app
-      ? {
-          lib: {
-            entry: entry("./src/app-entry.ts"),
-            name: "TellfixApp",
-            formats: ["iife"],
-            fileName: () => "widget-app.js",
-          },
-          rolldownOptions: { external: captureLibs },
-          cssCodeSplit: false,
-          // the first build (package.json)
-          emptyOutDir: true,
-        }
-      : captureScreenshot
-      ? {
-          lib: {
-            entry: entry("./src/capture-screenshot-entry.ts"),
-            name: "TellfixCaptureScreenshot",
-            formats: ["iife"],
-            fileName: () => "widget-capture-screenshot.js",
-          },
-          emptyOutDir: false,
-        }
-      : captureRecord
-      ? {
-          lib: {
-            entry: entry("./src/capture-record-entry.ts"),
-            name: "TellfixCaptureRecord",
-            formats: ["iife"],
-            fileName: () => "widget-capture-record.js",
-          },
-          emptyOutDir: false,
-        }
-      : legacyCapture
-      ? {
-          lib: {
-            entry: entry("./src/capture-entry.ts"),
-            name: "TellfixCapture",
-            formats: ["iife"],
-            fileName: () => "widget-capture.js",
-          },
-          emptyOutDir: false,
-        }
-      : lib
-      ? {
-          // One build for every entry, so the screens `./ui` exports and the
-          // chunk `<TellfixWidget />` loads lazily share their modules.
-          lib: {
-            entry: {
-              index: entry("./src/index.ts"),
-              ui: entry("./src/ui.ts"),
-              markup: entry("./src/markup.ts"),
+        ? {
+            lib: {
+              entry: entry("./src/app-entry.ts"),
+              name: "TellfixApp",
+              formats: ["iife"],
+              fileName: () => "widget-app.js",
             },
-            formats: ["es"],
-            fileName: (_format, name) => `${name}.js`,
-          },
-          rolldownOptions: {
-            external: externals,
-            // The stylesheet in a chunk of its own, which `src/ui.ts` reaches
-            // last, so it is imported after the screens: the lazy chunk a host
-            // bundles gzips ~0.7 KB smaller with their class names ahead of
-            // the CSS.
-            output: {
-              codeSplitting: {
-                groups: [
-                  {
-                    name: "stylesheet",
-                    test: /[\\/]src[\\/]lib[\\/]stylesheet\.ts$/,
-                  },
-                ],
+            rolldownOptions: { external: captureLibs },
+            cssCodeSplit: false,
+            // the first build (package.json)
+            emptyOutDir: true,
+          }
+        : captureScreenshot
+          ? {
+              lib: {
+                entry: entry("./src/capture-screenshot-entry.ts"),
+                name: "TellfixCaptureScreenshot",
+                formats: ["iife"],
+                fileName: () => "widget-capture-screenshot.js",
               },
-            },
-          },
-          cssCodeSplit: false,
-          // the first IIFE build has already emptied dist/
-          emptyOutDir: false,
-        }
-      : {
-          lib: {
-            entry: entry("./src/embed.ts"),
-            name: "Tellfix",
-            formats: ["iife"],
-            fileName: () => "widget.js",
-          },
-          rolldownOptions: { external: captureLibs },
-          cssCodeSplit: false,
-          // beside the siblings built before it
-          emptyOutDir: false,
-        },
+              emptyOutDir: false,
+            }
+          : captureRecord
+            ? {
+                lib: {
+                  entry: entry("./src/capture-record-entry.ts"),
+                  name: "TellfixCaptureRecord",
+                  formats: ["iife"],
+                  fileName: () => "widget-capture-record.js",
+                },
+                emptyOutDir: false,
+              }
+            : legacyCapture
+              ? {
+                  lib: {
+                    entry: entry("./src/capture-entry.ts"),
+                    name: "TellfixCapture",
+                    formats: ["iife"],
+                    fileName: () => "widget-capture.js",
+                  },
+                  emptyOutDir: false,
+                }
+              : lib
+                ? {
+                    // One build for every entry, so the screens `./ui` exports and the
+                    // chunk `<TellfixWidget />` loads lazily share their modules.
+                    lib: {
+                      entry: {
+                        index: entry("./src/index.ts"),
+                        ui: entry("./src/ui.ts"),
+                        markup: entry("./src/markup.ts"),
+                      },
+                      formats: ["es"],
+                      fileName: (_format, name) => `${name}.js`,
+                    },
+                    rolldownOptions: {
+                      external: externals,
+                      // The stylesheet in a chunk of its own, which `src/ui.ts` reaches
+                      // last, so it is imported after the screens: the lazy chunk a host
+                      // bundles gzips ~0.7 KB smaller with their class names ahead of
+                      // the CSS.
+                      output: {
+                        codeSplitting: {
+                          groups: [
+                            {
+                              name: "stylesheet",
+                              test: /[\\/]src[\\/]lib[\\/]stylesheet\.ts$/,
+                            },
+                          ],
+                        },
+                      },
+                    },
+                    cssCodeSplit: false,
+                    // the first IIFE build has already emptied dist/
+                    emptyOutDir: false,
+                  }
+                : {
+                    lib: {
+                      entry: entry("./src/embed.ts"),
+                      name: "Tellfix",
+                      formats: ["iife"],
+                      fileName: () => "widget.js",
+                    },
+                    rolldownOptions: { external: captureLibs },
+                    cssCodeSplit: false,
+                    // beside the siblings built before it
+                    emptyOutDir: false,
+                  },
   };
 });

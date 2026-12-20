@@ -14,7 +14,13 @@ export interface IntercomCall {
 type Reply = { status: number; body?: unknown };
 
 export const IC_TOKEN = "ic-fake-token";
-export const IC_ME = { type: "admin", id: "991", name: "Grace Hopper", email: "grace@acme.test", app: { id_code: "ws1", name: "Acme" } };
+export const IC_ME = {
+  type: "admin",
+  id: "991",
+  name: "Grace Hopper",
+  email: "grace@acme.test",
+  app: { id_code: "ws1", name: "Acme" },
+};
 
 export interface IntercomContact {
   id: string;
@@ -54,7 +60,12 @@ export function fakeIntercom(opts: { rejectAll?: boolean; me?: typeof IC_ME } = 
     if (url.host !== "api.intercom.io") return realFetch(input, init);
     const method = init?.method ?? "GET";
     // The token exchange sends its form as bytes.
-    const raw = typeof init?.body === "string" ? init.body : init?.body instanceof Uint8Array ? new TextDecoder().decode(init.body) : undefined;
+    const raw =
+      typeof init?.body === "string"
+        ? init.body
+        : init?.body instanceof Uint8Array
+          ? new TextDecoder().decode(init.body)
+          : undefined;
     let body: unknown;
     if (raw !== undefined) {
       try {
@@ -71,20 +82,40 @@ export function fakeIntercom(opts: { rejectAll?: boolean; me?: typeof IC_ME } = 
     });
   });
 
-  const unauthorized = { status: 401, body: { type: "error.list", errors: [{ code: "unauthorized", message: "Access Token Invalid" }] } };
-  const notFound = { status: 404, body: { type: "error.list", errors: [{ code: "not_found", message: "Resource Not Found" }] } };
+  const unauthorized = {
+    status: 401,
+    body: { type: "error.list", errors: [{ code: "unauthorized", message: "Access Token Invalid" }] },
+  };
+  const notFound = {
+    status: 404,
+    body: { type: "error.list", errors: [{ code: "not_found", message: "Resource Not Found" }] },
+  };
 
   function route(method: string, url: URL, body: unknown, authorization: string | null): Reply {
     const p = url.pathname;
     if (method === "POST" && p === "/auth/eagle/token") {
       const b = body as Record<string, string>;
-      const ok = b.client_id === testEnv.INTERCOM_CLIENT_ID && b.client_secret === testEnv.INTERCOM_CLIENT_SECRET && b.code === "good-code";
-      return ok ? { status: 200, body: { token_type: "Bearer", token: IC_TOKEN, access_token: IC_TOKEN } } : { status: 400, body: { type: "error.list", errors: [{ code: "invalid_grant", message: "Code invalid" }] } };
+      const ok =
+        b.client_id === testEnv.INTERCOM_CLIENT_ID &&
+        b.client_secret === testEnv.INTERCOM_CLIENT_SECRET &&
+        b.code === "good-code";
+      return ok
+        ? { status: 200, body: { token_type: "Bearer", token: IC_TOKEN, access_token: IC_TOKEN } }
+        : { status: 400, body: { type: "error.list", errors: [{ code: "invalid_grant", message: "Code invalid" }] } };
     }
     if (opts.rejectAll || authorization !== `Bearer ${IC_TOKEN}`) return unauthorized;
     if (method === "GET" && p === "/me") return { status: 200, body: opts.me ?? IC_ME };
     if (method === "GET" && p === "/teams") {
-      return { status: 200, body: { type: "team.list", teams: [{ type: "team", id: "55", name: "Support" }, { type: "team", id: "56", name: "Billing" }] } };
+      return {
+        status: 200,
+        body: {
+          type: "team.list",
+          teams: [
+            { type: "team", id: "55", name: "Support" },
+            { type: "team", id: "56", name: "Billing" },
+          ],
+        },
+      };
     }
     if (method === "POST" && p === "/contacts/search") {
       const q = (body as { query: { field: "email" | "external_id"; value: string } }).query;
@@ -102,7 +133,10 @@ export function fakeIntercom(opts: { rejectAll?: boolean; me?: typeof IC_ME } = 
       if (!contacts.has(b.from.id)) return notFound;
       const conversation = { id: String(nextConversation++), state: "open", from: b.from, body: b.body, parts: [] };
       conversations.set(conversation.id, conversation);
-      return { status: 200, body: { type: "user_message", id: `m${conversation.id}`, conversation_id: conversation.id, body: b.body } };
+      return {
+        status: 200,
+        body: { type: "user_message", id: `m${conversation.id}`, conversation_id: conversation.id, body: b.body },
+      };
     }
     const part = /^\/conversations\/(\w+)\/(reply|parts)$/.exec(p);
     if (method === "POST" && part) {
@@ -111,7 +145,10 @@ export function fakeIntercom(opts: { rejectAll?: boolean; me?: typeof IC_ME } = 
       const b = body as Record<string, unknown>;
       // As Intercom: an assignment's `type` is what the assignee is, and the fake's assignees are teams.
       if (b.message_type === "assignment" && b.type !== "team") {
-        return { status: 400, body: { type: "error.list", errors: [{ code: "parameter_invalid", message: "Admin not found" }] } };
+        return {
+          status: 400,
+          body: { type: "error.list", errors: [{ code: "parameter_invalid", message: "Admin not found" }] },
+        };
       }
       conversation.parts.push(b);
       if (b.message_type === "close") conversation.state = "closed";
@@ -122,9 +159,20 @@ export function fakeIntercom(opts: { rejectAll?: boolean; me?: typeof IC_ME } = 
     if (method === "GET" && one) {
       const conversation = conversations.get(one[1]!);
       if (!conversation) return notFound;
-      return { status: 200, body: { type: "conversation", id: conversation.id, state: conversation.state, open: conversation.state !== "closed" } };
+      return {
+        status: 200,
+        body: {
+          type: "conversation",
+          id: conversation.id,
+          state: conversation.state,
+          open: conversation.state !== "closed",
+        },
+      };
     }
-    return { status: 404, body: { type: "error.list", errors: [{ code: "not_found", message: `No route for ${method} ${p}` }] } };
+    return {
+      status: 404,
+      body: { type: "error.list", errors: [{ code: "not_found", message: `No route for ${method} ${p}` }] },
+    };
   }
 
   return {
@@ -134,13 +182,22 @@ export function fakeIntercom(opts: { rejectAll?: boolean; me?: typeof IC_ME } = 
     /** Each close or open Tellfix sent. */
     moves: () =>
       calls
-        .filter((c) => c.method === "POST" && c.path.endsWith("/parts") && ["close", "open"].includes(String((c.body as { message_type?: string }).message_type)))
+        .filter(
+          (c) =>
+            c.method === "POST" &&
+            c.path.endsWith("/parts") &&
+            ["close", "open"].includes(String((c.body as { message_type?: string }).message_type)),
+        )
         .map((c) => ({ path: c.path, type: (c.body as { message_type: string }).message_type })),
   };
 }
 
 /** A notification, signed as Intercom signs it, to the app's webhook. */
-export async function sendIntercomEvent(body: object, secret = testEnv.INTERCOM_CLIENT_SECRET!, via: { request: typeof app.request } = app) {
+export async function sendIntercomEvent(
+  body: object,
+  secret = testEnv.INTERCOM_CLIENT_SECRET!,
+  via: { request: typeof app.request } = app,
+) {
   const raw = JSON.stringify(body);
   return via.request("/webhooks/intercom", {
     method: "POST",

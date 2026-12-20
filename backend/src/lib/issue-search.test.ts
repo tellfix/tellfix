@@ -25,7 +25,9 @@ function row(over: Partial<IssueRecord>): IssueRecord {
 
 describe("issueMatches", () => {
   it("finds words a user spoke, even when they also typed something", () => {
-    expect(issueMatches(row({ text: "broken", audioTranscript: "The Checkout button" }), searchWords("checkout"))).toBe(true);
+    expect(issueMatches(row({ text: "broken", audioTranscript: "The Checkout button" }), searchWords("checkout"))).toBe(
+      true,
+    );
     expect(issueMatches(row({ videoTranscript: "checkout" }), searchWords("CHECKOUT"))).toBe(true);
   });
 
@@ -59,7 +61,10 @@ describe("issueMatches", () => {
         stackLines: 1,
       },
     });
-    crashed.metadata = { ...crashed.metadata, app: { id: "com.acme.shop", name: "Acme Shop", version: "2.3.0", build: "45" } };
+    crashed.metadata = {
+      ...crashed.metadata,
+      app: { id: "com.acme.shop", name: "Acme Shop", version: "2.3.0", build: "45" },
+    };
     expect(issueMatches(crashed, searchWords("illegalstateexception sigabrt"))).toBe(true);
     expect(issueMatches(crashed, searchWords("reason_crash"))).toBe(true);
     expect(issueMatches(crashed, searchWords("acme shop"))).toBe(true);

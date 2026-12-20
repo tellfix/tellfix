@@ -34,7 +34,9 @@ test("a report becomes a Teamwork task, and its status syncs both ways", async (
     await card.getByRole("button", { name: "Configure" }).click();
     await grace.say("starts connecting Teamwork, then cancels on its screen");
     await card.getByRole("button", { name: "Connect Teamwork" }).click();
-    await expect(page.getByRole("heading", { name: "Tellfix would like to access your Teamwork.com account" })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Tellfix would like to access your Teamwork.com account" }),
+    ).toBeVisible();
     await page.getByRole("link", { name: "Cancel" }).click();
     await expect(page).toHaveURL(new RegExp(`/projects/${projectId}/settings\\?tab=destinations$`));
     await expect(card.getByText("Teamwork wasn't connected")).toBeVisible();
@@ -113,7 +115,10 @@ test("a report becomes a Teamwork task, and its status syncs both ways", async (
     await grace.say("the report in Tellfix is resolved");
     await expect(async () => {
       await page.goto(`/projects/${projectId}/issues/${issueId}`);
-      await expect(page.locator("ol", { hasText: "Reported" })).toContainText("Tellfix changed status from New to Resolved", { timeout: 1000 });
+      await expect(page.locator("ol", { hasText: "Reported" })).toContainText(
+        "Tellfix changed status from New to Resolved",
+        { timeout: 1000 },
+      );
       // The fake tells the webhook a moment after the change, so a load can
       // read the report before it moves and its history after: wait for
       // the report itself to be Resolved, not only its history.

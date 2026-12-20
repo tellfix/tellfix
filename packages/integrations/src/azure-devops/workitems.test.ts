@@ -102,7 +102,10 @@ describe("azureDevopsWorkItems", () => {
   });
 
   it("uploads the images first, embeds the crop and attaches both", async () => {
-    const att = (id: string) => ({ status: 201, body: { id, url: `https://dev.azure.com/acme/_apis/wit/attachments/${id}` } });
+    const att = (id: string) => ({
+      status: 201,
+      body: { id, url: `https://dev.azure.com/acme/_apis/wit/attachments/${id}` },
+    });
     const fetch = fakeFetch(att("c"), att("s"), created);
     const bytes = new Uint8Array([1, 2, 3]);
     const file = (name: string) => ({ name, contentType: "image/png", load: async () => bytes });
@@ -134,13 +137,20 @@ describe("azureDevopsWorkItems", () => {
   });
 
   it("attaches the screen recording and voice note, and links them from the report", async () => {
-    const att = (id: string) => ({ status: 201, body: { id, url: `https://dev.azure.com/acme/_apis/wit/attachments/${id}` } });
+    const att = (id: string) => ({
+      status: 201,
+      body: { id, url: `https://dev.azure.com/acme/_apis/wit/attachments/${id}` },
+    });
     const fetch = fakeFetch(att("v"), att("a"), created);
     const file = (name: string, contentType: string) => ({ name, contentType, load: async () => new Uint8Array([1]) });
 
     await azureDevopsWorkItems({ ...base, fetch }).deliver({
       ...ticket,
-      links: { dashboard: ticket.links.dashboard, video: "https://api.tellfix.app/f/rec", audio: "https://api.tellfix.app/f/voice" },
+      links: {
+        dashboard: ticket.links.dashboard,
+        video: "https://api.tellfix.app/f/rec",
+        audio: "https://api.tellfix.app/f/voice",
+      },
       files: { video: file("recording.webm", "video/webm"), audio: file("voice-note.webm", "audio/webm") },
     });
 
@@ -195,7 +205,10 @@ describe("azureDevopsWorkItems", () => {
   });
 
   it("embeds an uploaded image even when the ticket has no public link", async () => {
-    const fetch = fakeFetch({ status: 201, body: { id: "c", url: "https://dev.azure.com/acme/_apis/wit/attachments/c" } }, created);
+    const fetch = fakeFetch(
+      { status: 201, body: { id: "c", url: "https://dev.azure.com/acme/_apis/wit/attachments/c" } },
+      created,
+    );
     await azureDevopsWorkItems({ ...base, fetch }).deliver({
       ...ticket,
       links: { dashboard: ticket.links.dashboard },
@@ -236,7 +249,9 @@ describe("azureDevopsWorkItems", () => {
 
   it("fails rather than filing into the backlog when the team is gone", async () => {
     const fetch = fakeFetch({ status: 404, body: { message: "VS800075: The team Web Team does not exist." } });
-    const result = await azureDevopsWorkItems({ ...base, iteration: { currentFor: "Web Team" }, fetch }).deliver(ticket);
+    const result = await azureDevopsWorkItems({ ...base, iteration: { currentFor: "Web Team" }, fetch }).deliver(
+      ticket,
+    );
     expect(result).toEqual({ ok: false, status: 404, error: "VS800075: The team Web Team does not exist." });
     expect(fetch.calls).toHaveLength(1);
   });
@@ -250,7 +265,10 @@ describe("azureDevopsWorkItems", () => {
   it("returns Azure DevOps' own message for a rule error, and never throws", async () => {
     const fetch = fakeFetch({
       status: 400,
-      body: { message: "TF401320: Rule Error for field Severity. Error code: Required.", typeKey: "RuleValidationException" },
+      body: {
+        message: "TF401320: Rule Error for field Severity. Error code: Required.",
+        typeKey: "RuleValidationException",
+      },
     });
     expect(await azureDevopsWorkItems({ ...base, fetch }).deliver(ticket)).toEqual({
       ok: false,
@@ -295,7 +313,10 @@ describe("validateWorkItem", () => {
   });
 
   it("returns the rule that failed", async () => {
-    const fetch = fakeFetch({ status: 400, body: { message: "TF401347: Invalid tree name given for work item -1, field 'System.AreaPath'." } });
+    const fetch = fakeFetch({
+      status: 400,
+      body: { message: "TF401347: Invalid tree name given for work item -1, field 'System.AreaPath'." },
+    });
     expect(await validateWorkItem({ ...base, areaPath: "Gone", fetch })).toEqual({
       ok: false,
       status: 400,

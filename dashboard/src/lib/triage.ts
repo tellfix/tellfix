@@ -38,8 +38,7 @@ export const CLOSE_REASONS: ReadonlyArray<{ value: IssueCloseReason; label: stri
 
 export const statusLabel = (s: IssueStatus): string => STATUSES.find((o) => o.value === s)?.label ?? s;
 export const priorityLabel = (p: IssuePriority): string => PRIORITIES.find((o) => o.value === p)?.label ?? p;
-export const closeReasonLabel = (r: IssueCloseReason): string =>
-  CLOSE_REASONS.find((o) => o.value === r)?.label ?? r;
+export const closeReasonLabel = (r: IssueCloseReason): string => CLOSE_REASONS.find((o) => o.value === r)?.label ?? r;
 
 /** The Reports page's triage views. Inbox is what nobody has looked at yet;
  *  Done holds both outcomes, fixed and not acted on. */
@@ -72,9 +71,7 @@ const RANK: Record<IssuePriority, number> = { urgent: 0, high: 1, medium: 2, low
 
 /** Most urgent first; newest first within a priority. Doesn't mutate. */
 export function byPriority<T extends Pick<Issue, "priority" | "createdAt">>(issues: readonly T[]): T[] {
-  return [...issues].sort(
-    (a, b) => RANK[a.priority] - RANK[b.priority] || b.createdAt.localeCompare(a.createdAt),
-  );
+  return [...issues].sort((a, b) => RANK[a.priority] - RANK[b.priority] || b.createdAt.localeCompare(a.createdAt));
 }
 
 /** The issue as it will be once the server applies `patch`, for updating the
@@ -84,7 +81,8 @@ export function applyTriage(issue: Issue, patch: IssueTriagePatch): Issue {
   // a merge closes it as a duplicate
   const merging = typeof patch.duplicateOf === "string";
   const status = patch.status ?? (merging ? "closed" : issue.status);
-  const reason = patch.closeReason !== undefined ? (patch.closeReason ?? undefined) : merging ? "duplicate" : issue.closeReason;
+  const reason =
+    patch.closeReason !== undefined ? (patch.closeReason ?? undefined) : merging ? "duplicate" : issue.closeReason;
   const closeReason = status !== "closed" ? undefined : reason;
   const duplicateOf =
     closeReason !== "duplicate"

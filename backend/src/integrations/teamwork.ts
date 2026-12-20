@@ -14,7 +14,13 @@ import {
 } from "@tellfix/integrations";
 import type { DestinationInputs, TeamworkDestinationConfig, TeamworkWebhookRef } from "@tellfix/shared";
 
-import { connectionContext, openCredentials, sealCredentials, UnreadableCredentialsError, type SealedCredentials } from "../store/credentials.ts";
+import {
+  connectionContext,
+  openCredentials,
+  sealCredentials,
+  UnreadableCredentialsError,
+  type SealedCredentials,
+} from "../store/credentials.ts";
 import type { ConnectionRecord, DestinationRecord, IntegrationStore, Store } from "../store/types.ts";
 import { newWebhookKey, staleWebhookKey } from "./asana.ts";
 import { unreadableDestination, type PreparedDestination } from "./tokens.ts";
@@ -80,7 +86,11 @@ export interface TeamworkGrant {
 }
 
 /** Seals a token with its site, for one connection: it won't open on any other. */
-export function sealTeamworkGrant(encryptionKey: string, conn: ConnectionIdentity, grant: TeamworkGrant): Promise<SealedCredentials> {
+export function sealTeamworkGrant(
+  encryptionKey: string,
+  conn: ConnectionIdentity,
+  grant: TeamworkGrant,
+): Promise<SealedCredentials> {
   return sealCredentials(JSON.stringify({ accessToken: grant.token, apiBase: grant.apiBase }), {
     key: encryptionKey,
     context: connectionContext(conn),
@@ -100,7 +110,10 @@ export async function teamworkGrant(
   store?: Pick<IntegrationStore, "setConnectionStatus">,
 ): Promise<TeamworkGrant> {
   if (!conn.credentials) throw new UnreadableCredentialsError("the connection has no token");
-  const plain = await openCredentials(conn.credentials, { key: settings.encryptionKey, context: connectionContext(conn) });
+  const plain = await openCredentials(conn.credentials, {
+    key: settings.encryptionKey,
+    context: connectionContext(conn),
+  });
   let stored: { accessToken?: unknown; apiBase?: unknown };
   try {
     stored = JSON.parse(plain) as typeof stored;
@@ -139,8 +152,15 @@ export function teamworkExternalId(installationId: string, userId: string): stri
 
 /** The token the webhooks at one address are signed with: made from the
  *  address's parts and the deployment's key, never stored. */
-export function teamworkWebhookToken(settings: Pick<TeamworkSettings, "encryptionKey">, connectionId: string, projectId: string, key: string): string {
-  return createHmac("sha256", settings.encryptionKey).update(`teamwork-webhook\n${connectionId}\n${projectId}\n${key}`).digest("hex");
+export function teamworkWebhookToken(
+  settings: Pick<TeamworkSettings, "encryptionKey">,
+  connectionId: string,
+  projectId: string,
+  key: string,
+): string {
+  return createHmac("sha256", settings.encryptionKey)
+    .update(`teamwork-webhook\n${connectionId}\n${projectId}\n${key}`)
+    .digest("hex");
 }
 
 /** Where one destination's webhooks send events. */
@@ -160,7 +180,10 @@ export function tasksOptions(config: TeamworkDestinationConfig, grant: TeamworkG
 
 /** Marks a connection whose token Teamwork refused (a 401), unless it has
  *  been given a new token since. Never throws. */
-export async function markRejected(store: Pick<IntegrationStore, "setConnectionStatus">, conn: ConnectionRecord): Promise<void> {
+export async function markRejected(
+  store: Pick<IntegrationStore, "setConnectionStatus">,
+  conn: ConnectionRecord,
+): Promise<void> {
   try {
     await store.setConnectionStatus(conn.id, "needs_reauth", { credentials: conn.credentials });
   } catch (err) {
@@ -276,11 +299,15 @@ export async function syncWebhook(
     const token = teamworkWebhookToken(settings, conn.id, projectId, key);
     const ids: string[] = [];
     try {
-      for (const event of TEAMWORK_WEBHOOK_EVENTS) ids.push((await catalog.addWebhook(config.project.id, event, url, token)).id);
+      for (const event of TEAMWORK_WEBHOOK_EVENTS)
+        ids.push((await catalog.addWebhook(config.project.id, event, url, token)).id);
       config.webhook = { ids, keyHash: webhookKeyHash(key) };
     } catch (err) {
       // Not one event syncing and the other silently not: none, and the card says so.
-      console.error(`[integrations] Teamwork would not add the webhooks for project ${config.project.id}:`, errorText(err));
+      console.error(
+        `[integrations] Teamwork would not add the webhooks for project ${config.project.id}:`,
+        errorText(err),
+      );
       for (const id of ids) {
         await catalog.deleteWebhook(id).catch((e: unknown) => {
           console.error(`[integrations] could not remove Teamwork webhook ${id}:`, errorText(e));
@@ -288,7 +315,8 @@ export async function syncWebhook(
       }
     }
   }
-  const obsolete = before && previous && before.ids.length > 0 ? { conn: previous.connection, webhookIds: before.ids } : null;
+  const obsolete =
+    before && previous && before.ids.length > 0 ? { conn: previous.connection, webhookIds: before.ids } : null;
   return { config, obsolete };
 }
 
@@ -318,7 +346,11 @@ async function stillDelivers(catalog: TeamworkCatalog, webhook: TeamworkWebhookR
 /** Removes webhooks in Teamwork. Never throws: one that can't be removed (a
  *  revoked token) is logged; its events then go to a key no destination
  *  keeps, are refused, and Teamwork turns it off. */
-export async function removeWebhooks(settings: TeamworkSettings, conn: ConnectionRecord, webhookIds: readonly string[]): Promise<void> {
+export async function removeWebhooks(
+  settings: TeamworkSettings,
+  conn: ConnectionRecord,
+  webhookIds: readonly string[],
+): Promise<void> {
   if (webhookIds.length === 0) return;
   try {
     const catalog = teamworkCatalogFor(await teamworkGrant(settings, conn));
@@ -390,7 +422,11 @@ export async function resyncConnectionWebhooks(
         // Saved by someone else while Teamwork was asked (the card, just
         // after the reconnect): theirs stands, and these webhooks go.
         const now = (await store.listDestinationsByConnection(conn.id)).find((d) => d.id === destination.id);
-        if (!now || JSON.stringify(now.config) !== JSON.stringify(destination.config) || now.enabled !== destination.enabled) {
+        if (
+          !now ||
+          JSON.stringify(now.config) !== JSON.stringify(destination.config) ||
+          now.enabled !== destination.enabled
+        ) {
           await removeWebhooks(settings, conn, made);
           continue;
         }
@@ -409,7 +445,10 @@ export async function resyncConnectionWebhooks(
         }
         if (obsolete) await removeWebhooks(settings, obsolete.conn, obsolete.webhookIds);
       } catch (err) {
-        console.error(`[integrations] could not check the Teamwork webhooks of destination ${destination.id}:`, errorText(err));
+        console.error(
+          `[integrations] could not check the Teamwork webhooks of destination ${destination.id}:`,
+          errorText(err),
+        );
       }
     }
   } catch (err) {

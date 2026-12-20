@@ -206,9 +206,7 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
           <div className="space-y-4">
             <div className="space-y-1">
               <h3 className="text-sm font-bold text-emphasis">Guest share link</h3>
-              <p className="text-xs text-muted">
-                Anyone with this link can view this report without signing in.
-              </p>
+              <p className="text-xs text-muted">Anyone with this link can view this report without signing in.</p>
             </div>
 
             {!loaded ? (
@@ -255,7 +253,9 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
                 <p className="text-xs text-emphasis">Include reporter details</p>
-                <p className="text-xs text-muted">Their identity, custom fields, and request headers and bodies. Hidden by default.</p>
+                <p className="text-xs text-muted">
+                  Their identity, custom fields, and request headers and bodies. Hidden by default.
+                </p>
               </div>
               <button
                 type="button"

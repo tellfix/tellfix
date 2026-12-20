@@ -69,26 +69,54 @@
 }
 
 /* ---- surfaces ---- */
-@utility bg-background { background-color: var(--bg-background); }
-@utility bg-canvas { background-color: var(--bg-canvas); }
-@utility bg-subtle { background-color: var(--bg-subtle); }
-@utility bg-elevated { background-color: var(--bg-elevated); }
+@utility bg-background {
+  background-color: var(--bg-background);
+}
+@utility bg-canvas {
+  background-color: var(--bg-canvas);
+}
+@utility bg-subtle {
+  background-color: var(--bg-subtle);
+}
+@utility bg-elevated {
+  background-color: var(--bg-elevated);
+}
 
 /* ---- text ---- */
-@utility text-emphasis { color: var(--text-emphasis); }
-@utility text-default { color: var(--text-default); }
-@utility text-muted { color: var(--text-muted); }
-@utility text-on-brand { color: var(--text-on-brand); }
+@utility text-emphasis {
+  color: var(--text-emphasis);
+}
+@utility text-default {
+  color: var(--text-default);
+}
+@utility text-muted {
+  color: var(--text-muted);
+}
+@utility text-on-brand {
+  color: var(--text-on-brand);
+}
 
 /* ---- borders ---- */
-@utility border-default { border-color: var(--border-default); }
-@utility border-subtle { border-color: var(--border-subtle); }
-@utility border-interactive { border-color: var(--border-interactive); }
+@utility border-default {
+  border-color: var(--border-default);
+}
+@utility border-subtle {
+  border-color: var(--border-subtle);
+}
+@utility border-interactive {
+  border-color: var(--border-interactive);
+}
 
 /* ---- interactive (gray) ---- */
-@utility bg-interactive { background-color: var(--bg-interactive); }
-@utility bg-interactive-hover { background-color: var(--bg-interactive-hover); }
-@utility ring-focus { --tw-ring-color: var(--ring-focus); }
+@utility bg-interactive {
+  background-color: var(--bg-interactive);
+}
+@utility bg-interactive-hover {
+  background-color: var(--bg-interactive-hover);
+}
+@utility ring-focus {
+  --tw-ring-color: var(--ring-focus);
+}
 
 /* ---- focus ----
    Keyboard focus is an outline, never a box-shadow ring: forced-colors mode
@@ -103,7 +131,9 @@
     outline-offset: var(--focus-ring-offset, 0px);
   }
   @media (forced-colors: active) {
-    &:focus-visible { outline-color: Highlight; }
+    &:focus-visible {
+      outline-color: Highlight;
+    }
   }
 }
 /* the same, on a wrapper around a field (the field takes focus-ring-none) */
@@ -113,10 +143,14 @@
     outline-offset: var(--focus-ring-offset, 0px);
   }
   @media (forced-colors: active) {
-    &:focus-within { outline-color: Highlight; }
+    &:focus-within {
+      outline-color: Highlight;
+    }
   }
 }
-@utility focus-ring-inset { --focus-ring-offset: calc(var(--focus-ring-width, 3px) * -1); }
+@utility focus-ring-inset {
+  --focus-ring-offset: calc(var(--focus-ring-width, 3px) * -1);
+}
 /* For focus shown by a border or background change, which forced colors
    flatten: no outline normally, a Highlight one in forced colors only. */
 @utility forced-focus-ring {
@@ -131,18 +165,37 @@
 /* No outline, because something else shows the focus: a field inside a
    focus-ring-within wrapper, a row its list draws, the caret of an inline
    note, or a panel or layer that only takes focus to hear keys. */
-@utility focus-ring-none { outline-style: none; }
+@utility focus-ring-none {
+  outline-style: none;
+}
 
 /* ---- brand ---- */
-@utility bg-brand { background-color: var(--bg-brand); }
-@utility bg-brand-hover { background-color: var(--bg-brand-hover); }
-@utility ring-brand { --tw-ring-color: var(--ring-brand); }
+@utility bg-brand {
+  background-color: var(--bg-brand);
+}
+@utility bg-brand-hover {
+  background-color: var(--bg-brand-hover);
+}
+@utility ring-brand {
+  --tw-ring-color: var(--ring-brand);
+}
 
 /* ---- error ---- */
-@utility bg-error { background-color: var(--bg-error); }
-@utility bg-error-hover { background-color: var(--bg-error-hover); }
-@utility border-error { border-color: var(--border-error); }
-@utility border-error-subtle { border-color: var(--border-error-subtle); }
-@utility text-error { color: var(--text-error); }
-@utility ring-error { --tw-ring-color: var(--ring-error); }
-
+@utility bg-error {
+  background-color: var(--bg-error);
+}
+@utility bg-error-hover {
+  background-color: var(--bg-error-hover);
+}
+@utility border-error {
+  border-color: var(--border-error);
+}
+@utility border-error-subtle {
+  border-color: var(--border-error-subtle);
+}
+@utility text-error {
+  color: var(--text-error);
+}
+@utility ring-error {
+  --tw-ring-color: var(--ring-error);
+}

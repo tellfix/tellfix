@@ -1,20 +1,6 @@
-import {
-  lazy,
-  Suspense,
-  useCallback,
-  useContext,
-  useEffect,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { lazy, Suspense, useCallback, useContext, useEffect, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import {
-  canSessionRecord,
-  captureShortcut,
-  optInChoice,
-  shortcutModePreference,
-  takeOptInLink,
-} from "@tellfix/core";
+import { canSessionRecord, captureShortcut, optInChoice, shortcutModePreference, takeOptInLink } from "@tellfix/core";
 import type { EmailCaptureMode, TriggerMode, WidgetTheme } from "@tellfix/shared";
 import type { FixedReports, Tellfix } from "@tellfix/core";
 import { useTellfix } from "@tellfix/react";
@@ -129,9 +115,7 @@ export function TellfixWidget({
   const launcher = trigger === "floating" && (!optIn || enabled);
   // Off from the host or from the user is off: the host's turns every
   // shortcut off, whatever the user picked.
-  const shortcutMode = shortcuts
-    ? (handoff?.shortcuts ?? shortcutModePreference(optInScope))
-    : SHORTCUTS_OFF;
+  const shortcutMode = shortcuts ? (handoff?.shortcuts ?? shortcutModePreference(optInScope)) : SHORTCUTS_OFF;
 
   // Our floating launcher renders directly from this wrapper with minimal
   // CSS, so `widget-ui.tsx` (all seven screens and the full stylesheet) is
@@ -201,11 +185,7 @@ export function TellfixWidget({
   const idleLauncher = launcher ? (
     <>
       <style>{launcherCss}</style>
-      <LauncherButton
-        position={corner}
-        onClick={open}
-        onMove={movable ? moveLauncher : undefined}
-      />
+      <LauncherButton position={corner} onClick={open} onMove={movable ? moveLauncher : undefined} />
     </>
   ) : null;
 
@@ -218,24 +198,24 @@ export function TellfixWidget({
     // a host's own launcher waits for the stylesheet, as it always has
     <Suspense fallback={ownLauncher ? null : idleLauncher}>
       <ShortcutModeContext.Provider value={shortcutMode}>
-      <WidgetUi
-        tellfix={tellfix}
-        hostEl={host.element}
-        // the UI draws our launcher only for `floating`
-        trigger={launcher ? "floating" : "manual"}
-        position={position}
-        featureRequests={featureRequests}
-        commentsForAgent={commentsForAgent}
-        draggable={draggable}
-        pageShortcuts={tells}
-        components={components}
-        caption={caption}
-        emailCapture={emailCapture ?? access.emailCapture ?? "off"}
-        reviewerEmail={access.reviewerEmail}
-        fixed={notice}
-        onFixedClose={clearFixed}
-        draftScope={optInScope ?? "default"}
-      />
+        <WidgetUi
+          tellfix={tellfix}
+          hostEl={host.element}
+          // the UI draws our launcher only for `floating`
+          trigger={launcher ? "floating" : "manual"}
+          position={position}
+          featureRequests={featureRequests}
+          commentsForAgent={commentsForAgent}
+          draggable={draggable}
+          pageShortcuts={tells}
+          components={components}
+          caption={caption}
+          emailCapture={emailCapture ?? access.emailCapture ?? "off"}
+          reviewerEmail={access.reviewerEmail}
+          fixed={notice}
+          onFixedClose={clearFixed}
+          draftScope={optInScope ?? "default"}
+        />
       </ShortcutModeContext.Provider>
     </Suspense>,
     host.container,

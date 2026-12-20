@@ -198,7 +198,9 @@ describe("lazy page routes", () => {
     stubApi();
     const reload = stubReload();
     const { host } = await render(
-      withPages(() => Promise.reject(new TypeError("Failed to fetch dynamically imported module: /assets/Reports-abc.js"))),
+      withPages(() =>
+        Promise.reject(new TypeError("Failed to fetch dynamically imported module: /assets/Reports-abc.js")),
+      ),
       "/projects/p1",
     );
 

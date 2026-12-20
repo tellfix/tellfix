@@ -16,8 +16,7 @@ vi.mock("./widget-ui.tsx", () => {
 
 const transport: Transport = { send: async () => ({ id: "r1" }) };
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
-const rootEl = () =>
-  document.getElementById("tellfix-widget")?.shadowRoot?.querySelector(".bb-root") ?? null;
+const rootEl = () => document.getElementById("tellfix-widget")?.shadowRoot?.querySelector(".bb-root") ?? null;
 const shown = () => rootEl()?.textContent ?? "";
 
 describe("TellfixWidget's UI chunk with trigger=floating", () => {
@@ -36,9 +35,7 @@ describe("TellfixWidget's UI chunk with trigger=floating", () => {
 
     // Floating launcher is rendered immediately without fetching widget-ui.tsx.
     expect(loaded.count).toBe(0);
-    const launcher = rootEl()?.querySelector<HTMLButtonElement>(
-      'button[aria-label="Send feedback"]',
-    );
+    const launcher = rootEl()?.querySelector<HTMLButtonElement>('button[aria-label="Send feedback"]');
     expect(launcher).not.toBeNull();
 
     // Clicking the launcher loads widget-ui.tsx.

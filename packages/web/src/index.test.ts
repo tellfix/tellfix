@@ -93,7 +93,9 @@ describe("init", () => {
       await created.at(-1)?.draft().submit({ text: "broken" });
     });
 
-    expect(requests).toEqual([{ url: TELLFIX_CLOUD_ENDPOINT, payload: expect.objectContaining({ projectKey: "pk_test", text: "broken" }) }]);
+    expect(requests).toEqual([
+      { url: TELLFIX_CLOUD_ENDPOINT, payload: expect.objectContaining({ projectKey: "pk_test", text: "broken" }) },
+    ]);
   });
 
   it("sends them to a Tellfix of your own when given its endpoint", async () => {
@@ -263,7 +265,9 @@ describe("init", () => {
       vi.unstubAllGlobals();
     }
 
-    expect(sent[0]?.metadata.requests).toMatchObject([{ method: "GET", url: `${location.origin}/api/boot`, status: 503 }]);
+    expect(sent[0]?.metadata.requests).toMatchObject([
+      { method: "GET", url: `${location.origin}/api/boot`, status: 503 },
+    ]);
   });
 
   it("leaves fetch alone with the trail off, and lets go of it when destroyed before the widget arrives", async () => {

@@ -83,7 +83,11 @@ const DATA_SOURCES: DataSource[] = [
       { id: "nt", name: "Notes", type: "rich_text" },
     ],
   },
-  { id: "5c6d7e8f-9a0b-4c1d-8e2f-3a4b5c6d7e8f", name: "Reading list", properties: [{ id: "title", name: "Name", type: "title" }] },
+  {
+    id: "5c6d7e8f-9a0b-4c1d-8e2f-3a4b5c6d7e8f",
+    name: "Reading list",
+    properties: [{ id: "title", name: "Name", type: "title" }],
+  },
 ];
 
 /** The data source a page is in: always one of the above. */
@@ -140,7 +144,11 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   }
   if (method === "POST" && p === "/connections/verify") {
     // What making the subscription in Notion's settings sends.
-    await fetch(WEBHOOK_URL, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ verification_token: WEBHOOK_TOKEN }) }).catch(() => {});
+    await fetch(WEBHOOK_URL, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ verification_token: WEBHOOK_TOKEN }),
+    }).catch(() => {});
     return redirect(res, "/connections");
   }
   const db = /^\/db\/([0-9a-f-]+)$/.exec(p);
@@ -176,36 +184,62 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   const bearer = auth.startsWith("Bearer ") ? auth.slice("Bearer ".length) : "";
   const until = access.get(bearer);
   if (until === undefined || until < Date.now()) return error(res, 401, "unauthorized", "API token is invalid.");
-  if (req.headers["notion-version"] !== VERSION) return error(res, 400, "missing_version", `Notion-Version must be ${VERSION}.`);
+  if (req.headers["notion-version"] !== VERSION)
+    return error(res, 400, "missing_version", `Notion-Version must be ${VERSION}.`);
   const a = p.slice("/v1".length);
   const json = async () => JSON.parse((await body(req)).toString("utf8")) as Record<string, unknown>;
 
   if (method === "POST" && a === "/search") {
-    const results = DATA_SOURCES.map((d) => ({ object: "data_source", id: d.id, title: richText(d.name), in_trash: false, parent: { type: "database_id", database_id: randomUUID() } }));
+    const results = DATA_SOURCES.map((d) => ({
+      object: "data_source",
+      id: d.id,
+      title: richText(d.name),
+      in_trash: false,
+      parent: { type: "database_id", database_id: randomUUID() },
+    }));
     return send(res, 200, { object: "list", results, has_more: false, next_cursor: null, type: "page_or_data_source" });
   }
   const dsRoute = /^\/data_sources\/([0-9a-f-]+)$/.exec(a);
   if (method === "GET" && dsRoute) {
     const ds = DATA_SOURCES.find((d) => d.id === dsRoute[1]);
     if (!ds) return error(res, 404, "object_not_found", `Could not find data_source with ID: ${dsRoute[1]}.`);
-    return send(res, 200, { object: "data_source", id: ds.id, title: richText(ds.name), in_trash: false, properties: schemaOf(ds) });
+    return send(res, 200, {
+      object: "data_source",
+      id: ds.id,
+      title: richText(ds.name),
+      in_trash: false,
+      properties: schemaOf(ds),
+    });
   }
   if (method === "POST" && a === "/file_uploads") {
     const b = await json();
     const id = randomUUID();
-    uploads.set(id, { filename: String(b.filename ?? "file"), contentType: String(b.content_type ?? "application/octet-stream") });
-    return send(res, 200, { object: "file_upload", id, status: "pending", upload_url: `${ORIGIN}/v1/file_uploads/${id}/send` });
+    uploads.set(id, {
+      filename: String(b.filename ?? "file"),
+      contentType: String(b.content_type ?? "application/octet-stream"),
+    });
+    return send(res, 200, {
+      object: "file_upload",
+      id,
+      status: "pending",
+      upload_url: `${ORIGIN}/v1/file_uploads/${id}/send`,
+    });
   }
   const sendRoute = /^\/file_uploads\/([0-9a-f-]+)\/send$/.exec(a);
   if (method === "POST" && sendRoute) {
     const upload = uploads.get(sendRoute[1] ?? "");
     if (!upload) return error(res, 404, "object_not_found", "Could not find file upload.");
     const raw = await body(req);
-    const form = await new Request(ORIGIN, { method: "POST", headers: { "content-type": req.headers["content-type"] ?? "" }, body: new Uint8Array(raw) }).formData();
+    const form = await new Request(ORIGIN, {
+      method: "POST",
+      headers: { "content-type": req.headers["content-type"] ?? "" },
+      body: new Uint8Array(raw),
+    }).formData();
     const value = form.get("file");
     if (!value || typeof value === "string") return error(res, 400, "validation_error", "file is required.");
     const bytes = Buffer.from(await value.arrayBuffer());
-    if (bytes.length > UPLOAD_LIMIT) return error(res, 400, "validation_error", "The file is larger than your workspace's upload limit.");
+    if (bytes.length > UPLOAD_LIMIT)
+      return error(res, 400, "validation_error", "The file is larger than your workspace's upload limit.");
     upload.bytes = bytes;
     return send(res, 200, { object: "file_upload", id: sendRoute[1], status: "uploaded", filename: upload.filename });
   }
@@ -242,7 +276,13 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       // A change made through the API is told to the webhook too, as Notion does.
       changed(found);
     }
-    return send(res, 200, { object: "page", id: found.id, in_trash: false, url: `${ORIGIN}/${hex(found.id)}`, properties: pagePropertiesOf(ds, found) });
+    return send(res, 200, {
+      object: "page",
+      id: found.id,
+      in_trash: false,
+      url: `${ORIGIN}/${hex(found.id)}`,
+      properties: pagePropertiesOf(ds, found),
+    });
   }
   return error(res, 400, "invalid_request_url", `No route for ${method} ${a}`);
 }
@@ -302,7 +342,8 @@ function pagePropertiesOf(ds: DataSource, target: Page) {
           ? optionOf(x, v[x.type])
           : x.type === "checkbox"
             ? v.checkbox === true
-            : (v[x.type] ?? (x.type === "multi_select" ? [] : x.type === "title" || x.type === "rich_text" ? [] : null));
+            : (v[x.type] ??
+              (x.type === "multi_select" ? [] : x.type === "title" || x.type === "rich_text" ? [] : null));
       return [x.name, { id: x.id, type: x.type, [x.type]: shown }];
     }),
   );
@@ -334,7 +375,11 @@ function changed(target: Page) {
   setTimeout(() => {
     const raw = JSON.stringify(event);
     const signature = `sha256=${createHmac("sha256", WEBHOOK_TOKEN).update(raw).digest("hex")}`;
-    fetch(WEBHOOK_URL, { method: "POST", headers: { "content-type": "application/json", "x-notion-signature": signature }, body: raw })
+    fetch(WEBHOOK_URL, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-notion-signature": signature },
+      body: raw,
+    })
       .then((r) => console.log(`[fake-notion] webhook answered ${r.status}`))
       .catch((err: unknown) => console.error("[fake-notion] webhook failed:", err));
   }, 300);
@@ -344,7 +389,8 @@ function changed(target: Page) {
  *  refresh token once (Notion rotates both), a new pair out. */
 async function token(req: IncomingMessage, res: ServerResponse) {
   const basic = `Basic ${Buffer.from(`${CLIENT_ID}:${CLIENT_SECRET}`).toString("base64")}`;
-  if (req.headers.authorization !== basic) return send(res, 401, { error: "invalid_client", error_description: "Client authentication failed." });
+  if (req.headers.authorization !== basic)
+    return send(res, 401, { error: "invalid_client", error_description: "Client authentication failed." });
   let b: Record<string, string>;
   try {
     b = JSON.parse((await body(req)).toString("utf8")) as Record<string, string>;
@@ -352,11 +398,13 @@ async function token(req: IncomingMessage, res: ServerResponse) {
     return send(res, 400, { error: "invalid_request", error_description: "Body must be JSON." });
   }
   if (b.grant_type === "authorization_code") {
-    if (!codes.delete(b.code ?? "")) return send(res, 400, { error: "invalid_grant", error_description: "Invalid code." });
+    if (!codes.delete(b.code ?? ""))
+      return send(res, 400, { error: "invalid_grant", error_description: "Invalid code." });
     return send(res, 200, issue());
   }
   if (b.grant_type === "refresh_token") {
-    if (!refreshes.delete(b.refresh_token ?? "")) return send(res, 400, { error: "invalid_grant", error_description: "Invalid code: this code has been revoked." });
+    if (!refreshes.delete(b.refresh_token ?? ""))
+      return send(res, 400, { error: "invalid_grant", error_description: "Invalid code: this code has been revoked." });
     return send(res, 200, issue());
   }
   return send(res, 400, { error: "unsupported_grant_type" });
@@ -393,7 +441,11 @@ function authorize(url: URL): string {
     url.searchParams.get("owner") !== "user" && "owner must be user",
     !state && "missing state",
   ].filter(Boolean);
-  if (problems.length > 0) return shell("Something went wrong", `<div class="consent"><h1>Something went wrong</h1><p>${esc(problems.join(", "))}</p></div>`);
+  if (problems.length > 0)
+    return shell(
+      "Something went wrong",
+      `<div class="consent"><h1>Something went wrong</h1><p>${esc(problems.join(", "))}</p></div>`,
+    );
   const code = randomBytes(12).toString("hex");
   codes.add(code);
   const back = (params: Record<string, string>) => {
@@ -401,7 +453,9 @@ function authorize(url: URL): string {
     for (const [k, v] of Object.entries({ ...params, state })) to.searchParams.set(k, v);
     return esc(to.toString());
   };
-  return shell("Connect", `
+  return shell(
+    "Connect",
+    `
     <div class="consent">
       <h1>Tellfix wants to connect to ${esc(WORKSPACE.name)}</h1>
       <p>Pages Tellfix can access:</p>
@@ -410,12 +464,15 @@ function authorize(url: URL): string {
         <a class="button plain" href="${back({ error: "access_denied" })}">Cancel</a>
         <a class="button" href="${back({ code })}">Allow access</a>
       </div>
-    </div>`);
+    </div>`,
+  );
 }
 
 function connectionsPage(): string {
   const connected = access.size > 0 || refreshes.size > 0;
-  return shell("Connections", `
+  return shell(
+    "Connections",
+    `
     <div class="consent">
       <h1>Tellfix</h1>
       <p>${connected ? `Connected to ${esc(WORKSPACE.name)}.` : "Not connected."}</p>
@@ -423,7 +480,8 @@ function connectionsPage(): string {
       <h2>Webhook subscription</h2>
       <p>${esc(WEBHOOK_URL)}</p>
       <form method="post" action="/connections/verify"><button class="button plain" type="submit">Send verification token</button></form>
-    </div>`);
+    </div>`,
+  );
 }
 
 function databaseView(ds: DataSource): string {
@@ -431,44 +489,70 @@ function databaseView(ds: DataSource): string {
   const rows = pages
     .filter((x) => x.dataSource === ds.id)
     .map((x) => {
-      const option = status ? optionOf(status, (x.values[status.id] as { status?: unknown } | undefined)?.status) : null;
+      const option = status
+        ? optionOf(status, (x.values[status.id] as { status?: unknown } | undefined)?.status)
+        : null;
       return `<a class="row" href="/${hex(x.id)}">${esc(titleOf(x))} <small>${esc(option?.name ?? "")}</small></a>`;
     });
-  return shell(ds.name, `<h1>${esc(ds.name)}</h1>${rows.join("") || `<p class="empty">No pages</p>`}<p><a href="/connections">Connections</a></p><script>setTimeout(() => location.reload(), 4000)</script>`);
+  return shell(
+    ds.name,
+    `<h1>${esc(ds.name)}</h1>${rows.join("") || `<p class="empty">No pages</p>`}<p><a href="/connections">Connections</a></p><script>setTimeout(() => location.reload(), 4000)</script>`,
+  );
 }
 
 function pageView(target: Page): string {
   const ds = sourceOf(target.dataSource);
   const props = pagePropertiesOf(ds, target) as Record<string, Record<string, unknown>>;
   const status = ds.properties.find((x) => x.type === "status");
-  const current = status ? optionOf(status, (target.values[status.id] as { status?: unknown } | undefined)?.status) : null;
+  const current = status
+    ? optionOf(status, (target.values[status.id] as { status?: unknown } | undefined)?.status)
+    : null;
   const shown = ds.properties
     .filter((x) => x.type !== "title")
     .map((x) => {
       const v = props[x.name]?.[x.type];
-      const text = v && typeof v === "object" && "name" in v ? String((v as { name: unknown }).name) : Array.isArray(v) ? v.map((o: { name?: string }) => o.name ?? "").join(", ") : String(v ?? "");
+      const text =
+        v && typeof v === "object" && "name" in v
+          ? String((v as { name: unknown }).name)
+          : Array.isArray(v)
+            ? v.map((o: { name?: string }) => o.name ?? "").join(", ")
+            : String(v ?? "");
       return `<dt>${esc(x.name)}</dt><dd data-testid="prop-${esc(x.name)}">${esc(text)}</dd>`;
     })
     .join("");
   const picker = status
     ? `<form method="post" action="/${hex(target.id)}/status"><select name="option" aria-label="Set status">${(status.options ?? []).map((o) => `<option value="${esc(o.id)}"${o.id === current?.id ? " selected" : ""}>${esc(o.name)}</option>`).join("")}</select> <button class="button" type="submit">Set status</button></form>`
     : "";
-  return shell(titleOf(target), `
+  return shell(
+    titleOf(target),
+    `
     <div class="crumbs"><a href="/db/${ds.id}">← ${esc(ds.name)}</a></div>
     <h1>${esc(titleOf(target))}</h1>
     <dl>${shown}</dl>
     ${picker}
-    <hr><div class="blocks">${target.blocks.map(block).join("")}</div>`);
+    <hr><div class="blocks">${target.blocks.map(block).join("")}</div>`,
+  );
 }
 
 /** A block as Notion shows it, enough to see the report. */
 function block(raw: unknown): string {
-  const b = raw as { type: string } & Record<string, { rich_text?: Array<{ text: { content: string; link?: { url: string } | null } }>; type?: string; file_upload?: { id: string }; external?: { url: string } }>;
+  const b = raw as { type: string } & Record<
+    string,
+    {
+      rich_text?: Array<{ text: { content: string; link?: { url: string } | null } }>;
+      type?: string;
+      file_upload?: { id: string };
+      external?: { url: string };
+    }
+  >;
   const inner = b[b.type];
-  const text = (inner?.rich_text ?? []).map((r) => (r.text.link ? `<a href="${esc(r.text.link.url)}">${esc(r.text.content)}</a>` : esc(r.text.content))).join("");
+  const text = (inner?.rich_text ?? [])
+    .map((r) => (r.text.link ? `<a href="${esc(r.text.link.url)}">${esc(r.text.content)}</a>` : esc(r.text.content)))
+    .join("");
   switch (b.type) {
     case "image": {
-      const src = inner?.type === "file_upload" ? `${ORIGIN}/files/${inner.file_upload?.id ?? ""}` : (inner?.external?.url ?? "");
+      const src =
+        inner?.type === "file_upload" ? `${ORIGIN}/files/${inner.file_upload?.id ?? ""}` : (inner?.external?.url ?? "");
       return `<p><img alt="image" data-source="${esc(inner?.type ?? "")}" src="${esc(src)}"></p>`;
     }
     case "heading_3":
@@ -501,5 +585,7 @@ function shell(title: string, content: string): string {
 }
 
 server.listen(PORT, () => {
-  console.log(`[fake-notion] Notion stand-in on ${ORIGIN} (workspace "${WORKSPACE.name}", client id "${CLIENT_ID}", tokens last ${TOKEN_TTL === null ? "forever" : `${TOKEN_TTL}s`}, events to ${WEBHOOK_URL})`);
+  console.log(
+    `[fake-notion] Notion stand-in on ${ORIGIN} (workspace "${WORKSPACE.name}", client id "${CLIENT_ID}", tokens last ${TOKEN_TTL === null ? "forever" : `${TOKEN_TTL}s`}, events to ${WEBHOOK_URL})`,
+  );
 });

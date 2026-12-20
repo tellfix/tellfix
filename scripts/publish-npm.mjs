@@ -71,8 +71,10 @@ export function distTag(version) {
  *    `git status --porcelain`, the current branch, and the HEAD and origin/main commits
  *  @returns {string | null} */
 export function checkoutRefusal({ status, branch, head, main }) {
-  if (status.trim() !== "") return `The working tree has changes; publish from a clean checkout of origin/main:\n${status}`;
-  if (branch !== "main") return `On ${branch || "a detached HEAD"}, not main; publish from a clean checkout of origin/main.`;
+  if (status.trim() !== "")
+    return `The working tree has changes; publish from a clean checkout of origin/main:\n${status}`;
+  if (branch !== "main")
+    return `On ${branch || "a detached HEAD"}, not main; publish from a clean checkout of origin/main.`;
   if (head !== main) return "main is not at origin/main; run `git fetch origin && git reset --hard origin/main` first.";
   return null;
 }
@@ -156,7 +158,8 @@ export function waitUntilListed(name, version, { run = npm, attempts = 20, delay
  *  @returns {string} */
 function publish(dir, { dryRun }) {
   const { name, version } = JSON.parse(readFileSync(join(ROOT, dir, "package.json"), "utf8"));
-  if (isPublished(name, version)) return `${name}@${version} is on npm already. Bump ${dir}'s version to publish a new one.`;
+  if (isPublished(name, version))
+    return `${name}@${version} is on npm already. Bump ${dir}'s version to publish a new one.`;
   // the package and the workspace packages its build bundles
   execFileSync("pnpm", ["--filter", `${name}...`, "--if-present", "build"], { cwd: ROOT, stdio: "inherit" });
   const packed = pack(join(ROOT, dir));

@@ -1,14 +1,27 @@
 import { describe, expect, it } from "vitest";
 
 import { fakeFetch } from "../test/fake-fetch.ts";
-import { BASECAMP_USER_AGENT, BasecampApiError, basecampErrorMessage, basecampList, basecampRequest, nextPage } from "./client.ts";
+import {
+  BASECAMP_USER_AGENT,
+  BasecampApiError,
+  basecampErrorMessage,
+  basecampList,
+  basecampRequest,
+  nextPage,
+} from "./client.ts";
 
 const opts = { token: "bc-token", accountId: "999" };
 
 describe("basecampRequest", () => {
   it("calls the account's API with the token, JSON, and a User-Agent naming Tellfix with a contact URL", async () => {
     const fetch = fakeFetch({ status: 201, body: { id: 1 } });
-    const res = await basecampRequest({ ...opts, fetch, method: "POST", path: "/todolists/3/todos.json", body: { content: "Hi" } });
+    const res = await basecampRequest({
+      ...opts,
+      fetch,
+      method: "POST",
+      path: "/todolists/3/todos.json",
+      body: { content: "Hi" },
+    });
     expect(res.status).toBe(201);
     const call = fetch.calls[0]!;
     expect(call.url).toBe("https://3.basecampapi.com/999/todolists/3/todos.json");
@@ -21,7 +34,14 @@ describe("basecampRequest", () => {
 
   it("sends bytes as they are, with their type and length", async () => {
     const fetch = fakeFetch({ status: 201, body: { attachable_sgid: "s" } });
-    await basecampRequest({ ...opts, fetch, method: "POST", path: "/attachments.json?name=a.png", body: new Uint8Array([1, 2, 3]), contentType: "image/png" });
+    await basecampRequest({
+      ...opts,
+      fetch,
+      method: "POST",
+      path: "/attachments.json?name=a.png",
+      body: new Uint8Array([1, 2, 3]),
+      contentType: "image/png",
+    });
     expect(fetch.calls[0]!.headers["content-type"]).toBe("image/png");
     expect(fetch.calls[0]!.headers["content-length"]).toBe("3");
     expect(fetch.calls[0]!.body).toEqual(new Uint8Array([1, 2, 3]));
@@ -33,7 +53,9 @@ describe("basecampRequest", () => {
 
   it("throws a 502 BasecampApiError when Basecamp can't be reached or times out", async () => {
     const fetch = fakeFetch(new DOMException("The operation timed out.", "TimeoutError"));
-    const err = await basecampRequest({ ...opts, fetch, method: "GET", path: "/projects.json" }).catch((e: unknown) => e);
+    const err = await basecampRequest({ ...opts, fetch, method: "GET", path: "/projects.json" }).catch(
+      (e: unknown) => e,
+    );
     expect(err).toBeInstanceOf(BasecampApiError);
     expect((err as BasecampApiError).status).toBe(502);
     expect((err as BasecampApiError).message).toContain("Basecamp could not be reached");
@@ -48,7 +70,9 @@ describe("basecampRequest", () => {
     expect(waits).toEqual([2000]);
 
     const always = fakeFetch(busy, busy, busy);
-    expect((await basecampRequest({ ...opts, fetch: always, sleep, method: "GET", path: "/projects.json" })).status).toBe(429);
+    expect(
+      (await basecampRequest({ ...opts, fetch: always, sleep, method: "GET", path: "/projects.json" })).status,
+    ).toBe(429);
     expect(always.calls).toHaveLength(3);
   });
 
@@ -62,8 +86,12 @@ describe("basecampRequest", () => {
 
   it("never sends the token to another host", async () => {
     const fetch = fakeFetch();
-    await expect(basecampRequest({ ...opts, fetch, method: "GET", path: "https://evil.example/999/projects.json" })).rejects.toThrow(/Refusing/);
-    await expect(basecampRequest({ ...opts, fetch, method: "GET", path: "https://3.basecampapi.com/1000/projects.json" })).rejects.toThrow(/Refusing/);
+    await expect(
+      basecampRequest({ ...opts, fetch, method: "GET", path: "https://evil.example/999/projects.json" }),
+    ).rejects.toThrow(/Refusing/);
+    await expect(
+      basecampRequest({ ...opts, fetch, method: "GET", path: "https://3.basecampapi.com/1000/projects.json" }),
+    ).rejects.toThrow(/Refusing/);
     expect(fetch.calls).toEqual([]);
   });
 });
@@ -71,7 +99,11 @@ describe("basecampRequest", () => {
 describe("basecampList", () => {
   it("follows the Link header's next page", async () => {
     const fetch = fakeFetch(
-      { status: 200, body: [{ id: 1 }], headers: { link: '<https://3.basecampapi.com/999/projects.json?page=2>; rel="next"' } },
+      {
+        status: 200,
+        body: [{ id: 1 }],
+        headers: { link: '<https://3.basecampapi.com/999/projects.json?page=2>; rel="next"' },
+      },
       { status: 200, body: [{ id: 2 }] },
     );
     expect(await basecampList("/projects.json", { ...opts, fetch })).toEqual([{ id: 1 }, { id: 2 }]);

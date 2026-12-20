@@ -160,7 +160,8 @@ export function wrikeErrorMessage(status: number, body: unknown): string {
     : typeof body === "string" && !body.trimStart().startsWith("<")
       ? body.trim()
       : undefined;
-  if (status === 401) return own && own.length <= 300 ? `Wrike rejected the token (${own})` : "Wrike rejected the token";
+  if (status === 401)
+    return own && own.length <= 300 ? `Wrike rejected the token (${own})` : "Wrike rejected the token";
   if (status === 429) return "Wrike is rate limiting requests; try again in a minute";
   if (own && own.length <= 300) return own;
   if (status === 403) return "The connected Wrike user can't do this";

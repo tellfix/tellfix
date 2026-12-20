@@ -154,14 +154,7 @@ describe("the exported screens", () => {
 
   it("Composer hands back what the user typed", () => {
     const onSubmit = vi.fn<(text: string, audio: Blob | null) => void>();
-    render(
-      <Composer
-        screenshotUrl="blob:shot"
-        position="bottom-right"
-        onCancel={() => {}}
-        onSubmit={onSubmit}
-      />,
-    );
+    render(<Composer screenshotUrl="blob:shot" position="bottom-right" onCancel={() => {}} onSubmit={onSubmit} />);
     expect(container.querySelector("img")?.getAttribute("src")).toBe("blob:shot");
     act(() => button("Prefer to type?")?.click());
     act(() => typeInto(container.querySelector("textarea")!, "The total is wrong"));
@@ -172,7 +165,15 @@ describe("the exported screens", () => {
   });
 
   it("Composer given a draftScope keeps the words for that scope until told to forget them", () => {
-    render(<Composer screenshotUrl="blob:shot" position="bottom-right" onCancel={() => {}} onSubmit={() => {}} draftScope="pk_a" />);
+    render(
+      <Composer
+        screenshotUrl="blob:shot"
+        position="bottom-right"
+        onCancel={() => {}}
+        onSubmit={() => {}}
+        draftScope="pk_a"
+      />,
+    );
     act(() => button("Prefer to type?")?.click());
     act(() => typeInto(container.querySelector("textarea")!, "The total is wrong"));
     act(() => button("Send")?.click());
@@ -182,9 +183,27 @@ describe("the exported screens", () => {
     });
 
     // another project's screen starts empty; the same project's comes back filled in
-    render(<Composer screenshotUrl="blob:shot" position="bottom-right" onCancel={() => {}} onSubmit={() => {}} draftScope="pk_b" key="b" />);
+    render(
+      <Composer
+        screenshotUrl="blob:shot"
+        position="bottom-right"
+        onCancel={() => {}}
+        onSubmit={() => {}}
+        draftScope="pk_b"
+        key="b"
+      />,
+    );
     expect(container.querySelector("textarea")).toBeNull();
-    render(<Composer screenshotUrl="blob:shot" position="bottom-right" onCancel={() => {}} onSubmit={() => {}} draftScope="pk_a" key="a" />);
+    render(
+      <Composer
+        screenshotUrl="blob:shot"
+        position="bottom-right"
+        onCancel={() => {}}
+        onSubmit={() => {}}
+        draftScope="pk_a"
+        key="a"
+      />,
+    );
     expect(container.querySelector("textarea")?.value).toBe("The total is wrong");
 
     clearStoredDraft("pk_a");
@@ -192,9 +211,7 @@ describe("the exported screens", () => {
   });
 
   it("Composer skips the mic when the recording already caught the user's voice", () => {
-    render(
-      <Composer sessionReady voiceCaptured position="bottom-right" onCancel={() => {}} onSubmit={() => {}} />,
-    );
+    render(<Composer sessionReady voiceCaptured position="bottom-right" onCancel={() => {}} onSubmit={() => {}} />);
     expect(button("Record a voice note")).toBeUndefined();
     expect(container.textContent).toContain("Session recorded with voice");
   });
@@ -255,14 +272,7 @@ describe("the exported screens", () => {
     };
     let scrolled = 0;
     const onStop = vi.fn();
-    render(
-      <RecordOverlay
-        annotations={annotations}
-        onStop={onStop}
-        micActive={() => false}
-        onMuteChange={() => {}}
-      />,
-    );
+    render(<RecordOverlay annotations={annotations} onStop={onStop} micActive={() => false} onMuteChange={() => {}} />);
     expect(button("Undo last mark")?.disabled).toBe(true);
 
     act(() => button("Box")?.click());
@@ -270,9 +280,7 @@ describe("the exported screens", () => {
     pointer("pointerdown", surface, 10, 20);
     pointer("pointermove", surface, 110, 80);
     pointer("pointerup", surface, 110, 80);
-    expect(shown).toEqual([
-      expect.objectContaining({ kind: "box", x: 10, y: 20, width: 100, height: 60 }),
-    ]);
+    expect(shown).toEqual([expect.objectContaining({ kind: "box", x: 10, y: 20, width: 100, height: 60 })]);
     expect(button("Undo last mark")?.disabled).toBe(false);
 
     // Each mark in view carries its own remove button, whatever tool is armed.
@@ -309,7 +317,9 @@ describe("the exported screens", () => {
       inView: () => [...shown],
       clear: () => void shown.splice(0),
     };
-    render(<RecordOverlay annotations={annotations} onStop={() => {}} micActive={() => false} onMuteChange={() => {}} />);
+    render(
+      <RecordOverlay annotations={annotations} onStop={() => {}} micActive={() => false} onMuteChange={() => {}} />,
+    );
     act(() => button("Box")?.click());
     const surface = container.querySelector(".cursor-crosshair")!;
     pointer("pointerdown", surface, 100, 100);
@@ -328,12 +338,7 @@ describe("the exported screens", () => {
       clear: () => void shown.splice(0),
     };
     render(
-      <RecordOverlay
-        annotations={annotations}
-        onStop={() => {}}
-        micActive={() => false}
-        onMuteChange={() => {}}
-      />,
+      <RecordOverlay annotations={annotations} onStop={() => {}} micActive={() => false} onMuteChange={() => {}} />,
     );
 
     const status = container.querySelector('[role="status"]');
@@ -381,7 +386,9 @@ describe("the exported screens", () => {
 
     act(() => {
       arrowSurface.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
-      arrowSurface.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", shiftKey: true, bubbles: true, cancelable: true }));
+      arrowSurface.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowRight", shiftKey: true, bubbles: true, cancelable: true }),
+      );
       arrowSurface.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
     });
     expect(shown).toHaveLength(2);
@@ -435,7 +442,10 @@ describe("useMultibandVolume", () => {
 
 describe("corner panels", () => {
   const panels: Array<[string, (p: Position) => React.ReactNode]> = [
-    ["Chooser", (p) => <Chooser position={p} canRecord onScreenshot={() => {}} onRecord={() => {}} onCancel={() => {}} />],
+    [
+      "Chooser",
+      (p) => <Chooser position={p} canRecord onScreenshot={() => {}} onRecord={() => {}} onCancel={() => {}} />,
+    ],
     ["Composer", (p) => <Composer position={p} onCancel={() => {}} onSubmit={() => {}} />],
     [
       "FeatureComposer",
@@ -472,4 +482,3 @@ describe("corner panels", () => {
     expect(text?.className).toContain("[overflow-wrap:anywhere]");
   });
 });
-

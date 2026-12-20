@@ -127,7 +127,9 @@ function ConnectAccount({ connecting, onConnect }: { connecting: boolean; onConn
           <ZendeskMark className="size-4" /> {connecting ? "Connecting…" : "Connect Zendesk"}
         </Button>
       </div>
-      {typed.trim() && !subdomain && <p className="text-xs text-error">That isn't a Zendesk address. It looks like acme.zendesk.com.</p>}
+      {typed.trim() && !subdomain && (
+        <p className="text-xs text-error">That isn't a Zendesk address. It looks like acme.zendesk.com.</p>
+      )}
     </form>
   );
 }
@@ -175,7 +177,13 @@ function ConnectionForm({
           setConfirmAction(null);
         }}
         selectLabel="Zendesk account"
-        status={<DestinationStatusBadge errorLabel={rejected ? "Needs reconnecting" : null} active={Boolean(saved)} enabled={saved?.enabled} />}
+        status={
+          <DestinationStatusBadge
+            errorLabel={rejected ? "Needs reconnecting" : null}
+            active={Boolean(saved)}
+            enabled={saved?.enabled}
+          />
+        }
         addLabel="Add account"
         showAdd={false}
         busy={busy}
@@ -214,8 +222,8 @@ function ConnectionForm({
         {rejected ? (
           <div className="space-y-3">
             <p className="text-sm text-error">
-              Zendesk no longer accepts Tellfix for {connection.label}: its access was revoked. Reports aren't being sent.
-              Connect Zendesk again; the group and tags you picked stay as they are.
+              Zendesk no longer accepts Tellfix for {connection.label}: its access was revoked. Reports aren't being
+              sent. Connect Zendesk again; the group and tags you picked stay as they are.
             </p>
             <div className="flex justify-end">
               <Button type="button" variant="outline" size="sm" disabled={busy || connecting} onClick={reconnect}>
@@ -294,7 +302,11 @@ function TicketSettings({
 
   function save() {
     if (!ready) return;
-    const config: DestinationInputs["zendesk"] = { ...(group !== NO_GROUP && { groupId: group }), tags: picked, syncStatus };
+    const config: DestinationInputs["zendesk"] = {
+      ...(group !== NO_GROUP && { groupId: group }),
+      tags: picked,
+      syncStatus,
+    };
     void run("save", async () => {
       setSent(null);
       await api.saveDestination(projectId, "zendesk", { connectionId: conn, config, enabled: true });
@@ -321,7 +333,10 @@ function TicketSettings({
             value={group}
             disabled={busy}
             className={selectClass}
-            options={[{ value: NO_GROUP, label: "No group (Zendesk's default)" }, ...groups.data.map((g) => ({ value: g.id, label: g.name }))]}
+            options={[
+              { value: NO_GROUP, label: "No group (Zendesk's default)" },
+              ...groups.data.map((g) => ({ value: g.id, label: g.name })),
+            ]}
             onValueChange={setGroupId}
           />
         </label>
@@ -338,8 +353,8 @@ function TicketSettings({
         </label>
       </div>
       <p className="pt-1 text-xs text-muted">
-        The report goes in as an internal note, with the screenshot attached. Whoever connected Zendesk is the requester:
-        Tellfix can't prove who sent a report, so Zendesk never emails them.
+        The report goes in as an internal note, with the screenshot attached. Whoever connected Zendesk is the
+        requester: Tellfix can't prove who sent a report, so Zendesk never emails them.
       </p>
 
       <div className="pt-3">
@@ -348,8 +363,8 @@ function TicketSettings({
         </Checkbox>
         {syncStatus && webhookMissing ? (
           <p className="mt-2 text-xs text-error">
-            Zendesk didn't let Tellfix add the webhook and trigger that tell it when a ticket's status changes, so that side
-            doesn't sync yet. It takes a Zendesk admin's sign-in. Save again to retry.
+            Zendesk didn't let Tellfix add the webhook and trigger that tell it when a ticket's status changes, so that
+            side doesn't sync yet. It takes a Zendesk admin's sign-in. Save again to retry.
           </p>
         ) : (
           <p className="mt-2 text-xs text-muted">
@@ -401,7 +416,13 @@ function TicketSettings({
         </div>
       )}
       {error && <p className="text-xs text-error">{error}</p>}
-      <TestReportLink sent={sent} draftKey={draftKey} prefix="Test report created:" linkText="see the ticket in Zendesk" suffix=". It's safe to delete." />
+      <TestReportLink
+        sent={sent}
+        draftKey={draftKey}
+        prefix="Test report created:"
+        linkText="see the ticket in Zendesk"
+        suffix=". It's safe to delete."
+      />
     </form>
   );
 }

@@ -14,7 +14,11 @@ const MAX_AHEAD_MS = 5 * 60_000;
  * closing or reopening a conversation, and the customer replying, which
  * reopens a closed one.
  */
-export const INTERCOM_WEBHOOK_TOPICS = ["conversation.admin.closed", "conversation.admin.opened", "conversation.user.replied"] as const;
+export const INTERCOM_WEBHOOK_TOPICS = [
+  "conversation.admin.closed",
+  "conversation.admin.opened",
+  "conversation.user.replied",
+] as const;
 
 /**
  * Checks Intercom's `X-Hub-Signature` against the raw body: `sha1=` and the
@@ -33,7 +37,9 @@ export async function verifyIntercomSignature(
 
 /** The `X-Hub-Signature` `verifyIntercomSignature` checks: for tests and the local fake. */
 export async function signIntercomWebhook(rawBody: string, clientSecret: string): Promise<string> {
-  const key = await crypto.subtle.importKey("raw", utf8(clientSecret), { name: "HMAC", hash: "SHA-1" }, false, ["sign"]);
+  const key = await crypto.subtle.importKey("raw", utf8(clientSecret), { name: "HMAC", hash: "SHA-1" }, false, [
+    "sign",
+  ]);
   const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, utf8(rawBody)));
   return `sha1=${[...mac].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
 }

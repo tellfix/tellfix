@@ -49,7 +49,8 @@ export function crashFields(crash: CrashSummary): Array<readonly [string, string
 /** What to say about the stack's head: how much of it this is. */
 export function stackNote(crash: CrashSummary): string {
   const shown = crash.stackHead ? (crash.stackHead.match(/\n/g)?.length ?? 0) + 1 : 0;
-  const whole = shown < crash.stackLines ? `the first ${shown} of ${crash.stackLines} lines` : `${crash.stackLines} lines`;
+  const whole =
+    shown < crash.stackLines ? `the first ${shown} of ${crash.stackLines} lines` : `${crash.stackLines} lines`;
   return `${whole}, raw: unsymbolicated on iOS, possibly obfuscated on Android`;
 }
 

@@ -1,13 +1,4 @@
-import {
-  useCallback,
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   canSessionRecord,
   captureShortcut,
@@ -235,9 +226,7 @@ export function App({
   // (it covers the page with its backdrop). A host's own CommentOverlay keeps
   // the page usable after a pick, as it always has.
   const modal =
-    open &&
-    step.name !== "recording" &&
-    (step.name !== "commenting" || (commentPicked && !components.CommentOverlay));
+    open && step.name !== "recording" && (step.name !== "commenting" || (commentPicked && !components.CommentOverlay));
 
   const startMarkup = useCallback(() => {
     if (dispatch({ type: "mark" })) {
@@ -561,13 +550,11 @@ export function App({
       {/* Under every panel, and gone while the page is a frozen screenshot.
           Keyed by step, so a card left open closes when a panel opens and
           never takes that panel's Escape. */}
-      {step.name !== "marking" && pinned.length > 0 && <CommentPins key={step.name} pins={pinned} onRemove={pins.remove} />}
+      {step.name !== "marking" && pinned.length > 0 && (
+        <CommentPins key={step.name} pins={pinned} onRemove={pins.remove} />
+      )}
       {trigger === "floating" && (step.name === "idle" || parked) && (
-        <Launcher
-          position={corner}
-          onClick={ui.open}
-          onMove={movable ? moveLauncher : undefined}
-        />
+        <Launcher position={corner} onClick={ui.open} onMove={movable ? moveLauncher : undefined} />
       )}
       {fixed && step.name === "idle" && (
         <FixedNotice
@@ -599,13 +586,7 @@ export function App({
           initialMarks={step.fromComposing ? marks : undefined}
           onRetryCapture={retryCapture}
           onDone={onMarksDone}
-          onCancel={
-            kind === "feature"
-              ? dropScreenshot
-              : step.fromComposing
-                ? cancelEditMarkup
-                : reset
-          }
+          onCancel={kind === "feature" ? dropScreenshot : step.fromComposing ? cancelEditMarkup : reset}
         />
       )}
       {step.name === "recording" && (
@@ -693,11 +674,7 @@ export function App({
         </FormHiddenContext.Provider>
       )}
       {confirmingDiscard && !parked && (
-        <DiscardConfirmPanel
-          position={corner}
-          onKeep={cancelDiscard}
-          onDiscard={confirmDiscard}
-        />
+        <DiscardConfirmPanel position={corner} onKeep={cancelDiscard} onDiscard={confirmDiscard} />
       )}
       {/* One slot for every result, so "Sending…" turning into "Thanks" is
           the same panel changing its words, not a second one popping in over

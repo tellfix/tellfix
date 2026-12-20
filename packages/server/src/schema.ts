@@ -192,9 +192,7 @@ export const metadataSchema = z.object({
   component: componentSchema.optional(),
   // A host can keep more errors than this (`captureErrors({ max })`), and
   // widgets up to 0.5 send each one whole: the newest are kept, each cut.
-  consoleErrors: z
-    .array(clipped(TRAIL_LIMITS.text))
-    .transform((errors) => errors.slice(-TRAIL_LIMITS.entries)),
+  consoleErrors: z.array(clipped(TRAIL_LIMITS.text)).transform((errors) => errors.slice(-TRAIL_LIMITS.entries)),
   console: z.array(consoleEntrySchema).max(TRAIL_LIMITS.entries).optional(),
   requests: z.array(requestEntrySchema).max(TRAIL_LIMITS.entries).optional(),
   // The newest are kept, as with the console errors.
@@ -249,9 +247,5 @@ type _MetadataKeys = Exclude<keyof CapturedMetadata, keyof z.infer<typeof metada
 const _noMissingKeys: [_MetadataKeys] extends [never] ? true : _MetadataKeys = true;
 void _noMissingKeys;
 type _Feedback = (x: z.infer<typeof feedbackSchema>) => FeedbackPayload;
-const _guards: [_Region, _Metadata, _Feedback] = [
-  (x) => x,
-  (x) => x,
-  (x) => x,
-];
+const _guards: [_Region, _Metadata, _Feedback] = [(x) => x, (x) => x, (x) => x];
 void _guards;

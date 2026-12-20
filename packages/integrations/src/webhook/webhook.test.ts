@@ -165,7 +165,11 @@ describe("webhook", () => {
     const fetch = fakeFetch({ status: 404, body: "Not found" });
     const dest = webhook({ url: URL_, secret: SECRET, projectId: "p", fetch, sleep: noSleep });
 
-    expect(await dest.deliver(ticket)).toEqual({ ok: false, status: 404, error: 'The webhook answered HTTP 404: "Not found"' });
+    expect(await dest.deliver(ticket)).toEqual({
+      ok: false,
+      status: 404,
+      error: 'The webhook answered HTTP 404: "Not found"',
+    });
     expect(fetch.calls).toHaveLength(1);
   });
 
@@ -347,7 +351,13 @@ describe("signWebhook", () => {
 
 describe("webhookPayload", () => {
   it("fills every field, null where the report has nothing", () => {
-    const bare: Ticket = { ...ticket, kind: undefined, importance: undefined, text: undefined, links: { dashboard: "d" } };
+    const bare: Ticket = {
+      ...ticket,
+      kind: undefined,
+      importance: undefined,
+      text: undefined,
+      links: { dashboard: "d" },
+    };
     const { data } = webhookPayload(bare, "p", NOW);
     expect(data.kind).toBe("bug");
     expect(data.importance).toBeNull();
@@ -376,7 +386,10 @@ describe("webhookPayload", () => {
       stackHead: '"main" prio=5 tid=1 Blocked',
       stackLines: 400,
     };
-    const steps = [{ at: 0, text: 'tapped "Pay now"' }, { at: 60_000, text: "started the report" }];
+    const steps = [
+      { at: 0, text: 'tapped "Pay now"' },
+      { at: 60_000, text: "started the report" },
+    ];
     const { data } = webhookPayload({ ...ticket, steps, crash }, "p", NOW);
     expect(data.steps).toEqual(steps);
     expect(data.crash).toEqual(crash);
@@ -513,12 +526,17 @@ describe("checkWebhookUrl", () => {
 });
 
 describe("checkWebhookAddress", () => {
-  const resolving = (...addresses: string[]) => async () => addresses;
+  const resolving =
+    (...addresses: string[]) =>
+    async () =>
+      addresses;
 
   it("checks every address the name resolves to", async () => {
     expect(await checkWebhookAddress(URL_, { resolveHost: resolving("3.5.140.2") })).toEqual({ ok: true, url: URL_ });
     for (const internal of ["127.0.0.1", "169.254.169.254", "fd00::1", "::ffff:10.0.0.1"]) {
-      expect((await checkWebhookAddress(URL_, { resolveHost: resolving("3.5.140.2", internal) })).ok, internal).toBe(false);
+      expect((await checkWebhookAddress(URL_, { resolveHost: resolving("3.5.140.2", internal) })).ok, internal).toBe(
+        false,
+      );
     }
   });
 

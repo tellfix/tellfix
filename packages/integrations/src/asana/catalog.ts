@@ -58,7 +58,11 @@ export interface AsanaCatalog {
    * has to come back in the answer, before this call returns. The secret
    * also comes back in the answer to this call: it signs every event.
    */
-  addWebhook(hook: { resource: string; target: string; filters?: AsanaWebhookFilter[] }): Promise<{ id: string; secret: string }>;
+  addWebhook(hook: {
+    resource: string;
+    target: string;
+    filters?: AsanaWebhookFilter[];
+  }): Promise<{ id: string; secret: string }>;
   /** The webhooks this app made for the token's user in a workspace. */
   webhooks(workspaceId: string): Promise<AsanaWebhookInfo[]>;
   /** Removes a webhook. Resolves false when Asana has no such webhook. */
@@ -80,8 +84,9 @@ export function asana(options: AsanaCatalogOptions): AsanaCatalog {
       return refs(await asanaList("/workspaces?opt_fields=name", options)).sort(byName);
     },
     async projects(workspaceId) {
-      return refs(await asanaList(`/workspaces/${seg(workspaceId)}/projects?archived=false&opt_fields=name,archived`, options))
-        .sort(byName);
+      return refs(
+        await asanaList(`/workspaces/${seg(workspaceId)}/projects?archived=false&opt_fields=name,archived`, options),
+      ).sort(byName);
     },
     async project(projectId) {
       const data = await get(`/projects/${seg(projectId)}?opt_fields=name,archived,workspace`);
@@ -110,7 +115,10 @@ export function asana(options: AsanaCatalogOptions): AsanaCatalog {
       return { id, secret };
     },
     async webhooks(workspaceId) {
-      const rows = await asanaList(`/webhooks?workspace=${seg(workspaceId)}&opt_fields=target,resource,active`, options);
+      const rows = await asanaList(
+        `/webhooks?workspace=${seg(workspaceId)}&opt_fields=target,resource,active`,
+        options,
+      );
       return rows.flatMap((w) => {
         const id = str(w.gid);
         const target = str(w.target);

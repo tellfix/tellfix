@@ -62,7 +62,9 @@ export interface FakeMondayHook {
  * `rejectAll`: the API refuses every token, as for an uninstalled app.
  * `deadGrant`: the token endpoint refuses refreshes with invalid_grant.
  */
-export function fakeMonday(opts: { rejectAll?: boolean; deadGrant?: boolean; failWebhooks?: boolean; failUploads?: boolean } = {}) {
+export function fakeMonday(
+  opts: { rejectAll?: boolean; deadGrant?: boolean; failWebhooks?: boolean; failUploads?: boolean } = {},
+) {
   const calls: MondayCall[] = [];
   const items = new Map<string, FakeItem>();
   const hooks = new Map<string, FakeMondayHook>();
@@ -108,7 +110,17 @@ export function fakeMonday(opts: { rejectAll?: boolean; deadGrant?: boolean; fai
     state.access = `mon-access-${state.issued}`;
     const refresh = `mon-refresh-${state.issued}`;
     state.refreshes.add(refresh);
-    return { status: 200, body: { access_token: state.access, refresh_token: refresh, token_type: "Bearer", expires_in: state.expiresIn, scope: "boards:read", region: "use1" } };
+    return {
+      status: 200,
+      body: {
+        access_token: state.access,
+        refresh_token: refresh,
+        token_type: "Bearer",
+        expires_in: state.expiresIn,
+        scope: "boards:read",
+        region: "use1",
+      },
+    };
   }
 
   function token(b: Record<string, string>): Reply {
@@ -116,13 +128,17 @@ export function fakeMonday(opts: { rejectAll?: boolean; deadGrant?: boolean; fai
       return { status: 401, body: { error: "invalid_client", error_description: "Client authentication failed" } };
     }
     if (b.grant_type === "authorization_code") {
-      if (b.code !== "good-code" || !b.code_verifier) return { status: 400, body: { error: "invalid_grant", error_description: "Invalid authorization code" } };
+      if (b.code !== "good-code" || !b.code_verifier)
+        return { status: 400, body: { error: "invalid_grant", error_description: "Invalid authorization code" } };
       return issue();
     }
     if (b.grant_type === "refresh_token") {
       // Single-use: each refresh token works once.
       if (opts.deadGrant || !state.refreshes.delete(b.refresh_token ?? "")) {
-        return { status: 400, body: { error: "invalid_grant", error_description: "Refresh token is invalid or was already used" } };
+        return {
+          status: 400,
+          body: { error: "invalid_grant", error_description: "Refresh token is invalid or was already used" },
+        };
       }
       return issue();
     }
@@ -136,9 +152,13 @@ export function fakeMonday(opts: { rejectAll?: boolean; deadGrant?: boolean; fai
   const data = (d: unknown): Reply => ({ status: 200, body: { data: d, account_id: Number(MON_ACCOUNT.id) } });
 
   function authorized(headers: Headers): Reply | null {
-    if (headers.get("api-version") !== "2026-10") return { status: 400, body: { errors: [{ message: "Missing API-Version" }] } };
+    if (headers.get("api-version") !== "2026-10")
+      return { status: 400, body: { errors: [{ message: "Missing API-Version" }] } };
     if (opts.rejectAll || headers.get("authorization") !== `Bearer ${state.access}`) {
-      return { status: 401, body: { errors: [{ message: "Not Authenticated", extensions: { code: "Unauthorized", status_code: 401 } }] } };
+      return {
+        status: 401,
+        body: { errors: [{ message: "Not Authenticated", extensions: { code: "Unauthorized", status_code: 401 } }] },
+      };
     }
     return null;
   }
@@ -148,7 +168,16 @@ export function fakeMonday(opts: { rejectAll?: boolean; deadGrant?: boolean; fai
     if (refused) return refused;
     if (query.includes("me {")) return data({ me: { id: MON_ME.id, name: MON_ME.name, account: MON_ACCOUNT } });
     if (query.includes("boards(limit")) {
-      return data({ boards: v.page === 1 ? [{ ...MON_BOARD, type: "board" }, { id: "4002", name: "Roadmap", type: "board" }, { id: "4003", name: "Subitems of Bugs", type: "sub_items_board" }] : [] });
+      return data({
+        boards:
+          v.page === 1
+            ? [
+                { ...MON_BOARD, type: "board" },
+                { id: "4002", name: "Roadmap", type: "board" },
+                { id: "4003", name: "Subitems of Bugs", type: "sub_items_board" },
+              ]
+            : [],
+      });
     }
     if (query.includes("boards(ids")) {
       const ids = v.ids as string[];
@@ -167,12 +196,18 @@ export function fakeMonday(opts: { rejectAll?: boolean; deadGrant?: boolean; fai
           ],
         });
       }
-      if (ids[0] === "4002") return data({ boards: [{ id: "4002", name: "Roadmap", state: "active", groups: [{ id: "topics", title: "Next" }], columns: [] }] });
+      if (ids[0] === "4002")
+        return data({
+          boards: [
+            { id: "4002", name: "Roadmap", state: "active", groups: [{ id: "topics", title: "Next" }], columns: [] },
+          ],
+        });
       return data({ boards: [] });
     }
     if (query.includes("create_item(")) {
       if (v.board !== MON_BOARD.id) return fail("Board not found", "ResourceNotFoundException", 404);
-      if (v.group !== undefined && !MON_GROUPS.some((g) => g.id === v.group)) return fail("Group not found", "InvalidGroupIdException", 400);
+      if (v.group !== undefined && !MON_GROUPS.some((g) => g.id === v.group))
+        return fail("Group not found", "InvalidGroupIdException", 400);
       const values = typeof v.values === "string" ? (JSON.parse(v.values) as Record<string, { index: number }>) : {};
       const item: FakeItem = {
         id: String(nextItem++),
@@ -188,7 +223,12 @@ export function fakeMonday(opts: { rejectAll?: boolean; deadGrant?: boolean; fai
     if (query.includes("create_update(")) {
       const item = items.get(String(v.item));
       if (!item) return fail("Item not found", "ResourceNotFoundException", 404);
-      const update = { id: String(nextUpdate++), body: String(v.body), ...(typeof v.parent === "string" && { parentId: v.parent }), files: [] };
+      const update = {
+        id: String(nextUpdate++),
+        body: String(v.body),
+        ...(typeof v.parent === "string" && { parentId: v.parent }),
+        files: [],
+      };
       item.updates.push(update);
       return data({ create_update: { id: update.id } });
     }
@@ -214,17 +254,30 @@ export function fakeMonday(opts: { rejectAll?: boolean; deadGrant?: boolean; fai
         body: JSON.stringify({ challenge }),
       });
       const answer = (await res.json().catch(() => null)) as { challenge?: string } | null;
-      if (res.status !== 200 || answer?.challenge !== challenge) return fail("Failed to verify the webhook URL", "InvalidArgumentException", 400);
-      const hook: FakeMondayHook = { id: String(nextHook++), boardId: String(v.board), url: target, event: "change_status_column_value", config: JSON.parse(String(v.config)) };
+      if (res.status !== 200 || answer?.challenge !== challenge)
+        return fail("Failed to verify the webhook URL", "InvalidArgumentException", 400);
+      const hook: FakeMondayHook = {
+        id: String(nextHook++),
+        boardId: String(v.board),
+        url: target,
+        event: "change_status_column_value",
+        config: JSON.parse(String(v.config)),
+      };
       hooks.set(hook.id, hook);
       return data({ create_webhook: { id: hook.id, board_id: Number(hook.boardId) } });
     }
     if (query.includes("webhooks(board_id")) {
-      return data({ webhooks: [...hooks.values()].filter((h) => h.boardId === v.board).map((h) => ({ id: h.id, event: h.event, board_id: h.boardId })) });
+      return data({
+        webhooks: [...hooks.values()]
+          .filter((h) => h.boardId === v.board)
+          .map((h) => ({ id: h.id, event: h.event, board_id: h.boardId })),
+      });
     }
     if (query.includes("delete_webhook(")) {
       if (failDeletes.has(String(v.id))) return fail("Internal server error", "InternalServerError", 500);
-      return hooks.delete(String(v.id)) ? data({ delete_webhook: { id: v.id } }) : fail("Webhook not found", "ResourceNotFoundException", 404);
+      return hooks.delete(String(v.id))
+        ? data({ delete_webhook: { id: v.id } })
+        : fail("Webhook not found", "ResourceNotFoundException", 404);
     }
     return fail(`No fake for ${query}`, "InternalServerError", 500);
   }
@@ -240,7 +293,10 @@ export function fakeMonday(opts: { rejectAll?: boolean; deadGrant?: boolean; fai
     return data({ add_file_to_update: { id: String(nextAsset++) } });
   }
 
-  const graphqlCalls = () => calls.filter((c) => c.kind === "graphql").map((c) => c.body as { query: string; variables: Record<string, unknown> });
+  const graphqlCalls = () =>
+    calls
+      .filter((c) => c.kind === "graphql")
+      .map((c) => c.body as { query: string; variables: Record<string, unknown> });
   return {
     calls,
     items,
@@ -248,7 +304,10 @@ export function fakeMonday(opts: { rejectAll?: boolean; deadGrant?: boolean; fai
     failDeletes,
     state,
     /** The variables of each item made. */
-    created: () => graphqlCalls().filter((c) => c.query.includes("create_item(")).map((c) => c.variables),
+    created: () =>
+      graphqlCalls()
+        .filter((c) => c.query.includes("create_item("))
+        .map((c) => c.variables),
     /** Each change to an item's status. */
     statusChanges: () =>
       graphqlCalls()
@@ -282,7 +341,11 @@ export function sendMondayEvent(
 }
 
 /** What monday sends when an item's status changes. */
-export function statusChanged(itemId: string, label: { index: number; text: string }, over: { boardId?: string; columnId?: string } = {}) {
+export function statusChanged(
+  itemId: string,
+  label: { index: number; text: string },
+  over: { boardId?: string; columnId?: string } = {},
+) {
   return {
     event: {
       app: "monday",

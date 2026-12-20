@@ -64,13 +64,7 @@ export interface BlurMark extends MarkBase, Box {
 export type Mark = BoxMark | ArrowMark | PenMark | TextMark | BlurMark;
 
 export const DEFAULT_COLOR = "#ff4d4f";
-export const MARK_COLORS: readonly string[] = [
-  DEFAULT_COLOR,
-  "#faad14",
-  "#52c41a",
-  "#1677ff",
-  "#ffffff",
-];
+export const MARK_COLORS: readonly string[] = [DEFAULT_COLOR, "#faad14", "#52c41a", "#1677ff", "#ffffff"];
 
 export const MARK_COLOR_NAMES: Readonly<Record<string, string>> = {
   "#ff4d4f": "Red",
@@ -213,12 +207,7 @@ export function hitTest(marks: Mark[], p: Point, pad = 6): string | null {
     const m = marks[i];
     if (!m) continue;
     const b = boundsOf(m);
-    if (
-      p.x >= b.x - pad &&
-      p.x <= b.x + b.width + pad &&
-      p.y >= b.y - pad &&
-      p.y <= b.y + b.height + pad
-    ) {
+    if (p.x >= b.x - pad && p.x <= b.x + b.width + pad && p.y >= b.y - pad && p.y <= b.y + b.height + pad) {
       return m.id;
     }
   }
@@ -356,14 +345,7 @@ export function pixelateRegion(
   const src = sourceSize(source);
   const dstW = ctx.canvas.width;
   const dstH = ctx.canvas.height;
-  if (
-    src.width <= 0 ||
-    src.height <= 0 ||
-    dstW <= 0 ||
-    dstH <= 0 ||
-    viewport.width <= 0 ||
-    viewport.height <= 0
-  ) {
+  if (src.width <= 0 || src.height <= 0 || dstW <= 0 || dstH <= 0 || viewport.width <= 0 || viewport.height <= 0) {
     return;
   }
 

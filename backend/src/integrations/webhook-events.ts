@@ -112,7 +112,9 @@ export async function sendIssueStatusEvents(
     }
     const skipped = await pool(sends, CONCURRENCY, Date.now() + START_WITHIN_MS);
     if (skipped > 0) {
-      console.error(`[integrations] ${skipped} issue.status_changed webhooks were not sent: out of time after the change`);
+      console.error(
+        `[integrations] ${skipped} issue.status_changed webhooks were not sent: out of time after the change`,
+      );
     }
   } catch (err) {
     console.error("[integrations] could not send issue.status_changed webhooks:", err);
@@ -236,7 +238,9 @@ async function send(
   if (paused.has(destination.id)) return;
   const result = await sendWebhookMessage(deps, destination, connection, id, message);
   if (!result.ok) {
-    console.error(`[integrations] ${message.type} webhook ${id} for ${about} to ${connection.label} failed: ${result.error}`);
+    console.error(
+      `[integrations] ${message.type} webhook ${id} for ${about} to ${connection.label} failed: ${result.error}`,
+    );
   }
   const outcome = result.ok ? ({ ok: true } as const) : ({ ok: false, error: result.error } as const);
   if (await noteWebhookReport(deps, destination, connection, outcome, new Date())) paused.add(destination.id);

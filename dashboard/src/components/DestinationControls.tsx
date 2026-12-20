@@ -11,31 +11,73 @@ import { Select } from "./ui/select";
 export const DESTINATION_SELECT_CLASS =
   "h-10 w-full min-w-0 rounded-lg border border-interactive px-3 text-sm text-emphasis focus-ring disabled:opacity-50 data-[state=open]:ring-[3px] data-[state=open]:ring-focus";
 
-export function DestinationStatusBadge({ errorLabel, active, enabled = true }: { errorLabel?: string | null; active: boolean; enabled?: boolean }) {
+export function DestinationStatusBadge({
+  errorLabel,
+  active,
+  enabled = true,
+}: {
+  errorLabel?: string | null;
+  active: boolean;
+  enabled?: boolean;
+}) {
   if (errorLabel) return <span className="text-xs text-error">{errorLabel}</span>;
   return active ? <span className="text-xs text-default">{enabled ? "Sending" : "Paused"}</span> : null;
 }
 
 export function DisconnectButton({
-  disabled, onDisconnect, label = "Disconnect", armed = false,
+  disabled,
+  onDisconnect,
+  label = "Disconnect",
+  armed = false,
 }: {
-  disabled: boolean; onDisconnect: () => void; label?: string;
+  disabled: boolean;
+  onDisconnect: () => void;
+  label?: string;
   /** Its confirmation is open below. */
   armed?: boolean;
 }) {
   return (
-    <Button type="button" variant="ghost" size="sm" disabled={disabled} className={armed ? "bg-interactive-hover font-bold text-error hover:text-error" : "text-error hover:text-error"} onClick={onDisconnect}>
+    <Button
+      type="button"
+      variant="ghost"
+      size="sm"
+      disabled={disabled}
+      className={armed ? "bg-interactive-hover font-bold text-error hover:text-error" : "text-error hover:text-error"}
+      onClick={onDisconnect}
+    >
       {label}
     </Button>
   );
 }
 
 export function OAuthConnectionHeader({
-  icon, connections, connectionId, onSelectConnection, selectLabel, status, addLabel, showAdd = true, busy, connecting, onConnect, onDisconnect, disconnectArmed = false, wrap = true,
+  icon,
+  connections,
+  connectionId,
+  onSelectConnection,
+  selectLabel,
+  status,
+  addLabel,
+  showAdd = true,
+  busy,
+  connecting,
+  onConnect,
+  onDisconnect,
+  disconnectArmed = false,
+  wrap = true,
 }: {
-  icon: ReactNode; connections: IntegrationConnection[]; connectionId: string; onSelectConnection: (id: string) => void;
-  selectLabel: string; status?: ReactNode; addLabel: string; showAdd?: boolean; busy: boolean; connecting: boolean;
-  onConnect: () => void; onDisconnect: () => void;
+  icon: ReactNode;
+  connections: IntegrationConnection[];
+  connectionId: string;
+  onSelectConnection: (id: string) => void;
+  selectLabel: string;
+  status?: ReactNode;
+  addLabel: string;
+  showAdd?: boolean;
+  busy: boolean;
+  connecting: boolean;
+  onConnect: () => void;
+  onDisconnect: () => void;
   /** Disconnect's confirmation is open. */
   disconnectArmed?: boolean;
   /** Whether the row may wrap; GitHub's header never did. */
@@ -46,7 +88,14 @@ export function OAuthConnectionHeader({
     <div className={wrap ? "flex flex-wrap items-center gap-2" : "flex items-center gap-2"}>
       {icon}
       {connections.length > 1 ? (
-        <Select aria-label={selectLabel} value={connectionId} onValueChange={onSelectConnection} disabled={busy} className={DESTINATION_SELECT_CLASS} options={connections.map((c) => ({ value: c.id, label: c.label }))} />
+        <Select
+          aria-label={selectLabel}
+          value={connectionId}
+          onValueChange={onSelectConnection}
+          disabled={busy}
+          className={DESTINATION_SELECT_CLASS}
+          options={connections.map((c) => ({ value: c.id, label: c.label }))}
+        />
       ) : (
         <span className="text-sm text-emphasis">{connection?.label}</span>
       )}
@@ -62,12 +111,29 @@ export function OAuthConnectionHeader({
   );
 }
 
-export function TestReportLink({ sent, draftKey, prefix, linkText, suffix }: { sent: { url: string; draft: string } | null; draftKey: string; prefix: string; linkText: string; suffix: string }) {
+export function TestReportLink({
+  sent,
+  draftKey,
+  prefix,
+  linkText,
+  suffix,
+}: {
+  sent: { url: string; draft: string } | null;
+  draftKey: string;
+  prefix: string;
+  linkText: string;
+  suffix: string;
+}) {
   if (!sent || sent.draft !== draftKey) return null;
   return (
     <p className="text-xs text-default">
       {prefix}{" "}
-      <a href={sent.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-emphasis underline underline-offset-4">
+      <a
+        href={sent.url}
+        target="_blank"
+        rel="noreferrer"
+        className="inline-flex items-center gap-1 text-emphasis underline underline-offset-4"
+      >
         {linkText} <ExternalLink className="h-3 w-3" />
       </a>
       {suffix}

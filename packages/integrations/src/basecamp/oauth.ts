@@ -22,7 +22,13 @@ export const BASECAMP_LAUNCHPAD_URL = "https://launchpad.37signals.com";
 /** Launchpad's tokens last two weeks. */
 const TOKEN_LIFETIME_S = 1_209_600;
 /** Refusals that are about our app or our request, not the person's grant. */
-const OURS = new Set(["invalid_client", "unauthorized_client", "invalid_request", "unsupported_grant_type", "invalid_scope"]);
+const OURS = new Set([
+  "invalid_client",
+  "unauthorized_client",
+  "invalid_request",
+  "unsupported_grant_type",
+  "invalid_scope",
+]);
 
 export interface BasecampAppOptions {
   clientId: string;
@@ -77,7 +83,11 @@ export interface BasecampAuthorization {
  * Basecamp Classic, HEY) are left out. Throws `BasecampApiError`; a 401 is a
  * token Launchpad no longer takes.
  */
-export async function basecampAuthorization(opts: { token: string; launchpadUrl?: string; fetch?: FetchLike }): Promise<BasecampAuthorization> {
+export async function basecampAuthorization(opts: {
+  token: string;
+  launchpadUrl?: string;
+  fetch?: FetchLike;
+}): Promise<BasecampAuthorization> {
   let res;
   try {
     res = await jsonRequest({

@@ -16,7 +16,10 @@ import { seed } from "./seed.ts";
 
 const INBOX = `${FAKE_INTERCOM_URL}/a/inbox/acme1234/inbox/conversation/`;
 
-test("a report becomes an Intercom conversation, and its status syncs both ways", async ({ browser, request }, testInfo) => {
+test("a report becomes an Intercom conversation, and its status syncs both ways", async ({
+  browser,
+  request,
+}, testInfo) => {
   const { projectId, projectKey, email } = seed("seed-e2e-intercom.ts");
   const grace = await person(browser, testInfo, "Grace", email);
   const { page } = grace;
@@ -42,7 +45,9 @@ test("a report becomes an Intercom conversation, and its status syncs both ways"
     await grace.say("installs Tellfix on the Acme workspace");
     await card.getByRole("button", { name: "Connect Intercom" }).click();
     await page.getByRole("link", { name: "Authorize access" }).click();
-    await expect(card.getByText("Intercom connected. Pick a team inbox below, or leave conversations unassigned.")).toBeVisible();
+    await expect(
+      card.getByText("Intercom connected. Pick a team inbox below, or leave conversations unassigned."),
+    ).toBeVisible();
   });
 
   await test.step("pick the team inbox and save", async () => {
@@ -59,13 +64,20 @@ test("a report becomes an Intercom conversation, and its status syncs both ways"
     await grace.say("sends a test report to see where it lands");
     await card.getByRole("button", { name: "Send a test report" }).click();
     await expect(card.getByText("Test report created")).toBeVisible();
-    await expect(card.getByRole("link", { name: "see the conversation in Intercom" })).toHaveAttribute("href", new RegExp(`^${INBOX}\\d+$`));
+    await expect(card.getByRole("link", { name: "see the conversation in Intercom" })).toHaveAttribute(
+      "href",
+      new RegExp(`^${INBOX}\\d+$`),
+    );
   });
 
   let issueId = "";
   await test.step("the app sends a report", async () => {
     await grace.say("a customer reports a problem from the app, with a screenshot");
-    issueId = await sendReport(request, page, { projectKey, text: "Coupon code is ignored at checkout", site: "hooli" });
+    issueId = await sendReport(request, page, {
+      projectKey,
+      text: "Coupon code is ignored at checkout",
+      site: "hooli",
+    });
   });
 
   let conversationUrl = "";
@@ -100,7 +112,9 @@ test("a report becomes an Intercom conversation, and its status syncs both ways"
 
     await page.goto(`/projects/${projectId}/issues/${issueId}`);
     await grace.say("the report in Tellfix is resolved");
-    await expect(page.locator("ol", { hasText: "Reported" })).toContainText("Tellfix changed status from New to Resolved");
+    await expect(page.locator("ol", { hasText: "Reported" })).toContainText(
+      "Tellfix changed status from New to Resolved",
+    );
   });
 
   await test.step("reopening the report opens the conversation again", async () => {

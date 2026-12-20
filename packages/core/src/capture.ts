@@ -59,11 +59,7 @@ export interface ScreenshotSourceContext {
 /** An image of the visible viewport, from somewhere other than the DOM. */
 export type ScreenshotSource = (context: ScreenshotSourceContext) => Promise<Blob>;
 
-export function captureScale(
-  devicePixelRatio: number,
-  documentPixels: number,
-  maxScale = MAX_SCALE,
-): number {
+export function captureScale(devicePixelRatio: number, documentPixels: number, maxScale = MAX_SCALE): number {
   if (!Number.isFinite(devicePixelRatio)) return 1;
   const fit = Math.sqrt(MAX_CANVAS_PIXELS / Math.max(documentPixels, 1));
   return Math.max(1, Math.min(devicePixelRatio, maxScale, fit));
@@ -351,9 +347,7 @@ function afterPaint(): Promise<void> {
 
 /** modern-screenshot skips cross-origin sheets it can't read (e.g. Google Fonts)
  *  but fetches `@import`s, so re-declare them as imports to keep their fonts. */
-export function unreadableSheetImports(
-  sheets: Iterable<{ href: string | null; readonly cssRules: unknown }>,
-): string {
+export function unreadableSheetImports(sheets: Iterable<{ href: string | null; readonly cssRules: unknown }>): string {
   const imports: string[] = [];
   for (const sheet of sheets) {
     if (!sheet.href) continue;
@@ -562,20 +556,13 @@ export async function bakeMarks(
  * the fallback for the flows that never had one (a recording's last frame) and
  * for a capture that failed, where the plain shot is better than nothing.
  */
-export async function pickScreenshot(
-  pending: Promise<Blob> | null,
-  settled: Blob | null,
-): Promise<Blob | null> {
+export async function pickScreenshot(pending: Promise<Blob> | null, settled: Blob | null): Promise<Blob | null> {
   if (!pending) return settled;
   return (await pending.catch(() => null)) ?? settled;
 }
 
 /** Encode `canvas`, redrawn `cssWidth` wide (1x) if it comes out over budget. */
-async function encodeWithinBudget(
-  canvas: HTMLCanvasElement,
-  cssWidth: number,
-  maxBytes?: number,
-): Promise<Blob> {
+async function encodeWithinBudget(canvas: HTMLCanvasElement, cssWidth: number, maxBytes?: number): Promise<Blob> {
   const blob = await toBlob(canvas);
   if (!overBudget(blob.size, canvas.width, cssWidth, maxBytes)) return blob;
 
@@ -590,9 +577,6 @@ async function encodeWithinBudget(
 
 function toBlob(canvas: HTMLCanvasElement): Promise<Blob> {
   return new Promise((resolve, reject) => {
-    canvas.toBlob(
-      (b) => (b ? resolve(b) : reject(new Error("Screenshot encoding failed"))),
-      "image/png",
-    );
+    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("Screenshot encoding failed"))), "image/png");
   });
 }

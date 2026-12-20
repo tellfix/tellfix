@@ -52,7 +52,11 @@ import { mondayWebhookUrl } from "../integrations/monday.ts";
 import { pullStatusFromMonday } from "../integrations/monday-sync.ts";
 import { webhookKeyMatches } from "../integrations/basecamp.ts";
 import { pullStatusFromBasecamp } from "../integrations/basecamp-sync.ts";
-import { staleWebhookKey as staleWrikeWebhookKey, webhookKeyMatches as wrikeWebhookKeyMatches, wrikeWebhookSecret } from "../integrations/wrike.ts";
+import {
+  staleWebhookKey as staleWrikeWebhookKey,
+  webhookKeyMatches as wrikeWebhookKeyMatches,
+  wrikeWebhookSecret,
+} from "../integrations/wrike.ts";
 import { pullStatusFromWrike } from "../integrations/wrike-sync.ts";
 import {
   staleWebhookKey as staleTeamworkWebhookKey,
@@ -191,8 +195,7 @@ export const githubWebhook = new Hono<AppEnv>().post("/github", async (c) => {
     return c.json({ error: "Invalid JSON" }, 400);
   }
   const installationId = payload.installation?.id;
-  const uninstalled =
-    type === "installation" && payload.action === "deleted" && installationId !== undefined;
+  const uninstalled = type === "installation" && payload.action === "deleted" && installationId !== undefined;
 
   // Issue events aren't recorded: there are many (every edit and label in
   // every repository the app can see), and a close or reopen is applied as
@@ -282,7 +285,8 @@ export const slackWebhook = new Hono<AppEnv>().post("/slack", async (c) => {
   const type = payload.event.type;
   // `tokens.bot` lists the bot users whose token was revoked. A user's own
   // token being revoked (`tokens.oauth`) leaves the bot's working.
-  const removed = type === "app_uninstalled" || (type === "tokens_revoked" && (payload.event.tokens?.bot?.length ?? 0) > 0);
+  const removed =
+    type === "app_uninstalled" || (type === "tokens_revoked" && (payload.event.tokens?.bot?.length ?? 0) > 0);
 
   try {
     const result = await requireModule(c.get("store"), "integrations").applyConnectionEvent({
@@ -418,7 +422,9 @@ export const shortcutWebhook = new Hono<AppEnv>().post("/shortcut/:connectionId"
     return c.json({ error: "Invalid JSON" }, 400);
   }
   for (const storyId of shortcutStoriesMoved(payload)) {
-    const storyUrls = [creds.slug, ...creds.pastSlugs].map((slug) => shortcutStoryUrl(slug, storyId, appUrlOf(settings)));
+    const storyUrls = [creds.slug, ...creds.pastSlugs].map((slug) =>
+      shortcutStoryUrl(slug, storyId, appUrlOf(settings)),
+    );
     try {
       const moved = await pullStatusFromShortcut(deps, { connectionId: conn.id, storyUrls });
       if (moved) {
@@ -548,7 +554,9 @@ export const jiraWebhook = new Hono<AppEnv>().post("/jira", async (c) => {
   const deps = c.get("deps");
   const settings = deps.integrations.jira;
   if (!settings) {
-    console.error("[webhooks] Jira isn't set up (JIRA_CLIENT_ID, JIRA_CLIENT_SECRET, INTEGRATIONS_ENCRYPTION_KEY) - rejecting");
+    console.error(
+      "[webhooks] Jira isn't set up (JIRA_CLIENT_ID, JIRA_CLIENT_SECRET, INTEGRATIONS_ENCRYPTION_KEY) - rejecting",
+    );
     return c.json({ error: "Webhooks not configured" }, 500);
   }
   const ok = await verifyJiraWebhookJwt(c.req.header("authorization"), {
@@ -566,7 +574,8 @@ export const jiraWebhook = new Hono<AppEnv>().post("/jira", async (c) => {
     return c.json({ error: "Invalid JSON" }, 400);
   }
   const statusChanged = (payload.changelog?.items ?? []).some((i) => i.fieldId === "status" || i.field === "status");
-  if (payload.webhookEvent !== "jira:issue_updated" || !statusChanged || !payload.issue) return c.json({ received: true });
+  if (payload.webhookEvent !== "jira:issue_updated" || !statusChanged || !payload.issue)
+    return c.json({ received: true });
   try {
     const moved = await pullStatusFromJira(deps, payload.issue);
     // After the answer, as for GitHub: Jira gives up on a slow webhook.
@@ -799,7 +808,9 @@ export const asanaWebhook = new Hono<AppEnv>().post("/asana/:connectionId/:proje
   const deps = c.get("deps");
   const settings = deps.integrations.asana;
   if (!settings) {
-    console.error("[webhooks] Asana isn't set up (ASANA_CLIENT_ID, ASANA_CLIENT_SECRET, INTEGRATIONS_ENCRYPTION_KEY) - rejecting");
+    console.error(
+      "[webhooks] Asana isn't set up (ASANA_CLIENT_ID, ASANA_CLIENT_SECRET, INTEGRATIONS_ENCRYPTION_KEY) - rejecting",
+    );
     return c.json({ error: "Webhooks not configured" }, 500);
   }
   const { connectionId, projectId, key } = c.req.param();
@@ -821,7 +832,9 @@ export const asanaWebhook = new Hono<AppEnv>().post("/asana/:connectionId/:proje
   if (!target || !config?.webhook || target.connection.id !== connectionId || config.webhook.key !== key) {
     // One whose destination is still being saved is kept; any other
     // (replaced, or its destination changed or went) Asana deletes.
-    return staleWebhookKey(key, config?.webhook?.key) ? c.json({ error: "Unknown webhook" }, 410) : c.json({ received: true });
+    return staleWebhookKey(key, config?.webhook?.key)
+      ? c.json({ error: "Unknown webhook" }, 410)
+      : c.json({ received: true });
   }
   let secret: string;
   try {
@@ -916,7 +929,11 @@ export const zendeskWebhook = new Hono<AppEnv>().post("/zendesk/:connectionId/:p
   const event = zendeskTicketEvent(payload);
   if (!event) return c.json({ received: true });
   try {
-    const moved = await pullStatusFromZendesk(deps, { connection: target.connection, projectId, ticketId: event.ticketId });
+    const moved = await pullStatusFromZendesk(deps, {
+      connection: target.connection,
+      projectId,
+      ticketId: event.ticketId,
+    });
     // After the answer: Zendesk gives up on a webhook slower than 12 seconds.
     if (moved) {
       runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "zendesk"));
@@ -996,7 +1013,9 @@ export const basecampWebhook = new Hono<AppEnv>().post("/basecamp/:connectionId/
   const deps = c.get("deps");
   const settings = deps.integrations.basecamp;
   if (!settings) {
-    console.error("[webhooks] Basecamp isn't set up (BASECAMP_CLIENT_ID, BASECAMP_CLIENT_SECRET, INTEGRATIONS_ENCRYPTION_KEY) - rejecting");
+    console.error(
+      "[webhooks] Basecamp isn't set up (BASECAMP_CLIENT_ID, BASECAMP_CLIENT_SECRET, INTEGRATIONS_ENCRYPTION_KEY) - rejecting",
+    );
     return c.json({ error: "Webhooks not configured" }, 503);
   }
   const { connectionId, projectId, key } = c.req.param();
@@ -1017,7 +1036,11 @@ export const basecampWebhook = new Hono<AppEnv>().post("/basecamp/:connectionId/
   const event = basecampTodoEvent(payload);
   if (!event) return c.json({ received: true });
   try {
-    const moved = await pullStatusFromBasecamp(deps, { connectionId, destinationId: target.destination.id, todoId: event.todoId });
+    const moved = await pullStatusFromBasecamp(deps, {
+      connectionId,
+      destinationId: target.destination.id,
+      todoId: event.todoId,
+    });
     if (moved) {
       runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "basecamp"));
       runInBackground(c, sendIssueStatusEvents(deps, [moved], { type: "basecamp" }));
@@ -1052,7 +1075,9 @@ export const wrikeWebhook = new Hono<AppEnv>().post("/wrike/:connectionId/:proje
   const deps = c.get("deps");
   const settings = deps.integrations.wrike;
   if (!settings) {
-    console.error("[webhooks] Wrike isn't set up (WRIKE_CLIENT_ID, WRIKE_CLIENT_SECRET, INTEGRATIONS_ENCRYPTION_KEY) - rejecting");
+    console.error(
+      "[webhooks] Wrike isn't set up (WRIKE_CLIENT_ID, WRIKE_CLIENT_SECRET, INTEGRATIONS_ENCRYPTION_KEY) - rejecting",
+    );
     return c.json({ error: "Webhooks not configured" }, 503);
   }
   const { connectionId, projectId, key } = c.req.param();
@@ -1068,14 +1093,21 @@ export const wrikeWebhook = new Hono<AppEnv>().post("/wrike/:connectionId/:proje
     return c.json({ error: "Invalid signature" }, 401);
   }
   const integrations = requireModule(c.get("store"), "integrations");
-  const target = (await integrations.deliveryTargets(projectId, { includePaused: true })).find((t) => t.destination.provider === "wrike");
+  const target = (await integrations.deliveryTargets(projectId, { includePaused: true })).find(
+    (t) => t.destination.provider === "wrike",
+  );
   const config = target?.destination.provider === "wrike" ? target.destination.config : null;
-  const kept = !!target && !!config?.webhook && target.connection.id === connectionId && wrikeWebhookKeyMatches(key, config.webhook.keyHash);
+  const kept =
+    !!target &&
+    !!config?.webhook &&
+    target.connection.id === connectionId &&
+    wrikeWebhookKeyMatches(key, config.webhook.keyHash);
   if (challenge !== undefined) {
     // Only for a webhook one of our connections is making now, or one a
     // destination keeps (Wrike may check again when it is turned back on).
     const conn = await integrations.getConnection(connectionId);
-    if (!conn || conn.provider !== "wrike" || (staleWrikeWebhookKey(key) && !kept)) return c.json({ error: "Unknown webhook" }, 404);
+    if (!conn || conn.provider !== "wrike" || (staleWrikeWebhookKey(key) && !kept))
+      return c.json({ error: "Unknown webhook" }, 404);
     const answer = await wrikeHandshakeAnswer(challenge, secret);
     if (!answer) return c.json({ error: "Invalid challenge" }, 400);
     c.header("X-Hook-Secret", answer);
@@ -1096,7 +1128,11 @@ export const wrikeWebhook = new Hono<AppEnv>().post("/wrike/:connectionId/:proje
   const events = wrikeStatusEvents(payload).filter((e) => !e.webhookId || hooks.has(e.webhookId));
   for (const event of events) {
     try {
-      const moved = await pullStatusFromWrike(deps, { connectionId, destinationId: target.destination.id, taskId: event.taskId });
+      const moved = await pullStatusFromWrike(deps, {
+        connectionId,
+        destinationId: target.destination.id,
+        taskId: event.taskId,
+      });
       if (moved) {
         runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "wrike"));
         runInBackground(c, sendIssueStatusEvents(deps, [moved], { type: "wrike" }));
@@ -1128,7 +1164,9 @@ export const teamworkWebhook = new Hono<AppEnv>().post("/teamwork/:connectionId/
   const deps = c.get("deps");
   const settings = deps.integrations.teamwork;
   if (!settings) {
-    console.error("[webhooks] Teamwork isn't set up (TEAMWORK_CLIENT_ID, TEAMWORK_CLIENT_SECRET, INTEGRATIONS_ENCRYPTION_KEY) - rejecting");
+    console.error(
+      "[webhooks] Teamwork isn't set up (TEAMWORK_CLIENT_ID, TEAMWORK_CLIENT_SECRET, INTEGRATIONS_ENCRYPTION_KEY) - rejecting",
+    );
     return c.json({ error: "Webhooks not configured" }, 503);
   }
   const { connectionId, projectId, key } = c.req.param();
@@ -1139,9 +1177,15 @@ export const teamworkWebhook = new Hono<AppEnv>().post("/teamwork/:connectionId/
     return c.json({ error: "Invalid signature" }, 401);
   }
   const integrations = requireModule(c.get("store"), "integrations");
-  const target = (await integrations.deliveryTargets(projectId, { includePaused: true })).find((t) => t.destination.provider === "teamwork");
+  const target = (await integrations.deliveryTargets(projectId, { includePaused: true })).find(
+    (t) => t.destination.provider === "teamwork",
+  );
   const config = target?.destination.provider === "teamwork" ? target.destination.config : null;
-  const kept = !!target && !!config?.webhook && target.connection.id === connectionId && teamworkWebhookKeyMatches(key, config.webhook.keyHash);
+  const kept =
+    !!target &&
+    !!config?.webhook &&
+    target.connection.id === connectionId &&
+    teamworkWebhookKeyMatches(key, config.webhook.keyHash);
   if (!kept || !target) {
     // One whose destination is still being saved is kept; any other
     // (replaced, or its destination changed or went) Teamwork turns off.
@@ -1157,7 +1201,11 @@ export const teamworkWebhook = new Hono<AppEnv>().post("/teamwork/:connectionId/
   }
   const event = teamworkTaskEvent(payload, c.req.header("x-projects-event"));
   if (!event) return c.json({ received: true });
-  const work = pullStatusFromTeamwork(deps, { connectionId, destinationId: target.destination.id, taskId: event.taskId }).then(
+  const work = pullStatusFromTeamwork(deps, {
+    connectionId,
+    destinationId: target.destination.id,
+    taskId: event.taskId,
+  }).then(
     (moved) => {
       if (moved) {
         runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "teamwork"));
@@ -1256,7 +1304,9 @@ export const notionWebhook = new Hono<AppEnv>().post("/notion", async (c) => {
   const deps = c.get("deps");
   const settings = deps.integrations.notion;
   if (!settings) {
-    console.error("[webhooks] Notion isn't set up (NOTION_CLIENT_ID, NOTION_CLIENT_SECRET, INTEGRATIONS_ENCRYPTION_KEY) - rejecting");
+    console.error(
+      "[webhooks] Notion isn't set up (NOTION_CLIENT_ID, NOTION_CLIENT_SECRET, INTEGRATIONS_ENCRYPTION_KEY) - rejecting",
+    );
     return c.json({ error: "Webhooks not configured" }, 503);
   }
   const raw = await c.req.text();
@@ -1318,7 +1368,9 @@ export const mondayWebhook = new Hono<AppEnv>().post("/monday/:connectionId/:pro
   const deps = c.get("deps");
   const settings = deps.integrations.monday;
   if (!settings) {
-    console.error("[webhooks] monday.com isn't set up (MONDAY_CLIENT_ID, MONDAY_CLIENT_SECRET, MONDAY_SIGNING_SECRET, INTEGRATIONS_ENCRYPTION_KEY) - rejecting");
+    console.error(
+      "[webhooks] monday.com isn't set up (MONDAY_CLIENT_ID, MONDAY_CLIENT_SECRET, MONDAY_SIGNING_SECRET, INTEGRATIONS_ENCRYPTION_KEY) - rejecting",
+    );
     return c.json({ error: "Webhooks not configured" }, 503);
   }
   const { connectionId, projectId } = c.req.param();
@@ -1360,7 +1412,11 @@ export const mondayWebhook = new Hono<AppEnv>().post("/monday/:connectionId/:pro
     return c.json({ received: true });
   }
   try {
-    const moved = await pullStatusFromMonday(deps, { connectionId, destinationId: target.destination.id, itemId: event.itemId });
+    const moved = await pullStatusFromMonday(deps, {
+      connectionId,
+      destinationId: target.destination.id,
+      itemId: event.itemId,
+    });
     if (moved) {
       runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "monday"));
       runInBackground(c, sendIssueStatusEvents(deps, [moved], { type: "monday" }));

@@ -80,18 +80,15 @@ describe("GET /api/billing/subscription", () => {
     expect(body.subscription.ticketsPerPeriod).toBe(5_000);
   });
 
-  it.each(["cancelled", "on_hold", "pending"] as const)(
-    "does not grant access while %s",
-    async (status) => {
-      const me = await unpaidUser();
-      await subscribeUser(me.id, status);
-      const res = await app.request("/api/billing/subscription", {
-        headers: { cookie: await authCookie(me.id) },
-      });
-      const body = (await res.json()) as { hasAccess: boolean };
-      expect(body.hasAccess).toBe(false);
-    },
-  );
+  it.each(["cancelled", "on_hold", "pending"] as const)("does not grant access while %s", async (status) => {
+    const me = await unpaidUser();
+    await subscribeUser(me.id, status);
+    const res = await app.request("/api/billing/subscription", {
+      headers: { cookie: await authCookie(me.id) },
+    });
+    const body = (await res.json()) as { hasAccess: boolean };
+    expect(body.hasAccess).toBe(false);
+  });
 });
 
 describe("the paywall", () => {
@@ -254,7 +251,10 @@ describe("a deployment whose payments aren't set up", () => {
   // install that never set Dodo up has none.
   function unconfigured(dodo: Partial<DodoSettings>) {
     const deps = fromEnv();
-    return createApp({ ...deps, billing: { ...deps.billing!, dodo: { ...deps.billing!.dodo, ...dodo }, disabled: false } });
+    return createApp({
+      ...deps,
+      billing: { ...deps.billing!, dodo: { ...deps.billing!.dodo, ...dodo }, disabled: false },
+    });
   }
 
   it("has no paywall without a Dodo key", async () => {
@@ -270,7 +270,9 @@ describe("a deployment whose payments aren't set up", () => {
     const me = await unpaidUser("selfhost@tellfix.test");
     const deps = fromEnv();
     const selfHosted = unconfigured({ products: { ...deps.billing!.dodo.products, "business:annual": "" } });
-    const res = await selfHosted.request("/api/projects", { headers: { cookie: await authCookie(me.id, "selfhost@tellfix.test") } });
+    const res = await selfHosted.request("/api/projects", {
+      headers: { cookie: await authCookie(me.id, "selfhost@tellfix.test") },
+    });
     expect(res.status).toBe(200);
   });
 

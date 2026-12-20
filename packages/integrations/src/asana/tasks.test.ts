@@ -2,7 +2,14 @@ import { describe, expect, it, vi } from "vitest";
 
 import { fakeFetch } from "../test/fake-fetch.ts";
 import type { Ticket, TicketFile } from "../ticket.ts";
-import { asanaTasks, asanaTaskUrl, getAsanaTask, parseAsanaTaskUrl, setAsanaTaskCompleted, type AsanaTasksOptions } from "./tasks.ts";
+import {
+  asanaTasks,
+  asanaTaskUrl,
+  getAsanaTask,
+  parseAsanaTaskUrl,
+  setAsanaTaskCompleted,
+  type AsanaTasksOptions,
+} from "./tasks.ts";
 
 const ticket: Ticket = {
   id: "iss_1",
@@ -31,7 +38,10 @@ function file(name: string): TicketFile {
 }
 
 const created = { status: 201, body: { data: { gid: "3001", resource_type: "task" } } };
-const uploaded = (gid: string) => ({ status: 200, body: { data: { gid, permanent_url: `https://app.asana.com/app/asana/-/get_asset?asset_id=${gid}` } } });
+const uploaded = (gid: string) => ({
+  status: 200,
+  body: { data: { gid, permanent_url: `https://app.asana.com/app/asana/-/get_asset?asset_id=${gid}` } },
+});
 
 type Body = { data: Record<string, unknown> };
 
@@ -71,19 +81,29 @@ describe("asanaTasks", () => {
     const dest = asanaTasks({ ...base, sectionId: "s-bugs", featureSectionId: "s-ideas", fetch });
     await dest.deliver(ticket);
     await dest.deliver({ ...ticket, kind: "feature" });
-    expect(fetch.calls[1]).toMatchObject({ method: "POST", url: "https://app.asana.com/api/1.0/sections/s-bugs/addTask", body: { data: { task: "3001" } } });
+    expect(fetch.calls[1]).toMatchObject({
+      method: "POST",
+      url: "https://app.asana.com/api/1.0/sections/s-bugs/addTask",
+      body: { data: { task: "3001" } },
+    });
     expect(fetch.calls[3]!.url).toBe("https://app.asana.com/api/1.0/sections/s-ideas/addTask");
   });
 
   it("still files the task when the section won't take it", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     const fetch = fakeFetch(created, { status: 404, body: { errors: [{ message: "section: Unknown object" }] } });
-    expect(await asanaTasks({ ...base, sectionId: "gone", fetch }).deliver(ticket)).toMatchObject({ ok: true, externalId: "3001" });
+    expect(await asanaTasks({ ...base, sectionId: "gone", fetch }).deliver(ticket)).toMatchObject({
+      ok: true,
+      externalId: "3001",
+    });
     error.mockRestore();
   });
 
   it("uploads the files to the task, then shows the screenshot inline and links Asana's copies", async () => {
-    const fetch = fakeFetch(created, uploaded("4001"), uploaded("4002"), { status: 200, body: { data: { gid: "3001" } } });
+    const fetch = fakeFetch(created, uploaded("4001"), uploaded("4002"), {
+      status: 200,
+      body: { data: { gid: "3001" } },
+    });
     const result = await asanaTasks({ ...base, fetch }).deliver({
       ...ticket,
       links: { ...ticket.links, video: "https://api.tellfix.app/f/video" },
@@ -105,7 +125,12 @@ describe("asanaTasks", () => {
   });
 
   it("links the image instead when Asana won't show it inline", async () => {
-    const fetch = fakeFetch(created, uploaded("4001"), { status: 400, body: { errors: [{ message: "img" }] } }, { status: 200, body: { data: {} } });
+    const fetch = fakeFetch(
+      created,
+      uploaded("4001"),
+      { status: 400, body: { errors: [{ message: "img" }] } },
+      { status: 200, body: { data: {} } },
+    );
     await asanaTasks({ ...base, fetch }).deliver({ ...ticket, files: { screenshot: file("shot.png") } });
     const retry = (fetch.calls[3]!.body as Body).data.html_notes as string;
     expect(retry).not.toContain("<img");
@@ -127,7 +152,10 @@ describe("asanaTasks", () => {
       error: "Asana rejected the token (Not Authorized)",
     });
     const broken = fakeFetch(new Error("socket hang up"));
-    expect(await asanaTasks({ ...base, fetch: broken }).deliver(ticket)).toMatchObject({ ok: false, error: "socket hang up" });
+    expect(await asanaTasks({ ...base, fetch: broken }).deliver(ticket)).toMatchObject({
+      ok: false,
+      error: "socket hang up",
+    });
   });
 });
 

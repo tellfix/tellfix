@@ -37,7 +37,8 @@ export function mondayItems(options: MondayItemsOptions): Destination {
       try {
         const group = ticket.kind === "feature" ? (options.featureGroupId ?? options.groupId) : options.groupId;
         const status = options.status;
-        const columnValues = status?.openLabelId !== undefined ? { [status.columnId]: { index: status.openLabelId } } : undefined;
+        const columnValues =
+          status?.openLabelId !== undefined ? { [status.columnId]: { index: status.openLabelId } } : undefined;
         const files = UPLOADS.filter((k) => ticket.files?.[k]);
         const rendered = renderTicketMonday(ticket, { attached: files });
         const res = await mondayRequest({
@@ -62,7 +63,12 @@ export function mondayItems(options: MondayItemsOptions): Destination {
           const links = missing.length > 0 ? linksFor(ticket, missing) : null;
           if (links) await reply(options, id, update, links);
         } else {
-          await reply(options, id, undefined, `<p>The report is in Tellfix: <a href="${attr(ticket.links.dashboard)}">open it there</a>.</p>`);
+          await reply(
+            options,
+            id,
+            undefined,
+            `<p>The report is in Tellfix: <a href="${attr(ticket.links.dashboard)}">open it there</a>.</p>`,
+          );
         }
         return { ok: true, externalId: id, url: mondayItemUrl(options.appUrl, options.boardId, id) };
       } catch (err) {
@@ -83,7 +89,9 @@ async function addUpdate(options: MondayItemsOptions, itemId: string, body: stri
     const failed = failure(res);
     const id = isRecord(res.data?.create_update) ? idOf(res.data.create_update.id) : undefined;
     if (failed || !id) {
-      console.error(`[integrations] monday.com would not add the report to item ${itemId}: ${failed?.error ?? "no update id"}`);
+      console.error(
+        `[integrations] monday.com would not add the report to item ${itemId}: ${failed?.error ?? "no update id"}`,
+      );
       return undefined;
     }
     return id;
@@ -114,7 +122,9 @@ async function attach(
       });
       const failed = failure(res);
       if (failed || !isRecord(res.data?.add_file_to_update)) {
-        console.error(`[integrations] monday.com would not take ${key} for update ${updateId}: ${failed?.error ?? "no asset"}`);
+        console.error(
+          `[integrations] monday.com would not take ${key} for update ${updateId}: ${failed?.error ?? "no asset"}`,
+        );
         missing.push(key);
       }
     } catch (err) {
@@ -144,10 +154,16 @@ function linksFor(ticket: Ticket, keys: ReadonlyArray<keyof TicketFiles>): strin
 }
 
 /** A reply to the update (or a new update, without one). Never throws. */
-async function reply(options: MondayItemsOptions, itemId: string, parentId: string | undefined, body: string): Promise<void> {
+async function reply(
+  options: MondayItemsOptions,
+  itemId: string,
+  parentId: string | undefined,
+  body: string,
+): Promise<void> {
   try {
     const res = await mondayRequest({
-      query: "mutation ($item: ID!, $parent: ID, $body: String!) { create_update(item_id: $item, parent_id: $parent, body: $body) { id } }",
+      query:
+        "mutation ($item: ID!, $parent: ID, $body: String!) { create_update(item_id: $item, parent_id: $parent, body: $body) { id } }",
       variables: { item: itemId, ...(parentId && { parent: parentId }), body },
       ...via(options),
     });
@@ -188,11 +204,15 @@ export type MondayResult<T> = ({ ok: true } & T) | { ok: false; status?: number;
  * is empty. A 404 when the item is gone or out of reach. `status` is
  * monday's on failure.
  */
-export async function getMondayItemStatus(ref: MondayItemRef, columnId: string): Promise<MondayResult<{ labelId: number | null }>> {
+export async function getMondayItemStatus(
+  ref: MondayItemRef,
+  columnId: string,
+): Promise<MondayResult<{ labelId: number | null }>> {
   let res;
   try {
     res = await mondayRequest({
-      query: "query ($ids: [ID!], $columns: [String!]) { items(ids: $ids) { id state column_values(ids: $columns) { id ... on StatusValue { index } } } }",
+      query:
+        "query ($ids: [ID!], $columns: [String!]) { items(ids: $ids) { id state column_values(ids: $columns) { id ... on StatusValue { index } } } }",
       variables: { ids: [ref.itemId], columns: [columnId] },
       ...via(ref),
     });
@@ -211,13 +231,21 @@ export async function getMondayItemStatus(ref: MondayItemRef, columnId: string):
 }
 
 /** Sets the item's status column to a label (its id), or clears it (null). */
-export async function setMondayItemStatus(ref: MondayItemRef, columnId: string, labelId: number | null): Promise<MondayResult<object>> {
+export async function setMondayItemStatus(
+  ref: MondayItemRef,
+  columnId: string,
+  labelId: number | null,
+): Promise<MondayResult<object>> {
   let res;
   try {
     res = await mondayRequest({
       query:
         "mutation ($board: ID!, $item: ID!, $values: JSON!) { change_multiple_column_values(board_id: $board, item_id: $item, column_values: $values) { id } }",
-      variables: { board: ref.boardId, item: ref.itemId, values: JSON.stringify({ [columnId]: labelId === null ? null : { index: labelId } }) },
+      variables: {
+        board: ref.boardId,
+        item: ref.itemId,
+        values: JSON.stringify({ [columnId]: labelId === null ? null : { index: labelId } }),
+      },
       ...via(ref),
     });
   } catch (err) {

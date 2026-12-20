@@ -111,7 +111,11 @@ export function bindAngular<Options extends BoundOptions, Mode extends string>(
       provideEnvironmentInitializer(() => {
         if (!isPlatformBrowser(inject(PLATFORM_ID))) return;
         const { identity, fields, ...rest } = typeof options === "function" ? options() : options;
-        const handle = init({ ...rest, identity: read(identity) ?? undefined, fields: read(fields) } as unknown as Options);
+        const handle = init({
+          ...rest,
+          identity: read(identity) ?? undefined,
+          fields: read(fields),
+        } as unknown as Options);
         inject(DestroyRef).onDestroy(() => handle.destroy());
 
         // init() has both values already; the effects pass on what changes

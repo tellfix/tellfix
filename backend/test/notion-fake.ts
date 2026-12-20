@@ -71,7 +71,9 @@ export interface FakePage {
  * `deadGrant`: the token endpoint refuses refreshes with invalid_grant.
  * `uploadTooBig`: the workspace refuses the file, as a free plan's 5 MiB limit does.
  */
-export function fakeNotion(opts: { rejectAll?: boolean; deadGrant?: boolean; uploadTooBig?: boolean; noRefreshToken?: boolean } = {}) {
+export function fakeNotion(
+  opts: { rejectAll?: boolean; deadGrant?: boolean; uploadTooBig?: boolean; noRefreshToken?: boolean } = {},
+) {
   const calls: NotionCall[] = [];
   const pages = new Map<string, FakePage>();
   const uploads = new Map<string, { filename: string; status: string }>();
@@ -92,14 +94,20 @@ export function fakeNotion(opts: { rejectAll?: boolean; deadGrant?: boolean; upl
           ? (JSON.parse(raw) as unknown)
           : undefined;
     calls.push({ method, path: url.pathname + url.search, headers, body });
-    const reply = url.pathname === "/v1/oauth/token" ? token(method, headers, body as Record<string, string>) : api(method, url, headers, body);
+    const reply =
+      url.pathname === "/v1/oauth/token"
+        ? token(method, headers, body as Record<string, string>)
+        : api(method, url, headers, body);
     return new Response(reply.body === undefined ? null : JSON.stringify(reply.body), {
       status: reply.status,
       headers: { "content-type": "application/json" },
     });
   });
 
-  const err = (status: number, code: string, message: string): Reply => ({ status, body: { object: "error", status, code, message } });
+  const err = (status: number, code: string, message: string): Reply => ({
+    status,
+    body: { object: "error", status, code, message },
+  });
 
   function issue(): Reply {
     state.issued++;
@@ -126,14 +134,19 @@ export function fakeNotion(opts: { rejectAll?: boolean; deadGrant?: boolean; upl
   function token(method: string, headers: Record<string, string>, b: Record<string, string>): Reply {
     if (method !== "POST") return { status: 404, body: { error: "not_found" } };
     const basic = `Basic ${Buffer.from(`${testEnv.NOTION_CLIENT_ID}:${testEnv.NOTION_CLIENT_SECRET}`).toString("base64")}`;
-    if (headers.authorization !== basic) return { status: 401, body: { error: "invalid_client", error_description: "Client authentication failed." } };
+    if (headers.authorization !== basic)
+      return { status: 401, body: { error: "invalid_client", error_description: "Client authentication failed." } };
     if (b.grant_type === "authorization_code") {
-      if (b.code !== "good-code") return { status: 400, body: { error: "invalid_grant", error_description: "Invalid code." } };
+      if (b.code !== "good-code")
+        return { status: 400, body: { error: "invalid_grant", error_description: "Invalid code." } };
       return issue();
     }
     if (b.grant_type === "refresh_token") {
       if (opts.deadGrant || !state.refreshes.delete(b.refresh_token ?? "")) {
-        return { status: 400, body: { error: "invalid_grant", error_description: "Invalid code: this code has been revoked." } };
+        return {
+          status: 400,
+          body: { error: "invalid_grant", error_description: "Invalid code: this code has been revoked." },
+        };
       }
       return issue();
     }
@@ -149,7 +162,7 @@ export function fakeNotion(opts: { rejectAll?: boolean; deadGrant?: boolean; upl
       const value = page.values[p.id as string];
       let shown: unknown = value === undefined ? null : (value as Record<string, unknown>)[type];
       if ((type === "status" || type === "select") && shown && typeof shown === "object" && "id" in shown) {
-        const options = ((p[type] as { options: Array<{ id: string; name: string }> }).options ?? []);
+        const options = (p[type] as { options: Array<{ id: string; name: string }> }).options ?? [];
         shown = options.find((o) => o.id === (shown as { id: string }).id) ?? shown;
       }
       if (type === "checkbox") shown = shown === true;
@@ -178,15 +191,25 @@ export function fakeNotion(opts: { rejectAll?: boolean; deadGrant?: boolean; upl
   }
 
   function api(method: string, url: URL, headers: Record<string, string>, body: unknown): Reply {
-    if (opts.rejectAll || headers.authorization !== `Bearer ${state.access}`) return err(401, "unauthorized", "API token is invalid.");
-    if (headers["notion-version"] !== "2026-12-01") return err(400, "missing_version", "Notion-Version header failed validation.");
+    if (opts.rejectAll || headers.authorization !== `Bearer ${state.access}`)
+      return err(401, "unauthorized", "API token is invalid.");
+    if (headers["notion-version"] !== "2026-12-01")
+      return err(400, "missing_version", "Notion-Version header failed validation.");
     const p = url.pathname.replace(/^\/v1/, "");
     if (method === "POST" && p === "/search") {
       return {
         status: 200,
         body: {
           object: "list",
-          results: [{ object: "data_source", id: NO_DS, title: [{ type: "text", plain_text: "Bugs", text: { content: "Bugs" } }], in_trash: false, parent: { type: "database_id", database_id: "d1" } }],
+          results: [
+            {
+              object: "data_source",
+              id: NO_DS,
+              title: [{ type: "text", plain_text: "Bugs", text: { content: "Bugs" } }],
+              in_trash: false,
+              parent: { type: "database_id", database_id: "d1" },
+            },
+          ],
           has_more: false,
           next_cursor: null,
         },
@@ -195,25 +218,51 @@ export function fakeNotion(opts: { rejectAll?: boolean; deadGrant?: boolean; upl
     const ds = /^\/data_sources\/([^/]+)$/.exec(p);
     if (method === "GET" && ds) {
       if (ds[1] !== NO_DS) return err(404, "object_not_found", `Could not find data_source with ID: ${ds[1]}.`);
-      return { status: 200, body: { object: "data_source", id: NO_DS, title: [{ plain_text: "Bugs" }], properties: schema, in_trash: false } };
+      return {
+        status: 200,
+        body: {
+          object: "data_source",
+          id: NO_DS,
+          title: [{ plain_text: "Bugs" }],
+          properties: schema,
+          in_trash: false,
+        },
+      };
     }
     if (method === "POST" && p === "/file_uploads") {
       const b = body as { filename: string };
       const id = randomUUID();
       uploads.set(id, { filename: b.filename, status: "pending" });
-      return { status: 200, body: { object: "file_upload", id, status: "pending", upload_url: `https://api.notion.com/v1/file_uploads/${id}/send` } };
+      return {
+        status: 200,
+        body: {
+          object: "file_upload",
+          id,
+          status: "pending",
+          upload_url: `https://api.notion.com/v1/file_uploads/${id}/send`,
+        },
+      };
     }
     const send = /^\/file_uploads\/([^/]+)\/send$/.exec(p);
     if (method === "POST" && send) {
       const upload = uploads.get(send[1]!);
       if (!upload) return err(404, "object_not_found", "Could not find file upload.");
-      if (opts.uploadTooBig) return err(400, "validation_error", "The file is larger than your workspace's 5 MiB limit.");
+      if (opts.uploadTooBig)
+        return err(400, "validation_error", "The file is larger than your workspace's 5 MiB limit.");
       upload.status = "uploaded";
-      return { status: 200, body: { object: "file_upload", id: send[1], status: "uploaded", filename: (body as { file: string }).file } };
+      return {
+        status: 200,
+        body: { object: "file_upload", id: send[1], status: "uploaded", filename: (body as { file: string }).file },
+      };
     }
     if (method === "POST" && p === "/pages") {
-      const b = body as { parent: { type: string; data_source_id?: string }; properties: Record<string, unknown>; children?: unknown[] };
-      if (b.parent.type !== "data_source_id" || b.parent.data_source_id !== NO_DS) return err(400, "validation_error", "Could not find parent.");
+      const b = body as {
+        parent: { type: string; data_source_id?: string };
+        properties: Record<string, unknown>;
+        children?: unknown[];
+      };
+      if (b.parent.type !== "data_source_id" || b.parent.data_source_id !== NO_DS)
+        return err(400, "validation_error", "Could not find parent.");
       if ((b.children?.length ?? 0) > 100) return err(400, "validation_error", "body.children.length should be ≤ 100.");
       for (const child of b.children ?? []) {
         const image = (child as { image?: { type: string; file_upload?: { id: string } } }).image;
@@ -225,7 +274,10 @@ export function fakeNotion(opts: { rejectAll?: boolean; deadGrant?: boolean; upl
       const refused = write(page, b.properties);
       if (refused) return refused;
       pages.set(page.id, page);
-      return { status: 200, body: { object: "page", id: page.id, url: `https://www.notion.so/Page-${page.id.replaceAll("-", "")}` } };
+      return {
+        status: 200,
+        body: { object: "page", id: page.id, url: `https://www.notion.so/Page-${page.id.replaceAll("-", "")}` },
+      };
     }
     const children = /^\/blocks\/([^/]+)\/children$/.exec(p);
     if (method === "PATCH" && children) {
@@ -242,7 +294,10 @@ export function fakeNotion(opts: { rejectAll?: boolean; deadGrant?: boolean; upl
         const refused = write(page, (body as { properties: Record<string, unknown> }).properties);
         if (refused) return refused;
       }
-      return { status: 200, body: { object: "page", id: page.id, in_trash: page.in_trash, properties: propertiesOf(page) } };
+      return {
+        status: 200,
+        body: { object: "page", id: page.id, in_trash: page.in_trash, properties: propertiesOf(page) },
+      };
     }
     return err(400, "invalid_request_url", `No route for ${method} ${p}`);
   }
@@ -253,11 +308,18 @@ export function fakeNotion(opts: { rejectAll?: boolean; deadGrant?: boolean; upl
     schema,
     state,
     /** The body of each page made. */
-    created: () => calls.filter((c) => c.method === "POST" && c.path === "/v1/pages").map((c) => c.body as Record<string, unknown>),
+    created: () =>
+      calls.filter((c) => c.method === "POST" && c.path === "/v1/pages").map((c) => c.body as Record<string, unknown>),
     /** Each change to a page's properties. */
-    updates: () => calls.filter((c) => c.method === "PATCH" && c.path.startsWith("/v1/pages/")).map((c) => ({ path: c.path, body: c.body })),
+    updates: () =>
+      calls
+        .filter((c) => c.method === "PATCH" && c.path.startsWith("/v1/pages/"))
+        .map((c) => ({ path: c.path, body: c.body })),
     /** Each refresh the token endpoint was asked for. */
-    refreshes: () => calls.filter((c) => c.path === "/v1/oauth/token" && (c.body as { grant_type?: string }).grant_type === "refresh_token"),
+    refreshes: () =>
+      calls.filter(
+        (c) => c.path === "/v1/oauth/token" && (c.body as { grant_type?: string }).grant_type === "refresh_token",
+      ),
     /** Sets a page's status option, as someone does in Notion. */
     setStatus(pageId: string, optionId: string) {
       pages.get(pageId)!.values["st%3A"] = { status: { id: optionId } };
@@ -266,11 +328,18 @@ export function fakeNotion(opts: { rejectAll?: boolean; deadGrant?: boolean; upl
 }
 
 /** An event, signed as Notion signs it, to /webhooks/notion. */
-export function sendNotionEvent(body: object, token = testEnv.NOTION_WEBHOOK_TOKEN!, to: { request: typeof app.request } = app) {
+export function sendNotionEvent(
+  body: object,
+  token = testEnv.NOTION_WEBHOOK_TOKEN!,
+  to: { request: typeof app.request } = app,
+) {
   const raw = JSON.stringify(body);
   return to.request("/webhooks/notion", {
     method: "POST",
-    headers: { "content-type": "application/json", "x-notion-signature": `sha256=${createHmac("sha256", token).update(raw).digest("hex")}` },
+    headers: {
+      "content-type": "application/json",
+      "x-notion-signature": `sha256=${createHmac("sha256", token).update(raw).digest("hex")}`,
+    },
     body: raw,
   });
 }

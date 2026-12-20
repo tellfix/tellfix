@@ -156,7 +156,12 @@ async function liveShare(c: Context<AppEnv>, token: string) {
 async function limited(c: Context<AppEnv>, kind: keyof typeof SHARED_RATE_LIMIT): Promise<Response | null> {
   const ip = clientIp(c);
   if (ip === "unknown") return null;
-  const check = await checkRateLimit(c.get("deps").hitCounter, `shared:${kind}:${ip}`, SHARED_RATE_LIMIT[kind], new Date());
+  const check = await checkRateLimit(
+    c.get("deps").hitCounter,
+    `shared:${kind}:${ip}`,
+    SHARED_RATE_LIMIT[kind],
+    new Date(),
+  );
   if (!check.limited) return null;
   c.header("Retry-After", String(check.retryAfterSeconds));
   return c.json({ error: "Too many requests" }, 429);

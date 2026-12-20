@@ -29,7 +29,11 @@ describe("issueTitle", () => {
     ).toBe("Crash: IllegalStateException: Card token missing");
     expect(issueTitle({ text: "", metadata })).toBe("Checkout");
     expect(issueTitle({ metadata: { ...metadata, title: "" } })).toBe("app.acme.dev/checkout");
-    expect(issueTitle({ metadata: { title: "", url: "", app: { id: "dev.acme", name: "Acme", version: "1.0", build: "1" } } })).toBe("Acme");
+    expect(
+      issueTitle({
+        metadata: { title: "", url: "", app: { id: "dev.acme", name: "Acme", version: "1.0", build: "1" } },
+      }),
+    ).toBe("Acme");
     expect(issueTitle({ metadata: { title: "", url: "" } })).toBe("Untitled report");
   });
 });

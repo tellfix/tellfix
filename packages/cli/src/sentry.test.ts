@@ -8,7 +8,14 @@ const TRACE = "c".repeat(32);
 describe("sentryLinks", () => {
   it("links every id once the organization's slug is known", () => {
     expect(
-      sentryLinks({ eventId: EVENT, replayId: REPLAY, traceId: TRACE, projectId: "7", host: "o1.ingest.us.sentry.io", org: "acme" }),
+      sentryLinks({
+        eventId: EVENT,
+        replayId: REPLAY,
+        traceId: TRACE,
+        projectId: "7",
+        host: "o1.ingest.us.sentry.io",
+        org: "acme",
+      }),
     ).toEqual({
       event: `https://acme.sentry.io/issues/?query=${EVENT}&project=7`,
       replay: `https://acme.sentry.io/replays/${REPLAY}/`,

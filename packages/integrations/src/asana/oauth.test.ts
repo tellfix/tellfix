@@ -4,7 +4,11 @@ import { OAuth2Error } from "../oauth2.ts";
 import { fakeFetch } from "../test/fake-fetch.ts";
 import { ASANA_AUTHORIZE_URL, asanaApp } from "./oauth.ts";
 
-const options = { clientId: "asana-cid", clientSecret: "asana-secret", redirectUri: "https://api.tellfix.app/api/integrations/asana/callback" };
+const options = {
+  clientId: "asana-cid",
+  clientSecret: "asana-secret",
+  redirectUri: "https://api.tellfix.app/api/integrations/asana/callback",
+};
 
 describe("asanaApp", () => {
   it("sends people to Asana's authorize page with granular scopes, space-separated, and PKCE", () => {
@@ -24,7 +28,13 @@ describe("asanaApp", () => {
   it("exchanges the code at Asana's token endpoint as a form, with the verifier", async () => {
     const fetch = fakeFetch({
       status: 200,
-      body: { access_token: "at", refresh_token: "rt", expires_in: 3600, token_type: "bearer", data: { gid: "1", name: "Ada" } },
+      body: {
+        access_token: "at",
+        refresh_token: "rt",
+        expires_in: 3600,
+        token_type: "bearer",
+        data: { gid: "1", name: "Ada" },
+      },
     });
     const tokens = await asanaApp({ ...options, fetch, now: () => 0 }).exchangeCode("code", "verifier");
     expect(tokens).toEqual({ accessToken: "at", refreshToken: "rt", expiresAt: 3_600_000 });
@@ -43,14 +53,23 @@ describe("asanaApp", () => {
 
   it("keeps the refresh token when a refresh doesn't hand back a new one", async () => {
     const fetch = fakeFetch({ status: 200, body: { access_token: "at2", expires_in: 3600 } });
-    expect(await asanaApp({ ...options, fetch, now: () => 0 }).refresh("rt")).toEqual({ accessToken: "at2", refreshToken: "rt", expiresAt: 3_600_000 });
+    expect(await asanaApp({ ...options, fetch, now: () => 0 }).refresh("rt")).toEqual({
+      accessToken: "at2",
+      refreshToken: "rt",
+      expiresAt: 3_600_000,
+    });
     expect(new URLSearchParams(fetch.calls[0]!.body as string).get("grant_type")).toBe("refresh_token");
     expect(new URLSearchParams(fetch.calls[0]!.body as string).get("redirect_uri")).toBe(options.redirectUri);
   });
 
   it("says a refused refresh token is a dead grant", async () => {
-    const fetch = fakeFetch({ status: 400, body: { error: "invalid_grant", error_description: "Refresh token is invalid" } });
-    const err = await asanaApp({ ...options, fetch }).refresh("rt").catch((e: unknown) => e);
+    const fetch = fakeFetch({
+      status: 400,
+      body: { error: "invalid_grant", error_description: "Refresh token is invalid" },
+    });
+    const err = await asanaApp({ ...options, fetch })
+      .refresh("rt")
+      .catch((e: unknown) => e);
     expect(err).toBeInstanceOf(OAuth2Error);
     expect((err as OAuth2Error).rejected).toBe(true);
   });

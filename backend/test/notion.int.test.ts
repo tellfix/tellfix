@@ -76,7 +76,9 @@ describe("Notion availability", () => {
     const raw = await res.text();
     const body = JSON.parse(raw) as { notion: unknown; connections: unknown[] };
     expect(body.notion).toEqual({ available: true, webhooks: true });
-    expect(body.connections).toMatchObject([{ provider: "notion", externalId: NO_WORKSPACE.id, label: NO_WORKSPACE.name, auth: "oauth" }]);
+    expect(body.connections).toMatchObject([
+      { provider: "notion", externalId: NO_WORKSPACE.id, label: NO_WORKSPACE.name, auth: "oauth" },
+    ]);
     expect(raw).not.toContain(NO_TOKEN);
   });
 
@@ -86,7 +88,9 @@ describe("Notion availability", () => {
       ...fromEnv(),
       integrations: { ...fromEnv().integrations, notion: undefined },
     } as Parameters<typeof createApp>[0]);
-    const state = (await (await bare.request(`/api/integrations?teamId=${project.teamId}`, { headers: { cookie } })).json()) as { notion: unknown };
+    const state = (await (
+      await bare.request(`/api/integrations?teamId=${project.teamId}`, { headers: { cookie } })
+    ).json()) as { notion: unknown };
     expect(state.notion).toEqual({ available: false, webhooks: false });
     const res = await bare.request("/api/integrations/notion/install", {
       method: "POST",
@@ -124,9 +128,18 @@ describe("connecting Notion", () => {
     expect(res.headers.get("location")).toBe(`${DASHBOARD}/projects/${project.id}/settings?notion=connected`);
 
     const [conn] = await stored.connections(project.teamId);
-    expect(conn).toMatchObject({ provider: "notion", externalId: NO_WORKSPACE.id, label: NO_WORKSPACE.name, auth: "oauth", status: "active" });
+    expect(conn).toMatchObject({
+      provider: "notion",
+      externalId: NO_WORKSPACE.id,
+      label: NO_WORKSPACE.name,
+      auth: "oauth",
+      status: "active",
+    });
     expect(String(conn?.credentials)).not.toContain("no-access");
-    expect(await openStoredTokens<OAuthTokenSet>(KEY, conn!)).toMatchObject({ accessToken: "no-access-2", refreshToken: "no-refresh-2" });
+    expect(await openStoredTokens<OAuthTokenSet>(KEY, conn!)).toMatchObject({
+      accessToken: "no-access-2",
+      refreshToken: "no-refresh-2",
+    });
     expect(no.calls[0]).toMatchObject({
       method: "POST",
       path: "/v1/oauth/token",
@@ -143,7 +156,9 @@ describe("connecting Notion", () => {
     expect(res.headers.get("location")).toBe(`${DASHBOARD}/projects/${project.id}/settings?notion=connected`);
     const [conn] = await stored.connections(project.teamId);
     expect(await openStoredTokens<OAuthTokenSet>(KEY, conn!)).toEqual({ accessToken: "no-access-2" });
-    const lists = await app.request(`/api/integrations/connections/${conn!.id}/notion-data-sources`, { headers: { cookie } });
+    const lists = await app.request(`/api/integrations/connections/${conn!.id}/notion-data-sources`, {
+      headers: { cookie },
+    });
     expect(lists.status).toBe(200);
     expect(no.calls.filter((c) => c.path === "/v1/oauth/token")).toHaveLength(1);
   });
@@ -179,7 +194,11 @@ describe("connecting Notion", () => {
     const state = await stateFor(cookie, project.id);
     expect((await callback(cookie, { code: "good-code", state: `${state}x` })).status).toBe(400);
     expect((await callback(await authCookie((await makeUser()).id), { code: "good-code", state })).status).toBe(400);
-    const asana = await app.request("/api/integrations/asana/install", { method: "POST", headers: { cookie, ...JSON_HEADERS }, body: JSON.stringify({ projectId: project.id }) });
+    const asana = await app.request("/api/integrations/asana/install", {
+      method: "POST",
+      headers: { cookie, ...JSON_HEADERS },
+      body: JSON.stringify({ projectId: project.id }),
+    });
     const asanaState = new URL(((await asana.json()) as { url: string }).url).searchParams.get("state")!;
     expect((await callback(cookie, { code: "good-code", state: asanaState })).status).toBe(400);
   });
@@ -191,11 +210,16 @@ describe("refreshing Notion tokens", () => {
     no.state.access = "no-access-0";
     const { me, headers } = await setup();
     const conn = await makeNotionConnection(me.id, { accessToken: "no-access-0", expiresAt: Date.now() - 1000 });
-    expect((await app.request(`/api/integrations/connections/${conn.id}/notion-data-sources`, { headers })).status).toBe(200);
+    expect(
+      (await app.request(`/api/integrations/connections/${conn.id}/notion-data-sources`, { headers })).status,
+    ).toBe(200);
     expect(no.refreshes()).toHaveLength(1);
     expect(no.refreshes()[0]?.body).toEqual({ grant_type: "refresh_token", refresh_token: "no-refresh-1" });
     const now = (await getStore().integrations.getConnection(conn.id))!;
-    expect(await openStoredTokens<OAuthTokenSet>(KEY, now)).toMatchObject({ accessToken: "no-access-2", refreshToken: "no-refresh-2" });
+    expect(await openStoredTokens<OAuthTokenSet>(KEY, now)).toMatchObject({
+      accessToken: "no-access-2",
+      refreshToken: "no-refresh-2",
+    });
 
     await app.request(`/api/integrations/connections/${conn.id}/notion-data-sources`, { headers });
     expect(no.refreshes()).toHaveLength(1);
@@ -223,7 +247,10 @@ describe("Notion pickers", () => {
       return res.json();
     };
     expect(await get("notion-data-sources")).toEqual([{ id: NO_DS, name: "Bugs" }]);
-    const schema = (await get(`notion-data-sources/${NO_DS}`)) as { name: string; properties: Array<{ name: string; type: string }> };
+    const schema = (await get(`notion-data-sources/${NO_DS}`)) as {
+      name: string;
+      properties: Array<{ name: string; type: string }>;
+    };
     expect(schema.name).toBe("Bugs");
     expect(schema.properties.map((p) => `${p.name}:${p.type}`)).toEqual([
       "Name:title",
@@ -233,7 +260,9 @@ describe("Notion pickers", () => {
       "Fixed:checkbox",
       "Notes:rich_text",
     ]);
-    expect(schema.properties[1]).toMatchObject({ options: [{ id: "o-new", group: "To-do" }, { id: "o-doing" }, { id: "o-done", group: "Complete" }] });
+    expect(schema.properties[1]).toMatchObject({
+      options: [{ id: "o-new", group: "To-do" }, { id: "o-doing" }, { id: "o-done", group: "Complete" }],
+    });
   });
 
   it("404s a data source id that could step out of its API path, without calling Notion", async () => {
@@ -253,7 +282,13 @@ describe("Notion pickers", () => {
     const conn = await makeNotionConnection(me.id);
     const member = await makeUser();
     await addMember(project.teamId, member.id, "member");
-    expect((await app.request(`/api/integrations/connections/${conn.id}/notion-data-sources`, { headers: { cookie: await authCookie(member.id) } })).status).toBe(403);
+    expect(
+      (
+        await app.request(`/api/integrations/connections/${conn.id}/notion-data-sources`, {
+          headers: { cookie: await authCookie(member.id) },
+        })
+      ).status,
+    ).toBe(403);
     const res = await app.request(`/api/integrations/connections/${conn.id}/notion-data-sources`, { headers });
     expect(res.status).toBe(409);
     expect((await getStore().integrations.getConnection(conn.id))?.status).toBe("needs_reauth");
@@ -287,7 +322,11 @@ describe("saving a Notion destination", () => {
       workspace: NO_WORKSPACE,
       dataSource: { id: NO_DS, name: "Bugs" },
       title: { id: "title", name: "Name", type: "title" },
-      status: { property: { id: "st%3A", name: "Status", type: "status" }, done: { id: "o-done", name: "Done" }, open: { id: "o-new", name: "Not started" } },
+      status: {
+        property: { id: "st%3A", name: "Status", type: "status" },
+        done: { id: "o-done", name: "Done" },
+        open: { id: "o-new", name: "Not started" },
+      },
       kind: { id: "kd", name: "Kind", type: "select" },
       importance: { id: "im", name: "Importance", type: "multi_select" },
     });
@@ -297,8 +336,16 @@ describe("saving a Notion destination", () => {
     fakeNotion();
     const { me, project, headers } = await setup();
     const conn = await makeNotionConnection(me.id);
-    const box = await put(headers, project.id, conn.id, { dataSourceId: NO_DS, titlePropertyId: "title", status: { propertyId: "fx" }, syncStatus: false });
-    expect(((await box.json()) as { config: unknown }).config).toMatchObject({ status: { property: { type: "checkbox", name: "Fixed" } }, syncStatus: false });
+    const box = await put(headers, project.id, conn.id, {
+      dataSourceId: NO_DS,
+      titlePropertyId: "title",
+      status: { propertyId: "fx" },
+      syncStatus: false,
+    });
+    expect(((await box.json()) as { config: unknown }).config).toMatchObject({
+      status: { property: { type: "checkbox", name: "Fixed" } },
+      syncStatus: false,
+    });
     const none = await put(headers, project.id, conn.id, { dataSourceId: NO_DS, titlePropertyId: "title" });
     expect(((await none.json()) as { config: Record<string, unknown> }).config.status).toBeUndefined();
   });
@@ -312,11 +359,19 @@ describe("saving a Notion destination", () => {
       expect(res.status).toBe(422);
       return ((await res.json()) as { error: string }).error;
     };
-    expect(await refused({ dataSourceId: "99999999-2222-4333-8444-555555555555" })).toContain("can't reach that database");
+    expect(await refused({ dataSourceId: "99999999-2222-4333-8444-555555555555" })).toContain(
+      "can't reach that database",
+    );
     expect(await refused({ titlePropertyId: "kd" })).toContain("title property");
-    expect(await refused({ status: { propertyId: "st%3A", doneOptionId: "o-done" } })).toContain("which a new page starts with");
-    expect(await refused({ status: { propertyId: "st%3A", doneOptionId: "o-gone", openOptionId: "o-new" } })).toContain("isn't one of Status's");
-    expect(await refused({ status: { propertyId: "st%3A", doneOptionId: "o-new", openOptionId: "o-new" } })).toContain("different value");
+    expect(await refused({ status: { propertyId: "st%3A", doneOptionId: "o-done" } })).toContain(
+      "which a new page starts with",
+    );
+    expect(await refused({ status: { propertyId: "st%3A", doneOptionId: "o-gone", openOptionId: "o-new" } })).toContain(
+      "isn't one of Status's",
+    );
+    expect(await refused({ status: { propertyId: "st%3A", doneOptionId: "o-new", openOptionId: "o-new" } })).toContain(
+      "different value",
+    );
     expect(await refused({ status: { propertyId: "nt" } })).toContain("isn't a status, select or checkbox");
     expect(await refused({ kindPropertyId: "fx" })).toContain("isn't a select or multi-select");
     expect(await refused({ importancePropertyId: "kd" })).toContain("one thing only");
@@ -371,7 +426,12 @@ describe("delivering to Notion", () => {
 
     const [delivery] = await settled(id);
     const page = [...no.pages.values()][0]!;
-    expect(delivery).toMatchObject({ status: "sent", provider: "notion", externalId: page.id, externalUrl: `https://www.notion.so/${page.id.replaceAll("-", "")}` });
+    expect(delivery).toMatchObject({
+      status: "sent",
+      provider: "notion",
+      externalId: page.id,
+      externalUrl: `https://www.notion.so/${page.id.replaceAll("-", "")}`,
+    });
     expect(no.created()[0]).toMatchObject({
       parent: { type: "data_source_id", data_source_id: NO_DS },
       properties: {
@@ -404,7 +464,10 @@ describe("delivering to Notion", () => {
     await makeNotionDestination(project.id, conn);
     delete no.schema.Kind;
     const [delivery] = await deliverIssue(testDeps, (await makeIssue(project.id, { screenshotKey: null })).id);
-    expect(delivery).toMatchObject({ status: "failed", error: 'The Notion property "Kind" was deleted. Map it again in Settings.' });
+    expect(delivery).toMatchObject({
+      status: "failed",
+      error: 'The Notion property "Kind" was deleted. Map it again in Settings.',
+    });
     expect((await getStore().integrations.getConnection(conn.id))?.status).toBe("active");
   });
 
@@ -425,7 +488,10 @@ describe("delivering to Notion", () => {
     const conn = await makeNotionConnection(me.id);
     await makeNotionDestination(project.id, conn);
     const [failed] = await deliverIssue(testDeps, (await makeIssue(project.id, { screenshotKey: null })).id);
-    expect(failed).toMatchObject({ status: "failed", error: "Notion rejected the token. Connect Notion again in Settings." });
+    expect(failed).toMatchObject({
+      status: "failed",
+      error: "Notion rejected the token. Connect Notion again in Settings.",
+    });
     expect((await getStore().integrations.getConnection(conn.id))?.status).toBe("needs_reauth");
     const before = no.calls.length;
     await deliverIssue(testDeps, (await makeIssue(project.id, { screenshotKey: null })).id);
@@ -450,7 +516,10 @@ describe("delivering to Notion", () => {
     const res = await app.request(`/api/projects/${project.id}/destinations/notion/test`, { method: "POST", headers });
     expect(res.status).toBe(200);
     const page = [...no.pages.values()][0]!;
-    expect(await res.json()).toEqual({ externalId: page.id, url: `https://www.notion.so/${page.id.replaceAll("-", "")}` });
+    expect(await res.json()).toEqual({
+      externalId: page.id,
+      url: `https://www.notion.so/${page.id.replaceAll("-", "")}`,
+    });
   });
 });
 
@@ -474,17 +543,25 @@ async function statusOf(issueId: string) {
 }
 
 function triage(issueId: string, cookie: string, body: unknown) {
-  return app.request(`/api/issues/${issueId}`, { method: "PATCH", headers: { cookie, ...JSON_HEADERS }, body: JSON.stringify(body) });
+  return app.request(`/api/issues/${issueId}`, {
+    method: "PATCH",
+    headers: { cookie, ...JSON_HEADERS },
+    body: JSON.stringify(body),
+  });
 }
 
-const pushToNotion = (before: IssueStatus, issue: Parameters<typeof pushStatus>[3]) => pushStatus(testDeps, notionSync, before, issue);
+const pushToNotion = (before: IssueStatus, issue: Parameters<typeof pushStatus>[3]) =>
+  pushStatus(testDeps, notionSync, before, issue);
 
 describe("Tellfix to Notion", () => {
   it("sets the done option when the report is resolved, and the open one when it is reopened", async () => {
     const { no, issue, page, cookie } = await filed();
     expect((await triage(issue.id, cookie, { status: "resolved" })).status).toBe(200);
     await vi.waitFor(() => expect(no.updates()).toHaveLength(1));
-    expect(no.updates()[0]).toEqual({ path: `/v1/pages/${page.id}`, body: { properties: { "st%3A": { status: { id: "o-done" } } } } });
+    expect(no.updates()[0]).toEqual({
+      path: `/v1/pages/${page.id}`,
+      body: { properties: { "st%3A": { status: { id: "o-done" } } } },
+    });
 
     expect((await triage(issue.id, cookie, { status: "open" })).status).toBe(200);
     await vi.waitFor(() => expect(no.updates()).toHaveLength(2));
@@ -543,7 +620,11 @@ describe("Notion to Tellfix", () => {
       integrations: { ...env.integrations, notion: { ...env.integrations?.notion, webhookToken: undefined } },
     } as Parameters<typeof createApp>[0]);
     const verify = (to: typeof app) =>
-      to.request("/webhooks/notion", { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ verification_token: "secret_new-one" }) });
+      to.request("/webhooks/notion", {
+        method: "POST",
+        headers: JSON_HEADERS,
+        body: JSON.stringify({ verification_token: "secret_new-one" }),
+      });
     const res = await verify(unset);
     expect(res.status).toBe(200);
     expect(log).toHaveBeenCalledWith(expect.stringContaining("secret_new-one"));
@@ -561,7 +642,9 @@ describe("Notion to Tellfix", () => {
       ...env,
       integrations: { ...env.integrations, notion: { ...env.integrations?.notion, webhookToken: undefined } },
     } as Parameters<typeof createApp>[0]);
-    const state = (await (await unset.request(`/api/integrations?teamId=${project.teamId}`, { headers: { cookie } })).json()) as { notion: unknown };
+    const state = (await (
+      await unset.request(`/api/integrations?teamId=${project.teamId}`, { headers: { cookie } })
+    ).json()) as { notion: unknown };
     expect(state.notion).toEqual({ available: true, webhooks: false });
   });
 
@@ -622,7 +705,9 @@ describe("Notion to Tellfix", () => {
     await sendNotionEvent(propertiesUpdated(page.id));
     expect(await statusOf(issue.id)).toBe("resolved");
     expect((await triage(issue.id, cookie, { status: "open" })).status).toBe(200);
-    await vi.waitFor(() => expect(no.updates().at(-1)?.body).toEqual({ properties: { "st%3A": { status: { id: "o-new" } } } }));
+    await vi.waitFor(() =>
+      expect(no.updates().at(-1)?.body).toEqual({ properties: { "st%3A": { status: { id: "o-new" } } } }),
+    );
   });
 
   it("resolves the report when its page is set to done, and reopens it when it is moved off", async () => {
@@ -631,7 +716,9 @@ describe("Notion to Tellfix", () => {
     const res = await sendNotionEvent(propertiesUpdated(page.id.replaceAll("-", "")));
     expect(await res.json()).toEqual({ received: true });
     expect(await statusOf(issue.id)).toBe("resolved");
-    expect(await getStore().triage.listEvents(issue.id)).toMatchObject([{ kind: "status", from: "new", to: "resolved", actorId: null }]);
+    expect(await getStore().triage.listEvents(issue.id)).toMatchObject([
+      { kind: "status", from: "new", to: "resolved", actorId: null },
+    ]);
 
     no.setStatus(page.id, "o-doing");
     await sendNotionEvent(propertiesUpdated(page.id));
@@ -658,7 +745,11 @@ describe("Notion to Tellfix", () => {
     const { no, issue, page } = await filed();
     no.setStatus(page.id, "o-done");
     expect((await sendNotionEvent(propertiesUpdated(page.id), "secret_wrong")).status).toBe(400);
-    const unsigned = await app.request("/webhooks/notion", { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(propertiesUpdated(page.id)) });
+    const unsigned = await app.request("/webhooks/notion", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify(propertiesUpdated(page.id)),
+    });
     expect(unsigned.status).toBe(400);
     expect(await statusOf(issue.id)).toBe("new");
   });
@@ -668,7 +759,9 @@ describe("Notion to Tellfix", () => {
     no.setStatus(page.id, "o-done");
     expect((await sendNotionEvent({ ...propertiesUpdated(page.id), type: "page.content_updated" })).status).toBe(200);
     expect((await sendNotionEvent(propertiesUpdated("22222222-2222-4222-8222-222222222222"))).status).toBe(200);
-    expect((await sendNotionEvent(propertiesUpdated(page.id, "99999999-0000-4000-8000-000000000000"))).status).toBe(200);
+    expect((await sendNotionEvent(propertiesUpdated(page.id, "99999999-0000-4000-8000-000000000000"))).status).toBe(
+      200,
+    );
     expect(await statusOf(issue.id)).toBe("new");
 
     vi.unstubAllGlobals();

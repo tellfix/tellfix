@@ -49,9 +49,7 @@ describe("PreviewCapturePanel", () => {
     roots.push(root);
 
     act(() => {
-      root.render(
-        <PreviewCapturePanel projectId="p1" projectName="Acme Store" onSampleCreated={onSampleCreated} />,
-      );
+      root.render(<PreviewCapturePanel projectId="p1" projectName="Acme Store" onSampleCreated={onSampleCreated} />);
     });
 
     const previewBtn = [...host.querySelectorAll("button")].find((b) => b.textContent === "Try widget preview");
@@ -114,9 +112,7 @@ describe("PreviewCapturePanel", () => {
     roots.push(root);
 
     act(() => {
-      root.render(
-        <PreviewCapturePanel projectId="p1" projectName="Acme Store" onSampleCreated={onSampleCreated} />,
-      );
+      root.render(<PreviewCapturePanel projectId="p1" projectName="Acme Store" onSampleCreated={onSampleCreated} />);
     });
 
     const sampleBtn = [...host.querySelectorAll("button")].find((b) => b.textContent === "Send sample report");

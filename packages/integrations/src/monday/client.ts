@@ -73,11 +73,19 @@ export async function mondayUpload(
 ): Promise<MondayResponse> {
   const form = new FormData();
   form.append("query", req.query);
-  form.append("variables[file]", new Blob([req.file.bytes as Uint8Array<ArrayBuffer>], { type: req.file.contentType }), req.file.name);
+  form.append(
+    "variables[file]",
+    new Blob([req.file.bytes as Uint8Array<ArrayBuffer>], { type: req.file.contentType }),
+    req.file.name,
+  );
   return send(`${req.apiUrl ?? MONDAY_API_URL}/file`, { ...req, timeoutMs: req.timeoutMs ?? UPLOAD_TIMEOUT_MS }, form);
 }
 
-async function send(url: string, req: Omit<MondayRequest, "query">, body: { query: string; variables: Record<string, unknown> } | FormData): Promise<MondayResponse> {
+async function send(
+  url: string,
+  req: Omit<MondayRequest, "query">,
+  body: { query: string; variables: Record<string, unknown> } | FormData,
+): Promise<MondayResponse> {
   const res = await jsonRequest({
     method: "POST",
     url,
@@ -86,7 +94,11 @@ async function send(url: string, req: Omit<MondayRequest, "query">, body: { quer
     timeoutMs: req.timeoutMs,
     fetch: req.fetch,
   });
-  return { status: res.status, data: isRecord(res.body) && isRecord(res.body.data) ? res.body.data : null, errors: errorsOf(res.body) };
+  return {
+    status: res.status,
+    data: isRecord(res.body) && isRecord(res.body.data) ? res.body.data : null,
+    errors: errorsOf(res.body),
+  };
 }
 
 /** The errors monday sent, in GraphQL's shape or its older `error_message`. */
@@ -145,7 +157,8 @@ function statusOfCode(code: string | undefined): number {
 /** monday's own message when it gives one. A revoked or expired token is a 401. */
 export function mondayErrorMessage(status: number, error?: MondayError): string {
   const own = error?.message.trim();
-  if (status === 401) return own && own.length <= 300 ? `Monday.com rejected the token (${own})` : "Monday.com rejected the token";
+  if (status === 401)
+    return own && own.length <= 300 ? `Monday.com rejected the token (${own})` : "Monday.com rejected the token";
   if (own && own.length <= 300) return own;
   if (status === 403) return "The connected monday.com user can't do this";
   if (status === 404) return "Not found on monday.com";

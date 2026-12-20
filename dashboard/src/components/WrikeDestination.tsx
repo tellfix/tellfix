@@ -139,7 +139,13 @@ function ConnectionForm({
           setConfirmAction(null);
         }}
         selectLabel="Wrike sign-in"
-        status={<DestinationStatusBadge errorLabel={rejected ? "Needs reconnecting" : null} active={Boolean(saved)} enabled={saved?.enabled} />}
+        status={
+          <DestinationStatusBadge
+            errorLabel={rejected ? "Needs reconnecting" : null}
+            active={Boolean(saved)}
+            enabled={saved?.enabled}
+          />
+        }
         addLabel="Add account"
         showAdd={false}
         busy={busy}
@@ -178,8 +184,8 @@ function ConnectionForm({
         {rejected ? (
           <div className="space-y-3">
             <p className="text-sm text-error">
-              Wrike no longer accepts Tellfix for {connection.label}: its access was revoked or has lapsed. Reports aren't
-              being sent. Connect Wrike again; the space and folders you picked stay as they are.
+              Wrike no longer accepts Tellfix for {connection.label}: its access was revoked or has lapsed. Reports
+              aren't being sent. Connect Wrike again; the space and folders you picked stay as they are.
             </p>
             <div className="flex justify-end">
               <Button type="button" variant="outline" size="sm" disabled={busy || connecting} onClick={onConnect}>
@@ -239,7 +245,9 @@ function TaskSettings({
   const [spaceId, setSpaceId] = useState(saved?.space.id ?? "");
   const [folderId, setFolderId] = useState(saved?.folder.id ?? "");
   // Null until someone picks: then the saved one, else a folder for feature requests.
-  const [featureFolderId, setFeatureFolderId] = useState<string | null>(saved ? (saved.featureFolder?.id ?? SAME_FOLDER) : null);
+  const [featureFolderId, setFeatureFolderId] = useState<string | null>(
+    saved ? (saved.featureFolder?.id ?? SAME_FOLDER) : null,
+  );
   const [syncStatus, setSyncStatus] = useState(syncsStatus(saved));
   const { busy, error, run } = useDestinationAction({ pending, setPending });
   // The test report, with the form as it stood when sent: once the form is
@@ -249,8 +257,15 @@ function TaskSettings({
   const spaces = usePick(useCallback(() => api.wrikeSpaces(conn), [conn]));
   // The space picked, while the sign-in still reaches it; only one space:
   // nothing to choose.
-  const space = spaces.data?.some((s) => s.id === spaceId) ? spaceId : spaces.data?.length === 1 ? (spaces.data[0]?.id ?? "") : "";
-  const folders = usePick(useCallback(() => api.wrikeFolders(conn, space), [conn, space]), !!space);
+  const space = spaces.data?.some((s) => s.id === spaceId)
+    ? spaceId
+    : spaces.data?.length === 1
+      ? (spaces.data[0]?.id ?? "")
+      : "";
+  const folders = usePick(
+    useCallback(() => api.wrikeFolders(conn, space), [conn, space]),
+    !!space,
+  );
 
   // Wrike turned the token down just now: the card has more to say about
   // that than these lists do.
@@ -292,7 +307,8 @@ function TaskSettings({
 
   if (spaces.error) return <p className="text-xs text-error">{spaces.error}</p>;
   if (!spaces.data) return <Loading />;
-  if (spaces.data.length === 0) return <p className="text-sm text-muted">This Wrike user can't reach any space. Join one in Wrike first.</p>;
+  if (spaces.data.length === 0)
+    return <p className="text-sm text-muted">This Wrike user can't reach any space. Join one in Wrike first.</p>;
 
   const folderOptions = options.map((f) => ({ value: f.id, label: wrikeFolderLabel(f) }));
   return (
@@ -327,7 +343,13 @@ function TaskSettings({
             value={folder}
             disabled={busy || !folders.data}
             className={selectClass}
-            placeholder={space ? (folders.data?.length === 0 ? "Add a folder or project in Wrike first" : "Choose a folder or project…") : "Pick a space first"}
+            placeholder={
+              space
+                ? folders.data?.length === 0
+                  ? "Add a folder or project in Wrike first"
+                  : "Choose a folder or project…"
+                : "Pick a space first"
+            }
             options={folderOptions}
             onValueChange={setFolderId}
           />
@@ -404,7 +426,13 @@ function TaskSettings({
         </div>
       )}
       {(error ?? loadError) && <p className="text-xs text-error">{error ?? loadError}</p>}
-      <TestReportLink sent={sent} draftKey={draftKey} prefix="Test report created:" linkText="see the task in Wrike" suffix=". It's safe to delete." />
+      <TestReportLink
+        sent={sent}
+        draftKey={draftKey}
+        prefix="Test report created:"
+        linkText="see the task in Wrike"
+        suffix=". It's safe to delete."
+      />
     </form>
   );
 }

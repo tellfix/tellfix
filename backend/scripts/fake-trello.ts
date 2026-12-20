@@ -137,10 +137,21 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   if (method === "GET" && p === "/1/members/me") return send(res, 200, MEMBER);
   if (method === "GET" && p === "/1/members/me/boards") return send(res, 200, [{ ...BOARD, closed: false }]);
   if (method === "GET" && p === `/1/boards/${BOARD.id}`) return send(res, 200, { ...BOARD, closed: false });
-  if (method === "GET" && p === `/1/boards/${BOARD.id}/lists`) return send(res, 200, LISTS.map((l) => ({ ...l, closed: false, idBoard: BOARD.id })));
-  if (method === "GET" && p === `/1/boards/${BOARD.id}/labels`) return send(res, 200, LABELS.map((l) => ({ ...l, idBoard: BOARD.id })));
+  if (method === "GET" && p === `/1/boards/${BOARD.id}/lists`)
+    return send(
+      res,
+      200,
+      LISTS.map((l) => ({ ...l, closed: false, idBoard: BOARD.id })),
+    );
+  if (method === "GET" && p === `/1/boards/${BOARD.id}/labels`)
+    return send(
+      res,
+      200,
+      LABELS.map((l) => ({ ...l, idBoard: BOARD.id })),
+    );
   if (method === "GET" && p.startsWith("/1/boards/")) return text(res, 404, "The requested resource was not found.");
-  if (method === "POST" && p === "/1/cards") return create(res, JSON.parse((await body(req)).toString("utf8")) as Record<string, unknown>);
+  if (method === "POST" && p === "/1/cards")
+    return create(res, JSON.parse((await body(req)).toString("utf8")) as Record<string, unknown>);
   const attach = /^\/1\/cards\/(\w+)\/attachments$/.exec(p);
   if (method === "POST" && attach) return upload(req, res, attach[1] ?? "");
   const one = /^\/1\/cards\/(\w+)$/.exec(p);
@@ -149,15 +160,23 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     if (!card) return text(res, 404, "The requested resource was not found.");
     if (method === "PUT") {
       const b = JSON.parse((await body(req)).toString("utf8")) as { desc?: string; idList?: string; closed?: boolean };
-      if (b.idList !== undefined && !LISTS.some((l) => l.id === b.idList)) return text(res, 400, "invalid value for idList");
+      if (b.idList !== undefined && !LISTS.some((l) => l.id === b.idList))
+        return text(res, 400, "invalid value for idList");
       if (typeof b.desc === "string") card.desc = b.desc;
       // A change made through the API is told to the webhooks too, as Trello does.
-      await change(card, { ...(b.idList !== undefined && { idList: b.idList }), ...(b.closed !== undefined && { closed: b.closed }) });
+      await change(card, {
+        ...(b.idList !== undefined && { idList: b.idList }),
+        ...(b.closed !== undefined && { closed: b.closed }),
+      });
     }
     return send(res, 200, cardBody(card));
   }
   if (method === "POST" && p === "/1/webhooks") {
-    const b = JSON.parse((await body(req)).toString("utf8")) as { callbackURL?: string; idModel?: string; description?: string };
+    const b = JSON.parse((await body(req)).toString("utf8")) as {
+      callbackURL?: string;
+      idModel?: string;
+      description?: string;
+    };
     if (!b.callbackURL || !b.idModel || !find(b.idModel)) return text(res, 400, "invalid value for idModel");
     // Trello's check: a HEAD to the callback, which must answer 200.
     let status = 0;
@@ -167,12 +186,18 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       // Unreachable.
     }
     if (status !== 200) return text(res, 400, `URL (${b.callbackURL}) did not return 200 status code, got ${status}`);
-    const hook: Hook = { id: randomBytes(12).toString("hex"), idModel: b.idModel, callbackURL: b.callbackURL, description: b.description ?? "" };
+    const hook: Hook = {
+      id: randomBytes(12).toString("hex"),
+      idModel: b.idModel,
+      callbackURL: b.callbackURL,
+      description: b.description ?? "",
+    };
     hooks.set(hook.id, hook);
     return send(res, 200, { ...hook, active: true, consecutiveFailures: 0 });
   }
   const hook = /^\/1\/webhooks\/(\w+)$/.exec(p);
-  if (hook && method === "DELETE") return hooks.delete(hook[1] ?? "") ? send(res, 200, {}) : text(res, 404, "webhook not found");
+  if (hook && method === "DELETE")
+    return hooks.delete(hook[1] ?? "") ? send(res, 200, {}) : text(res, 404, "webhook not found");
   return text(res, 404, `No route for ${method} ${p}`);
 }
 
@@ -186,7 +211,9 @@ async function token(req: IncomingMessage, res: ServerResponse) {
   if (b.grant_type === "authorization_code") {
     const asked = codes.get(b.code ?? "");
     codes.delete(b.code ?? "");
-    const challenge = createHash("sha256").update(b.code_verifier ?? "").digest("base64url");
+    const challenge = createHash("sha256")
+      .update(b.code_verifier ?? "")
+      .digest("base64url");
     if (!asked || asked.challenge !== challenge || asked.redirectUri !== b.redirect_uri) {
       return send(res, 403, { error: "invalid_grant", error_description: "Invalid authorization code" });
     }
@@ -219,7 +246,8 @@ function find(idOrShortLink: string): Card | undefined {
 }
 
 function create(res: ServerResponse, b: Record<string, unknown>) {
-  if (typeof b.idList !== "string" || !LISTS.some((l) => l.id === b.idList)) return text(res, 400, "invalid value for idList");
+  if (typeof b.idList !== "string" || !LISTS.some((l) => l.id === b.idList))
+    return text(res, 400, "invalid value for idList");
   const card: Card = {
     id: randomBytes(12).toString("hex"),
     shortLink: randomBytes(6).toString("base64url").replace(/[-_]/g, "x").slice(0, 8),
@@ -248,11 +276,25 @@ async function upload(req: IncomingMessage, res: ServerResponse, cardId: string)
   if (!value || typeof value === "string") return text(res, 400, "invalid value for file");
   const id = nextFile++;
   const name = String(form.get("name") ?? value.name);
-  const stored: StoredFile = { id, name, contentType: String(form.get("mimeType") ?? (value.type || "application/octet-stream")), bytes: Buffer.from(await value.arrayBuffer()) };
+  const stored: StoredFile = {
+    id,
+    name,
+    contentType: String(form.get("mimeType") ?? (value.type || "application/octet-stream")),
+    bytes: Buffer.from(await value.arrayBuffer()),
+  };
   files.set(id, stored);
   card.attachments.push(id);
   if (form.get("setCover") === "true") card.cover = id;
-  return send(res, 200, [{ id: String(id), name, url: fileUrl(stored), bytes: stored.bytes.length, mimeType: stored.contentType, isUpload: true }]);
+  return send(res, 200, [
+    {
+      id: String(id),
+      name,
+      url: fileUrl(stored),
+      bytes: stored.bytes.length,
+      mimeType: stored.contentType,
+      isUpload: true,
+    },
+  ]);
 }
 
 /** Changes a card and tells its webhooks, signed as Trello signs: base64
@@ -278,14 +320,35 @@ async function change(card: Card, to: { idList?: string; closed?: boolean }) {
     idMemberCreator: MEMBER.id,
     type: "updateCard",
     date: new Date().toISOString(),
-    data: { ...data, card: { id: card.id, name: card.name, idShort: cards.length - cards.indexOf(card), shortLink: card.shortLink, idList: card.idList, closed: card.closed }, old },
+    data: {
+      ...data,
+      card: {
+        id: card.id,
+        name: card.name,
+        idShort: cards.length - cards.indexOf(card),
+        shortLink: card.shortLink,
+        idList: card.idList,
+        closed: card.closed,
+      },
+      old,
+    },
     memberCreator: { id: MEMBER.id, username: MEMBER.username, fullName: MEMBER.fullName },
   };
   for (const hook of [...hooks.values()].filter((h) => h.idModel === card.id)) {
-    const event = JSON.stringify({ action, model: cardBody(card), webhook: { id: hook.id, idModel: hook.idModel, callbackURL: hook.callbackURL, active: true } });
-    const signature = createHmac("sha1", CLIENT_SECRET).update(event + hook.callbackURL).digest("base64");
+    const event = JSON.stringify({
+      action,
+      model: cardBody(card),
+      webhook: { id: hook.id, idModel: hook.idModel, callbackURL: hook.callbackURL, active: true },
+    });
+    const signature = createHmac("sha1", CLIENT_SECRET)
+      .update(event + hook.callbackURL)
+      .digest("base64");
     try {
-      const res = await fetch(hook.callbackURL, { method: "POST", headers: { "content-type": "application/json", "x-trello-webhook": signature }, body: event });
+      const res = await fetch(hook.callbackURL, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-trello-webhook": signature },
+        body: event,
+      });
       console.log(`[fake-trello] webhook ${hook.callbackURL} answered ${res.status}`);
       // A 410 tells Trello to delete the webhook.
       if (res.status === 410) hooks.delete(hook.id);
@@ -330,7 +393,10 @@ function authorize(url: URL): string {
     !(url.searchParams.get("scope") ?? "").split(" ").includes("offline_access") && "scope needs offline_access",
   ].filter(Boolean);
   if (problems.length > 0) {
-    return shell("Something went wrong", `<div class="consent"><h1>Something went wrong</h1><p>${esc(problems.join(", "))}</p></div>`);
+    return shell(
+      "Something went wrong",
+      `<div class="consent"><h1>Something went wrong</h1><p>${esc(problems.join(", "))}</p></div>`,
+    );
   }
   const code = randomBytes(12).toString("hex");
   codes.set(code, { challenge, redirectUri });
@@ -339,8 +405,13 @@ function authorize(url: URL): string {
     for (const [k, v] of Object.entries({ ...params, state })) to.searchParams.set(k, v);
     return esc(to.toString());
   };
-  const scopes = (url.searchParams.get("scope") ?? "").split(" ").map((s) => `<li>${esc(s)}</li>`).join("");
-  return shell("Authorize Tellfix", `
+  const scopes = (url.searchParams.get("scope") ?? "")
+    .split(" ")
+    .map((s) => `<li>${esc(s)}</li>`)
+    .join("");
+  return shell(
+    "Authorize Tellfix",
+    `
     <div class="consent">
       <h1>Tellfix is requesting access to your Atlassian account</h1>
       <p>Signed in as ${esc(MEMBER.fullName)}. Tellfix will be able to:</p>
@@ -349,17 +420,21 @@ function authorize(url: URL): string {
         <a class="button plain" href="${back({ error: "access_denied", error_description: "User did not authorize the request" })}">Cancel</a>
         <a class="button" href="${back({ code })}">Accept</a>
       </div>
-    </div>`);
+    </div>`,
+  );
 }
 
 function appsPage(): string {
   const connected = access.size > 0 || refreshes.size > 0;
-  return shell("Apps", `
+  return shell(
+    "Apps",
+    `
     <div class="consent">
       <h1>Tellfix</h1>
       <p>${connected ? "Has access to your Trello account." : "Not connected."}</p>
       ${connected ? `<form method="post" action="/apps/revoke"><button class="button danger" type="submit">Revoke access</button></form>` : ""}
-    </div>`);
+    </div>`,
+  );
 }
 
 function boardView(): string {
@@ -370,13 +445,21 @@ function boardView(): string {
       .join("");
     return `<section><h3>${esc(l.name)}</h3>${rows || `<p class="empty">No cards</p>`}</section>`;
   });
-  const archived = cards.filter((c) => c.closed).map((c) => `<a class="row" href="/c/${c.shortLink}">${esc(c.name)}</a>`).join("");
-  return shell(BOARD.name, `<h1>${esc(BOARD.name)}</h1><div class="board">${columns.join("")}</div><h2>Archived</h2>${archived || `<p class="empty">None</p>`}<p><a href="/apps">Apps</a></p><script>setTimeout(() => location.reload(), 4000)</script>`);
+  const archived = cards
+    .filter((c) => c.closed)
+    .map((c) => `<a class="row" href="/c/${c.shortLink}">${esc(c.name)}</a>`)
+    .join("");
+  return shell(
+    BOARD.name,
+    `<h1>${esc(BOARD.name)}</h1><div class="board">${columns.join("")}</div><h2>Archived</h2>${archived || `<p class="empty">None</p>`}<p><a href="/apps">Apps</a></p><script>setTimeout(() => location.reload(), 4000)</script>`,
+  );
 }
 
 function cardView(c: Card): string {
   const list = LISTS.find((l) => l.id === c.idList);
-  const moves = LISTS.map((l) => `<button name="idList" value="${esc(l.id)}" ${l.id === c.idList ? "disabled" : ""}>${esc(l.name)}</button>`).join("");
+  const moves = LISTS.map(
+    (l) => `<button name="idList" value="${esc(l.id)}" ${l.id === c.idList ? "disabled" : ""}>${esc(l.name)}</button>`,
+  ).join("");
   const attached = c.attachments.flatMap((id) => {
     const f = files.get(id);
     return f ? [`<a href="${esc(fileUrl(f))}">📎 ${esc(f.name)}</a>${c.cover === id ? " (cover)" : ""}`] : [];
@@ -386,7 +469,9 @@ function cardView(c: Card): string {
     return l ? [`<span class="label ${esc(l.color)}">${esc(l.name || l.color)}</span>`] : [];
   });
   const cover = c.cover !== undefined ? files.get(c.cover) : undefined;
-  return shell(c.name, `
+  return shell(
+    c.name,
+    `
     <div class="crumbs"><a href="/b/${BOARD.id}">← ${esc(BOARD.name)}</a></div>
     ${cover ? `<img class="cover" alt="Cover" src="${esc(fileUrl(cover))}">` : ""}
     <div class="grid">
@@ -397,7 +482,8 @@ function cardView(c: Card): string {
         <form method="post" action="/c/${c.shortLink}/archive"><button name="closed" value="${c.closed ? "false" : "true"}">${c.closed ? "Send to board" : "Archive"}</button></form>
         <h2>Attachments (${attached.length})</h2>${attached.join("<br>")}
       </aside>
-    </div>`);
+    </div>`,
+  );
 }
 
 /** Enough Markdown to look at: images, links, bold and line breaks. Escaped first. */
@@ -429,5 +515,7 @@ function shell(title: string, content: string): string {
 }
 
 server.listen(PORT, () => {
-  console.log(`[fake-trello] Trello stand-in on ${ORIGIN} (board "${BOARD.name}", client id "${CLIENT_ID}", tokens last ${TOKEN_TTL}s)`);
+  console.log(
+    `[fake-trello] Trello stand-in on ${ORIGIN} (board "${BOARD.name}", client id "${CLIENT_ID}", tokens last ${TOKEN_TTL}s)`,
+  );
 });

@@ -209,7 +209,9 @@ describe("SimilarReports", () => {
 
   it("offers no Merge here on a report that is itself merged", async () => {
     const merged = makeIssue({ id: "a", status: "closed", closeReason: "duplicate", duplicateOf: "b" });
-    vi.spyOn(api, "getSimilarIssues").mockResolvedValue([{ issue: makeIssue({ id: "c" }), score: 0.9, reasons: ["same_page"] }]);
+    vi.spyOn(api, "getSimilarIssues").mockResolvedValue([
+      { issue: makeIssue({ id: "c" }), score: 0.9, reasons: ["same_page"] },
+    ]);
     vi.spyOn(api, "listMergedIssues").mockResolvedValue([]);
 
     const host = mount(<SimilarReports issue={merged} canMerge busy={false} onMergeInto={vi.fn()} />);
@@ -245,10 +247,18 @@ describe("SimilarReports", () => {
 
   it("with suggest off, reads no look-alikes but still lists and unmerges what was merged here", async () => {
     const parent = makeIssue({ id: "parent", kind: "feature" });
-    const child = makeIssue({ id: "child", kind: "feature", status: "closed", closeReason: "duplicate", duplicateOf: "parent" });
+    const child = makeIssue({
+      id: "child",
+      kind: "feature",
+      status: "closed",
+      closeReason: "duplicate",
+      duplicateOf: "parent",
+    });
     const similar = vi.spyOn(api, "getSimilarIssues").mockResolvedValue([]);
     vi.spyOn(api, "listMergedIssues").mockResolvedValue([child]);
-    const triageSpy = vi.spyOn(api, "triageIssue").mockResolvedValue({ ...child, status: "open", duplicateOf: undefined });
+    const triageSpy = vi
+      .spyOn(api, "triageIssue")
+      .mockResolvedValue({ ...child, status: "open", duplicateOf: undefined });
 
     const host = mount(<SimilarReports issue={parent} suggest={false} canMerge busy={false} onMergeInto={vi.fn()} />);
     await flush();
@@ -269,7 +279,9 @@ describe("SimilarReports", () => {
     const simSpy = vi
       .spyOn(api, "getSimilarIssues")
       .mockRejectedValueOnce(new Error("Network offline"))
-      .mockResolvedValueOnce([{ issue: makeIssue({ id: "sim-1", text: "Recovered match" }), score: 0.9, reasons: ["same_page"] }]);
+      .mockResolvedValueOnce([
+        { issue: makeIssue({ id: "sim-1", text: "Recovered match" }), score: 0.9, reasons: ["same_page"] },
+      ]);
     vi.spyOn(api, "listMergedIssues").mockResolvedValue([]);
 
     const host = document.body.appendChild(document.createElement("div"));
@@ -364,7 +376,13 @@ describe("IssueDetailPane duplicate grouping", () => {
     const similar: SimilarIssue[] = [
       { issue: makeIssue({ id: "sim-1", text: "Promo error disables Pay" }), score: 0.85, reasons: ["same_page"] },
     ];
-    const reopened: Issue = { ...mergedIssue, status: "open", closeReason: undefined, duplicateOf: undefined, duplicateTarget: undefined };
+    const reopened: Issue = {
+      ...mergedIssue,
+      status: "open",
+      closeReason: undefined,
+      duplicateOf: undefined,
+      duplicateTarget: undefined,
+    };
     const triageSpy = vi.spyOn(api, "triageIssue").mockResolvedValue(reopened);
 
     const host = await mountPane(mergedIssue, { similar });
@@ -393,7 +411,11 @@ describe("IssueDetailPane duplicate grouping", () => {
   it("hides SimilarReports on feature requests when features module is active unless already merged", async () => {
     const featureReq = makeIssue({ id: "feat-1", kind: "feature", text: "Add dark mode" });
     const similar: SimilarIssue[] = [
-      { issue: makeIssue({ id: "feat-2", kind: "feature", text: "Dark theme please" }), score: 0.9, reasons: ["similar_text"] },
+      {
+        issue: makeIssue({ id: "feat-2", kind: "feature", text: "Dark theme please" }),
+        score: 0.9,
+        reasons: ["similar_text"],
+      },
     ];
 
     const host = await mountPane(featureReq, { similar });
@@ -462,7 +484,11 @@ describe("IssueDetailPane duplicate grouping", () => {
 
     // the server still has it merged, so the screen must too
     await pressUndo();
-    expect(triageSpy).toHaveBeenLastCalledWith("iss-cur", { status: "open", closeReason: undefined, duplicateOf: null });
+    expect(triageSpy).toHaveBeenLastCalledWith("iss-cur", {
+      status: "open",
+      closeReason: undefined,
+      duplicateOf: null,
+    });
     expect(header()?.querySelector('[aria-label="Merged report"]')).not.toBeNull();
     expect(header()?.textContent).toContain("Network down");
 

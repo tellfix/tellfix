@@ -1,4 +1,10 @@
-import { PLATFORM_ID, createEnvironmentInjector, signal, type ApplicationRef, type EnvironmentInjector } from "@angular/core";
+import {
+  PLATFORM_ID,
+  createEnvironmentInjector,
+  signal,
+  type ApplicationRef,
+  type EnvironmentInjector,
+} from "@angular/core";
 import { createApplication } from "@angular/platform-browser";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Identity, ReportField } from "@tellfix/core";
@@ -51,7 +57,10 @@ afterEach(() => {
   app = null;
 });
 
-async function start(web: ReturnType<typeof fakeWeb>, options: AngularOptions<Options> | (() => AngularOptions<Options>)) {
+async function start(
+  web: ReturnType<typeof fakeWeb>,
+  options: AngularOptions<Options> | (() => AngularOptions<Options>),
+) {
   app = await createApplication({ providers: [web.provideTellfix(options)] });
   app.tick();
   return app;
@@ -61,7 +70,9 @@ describe("provideTellfix()", () => {
   it("starts the widget with the app, and takes it off when the app is destroyed", async () => {
     const web = fakeWeb();
     const started = await start(web, { projectKey: "pk_1", identity: { name: "Ana" } });
-    expect(web.widgets.map((w) => w.options)).toEqual([{ projectKey: "pk_1", identity: { name: "Ana" }, fields: undefined }]);
+    expect(web.widgets.map((w) => w.options)).toEqual([
+      { projectKey: "pk_1", identity: { name: "Ana" }, fields: undefined },
+    ]);
     started.destroy();
     expect(web.widgets[0]?.destroyed).toBe(true);
   });

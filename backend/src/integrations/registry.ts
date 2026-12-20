@@ -317,7 +317,9 @@ export function createIntegrations(options: IntegrationsOptions = {}, context?: 
         }
         case "zendesk": {
           if (!zendesk) throw new Error("Zendesk is not configured");
-          return zendeskTickets(zendeskTicketsOptions(zendesk, dest.config, await openToken(zendesk.encryptionKey, conn)));
+          return zendeskTickets(
+            zendeskTicketsOptions(zendesk, dest.config, await openToken(zendesk.encryptionKey, conn)),
+          );
         }
         case "intercom": {
           if (!intercom) throw new Error("Intercom is not configured");

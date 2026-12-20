@@ -122,7 +122,13 @@ export function fakeIo(server: Server = () => ({ status: 404, body: { error: "No
       remove: async (path) => void io.disk.delete(path),
       write: async (path, body) => void io.disk.set(path, body),
       list: async (path) =>
-        [...new Set([...io.disk.keys()].filter((p) => p.startsWith(`${path}/`)).map((p) => p.slice(path.length + 1).split("/")[0] ?? ""))].sort((a, b) => a.localeCompare(b)),
+        [
+          ...new Set(
+            [...io.disk.keys()]
+              .filter((p) => p.startsWith(`${path}/`))
+              .map((p) => p.slice(path.length + 1).split("/")[0] ?? ""),
+          ),
+        ].sort((a, b) => a.localeCompare(b)),
       exists: async (path) => [...io.disk.keys(), ...io.dirs].some((p) => p === path || p.startsWith(`${path}/`)),
     },
   };

@@ -99,9 +99,7 @@ export type TellfixProviderProps = (OwnedProps | GivenProps) & { children?: Reac
  */
 export function TellfixProvider(props: TellfixProviderProps) {
   if (props.tellfix) {
-    return (
-      <TellfixContext.Provider value={props.tellfix}>{props.children}</TellfixContext.Provider>
-    );
+    return <TellfixContext.Provider value={props.tellfix}>{props.children}</TellfixContext.Provider>;
   }
   return <OwnedProvider {...props} />;
 }
@@ -146,7 +144,16 @@ function OwnedProvider({
     sentryFeedback,
   });
   useEffect(() => {
-    setupRef.current = { privacy, consoleErrors, trail, slowInteractions, recording, screenshot, loader, sentryFeedback };
+    setupRef.current = {
+      privacy,
+      consoleErrors,
+      trail,
+      slowInteractions,
+      recording,
+      screenshot,
+      loader,
+      sentryFeedback,
+    };
   }, [privacy, consoleErrors, trail, slowInteractions, recording, screenshot, loader, sentryFeedback]);
   const sentryRef = useRef(sentry);
   useEffect(() => {

@@ -37,7 +37,8 @@ function wholeNumber(name: string, fallback: number, min = 0): number {
   const value = (process.env[name] ?? "").trim();
   if (!value) return fallback;
   const n = Number(value);
-  if (!/^\d+$/.test(value) || n < min) throw new Error(`${name} must be a whole number, ${min} or more; got "${value}"`);
+  if (!/^\d+$/.test(value) || n < min)
+    throw new Error(`${name} must be a whole number, ${min} or more; got "${value}"`);
   return n;
 }
 
@@ -107,7 +108,9 @@ if (REVIEWER_SET !== 0 && REVIEWER_SET !== 3) {
   throw new Error("Set AUTH_REVIEWER_EMAIL, AUTH_REVIEWER_CODE and AUTH_REVIEWER_UNTIL together, or none of them");
 }
 if (AUTH_REVIEWER_EMAIL && !isReviewerEmail(AUTH_REVIEWER_EMAIL)) {
-  throw new Error(`AUTH_REVIEWER_EMAIL must be a plain address like reviewer@example.com; got "${AUTH_REVIEWER_EMAIL}"`);
+  throw new Error(
+    `AUTH_REVIEWER_EMAIL must be a plain address like reviewer@example.com; got "${AUTH_REVIEWER_EMAIL}"`,
+  );
 }
 if (AUTH_REVIEWER_CODE && !isReviewerCode(AUTH_REVIEWER_CODE)) {
   throw new Error("AUTH_REVIEWER_CODE must be 6 digits, the length the login page takes");

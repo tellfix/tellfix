@@ -52,7 +52,11 @@ export function basecampTodos(options: BasecampTodosOptions): Destination {
         }
         const id = isRecord(res.body) ? idOf(res.body.id) : undefined;
         if (!id) return { ok: false, status: res.status, error: "Basecamp returned an unexpected to-do body" };
-        return { ok: true, externalId: id, url: basecampTodoUrl(options.accountId, options.projectId, id, options.appUrl) };
+        return {
+          ok: true,
+          externalId: id,
+          url: basecampTodoUrl(options.accountId, options.projectId, id, options.appUrl),
+        };
       } catch (err) {
         return { ok: false, error: errorMessage(err) };
       }
@@ -76,7 +80,9 @@ async function uploadImage(options: BasecampTodosOptions, ticket: Ticket): Promi
       timeoutMs: UPLOAD_TIMEOUT_MS,
     });
     if (res.status !== 201 && res.status !== 200) {
-      console.error(`[integrations] Basecamp would not take ${file.name}: ${basecampErrorMessage(res.status, res.body)}`);
+      console.error(
+        `[integrations] Basecamp would not take ${file.name}: ${basecampErrorMessage(res.status, res.body)}`,
+      );
       return undefined;
     }
     return isRecord(res.body) ? str(res.body.attachable_sgid) || undefined : undefined;
@@ -89,7 +95,12 @@ async function uploadImage(options: BasecampTodosOptions, ticket: Ticket): Promi
 /** Where a to-do is opened:
  *  `https://3.basecamp.com/<account>/buckets/<project>/todos/<to-do>`, the
  *  form Basecamp's own `app_url` takes. */
-export function basecampTodoUrl(accountId: string, projectId: string, todoId: string, appUrl = BASECAMP_APP_URL): string {
+export function basecampTodoUrl(
+  accountId: string,
+  projectId: string,
+  todoId: string,
+  appUrl = BASECAMP_APP_URL,
+): string {
   return `${appUrl}/${seg(accountId)}/buckets/${seg(projectId)}/todos/${seg(todoId)}`;
 }
 
@@ -130,18 +141,32 @@ export async function getBasecampTodo(ref: BasecampTodoRef): Promise<BasecampRes
 }
 
 /** Completes the to-do (`POST …/completion.json`), or uncompletes it (`DELETE`). */
-export async function setBasecampTodoCompleted(ref: BasecampTodoRef, completed: boolean): Promise<BasecampResult<object>> {
+export async function setBasecampTodoCompleted(
+  ref: BasecampTodoRef,
+  completed: boolean,
+): Promise<BasecampResult<object>> {
   let res;
   try {
-    res = await basecampRequest({ ...via(ref), method: completed ? "POST" : "DELETE", path: `/todos/${seg(ref.todoId)}/completion.json` });
+    res = await basecampRequest({
+      ...via(ref),
+      method: completed ? "POST" : "DELETE",
+      path: `/todos/${seg(ref.todoId)}/completion.json`,
+    });
   } catch (err) {
     return { ok: false, error: errorMessage(err) };
   }
-  if (res.status !== 204 && res.status !== 200) return { ok: false, status: res.status, error: basecampErrorMessage(res.status, res.body) };
+  if (res.status !== 204 && res.status !== 200)
+    return { ok: false, status: res.status, error: basecampErrorMessage(res.status, res.body) };
   return { ok: true };
 }
 
-function via(ref: { token: string; accountId: string; apiUrl?: string; fetch?: FetchLike; sleep?: (ms: number) => Promise<void> }) {
+function via(ref: {
+  token: string;
+  accountId: string;
+  apiUrl?: string;
+  fetch?: FetchLike;
+  sleep?: (ms: number) => Promise<void>;
+}) {
   return {
     token: ref.token,
     accountId: ref.accountId,

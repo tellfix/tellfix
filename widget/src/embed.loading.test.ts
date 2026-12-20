@@ -38,9 +38,7 @@ describe("widget.js before the page has loaded", () => {
     // loading widget-app.js or calling mount() yet.
     expect(mount).not.toHaveBeenCalled();
     expect(
-      document
-        .getElementById("tellfix-widget")
-        ?.shadowRoot?.querySelector('button[aria-label="Send feedback"]'),
+      document.getElementById("tellfix-widget")?.shadowRoot?.querySelector('button[aria-label="Send feedback"]'),
     ).not.toBeNull();
 
     // First open loads widget-app.js and passes all early state into mount().

@@ -1,12 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  OVERAGE_CENTS_PER_TICKET,
-  PLAN_OPTIONS,
-  annualSavingsPercent,
-  displayPriceCents,
-  formatUsd,
-} from "./plans";
+import { OVERAGE_CENTS_PER_TICKET, PLAN_OPTIONS, annualSavingsPercent, displayPriceCents, formatUsd } from "./plans";
 
 const pro = PLAN_OPTIONS.find((p) => p.id === "pro")!;
 

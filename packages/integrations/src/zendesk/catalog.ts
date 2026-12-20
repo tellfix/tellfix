@@ -57,7 +57,8 @@ const MAX_PAGES = 20;
 
 export function zendesk(options: ZendeskCatalogOptions): ZendeskCatalog {
   const get = (path: string) => zendeskGet(path, options);
-  const unexpected = (what: string) => new ZendeskApiError(502, { error: `Zendesk returned an unexpected ${what} body` });
+  const unexpected = (what: string) =>
+    new ZendeskApiError(502, { error: `Zendesk returned an unexpected ${what} body` });
   const remove = async (path: string) => {
     const res = await zendeskRequest({ method: "DELETE", path, ...options });
     if (res.status === 200 || res.status === 204) return true;

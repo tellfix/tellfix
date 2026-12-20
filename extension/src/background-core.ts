@@ -80,7 +80,8 @@ export function createBackground({
 }: BackgroundDeps) {
   const local = ext.storage.local;
   const session = ext.storage.session;
-  const saved = async (): Promise<Saved> => (await local.get(["token", "account", "projects", "memory", "destinations", "dashboard"])) as Saved;
+  const saved = async (): Promise<Saved> =>
+    (await local.get(["token", "account", "projects", "memory", "destinations", "dashboard"])) as Saved;
   const current = async (): Promise<Session> => (await session.get(["login", "loginError", "opened"])) as Session;
 
   /** The login this background is polling for, so a second wait for the
@@ -243,7 +244,8 @@ export function createBackground({
 
   async function chooseProject(tabId: number, projectId: string): Promise<void> {
     const { projects = [], memory = EMPTY_MEMORY } = await saved();
-    if (!projects.some((p) => p.id === projectId)) throw new Error("That project isn't in your list. Reopen the popup.");
+    if (!projects.some((p) => p.id === projectId))
+      throw new Error("That project isn't in your list. Reopen the popup.");
     const { origin } = await tabOrigin(tabId);
     await local.set({ memory: rememberPick(memory, origin, projectId) });
   }
@@ -306,16 +308,25 @@ export function createBackground({
         func: hasExtensionWidget,
         args: [EXTENSION_GLOBAL],
       });
-      if (loaded?.result !== true) await ext.scripting.executeScript({ target, world: "MAIN", files: ["widget-ext.js"] });
+      if (loaded?.result !== true)
+        await ext.scripting.executeScript({ target, world: "MAIN", files: ["widget-ext.js"] });
       const config: ExtensionOpenConfig = { projectId: project.id, projectName: project.name, key };
-      await ext.scripting.executeScript({ target, world: "MAIN", func: openExtensionWidget, args: [EXTENSION_GLOBAL, config] });
+      await ext.scripting.executeScript({
+        target,
+        world: "MAIN",
+        func: openExtensionWidget,
+        args: [EXTENSION_GLOBAL, config],
+      });
     });
     return { opened: "extension" };
   }
 
   /** The project a tab's widget reports to, for a request from that tab
    *  that carries the key the widget was opened with. */
-  async function openedOn(sender: MessageSender, key: string): Promise<{ tab: Tab & { id: number }; projectId: string }> {
+  async function openedOn(
+    sender: MessageSender,
+    key: string,
+  ): Promise<{ tab: Tab & { id: number }; projectId: string }> {
     const tab = sender.tab;
     const opened = tab?.id === undefined ? undefined : (await current()).opened?.[String(tab.id)];
     if (!tab || tab.id === undefined || !opened || opened.key !== key) {
@@ -328,7 +339,8 @@ export function createBackground({
     const { tab } = await openedOn(sender, key);
     if (!tab.active) throw new Error("Switch back to the tab to take its screenshot.");
     const recent = (captures.get(tab.id) ?? []).filter((at) => now() - at < 60_000);
-    if (recent.length >= CAPTURES_PER_MINUTE) throw new Error("That's a lot of screenshots: wait a minute and try again.");
+    if (recent.length >= CAPTURES_PER_MINUTE)
+      throw new Error("That's a lot of screenshots: wait a minute and try again.");
     captures.set(tab.id, [...recent, now()]);
     try {
       return { dataUrl: await ext.tabs.captureVisibleTab(tab.windowId, { format: "png" }) };
@@ -347,9 +359,12 @@ export function createBackground({
       return await withToken((t) => api.sendReport(t, reportForm(project.key, wire)));
     } catch (err) {
       if (err instanceof ApiError && err.status === 404) {
-        throw new Error(`You can no longer report to ${project.name}. Click the Tellfix button to choose another project.`, {
-          cause: err,
-        });
+        throw new Error(
+          `You can no longer report to ${project.name}. Click the Tellfix button to choose another project.`,
+          {
+            cause: err,
+          },
+        );
       }
       throw err;
     }

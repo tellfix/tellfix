@@ -133,11 +133,14 @@ export function sentryApp(options: SentryAppOptions): SentryApp {
   }
 
   async function authorize(installationId: string, grant: Record<string, string>, bearer?: string) {
-    const body = await call(`${base}/api/0/sentry-app-installations/${encodeURIComponent(installationId)}/authorizations/`, {
-      method: "POST",
-      token: bearer,
-      body: { ...grant, client_id: options.clientId, client_secret: options.clientSecret },
-    });
+    const body = await call(
+      `${base}/api/0/sentry-app-installations/${encodeURIComponent(installationId)}/authorizations/`,
+      {
+        method: "POST",
+        token: bearer,
+        body: { ...grant, client_id: options.clientId, client_secret: options.clientSecret },
+      },
+    );
     if (!isRecord(body) || typeof body.token !== "string" || typeof body.refreshToken !== "string") {
       throw new SentryApiError(502, "Sentry returned no token");
     }
@@ -257,9 +260,13 @@ export function summarize(event: Record<string, unknown>, ref: SentryEventRef, o
 function inAppFrames(event: Record<string, unknown>): SentryFrame[] {
   const entries = Array.isArray(event.entries) ? event.entries.filter(isRecord) : [];
   const exception = entries.find((e) => e.type === "exception");
-  const values = isRecord(exception?.data) && Array.isArray(exception.data.values) ? exception.data.values.filter(isRecord) : [];
+  const values =
+    isRecord(exception?.data) && Array.isArray(exception.data.values) ? exception.data.values.filter(isRecord) : [];
   for (const value of [...values].reverse()) {
-    const frames = isRecord(value.stacktrace) && Array.isArray(value.stacktrace.frames) ? value.stacktrace.frames.filter(isRecord) : [];
+    const frames =
+      isRecord(value.stacktrace) && Array.isArray(value.stacktrace.frames)
+        ? value.stacktrace.frames.filter(isRecord)
+        : [];
     const own = frames.filter((f) => f.inApp === true);
     if (own.length === 0) continue;
     return own
@@ -279,7 +286,11 @@ function inAppFrames(event: Record<string, unknown>): SentryFrame[] {
 
 /** Checks the `Sentry-Hook-Signature` header of a webhook from Sentry: the
  *  HMAC-SHA256 of the raw body under the client secret, in hex. */
-export async function verifySentrySignature(clientSecret: string, rawBody: string, signature: string | null | undefined): Promise<boolean> {
+export async function verifySentrySignature(
+  clientSecret: string,
+  rawBody: string,
+  signature: string | null | undefined,
+): Promise<boolean> {
   if (!signature) return false;
   return verifyHmacSha256Hex(clientSecret, rawBody, signature.trim());
 }

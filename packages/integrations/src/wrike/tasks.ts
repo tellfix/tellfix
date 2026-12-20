@@ -38,7 +38,8 @@ export function wrikeTasks(options: WrikeTasksOptions): Destination {
           path: `/folders/${seg(folder)}/tasks`,
           form: { title: rendered.title, description: rendered.body },
         });
-        if (res.status !== 200 && res.status !== 201) return { ok: false, status: res.status, error: wrikeErrorMessage(res.status, res.body) };
+        if (res.status !== 200 && res.status !== 201)
+          return { ok: false, status: res.status, error: wrikeErrorMessage(res.status, res.body) };
         const task = dataOf(res.body)[0];
         const id = idOf(task?.id);
         if (!task || !id) return { ok: false, status: res.status, error: "Wrike returned an unexpected task body" };
@@ -78,7 +79,13 @@ async function attachImage(options: WrikeTasksOptions, taskId: string, ticket: T
   }
   if (!publicUrl || !/^https?:\/\//.test(publicUrl)) return;
   try {
-    const res = await wrikeRequest({ ...via(options), method: "POST", path, form: { url: publicUrl }, timeoutMs: UPLOAD_TIMEOUT_MS });
+    const res = await wrikeRequest({
+      ...via(options),
+      method: "POST",
+      path,
+      form: { url: publicUrl },
+      timeoutMs: UPLOAD_TIMEOUT_MS,
+    });
     if (res.status !== 200 && res.status !== 201) {
       console.error(`[integrations] Wrike would not fetch the screenshot: ${wrikeErrorMessage(res.status, res.body)}`);
     }
@@ -118,7 +125,10 @@ export async function getWrikeTask(ref: WrikeTaskRef, taskId: string): Promise<W
 
 /** The task a permalink opens (`GET /tasks?permalink=…`, an exact match):
  *  how a report's link is turned back into a task. */
-export async function getWrikeTaskByPermalink(ref: WrikeTaskRef, permalink: string): Promise<WrikeResult<{ task: WrikeTaskState }>> {
+export async function getWrikeTaskByPermalink(
+  ref: WrikeTaskRef,
+  permalink: string,
+): Promise<WrikeResult<{ task: WrikeTaskState }>> {
   return readTask(ref, `/tasks?permalink=${encodeURIComponent(permalink)}`);
 }
 
@@ -148,7 +158,11 @@ async function readTask(ref: WrikeTaskRef, path: string): Promise<WrikeResult<{ 
  * Undefined when the task's workflow isn't among `workflows`; the legacy
  * `status` is set then.
  */
-export function wrikeStatusFor(workflows: readonly WrikeWorkflow[], customStatusId: string | undefined, done: boolean): WrikeCustomStatus | undefined {
+export function wrikeStatusFor(
+  workflows: readonly WrikeWorkflow[],
+  customStatusId: string | undefined,
+  done: boolean,
+): WrikeCustomStatus | undefined {
   if (!customStatusId) return undefined;
   const workflow = workflows.find((w) => w.statuses.some((s) => s.id === customStatusId));
   if (!workflow) return undefined;
@@ -176,7 +190,8 @@ export async function setWrikeTaskDone(
     const target = wrikeStatusFor(workflows, task.customStatusId, done);
     form = target ? { customStatus: target.id } : { status: done ? "Completed" : "Active" };
   } catch (err) {
-    const status = typeof err === "object" && err && "status" in err && typeof err.status === "number" ? err.status : undefined;
+    const status =
+      typeof err === "object" && err && "status" in err && typeof err.status === "number" ? err.status : undefined;
     return { ok: false, ...(status !== undefined && { status }), error: errorMessage(err) };
   }
   let res;

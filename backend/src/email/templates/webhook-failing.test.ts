@@ -15,7 +15,9 @@ describe("webhookFailingEmail", () => {
   it("names the host, the project, the count, the last error and the settings link", () => {
     const { subject, text, html } = webhookFailingEmail(base);
     expect(subject).toBe("Webhook to hooks.zapier.com is failing: Shop <beta>");
-    expect(text).toContain("3 events in a row from Shop <beta> couldn't be delivered to the webhook at hooks.zapier.com");
+    expect(text).toContain(
+      "3 events in a row from Shop <beta> couldn't be delivered to the webhook at hooks.zapier.com",
+    );
     expect(text).toContain(base.lastError);
     expect(text).toContain(base.settingsUrl);
     expect(text).toContain("at most once a day");
@@ -32,7 +34,7 @@ describe("webhookFailingEmail", () => {
   it("escapes what people and receivers typed in the html", () => {
     const { html } = webhookFailingEmail(base);
     expect(html).not.toContain("<beta>");
-    expect(html).not.toContain("<html>\"down\"");
+    expect(html).not.toContain('<html>"down"');
     expect(html).toContain("Shop &lt;beta&gt;");
   });
 

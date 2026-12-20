@@ -133,11 +133,15 @@ describe("redactBody", () => {
 
 describe("redactBody beyond JSON and forms", () => {
   it("redacts secret pairs in GraphQL, XML, cut-short JSON and plain text", () => {
-    expect(redactBody('mutation { login(user: "maya", password: "hunter2") { id } }', 8192, "application/graphql")).toBe(
-      'mutation { login(user: "maya", password: "redacted") { id } }',
-    );
     expect(
-      redactBody("<login><user>maya</user><password>x1</password><ns:token a=\"1\">t</ns:token></login>", 8192, "application/xml"),
+      redactBody('mutation { login(user: "maya", password: "hunter2") { id } }', 8192, "application/graphql"),
+    ).toBe('mutation { login(user: "maya", password: "redacted") { id } }');
+    expect(
+      redactBody(
+        '<login><user>maya</user><password>x1</password><ns:token a="1">t</ns:token></login>',
+        8192,
+        "application/xml",
+      ),
     ).toBe('<login><user>maya</user><password>redacted</password><ns:token a="1">redacted</ns:token></login>');
     // past the scan limit, or truncated by the server: no longer JSON that parses
     expect(redactBody('{"user":"maya","password":"hunter2","note":"cut sho', 8192, "application/json")).toBe(
@@ -150,7 +154,9 @@ describe("redactBody beyond JSON and forms", () => {
 
   it("redacts a form posted with no type of its own, and card fields in forms", () => {
     expect(redactBody("user=maya&password=hunter2", 8192)).toBe("user=maya&password=redacted");
-    expect(redactBody("user=maya&password=hunter2", 8192, "text/plain;charset=UTF-8")).toBe("user=maya&password=redacted");
+    expect(redactBody("user=maya&password=hunter2", 8192, "text/plain;charset=UTF-8")).toBe(
+      "user=maya&password=redacted",
+    );
     expect(redactBody("card_number=4111111111111111&cvv=123&qty=2", 8192, "application/x-www-form-urlencoded")).toBe(
       "card_number=redacted&cvv=redacted&qty=2",
     );

@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useEffectEvent, useState } from "react";
-import type { DestinationInputs, IntegrationConnection, NotionDestinationConfig, NotionProperty, NotionSchema, ProjectDestination } from "@tellfix/shared";
+import type {
+  DestinationInputs,
+  IntegrationConnection,
+  NotionDestinationConfig,
+  NotionProperty,
+  NotionSchema,
+  ProjectDestination,
+} from "@tellfix/shared";
 
 import { api } from "../lib/api";
 import {
@@ -143,7 +150,13 @@ function ConnectionForm({
           setConfirmAction(null);
         }}
         selectLabel="Notion workspace"
-        status={<DestinationStatusBadge errorLabel={rejected ? "Needs reconnecting" : null} active={Boolean(saved)} enabled={saved?.enabled} />}
+        status={
+          <DestinationStatusBadge
+            errorLabel={rejected ? "Needs reconnecting" : null}
+            active={Boolean(saved)}
+            enabled={saved?.enabled}
+          />
+        }
         addLabel="Add account"
         showAdd={false}
         busy={busy}
@@ -182,8 +195,9 @@ function ConnectionForm({
         {rejected ? (
           <div className="space-y-3">
             <p className="text-sm text-error">
-              Notion no longer accepts Tellfix for {connection.label}: the connection was removed in Notion, or its access
-              lapsed. Reports aren't being sent. Connect Notion again; the database and mapping you picked stay as they are.
+              Notion no longer accepts Tellfix for {connection.label}: the connection was removed in Notion, or its
+              access lapsed. Reports aren't being sent. Connect Notion again; the database and mapping you picked stay
+              as they are.
             </p>
             <div className="flex justify-end">
               <Button type="button" variant="outline" size="sm" disabled={busy || connecting} onClick={onConnect}>
@@ -294,7 +308,10 @@ function PageSettings({
   const sources = usePick(useCallback(() => api.notionDataSources(conn), [conn]));
   // Only one database shared: nothing to choose.
   const source = dataSourceId || (sources.data?.length === 1 ? (sources.data[0]?.id ?? "") : "");
-  const schema = usePick(useCallback(() => api.notionSchema(conn, source), [conn, source]), !!source);
+  const schema = usePick(
+    useCallback(() => api.notionSchema(conn, source), [conn, source]),
+    !!source,
+  );
 
   // Notion turned the token down just now: the card has more to say about
   // that than these lists do.
@@ -304,7 +321,13 @@ function PageSettings({
     if (rejected) onRejected();
   }, [rejected]);
 
-  const base = picked ?? (saved && saved.dataSource.id === source ? savedMapping(saved) : schema.data ? notionSuggestedMapping(schema.data) : null);
+  const base =
+    picked ??
+    (saved && saved.dataSource.id === source
+      ? savedMapping(saved)
+      : schema.data
+        ? notionSuggestedMapping(schema.data)
+        : null);
   const mapping = base && schema.data ? fitted(base, schema.data) : null;
   const statusType = mapping?.status?.type;
   const options = mapping?.status?.options ?? [];
@@ -313,7 +336,9 @@ function PageSettings({
     mapping.titleId !== NONE &&
     (mapping.statusId === NONE ||
       statusType === "checkbox" ||
-      (mapping.doneId !== NONE && (statusType === "select" || mapping.openId !== NONE) && mapping.doneId !== mapping.openId));
+      (mapping.doneId !== NONE &&
+        (statusType === "select" || mapping.openId !== NONE) &&
+        mapping.doneId !== mapping.openId));
   const draftKey = JSON.stringify([source, mapping, syncStatus]);
   const loadError = sources.error ?? schema.error;
 
@@ -350,14 +375,15 @@ function PageSettings({
   if (sources.data.length === 0) {
     return (
       <p className="text-sm text-muted">
-        No databases are shared with Tellfix. Reconnect Notion and pick a database on Notion's screen, or add the Tellfix
-        connection to one from the database's ••• menu in Notion.
+        No databases are shared with Tellfix. Reconnect Notion and pick a database on Notion's screen, or add the
+        Tellfix connection to one from the database's ••• menu in Notion.
       </p>
     );
   }
 
   const fields = schema.data?.properties ?? [];
-  const of = (...types: string[]) => fields.filter((p) => types.includes(p.type)).map((p) => ({ value: p.id, label: p.name }));
+  const of = (...types: string[]) =>
+    fields.filter((p) => types.includes(p.type)).map((p) => ({ value: p.id, label: p.name }));
 
   return (
     <form
@@ -403,7 +429,9 @@ function PageSettings({
             disabled={busy || !mapping}
             className={selectClass}
             options={[{ value: NONE, label: "None: don't track status" }, ...of("status", "select", "checkbox")]}
-            onValueChange={(id) => change({ statusId: id, doneId: NONE, openId: NONE, ...(id !== NONE && suggestedOptions(fields, id)) })}
+            onValueChange={(id) =>
+              change({ statusId: id, doneId: NONE, openId: NONE, ...(id !== NONE && suggestedOptions(fields, id)) })
+            }
           />
         </label>
         {mapping && statusType && statusType !== "checkbox" ? (
@@ -525,7 +553,13 @@ function PageSettings({
         </div>
       )}
       {(error ?? loadError) && <p className="text-xs text-error">{error ?? loadError}</p>}
-      <TestReportLink sent={sent} draftKey={draftKey} prefix="Test report created:" linkText="see the page in Notion" suffix=". It's safe to delete." />
+      <TestReportLink
+        sent={sent}
+        draftKey={draftKey}
+        prefix="Test report created:"
+        linkText="see the page in Notion"
+        suffix=". It's safe to delete."
+      />
     </form>
   );
 }

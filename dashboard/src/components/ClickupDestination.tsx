@@ -143,7 +143,13 @@ function ConnectionForm({
           setConfirmAction(null);
         }}
         selectLabel="ClickUp account"
-        status={<DestinationStatusBadge errorLabel={rejected ? "Needs reconnecting" : null} active={Boolean(saved)} enabled={saved?.enabled} />}
+        status={
+          <DestinationStatusBadge
+            errorLabel={rejected ? "Needs reconnecting" : null}
+            active={Boolean(saved)}
+            enabled={saved?.enabled}
+          />
+        }
         addLabel="Add Workspace"
         showAdd={!rejected}
         busy={busy}
@@ -182,8 +188,8 @@ function ConnectionForm({
         {rejected ? (
           <div className="space-y-3">
             <p className="text-sm text-error">
-              ClickUp no longer accepts Tellfix for {connection.label}: its access was revoked. Reports aren't being sent.
-              Connect ClickUp again; the list you picked stays as it is.
+              ClickUp no longer accepts Tellfix for {connection.label}: its access was revoked. Reports aren't being
+              sent. Connect ClickUp again; the list you picked stays as it is.
             </p>
             <div className="flex justify-end">
               <Button type="button" variant="outline" size="sm" disabled={busy || connecting} onClick={onConnect}>
@@ -256,11 +262,23 @@ function TaskSettings({
   const workspaces = usePick(useCallback(() => api.clickupWorkspaces(conn), [conn]));
   // Only one Workspace, or one space: nothing to choose.
   const workspace = workspaceId || (workspaces.data?.length === 1 ? (workspaces.data[0]?.id ?? "") : "");
-  const spaces = usePick(useCallback(() => api.clickupSpaces(conn, workspace), [conn, workspace]), !!workspace);
+  const spaces = usePick(
+    useCallback(() => api.clickupSpaces(conn, workspace), [conn, workspace]),
+    !!workspace,
+  );
   const space = spaceId || (spaces.data?.length === 1 ? (spaces.data[0]?.id ?? "") : "");
-  const lists = usePick(useCallback(() => api.clickupLists(conn, space), [conn, space]), !!space);
-  const knownTags = usePick(useCallback(() => api.clickupTags(conn, space), [conn, space]), !!space);
-  const list = usePick(useCallback(() => api.clickupList(conn, listId), [conn, listId]), !!listId);
+  const lists = usePick(
+    useCallback(() => api.clickupLists(conn, space), [conn, space]),
+    !!space,
+  );
+  const knownTags = usePick(
+    useCallback(() => api.clickupTags(conn, space), [conn, space]),
+    !!space,
+  );
+  const list = usePick(
+    useCallback(() => api.clickupList(conn, listId), [conn, listId]),
+    !!listId,
+  );
 
   // ClickUp turned the token down just now: the card has more to say about
   // that than these lists do.
@@ -363,7 +381,9 @@ function TaskSettings({
             value={listId}
             disabled={busy || !lists.data}
             className={selectClass}
-            placeholder={space ? (lists.data?.length === 0 ? "This space has no lists" : "Choose a list…") : "Pick a space first"}
+            placeholder={
+              space ? (lists.data?.length === 0 ? "This space has no lists" : "Choose a list…") : "Pick a space first"
+            }
             options={(lists.data ?? []).map((l) => ({ value: l.id, label: clickupListLabel(l) }))}
             onValueChange={(id) => {
               setListId(id);
@@ -380,7 +400,10 @@ function TaskSettings({
             disabled={busy || statuses.length === 0}
             className={selectClass}
             options={[
-              { value: LIST_DEFAULT, label: statuses[0] ? `${statuses[0].name} (the list's first)` : "The list's first status" },
+              {
+                value: LIST_DEFAULT,
+                label: statuses[0] ? `${statuses[0].name} (the list's first)` : "The list's first status",
+              },
               ...otherStarts.map((s) => ({ value: s.name, label: s.name })),
             ]}
             onValueChange={setStatus}
@@ -429,8 +452,8 @@ function TaskSettings({
         {syncStatus &&
           (webhookMissing ? (
             <p className="mt-2 text-xs text-error">
-              ClickUp didn't let Tellfix add the webhook that tells it when a task's status changes, so that side doesn't
-              sync yet. Save again to retry.
+              ClickUp didn't let Tellfix add the webhook that tells it when a task's status changes, so that side
+              doesn't sync yet. Save again to retry.
             </p>
           ) : (
             <p className="mt-2 text-xs text-muted">
@@ -480,7 +503,13 @@ function TaskSettings({
         </div>
       )}
       {(error ?? loadError) && <p className="text-xs text-error">{error ?? loadError}</p>}
-      <TestReportLink sent={sent} draftKey={draftKey} prefix="Test report created:" linkText="see the task in ClickUp" suffix=". It's safe to delete." />
+      <TestReportLink
+        sent={sent}
+        draftKey={draftKey}
+        prefix="Test report created:"
+        linkText="see the task in ClickUp"
+        suffix=". It's safe to delete."
+      />
     </form>
   );
 }

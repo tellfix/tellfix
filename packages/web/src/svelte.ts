@@ -33,7 +33,12 @@ export const useTellfix: () => TellfixControls<StartMode> = svelte.useTellfix;
 
 export type { Live, SvelteOptions, TellfixControls } from "@tellfix/svelte";
 export type { InitOptions, TellfixHandle } from "./index.ts";
-export { TELLFIX_CLOUD_ENDPOINT, type CustomDestination, type Destination, type ProjectDestination } from "./destination.ts";
+export {
+  TELLFIX_CLOUD_ENDPOINT,
+  type CustomDestination,
+  type Destination,
+  type ProjectDestination,
+} from "./destination.ts";
 export type {
   CaptureMode,
   Position,

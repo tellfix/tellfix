@@ -91,13 +91,23 @@ export function fakeShopify(
       }
       if (query.includes("metafieldsSet")) {
         if (opts.metafieldError) {
-          return [200, { data: { metafieldsSet: { metafields: [], userErrors: [{ field: ["value"], message: opts.metafieldError }] } } }];
+          return [
+            200,
+            {
+              data: {
+                metafieldsSet: { metafields: [], userErrors: [{ field: ["value"], message: opts.metafieldError }] },
+              },
+            },
+          ];
         }
         for (const m of variables.metafields ?? []) {
           if (m.ownerId !== INSTALLATION_ID) return [200, { errors: [{ message: "owner not found" }] }];
           metafields.set(`${m.namespace}.${m.key}`, String(m.value));
         }
-        return [200, { data: { metafieldsSet: { metafields: [{ id: "gid://shopify/Metafield/1" }], userErrors: [] } } }];
+        return [
+          200,
+          { data: { metafieldsSet: { metafields: [{ id: "gid://shopify/Metafield/1" }], userErrors: [] } } },
+        ];
       }
       if (query.includes("metafieldsDelete")) {
         for (const m of variables.metafields ?? []) metafields.delete(`${m.namespace}.${m.key}`);

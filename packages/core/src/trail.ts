@@ -390,9 +390,7 @@ function patchNetwork(): () => void {
         const request = typeof Request !== "undefined" && input instanceof Request ? input : null;
         const active = startRequest(init?.method ?? request?.method ?? "GET", request ? request.url : String(input));
         if (active) {
-          const rawReqHeaders = active.anyPayloads
-            ? headersToRecord(init?.headers ?? request?.headers)
-            : undefined;
+          const rawReqHeaders = active.anyPayloads ? headersToRecord(init?.headers ?? request?.headers) : undefined;
           const reqBody = active.anyPayloads ? extractTextBody(init?.body) : undefined;
           result.then(
             (res) => {

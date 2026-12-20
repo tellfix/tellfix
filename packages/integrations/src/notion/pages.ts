@@ -81,7 +81,8 @@ export function notionPages(options: NotionPagesOptions): Destination {
             res = await create(blocks);
           }
         }
-        if (res.status !== 200 && res.status !== 201) return { ok: false, status: res.status, error: notionErrorMessage(res.status, res.body) };
+        if (res.status !== 200 && res.status !== 201)
+          return { ok: false, status: res.status, error: notionErrorMessage(res.status, res.body) };
         const id = isRecord(res.body) ? str(res.body.id) : undefined;
         if (!id) return { ok: false, status: res.status, error: "Notion returned an unexpected page body" };
         await appendRest(options, id, blocks.slice(BLOCKS_PER_REQUEST));
@@ -153,7 +154,9 @@ async function uploadImage(options: NotionPagesOptions, ticket: Ticket): Promise
     });
     const id = isRecord(made.body) ? str(made.body.id) : undefined;
     if (made.status !== 200 || !id) {
-      console.error(`[integrations] Notion would not start a file upload: ${notionErrorMessage(made.status, made.body)}`);
+      console.error(
+        `[integrations] Notion would not start a file upload: ${notionErrorMessage(made.status, made.body)}`,
+      );
       return undefined;
     }
     const form = new FormData();
@@ -170,7 +173,9 @@ async function uploadImage(options: NotionPagesOptions, ticket: Ticket): Promise
     });
     if (sent.status !== 200 || !isRecord(sent.body) || sent.body.status !== "uploaded") {
       // Too big for the workspace's plan, most likely.
-      console.error(`[integrations] Notion would not take the screenshot: ${notionErrorMessage(sent.status, sent.body)}`);
+      console.error(
+        `[integrations] Notion would not take the screenshot: ${notionErrorMessage(sent.status, sent.body)}`,
+      );
       return undefined;
     }
     return id;
@@ -194,7 +199,9 @@ async function appendRest(options: NotionPagesOptions, pageId: string, rest: Not
         fetch: options.fetch,
       });
       if (res.status !== 200) {
-        console.error(`[integrations] Notion would not add the rest of page ${pageId}: ${notionErrorMessage(res.status, res.body)}`);
+        console.error(
+          `[integrations] Notion would not add the rest of page ${pageId}: ${notionErrorMessage(res.status, res.body)}`,
+        );
         return;
       }
     } catch (err) {
@@ -212,11 +219,18 @@ async function appendRest(options: NotionPagesOptions, pageId: string, rest: Not
 async function schemaDrift(options: NotionPagesOptions): Promise<string | null> {
   let res;
   try {
-    res = await notionRequest({ method: "GET", path: `/data_sources/${seg(options.dataSourceId)}`, token: options.token, apiUrl: options.apiUrl, fetch: options.fetch });
+    res = await notionRequest({
+      method: "GET",
+      path: `/data_sources/${seg(options.dataSourceId)}`,
+      token: options.token,
+      apiUrl: options.apiUrl,
+      fetch: options.fetch,
+    });
   } catch {
     return null;
   }
-  if (res.status === 404) return "Notion's data source is gone, or no longer shared with Tellfix. Pick it again in Settings.";
+  if (res.status === 404)
+    return "Notion's data source is gone, or no longer shared with Tellfix. Pick it again in Settings.";
   if (res.status !== 200 || !isRecord(res.body) || !isRecord(res.body.properties)) return null;
   return driftIn(options.mapping, res.body.properties);
 }
@@ -224,10 +238,12 @@ async function schemaDrift(options: NotionPagesOptions): Promise<string | null> 
 /** What in `mapping` no longer matches a data source's `properties` (as Notion
  *  answers them, keyed by name); null when everything does. */
 export function driftIn(mapping: NotionMapping, raw: Record<string, unknown>): string | null {
-  const byId = new Map(Object.entries(raw).flatMap(([name, p]) => {
-    const prop = propertyOf(name, p);
-    return prop ? [[prop.id, prop] as const] : [];
-  }));
+  const byId = new Map(
+    Object.entries(raw).flatMap(([name, p]) => {
+      const prop = propertyOf(name, p);
+      return prop ? [[prop.id, prop] as const] : [];
+    }),
+  );
   const fix = "Map it again in Settings.";
   // Each still the type it was mapped as: a value is sent in that type's
   // shape, so even a select turned multi-select is refused.
@@ -235,7 +251,8 @@ export function driftIn(mapping: NotionMapping, raw: Record<string, unknown>): s
     if (!ref) return null;
     const now = byId.get(ref.id);
     if (!now) return `The Notion property "${ref.name}" was deleted. ${fix}`;
-    if (now.type !== ref.type) return `The Notion property "${now.name}" is no longer a ${ref.type.replace("_", "-")} property. ${fix}`;
+    if (now.type !== ref.type)
+      return `The Notion property "${now.name}" is no longer a ${ref.type.replace("_", "-")} property. ${fix}`;
     return null;
   };
   const status = mapping.status;
@@ -244,7 +261,8 @@ export function driftIn(mapping: NotionMapping, raw: Record<string, unknown>): s
   if (status && "done" in status) {
     const options = byId.get(status.property.id)?.options ?? [];
     for (const option of [status.done, status.open]) {
-      if (option && !options.some((o) => o.id === option.id)) return `The option "${option.name}" of "${status.property.name}" was deleted in Notion. ${fix}`;
+      if (option && !options.some((o) => o.id === option.id))
+        return `The option "${option.name}" of "${status.property.name}" was deleted in Notion. ${fix}`;
     }
   }
   return null;
@@ -274,19 +292,38 @@ export type NotionResult<T> = ({ ok: true } & T) | { ok: false; status?: number;
 
 /** Whether the page is done now, by its status property. `status` is
  *  Notion's on failure; a status property gone from the page is a 400. */
-export async function getNotionPageStatus(ref: NotionPageRef): Promise<NotionResult<{ done: boolean; inTrash: boolean }>> {
+export async function getNotionPageStatus(
+  ref: NotionPageRef,
+): Promise<NotionResult<{ done: boolean; inTrash: boolean }>> {
   let res;
   try {
-    res = await notionRequest({ method: "GET", path: `/pages/${seg(ref.pageId)}`, token: ref.token, apiUrl: ref.apiUrl, fetch: ref.fetch });
+    res = await notionRequest({
+      method: "GET",
+      path: `/pages/${seg(ref.pageId)}`,
+      token: ref.token,
+      apiUrl: ref.apiUrl,
+      fetch: ref.fetch,
+    });
   } catch (err) {
     return { ok: false, error: errorMessage(err) };
   }
-  if (res.status !== 200) return { ok: false, status: res.status, code: notionErrorCode(res.body), error: notionErrorMessage(res.status, res.body) };
+  if (res.status !== 200)
+    return {
+      ok: false,
+      status: res.status,
+      code: notionErrorCode(res.body),
+      error: notionErrorMessage(res.status, res.body),
+    };
   const page = isRecord(res.body) ? res.body : {};
   const props = isRecord(page.properties) ? Object.values(page.properties).filter(isRecord) : [];
   const value = props.find((p) => p.id === ref.status.property.id);
   if (!value) {
-    return { ok: false, status: 400, code: "validation_error", error: `The Notion property "${ref.status.property.name}" was deleted. Map it again in Settings.` };
+    return {
+      ok: false,
+      status: 400,
+      code: "validation_error",
+      error: `The Notion property "${ref.status.property.name}" was deleted. Map it again in Settings.`,
+    };
   }
   return { ok: true, done: isDoneValue(ref.status, value), inTrash: page.in_trash === true };
 }
@@ -316,6 +353,12 @@ export async function setNotionPageDone(ref: NotionPageRef, done: boolean): Prom
   } catch (err) {
     return { ok: false, error: errorMessage(err) };
   }
-  if (res.status !== 200) return { ok: false, status: res.status, code: notionErrorCode(res.body), error: notionErrorMessage(res.status, res.body) };
+  if (res.status !== 200)
+    return {
+      ok: false,
+      status: res.status,
+      code: notionErrorCode(res.body),
+      error: notionErrorMessage(res.status, res.body),
+    };
   return { ok: true };
 }

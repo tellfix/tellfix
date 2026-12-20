@@ -2,7 +2,14 @@ import { describe, expect, it } from "vitest";
 
 import { fakeFetch } from "../test/fake-fetch.ts";
 import { renderTicket, type Ticket, type TicketFile } from "../ticket.ts";
-import { getGitlabIssueState, gitlabIssues, gitlabIssueKey, multipart, parseGitlabIssueKey, setGitlabIssueState } from "./issues.ts";
+import {
+  getGitlabIssueState,
+  gitlabIssues,
+  gitlabIssueKey,
+  multipart,
+  parseGitlabIssueKey,
+  setGitlabIssueState,
+} from "./issues.ts";
 
 const ticket: Ticket = {
   id: "iss_1",
@@ -32,7 +39,13 @@ const text = (body: unknown) => new TextDecoder().decode(body as Uint8Array);
 describe("gitlabIssues", () => {
   it("files the shared Markdown with the bug labels, comma separated", async () => {
     const fetch = fakeFetch(created);
-    const dest = gitlabIssues({ projectId: 7, token: "t", labels: ["bug", "tellfix"], featureLabels: ["feature"], fetch });
+    const dest = gitlabIssues({
+      projectId: 7,
+      token: "t",
+      labels: ["bug", "tellfix"],
+      featureLabels: ["feature"],
+      fetch,
+    });
     expect(await dest.deliver(ticket)).toEqual({ ok: true, externalId: "gitlab.com:7:12", url: created.body.web_url });
     const [call] = fetch.calls;
     expect(call).toMatchObject({ url: "https://gitlab.com/api/v4/projects/7/issues", method: "POST" });
@@ -45,14 +58,24 @@ describe("gitlabIssues", () => {
 
   it("files a feature request with its own labels, and confidential when asked", async () => {
     const fetch = fakeFetch(created);
-    const dest = gitlabIssues({ projectId: 7, token: "t", labels: ["bug"], featureLabels: ["feature"], confidential: true, fetch });
+    const dest = gitlabIssues({
+      projectId: 7,
+      token: "t",
+      labels: ["bug"],
+      featureLabels: ["feature"],
+      confidential: true,
+      fetch,
+    });
     await dest.deliver({ ...ticket, kind: "feature" });
     expect(fetch.calls[0]?.body).toMatchObject({ labels: "feature", confidential: true });
   });
 
   it("uploads the screenshot and crop to the project, and shows those copies instead of the public links", async () => {
     const fetch = fakeFetch(
-      { status: 201, body: { url: "/uploads/aaa/screenshot.png", markdown: "![screenshot](/uploads/aaa/screenshot.png)" } },
+      {
+        status: 201,
+        body: { url: "/uploads/aaa/screenshot.png", markdown: "![screenshot](/uploads/aaa/screenshot.png)" },
+      },
       { status: 201, body: { url: "/uploads/bbb/crop.png", markdown: "![crop](/uploads/bbb/crop.png)" } },
       created,
     );
@@ -78,12 +101,18 @@ describe("gitlabIssues", () => {
     const dest = gitlabIssues({ projectId: 7, token: "t", fetch });
     const result = await dest.deliver({ ...ticket, files: { screenshot: file("screenshot.png") } });
     expect(result.ok).toBe(true);
-    expect((fetch.calls[1]?.body as { description: string } | undefined)?.description).toContain("https://files.tellfix.app/s.png");
+    expect((fetch.calls[1]?.body as { description: string } | undefined)?.description).toContain(
+      "https://files.tellfix.app/s.png",
+    );
   });
 
   it("answers GitLab's status and reason when it refuses the issue", async () => {
     const fetch = fakeFetch({ status: 403, body: { message: "403 Forbidden" } });
-    expect(await gitlabIssues({ projectId: 7, token: "t", fetch }).deliver(ticket)).toEqual({ ok: false, status: 403, error: "403 Forbidden" });
+    expect(await gitlabIssues({ projectId: 7, token: "t", fetch }).deliver(ticket)).toEqual({
+      ok: false,
+      status: 403,
+      error: "403 Forbidden",
+    });
   });
 
   it("keeps the status of a token that can't be had", async () => {

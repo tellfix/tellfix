@@ -37,7 +37,8 @@ async function opened(deps: Deps, target: SyncTarget, { externalId, externalUrl 
   const settings = deps.integrations.monday;
   const { destination, connection } = target;
   const integrations = deps.store.integrations;
-  if (!settings || !integrations || destination.provider !== "monday" || connection.status === "needs_reauth") return null;
+  if (!settings || !integrations || destination.provider !== "monday" || connection.status === "needs_reauth")
+    return null;
   const status = destination.config.status;
   // By the item's id, whatever subdomain the account had when its link was
   // made; the board from the link, or the destination's.
@@ -47,7 +48,11 @@ async function opened(deps: Deps, target: SyncTarget, { externalId, externalUrl 
   const item = { itemId, boardId: linked?.boardId ?? destination.config.board.id };
   try {
     const access = await mondayAccess(settings, integrations, deps.options.publicUrl, connection);
-    return { ref: { ...item, token: access.token, apiUrl: apiUrlOf(settings) }, status, credentials: access.credentials };
+    return {
+      ref: { ...item, token: access.token, apiUrl: apiUrlOf(settings) },
+      status,
+      credentials: access.credentials,
+    };
   } catch (err) {
     if (err instanceof UnreadableCredentialsError) {
       reportUnreadableToken(connection, err);
@@ -80,7 +85,10 @@ export const mondaySync: StatusSync = {
     try {
       found = await opened(deps, target, item);
     } catch (err) {
-      console.error(`[integrations] could not get a monday.com token to sync ${item.externalUrl}:`, err instanceof Error ? err.message : err);
+      console.error(
+        `[integrations] could not get a monday.com token to sync ${item.externalUrl}:`,
+        err instanceof Error ? err.message : err,
+      );
       return null;
     }
     if (!found) return null;

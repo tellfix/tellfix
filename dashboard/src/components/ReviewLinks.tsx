@@ -47,9 +47,7 @@ function NewLinkShown({ link, allowedOrigins }: { link: CreatedReviewLink; allow
         placeholder="https://staging.client.com/"
         aria-label="Page the link opens"
       />
-      {wildcardHint && (
-        <p className="text-xs text-muted">Wildcard origins like *.myapp.com cannot be used directly.</p>
-      )}
+      {wildcardHint && <p className="text-xs text-muted">Wildcard origins like *.myapp.com cannot be used directly.</p>}
       <div className="flex items-center justify-between gap-3 rounded-lg bg-interactive-hover px-3 py-2">
         <code className={`truncate text-xs ${url ? "text-default" : "text-muted"}`} aria-label="New review link">
           {url ?? "Enter a concrete http:// or https:// page URL above to build the link."}

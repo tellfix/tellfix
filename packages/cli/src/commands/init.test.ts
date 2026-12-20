@@ -80,7 +80,11 @@ createRoot(document.getElementById('root')!).render(
 
 describe("tellfix init", () => {
   it("adds <Tellfix /> to a Next.js root layout, shows the diff, and prints the lockfile's install command", async () => {
-    const io = app({ "package.json": pkg({ next: "16.0.0", react: "19.0.0" }), "pnpm-lock.yaml": "", "app/layout.tsx": LAYOUT });
+    const io = app({
+      "package.json": pkg({ next: "16.0.0", react: "19.0.0" }),
+      "pnpm-lock.yaml": "",
+      "app/layout.tsx": LAYOUT,
+    });
     expect(await run(["init", "--yes"], io)).toBe(EXIT.ok);
     expect(io.disk.get(`${CWD}/app/layout.tsx`)).toBe(`import type { Metadata } from "next";
 import "./globals.css";
@@ -120,7 +124,11 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   });
 
   it("makes pages/_app.tsx for a Next.js Pages Router app that has none", async () => {
-    const io = app({ "package.json": pkg({ next: "15.0.0" }), "tsconfig.json": "{}", "pages/index.tsx": "export default () => null" });
+    const io = app({
+      "package.json": pkg({ next: "15.0.0" }),
+      "tsconfig.json": "{}",
+      "pages/index.tsx": "export default () => null",
+    });
     expect(await run(["init", "-y"], io)).toBe(EXIT.ok);
     const made = io.disk.get(`${CWD}/pages/_app.tsx`);
     expect(made).toContain('import type { AppProps } from "next/app";');
@@ -134,7 +142,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     const io = app({
       "package.json": pkg({ next: "15.0.0" }),
       "yarn.lock": "",
-      "pages/_app.jsx": "import '../styles.css'\n\nexport default function App({ Component, pageProps }) {\n  return <Component {...pageProps} />\n}\n",
+      "pages/_app.jsx":
+        "import '../styles.css'\n\nexport default function App({ Component, pageProps }) {\n  return <Component {...pageProps} />\n}\n",
     });
     expect(await run(["init", "--yes"], io)).toBe(EXIT.ok);
     expect(io.disk.get(`${CWD}/pages/_app.jsx`)).toBe(
@@ -144,7 +153,11 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   });
 
   it("wraps <App /> in a Vite React entry, keeping its quotes and lack of semicolons", async () => {
-    const io = app({ "package.json": pkg({ react: "19.0.0", "react-dom": "19.0.0", vite: "7.0.0" }), "bun.lock": "", "src/main.tsx": VITE_MAIN });
+    const io = app({
+      "package.json": pkg({ react: "19.0.0", "react-dom": "19.0.0", vite: "7.0.0" }),
+      "bun.lock": "",
+      "src/main.tsx": VITE_MAIN,
+    });
     expect(await run(["init", "--yes"], io)).toBe(EXIT.ok);
     const after = io.disk.get(`${CWD}/src/main.tsx`);
     expect(after).toContain("import App from './App.tsx'\nimport { Tellfix } from '@tellfix/web/react'\n");
@@ -155,14 +168,18 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   it("calls init() in a React entry with no <App />, and in a Vue app's main.ts", async () => {
     const router = app({
       "package.json": pkg({ react: "19.0.0", "react-dom": "19.0.0" }),
-      "src/main.tsx": 'import { createRoot } from "react-dom/client";\nimport { router } from "./router";\n\ncreateRoot(root).render(<RouterProvider router={router} />);\n',
+      "src/main.tsx":
+        'import { createRoot } from "react-dom/client";\nimport { router } from "./router";\n\ncreateRoot(root).render(<RouterProvider router={router} />);\n',
     });
     expect(await run(["init", "--yes"], router)).toBe(EXIT.ok);
     expect(router.disk.get(`${CWD}/src/main.tsx`)).toBe(
       'import { createRoot } from "react-dom/client";\nimport { router } from "./router";\nimport { init } from "@tellfix/web";\n\ninit({ projectKey: "pk_shop" });\n\ncreateRoot(root).render(<RouterProvider router={router} />);\n',
     );
 
-    const vue = app({ "package.json": pkg({ vue: "3.5.0", vite: "7.0.0" }), "src/main.ts": "import { createApp } from 'vue'\nimport App from './App.vue'\n\ncreateApp(App).mount('#app')\n" });
+    const vue = app({
+      "package.json": pkg({ vue: "3.5.0", vite: "7.0.0" }),
+      "src/main.ts": "import { createApp } from 'vue'\nimport App from './App.vue'\n\ncreateApp(App).mount('#app')\n",
+    });
     expect(await run(["init", "--yes"], vue)).toBe(EXIT.ok);
     expect(vue.disk.get(`${CWD}/src/main.ts`)).toBe(
       "import { createApp } from 'vue'\nimport App from './App.vue'\nimport { init } from '@tellfix/web'\n\ninit({ projectKey: 'pk_shop' })\n\ncreateApp(App).mount('#app')\n",
@@ -171,7 +188,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   });
 
   it("adds after the last import, not after a line that starts with import.meta", async () => {
-    const io = app({ "package.json": pkg({ vite: "7.0.0" }), "src/main.ts": 'import "./style.css";\nimport.meta.hot?.accept("./x.ts");\n' });
+    const io = app({
+      "package.json": pkg({ vite: "7.0.0" }),
+      "src/main.ts": 'import "./style.css";\nimport.meta.hot?.accept("./x.ts");\n',
+    });
     expect(await run(["init", "--yes"], io)).toBe(EXIT.ok);
     expect(io.disk.get(`${CWD}/src/main.ts`)).toBe(
       'import "./style.css";\nimport { init } from "@tellfix/web";\n\ninit({ projectKey: "pk_shop" });\nimport.meta.hot?.accept("./x.ts");\n',
@@ -188,13 +208,22 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   });
 
   it("sends a self-hosted server's reports to that server", async () => {
-    const io = app({ "package.json": pkg({ vite: "7.0.0" }), "src/main.ts": 'import "./style.css";\n' }, [SHOP], "https://tellfix.example.com");
-    io.disk.set("/home/dana/.config/tellfix/credentials.json", JSON.stringify({
-      current: "https://tellfix.example.com",
-      hosts: { "https://tellfix.example.com": { token: "tfx_saved" } },
-    }));
+    const io = app(
+      { "package.json": pkg({ vite: "7.0.0" }), "src/main.ts": 'import "./style.css";\n' },
+      [SHOP],
+      "https://tellfix.example.com",
+    );
+    io.disk.set(
+      "/home/dana/.config/tellfix/credentials.json",
+      JSON.stringify({
+        current: "https://tellfix.example.com",
+        hosts: { "https://tellfix.example.com": { token: "tfx_saved" } },
+      }),
+    );
     expect(await run(["init", "--yes"], io)).toBe(EXIT.ok);
-    expect(io.disk.get(`${CWD}/src/main.ts`)).toContain('init({ projectKey: "pk_shop", endpoint: "https://tellfix.example.com/ingest" });');
+    expect(io.disk.get(`${CWD}/src/main.ts`)).toContain(
+      'init({ projectKey: "pk_shop", endpoint: "https://tellfix.example.com/ingest" });',
+    );
   });
 
   it("prints the snippet with the key filled in for a framework it does not edit", async () => {
@@ -207,7 +236,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       "Then install the package: pnpm add @tellfix/web",
       "The guide: https://tellfix.app/install/nuxt",
     ]);
-    expect([...io.disk.keys()].filter((path) => path.startsWith(CWD))).toEqual([`${CWD}/package.json`, `${CWD}/pnpm-lock.yaml`]);
+    expect([...io.disk.keys()].filter((path) => path.startsWith(CWD))).toEqual([
+      `${CWD}/package.json`,
+      `${CWD}/pnpm-lock.yaml`,
+    ]);
   });
 
   it("prints the script tag in a folder with no app, and the snippet when the anchor is missing", async () => {
@@ -217,15 +249,25 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       '<script src="https://app.tellfix.app/widget.js" data-project="pk_shop" data-endpoint="https://app.tellfix.app/ingest"></script>',
     ]);
 
-    const odd = app({ "package.json": pkg({ next: "16.0.0" }), "app/layout.tsx": "export default function L({ children }) { return children }\n" });
+    const odd = app({
+      "package.json": pkg({ next: "16.0.0" }),
+      "app/layout.tsx": "export default function L({ children }) { return children }\n",
+    });
     expect(await run(["init", "--yes"], odd)).toBe(EXIT.ok);
     expect(odd.stderr[0]).toBe("Could not edit it safely: app/layout.tsx has no </body>.");
-    expect(odd.stdout).toEqual(['import { Tellfix } from "@tellfix/web/react";', "", '<Tellfix projectKey="pk_shop" />']);
+    expect(odd.stdout).toEqual([
+      'import { Tellfix } from "@tellfix/web/react";',
+      "",
+      '<Tellfix projectKey="pk_shop" />',
+    ]);
     expect(odd.stderr).toContain("The guide: https://tellfix.app/install/nextjs");
   });
 
   it("leaves a file that already loads Tellfix alone", async () => {
-    const io = app({ "package.json": pkg({ vite: "7.0.0" }), "src/main.ts": 'import { init } from "@tellfix/web";\ninit({ projectKey: "pk_old" });\n' });
+    const io = app({
+      "package.json": pkg({ vite: "7.0.0" }),
+      "src/main.ts": 'import { init } from "@tellfix/web";\ninit({ projectKey: "pk_old" });\n',
+    });
     expect(await run(["init", "--yes"], io)).toBe(EXIT.ok);
     expect(io.stderr).toEqual(["src/main.ts already loads Tellfix: nothing to do."]);
     expect(io.disk.get(`${CWD}/src/main.ts`)).toContain("pk_old");
@@ -257,7 +299,11 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   });
 
   it("writes nothing on --dry-run, and reports what it found as JSON", async () => {
-    const io = app({ "package.json": pkg({ vite: "7.0.0" }), "package-lock.json": "{}", "src/main.js": "console.log(1);\n" });
+    const io = app({
+      "package.json": pkg({ vite: "7.0.0" }),
+      "package-lock.json": "{}",
+      "src/main.js": "console.log(1);\n",
+    });
     expect(await run(["init", "--dry-run", "--json"], io)).toBe(EXIT.ok);
     expect(io.disk.get(`${CWD}/src/main.js`)).toBe("console.log(1);\n");
     const result = JSON.parse(io.stdout.join("\n"));
@@ -282,7 +328,11 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     picked.interactive = true;
     picked.answers = ["2", "yes"];
     expect(await run(["init"], picked)).toBe(EXIT.ok);
-    expect(picked.stderr.slice(0, 3)).toEqual(["Which project should the widget report to?", "  1. Shop (Acme)", "  2. Blog (Acme)"]);
+    expect(picked.stderr.slice(0, 3)).toEqual([
+      "Which project should the widget report to?",
+      "  1. Shop (Acme)",
+      "  2. Blog (Acme)",
+    ]);
     expect(picked.disk.get(`${CWD}/index.html`)).toContain('data-project="pk_blog"');
 
     const unsure = app({ "index.html": "<body></body>" }, [SHOP, BLOG]);
@@ -318,18 +368,41 @@ describe("detect", () => {
       for (const [path, text] of Object.entries(files)) io.disk.set(`${CWD}/${path}`, text);
       return (await detect(io, CWD)).setup;
     };
-    expect(await setupOf({ "package.json": pkg({ next: "1" }), "src/app/layout.jsx": "", "pages/_app.tsx": "" })).toMatchObject({
+    expect(
+      await setupOf({ "package.json": pkg({ next: "1" }), "src/app/layout.jsx": "", "pages/_app.tsx": "" }),
+    ).toMatchObject({
       kind: "next-app",
       file: "src/app/layout.jsx",
     });
-    expect(await setupOf({ "package.json": pkg({ next: "1" }), "src/pages/_app.js": "" })).toMatchObject({ kind: "next-pages", file: "src/pages/_app.js", typescript: false });
-    expect(await setupOf({ "package.json": pkg({ next: "1" }) })).toMatchObject({ kind: "manual", guide: "https://tellfix.app/install/nextjs" });
-    expect(await setupOf({ "package.json": pkg({ react: "1", "react-dom": "1" }), "src/index.js": "", "src/main.jsx": "<App />" })).toMatchObject({
+    expect(await setupOf({ "package.json": pkg({ next: "1" }), "src/pages/_app.js": "" })).toMatchObject({
+      kind: "next-pages",
+      file: "src/pages/_app.js",
+      typescript: false,
+    });
+    expect(await setupOf({ "package.json": pkg({ next: "1" }) })).toMatchObject({
+      kind: "manual",
+      guide: "https://tellfix.app/install/nextjs",
+    });
+    expect(
+      await setupOf({
+        "package.json": pkg({ react: "1", "react-dom": "1" }),
+        "src/index.js": "",
+        "src/main.jsx": "<App />",
+      }),
+    ).toMatchObject({
       kind: "react",
       file: "src/main.jsx",
     });
-    expect(await setupOf({ "package.json": pkg({ "@sveltejs/kit": "2", svelte: "5" }) })).toMatchObject({ kind: "manual", name: "SvelteKit" });
-    expect(await setupOf({ "package.json": JSON.stringify({ devDependencies: { svelte: "5", vite: "7" } }), "src/main.ts": "" })).toMatchObject({
+    expect(await setupOf({ "package.json": pkg({ "@sveltejs/kit": "2", svelte: "5" }) })).toMatchObject({
+      kind: "manual",
+      name: "SvelteKit",
+    });
+    expect(
+      await setupOf({
+        "package.json": JSON.stringify({ devDependencies: { svelte: "5", vite: "7" } }),
+        "src/main.ts": "",
+      }),
+    ).toMatchObject({
       kind: "bundled",
       name: "Svelte",
     });

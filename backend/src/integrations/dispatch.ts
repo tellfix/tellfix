@@ -258,7 +258,11 @@ async function sendThrough(
       err instanceof TeamworkApiError
         ? err.status
         : undefined;
-    result = { ok: false, ...(status !== undefined && { status }), error: err instanceof Error ? err.message : String(err) };
+    result = {
+      ok: false,
+      ...(status !== undefined && { status }),
+      error: err instanceof Error ? err.message : String(err),
+    };
   }
   if (result.ok || result.status === undefined || !stopStatuses.includes(result.status) || conn.auth === "app") {
     return result;

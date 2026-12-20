@@ -105,9 +105,7 @@ export function ago(ms: number): string | undefined {
  *  reports have only `consoleErrors`. Slow interactions count: a host can
  *  turn the console and requests off and still keep them. */
 export function hasTrail(metadata: CapturedMetadata): boolean {
-  return (
-    metadata.console !== undefined || metadata.requests !== undefined || metadata.slowInteractions !== undefined
-  );
+  return metadata.console !== undefined || metadata.requests !== undefined || metadata.slowInteractions !== undefined;
 }
 
 /** Where core's trail cuts a console line: a longer error kept whole in

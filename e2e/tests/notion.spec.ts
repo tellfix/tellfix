@@ -67,13 +67,20 @@ test("a report becomes a Notion page, and its status syncs both ways", async ({ 
     await katherine.say("sends a test report to see where it lands");
     await card.getByRole("button", { name: "Send a test report" }).click();
     await expect(card.getByText("Test report created")).toBeVisible();
-    await expect(card.getByRole("link", { name: "see the page in Notion" })).toHaveAttribute("href", new RegExp(`^${FAKE_NOTION_URL}/[0-9a-f]{32}$`));
+    await expect(card.getByRole("link", { name: "see the page in Notion" })).toHaveAttribute(
+      "href",
+      new RegExp(`^${FAKE_NOTION_URL}/[0-9a-f]{32}$`),
+    );
   });
 
   let issueId = "";
   await test.step("the app sends a report", async () => {
     await katherine.say("a customer reports a problem from the app, with a screenshot");
-    issueId = await sendReport(request, page, { projectKey, text: "Coupon code is ignored at checkout", site: "initech" });
+    issueId = await sendReport(request, page, {
+      projectKey,
+      text: "Coupon code is ignored at checkout",
+      site: "initech",
+    });
   });
 
   let pageUrl = "";
@@ -106,7 +113,10 @@ test("a report becomes a Notion page, and its status syncs both ways", async ({ 
     await katherine.say("the report in Tellfix is resolved");
     await expect(async () => {
       await page.goto(`/projects/${projectId}/issues/${issueId}`);
-      await expect(page.locator("ol", { hasText: "Reported" })).toContainText("Tellfix changed status from New to Resolved", { timeout: 1000 });
+      await expect(page.locator("ol", { hasText: "Reported" })).toContainText(
+        "Tellfix changed status from New to Resolved",
+        { timeout: 1000 },
+      );
       // The fake tells the webhook 300 ms after the change, so a load can
       // read the report before it moves and its history after: wait for
       // the report itself to be Resolved, not only its history.

@@ -51,7 +51,8 @@ function coversSubdomain(pattern: string, origin: string): boolean {
   } catch {
     return false;
   }
-  const portOf = (p: string) => (p === ":80" && scheme === "http://") || (p === ":443" && scheme === "https://") ? "" : p;
+  const portOf = (p: string) =>
+    (p === ":80" && scheme === "http://") || (p === ":443" && scheme === "https://") ? "" : p;
   return (
     `${url.protocol}//` === scheme.toLowerCase() &&
     (url.port ? `:${url.port}` : "") === portOf(port) &&
@@ -92,10 +93,14 @@ const STORES = [
 /** Whether the extension can put the widget on a page at `url`, and if not,
  *  what to tell the person. */
 export function reportable(url: string | undefined): { ok: true } | { ok: false; reason: string } {
-  if (!url) return { ok: false, reason: "Tellfix can't see this tab. Click the Tellfix button while you're on the page." };
+  if (!url)
+    return { ok: false, reason: "Tellfix can't see this tab. Click the Tellfix button while you're on the page." };
   const scheme = url.slice(0, url.indexOf(":") + 1);
   if (scheme !== "http:" && scheme !== "https:" && scheme !== "file:") {
-    return { ok: false, reason: "Browsers don't let extensions report on their own pages. Open the site you're testing." };
+    return {
+      ok: false,
+      reason: "Browsers don't let extensions report on their own pages. Open the site you're testing.",
+    };
   }
   if (STORES.some((store) => url.startsWith(store))) {
     return { ok: false, reason: "Browsers don't let extensions run on their add-on stores." };

@@ -15,12 +15,7 @@ export type BillingPeriod = "monthly" | "annual";
  * - `expired`    ran past its term without renewing
  * - `pending`    checkout completed, waiting on the first payment to confirm
  */
-export type SubscriptionStatus =
-  | "pending"
-  | "active"
-  | "on_hold"
-  | "cancelled"
-  | "expired";
+export type SubscriptionStatus = "pending" | "active" | "on_hold" | "cancelled" | "expired";
 
 /** An Account's subscription as the dashboard sees it. */
 export interface Subscription {

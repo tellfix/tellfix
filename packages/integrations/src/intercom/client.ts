@@ -58,7 +58,10 @@ export function intercomRequest(req: IntercomRequest): Promise<IntercomResponse>
 }
 
 /** GET, throwing `IntercomApiError` on anything but a 200. */
-export async function intercomGet(path: string, opts: { token: string; apiUrl?: string; fetch?: FetchLike }): Promise<unknown> {
+export async function intercomGet(
+  path: string,
+  opts: { token: string; apiUrl?: string; fetch?: FetchLike },
+): Promise<unknown> {
   const res = await intercomRequest({ method: "GET", path, ...opts });
   if (res.status !== 200) throw new IntercomApiError(res.status, res.body);
   return res.body;

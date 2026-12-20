@@ -113,7 +113,10 @@ test("a report becomes a Wrike task, and its status syncs both ways", async ({ b
     await dorothy.say("the report in Tellfix is resolved");
     await expect(async () => {
       await page.goto(`/projects/${projectId}/issues/${issueId}`);
-      await expect(page.locator("ol", { hasText: "Reported" })).toContainText("Tellfix changed status from New to Resolved", { timeout: 1000 });
+      await expect(page.locator("ol", { hasText: "Reported" })).toContainText(
+        "Tellfix changed status from New to Resolved",
+        { timeout: 1000 },
+      );
       // The fake tells the webhook a moment after the change, so a load can
       // read the report before it moves and its history after: wait for
       // the report itself to be Resolved, not only its history.

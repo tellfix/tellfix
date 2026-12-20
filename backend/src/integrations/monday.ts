@@ -78,7 +78,10 @@ export function mondayAppFor(settings: MondaySettings, publicUrl: string): OAuth
     clientId: settings.clientId,
     clientSecret: settings.clientSecret,
     redirectUri: mondayRedirectUri(publicUrl),
-    ...(settings.url && { authorizeUrl: `${settings.url}/oauth2/authorize`, tokenUrl: `${settings.url}/oauth_ms/oauth/token` }),
+    ...(settings.url && {
+      authorizeUrl: `${settings.url}/oauth2/authorize`,
+      tokenUrl: `${settings.url}/oauth_ms/oauth/token`,
+    }),
   });
 }
 
@@ -146,7 +149,11 @@ export function mondayWebhookUrl(publicUrl: string, connectionId: string, projec
 }
 
 /** A stored destination as the options `mondayItems()` takes. */
-export function itemsOptions(settings: MondaySettings, config: MondayDestinationConfig, token: string): MondayItemsOptions {
+export function itemsOptions(
+  settings: MondaySettings,
+  config: MondayDestinationConfig,
+  token: string,
+): MondayItemsOptions {
   return {
     token,
     boardId: config.board.id,
@@ -203,7 +210,9 @@ export async function prepareMondayDestination(
     // The token now speaks for another account (someone else approved the
     // app since): its boards aren't this connection's.
     if (me.account.id !== conn.externalId) {
-      return invalid(`This connection is for another Monday.com account than ${me.account.name}. Connect Monday.com again.`);
+      return invalid(
+        `This connection is for another Monday.com account than ${me.account.name}. Connect Monday.com again.`,
+      );
     }
     let board;
     try {
@@ -224,11 +233,15 @@ export async function prepareMondayDestination(
       const column = board.statusColumns.find((c) => c.id === input.status?.columnId);
       if (!column) return invalid(`That status column isn't on ${board.name} any more. Pick it again.`);
       const done = column.labels.find((l) => l.id === input.status?.doneLabelId);
-      const open = input.status.openLabelId === undefined ? undefined : column.labels.find((l) => l.id === input.status?.openLabelId);
+      const open =
+        input.status.openLabelId === undefined
+          ? undefined
+          : column.labels.find((l) => l.id === input.status?.openLabelId);
       if (!done || (input.status.openLabelId !== undefined && !open)) {
         return invalid(`A label you picked isn't in ${column.name} any more. Pick it again.`);
       }
-      if (open && open.id === done.id) return invalid("Pick a label other than the done one for new and reopened items.");
+      if (open && open.id === done.id)
+        return invalid("Pick a label other than the done one for new and reopened items.");
       status = {
         column: { id: column.id, name: column.name },
         done: { id: done.id, name: done.name },
@@ -303,7 +316,10 @@ export async function syncWebhook(
       config.webhook = { id: made.id };
     } catch (err) {
       // Refused (a viewer, or the challenge failed) or unreachable.
-      console.error(`[integrations] monday.com would not add the webhook for board ${config.board.id}:`, errorText(err));
+      console.error(
+        `[integrations] monday.com would not add the webhook for board ${config.board.id}:`,
+        errorText(err),
+      );
     }
   }
   return { config, obsolete: before && previous ? { conn: previous.connection, webhookId: before.id } : null };
@@ -311,7 +327,12 @@ export async function syncWebhook(
 
 /** Whether monday still has the webhook. A lookup that fails counts as yes:
  *  the webhook is kept, as it would have been. */
-async function stillThere(settings: MondaySettings, token: string, boardId: string, webhookId: string): Promise<boolean> {
+async function stillThere(
+  settings: MondaySettings,
+  token: string,
+  boardId: string,
+  webhookId: string,
+): Promise<boolean> {
   try {
     return (await mondayCatalogFor(settings, token).webhooks(boardId)).some((w) => w.id === webhookId);
   } catch (err) {
@@ -422,7 +443,10 @@ export async function removeConnectionWebhooks(
       try {
         await catalog.deleteWebhook(id);
       } catch (err) {
-        console.error(`[integrations] could not remove monday.com webhook ${id} of connection ${conn.id}:`, errorText(err));
+        console.error(
+          `[integrations] could not remove monday.com webhook ${id} of connection ${conn.id}:`,
+          errorText(err),
+        );
       }
     }
   } catch (err) {

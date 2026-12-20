@@ -12,13 +12,7 @@ const CARD = { width: 288, height: 180 };
  *  corner of what it is about, on the page it was left on. They follow
  *  their elements as the page scrolls, resizes or re-renders, and hide while
  *  those are off screen. Clicking one shows its comment. */
-export function CommentPins({
-  pins,
-  onRemove,
-}: {
-  pins: readonly CommentPin[];
-  onRemove: (id: string) => void;
-}) {
+export function CommentPins({ pins, onRemove }: { pins: readonly CommentPin[]; onRemove: (id: string) => void }) {
   // A timer too, for layout that moves without a scroll or resize.
   useViewportTick(1000, pins.length > 0);
   const [open, setOpen] = useState<string | null>(null);
@@ -50,8 +44,7 @@ export function CommentPins({
     const nearest = [...ids.slice(i + 1), ...ids.slice(0, i).reverse()];
     const next = nearest.map((n) => buttons.current.get(n)).find((b) => b !== undefined);
     const root = rootRef.current?.getRootNode();
-    restoreTo.current =
-      next ?? (root instanceof ShadowRoot ? (getTabbableElements(root)[0] ?? null) : null);
+    restoreTo.current = next ?? (root instanceof ShadowRoot ? (getTabbableElements(root)[0] ?? null) : null);
     setOpen(null);
     onRemove(id);
   };
@@ -192,7 +185,9 @@ function PinCard({
           <p className="mb-2 text-xs text-muted [overflow-wrap:anywhere]">{visibleName(pin.comment.element)}</p>
         )
       )}
-      <p className="max-h-32 overflow-y-auto text-sm text-emphasis [overflow-wrap:anywhere] whitespace-pre-wrap">{pin.text}</p>
+      <p className="max-h-32 overflow-y-auto text-sm text-emphasis [overflow-wrap:anywhere] whitespace-pre-wrap">
+        {pin.text}
+      </p>
       <div className="mt-3 flex items-center justify-between gap-2">
         <span className="text-xs text-muted">Sent</span>
         <button

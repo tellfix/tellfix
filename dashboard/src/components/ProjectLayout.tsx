@@ -33,9 +33,7 @@ function NavItem({
       aria-current={active ? "page" : undefined}
       className={cn(
         "flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-sm [&_svg]:size-4 [&_svg]:shrink-0",
-        active
-          ? "bg-interactive-hover text-emphasis"
-          : "text-muted hover:text-emphasis",
+        active ? "bg-interactive-hover text-emphasis" : "text-muted hover:text-emphasis",
       )}
     >
       {icon}
@@ -53,9 +51,7 @@ function MobileTab({ to, active, label }: { to: string; active: boolean; label: 
       className={cn(
         // inset focus ring: the scrolling tab row would clip one drawn outside
         "shrink-0 rounded-md px-3 py-1.5 text-sm focus-visible:outline-offset-[-2px]",
-        active
-          ? "bg-interactive-hover text-emphasis"
-          : "text-muted hover:text-emphasis",
+        active ? "bg-interactive-hover text-emphasis" : "text-muted hover:text-emphasis",
       )}
     >
       {label}
@@ -128,9 +124,7 @@ export function ProjectLayout() {
     return (
       <div className="grid min-h-dvh place-items-center bg-background px-6">
         <div className="text-center">
-          <p className="text-sm text-default">
-            This project doesn't exist, or isn't in a team you belong to.
-          </p>
+          <p className="text-sm text-default">This project doesn't exist, or isn't in a team you belong to.</p>
           <Link to="/" className="mt-2 inline-block text-sm text-emphasis underline underline-offset-4">
             Go to your projects
           </Link>
@@ -146,8 +140,7 @@ export function ProjectLayout() {
       return next;
     });
 
-  const onCreated = (next: Project) =>
-    syncProjects((prev) => (prev ? [next, ...prev] : [next]));
+  const onCreated = (next: Project) => syncProjects((prev) => (prev ? [next, ...prev] : [next]));
 
   const base = `/projects/${project?.id ?? ALL_PROJECTS}`;
   const isSettings = location.pathname.endsWith("/settings");
@@ -160,14 +153,11 @@ export function ProjectLayout() {
   const context: ProjectOutletContext = {
     project: project ?? null,
     projects,
-    setProject: (next) =>
-      syncProjects((prev) => prev?.map((p) => (p.id === next.id ? next : p)) ?? prev),
-    removeProject: (id) =>
-      syncProjects((prev) => prev?.filter((p) => p.id !== id) ?? prev),
+    setProject: (next) => syncProjects((prev) => prev?.map((p) => (p.id === next.id ? next : p)) ?? prev),
+    removeProject: (id) => syncProjects((prev) => prev?.filter((p) => p.id !== id) ?? prev),
     setTeamName: (teamId, name) =>
       syncProjects(
-        (prev) =>
-          prev?.map((p) => (p.team.id === teamId ? { ...p, team: { ...p.team, name } } : p)) ?? prev,
+        (prev) => prev?.map((p) => (p.team.id === teamId ? { ...p, team: { ...p.team, name } } : p)) ?? prev,
       ),
   };
 
@@ -181,13 +171,7 @@ export function ProjectLayout() {
           <ProjectSwitcher current={project ?? null} projects={projects} onCreated={onCreated} />
         </div>
         <nav className="mt-4 flex flex-col gap-0.5 px-3">
-          <NavItem
-            to={base}
-            active={isReports}
-            icon={<LayoutGrid />}
-            label="Reports"
-            count={reportCount}
-          />
+          <NavItem to={base} active={isReports} icon={<LayoutGrid />} label="Reports" count={reportCount} />
           {project && has("features") && (
             <NavItem
               to={`${base}/features`}
@@ -197,12 +181,8 @@ export function ProjectLayout() {
               count={project.featureRequestCount}
             />
           )}
-          {project && (
-            <NavItem to={`${base}/settings`} active={isSettings} icon={<Settings />} label="Settings" />
-          )}
-          {project && has("teams") && (
-            <NavItem to={`${base}/team`} active={isTeam} icon={<Users />} label="Team" />
-          )}
+          {project && <NavItem to={`${base}/settings`} active={isSettings} icon={<Settings />} label="Settings" />}
+          {project && has("teams") && <NavItem to={`${base}/team`} active={isTeam} icon={<Users />} label="Team" />}
         </nav>
         <div className="mt-auto p-2">
           <UserMenu />
@@ -218,16 +198,10 @@ export function ProjectLayout() {
             </div>
             <nav className="flex min-w-0 gap-1 overflow-x-auto overscroll-x-contain [scrollbar-width:none]">
               <MobileTab to={base} active={isReports} label="Reports" />
-              {project && has("features") && (
-                <MobileTab to={`${base}/features`} active={isFeatures} label="Features" />
-              )}
-              {project && (
-                <MobileTab to={`${base}/settings`} active={isSettings} label="Settings" />
-              )}
+              {project && has("features") && <MobileTab to={`${base}/features`} active={isFeatures} label="Features" />}
+              {project && <MobileTab to={`${base}/settings`} active={isSettings} label="Settings" />}
               {project && has("teams") && <MobileTab to={`${base}/team`} active={isTeam} label="Team" />}
-              {has("billing") && (
-                <MobileTab to="/billing" active={location.pathname === "/billing"} label="Billing" />
-              )}
+              {has("billing") && <MobileTab to="/billing" active={location.pathname === "/billing"} label="Billing" />}
             </nav>
             <UserMenu compact />
           </div>

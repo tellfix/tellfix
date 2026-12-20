@@ -61,8 +61,20 @@ const BOARDS: Board[] = [
       { id: "priority", title: "Priority" },
     ],
   },
-  { id: "41000002", name: "Roadmap", type: "board", groups: [{ id: "topics", title: "Next" }], statusColumns: [{ id: "status", title: "Stage" }] },
-  { id: "41000003", name: "Subitems of Bugs", type: "sub_items_board", groups: [{ id: "topics", title: "Subitems" }], statusColumns: [] },
+  {
+    id: "41000002",
+    name: "Roadmap",
+    type: "board",
+    groups: [{ id: "topics", title: "Next" }],
+    statusColumns: [{ id: "status", title: "Stage" }],
+  },
+  {
+    id: "41000003",
+    name: "Subitems of Bugs",
+    type: "sub_items_board",
+    groups: [{ id: "topics", title: "Subitems" }],
+    statusColumns: [],
+  },
 ];
 
 interface Item {
@@ -102,13 +114,18 @@ const id = () => String(nextId++);
 const server = createServer((req, res) => {
   handle(req, res).catch((err: unknown) => {
     console.error("[fake-monday]", err);
-    send(res, 500, { errors: [{ message: "Internal server error", extensions: { code: "INTERNAL_SERVER_ERROR", status_code: 500 } }] });
+    send(res, 500, {
+      errors: [{ message: "Internal server error", extensions: { code: "INTERNAL_SERVER_ERROR", status_code: 500 } }],
+    });
   });
 });
 
 /** An error as monday's API sends most of them: HTTP 200 with `errors`. */
 function fail(res: ServerResponse, message: string, code: string, statusCode: number) {
-  send(res, 200, { errors: [{ message, extensions: { code, status_code: statusCode } }], account_id: Number(ACCOUNT.id) });
+  send(res, 200, {
+    errors: [{ message, extensions: { code, status_code: statusCode } }],
+    account_id: Number(ACCOUNT.id),
+  });
 }
 
 async function handle(req: IncomingMessage, res: ServerResponse) {
@@ -157,16 +174,28 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   if (p !== "/v2" && p !== "/v2/file") return send(res, 404, { error: `No route for ${p}` });
   if (method !== "POST") return send(res, 405, { error: "POST only" });
   if (req.headers["api-version"] !== API_VERSION) {
-    return send(res, 400, { errors: [{ message: `This fake answers API-Version ${API_VERSION} only`, extensions: { code: "InvalidVersionException" } }] });
+    return send(res, 400, {
+      errors: [
+        {
+          message: `This fake answers API-Version ${API_VERSION} only`,
+          extensions: { code: "InvalidVersionException" },
+        },
+      ],
+    });
   }
   const auth = req.headers.authorization ?? "";
   const bearer = auth.startsWith("Bearer ") ? auth.slice("Bearer ".length) : auth;
   const until = access.get(bearer);
   if (until === undefined || until < Date.now()) {
-    return send(res, 401, { errors: [{ message: "Not Authenticated", extensions: { code: "Unauthorized", status_code: 401 } }] });
+    return send(res, 401, {
+      errors: [{ message: "Not Authenticated", extensions: { code: "Unauthorized", status_code: 401 } }],
+    });
   }
   if (p === "/v2/file") return upload(req, res);
-  const { query, variables: v = {} } = JSON.parse((await body(req)).toString("utf8")) as { query: string; variables?: Record<string, unknown> };
+  const { query, variables: v = {} } = JSON.parse((await body(req)).toString("utf8")) as {
+    query: string;
+    variables?: Record<string, unknown>;
+  };
   return graphql(res, query, v);
 }
 
@@ -176,7 +205,9 @@ async function graphql(res: ServerResponse, query: string, v: Record<string, unk
   if (query.includes("boards(limit")) {
     const limit = Number(v.limit ?? 25);
     const pageNo = Number(v.page ?? 1);
-    return data({ boards: BOARDS.slice((pageNo - 1) * limit, pageNo * limit).map((b) => ({ id: b.id, name: b.name, type: b.type })) });
+    return data({
+      boards: BOARDS.slice((pageNo - 1) * limit, pageNo * limit).map((b) => ({ id: b.id, name: b.name, type: b.type })),
+    });
   }
   if (query.includes("boards(ids")) {
     const board = BOARDS.find((b) => b.id === String((v.ids as unknown[] | undefined)?.[0]));
@@ -190,7 +221,12 @@ async function graphql(res: ServerResponse, query: string, v: Record<string, unk
           groups: board.groups,
           columns: [
             { id: "name", title: "Name", type: "name", settings: {} },
-            ...board.statusColumns.map((c) => ({ id: c.id, title: c.title, type: "status", settings: { labels: LABELS } })),
+            ...board.statusColumns.map((c) => ({
+              id: c.id,
+              title: c.title,
+              type: "status",
+              settings: { labels: LABELS },
+            })),
             { id: "date4", title: "Date", type: "date", settings: {} },
           ],
         },
@@ -201,8 +237,10 @@ async function graphql(res: ServerResponse, query: string, v: Record<string, unk
     const board = BOARDS.find((b) => b.id === String(v.board));
     if (!board) return fail(res, "Board not found", "ResourceNotFoundException", 404);
     const groupId = typeof v.group === "string" ? v.group : (board.groups[0]?.id ?? "");
-    if (!board.groups.some((g) => g.id === groupId)) return fail(res, "Group not found", "InvalidGroupIdException", 400);
-    const values = typeof v.values === "string" ? (JSON.parse(v.values) as Record<string, { index?: number } | null>) : {};
+    if (!board.groups.some((g) => g.id === groupId))
+      return fail(res, "Group not found", "InvalidGroupIdException", 400);
+    const values =
+      typeof v.values === "string" ? (JSON.parse(v.values) as Record<string, { index?: number } | null>) : {};
     const item: Item = { id: id(), boardId: board.id, name: String(v.name), groupId, status: {}, updates: [] };
     for (const c of board.statusColumns) item.status[c.id] = values[c.id]?.index ?? null;
     items.unshift(item);
@@ -211,7 +249,12 @@ async function graphql(res: ServerResponse, query: string, v: Record<string, unk
   if (query.includes("create_update(")) {
     const item = items.find((i) => i.id === String(v.item));
     if (!item) return fail(res, "Item not found", "ResourceNotFoundException", 404);
-    const update = { id: id(), body: String(v.body), ...(typeof v.parent === "string" && { parentId: v.parent }), files: [] };
+    const update = {
+      id: id(),
+      body: String(v.body),
+      ...(typeof v.parent === "string" && { parentId: v.parent }),
+      files: [],
+    };
     item.updates.push(update);
     return data({ create_update: { id: update.id } });
   }
@@ -219,7 +262,11 @@ async function graphql(res: ServerResponse, query: string, v: Record<string, unk
     const item = items.find((i) => i.id === String((v.ids as unknown[] | undefined)?.[0]));
     if (!item) return data({ items: [] });
     const columns = Array.isArray(v.columns) ? v.columns.map(String) : Object.keys(item.status);
-    return data({ items: [{ id: item.id, state: "active", column_values: columns.map((c) => ({ id: c, index: item.status[c] ?? null })) }] });
+    return data({
+      items: [
+        { id: item.id, state: "active", column_values: columns.map((c) => ({ id: c, index: item.status[c] ?? null })) },
+      ],
+    });
   }
   if (query.includes("change_multiple_column_values(")) {
     const item = items.find((i) => i.id === String(v.item) && i.boardId === String(v.board));
@@ -240,22 +287,33 @@ async function graphql(res: ServerResponse, query: string, v: Record<string, unk
     const challenge = randomBytes(16).toString("hex");
     let answered: unknown = null;
     try {
-      const shake = await fetch(target, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ challenge }) });
+      const shake = await fetch(target, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ challenge }),
+      });
       answered = shake.ok ? ((await shake.json()) as { challenge?: unknown }).challenge : null;
     } catch {
       // Unreachable.
     }
-    if (answered !== challenge) return fail(res, "Failed to communicate with URL provided.", "InvalidArgumentException", 400);
+    if (answered !== challenge)
+      return fail(res, "Failed to communicate with URL provided.", "InvalidArgumentException", 400);
     const config = typeof v.config === "string" ? (JSON.parse(v.config) as { columnId?: string }) : {};
     const hook: Hook = { id: id(), boardId: board.id, url: target, columnId: config.columnId ?? null };
     hooks.set(hook.id, hook);
     return data({ create_webhook: { id: hook.id, board_id: Number(board.id) } });
   }
   if (query.includes("webhooks(board_id")) {
-    return data({ webhooks: [...hooks.values()].filter((h) => h.boardId === String(v.board)).map((h) => ({ id: h.id, event: "change_status_column_value", board_id: h.boardId })) });
+    return data({
+      webhooks: [...hooks.values()]
+        .filter((h) => h.boardId === String(v.board))
+        .map((h) => ({ id: h.id, event: "change_status_column_value", board_id: h.boardId })),
+    });
   }
   if (query.includes("delete_webhook(")) {
-    return hooks.delete(String(v.id)) ? data({ delete_webhook: { id: v.id } }) : fail(res, "Webhook not found", "ResourceNotFoundException", 404);
+    return hooks.delete(String(v.id))
+      ? data({ delete_webhook: { id: v.id } })
+      : fail(res, "Webhook not found", "ResourceNotFoundException", 404);
   }
   return fail(res, `This fake doesn't answer: ${query}`, "InvalidQueryException", 400);
 }
@@ -273,7 +331,9 @@ async function token(req: IncomingMessage, res: ServerResponse) {
   if (b.grant_type === "authorization_code") {
     const asked = codes.get(b.code ?? "");
     codes.delete(b.code ?? "");
-    const challenge = createHash("sha256").update(b.code_verifier ?? "").digest("base64url");
+    const challenge = createHash("sha256")
+      .update(b.code_verifier ?? "")
+      .digest("base64url");
     if (!asked || asked.challenge !== challenge || asked.redirectUri !== b.redirect_uri) {
       return send(res, 400, { error: "invalid_grant", error_description: "Invalid authorization code" });
     }
@@ -281,7 +341,10 @@ async function token(req: IncomingMessage, res: ServerResponse) {
   }
   if (b.grant_type === "refresh_token") {
     if (!refreshes.delete(b.refresh_token ?? "")) {
-      return send(res, 400, { error: "invalid_grant", error_description: "Refresh token is invalid or was already used" });
+      return send(res, 400, {
+        error: "invalid_grant",
+        error_description: "Refresh token is invalid or was already used",
+      });
     }
     return send(res, 200, issue());
   }
@@ -293,7 +356,14 @@ function issue() {
   const refreshToken = `fake-monday-rt-${randomBytes(12).toString("hex")}`;
   access.set(accessToken, Date.now() + TOKEN_TTL * 1000);
   refreshes.add(refreshToken);
-  return { access_token: accessToken, refresh_token: refreshToken, token_type: "Bearer", expires_in: TOKEN_TTL, scope: "boards:read boards:write", region: "use1" };
+  return {
+    access_token: accessToken,
+    refresh_token: refreshToken,
+    token_type: "Bearer",
+    expires_in: TOKEN_TTL,
+    scope: "boards:read boards:write",
+    region: "use1",
+  };
 }
 
 /** Multipart `query` (add_file_to_update, the update id inline) and `variables[file]`. */
@@ -310,7 +380,12 @@ async function upload(req: IncomingMessage, res: ServerResponse) {
   const update = items.flatMap((i) => i.updates).find((u) => u.id === updateId);
   if (!update) return fail(res, "Update not found", "ResourceNotFoundException", 404);
   if (!value || typeof value === "string") return fail(res, "No file", "InvalidArgumentException", 400);
-  const stored: StoredFile = { id: id(), name: value.name, contentType: value.type || "application/octet-stream", bytes: Buffer.from(await value.arrayBuffer()) };
+  const stored: StoredFile = {
+    id: id(),
+    name: value.name,
+    contentType: value.type || "application/octet-stream",
+    bytes: Buffer.from(await value.arrayBuffer()),
+  };
   files.set(stored.id, stored);
   update.files.push(stored.id);
   return send(res, 200, { data: { add_file_to_update: { id: stored.id } }, account_id: Number(ACCOUNT.id) });
@@ -323,7 +398,12 @@ function setStatus(item: Item, column: string, labelId: number | null) {
   item.status[column] = labelId;
   const label = (lid: number | null) => {
     const l = LABELS.find((x) => x.id === lid);
-    return l ? { label: { index: l.id, text: l.label, style: { color: "#00c875", border: "#00b461" }, is_done: l.is_done }, post_id: null } : null;
+    return l
+      ? {
+          label: { index: l.id, text: l.label, style: { color: "#00c875", border: "#00b461" }, is_done: l.is_done },
+          post_id: null,
+        }
+      : null;
   };
   const event = {
     event: {
@@ -348,7 +428,8 @@ function setStatus(item: Item, column: string, labelId: number | null) {
     },
   };
   for (const hook of hooks.values()) {
-    if (hook.boardId === item.boardId && (hook.columnId === null || hook.columnId === column)) void deliver(hook, event);
+    if (hook.boardId === item.boardId && (hook.columnId === null || hook.columnId === column))
+      void deliver(hook, event);
   }
 }
 
@@ -365,7 +446,11 @@ function jwt(aud: string): string {
 async function deliver(hook: Hook, event: unknown) {
   await new Promise((r) => setTimeout(r, 200));
   try {
-    const res = await fetch(hook.url, { method: "POST", headers: { "content-type": "application/json", authorization: jwt(hook.url) }, body: JSON.stringify(event) });
+    const res = await fetch(hook.url, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: jwt(hook.url) },
+      body: JSON.stringify(event),
+    });
     console.log(`[fake-monday] webhook ${hook.url} answered ${res.status}`);
   } catch (err) {
     console.error(`[fake-monday] webhook ${hook.url} failed:`, err);
@@ -398,7 +483,10 @@ function authorize(url: URL): string {
     !scopes.includes("boards:write") && "scope needs boards:write",
   ].filter(Boolean);
   if (problems.length > 0) {
-    return shell("Something went wrong", `<div class="consent"><h1>Something went wrong</h1><p>${esc(problems.join(", "))}</p></div>`);
+    return shell(
+      "Something went wrong",
+      `<div class="consent"><h1>Something went wrong</h1><p>${esc(problems.join(", "))}</p></div>`,
+    );
   }
   const code = randomBytes(12).toString("hex");
   codes.set(code, { challenge, redirectUri });
@@ -407,7 +495,9 @@ function authorize(url: URL): string {
     for (const [k, v] of Object.entries({ ...params, state })) to.searchParams.set(k, v);
     return esc(to.toString());
   };
-  return shell("Authorize", `
+  return shell(
+    "Authorize",
+    `
     <div class="consent">
       <h1>Tellfix would like to access your monday.com account</h1>
       <p>Signed in as ${esc(USER.name)} in ${esc(ACCOUNT.name)}. Tellfix will be able to:</p>
@@ -416,18 +506,22 @@ function authorize(url: URL): string {
         <a class="button plain" href="${back({ error: "access_denied", error_description: "The user denied the request" })}">Deny</a>
         <a class="button" href="${back({ code, region: "use1" })}">Allow</a>
       </div>
-    </div>`);
+    </div>`,
+  );
 }
 
 function appsPage(): string {
   const connected = access.size > 0 || refreshes.size > 0;
-  return shell("Apps", `
+  return shell(
+    "Apps",
+    `
     <div class="consent">
       <h1>Tellfix</h1>
       <p>${connected ? "Installed on your account." : "Not installed."}</p>
       ${connected ? `<form method="post" action="/apps/revoke"><button class="button danger" type="submit">Revoke access</button></form>` : ""}
       <p>Webhooks: ${hooks.size}</p>
-    </div>`);
+    </div>`,
+  );
 }
 
 function labelName(labelId: number | null | undefined): string {
@@ -439,15 +533,28 @@ function boardView(board: Board): string {
   const groups = board.groups.map((g) => {
     const rows = ours.filter((i) => i.groupId === g.id);
     return `<section><h3>${esc(g.title)}</h3>${
-      rows.map((i) => `<a class="row" href="${itemUrl(i)}">${esc(i.name)} <span class="pill">${esc(labelName(i.status.status))}</span></a>`).join("") ||
-      `<p class="empty">No items</p>`
+      rows
+        .map(
+          (i) =>
+            `<a class="row" href="${itemUrl(i)}">${esc(i.name)} <span class="pill">${esc(labelName(i.status.status))}</span></a>`,
+        )
+        .join("") || `<p class="empty">No items</p>`
     }</section>`;
   });
-  return shell(board.name, `<h1>${esc(board.name)}</h1><div class="board">${groups.join("")}</div><p><a href="/apps">Apps</a></p><script>setTimeout(() => location.reload(), 4000)</script>`);
+  return shell(
+    board.name,
+    `<h1>${esc(board.name)}</h1><div class="board">${groups.join("")}</div><p><a href="/apps">Apps</a></p><script>setTimeout(() => location.reload(), 4000)</script>`,
+  );
 }
 
 function itemView(i: Item): string {
-  const board = BOARDS.find((b) => b.id === i.boardId) ?? { id: i.boardId, name: "Board", type: "board", groups: [], statusColumns: [] };
+  const board = BOARDS.find((b) => b.id === i.boardId) ?? {
+    id: i.boardId,
+    name: "Board",
+    type: "board",
+    groups: [],
+    statusColumns: [],
+  };
   const group = board.groups.find((g) => g.id === i.groupId);
   const controls = board.statusColumns.map(
     (c) => `
@@ -456,7 +563,11 @@ function itemView(i: Item): string {
         <label>${esc(c.title)}
           <select name="label" data-testid="status-${esc(c.id)}">
             <option value=""${i.status[c.id] == null ? " selected" : ""}>—</option>
-            ${LABELS.filter((l) => !("is_deactivated" in l)).map((l) => `<option value="${l.id}"${i.status[c.id] === l.id ? " selected" : ""}>${esc(l.label)}</option>`).join("")}
+            ${LABELS.filter((l) => !("is_deactivated" in l))
+              .map(
+                (l) => `<option value="${l.id}"${i.status[c.id] === l.id ? " selected" : ""}>${esc(l.label)}</option>`,
+              )
+              .join("")}
           </select>
         </label>
         <button class="button" type="submit">Set ${esc(c.title)}</button>
@@ -469,7 +580,9 @@ function itemView(i: Item): string {
     });
     return `<article class="update${u.parentId ? " reply" : ""}" data-testid="update"><div class="rich">${u.body}</div>${attached.join("")}</article>`;
   });
-  return shell(i.name, `
+  return shell(
+    i.name,
+    `
     <div class="crumbs"><a href="/boards/${board.id}">← ${esc(board.name)}</a></div>
     <div class="grid">
       <main><h1>${esc(i.name)}</h1><h2>Updates (${i.updates.length})</h2>${updates.join("")}</main>
@@ -478,7 +591,8 @@ function itemView(i: Item): string {
         ${board.statusColumns.map((c) => `<dt>${esc(c.title)}</dt><dd data-testid="value-${esc(c.id)}">${esc(labelName(i.status[c.id]))}</dd>`).join("")}</dl>
         ${controls.join("")}
       </aside>
-    </div>`);
+    </div>`,
+  );
 }
 
 function shell(title: string, content: string): string {
@@ -501,5 +615,7 @@ function shell(title: string, content: string): string {
 }
 
 server.listen(PORT, () => {
-  console.log(`[fake-monday] monday.com stand-in on ${ORIGIN} (account "${ACCOUNT.name}", client id "${CLIENT_ID}", tokens last ${TOKEN_TTL}s, API ${API_VERSION})`);
+  console.log(
+    `[fake-monday] monday.com stand-in on ${ORIGIN} (account "${ACCOUNT.name}", client id "${CLIENT_ID}", tokens last ${TOKEN_TTL}s, API ${API_VERSION})`,
+  );
 });

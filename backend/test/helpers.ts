@@ -45,10 +45,7 @@ const COOKIE_NAME = "authjs.session-token";
 
 /** Mint a real Auth.js session cookie so verifyAuth() resolves this user.
  *  `email` matters for anything that keys off the address (billing exemptions). */
-export async function authCookie(
-  userId: string,
-  email = "test@local",
-): Promise<string> {
+export async function authCookie(userId: string, email = "test@local"): Promise<string> {
   const token = await encode({
     salt: COOKIE_NAME,
     secret: testEnv.AUTH_SECRET!,
@@ -59,10 +56,7 @@ export async function authCookie(
 
 /** An API token of `userId`'s, as `tellfix login` leaves one, and the header
  *  that sends it. */
-export async function makeToken(
-  userId: string,
-  over: { kind?: "cli" | "personal"; expiresAt?: Date | null } = {},
-) {
+export async function makeToken(userId: string, over: { kind?: "cli" | "personal"; expiresAt?: Date | null } = {}) {
   const token = newToken();
   const row = await getStore().tokens.create({
     userId,
@@ -83,10 +77,7 @@ export async function makeToken(
  * Pass `{ subscribed: false }` for the billing tests, which are the ones that
  * care about the unpaid state.
  */
-export async function makeUser(
-  email = `u-${crypto.randomUUID()}@test.local`,
-  opts: { subscribed?: boolean } = {},
-) {
+export async function makeUser(email = `u-${crypto.randomUUID()}@test.local`, opts: { subscribed?: boolean } = {}) {
   const adapter = getStore().auth.adapter();
   const user = await adapter.createUser!({ id: crypto.randomUUID(), email, emailVerified: null, name: "Test" });
   if (opts.subscribed !== false) await subscribeUser(user.id);
@@ -417,7 +408,11 @@ export async function makeGitlabConnection(
   const server = opts.server ?? "https://gitlab.com";
   const user = opts.user ?? { id: 41, username: "ana" };
   const pat = opts.server !== undefined;
-  const identity = { teamId: await teamOf(userId), provider: "gitlab" as const, externalId: gitlabExternalId(server, user.id) };
+  const identity = {
+    teamId: await teamOf(userId),
+    provider: "gitlab" as const,
+    externalId: gitlabExternalId(server, user.id),
+  };
   return getStore().integrations.saveConnection({
     ...identity,
     label: gitlabLabel(server, user.username),
@@ -494,7 +489,11 @@ export const CLICKUP_CONFIG: ClickupDestinationConfig = {
 export async function makeClickupDestination(
   projectId: string,
   conn: { id: string; teamId: string; externalId: string },
-  over: { config?: Partial<ClickupDestinationConfig>; enabled?: boolean; webhook?: { id: string; secret: string } } = {},
+  over: {
+    config?: Partial<ClickupDestinationConfig>;
+    enabled?: boolean;
+    webhook?: { id: string; secret: string };
+  } = {},
 ) {
   const webhook = over.webhook && {
     id: over.webhook.id,
@@ -525,7 +524,11 @@ export async function makeZendeskConnection(userId: string, token = "zd-fake-tok
     externalId: subdomain,
     label: `${subdomain}.zendesk.com`,
     auth: "oauth",
-    credentials: await sealToken(testEnv.INTEGRATIONS_ENCRYPTION_KEY!, { teamId, provider: "zendesk", externalId: subdomain }, token),
+    credentials: await sealToken(
+      testEnv.INTEGRATIONS_ENCRYPTION_KEY!,
+      { teamId, provider: "zendesk", externalId: subdomain },
+      token,
+    ),
   });
 }
 
@@ -571,7 +574,11 @@ export async function makeIntercomConnection(userId: string, token = "ic-fake-to
     externalId: workspaceId,
     label: "Acme",
     auth: "oauth",
-    credentials: await sealToken(testEnv.INTEGRATIONS_ENCRYPTION_KEY!, { teamId, provider: "intercom", externalId: workspaceId }, token),
+    credentials: await sealToken(
+      testEnv.INTEGRATIONS_ENCRYPTION_KEY!,
+      { teamId, provider: "intercom", externalId: workspaceId },
+      token,
+    ),
   });
 }
 
@@ -695,7 +702,11 @@ export const ASANA_CONFIG: AsanaDestinationConfig = {
 export async function makeAsanaDestination(
   projectId: string,
   conn: { id: string; teamId: string; externalId: string },
-  over: { config?: Partial<AsanaDestinationConfig>; enabled?: boolean; webhook?: { id: string; key: string; secret: string } } = {},
+  over: {
+    config?: Partial<AsanaDestinationConfig>;
+    enabled?: boolean;
+    webhook?: { id: string; key: string; secret: string };
+  } = {},
 ) {
   const webhook = over.webhook && {
     id: over.webhook.id,
@@ -792,7 +803,11 @@ export const MONDAY_CONFIG: MondayDestinationConfig = {
   account: { id: "9001", name: "Fabrikam", slug: "fabrikam" },
   board: { id: "4001", name: "Bugs" },
   group: { id: "topics", name: "New" },
-  status: { column: { id: "status", name: "Status" }, done: { id: 1, name: "Done" }, open: { id: 0, name: "Working on it" } },
+  status: {
+    column: { id: "status", name: "Status" },
+    done: { id: 1, name: "Done" },
+    open: { id: 0, name: "Working on it" },
+  },
 };
 
 export async function makeMondayDestination(
@@ -883,7 +898,11 @@ export const WRIKE_CONFIG: WrikeDestinationConfig = {
 export function makeWrikeDestination(
   projectId: string,
   conn: { id: string },
-  over: { config?: Partial<WrikeDestinationConfig>; enabled?: boolean; webhook?: { hooks: { id: string; folderId: string }[]; key: string } } = {},
+  over: {
+    config?: Partial<WrikeDestinationConfig>;
+    enabled?: boolean;
+    webhook?: { hooks: { id: string; folderId: string }[]; key: string };
+  } = {},
 ) {
   const webhook = over.webhook && { hooks: over.webhook.hooks, keyHash: wrikeKeyHash(over.webhook.key) };
   return getStore().integrations.saveDestination({
@@ -898,7 +917,11 @@ export function makeWrikeDestination(
 /** A Teamwork connection for the Team `userId` owns, its token sealed with
  *  its site as the callback seals them. The defaults are the fake's user and
  *  the token it accepts (test/teamwork-fake.ts). */
-export async function makeTeamworkConnection(userId: string, grant: { token?: string; apiBase?: string } = {}, externalId = "4242:77") {
+export async function makeTeamworkConnection(
+  userId: string,
+  grant: { token?: string; apiBase?: string } = {},
+  externalId = "4242:77",
+) {
   const identity = { teamId: await teamOf(userId), provider: "teamwork" as const, externalId };
   return getStore().integrations.saveConnection({
     ...identity,
@@ -917,7 +940,11 @@ export const TEAMWORK_CONFIG: TeamworkDestinationConfig = {
   tasklist: { id: "201", name: "Bugs" },
 };
 
-export function makeTeamworkDestination(projectId: string, conn: { id: string }, over: { config?: Partial<TeamworkDestinationConfig>; enabled?: boolean } = {}) {
+export function makeTeamworkDestination(
+  projectId: string,
+  conn: { id: string },
+  over: { config?: Partial<TeamworkDestinationConfig>; enabled?: boolean } = {},
+) {
   return getStore().integrations.saveDestination({
     projectId,
     connectionId: conn.id,
@@ -926,4 +953,3 @@ export function makeTeamworkDestination(projectId: string, conn: { id: string },
     enabled: over.enabled ?? true,
   });
 }
-

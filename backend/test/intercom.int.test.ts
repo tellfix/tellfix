@@ -125,7 +125,13 @@ describe("connecting Intercom", () => {
     const res = await callback(cookie, { code: "good-code", state: await stateFor(cookie, project.id) });
     expect(res.headers.get("location")).toBe(`${DASHBOARD}/projects/${project.id}/settings?intercom=connected`);
     const [conn] = await stored.connections(project.teamId);
-    expect(conn).toMatchObject({ provider: "intercom", externalId: "ws1", label: "Acme", auth: "oauth", status: "active" });
+    expect(conn).toMatchObject({
+      provider: "intercom",
+      externalId: "ws1",
+      label: "Acme",
+      auth: "oauth",
+      status: "active",
+    });
     expect(JSON.stringify(conn?.credentials)).not.toContain(IC_TOKEN);
     expect(await openToken(KEY, conn!)).toBe(IC_TOKEN);
     expect(ic.calls[0]).toEqual({
@@ -142,7 +148,11 @@ describe("connecting Intercom", () => {
     await makeIntercomDestination(project.id, conn.id, { config: { team: { id: "55", name: "Support" } } });
     await callback(cookie, { code: "good-code", state: await stateFor(cookie, project.id) });
     const [d] = await getStore().integrations.listDestinationsByConnection(conn.id);
-    expect(d).toMatchObject({ provider: "intercom", enabled: true, config: { admin: { id: "992", name: "Ada Lovelace" }, team: { id: "55" } } });
+    expect(d).toMatchObject({
+      provider: "intercom",
+      enabled: true,
+      config: { admin: { id: "992", name: "Ada Lovelace" }, team: { id: "55" } },
+    });
   });
 
   it("goes back to Settings saying how it ended, and 400s a forged or another person's state", async () => {
@@ -238,7 +248,12 @@ describe("delivering to Intercom", () => {
     const { id } = (await res.json()) as { id: string };
 
     const [delivery] = await settled(id);
-    expect(delivery).toMatchObject({ status: "sent", provider: "intercom", externalId: "7001", externalUrl: conversationUrl("7001") });
+    expect(delivery).toMatchObject({
+      status: "sent",
+      provider: "intercom",
+      externalId: "7001",
+      externalUrl: conversationUrl("7001"),
+    });
     // Never matched to a contact the workspace has: nothing proves who sent it.
     expect([...ic.contacts.values()]).toEqual([{ id: "c1", role: "lead", email: "ada@fabrikam.example", name: "Ada" }]);
     expect(ic.calls.some((c) => c.path === "/contacts/search")).toBe(false);
@@ -268,7 +283,12 @@ describe("delivering to Intercom", () => {
     // A receipt email is opting in as much as a resolution email.
     await getStore().projects.update(project.id, { sendReceiptEmail: true });
     await deliverIssue(testDeps, (await report()).id);
-    expect([...ic.contacts.values()][1]).toEqual({ id: "c2", role: "lead", name: "Ada", email: "ada@fabrikam.example" });
+    expect([...ic.contacts.values()][1]).toEqual({
+      id: "c2",
+      role: "lead",
+      name: "Ada",
+      email: "ada@fabrikam.example",
+    });
   });
 
   it("marks a connection whose token is revoked, and stops calling until it is reconnected", async () => {
@@ -277,7 +297,10 @@ describe("delivering to Intercom", () => {
     const conn = await makeIntercomConnection(me.id);
     await makeIntercomDestination(project.id, conn.id);
     const [failed] = await deliverIssue(testDeps, (await makeIssue(project.id, { screenshotKey: null })).id);
-    expect(failed).toMatchObject({ status: "failed", error: "Intercom rejected the token. Connect Intercom again in Settings." });
+    expect(failed).toMatchObject({
+      status: "failed",
+      error: "Intercom rejected the token. Connect Intercom again in Settings.",
+    });
     expect((await getStore().integrations.getConnection(conn.id))?.status).toBe("needs_reauth");
     const before = ic.calls.length;
     await deliverIssue(testDeps, (await makeIssue(project.id, { screenshotKey: null })).id);
@@ -289,7 +312,10 @@ describe("delivering to Intercom", () => {
     const { me, project, headers } = await setup();
     const conn = await makeIntercomConnection(me.id);
     await makeIntercomDestination(project.id, conn.id);
-    const res = await app.request(`/api/projects/${project.id}/destinations/intercom/test`, { method: "POST", headers });
+    const res = await app.request(`/api/projects/${project.id}/destinations/intercom/test`, {
+      method: "POST",
+      headers,
+    });
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ externalId: "7001", url: conversationUrl("7001") });
     // No email or id: a lead, as an anonymous visitor is.
@@ -303,7 +329,9 @@ async function filed(opts: { syncStatus?: boolean } = {}) {
   const me = await makeUser();
   const project = await makeProject(me.id);
   const conn = await makeIntercomConnection(me.id);
-  await makeIntercomDestination(project.id, conn.id, { config: opts.syncStatus !== undefined ? { syncStatus: opts.syncStatus } : {} });
+  await makeIntercomDestination(project.id, conn.id, {
+    config: opts.syncStatus !== undefined ? { syncStatus: opts.syncStatus } : {},
+  });
   const issue = await makeIssue(project.id, { screenshotKey: null });
   const [delivery] = await deliverIssue(testDeps, issue.id);
   return { ic, conn, project, issue, conversationId: delivery!.externalId!, cookie: await authCookie(me.id) };
@@ -315,10 +343,15 @@ async function statusOf(issueId: string) {
 }
 
 function triage(issueId: string, cookie: string, body: unknown) {
-  return app.request(`/api/issues/${issueId}`, { method: "PATCH", headers: { cookie, ...JSON_HEADERS }, body: JSON.stringify(body) });
+  return app.request(`/api/issues/${issueId}`, {
+    method: "PATCH",
+    headers: { cookie, ...JSON_HEADERS },
+    body: JSON.stringify(body),
+  });
 }
 
-const pushToIntercom = (before: IssueStatus, issue: Parameters<typeof pushStatus>[3]) => pushStatus(testDeps, intercomSync, before, issue);
+const pushToIntercom = (before: IssueStatus, issue: Parameters<typeof pushStatus>[3]) =>
+  pushStatus(testDeps, intercomSync, before, issue);
 
 describe("Tellfix to Intercom", () => {
   it("closes the conversation when the report is resolved, and opens it when the report is reopened", async () => {
@@ -400,7 +433,10 @@ describe("Intercom to Tellfix", () => {
   it("drops a notification made over an hour ago: a replay changes nothing", async () => {
     const { ic, issue, conversationId } = await filed();
     ic.conversations.get(conversationId)!.state = "closed";
-    const old = { ...conversationEvent("conversation.admin.closed", conversationId), created_at: Math.floor(Date.now() / 1000) - 2 * 3600 };
+    const old = {
+      ...conversationEvent("conversation.admin.closed", conversationId),
+      created_at: Math.floor(Date.now() / 1000) - 2 * 3600,
+    };
     expect(await (await sendIntercomEvent(old)).json()).toEqual({ received: true });
     expect(await statusOf(issue.id)).toEqual({ status: "new", closeReason: null });
   });
@@ -422,9 +458,15 @@ describe("Intercom to Tellfix", () => {
     ic.conversations.get(conversationId)!.state = "closed";
     const event = conversationEvent("conversation.admin.closed", conversationId);
     expect((await sendIntercomEvent(event, "wrong-secret")).status).toBe(400);
-    const unsigned = await app.request("/webhooks/intercom", { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(event) });
+    const unsigned = await app.request("/webhooks/intercom", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify(event),
+    });
     expect(unsigned.status).toBe(400);
-    expect((await sendIntercomEvent({ type: "notification_event", app_id: "ws1", topic: "ping", data: {} })).status).toBe(200);
+    expect(
+      (await sendIntercomEvent({ type: "notification_event", app_id: "ws1", topic: "ping", data: {} })).status,
+    ).toBe(200);
     await sendIntercomEvent({ ...event, topic: "conversation.admin.noted" });
     await sendIntercomEvent(conversationEvent("conversation.admin.closed", conversationId, "other-workspace"));
     expect(await statusOf(issue.id)).toEqual({ status: "new", closeReason: null });

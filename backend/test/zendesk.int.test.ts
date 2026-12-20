@@ -82,7 +82,9 @@ describe("Zendesk availability", () => {
     const raw = await res.text();
     const body = JSON.parse(raw) as { zendesk: unknown; connections: unknown[] };
     expect(body.zendesk).toEqual({ available: true });
-    expect(body.connections).toMatchObject([{ provider: "zendesk", externalId: "acme", label: "acme.zendesk.com", auth: "oauth" }]);
+    expect(body.connections).toMatchObject([
+      { provider: "zendesk", externalId: "acme", label: "acme.zendesk.com", auth: "oauth" },
+    ]);
     expect(raw).not.toContain(ZD_TOKEN);
   });
 
@@ -123,7 +125,9 @@ describe("connecting Zendesk", () => {
 
     const member = await makeUser();
     await addMember(project.teamId, member.id, "member");
-    expect((await startInstall(await authCookie(member.id), { projectId: project.id, subdomain: "acme" })).status).toBe(403);
+    expect((await startInstall(await authCookie(member.id), { projectId: project.id, subdomain: "acme" })).status).toBe(
+      403,
+    );
   });
 
   it("400s a subdomain that isn't one", async () => {
@@ -141,7 +145,13 @@ describe("connecting Zendesk", () => {
     expect(res.headers.get("location")).toBe(`${DASHBOARD}/projects/${project.id}/settings?zendesk=connected`);
 
     const [conn] = await stored.connections(project.teamId);
-    expect(conn).toMatchObject({ provider: "zendesk", externalId: "acme", label: "acme.zendesk.com", auth: "oauth", status: "active" });
+    expect(conn).toMatchObject({
+      provider: "zendesk",
+      externalId: "acme",
+      label: "acme.zendesk.com",
+      auth: "oauth",
+      status: "active",
+    });
     expect(JSON.stringify(conn?.credentials)).not.toContain(ZD_TOKEN);
     expect(await openToken(KEY, conn!)).toBe(ZD_TOKEN);
     expect(zd.calls[0]).toMatchObject({ method: "POST", host: "acme.zendesk.com", path: "/oauth/tokens" });
@@ -194,7 +204,9 @@ describe("Zendesk pickers", () => {
     ]);
     const member = await makeUser();
     await addMember(project.teamId, member.id, "member");
-    const denied = await app.request(`/api/integrations/connections/${conn.id}/zendesk-groups`, { headers: { cookie: await authCookie(member.id) } });
+    const denied = await app.request(`/api/integrations/connections/${conn.id}/zendesk-groups`, {
+      headers: { cookie: await authCookie(member.id) },
+    });
     expect(denied.status).toBe(403);
   });
 
@@ -224,7 +236,9 @@ describe("saving a Zendesk destination", () => {
       // The dashboard sees the ids, never the secret.
       webhook: { id: "01WH1", triggerId: "901" },
     });
-    expect([...zd.hooks.values()]).toMatchObject([{ endpoint: `${testEnv.PUBLIC_API_URL}/webhooks/zendesk/${conn.id}/${project.id}` }]);
+    expect([...zd.hooks.values()]).toMatchObject([
+      { endpoint: `${testEnv.PUBLIC_API_URL}/webhooks/zendesk/${conn.id}/${project.id}` },
+    ]);
     expect([...zd.triggers.values()]).toMatchObject([{ webhookId: "01WH1" }]);
     const [row] = await stored.destinations();
     const webhook = row?.provider === "zendesk" ? row.config.webhook : undefined;
@@ -253,7 +267,9 @@ describe("saving a Zendesk destination", () => {
 
     await put(headers, project.id, conn.id, { tags: [] });
     expect(zd.hooks.size).toBe(1);
-    expect((await app.request(`/api/projects/${project.id}/destinations/zendesk`, { method: "DELETE", headers })).status).toBe(200);
+    expect(
+      (await app.request(`/api/projects/${project.id}/destinations/zendesk`, { method: "DELETE", headers })).status,
+    ).toBe(200);
     expect(zd.hooks.size + zd.triggers.size).toBe(0);
   });
 
@@ -288,7 +304,9 @@ describe("saving a Zendesk destination", () => {
     expect(zd.hooks.size).toBe(2);
     expect((await app.request(`/api/projects/${project.id}`, { method: "DELETE", headers })).status).toBe(200);
     expect(zd.hooks.size).toBe(1);
-    expect((await app.request(`/api/integrations/connections/${conn.id}`, { method: "DELETE", headers })).status).toBe(200);
+    expect((await app.request(`/api/integrations/connections/${conn.id}`, { method: "DELETE", headers })).status).toBe(
+      200,
+    );
     expect(zd.hooks.size + zd.triggers.size).toBe(0);
     expect(await stored.destinations()).toEqual([]);
   });
@@ -307,7 +325,9 @@ describe("saving a Zendesk destination", () => {
     for (const [id, hook] of zd.hooks) failing.hooks.set(id, hook);
     for (const [id, trigger] of zd.triggers) failing.triggers.set(id, trigger);
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
-    expect((await app.request(`/api/integrations/connections/${conn.id}`, { method: "DELETE", headers })).status).toBe(200);
+    expect((await app.request(`/api/integrations/connections/${conn.id}`, { method: "DELETE", headers })).status).toBe(
+      200,
+    );
     error.mockRestore();
     // The other destination's trigger and webhook are gone; only the one Zendesk refused stays.
     expect([...failing.triggers.keys()]).toEqual([first]);
@@ -416,7 +436,10 @@ describe("delivering to Zendesk", () => {
     const conn = await makeZendeskConnection(me.id);
     await makeZendeskDestination(project.id, conn);
     const [failed] = await deliverIssue(testDeps, (await makeIssue(project.id, { screenshotKey: null })).id);
-    expect(failed).toMatchObject({ status: "failed", error: "Zendesk rejected the token. Connect Zendesk again in Settings." });
+    expect(failed).toMatchObject({
+      status: "failed",
+      error: "Zendesk rejected the token. Connect Zendesk again in Settings.",
+    });
     expect((await getStore().integrations.getConnection(conn.id))?.status).toBe("needs_reauth");
     const before = zd.calls.length;
     await deliverIssue(testDeps, (await makeIssue(project.id, { screenshotKey: null })).id);
@@ -459,10 +482,15 @@ async function statusOf(issueId: string) {
 }
 
 function triage(issueId: string, cookie: string, body: unknown) {
-  return app.request(`/api/issues/${issueId}`, { method: "PATCH", headers: { cookie, ...JSON_HEADERS }, body: JSON.stringify(body) });
+  return app.request(`/api/issues/${issueId}`, {
+    method: "PATCH",
+    headers: { cookie, ...JSON_HEADERS },
+    body: JSON.stringify(body),
+  });
 }
 
-const pushToZendesk = (before: IssueStatus, issue: Parameters<typeof pushStatus>[3]) => pushStatus(testDeps, zendeskSync, before, issue);
+const pushToZendesk = (before: IssueStatus, issue: Parameters<typeof pushStatus>[3]) =>
+  pushStatus(testDeps, zendeskSync, before, issue);
 
 describe("Tellfix to Zendesk", () => {
   it("solves the ticket when the report is resolved (assigning it), and opens it when the report is reopened", async () => {
@@ -511,7 +539,9 @@ describe("Zendesk to Tellfix", () => {
     const res = await sendZendeskEvent(conn.id, project.id, { ticket_id: String(ticketId) }, HOOK.secret);
     expect(await res.json()).toEqual({ received: true });
     expect(await statusOf(issue.id)).toEqual({ status: "resolved", closeReason: null });
-    expect(await getStore().triage.listEvents(issue.id)).toMatchObject([{ kind: "status", from: "new", to: "resolved", actorId: null }]);
+    expect(await getStore().triage.listEvents(issue.id)).toMatchObject([
+      { kind: "status", from: "new", to: "resolved", actorId: null },
+    ]);
 
     zd.tickets.get(ticketId)!.status = "open";
     await sendZendeskEvent(conn.id, project.id, { ticket_id: String(ticketId) }, HOOK.secret);
@@ -574,7 +604,9 @@ describe("Zendesk to Tellfix", () => {
     const { zd, conn, project, issue, ticketId } = await filed();
     zd.tickets.get(ticketId)!.status = "solved";
     const event = { ticket_id: String(ticketId) };
-    const res = await sendZendeskEvent(conn.id, project.id, event, "an-older-webhooks-secret", undefined, { webhookId: "01WHold" });
+    const res = await sendZendeskEvent(conn.id, project.id, event, "an-older-webhooks-secret", undefined, {
+      webhookId: "01WHold",
+    });
     expect(await res.json()).toEqual({ received: true });
     expect(await statusOf(issue.id)).toEqual({ status: "new", closeReason: null });
     // Its own webhook, named, still counts.
@@ -587,7 +619,11 @@ describe("Zendesk to Tellfix", () => {
     const event = { ticket_id: String(ticketId) };
     expect((await sendZendeskEvent(conn.id, project.id, event, "wrong-secret")).status).toBe(400);
     expect((await sendZendeskEvent(conn.id, project.id, event, HOOK.secret, "2020-01-01T00:00:00Z")).status).toBe(400);
-    const unsigned = await app.request(`/webhooks/zendesk/${conn.id}/${project.id}`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(event) });
+    const unsigned = await app.request(`/webhooks/zendesk/${conn.id}/${project.id}`, {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify(event),
+    });
     expect(unsigned.status).toBe(400);
     expect((await sendZendeskEvent("no-such-connection", project.id, event, HOOK.secret)).status).toBe(404);
     expect((await sendZendeskEvent(conn.id, "no-such-project", event, HOOK.secret)).status).toBe(404);

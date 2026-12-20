@@ -34,14 +34,21 @@ describe("verifyAsanaSignature", () => {
 
 describe("asanaCompletedTasks", () => {
   it("names each task marked complete or incomplete, once", () => {
-    expect(asanaCompletedTasks({ events: [completed("1201"), completed("1202"), completed("1201")] })).toEqual(["1201", "1202"]);
+    expect(asanaCompletedTasks({ events: [completed("1201"), completed("1202"), completed("1201")] })).toEqual([
+      "1201",
+      "1202",
+    ]);
   });
 
   it("is empty for a heartbeat, other fields, other resources and junk", () => {
     expect(asanaCompletedTasks({ events: [] })).toEqual([]);
-    expect(asanaCompletedTasks({ events: [{ ...completed("1"), change: { field: "name", action: "changed" } }] })).toEqual([]);
+    expect(
+      asanaCompletedTasks({ events: [{ ...completed("1"), change: { field: "name", action: "changed" } }] }),
+    ).toEqual([]);
     expect(asanaCompletedTasks({ events: [{ ...completed("1"), action: "added", change: undefined }] })).toEqual([]);
-    expect(asanaCompletedTasks({ events: [{ ...completed("1"), resource: { gid: "1", resource_type: "story" } }] })).toEqual([]);
+    expect(
+      asanaCompletedTasks({ events: [{ ...completed("1"), resource: { gid: "1", resource_type: "story" } }] }),
+    ).toEqual([]);
     expect(asanaCompletedTasks(null)).toEqual([]);
     expect(asanaCompletedTasks({ events: "nope" })).toEqual([]);
   });

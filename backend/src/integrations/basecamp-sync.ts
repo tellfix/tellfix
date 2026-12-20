@@ -34,7 +34,8 @@ async function opened(deps: Deps, target: SyncTarget, { externalId, externalUrl 
   const settings = deps.integrations.basecamp;
   const { destination, connection } = target;
   const integrations = deps.store.integrations;
-  if (!settings || !integrations || destination.provider !== "basecamp" || connection.status === "needs_reauth") return null;
+  if (!settings || !integrations || destination.provider !== "basecamp" || connection.status === "needs_reauth")
+    return null;
   // By the to-do's id, whatever address its link was made with; the account
   // from the link (the one it was filed in), else the destination's.
   const linked = externalUrl === null ? null : parseBasecampTodoUrl(externalUrl);
@@ -79,7 +80,10 @@ export const basecampSync: StatusSync = {
     try {
       o = await opened(deps, target, item);
     } catch (err) {
-      console.error(`[integrations] could not get a Basecamp token to sync ${item.externalUrl}:`, err instanceof Error ? err.message : err);
+      console.error(
+        `[integrations] could not get a Basecamp token to sync ${item.externalUrl}:`,
+        err instanceof Error ? err.message : err,
+      );
       return null;
     }
     if (!o) return null;

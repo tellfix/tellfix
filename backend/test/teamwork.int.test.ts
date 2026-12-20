@@ -8,7 +8,13 @@ import { createApp } from "../src/create-app.ts";
 import { fromEnv } from "../src/from-env.ts";
 import { deliverIssue } from "../src/integrations/dispatch.ts";
 import { pushStatus } from "../src/integrations/status-sync.ts";
-import { newWebhookKey, resyncConnectionWebhooks, teamworkGrant, teamworkWebhookToken, webhookKeyHash } from "../src/integrations/teamwork.ts";
+import {
+  newWebhookKey,
+  resyncConnectionWebhooks,
+  teamworkGrant,
+  teamworkWebhookToken,
+  webhookKeyHash,
+} from "../src/integrations/teamwork.ts";
 import { teamworkSync } from "../src/integrations/teamwork-sync.ts";
 import { verify } from "../src/lib/signed.ts";
 import { getStore } from "../src/store/index.ts";
@@ -25,7 +31,15 @@ import {
   REPORT_METADATA,
   settled,
 } from "./helpers.ts";
-import { TW_LISTS, TW_PROJECT, TW_TOKEN, fakeTeamwork, sendTeamworkEvent, sign, type FakeHook } from "./teamwork-fake.ts";
+import {
+  TW_LISTS,
+  TW_PROJECT,
+  TW_TOKEN,
+  fakeTeamwork,
+  sendTeamworkEvent,
+  sign,
+  type FakeHook,
+} from "./teamwork-fake.ts";
 
 vi.mock("../src/lib/transcription.ts", () => ({
   transcribeAudio: vi.fn(),
@@ -51,7 +65,11 @@ async function setup() {
 }
 
 function startInstall(cookie: string, projectId: string) {
-  return app.request("/api/integrations/teamwork/install", { method: "POST", headers: { cookie, ...JSON_HEADERS }, body: JSON.stringify({ projectId }) });
+  return app.request("/api/integrations/teamwork/install", {
+    method: "POST",
+    headers: { cookie, ...JSON_HEADERS },
+    body: JSON.stringify({ projectId }),
+  });
 }
 
 async function authorizeUrl(cookie: string, projectId: string) {
@@ -75,7 +93,9 @@ describe("Teamwork availability", () => {
     const raw = await res.text();
     const body = JSON.parse(raw) as { teamwork: unknown; connections: unknown[] };
     expect(body.teamwork).toEqual({ available: true });
-    expect(body.connections).toMatchObject([{ provider: "teamwork", externalId: "4242:77", auth: "oauth", status: "active" }]);
+    expect(body.connections).toMatchObject([
+      { provider: "teamwork", externalId: "4242:77", auth: "oauth", status: "active" },
+    ]);
     expect(raw).not.toContain(TW_TOKEN);
   });
 
@@ -85,7 +105,11 @@ describe("Teamwork availability", () => {
     const { project, cookie, headers } = await setup();
     const res = await without.request(`/api/integrations?teamId=${project.teamId}`, { headers: { cookie } });
     expect(((await res.json()) as { teamwork: unknown }).teamwork).toEqual({ available: false });
-    const install = await without.request("/api/integrations/teamwork/install", { method: "POST", headers, body: JSON.stringify({ projectId: project.id }) });
+    const install = await without.request("/api/integrations/teamwork/install", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ projectId: project.id }),
+    });
     expect(install.status).toBe(503);
     expect((await without.request("/webhooks/teamwork/c/p/k", { method: "POST", body: "{}" })).status).toBe(503);
   });
@@ -115,18 +139,34 @@ describe("connecting Teamwork", () => {
     expect(res.headers.get("location")).toBe(`${DASHBOARD}/projects/${project.id}/settings?teamwork=connected`);
 
     const [conn] = await stored.connections(project.teamId);
-    expect(conn).toMatchObject({ provider: "teamwork", externalId: "4242:77", label: "Ada Lovelace (Fabrikam)", auth: "oauth", status: "active" });
+    expect(conn).toMatchObject({
+      provider: "teamwork",
+      externalId: "4242:77",
+      label: "Ada Lovelace (Fabrikam)",
+      auth: "oauth",
+      status: "active",
+    });
     expect(String(conn?.credentials)).not.toContain("tw-token");
-    expect(await teamworkGrant(settings(), conn!)).toEqual({ token: "tw-token-2", apiBase: "https://acme.eu.teamwork.com" });
+    expect(await teamworkGrant(settings(), conn!)).toEqual({
+      token: "tw-token-2",
+      apiBase: "https://acme.eu.teamwork.com",
+    });
 
     expect(tw.calls[0]).toMatchObject({
       method: "POST",
       host: "www.teamwork.com",
       path: "/launchpad/v1/token.json",
-      body: { code: "good-code", redirect_uri: CALLBACK, client_id: testEnv.TEAMWORK_CLIENT_ID, client_secret: testEnv.TEAMWORK_CLIENT_SECRET },
+      body: {
+        code: "good-code",
+        redirect_uri: CALLBACK,
+        client_id: testEnv.TEAMWORK_CLIENT_ID,
+        client_secret: testEnv.TEAMWORK_CLIENT_SECRET,
+      },
     });
     // Who signed in is asked of the site the token is for.
-    expect(tw.calls.slice(1).map((c) => `${c.host}${c.path}`)).toEqual(["acme.eu.teamwork.com/projects/api/v3/me.json"]);
+    expect(tw.calls.slice(1).map((c) => `${c.host}${c.path}`)).toEqual([
+      "acme.eu.teamwork.com/projects/api/v3/me.json",
+    ]);
   });
 
   it("reconnects a connection that needs it, keeping its destination", async () => {
@@ -155,7 +195,9 @@ describe("connecting Teamwork", () => {
     // Still delivering: reconnecting keeps them.
     await callback(cookie, { code: "good-code", state: await stateFor(cookie, project.id) });
     // The check runs in the background: give it time to (not) act.
-    await vi.waitFor(() => expect(tw.calls.some((c) => c.method === "GET" && c.path === `/webhooks/${first[1]}.json`)).toBe(true));
+    await vi.waitFor(() =>
+      expect(tw.calls.some((c) => c.method === "GET" && c.path === `/webhooks/${first[1]}.json`)).toBe(true),
+    );
     await new Promise((r) => setTimeout(r, 100));
     expect([...tw.hooks.keys()]).toEqual(first);
 
@@ -186,7 +228,10 @@ describe("connecting Teamwork", () => {
     const [saved] = await stored.destinations();
     if (saved?.provider !== "teamwork") throw new Error("no destination");
     // The check read the destination before the card saved it with Features.
-    const before = { ...saved, config: { ...saved.config, tasklist: { id: TW_LISTS.features, name: "Feature requests" } } };
+    const before = {
+      ...saved,
+      config: { ...saved.config, tasklist: { id: TW_LISTS.features, name: "Feature requests" } },
+    };
     const integrations = getStore().integrations;
     let reads = 0;
     const racing = new Proxy(integrations, {
@@ -209,7 +254,9 @@ describe("connecting Teamwork", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const { me, project, cookie, headers } = await setup();
     const conn = await makeTeamworkConnection(me.id);
-    expect(((await (await put(headers, project.id, conn.id, input)).json()) as { config: object }).config).not.toHaveProperty("webhook");
+    expect(
+      ((await (await put(headers, project.id, conn.id, input)).json()) as { config: object }).config,
+    ).not.toHaveProperty("webhook");
     vi.unstubAllGlobals();
     const paid = fakeTeamwork();
     await callback(cookie, { code: "good-code", state: await stateFor(cookie, project.id) });
@@ -257,7 +304,11 @@ describe("connecting Teamwork", () => {
     const state = await stateFor(cookie, project.id);
     expect((await callback(cookie, { code: "good-code", state: `${state}x` })).status).toBe(400);
     expect((await callback(await authCookie((await makeUser()).id), { code: "good-code", state })).status).toBe(400);
-    const other = await app.request("/api/integrations/wrike/install", { method: "POST", headers: { cookie, ...JSON_HEADERS }, body: JSON.stringify({ projectId: project.id }) });
+    const other = await app.request("/api/integrations/wrike/install", {
+      method: "POST",
+      headers: { cookie, ...JSON_HEADERS },
+      body: JSON.stringify({ projectId: project.id }),
+    });
     const otherState = new URL(((await other.json()) as { url: string }).url).searchParams.get("state")!;
     expect((await callback(cookie, { code: "good-code", state: otherState })).status).toBe(400);
   });
@@ -295,7 +346,9 @@ describe("Teamwork pickers", () => {
     const { me, headers } = await setup();
     const conn = await makeTeamworkConnection(me.id);
     for (const bad of ["..", `${TW_PROJECT}%2F..%2Fpeople`, `${TW_PROJECT}%3Fx`, "0", "not-an-id"]) {
-      const res = await app.request(`/api/integrations/connections/${conn.id}/teamwork-projects/${bad}/tasklists`, { headers });
+      const res = await app.request(`/api/integrations/connections/${conn.id}/teamwork-projects/${bad}/tasklists`, {
+        headers,
+      });
       expect(res.status, bad).toBe(404);
     }
     expect(tw.calls).toEqual([]);
@@ -305,10 +358,15 @@ describe("Teamwork pickers", () => {
     fakeTeamwork();
     const { me, project, headers } = await setup();
     const conn = await makeTeamworkConnection(me.id);
-    expect((await app.request(`/api/integrations/connections/${conn.id}/teamwork-projects/999/tasklists`, { headers })).status).toBe(404);
+    expect(
+      (await app.request(`/api/integrations/connections/${conn.id}/teamwork-projects/999/tasklists`, { headers }))
+        .status,
+    ).toBe(404);
     const member = await makeUser();
     await addMember(project.teamId, member.id, "member");
-    const res = await app.request(`/api/integrations/connections/${conn.id}/teamwork-projects`, { headers: { cookie: await authCookie(member.id) } });
+    const res = await app.request(`/api/integrations/connections/${conn.id}/teamwork-projects`, {
+      headers: { cookie: await authCookie(member.id) },
+    });
     expect(res.status).toBe(403);
   });
 });
@@ -316,7 +374,11 @@ describe("Teamwork pickers", () => {
 const input = { projectId: TW_PROJECT, tasklistId: TW_LISTS.bugs, featureTasklistId: TW_LISTS.features };
 
 function put(headers: Record<string, string>, projectId: string, connectionId: string, config: unknown) {
-  return app.request(`/api/projects/${projectId}/destinations/teamwork`, { method: "PUT", headers, body: JSON.stringify({ connectionId, config }) });
+  return app.request(`/api/projects/${projectId}/destinations/teamwork`, {
+    method: "PUT",
+    headers,
+    body: JSON.stringify({ connectionId, config }),
+  });
 }
 
 describe("saving a Teamwork destination", () => {
@@ -337,7 +399,9 @@ describe("saving a Teamwork destination", () => {
     expect(hooks.map((h) => h.event)).toEqual(["TASK.COMPLETED", "TASK.REOPENED"]);
     for (const hook of hooks) {
       expect(hook).toMatchObject({ project: TW_PROJECT, version: "2" });
-      expect(hook.url).toMatch(new RegExp(`^${testEnv.PUBLIC_API_URL}/webhooks/teamwork/${conn.id}/${project.id}/[0-9a-z]+-[0-9a-f]{32}$`));
+      expect(hook.url).toMatch(
+        new RegExp(`^${testEnv.PUBLIC_API_URL}/webhooks/teamwork/${conn.id}/${project.id}/[0-9a-z]+-[0-9a-f]{32}$`),
+      );
       expect(hook.token).toMatch(/^[0-9a-f]{64}$/);
     }
     // One address and one token for both, made from the address; only the key's hash is kept, and never shown.
@@ -350,7 +414,10 @@ describe("saving a Teamwork destination", () => {
     const [dest] = await stored.destinations();
     expect(JSON.stringify(dest?.config)).not.toContain(hooks[0]!.token);
     expect(JSON.stringify(dest?.config)).not.toContain(key);
-    expect(dest?.provider === "teamwork" && dest.config.webhook).toEqual({ ids: hooks.map((h) => h.id), keyHash: webhookKeyHash(key) });
+    expect(dest?.provider === "teamwork" && dest.config.webhook).toEqual({
+      ids: hooks.map((h) => h.id),
+      keyHash: webhookKeyHash(key),
+    });
   });
 
   it("keeps the webhooks on a save of the same project, resumes one Teamwork turned off, and remakes a deleted one", async () => {
@@ -383,7 +450,9 @@ describe("saving a Teamwork destination", () => {
     expect(tw.hooks.size).toBe(0);
 
     await put(headers, project.id, conn.id, input);
-    expect((await app.request(`/api/projects/${project.id}/destinations/teamwork`, { method: "DELETE", headers })).status).toBe(200);
+    expect(
+      (await app.request(`/api/projects/${project.id}/destinations/teamwork`, { method: "DELETE", headers })).status,
+    ).toBe(200);
     expect(tw.hooks.size).toBe(0);
 
     await put(headers, project.id, conn.id, input);
@@ -393,7 +462,9 @@ describe("saving a Teamwork destination", () => {
     const again = await makeProject(me.id);
     await put(headers, again.id, conn.id, input);
     expect(tw.hooks.size).toBe(2);
-    expect((await app.request(`/api/integrations/connections/${conn.id}`, { method: "DELETE", headers })).status).toBe(200);
+    expect((await app.request(`/api/integrations/connections/${conn.id}`, { method: "DELETE", headers })).status).toBe(
+      200,
+    );
     expect(tw.hooks.size).toBe(0);
   });
 
@@ -407,7 +478,10 @@ describe("saving a Teamwork destination", () => {
     const { config } = (await res.json()) as { config: Record<string, unknown> };
     expect(config).not.toHaveProperty("webhook");
     expect(config.syncStatus).toBeUndefined();
-    expect(error).toHaveBeenCalledWith(expect.stringContaining("would not add the webhooks"), expect.stringContaining("Webhooks are not enabled for this site"));
+    expect(error).toHaveBeenCalledWith(
+      expect.stringContaining("would not add the webhooks"),
+      expect.stringContaining("Webhooks are not enabled for this site"),
+    );
   });
 
   it("makes both webhooks or neither: one Teamwork won't add removes the one just made", async () => {
@@ -419,7 +493,9 @@ describe("saving a Teamwork destination", () => {
     const res = await put(headers, project.id, conn.id, input);
     expect(res.status).toBe(200);
     expect(((await res.json()) as { config: object }).config).not.toHaveProperty("webhook");
-    expect(tw.calls.filter((c) => c.method === "POST" && c.path === `/projects/${TW_PROJECT}/webhooks`)).toHaveLength(2);
+    expect(tw.calls.filter((c) => c.method === "POST" && c.path === `/projects/${TW_PROJECT}/webhooks`)).toHaveLength(
+      2,
+    );
     expect(tw.hooks.size).toBe(0);
   });
 
@@ -447,9 +523,14 @@ describe("saving a Teamwork destination", () => {
     expect(tw.hooks.size).toBe(4);
     const [stuck] = [...tw.hooks.keys()];
     tw.failDeletes.add(stuck!);
-    expect((await app.request(`/api/integrations/connections/${conn.id}`, { method: "DELETE", headers })).status).toBe(200);
+    expect((await app.request(`/api/integrations/connections/${conn.id}`, { method: "DELETE", headers })).status).toBe(
+      200,
+    );
     expect([...tw.hooks.keys()]).toEqual([stuck]);
-    expect(error).toHaveBeenCalledWith(expect.stringContaining(`could not remove Teamwork webhook ${stuck}`), expect.any(String));
+    expect(error).toHaveBeenCalledWith(
+      expect.stringContaining(`could not remove Teamwork webhook ${stuck}`),
+      expect.any(String),
+    );
   });
 
   it("422s a project out of reach, an inactive one, and task lists not in it or completed; 400s ids that aren't Teamwork's", async () => {
@@ -509,21 +590,34 @@ describe("delivering to Teamwork", () => {
 
     const [delivery] = await settled(id);
     const [task] = [...tw.tasks.values()];
-    expect(delivery).toMatchObject({ status: "sent", provider: "teamwork", externalId: task!.id, externalUrl: `${SITE}/app/tasks/${task!.id}` });
-    expect(task).toMatchObject({ tasklist: TW_LISTS.bugs, name: "Invoice total is wrong", descriptionContentType: "HTML" });
+    expect(delivery).toMatchObject({
+      status: "sent",
+      provider: "teamwork",
+      externalId: task!.id,
+      externalUrl: `${SITE}/app/tasks/${task!.id}`,
+    });
+    expect(task).toMatchObject({
+      tasklist: TW_LISTS.bugs,
+      name: "Invoice total is wrong",
+      descriptionContentType: "HTML",
+    });
     expect(task!.description).toContain("TypeError: total is undefined");
     expect(task!.description).toContain("View the screenshot");
     expect(tw.attachments).toEqual([{ task: task!.id, ref: "tf_000001", name: "screenshot.png", bytes: 4 }]);
     expect(tw.uploads.get("tf_000001")?.acl).toBe("public-read");
     // The token goes only to the site, never to the file storage.
-    expect(tw.calls.filter((c) => c.host === "tw-bucket.s3.amazonaws.com").every((c) => !c.headers.has("authorization"))).toBe(true);
+    expect(
+      tw.calls.filter((c) => c.host === "tw-bucket.s3.amazonaws.com").every((c) => !c.headers.has("authorization")),
+    ).toBe(true);
   });
 
   it("puts a feature request in the feature list", async () => {
     const tw = fakeTeamwork();
     const { me, project } = await setup();
     const conn = await makeTeamworkConnection(me.id);
-    await makeTeamworkDestination(project.id, conn, { config: { featureTasklist: { id: TW_LISTS.features, name: "Feature requests" } } });
+    await makeTeamworkDestination(project.id, conn, {
+      config: { featureTasklist: { id: TW_LISTS.features, name: "Feature requests" } },
+    });
     await deliverIssue(testDeps, (await makeIssue(project.id, { screenshotKey: null, kind: "feature" })).id);
     expect([...tw.tasks.values()][0]?.tasklist).toBe(TW_LISTS.features);
   });
@@ -546,7 +640,10 @@ describe("delivering to Teamwork", () => {
     const conn = await makeTeamworkConnection(me.id);
     await makeTeamworkDestination(project.id, conn);
     const [failed] = await deliverIssue(testDeps, (await makeIssue(project.id, { screenshotKey: null })).id);
-    expect(failed).toMatchObject({ status: "failed", error: "Teamwork rejected the token. Connect Teamwork again in Settings." });
+    expect(failed).toMatchObject({
+      status: "failed",
+      error: "Teamwork rejected the token. Connect Teamwork again in Settings.",
+    });
     expect((await getStore().integrations.getConnection(conn.id))?.status).toBe("needs_reauth");
 
     const callsBefore = tw.calls.length;
@@ -572,7 +669,10 @@ describe("delivering to Teamwork", () => {
     const { me, project, headers } = await setup();
     const conn = await makeTeamworkConnection(me.id);
     await makeTeamworkDestination(project.id, conn);
-    const res = await app.request(`/api/projects/${project.id}/destinations/teamwork/test`, { method: "POST", headers });
+    const res = await app.request(`/api/projects/${project.id}/destinations/teamwork/test`, {
+      method: "POST",
+      headers,
+    });
     expect(res.status).toBe(200);
     const [task] = [...tw.tasks.values()];
     expect(await res.json()).toEqual({ externalId: task!.id, url: `${SITE}/app/tasks/${task!.id}` });
@@ -589,12 +689,26 @@ async function filed(opts: { syncStatus?: boolean } = {}) {
   const cookie = await authCookie(me.id);
   const headers = { cookie, ...JSON_HEADERS };
   const conn = await makeTeamworkConnection(me.id);
-  await put(headers, project.id, conn.id, { ...input, ...(opts.syncStatus !== undefined && { syncStatus: opts.syncStatus }) });
+  await put(headers, project.id, conn.id, {
+    ...input,
+    ...(opts.syncStatus !== undefined && { syncStatus: opts.syncStatus }),
+  });
   const issue = await makeIssue(project.id, { screenshotKey: null });
   const [delivery] = await deliverIssue(testDeps, issue.id);
   const task = tw.tasks.get(delivery!.externalId!)!;
   const hook = (event: string): FakeHook | null => [...tw.hooks.values()].find((h) => h.event === event) ?? null;
-  return { tw, me, conn, project, issue, task, cookie, headers, completed: hook("TASK.COMPLETED"), reopened: hook("TASK.REOPENED") };
+  return {
+    tw,
+    me,
+    conn,
+    project,
+    issue,
+    task,
+    cookie,
+    headers,
+    completed: hook("TASK.COMPLETED"),
+    reopened: hook("TASK.REOPENED"),
+  };
 }
 
 async function statusOf(issueId: string) {
@@ -602,10 +716,15 @@ async function statusOf(issueId: string) {
 }
 
 function triage(issueId: string, cookie: string, body: unknown) {
-  return app.request(`/api/issues/${issueId}`, { method: "PATCH", headers: { cookie, ...JSON_HEADERS }, body: JSON.stringify(body) });
+  return app.request(`/api/issues/${issueId}`, {
+    method: "PATCH",
+    headers: { cookie, ...JSON_HEADERS },
+    body: JSON.stringify(body),
+  });
 }
 
-const pushToTeamwork = (before: IssueStatus, issue: Parameters<typeof pushStatus>[3]) => pushStatus(testDeps, teamworkSync, before, issue);
+const pushToTeamwork = (before: IssueStatus, issue: Parameters<typeof pushStatus>[3]) =>
+  pushStatus(testDeps, teamworkSync, before, issue);
 
 describe("Tellfix to Teamwork", () => {
   it("completes the task when the report is resolved, and reopens it when the report is, without firing webhooks", async () => {
@@ -655,7 +774,9 @@ describe("Teamwork to Tellfix", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ received: true });
     expect(await statusOf(issue.id)).toBe("resolved");
-    expect(await getStore().triage.listEvents(issue.id)).toMatchObject([{ kind: "status", from: "new", to: "resolved", actorId: null }]);
+    expect(await getStore().triage.listEvents(issue.id)).toMatchObject([
+      { kind: "status", from: "new", to: "resolved", actorId: null },
+    ]);
     expect(tw.calls.some((c) => c.method === "GET" && c.path === `/projects/api/v3/tasks/${task.id}.json`)).toBe(true);
 
     task.status = "reopened";
@@ -704,8 +825,18 @@ describe("Teamwork to Tellfix", () => {
     const issue = await makeIssue(project.id, { screenshotKey: null });
     const task = { id: "777", tasklist: TW_LISTS.bugs, name: "Renamed", description: "", status: "completed" as const };
     tw.tasks.set(task.id, task);
-    const claim = await getStore().integrations.claimDelivery({ issueId: issue.id, destinationId: dest!.id, provider: "teamwork", retry: false, now: new Date() });
-    await getStore().integrations.finishDelivery(claim!, { ok: true, externalId: task.id, url: `https://renamed.teamwork.com/app/tasks/${task.id}` });
+    const claim = await getStore().integrations.claimDelivery({
+      issueId: issue.id,
+      destinationId: dest!.id,
+      provider: "teamwork",
+      retry: false,
+      now: new Date(),
+    });
+    await getStore().integrations.finishDelivery(claim!, {
+      ok: true,
+      externalId: task.id,
+      url: `https://renamed.teamwork.com/app/tasks/${task.id}`,
+    });
     expect((await sendTeamworkEvent(completed!, task)).status).toBe(200);
     expect(await statusOf(issue.id)).toBe("resolved");
     expect(tw.calls.some((c) => c.method === "GET" && c.path === `/projects/api/v3/tasks/${task.id}.json`)).toBe(true);
@@ -719,8 +850,18 @@ describe("Teamwork to Tellfix", () => {
     const conn = await makeTeamworkConnection(me.id, {}, "4242:78");
     const dest = await makeTeamworkDestination(project.id, conn);
     const issue = await makeIssue(project.id, { screenshotKey: null });
-    const claim = await getStore().integrations.claimDelivery({ issueId: issue.id, destinationId: dest.id, provider: "teamwork", retry: false, now: new Date() });
-    await getStore().integrations.finishDelivery(claim!, { ok: true, externalId: first.task.id, url: `${SITE}/app/tasks/${first.task.id}` });
+    const claim = await getStore().integrations.claimDelivery({
+      issueId: issue.id,
+      destinationId: dest.id,
+      provider: "teamwork",
+      retry: false,
+      now: new Date(),
+    });
+    await getStore().integrations.finishDelivery(claim!, {
+      ok: true,
+      externalId: first.task.id,
+      url: `${SITE}/app/tasks/${first.task.id}`,
+    });
     first.task.status = "completed";
     expect((await sendTeamworkEvent(first.completed!, first.task)).status).toBe(200);
     expect(await statusOf(first.issue.id)).toBe("resolved");
@@ -806,7 +947,9 @@ describe("Teamwork to Tellfix", () => {
       url: `${testEnv.PUBLIC_API_URL}/webhooks/teamwork/${conn.id}/${project.id}/${key}`,
       token: teamworkWebhookToken(settings(), conn.id, project.id, key),
     });
-    expect((await sendTeamworkEvent(at(`${(Date.now() - 3_600_000).toString(36)}-${"0".repeat(32)}`), task)).status).toBe(410);
+    expect(
+      (await sendTeamworkEvent(at(`${(Date.now() - 3_600_000).toString(36)}-${"0".repeat(32)}`), task)).status,
+    ).toBe(410);
     expect((await sendTeamworkEvent(at(newWebhookKey()), task)).status).toBe(200);
   });
 
@@ -841,7 +984,13 @@ describe("Teamwork to Tellfix", () => {
     // save that failed to remove them would leave it.
     const [dest] = await stored.destinations();
     if (dest?.provider !== "teamwork") throw new Error("no destination");
-    await getStore().integrations.saveDestination({ projectId: project.id, connectionId: conn.id, provider: "teamwork", config: { ...dest.config, syncStatus: false }, enabled: true });
+    await getStore().integrations.saveDestination({
+      projectId: project.id,
+      connectionId: conn.id,
+      provider: "teamwork",
+      config: { ...dest.config, syncStatus: false },
+      enabled: true,
+    });
     task.status = "completed";
     expect((await sendTeamworkEvent(completed!, task)).status).toBe(200);
     expect(await statusOf(issue.id)).toBe("new");

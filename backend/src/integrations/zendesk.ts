@@ -81,7 +81,11 @@ export function zendeskRedirectUri(publicUrl: string): string {
 }
 
 export function zendeskAppFor(settings: ZendeskSettings, publicUrl: string): ZendeskApp {
-  return zendeskApp({ clientId: settings.clientId, clientSecret: settings.clientSecret, redirectUri: zendeskRedirectUri(publicUrl) });
+  return zendeskApp({
+    clientId: settings.clientId,
+    clientSecret: settings.clientSecret,
+    redirectUri: zendeskRedirectUri(publicUrl),
+  });
 }
 
 export function zendeskCatalogFor(settings: ZendeskSettings, subdomain: string, token: string): ZendeskCatalog {
@@ -136,7 +140,11 @@ export function openWebhookSecret(
 }
 
 /** A stored destination as the options `zendeskTickets()` takes. */
-export function ticketsOptions(settings: ZendeskSettings, config: ZendeskDestinationConfig, token: string): ZendeskTicketsOptions {
+export function ticketsOptions(
+  settings: ZendeskSettings,
+  config: ZendeskDestinationConfig,
+  token: string,
+): ZendeskTicketsOptions {
   return {
     token,
     baseUrl: baseUrlOf(settings, config.subdomain),
@@ -172,7 +180,12 @@ export async function prepareZendeskDestination(
   try {
     const group = input.groupId ? (await catalog.groups()).find((g) => g.id === input.groupId) : undefined;
     if (input.groupId && !group) {
-      return { ok: false, rejected: false, status: 422, error: "That group isn't one tickets can be assigned to any more. Pick another." };
+      return {
+        ok: false,
+        rejected: false,
+        status: 422,
+        error: "That group isn't one tickets can be assigned to any more. Pick another.",
+      };
     }
     const tags = [...new Set(input.tags.map((t) => t.trim().toLowerCase()).filter(Boolean))];
     return {
@@ -208,23 +221,40 @@ export async function syncZendeskWebhook(
   publicUrl: string,
   target: { projectId: string; conn: ConnectionRecord; config: ZendeskDestinationConfig; token: string },
   previous: { destination: ZendeskDestination; connection: ConnectionRecord } | null,
-): Promise<{ config: ZendeskDestinationConfig; obsolete: { conn: ConnectionRecord; webhook: ZendeskWebhookRef } | null }> {
+): Promise<{
+  config: ZendeskDestinationConfig;
+  obsolete: { conn: ConnectionRecord; webhook: ZendeskWebhookRef } | null;
+}> {
   const { projectId, conn, token } = target;
   const config: ZendeskDestinationConfig = { ...target.config };
   const before = previous?.destination.config.webhook;
   const syncing = config.syncStatus !== false;
   const catalog = zendeskCatalogFor(settings, conn.externalId, token);
   const kept = syncing && previous?.connection.id === conn.id ? before : undefined;
-  if (kept?.triggerId && (await stillDelivers(catalog, kept.id, kept.triggerId))) return { config: { ...config, webhook: kept }, obsolete: null };
+  if (kept?.triggerId && (await stillDelivers(catalog, kept.id, kept.triggerId)))
+    return { config: { ...config, webhook: kept }, obsolete: null };
   if (syncing) {
     let made: { id: string; secret: string } | null = null;
     try {
-      made = await catalog.addWebhook({ name: "Tellfix status sync", endpoint: zendeskWebhookUrl(publicUrl, conn.id, projectId) });
-      const trigger = await catalog.addStatusTrigger({ title: "Tellfix: tell Tellfix when a report's ticket changes status", webhookId: made.id });
-      config.webhook = { id: made.id, triggerId: trigger.id, secret: await sealWebhookSecret(settings, conn, projectId, made.secret) };
+      made = await catalog.addWebhook({
+        name: "Tellfix status sync",
+        endpoint: zendeskWebhookUrl(publicUrl, conn.id, projectId),
+      });
+      const trigger = await catalog.addStatusTrigger({
+        title: "Tellfix: tell Tellfix when a report's ticket changes status",
+        webhookId: made.id,
+      });
+      config.webhook = {
+        id: made.id,
+        triggerId: trigger.id,
+        secret: await sealWebhookSecret(settings, conn, projectId, made.secret),
+      };
     } catch (err) {
       // Refused or unreachable alike: the destination saves without sync.
-      console.error(`[integrations] Zendesk would not add the status webhook for ${conn.externalId}:`, err instanceof Error ? err.message : err);
+      console.error(
+        `[integrations] Zendesk would not add the status webhook for ${conn.externalId}:`,
+        err instanceof Error ? err.message : err,
+      );
       // A webhook no trigger calls is no use.
       if (made) await catalog.deleteWebhook(made.id).catch(() => false);
     }
@@ -239,7 +269,10 @@ async function stillDelivers(catalog: ZendeskCatalog, webhookId: string, trigger
   try {
     return (await catalog.webhookActive(webhookId)) && (await catalog.triggerActive(triggerId));
   } catch (err) {
-    console.error(`[integrations] could not look up Zendesk webhook ${webhookId}:`, err instanceof Error ? err.message : err);
+    console.error(
+      `[integrations] could not look up Zendesk webhook ${webhookId}:`,
+      err instanceof Error ? err.message : err,
+    );
     return true;
   }
 }
@@ -248,7 +281,11 @@ async function stillDelivers(catalog: ZendeskCatalog, webhookId: string, trigger
  *  its own: one that won't go doesn't keep the other. Never throws: what
  *  can't be removed (a revoked token) is logged. A leftover trigger calls a
  *  webhook that is gone, or one whose calls no destination names. */
-export async function removeZendeskWebhook(settings: ZendeskSettings, conn: ConnectionRecord, webhook: ZendeskWebhookRef): Promise<void> {
+export async function removeZendeskWebhook(
+  settings: ZendeskSettings,
+  conn: ConnectionRecord,
+  webhook: ZendeskWebhookRef,
+): Promise<void> {
   let catalog: ZendeskCatalog;
   try {
     catalog = zendeskCatalogFor(settings, conn.externalId, await openToken(settings.encryptionKey, conn));
@@ -336,7 +373,11 @@ export async function resyncConnectionZendeskWebhooks(
 
 /** Removes the webhook and trigger of every destination a connection has,
  *  before it is disconnected, each on its own. Never throws. */
-export async function removeConnectionZendeskWebhooks(store: Store, settings: ZendeskSettings, conn: ConnectionRecord): Promise<void> {
+export async function removeConnectionZendeskWebhooks(
+  store: Store,
+  settings: ZendeskSettings,
+  conn: ConnectionRecord,
+): Promise<void> {
   try {
     if (!store.integrations) return;
     for (const d of await store.integrations.listDestinationsByConnection(conn.id)) {

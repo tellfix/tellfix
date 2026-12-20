@@ -86,9 +86,7 @@ export const capturedMetadata = v.object({
   // browser extension, and the review link a report came through.
   source: v.optional(v.literal("extension")),
   platform: v.optional(v.union(v.literal("web"), v.literal("ios"), v.literal("android"))),
-  app: v.optional(
-    v.object({ id: v.string(), name: v.optional(v.string()), version: v.string(), build: v.string() }),
-  ),
+  app: v.optional(v.object({ id: v.string(), name: v.optional(v.string()), version: v.string(), build: v.string() })),
   device: v.optional(
     v.object({
       model: v.string(),
@@ -324,8 +322,7 @@ export const intercomConfig = v.object({
   team: v.optional(named),
   syncStatus: v.optional(v.boolean()),
 });
-const notionProperty = <T extends Validator<string>>(type: T) =>
-  v.object({ id: v.string(), name: v.string(), type });
+const notionProperty = <T extends Validator<string>>(type: T) => v.object({ id: v.string(), name: v.string(), type });
 // As loose as NotionPropertyRef: the backend checks which type each mapping
 // may be before it saves one (prepareNotionDestination).
 const notionAnyProperty = notionProperty(

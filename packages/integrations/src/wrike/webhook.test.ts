@@ -2,7 +2,13 @@ import { createHmac } from "node:crypto";
 
 import { describe, expect, it } from "vitest";
 
-import { isWrikeHandshake, verifyWrikeSignature, wrikeHandshakeAnswer, wrikeSign, wrikeStatusEvents } from "./webhook.ts";
+import {
+  isWrikeHandshake,
+  verifyWrikeSignature,
+  wrikeHandshakeAnswer,
+  wrikeSign,
+  wrikeStatusEvents,
+} from "./webhook.ts";
 
 const secret = "s3cret";
 const nodeHmac = (data: string) => createHmac("sha256", secret).update(data).digest();

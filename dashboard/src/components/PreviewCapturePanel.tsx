@@ -29,11 +29,7 @@ function createLocalPreviewTransport(): Transport {
 /** Interactive preview card in the empty inbox: lets teams launch a local
  *  @tellfix/widget session with a transport that sends nothing, or create a
  *  realistic sample report in the inbox. */
-export function PreviewCapturePanel({
-  projectId,
-  projectName,
-  onSampleCreated,
-}: PreviewCapturePanelProps) {
+export function PreviewCapturePanel({ projectId, projectName, onSampleCreated }: PreviewCapturePanelProps) {
   const handleRef = useRef<WidgetHandle | null>(null);
   // Cleared on unmount, so a widget that finishes loading after it doesn't mount.
   const mountedRef = useRef(true);

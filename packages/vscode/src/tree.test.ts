@@ -14,7 +14,13 @@ function serving(projects: unknown, issues: unknown) {
 
 const labels = (nodes: Node[]) =>
   nodes.map((n) =>
-    n.kind === "project" ? n.project.name : n.kind === "group" ? `${n.group} (${n.issues.length})` : n.kind === "report" ? n.issue.id : n.text,
+    n.kind === "project"
+      ? n.project.name
+      : n.kind === "group"
+        ? `${n.group} (${n.issues.length})`
+        : n.kind === "report"
+          ? n.issue.id
+          : n.text,
   );
 
 describe("the sidebar", () => {
@@ -72,10 +78,15 @@ describe("the sidebar", () => {
 
   it("shows a failure in place, and tries again next time", async () => {
     let fail = true;
-    const fetch = fakeFetch(() => (fail ? { status: 500, body: { error: "Database is down" } } : { status: 200, body: [project()] }));
+    const fetch = fakeFetch(() =>
+      fail ? { status: 500, body: { error: "Database is down" } } : { status: 200, body: [project()] },
+    );
     const api: Api = createApi({ url: URL, token: "t", fetch, userAgent: "test" });
     const failures: unknown[] = [];
-    const tree = new ReportsTree(() => api, (error) => void failures.push(error));
+    const tree = new ReportsTree(
+      () => api,
+      (error) => void failures.push(error),
+    );
     expect(await tree.children()).toEqual([{ kind: "message", text: "Database is down", error: true }]);
     expect(failures).toHaveLength(1);
     fail = false;
@@ -92,7 +103,9 @@ describe("a report's line", () => {
   });
 
   it("falls back to a transcript, then to the page", () => {
-    expect(reportLabel(issue({ text: undefined, audio: { key: "k", mime: "audio/webm", transcript: "It froze" } })).label).toBe("It froze");
+    expect(
+      reportLabel(issue({ text: undefined, audio: { key: "k", mime: "audio/webm", transcript: "It froze" } })).label,
+    ).toBe("It froze");
     expect(reportLabel(issue({ text: "" })).label).toBe("(no text) shop.example.com/checkout");
   });
 
@@ -103,13 +116,9 @@ describe("a report's line", () => {
 
 describe("statuses", () => {
   it("puts in progress and open together, and done reports nowhere", () => {
-    expect(["new", "open", "in_progress", "resolved", "closed"].map((status) => groupOf({ status: status as never }))).toEqual([
-      "new",
-      "open",
-      "open",
-      null,
-      null,
-    ]);
+    expect(
+      ["new", "open", "in_progress", "resolved", "closed"].map((status) => groupOf({ status: status as never })),
+    ).toEqual(["new", "open", "open", null, null]);
   });
 
   it("offers every status but the current one, and closing always with a reason", () => {
@@ -123,7 +132,8 @@ describe("statuses", () => {
       "Closed: Can't reproduce",
       "Closed: Spam",
     ]);
-    for (const choice of fromNew.filter((c) => c.patch.status === "closed")) expect(choice.patch.closeReason).toBeTruthy();
+    for (const choice of fromNew.filter((c) => c.patch.status === "closed"))
+      expect(choice.patch.closeReason).toBeTruthy();
     expect(statusChoices({ status: "in_progress" }).map((c) => c.label)).not.toContain("In progress");
     expect(statusChoices({ status: "closed", closeReason: "spam" }).map((c) => c.label)).not.toContain("Closed: Spam");
   });

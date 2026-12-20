@@ -2,7 +2,13 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { SealedCredentials } from "../store/credentials.ts";
 import type { ConnectionRecord } from "../store/types.ts";
-import { freshAccess, openStoredTokens, sealStoredTokens, updateStoredTokens, type OAuthTokenSet } from "./oauth-tokens.ts";
+import {
+  freshAccess,
+  openStoredTokens,
+  sealStoredTokens,
+  updateStoredTokens,
+  type OAuthTokenSet,
+} from "./oauth-tokens.ts";
 
 const KEY = Buffer.alloc(32, 9).toString("base64");
 
@@ -40,7 +46,12 @@ describe("freshAccess", () => {
   });
 
   it("refreshes a token about to expire and saves the new pair, keeping what else is stored", async () => {
-    const m = await memory({ accessToken: "a1", refreshToken: "r1", expiresAt: Date.now() + 60_000, siteUrl: "https://acme" });
+    const m = await memory({
+      accessToken: "a1",
+      refreshToken: "r1",
+      expiresAt: Date.now() + 60_000,
+      siteUrl: "https://acme",
+    });
     const refresh = vi.fn(async () => ({ accessToken: "a2", refreshToken: "r2", expiresAt: Date.now() + 3_600_000 }));
     const onRefreshed = vi.fn(async () => {});
     const got = await freshAccess({ key: KEY, store: m.store, conn: m.conn(), refresh, onRefreshed });
@@ -53,8 +64,14 @@ describe("freshAccess", () => {
   it("refreshes once for sends at the same time in one process", async () => {
     const m = await memory({ accessToken: "a1", refreshToken: "r1", expiresAt: 0 });
     let n = 0;
-    const refresh = vi.fn(async () => ({ accessToken: `a${++n + 1}`, refreshToken: `r${n + 1}`, expiresAt: Date.now() + 3_600_000 }));
-    const tokens = await Promise.all([1, 2, 3].map(() => freshAccess({ key: KEY, store: m.store, conn: m.conn(), refresh })));
+    const refresh = vi.fn(async () => ({
+      accessToken: `a${++n + 1}`,
+      refreshToken: `r${n + 1}`,
+      expiresAt: Date.now() + 3_600_000,
+    }));
+    const tokens = await Promise.all(
+      [1, 2, 3].map(() => freshAccess({ key: KEY, store: m.store, conn: m.conn(), refresh })),
+    );
     expect(tokens.map((t) => t.token)).toEqual(["a2", "a2", "a2"]);
     expect(refresh).toHaveBeenCalledOnce();
   });

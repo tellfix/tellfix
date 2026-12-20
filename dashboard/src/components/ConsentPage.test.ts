@@ -79,9 +79,7 @@ describe("ConsentPage", () => {
   });
 
   it("renders inline error text when error is set", () => {
-    const host = render(
-      createElement(ConsentActions, { busy: null, error: "Request timed out", onAnswer: vi.fn() }),
-    );
+    const host = render(createElement(ConsentActions, { busy: null, error: "Request timed out", onAnswer: vi.fn() }));
     const errorText = host.querySelector("p.text-error");
     expect(errorText?.textContent).toBe("Request timed out");
   });

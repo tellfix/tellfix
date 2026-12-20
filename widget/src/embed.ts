@@ -21,12 +21,7 @@ import { readConfig, SCRIPT_SELECTOR, triggerAction, type WidgetConfig } from ".
 import { keepOnPage } from "./lib/keep-on-page.ts";
 import { loadApp } from "./lib/load-app.ts";
 import { siblingScriptLoader } from "./lib/load-capture.ts";
-import {
-  createShadowHost,
-  isTellfixEvent,
-  TELLFIX_HOST_ID,
-  type ShadowHost,
-} from "./lib/shadow-host.ts";
+import { createShadowHost, isTellfixEvent, TELLFIX_HOST_ID, type ShadowHost } from "./lib/shadow-host.ts";
 import { applyTheme } from "./lib/theme.ts";
 import { createVanillaLauncher, type VanillaLauncherHandle } from "./lib/vanilla-launcher.ts";
 import type { StartMode } from "./lib/widget-store.ts";
@@ -121,8 +116,7 @@ function ensureApp(): void {
           fields: earlyFields,
           // A call to setSentry() before the widget mounted wins over the tag.
           sentry: earlySentry ?? config.sentry,
-          onSubmitted: ({ id }) =>
-            window.dispatchEvent(new CustomEvent("tellfix:submitted", { detail: { id } })),
+          onSubmitted: ({ id }) => window.dispatchEvent(new CustomEvent("tellfix:submitted", { detail: { id } })),
         },
         // widget-app.js has its own copy of core and of our modules: the
         // host, the opt-in choice and shortcut mode (held in memory where

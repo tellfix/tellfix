@@ -56,8 +56,7 @@ export async function startAudioRecording(): Promise<AudioRecorder> {
       // report "" or a video type for an audio-only stream, which the server
       // would refuse. It reads the bytes for the real container anyway.
       const type =
-        [rec?.mimeType, ...chunks.map((c) => c.type), chosenMime].find((t) => t?.startsWith("audio/")) ??
-        "audio/webm";
+        [rec?.mimeType, ...chunks.map((c) => c.type), chosenMime].find((t) => t?.startsWith("audio/")) ?? "audio/webm";
       resolve(new Blob(chunks, { type }));
     };
   });

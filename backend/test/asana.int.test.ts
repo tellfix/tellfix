@@ -78,7 +78,9 @@ describe("Asana availability", () => {
     const raw = await res.text();
     const body = JSON.parse(raw) as { asana: unknown; connections: unknown[] };
     expect(body.asana).toEqual({ available: true });
-    expect(body.connections).toMatchObject([{ provider: "asana", externalId: AS_USER.gid, auth: "oauth", status: "active" }]);
+    expect(body.connections).toMatchObject([
+      { provider: "asana", externalId: AS_USER.gid, auth: "oauth", status: "active" },
+    ]);
     expect(raw).not.toContain(AS_TOKEN);
     expect(raw).not.toContain("as-refresh-1");
   });
@@ -133,7 +135,13 @@ describe("connecting Asana", () => {
     expect(res.headers.get("location")).toBe(`${DASHBOARD}/projects/${project.id}/settings?asana=connected`);
 
     const [conn] = await stored.connections(project.teamId);
-    expect(conn).toMatchObject({ provider: "asana", externalId: AS_USER.gid, label: "Ada Lovelace", auth: "oauth", status: "active" });
+    expect(conn).toMatchObject({
+      provider: "asana",
+      externalId: AS_USER.gid,
+      label: "Ada Lovelace",
+      auth: "oauth",
+      status: "active",
+    });
     expect(String(conn?.credentials)).not.toContain("as-access");
     const tokens = await openStoredTokens<OAuthTokenSet>(KEY, conn!);
     expect(tokens).toMatchObject({ accessToken: "as-access-2", refreshToken: "as-refresh-2" });
@@ -235,7 +243,10 @@ describe("refreshing Asana tokens", () => {
     expect(as.refreshes()).toHaveLength(1);
     expect(as.refreshes()[0]?.body).toMatchObject({ grant_type: "refresh_token", refresh_token: "as-refresh-1" });
     const now = (await getStore().integrations.getConnection(conn.id))!;
-    expect(await openStoredTokens<OAuthTokenSet>(KEY, now)).toMatchObject({ accessToken: "as-access-2", refreshToken: "as-refresh-2" });
+    expect(await openStoredTokens<OAuthTokenSet>(KEY, now)).toMatchObject({
+      accessToken: "as-access-2",
+      refreshToken: "as-refresh-2",
+    });
 
     await app.request(`/api/integrations/connections/${conn.id}/asana-workspaces`, { headers });
     expect(as.refreshes()).toHaveLength(1);
@@ -285,9 +296,13 @@ describe("Asana pickers", () => {
     const { me, headers } = await setup();
     const conn = await makeAsanaConnection(me.id);
     for (const bad of ["..", "1001%2F..%2Fusers", "1001%3Fx", "abc"]) {
-      const projects = await app.request(`/api/integrations/connections/${conn.id}/asana-workspaces/${bad}/projects`, { headers });
+      const projects = await app.request(`/api/integrations/connections/${conn.id}/asana-workspaces/${bad}/projects`, {
+        headers,
+      });
       expect(projects.status, bad).toBe(404);
-      const sections = await app.request(`/api/integrations/connections/${conn.id}/asana-projects/${bad}/sections`, { headers });
+      const sections = await app.request(`/api/integrations/connections/${conn.id}/asana-projects/${bad}/sections`, {
+        headers,
+      });
       expect(sections.status, bad).toBe(404);
     }
     expect(as.calls).toEqual([]);
@@ -343,7 +358,9 @@ describe("saving an Asana destination", () => {
       resource: "2001",
       filters: [{ resource_type: "task", action: "changed", fields: ["completed"] }],
     });
-    expect(hook!.target).toMatch(new RegExp(`^${testEnv.PUBLIC_API_URL}/webhooks/asana/${conn.id}/${project.id}/[0-9a-z]+-[0-9a-f]{32}$`));
+    expect(hook!.target).toMatch(
+      new RegExp(`^${testEnv.PUBLIC_API_URL}/webhooks/asana/${conn.id}/${project.id}/[0-9a-z]+-[0-9a-f]{32}$`),
+    );
     // The secret is kept sealed, and never sent to the dashboard, nor the key.
     expect(saved.config.webhook).toEqual({ id: hook!.gid });
     expect(raw).not.toContain(hook!.secret);
@@ -373,13 +390,17 @@ describe("saving an Asana destination", () => {
     const conn = await makeAsanaConnection(me.id);
     await put(headers, project.id, conn.id, input);
     expect(as.hooks.size).toBe(1);
-    const off = (await (await put(headers, project.id, conn.id, { ...input, syncStatus: false })).json()) as { config: object };
+    const off = (await (await put(headers, project.id, conn.id, { ...input, syncStatus: false })).json()) as {
+      config: object;
+    };
     expect(off.config).not.toHaveProperty("webhook");
     expect(as.hooks.size).toBe(0);
 
     await put(headers, project.id, conn.id, input);
     expect(as.hooks.size).toBe(1);
-    expect((await app.request(`/api/projects/${project.id}/destinations/asana`, { method: "DELETE", headers })).status).toBe(200);
+    expect(
+      (await app.request(`/api/projects/${project.id}/destinations/asana`, { method: "DELETE", headers })).status,
+    ).toBe(200);
     expect(as.hooks.size).toBe(0);
 
     await put(headers, project.id, conn.id, input);
@@ -396,9 +417,18 @@ describe("saving an Asana destination", () => {
     const other = await makeProject(me.id);
     await put(headers, other.id, conn.id, input);
     // Another connection's webhook stays.
-    as.hooks.set("5999", { gid: "5999", resource: "2001", target: `${testEnv.PUBLIC_API_URL}/webhooks/asana/someone-else/p/k`, secret: "s", active: true, filters: [] });
+    as.hooks.set("5999", {
+      gid: "5999",
+      resource: "2001",
+      target: `${testEnv.PUBLIC_API_URL}/webhooks/asana/someone-else/p/k`,
+      secret: "s",
+      active: true,
+      filters: [],
+    });
     expect(as.hooks.size).toBe(3);
-    expect((await app.request(`/api/integrations/connections/${conn.id}`, { method: "DELETE", headers })).status).toBe(200);
+    expect((await app.request(`/api/integrations/connections/${conn.id}`, { method: "DELETE", headers })).status).toBe(
+      200,
+    );
     expect([...as.hooks.keys()]).toEqual(["5999"]);
   });
 
@@ -415,7 +445,9 @@ describe("saving an Asana destination", () => {
     as.hooks.set(stuck!.gid, stuck!);
     as.hooks.set(rest!.gid, rest!);
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
-    expect((await app.request(`/api/integrations/connections/${conn.id}`, { method: "DELETE", headers })).status).toBe(200);
+    expect((await app.request(`/api/integrations/connections/${conn.id}`, { method: "DELETE", headers })).status).toBe(
+      200,
+    );
     expect([...as.hooks.keys()]).toEqual([stuck!.gid]);
     error.mockRestore();
   });
@@ -428,7 +460,10 @@ describe("saving an Asana destination", () => {
     const res = await put(headers, project.id, conn.id, input);
     expect(res.status).toBe(200);
     expect(((await res.json()) as { config: object }).config).not.toHaveProperty("webhook");
-    expect(error).toHaveBeenCalledWith(expect.stringContaining("would not add the webhook"), expect.stringContaining("handshake"));
+    expect(error).toHaveBeenCalledWith(
+      expect.stringContaining("would not add the webhook"),
+      expect.stringContaining("handshake"),
+    );
     error.mockRestore();
   });
 
@@ -440,7 +475,10 @@ describe("saving an Asana destination", () => {
     const res = await put(headers, project.id, conn.id, input);
     expect(res.status).toBe(200);
     expect(((await res.json()) as { config: object }).config).not.toHaveProperty("webhook");
-    expect(error).toHaveBeenCalledWith(expect.stringContaining("would not add the webhook"), expect.stringContaining("timeout"));
+    expect(error).toHaveBeenCalledWith(
+      expect.stringContaining("would not add the webhook"),
+      expect.stringContaining("timeout"),
+    );
     error.mockRestore();
   });
 
@@ -553,7 +591,10 @@ describe("delivering to Asana", () => {
     await makeAsanaDestination(project.id, conn);
 
     const [failed] = await deliverIssue(testDeps, (await makeIssue(project.id, { screenshotKey: null })).id);
-    expect(failed).toMatchObject({ status: "failed", error: "Asana rejected the token. Connect Asana again in Settings." });
+    expect(failed).toMatchObject({
+      status: "failed",
+      error: "Asana rejected the token. Connect Asana again in Settings.",
+    });
     expect((await getStore().integrations.getConnection(conn.id))?.status).toBe("needs_reauth");
 
     const callsBefore = as.calls.length;
@@ -568,7 +609,10 @@ describe("delivering to Asana", () => {
     const conn = await makeAsanaConnection(me.id, { expiresAt: Date.now() - 1000 });
     await makeAsanaDestination(project.id, conn);
     const [failed] = await deliverIssue(testDeps, (await makeIssue(project.id, { screenshotKey: null })).id);
-    expect(failed).toMatchObject({ status: "failed", error: "Asana rejected the token. Connect Asana again in Settings." });
+    expect(failed).toMatchObject({
+      status: "failed",
+      error: "Asana rejected the token. Connect Asana again in Settings.",
+    });
     expect((await getStore().integrations.getConnection(conn.id))?.status).toBe("needs_reauth");
   });
 
@@ -593,7 +637,10 @@ async function filed(opts: { syncStatus?: boolean } = {}) {
   const cookie = await authCookie(me.id);
   const headers = { cookie, ...JSON_HEADERS };
   const conn = await makeAsanaConnection(me.id);
-  const saved = await put(headers, project.id, conn.id, { ...input, ...(opts.syncStatus !== undefined && { syncStatus: opts.syncStatus }) });
+  const saved = await put(headers, project.id, conn.id, {
+    ...input,
+    ...(opts.syncStatus !== undefined && { syncStatus: opts.syncStatus }),
+  });
   const webhookId = ((await saved.json()) as { config: { webhook?: { id: string } } }).config.webhook?.id;
   const issue = await makeIssue(project.id, { screenshotKey: null });
   const [delivery] = await deliverIssue(testDeps, issue.id);
@@ -614,7 +661,8 @@ function triage(issueId: string, cookie: string, body: unknown) {
   });
 }
 
-const pushToAsana = (before: IssueStatus, issue: Parameters<typeof pushStatus>[3]) => pushStatus(testDeps, asanaSync, before, issue);
+const pushToAsana = (before: IssueStatus, issue: Parameters<typeof pushStatus>[3]) =>
+  pushStatus(testDeps, asanaSync, before, issue);
 
 describe("Tellfix to Asana", () => {
   it("marks the task complete when the report is resolved, and incomplete when it is reopened", async () => {
@@ -666,14 +714,27 @@ describe("Asana to Tellfix", () => {
   it("echoes the handshake's secret only for one of its connections making a webhook", async () => {
     const { conn, project } = await filed();
     const key = newWebhookKey();
-    const shake = await app.request(`/webhooks/asana/${conn.id}/${project.id}/${key}`, { method: "POST", headers: { "x-hook-secret": "s3cret" } });
+    const shake = await app.request(`/webhooks/asana/${conn.id}/${project.id}/${key}`, {
+      method: "POST",
+      headers: { "x-hook-secret": "s3cret" },
+    });
     expect(shake.status).toBe(200);
     expect(shake.headers.get("x-hook-secret")).toBe("s3cret");
-    const stranger = await app.request(`/webhooks/asana/no-such-connection/${project.id}/${key}`, { method: "POST", headers: { "x-hook-secret": "s3cret" } });
+    const stranger = await app.request(`/webhooks/asana/no-such-connection/${project.id}/${key}`, {
+      method: "POST",
+      headers: { "x-hook-secret": "s3cret" },
+    });
     expect(stranger.status).toBe(404);
     expect(stranger.headers.get("x-hook-secret")).toBeNull();
     const old = newWebhookKey(Date.now() - 3_600_000);
-    expect((await app.request(`/webhooks/asana/${conn.id}/${project.id}/${old}`, { method: "POST", headers: { "x-hook-secret": "s" } })).status).toBe(404);
+    expect(
+      (
+        await app.request(`/webhooks/asana/${conn.id}/${project.id}/${old}`, {
+          method: "POST",
+          headers: { "x-hook-secret": "s" },
+        })
+      ).status,
+    ).toBe(404);
   });
 
   it("answers a heartbeat", async () => {
@@ -688,7 +749,9 @@ describe("Asana to Tellfix", () => {
     const res = await sendAsanaEvent(hook!, taskCompleted(task.gid));
     expect(await res.json()).toEqual({ received: true });
     expect(await statusOf(issue.id)).toEqual({ status: "resolved", closeReason: null });
-    expect(await getStore().triage.listEvents(issue.id)).toMatchObject([{ kind: "status", from: "new", to: "resolved", actorId: null }]);
+    expect(await getStore().triage.listEvents(issue.id)).toMatchObject([
+      { kind: "status", from: "new", to: "resolved", actorId: null },
+    ]);
 
     task.completed = false;
     await sendAsanaEvent(hook!, taskCompleted(task.gid));
@@ -770,19 +833,27 @@ describe("Asana to Tellfix", () => {
     // Moved to another connection, whose own webhook is newer.
     const current = [...as.hooks.values()][0]!;
     const other = await makeAsanaConnection(me.id, {}, "1199");
-    await makeAsanaDestination(project.id, other, { webhook: { id: "5900", key: newWebhookKey(Date.now() + 1000), secret: "other" } });
+    await makeAsanaDestination(project.id, other, {
+      webhook: { id: "5900", key: newWebhookKey(Date.now() + 1000), secret: "other" },
+    });
     expect((await sendAsanaEvent(current, taskCompleted(task.gid))).status).toBe(410);
 
     // Gone, and made long ago.
     await getStore().integrations.deleteDestination(project.id, "asana");
-    const old = { target: `${testEnv.PUBLIC_API_URL}/webhooks/asana/${conn.id}/${project.id}/${newWebhookKey(Date.now() - 3_600_000)}`, secret: "s" };
+    const old = {
+      target: `${testEnv.PUBLIC_API_URL}/webhooks/asana/${conn.id}/${project.id}/${newWebhookKey(Date.now() - 3_600_000)}`,
+      secret: "s",
+    };
     expect((await sendAsanaEvent(old, taskCompleted(task.gid))).status).toBe(410);
     expect(await statusOf(issue.id)).toEqual({ status: "new", closeReason: null });
   });
 
   it("keeps a webhook whose destination is still being saved", async () => {
     const { conn, project } = await filed();
-    const fresh = { target: `${testEnv.PUBLIC_API_URL}/webhooks/asana/${conn.id}/${project.id}/${newWebhookKey()}`, secret: "s" };
+    const fresh = {
+      target: `${testEnv.PUBLIC_API_URL}/webhooks/asana/${conn.id}/${project.id}/${newWebhookKey()}`,
+      secret: "s",
+    };
     expect((await sendAsanaEvent(fresh, { events: [] })).status).toBe(200);
   });
 

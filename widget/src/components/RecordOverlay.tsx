@@ -13,15 +13,7 @@ import {
   Undo2,
   X,
 } from "./icons.tsx";
-import {
-  boundsOf,
-  colorName,
-  DEFAULT_COLOR,
-  nextColor,
-  type Annotations,
-  type Mark,
-  type Tool,
-} from "@tellfix/core";
+import { boundsOf, colorName, DEFAULT_COLOR, nextColor, type Annotations, type Mark, type Tool } from "@tellfix/core";
 import { isDragTool, isTwoPointTool, nextMarkId, useDrawing, type TwoPointTool } from "../lib/use-drawing.ts";
 import { useKeyboardReticle } from "../lib/use-keyboard-reticle.ts";
 import { describeMark } from "../lib/mark-label.ts";
@@ -353,12 +345,7 @@ export function RecordOverlay({
               twice would double it up on screen. */}
           <svg className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden="true">
             {draft && <MarkShape mark={draft} />}
-            <KeyboardReticle
-              position={reticle.position}
-              visible={reticle.visible}
-              anchor={anchor}
-              color={color}
-            />
+            <KeyboardReticle position={reticle.position} visible={reticle.visible} anchor={anchor} color={color} />
           </svg>
 
           {typing && (
@@ -425,141 +412,132 @@ export function RecordOverlay({
           onPointerDown={(e) => e.stopPropagation()}
           className="pointer-events-auto flex items-center gap-1 rounded-2xl bg-elevated px-3 py-2 shadow-3xl max-[37rem]:max-w-[calc(100%-1rem)] max-[37rem]:flex-wrap max-[37rem]:justify-center"
         >
-        {onCancel && (
-          <button
-            type="button"
-            title="Cancel recording"
-            aria-label="Cancel recording"
-            onClick={onCancel}
-            className="flex h-8 items-center gap-1 rounded-md px-2 text-xs text-muted focus-ring hover:bg-interactive-hover hover:text-emphasis"
-          >
-            <X className="h-3.5 w-3.5" />
-            Cancel
-          </button>
-        )}
+          {onCancel && (
+            <button
+              type="button"
+              title="Cancel recording"
+              aria-label="Cancel recording"
+              onClick={onCancel}
+              className="flex h-8 items-center gap-1 rounded-md px-2 text-xs text-muted focus-ring hover:bg-interactive-hover hover:text-emphasis"
+            >
+              <X className="h-3.5 w-3.5" />
+              Cancel
+            </button>
+          )}
 
-        {/* Capture status in one group: the dot, the clock and whether voice is
+          {/* Capture status in one group: the dot, the clock and whether voice is
             going in all answer the same question - "what is being recorded right
             now?" - so they shouldn't be at opposite ends of the bar. Voice is a
             control too, but it's read far more often than it's clicked. */}
-        {/* A steady red dot: recording is the one state red marks here, and
+          {/* A steady red dot: recording is the one state red marks here, and
             the dot holds still, as nothing in the widget moves. */}
-        <span
-          className={`ml-1 flex items-center gap-2 text-sm ${
-            endingSoon ? "text-error" : "text-emphasis"
-          }`}
-        >
-          <span
-            className={`h-2.5 w-2.5 rounded-full ${paused ? "bg-interactive-hover" : "bg-red-9"}`}
-          />
-          <span className="tabular-nums">
-            {fmtDuration(elapsedSecs)}
-            {maxSecs !== null && ` / ${fmtDuration(maxSecs)}`}
-          </span>
-          {/* Read out through the overlay's status region (a live region
+          <span className={`ml-1 flex items-center gap-2 text-sm ${endingSoon ? "text-error" : "text-emphasis"}`}>
+            <span className={`h-2.5 w-2.5 rounded-full ${paused ? "bg-interactive-hover" : "bg-red-9"}`} />
+            <span className="tabular-nums">
+              {fmtDuration(elapsedSecs)}
+              {maxSecs !== null && ` / ${fmtDuration(maxSecs)}`}
+            </span>
+            {/* Read out through the overlay's status region (a live region
               mounted with its text already in it is often not spoken). */}
-          {endingSoon && <span className="text-xs font-bold text-error">Ending soon</span>}
-        </span>
+            {endingSoon && <span className="text-xs font-bold text-error">Ending soon</span>}
+          </span>
 
-        {/* Voice is on by default, so this has to *say* so rather than being an
+          {/* Voice is on by default, so this has to *say* so rather than being an
             icon the user has to interpret. Someone narrating a bug report needs
             to know they're being heard, and someone who didn't realise needs an
             obvious way out - a silent mic glyph gave them neither. */}
-        <button
-          type="button"
-          onClick={() => setMuted((m) => !m)}
-          disabled={!micOn}
-          title={
-            !micOn
-              ? "No mic - the recording has no voice"
-              : muted
-                ? "Voice off - click to record narration again"
-                : "Voice on - click to mute"
-          }
-          aria-pressed={!muted && micOn}
-          className={`flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs focus-ring disabled:opacity-40 ${
-            micOn && !muted
-              ? "bg-interactive-hover text-emphasis"
-              : "text-muted hover:bg-interactive-hover hover:text-emphasis"
-          }`}
-        >
-          {micOn && !muted ? <Mic className="h-3.5 w-3.5" /> : <MicOff className="h-3.5 w-3.5" />}
-          {micOn && !muted ? "Voice on" : "Voice off"}
-        </button>
+          <button
+            type="button"
+            onClick={() => setMuted((m) => !m)}
+            disabled={!micOn}
+            title={
+              !micOn
+                ? "No mic - the recording has no voice"
+                : muted
+                  ? "Voice off - click to record narration again"
+                  : "Voice on - click to mute"
+            }
+            aria-pressed={!muted && micOn}
+            className={`flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs focus-ring disabled:opacity-40 ${
+              micOn && !muted
+                ? "bg-interactive-hover text-emphasis"
+                : "text-muted hover:bg-interactive-hover hover:text-emphasis"
+            }`}
+          >
+            {micOn && !muted ? <Mic className="h-3.5 w-3.5" /> : <MicOff className="h-3.5 w-3.5" />}
+            {micOn && !muted ? "Voice on" : "Voice off"}
+          </button>
 
-        <span aria-hidden="true" className="w-2 shrink-0 max-[37rem]:hidden" />
+          <span aria-hidden="true" className="w-2 shrink-0 max-[37rem]:hidden" />
 
-        {/* Hands-off is a tool like any other, and it's the default: the user is
+          {/* Hands-off is a tool like any other, and it's the default: the user is
             recording their app, not drawing on it, most of the time. */}
-        <ToolButton
-          label="Use the page"
-          active={tool === null}
-          onClick={() => {
-            commitTyping();
-            cancelDrawing();
-            setTool(null);
-          }}
-        >
-          <MousePointer2 className="h-4 w-4" />
-        </ToolButton>
-
-        {TOOLS.map(({ tool: t, label, Icon }) => (
           <ToolButton
-            key={t}
-            label={label}
-            active={tool === t}
+            label="Use the page"
+            active={tool === null}
             onClick={() => {
               commitTyping();
               cancelDrawing();
-              setTool(t);
+              setTool(null);
             }}
           >
-            <Icon className="h-4 w-4" />
+            <MousePointer2 className="h-4 w-4" />
           </ToolButton>
-        ))}
 
-        <button
-          type="button"
-          title={`Colour: ${colorName(color)}`}
-          aria-label={`Colour: ${colorName(color)}`}
-          onClick={() => setColor(nextColor)}
-          className="flex h-8 w-8 items-center justify-center rounded-full focus-ring hover:bg-interactive-hover"
-        >
-          <span
-            className="h-4 w-4 rounded-full border border-default"
-            style={{ background: color }}
-          />
-        </button>
+          {TOOLS.map(({ tool: t, label, Icon }) => (
+            <ToolButton
+              key={t}
+              label={label}
+              active={tool === t}
+              onClick={() => {
+                commitTyping();
+                cancelDrawing();
+                setTool(t);
+              }}
+            >
+              <Icon className="h-4 w-4" />
+            </ToolButton>
+          ))}
 
-        <IconButton label="Undo last mark" disabled={onPage === 0} onClick={undo}>
-          <Undo2 className="h-4 w-4" />
-        </IconButton>
-        <IconButton label="Clear all marks" disabled={onPage === 0} onClick={clearAll}>
-          <Trash2 className="h-4 w-4" />
-        </IconButton>
-
-        <span aria-hidden="true" className="w-2 shrink-0 max-[37rem]:hidden" />
-
-        {onPauseToggle && (
           <button
             type="button"
-            onClick={onPauseToggle}
-            aria-label={paused ? "Resume recording" : "Pause recording"}
-            title={paused ? "Resume recording" : "Pause recording"}
-            className="ml-1 flex items-center gap-1.5 rounded-md border border-default px-2.5 py-1 text-xs text-default focus-ring hover:bg-interactive-hover hover:text-emphasis"
+            title={`Colour: ${colorName(color)}`}
+            aria-label={`Colour: ${colorName(color)}`}
+            onClick={() => setColor(nextColor)}
+            className="flex h-8 w-8 items-center justify-center rounded-full focus-ring hover:bg-interactive-hover"
           >
-            {paused ? <Play className="h-3 w-3" /> : <Pause className="h-3 w-3" />}
-            {paused ? "Resume" : "Pause"}
+            <span className="h-4 w-4 rounded-full border border-default" style={{ background: color }} />
           </button>
-        )}
 
-        <button
-          type="button"
-          onClick={onStop}
-          className="ml-1 flex items-center gap-1.5 rounded-md bg-brand px-3 py-1 text-xs font-bold text-on-brand focus-ring hover:bg-brand-hover"
-        >
-          <Square className="h-3 w-3" /> Stop
-        </button>
+          <IconButton label="Undo last mark" disabled={onPage === 0} onClick={undo}>
+            <Undo2 className="h-4 w-4" />
+          </IconButton>
+          <IconButton label="Clear all marks" disabled={onPage === 0} onClick={clearAll}>
+            <Trash2 className="h-4 w-4" />
+          </IconButton>
+
+          <span aria-hidden="true" className="w-2 shrink-0 max-[37rem]:hidden" />
+
+          {onPauseToggle && (
+            <button
+              type="button"
+              onClick={onPauseToggle}
+              aria-label={paused ? "Resume recording" : "Pause recording"}
+              title={paused ? "Resume recording" : "Pause recording"}
+              className="ml-1 flex items-center gap-1.5 rounded-md border border-default px-2.5 py-1 text-xs text-default focus-ring hover:bg-interactive-hover hover:text-emphasis"
+            >
+              {paused ? <Play className="h-3 w-3" /> : <Pause className="h-3 w-3" />}
+              {paused ? "Resume" : "Pause"}
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={onStop}
+            className="ml-1 flex items-center gap-1.5 rounded-md bg-brand px-3 py-1 text-xs font-bold text-on-brand focus-ring hover:bg-brand-hover"
+          >
+            <Square className="h-3 w-3" /> Stop
+          </button>
         </div>
       </div>
     </>
@@ -585,9 +563,7 @@ function ToolButton({
       aria-pressed={active}
       onClick={onClick}
       className={`flex h-8 w-8 items-center justify-center rounded-full focus-ring ${
-        active
-          ? "bg-brand text-on-brand"
-          : "text-default hover:bg-interactive-hover hover:text-emphasis"
+        active ? "bg-brand text-on-brand" : "text-default hover:bg-interactive-hover hover:text-emphasis"
       }`}
     >
       {children}

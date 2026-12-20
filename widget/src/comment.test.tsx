@@ -158,7 +158,7 @@ describe("comment mode", () => {
     expect(dialog?.textContent).not.toContain("agent");
     expect(findButton("Send comment")?.disabled).toBe(true);
 
-    act(() => typeInto((inWidget("textarea") as HTMLTextAreaElement), "  Should say Buy now  "));
+    act(() => typeInto(inWidget("textarea") as HTMLTextAreaElement, "  Should say Buy now  "));
     act(() => findButton("Send comment")?.click());
     await settle();
 
@@ -229,7 +229,7 @@ describe("comment mode", () => {
     await settle();
     expect(inWidget('[role="dialog"]')?.textContent).toContain("On “Buy nwo”");
 
-    const textarea = (inWidget("textarea") as HTMLTextAreaElement);
+    const textarea = inWidget("textarea") as HTMLTextAreaElement;
     act(() => typeInto(textarea, "Typo"));
     // Ctrl+Enter sends
     act(() => {
@@ -294,7 +294,9 @@ describe("comment mode", () => {
     act(() => sendBtn.focus());
     expect(shadow()?.activeElement).toBe(sendBtn);
     act(() => {
-      sendBtn.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, composed: true, cancelable: true }));
+      sendBtn.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Tab", bubbles: true, composed: true, cancelable: true }),
+      );
     });
     expect(shadow()?.activeElement).toBe(closeBtn);
 
@@ -524,7 +526,17 @@ describe("comment mode", () => {
     const origGetRect = HTMLElement.prototype.getBoundingClientRect;
     HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
       if (this.getAttribute("role") === "dialog") {
-        return { left: 0, top: 0, width: 288, height: 320, right: 288, bottom: 320, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+        return {
+          left: 0,
+          top: 0,
+          width: 288,
+          height: 320,
+          right: 288,
+          bottom: 320,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        } as DOMRect;
       }
       return origGetRect.call(this);
     };

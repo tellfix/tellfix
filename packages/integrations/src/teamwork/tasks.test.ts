@@ -2,7 +2,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { fakeFetch } from "../test/fake-fetch.ts";
 import type { Ticket, TicketFile } from "../ticket.ts";
-import { getTeamworkTask, setTeamworkTaskDone, teamworkTaskIdOf, teamworkTaskUrl, teamworkTasks, type TeamworkTasksOptions } from "./tasks.ts";
+import {
+  getTeamworkTask,
+  setTeamworkTaskDone,
+  teamworkTaskIdOf,
+  teamworkTaskUrl,
+  teamworkTasks,
+  type TeamworkTasksOptions,
+} from "./tasks.ts";
 
 const apiBase = "https://acme.teamwork.com";
 const ticket: Ticket = {
@@ -23,7 +30,10 @@ const ticket: Ticket = {
 };
 const base: TeamworkTasksOptions = { token: "tw-token", apiBase, tasklistId: "10" };
 const created = { status: 201, body: { task: { id: 501, name: "x" } } };
-const presigned = { status: 200, body: { ref: "tf_abc", url: "https://tw-bucket.s3.amazonaws.com/tf_abc?X-Amz-Expires=600" } };
+const presigned = {
+  status: 200,
+  body: { ref: "tf_abc", url: "https://tw-bucket.s3.amazonaws.com/tf_abc?X-Amz-Expires=600" },
+};
 
 function file(name: string): TicketFile {
   return { name, contentType: "image/png", load: async () => new Uint8Array([1, 2, 3]) };
@@ -44,7 +54,9 @@ describe("teamworkTasks", () => {
     expect(task.name).toBe("Save does nothing <script>");
     expect(task.descriptionContentType).toBe("HTML");
     expect(task.description).toContain("Save does nothing &lt;script&gt;");
-    expect(task.description).toContain('<a href="https://api.tellfix.app/f/shot" rel="noopener noreferrer">View the screenshot</a>');
+    expect(task.description).toContain(
+      '<a href="https://api.tellfix.app/f/shot" rel="noopener noreferrer">View the screenshot</a>',
+    );
     // No file to hand: the link is what the task has.
     expect(fetch.calls).toHaveLength(1);
   });
@@ -56,10 +68,20 @@ describe("teamworkTasks", () => {
   });
 
   it("uploads the screenshot to a presigned URL and attaches its reference to the task", async () => {
-    const fetch = fakeFetch(created, presigned, { status: 200 }, { status: 201, body: { affectedTaskIds: "501", assignedFileIds: ["9"], STATUS: "OK" } });
-    const result = await teamworkTasks({ ...base, fetch }).deliver({ ...ticket, files: { screenshot: file("screenshot one.png") } });
+    const fetch = fakeFetch(
+      created,
+      presigned,
+      { status: 200 },
+      { status: 201, body: { affectedTaskIds: "501", assignedFileIds: ["9"], STATUS: "OK" } },
+    );
+    const result = await teamworkTasks({ ...base, fetch }).deliver({
+      ...ticket,
+      files: { screenshot: file("screenshot one.png") },
+    });
     expect(result.ok).toBe(true);
-    expect(fetch.calls[1]!.url).toBe(`${apiBase}/projects/api/v1/pendingfiles/presignedurl.json?fileName=screenshot+one.png&fileSize=3`);
+    expect(fetch.calls[1]!.url).toBe(
+      `${apiBase}/projects/api/v1/pendingfiles/presignedurl.json?fileName=screenshot+one.png&fileSize=3`,
+    );
     const put = fetch.calls[2]!;
     expect(put).toMatchObject({ method: "PUT", url: "https://tw-bucket.s3.amazonaws.com/tf_abc?X-Amz-Expires=600" });
     expect(put.headers["x-amz-acl"]).toBe("public-read");
@@ -68,22 +90,37 @@ describe("teamworkTasks", () => {
     expect(fetch.calls[3]).toMatchObject({
       method: "POST",
       url: `${apiBase}/tasks/501/files.json`,
-      body: { task: { pendingFileAttachments: "tf_abc", pendingFileAttachmentsCategoryIds: "0", updateFiles: true, removeOtherFiles: false } },
+      body: {
+        task: {
+          pendingFileAttachments: "tf_abc",
+          pendingFileAttachmentsCategoryIds: "0",
+          updateFiles: true,
+          removeOtherFiles: false,
+        },
+      },
     });
   });
 
   it("still delivers, the description's link the fallback, when the upload fails", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const fetch = fakeFetch(created, presigned, { status: 403 });
-    expect(await teamworkTasks({ ...base, fetch }).deliver({ ...ticket, files: { screenshot: file("s.png") } })).toMatchObject({ ok: true, externalId: "501" });
+    expect(
+      await teamworkTasks({ ...base, fetch }).deliver({ ...ticket, files: { screenshot: file("s.png") } }),
+    ).toMatchObject({ ok: true, externalId: "501" });
     const plain = fakeFetch(created, { status: 200, body: { ref: "tf_x", url: "http://evil.example/up" } });
-    expect(await teamworkTasks({ ...base, fetch: plain }).deliver({ ...ticket, files: { screenshot: file("s.png") } })).toMatchObject({ ok: true });
+    expect(
+      await teamworkTasks({ ...base, fetch: plain }).deliver({ ...ticket, files: { screenshot: file("s.png") } }),
+    ).toMatchObject({ ok: true });
     expect(plain.calls).toHaveLength(2);
   });
 
   it("answers Teamwork's refusal", async () => {
     const fetch = fakeFetch({ status: 404, body: { errors: [{ title: "Not found", detail: "Task list not found" }] } });
-    expect(await teamworkTasks({ ...base, fetch }).deliver(ticket)).toEqual({ ok: false, status: 404, error: "Task list not found" });
+    expect(await teamworkTasks({ ...base, fetch }).deliver(ticket)).toEqual({
+      ok: false,
+      status: 404,
+      error: "Task list not found",
+    });
   });
 });
 
@@ -125,6 +162,9 @@ describe("task status", () => {
   });
   it("answers a 401 with its status", async () => {
     const fetch = fakeFetch({ status: 401, body: { MESSAGE: "Invalid token" } });
-    expect(await setTeamworkTaskDone({ ...ref, fetch }, { id: "501", done: false }, true)).toMatchObject({ ok: false, status: 401 });
+    expect(await setTeamworkTaskDone({ ...ref, fetch }, { id: "501", done: false }, true)).toMatchObject({
+      ok: false,
+      status: 401,
+    });
   });
 });

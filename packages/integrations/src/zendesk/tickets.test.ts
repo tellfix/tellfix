@@ -73,11 +73,25 @@ describe("zendeskTickets", () => {
 
   it("uploads the files first, attaches them by token and links Zendesk's copies", async () => {
     const fetch = fakeFetch(
-      { status: 201, body: { upload: { token: "up-crop", attachment: { content_url: "https://acme.zendesk.com/attachments/crop.png" } } } },
-      { status: 201, body: { upload: { token: "up-shot", attachment: { content_url: "https://acme.zendesk.com/attachments/shot.png" } } } },
+      {
+        status: 201,
+        body: {
+          upload: { token: "up-crop", attachment: { content_url: "https://acme.zendesk.com/attachments/crop.png" } },
+        },
+      },
+      {
+        status: 201,
+        body: {
+          upload: { token: "up-shot", attachment: { content_url: "https://acme.zendesk.com/attachments/shot.png" } },
+        },
+      },
       created,
     );
-    const withFiles = { ...ticket, links: { ...ticket.links, crop: "https://api.tellfix.app/f/crop" }, files: { crop: file("crop.png"), screenshot: file("shot.png") } };
+    const withFiles = {
+      ...ticket,
+      links: { ...ticket.links, crop: "https://api.tellfix.app/f/crop" },
+      files: { crop: file("crop.png"), screenshot: file("shot.png") },
+    };
     const result = await zendeskTickets({ ...base, fetch }).deliver(withFiles);
 
     expect(result.ok).toBe(true);
@@ -92,7 +106,10 @@ describe("zendeskTickets", () => {
 
   it("keeps a file's public link when its upload fails", async () => {
     const fetch = fakeFetch({ status: 413, body: { error: "too big" } }, created);
-    const result = await zendeskTickets({ ...base, fetch }).deliver({ ...ticket, files: { screenshot: file("shot.png") } });
+    const result = await zendeskTickets({ ...base, fetch }).deliver({
+      ...ticket,
+      files: { screenshot: file("shot.png") },
+    });
     expect(result.ok).toBe(true);
     const comment = (fetch.calls[1]!.body as Body).ticket.comment;
     expect(comment.uploads).toBeUndefined();
@@ -106,7 +123,14 @@ describe("zendeskTickets", () => {
       status: 401,
       error: "Zendesk rejected the token (Couldn't authenticate you)",
     });
-    const invalid = fakeFetch({ status: 422, body: { error: "RecordInvalid", description: "Record validation errors", details: { subject: [{ description: "Subject: is too long" }] } } });
+    const invalid = fakeFetch({
+      status: 422,
+      body: {
+        error: "RecordInvalid",
+        description: "Record validation errors",
+        details: { subject: [{ description: "Subject: is too long" }] },
+      },
+    });
     expect(await zendeskTickets({ ...base, fetch: invalid }).deliver(ticket)).toMatchObject({
       ok: false,
       status: 422,
@@ -133,19 +157,27 @@ describe("status", () => {
 
   it("reads a ticket's status and assignee", async () => {
     const fetch = fakeFetch({ status: 200, body: { ticket: { id: 99, status: "solved", assignee_id: 5 } } });
-    expect(await getZendeskTicket({ ...ref, fetch })).toEqual({ ok: true, ticket: { id: "99", status: "solved", assigneeId: "5" } });
+    expect(await getZendeskTicket({ ...ref, fetch })).toEqual({
+      ok: true,
+      ticket: { id: "99", status: "solved", assigneeId: "5" },
+    });
     expect(fetch.calls[0]!.url).toBe("https://acme.zendesk.com/api/v2/tickets/99");
   });
 
   it("sets a status, assigning when asked", async () => {
     const fetch = fakeFetch({ status: 200, body: { ticket: { id: 99 } } });
-    expect(await setZendeskTicketStatus({ ...ref, fetch }, { status: "solved", assigneeId: "5" })).toEqual({ ok: true });
+    expect(await setZendeskTicketStatus({ ...ref, fetch }, { status: "solved", assigneeId: "5" })).toEqual({
+      ok: true,
+    });
     expect(fetch.calls[0]!.method).toBe("PUT");
     expect(fetch.calls[0]!.body).toEqual({ ticket: { status: "solved", assignee_id: 5 } });
   });
 
   it("says why it couldn't", async () => {
-    const fetch = fakeFetch({ status: 422, body: { error: "RecordInvalid", description: "closed prevents ticket update" } });
+    const fetch = fakeFetch({
+      status: 422,
+      body: { error: "RecordInvalid", description: "closed prevents ticket update" },
+    });
     expect(await setZendeskTicketStatus({ ...ref, fetch }, { status: "open" })).toEqual({
       ok: false,
       status: 422,

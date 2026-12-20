@@ -78,7 +78,9 @@ describe("Basecamp availability", () => {
     const raw = await res.text();
     const body = JSON.parse(raw) as { basecamp: unknown; connections: unknown[] };
     expect(body.basecamp).toEqual({ available: true });
-    expect(body.connections).toMatchObject([{ provider: "basecamp", externalId: "1100", auth: "oauth", status: "active" }]);
+    expect(body.connections).toMatchObject([
+      { provider: "basecamp", externalId: "1100", auth: "oauth", status: "active" },
+    ]);
     expect(raw).not.toContain(BC_TOKEN);
     expect(raw).not.toContain("bc-refresh-1");
   });
@@ -124,7 +126,13 @@ describe("connecting Basecamp", () => {
     expect(res.headers.get("location")).toBe(`${DASHBOARD}/projects/${project.id}/settings?basecamp=connected`);
 
     const [conn] = await stored.connections(project.teamId);
-    expect(conn).toMatchObject({ provider: "basecamp", externalId: "1100", label: "Ada Lovelace", auth: "oauth", status: "active" });
+    expect(conn).toMatchObject({
+      provider: "basecamp",
+      externalId: "1100",
+      label: "Ada Lovelace",
+      auth: "oauth",
+      status: "active",
+    });
     expect(String(conn?.credentials)).not.toContain("bc-access");
     const tokens = await openStoredTokens<OAuthTokenSet>(KEY, conn!);
     expect(tokens).toMatchObject({ accessToken: "bc-access-2", refreshToken: "bc-refresh-2" });
@@ -170,7 +178,9 @@ describe("connecting Basecamp", () => {
     // Still delivering: reconnecting keeps it.
     await callback(cookie, { code: "good-code", state: await stateFor(cookie, project.id) });
     // The check runs in the background: give it time to (not) act.
-    await vi.waitFor(() => expect(bc.calls.some((c) => c.method === "GET" && c.path === `/999/webhooks/${first}.json`)).toBe(true));
+    await vi.waitFor(() =>
+      expect(bc.calls.some((c) => c.method === "GET" && c.path === `/999/webhooks/${first}.json`)).toBe(true),
+    );
     await new Promise((r) => setTimeout(r, 100));
     expect([...bc.hooks.keys()]).toEqual([first]);
 
@@ -179,7 +189,9 @@ describe("connecting Basecamp", () => {
     await callback(cookie, { code: "good-code", state: await stateFor(cookie, project.id) });
     await vi.waitFor(() => expect(bc.hooks.size).toBe(1));
     const [made] = [...bc.hooks.values()];
-    expect(made!.payloadUrl).toMatch(new RegExp(`^${testEnv.PUBLIC_API_URL}/webhooks/basecamp/${conn.id}/${project.id}/[0-9a-f]{64}$`));
+    expect(made!.payloadUrl).toMatch(
+      new RegExp(`^${testEnv.PUBLIC_API_URL}/webhooks/basecamp/${conn.id}/${project.id}/[0-9a-f]{64}$`),
+    );
     await vi.waitFor(async () => {
       const [dest] = await stored.destinations();
       expect(dest?.config).toMatchObject({ webhook: { id: String(made!.id) } });
@@ -251,7 +263,10 @@ describe("refreshing Basecamp tokens", () => {
     expect(bc.refreshes()).toHaveLength(1);
     expect(bc.refreshes()[0]?.body).toMatchObject({ grant_type: "refresh_token", refresh_token: "bc-refresh-1" });
     const now = (await getStore().integrations.getConnection(conn.id))!;
-    expect(await openStoredTokens<OAuthTokenSet>(KEY, now)).toMatchObject({ accessToken: "bc-access-2", refreshToken: "bc-refresh-2" });
+    expect(await openStoredTokens<OAuthTokenSet>(KEY, now)).toMatchObject({
+      accessToken: "bc-access-2",
+      refreshToken: "bc-refresh-2",
+    });
 
     await app.request(`/api/integrations/connections/${conn.id}/basecamp-accounts`, { headers });
     expect(bc.refreshes()).toHaveLength(1);
@@ -290,7 +305,9 @@ describe("Basecamp pickers", () => {
     fakeBasecamp({ rejectAll: true });
     const { me, headers } = await setup();
     const conn = await makeBasecampConnection(me.id);
-    const res = await app.request(`/api/integrations/connections/${conn.id}/basecamp-accounts/999/projects`, { headers });
+    const res = await app.request(`/api/integrations/connections/${conn.id}/basecamp-accounts/999/projects`, {
+      headers,
+    });
     expect(res.status).toBe(409);
     expect(await res.json()).toMatchObject({ code: "needs_reauth" });
     expect((await getStore().integrations.getConnection(conn.id))?.status).toBe("needs_reauth");
@@ -301,9 +318,14 @@ describe("Basecamp pickers", () => {
     const { me, headers } = await setup();
     const conn = await makeBasecampConnection(me.id);
     for (const bad of ["..", "999%2F..%2F888", "999%3Fx", "fabrikam"]) {
-      const projects = await app.request(`/api/integrations/connections/${conn.id}/basecamp-accounts/${bad}/projects`, { headers });
+      const projects = await app.request(`/api/integrations/connections/${conn.id}/basecamp-accounts/${bad}/projects`, {
+        headers,
+      });
       expect(projects.status, bad).toBe(404);
-      const lists = await app.request(`/api/integrations/connections/${conn.id}/basecamp-accounts/999/projects/${bad}/todolists`, { headers });
+      const lists = await app.request(
+        `/api/integrations/connections/${conn.id}/basecamp-accounts/999/projects/${bad}/todolists`,
+        { headers },
+      );
       expect(lists.status, bad).toBe(404);
     }
     expect(bc.calls).toEqual([]);
@@ -368,7 +390,9 @@ describe("saving a Basecamp destination", () => {
     });
     const [hook] = [...bc.hooks.values()];
     expect(hook).toMatchObject({ project: 2001, types: ["Todo"] });
-    expect(hook!.payloadUrl).toMatch(new RegExp(`^${testEnv.PUBLIC_API_URL}/webhooks/basecamp/${conn.id}/${project.id}/[0-9a-f]{64}$`));
+    expect(hook!.payloadUrl).toMatch(
+      new RegExp(`^${testEnv.PUBLIC_API_URL}/webhooks/basecamp/${conn.id}/${project.id}/[0-9a-f]{64}$`),
+    );
     // Only the key's hash is kept, and the dashboard gets neither.
     const key = hook!.payloadUrl.split("/").pop()!;
     expect(saved.config.webhook).toEqual({ id: String(hook!.id) });
@@ -398,14 +422,18 @@ describe("saving a Basecamp destination", () => {
     const conn = await makeBasecampConnection(me.id);
     await put(headers, project.id, conn.id, input);
     expect(bc.hooks.size).toBe(1);
-    const off = (await (await put(headers, project.id, conn.id, { ...input, syncStatus: false })).json()) as { config: object };
+    const off = (await (await put(headers, project.id, conn.id, { ...input, syncStatus: false })).json()) as {
+      config: object;
+    };
     expect(off.config).not.toHaveProperty("webhook");
     expect(off.config).toMatchObject({ syncStatus: false });
     expect(bc.hooks.size).toBe(0);
 
     await put(headers, project.id, conn.id, input);
     expect(bc.hooks.size).toBe(1);
-    expect((await app.request(`/api/projects/${project.id}/destinations/basecamp`, { method: "DELETE", headers })).status).toBe(200);
+    expect(
+      (await app.request(`/api/projects/${project.id}/destinations/basecamp`, { method: "DELETE", headers })).status,
+    ).toBe(200);
     expect(bc.hooks.size).toBe(0);
 
     await put(headers, project.id, conn.id, input);
@@ -422,9 +450,17 @@ describe("saving a Basecamp destination", () => {
     const other = await makeProject(me.id);
     await put(headers, other.id, conn.id, input);
     // Someone else's webhook on the project stays.
-    bc.hooks.set(5999, { id: 5999, project: 2001, payloadUrl: "https://example.com/hook", types: ["all"], active: true });
+    bc.hooks.set(5999, {
+      id: 5999,
+      project: 2001,
+      payloadUrl: "https://example.com/hook",
+      types: ["all"],
+      active: true,
+    });
     expect(bc.hooks.size).toBe(3);
-    expect((await app.request(`/api/integrations/connections/${conn.id}`, { method: "DELETE", headers })).status).toBe(200);
+    expect((await app.request(`/api/integrations/connections/${conn.id}`, { method: "DELETE", headers })).status).toBe(
+      200,
+    );
     expect([...bc.hooks.keys()]).toEqual([5999]);
   });
 
@@ -438,10 +474,15 @@ describe("saving a Basecamp destination", () => {
     await put(headers, other.id, conn.id, input);
     const [stuck, rest] = [...bc.hooks.keys()];
     bc.failDeletes.add(stuck!);
-    expect((await app.request(`/api/integrations/connections/${conn.id}`, { method: "DELETE", headers })).status).toBe(200);
+    expect((await app.request(`/api/integrations/connections/${conn.id}`, { method: "DELETE", headers })).status).toBe(
+      200,
+    );
     expect([...bc.hooks.keys()]).toEqual([stuck]);
     expect(bc.hooks.has(rest!)).toBe(false);
-    expect(error).toHaveBeenCalledWith(expect.stringContaining(`could not remove Basecamp webhook ${stuck}`), expect.any(String));
+    expect(error).toHaveBeenCalledWith(
+      expect.stringContaining(`could not remove Basecamp webhook ${stuck}`),
+      expect.any(String),
+    );
   });
 
   it("still saves when Basecamp won't add the webhook, without one", async () => {
@@ -452,7 +493,10 @@ describe("saving a Basecamp destination", () => {
     const res = await put(headers, project.id, conn.id, input);
     expect(res.status).toBe(200);
     expect(((await res.json()) as { config: object }).config).not.toHaveProperty("webhook");
-    expect(error).toHaveBeenCalledWith(expect.stringContaining("would not add the webhook"), expect.stringContaining("HTTPS"));
+    expect(error).toHaveBeenCalledWith(
+      expect.stringContaining("would not add the webhook"),
+      expect.stringContaining("HTTPS"),
+    );
   });
 
   it("422s an account out of reach, an archived project, one without To-dos, an unknown one, and lists not in the project", async () => {
@@ -594,7 +638,10 @@ describe("delivering to Basecamp", () => {
     await makeBasecampDestination(project.id, conn);
 
     const [failed] = await deliverIssue(testDeps, (await makeIssue(project.id, { screenshotKey: null })).id);
-    expect(failed).toMatchObject({ status: "failed", error: "Basecamp rejected the token. Connect Basecamp again in Settings." });
+    expect(failed).toMatchObject({
+      status: "failed",
+      error: "Basecamp rejected the token. Connect Basecamp again in Settings.",
+    });
     expect((await getStore().integrations.getConnection(conn.id))?.status).toBe("needs_reauth");
 
     const callsBefore = bc.calls.length;
@@ -609,7 +656,10 @@ describe("delivering to Basecamp", () => {
     const conn = await makeBasecampConnection(me.id, { expiresAt: Date.now() - 1000 });
     await makeBasecampDestination(project.id, conn);
     const [failed] = await deliverIssue(testDeps, (await makeIssue(project.id, { screenshotKey: null })).id);
-    expect(failed).toMatchObject({ status: "failed", error: "Basecamp rejected the token. Connect Basecamp again in Settings." });
+    expect(failed).toMatchObject({
+      status: "failed",
+      error: "Basecamp rejected the token. Connect Basecamp again in Settings.",
+    });
     expect((await getStore().integrations.getConnection(conn.id))?.status).toBe("needs_reauth");
   });
 
@@ -618,7 +668,10 @@ describe("delivering to Basecamp", () => {
     const { me, project, headers } = await setup();
     const conn = await makeBasecampConnection(me.id);
     await makeBasecampDestination(project.id, conn);
-    const res = await app.request(`/api/projects/${project.id}/destinations/basecamp/test`, { method: "POST", headers });
+    const res = await app.request(`/api/projects/${project.id}/destinations/basecamp/test`, {
+      method: "POST",
+      headers,
+    });
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ externalId: "3001", url: "https://3.basecamp.com/999/buckets/2001/todos/3001" });
     expect(bc.created()[0]?.content).toBe("Test report from Tellfix");
@@ -634,7 +687,10 @@ async function filed(opts: { syncStatus?: boolean } = {}) {
   const cookie = await authCookie(me.id);
   const headers = { cookie, ...JSON_HEADERS };
   const conn = await makeBasecampConnection(me.id);
-  const saved = await put(headers, project.id, conn.id, { ...input, ...(opts.syncStatus !== undefined && { syncStatus: opts.syncStatus }) });
+  const saved = await put(headers, project.id, conn.id, {
+    ...input,
+    ...(opts.syncStatus !== undefined && { syncStatus: opts.syncStatus }),
+  });
   const webhookId = ((await saved.json()) as { config: { webhook?: { id: string } } }).config.webhook?.id;
   const issue = await makeIssue(project.id, { screenshotKey: null });
   const [delivery] = await deliverIssue(testDeps, issue.id);
@@ -655,7 +711,8 @@ function triage(issueId: string, cookie: string, body: unknown) {
   });
 }
 
-const pushToBasecamp = (before: IssueStatus, issue: Parameters<typeof pushStatus>[3]) => pushStatus(testDeps, basecampSync, before, issue);
+const pushToBasecamp = (before: IssueStatus, issue: Parameters<typeof pushStatus>[3]) =>
+  pushStatus(testDeps, basecampSync, before, issue);
 
 describe("Tellfix to Basecamp", () => {
   it("completes the to-do when the report is resolved, and uncompletes it when it is reopened", async () => {
@@ -711,7 +768,9 @@ describe("Basecamp to Tellfix", () => {
     const res = await sendBasecampEvent(hook!.payloadUrl, todoEvent(todo.id));
     expect(await res.json()).toEqual({ received: true });
     expect(await statusOf(issue.id)).toEqual({ status: "resolved", closeReason: null });
-    expect(await getStore().triage.listEvents(issue.id)).toMatchObject([{ kind: "status", from: "new", to: "resolved", actorId: null }]);
+    expect(await getStore().triage.listEvents(issue.id)).toMatchObject([
+      { kind: "status", from: "new", to: "resolved", actorId: null },
+    ]);
     expect(bc.calls.some((c) => c.method === "GET" && c.path === `/999/todos/${todo.id}.json`)).toBe(true);
 
     todo.completed = false;
@@ -744,7 +803,14 @@ describe("Basecamp to Tellfix", () => {
     expect((await sendBasecampEvent(`${base}/${newWebhookKey()}`, todoEvent(todo.id))).status).toBe(404);
     expect((await sendBasecampEvent(`${base}/not-hex`, todoEvent(todo.id))).status).toBe(404);
     const key = hook!.payloadUrl.split("/").pop()!;
-    expect((await sendBasecampEvent(`${testEnv.PUBLIC_API_URL}/webhooks/basecamp/other-conn/${project.id}/${key}`, todoEvent(todo.id))).status).toBe(404);
+    expect(
+      (
+        await sendBasecampEvent(
+          `${testEnv.PUBLIC_API_URL}/webhooks/basecamp/other-conn/${project.id}/${key}`,
+          todoEvent(todo.id),
+        )
+      ).status,
+    ).toBe(404);
 
     // Turned off in Basecamp, and replaced by the next save: the old address is dead.
     bc.hooks.get(hook!.id)!.active = false;
@@ -790,7 +856,9 @@ describe("Basecamp to Tellfix", () => {
     expect((await sendBasecampEvent(hook!.payloadUrl, todoEvent(todo.id))).status).toBe(200);
     expect(await statusOf(issue.id)).toEqual({ status: "resolved", closeReason: null });
     expect((await triage(issue.id, cookie, { status: "open" })).status).toBe(200);
-    await vi.waitFor(() => expect(bc.completions().at(-1)).toEqual({ path: `/999/todos/${todo.id}/completion.json`, completed: false }));
+    await vi.waitFor(() =>
+      expect(bc.completions().at(-1)).toEqual({ path: `/999/todos/${todo.id}/completion.json`, completed: false }),
+    );
     expect(todo.completed).toBe(false);
   });
 
@@ -809,7 +877,9 @@ describe("Basecamp to Tellfix", () => {
     const { me, project, headers } = await setup();
     await getStore().projects.update(project.id, { sendResolutionEmail: true });
     const conn = await makeBasecampConnection(me.id);
-    const saved = (await (await put(headers, project.id, conn.id, input)).json()) as { config: { webhook?: { id: string } } };
+    const saved = (await (await put(headers, project.id, conn.id, input)).json()) as {
+      config: { webhook?: { id: string } };
+    };
     const hook = hookOf(bc, saved.config.webhook?.id);
     const issue = await makeIssue(project.id, {
       screenshotKey: null,
@@ -859,7 +929,10 @@ describe("Basecamp to Tellfix", () => {
     // No webhook was made; even a destination naming one ignores events with sync off.
     const key = newWebhookKey();
     await makeBasecampDestination(project.id, conn, { config: { syncStatus: false }, webhook: { id: "5900", key } });
-    const res = await sendBasecampEvent(`${testEnv.PUBLIC_API_URL}/webhooks/basecamp/${conn.id}/${project.id}/${key}`, todoEvent(todo.id));
+    const res = await sendBasecampEvent(
+      `${testEnv.PUBLIC_API_URL}/webhooks/basecamp/${conn.id}/${project.id}/${key}`,
+      todoEvent(todo.id),
+    );
     expect(res.status).toBe(200);
     expect(await statusOf(issue.id)).toEqual({ status: "new", closeReason: null });
   });

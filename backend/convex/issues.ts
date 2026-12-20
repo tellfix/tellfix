@@ -262,7 +262,10 @@ export const create = serverMutation({
       const taken = await ctx.db
         .query("issues")
         .withIndex("by_project_import", (q) =>
-          q.eq("projectId", input.projectId).eq("importSource", importSource).eq("importId", importId ?? null),
+          q
+            .eq("projectId", input.projectId)
+            .eq("importSource", importSource)
+            .eq("importId", importId ?? null),
         )
         .first();
       if (taken) throw new Error(`issue ${importSource}:${importId} already imported`);
@@ -272,7 +275,13 @@ export const create = serverMutation({
       if (used.issueId) return used.issueId;
       const now = Date.now();
       if (used.row) await ctx.db.patch(used.row._id, { issueId: input.id, createdAt: now });
-      else await ctx.db.insert("ingestKeys", { projectId: input.projectId, key: once.key, issueId: input.id, createdAt: now });
+      else
+        await ctx.db.insert("ingestKeys", {
+          projectId: input.projectId,
+          key: once.key,
+          issueId: input.id,
+          createdAt: now,
+        });
     }
     await ctx.db.insert("issues", {
       ...input,
@@ -473,9 +482,7 @@ export const setFeatureMany = serverMutation({
           .unique(),
       ),
     );
-    await Promise.all(
-      rows.filter((row) => row !== null).map((row) => ctx.db.patch(row._id, { featureId })),
-    );
+    await Promise.all(rows.filter((row) => row !== null).map((row) => ctx.db.patch(row._id, { featureId })));
   },
 });
 

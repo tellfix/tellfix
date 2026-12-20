@@ -19,9 +19,7 @@ export const projectTags = pgTable(
     name: text("name").notNull(),
     slug: text("slug").notNull(),
     description: text("description"),
-    createdAt: timestamp("created_at", { mode: "date", withTimezone: true })
-      .notNull()
-      .defaultNow(),
+    createdAt: timestamp("created_at", { mode: "date", withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     uniqueIndex("project_tags_project_slug_idx").on(t.projectId, t.slug),
@@ -39,14 +37,9 @@ export const issueTags = pgTable(
     tagId: text("tag_id")
       .notNull()
       .references(() => projectTags.id, { onDelete: "cascade" }),
-    createdAt: timestamp("created_at", { mode: "date", withTimezone: true })
-      .notNull()
-      .defaultNow(),
+    createdAt: timestamp("created_at", { mode: "date", withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [
-    primaryKey({ columns: [t.issueId, t.tagId] }),
-    index("issue_tags_tag_idx").on(t.tagId),
-  ],
+  (t) => [primaryKey({ columns: [t.issueId, t.tagId] }), index("issue_tags_tag_idx").on(t.tagId)],
 );
 
 // Internal threaded discussion comments on an issue. Nesting is limited to one
@@ -65,12 +58,8 @@ export const issueComments = pgTable(
     body: text("body").notNull(),
     resolvedAt: timestamp("resolved_at", { mode: "date", withTimezone: true }),
     resolvedBy: text("resolved_by").references(() => users.id, { onDelete: "set null" }),
-    createdAt: timestamp("created_at", { mode: "date", withTimezone: true })
-      .notNull()
-      .defaultNow(),
-    updatedAt: timestamp("updated_at", { mode: "date", withTimezone: true })
-      .notNull()
-      .defaultNow(),
+    createdAt: timestamp("created_at", { mode: "date", withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { mode: "date", withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     index("issue_comments_issue_created_idx").on(t.issueId, t.createdAt),
@@ -88,9 +77,7 @@ export const commentMentions = pgTable(
     mentionedUserId: text("mentioned_user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
-    createdAt: timestamp("created_at", { mode: "date", withTimezone: true })
-      .notNull()
-      .defaultNow(),
+    createdAt: timestamp("created_at", { mode: "date", withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     primaryKey({ columns: [t.commentId, t.mentionedUserId] }),

@@ -71,7 +71,12 @@ export const useTellfix: () => TellfixControls<StartMode> = vue.useTellfix;
 
 export type { TellfixComponent, TellfixControls } from "@tellfix/vue";
 export type { InitOptions, TellfixHandle } from "./index.ts";
-export { TELLFIX_CLOUD_ENDPOINT, type CustomDestination, type Destination, type ProjectDestination } from "./destination.ts";
+export {
+  TELLFIX_CLOUD_ENDPOINT,
+  type CustomDestination,
+  type Destination,
+  type ProjectDestination,
+} from "./destination.ts";
 export type {
   CaptureMode,
   Position,

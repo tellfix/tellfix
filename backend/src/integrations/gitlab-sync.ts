@@ -33,7 +33,11 @@ export function gitlabStateFor(status: IssueStatus): GitlabIssueState {
 /** How to call GitLab about the issue a delivery filed, or null to leave it
  *  alone: no key it can read, or a connection that needs reconnecting.
  *  Throws when the token won't open or refresh. */
-async function callFor(deps: Deps, target: SyncTarget, { externalId }: SentItem): Promise<GitlabIssueCallOptions | null> {
+async function callFor(
+  deps: Deps,
+  target: SyncTarget,
+  { externalId }: SentItem,
+): Promise<GitlabIssueCallOptions | null> {
   const settings = deps.integrations.gitlab;
   const store = deps.store.integrations;
   const { destination, connection } = target;

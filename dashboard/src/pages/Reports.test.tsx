@@ -82,8 +82,9 @@ function makeIssue(index: number, overrides: Partial<Issue> = {}): Issue {
 
 /** Simulate GET /api/projects/:id/issues with status, kind, q, limit, and cursor. */
 function mockPagedIssues(allIssues: Issue[]) {
-  return vi.spyOn(api, "listIssuesPage").mockImplementation(
-    async (projectId: string, opts: ListIssuesPageOptions = {}): Promise<IssuePage> => {
+  return vi
+    .spyOn(api, "listIssuesPage")
+    .mockImplementation(async (projectId: string, opts: ListIssuesPageOptions = {}): Promise<IssuePage> => {
       const limit = opts.limit ?? ISSUE_PAGE_SIZE;
       const q = opts.q?.trim().toLowerCase() ?? "";
       const words = q ? q.split(/\s+/).filter(Boolean) : [];
@@ -117,8 +118,7 @@ function mockPagedIssues(allIssues: Issue[]) {
         next,
         total: opts.cursor ? null : matching.length,
       };
-    },
-  );
+    });
 }
 
 /** Simulate GET /api/projects/:id/issues/counts, as the reports stand when asked. */
@@ -234,22 +234,22 @@ describe("Reports", () => {
     const yesterday = new Date(now.getTime() - 48 * 3600_000).toISOString();
     const issues = [
       makeIssue(0, { status: "new", createdAt: now.toISOString(), session: { key: "s0" }, video: undefined }),
-      makeIssue(1, { status: "open", createdAt: yesterday, session: undefined, video: { key: "v1", mime: "video/webm" } }),
+      makeIssue(1, {
+        status: "open",
+        createdAt: yesterday,
+        session: undefined,
+        video: { key: "v1", mime: "video/webm" },
+      }),
       makeIssue(2, { status: "resolved", createdAt: yesterday, session: undefined, video: undefined }),
     ];
 
-    vi.spyOn(api, "triageIssues").mockResolvedValue([
-      { ...issues[0]!, status: "resolved", priority: "urgent" },
-    ]);
+    vi.spyOn(api, "triageIssues").mockResolvedValue([{ ...issues[0]!, status: "resolved", priority: "urgent" }]);
 
     const { host, listPageSpy } = await mountReports(issues);
 
     // Initial mount requests Inbox ("new") once and displays X-Total-Count = 1.
     expect(listPageSpy).toHaveBeenCalledTimes(1);
-    expect(listPageSpy).toHaveBeenCalledWith(
-      "p1",
-      expect.objectContaining({ kind: "bug", status: ["new"] }),
-    );
+    expect(listPageSpy).toHaveBeenCalledWith("p1", expect.objectContaining({ kind: "bug", status: ["new"] }));
     const buttons = [...host.querySelectorAll("button")];
     const inboxTab = buttons.find((b) => b.textContent.startsWith("Inbox"));
     expect(inboxTab?.textContent).toContain("1");
@@ -286,10 +286,7 @@ describe("Reports", () => {
       openTab.click();
       await Promise.resolve();
     });
-    expect(listPageSpy).toHaveBeenLastCalledWith(
-      "p1",
-      expect.objectContaining({ status: ["open", "in_progress"] }),
-    );
+    expect(listPageSpy).toHaveBeenLastCalledWith("p1", expect.objectContaining({ status: ["open", "in_progress"] }));
     expect(openTab.textContent).toContain("1");
 
     // Switching to All omits status and gets total count 3
@@ -300,10 +297,7 @@ describe("Reports", () => {
       allTab.click();
       await Promise.resolve();
     });
-    expect(listPageSpy).toHaveBeenLastCalledWith(
-      "p1",
-      expect.objectContaining({ status: undefined }),
-    );
+    expect(listPageSpy).toHaveBeenLastCalledWith("p1", expect.objectContaining({ status: undefined }));
     expect(allTab.textContent).toContain("3");
   });
 
@@ -500,7 +494,9 @@ describe("Reports", () => {
     act(() => {
       resolvedItem?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     });
-    const openTab = [...host.querySelectorAll<HTMLButtonElement>("button[aria-pressed]")].find((b) => b.textContent.startsWith("Open"))!;
+    const openTab = [...host.querySelectorAll<HTMLButtonElement>("button[aria-pressed]")].find((b) =>
+      b.textContent.startsWith("Open"),
+    )!;
     await act(async () => {
       openTab.click();
       await Promise.resolve();
@@ -534,7 +530,9 @@ describe("Reports", () => {
       .mockImplementationOnce(async (ids) => issues.filter((i) => ids.includes(i.id)));
     const { host, countsSpy } = await mountReports(issues);
     const tabText = () =>
-      [...host.querySelectorAll("button[aria-pressed]")].map((b) => b.textContent).filter((t) => /^(Inbox|Open|Done|All)/.test(t));
+      [...host.querySelectorAll("button[aria-pressed]")]
+        .map((b) => b.textContent)
+        .filter((t) => /^(Inbox|Open|Done|All)/.test(t));
     const header = () => host.querySelector("h1")?.nextElementSibling?.textContent;
 
     expect(countsSpy).toHaveBeenCalledTimes(1);
@@ -582,7 +580,9 @@ describe("Reports", () => {
     expect(countsSpy).toHaveBeenCalledWith("p1", { kind: "bug" });
     expect(countsSpy).toHaveBeenCalledWith("p2", { kind: "bug" });
     const tabs = () =>
-      [...host.querySelectorAll<HTMLButtonElement>("button[aria-pressed]")].filter((b) => /^(Inbox|Open|Done|All) /.test(b.textContent));
+      [...host.querySelectorAll<HTMLButtonElement>("button[aria-pressed]")].filter((b) =>
+        /^(Inbox|Open|Done|All) /.test(b.textContent),
+      );
     expect(tabs().map((b) => b.textContent)).toEqual(["Inbox 1", "Open 1", "Done 0", "All 2"]);
 
     await act(async () => {
@@ -603,7 +603,9 @@ describe("Reports", () => {
     const issues = [makeIssue(0, { id: "a", status: "open" }), makeIssue(1, { id: "b", status: "in_progress" })];
     const { host, listPageSpy } = await mountReports(issues);
     const tab = (label: string) =>
-      [...host.querySelectorAll<HTMLButtonElement>("button[aria-pressed]")].find((b) => b.textContent.startsWith(label));
+      [...host.querySelectorAll<HTMLButtonElement>("button[aria-pressed]")].find((b) =>
+        b.textContent.startsWith(label),
+      );
 
     expect(tab("Open")?.getAttribute("aria-pressed")).toBe("true");
     expect(listPageSpy).toHaveBeenLastCalledWith("p1", expect.objectContaining({ status: ["open", "in_progress"] }));
@@ -1177,8 +1179,22 @@ describe("Reports", () => {
   });
   it("undoes a bulk Assign by putting back each report's own assignee", async () => {
     vi.spyOn(api, "listMembers").mockResolvedValue([
-      { userId: "u1", email: "ada@example.com", name: "Ada", image: null, role: "owner", joinedAt: "2026-07-01T00:00:00.000Z" },
-      { userId: "u2", email: "alex@example.com", name: "Alex", image: null, role: "member", joinedAt: "2026-07-01T00:00:00.000Z" },
+      {
+        userId: "u1",
+        email: "ada@example.com",
+        name: "Ada",
+        image: null,
+        role: "owner",
+        joinedAt: "2026-07-01T00:00:00.000Z",
+      },
+      {
+        userId: "u2",
+        email: "alex@example.com",
+        name: "Alex",
+        image: null,
+        role: "member",
+        joinedAt: "2026-07-01T00:00:00.000Z",
+      },
     ]);
     vi.spyOn(api, "listProjectTags").mockResolvedValue([]);
     const issues = [makeIssue(0, { id: "a", assigneeId: "u1" }), makeIssue(1, { id: "b" })];
@@ -1292,7 +1308,9 @@ describe("Reports", () => {
       state: { tab: "inbox" },
     });
     const tab = (label: string) =>
-      [...host.querySelectorAll<HTMLButtonElement>("button[aria-pressed]")].find((b) => b.textContent.startsWith(label));
+      [...host.querySelectorAll<HTMLButtonElement>("button[aria-pressed]")].find((b) =>
+        b.textContent.startsWith(label),
+      );
     expect(tab("Inbox")?.getAttribute("aria-pressed")).toBe("true");
 
     const search = host.querySelector<HTMLInputElement>('input[aria-label="Search reports"]')!;
@@ -1308,10 +1326,7 @@ describe("Reports", () => {
   });
 
   it("ignores ?sort=priority without triage, which has no control to undo it", async () => {
-    const issues = [
-      makeIssue(0, { id: "newer", priority: "low" }),
-      makeIssue(1, { id: "older", priority: "urgent" }),
-    ];
+    const issues = [makeIssue(0, { id: "newer", priority: "low" }), makeIssue(1, { id: "older", priority: "urgent" })];
     const noTriage = new Set(ALL_MODULES.filter((m) => m !== "triage"));
     const { host } = await mountReports(issues, makeProject(), "/projects/p1?sort=priority", noTriage);
     expect([...host.querySelectorAll("li[data-issue]")].map((el) => el.getAttribute("data-issue"))).toEqual([

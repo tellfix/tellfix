@@ -9,7 +9,11 @@
   --accent-hover: #000000;
   --accent-text: #ffffff;
   --error: #ce2c31;
-  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+  font:
+    14px / 1.45 system-ui,
+    -apple-system,
+    "Segoe UI",
+    sans-serif;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -128,7 +132,9 @@ p {
   border-radius: 10px;
   background: var(--bg);
   cursor: pointer;
-  transition: background-color 150ms ease, border-color 150ms ease;
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease;
 }
 
 .radio-option:hover:not(.is-selected):not(.is-disabled) {
@@ -161,7 +167,9 @@ p {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  transition: background-color 150ms ease, border-color 150ms ease;
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease;
 }
 
 .radio-option.is-selected .radio-circle {
@@ -273,7 +281,9 @@ button.primary {
   color: var(--accent-text);
   font-size: 13px;
   font-weight: 600;
-  transition: background-color 150ms ease, opacity 150ms ease;
+  transition:
+    background-color 150ms ease,
+    opacity 150ms ease;
 }
 
 button.primary:hover:not(:disabled) {
@@ -289,7 +299,9 @@ button.secondary {
   color: var(--text);
   font-size: 13px;
   font-weight: 500;
-  transition: background-color 150ms ease, opacity 150ms ease;
+  transition:
+    background-color 150ms ease,
+    opacity 150ms ease;
 }
 
 button.secondary:hover:not(:disabled) {
@@ -312,7 +324,9 @@ button.link {
   font-weight: 500;
   text-decoration: underline;
   text-underline-offset: 3px;
-  transition: color 150ms ease, opacity 150ms ease;
+  transition:
+    color 150ms ease,
+    opacity 150ms ease;
 }
 
 button.link:hover:not(:disabled) {

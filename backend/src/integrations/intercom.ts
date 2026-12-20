@@ -122,7 +122,8 @@ export async function prepareIntercomDestination(
   const invalid = (error: string) => ({ ok: false as const, rejected: false, status: 422 as const, error });
   try {
     const me = await catalog.me();
-    if (me.workspace.id !== conn.externalId) return invalid("The token is for another Intercom workspace now. Connect Intercom again.");
+    if (me.workspace.id !== conn.externalId)
+      return invalid("The token is for another Intercom workspace now. Connect Intercom again.");
     const team = input.teamId ? (await catalog.teams()).find((t) => t.id === input.teamId) : undefined;
     if (input.teamId && !team) return invalid(`That team isn't in ${me.workspace.name} any more. Pick another.`);
     return {

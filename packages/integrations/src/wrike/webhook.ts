@@ -30,7 +30,11 @@ function hex(bytes: Uint8Array): string {
 
 /** Whether `header` is the HMAC-SHA256 of the raw body, keyed with `secret`
  *  (hex, or base64). Checked in constant time, by WebCrypto's verify. */
-export async function verifyWrikeSignature(rawBody: string, header: string | undefined, secret: string): Promise<boolean> {
+export async function verifyWrikeSignature(
+  rawBody: string,
+  header: string | undefined,
+  secret: string,
+): Promise<boolean> {
   if (!header || !secret) return false;
   const value = header.trim();
   if (/^[0-9a-fA-F]{64}$/.test(value)) return verifyHmacSha256Hex(secret, rawBody, value);

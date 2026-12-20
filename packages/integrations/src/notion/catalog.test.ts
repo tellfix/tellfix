@@ -21,7 +21,18 @@ describe("notion catalog", () => {
           next_cursor: "c1",
         },
       },
-      { status: 200, body: { object: "list", results: [{ object: "data_source", id: "ds-1", title: title("Bugs") }, { object: "data_source", id: "ds-4", title: [] }], has_more: false, next_cursor: null } },
+      {
+        status: 200,
+        body: {
+          object: "list",
+          results: [
+            { object: "data_source", id: "ds-1", title: title("Bugs") },
+            { object: "data_source", id: "ds-4", title: [] },
+          ],
+          has_more: false,
+          next_cursor: null,
+        },
+      },
     );
     expect(await notion({ token: "tok", fetch }).dataSources()).toEqual([
       { id: "ds-1", name: "Bugs" },
@@ -62,7 +73,12 @@ describe("notion catalog", () => {
             },
           },
           Fixed: { id: "fx", name: "Fixed", type: "checkbox", checkbox: {} },
-          Kind: { id: "kd", name: "Kind", type: "select", select: { options: [{ id: "k1", name: "Bug", color: "red" }] } },
+          Kind: {
+            id: "kd",
+            name: "Kind",
+            type: "select",
+            select: { options: [{ id: "k1", name: "Bug", color: "red" }] },
+          },
           Due: { id: "du", name: "Due", type: "date", date: {} },
         },
       },
@@ -90,8 +106,13 @@ describe("notion catalog", () => {
   });
 
   it("throws Notion's own message, status and code", async () => {
-    const fetch = fakeFetch({ status: 401, body: { object: "error", status: 401, code: "unauthorized", message: "API token is invalid." } });
-    const err = await notion({ token: "t", fetch }).dataSources().catch((e: unknown) => e);
+    const fetch = fakeFetch({
+      status: 401,
+      body: { object: "error", status: 401, code: "unauthorized", message: "API token is invalid." },
+    });
+    const err = await notion({ token: "t", fetch })
+      .dataSources()
+      .catch((e: unknown) => e);
     expect(err).toBeInstanceOf(NotionApiError);
     expect((err as NotionApiError).status).toBe(401);
     expect((err as NotionApiError).code).toBe("unauthorized");

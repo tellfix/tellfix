@@ -26,7 +26,10 @@ describe("teamworkTaskEvent", () => {
   it("reads completed and reopened task events, the event from the header", () => {
     expect(teamworkTaskEvent({ task: { id: 7 } }, "TASK.COMPLETED")).toEqual({ event: "TASK.COMPLETED", taskId: "7" });
     expect(teamworkTaskEvent({ task: { id: "8" } }, "task.reopened")).toEqual({ event: "TASK.REOPENED", taskId: "8" });
-    expect(teamworkTaskEvent({ id: 9, event: "TASK.COMPLETED" }, undefined)).toEqual({ event: "TASK.COMPLETED", taskId: "9" });
+    expect(teamworkTaskEvent({ id: 9, event: "TASK.COMPLETED" }, undefined)).toEqual({
+      event: "TASK.COMPLETED",
+      taskId: "9",
+    });
   });
   it("leaves other events and bodies out", () => {
     expect(teamworkTaskEvent({ task: { id: 7 } }, "TASK.UPDATED")).toBeNull();

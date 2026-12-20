@@ -86,11 +86,7 @@ export function position(
  * queue without it, or nothing when it was the only one left. Still in it (the
  * All tab, say): the next one, in the same queue, or nothing at the end.
  */
-export function afterTriage(
-  queue: Queue,
-  id: string,
-  stays = false,
-): { item: QueueItem; queue: Queue } | null {
+export function afterTriage(queue: Queue, id: string, stays = false): { item: QueueItem; queue: Queue } | null {
   const at = position(queue, id);
   if (!at) return null;
   if (stays) return at.next ? { item: at.next, queue } : null;

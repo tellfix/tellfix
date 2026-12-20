@@ -91,7 +91,9 @@ describe("popup controller", () => {
     siteRadio.checked = true;
     siteRadio.dispatchEvent(new Event("change"));
 
-    const reportBtn = [...root.querySelectorAll("button")].find((b) => b.textContent === "Report to this site's widget")!;
+    const reportBtn = [...root.querySelectorAll("button")].find(
+      (b) => b.textContent === "Report to this site's widget",
+    )!;
     reportBtn.click();
 
     await vi.waitFor(() => {

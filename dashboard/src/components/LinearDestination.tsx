@@ -1,11 +1,6 @@
 import { useEffect, useEffectEvent, useState } from "react";
 import { ChevronDown } from "lucide-react";
-import type {
-  LinearDestinationConfig,
-  LinearTeam,
-  LinearTeamSummary,
-  ProjectDestination,
-} from "@tellfix/shared";
+import type { LinearDestinationConfig, LinearTeam, LinearTeamSummary, ProjectDestination } from "@tellfix/shared";
 
 import { api, ApiError, isAuthRedirect } from "../lib/api";
 import {
@@ -30,12 +25,7 @@ import {
 import { OAuthDestinationCard } from "./OAuthDestinationCard";
 import { LinearMark } from "./ProviderMark";
 import { Button } from "./ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuCheckboxItem,
-  DropdownMenuContent,
-  DropdownMenuTrigger,
-} from "./ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { Loading } from "./ui/loading";
 import { Select } from "./ui/select";
 
@@ -370,7 +360,13 @@ function TeamSettings({
         />
       )}
       {error && <p className="text-xs text-error">{error}</p>}
-      <TestReportLink sent={sent} draftKey={draftKey} prefix="Test report filed:" linkText="see it in Linear" suffix=". It's safe to delete." />
+      <TestReportLink
+        sent={sent}
+        draftKey={draftKey}
+        prefix="Test report filed:"
+        linkText="see it in Linear"
+        suffix=". It's safe to delete."
+      />
     </form>
   );
 }

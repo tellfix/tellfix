@@ -98,9 +98,7 @@ export function NotificationsEditor({
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0">
           <p className="text-sm font-bold text-emphasis">Widget reporter email</p>
-          <p className="mt-1 text-xs text-muted">
-            Ask unauthenticated visitors for their email before sending.
-          </p>
+          <p className="mt-1 text-xs text-muted">Ask unauthenticated visitors for their email before sending.</p>
         </div>
         <div
           role="radiogroup"
@@ -120,9 +118,7 @@ export function NotificationsEditor({
                   if (!active) void patch({ emailCapture: option.value });
                 }}
                 className={`rounded-md px-3 py-1 text-xs focus-ring disabled:opacity-50 ${
-                  active
-                    ? "bg-brand font-bold text-on-brand"
-                    : "text-muted hover:text-emphasis"
+                  active ? "bg-brand font-bold text-on-brand" : "text-muted hover:text-emphasis"
                 }`}
               >
                 {option.label}
@@ -197,9 +193,7 @@ export function NotificationsEditor({
       {/* 3. Team alert emails */}
       <div>
         <p className="text-sm font-bold text-emphasis">Team alert emails</p>
-        <p className="mt-1 text-xs text-muted">
-          Send an email alert when a new report arrives.
-        </p>
+        <p className="mt-1 text-xs text-muted">Send an email alert when a new report arrives.</p>
 
         {project.teamAlertEmails.length > 0 ? (
           <ul className="mt-3 space-y-1.5">
@@ -248,9 +242,7 @@ export function NotificationsEditor({
         )}
 
         {atLimit && admin && (
-          <p className="mt-2 text-xs text-muted">
-            Maximum of {MAX_TEAM_ALERT_EMAILS} team alert emails reached.
-          </p>
+          <p className="mt-2 text-xs text-muted">Maximum of {MAX_TEAM_ALERT_EMAILS} team alert emails reached.</p>
         )}
       </div>
 
@@ -293,10 +285,7 @@ function ToggleRow({
           checked ? "justify-end bg-brand" : "justify-start bg-interactive-hover"
         }`}
       >
-        <span
-          aria-hidden
-          className={`block h-4 w-4 rounded-full ${checked ? "bg-background" : "bg-elevated"}`}
-        />
+        <span aria-hidden className={`block h-4 w-4 rounded-full ${checked ? "bg-background" : "bg-elevated"}`} />
       </button>
     </div>
   );

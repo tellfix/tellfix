@@ -5,7 +5,11 @@ import { fakeFetch } from "../test/fake-fetch.ts";
 import { BASECAMP_USER_AGENT } from "./client.ts";
 import { basecampApp, basecampAuthorization } from "./oauth.ts";
 
-const options = { clientId: "bc-cid", clientSecret: "bc-secret", redirectUri: "https://api.tellfix.app/api/integrations/basecamp/callback" };
+const options = {
+  clientId: "bc-cid",
+  clientSecret: "bc-secret",
+  redirectUri: "https://api.tellfix.app/api/integrations/basecamp/callback",
+};
 
 describe("basecampApp", () => {
   it("sends people to Launchpad's authorize page with a code request and the state, no scopes or PKCE", () => {
@@ -20,7 +24,10 @@ describe("basecampApp", () => {
   });
 
   it("exchanges the code at Launchpad's token endpoint as a form, naming Tellfix", async () => {
-    const fetch = fakeFetch({ status: 200, body: { access_token: "at", token_type: "Bearer", expires_in: 1209600, refresh_token: "rt" } });
+    const fetch = fakeFetch({
+      status: 200,
+      body: { access_token: "at", token_type: "Bearer", expires_in: 1209600, refresh_token: "rt" },
+    });
     const tokens = await basecampApp({ ...options, fetch, now: () => 0 }).exchangeCode("code");
     expect(tokens).toEqual({ accessToken: "at", refreshToken: "rt", expiresAt: 1_209_600_000 });
     const call = fetch.calls[0]!;
@@ -37,7 +44,11 @@ describe("basecampApp", () => {
 
   it("refreshes, keeping the refresh token it hands back", async () => {
     const fetch = fakeFetch({ status: 200, body: { access_token: "at2", expires_in: 1209600, refresh_token: "rt2" } });
-    expect(await basecampApp({ ...options, fetch, now: () => 0 }).refresh("rt")).toEqual({ accessToken: "at2", refreshToken: "rt2", expiresAt: 1_209_600_000 });
+    expect(await basecampApp({ ...options, fetch, now: () => 0 }).refresh("rt")).toEqual({
+      accessToken: "at2",
+      refreshToken: "rt2",
+      expiresAt: 1_209_600_000,
+    });
     expect(Object.fromEntries(new URLSearchParams(fetch.calls[0]!.body as string))).toEqual({
       client_id: "bc-cid",
       client_secret: "bc-secret",
@@ -48,7 +59,9 @@ describe("basecampApp", () => {
 
   it("says a refused refresh token is a dead grant, whatever Launchpad calls it, but not a refusal of our app", async () => {
     const refusal = async (status: number, body: unknown) =>
-      (await basecampApp({ ...options, fetch: fakeFetch({ status, body }) }).refresh("rt").catch((e: unknown) => e)) as OAuth2Error;
+      (await basecampApp({ ...options, fetch: fakeFetch({ status, body }) })
+        .refresh("rt")
+        .catch((e: unknown) => e)) as OAuth2Error;
     expect((await refusal(400, { error: "authorization_expired" })).rejected).toBe(true);
     expect((await refusal(401, {})).rejected).toBe(false);
     expect((await refusal(400, { error: "invalid_grant" })).rejected).toBe(true);
@@ -67,9 +80,21 @@ describe("basecampAuthorization", () => {
         expires_at: "2026-12-30T12:00:00-06:00",
         identity: { id: 9999999, first_name: "Ada", last_name: "Lovelace", email_address: "ada@example.com" },
         accounts: [
-          { product: "bc3", id: 2, name: "Zeta Co", href: "https://3.basecampapi.com/2", app_href: "https://3.basecamp.com/2" },
+          {
+            product: "bc3",
+            id: 2,
+            name: "Zeta Co",
+            href: "https://3.basecampapi.com/2",
+            app_href: "https://3.basecamp.com/2",
+          },
           { product: "bcx", id: 3, name: "Old Basecamp 2", href: "https://basecamp.com/3/api/v1" },
-          { product: "bc3", id: 1, name: "Acme", href: "https://3.basecampapi.com/1", app_href: "https://3.basecamp.com/1" },
+          {
+            product: "bc3",
+            id: 1,
+            name: "Acme",
+            href: "https://3.basecampapi.com/1",
+            app_href: "https://3.basecamp.com/1",
+          },
         ],
       },
     });
@@ -86,6 +111,8 @@ describe("basecampAuthorization", () => {
   });
 
   it("throws Launchpad's status for a token it won't take", async () => {
-    await expect(basecampAuthorization({ token: "t", fetch: fakeFetch({ status: 401, body: { error: "invalid_token" } }) })).rejects.toMatchObject({ status: 401 });
+    await expect(
+      basecampAuthorization({ token: "t", fetch: fakeFetch({ status: 401, body: { error: "invalid_token" } }) }),
+    ).rejects.toMatchObject({ status: 401 });
   });
 });

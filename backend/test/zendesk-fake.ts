@@ -45,7 +45,13 @@ interface Hook {
  * triggers, which a test can change.
  */
 export function fakeZendesk(
-  opts: { rejectAll?: boolean; failUploads?: boolean; role?: string; failTriggers?: boolean; failTriggerDelete?: string } = {},
+  opts: {
+    rejectAll?: boolean;
+    failUploads?: boolean;
+    role?: string;
+    failTriggers?: boolean;
+    failTriggerDelete?: string;
+  } = {},
 ) {
   const calls: ZendeskCall[] = [];
   const tickets = new Map<number, ZendeskTicket>();
@@ -62,12 +68,24 @@ export function fakeZendesk(
     if (!url.host.endsWith(".zendesk.com")) return realFetch(input, init);
     const method = init?.method ?? "GET";
     const raw = init?.body;
-    const body = raw instanceof Uint8Array ? { bytes: raw.length } : typeof raw === "string" ? (JSON.parse(raw) as unknown) : undefined;
+    const body =
+      raw instanceof Uint8Array
+        ? { bytes: raw.length }
+        : typeof raw === "string"
+          ? (JSON.parse(raw) as unknown)
+          : undefined;
     calls.push({ method, host: url.host, path: url.pathname + url.search, body });
     // Unreachable, as a timeout is: fetch throws rather than answering.
     if (opts.failTriggers && url.pathname === "/api/v2/triggers") throw new TypeError("fetch failed");
-    if (method === "DELETE" && opts.failTriggerDelete && url.pathname === `/api/v2/triggers/${opts.failTriggerDelete}`) {
-      return new Response(JSON.stringify({ error: "InternalError" }), { status: 500, headers: { "content-type": "application/json" } });
+    if (
+      method === "DELETE" &&
+      opts.failTriggerDelete &&
+      url.pathname === `/api/v2/triggers/${opts.failTriggerDelete}`
+    ) {
+      return new Response(JSON.stringify({ error: "InternalError" }), {
+        status: 500,
+        headers: { "content-type": "application/json" },
+      });
     }
     const reply = route(method, url, body, new Headers(init?.headers).get("authorization"));
     return new Response(reply.body === undefined ? null : JSON.stringify(reply.body), {
@@ -76,7 +94,13 @@ export function fakeZendesk(
     });
   });
 
-  const ticketBody = (t: ZendeskTicket) => ({ id: t.id, status: t.status, assignee_id: t.assigneeId, subject: t.subject, tags: t.tags });
+  const ticketBody = (t: ZendeskTicket) => ({
+    id: t.id,
+    status: t.status,
+    assignee_id: t.assigneeId,
+    subject: t.subject,
+    tags: t.tags,
+  });
 
   function route(method: string, url: URL, body: unknown, authorization: string | null): Reply {
     const p = url.pathname;
@@ -90,19 +114,41 @@ export function fakeZendesk(
         Boolean(b.code_verifier);
       return ok
         ? { status: 200, body: { access_token: ZD_TOKEN, token_type: "bearer", scope: "read write" } }
-        : { status: 400, body: { error: "invalid_grant", error_description: "The provided authorization grant is invalid" } };
+        : {
+            status: 400,
+            body: { error: "invalid_grant", error_description: "The provided authorization grant is invalid" },
+          };
     }
-    if (opts.rejectAll || authorization !== `Bearer ${ZD_TOKEN}`) return { status: 401, body: { error: "Couldn't authenticate you" } };
+    if (opts.rejectAll || authorization !== `Bearer ${ZD_TOKEN}`)
+      return { status: 401, body: { error: "Couldn't authenticate you" } };
     const admin = (opts.role ?? "admin") === "admin";
-    if (method === "GET" && p === "/api/v2/users/me") return { status: 200, body: { user: { ...ZD_USER, role: opts.role ?? "admin" } } };
+    if (method === "GET" && p === "/api/v2/users/me")
+      return { status: 200, body: { user: { ...ZD_USER, role: opts.role ?? "admin" } } };
     if (method === "GET" && p === "/api/v2/groups/assignable") {
-      return { status: 200, body: { groups: [{ id: 2, name: "Support" }, { id: 3, name: "Billing" }], meta: { has_more: false } } };
+      return {
+        status: 200,
+        body: {
+          groups: [
+            { id: 2, name: "Support" },
+            { id: 3, name: "Billing" },
+          ],
+          meta: { has_more: false },
+        },
+      };
     }
     if (method === "POST" && p === "/api/v2/uploads") {
       if (opts.failUploads) return { status: 500, body: { error: "Upload failed" } };
       const n = nextUpload++;
       const name = url.searchParams.get("filename");
-      return { status: 201, body: { upload: { token: `up${n}`, attachment: { content_url: `https://${url.host}/attachments/token/a${n}/?name=${name}` } } } };
+      return {
+        status: 201,
+        body: {
+          upload: {
+            token: `up${n}`,
+            attachment: { content_url: `https://${url.host}/attachments/token/a${n}/?name=${name}` },
+          },
+        },
+      };
     }
     if (method === "POST" && p === "/api/v2/tickets") {
       const b = (body as { ticket: Record<string, unknown> }).ticket;
@@ -125,17 +171,33 @@ export function fakeZendesk(
       if (!t) return { status: 404, body: { error: "RecordNotFound", description: "Not found" } };
       if (method === "PUT") {
         const b = (body as { ticket: { status?: string; assignee_id?: number } }).ticket;
-        if (t.status === "closed") return { status: 422, body: { error: "RecordInvalid", description: "Record validation errors", details: { status: [{ description: "Status: closed prevents ticket update" }] } } };
+        if (t.status === "closed")
+          return {
+            status: 422,
+            body: {
+              error: "RecordInvalid",
+              description: "Record validation errors",
+              details: { status: [{ description: "Status: closed prevents ticket update" }] },
+            },
+          };
         if (b.assignee_id !== undefined) t.assigneeId = b.assignee_id;
         if (b.status === "solved" && t.assigneeId === null) {
-          return { status: 422, body: { error: "RecordInvalid", description: "Record validation errors", details: { assignee: [{ description: "Assignee: is required when solving a ticket" }] } } };
+          return {
+            status: 422,
+            body: {
+              error: "RecordInvalid",
+              description: "Record validation errors",
+              details: { assignee: [{ description: "Assignee: is required when solving a ticket" }] },
+            },
+          };
         }
         if (b.status) t.status = b.status;
       }
       return { status: 200, body: { ticket: ticketBody(t) } };
     }
     if (method === "POST" && p === "/api/v2/webhooks") {
-      if (!admin) return { status: 403, body: { errors: [{ code: "Forbidden", title: "You do not have access to this page" }] } };
+      if (!admin)
+        return { status: 403, body: { errors: [{ code: "Forbidden", title: "You do not have access to this page" }] } };
       const b = (body as { webhook: { endpoint: string } }).webhook;
       const hook = { id: `01WH${nextHook}`, endpoint: b.endpoint, status: "active", secret: `zdsec-${nextHook}` };
       nextHook++;
@@ -145,7 +207,9 @@ export function fakeZendesk(
     const secret = /^\/api\/v2\/webhooks\/(\w+)\/signing_secret$/.exec(p);
     if (secret && method === "GET") {
       const hook = hooks.get(secret[1]!);
-      return hook ? { status: 200, body: { signing_secret: { algorithm: "SHA256", secret: hook.secret } } } : { status: 404, body: { errors: [{ title: "Not found" }] } };
+      return hook
+        ? { status: 200, body: { signing_secret: { algorithm: "SHA256", secret: hook.secret } } }
+        : { status: 404, body: { errors: [{ title: "Not found" }] } };
     }
     const hook = /^\/api\/v2\/webhooks\/(\w+)$/.exec(p);
     if (hook) {
@@ -162,16 +226,20 @@ export function fakeZendesk(
     }
     if (method === "POST" && p === "/api/v2/triggers") {
       if (!admin) return { status: 403, body: { error: "Forbidden" } };
-      const b = (body as { trigger: { title: string; conditions: unknown; actions: Array<{ value: string[] }> } }).trigger;
+      const b = (body as { trigger: { title: string; conditions: unknown; actions: Array<{ value: string[] }> } })
+        .trigger;
       const id = String(nextTrigger++);
       triggers.set(id, { title: b.title, webhookId: b.actions[0]!.value[0]!, conditions: b.conditions });
       return { status: 201, body: { trigger: { id: Number(id), title: b.title } } };
     }
     const trigger = /^\/api\/v2\/triggers\/(\d+)$/.exec(p);
     if (trigger && method === "GET") {
-      return triggers.has(trigger[1]!) ? { status: 200, body: { trigger: { id: Number(trigger[1]), active: true } } } : { status: 404, body: { error: "RecordNotFound" } };
+      return triggers.has(trigger[1]!)
+        ? { status: 200, body: { trigger: { id: Number(trigger[1]), active: true } } }
+        : { status: 404, body: { error: "RecordNotFound" } };
     }
-    if (trigger && method === "DELETE") return triggers.delete(trigger[1]!) ? { status: 204 } : { status: 404, body: { error: "RecordNotFound" } };
+    if (trigger && method === "DELETE")
+      return triggers.delete(trigger[1]!) ? { status: 204 } : { status: 404, body: { error: "RecordNotFound" } };
     return { status: 404, body: { error: `No route for ${method} ${p}` } };
   }
 

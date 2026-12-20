@@ -79,7 +79,9 @@ describe("Monday.com availability", () => {
     const raw = await res.text();
     const body = JSON.parse(raw) as { monday: unknown; connections: unknown[] };
     expect(body.monday).toEqual({ available: true });
-    expect(body.connections).toMatchObject([{ provider: "monday", externalId: MON_ACCOUNT.id, auth: "oauth", status: "active" }]);
+    expect(body.connections).toMatchObject([
+      { provider: "monday", externalId: MON_ACCOUNT.id, auth: "oauth", status: "active" },
+    ]);
     expect(raw).not.toContain(MON_TOKEN);
     expect(raw).not.toContain("mon-refresh-1");
   });
@@ -114,7 +116,9 @@ describe("connecting monday.com", () => {
     expect(url.origin + url.pathname).toBe("https://auth.monday.com/oauth2/authorize");
     expect(url.searchParams.get("client_id")).toBe(testEnv.MONDAY_CLIENT_ID);
     expect(url.searchParams.get("redirect_uri")).toBe(CALLBACK);
-    expect(url.searchParams.get("scope")).toBe("me:read account:read boards:read boards:write updates:write webhooks:read webhooks:write");
+    expect(url.searchParams.get("scope")).toBe(
+      "me:read account:read boards:read boards:write updates:write webhooks:read webhooks:write",
+    );
     expect(url.searchParams.get("code_challenge_method")).toBe("S256");
     expect(url.toString()).not.toContain(testEnv.MONDAY_CLIENT_SECRET);
     const stateToken = url.searchParams.get("state")!;
@@ -138,9 +142,18 @@ describe("connecting monday.com", () => {
     expect(res.headers.get("location")).toBe(`${DASHBOARD}/projects/${project.id}/settings?monday=connected`);
 
     const [conn] = await stored.connections(project.teamId);
-    expect(conn).toMatchObject({ provider: "monday", externalId: MON_ACCOUNT.id, label: "Fabrikam", auth: "oauth", status: "active" });
+    expect(conn).toMatchObject({
+      provider: "monday",
+      externalId: MON_ACCOUNT.id,
+      label: "Fabrikam",
+      auth: "oauth",
+      status: "active",
+    });
     expect(String(conn?.credentials)).not.toContain("mon-access");
-    expect(await openStoredTokens<OAuthTokenSet>(KEY, conn!)).toMatchObject({ accessToken: "mon-access-2", refreshToken: "mon-refresh-2" });
+    expect(await openStoredTokens<OAuthTokenSet>(KEY, conn!)).toMatchObject({
+      accessToken: "mon-access-2",
+      refreshToken: "mon-refresh-2",
+    });
 
     expect(mon.calls[0]).toMatchObject({
       kind: "token",
@@ -182,7 +195,9 @@ describe("connecting monday.com", () => {
     // Still there: reconnecting keeps it.
     await callback(cookie, { code: "good-code", state: await stateFor(cookie, project.id) });
     // The check runs in the background: give it time to (not) act.
-    await vi.waitFor(() => expect(mon.calls.some((c) => (c.body as { query?: string }).query?.includes("webhooks(board_id"))).toBe(true));
+    await vi.waitFor(() =>
+      expect(mon.calls.some((c) => (c.body as { query?: string }).query?.includes("webhooks(board_id"))).toBe(true),
+    );
     await new Promise((r) => setTimeout(r, 100));
     expect([...mon.hooks.keys()]).toEqual([first]);
 
@@ -191,7 +206,10 @@ describe("connecting monday.com", () => {
     await callback(cookie, { code: "good-code", state: await stateFor(cookie, project.id) });
     await vi.waitFor(() => expect(mon.hooks.size).toBe(1));
     const [made] = [...mon.hooks.values()];
-    expect(made).toMatchObject({ url: `${testEnv.PUBLIC_API_URL}/webhooks/monday/${conn.id}/${project.id}`, config: { columnId: "status" } });
+    expect(made).toMatchObject({
+      url: `${testEnv.PUBLIC_API_URL}/webhooks/monday/${conn.id}/${project.id}`,
+      config: { columnId: "status" },
+    });
     await vi.waitFor(async () => {
       const [dest] = await stored.destinations();
       expect(dest?.config).toMatchObject({ webhook: { id: made!.id } });
@@ -240,7 +258,10 @@ describe("refreshing monday.com tokens", () => {
     expect(mon.refreshes()).toHaveLength(1);
     expect(mon.refreshes()[0]?.body).toMatchObject({ grant_type: "refresh_token", refresh_token: "mon-refresh-1" });
     const now = (await getStore().integrations.getConnection(conn.id))!;
-    expect(await openStoredTokens<OAuthTokenSet>(KEY, now)).toMatchObject({ accessToken: "mon-access-2", refreshToken: "mon-refresh-2" });
+    expect(await openStoredTokens<OAuthTokenSet>(KEY, now)).toMatchObject({
+      accessToken: "mon-access-2",
+      refreshToken: "mon-refresh-2",
+    });
 
     await app.request(`/api/integrations/connections/${conn.id}/monday-boards`, { headers });
     expect(mon.refreshes()).toHaveLength(1);
@@ -290,7 +311,9 @@ describe("Monday.com pickers", () => {
         },
       ],
     });
-    expect((await app.request(`/api/integrations/connections/${conn.id}/monday-boards/4999`, { headers })).status).toBe(404);
+    expect((await app.request(`/api/integrations/connections/${conn.id}/monday-boards/4999`, { headers })).status).toBe(
+      404,
+    );
   });
 
   it("404s a board id that isn't one of monday's, without calling monday", async () => {
@@ -327,7 +350,12 @@ describe("Monday.com pickers", () => {
   });
 });
 
-const input = { boardId: "4001", groupId: "topics", featureGroupId: "group_ideas", status: { columnId: "status", doneLabelId: 1, openLabelId: 0 } };
+const input = {
+  boardId: "4001",
+  groupId: "topics",
+  featureGroupId: "group_ideas",
+  status: { columnId: "status", doneLabelId: 1, openLabelId: 0 },
+};
 
 function put(headers: Record<string, string>, projectId: string, connectionId: string, config: unknown) {
   return app.request(`/api/projects/${projectId}/destinations/monday`, {
@@ -351,7 +379,11 @@ describe("saving a monday.com destination", () => {
       board: { id: "4001", name: "Bugs" },
       group: { id: "topics", name: "New" },
       featureGroup: { id: "group_ideas", name: "Ideas" },
-      status: { column: { id: "status", name: "Status" }, done: { id: 1, name: "Done" }, open: { id: 0, name: "Working on it" } },
+      status: {
+        column: { id: "status", name: "Status" },
+        done: { id: 1, name: "Done" },
+        open: { id: 0, name: "Working on it" },
+      },
       webhook: { id: hook!.id },
     });
     expect(hook).toMatchObject({
@@ -387,12 +419,16 @@ describe("saving a monday.com destination", () => {
 
     await put(headers, project.id, conn.id, input);
     expect(mon.hooks.size).toBe(1);
-    const off = (await (await put(headers, project.id, conn.id, { ...input, syncStatus: false })).json()) as { config: object };
+    const off = (await (await put(headers, project.id, conn.id, { ...input, syncStatus: false })).json()) as {
+      config: object;
+    };
     expect(off.config).not.toHaveProperty("webhook");
     expect(mon.hooks.size).toBe(0);
 
     await put(headers, project.id, conn.id, input);
-    expect((await app.request(`/api/projects/${project.id}/destinations/monday`, { method: "DELETE", headers })).status).toBe(200);
+    expect(
+      (await app.request(`/api/projects/${project.id}/destinations/monday`, { method: "DELETE", headers })).status,
+    ).toBe(200);
     expect(mon.hooks.size).toBe(0);
 
     await put(headers, project.id, conn.id, input);
@@ -407,9 +443,17 @@ describe("saving a monday.com destination", () => {
     await put(headers, project.id, conn.id, input);
     const other = await makeProject(me.id);
     await put(headers, other.id, conn.id, input);
-    mon.hooks.set("8999", { id: "8999", boardId: "4001", url: "https://elsewhere.example/hook", event: "change_status_column_value", config: {} });
+    mon.hooks.set("8999", {
+      id: "8999",
+      boardId: "4001",
+      url: "https://elsewhere.example/hook",
+      event: "change_status_column_value",
+      config: {},
+    });
     expect(mon.hooks.size).toBe(3);
-    expect((await app.request(`/api/integrations/connections/${conn.id}`, { method: "DELETE", headers })).status).toBe(200);
+    expect((await app.request(`/api/integrations/connections/${conn.id}`, { method: "DELETE", headers })).status).toBe(
+      200,
+    );
     expect([...mon.hooks.keys()]).toEqual(["8999"]);
   });
 
@@ -423,10 +467,15 @@ describe("saving a monday.com destination", () => {
     await put(headers, other.id, conn.id, input);
     const [stuck, rest] = [...mon.hooks.keys()];
     mon.failDeletes.add(stuck!);
-    expect((await app.request(`/api/integrations/connections/${conn.id}`, { method: "DELETE", headers })).status).toBe(200);
+    expect((await app.request(`/api/integrations/connections/${conn.id}`, { method: "DELETE", headers })).status).toBe(
+      200,
+    );
     expect([...mon.hooks.keys()]).toEqual([stuck]);
     expect(mon.hooks.has(rest!)).toBe(false);
-    expect(error).toHaveBeenCalledWith(expect.stringContaining(`could not remove monday.com webhook ${stuck}`), expect.any(String));
+    expect(error).toHaveBeenCalledWith(
+      expect.stringContaining(`could not remove monday.com webhook ${stuck}`),
+      expect.any(String),
+    );
     error.mockRestore();
   });
 
@@ -438,7 +487,10 @@ describe("saving a monday.com destination", () => {
     const res = await put(headers, project.id, conn.id, input);
     expect(res.status).toBe(200);
     expect(((await res.json()) as { config: object }).config).not.toHaveProperty("webhook");
-    expect(error).toHaveBeenCalledWith(expect.stringContaining("would not add the webhook"), expect.stringContaining("verify the webhook URL"));
+    expect(error).toHaveBeenCalledWith(
+      expect.stringContaining("would not add the webhook"),
+      expect.stringContaining("verify the webhook URL"),
+    );
     error.mockRestore();
   });
 
@@ -514,7 +566,12 @@ describe("delivering to monday.com", () => {
       externalId: "5001",
       externalUrl: "https://fabrikam.monday.com/boards/4001/pulses/5001",
     });
-    expect(mon.created()[0]).toMatchObject({ board: "4001", group: "topics", name: "Invoice total is wrong", values: JSON.stringify({ status: { index: 0 } }) });
+    expect(mon.created()[0]).toMatchObject({
+      board: "4001",
+      group: "topics",
+      name: "Invoice total is wrong",
+      values: JSON.stringify({ status: { index: 0 } }),
+    });
     const item = mon.items.get("5001")!;
     expect(item.status).toBe(0);
     const [update] = item.updates;
@@ -565,7 +622,10 @@ describe("delivering to monday.com", () => {
     await makeMondayDestination(project.id, conn);
 
     const [failed] = await deliverIssue(testDeps, (await makeIssue(project.id, { screenshotKey: null })).id);
-    expect(failed).toMatchObject({ status: "failed", error: "Monday.com rejected the token. Connect Monday.com again in Settings." });
+    expect(failed).toMatchObject({
+      status: "failed",
+      error: "Monday.com rejected the token. Connect Monday.com again in Settings.",
+    });
     expect((await getStore().integrations.getConnection(conn.id))?.status).toBe("needs_reauth");
 
     const callsBefore = mon.calls.length;
@@ -591,7 +651,10 @@ describe("delivering to monday.com", () => {
     await makeMondayDestination(project.id, conn);
     const res = await app.request(`/api/projects/${project.id}/destinations/monday/test`, { method: "POST", headers });
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ externalId: "5001", url: "https://fabrikam.monday.com/boards/4001/pulses/5001" });
+    expect(await res.json()).toEqual({
+      externalId: "5001",
+      url: "https://fabrikam.monday.com/boards/4001/pulses/5001",
+    });
     expect(mon.created()[0]?.name).toBe("Test report from Tellfix");
   });
 });
@@ -605,7 +668,10 @@ async function filed(opts: { syncStatus?: boolean } = {}) {
   const cookie = await authCookie(me.id);
   const headers = { cookie, ...JSON_HEADERS };
   const conn = await makeMondayConnection(me.id);
-  await put(headers, project.id, conn.id, { ...input, ...(opts.syncStatus !== undefined && { syncStatus: opts.syncStatus }) });
+  await put(headers, project.id, conn.id, {
+    ...input,
+    ...(opts.syncStatus !== undefined && { syncStatus: opts.syncStatus }),
+  });
   const issue = await makeIssue(project.id, { screenshotKey: null });
   const [delivery] = await deliverIssue(testDeps, issue.id);
   const item = mon.items.get(delivery!.externalId!)!;
@@ -626,7 +692,8 @@ function triage(issueId: string, cookie: string, body: unknown) {
   });
 }
 
-const pushToMonday = (before: IssueStatus, issue: Parameters<typeof pushStatus>[3]) => pushStatus(testDeps, mondaySync, before, issue);
+const pushToMonday = (before: IssueStatus, issue: Parameters<typeof pushStatus>[3]) =>
+  pushStatus(testDeps, mondaySync, before, issue);
 
 describe("Tellfix to monday.com", () => {
   it("sets the done label when the report is resolved, and the open label when it is reopened", async () => {
@@ -642,7 +709,9 @@ describe("Tellfix to monday.com", () => {
 
   it("clears the status of a reopened report's item when no open label is picked", async () => {
     const { mon, issue, item, conn, project } = await filed();
-    await makeMondayDestination(project.id, conn, { config: { status: { column: { id: "status", name: "Status" }, done: { id: 1, name: "Done" } } } });
+    await makeMondayDestination(project.id, conn, {
+      config: { status: { column: { id: "status", name: "Status" }, done: { id: 1, name: "Done" } } },
+    });
     item.status = 1;
     await getStore().triage.apply([issue.id], { status: "resolved" }, null);
     await getStore().triage.apply([issue.id], { status: "open" }, null);
@@ -690,7 +759,11 @@ describe("Monday.com to Tellfix", () => {
     const res = await sendMondayEvent(url, { challenge: "abc123" }, null);
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ challenge: "abc123" });
-    const stranger = await sendMondayEvent(`${testEnv.PUBLIC_API_URL}/webhooks/monday/no-such-connection/${project.id}`, { challenge: "abc123" }, null);
+    const stranger = await sendMondayEvent(
+      `${testEnv.PUBLIC_API_URL}/webhooks/monday/no-such-connection/${project.id}`,
+      { challenge: "abc123" },
+      null,
+    );
     expect(stranger.status).toBe(404);
   });
 
@@ -700,7 +773,9 @@ describe("Monday.com to Tellfix", () => {
     const res = await sendMondayEvent(url, statusChanged(item.id, DONE));
     expect(await res.json()).toEqual({ received: true });
     expect(await statusOf(issue.id)).toEqual({ status: "resolved", closeReason: null });
-    expect(await getStore().triage.listEvents(issue.id)).toMatchObject([{ kind: "status", from: "new", to: "resolved", actorId: null }]);
+    expect(await getStore().triage.listEvents(issue.id)).toMatchObject([
+      { kind: "status", from: "new", to: "resolved", actorId: null },
+    ]);
 
     item.status = 2;
     await sendMondayEvent(url, statusChanged(item.id, { index: 2, text: "Stuck" }));
@@ -731,7 +806,9 @@ describe("Monday.com to Tellfix", () => {
     await sendMondayEvent(url, statusChanged(item.id, DONE));
     expect(await statusOf(issue.id)).toEqual({ status: "resolved", closeReason: null });
     expect((await triage(issue.id, cookie, { status: "open" })).status).toBe(200);
-    await vi.waitFor(() => expect(mon.statusChanges().at(-1)).toEqual({ item: item.id, values: { status: { index: 0 } } }));
+    await vi.waitFor(() =>
+      expect(mon.statusChanges().at(-1)).toEqual({ item: item.id, values: { status: { index: 0 } } }),
+    );
   });
 
   it("emails the reporter once when an item set to done resolves their report, as a dashboard Resolve does", async () => {
@@ -796,8 +873,18 @@ describe("Monday.com to Tellfix", () => {
     const { issue, item, url } = await filed();
     item.status = 1;
     expect((await sendMondayEvent(url, statusChanged(item.id, DONE), null)).status).toBe(401);
-    expect((await sendMondayEvent(url, statusChanged(item.id, DONE), mondayJwt({ aud: url }, "another-secret"))).status).toBe(401);
-    expect((await sendMondayEvent(url, statusChanged(item.id, DONE), mondayJwt({ exp: Math.floor(Date.now() / 1000) - 3600 }))).status).toBe(401);
+    expect(
+      (await sendMondayEvent(url, statusChanged(item.id, DONE), mondayJwt({ aud: url }, "another-secret"))).status,
+    ).toBe(401);
+    expect(
+      (
+        await sendMondayEvent(
+          url,
+          statusChanged(item.id, DONE),
+          mondayJwt({ exp: Math.floor(Date.now() / 1000) - 3600 }),
+        )
+      ).status,
+    ).toBe(401);
     expect(await statusOf(issue.id)).toEqual({ status: "new", closeReason: null });
   });
 

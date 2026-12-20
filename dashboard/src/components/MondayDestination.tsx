@@ -143,7 +143,13 @@ function ConnectionForm({
           setConfirmAction(null);
         }}
         selectLabel="Monday.com account"
-        status={<DestinationStatusBadge errorLabel={rejected ? "Needs reconnecting" : null} active={Boolean(saved)} enabled={saved?.enabled} />}
+        status={
+          <DestinationStatusBadge
+            errorLabel={rejected ? "Needs reconnecting" : null}
+            active={Boolean(saved)}
+            enabled={saved?.enabled}
+          />
+        }
         addLabel="Add account"
         showAdd={false}
         busy={busy}
@@ -243,12 +249,16 @@ function ItemSettings({
   const [boardId, setBoardId] = useState(saved?.board.id ?? "");
   const [groupId, setGroupId] = useState(saved?.group?.id ?? NO_GROUP);
   // Null until someone picks: then the saved one, else a group for feature requests.
-  const [featureGroupId, setFeatureGroupId] = useState<string | null>(saved ? (saved.featureGroup?.id ?? NO_GROUP) : null);
+  const [featureGroupId, setFeatureGroupId] = useState<string | null>(
+    saved ? (saved.featureGroup?.id ?? NO_GROUP) : null,
+  );
   // Null until someone picks: then the saved column, else the board's first status column.
   const [columnId, setColumnId] = useState<string | null>(saved ? (saved.status?.column.id ?? NO_COLUMN) : null);
   // Null until someone picks: then the saved labels, else the suggested ones.
   const [doneId, setDoneId] = useState<string | null>(saved?.status ? String(saved.status.done.id) : null);
-  const [openId, setOpenId] = useState<string | null>(saved?.status ? (saved.status.open ? String(saved.status.open.id) : NO_LABEL) : null);
+  const [openId, setOpenId] = useState<string | null>(
+    saved?.status ? (saved.status.open ? String(saved.status.open.id) : NO_LABEL) : null,
+  );
   const [syncStatus, setSyncStatus] = useState(syncsStatus(saved));
   const { busy, error, run } = useDestinationAction({ pending, setPending });
   // The test report, with the form as it stood when sent: once the form is
@@ -258,9 +268,14 @@ function ItemSettings({
   const boards = usePick(useCallback(() => api.mondayBoards(conn), [conn]));
   // The saved board stays pickable even past the pages the list reads.
   const boardList =
-    boards.data && saved && !boards.data.some((b) => b.id === saved.board.id) ? [saved.board, ...boards.data] : boards.data;
+    boards.data && saved && !boards.data.some((b) => b.id === saved.board.id)
+      ? [saved.board, ...boards.data]
+      : boards.data;
   const board = boardList?.some((b) => b.id === boardId) ? boardId : "";
-  const detail = usePick(useCallback(() => api.mondayBoard(conn, board), [conn, board]), !!board);
+  const detail = usePick(
+    useCallback(() => api.mondayBoard(conn, board), [conn, board]),
+    !!board,
+  );
 
   // monday turned the token down just now: the card has more to say about
   // that than these lists do.
@@ -279,14 +294,16 @@ function ItemSettings({
       : groups.some((g) => g.id === featureGroupId)
         ? featureGroupId
         : NO_GROUP;
-  const column = columnId === null ? (columns[0]?.id ?? NO_COLUMN) : columns.some((c) => c.id === columnId) ? columnId : NO_COLUMN;
+  const column =
+    columnId === null ? (columns[0]?.id ?? NO_COLUMN) : columns.some((c) => c.id === columnId) ? columnId : NO_COLUMN;
   const labels = columns.find((c) => c.id === column)?.labels ?? [];
   const suggested = mondaySuggestedStatus(columns.find((c) => c.id === column));
   const label = (id: string | null) => (id !== null && labels.some((l) => String(l.id) === id) ? id : null);
   // A saved label monday no longer has is left for someone to pick again,
   // not swapped for a suggestion they might save without seeing.
   const done = doneId !== null ? (label(doneId) ?? "") : suggested.doneId === null ? "" : String(suggested.doneId);
-  const openPick = openId === null ? (suggested.openId === null ? NO_LABEL : String(suggested.openId)) : (label(openId) ?? NO_LABEL);
+  const openPick =
+    openId === null ? (suggested.openId === null ? NO_LABEL : String(suggested.openId)) : (label(openId) ?? NO_LABEL);
   // The label for new items can't be the one that means done.
   const open = openPick === done ? NO_LABEL : openPick;
   // Until the board loads, what was saved on it can't be told apart from
@@ -304,7 +321,11 @@ function ItemSettings({
       ...(group !== NO_GROUP && { groupId: group }),
       ...(featureGroup !== NO_GROUP && { featureGroupId: featureGroup }),
       ...(column !== NO_COLUMN && {
-        status: { columnId: column, doneLabelId: Number(done), ...(open !== NO_LABEL && { openLabelId: Number(open) }) },
+        status: {
+          columnId: column,
+          doneLabelId: Number(done),
+          ...(open !== NO_LABEL && { openLabelId: Number(open) }),
+        },
       }),
       syncStatus,
     };
@@ -319,7 +340,11 @@ function ItemSettings({
   if (boards.error) return <p className="text-xs text-error">{boards.error}</p>;
   if (!boards.data) return <Loading />;
   if (boards.data.length === 0) {
-    return <p className="text-sm text-muted">This monday.com account has no boards Tellfix can use. Make one in monday, then come back.</p>;
+    return (
+      <p className="text-sm text-muted">
+        This monday.com account has no boards Tellfix can use. Make one in monday, then come back.
+      </p>
+    );
   }
 
   const labelOptions = labels.map((l) => ({ value: String(l.id), label: l.name || "(no name)" }));
@@ -358,7 +383,10 @@ function ItemSettings({
             value={group}
             disabled={busy || !detail.data}
             className={selectClass}
-            options={[{ value: NO_GROUP, label: "The board's top group" }, ...groups.map((g) => ({ value: g.id, label: g.name }))]}
+            options={[
+              { value: NO_GROUP, label: "The board's top group" },
+              ...groups.map((g) => ({ value: g.id, label: g.name })),
+            ]}
             onValueChange={setGroupId}
           />
         </label>
@@ -369,7 +397,10 @@ function ItemSettings({
             value={featureGroup}
             disabled={busy || !detail.data}
             className={selectClass}
-            options={[{ value: NO_GROUP, label: "Where bugs go" }, ...groups.map((g) => ({ value: g.id, label: g.name }))]}
+            options={[
+              { value: NO_GROUP, label: "Where bugs go" },
+              ...groups.map((g) => ({ value: g.id, label: g.name })),
+            ]}
             onValueChange={setFeatureGroupId}
           />
         </label>
@@ -380,7 +411,10 @@ function ItemSettings({
             value={column}
             disabled={busy || !detail.data}
             className={selectClass}
-            options={[{ value: NO_COLUMN, label: "None: items get no status" }, ...columns.map((c) => ({ value: c.id, label: c.name }))]}
+            options={[
+              { value: NO_COLUMN, label: "None: items get no status" },
+              ...columns.map((c) => ({ value: c.id, label: c.name })),
+            ]}
             onValueChange={(id) => {
               setColumnId(id);
               setDoneId(null);
@@ -478,7 +512,13 @@ function ItemSettings({
         </div>
       )}
       {(error ?? loadError) && <p className="text-xs text-error">{error ?? loadError}</p>}
-      <TestReportLink sent={sent} draftKey={draftKey} prefix="Test report created:" linkText="see the item in Monday.com" suffix=". It's safe to delete." />
+      <TestReportLink
+        sent={sent}
+        draftKey={draftKey}
+        prefix="Test report created:"
+        linkText="see the item in Monday.com"
+        suffix=". It's safe to delete."
+      />
     </form>
   );
 }

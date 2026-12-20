@@ -67,7 +67,11 @@ describe("waitForApproval", () => {
   });
 
   it("waits five seconds longer after each slow_down, and keeps the new interval", async () => {
-    const { api } = polls({ ok: false, error: "slow_down" }, { ok: false, error: "slow_down" }, { ok: true, token: "t" });
+    const { api } = polls(
+      { ok: false, error: "slow_down" },
+      { ok: false, error: "slow_down" },
+      { ok: true, token: "t" },
+    );
     const { deps: d, slept, polled } = deps();
     await waitForApproval(api, LOGIN, d);
     expect(slept).toEqual([5000, 10_000, 15_000]);

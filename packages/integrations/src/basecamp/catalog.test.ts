@@ -31,7 +31,13 @@ describe("basecamp catalog", () => {
   it("lists a project's to-do lists through its to-do set", async () => {
     const fetch = fakeFetch(
       { status: 200, body: { id: 20, name: "Website", status: "active", dock: dock({ id: 21, enabled: true }) } },
-      { status: 200, body: [{ id: 22, title: "Bugs", name: "Bugs" }, { id: 23, title: "Ideas", name: "Ideas" }] },
+      {
+        status: 200,
+        body: [
+          { id: 22, title: "Bugs", name: "Bugs" },
+          { id: 23, title: "Ideas", name: "Ideas" },
+        ],
+      },
     );
     expect(await basecamp({ ...opts, fetch }).todolists("20")).toEqual([
       { id: "22", name: "Bugs" },
@@ -59,7 +65,10 @@ describe("basecamp catalog", () => {
   });
 
   it("has no to-do lists for a project without a To-dos tool", async () => {
-    const fetch = fakeFetch({ status: 200, body: { id: 20, name: "Website", status: "active", dock: dock({ id: 21, enabled: false }) } });
+    const fetch = fakeFetch({
+      status: 200,
+      body: { id: 20, name: "Website", status: "active", dock: dock({ id: 21, enabled: false }) },
+    });
     expect(await basecamp({ ...opts, fetch }).todolists("20")).toEqual([]);
   });
 
@@ -70,20 +79,29 @@ describe("basecamp catalog", () => {
 
   it("makes a project webhook for to-dos, reads and removes it", async () => {
     const fetch = fakeFetch(
-      { status: 201, body: { id: 70, active: true, payload_url: "https://api.tellfix.app/webhooks/basecamp/c/p/k", types: ["Todo"] } },
+      {
+        status: 201,
+        body: { id: 70, active: true, payload_url: "https://api.tellfix.app/webhooks/basecamp/c/p/k", types: ["Todo"] },
+      },
       { status: 200, body: { id: 70, active: false, payload_url: "https://api.tellfix.app/webhooks/basecamp/c/p/k" } },
       { status: 404, body: null },
       { status: 204 },
       { status: 404, body: null },
     );
     const catalog = basecamp({ ...opts, fetch });
-    expect(await catalog.addWebhook("20", "https://api.tellfix.app/webhooks/basecamp/c/p/k", ["Todo"])).toEqual({ id: "70" });
+    expect(await catalog.addWebhook("20", "https://api.tellfix.app/webhooks/basecamp/c/p/k", ["Todo"])).toEqual({
+      id: "70",
+    });
     expect(fetch.calls[0]).toMatchObject({
       method: "POST",
       url: "https://3.basecampapi.com/999/buckets/20/webhooks.json",
       body: { payload_url: "https://api.tellfix.app/webhooks/basecamp/c/p/k", types: ["Todo"] },
     });
-    expect(await catalog.webhook("70")).toEqual({ id: "70", active: false, payloadUrl: "https://api.tellfix.app/webhooks/basecamp/c/p/k" });
+    expect(await catalog.webhook("70")).toEqual({
+      id: "70",
+      active: false,
+      payloadUrl: "https://api.tellfix.app/webhooks/basecamp/c/p/k",
+    });
     expect(await catalog.webhook("71")).toBeNull();
     expect(await catalog.deleteWebhook("70")).toBe(true);
     expect(fetch.calls[3]).toMatchObject({ method: "DELETE", url: "https://3.basecampapi.com/999/webhooks/70.json" });
@@ -97,7 +115,13 @@ describe("basecampTodoEvent", () => {
     kind,
     details: {},
     created_at: "2026-12-16T10:00:00.000Z",
-    recording: { id: 1069479848, status: "active", type, title: "Fix it", bucket: { id: 2085958504, name: "Website", type: "Project" } },
+    recording: {
+      id: 1069479848,
+      status: "active",
+      type,
+      title: "Fix it",
+      bucket: { id: 2085958504, name: "Website", type: "Project" },
+    },
     creator: { id: 1, name: "Ada" },
   });
 

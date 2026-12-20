@@ -33,7 +33,9 @@ test("a report becomes a monday.com item, and its status syncs both ways", async
     await card.getByRole("button", { name: "Configure" }).click();
     await mary.say("starts connecting Monday.com, then declines on monday's screen");
     await card.getByRole("button", { name: "Connect Monday.com" }).click();
-    await expect(page.getByRole("heading", { name: "Tellfix would like to access your monday.com account" })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Tellfix would like to access your monday.com account" }),
+    ).toBeVisible();
     await expect(page.getByText("webhooks:write")).toBeVisible();
     await page.getByRole("link", { name: "Deny" }).click();
     await expect(page).toHaveURL(new RegExp(`/projects/${projectId}/settings\\?tab=destinations$`));
@@ -85,7 +87,11 @@ test("a report becomes a monday.com item, and its status syncs both ways", async
   let issueId = "";
   await test.step("the app sends a report", async () => {
     await mary.say("a customer reports a problem from the app, with a screenshot");
-    issueId = await sendReport(request, page, { projectKey, text: "Discount isn't applied to the invoice", site: "initech" });
+    issueId = await sendReport(request, page, {
+      projectKey,
+      text: "Discount isn't applied to the invoice",
+      site: "initech",
+    });
   });
 
   let itemUrl = "";
@@ -119,7 +125,10 @@ test("a report becomes a monday.com item, and its status syncs both ways", async
     await mary.say("the report in Tellfix is resolved");
     await expect(async () => {
       await page.goto(`/projects/${projectId}/issues/${issueId}`);
-      await expect(page.locator("ol", { hasText: "Reported" })).toContainText("Tellfix changed status from New to Resolved", { timeout: 1000 });
+      await expect(page.locator("ol", { hasText: "Reported" })).toContainText(
+        "Tellfix changed status from New to Resolved",
+        { timeout: 1000 },
+      );
       // The fake tells the webhook 200 ms after the change, so a load can
       // read the report before it moves and its history after: wait for
       // the report itself to be Resolved, not only its history.

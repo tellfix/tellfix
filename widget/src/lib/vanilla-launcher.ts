@@ -186,13 +186,7 @@ export function createVanillaLauncher({
           setTimeout(() => {
             swallowClick = false;
           }, 0);
-          const { dx, dy } = clampOffset(
-            d.rect,
-            e.clientX - d.startX,
-            e.clientY - d.startY,
-            viewport(),
-            d.insets,
-          );
+          const { dx, dy } = clampOffset(d.rect, e.clientX - d.startX, e.clientY - d.startY, viewport(), d.insets);
           const x = (d.rect.left + d.rect.right) / 2 + dx;
           const y = (d.rect.top + d.rect.bottom) / 2 + dy;
           moveTo(nearestCorner(x, y, viewport(), d.insets));

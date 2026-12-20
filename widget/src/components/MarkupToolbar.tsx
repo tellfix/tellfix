@@ -208,11 +208,7 @@ export function MarkupToolbar({
           <button
             ref={toggleRef}
             type="button"
-            title={
-              colorHint
-                ? `Colour: ${colorName(color)} (${colorHint})`
-                : `Colour: ${colorName(color)}`
-            }
+            title={colorHint ? `Colour: ${colorName(color)} (${colorHint})` : `Colour: ${colorName(color)}`}
             aria-label={`Colour: ${colorName(color)}`}
             aria-keyshortcuts={formatAriaKeyShortcuts("c", shortcutMode)}
             aria-expanded={showPicker}
@@ -223,10 +219,7 @@ export function MarkupToolbar({
             }}
             className="flex h-9 w-9 items-center justify-center rounded-xl focus-ring hover:bg-interactive-hover disabled:opacity-30 disabled:hover:bg-transparent"
           >
-            <span
-              className="h-5 w-5 rounded-full border border-default"
-              style={{ background: color }}
-            />
+            <span className="h-5 w-5 rounded-full border border-default" style={{ background: color }} />
           </button>
 
           {showPicker && (
@@ -249,10 +242,7 @@ export function MarkupToolbar({
                       c === color ? "bg-interactive-hover" : ""
                     }`}
                   >
-                    <span
-                      className="h-5 w-5 rounded-full border border-default"
-                      style={{ background: c }}
-                    />
+                    <span className="h-5 w-5 rounded-full border border-default" style={{ background: c }} />
                   </button>
                 );
               })}
@@ -266,11 +256,7 @@ export function MarkupToolbar({
         <IconButton label="Undo (⌘Z)" disabled={disabled || !canUndo} onClick={onUndo}>
           <Undo2 className="h-4 w-4" />
         </IconButton>
-        <IconButton
-          label="Redo (⇧⌘Z)"
-          disabled={disabled || !canRedo || !onRedo}
-          onClick={() => onRedo?.()}
-        >
+        <IconButton label="Redo (⇧⌘Z)" disabled={disabled || !canRedo || !onRedo} onClick={() => onRedo?.()}>
           <Redo2 className="h-4 w-4" />
         </IconButton>
         <IconButton label="Delete (⌫)" disabled={disabled || !canDelete} onClick={onDelete}>
@@ -298,11 +284,7 @@ export function MarkupToolbar({
                     : "text-default"
               }`}
             >
-              {shortcutMode === "off" ? (
-                <KeyboardOff className="h-4 w-4" />
-              ) : (
-                <Keyboard className="h-4 w-4" />
-              )}
+              {shortcutMode === "off" ? <KeyboardOff className="h-4 w-4" /> : <Keyboard className="h-4 w-4" />}
             </button>
 
             {shortcutsOpen && (

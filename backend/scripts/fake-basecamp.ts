@@ -149,7 +149,8 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
 
   // Launchpad and the API: for apps, which have to say who they are.
   const ua = req.headers["user-agent"] ?? "";
-  if (!/\(.+\)/.test(ua)) return error(res, 400, "Bad Request: include a User-Agent naming your app and a link or email to reach you");
+  if (!/\(.+\)/.test(ua))
+    return error(res, 400, "Bad Request: include a User-Agent naming your app and a link or email to reach you");
   if (method === "POST" && p === "/authorization/token") return token(req, res);
   const auth = req.headers.authorization ?? "";
   const bearer = auth.startsWith("Bearer ") ? auth.slice("Bearer ".length) : "";
@@ -158,11 +159,23 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   if (method === "GET" && p === "/authorization.json") {
     if (!authorized) return error(res, 401, "OAuth token is invalid or expired");
     return send(res, 200, {
-      expires_at: new Date((until ?? 0)).toISOString(),
+      expires_at: new Date(until ?? 0).toISOString(),
       identity: IDENTITY,
       accounts: [
-        { product: "bc3", id: ACCOUNT.id, name: ACCOUNT.name, href: `${ORIGIN}/api/${ACCOUNT.id}`, app_href: `${ORIGIN}/${ACCOUNT.id}` },
-        { product: "bcx", id: 5550002, name: "Classic Co", href: `${ORIGIN}/bcx/5550002`, app_href: `${ORIGIN}/bcx/5550002` },
+        {
+          product: "bc3",
+          id: ACCOUNT.id,
+          name: ACCOUNT.name,
+          href: `${ORIGIN}/api/${ACCOUNT.id}`,
+          app_href: `${ORIGIN}/${ACCOUNT.id}`,
+        },
+        {
+          product: "bcx",
+          id: 5550002,
+          name: "Classic Co",
+          href: `${ORIGIN}/bcx/5550002`,
+          app_href: `${ORIGIN}/bcx/5550002`,
+        },
       ],
     });
   }
@@ -172,7 +185,8 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   const a = p.slice(prefix.length);
   const json = async () => JSON.parse((await body(req)).toString("utf8") || "{}") as Record<string, unknown>;
 
-  if (method === "GET" && a === "/projects.json") return send(res, 200, PROJECTS.filter((x) => x.status === "active").map(projectJson));
+  if (method === "GET" && a === "/projects.json")
+    return send(res, 200, PROJECTS.filter((x) => x.status === "active").map(projectJson));
   const project = /^\/projects\/(\d+)\.json$/.exec(a);
   if (method === "GET" && project) {
     const found = PROJECTS.find((x) => x.id === Number(project[1]));
@@ -182,28 +196,55 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   if (method === "GET" && lists) {
     const found = TODOLISTS[Number(lists[1])];
     if (!found) return error(res, 404, "Not found");
-    return send(res, 200, found.map((l) => ({ id: l.id, title: l.title, name: l.title, type: "Todolist" })));
+    return send(
+      res,
+      200,
+      found.map((l) => ({ id: l.id, title: l.title, name: l.title, type: "Todolist" })),
+    );
   }
   const list = /^\/todolists\/(\d+)\.json$/.exec(a);
   if (method === "GET" && list) {
     const listId = Number(list[1]);
-    const owner = PROJECTS.find((x) => x.todoset !== undefined && (TODOLISTS[x.todoset] ?? []).some((l) => l.id === listId));
+    const owner = PROJECTS.find(
+      (x) => x.todoset !== undefined && (TODOLISTS[x.todoset] ?? []).some((l) => l.id === listId),
+    );
     const found = owner?.todoset !== undefined ? TODOLISTS[owner.todoset]?.find((l) => l.id === listId) : undefined;
     if (!owner || !found) return error(res, 404, "Not found");
-    return send(res, 200, { id: found.id, status: "active", title: found.title, name: found.title, type: "Todolist", bucket: { id: owner.id, name: owner.name, type: "Project" } });
+    return send(res, 200, {
+      id: found.id,
+      status: "active",
+      title: found.title,
+      name: found.title,
+      type: "Todolist",
+      bucket: { id: owner.id, name: owner.name, type: "Project" },
+    });
   }
   if (method === "POST" && a === "/attachments.json") {
     const name = url.searchParams.get("name");
     if (!name) return error(res, 400, "name is required");
     const bytes = await body(req);
-    const stored: StoredFile = { sgid: `BAh7fake${randomBytes(8).toString("hex")}`, name, contentType: req.headers["content-type"] ?? "application/octet-stream", bytes, used: false };
+    const stored: StoredFile = {
+      sgid: `BAh7fake${randomBytes(8).toString("hex")}`,
+      name,
+      contentType: req.headers["content-type"] ?? "application/octet-stream",
+      bytes,
+      used: false,
+    };
     files.set(stored.sgid, stored);
-    return send(res, 201, { id: id(), attachable_sgid: stored.sgid, filename: name, byte_size: bytes.length, content_type: stored.contentType });
+    return send(res, 201, {
+      id: id(),
+      attachable_sgid: stored.sgid,
+      filename: name,
+      byte_size: bytes.length,
+      content_type: stored.contentType,
+    });
   }
   const create = /^\/todolists\/(\d+)\/todos\.json$/.exec(a);
   if (method === "POST" && create) {
     const listId = Number(create[1]);
-    const owner = PROJECTS.find((x) => x.todoset !== undefined && (TODOLISTS[x.todoset] ?? []).some((l) => l.id === listId));
+    const owner = PROJECTS.find(
+      (x) => x.todoset !== undefined && (TODOLISTS[x.todoset] ?? []).some((l) => l.id === listId),
+    );
     if (!owner) return error(res, 404, "Not found");
     const b = await json();
     if (typeof b.content !== "string" || !b.content) return error(res, 422, "content can't be blank");
@@ -235,10 +276,12 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   if (bucketHooks) {
     const projectId = Number(bucketHooks[1]);
     if (!PROJECTS.some((x) => x.id === projectId)) return error(res, 404, "Not found");
-    if (method === "GET") return send(res, 200, [...hooks.values()].filter((h) => h.project === projectId).map(hookJson));
+    if (method === "GET")
+      return send(res, 200, [...hooks.values()].filter((h) => h.project === projectId).map(hookJson));
     if (method === "POST") {
       const b = await json();
-      if (typeof b.payload_url !== "string" || !/^https?:\/\//.test(b.payload_url)) return error(res, 400, "payload_url is invalid");
+      if (typeof b.payload_url !== "string" || !/^https?:\/\//.test(b.payload_url))
+        return error(res, 400, "payload_url is invalid");
       const hook: Hook = {
         id: id(),
         project: projectId,
@@ -269,7 +312,8 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
  *  asked with) or a refresh token, a new token pair out. */
 async function token(req: IncomingMessage, res: ServerResponse) {
   const b = Object.fromEntries(new URLSearchParams((await body(req)).toString("utf8")));
-  if (b.client_id !== CLIENT_ID || b.client_secret !== CLIENT_SECRET) return send(res, 401, { error: "invalid_client" });
+  if (b.client_id !== CLIENT_ID || b.client_secret !== CLIENT_SECRET)
+    return send(res, 401, { error: "invalid_client" });
   if (b.grant_type === "authorization_code" || b.type === "web_server") {
     const asked = codes.get(b.code ?? "");
     codes.delete(b.code ?? "");
@@ -312,7 +356,8 @@ function complete(todo: Todo, completed: boolean) {
     creator: { id: IDENTITY.id, name: `${IDENTITY.first_name} ${IDENTITY.last_name}` },
   };
   for (const hook of hooks.values()) {
-    if (hook.project === todo.project && hook.active && (hook.types.includes("all") || hook.types.includes("Todo"))) void deliver(hook, event);
+    if (hook.project === todo.project && hook.active && (hook.types.includes("all") || hook.types.includes("Todo")))
+      void deliver(hook, event);
   }
 }
 
@@ -323,7 +368,11 @@ async function deliver(hook: Hook, event: object) {
   try {
     const res = await fetch(hook.payloadUrl, {
       method: "POST",
-      headers: { "content-type": "application/json", "user-agent": "Basecamp3 Webhook", "x-request-id": randomBytes(8).toString("hex") },
+      headers: {
+        "content-type": "application/json",
+        "user-agent": "Basecamp3 Webhook",
+        "x-request-id": randomBytes(8).toString("hex"),
+      },
       body: JSON.stringify(event),
       redirect: "manual",
     });
@@ -345,7 +394,18 @@ function projectJson(x: Project) {
     app_url: `${ORIGIN}${projectUrl(x)}`,
     dock: [
       { id: x.id + 1, title: "Message Board", name: "message_board", enabled: true, position: 1 },
-      ...(x.todoset ? [{ id: x.todoset, title: "To-dos", name: "todoset", enabled: true, position: 2, url: `${ORIGIN}/api/${ACCOUNT.id}/todosets/${x.todoset}.json` }] : []),
+      ...(x.todoset
+        ? [
+            {
+              id: x.todoset,
+              title: "To-dos",
+              name: "todoset",
+              enabled: true,
+              position: 2,
+              url: `${ORIGIN}/api/${ACCOUNT.id}/todosets/${x.todoset}.json`,
+            },
+          ]
+        : []),
     ],
   };
 }
@@ -366,7 +426,13 @@ function todoJson(t: Todo) {
 }
 
 function hookJson(h: Hook) {
-  return { id: h.id, active: h.active, payload_url: h.payloadUrl, types: h.types, url: `${ORIGIN}/api/${ACCOUNT.id}/webhooks/${h.id}.json` };
+  return {
+    id: h.id,
+    active: h.active,
+    payload_url: h.payloadUrl,
+    types: h.types,
+    url: `${ORIGIN}/api/${ACCOUNT.id}/webhooks/${h.id}.json`,
+  };
 }
 
 function projectUrl(x: Project): string {
@@ -385,10 +451,15 @@ function authorize(url: URL): string {
   const problems = [
     url.searchParams.get("client_id") !== CLIENT_ID && "unknown client_id",
     !/^https?:\/\//.test(redirectUri) && "invalid redirect_uri",
-    url.searchParams.get("response_type") !== "code" && url.searchParams.get("type") !== "web_server" && "response_type must be code",
+    url.searchParams.get("response_type") !== "code" &&
+      url.searchParams.get("type") !== "web_server" &&
+      "response_type must be code",
   ].filter(Boolean);
   if (problems.length > 0) {
-    return shell("Something went wrong", `<div class="consent"><h1>Something went wrong</h1><p>${esc(problems.join(", "))}</p></div>`);
+    return shell(
+      "Something went wrong",
+      `<div class="consent"><h1>Something went wrong</h1><p>${esc(problems.join(", "))}</p></div>`,
+    );
   }
   const code = randomBytes(12).toString("hex");
   codes.set(code, redirectUri);
@@ -397,7 +468,9 @@ function authorize(url: URL): string {
     for (const [k, v] of Object.entries({ ...params, ...(state && { state }) })) to.searchParams.set(k, v);
     return esc(to.toString());
   };
-  return shell("Grant access", `
+  return shell(
+    "Grant access",
+    `
     <div class="consent">
       <h1>Tellfix would like to access your 37signals account</h1>
       <p>Signed in as ${esc(`${IDENTITY.first_name} ${IDENTITY.last_name}`)} (${esc(IDENTITY.email_address)}).</p>
@@ -406,35 +479,51 @@ function authorize(url: URL): string {
         <a class="button plain" href="${back({ error: "access_denied" })}">No thanks</a>
         <a class="button" href="${back({ code })}">Yes, I'll allow access</a>
       </div>
-    </div>`);
+    </div>`,
+  );
 }
 
 function appsPage(): string {
   const connected = access.size > 0 || refreshes.size > 0;
-  return shell("Apps", `
+  return shell(
+    "Apps",
+    `
     <div class="consent">
       <h1>Tellfix</h1>
       <p>${connected ? "Has access to your 37signals account." : "Not connected."}</p>
       ${connected ? `<form method="post" action="/apps/revoke"><button class="button danger" type="submit">Revoke access</button></form>` : ""}
       <p>Webhooks: ${[...hooks.values()].filter((h) => h.active).length}</p>
       <form method="post" action="/apps/webhooks-off"><button class="button" type="submit">Turn webhooks off</button></form>
-    </div>`);
+    </div>`,
+  );
 }
 
 function projectView(project: Project): string {
-  const row = (t: Todo) => `<a class="row${t.completed ? " done" : ""}" href="${todoUrl(t)}">${t.completed ? "✓ " : "○ "}${esc(t.content)}</a>`;
+  const row = (t: Todo) =>
+    `<a class="row${t.completed ? " done" : ""}" href="${todoUrl(t)}">${t.completed ? "✓ " : "○ "}${esc(t.content)}</a>`;
   const lists = project.todoset ? (TODOLISTS[project.todoset] ?? []) : [];
   const columns = lists.map(
-    (l) => `<section><h3>${esc(l.title)}</h3>${todos.filter((t) => t.list === l.id).map(row).join("") || `<p class="empty">No to-dos</p>`}</section>`,
+    (l) =>
+      `<section><h3>${esc(l.title)}</h3>${
+        todos
+          .filter((t) => t.list === l.id)
+          .map(row)
+          .join("") || `<p class="empty">No to-dos</p>`
+      }</section>`,
   );
-  return shell(project.name, `<h1>${esc(project.name)}</h1><div class="board">${columns.join("") || "<p>No To-dos here.</p>"}</div><p><a href="/apps">Apps</a></p><script>setTimeout(() => location.reload(), 4000)</script>`);
+  return shell(
+    project.name,
+    `<h1>${esc(project.name)}</h1><div class="board">${columns.join("") || "<p>No To-dos here.</p>"}</div><p><a href="/apps">Apps</a></p><script>setTimeout(() => location.reload(), 4000)</script>`,
+  );
 }
 
 function todoView(t: Todo): string {
   const project = PROJECTS.find((x) => x.id === t.project);
   if (!project) return shell("Not found", "<p>No such project.</p>");
   const list = (TODOLISTS[project.todoset ?? 0] ?? []).find((l) => l.id === t.list);
-  return shell(t.content, `
+  return shell(
+    t.content,
+    `
     <div class="crumbs"><a href="${projectUrl(project)}">← ${esc(project.name)}</a></div>
     <div class="grid">
       <main><h1>${esc(t.content)}</h1><div class="rich">${rich(t.description)}</div></main>
@@ -442,16 +531,22 @@ function todoView(t: Todo): string {
         <dl><dt>List</dt><dd data-testid="list">${esc(list?.title ?? "")}</dd><dt>Status</dt><dd data-testid="completed">${t.completed ? "Completed" : "Not completed"}</dd></dl>
         <form method="post" action="${todoUrl(t)}/completion"><button class="button" name="completed" value="${t.completed ? "false" : "true"}">${t.completed ? "Uncomplete" : "Complete"}</button></form>
       </aside>
-    </div>`);
+    </div>`,
+  );
 }
 
 /** A description as Basecamp shows it: the backend's tags (it escaped every
  *  value), attachments put in place by their sgid. */
 function rich(html: string): string {
-  return html.replace(/<bc-attachment sgid="([^"]+)"(?: caption="([^"]*)")?><\/bc-attachment>/g, (_m, sgid: string, caption?: string) => {
-    const f = files.get(sgid);
-    return f ? `<figure><img alt="${caption ?? esc(f.name)}" src="/files/${esc(f.sgid)}"><figcaption>${caption ?? ""}</figcaption></figure>` : "";
-  });
+  return html.replace(
+    /<bc-attachment sgid="([^"]+)"(?: caption="([^"]*)")?><\/bc-attachment>/g,
+    (_m, sgid: string, caption?: string) => {
+      const f = files.get(sgid);
+      return f
+        ? `<figure><img alt="${caption ?? esc(f.name)}" src="/files/${esc(f.sgid)}"><figcaption>${caption ?? ""}</figcaption></figure>`
+        : "";
+    },
+  );
 }
 
 function shell(title: string, content: string): string {
@@ -473,5 +568,7 @@ function shell(title: string, content: string): string {
 }
 
 server.listen(PORT, () => {
-  console.log(`[fake-basecamp] Basecamp stand-in on ${ORIGIN} (account "${ACCOUNT.name}", client id "${CLIENT_ID}", tokens last ${TOKEN_TTL}s)`);
+  console.log(
+    `[fake-basecamp] Basecamp stand-in on ${ORIGIN} (account "${ACCOUNT.name}", client id "${CLIENT_ID}", tokens last ${TOKEN_TTL}s)`,
+  );
 });

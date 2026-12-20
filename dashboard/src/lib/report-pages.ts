@@ -44,7 +44,10 @@ export function appendPage(
 /** The newest place any of these projects' unread pages could start: a
  *  report older than it may yet have newer ones, unread, from another
  *  project. Null when every project has been read to its end. */
-export function readBoundary(projectIds: readonly string[], pages: Readonly<Record<string, ProjectPage>>): PagePlace | null {
+export function readBoundary(
+  projectIds: readonly string[],
+  pages: Readonly<Record<string, ProjectPage>>,
+): PagePlace | null {
   let boundary: PagePlace | null = null;
   for (const id of projectIds) {
     const page = pages[id];
@@ -93,9 +96,7 @@ export function applyChanges(
       else removed += 1;
     }
     touched ||= hit;
-    next[id] = hit
-      ? { ...page, issues, total: page.total === null ? null : Math.max(0, page.total - removed) }
-      : page;
+    next[id] = hit ? { ...page, issues, total: page.total === null ? null : Math.max(0, page.total - removed) } : page;
   }
   return touched ? next : pages;
 }

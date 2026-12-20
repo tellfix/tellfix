@@ -72,9 +72,7 @@ export function FeatureComposer({
   draftScope,
   active = true,
 }: FeatureComposerProps) {
-  const [restored] = useState(() =>
-    draftScope === undefined ? null : loadStoredDraft(draftScope, "feature"),
-  );
+  const [restored] = useState(() => (draftScope === undefined ? null : loadStoredDraft(draftScope, "feature")));
   const [text, setText] = useState(restored?.text ?? "");
   const [audio, setAudio] = useState<Blob | null>(null);
   const [importance, setImportance] = useState<Importance | undefined>(restored?.importance);
@@ -177,8 +175,8 @@ export function FeatureComposer({
           aria-live="assertive"
           className="mt-3 flex items-center gap-2 rounded-lg bg-background p-2 text-xs text-default"
         >
-          <ImageOff className="h-3.5 w-3.5 shrink-0" /> Couldn&apos;t grab the screenshot - your
-          idea still gets through.
+          <ImageOff className="h-3.5 w-3.5 shrink-0" /> Couldn&apos;t grab the screenshot - your idea still gets
+          through.
         </p>
       ) : hasShot ? (
         <div className="mt-3 flex items-center gap-3">
@@ -195,10 +193,7 @@ export function FeatureComposer({
             </span>
           )}
           <span className="flex-1 text-xs text-default">Screenshot attached</span>
-          <button
-            onClick={onRemoveScreenshot}
-            className="rounded-md text-xs text-muted focus-ring hover:text-emphasis"
-          >
+          <button onClick={onRemoveScreenshot} className="rounded-md text-xs text-muted focus-ring hover:text-emphasis">
             Remove
           </button>
         </div>

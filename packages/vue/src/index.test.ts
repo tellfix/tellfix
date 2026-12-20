@@ -89,7 +89,9 @@ describe("<Tellfix>", () => {
 
   it("renders nothing on the server and starts no widget there", async () => {
     const web = fakeWeb();
-    const html = await renderToString(createApp(defineComponent({ setup: () => () => h("main", [h(web.Tellfix, { projectKey: "pk_1" })]) })));
+    const html = await renderToString(
+      createApp(defineComponent({ setup: () => () => h("main", [h(web.Tellfix, { projectKey: "pk_1" })]) })),
+    );
     expect(html).toBe("<main><!----></main>");
     expect(web.widgets).toHaveLength(0);
   });

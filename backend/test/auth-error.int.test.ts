@@ -12,9 +12,7 @@ describe("a failed sign-in", () => {
   it("lands on a valid URL that forwards to the dashboard with the code", async () => {
     // A magic link whose token is unknown or expired: Auth.js throws
     // Verification and builds its redirect as the API origin + pages.error.
-    const failed = await location(
-      "/api/auth/callback/magic-link?token=not-a-token&email=someone%40test.local",
-    );
+    const failed = await location("/api/auth/callback/magic-link?token=not-a-token&email=someone%40test.local");
     expect(failed.status).toBe(302);
     const target = new URL(failed.location ?? "");
     expect(target.pathname).toBe("/auth-error");

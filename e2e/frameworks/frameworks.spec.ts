@@ -57,7 +57,9 @@ for (const app of APPS) {
         await expect(page.getByRole("img", { name: "Captured screenshot" })).toBeVisible();
         await page.getByRole("button", { name: "Prefer to type?" }).click();
         await page.getByPlaceholder("Describe what went wrong").fill(text);
-        const ingest = page.waitForResponse((res) => res.url() === `${API_URL}/ingest` && res.request().method() === "POST");
+        const ingest = page.waitForResponse(
+          (res) => res.url() === `${API_URL}/ingest` && res.request().method() === "POST",
+        );
         await page.getByRole("button", { name: "Send", exact: true }).click();
         expect((await ingest).status()).toBe(201);
         await expect(page.getByText("Thanks! Feedback sent.")).toBeVisible();

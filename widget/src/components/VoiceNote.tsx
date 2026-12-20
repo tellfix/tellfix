@@ -223,8 +223,7 @@ export function VoiceNote({
       // A failure from an earlier try goes once playback works.
       setErr("");
       void el.play().catch(() => setErr("Playback unavailable"));
-    }
-    else el.pause();
+    } else el.pause();
   };
 
   // Out of sight (sending, a failed send, a discard prompt): nothing plays
@@ -369,9 +368,7 @@ export function VoiceNote({
           // mic failure takes the label's place, wrapping rather than being cut
           // off, and so does the wait for the permission prompt: static words
           // in place of a spinner.
-          <span
-            className={`min-w-0 flex-1 text-left text-sm ${err ? "leading-snug" : "truncate"}`}
-          >
+          <span className={`min-w-0 flex-1 text-left text-sm ${err ? "leading-snug" : "truncate"}`}>
             {err ? (
               <span role="alert" aria-live="assertive" className="text-error">
                 {err}

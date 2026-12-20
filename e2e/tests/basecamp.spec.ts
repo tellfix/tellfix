@@ -35,7 +35,9 @@ test("a report becomes a Basecamp to-do, and its status syncs both ways", async 
     await card.getByRole("button", { name: "Configure" }).click();
     await mary.say("starts connecting Basecamp, then declines on its screen");
     await card.getByRole("button", { name: "Connect Basecamp" }).click();
-    await expect(page.getByRole("heading", { name: "Tellfix would like to access your 37signals account" })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Tellfix would like to access your 37signals account" }),
+    ).toBeVisible();
     await page.getByRole("link", { name: "No thanks" }).click();
     await expect(page).toHaveURL(new RegExp(`/projects/${projectId}/settings\\?tab=destinations$`));
     await expect(card.getByText("Basecamp wasn't connected")).toBeVisible();
@@ -113,7 +115,10 @@ test("a report becomes a Basecamp to-do, and its status syncs both ways", async 
     await mary.say("the report in Tellfix is resolved");
     await expect(async () => {
       await page.goto(`/projects/${projectId}/issues/${issueId}`);
-      await expect(page.locator("ol", { hasText: "Reported" })).toContainText("Tellfix changed status from New to Resolved", { timeout: 1000 });
+      await expect(page.locator("ol", { hasText: "Reported" })).toContainText(
+        "Tellfix changed status from New to Resolved",
+        { timeout: 1000 },
+      );
       // The fake tells the webhook 200 ms after the change, so a load can
       // read the report before it moves and its history after: wait for
       // the report itself to be Resolved, not only its history.

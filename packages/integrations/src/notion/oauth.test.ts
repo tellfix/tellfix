@@ -5,7 +5,11 @@ import { fakeFetch } from "../test/fake-fetch.ts";
 import { NOTION_VERSION } from "./client.ts";
 import { NOTION_AUTHORIZE_URL, NOTION_TOKEN_LIFETIME_S, notionApp } from "./oauth.ts";
 
-const options = { clientId: "notion-cid", clientSecret: "notion-secret", redirectUri: "https://api.tellfix.app/api/integrations/notion/callback" };
+const options = {
+  clientId: "notion-cid",
+  clientSecret: "notion-secret",
+  redirectUri: "https://api.tellfix.app/api/integrations/notion/callback",
+};
 const basic = `Basic ${btoa("notion-cid:notion-secret")}`;
 
 describe("notionApp", () => {
@@ -58,14 +62,22 @@ describe("notionApp", () => {
 
   it("refreshes with the refresh token, storing the new pair Notion rotates to", async () => {
     const fetch = fakeFetch({ status: 200, body: { access_token: "at2", refresh_token: "rt2", workspace_id: "w1" } });
-    expect(await notionApp({ ...options, fetch, now: () => 0 }).refresh("rt")).toMatchObject({ accessToken: "at2", refreshToken: "rt2" });
+    expect(await notionApp({ ...options, fetch, now: () => 0 }).refresh("rt")).toMatchObject({
+      accessToken: "at2",
+      refreshToken: "rt2",
+    });
     expect(fetch.calls[0]!.body).toEqual({ grant_type: "refresh_token", refresh_token: "rt" });
     expect(fetch.calls[0]!.headers.authorization).toBe(basic);
   });
 
   it("says a refused refresh token is a dead grant", async () => {
-    const fetch = fakeFetch({ status: 400, body: { error: "invalid_grant", error_description: "Invalid code: this code has been revoked." } });
-    const err = await notionApp({ ...options, fetch }).refresh("rt").catch((e: unknown) => e);
+    const fetch = fakeFetch({
+      status: 400,
+      body: { error: "invalid_grant", error_description: "Invalid code: this code has been revoked." },
+    });
+    const err = await notionApp({ ...options, fetch })
+      .refresh("rt")
+      .catch((e: unknown) => e);
     expect(err).toBeInstanceOf(OAuth2Error);
     expect((err as OAuth2Error).rejected).toBe(true);
   });

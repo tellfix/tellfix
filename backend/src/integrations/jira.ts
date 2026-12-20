@@ -122,7 +122,11 @@ type JiraStore = Pick<IntegrationStore, "getConnection" | "replaceCredentials" |
  * `JiraApiError` when Atlassian won't refresh: the connection needs
  * connecting again.
  */
-export function jiraAccess(settings: JiraSettings, store: JiraStore, conn: ConnectionRecord): Promise<FreshAccess<StoredJira>> {
+export function jiraAccess(
+  settings: JiraSettings,
+  store: JiraStore,
+  conn: ConnectionRecord,
+): Promise<FreshAccess<StoredJira>> {
   return freshAccess<StoredJira>({
     key: settings.encryptionKey,
     store,
@@ -236,7 +240,8 @@ export async function prepareJiraDestination(
       reportUnreadableToken(conn, err);
       return { ok: false, rejected: false, unreadable: true, status: 409, error: unreadableToken(conn.provider) };
     }
-    if (err instanceof JiraApiError) return { ok: false, rejected: err.status === 401, status: 502, error: err.message };
+    if (err instanceof JiraApiError)
+      return { ok: false, rejected: err.status === 401, status: 502, error: err.message };
     throw err;
   }
   const catalog = jiraCatalogFor(settings, conn, access.token);
@@ -250,7 +255,12 @@ export async function prepareJiraDestination(
   } catch (err) {
     if (!(err instanceof JiraApiError)) throw err;
     if (err.status === 404 || err.status === 400) {
-      return { ok: false, rejected: false, status: 422, error: `Jira has no such project or issue type: ${err.message}` };
+      return {
+        ok: false,
+        rejected: false,
+        status: 422,
+        error: `Jira has no such project or issue type: ${err.message}`,
+      };
     }
     return { ok: false, rejected: err.status === 401, status: 502, error: err.message, credentials };
   }
@@ -315,7 +325,10 @@ export function closeReasonForResolution(name: string | undefined): IssueCloseRe
 
 /** The connection's own state for the webhook routines; null when it can't
  *  be used (gone, rejected, not Jira). */
-async function usable(deps: Deps, connectionId: string): Promise<{ settings: JiraSettings; conn: ConnectionRecord } | null> {
+async function usable(
+  deps: Deps,
+  connectionId: string,
+): Promise<{ settings: JiraSettings; conn: ConnectionRecord } | null> {
   const settings = deps.integrations.jira;
   const store = deps.store.integrations;
   if (!settings || !store) return null;
@@ -372,7 +385,11 @@ export async function syncJiraWebhook(deps: Deps, connectionId: string): Promise
       }
     }
     const webhook = jql
-      ? { ...(await registerJiraWebhook({ ...call, url: jiraWebhookUrl(deps.options.publicUrl), jql })), jql, expiresAt: Date.now() + WEBHOOK_LIFETIME_MS }
+      ? {
+          ...(await registerJiraWebhook({ ...call, url: jiraWebhookUrl(deps.options.publicUrl), jql })),
+          jql,
+          expiresAt: Date.now() + WEBHOOK_LIFETIME_MS,
+        }
       : undefined;
     await updateStoredTokens<StoredJira>({
       key: settings.encryptionKey,

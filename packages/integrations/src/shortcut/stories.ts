@@ -66,7 +66,8 @@ export function shortcutStories(options: ShortcutStoriesOptions): Destination {
           return { ok: false, status: res.status, error: shortcutErrorMessage(res.status, res.body) };
         }
         const id = isRecord(res.body) ? int(res.body.id) : undefined;
-        if (id === undefined) return { ok: false, status: res.status, error: "Shortcut returned an unexpected story body" };
+        if (id === undefined)
+          return { ok: false, status: res.status, error: "Shortcut returned an unexpected story body" };
         return { ok: true, externalId: String(id), url: shortcutStoryUrl(options.workspaceSlug, id, options.appUrl) };
       } catch (err) {
         return { ok: false, error: errorMessage(err) };
@@ -114,7 +115,8 @@ async function upload(
     // By order only when every file came back: Shortcut answers in the order sent.
     const inOrder = uploaded.length === loaded.length;
     loaded.forEach(({ key, file }, i) => {
-      const match = uploaded.find((u) => u.name === file.name || u.filename === file.name) ?? (inOrder ? uploaded[i] : undefined);
+      const match =
+        uploaded.find((u) => u.name === file.name || u.filename === file.name) ?? (inOrder ? uploaded[i] : undefined);
       const id = int(match?.id);
       const url = str(match?.url);
       if (id === undefined || !url || ids.includes(id)) return;

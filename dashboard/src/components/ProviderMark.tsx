@@ -6,9 +6,7 @@ import { GithubMark } from "./GithubMark";
 export function AzureDevopsMark({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 18 18" fill="currentColor" className={className} aria-hidden>
-      <path
-        d="M17 4v9.74l-4 3.28-6.2-2.26V17l-3.51-4.59 10.23.8V4.44zm-3.41.49L7.85 1v2.29L2.58 4.84 1 6.87v4.61l2.26 1V6.57z"
-      />
+      <path d="M17 4v9.74l-4 3.28-6.2-2.26V17l-3.51-4.59 10.23.8V4.44zm-3.41.49L7.85 1v2.29L2.58 4.84 1 6.87v4.61l2.26 1V6.57z" />
     </svg>
   );
 }
@@ -182,7 +180,10 @@ export function BasecampMark({ className }: { className?: string }) {
 export function TeamworkMark({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 24 24" className={className} aria-hidden>
-      <path fill="currentColor" d="M7.5 3h3.2v4.3H15v3.1h-4.3v5.3c0 1.3.6 1.9 1.8 1.9.9 0 1.7-.3 2.4-.7l.9 2.9c-1.1.7-2.5 1.2-4 1.2-3 0-4.3-1.8-4.3-4.8v-5.8H5.3V7.3h2.2z" />
+      <path
+        fill="currentColor"
+        d="M7.5 3h3.2v4.3H15v3.1h-4.3v5.3c0 1.3.6 1.9 1.8 1.9.9 0 1.7-.3 2.4-.7l.9 2.9c-1.1.7-2.5 1.2-4 1.2-3 0-4.3-1.8-4.3-4.8v-5.8H5.3V7.3h2.2z"
+      />
       <circle fill="currentColor" cx="18.6" cy="17.6" r="2.2" />
     </svg>
   );

@@ -17,8 +17,7 @@ interface TriageWrite {
 function closing(current: Omit<TriageFields, "id" | "duplicateOf" | "assigneeId">, patch: IssueTriagePatch) {
   const merging = typeof patch.duplicateOf === "string";
   const status = patch.status ?? (merging ? "closed" : current.status);
-  const reason =
-    patch.closeReason !== undefined ? patch.closeReason : merging ? "duplicate" : current.closeReason;
+  const reason = patch.closeReason !== undefined ? patch.closeReason : merging ? "duplicate" : current.closeReason;
   return { status, reason };
 }
 

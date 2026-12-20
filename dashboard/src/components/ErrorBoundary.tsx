@@ -74,11 +74,7 @@ export function ErrorBoundary({ children, fallback, resetKey, onReset }: ErrorBo
   };
 
   return (
-    <ErrorBoundaryInner
-      key={`${resetKey ?? ""}:${attempt}`}
-      fallback={fallback}
-      onReset={handleReset}
-    >
+    <ErrorBoundaryInner key={`${resetKey ?? ""}:${attempt}`} fallback={fallback} onReset={handleReset}>
       {children}
     </ErrorBoundaryInner>
   );

@@ -30,7 +30,9 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function setup(settings: Partial<Pick<Project, "sendResolutionEmail" | "showFixedNotice" | "resolutionMessage">>) {
+async function setup(
+  settings: Partial<Pick<Project, "sendResolutionEmail" | "showFixedNotice" | "resolutionMessage">>,
+) {
   const me = await makeUser();
   const project = await makeProject(me.id);
   if (Object.keys(settings).length > 0) await getStore().projects.update(project.id, settings);
@@ -73,7 +75,10 @@ describe("PATCH /api/projects/:id fixed notice and message", () => {
 
 describe("the resolution email", () => {
   it("carries the project's message, escaped in the HTML", async () => {
-    const { project, cookie } = await setup({ sendResolutionEmail: true, resolutionMessage: "We shipped a fix <today>." });
+    const { project, cookie } = await setup({
+      sendResolutionEmail: true,
+      resolutionMessage: "We shipped a fix <today>.",
+    });
     const issue = await makeIssue(project.id, { text: "Total shows NaN", metadata: REPORT_METADATA });
     expect((await patch(`/api/issues/${issue.id}`, cookie, { status: "resolved" })).status).toBe(200);
     await vi.waitFor(() => expect(sent).toHaveLength(1));
@@ -153,7 +158,14 @@ describe("POST /ingest/fixed", () => {
     expect((await ask(project.key, [], "https://evil.example")).status).toBe(403);
     expect((await ask(project.key, [], "https://shop.example")).status).toBe(200);
     expect((await ask("pk_unknown", [])).status).toBe(401);
-    expect((await ask(project.key, Array.from({ length: 21 }, (_, i) => `id${i}`))).status).toBe(400);
+    expect(
+      (
+        await ask(
+          project.key,
+          Array.from({ length: 21 }, (_, i) => `id${i}`),
+        )
+      ).status,
+    ).toBe(400);
     // More than the question can ever be: refused before it is parsed.
     const huge = await app.request("/ingest/fixed", {
       method: "POST",

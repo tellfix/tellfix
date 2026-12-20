@@ -46,7 +46,12 @@ import {
 } from "../integrations/monday.ts";
 import { isNotionId, prepareNotionDestination } from "../integrations/notion.ts";
 import { isTrelloId, prepareTrelloDestination } from "../integrations/trello.ts";
-import { prepareClickupDestination, projectWebhookRemover, removeWebhook, syncWebhook } from "../integrations/clickup.ts";
+import {
+  prepareClickupDestination,
+  projectWebhookRemover,
+  removeWebhook,
+  syncWebhook,
+} from "../integrations/clickup.ts";
 import { prepareGitlabDestination, removeGitlabHook } from "../integrations/gitlab.ts";
 import { isJiraId, prepareJiraDestination, syncJiraWebhook } from "../integrations/jira.ts";
 import { prepareLinearDestination } from "../integrations/linear.ts";
@@ -75,9 +80,34 @@ import type { AppEnv } from "../types.ts";
  *  the response, so the number is bounded. */
 const MAX_WEBHOOKS_PER_PROJECT = 5;
 
-const provider = z.enum(["github", "azure-devops", "slack", "linear", "jira", "webhook", "teams", "discord", "shortcut", "gitlab", "clickup", "trello", "asana", "notion", "zendesk", "intercom", "monday", "basecamp", "wrike", "teamwork"]);
+const provider = z.enum([
+  "github",
+  "azure-devops",
+  "slack",
+  "linear",
+  "jira",
+  "webhook",
+  "teams",
+  "discord",
+  "shortcut",
+  "gitlab",
+  "clickup",
+  "trello",
+  "asana",
+  "notion",
+  "zendesk",
+  "intercom",
+  "monday",
+  "basecamp",
+  "wrike",
+  "teamwork",
+]);
 
-const ghName = z.string().min(1).max(100).regex(/^[A-Za-z0-9_.-]+$/);
+const ghName = z
+  .string()
+  .min(1)
+  .max(100)
+  .regex(/^[A-Za-z0-9_.-]+$/);
 
 const githubConfig = z.object({
   owner: ghName,
@@ -199,7 +229,12 @@ const clickupConfig = z.object({
 });
 
 /** GitLab labels: GitLab makes any that don't exist, and splits them at commas. */
-const gitlabLabel = z.string().trim().min(1).max(255).regex(/^[^,]+$/, "A GitLab label can't have a comma in it");
+const gitlabLabel = z
+  .string()
+  .trim()
+  .min(1)
+  .max(255)
+  .regex(/^[^,]+$/, "A GitLab label can't have a comma in it");
 const gitlabConfig = z.object({
   projectId: z.number().int().positive(),
   labels: z.array(gitlabLabel).max(20).default([]),
@@ -235,7 +270,14 @@ const zendeskConfig = z.object({
   groupId: z.string().trim().refine(isZendeskId, "Not a Zendesk id").optional(),
   // Zendesk tags are single words: a space would split one in two.
   tags: z
-    .array(z.string().trim().min(1).max(80).regex(/^[^\s,]+$/, "A tag can't have spaces or commas"))
+    .array(
+      z
+        .string()
+        .trim()
+        .min(1)
+        .max(80)
+        .regex(/^[^\s,]+$/, "A tag can't have spaces or commas"),
+    )
     .max(20)
     .default([]),
   syncStatus: z.boolean().optional(),
@@ -274,7 +316,9 @@ const mondayConfig = z.object({
   boardId: mondayId,
   groupId: mondayKey.optional(),
   featureGroupId: mondayKey.optional(),
-  status: z.object({ columnId: mondayKey, doneLabelId: mondayLabelId, openLabelId: mondayLabelId.optional() }).optional(),
+  status: z
+    .object({ columnId: mondayKey, doneLabelId: mondayLabelId, openLabelId: mondayLabelId.optional() })
+    .optional(),
   syncStatus: z.boolean().optional(),
 });
 
@@ -460,7 +504,10 @@ const ASANA_REJECTED = { error: "Asana rejected the connection. Connect Asana ag
 const ZENDESK_REJECTED = { error: "Zendesk rejected the token. Connect Zendesk again.", code: "needs_reauth" };
 const INTERCOM_REJECTED = { error: "Intercom rejected the token. Connect Intercom again.", code: "needs_reauth" };
 const NOTION_REJECTED = { error: "Notion rejected the connection. Connect Notion again.", code: "needs_reauth" };
-const MONDAY_REJECTED = { error: "Monday.com rejected the connection. Connect Monday.com again.", code: "needs_reauth" };
+const MONDAY_REJECTED = {
+  error: "Monday.com rejected the connection. Connect Monday.com again.",
+  code: "needs_reauth",
+};
 const BASECAMP_REJECTED = { error: "Basecamp rejected the connection. Connect Basecamp again.", code: "needs_reauth" };
 const WRIKE_REJECTED = { error: "Wrike rejected the connection. Connect Wrike again.", code: "needs_reauth" };
 const TEAMWORK_REJECTED = { error: "Teamwork rejected the connection. Connect Teamwork again.", code: "needs_reauth" };
@@ -523,7 +570,9 @@ export const destinationsRoute = new Hono<AppEnv>()
     if (access instanceof Response) return access;
     const integrations = requireModule(c.get("store"), "integrations");
     const rows = await integrations.deliveryTargets(access.project.id, { includePaused: true });
-    return c.json(rows.map(({ destination, connection }) => ({ ...toDestination(destination), label: connection.label })));
+    return c.json(
+      rows.map(({ destination, connection }) => ({ ...toDestination(destination), label: connection.label })),
+    );
   })
   // Azure DevOps destinations are proved before they are saved: each kind of
   // report is dry-run created, and a rule it breaks comes back as a 422.
@@ -575,7 +624,10 @@ export const destinationsRoute = new Hono<AppEnv>()
       const saved = hooks.find((d) => d.connectionId === conn.id);
       if (!saved && hooks.length >= MAX_WEBHOOKS_PER_PROJECT) {
         return c.json(
-          { error: `A project can send to ${MAX_WEBHOOKS_PER_PROJECT} webhooks. Remove one first.`, code: "webhook_limit" },
+          {
+            error: `A project can send to ${MAX_WEBHOOKS_PER_PROJECT} webhooks. Remove one first.`,
+            code: "webhook_limit",
+          },
           409,
         );
       }
@@ -605,7 +657,8 @@ export const destinationsRoute = new Hono<AppEnv>()
       if (conn.status === "needs_reauth") return c.json(TRELLO_REJECTED, 409);
       const prepared = await prepareTrelloDestination(settings, integrations, conn, input.config);
       if (!prepared.ok) {
-        if (prepared.unreadable) return c.json({ error: prepared.error, code: "credentials_unreadable" }, prepared.status);
+        if (prepared.unreadable)
+          return c.json({ error: prepared.error, code: "credentials_unreadable" }, prepared.status);
         // A rejected token or refresh token has marked the connection already.
         if (prepared.rejected) return c.json(TRELLO_REJECTED, 409);
         return c.json({ error: prepared.error }, prepared.status);
@@ -620,7 +673,8 @@ export const destinationsRoute = new Hono<AppEnv>()
       const publicUrl = deps.options.publicUrl;
       const prepared = await prepareAsanaDestination(settings, integrations, publicUrl, conn, input.config);
       if (!prepared.ok) {
-        if (prepared.unreadable) return c.json({ error: prepared.error, code: "credentials_unreadable" }, prepared.status);
+        if (prepared.unreadable)
+          return c.json({ error: prepared.error, code: "credentials_unreadable" }, prepared.status);
         // A rejected token or refresh token has marked the connection already.
         if (prepared.rejected) return c.json(ASANA_REJECTED, 409);
         return c.json({ error: prepared.error }, prepared.status);
@@ -640,7 +694,8 @@ export const destinationsRoute = new Hono<AppEnv>()
       } catch (err) {
         // A webhook just made, that nothing stored names, would never be removed.
         const made = config.webhook && config.webhook.id !== previous?.destination.config.webhook?.id;
-        if (made && config.webhook) await removeAsanaWebhook(settings, integrations, publicUrl, conn, config.webhook.id);
+        if (made && config.webhook)
+          await removeAsanaWebhook(settings, integrations, publicUrl, conn, config.webhook.id);
         throw err;
       }
       if (obsolete) await removeAsanaWebhook(settings, integrations, publicUrl, obsolete.conn, obsolete.webhookId);
@@ -655,7 +710,8 @@ export const destinationsRoute = new Hono<AppEnv>()
       if (conn.status === "needs_reauth") return c.json(ZENDESK_REJECTED, 409);
       const prepared = await prepareZendeskDestination(settings, conn, input.config);
       if (!prepared.ok) {
-        if (prepared.unreadable) return c.json({ error: prepared.error, code: "credentials_unreadable" }, prepared.status);
+        if (prepared.unreadable)
+          return c.json({ error: prepared.error, code: "credentials_unreadable" }, prepared.status);
         if (!prepared.rejected) return c.json({ error: prepared.error }, prepared.status);
         await integrations.setConnectionStatus(conn.id, "needs_reauth", { credentials: conn.credentials });
         return c.json(ZENDESK_REJECTED, 409);
@@ -688,7 +744,8 @@ export const destinationsRoute = new Hono<AppEnv>()
       if (conn.status === "needs_reauth") return c.json(INTERCOM_REJECTED, 409);
       const prepared = await prepareIntercomDestination(settings, conn, input.config);
       if (!prepared.ok) {
-        if (prepared.unreadable) return c.json({ error: prepared.error, code: "credentials_unreadable" }, prepared.status);
+        if (prepared.unreadable)
+          return c.json({ error: prepared.error, code: "credentials_unreadable" }, prepared.status);
         if (!prepared.rejected) return c.json({ error: prepared.error }, prepared.status);
         await integrations.setConnectionStatus(conn.id, "needs_reauth", { credentials: conn.credentials });
         return c.json(INTERCOM_REJECTED, 409);
@@ -702,7 +759,8 @@ export const destinationsRoute = new Hono<AppEnv>()
       if (conn.status === "needs_reauth") return c.json(NOTION_REJECTED, 409);
       const prepared = await prepareNotionDestination(settings, integrations, conn, input.config);
       if (!prepared.ok) {
-        if (prepared.unreadable) return c.json({ error: prepared.error, code: "credentials_unreadable" }, prepared.status);
+        if (prepared.unreadable)
+          return c.json({ error: prepared.error, code: "credentials_unreadable" }, prepared.status);
         // A rejected token or refresh token has marked the connection already.
         if (prepared.rejected) return c.json(NOTION_REJECTED, 409);
         return c.json({ error: prepared.error }, prepared.status);
@@ -717,7 +775,8 @@ export const destinationsRoute = new Hono<AppEnv>()
       const publicUrl = deps.options.publicUrl;
       const prepared = await prepareMondayDestination(settings, integrations, publicUrl, conn, input.config);
       if (!prepared.ok) {
-        if (prepared.unreadable) return c.json({ error: prepared.error, code: "credentials_unreadable" }, prepared.status);
+        if (prepared.unreadable)
+          return c.json({ error: prepared.error, code: "credentials_unreadable" }, prepared.status);
         // A rejected token or refresh token has marked the connection already.
         if (prepared.rejected) return c.json(MONDAY_REJECTED, 409);
         return c.json({ error: prepared.error }, prepared.status);
@@ -737,7 +796,8 @@ export const destinationsRoute = new Hono<AppEnv>()
       } catch (err) {
         // A webhook just made, that nothing stored names, would never be removed.
         const made = config.webhook && config.webhook.id !== previous?.destination.config.webhook?.id;
-        if (made && config.webhook) await removeMondayWebhook(settings, integrations, publicUrl, conn, config.webhook.id);
+        if (made && config.webhook)
+          await removeMondayWebhook(settings, integrations, publicUrl, conn, config.webhook.id);
         throw err;
       }
       if (obsolete) await removeMondayWebhook(settings, integrations, publicUrl, obsolete.conn, obsolete.webhookId);
@@ -750,7 +810,8 @@ export const destinationsRoute = new Hono<AppEnv>()
       const publicUrl = deps.options.publicUrl;
       const prepared = await prepareBasecampDestination(settings, integrations, publicUrl, conn, input.config);
       if (!prepared.ok) {
-        if (prepared.unreadable) return c.json({ error: prepared.error, code: "credentials_unreadable" }, prepared.status);
+        if (prepared.unreadable)
+          return c.json({ error: prepared.error, code: "credentials_unreadable" }, prepared.status);
         // A rejected token or refresh token has marked the connection already.
         if (prepared.rejected) return c.json(BASECAMP_REJECTED, 409);
         return c.json({ error: prepared.error }, prepared.status);
@@ -775,7 +836,15 @@ export const destinationsRoute = new Hono<AppEnv>()
         }
         throw err;
       }
-      if (obsolete) await removeBasecampWebhook(settings, integrations, publicUrl, obsolete.conn, obsolete.accountId, obsolete.webhookId);
+      if (obsolete)
+        await removeBasecampWebhook(
+          settings,
+          integrations,
+          publicUrl,
+          obsolete.conn,
+          obsolete.accountId,
+          obsolete.webhookId,
+        );
       return c.json(toDestination(row));
     }
     if (input.provider === "wrike") {
@@ -785,7 +854,8 @@ export const destinationsRoute = new Hono<AppEnv>()
       const publicUrl = deps.options.publicUrl;
       const prepared = await prepareWrikeDestination(settings, integrations, publicUrl, conn, input.config);
       if (!prepared.ok) {
-        if (prepared.unreadable) return c.json({ error: prepared.error, code: "credentials_unreadable" }, prepared.status);
+        if (prepared.unreadable)
+          return c.json({ error: prepared.error, code: "credentials_unreadable" }, prepared.status);
         // A rejected token or refresh token has marked the connection already.
         if (prepared.rejected) return c.json(WRIKE_REJECTED, 409);
         return c.json({ error: prepared.error }, prepared.status);
@@ -796,7 +866,13 @@ export const destinationsRoute = new Hono<AppEnv>()
       const { config, obsolete } = await syncWrikeWebhook(
         settings,
         publicUrl,
-        { projectId: access.project.id, conn, config: prepared.config, grant: prepared.grant, folders: prepared.folders },
+        {
+          projectId: access.project.id,
+          conn,
+          config: prepared.config,
+          grant: prepared.grant,
+          folders: prepared.folders,
+        },
         previous ?? null,
       );
       let row;
@@ -819,7 +895,8 @@ export const destinationsRoute = new Hono<AppEnv>()
       const publicUrl = deps.options.publicUrl;
       const prepared = await prepareTeamworkDestination(settings, integrations, conn, input.config);
       if (!prepared.ok) {
-        if (prepared.unreadable) return c.json({ error: prepared.error, code: "credentials_unreadable" }, prepared.status);
+        if (prepared.unreadable)
+          return c.json({ error: prepared.error, code: "credentials_unreadable" }, prepared.status);
         // A rejected token has marked the connection already.
         if (prepared.rejected) return c.json(TEAMWORK_REJECTED, 409);
         return c.json({ error: prepared.error }, prepared.status);
@@ -852,7 +929,8 @@ export const destinationsRoute = new Hono<AppEnv>()
       if (conn.status === "needs_reauth") return c.json(CLICKUP_REJECTED, 409);
       const prepared = await prepareClickupDestination(settings, conn, input.config);
       if (!prepared.ok) {
-        if (prepared.unreadable) return c.json({ error: prepared.error, code: "credentials_unreadable" }, prepared.status);
+        if (prepared.unreadable)
+          return c.json({ error: prepared.error, code: "credentials_unreadable" }, prepared.status);
         if (!prepared.rejected) return c.json({ error: prepared.error }, prepared.status);
         await integrations.setConnectionStatus(conn.id, "needs_reauth", { credentials: conn.credentials });
         return c.json(CLICKUP_REJECTED, 409);
@@ -889,7 +967,8 @@ export const destinationsRoute = new Hono<AppEnv>()
       if (conn.status === "needs_reauth") return c.json(JIRA_REJECTED, 409);
       const prepared = await prepareJiraDestination(jira, integrations, conn, input.config);
       if (!prepared.ok) {
-        if (prepared.unreadable) return c.json({ error: prepared.error, code: "credentials_unreadable" }, prepared.status);
+        if (prepared.unreadable)
+          return c.json({ error: prepared.error, code: "credentials_unreadable" }, prepared.status);
         if (!prepared.rejected) return c.json({ error: prepared.error }, prepared.status);
         await integrations.setConnectionStatus(conn.id, "needs_reauth", {
           credentials: prepared.credentials ?? conn.credentials,
@@ -919,7 +998,8 @@ export const destinationsRoute = new Hono<AppEnv>()
         previous,
       });
       if (!prepared.ok) {
-        if (prepared.unreadable) return c.json({ error: prepared.error, code: "credentials_unreadable" }, prepared.status);
+        if (prepared.unreadable)
+          return c.json({ error: prepared.error, code: "credentials_unreadable" }, prepared.status);
         if (!prepared.rejected) return c.json({ error: prepared.error }, prepared.status);
         await integrations.setConnectionStatus(conn.id, "needs_reauth", {
           credentials: prepared.credentials ?? conn.credentials,
@@ -939,7 +1019,9 @@ export const destinationsRoute = new Hono<AppEnv>()
     // the same): the one it replaces goes once the destination is saved, and
     // a new one goes again when the save fails, so none is left posting
     // with a secret nothing stores.
-    const previous = (await integrations.listDestinations(access.project.id)).find((d) => d.provider === "azure-devops");
+    const previous = (await integrations.listDestinations(access.project.id)).find(
+      (d) => d.provider === "azure-devops",
+    );
     const ado = deps.integrations.azureDevops;
     return saveValidatedDestination(
       c,
@@ -948,7 +1030,12 @@ export const destinationsRoute = new Hono<AppEnv>()
       common,
       "azure-devops",
       ado,
-      (s) => prepareDestination(s, conn, input.config, { projectId: access.project.id, publicUrl: deps.options.publicUrl, previous }),
+      (s) =>
+        prepareDestination(s, conn, input.config, {
+          projectId: access.project.id,
+          publicUrl: deps.options.publicUrl,
+          previous,
+        }),
       {
         saved: (config) => {
           const sameHook =
@@ -1051,7 +1138,13 @@ export const destinationsRoute = new Hono<AppEnv>()
     // So does an Asana destination's.
     const removeAsanaHook =
       prov.data === "asana"
-        ? await asanaWebhookRemover(deps.store, deps.integrations.asana, deps.options.publicUrl, access.project.id, connectionId)
+        ? await asanaWebhookRemover(
+            deps.store,
+            deps.integrations.asana,
+            deps.options.publicUrl,
+            access.project.id,
+            connectionId,
+          )
         : null;
     // And a Zendesk destination's, with its trigger.
     const removeZendeskHook =
@@ -1061,21 +1154,41 @@ export const destinationsRoute = new Hono<AppEnv>()
     // And a monday destination's.
     const removeMondayHook =
       prov.data === "monday"
-        ? await mondayWebhookRemover(deps.store, deps.integrations.monday, deps.options.publicUrl, access.project.id, connectionId)
+        ? await mondayWebhookRemover(
+            deps.store,
+            deps.integrations.monday,
+            deps.options.publicUrl,
+            access.project.id,
+            connectionId,
+          )
         : null;
     // And a Basecamp destination's.
     const removeBasecampHook =
       prov.data === "basecamp"
-        ? await basecampWebhookRemover(deps.store, deps.integrations.basecamp, deps.options.publicUrl, access.project.id, connectionId)
+        ? await basecampWebhookRemover(
+            deps.store,
+            deps.integrations.basecamp,
+            deps.options.publicUrl,
+            access.project.id,
+            connectionId,
+          )
         : null;
     // And a Wrike destination's, one per folder.
     const removeWrikeHooks =
       prov.data === "wrike"
-        ? await wrikeWebhookRemover(deps.store, deps.integrations.wrike, deps.options.publicUrl, access.project.id, connectionId)
+        ? await wrikeWebhookRemover(
+            deps.store,
+            deps.integrations.wrike,
+            deps.options.publicUrl,
+            access.project.id,
+            connectionId,
+          )
         : null;
     // And a Teamwork destination's, one per event.
     const removeTeamworkHooks =
-      prov.data === "teamwork" ? await teamworkWebhookRemover(deps.store, deps.integrations.teamwork, access.project.id, connectionId) : null;
+      prov.data === "teamwork"
+        ? await teamworkWebhookRemover(deps.store, deps.integrations.teamwork, access.project.id, connectionId)
+        : null;
     if (connectionId === undefined) {
       const before = (await integrations.listDestinations(access.project.id)).find((d) => d.provider === prov.data);
       await integrations.deleteDestination(access.project.id, prov.data);

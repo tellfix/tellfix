@@ -23,7 +23,23 @@ export const DESTINATION_PROVIDERS: ReadonlyArray<{ provider: IntegrationProvide
   { provider: "webhook", name: "Webhook" },
 ];
 
-const OAUTH_PROVIDERS = ["github", "slack", "linear", "gitlab", "jira", "clickup", "trello", "asana", "notion", "zendesk", "intercom", "monday", "basecamp", "wrike", "teamwork"] as const;
+const OAUTH_PROVIDERS = [
+  "github",
+  "slack",
+  "linear",
+  "gitlab",
+  "jira",
+  "clickup",
+  "trello",
+  "asana",
+  "notion",
+  "zendesk",
+  "intercom",
+  "monday",
+  "basecamp",
+  "wrike",
+  "teamwork",
+] as const;
 export type OAuthCallbackProvider = (typeof OAUTH_PROVIDERS)[number];
 
 /** Returns the provider that just redirected back from OAuth, if any. */
@@ -122,7 +138,9 @@ export function destinationSummary(
       };
     case "intercom":
       return {
-        target: dest.config.team ? `${dest.config.workspace.name} / ${dest.config.team.name}` : dest.config.workspace.name,
+        target: dest.config.team
+          ? `${dest.config.workspace.name} / ${dest.config.team.name}`
+          : dest.config.workspace.name,
         status,
       };
     case "notion":

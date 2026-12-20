@@ -32,7 +32,9 @@ test("a report becomes a Zendesk ticket, and its status syncs both ways", async 
     await grace.say("types the account's address and starts connecting, then denies on Zendesk's screen");
     await card.getByRole("textbox", { name: "Zendesk address" }).fill("https://acme.zendesk.com/agent");
     await card.getByRole("button", { name: "Connect Zendesk" }).click();
-    await expect(page.getByRole("heading", { name: "Tellfix is requesting access to your Zendesk account" })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Tellfix is requesting access to your Zendesk account" }),
+    ).toBeVisible();
     await page.getByRole("link", { name: "Deny" }).click();
     await expect(page).toHaveURL(new RegExp(`/projects/${projectId}/settings\\?tab=destinations$`));
     await expect(card.getByText("Zendesk wasn't connected")).toBeVisible();
@@ -74,7 +76,11 @@ test("a report becomes a Zendesk ticket, and its status syncs both ways", async 
   let issueId = "";
   await test.step("the app sends a report", async () => {
     await grace.say("a customer reports a problem from the app, with a screenshot");
-    issueId = await sendReport(request, page, { projectKey, text: "Coupon code is ignored at checkout", site: "hooli" });
+    issueId = await sendReport(request, page, {
+      projectKey,
+      text: "Coupon code is ignored at checkout",
+      site: "hooli",
+    });
   });
 
   let ticketUrl = "";
@@ -90,12 +96,17 @@ test("a report becomes a Zendesk ticket, and its status syncs both ways", async 
     expect(ticketUrl).toMatch(new RegExp(`^${FAKE_ZENDESK_URL}/agent/tickets/\\d+$`));
 
     await page.goto(ticketUrl);
-    await grace.say("opens the ticket: the report is an internal note with the screenshot attached, Grace the requester");
+    await grace.say(
+      "opens the ticket: the report is an internal note with the screenshot attached, Grace the requester",
+    );
     await expect(page.getByRole("heading", { name: "Coupon code is ignored at checkout" })).toBeVisible();
     await expect(page.getByTestId("requester")).toHaveText("grace@acme.example");
     await expect(page.getByText("tellfix, web")).toBeVisible();
     await expect(page.getByText("Attachments (1)")).toBeVisible();
-    await expect(page.locator(".rich img").first()).toHaveAttribute("src", new RegExp(`^${FAKE_ZENDESK_URL}/attachments/`));
+    await expect(page.locator(".rich img").first()).toHaveAttribute(
+      "src",
+      new RegExp(`^${FAKE_ZENDESK_URL}/attachments/`),
+    );
     await expect(page.getByText("TypeError: cart.total is undefined").first()).toBeVisible();
     await expect(page.getByTestId("status")).toHaveText("new");
   });
@@ -107,7 +118,9 @@ test("a report becomes a Zendesk ticket, and its status syncs both ways", async 
 
     await page.goto(`/projects/${projectId}/issues/${issueId}`);
     await grace.say("the report in Tellfix is resolved");
-    await expect(page.locator("ol", { hasText: "Reported" })).toContainText("Tellfix changed status from New to Resolved");
+    await expect(page.locator("ol", { hasText: "Reported" })).toContainText(
+      "Tellfix changed status from New to Resolved",
+    );
   });
 
   await test.step("reopening the report opens the ticket again", async () => {

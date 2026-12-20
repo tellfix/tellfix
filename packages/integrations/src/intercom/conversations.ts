@@ -69,7 +69,8 @@ export function intercomConversations(options: IntercomConversationsOptions): De
           body: { from: { type: contact.role === "lead" ? "lead" : "user", id: contact.id }, body: message },
           ...opts,
         });
-        if (res.status !== 200) return { ok: false, status: res.status, error: intercomErrorMessage(res.status, res.body) };
+        if (res.status !== 200)
+          return { ok: false, status: res.status, error: intercomErrorMessage(res.status, res.body) };
         // A message, naming the conversation it started (newer versions answer the conversation itself).
         const b = isRecord(res.body) ? res.body : {};
         const id = idOf(b.conversation_id) ?? (str(b.type) === "conversation" ? idOf(b.id) : undefined);
@@ -87,20 +88,31 @@ export function intercomConversations(options: IntercomConversationsOptions): De
             ...(attachments.length > 0 && { attachment_urls: attachments }),
           },
           opts,
-        ).catch((err: unknown) => console.error(`[integrations] Intercom would not add the report's note to conversation ${id}:`, errorMessage(err)));
+        ).catch((err: unknown) =>
+          console.error(
+            `[integrations] Intercom would not add the report's note to conversation ${id}:`,
+            errorMessage(err),
+          ),
+        );
         if (options.teamId) {
           await intercomPost(
             `/conversations/${seg(id)}/parts`,
             // `type` is what the assignee is: a team inbox here, not a teammate.
             { message_type: "assignment", type: "team", admin_id: options.adminId, assignee_id: options.teamId },
             opts,
-          ).catch((err: unknown) => console.error(`[integrations] Intercom would not assign conversation ${id}:`, errorMessage(err)));
+          ).catch((err: unknown) =>
+            console.error(`[integrations] Intercom would not assign conversation ${id}:`, errorMessage(err)),
+          );
         }
       } catch (err) {
         if (err instanceof IntercomApiError) return { ok: false, status: err.status, error: err.message };
         return { ok: false, error: errorMessage(err) };
       }
-      return { ok: true, externalId: conversationId, url: intercomConversationUrl(options.workspaceId, conversationId, options.appUrl) };
+      return {
+        ok: true,
+        externalId: conversationId,
+        url: intercomConversationUrl(options.workspaceId, conversationId, options.appUrl),
+      };
     },
   };
 }
@@ -142,7 +154,11 @@ function escapeHtml(s: string): string {
 }
 
 /** Where a teammate opens a conversation. */
-export function intercomConversationUrl(workspaceId: string, conversationId: string, appUrl = INTERCOM_APP_URL): string {
+export function intercomConversationUrl(
+  workspaceId: string,
+  conversationId: string,
+  appUrl = INTERCOM_APP_URL,
+): string {
   return `${appUrl}/a/inbox/${seg(workspaceId)}/inbox/conversation/${seg(conversationId)}`;
 }
 
@@ -186,7 +202,8 @@ export async function getIntercomConversation(
   const b = isRecord(res.body) ? res.body : {};
   const id = idOf(b.id);
   const state = str(b.state) ?? (b.open === true ? "open" : b.open === false ? "closed" : undefined);
-  if (!id || !state) return { ok: false, status: res.status, error: "Intercom returned an unexpected conversation body" };
+  if (!id || !state)
+    return { ok: false, status: res.status, error: "Intercom returned an unexpected conversation body" };
   return { ok: true, conversation: { id, state } };
 }
 
