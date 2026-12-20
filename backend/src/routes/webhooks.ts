@@ -7,7 +7,6 @@ import {
   verifyNotionSignature,
   AZURE_DEVOPS_SECRET_HEADER,
   mondayChallenge,
-  mondayItemUrl,
   mondayStatusEvent,
   verifyMondayJwt,
   clickupTaskEvent,
@@ -39,7 +38,7 @@ import { pullStatusFromAsana } from "../integrations/asana-sync.ts";
 import { pullStatusFromNotion } from "../integrations/notion-sync.ts";
 import { openAdoWebhookSecret } from "../integrations/azure-devops.ts";
 import { pullStatusFromAzureDevops } from "../integrations/azure-devops-sync.ts";
-import { appUrlOf as mondayAppUrlOf } from "../integrations/monday.ts";
+import { mondayWebhookUrl } from "../integrations/monday.ts";
 import { pullStatusFromMonday } from "../integrations/monday-sync.ts";
 import { appUrlOf as clickupAppUrlOf, openWebhookSecret } from "../integrations/clickup.ts";
 import { pullStatusFromClickup } from "../integrations/clickup-sync.ts";
@@ -988,7 +987,10 @@ export const mondayWebhook = new Hono<AppEnv>().post("/monday/:connectionId/:pro
     if (!conn || conn.provider !== "monday") return c.json({ error: "Unknown webhook" }, 404);
     return c.json({ challenge });
   }
-  const claims = await verifyMondayJwt(c.req.header("authorization"), settings.signingSecret);
+  // Signed for this webhook's address: a token meant for another of ours doesn't count here.
+  const claims = await verifyMondayJwt(c.req.header("authorization"), settings.signingSecret, {
+    audience: mondayWebhookUrl(deps.options.publicUrl, connectionId, projectId),
+  });
   if (!claims) return c.json({ error: "Invalid signature" }, 401);
   const event = mondayStatusEvent(payload);
   if (!event) return c.json({ received: true });
@@ -1008,13 +1010,11 @@ export const mondayWebhook = new Hono<AppEnv>().post("/monday/:connectionId/:pro
     return c.json({ received: true });
   }
   try {
-    const moved = await pullStatusFromMonday(deps, {
-      connectionId,
-      itemUrl: mondayItemUrl(mondayAppUrlOf(settings, config.account.slug), event.boardId, event.itemId),
-    });
+    const moved = await pullStatusFromMonday(deps, { connectionId, destinationId: target.destination.id, itemId: event.itemId });
     if (moved) {
       runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "monday"));
       runInBackground(c, sendIssueStatusEvents(deps, [moved], { type: "monday" }));
+      runInBackground(c, sendResolutionEmailsForMoves(deps, [moved]));
     }
   } catch (err) {
     console.error(`[webhooks] failed to sync monday.com item ${event.itemId}'s status:`, err);

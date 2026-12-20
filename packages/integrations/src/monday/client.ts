@@ -44,8 +44,9 @@ export interface MondayError {
   statusCode?: number;
 }
 
-/** monday refused, or answered with errors. `status` is HTTP's, or the
- *  first error's own status code when monday answered 200. */
+/** monday refused, or answered with errors. `status` is HTTP's, or, when
+ *  monday answered 200, the first error's own status code when that is a
+ *  failing one, else one worked out from its code. */
 export class MondayApiError extends Error {
   readonly status: number;
   readonly code: string | undefined;
@@ -125,7 +126,9 @@ export function dataOrThrow(res: MondayResponse): Record<string, unknown> {
 export function failure(res: MondayResponse): { status: number; error: string; code?: string } | null {
   const first = res.errors[0];
   if (res.status >= 200 && res.status < 300 && !first && res.data) return null;
-  const status = res.status >= 200 && res.status < 300 ? (first?.statusCode ?? statusOfCode(first?.code)) : res.status;
+  // monday gives many errors a `status_code` of 200 too: only a failing one counts.
+  const own = first?.statusCode !== undefined && first.statusCode >= 400 ? first.statusCode : undefined;
+  const status = res.status >= 200 && res.status < 300 ? (own ?? statusOfCode(first?.code)) : res.status;
   return { status, error: mondayErrorMessage(status, first), ...(first?.code && { code: first.code }) };
 }
 

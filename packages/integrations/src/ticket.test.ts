@@ -1102,6 +1102,16 @@ describe("an app's steps and crash", () => {
     expect(none).not.toContain("steps");
   });
 
+  it("never leaves half an emoji in a monday.com item's name or update where a cut falls", () => {
+    const lone = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+    // The title is cut at 72 characters and the words at 20,000, each inside an emoji.
+    const words = `${"a".repeat(70)}😀${"b".repeat(19_926)}😀${"c".repeat(100)}`;
+    const { title, body } = renderTicketMonday(ticket({ text: words }));
+    expect(lone.test(title)).toBe(false);
+    expect(lone.test(body)).toBe(false);
+    expect(title.length).toBeLessThanOrEqual(72);
+  });
+
   it("says nothing of either on a report without them", () => {
     const { body } = renderTicket(ticket({ text: "x" }));
     expect(body).not.toContain("Crashed");

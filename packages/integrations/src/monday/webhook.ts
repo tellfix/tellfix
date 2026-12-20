@@ -23,19 +23,23 @@ export interface MondayJwtClaims {
   [claim: string]: unknown;
 }
 
-/** How far a token's `exp` and `iat` may be off our clock. */
+/** How far a token's `exp`, `nbf` and `iat` may be off our clock. */
 const LEEWAY_S = 300;
 
 /**
  * Checks the JWT in `Authorization` (with or without `Bearer `): HS256,
- * signed with the app's Signing Secret, not expired. Returns its claims, or
- * null when it doesn't check out. Never throws.
+ * signed with the app's Signing Secret (compared in constant time by
+ * WebCrypto), with an `exp` that hasn't passed and an `iat` that isn't in
+ * the future. With `audience`, its `aud` has to be that address: monday
+ * signs each token for the endpoint it calls. Returns its claims, or null
+ * when it doesn't check out. Never throws.
  */
 export async function verifyMondayJwt(
   authorization: string | null | undefined,
   signingSecret: string,
-  now = Date.now(),
+  options: { audience?: string; now?: number } = {},
 ): Promise<MondayJwtClaims | null> {
+  const now = options.now ?? Date.now();
   if (!authorization || !signingSecret) return null;
   const token = authorization.replace(/^Bearer\s+/i, "").trim();
   const parts = token.split(".");
@@ -50,14 +54,33 @@ export async function verifyMondayJwt(
     const claims = JSON.parse(new TextDecoder().decode(fromBase64url(body))) as unknown;
     if (!isRecord(claims)) return null;
     const seconds = now / 1000;
-    if (typeof claims.exp === "number" && claims.exp + LEEWAY_S < seconds) return null;
+    // A token without an expiry would be good forever.
+    if (typeof claims.exp !== "number" || claims.exp + LEEWAY_S < seconds) return null;
     if (typeof claims.nbf === "number" && claims.nbf - LEEWAY_S > seconds) return null;
+    if (typeof claims.iat === "number" && claims.iat - LEEWAY_S > seconds) return null;
+    if (options.audience !== undefined && !audienceMatches(claims.aud, options.audience)) return null;
     const accountId = idOf(claims.accountId);
     const userId = idOf(claims.userId);
     return { ...claims, ...(accountId && { accountId }), ...(userId && { userId }) };
   } catch {
     return null;
   }
+}
+
+/** Whether `aud` (a string, or a list of them) names `expected`, ignoring a
+ *  trailing slash and the host's case. */
+function audienceMatches(aud: unknown, expected: string): boolean {
+  const norm = (u: string) => {
+    try {
+      const url = new URL(u);
+      return `${url.protocol}//${url.host.toLowerCase()}${url.pathname.replace(/\/+$/, "")}`;
+    } catch {
+      return u.replace(/\/+$/, "");
+    }
+  };
+  const want = norm(expected);
+  const list = Array.isArray(aud) ? aud : [aud];
+  return list.some((a) => typeof a === "string" && norm(a) === want);
 }
 
 /** An item's status changing, as a `change_status_column_value` webhook tells it. */

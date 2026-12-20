@@ -67,6 +67,7 @@ import {
   mondayCatalogFor,
   mondayPkce,
   removeConnectionWebhooks as removeMondayWebhooks,
+  resyncConnectionWebhooks as resyncMondayWebhooks,
   sealMondayTokens,
 } from "../integrations/monday.ts";
 import { isNotionId, notionAccess, notionAppFor, notionCatalogFor, sealNotionTokens } from "../integrations/notion.ts";
@@ -680,7 +681,7 @@ type LinearInstallResult = "connected" | "cancelled" | "error";
 type GitlabInstallResult = "connected" | "cancelled" | "error";
 
 /** The providers whose OAuth callback runs through `oauthCallback`. */
-type OauthCallbackProvider = Extract<InstallProvider, "github" | "slack" | "linear" | "gitlab" | "asana" | "notion">;
+type OauthCallbackProvider = Extract<InstallProvider, "github" | "slack" | "linear" | "gitlab" | "asana" | "notion" | "monday">;
 
 type CallbackResult<P extends OauthCallbackProvider> = P extends "github"
   ? "connected" | "error"
@@ -692,7 +693,9 @@ type CallbackResult<P extends OauthCallbackProvider> = P extends "github"
         ? AsanaInstallResult
         : P extends "notion"
           ? NotionInstallResult
-          : GitlabInstallResult;
+          : P extends "monday"
+            ? MondayInstallResult
+            : GitlabInstallResult;
 
 /** Shared OAuth callback prelude: checks the signed-in user, verifies `state`,
  *  builds the dashboard redirect helper, checks provider settings, handles
@@ -1319,36 +1322,21 @@ export const integrationsRoute = new Hono<AppEnv>()
   // connection is the monday account: approving again (a revoked grant, or
   // someone else in the account) replaces its tokens and makes it active.
   .get("/monday/callback", async (c) => {
-    const uid = c.get("authUser").token?.sub;
-    if (!uid) return c.json({ error: "Unauthorized" }, 401);
-    const deps = c.get("deps");
-    const stateToken = c.req.query("state");
-    const state = readState(stateToken, deps.options.secret, "monday");
-    if (!stateToken || !state || state.uid !== uid) return c.json({ error: "Invalid state" }, 400);
+    const cb = await oauthCallback(c, "monday", {
+      settings: (d) => d.integrations.monday,
+      onRefusedLog: "[integrations] monday.com sent the sign-in back with an error:",
+    });
+    if (cb instanceof Response) return cb;
+    const { deps, state, stateToken, code, settings, back } = cb;
 
-    const back = (result: MondayInstallResult) =>
-      c.redirect(`${deps.options.dashboardOrigin}/projects/${state.projectId}/settings?monday=${result}`, 302);
-
-    const settings = deps.integrations.monday;
-    if (!settings) return back("error");
-    const refused = c.req.query("error");
-    if (refused === "access_denied") return back("cancelled");
-    if (refused) {
-      // Quoted so a line break in it can't forge a log line.
-      console.error("[integrations] monday.com sent the sign-in back with an error:", JSON.stringify(refused.slice(0, 100)));
-      return back("error");
-    }
-    const code = c.req.query("code");
-    if (!code) return back("error");
-    // Still an admin of the Team: a role can change while monday is open.
-    if ((await teamAccess(c, state.teamId, "admin")) instanceof Response) return back("error");
-
+    const store = requireModule(deps.store, "integrations");
+    let row;
     try {
       const { verifier } = await mondayPkce(deps.options.secret, stateToken);
       const tokens = await mondayAppFor(settings, deps.options.publicUrl).exchangeCode(code, verifier);
       const me = await mondayCatalogFor(settings, tokens.accessToken).me();
       const identity = { teamId: state.teamId, provider: "monday" as const, externalId: me.account.id };
-      await requireModule(deps.store, "integrations").saveConnection({
+      row = await store.saveConnection({
         ...identity,
         label: me.account.name,
         auth: "oauth",
@@ -1360,6 +1348,8 @@ export const integrationsRoute = new Hono<AppEnv>()
       console.error("[integrations] monday.com sign-in callback failed:", reason);
       return back("error");
     }
+    // Connected again: an app installed again comes without its old webhooks.
+    runInBackground(c, resyncMondayWebhooks(settings, store, deps.options.publicUrl, row));
     return back("connected");
   })
   // What a monday connection offers the destination pickers: its boards, and
@@ -1774,7 +1764,7 @@ export const integrationsRoute = new Hono<AppEnv>()
     }
     // And monday's, one per destination.
     if (conn.provider === "monday" && deps.integrations.monday && conn.status === "active") {
-      await removeMondayWebhooks(deps.integrations.monday, deps.store, deps.options.publicUrl, conn);
+      await removeMondayWebhooks(deps.integrations.monday, integrations, deps.options.publicUrl, conn);
     }
     await integrations.deleteConnection(conn.id);
     return c.json({ ok: true });

@@ -1153,7 +1153,18 @@ export function renderTicketMonday(
     parts.push(`${mondayList(stepsLabel(c.steps), { shown: c.steps.shown, total: c.steps.shown.length })}${rest}`);
   }
   parts.push(`<p>${c.links.map((l) => a(l.url, l.label)).join(" · ")}</p>`);
-  return { title: titleFor(ticket), body: parts.join("\n") };
+  return { title: mondayClean(titleFor(ticket)), body: mondayClean(parts.join("\n")) };
+}
+
+/** Without control characters other than tab and line breaks, and without
+ *  half an emoji (a lone surrogate, which a cut can leave). */
+function mondayClean(raw: string): string {
+  return (
+    raw
+      // eslint-disable-next-line no-control-regex -- control characters other than tab and line breaks
+      .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "")
+      .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "")
+  );
 }
 
 /** What a report's own words may take of the update, as Asana's description. */
