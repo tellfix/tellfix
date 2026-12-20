@@ -308,8 +308,8 @@ export function createIntegrations(options: IntegrationsOptions = {}, context?: 
           return notionPages(pagesOptions(notion, dest.config, access.token));
         }
         case "monday": {
-          if (!monday) throw new Error("monday.com is not configured");
-          if (!context) throw new Error("monday.com needs the deployment's public URL");
+          if (!monday) throw new Error("Monday.com is not configured");
+          if (!context) throw new Error("Monday.com needs the deployment's public URL");
           // Opened (and refreshed) at send time, as Trello's are.
           const access = await mondayAccess(monday, store, context.publicUrl, conn);
           return mondayItems(itemsOptions(monday, dest.config, access.token));

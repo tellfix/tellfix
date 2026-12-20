@@ -4,7 +4,8 @@
 // tokens), the GraphQL API the integration calls (/v2) and its file upload
 // (/v2/file), board and item pages to look at, board webhooks (checked with
 // monday's challenge when made, events signed with a JWT keyed with the
-// app's signing secret), and a way to revoke the app's access. Changing an
+// app's signing secret), and a way to uninstall the app (its tokens and
+// webhooks go). Changing an
 // item's status on its page sends the event monday would, to its board's
 // webhooks.
 //
@@ -122,9 +123,10 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   if (method === "POST" && p === "/oauth_ms/oauth/token") return token(req, res);
   if (method === "GET" && p === "/apps") return page(res, appsPage());
   if (method === "POST" && p === "/apps/revoke") {
-    // Revoking ends the tokens. The webhooks stay until they are deleted.
+    // Uninstalling the app ends its tokens and takes its webhooks with it.
     access.clear();
     refreshes.clear();
+    hooks.clear();
     return redirect(res, "/apps");
   }
   const boardPage = /^\/boards\/(\d+)$/.exec(p);

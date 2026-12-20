@@ -99,7 +99,7 @@ function errorsOf(body: unknown): MondayError[] {
       if (!isRecord(e)) continue;
       const ext = isRecord(e.extensions) ? e.extensions : {};
       out.push({
-        message: str(e.message) ?? "monday.com answered with an error",
+        message: str(e.message) ?? "Monday.com answered with an error",
         ...(str(ext.code) && { code: str(ext.code) }),
         ...(typeof ext.status_code === "number" && { statusCode: ext.status_code }),
       });
@@ -145,12 +145,12 @@ function statusOfCode(code: string | undefined): number {
 /** monday's own message when it gives one. A revoked or expired token is a 401. */
 export function mondayErrorMessage(status: number, error?: MondayError): string {
   const own = error?.message.trim();
-  if (status === 401) return own && own.length <= 300 ? `monday.com rejected the token (${own})` : "monday.com rejected the token";
+  if (status === 401) return own && own.length <= 300 ? `Monday.com rejected the token (${own})` : "Monday.com rejected the token";
   if (own && own.length <= 300) return own;
   if (status === 403) return "The connected monday.com user can't do this";
   if (status === 404) return "Not found on monday.com";
-  if (status === 429) return "monday.com is rate limiting requests; try again in a minute";
-  return `monday.com answered HTTP ${status}`;
+  if (status === 429) return "Monday.com is rate limiting requests; try again in a minute";
+  return `Monday.com answered HTTP ${status}`;
 }
 
 /** The `{ ok: false }` of a call that threw before monday answered. */

@@ -203,7 +203,7 @@ export async function prepareMondayDestination(
     // The token now speaks for another account (someone else approved the
     // app since): its boards aren't this connection's.
     if (me.account.id !== conn.externalId) {
-      return invalid(`This connection is for another monday.com account than ${me.account.name}. Connect monday.com again.`);
+      return invalid(`This connection is for another Monday.com account than ${me.account.name}. Connect Monday.com again.`);
     }
     let board;
     try {

@@ -54,7 +54,7 @@ export function mondayItems(options: MondayItemsOptions): Destination {
         const failed = failure(res);
         if (failed) return { ok: false, status: failed.status, error: failed.error };
         const id = isRecord(res.data?.create_item) ? idOf(res.data.create_item.id) : undefined;
-        if (!id) return { ok: false, status: res.status, error: "monday.com returned an unexpected item" };
+        if (!id) return { ok: false, status: res.status, error: "Monday.com returned an unexpected item" };
 
         const update = await addUpdate(options, id, rendered.body);
         if (update) {

@@ -586,8 +586,8 @@ async function notionLookup<T>(c: Context<AppEnv>, run: (catalog: NotionCatalog)
 /** How a monday.com sign-in ended, as the dashboard is told in `?monday=`. */
 type MondayInstallResult = "connected" | "cancelled" | "error";
 
-const MONDAY_UNAVAILABLE = "monday.com is not configured on this deployment";
-const MONDAY_REJECTED = "monday.com rejected the connection. Connect monday.com again.";
+const MONDAY_UNAVAILABLE = "Monday.com is not configured on this deployment";
+const MONDAY_REJECTED = "Monday.com rejected the connection. Connect Monday.com again.";
 
 /**
  * One lookup a monday connection the caller administers makes, as a

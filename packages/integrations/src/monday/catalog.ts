@@ -50,7 +50,7 @@ const MAX_PAGES = 20;
 
 export function monday(options: MondayCatalogOptions): MondayCatalog {
   const run = (query: string, variables?: Record<string, unknown>) => mondayData({ query, ...(variables && { variables }), ...options });
-  const unexpected = (what: string) => new MondayApiError(502, `monday.com returned an unexpected ${what}`);
+  const unexpected = (what: string) => new MondayApiError(502, `Monday.com returned an unexpected ${what}`);
   return {
     async me() {
       const data = await run("query { me { id name account { id name slug } } }");

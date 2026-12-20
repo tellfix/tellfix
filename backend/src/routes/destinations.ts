@@ -390,7 +390,7 @@ const ASANA_REJECTED = { error: "Asana rejected the connection. Connect Asana ag
 const ZENDESK_REJECTED = { error: "Zendesk rejected the token. Connect Zendesk again.", code: "needs_reauth" };
 const INTERCOM_REJECTED = { error: "Intercom rejected the token. Connect Intercom again.", code: "needs_reauth" };
 const NOTION_REJECTED = { error: "Notion rejected the connection. Connect Notion again.", code: "needs_reauth" };
-const MONDAY_REJECTED = { error: "monday.com rejected the connection. Connect monday.com again.", code: "needs_reauth" };
+const MONDAY_REJECTED = { error: "Monday.com rejected the connection. Connect Monday.com again.", code: "needs_reauth" };
 
 function rejectedBody(prov: IntegrationProvider) {
   const name = PROVIDER_NAME[prov];
@@ -639,7 +639,7 @@ export const destinationsRoute = new Hono<AppEnv>()
     }
     if (input.provider === "monday") {
       const settings = deps.integrations.monday;
-      if (!settings) return c.json({ error: "monday.com is not configured on this deployment" }, 503);
+      if (!settings) return c.json({ error: "Monday.com is not configured on this deployment" }, 503);
       if (conn.status === "needs_reauth") return c.json(MONDAY_REJECTED, 409);
       const publicUrl = deps.options.publicUrl;
       const prepared = await prepareMondayDestination(settings, integrations, publicUrl, conn, input.config);

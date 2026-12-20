@@ -71,7 +71,7 @@ function callback(cookie: string, params: Record<string, string>) {
   return app.request(`/api/integrations/monday/callback?${new URLSearchParams(params)}`, { headers: { cookie } });
 }
 
-describe("monday.com availability", () => {
+describe("Monday.com availability", () => {
   it("reports monday as available, and a connection without its tokens", async () => {
     const { me, project, cookie } = await setup();
     await makeMondayConnection(me.id);
@@ -257,7 +257,7 @@ describe("refreshing monday.com tokens", () => {
   });
 });
 
-describe("monday.com pickers", () => {
+describe("Monday.com pickers", () => {
   it("lists boards without subitem boards, and a board's groups and status columns with their labels", async () => {
     fakeMonday();
     const { me, headers } = await setup();
@@ -456,7 +456,7 @@ describe("saving a monday.com destination", () => {
     expect(await stored.destinations()).toEqual([]);
   });
 
-  it("422s when the token now speaks for another monday.com account than the connection's", async () => {
+  it("422s when the token now speaks for another Monday.com account than the connection's", async () => {
     fakeMonday();
     const { me, project, headers } = await setup();
     const conn = await makeMondayConnection(me.id, {}, "1234");
@@ -684,7 +684,7 @@ describe("Tellfix to monday.com", () => {
   });
 });
 
-describe("monday.com to Tellfix", () => {
+describe("Monday.com to Tellfix", () => {
   it("echoes the challenge only for one of its connections", async () => {
     const { url, project } = await filed();
     const res = await sendMondayEvent(url, { challenge: "abc123" }, null);
