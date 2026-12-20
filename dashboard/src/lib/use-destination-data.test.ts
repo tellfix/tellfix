@@ -4,7 +4,7 @@ import type { IntegrationsState, ProjectDestination } from "@tellfix/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { api, AuthRedirectError } from "./api";
-import { useDestinationData } from "./use-destination-data";
+import { DestinationDataProvider, useDestinationData } from "./use-destination-data";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -181,5 +181,64 @@ describe("useDestinationData", () => {
     });
     expect(hook.current().error).toBeNull();
     expect(hook.current().data).toBeNull();
+  });
+
+  it("shares fetched data and reload across nested consumers via DestinationDataProvider with zero duplicate requests", async () => {
+    const firstState = makeState("shared-first");
+    const secondState = makeState("shared-second");
+    const getIntegrations = vi
+      .spyOn(api, "getIntegrations")
+      .mockResolvedValueOnce(firstState)
+      .mockResolvedValueOnce(secondState);
+    const listDestinations = vi.spyOn(api, "listDestinations").mockResolvedValue([]);
+
+    let childA!: ReturnType<typeof useDestinationData>;
+    let childB!: ReturnType<typeof useDestinationData>;
+    const onChildA = (v: ReturnType<typeof useDestinationData>) => {
+      childA = v;
+    };
+    const onChildB = (v: ReturnType<typeof useDestinationData>) => {
+      childB = v;
+    };
+
+    function SharedTree({
+      onA,
+      onB,
+    }: {
+      onA: (v: ReturnType<typeof useDestinationData>) => void;
+      onB: (v: ReturnType<typeof useDestinationData>) => void;
+    }) {
+      const shared = useDestinationData("team-1", "proj-1");
+      return createElement(
+        DestinationDataProvider,
+        { teamId: "team-1", projectId: "proj-1", value: shared },
+        createElement(DataHarness, { teamId: "team-1", projectId: "proj-1", onValue: onA }),
+        createElement(DataHarness, { teamId: "team-1", projectId: "proj-1", onValue: onB }),
+      );
+    }
+
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    act(() => root.render(createElement(SharedTree, { onA: onChildA, onB: onChildB })));
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(getIntegrations).toHaveBeenCalledTimes(1);
+    expect(listDestinations).toHaveBeenCalledTimes(1);
+    expect(childA.data?.state).toEqual(firstState);
+    expect(childB.data?.state).toEqual(firstState);
+
+    await act(async () => {
+      childA.reload();
+      await Promise.resolve();
+    });
+
+    expect(getIntegrations).toHaveBeenCalledTimes(2);
+    expect(listDestinations).toHaveBeenCalledTimes(2);
+    expect(childA.data?.state).toEqual(secondState);
+    expect(childB.data?.state).toEqual(secondState);
   });
 });

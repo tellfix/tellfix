@@ -26,7 +26,7 @@ test("a report becomes a ClickUp task, and its status syncs both ways", async ({
 
   await test.step("cancel on ClickUp's screen", async () => {
     await page.goto(`/projects/${projectId}/settings?tab=destinations`);
-    await card.getByRole("button", { name: "Configure" }).click();
+    await page.getByRole("button", { name: "ClickUp", exact: true }).click();
     await grace.say("starts connecting ClickUp, then cancels on ClickUp's screen");
     await card.getByRole("button", { name: "Connect ClickUp" }).click();
     await expect(page.getByRole("heading", { name: "Tellfix wants to access your ClickUp account" })).toBeVisible();
@@ -132,7 +132,6 @@ test("a report becomes a ClickUp task, and its status syncs both ways", async ({
     await sendReport(request, page, { projectKey, text: "Totals are rounded wrong", site: "hooli" });
     await expect(async () => {
       await page.goto(`/projects/${projectId}/settings?tab=destinations`);
-      await card.getByRole("button", { name: "Configure" }).click();
       await expect(card.getByText("Needs reconnecting")).toBeVisible({ timeout: 2000 });
     }).toPass({ timeout: 15_000 });
 

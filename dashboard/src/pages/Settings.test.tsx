@@ -10,12 +10,7 @@ import type {
   ProjectDestination,
 } from "@tellfix/shared";
 
-import {
-  DESTINATION_PROVIDERS,
-  destinationSummary,
-  oauthCallbackProvider,
-  withoutOauthParams,
-} from "../lib/destinations";
+import { destinationSummary, oauthCallbackProvider, withoutOauthParams } from "../lib/destinations";
 import { api } from "../lib/api";
 import { EVERY_MODULE, ModulesContext } from "../lib/modules";
 import type { ProjectOutletContext } from "../lib/useProject";
@@ -690,7 +685,7 @@ describe("Settings page", () => {
     expect(setProject).toHaveBeenCalledWith(renamed);
   });
 
-  it("fetches destinations once and lets admins expand one provider at a time", async () => {
+  it("fetches destinations once, renders active cards above Add destination picker, and opens picked providers with zero duplicate requests", async () => {
     const connections: IntegrationConnection[] = [
       {
         id: "c-gh",
@@ -719,42 +714,37 @@ describe("Settings page", () => {
       { owner: "acme", name: "web-app", fullName: "acme/web-app", private: false },
     ]);
 
-    const { host } = mountSettings({ initialEntry: "/projects/p1/settings?tab=destinations" });
+    const { host, click } = mountSettings({ initialEntry: "/projects/p1/settings?tab=destinations" });
     await flush();
 
+    // Shared fetch runs once; active GitHub card renders directly without duplicating fetches.
     expect(getIntegrations).toHaveBeenCalledTimes(1);
     expect(listDestinations).toHaveBeenCalledTimes(1);
-    expect(host.textContent).toContain("acme/web-app · Sending");
-    expect(host.textContent).toContain("Not configured");
-
-    // Expand GitHub
-    const configureButtons = [...host.querySelectorAll("button")].filter((b) => b.textContent?.trim() === "Configure");
-    expect(configureButtons.length).toBe(DESTINATION_PROVIDERS.length);
-    await act(async () => {
-      configureButtons[0]?.click();
-    });
-    await flush();
-
-    expect([...host.querySelectorAll("button")].filter((b) => b.textContent?.trim() === "Hide")).toHaveLength(1);
     expect(host.textContent).toContain("Repository");
+    expect(host.textContent).toContain("Add destination");
+    // Unconfigured providers that are unavailable on this deployment (8 of 20 in makeIntegrationsState)
+    // stay out of the card stack and picker, summarized in the quiet footer note.
+    expect(host.textContent).toContain("8 other providers are not set up on this deployment.");
+    // GitHub is already active, so it is not listed in the Add destination picker.
+    expect([...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "GitHub")).toBeUndefined();
 
-    // Expand Slack collapses GitHub so only one is expanded at a time
-    const slackRow = [...host.querySelectorAll("div.rounded-xl")].find((el) => el.textContent?.includes("Slack"));
-    const slackConfigure = [...(slackRow?.querySelectorAll("button") ?? [])].find(
-      (b) => b.textContent?.trim() === "Configure",
-    );
-    await act(async () => {
-      slackConfigure?.click();
-    });
+    // Opening Slack and Microsoft Teams from the picker mounts their cards inline with zero extra fetches.
+    await click("Slack");
     await flush();
-
-    expect([...host.querySelectorAll("button")].filter((b) => b.textContent?.trim() === "Hide")).toHaveLength(1);
     expect(host.textContent).toContain("Connect Slack");
+    expect(getIntegrations).toHaveBeenCalledTimes(1);
+    expect(listDestinations).toHaveBeenCalledTimes(1);
+
+    await click("Microsoft Teams");
+    await flush();
+    expect(host.textContent).toContain("Add Microsoft Teams");
+    expect(getIntegrations).toHaveBeenCalledTimes(1);
+    expect(listDestinations).toHaveBeenCalledTimes(1);
   });
 
-  it("auto-selects Destinations and expands the matching provider on OAuth callback and keeps it open after URL cleanup", async () => {
-    vi.spyOn(api, "getIntegrations").mockResolvedValue(makeIntegrationsState());
-    vi.spyOn(api, "listDestinations").mockResolvedValue([]);
+  it("auto-selects Destinations and opens the matching provider card on OAuth callback and keeps it open after URL cleanup", async () => {
+    const getIntegrations = vi.spyOn(api, "getIntegrations").mockResolvedValue(makeIntegrationsState());
+    const listDestinations = vi.spyOn(api, "listDestinations").mockResolvedValue([]);
 
     const { host, button, click, search } = mountSettings({
       initialEntry: "/projects/p1/settings?github=connected",
@@ -764,12 +754,12 @@ describe("Settings page", () => {
     expect(button("Destinations").getAttribute("aria-current")).toBe("page");
     expect(host.textContent).toContain("GitHub connected. Pick a repository below.");
     expect(search()).toBe("?tab=destinations");
-    expect([...host.querySelectorAll("button")].filter((b) => b.textContent?.trim() === "Hide")).toHaveLength(1);
+    expect(getIntegrations).toHaveBeenCalledTimes(1);
+    expect(listDestinations).toHaveBeenCalledTimes(1);
 
     // Clicking the tab already open keeps the form and its notice.
     await click("Destinations");
     expect(host.textContent).toContain("GitHub connected. Pick a repository below.");
-    expect([...host.querySelectorAll("button")].filter((b) => b.textContent?.trim() === "Hide")).toHaveLength(1);
   });
 
   it("leaves Destinations for another tab even when no card cleared the OAuth param", async () => {
@@ -789,43 +779,52 @@ describe("Settings page", () => {
     expect(headings()).toContain("Project key");
   });
 
-  it("offers Try again when destinations fail to load, and keeps the rows when a later reload fails", async () => {
+  it("offers Try again when destinations fail to load, and keeps cards visible when a later reload fails", async () => {
+    const conn: IntegrationConnection = {
+      id: "c-wh",
+      provider: "webhook",
+      externalId: "1",
+      label: "hooks.zapier.com",
+      auth: "secret",
+      status: "active",
+      createdAt: "2026-01-01T00:00:00.000Z",
+    };
+    const dest: ProjectDestination = {
+      id: "d-wh",
+      projectId: "p1",
+      connectionId: "c-wh",
+      provider: "webhook",
+      config: {},
+      enabled: true,
+      createdAt: "2026-01-01T00:00:00.000Z",
+    };
     const getIntegrations = vi
       .spyOn(api, "getIntegrations")
       .mockRejectedValueOnce(new Error("Network down"))
-      .mockResolvedValue(makeIntegrationsState());
-    vi.spyOn(api, "listDestinations").mockResolvedValue([]);
+      .mockResolvedValue(makeIntegrationsState([conn]));
+    vi.spyOn(api, "listDestinations").mockResolvedValue([dest]);
+    vi.spyOn(api, "deleteConnection").mockResolvedValue({ ok: true });
 
     const { host, click } = mountSettings({ initialEntry: "/projects/p1/settings?tab=destinations" });
     await flush();
     expect(host.textContent).toContain("Network down");
-    expect(host.textContent).not.toContain("Configure");
+    expect(host.textContent).not.toContain("Add destination");
 
     await click("Try again");
     await flush();
     expect(host.textContent).not.toContain("Network down");
-    expect([...host.querySelectorAll("button")].filter((b) => b.textContent?.trim() === "Configure")).toHaveLength(
-      DESTINATION_PROVIDERS.length,
-    );
+    expect(host.textContent).toContain("hooks.zapier.com");
+    expect(host.textContent).toContain("Add destination");
 
-    // Open Webhook, then Hide: the reload after it fails.
-    const webhookRow = [...host.querySelectorAll("div.rounded-xl")].find((el) => el.textContent?.startsWith("Webhook"));
-    const webhookConfigure = [...(webhookRow?.querySelectorAll("button") ?? [])].find(
-      (b) => b.textContent?.trim() === "Configure",
-    );
-    await act(async () => {
-      webhookConfigure?.click();
-    });
-    await flush();
+    // Removing the webhook triggers a shared reload; if that reload fails, existing UI stays visible with Try again.
     getIntegrations.mockRejectedValueOnce(new Error("Reload failed"));
-    await click("Hide");
+    await click("Remove");
+    await click("Remove webhook");
     await flush();
 
     expect(host.textContent).toContain("Reload failed");
     expect(host.querySelector('[role="alert"] button')?.textContent).toBe("Try again");
-    expect([...host.querySelectorAll("button")].filter((b) => b.textContent?.trim() === "Configure")).toHaveLength(
-      DESTINATION_PROVIDERS.length,
-    );
+    expect(host.textContent).toContain("Add destination");
   });
 
   it("renders read-only summaries on General, Destinations, and Tools for non-admin members without exposing secrets", async () => {
