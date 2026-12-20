@@ -1457,4 +1457,21 @@ describe("Reports", () => {
     const searched = await mountReports(issues, null, "/projects/all?hide=p1&q=save");
     expect(rendered(searched.host)).toEqual(["b1"]);
   });
+
+  it("exposes screen-reader status and priority text inside report rows and a named filter group", async () => {
+    const issues = [makeIssue(1, { id: "a1", status: "new", priority: "urgent", text: "Payment error" })];
+    const { host } = await mountReports(issues, makeProject(), "/projects/p1");
+
+    const rowLink = host.querySelector<HTMLAnchorElement>("a[data-row]");
+    expect(rowLink).not.toBeNull();
+    expect(rowLink?.querySelectorAll("button").length).toBe(0);
+    const srTexts = [...(rowLink?.querySelectorAll(".sr-only") ?? [])].map((el) => el.textContent);
+    expect(srTexts).toContain("Status: New");
+    expect(srTexts).toContain("Urgent priority");
+
+    const filterGroup = host.querySelector('[role="group"][aria-label="Filter reports by status"]');
+    expect(filterGroup).not.toBeNull();
+    const pressed = [...(filterGroup?.querySelectorAll<HTMLButtonElement>("button[aria-pressed]") ?? [])];
+    expect(pressed.some((b) => b.getAttribute("aria-pressed") === "true")).toBe(true);
+  });
 });

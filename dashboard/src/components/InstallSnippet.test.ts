@@ -56,4 +56,55 @@ describe("InstallSnippet", () => {
     expect(codes).toContain(EARLY_SNIPPET_HASH);
     expect(details?.textContent).toContain("script-src");
   });
+
+  it("links tabs to tabpanels with ARIA attributes, roving tabIndex, and arrow/Home/End navigation", async () => {
+    const host = mount("p-1");
+    const tablist = host.querySelector('[role="tablist"]');
+    expect(tablist?.getAttribute("aria-label")).toBe("Choose an install channel");
+
+    const tabs = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+    expect(tabs.length).toBe(4);
+    const [htmlTab, cliTab, shopifyTab, gtmTab] = tabs;
+    if (!htmlTab || !cliTab || !shopifyTab || !gtmTab) throw new Error("Expected 4 tabs");
+
+    // Active tab has aria-selected="true" and aria-controls matches active tabpanel id
+    expect(htmlTab.getAttribute("aria-selected")).toBe("true");
+
+    const activePanel = host.querySelector<HTMLElement>('[role="tabpanel"][data-state="active"]');
+    expect(activePanel).not.toBeNull();
+    expect(htmlTab.getAttribute("aria-controls")).toBe(activePanel?.id);
+    expect(activePanel?.getAttribute("aria-labelledby")).toBe(htmlTab.id);
+
+    const press = async (target: HTMLElement, key: string) => {
+      await act(async () => {
+        target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+        await new Promise((r) => setTimeout(r, 0));
+      });
+    };
+
+    await act(async () => {
+      htmlTab.focus();
+      await Promise.resolve();
+    });
+    expect(htmlTab.tabIndex).toBe(0);
+    expect(cliTab.tabIndex).toBe(-1);
+
+    await press(htmlTab, "ArrowRight");
+    expect(document.activeElement).toBe(cliTab);
+    expect(cliTab.getAttribute("aria-selected")).toBe("true");
+    expect(cliTab.tabIndex).toBe(0);
+    expect(htmlTab.tabIndex).toBe(-1);
+
+    await press(cliTab, "End");
+    expect(document.activeElement).toBe(gtmTab);
+    expect(gtmTab.getAttribute("aria-selected")).toBe("true");
+
+    await press(gtmTab, "ArrowLeft");
+    expect(document.activeElement).toBe(shopifyTab);
+    expect(shopifyTab.getAttribute("aria-selected")).toBe("true");
+
+    await press(shopifyTab, "Home");
+    expect(document.activeElement).toBe(htmlTab);
+    expect(htmlTab.getAttribute("aria-selected")).toBe("true");
+  });
 });

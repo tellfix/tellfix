@@ -4,8 +4,8 @@ import { useState, type ReactNode } from "react";
 import { track } from "../lib/analytics";
 import { API_URL } from "../lib/authConfig";
 import { EARLY_SNIPPET_HASH, EARLY_TAG, installTabs, type InstallPlatform } from "../lib/snippet";
-import { cn } from "../lib/utils";
 import { CopyButton } from "./CopyButton";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
 
 /** The install code, presented as a small code editor pane with a copy
  *  action. With more than the web to choose from, it asks where Tellfix goes
@@ -18,30 +18,47 @@ export function InstallSnippet({ projectKey, projectId }: { projectKey: string; 
   const [picked, setPicked] = useState<InstallPlatform>("web");
   const tab = tabs.find((t) => t.platform === picked) ?? tabs[0];
   if (!tab) return null;
+
+  if (tabs.length <= 1) {
+    return (
+      <div>
+        <InstallPanel tab={tab} projectKey={projectKey} endpoint={endpoint} projectId={projectId} />
+      </div>
+    );
+  }
+
+  return (
+    <Tabs value={tab.platform} onValueChange={(value) => setPicked(value as InstallPlatform)}>
+      <TabsList aria-label="Choose an install channel" className="mb-2">
+        {tabs.map((t) => (
+          <TabsTrigger key={t.platform} value={t.platform}>
+            {t.label}
+          </TabsTrigger>
+        ))}
+      </TabsList>
+      {tabs.map((t) => (
+        <TabsContent key={t.platform} value={t.platform}>
+          <InstallPanel tab={t} projectKey={projectKey} endpoint={endpoint} projectId={projectId} />
+        </TabsContent>
+      ))}
+    </Tabs>
+  );
+}
+
+function InstallPanel({
+  tab,
+  projectKey,
+  endpoint,
+  projectId,
+}: {
+  tab: ReturnType<typeof installTabs>[number];
+  projectKey: string;
+  endpoint: string;
+  projectId?: string;
+}) {
   const code = tab.code(projectKey, endpoint, projectId);
   return (
-    <div>
-      {tabs.length > 1 && (
-        <div role="tablist" aria-label="Choose an install channel" className="mb-2 flex flex-wrap gap-1.5">
-          {tabs.map((t) => (
-            <button
-              key={t.platform}
-              type="button"
-              role="tab"
-              aria-selected={t.platform === tab.platform}
-              onClick={() => setPicked(t.platform)}
-              className={cn(
-                "h-7 rounded-md px-2.5 text-xs",
-                t.platform === tab.platform
-                  ? "bg-interactive-hover font-bold text-emphasis"
-                  : "text-muted hover:bg-interactive-hover hover:text-default",
-              )}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
-      )}
+    <>
       <CodePane file={tab.file} code={code}>
         <CopyButton
           text={code}
@@ -72,7 +89,7 @@ export function InstallSnippet({ projectKey, projectId }: { projectKey: string; 
           </div>
         </details>
       )}
-    </div>
+    </>
   );
 }
 

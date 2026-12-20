@@ -143,7 +143,7 @@ function mount(node: React.ReactNode) {
 describe("dashboard shortcut mode controls", () => {
   it("changes and persists shortcut mode from UserMenu", async () => {
     const host = mount(createElement(MemoryRouter, null, createElement(UserMenu)));
-    const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="Account menu"]');
+    const trigger = host.querySelector<HTMLButtonElement>('button[data-slot="dropdown-menu-trigger"]');
     expect(trigger).toBeTruthy();
 
     await act(async () => {
