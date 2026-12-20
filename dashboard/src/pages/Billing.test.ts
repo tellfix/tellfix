@@ -488,6 +488,8 @@ describe("Billing page", () => {
     });
     const host = await renderBilling();
     expect(host.querySelector("h1")?.textContent).toBe("Choose your plan");
+    expect(hasWordmarkLink(host)).toBe(true);
+    expect(hasProjectsLink(host)).toBe(true);
     expect(host.textContent).toContain("You have 1 day left in your free trial.");
     expect(Array.from(host.querySelectorAll("button")).map((b) => b.textContent)).toEqual(
       expect.arrayContaining(["Back to your projects", "Choose Starter", "Choose Team", "Choose Agency"]),
@@ -510,6 +512,8 @@ describe("Billing page", () => {
     });
     const host = await renderBilling();
     expect(host.querySelector("h1")?.textContent).toBe("Your 14-day free trial has ended");
+    expect(hasWordmarkLink(host)).toBe(false);
+    expect(hasProjectsLink(host)).toBe(false);
     expect(host.textContent).toContain("incoming widget reports are still being saved");
   });
 
