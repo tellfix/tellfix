@@ -230,13 +230,14 @@ export function App({
 
   const startMarkup = useCallback(() => {
     if (dispatch({ type: "mark" })) {
+      setConfirmingDiscard(false);
       setMarks([]);
       draft.captureScreenshot();
     }
   }, [draft, dispatch]);
 
   const editMarkup = useCallback(() => {
-    dispatch({ type: "mark" });
+    if (dispatch({ type: "mark" })) setConfirmingDiscard(false);
   }, [dispatch]);
 
   const cancelEditMarkup = useCallback(() => {
@@ -497,7 +498,9 @@ export function App({
   }, []);
 
   const confirmDiscard = useCallback(() => {
-    clearStoredDraft(draftScope);
+    // Comments and recorder failures before the form opens own no saved draft.
+    const current = flowRef.current;
+    if (!current.comment && formMounted(current)) clearStoredDraft(draftScope);
     reset();
   }, [draftScope, reset]);
 

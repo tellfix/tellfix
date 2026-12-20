@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { optInChoice, shortcutModePreference, tellfixTransport, type Report, type Transport } from "@tellfix/core";
 import { TellfixProvider } from "@tellfix/react";
+import { loadStoredDraft, saveStoredDraft } from "./lib/draft-storage.ts";
 import { TellfixWidget } from "./widget.tsx";
 import { useTellfixWidget } from "./use-tellfix-widget.ts";
 import { TELLFIX_HOST_ID, isTellfixEvent } from "./lib/shadow-host.ts";
@@ -1054,6 +1055,7 @@ describe("TellfixWidget flow", () => {
         </TellfixProvider>,
       );
     });
+    saveStoredDraft("default", { kind: "feature", text: "Export CSV" });
     act(() => hostClick("Record it"));
     await uiReady();
     await settle();
@@ -1062,6 +1064,7 @@ describe("TellfixWidget flow", () => {
     expect(findButton("Try again")).toBeUndefined();
     act(() => findButton("Dismiss")?.click());
     expect(hostSees()).toBe("closed");
+    expect(loadStoredDraft("default", "feature")?.text).toBe("Export CSV");
   });
 });
 
@@ -1205,8 +1208,11 @@ describe("TellfixWidget keyboard focus and Escape layering", () => {
     const textarea = must(shadow()?.querySelector<HTMLTextAreaElement>("textarea"), "textarea");
     expect(shadow()?.activeElement).toBe(textarea);
     act(() => typeInto(textarea, "Keyboard shortcuts"));
+    pressKey(textarea, "Escape");
+    expect(findButton("Keep editing")).toBeDefined();
 
     act(() => findButton("Add a screenshot")?.click());
+    expect(findButton("Keep editing")).toBeUndefined();
     expect(findButton("Next")).toBeDefined();
     // Hidden FeatureComposer textarea is not focused while marking.
     expect(shadow()?.activeElement).not.toBe(textarea);
@@ -1432,11 +1438,14 @@ describe("TellfixWidget keyboard focus and Escape layering", () => {
       const textarea = shadow()?.querySelector<HTMLTextAreaElement>("textarea");
       expect(textarea).not.toBeNull();
       act(() => typeInto(textarea!, "Header overlaps logo"));
+      pressKey(textarea, "Escape");
+      expect(findButton("Keep editing")).toBeDefined();
 
       // Edit markup button appears on screenshot preview
       const editBtn = findButton("Edit markup");
       expect(editBtn).toBeTruthy();
       act(() => editBtn!.click());
+      expect(findButton("Keep editing")).toBeUndefined();
 
       // Back in MarkupOverlay; cancelling returns to Composer with text intact
       expect(buttons()).toContain("Next");

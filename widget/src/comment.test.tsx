@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Report, Transport } from "@tellfix/core";
 import { TellfixProvider } from "@tellfix/react";
+import { loadStoredDraft, saveStoredDraft } from "./lib/draft-storage.ts";
 import { TellfixWidget } from "./widget.tsx";
 import { useTellfixWidget } from "./use-tellfix-widget.ts";
 import { CommentPins } from "./components/CommentPins.tsx";
@@ -140,6 +141,27 @@ async function startCommenting() {
 }
 
 describe("comment mode", () => {
+  it("keeps a saved feature draft when discarding a failed comment", async () => {
+    const send = vi.spyOn(transport, "send").mockRejectedValueOnce(new Error("offline"));
+    saveStoredDraft("default", { kind: "feature", text: "Export CSV" });
+    try {
+      await startCommenting();
+      act(() => page.querySelector<HTMLButtonElement>("#buy")?.click());
+      await settle();
+      act(() => typeInto(inWidget("textarea") as HTMLTextAreaElement, "Typo"));
+      act(() => findButton("Send comment")?.click());
+      await settle();
+      act(() => findButton("Dismiss")?.click());
+      expect(findButton("Discard")).toBeDefined();
+      act(() => findButton("Discard")?.click());
+      expect(container.querySelector("output")?.textContent).toBe("closed");
+      expect(loadStoredDraft("default", "feature")?.text).toBe("Export CSV");
+    } finally {
+      send.mockRestore();
+      sessionStorage.clear();
+    }
+  });
+
   it("comments on a clicked element, sends it for an agent, and pins it to the element", async () => {
     await startCommenting();
     // not a dialog: the user is working in the page
