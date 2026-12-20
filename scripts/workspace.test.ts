@@ -663,6 +663,15 @@ describe("typecheck", () => {
   });
 });
 
+describe("Self-hosted support links", () => {
+  it("hides hosted support by default and accepts a Compose override before the dashboard build", () => {
+    const build = read("Dockerfile").split('RUN pnpm --filter "@tellfix/backend..."')[0];
+    expect(build).toMatch(/^ARG VITE_SUPPORT_URL=$/m);
+    const args = read("compose.yaml").split("x-build: &build")[1]?.split("\n\n")[0];
+    expect(args).toContain("    - VITE_SUPPORT_URL");
+  });
+});
+
 describe("Node version parity", () => {
   it("keeps Dockerfile, CI setup action, and @types/node on the same Node major version", () => {
     const dockerfileMajors = [...read("Dockerfile").matchAll(/^FROM\s+(?:--\S+\s+)*node:(\d+)\b/gm)].map((m) => m[1]);

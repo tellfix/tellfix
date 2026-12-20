@@ -147,7 +147,7 @@ export function RouteErrorFallback({ variant = "page" }: { variant?: "page" | "s
               Reload page
             </Button>
           </div>
-          <ErrorRecoveryLinks useRouterLink />
+          <ErrorRecoveryLinks />
         </div>
       </div>
     );
