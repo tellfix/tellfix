@@ -1,5 +1,6 @@
 import type { Deps } from "./deps.ts";
 import { refreshJiraWebhooks } from "./integrations/jira.ts";
+import { pollTrelloPrivacy } from "./integrations/trello-privacy.ts";
 
 // Integration upkeep no request starts, run once a day by each host's
 // scheduler: the Worker's daily Cron Trigger (wrangler.jsonc, src/worker.ts),
@@ -19,5 +20,11 @@ export async function runDailyJobs(deps: Deps): Promise<void> {
     }
   } catch (err) {
     console.error("[jobs] the daily run failed:", err);
+  }
+  try {
+    await pollTrelloPrivacy(deps);
+  } catch {
+    // Trello's privacy API requires the secret in the URL. Never log a fetch error.
+    console.error("[jobs] Trello privacy check failed. Check the Power-Up ID and Trello Auth secret.");
   }
 }
