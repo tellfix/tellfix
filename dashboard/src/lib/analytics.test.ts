@@ -5,27 +5,36 @@ import {
   analyticsConfig,
   DEFAULT_POSTHOG_HOST,
   identify,
-  posthogOptions,
+  initAnalytics,
   redactPath,
   redactUrl,
   resetAnalytics,
   scrubEvent,
-  setAnalyticsClientForTest,
   track,
+  trackPageview,
 } from "./analytics.ts";
 
-function fakeClient(distinctId = "anon") {
-  return {
-    capture: vi.fn(),
-    identify: vi.fn(),
-    reset: vi.fn(),
-    get_distinct_id: vi.fn(() => distinctId),
-  };
+const TEST_CONFIG = { key: "phc_test", host: "https://ph.example.com" };
+
+interface CapturePayload {
+  api_key: string;
+  event: string;
+  distinct_id: string;
+  properties: Record<string, unknown>;
+  timestamp: string;
 }
 
-const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+function parseFetchBody(fetchMock: ReturnType<typeof vi.fn>, callIndex = 0): CapturePayload {
+  const init = fetchMock.mock.calls[callIndex]?.[1] as RequestInit | undefined;
+  return JSON.parse(String(init?.body)) as CapturePayload;
+}
 
-afterEach(() => setAnalyticsClientForTest(null));
+afterEach(() => {
+  initAnalytics(null);
+  localStorage.clear();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 describe("analyticsConfig", () => {
   it("is off without a key, so dev, tests and self-hosted builds send nothing", () => {
@@ -107,26 +116,6 @@ describe("scrubEvent", () => {
   });
 });
 
-describe("posthogOptions", () => {
-  it("turns off everything that could see a report on screen", () => {
-    const options = posthogOptions(DEFAULT_POSTHOG_HOST);
-    expect(options).toMatchObject({
-      api_host: DEFAULT_POSTHOG_HOST,
-      person_profiles: "identified_only",
-      autocapture: false,
-      capture_pageview: false,
-      capture_heatmaps: false,
-      capture_exceptions: false,
-      disable_session_recording: true,
-      disable_surveys: true,
-      advanced_disable_flags: true,
-      disable_external_dependency_loading: true,
-      save_referrer: false,
-    });
-    expect(options.before_send).toBeTypeOf("function");
-  });
-});
-
 describe("accountIdFrom", () => {
   it("reads the token subject from /api/me", () => {
     expect(accountIdFrom({ token: { sub: "acct_1" }, modules: [] })).toBe("acct_1");
@@ -139,41 +128,201 @@ describe("accountIdFrom", () => {
   });
 });
 
-describe("the client calls", () => {
-  it("do nothing when analytics is off", async () => {
+describe("HTTP capture client", () => {
+  it("does nothing when analytics is off", async () => {
+    const fetchMock = vi.fn(() => Promise.resolve(new Response(null, { status: 200 })));
+    vi.stubGlobal("fetch", fetchMock);
+
     track("project_created", { first: true });
+    trackPageview();
     identify("acct_1");
     await expect(resetAnalytics()).resolves.toBeUndefined();
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("capture events, by beacon when the page is leaving", async () => {
-    const client = fakeClient();
-    setAnalyticsClientForTest(client);
+  it("posts scrubbed /capture/ payloads with $process_person_profile: false for anonymous events", () => {
+    const fetchMock = vi.fn(() => Promise.resolve(new Response(null, { status: 200 })));
+    vi.stubGlobal("fetch", fetchMock);
+    window.history.replaceState({}, "", "/projects/p_123/issues/i_9?secret=1");
+    vi.spyOn(document, "referrer", "get").mockReturnValue("https://mail.example.com/inbox?token=secret");
 
+    initAnalytics(TEST_CONFIG);
+    trackPageview();
     track("project_created", { first: true });
-    track("checkout_started", { plan: "pro" }, { leaving: true });
-    await flush();
 
-    expect(client.capture).toHaveBeenNthCalledWith(1, "project_created", { first: true }, undefined);
-    expect(client.capture).toHaveBeenNthCalledWith(
-      2,
-      "checkout_started",
-      { plan: "pro" },
-      { send_instantly: true, transport: "sendBeacon" },
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      "https://ph.example.com/capture/",
+      expect.objectContaining({
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+
+    const pageview = parseFetchBody(fetchMock, 0);
+    expect(pageview.api_key).toBe("phc_test");
+    expect(pageview.event).toBe("$pageview");
+    expect(pageview.distinct_id).toBeTruthy();
+    expect(Number.isNaN(Date.parse(pageview.timestamp))).toBe(false);
+    expect(pageview.properties).toEqual({
+      $current_url: `${window.location.origin}/projects/:id/issues/:id`,
+      $pathname: "/projects/:id/issues/:id",
+      $host: window.location.host,
+      $referring_domain: "mail.example.com",
+      $process_person_profile: false,
+    });
+    expect(pageview.properties).not.toHaveProperty("title");
+    expect(pageview.properties).not.toHaveProperty("$referrer");
+    expect(pageview.properties).not.toHaveProperty("$initial_person_info");
+
+    const custom = parseFetchBody(fetchMock, 1);
+    expect(custom.event).toBe("project_created");
+    expect(custom.distinct_id).toBe(pageview.distinct_id);
+    expect(custom.properties).toMatchObject({
+      first: true,
+      $process_person_profile: false,
+    });
+  });
+
+  it("sends $identify with $anon_distinct_id once per Account and drops $process_person_profile after", () => {
+    const fetchMock = vi.fn(() => Promise.resolve(new Response(null, { status: 200 })));
+    vi.stubGlobal("fetch", fetchMock);
+
+    initAnalytics(TEST_CONFIG);
+    trackPageview();
+    const anonId = parseFetchBody(fetchMock, 0).distinct_id;
+
+    identify("acct_1");
+    identify("acct_1");
+    track("install_snippet_copied", { platform: "web" });
+
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+
+    const identifyPayload = parseFetchBody(fetchMock, 1);
+    expect(identifyPayload.event).toBe("$identify");
+    expect(identifyPayload.distinct_id).toBe("acct_1");
+    expect(identifyPayload.properties.$anon_distinct_id).toBe(anonId);
+    expect(identifyPayload.properties).not.toHaveProperty("$process_person_profile");
+
+    const postIdentifyEvent = parseFetchBody(fetchMock, 2);
+    expect(postIdentifyEvent.event).toBe("install_snippet_copied");
+    expect(postIdentifyEvent.distinct_id).toBe("acct_1");
+    expect(postIdentifyEvent.properties).not.toHaveProperty("$process_person_profile");
+
+    // Switching accounts without reset does not alias the previous account as anonymous.
+    identify("acct_2");
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    const secondIdentify = parseFetchBody(fetchMock, 3);
+    expect(secondIdentify.event).toBe("$identify");
+    expect(secondIdentify.distinct_id).toBe("acct_2");
+    expect(secondIdentify.properties).not.toHaveProperty("$anon_distinct_id");
+  });
+
+  it("rotates to a fresh anonymous distinct_id on resetAnalytics()", async () => {
+    const fetchMock = vi.fn(() => Promise.resolve(new Response(null, { status: 200 })));
+    vi.stubGlobal("fetch", fetchMock);
+
+    initAnalytics(TEST_CONFIG);
+    trackPageview();
+    const firstAnonId = parseFetchBody(fetchMock, 0).distinct_id;
+
+    identify("acct_1");
+    await resetAnalytics();
+    trackPageview();
+
+    const afterReset = parseFetchBody(fetchMock, 2);
+    expect(afterReset.distinct_id).not.toBe("acct_1");
+    expect(afterReset.distinct_id).not.toBe(firstAnonId);
+    expect(afterReset.properties.$process_person_profile).toBe(false);
+  });
+
+  it("uses navigator.sendBeacon with a text/plain Blob on { leaving: true }", async () => {
+    const fetchMock = vi.fn(() => Promise.resolve(new Response(null, { status: 200 })));
+    const beaconMock = vi.fn<(url: string, data?: BodyInit | null) => boolean>(() => true);
+    vi.stubGlobal("fetch", fetchMock);
+    Object.defineProperty(navigator, "sendBeacon", {
+      value: beaconMock,
+      configurable: true,
+      writable: true,
+    });
+
+    initAnalytics(TEST_CONFIG);
+    track("checkout_started", { plan: "pro" }, { leaving: true });
+
+    expect(beaconMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    const [url, body] = beaconMock.mock.calls[0]!;
+    expect(url).toBe("https://ph.example.com/capture/");
+    expect(body).toBeInstanceOf(Blob);
+    const blob = body as Blob;
+    expect(blob.type).toBe("text/plain");
+    const text = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => reject(reader.error ?? new Error("FileReader failed"));
+      reader.readAsText(blob);
+    });
+    const parsed = JSON.parse(text) as CapturePayload;
+    expect(parsed.event).toBe("checkout_started");
+    expect(parsed.properties).toMatchObject({ plan: "pro", $process_person_profile: false });
+  });
+
+  it("falls back to keepalive fetch when sendBeacon returns false or is unavailable", () => {
+    const fetchMock = vi.fn(() => Promise.resolve(new Response(null, { status: 200 })));
+    const beaconMock = vi.fn(() => false);
+    vi.stubGlobal("fetch", fetchMock);
+    Object.defineProperty(navigator, "sendBeacon", {
+      value: beaconMock,
+      configurable: true,
+      writable: true,
+    });
+
+    initAnalytics(TEST_CONFIG);
+    track("checkout_started", { plan: "pro" }, { leaving: true });
+
+    expect(beaconMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://ph.example.com/capture/",
+      expect.objectContaining({
+        method: "POST",
+        headers: { "Content-Type": "text/plain" },
+        keepalive: true,
+      }),
     );
   });
 
-  it("identify once per Account, and reset on sign-out", async () => {
-    const client = fakeClient("acct_1");
-    setAnalyticsClientForTest(client);
+  it("swallows network and storage errors silently", async () => {
+    const fetchMock = vi.fn(() => Promise.reject(new Error("offline")));
+    vi.stubGlobal("fetch", fetchMock);
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+      throw new Error("SecurityError");
+    });
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("QuotaExceededError");
+    });
 
-    identify("acct_1");
-    identify("acct_2");
-    await flush();
-    await resetAnalytics();
+    expect(() => initAnalytics(TEST_CONFIG)).not.toThrow();
+    expect(() => trackPageview()).not.toThrow();
+    expect(() => track("project_created", { first: true })).not.toThrow();
+    expect(() => identify("acct_1")).not.toThrow();
+    await expect(resetAnalytics()).resolves.toBeUndefined();
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
 
-    expect(client.identify).toHaveBeenCalledTimes(1);
-    expect(client.identify).toHaveBeenCalledWith("acct_2");
-    expect(client.reset).toHaveBeenCalled();
+  it("seeds distinct_id from legacy posthog-js localStorage entry on upgrade", () => {
+    const fetchMock = vi.fn(() => Promise.resolve(new Response(null, { status: 200 })));
+    vi.stubGlobal("fetch", fetchMock);
+    localStorage.setItem(
+      `ph_${TEST_CONFIG.key}_posthog`,
+      JSON.stringify({ distinct_id: "legacy-anon-123", $user_state: "anonymous" }),
+    );
+
+    initAnalytics(TEST_CONFIG);
+    trackPageview();
+
+    expect(parseFetchBody(fetchMock, 0).distinct_id).toBe("legacy-anon-123");
   });
 });
