@@ -54,6 +54,7 @@ function layout(rects: Record<string, Box>) {
 describe("elementIn", () => {
   afterEach(() => {
     Reflect.deleteProperty(document, "elementFromPoint");
+    Reflect.deleteProperty(document, "elementsFromPoint");
     for (const el of [document.documentElement, document.body]) {
       Reflect.deleteProperty(el, "getBoundingClientRect");
     }
@@ -145,6 +146,152 @@ describe("elementIn", () => {
     document.elementFromPoint = () => (host.style.visibility === "hidden" ? document.body : host);
 
     expect(elementIn({ x: 0, y: 0, width: 100, height: 100 }, host)).toBe(document.body);
+  });
+
+  it("keeps getBoundingClientRect calls bounded on a large DOM and measures each candidate once", () => {
+    document.body.innerHTML = `<div id="filler"></div><div id="card"><h2 id="title">T</h2><button id="buy">Buy</button></div>`;
+    const filler = document.getElementById("filler")!;
+    const frag = document.createDocumentFragment();
+    for (let i = 0; i < 5000; i++) {
+      frag.appendChild(document.createElement("div"));
+    }
+    filler.appendChild(frag);
+
+    const rects: Record<string, Box> = {
+      card: [100, 100, 300, 200],
+      title: [120, 120, 200, 30],
+      buy: [120, 240, 80, 30],
+    };
+    const perElementCalls = new Map<Element, number>();
+    let totalRectCalls = 0;
+    const origGetBCR = Element.prototype.getBoundingClientRect;
+    Element.prototype.getBoundingClientRect = function (this: Element) {
+      totalRectCalls++;
+      perElementCalls.set(this, (perElementCalls.get(this) ?? 0) + 1);
+      const [x, y, width, height] = (this.id && rects[this.id]) || [0, 2000, 100, 20];
+      return { x, y, left: x, top: y, width, height, right: x + width, bottom: y + height } as DOMRect;
+    };
+
+    try {
+      document.elementsFromPoint = (px, py) => {
+        const hits: Element[] = [];
+        for (const [id, [x, y, w, h]] of Object.entries(rects)) {
+          const el = document.getElementById(id);
+          if (el && px >= x && px < x + w && py >= y && py < y + h) hits.push(el);
+        }
+        hits.sort((a, b) => {
+          const ra = rects[a.id]!;
+          const rb = rects[b.id]!;
+          return ra[2] * ra[3] - rb[2] * rb[3];
+        });
+        hits.push(document.body);
+        return hits;
+      };
+      document.elementFromPoint = (px, py) => document.elementsFromPoint(px, py)[0] ?? null;
+
+      expect(elementIn({ x: 110, y: 110, width: 220, height: 170 })?.id).toBe("card");
+      expect(totalRectCalls).toBeLessThanOrEqual(64);
+      expect(totalRectCalls).toBeGreaterThan(0);
+      for (const count of perElementCalls.values()) {
+        expect(count).toBe(1);
+      }
+    } finally {
+      Element.prototype.getBoundingClientRect = origGetBCR;
+    }
+  });
+
+  it("bounds hit-test samples on large boxes", () => {
+    document.body.innerHTML = `<main id="main"></main>`;
+    layout({ main: [0, 0, 1000, 700] });
+    let hitCalls = 0;
+    document.elementFromPoint = () => {
+      hitCalls++;
+      return document.body;
+    };
+
+    expect(elementIn({ x: 0, y: 0, width: 1000, height: 700 })).toBe(document.body);
+    // At most 64 grid samples plus 1 center-point fallback lookup.
+    expect(hitCalls).toBeLessThanOrEqual(65);
+  });
+
+  it("skips exclude via elementsFromPoint without mutating its style", () => {
+    document.body.innerHTML = `<a id="link" href="#">Go</a><div id="host"><span id="inner">ui</span></div>`;
+    layout({ link: [40, 40, 80, 24], host: [0, 0, 300, 300], inner: [10, 10, 50, 50] });
+    const link = document.getElementById("link")!;
+    const host = document.getElementById("host")!;
+    const inner = document.getElementById("inner")!;
+    document.elementsFromPoint = (px, py) => {
+      const overLink = px >= 40 && px < 120 && py >= 40 && py < 64;
+      return overLink ? [inner, host, link, document.body] : [host, document.body];
+    };
+
+    expect(elementIn({ x: 20, y: 20, width: 120, height: 70 }, host)).toBe(link);
+    expect(host.getAttribute("style")).toBeNull();
+  });
+
+  it("hides exclude once around sampling when elementsFromPoint is unavailable", () => {
+    document.body.innerHTML = `<a id="link" href="#">Go</a><div id="host"></div>`;
+    layout({ link: [40, 40, 80, 24], host: [0, 0, 300, 300] });
+    const link = document.getElementById("link")!;
+    const host = document.getElementById("host")!;
+
+    let currentVisibility = "";
+    const writes: string[] = [];
+    Object.defineProperty(host.style, "visibility", {
+      configurable: true,
+      get: () => currentVisibility,
+      set: (value: string) => {
+        writes.push(value);
+        currentVisibility = value;
+      },
+    });
+
+    const hit = document.elementFromPoint;
+    document.elementFromPoint = (px, py) => (currentVisibility === "hidden" ? hit.call(document, px, py) : host);
+
+    expect(elementIn({ x: 20, y: 20, width: 120, height: 70 }, host)).toBe(link);
+    expect(writes).toEqual(["hidden", ""]);
+    expect(currentVisibility).toBe("");
+  });
+
+  it("clamps grid sampling to the visible viewport", () => {
+    document.body.innerHTML = `<a id="link" href="#">Go</a>`;
+    layout({ link: [30, 30, 60, 20] });
+    const sampled: Array<[number, number]> = [];
+    const hit = document.elementFromPoint;
+    document.elementFromPoint = (px, py) => {
+      sampled.push([px, py]);
+      return hit.call(document, px, py);
+    };
+
+    expect(elementIn({ x: -200, y: -100, width: 320, height: 200 })?.id).toBe("link");
+    expect(sampled.length).toBeGreaterThan(0);
+    for (const [px, py] of sampled) {
+      expect(px).toBeGreaterThanOrEqual(0);
+      expect(px).toBeLessThanOrEqual(window.innerWidth);
+      expect(py).toBeGreaterThanOrEqual(0);
+      expect(py).toBeLessThanOrEqual(window.innerHeight);
+    }
+  });
+
+  it("reuses cached rects during the center-point fallback climb", () => {
+    document.body.innerHTML = `<section id="s"><p id="p">Some <em id="em">long</em> paragraph</p></section>`;
+    layout({ s: [0, 0, 1000, 500], p: [100, 100, 600, 60], em: [300, 100, 40, 20] });
+    const counts = new Map<string, number>();
+    for (const id of ["s", "p", "em"]) {
+      const el = document.getElementById(id)!;
+      const orig = el.getBoundingClientRect;
+      el.getBoundingClientRect = () => {
+        counts.set(id, (counts.get(id) ?? 0) + 1);
+        return orig.call(el);
+      };
+    }
+    document.elementFromPoint = () => document.getElementById("em");
+
+    expect(elementIn({ x: 320, y: 105, width: 140, height: 40 })?.id).toBe("p");
+    for (const count of counts.values()) {
+      expect(count).toBe(1);
+    }
   });
 });
 
