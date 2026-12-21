@@ -33,7 +33,10 @@ export const integrationConnections = pgTable(
     credentials: text("credentials").$type<SealedCredentials>(),
     createdAt: timestamp("created_at", { mode: "date", withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [uniqueIndex("integration_connections_team_provider_external_id_key").on(t.teamId, t.provider, t.externalId)],
+  (t) => [
+    uniqueIndex("integration_connections_team_provider_external_id_key").on(t.teamId, t.provider, t.externalId),
+    index("integration_connections_provider_idx").on(t.provider),
+  ],
 );
 
 // Project-level: where a project's reports go. One per provider per project,
@@ -75,6 +78,7 @@ export const projectDestinations = pgTable(
       columns: [t.connectionId],
       foreignColumns: [integrationConnections.id],
     }).onDelete("cascade"),
+    index("project_destinations_connection_id_idx").on(t.connectionId),
   ],
 );
 
@@ -110,6 +114,8 @@ export const deliveries = pgTable(
     uniqueIndex("deliveries_issue_destination_key").on(t.issueId, t.destinationId),
     // A Linear webhook finds the report an issue was filed for by the issue's id.
     index("deliveries_provider_external_id_idx").on(t.provider, t.externalId),
+    // Inbound tracker webhooks look up sent deliveries by (provider, external_url).
+    index("deliveries_provider_external_url_idx").on(t.provider, t.externalUrl),
     // The retry job's every-minute look for due deliveries (dueDeliveries).
     index("deliveries_status_next_attempt_idx").on(t.status, t.nextAttemptAt),
   ],

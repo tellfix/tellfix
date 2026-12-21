@@ -111,6 +111,8 @@ export const issues = pgTable(
     // A project's issues, newest first (the id settles a tie): the list
     // reads a page of them
     index("issues_project_created_idx").on(t.projectId, t.createdAt, t.id),
+    // Daily retention sweeps count expired issues across all projects by age.
+    index("issues_created_at_idx").on(t.createdAt),
     // Importing the same export twice adds each issue once. Rows that were
     // not imported have nulls here, which never collide.
     uniqueIndex("issues_project_import_idx").on(t.projectId, t.importSource, t.importId),
