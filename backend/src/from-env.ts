@@ -216,6 +216,10 @@ function integrationsFromEnv(): IntegrationsOptions {
         trello: {
           clientId: env.TRELLO_CLIENT_ID,
           clientSecret: env.TRELLO_CLIENT_SECRET,
+          ...(env.TRELLO_PLUGIN_ID &&
+            env.TRELLO_PRIVACY_SECRET && {
+              privacy: { pluginId: env.TRELLO_PLUGIN_ID, secret: env.TRELLO_PRIVACY_SECRET },
+            }),
           encryptionKey: env.INTEGRATIONS_ENCRYPTION_KEY,
           ...(env.TRELLO_URL && { url: env.TRELLO_URL }),
         },
