@@ -39,6 +39,8 @@ export interface TrelloSettings {
   clientId: string;
   /** Also what Trello signs webhook events with. */
   clientSecret: string;
+  /** Trello Auth credentials for the Power-Up's member privacy feed only. */
+  privacy?: { pluginId: string; secret: string };
   /** Seals stored tokens: INTEGRATIONS_ENCRYPTION_KEY. */
   encryptionKey: string;
   /** Atlassian's sign-in and Trello itself unless set, e.g. to the local

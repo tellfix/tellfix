@@ -238,11 +238,19 @@ deliveries stop and the dashboard asks to connect again.
 To set it up:
 
 1. At <https://trello.com/apps/admin>, create a Power-Up (it needs a
-   Workspace) and open its **OAuth 2.0** settings. Add the callback URL
-   `<PUBLIC_API_URL>/api/integrations/trello/callback`, and add your API's
-   origin (`<PUBLIC_API_URL>`) as an allowed origin.
+   Workspace) and open its **OAuth 2.0** settings. Pick a confidential client,
+   enable the three Trello scopes above and add the callback URL
+   `<PUBLIC_API_URL>/api/integrations/trello/callback`.
 2. Set `TRELLO_CLIENT_ID` and `TRELLO_CLIENT_SECRET` on the backend to the
    client's id and secret, and deploy.
+3. Tellfix saves the member's name as the connection label. For a public
+   app, register that storage in **Privacy and compliance** and add your
+   privacy policy URL. Set `TRELLO_PLUGIN_ID` to the Power-Up's ID and
+   `TRELLO_PRIVACY_SECRET` to the separate secret under **Trello Auth**.
+   The daily job checks [Trello's privacy feed](https://developer.atlassian.com/cloud/trello/guides/compliance/personal-data-storage-gdpr/).
+   Profile changes clear the saved name. Account deletion removes that
+   member's connections and their destinations. Keep the scheduler running
+   and check for errors, as Trello requires polling at least every 14 days.
 
 Status syncs both ways once the project picks the list resolved reports move
 to, while "Move cards and reports to done, and back, on both sides" is on:
