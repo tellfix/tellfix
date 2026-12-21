@@ -134,8 +134,9 @@ export function createApp(input: AppDeps): Hono<AppEnv> {
     const dashboardCors = cors({
       origin: options.dashboardOrigin,
       credentials: true,
-      // how a page of a project's issues says how many matched and where the next starts
-      exposeHeaders: ["X-Total-Count", "X-Next-Cursor"],
+      // how a page of a project's issues says how many matched and where the next starts,
+      // plus Content-Disposition for CSV export filenames
+      exposeHeaders: ["X-Total-Count", "X-Next-Cursor", "Content-Disposition"],
     });
     const openCors = cors({ origin: "*" });
     app.use("/api/*", (c, next) => (OPEN_CORS_PATHS.has(c.req.path) ? openCors(c, next) : dashboardCors(c, next)));

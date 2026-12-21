@@ -1,0 +1,206 @@
+import { describe, expect, it } from "vitest";
+
+import { app } from "../src/app.ts";
+import { CSV_BOM, CSV_HEADERS } from "../src/lib/csv.ts";
+import { getStore } from "../src/store/index.ts";
+import { authCookie, makeIssue, makeProject, makeUser, REPORT_METADATA } from "./helpers.ts";
+
+/** Minimal RFC 4180 parser for verifying exported CSV payloads in tests. */
+function parseCsv(raw: string): string[][] {
+  const text = raw.startsWith(CSV_BOM) ? raw.slice(1) : raw;
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = "";
+  let inQuotes = false;
+
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') {
+          cell += '"';
+          i += 1;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        cell += ch;
+      }
+      continue;
+    }
+    if (ch === '"' && cell === "") {
+      inQuotes = true;
+    } else if (ch === ",") {
+      row.push(cell);
+      cell = "";
+    } else if (ch === "\r" || ch === "\n") {
+      row.push(cell);
+      if (row.length > 1 || row[0] !== "") rows.push(row);
+      if (ch === "\r" && text[i + 1] === "\n") i += 1;
+      row = [];
+      cell = "";
+    } else {
+      cell += ch;
+    }
+  }
+  if (cell.length > 0 || row.length > 0) {
+    row.push(cell);
+    rows.push(row);
+  }
+  return rows;
+}
+
+describe("GET /api/projects/:id/issues/export.csv", () => {
+  it("enforces authentication and project membership", async () => {
+    const owner = await makeUser();
+    const outsider = await makeUser();
+    const project = await makeProject(owner.id);
+
+    const unauth = await app.request(`/api/projects/${project.id}/issues/export.csv`);
+    expect(unauth.status).toBe(401);
+
+    const other = await app.request(`/api/projects/${project.id}/issues/export.csv`, {
+      headers: { cookie: await authCookie(outsider.id) },
+    });
+    expect(other.status).toBe(404);
+  });
+
+  it("returns 400 JSON on invalid query parameters", async () => {
+    const me = await makeUser();
+    const project = await makeProject(me.id);
+    const res = await app.request(`/api/projects/${project.id}/issues/export.csv?sort=invalid`, {
+      headers: { cookie: await authCookie(me.id) },
+    });
+    expect(res.status).toBe(400);
+    expect(res.headers.get("content-type")).toContain("application/json");
+  });
+
+  it("streams more than 100 issues without truncation and sets CSV headers with BOM", async () => {
+    const me = await makeUser();
+    const project = await makeProject(me.id);
+    await getStore().projects.update(project.id, { name: "Acme / Prod App!" });
+    const baseTime = Date.parse("2026-01-01T00:00:00.000Z");
+
+    for (let i = 0; i < 125; i += 1) {
+      await makeIssue(project.id, {
+        text: `Issue #${i}`,
+        createdAt: new Date(baseTime + i * 1000),
+      });
+    }
+
+    const res = await app.request(`/api/projects/${project.id}/issues/export.csv`, {
+      headers: { cookie: await authCookie(me.id) },
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe("text/csv; charset=utf-8");
+    const disposition = res.headers.get("content-disposition") ?? "";
+    expect(disposition).toMatch(/^attachment; filename="acme-prod-app-issues-\d{4}-\d{2}-\d{2}\.csv"$/);
+
+    const rawBytes = new Uint8Array(await res.arrayBuffer());
+    expect(Array.from(rawBytes.slice(0, 3))).toEqual([0xef, 0xbb, 0xbf]);
+    const body = new TextDecoder("utf-8").decode(rawBytes);
+    const rows = parseCsv(body);
+    expect(rows[0]).toEqual([...CSV_HEADERS]);
+    expect(rows).toHaveLength(126); // 1 header + 125 rows
+    // Newest first
+    expect(rows[1]?.[2]).toBe("Issue #124");
+    expect(rows[125]?.[2]).toBe("Issue #0");
+  });
+
+  it("supports filtering, sorting, bulk ids, and formula injection neutralization", async () => {
+    const me = await makeUser("alice@example.com");
+    const other = await makeUser();
+    const project = await makeProject(me.id);
+    const otherProject = await makeProject(other.id);
+    const cookie = await authCookie(me.id);
+
+    const low = await makeIssue(project.id, {
+      text: '=HYPERLINK("https://evil.test","click")',
+      priority: "low",
+      status: "open",
+      createdAt: new Date("2026-02-01T00:00:00Z"),
+      metadata: {
+        ...REPORT_METADATA,
+        identity: { name: "+Bob", email: "bob@example.com" },
+        consoleErrors: ["TypeError: boom"],
+      },
+    });
+    const urgent = await makeIssue(project.id, {
+      text: "-2+3 critical bug",
+      priority: "urgent",
+      status: "open",
+      sessionKey: "sessions/urgent.json.gz",
+      createdAt: new Date("2026-01-15T00:00:00Z"),
+      metadata: {
+        ...REPORT_METADATA,
+        identity: { name: "@carol", email: "carol@example.com" },
+        consoleErrors: [],
+      },
+    });
+    const feature = await makeIssue(project.id, {
+      text: "Export to CSV",
+      kind: "feature",
+      status: "new",
+      createdAt: new Date("2026-02-05T00:00:00Z"),
+    });
+    const foreign = await makeIssue(otherProject.id, { text: "Foreign issue" });
+
+    // Assign and tag `urgent`
+    const store = getStore();
+    if (store.collaboration) {
+      const tag = await store.collaboration.createTag({
+        projectId: project.id,
+        name: "payments",
+        slug: "payments",
+        description: null,
+      });
+      await app.request(`/api/issues/${urgent.id}`, {
+        method: "PATCH",
+        headers: { cookie, "content-type": "application/json" },
+        body: JSON.stringify({ assigneeId: me.id, tagIds: [tag.id] }),
+      });
+    }
+
+    // 1. Sort by priority
+    const byPrio = await app.request(`/api/projects/${project.id}/issues/export.csv?kind=bug&sort=priority`, {
+      headers: { cookie },
+    });
+    expect(byPrio.status).toBe(200);
+    const prioRows = parseCsv(await byPrio.text());
+    expect(prioRows).toHaveLength(3);
+    expect(prioRows[1]?.[0]).toBe(urgent.id);
+    expect(prioRows[1]?.[2]).toBe("'-2+3 critical bug");
+    expect(prioRows[1]?.[6]).toBe("Test");
+    expect(prioRows[1]?.[7]).toBe("payments");
+    expect(prioRows[1]?.[8]).toBe("'@carol");
+    expect(prioRows[2]?.[0]).toBe(low.id);
+    expect(prioRows[2]?.[2]).toBe(`'=HYPERLINK("https://evil.test","click")`);
+    expect(prioRows[2]?.[8]).toBe("'+Bob");
+    expect(prioRows[2]?.[14]).toBe("1");
+
+    // 2. Quick filter (replay)
+    const replays = await app.request(`/api/projects/${project.id}/issues/export.csv?filter=replay`, {
+      headers: { cookie },
+    });
+    const replayRows = parseCsv(await replays.text());
+    expect(replayRows).toHaveLength(2);
+    expect(replayRows[1]?.[0]).toBe(urgent.id);
+
+    // 3. Kind filter (feature)
+    const features = await app.request(`/api/projects/${project.id}/issues/export.csv?kind=feature`, {
+      headers: { cookie },
+    });
+    const featureRows = parseCsv(await features.text());
+    expect(featureRows).toHaveLength(2);
+    expect(featureRows[1]?.[0]).toBe(feature.id);
+
+    // 4. Bulk IDs filter ignores IDs from other projects
+    const bulk = await app.request(
+      `/api/projects/${project.id}/issues/export.csv?ids=${encodeURIComponent(`${low.id},${foreign.id}`)}`,
+      { headers: { cookie } },
+    );
+    const bulkRows = parseCsv(await bulk.text());
+    expect(bulkRows).toHaveLength(2);
+    expect(bulkRows[1]?.[0]).toBe(low.id);
+  });
+});

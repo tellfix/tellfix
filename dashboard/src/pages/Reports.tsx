@@ -5,6 +5,7 @@ import {
   ChevronDown,
   CircleAlert,
   Copy,
+  Download,
   GitMerge,
   MessageSquare,
   Mic,
@@ -47,8 +48,9 @@ import { FilterToggleGroup, FilterToggleItem } from "../components/ui/toggle-gro
 import { LoadError } from "../components/ui/load-error";
 import { Loading } from "../components/ui/loading";
 import { Kbd, Tip } from "../components/ui/tooltip";
-import { api, isAuthRedirect, type IssuePage } from "../lib/api";
+import { api, isAuthRedirect, type ExportIssuesCsvOptions, type IssuePage } from "../lib/api";
 import { consumeIssuesPage, forgetIssueLists } from "../lib/boot-cache";
+import { mergeCsvExports, readBlobText, triggerCsvDownload } from "../lib/csv-download";
 import { providerList } from "../lib/integrations";
 import {
   failedDeliveries,
@@ -700,6 +702,7 @@ export function Reports() {
   const [bulkState, setBulk] = useState<{ scope: string; busy: boolean; error: string | null } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [bulkDeleteError, setBulkDeleteError] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
   const [debouncedQuery, setDebouncedQuery] = useState(() => params.q.trim());
   // keyed by (scope, tab, q) so switching projects, tabs, or searches reads as
   // loading rather than stale data
@@ -1749,6 +1752,74 @@ export function Reports() {
     toast(targetIds.length === 1 ? "Deleted 1 report" : `Deleted ${targetIds.length} reports`);
   }
 
+  async function exportReports(selectedOnly = false) {
+    if (exporting) return;
+    setExporting(true);
+    try {
+      if (selectedOnly) {
+        if (ticked.length === 0) return;
+        const byProject = new Map<string, string[]>();
+        for (const issue of visible ?? []) {
+          if (!selected.has(issue.id)) continue;
+          const list = byProject.get(issue.projectId) ?? [];
+          list.push(issue.id);
+          byProject.set(issue.projectId, list);
+        }
+        const entries = [...byProject.entries()];
+        if (entries.length === 0) return;
+        const first = entries[0];
+        if (entries.length === 1 && first) {
+          const { blob, filename } = await api.exportIssuesCsv(first[0], { ids: first[1], sort });
+          triggerCsvDownload(blob, filename);
+          return;
+        }
+        const results = await Promise.all(entries.map(([pid, ids]) => api.exportIssuesCsv(pid, { ids, sort })));
+        const texts = await Promise.all(results.map((r) => readBlobText(r.blob)));
+        const merged = mergeCsvExports(texts, sort);
+        const date = new Date().toISOString().slice(0, 10);
+        triggerCsvDownload(new Blob([merged], { type: "text/csv;charset=utf-8" }), `all-projects-issues-${date}.csv`);
+        return;
+      }
+
+      const opts: ExportIssuesCsvOptions = {
+        ...(featuresOn && { kind: "bug" }),
+        ...(triageOn && tabDef.statuses && { status: tabDef.statuses }),
+        ...(typedQuery && { q: typedQuery }),
+        ...(assigneeFilter !== "all" && { assigneeId: assigneeFilter }),
+        ...(tagFilter !== "all" && { tagId: tagFilter }),
+        ...(unresolvedOnly && { unresolved: true }),
+        ...(activePriorities.size > 0 && { priority: [...activePriorities] }),
+        ...(filter !== "all" && { filter }),
+        sort,
+      };
+      if (project) {
+        const { blob, filename } = await api.exportIssuesCsv(project.id, opts);
+        triggerCsvDownload(blob, filename);
+        return;
+      }
+      if (visibleProjects.length === 0) return;
+      if (visibleProjects.length === 1) {
+        const only = visibleProjects[0];
+        if (only) {
+          const { blob, filename } = await api.exportIssuesCsv(only.id, opts);
+          triggerCsvDownload(blob, filename);
+        }
+        return;
+      }
+      const results = await Promise.all(visibleProjects.map((p) => api.exportIssuesCsv(p.id, opts)));
+      const texts = await Promise.all(results.map((r) => readBlobText(r.blob)));
+      const merged = mergeCsvExports(texts, sort);
+      const date = new Date().toISOString().slice(0, 10);
+      triggerCsvDownload(new Blob([merged], { type: "text/csv;charset=utf-8" }), `all-projects-issues-${date}.csv`);
+    } catch (err) {
+      if (!isAuthRedirect(err)) {
+        toast.error(err instanceof Error ? err.message : "Could not export CSV");
+      }
+    } finally {
+      setExporting(false);
+    }
+  }
+
   const hasOtherFilters =
     filter !== "all" ||
     (!project && hiddenProjects.size > 0) ||
@@ -1833,6 +1904,15 @@ export function Reports() {
                   Reset
                 </button>
               )}
+              <button
+                type="button"
+                onClick={() => void exportReports(false)}
+                disabled={exporting || visibleProjects.length === 0}
+                className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs text-muted hover:bg-interactive-hover hover:text-emphasis focus-ring disabled:opacity-50"
+              >
+                <Download className="size-3.5 shrink-0" aria-hidden />
+                {exporting ? "Exporting…" : "Export CSV"}
+              </button>
               {/* last in the right-aligned row: its right edge stays put while
                   button widths change, so the open menu doesn't jump around */}
               {!project && (
@@ -2087,11 +2167,12 @@ export function Reports() {
         <BulkBar
           count={ticked.length}
           total={visible?.length ?? 0}
-          busy={bulk.busy}
+          busy={bulk.busy || exporting}
           error={bulk.error}
           members={project ? members : undefined}
           tags={project && collaborationOn ? projectTags : undefined}
           onApply={(patch) => void applyBulk(patch)}
+          onExport={() => void exportReports(true)}
           onDelete={
             canDeleteTicked
               ? () => {

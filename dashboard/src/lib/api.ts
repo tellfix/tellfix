@@ -29,6 +29,7 @@ import type {
   IssueEvent,
   IssueCounts,
   IssueListItem,
+  IssuePriority,
   IssueShare,
   IssueSharePatch,
   IssueShareState,
@@ -83,6 +84,7 @@ import type {
 } from "@tellfix/shared";
 
 import { API_URL } from "./authConfig";
+import { parseFilenameFromDisposition } from "./csv-download";
 
 /**
  * Thrown when the request failed because the session is gone or unpaid, and a
@@ -278,6 +280,67 @@ async function listIssues(
   }
 }
 
+export interface ExportIssuesCsvOptions {
+  kind?: Issue["kind"];
+  status?: readonly IssueStatus[];
+  q?: string;
+  assigneeId?: string;
+  tagId?: string;
+  unresolved?: boolean;
+  priority?: readonly IssuePriority[];
+  filter?: "all" | "replay" | "video" | "errors" | "crash" | "failed_delivery";
+  sort?: "newest" | "priority";
+  ids?: readonly string[];
+  signal?: AbortSignal;
+  redirects?: boolean;
+}
+
+export interface CsvExportResult {
+  blob: Blob;
+  filename: string;
+}
+
+/** Downloads a streaming CSV export of a project's issues matching the active filters. */
+async function exportIssuesCsv(
+  id: string,
+  {
+    kind,
+    status,
+    q,
+    assigneeId,
+    tagId,
+    unresolved,
+    priority,
+    filter,
+    sort,
+    ids,
+    signal,
+    redirects,
+  }: ExportIssuesCsvOptions = {},
+): Promise<CsvExportResult> {
+  const query = new URLSearchParams();
+  if (kind) query.set("kind", kind);
+  if (status?.length) query.set("status", status.join(","));
+  const trimmed = q?.trim();
+  if (trimmed) query.set("q", trimmed);
+  if (assigneeId) query.set("assigneeId", assigneeId);
+  if (tagId) query.set("tagId", tagId);
+  if (unresolved !== undefined) query.set("unresolved", String(unresolved));
+  if (priority?.length) query.set("priority", priority.join(","));
+  if (filter && filter !== "all") query.set("filter", filter);
+  if (sort) query.set("sort", sort);
+  if (ids?.length) query.set("ids", ids.join(","));
+  const qs = query.toString();
+  const res = await send(
+    `/api/projects/${id}/issues/export.csv${qs ? `?${qs}` : ""}`,
+    { headers: { Accept: "text/csv" }, ...(signal && { signal }) },
+    { redirects },
+  );
+  const fallback = `issues-${new Date().toISOString().slice(0, 10)}.csv`;
+  const filename = parseFilenameFromDisposition(res.headers.get("Content-Disposition"), fallback);
+  return { blob: await res.blob(), filename };
+}
+
 /** A report's stored file, as text, by the link the report gave. Not an API
  *  call: the link is presigned, or (with local storage) behind the session
  *  cookie, so a failure is the file's, never a reason to sign in again. */
@@ -330,6 +393,7 @@ export const api = {
   deleteProject: (id: string) => req<{ ok: boolean }>(`/api/projects/${id}`, { method: "DELETE" }),
   listIssuesPage,
   listIssues,
+  exportIssuesCsv,
   /** How many of a project's reports are in each status, and in all, with the
    *  list's filters: the Reports tabs' counts, in one read. */
   issueCounts: (id: string, { kind }: { kind?: Issue["kind"] } = {}) =>

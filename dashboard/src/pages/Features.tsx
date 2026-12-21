@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, Navigate, useNavigate } from "react-router";
-import { Lightbulb, Plus } from "lucide-react";
+import { Download, Lightbulb, Plus } from "lucide-react";
 import type { Feature, IssueListItem } from "@tellfix/shared";
 
 import { EmptyState } from "../components/EmptyState";
@@ -19,6 +19,7 @@ import { LoadError } from "../components/ui/load-error";
 import { Loading } from "../components/ui/loading";
 import { StatusBanner } from "../components/ui/status-banner";
 import { api, isAuthRedirect } from "../lib/api";
+import { triggerCsvDownload } from "../lib/csv-download";
 import { byDemand, FEATURE_FILTERS, type FeatureFilterKey, titleFromRequest, waitingRequests } from "../lib/feature";
 import { importanceLabel } from "../lib/issue";
 import { usePageTitle } from "../lib/page-title";
@@ -130,6 +131,7 @@ function FeaturesBoard({ projectId }: { projectId: string }) {
   const [titleError, setTitleError] = useState<string | null>(null);
   const [newTitle, setNewTitle] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [exporting, setExporting] = useState(false);
 
   const load = useCallback(
     () =>
@@ -190,6 +192,20 @@ function FeaturesBoard({ projectId }: { projectId: string }) {
     }
   }
 
+  async function exportFeatures() {
+    if (exporting) return;
+    setExporting(true);
+    setError(null);
+    try {
+      const { blob, filename } = await api.exportIssuesCsv(projectId, { kind: "feature" });
+      triggerCsvDownload(blob, filename);
+    } catch (e) {
+      if (!isAuthRedirect(e)) setError((e as Error).message);
+    } finally {
+      setExporting(false);
+    }
+  }
+
   const active = FEATURE_FILTERS.find((f) => f.key === filter) ?? FEATURE_FILTERS[0];
   const shown = data?.features.filter(active.match) ?? [];
 
@@ -201,19 +217,23 @@ function FeaturesBoard({ projectId }: { projectId: string }) {
             <h1 className="text-lg font-bold tracking-tight text-emphasis">Features</h1>
             <span className="text-xs text-muted">{data ? data.features.length : "…"}</span>
           </div>
-          <Button
-            className="ml-auto"
-            size="sm"
-            variant="secondary"
-            // closing mid-create would hide the form the error belongs to
-            disabled={busy}
-            onClick={() => {
-              setTitleError(null);
-              setNewTitle((t) => (t === null ? "" : null));
-            }}
-          >
-            <Plus /> New feature
-          </Button>
+          <div className="ml-auto flex items-center gap-2">
+            <Button size="sm" variant="ghost" disabled={exporting} onClick={() => void exportFeatures()}>
+              <Download /> {exporting ? "Exporting…" : "Export CSV"}
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              // closing mid-create would hide the form the error belongs to
+              disabled={busy}
+              onClick={() => {
+                setTitleError(null);
+                setNewTitle((t) => (t === null ? "" : null));
+              }}
+            >
+              <Plus /> New feature
+            </Button>
+          </div>
         </div>
         <p className="mt-1 text-sm text-muted">
           What your users want built. Sort each new request into a feature; the most asked for rise to the top.

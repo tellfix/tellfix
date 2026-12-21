@@ -7,6 +7,7 @@ import type { Issue, Project } from "@tellfix/shared";
 
 import { TooltipProvider } from "../components/ui/tooltip";
 import { api, ISSUE_PAGE_SIZE, type IssuePage, type ListIssuesPageOptions } from "../lib/api";
+import * as csvDownload from "../lib/csv-download";
 import * as issueLib from "../lib/issue";
 import * as issueCache from "../lib/issue-cache";
 import { ALL_MODULES, ModulesContext } from "../lib/modules";
@@ -1622,5 +1623,108 @@ describe("Reports", () => {
     expect(host.textContent).toContain("Inbox zero.");
     expect([...host.querySelectorAll("button")].find((b) => b.textContent.trim() === "Reset")).toBeUndefined();
     expect([...host.querySelectorAll("button")].find((b) => b.textContent.trim() === "Clear filters")).toBeUndefined();
+  });
+
+  it("exports filtered reports from the toolbar and selected reports from BulkBar", async () => {
+    const issues = [
+      makeIssue(0, { id: "i1", status: "open", priority: "urgent", text: "Checkout broken" }),
+      makeIssue(1, { id: "i2", status: "open", priority: "low", text: "Footer typo" }),
+    ];
+    const blob = new Blob(["\uFEFFid,title\r\ni1,Checkout broken\r\n"], { type: "text/csv" });
+    const exportSpy = vi.spyOn(api, "exportIssuesCsv").mockResolvedValue({
+      blob,
+      filename: "acme-app-issues-2026-07-04.csv",
+    });
+    const downloadSpy = vi.spyOn(csvDownload, "triggerCsvDownload").mockImplementation(() => {});
+
+    const { host } = await mountReports(
+      issues,
+      makeProject("p1", "Acme App"),
+      "/projects/p1?tab=open&priority=urgent&sort=priority",
+    );
+
+    const toolbarExport = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Export CSV"));
+    expect(toolbarExport).toBeDefined();
+
+    await act(async () => {
+      toolbarExport?.click();
+      await Promise.resolve();
+    });
+
+    expect(exportSpy).toHaveBeenCalledWith("p1", {
+      kind: "bug",
+      status: ["open", "in_progress"],
+      priority: ["urgent"],
+      sort: "priority",
+    });
+    expect(downloadSpy).toHaveBeenCalledWith(blob, "acme-app-issues-2026-07-04.csv");
+
+    // Tick the visible urgent row and export via BulkBar
+    exportSpy.mockClear();
+    downloadSpy.mockClear();
+    const checkbox = host.querySelector<HTMLInputElement>('li[data-issue="i1"] input[type="checkbox"]');
+    expect(checkbox).toBeTruthy();
+    await act(async () => {
+      checkbox?.click();
+      await Promise.resolve();
+    });
+
+    const bulkBar = host.querySelector('[role="toolbar"][aria-label="Change the selected reports"]');
+    const bulkExport = [...(bulkBar?.querySelectorAll("button") ?? [])].find((b) =>
+      b.textContent?.includes("Export CSV"),
+    );
+    expect(bulkExport).toBeDefined();
+
+    await act(async () => {
+      bulkExport?.click();
+      await Promise.resolve();
+    });
+
+    expect(exportSpy).toHaveBeenCalledWith("p1", { ids: ["i1"], sort: "priority" });
+    expect(downloadSpy).toHaveBeenCalledWith(blob, "acme-app-issues-2026-07-04.csv");
+  });
+
+  it("merges exports across visible projects in the all-projects view and toasts on failure", async () => {
+    const issues = [
+      makeIssue(0, { id: "a1", projectId: "p1", status: "open", createdAt: "2026-07-01T10:00:00.000Z" }),
+      makeIssue(1, { id: "b1", projectId: "p2", status: "open", createdAt: "2026-07-02T10:00:00.000Z" }),
+    ];
+    const header =
+      "id,title,text,status,priority,kind,assignee,tags,reporter_name,reporter_email,url,platform,user_agent,viewport,console_error_count,screenshot_url,created_at,status_changed_at";
+    const exportSpy = vi.spyOn(api, "exportIssuesCsv").mockImplementation(async (pid) => ({
+      blob: new Blob(
+        [
+          `\uFEFF${header}\r\n${pid === "p1" ? "a1,Alpha,Alpha,open,low,bug,,,,a@t.co,https://a.test,web,UA,1280x720,0,,2026-07-01T10:00:00.000Z," : "b1,Beta,Beta,open,urgent,bug,,,,b@t.co,https://b.test,web,UA,1280x720,0,,2026-07-02T10:00:00.000Z,"}\r\n`,
+        ],
+        { type: "text/csv" },
+      ),
+      filename: `${pid}.csv`,
+    }));
+    const downloadSpy = vi.spyOn(csvDownload, "triggerCsvDownload").mockImplementation(() => {});
+    const toastErrorSpy = vi.spyOn(toast, "error").mockImplementation(() => "");
+
+    const { host } = await mountReports(issues, null, "/projects/all?tab=open");
+    const toolbarExport = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Export CSV"));
+    expect(toolbarExport).toBeDefined();
+
+    await act(async () => {
+      toolbarExport?.click();
+      await new Promise((r) => setTimeout(r, 10));
+    });
+
+    expect(exportSpy).toHaveBeenCalledTimes(2);
+    expect(downloadSpy).toHaveBeenCalledTimes(1);
+    const mergedCall = downloadSpy.mock.calls[0];
+    expect(mergedCall?.[1]).toMatch(/^all-projects-issues-\d{4}-\d{2}-\d{2}\.csv$/);
+    const mergedText = mergedCall ? await csvDownload.readBlobText(mergedCall[0]) : "";
+    expect(mergedText.indexOf("b1")).toBeLessThan(mergedText.indexOf("a1"));
+
+    // Failure shows a toast error without navigating away
+    exportSpy.mockRejectedValueOnce(new Error("Export service unavailable"));
+    await act(async () => {
+      toolbarExport?.click();
+      await Promise.resolve();
+    });
+    expect(toastErrorSpy).toHaveBeenCalledWith("Export service unavailable");
   });
 });

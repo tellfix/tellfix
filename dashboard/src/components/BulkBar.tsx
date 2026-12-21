@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { Trash2 } from "lucide-react";
+import { Download, Trash2 } from "lucide-react";
 import type { IssueTriagePatch, ProjectTag, TeamMember } from "@tellfix/shared";
 
 import { cn } from "../lib/utils";
@@ -24,6 +24,7 @@ export function BulkBar({
   members,
   tags,
   onApply,
+  onExport,
   onDelete,
   onSelectAll,
   onClear,
@@ -38,6 +39,8 @@ export function BulkBar({
   members?: readonly TeamMember[];
   tags?: readonly ProjectTag[];
   onApply: (patch: IssueTriagePatch) => void;
+  /** Export only the selected reports as CSV. */
+  onExport?: () => void;
   /** Permanent bulk deletion for team admins and owners. */
   onDelete?: () => void;
   onSelectAll?: () => void;
@@ -102,6 +105,17 @@ export function BulkBar({
           )}
           {tags && tags.length > 0 && (
             <BulkTagMenu label="Tags" tags={tags} onChange={onApply} disabled={busy || !open} />
+          )}
+          {onExport && (
+            <button
+              type="button"
+              onClick={onExport}
+              disabled={busy || !open}
+              className="flex h-7 items-center gap-1.5 rounded-md px-2 text-xs text-emphasis focus-ring hover:bg-interactive-hover disabled:opacity-50"
+            >
+              <Download aria-hidden className="size-3.5 shrink-0" />
+              Export CSV
+            </button>
           )}
           {onDelete && (
             <button
