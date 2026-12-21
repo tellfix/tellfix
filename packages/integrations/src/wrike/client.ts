@@ -169,9 +169,15 @@ export function wrikeErrorMessage(status: number, body: unknown): string {
   return `Wrike answered HTTP ${status}`;
 }
 
-/** A Wrike id (letters and digits, such as IEAAAAAQKQAB5FKW). */
+/** Wrike's v4 IDs are opaque. Exclude standalone dot segments because
+ *  encodeURIComponent leaves them unchanged in an API path.
+ *  https://developers.wrike.com/docs/new-changes-in-api-ids-internal-structure-v4 */
+export function isWrikeId(value: string): boolean {
+  return value !== "." && value !== ".." && /^[A-Za-z0-9_:.=-]{1,256}$/.test(value);
+}
+
 export function idOf(v: unknown): string | undefined {
-  return typeof v === "string" && /^[A-Za-z0-9]{1,64}$/.test(v) ? v : undefined;
+  return typeof v === "string" && isWrikeId(v) ? v : undefined;
 }
 
 export { UPLOAD_TIMEOUT_MS, seg, str };
