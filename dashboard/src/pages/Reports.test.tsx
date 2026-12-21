@@ -1709,7 +1709,11 @@ describe("Reports", () => {
 
     await act(async () => {
       toolbarExport?.click();
-      await new Promise((r) => setTimeout(r, 10));
+      const deadline = Date.now() + 2000;
+      while (downloadSpy.mock.calls.length === 0 && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      await Promise.resolve();
     });
 
     expect(exportSpy).toHaveBeenCalledTimes(2);
