@@ -673,6 +673,29 @@ jobs:
 `),
     ).toThrow("unrecognised workflow job key");
   });
+
+  it("caches pinned Bun archives before building standalone CLI binaries", () => {
+    const targets = [
+      { file: ".github/workflows/cli-install.yml", job: "build", buildRun: "build:binaries" },
+      { file: ".github/workflows/ci.yml", job: "release-cli", buildRun: "release:binaries --build" },
+    ];
+    for (const { file, job: jobId, buildRun } of targets) {
+      const job = parseWorkflowWiring(read(file)).find((j) => j.id === jobId);
+      expect(job, `${file}: jobs.${jobId}`).toBeDefined();
+      const steps = job?.steps ?? [];
+      const cacheIndex = steps.findIndex(
+        (step) => step.uses?.startsWith("actions/cache@") === true && step.with.get("path") === "~/.cache/tellfix-bun",
+      );
+      const buildIndex = steps.findIndex((step) => step.run?.includes(buildRun) === true);
+      expect(cacheIndex, `${file}: jobs.${jobId} cache step`).toBeGreaterThanOrEqual(0);
+      expect(buildIndex, `${file}: jobs.${jobId} build step`).toBeGreaterThan(cacheIndex);
+      const cacheStep = steps[cacheIndex];
+      expect(cacheStep?.with.get("key")).toBe(
+        "tellfix-bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/cli/scripts/binaries.ts') }}",
+      );
+      expect(cacheStep?.with.has("restore-keys")).toBe(false);
+    }
+  });
 });
 
 describe("typecheck", () => {
@@ -839,6 +862,7 @@ type WorkflowStep = {
   uses: string | undefined;
   run: string | undefined;
   env: Map<string, string>;
+  with: Map<string, string>;
   /** a dorny/paths-filter step's filters: name to patterns */
   filters: Map<string, string[]> | undefined;
 };
@@ -934,6 +958,7 @@ function parseWorkflowWiring(source: string): WorkflowJobWiring[] {
         uses,
         run: valueOf(step, prop("run")),
         env: mappingOf(linesUnder(step, new RegExp(`${prop("env").source}\\s*$`))),
+        with: mappingOf(linesUnder(step, new RegExp(`${prop("with").source}\\s*$`))),
         filters: filters === undefined ? undefined : parsePathsFilters(filters),
       };
     });
