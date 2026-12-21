@@ -162,6 +162,59 @@ describe("project tags, assignment, and threaded discussions", () => {
     const removedIssues = (await bulkRemove.json()) as Issue[];
     expect(removedIssues[0]!.tags?.map((t) => t.id)).toEqual([t2.id]);
 
+    // Overlapping addTagIds and removeTagIds keeps the re-added tag attached
+    const bulkOverlap = await jsonReq(`/api/issues`, "PATCH", cookie, {
+      ids: [i1.id, i2.id],
+      patch: { addTagIds: [t1.id], removeTagIds: [t1.id, t2.id] },
+    });
+    expect(bulkOverlap.status).toBe(200);
+    const overlapIssues = (await bulkOverlap.json()) as Issue[];
+    expect(overlapIssues.find((i) => i.id === i1.id)?.tags?.map((t) => t.id)).toEqual([t1.id]);
+    expect(overlapIssues.find((i) => i.id === i2.id)?.tags?.map((t) => t.id)).toEqual([t1.id]);
+
+    // Bulk tagIds replacement skips unchanged issues and logs activity only for changed ones
+    const i1ActBefore = (
+      (await (await app.request(`/api/issues/${i1.id}/activity`, { headers: { cookie } })).json()) as IssueEvent[]
+    ).filter((e) => e.kind === "tags");
+    const iUnchanged = await makeIssue(p1.id);
+    const bulkSet = await jsonReq(`/api/issues`, "PATCH", cookie, {
+      ids: [i1.id, iUnchanged.id],
+      patch: { tagIds: [t1.id] },
+    });
+    expect(bulkSet.status).toBe(200);
+    const setIssues = (await bulkSet.json()) as Issue[];
+    expect(setIssues.find((i) => i.id === i1.id)?.tags?.map((t) => t.id)).toEqual([t1.id]);
+    expect(setIssues.find((i) => i.id === iUnchanged.id)?.tags?.map((t) => t.id)).toEqual([t1.id]);
+
+    const i1ActAfter = (
+      (await (await app.request(`/api/issues/${i1.id}/activity`, { headers: { cookie } })).json()) as IssueEvent[]
+    ).filter((e) => e.kind === "tags");
+    const iUnchangedAct = (
+      (await (
+        await app.request(`/api/issues/${iUnchanged.id}/activity`, { headers: { cookie } })
+      ).json()) as IssueEvent[]
+    ).filter((e) => e.kind === "tags");
+    expect(i1ActAfter.length).toBe(i1ActBefore.length);
+    expect(iUnchangedAct.at(-1)).toMatchObject({ kind: "tags", from: null, to: "Mobile" });
+
+    // Bulk tagIds clearing with []
+    const bulkClear = await jsonReq(`/api/issues`, "PATCH", cookie, {
+      ids: [i1.id, iUnchanged.id],
+      patch: { tagIds: [] },
+    });
+    expect(bulkClear.status).toBe(200);
+    const clearedIssues = (await bulkClear.json()) as Issue[];
+    expect(clearedIssues.every((i) => (i.tags ?? []).length === 0)).toBe(true);
+    const clearedAct = (
+      (await (
+        await app.request(`/api/issues/${iUnchanged.id}/activity`, { headers: { cookie } })
+      ).json()) as IssueEvent[]
+    ).filter((e) => e.kind === "tags");
+    expect(clearedAct.at(-1)).toMatchObject({ kind: "tags", from: "Mobile", to: null });
+
+    // Restore t1, t2 on i2 for the cross-project detach check below
+    expect((await jsonReq(`/api/issues/${i2.id}`, "PATCH", cookie, { tagIds: [t1.id, t2.id] })).status).toBe(200);
+
     // Detaching is never refused over the tag: across projects, or a tag deleted meanwhile
     const i3 = await makeIssue(p2.id);
     expect((await jsonReq(`/api/issues/${i3.id}`, "PATCH", cookie, { tagIds: [foreignTag.id] })).status).toBe(200);

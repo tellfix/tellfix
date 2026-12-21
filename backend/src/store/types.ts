@@ -1274,6 +1274,8 @@ export interface CollaborationStore {
   tagsForIssues(issueIds: readonly string[]): Promise<Map<string, ProjectTagRecord[]>>;
   /** Atomically replaces an issue's tags and logs a `tags` activity event if changed. */
   setIssueTags(issueId: string, tagIds: readonly string[], actorId: string | null): Promise<ProjectTagRecord[]>;
+  /** Atomically replaces tags across multiple issues and logs `tags` events for each issue that changed. */
+  bulkSetIssueTags(issueIds: readonly string[], tagIds: readonly string[], actorId: string | null): Promise<void>;
   /** Atomically adds/removes tags across issues and logs `tags` events for each issue that changed. */
   bulkUpdateIssueTags(
     issueIds: readonly string[],
