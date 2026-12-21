@@ -416,6 +416,62 @@ describe("steps that can't be taken back", () => {
     }
   });
 
+  it("runs pr-gate on every pull request and validates required and path-filtered job results", () => {
+    const jobs = parseWorkflowWiring(read(".github/workflows/ci.yml"));
+    const prGate = jobs.find((j) => j.id === "pr-gate");
+    const requiredJobs = ["scope", "checks"] as const;
+    const filteredJobs = ["test", "build", "docker", "wordpress", "e2e", "frameworks"] as const;
+    const allJobs = [...requiredJobs, ...filteredJobs];
+
+    expect(prGate?.needs).toEqual(allJobs);
+    const condition = prGate?.if?.match(/\$\{\{(.+)\}\}/s)?.[1]?.trim();
+    expect(condition?.split(/\s*&&\s*/)).toEqual(["!cancelled()", "github.event_name == 'pull_request'"]);
+
+    // Lightweight gate: one script step, no checkout or external actions.
+    expect(prGate?.steps).toHaveLength(1);
+    const step = prGate?.steps[0];
+    expect(step?.uses).toBeUndefined();
+    for (const job of allJobs) {
+      expect(step?.env.get(job.toUpperCase())).toBe(`\${{ needs.${job}.result }}`);
+    }
+
+    const script = step?.run?.replace(/^[|>][+-]?\n/, "") ?? "";
+    expect(script.trim()).not.toBe("");
+    const runGate = (results: Record<string, string>) =>
+      spawnSync("sh", ["-c", script], {
+        env: {
+          PATH: process.env.PATH,
+          ...Object.fromEntries(Object.entries(results).map(([k, v]) => [k.toUpperCase(), v])),
+        },
+        encoding: "utf8",
+      });
+
+    const allSuccess = Object.fromEntries(allJobs.map((job) => [job, "success"]));
+    expect(runGate(allSuccess).status).toBe(0);
+
+    const docsOnly = {
+      ...Object.fromEntries(requiredJobs.map((job) => [job, "success"])),
+      ...Object.fromEntries(filteredJobs.map((job) => [job, "skipped"])),
+    };
+    expect(runGate(docsOnly).status).toBe(0);
+
+    for (const job of requiredJobs) {
+      for (const badResult of ["failure", "skipped", "cancelled"]) {
+        const res = runGate({ ...allSuccess, [job]: badResult });
+        expect(res.status).not.toBe(0);
+        expect(res.stdout).toContain(`'${job}'`);
+      }
+    }
+
+    for (const job of filteredJobs) {
+      for (const badResult of ["failure", "cancelled"]) {
+        const res = runGate({ ...allSuccess, [job]: badResult });
+        expect(res.status).not.toBe(0);
+        expect(res.stdout).toContain(`'${job}'`);
+      }
+    }
+  });
+
   it("deploys the app only after its migrations have run", () => {
     const ci = read(".github/workflows/ci.yml");
     const start = ci.indexOf("\n  deploy-app:\n");
