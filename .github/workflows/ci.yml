@@ -741,7 +741,7 @@ jobs:
       - name: npm 11.5.1 or later
         run: |
           if ! node -e 'const [a, b, c] = process.argv[1].split(".").map(Number); process.exit(a > 11 || (a === 11 && (b > 5 || (b === 5 && c >= 1))) ? 0 : 1)' "$(npm --version)"; then
-            npm install --global npm@^11.5.1
+            npm install --global --ignore-scripts npm@11.5.1
           fi
           npm --version
       - run: node scripts/publish-npm.mjs
