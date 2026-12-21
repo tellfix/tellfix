@@ -322,7 +322,7 @@ const mondayConfig = z.object({
   syncStatus: z.boolean().optional(),
 });
 
-/** A Wrike id: letters and digits. It goes into an API path. */
+/** Use the same ID rules as the Wrike catalog and webhook parser. */
 const wrikeId = z.string().trim().refine(isWrikeId, "Not a Wrike id");
 
 const wrikeConfig = z.object({

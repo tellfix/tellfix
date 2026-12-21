@@ -457,6 +457,9 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       async listConnectionsByProvider(provider) {
         return (await convex.query(api.integrations.listConnectionsByProvider, { provider })).map(toConnection);
       },
+      async setConnectionLabel(id, label) {
+        await convex.mutation(api.integrations.setConnectionLabel, { id, label });
+      },
       async deleteConnection(id) {
         await convex.mutation(api.integrations.deleteConnection, { id });
       },

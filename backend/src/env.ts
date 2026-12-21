@@ -368,6 +368,8 @@ export const env = {
   // Trello's webhook signatures.
   TRELLO_CLIENT_ID: process.env.TRELLO_CLIENT_ID ?? "",
   TRELLO_CLIENT_SECRET: process.env.TRELLO_CLIENT_SECRET ?? "",
+  TRELLO_PLUGIN_ID: process.env.TRELLO_PLUGIN_ID ?? "",
+  TRELLO_PRIVACY_SECRET: process.env.TRELLO_PRIVACY_SECRET ?? "",
   // Atlassian's sign-in and Trello itself unless set, e.g. to the local fake
   // (`pnpm fake:trello`, http://localhost:8786), which serves the sign-in
   // page, the token endpoint, the API and the card pages from one address.
