@@ -5,6 +5,7 @@ import type { Project } from "@tellfix/shared";
 import { AiKeyEditor } from "../components/AiKeyEditor";
 import { AppsEditor } from "../components/AppsEditor";
 import { CopyButton } from "../components/CopyButton";
+import { CsvImportWizard } from "../components/CsvImportWizard";
 import { DestinationsList } from "../components/DestinationsList";
 import { DomainsEditor } from "../components/DomainsEditor";
 import { InstallSnippet } from "../components/InstallSnippet";
@@ -527,6 +528,17 @@ export function Settings() {
               )}
             </SettingsSection>
           )}
+
+          <SettingsSection
+            label="Import from CSV"
+            hint={
+              admin
+                ? "Bring existing reports from BugHerd, Marker.io, or another issue tracker into this project. Re-uploading the same file skips reports already imported."
+                : "Bring existing reports from BugHerd, Marker.io, or another issue tracker into this project. Team admins run bulk imports."
+            }
+          >
+            <CsvImportWizard key={`import:${project.id}`} projectId={project.id} admin={admin} />
+          </SettingsSection>
         </div>
       )}
     </SettingsPage>

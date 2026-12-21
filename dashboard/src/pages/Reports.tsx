@@ -11,6 +11,7 @@ import {
   Play,
   Search,
   Tag,
+  Upload,
   User,
   Video,
   X,
@@ -29,6 +30,7 @@ import type {
 
 import { BulkBar } from "../components/BulkBar";
 import { ConfirmDeleteDialog } from "../components/ConfirmDeleteDialog";
+import { CsvImportWizard } from "../components/CsvImportWizard";
 import { EmptyState } from "../components/EmptyState";
 import { InstallSnippet } from "../components/InstallSnippet";
 import { PreviewCapturePanel } from "../components/PreviewCapturePanel";
@@ -807,6 +809,8 @@ export function Reports() {
   const from = readFrom(location.state);
   const returned = useRef(false);
   const seekPages = useRef(0);
+  const [onboardingImportProjectId, setOnboardingImportProjectId] = useState<string | null>(null);
+  const onboardingImportOpen = project !== null && onboardingImportProjectId === project.id;
 
   // Opening a row notes it, and the tab, on this list's own history entry, so
   // the browser's Back comes back to both, as the report's own link does.
@@ -1517,6 +1521,7 @@ export function Reports() {
     (singleProjectCount === 0 || (singleProjectCount === undefined && activeTab === "all"));
 
   if (isProjectEmpty && project) {
+    const isAdmin = canAdmin(project.team.role);
     const handleSampleCreated = (created: Issue) => {
       setCounts((prev) => {
         const byStatus = prev?.byProject[project.id];
@@ -1541,13 +1546,52 @@ export function Reports() {
       });
     };
 
+    const handleCsvImported = (summary: { created: number }) => {
+      forgetIssueLists();
+      if (project.issueCount !== undefined) {
+        setProject({ ...project, issueCount: project.issueCount + summary.created });
+      }
+      setOnboardingImportProjectId(null);
+      retryAll();
+    };
+
+    if (onboardingImportOpen && isAdmin) {
+      return (
+        <div className="min-h-0 flex-1 lg:overflow-y-auto">
+          <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 py-10 sm:px-6 sm:py-14">
+            <header className="flex flex-wrap items-start justify-between gap-4">
+              <div className="space-y-1.5">
+                <h1 className="text-2xl font-bold tracking-tight text-emphasis">Import reports from CSV</h1>
+                <p className="text-sm text-muted">
+                  Bring your existing BugHerd, Marker.io, or spreadsheet backlog into {project.name}.
+                </p>
+              </div>
+              <Button type="button" variant="secondary" size="sm" onClick={() => setOnboardingImportProjectId(null)}>
+                Back to setup
+              </Button>
+            </header>
+            <CsvImportWizard
+              key={`onboarding-import:${project.id}`}
+              projectId={project.id}
+              admin={isAdmin}
+              onImported={handleCsvImported}
+              onViewReports={() => {
+                setOnboardingImportProjectId(null);
+                retryAll();
+              }}
+            />
+          </div>
+        </div>
+      );
+    }
+
     return (
       <div className="min-h-0 flex-1 lg:overflow-y-auto">
         <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-4 py-10 sm:px-6 sm:py-14">
           <header className="space-y-1.5">
             <h1 className="text-2xl font-bold tracking-tight text-emphasis">Waiting for the first report</h1>
             <p className="text-sm text-muted">
-              Install the widget on your app, verify the connection, or preview capture right here.
+              Install the widget on your app, verify the connection, preview capture, or import an existing CSV backlog.
             </p>
           </header>
 
@@ -1573,12 +1617,43 @@ export function Reports() {
                 showSettingsLink
               />
             </div>
-            <div className="lg:col-span-5">
+            <div className="flex flex-col gap-6 lg:col-span-5">
               <PreviewCapturePanel
                 projectId={project.id}
                 projectName={project.name}
                 onSampleCreated={handleSampleCreated}
               />
+              {isAdmin && (
+                <section
+                  aria-label="Import existing reports"
+                  className="flex flex-col gap-3 rounded-xl bg-elevated p-5"
+                >
+                  <div className="space-y-1">
+                    <h2 className="text-sm font-bold text-emphasis">Import existing reports</h2>
+                    <p className="text-xs text-muted">
+                      Moving from BugHerd, Marker.io, or another tracker? Upload a CSV export to bring your backlog into
+                      Tellfix.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => setOnboardingImportProjectId(project.id)}
+                    >
+                      <Upload aria-hidden className="size-4" />
+                      Import from CSV
+                    </Button>
+                    <Link
+                      to={`/projects/${project.id}/settings?tab=tools`}
+                      className="text-xs text-muted underline underline-offset-4 hover:text-emphasis"
+                    >
+                      Open in Settings
+                    </Link>
+                  </div>
+                </section>
+              )}
             </div>
           </div>
         </div>

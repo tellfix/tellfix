@@ -624,7 +624,7 @@ describe("Settings page", () => {
 
     await click("Tools");
     expect(search()).toBe("?tab=tools");
-    expect(headings()).toEqual(["Sentry", "Duplicate detection"]);
+    expect(headings()).toEqual(["Sentry", "Duplicate detection", "Import from CSV"]);
 
     await click("General");
     expect(search()).toBe("");
@@ -645,7 +645,17 @@ describe("Settings page", () => {
     const { button, headings } = mountSettings({ initialEntry: "/projects/p1/settings?tab=tools" });
     await flush();
     expect(button("Tools").getAttribute("aria-current")).toBe("page");
-    expect(headings()).toEqual(["Sentry", "Duplicate detection"]);
+    expect(headings()).toEqual(["Sentry", "Duplicate detection", "Import from CSV"]);
+  });
+
+  it("shows a read-only import explanation for non-admin members on the Tools tab", async () => {
+    const { host } = mountSettings({
+      project: makeProject({ team: { id: "t1", name: "Acme", role: "member" } }),
+      initialEntry: "/projects/p1/settings?tab=tools",
+    });
+    await flush();
+    expect(host.textContent).toContain("Only team admins can run bulk CSV imports");
+    expect(host.querySelector('input[type="file"]')).toBeNull();
   });
 
   it("hides Destinations tab when integrations module is disabled and hides Feature requests when features module is disabled", async () => {

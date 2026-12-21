@@ -19,6 +19,8 @@ import type {
   Feature,
   FeatureDetail,
   FeatureStatus,
+  ImportRequest,
+  ImportResult,
   IntegrationConnection,
   IntegrationProvider,
   IntegrationRepo,
@@ -308,6 +310,8 @@ export const api = {
   getProject: (id: string) => req<Project>(`/api/projects/${id}`),
   getInstallStatus: (id: string) => req<ProjectInstallStatus>(`/api/projects/${id}/install-status`),
   createSampleReport: (id: string) => req<Issue>(`/api/projects/${id}/sample-report`, { method: "POST" }),
+  importIssues: (id: string, body: ImportRequest) =>
+    req<ImportResult>(`/api/projects/${id}/issues/import`, { method: "POST", body: JSON.stringify(body) }),
   /** `aiKey`: the project's own OpenAI key for duplicate detection; null removes it. */
   updateProject: (
     id: string,
