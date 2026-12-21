@@ -1321,6 +1321,9 @@ export function createPostgresStore(db: DB): FullStore {
           .where(eq(integrationConnections.provider, provider))
           .orderBy(asc(integrationConnections.createdAt));
       },
+      async setConnectionLabel(id, label) {
+        await db.update(integrationConnections).set({ label }).where(eq(integrationConnections.id, id));
+      },
       async deleteConnection(id) {
         await db.delete(integrationConnections).where(eq(integrationConnections.id, id));
       },
