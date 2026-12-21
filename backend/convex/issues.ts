@@ -17,7 +17,7 @@ const issueFilterArgs = {
   forAgent: v.optional(v.boolean()),
   q: v.optional(v.string()),
   duplicateOf: v.optional(v.string()),
-  featureId: v.optional(v.string()),
+  featureId: v.optional(nullable(v.string())),
   assigneeId: v.optional(nullable(v.string())),
   tagId: v.optional(v.string()),
   unresolved: v.optional(v.boolean()),
@@ -75,11 +75,12 @@ async function* matching(
     return true;
   };
 
-  if (filter.featureId !== undefined) {
+  const featureId = filter.featureId;
+  if (featureId != null) {
     const rows = (
       await ctx.db
         .query("issues")
-        .withIndex("by_feature", (q) => q.eq("featureId", filter.featureId))
+        .withIndex("by_feature", (q) => q.eq("featureId", featureId))
         .collect()
     )
       .filter((row) => row.projectId === projectId)

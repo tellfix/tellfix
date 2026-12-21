@@ -47,10 +47,12 @@ const TITLE_MAX = 80;
 
 /** A first title for a feature started from a request: the first thing the
  *  end-user said, typed or transcribed. The customer edits it from there. */
-export function titleFromRequest(issue: Pick<IssueListItem, "text" | "audio" | "video">): string {
+export function titleFromRequest(
+  issue: Pick<IssueListItem, "text" | "audio" | "video"> & { transcriptTitle?: string },
+): string {
   const audioTranscript = typeof issue.audio === "object" ? issue.audio?.transcript : undefined;
   const videoTranscript = issue.video && "transcript" in issue.video ? issue.video.transcript : undefined;
-  const said = [issue.text, audioTranscript, videoTranscript]
+  const said = [issue.text, audioTranscript, videoTranscript, issue.transcriptTitle]
     .flatMap((s) => (s ?? "").split("\n"))
     .map((line) => line.trim().replace(/\s+/g, " "))
     .find((line) => line.length > 0);

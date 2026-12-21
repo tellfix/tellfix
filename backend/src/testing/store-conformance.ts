@@ -785,6 +785,40 @@ function issueTests(get: () => Store) {
     expect("audioTranscript" in (summary as object)).toBe(false);
     expect("videoTranscript" in (summary as object)).toBe(false);
     expect("region" in (summary as object)).toBe(false);
+    expect(summary?.transcriptTitle).toBeNull();
+
+    // When text is absent, summary projects a short single-line transcriptTitle from audio or video.
+    const voiceOnly = await newIssue(store, project.id, {
+      kind: "feature",
+      text: null,
+      screenshotKey: null,
+      audioKey: "p/i/audio2.webm",
+      audioMime: "audio/webm",
+    });
+    await store.issues.setTranscript(voiceOnly.id, "audio", {
+      status: "done",
+      text: "\n  Export   invoices to CSV\nSecond paragraph should not appear",
+    });
+    const videoOnly = await newIssue(store, project.id, {
+      kind: "feature",
+      text: null,
+      screenshotKey: null,
+      videoKey: "p/i/video.webm",
+      videoMime: "video/webm",
+    });
+    await store.issues.setTranscript(videoOnly.id, "video", {
+      status: "done",
+      text: "x".repeat(120),
+    });
+
+    const featureSummaries = await store.issues.listSummariesForProject(project.id, {
+      kind: "feature",
+      featureId: null,
+      limit: 10,
+    });
+    const byId = new Map(featureSummaries.map((s) => [s.id, s]));
+    expect(byId.get(voiceOnly.id)?.transcriptTitle).toBe("Export invoices to CSV");
+    expect(byId.get(videoOnly.id)?.transcriptTitle).toBe(`${"x".repeat(79)}…`);
   });
 
   it("projects only the 8 Comparable columns for similarity candidates and excludes merged duplicates", async () => {
@@ -1586,6 +1620,26 @@ function featureTests(get: () => StoreWith<"features">) {
 
     expect(await store.issues.listForProject(project.id, { featureId: crypto.randomUUID() })).toEqual([]);
     expect(await store.issues.countForProject(project.id, { featureId: crypto.randomUUID() })).toBe(0);
+
+    // Unattached filtering (featureId: null) across list, summaries, count, and countByStatus
+    const unattachedList = await store.issues.listForProject(project.id, { kind: "feature", featureId: null });
+    expect(unattachedList).toHaveLength(1);
+    expect(unattachedList[0]?.featureId).toBeNull();
+    const unattachedSummaries = await store.issues.listSummariesForProject(project.id, {
+      kind: "feature",
+      featureId: null,
+    });
+    expect(unattachedSummaries.map((r) => r.id)).toEqual(unattachedList.map((r) => r.id));
+    expect(await store.issues.countForProject(project.id, { kind: "feature", featureId: null })).toBe(1);
+    const unattachedCounts = await store.issues.countByStatus(project.id, { kind: "feature", featureId: null });
+    expect(unattachedCounts.new).toBe(1);
+
+    // Detaching a request returns it to the unattached pool
+    await store.features.attach(older.id, null);
+    expect(await store.issues.countForProject(project.id, { kind: "feature", featureId: null })).toBe(2);
+    expect(
+      (await store.issues.listSummariesForProject(project.id, { kind: "feature", featureId: null })).map((r) => r.id),
+    ).toContain(older.id);
   });
 
   it("attaches and detaches many requests in one call, skipping an empty list", async () => {

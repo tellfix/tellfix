@@ -166,6 +166,11 @@ const issueQuerySchema = z.object({
     .enum(["true", "false"])
     .transform((v) => v === "true")
     .optional(),
+  /** `unattached=true`: only requests not attached to any feature (`featureId === null`). */
+  unattached: z
+    .enum(["true", "false"])
+    .transform((v) => v === "true")
+    .optional(),
   /** `view=summary`: lean list projection for dashboard views; default returns full `Issue[]`. */
   view: z.enum(["full", "summary"]).optional(),
   /** Opaque: a page's X-Next-Cursor, given back as it came. */
@@ -415,7 +420,9 @@ export const projectsRoute = new Hono<AppEnv>()
     if (access instanceof Response) return access;
     const query = issueQuerySchema.omit({ limit: true, cursor: true, view: true }).safeParse(c.req.query());
     if (!query.success) return c.json({ error: "Invalid query", issues: query.error.issues }, 400);
-    const byStatus = await c.get("deps").store.issues.countByStatus(access.project.id, query.data);
+    const { unattached, ...rest } = query.data;
+    const filter = { ...rest, ...(unattached ? { featureId: null } : {}) };
+    const byStatus = await c.get("deps").store.issues.countByStatus(access.project.id, filter);
     const total = Object.values(byStatus).reduce((sum, n) => sum + n, 0);
     return c.json({ byStatus, total } satisfies IssueCounts);
   })
@@ -424,7 +431,8 @@ export const projectsRoute = new Hono<AppEnv>()
     if (access instanceof Response) return access;
     const query = issueQuerySchema.safeParse(c.req.query());
     if (!query.success) return c.json({ error: "Invalid query", issues: query.error.issues }, 400);
-    const { limit, cursor, view, ...filter } = query.data;
+    const { limit, cursor, view, unattached, ...rest } = query.data;
+    const filter = { ...rest, ...(unattached ? { featureId: null } : {}) };
     const { store } = c.get("deps");
     // The store filters and stops at the limit, so a page of a long history
     // never reads the rest of it; counting is a second, narrower read. One

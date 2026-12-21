@@ -2,6 +2,7 @@ import type { ProjectKey } from "@tellfix/shared";
 
 import { api } from "../../convex/_generated/api.js";
 import type { ConvexCaller } from "../convex-caller.ts";
+import { transcriptTitleFrom } from "../lib/serialize.ts";
 import { createConvexAuthAdapter } from "./convex-auth.ts";
 import { asSealedCredentials } from "./credentials.ts";
 import { InvalidAssigneeError } from "./issue-triage.ts";
@@ -161,6 +162,7 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
             importance: i.importance,
             featureId: i.featureId,
             text: i.text,
+            transcriptTitle: transcriptTitleFrom(i.text, i.audioTranscript, i.videoTranscript),
             screenshotKey: i.screenshotKey,
             cropKey: i.cropKey,
             videoKey: i.videoKey,

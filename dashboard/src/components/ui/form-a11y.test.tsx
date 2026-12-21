@@ -264,9 +264,13 @@ describe("dashboard form accessibility", () => {
 
   it("labels new feature input and links creation errors in Features.tsx", async () => {
     vi.spyOn(api, "listFeatures").mockResolvedValue([]);
-    vi.spyOn(api, "listIssues").mockResolvedValue([
-      { id: "r1", kind: "feature", text: "Dark mode", metadata: {}, createdAt: "2026-07-01T00:00:00.000Z" } as Issue,
-    ]);
+    vi.spyOn(api, "listIssuesPage").mockResolvedValue({
+      issues: [
+        { id: "r1", kind: "feature", text: "Dark mode", metadata: {}, createdAt: "2026-07-01T00:00:00.000Z" } as Issue,
+      ],
+      next: null,
+      total: 1,
+    });
     vi.spyOn(api, "createFeature").mockRejectedValue(new Error("Could not create feature"));
 
     const project = makeProject();

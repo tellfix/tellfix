@@ -187,6 +187,25 @@ export async function toIssues(
   });
 }
 
+const TRANSCRIPT_TITLE_MAX = 80;
+
+/** Short single-line title extracted from audio or video transcripts when an
+ *  issue has no typed text. Returns `null` whenever `text` has content so
+ *  summary payloads never leak transcripts for text reports. */
+export function transcriptTitleFrom(
+  text: string | null,
+  audioTranscript: string | null,
+  videoTranscript: string | null,
+): string | null {
+  if (text && text.trim().length > 0) return null;
+  const line = [audioTranscript, videoTranscript]
+    .flatMap((s) => (s ?? "").split("\n"))
+    .map((part) => part.trim().replace(/\s+/g, " "))
+    .find((part) => part.length > 0);
+  if (!line) return null;
+  return line.length <= TRANSCRIPT_TITLE_MAX ? line : `${line.slice(0, TRANSCRIPT_TITLE_MAX - 1).trimEnd()}…`;
+}
+
 /** Collect the single visual preview key (crop, screenshot, or video) to presign
  *  for a summary row. */
 function issueSummaryPreviewKey(row: IssueSummaryRow): string | null {
@@ -219,6 +238,7 @@ function buildIssueSummary(
     ...(row.importance !== null && { importance: row.importance }),
     ...(row.featureId !== null && { featureId: row.featureId }),
     ...(row.text !== null && { text: row.text }),
+    ...(row.transcriptTitle !== null && { transcriptTitle: row.transcriptTitle }),
     ...(crop && { crop }),
     ...(screenshot && { screenshot }),
     ...(video && { video }),

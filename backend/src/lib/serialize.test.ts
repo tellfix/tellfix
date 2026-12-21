@@ -16,8 +16,10 @@ import {
   toIssue,
   toIssueEvent,
   toIssues,
+  toIssueSummaries,
   toProject,
   toTicket,
+  transcriptTitleFrom,
 } from "./serialize.ts";
 
 const region: Region = { x: 0, y: 0, width: 10, height: 10 };
@@ -661,5 +663,84 @@ describe("toConnection", () => {
         { id: "p2", name: "Mobile" },
       ],
     });
+  });
+});
+
+describe("transcriptTitleFrom", () => {
+  it("returns null whenever typed text is present", () => {
+    expect(transcriptTitleFrom("Typed request", "Audio transcript", "Video transcript")).toBeNull();
+  });
+
+  it("extracts the first non-empty line from audio or video transcript when text is absent or blank", () => {
+    expect(transcriptTitleFrom(null, "\n  Add   dark mode \nsecond paragraph", null)).toBe("Add dark mode");
+    expect(transcriptTitleFrom("   ", null, "\n  Export invoices to CSV\nmore details")).toBe("Export invoices to CSV");
+    expect(transcriptTitleFrom(null, "   \n ", "Fallback video line")).toBe("Fallback video line");
+    expect(transcriptTitleFrom(null, null, null)).toBeNull();
+  });
+
+  it("truncates long transcript lines to 80 characters with an ellipsis", () => {
+    const title = transcriptTitleFrom(null, "a".repeat(120), null);
+    expect(title).toHaveLength(80);
+    expect(title?.endsWith("…")).toBe(true);
+  });
+});
+
+describe("toIssueSummaries", () => {
+  it("includes transcriptTitle only when non-null", async () => {
+    const [withTitle, withoutTitle] = await toIssueSummaries(
+      [
+        {
+          id: "i1",
+          projectId: "p1",
+          createdAt: new Date("2024-01-01T00:00:00Z"),
+          status: "new",
+          priority: "none",
+          closeReason: null,
+          duplicateOf: null,
+          assigneeId: null,
+          kind: "feature",
+          importance: null,
+          featureId: null,
+          text: null,
+          transcriptTitle: "Spoken feature request",
+          screenshotKey: null,
+          cropKey: null,
+          videoKey: null,
+          hasSession: false,
+          hasAudio: true,
+          hasCrashFile: false,
+          crash: null,
+          consoleErrorCount: 0,
+          metadata: { url: "http://host/app", title: "App" },
+        },
+        {
+          id: "i2",
+          projectId: "p1",
+          createdAt: new Date("2024-01-01T00:00:00Z"),
+          status: "new",
+          priority: "none",
+          closeReason: null,
+          duplicateOf: null,
+          assigneeId: null,
+          kind: "feature",
+          importance: null,
+          featureId: null,
+          text: "Typed request",
+          transcriptTitle: null,
+          screenshotKey: null,
+          cropKey: null,
+          videoKey: null,
+          hasSession: false,
+          hasAudio: true,
+          hasCrashFile: false,
+          crash: null,
+          consoleErrorCount: 0,
+          metadata: { url: "http://host/app", title: "App" },
+        },
+      ],
+      storage,
+    );
+    expect(withTitle?.transcriptTitle).toBe("Spoken feature request");
+    expect(withoutTitle).not.toHaveProperty("transcriptTitle");
   });
 });

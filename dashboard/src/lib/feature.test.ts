@@ -89,6 +89,14 @@ describe("titleFromRequest", () => {
     expect(title).toHaveLength(80);
     expect(title.endsWith("…")).toBe(true);
   });
+
+  it("reads transcriptTitle from lean summary rows when text is absent", () => {
+    expect(titleFromRequest({ audio: true, transcriptTitle: "Voice request title" })).toBe("Voice request title");
+    expect(titleFromRequest({ video: {}, transcriptTitle: "Video request title" })).toBe("Video request title");
+    expect(titleFromRequest({ text: "Typed title", audio: true, transcriptTitle: "Voice request title" })).toBe(
+      "Typed title",
+    );
+  });
 });
 
 describe("syncDraft", () => {

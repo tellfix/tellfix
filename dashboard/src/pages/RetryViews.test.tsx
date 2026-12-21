@@ -154,7 +154,7 @@ describe("inline LoadError and Try again across dashboard views", () => {
       .spyOn(api, "listFeatures")
       .mockRejectedValueOnce(new Error("Features unreachable"))
       .mockResolvedValueOnce([]);
-    vi.spyOn(api, "listIssues").mockResolvedValue([]);
+    vi.spyOn(api, "listIssuesPage").mockResolvedValue({ issues: [], next: null, total: 0 });
 
     const host = mount(
       <MemoryRouter initialEntries={["/projects/p1/features"]}>
@@ -178,7 +178,7 @@ describe("inline LoadError and Try again across dashboard views", () => {
   it("Features shows a failed create without a Try again that would only reload the board", async () => {
     const project = makeProject();
     vi.spyOn(api, "listFeatures").mockResolvedValue([]);
-    vi.spyOn(api, "listIssues").mockResolvedValue([]);
+    vi.spyOn(api, "listIssuesPage").mockResolvedValue({ issues: [], next: null, total: 0 });
     const createFeature = vi.spyOn(api, "createFeature").mockRejectedValue(new Error("500 Internal Server Error"));
 
     const host = mount(
