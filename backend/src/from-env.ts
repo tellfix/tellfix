@@ -253,6 +253,7 @@ function integrationsFromEnv(): IntegrationsOptions {
         intercom: {
           clientId: env.INTERCOM_CLIENT_ID,
           clientSecret: env.INTERCOM_CLIENT_SECRET,
+          ...(env.INTERCOM_REVIEW_TEAM_ID && { reviewTeamId: env.INTERCOM_REVIEW_TEAM_ID }),
           encryptionKey: env.INTEGRATIONS_ENCRYPTION_KEY,
           ...(env.INTERCOM_URL && { url: env.INTERCOM_URL }),
         },
