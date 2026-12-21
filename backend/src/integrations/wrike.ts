@@ -67,12 +67,7 @@ export interface StoredWrikeTokens extends OAuthTokenSet {
   host?: string;
 }
 
-/** A Wrike id (a space's or folder's): letters and digits only. Each goes
- *  into an API path, so nothing that could step out of it (`/`, `..`, `?`,
- *  `%`) is let through. */
-export function isWrikeId(value: string): boolean {
-  return /^[A-Za-z0-9]{1,64}$/.test(value);
-}
+export { isWrikeId } from "@tellfix/integrations";
 
 /** Seals a connection's token pair with its host: it won't open on any
  *  other connection. */
