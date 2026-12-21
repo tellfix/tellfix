@@ -1,12 +1,12 @@
-import { useState } from "react";
+import { Suspense, useState, type ComponentProps } from "react";
 import { Navigate, useNavigate, useSearchParams } from "react-router";
 import type { Project } from "@tellfix/shared";
 
 import { AiKeyEditor } from "../components/AiKeyEditor";
 import { AppsEditor } from "../components/AppsEditor";
 import { CopyButton } from "../components/CopyButton";
-import { DestinationsList } from "../components/DestinationsList";
 import { DomainsEditor } from "../components/DomainsEditor";
+import { ErrorBoundary } from "../components/ErrorBoundary";
 import { InstallSnippet } from "../components/InstallSnippet";
 import { NotificationsEditor } from "../components/NotificationsEditor";
 import { ProjectTagsSettings } from "../components/ProjectTagsSettings";
@@ -17,9 +17,11 @@ import { VerifyInstallPanel } from "../components/VerifyInstallPanel";
 import { Button } from "../components/ui/button";
 import { FormField } from "../components/ui/form-field";
 import { Input } from "../components/ui/input";
+import { Loading } from "../components/ui/loading";
 import { StatusBanner } from "../components/ui/status-banner";
 import { api, isAuthRedirect } from "../lib/api";
 import { oauthCallbackProvider, withoutOauthParams } from "../lib/destinations";
+import { destinationsTab } from "../lib/destinations-tab-loader";
 import { useModules } from "../lib/modules";
 import { FEATURE_BUTTON_SNIPPET, nativeSdkShipped } from "../lib/snippet";
 import { canAdmin } from "../lib/team";
@@ -206,6 +208,11 @@ function ReviewLinksSection({ project, admin }: { project: Project; admin: boole
       />
     </SettingsSection>
   );
+}
+
+function LazyDestinationsList(props: ComponentProps<typeof destinationsTab.Component>) {
+  const Component = destinationsTab.Component;
+  return <Component {...props} />;
 }
 
 export function Settings() {
@@ -463,12 +470,26 @@ export function Settings() {
             }
           >
             <DestinationDataProvider key={`destinations:${project.id}`} teamId={project.team.id} projectId={project.id}>
-              <DestinationsList
-                key={`destinations:${project.id}`}
-                project={project}
-                admin={admin}
-                initialExpanded={oauthFromUrl}
-              />
+              <ErrorBoundary
+                variant="inline"
+                resetKey={`destinations:${project.id}`}
+                onReset={() => destinationsTab.reset()}
+              >
+                <Suspense
+                  fallback={
+                    <div className="rounded-xl bg-elevated px-4 py-3.5">
+                      <Loading />
+                    </div>
+                  }
+                >
+                  <LazyDestinationsList
+                    key={`destinations:${project.id}`}
+                    project={project}
+                    admin={admin}
+                    initialExpanded={oauthFromUrl}
+                  />
+                </Suspense>
+              </ErrorBoundary>
             </DestinationDataProvider>
           </SettingsSection>
         </div>

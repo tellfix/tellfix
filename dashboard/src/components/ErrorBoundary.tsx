@@ -10,6 +10,7 @@ import { Loading } from "./ui/loading";
 export interface ErrorBoundaryProps {
   children: ReactNode;
   fallback?: (error: Error, reset: () => void) => ReactNode;
+  variant?: "page" | "inline";
   resetKey?: string | number;
   onReset?: () => void;
 }
@@ -17,6 +18,7 @@ export interface ErrorBoundaryProps {
 interface BoundaryInnerProps {
   children: ReactNode;
   fallback?: (error: Error, reset: () => void) => ReactNode;
+  variant: "page" | "inline";
   onReset: () => void;
 }
 
@@ -68,6 +70,27 @@ class ErrorBoundaryInner extends PureComponent<BoundaryInnerProps, BoundaryInner
     if (!error) return this.props.children;
     if (this.props.fallback) return this.props.fallback(error, this.props.onReset);
 
+    if (this.props.variant === "inline") {
+      const message = isChunkLoadError(error)
+        ? "Couldn't load this section. A new version of Tellfix may be available."
+        : error.message;
+      return (
+        <div className="rounded-xl bg-elevated px-4 py-3.5">
+          <div role="alert" className="flex flex-wrap items-center justify-between gap-3">
+            <p className="text-xs text-error">{message}</p>
+            <div className="flex shrink-0 items-center gap-2">
+              <Button type="button" variant="secondary" size="sm" onClick={this.props.onReset}>
+                Try again
+              </Button>
+              <Button type="button" variant="ghost" size="sm" onClick={() => window.location.reload()}>
+                Reload page
+              </Button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
     return (
       <main
         id="main-content"
@@ -93,7 +116,7 @@ class ErrorBoundaryInner extends PureComponent<BoundaryInnerProps, BoundaryInner
 }
 
 /** React error boundary with reset and reload recovery actions. */
-export function ErrorBoundary({ children, fallback, resetKey, onReset }: ErrorBoundaryProps) {
+export function ErrorBoundary({ children, fallback, variant = "page", resetKey, onReset }: ErrorBoundaryProps) {
   const [attempt, setAttempt] = useState(0);
   const handleReset = () => {
     setAttempt((n) => n + 1);
@@ -101,7 +124,12 @@ export function ErrorBoundary({ children, fallback, resetKey, onReset }: ErrorBo
   };
 
   return (
-    <ErrorBoundaryInner key={`${resetKey ?? ""}:${attempt}`} fallback={fallback} onReset={handleReset}>
+    <ErrorBoundaryInner
+      key={`${resetKey ?? ""}:${attempt}`}
+      fallback={fallback}
+      variant={variant}
+      onReset={handleReset}
+    >
       {children}
     </ErrorBoundaryInner>
   );
