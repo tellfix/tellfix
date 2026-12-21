@@ -9,6 +9,7 @@ import { deliverIssue } from "../src/integrations/dispatch.ts";
 import { openStoredTokens, type OAuthTokenSet } from "../src/integrations/oauth-tokens.ts";
 import { pushStatus } from "../src/integrations/status-sync.ts";
 import { trelloAccess, trelloPkce } from "../src/integrations/trello.ts";
+import { pollTrelloPrivacy } from "../src/integrations/trello-privacy.ts";
 import { trelloSync } from "../src/integrations/trello-sync.ts";
 import { verify } from "../src/lib/signed.ts";
 import { getStore } from "../src/store/index.ts";
@@ -98,6 +99,61 @@ describe("Trello availability", () => {
       body: JSON.stringify({ projectId: project.id }),
     });
     expect(install.status).toBe(503);
+  });
+});
+
+describe("Trello member privacy", () => {
+  const privacy = { pluginId: "ab".repeat(12), secret: "test-privacy-secret" };
+  const deps = {
+    ...testDeps,
+    integrations: { ...testDeps.integrations, trello: { ...testDeps.integrations.trello!, privacy } },
+  };
+
+  it("applies the privacy feed across teams, preserving credentials and unrelated connections on replay", async () => {
+    const { me, project } = await setup();
+    const removed = await makeTrelloConnection(me.id, {}, "deleted");
+    await makeTrelloDestination(project.id, removed);
+    const other = await makeTrelloConnection((await makeUser()).id, {}, "deleted");
+    const renamed = await makeTrelloConnection(me.id, {}, "renamed");
+    const unchanged = await makeTrelloConnection(me.id, {}, "unchanged");
+    const store = getStore().integrations;
+    await store.setConnectionStatus(renamed.id, "needs_reauth");
+    const date = new Date().toISOString();
+    const request = vi.fn(async () =>
+      Response.json([
+        { id: "renamed", event: "accountUpdated", date },
+        { id: "deleted", event: "accountDeleted", date },
+        { id: "unchanged", event: "tokenExpired", date },
+      ]),
+    );
+    vi.stubGlobal("fetch", request);
+    await pollTrelloPrivacy(testDeps);
+    expect(request).not.toHaveBeenCalled();
+    await pollTrelloPrivacy(deps);
+    await pollTrelloPrivacy(deps);
+    expect(request).toHaveBeenCalledWith(
+      new URL(
+        `https://api.trello.com/1/plugins/${privacy.pluginId}/compliance/memberPrivacy?secret=test-privacy-secret&limit=1000`,
+      ),
+      expect.objectContaining({ redirect: "error" }),
+    );
+    expect(await store.getConnection(removed.id)).toBeNull();
+    expect(await store.getConnection(other.id)).toBeNull();
+    expect(await store.listDestinations(project.id)).toEqual([]);
+    expect(await store.getConnection(renamed.id)).toEqual({
+      ...renamed,
+      label: "Trello member",
+      status: "needs_reauth",
+    });
+    expect(await store.getConnection(unchanged.id)).toEqual(unchanged);
+  });
+
+  it("does not apply partial or malformed notices", async () => {
+    const { me } = await setup();
+    const conn = await makeTrelloConnection(me.id, {}, "deleted");
+    vi.stubGlobal("fetch", async () => Response.json([{ id: "deleted", event: "accountDeleted" }]));
+    await expect(pollTrelloPrivacy(deps)).rejects.toThrow();
+    expect(await getStore().integrations.getConnection(conn.id)).toEqual(conn);
   });
 });
 
