@@ -1,4 +1,4 @@
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes } from "node:crypto";
 
 import {
   BASECAMP_API_URL,
@@ -21,6 +21,14 @@ import { UnreadableCredentialsError } from "../store/credentials.ts";
 import type { ConnectionRecord, DestinationRecord, IntegrationStore, Store } from "../store/types.ts";
 import { freshAccess, sealStoredTokens, type FreshAccess, type OAuthTokenSet } from "./oauth-tokens.ts";
 import { unreadableDestination, type PreparedDestination } from "./tokens.ts";
+import {
+  createProjectWebhookRemover,
+  errorText,
+  removeStoredConnectionWebhooks,
+  resyncStoredConnectionWebhooks,
+  webhookKeyHash,
+  webhookKeyMatches as matchWebhookKey,
+} from "./webhook-lifecycle.ts";
 
 // The backend's side of Basecamp: our Launchpad app's settings, a
 // connection's tokens (sealed at rest, and refreshed when the two-week
@@ -146,16 +154,11 @@ export function newWebhookKey(): string {
 }
 
 /** What is kept of a key: its SHA-256, as hex. */
-export function webhookKeyHash(key: string): string {
-  return createHash("sha256").update(key).digest("hex");
-}
+export { webhookKeyHash };
 
 /** Whether `key` is the one whose hash a destination keeps. */
 export function webhookKeyMatches(key: string, keyHash: string | undefined): boolean {
-  if (!keyHash || !/^[0-9a-f]{64}$/.test(key)) return false;
-  const a = Buffer.from(webhookKeyHash(key), "hex");
-  const b = Buffer.from(keyHash, "hex");
-  return a.length === b.length && timingSafeEqual(a, b);
+  return matchWebhookKey(key, keyHash, "hex64-key");
 }
 
 /** Where one destination's webhook sends to-do events. */
@@ -382,22 +385,26 @@ export async function removeWebhook(
  * connection's stays. Returns what removes it afterwards, which never
  * throws; a no-op when there is none.
  */
-export async function projectWebhookRemover(
+export function projectWebhookRemover(
   store: Store,
   settings: BasecampSettings | null | undefined,
   publicUrl: string,
   projectId: string,
   connectionId?: string,
 ): Promise<() => Promise<void>> {
-  const integrations = store.integrations;
-  if (!settings || !integrations) return async () => {};
-  const target = (await integrations.deliveryTargets(projectId, { includePaused: true })).find(
-    (t) => t.destination.provider === "basecamp" && (connectionId === undefined || t.connection.id === connectionId),
-  );
-  const config = target?.destination.provider === "basecamp" ? target.destination.config : undefined;
-  if (!target || !config?.webhook) return async () => {};
-  const webhookId = config.webhook.id;
-  return () => removeWebhook(settings, integrations, publicUrl, target.connection, config.account.id, webhookId);
+  return createProjectWebhookRemover({
+    store,
+    settings,
+    provider: "basecamp",
+    projectId,
+    connectionId,
+    remove: ({ settings: s, integrations, connection, destination }) => {
+      const webhook = destination.config.webhook;
+      return webhook
+        ? () => removeWebhook(s, integrations, publicUrl, connection, destination.config.account.id, webhook.id)
+        : null;
+    },
+  });
 }
 
 /**
@@ -408,81 +415,51 @@ export async function projectWebhookRemover(
  * kept, and one it won't make leaves the destination as it was, for a save
  * to try again. Never throws.
  */
-export async function resyncConnectionWebhooks(
+export function resyncConnectionWebhooks(
   settings: BasecampSettings,
   store: CredentialStore & Pick<IntegrationStore, "listDestinationsByConnection" | "saveDestination">,
   publicUrl: string,
   conn: ConnectionRecord,
 ): Promise<void> {
-  try {
-    const syncing = (await store.listDestinationsByConnection(conn.id)).filter(
-      (d): d is BasecampDestination => d.provider === "basecamp" && syncsStatus(d.config),
-    );
-    if (syncing.length === 0) return;
-    const { token } = await basecampAccess(settings, store, publicUrl, conn);
-    for (const destination of syncing) {
-      try {
-        const { config, obsolete } = await syncWebhook(
-          settings,
-          publicUrl,
-          { projectId: destination.projectId, conn, config: destination.config, token },
-          { destination, connection: conn },
-        );
-        // Kept, or none made: nothing to save.
-        if (config.webhook?.id === destination.config.webhook?.id) continue;
-        await store.saveDestination({
-          projectId: destination.projectId,
-          connectionId: conn.id,
-          provider: "basecamp",
-          config,
-          enabled: destination.enabled,
-        });
-        if (obsolete)
-          await removeWebhook(settings, store, publicUrl, obsolete.conn, obsolete.accountId, obsolete.webhookId);
-      } catch (err) {
-        console.error(
-          `[integrations] could not check Basecamp webhook of destination ${destination.id}:`,
-          errorText(err),
-        );
-      }
-    }
-  } catch (err) {
-    console.error(`[integrations] could not check Basecamp connection ${conn.id}'s webhooks:`, errorText(err));
-  }
+  return resyncStoredConnectionWebhooks({
+    provider: "basecamp",
+    store,
+    conn,
+    shouldSync: syncsStatus,
+    prepare: () => basecampAccess(settings, store, publicUrl, conn),
+    sync: (destination, { token }) =>
+      syncWebhook(
+        settings,
+        publicUrl,
+        { projectId: destination.projectId, conn, config: destination.config, token },
+        { destination, connection: conn },
+      ),
+    hasChanged: (before, after) => after.webhook?.id !== before.webhook?.id,
+    removeObsolete: (obsolete) =>
+      removeWebhook(settings, store, publicUrl, obsolete.conn, obsolete.accountId, obsolete.webhookId),
+    destinationErrorMessage: (destination) =>
+      `[integrations] could not check Basecamp webhook of destination ${destination.id}:`,
+    connectionErrorMessage: `[integrations] could not check Basecamp connection ${conn.id}'s webhooks:`,
+  });
 }
 
 /** Removes the webhook of every destination a connection serves, in every
  *  project of its Team, before it is disconnected. Never throws: one that
  *  won't go is logged and the rest still go. */
-export async function removeConnectionWebhooks(
+export function removeConnectionWebhooks(
   settings: BasecampSettings,
   store: CredentialStore & Pick<IntegrationStore, "listDestinationsByConnection">,
   publicUrl: string,
   conn: ConnectionRecord,
 ): Promise<void> {
-  try {
-    const webhooks = (await store.listDestinationsByConnection(conn.id)).flatMap((d) =>
-      d.provider === "basecamp" && d.config.webhook
-        ? [{ accountId: d.config.account.id, id: d.config.webhook.id }]
-        : [],
-    );
-    if (webhooks.length === 0) return;
-    const { token } = await basecampAccess(settings, store, publicUrl, conn);
-    for (const hook of webhooks) {
-      try {
-        await basecampCatalogFor(settings, token, hook.accountId).deleteWebhook(hook.id);
-      } catch (err) {
-        console.error(
-          `[integrations] could not remove Basecamp webhook ${hook.id} of connection ${conn.id}:`,
-          errorText(err),
-        );
-      }
-    }
-  } catch (err) {
-    console.error(`[integrations] could not remove Basecamp connection ${conn.id}'s webhooks:`, errorText(err));
-  }
-}
-
-function errorText(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
+  return removeStoredConnectionWebhooks({
+    provider: "basecamp",
+    store,
+    connectionId: conn.id,
+    extract: (d) => (d.config.webhook ? [{ accountId: d.config.account.id, id: d.config.webhook.id }] : []),
+    prepare: () => basecampAccess(settings, store, publicUrl, conn),
+    remove: (hook, { token }) => basecampCatalogFor(settings, token, hook.accountId).deleteWebhook(hook.id),
+    itemErrorMessage: (hook) => `[integrations] could not remove Basecamp webhook ${hook.id} of connection ${conn.id}:`,
+    connectionErrorMessage: `[integrations] could not remove Basecamp connection ${conn.id}'s webhooks:`,
+  });
 }

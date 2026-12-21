@@ -24,6 +24,12 @@ import {
 import type { ConnectionRecord, DestinationRecord, IntegrationStore, Store } from "../store/types.ts";
 import { newWebhookKey, staleWebhookKey } from "./asana.ts";
 import { unreadableDestination, type PreparedDestination } from "./tokens.ts";
+import {
+  createProjectWebhookRemover,
+  errorText,
+  removeStoredConnectionWebhooks,
+  resyncStoredConnectionWebhooks,
+} from "./webhook-lifecycle.ts";
 import { webhookKeyHash, webhookKeyMatches } from "./wrike.ts";
 
 export { newWebhookKey, staleWebhookKey, webhookKeyHash, webhookKeyMatches };
@@ -370,21 +376,23 @@ export async function removeWebhooks(
  * `connectionId`, only the destination of that connection's. Returns what
  * removes them afterwards, which never throws; a no-op when there are none.
  */
-export async function projectWebhookRemover(
+export function projectWebhookRemover(
   store: Store,
   settings: TeamworkSettings | null | undefined,
   projectId: string,
   connectionId?: string,
 ): Promise<() => Promise<void>> {
-  const integrations = store.integrations;
-  if (!settings || !integrations) return async () => {};
-  const target = (await integrations.deliveryTargets(projectId, { includePaused: true })).find(
-    (t) => t.destination.provider === "teamwork" && (connectionId === undefined || t.connection.id === connectionId),
-  );
-  const config = target?.destination.provider === "teamwork" ? target.destination.config : undefined;
-  if (!target || !config?.webhook) return async () => {};
-  const ids = config.webhook.ids;
-  return () => removeWebhooks(settings, target.connection, ids);
+  return createProjectWebhookRemover({
+    store,
+    settings,
+    provider: "teamwork",
+    projectId,
+    connectionId,
+    remove: ({ settings: s, connection, destination }) => {
+      const ids = destination.config.webhook?.ids;
+      return ids ? () => removeWebhooks(s, connection, ids) : null;
+    },
+  });
 }
 
 /**
@@ -395,86 +403,67 @@ export async function projectWebhookRemover(
  * Teamwork still delivers to are kept, and ones it won't make leave the
  * destination as it was, for a save to try again. Never throws.
  */
-export async function resyncConnectionWebhooks(
+export function resyncConnectionWebhooks(
   settings: TeamworkSettings,
   store: TokenStore & Pick<IntegrationStore, "listDestinationsByConnection" | "saveDestination">,
   publicUrl: string,
   conn: ConnectionRecord,
 ): Promise<void> {
-  try {
-    const syncing = (await store.listDestinationsByConnection(conn.id)).filter(
-      (d): d is TeamworkDestination => d.provider === "teamwork" && d.config.syncStatus !== false,
-    );
-    if (syncing.length === 0) return;
-    const grant = await teamworkGrant(settings, conn);
-    for (const destination of syncing) {
-      try {
-        const { config, obsolete } = await syncWebhook(
-          settings,
-          publicUrl,
-          { projectId: destination.projectId, conn, config: destination.config, grant },
-          { destination, connection: conn },
-        );
-        // Kept, or none made: nothing to save.
-        if (!config.webhook || config.webhook.keyHash === destination.config.webhook?.keyHash) continue;
-        const kept = new Set(destination.config.webhook?.ids);
-        const made = config.webhook.ids.filter((id) => !kept.has(id));
-        // Saved by someone else while Teamwork was asked (the card, just
-        // after the reconnect): theirs stands, and these webhooks go.
+  const madeIds = (before: TeamworkDestinationConfig, after: TeamworkDestinationConfig): string[] => {
+    const kept = new Set(before.webhook?.ids);
+    return (after.webhook?.ids ?? []).filter((id) => !kept.has(id));
+  };
+
+  return resyncStoredConnectionWebhooks({
+    provider: "teamwork",
+    store,
+    conn,
+    shouldSync: (config) => config.syncStatus !== false,
+    prepare: () => teamworkGrant(settings, conn),
+    sync: (destination, grant) =>
+      syncWebhook(
+        settings,
+        publicUrl,
+        { projectId: destination.projectId, conn, config: destination.config, grant },
+        { destination, connection: conn },
+      ),
+    hasChanged: (before, after) => Boolean(after.webhook && after.webhook.keyHash !== before.webhook?.keyHash),
+    saveGuard: {
+      // Saved by someone else while Teamwork was asked (the card, just
+      // after the reconnect): theirs stands, and these webhooks go.
+      shouldSave: async (destination) => {
         const now = (await store.listDestinationsByConnection(conn.id)).find((d) => d.id === destination.id);
-        if (
-          !now ||
-          JSON.stringify(now.config) !== JSON.stringify(destination.config) ||
-          now.enabled !== destination.enabled
-        ) {
-          await removeWebhooks(settings, conn, made);
-          continue;
-        }
-        try {
-          await store.saveDestination({
-            projectId: destination.projectId,
-            connectionId: conn.id,
-            provider: "teamwork",
-            config,
-            enabled: destination.enabled,
-          });
-        } catch (err) {
-          // Webhooks just made, that nothing stored names, would never be removed.
-          await removeWebhooks(settings, conn, made);
-          throw err;
-        }
-        if (obsolete) await removeWebhooks(settings, obsolete.conn, obsolete.webhookIds);
-      } catch (err) {
-        console.error(
-          `[integrations] could not check the Teamwork webhooks of destination ${destination.id}:`,
-          errorText(err),
+        return (
+          now !== undefined &&
+          JSON.stringify(now.config) === JSON.stringify(destination.config) &&
+          now.enabled === destination.enabled
         );
-      }
-    }
-  } catch (err) {
-    console.error(`[integrations] could not check Teamwork connection ${conn.id}'s webhooks:`, errorText(err));
-  }
+      },
+      // Webhooks just made, that nothing stored names, would never be removed.
+      rollback: (destination, config) => removeWebhooks(settings, conn, madeIds(destination.config, config)),
+    },
+    removeObsolete: (obsolete) => removeWebhooks(settings, obsolete.conn, obsolete.webhookIds),
+    destinationErrorMessage: (destination) =>
+      `[integrations] could not check the Teamwork webhooks of destination ${destination.id}:`,
+    connectionErrorMessage: `[integrations] could not check Teamwork connection ${conn.id}'s webhooks:`,
+  });
 }
 
 /** Removes the webhooks of every destination a connection serves, in every
  *  project of its Team, before it is disconnected. Never throws: one that
  *  won't go is logged and the rest still go. */
-export async function removeConnectionWebhooks(
+export function removeConnectionWebhooks(
   settings: TeamworkSettings,
   store: Pick<IntegrationStore, "listDestinationsByConnection">,
   conn: ConnectionRecord,
 ): Promise<void> {
-  try {
-    const ids = (await store.listDestinationsByConnection(conn.id)).flatMap((d) =>
-      d.provider === "teamwork" && d.config.webhook ? d.config.webhook.ids : [],
-    );
+  return removeStoredConnectionWebhooks({
+    provider: "teamwork",
+    store,
+    connectionId: conn.id,
+    extract: (d) => (d.config.webhook ? d.config.webhook.ids : []),
     // Each on its own (removeWebhooks): one that won't go doesn't stop the rest.
-    await removeWebhooks(settings, conn, ids);
-  } catch (err) {
-    console.error(`[integrations] could not remove Teamwork connection ${conn.id}'s webhooks:`, errorText(err));
-  }
-}
-
-function errorText(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
+    removeAll: (ids) => removeWebhooks(settings, conn, ids),
+    connectionErrorMessage: `[integrations] could not remove Teamwork connection ${conn.id}'s webhooks:`,
+  });
 }
