@@ -212,6 +212,165 @@ describe("/api/projects", () => {
     expect((await get("cursor=nonsense")).status).toBe(400);
     expect((await get("cursor=.abc")).status).toBe(400);
   });
+
+  it("filters by priority and content filter (replay, video, errors, crash, failed_delivery) and updates counts", async () => {
+    const me = await makeUser();
+    const project = await makeProject(me.id);
+    const baseMeta = { ...REPORT_METADATA, consoleErrors: [] as string[] };
+    const replay = await makeIssue(project.id, {
+      text: "replay report",
+      priority: "urgent",
+      sessionKey: `${project.id}/s/session.json.gz`,
+      metadata: baseMeta,
+    });
+    const video = await makeIssue(project.id, {
+      text: "video report",
+      priority: "high",
+      videoKey: `${project.id}/v/video.webm`,
+      videoMime: "video/webm",
+      metadata: baseMeta,
+    });
+    const errors = await makeIssue(project.id, {
+      text: "error report",
+      priority: "medium",
+      metadata: { ...baseMeta, consoleErrors: ["TypeError: boom"] },
+    });
+    const crash = await makeIssue(project.id, {
+      text: "crash report",
+      priority: "low",
+      crash: {
+        kind: "anr",
+        at: 1000,
+        reason: "Blocked",
+        appVersion: "1.0.0",
+        build: "1",
+        stackHead: "main",
+        stackLines: 5,
+      },
+      metadata: baseMeta,
+    });
+    const failedDelivery = await makeIssue(project.id, {
+      text: "failed delivery report",
+      priority: "none",
+      metadata: baseMeta,
+    });
+
+    const store = getStore();
+    if (store.integrations) {
+      const conn = await store.integrations.saveConnection({
+        teamId: project.teamId,
+        provider: "github",
+        externalId: `inst-${crypto.randomUUID().slice(0, 8)}`,
+        label: "acme",
+        auth: "app",
+        credentials: null,
+      });
+      const dest = await store.integrations.saveDestination({
+        projectId: project.id,
+        connectionId: conn.id,
+        provider: "github",
+        config: { owner: "acme", repo: "web", labels: [] },
+        enabled: true,
+      });
+      const claimed = await store.integrations.claimDelivery({
+        issueId: failedDelivery.id,
+        destinationId: dest.id,
+        provider: "github",
+        retry: false,
+        now: new Date(),
+      });
+      if (claimed) {
+        await store.integrations.finishDelivery(claimed, { ok: false, error: "503 Unavailable" });
+      }
+    }
+
+    const cookie = await authCookie(me.id);
+    const get = (query: string) => app.request(`/api/projects/${project.id}/issues?${query}`, { headers: { cookie } });
+    const counts = (query: string) =>
+      app.request(`/api/projects/${project.id}/issues/counts?${query}`, { headers: { cookie } });
+    const ids = async (res: Response) => ((await res.json()) as { id: string }[]).map((r) => r.id);
+
+    expect(await ids(await get("priority=urgent&limit=10"))).toEqual([replay.id]);
+    expect(await ids(await get("priority=high&view=summary&limit=10"))).toEqual([video.id]);
+    expect(await ids(await get("filter=replay&limit=10"))).toEqual([replay.id]);
+    expect(await ids(await get("filter=video&limit=10"))).toEqual([video.id]);
+    expect(await ids(await get("filter=errors&limit=10"))).toEqual([errors.id]);
+    expect(await ids(await get("filter=crash&limit=10"))).toEqual([crash.id]);
+    if (store.integrations) {
+      expect(await ids(await get("filter=failed_delivery&limit=10"))).toEqual([failedDelivery.id]);
+      expect(await ids(await get("filter=failed_delivery&view=summary&limit=10"))).toEqual([failedDelivery.id]);
+      const fdCounts = await counts("filter=failed_delivery");
+      expect(fdCounts.status).toBe(200);
+      expect(await fdCounts.json()).toMatchObject({ total: 1 });
+
+      // Disconnected destination failures are excluded
+      await store.integrations.deleteDestination(project.id, "github");
+      expect(await ids(await get("filter=failed_delivery&limit=10"))).toEqual([]);
+    }
+
+    const urgentCounts = await counts("priority=urgent");
+    expect(urgentCounts.status).toBe(200);
+    expect(await urgentCounts.json()).toMatchObject({ total: 1 });
+
+    // Invalid query params return 400
+    expect((await get("priority=critical")).status).toBe(400);
+    expect((await get("filter=unknown")).status).toBe(400);
+    expect((await get("sort=oldest")).status).toBe(400);
+  });
+
+  it("pages by priority with sort=priority and rejects mismatched cursors with HTTP 400", async () => {
+    const me = await makeUser();
+    const project = await makeProject(me.id);
+    const sameTime = new Date("2026-03-01T12:00:00.000Z");
+    const olderTime = new Date("2026-02-01T12:00:00.000Z");
+
+    const noneIssue = await makeIssue(project.id, { text: "none", priority: "none", createdAt: sameTime });
+    const lowIssue = await makeIssue(project.id, { text: "low", priority: "low", createdAt: olderTime });
+    const highOld = await makeIssue(project.id, { text: "high-old", priority: "high", createdAt: olderTime });
+    const highTie1 = await makeIssue(project.id, { text: "high-tie-1", priority: "high", createdAt: sameTime });
+    const highTie2 = await makeIssue(project.id, { text: "high-tie-2", priority: "high", createdAt: sameTime });
+    const urgentIssue = await makeIssue(project.id, { text: "urgent", priority: "urgent", createdAt: olderTime });
+
+    const cookie = await authCookie(me.id);
+    const get = (query: string) => app.request(`/api/projects/${project.id}/issues?${query}`, { headers: { cookie } });
+
+    const page1 = await get("sort=priority&view=summary&limit=2");
+    expect(page1.status).toBe(200);
+    expect(page1.headers.get("x-total-count")).toBe("6");
+    const priorityCursor = page1.headers.get("x-next-cursor");
+    expect(priorityCursor).toMatch(/^p[0-4]:/);
+    const rows1 = (await page1.json()) as { id: string }[];
+
+    const page2 = await get(`sort=priority&view=summary&limit=2&cursor=${encodeURIComponent(priorityCursor ?? "")}`);
+    expect(page2.status).toBe(200);
+    expect(page2.headers.get("x-total-count")).toBeNull();
+    const rows2 = (await page2.json()) as { id: string }[];
+    const cursor2 = page2.headers.get("x-next-cursor");
+    expect(cursor2).toMatch(/^p[0-4]:/);
+
+    const page3 = await get(`sort=priority&view=summary&limit=2&cursor=${encodeURIComponent(cursor2 ?? "")}`);
+    expect(page3.status).toBe(200);
+    expect(page3.headers.get("x-next-cursor")).toBeNull();
+    const rows3 = (await page3.json()) as { id: string }[];
+
+    const tieOrder = [highTie1.id, highTie2.id].sort((a, b) => (a < b ? 1 : -1));
+    expect([...rows1, ...rows2, ...rows3].map((r) => r.id)).toEqual([
+      urgentIssue.id,
+      ...tieOrder,
+      highOld.id,
+      lowIssue.id,
+      noneIssue.id,
+    ]);
+
+    // Mismatched cursors return 400
+    const newestPage = await get("limit=2");
+    const newestCursor = newestPage.headers.get("x-next-cursor") ?? "";
+    expect(newestCursor).toBeTruthy();
+
+    expect((await get(`sort=newest&limit=2&cursor=${encodeURIComponent(priorityCursor ?? "")}`)).status).toBe(400);
+    expect((await get(`limit=2&cursor=${encodeURIComponent(priorityCursor ?? "")}`)).status).toBe(400);
+    expect((await get(`sort=priority&limit=2&cursor=${encodeURIComponent(newestCursor)}`)).status).toBe(400);
+  });
 });
 
 describe("PATCH /api/projects/:id", () => {

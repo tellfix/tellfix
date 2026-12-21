@@ -303,13 +303,26 @@ function issuePageKey(
   projectId: string,
   opts: Pick<
     ListIssuesPageOptions,
-    "kind" | "status" | "q" | "cursor" | "limit" | "assigneeId" | "tagId" | "unresolved"
+    | "kind"
+    | "status"
+    | "priority"
+    | "filter"
+    | "sort"
+    | "q"
+    | "cursor"
+    | "limit"
+    | "assigneeId"
+    | "tagId"
+    | "unresolved"
   >,
 ): string {
   return JSON.stringify([
     projectId,
     opts.kind ?? null,
     opts.status ? [...opts.status] : null,
+    opts.priority?.length ? [...opts.priority] : null,
+    opts.filter ?? null,
+    opts.sort === "priority" ? "priority" : null,
     opts.q?.trim() || null,
     opts.cursor ?? null,
     opts.limit ?? null,

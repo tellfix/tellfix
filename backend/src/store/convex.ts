@@ -2,6 +2,7 @@ import type { ProjectKey } from "@tellfix/shared";
 
 import { api } from "../../convex/_generated/api.js";
 import type { ConvexCaller } from "../convex-caller.ts";
+import { cursorPriorityRank } from "../lib/issue-search.ts";
 import { createConvexAuthAdapter } from "./convex-auth.ts";
 import { asSealedCredentials } from "./credentials.ts";
 import { InvalidAssigneeError } from "./issue-triage.ts";
@@ -130,21 +131,35 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
     },
 
     issues: {
-      async listForProject(projectId, { limit, after, ...filter } = {}) {
+      async listForProject(projectId, { limit, sort, after, ...filter } = {}) {
         const args = {
           projectId,
           ...issueFilterArgs(filter),
+          ...(sort && { sort }),
           ...(limit !== undefined && { limit }),
-          ...(after && { after: { createdAt: after.createdAt.getTime(), id: after.id } }),
+          ...(after && {
+            after: {
+              createdAt: after.createdAt.getTime(),
+              id: after.id,
+              ...(sort === "priority" && { priorityRank: cursorPriorityRank(after) }),
+            },
+          }),
         };
         return (await convex.query(api.issues.listForProject, args)).map(toIssue);
       },
-      async listSummariesForProject(projectId, { limit, after, ...filter } = {}) {
+      async listSummariesForProject(projectId, { limit, sort, after, ...filter } = {}) {
         const args = {
           projectId,
           ...issueFilterArgs(filter),
+          ...(sort && { sort }),
           ...(limit !== undefined && { limit }),
-          ...(after && { after: { createdAt: after.createdAt.getTime(), id: after.id } }),
+          ...(after && {
+            after: {
+              createdAt: after.createdAt.getTime(),
+              id: after.id,
+              ...(sort === "priority" && { priorityRank: cursorPriorityRank(after) }),
+            },
+          }),
         };
         const rows = (await convex.query(api.issues.listForProject, args)).map(toIssue);
         return rows.map(
@@ -781,6 +796,8 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
  *  validator for, where the other stores ignore what they don't read. */
 function issueFilterArgs({
   status,
+  priority,
+  filter,
   kind,
   forAgent,
   q,
@@ -792,6 +809,8 @@ function issueFilterArgs({
 }: IssueFilter = {}) {
   return {
     ...(status && { status: [...status] }),
+    ...(priority && { priority: Array.isArray(priority) ? [...priority] : [priority] }),
+    ...(filter && { filter }),
     ...(kind && { kind }),
     ...(forAgent && { forAgent }),
     ...(q !== undefined && { q }),

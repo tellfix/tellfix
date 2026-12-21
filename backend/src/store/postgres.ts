@@ -1,6 +1,23 @@
 import type { AppInfo, DeviceInfo, Identity, ReportField, ReportPlatform } from "@tellfix/shared";
 import { DrizzleAdapter } from "@auth/drizzle-adapter";
-import { and, asc, count, desc, eq, gt, gte, inArray, isNull, lt, lte, ne, or, sql, type SQL } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  gt,
+  gte,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  lte,
+  ne,
+  or,
+  sql,
+  type SQL,
+} from "drizzle-orm";
 
 import type { DB } from "../db/connect.ts";
 import {
@@ -38,7 +55,7 @@ import {
   webhookEvents,
   rateLimits,
 } from "../db/schema/index.ts";
-import { noStatusCounts, searchTerms } from "../lib/issue-search.ts";
+import { cursorPriorityRank, noStatusCounts, searchTerms } from "../lib/issue-search.ts";
 import { leaseCutoff, SCHEDULED_RETRIES } from "./delivery-rules.ts";
 import { InvalidAssigneeError, planTriageWrite } from "./issue-triage.ts";
 import { planSubscriptionWrite } from "./subscription-write.ts";
@@ -54,7 +71,10 @@ import type {
   DestinationRecord,
   FullStore,
   InviteAcceptance,
+  IssueContentFilter,
+  IssueCursor,
   IssueFilter,
+  IssueSort,
   IssueSummaryRecord,
   MembershipChange,
   ShopifyCustomerRef,
@@ -76,18 +96,66 @@ const issueHaystack = sql`lower(concat_ws(' ',
   ${issues.metadata}->'device'->>'manufacturer', ${issues.metadata}->'device'->>'model',
   ${issues.metadata}->'device'->>'osVersion'))`;
 
+/** Priority weight matching `issues_project_priority_created_idx` (urgent=4 .. none=0)
+ *  so `ORDER BY weight DESC, created_at DESC, id DESC` and `(weight, created_at, id) < (...)`
+ *  use a single backward index scan with no sort node. */
+const issuePriorityWeight = sql<number>`(case ${issues.priority} when 'urgent' then 4 when 'high' then 3 when 'medium' then 2 when 'low' then 1 else 0 end)`;
+
+function contentFilterWhere(filter?: IssueContentFilter): SQL | undefined {
+  switch (filter) {
+    case "replay":
+      return isNotNull(issues.sessionKey);
+    case "video":
+      return isNotNull(issues.videoKey);
+    case "errors":
+      return sql`jsonb_typeof(${issues.metadata}->'consoleErrors') = 'array' and jsonb_array_length(${issues.metadata}->'consoleErrors') > 0`;
+    case "crash":
+      return isNotNull(issues.crash);
+    case "failed_delivery":
+      return sql`exists (select 1 from ${deliveries} where ${deliveries.issueId} = ${issues.id} and ${deliveries.status} = 'failed' and ${deliveries.destinationId} is not null)`;
+    default:
+      return undefined;
+  }
+}
+
+function issuesAfter(projectId: string, after: IssueCursor | undefined, sort?: IssueSort): SQL | undefined {
+  if (!after) return undefined;
+  const cursorTime = sql`coalesce((select i.created_at from ${issues} as i
+    where i.id = ${after.id} and i.project_id = ${projectId}), ${after.createdAt.toISOString()}::timestamptz)`;
+  if (sort === "priority") {
+    const afterWeight = 4 - cursorPriorityRank(after);
+    return sql`(${issuePriorityWeight}, ${issues.createdAt}, ${issues.id}) < (${afterWeight}, ${cursorTime}, ${after.id})`;
+  }
+  return sql`(${issues.createdAt}, ${issues.id}) < (${cursorTime}, ${after.id})`;
+}
+
 /** The project's issues that match the filter (Store.issues). */
 function issuesWhere(
   projectId: string,
-  { status, kind, forAgent, q, duplicateOf, featureId, assigneeId, tagId, unresolved }: IssueFilter = {},
+  {
+    status,
+    priority,
+    filter: contentFilter,
+    kind,
+    forAgent,
+    q,
+    duplicateOf,
+    featureId,
+    assigneeId,
+    tagId,
+    unresolved,
+  }: IssueFilter = {},
 ): SQL | undefined {
   const words = [...new Set(q === undefined ? [] : searchTerms(q))];
   // Postgres text can't hold a NUL, so no issue has such a word (and the
   // query would fail on it).
   if (words.some((word) => word.includes("\0"))) return sql`false`;
+  const priorities = priority ? (Array.isArray(priority) ? [...priority] : [priority]) : [];
   return and(
     eq(issues.projectId, projectId),
     status?.length ? inArray(issues.status, [...status]) : undefined,
+    priorities.length > 0 ? inArray(issues.priority, priorities) : undefined,
+    contentFilterWhere(contentFilter),
     kind ? eq(issues.kind, kind) : undefined,
     forAgent ? sql`${issues.metadata} @> '{"forAgent":true}'::jsonb` : undefined,
     duplicateOf !== undefined ? eq(issues.duplicateOf, duplicateOf) : undefined,
@@ -425,28 +493,28 @@ export function createPostgresStore(db: DB): FullStore {
     },
 
     issues: {
-      async listForProject(projectId, { limit, after, ...filter } = {}) {
+      async listForProject(projectId, { limit, sort, after, ...filter } = {}) {
         // Postgres keeps microseconds and a Date only milliseconds, so the
         // page starts at the issue's own time while it is still there.
-        const start =
-          after &&
-          sql`(${issues.createdAt}, ${issues.id}) < (coalesce((select i.created_at from ${issues} as i
-            where i.id = ${after.id} and i.project_id = ${projectId}), ${after.createdAt.toISOString()}::timestamptz),
-            ${after.id})`;
+        const start = issuesAfter(projectId, after, sort);
+        const orderBy =
+          sort === "priority"
+            ? [desc(issuePriorityWeight), desc(issues.createdAt), desc(issues.id)]
+            : [desc(issues.createdAt), desc(issues.id)];
         const rows = db
           .select()
           .from(issues)
           .where(and(issuesWhere(projectId, filter), start))
           // the id settles a tie, so a page is the same on every read
-          .orderBy(desc(issues.createdAt), desc(issues.id));
+          .orderBy(...orderBy);
         return limit === undefined ? rows : rows.limit(limit);
       },
-      async listSummariesForProject(projectId, { limit, after, ...filter } = {}) {
-        const start =
-          after &&
-          sql`(${issues.createdAt}, ${issues.id}) < (coalesce((select i.created_at from ${issues} as i
-            where i.id = ${after.id} and i.project_id = ${projectId}), ${after.createdAt.toISOString()}::timestamptz),
-            ${after.id})`;
+      async listSummariesForProject(projectId, { limit, sort, after, ...filter } = {}) {
+        const start = issuesAfter(projectId, after, sort);
+        const orderBy =
+          sort === "priority"
+            ? [desc(issuePriorityWeight), desc(issues.createdAt), desc(issues.id)]
+            : [desc(issues.createdAt), desc(issues.id)];
         const query = db
           .select({
             id: issues.id,
@@ -482,7 +550,7 @@ export function createPostgresStore(db: DB): FullStore {
           })
           .from(issues)
           .where(and(issuesWhere(projectId, filter), start))
-          .orderBy(desc(issues.createdAt), desc(issues.id));
+          .orderBy(...orderBy);
         const rows = await (limit === undefined ? query : query.limit(limit));
         return rows.map(
           (r): IssueSummaryRecord => ({

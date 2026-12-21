@@ -1,10 +1,11 @@
-import { issueFilter, noStatusCounts } from "../lib/issue-search.ts";
+import { cursorPriorityRank, issueFilter, noStatusCounts, priorityRank } from "../lib/issue-search.ts";
 import { TagConflictError } from "./tag-conflict.ts";
 import type {
   IdempotencyKey,
   IssueCommentRecord,
   IssueCursor,
   IssueFilter,
+  IssuePage,
   IssueRecord,
   IssueShareRecord,
   IssueSummaryRecord,
@@ -40,6 +41,7 @@ export function createMemoryStore(): Store {
   };
   // the project's issues that match the filter, as counted
   const matchingIssues = (projectId: string, filter?: IssueFilter) => {
+    if (filter?.filter === "failed_delivery") return [];
     const matches = issueFilter(filter);
     return issues.filter((i) => {
       if (i.projectId !== projectId || !matches(i)) return false;
@@ -54,6 +56,14 @@ export function createMemoryStore(): Store {
       }
       return true;
     });
+  };
+  const pageIssues = (projectId: string, { limit, sort, after, ...filter }: IssueFilter & IssuePage = {}) => {
+    const matched = matchingIssues(projectId, filter);
+    const ordered = sort === "priority" ? [...matched].sort(priorityFirst) : matched;
+    const paged = after
+      ? ordered.filter((i) => (sort === "priority" ? priorityFirst(after, i) < 0 : newerFirst(after, i) < 0))
+      : ordered;
+    return paged.slice(0, limit);
   };
 
   return {
@@ -155,84 +165,44 @@ export function createMemoryStore(): Store {
     },
 
     issues: {
-      async listForProject(projectId, { limit, after, ...filter } = {}) {
-        const matches = issueFilter(filter);
-        return issues
-          .filter((i) => {
-            if (i.projectId !== projectId || !matches(i)) return false;
-            if (after && newerFirst(after, i) >= 0) return false;
-            if (
-              filter.tagId !== undefined &&
-              !issueTagLinks.some((l) => l.issueId === i.id && l.tagId === filter.tagId)
-            ) {
-              return false;
-            }
-            if (
-              filter.unresolved &&
-              !issueComments.some((c) => c.issueId === i.id && c.parentCommentId === null && c.resolvedAt === null)
-            ) {
-              return false;
-            }
-            return true;
-          })
-          .slice(0, limit)
-          .map(copyIssue);
+      async listForProject(projectId, opts = {}) {
+        return pageIssues(projectId, opts).map(copyIssue);
       },
-      async listSummariesForProject(projectId, { limit, after, ...filter } = {}) {
-        const matches = issueFilter(filter);
-        return issues
-          .filter((i) => {
-            if (i.projectId !== projectId || !matches(i)) return false;
-            if (after && newerFirst(after, i) >= 0) return false;
-            if (
-              filter.tagId !== undefined &&
-              !issueTagLinks.some((l) => l.issueId === i.id && l.tagId === filter.tagId)
-            ) {
-              return false;
-            }
-            if (
-              filter.unresolved &&
-              !issueComments.some((c) => c.issueId === i.id && c.parentCommentId === null && c.resolvedAt === null)
-            ) {
-              return false;
-            }
-            return true;
-          })
-          .slice(0, limit)
-          .map(
-            (i): IssueSummaryRecord => ({
-              id: i.id,
-              projectId: i.projectId,
-              createdAt: new Date(i.createdAt),
-              status: i.status,
-              priority: i.priority,
-              closeReason: i.closeReason,
-              duplicateOf: i.duplicateOf,
-              assigneeId: i.assigneeId,
-              kind: i.kind,
-              importance: i.importance,
-              featureId: i.featureId,
-              text: i.text,
-              screenshotKey: i.screenshotKey,
-              cropKey: i.cropKey,
-              videoKey: i.videoKey,
-              hasSession: i.sessionKey !== null,
-              hasAudio: i.audioKey !== null,
-              hasCrashFile: i.crashKey !== null,
-              crash: i.crash ? structuredClone(i.crash) : null,
-              consoleErrorCount: i.metadata.consoleErrors.length,
-              metadata: {
-                url: i.metadata.url,
-                title: i.metadata.title,
-                ...(i.metadata.platform !== undefined && { platform: i.metadata.platform }),
-                ...(i.metadata.identity !== undefined && { identity: structuredClone(i.metadata.identity) }),
-                ...(i.metadata.fields !== undefined && { fields: structuredClone(i.metadata.fields) }),
-                ...(i.metadata.app !== undefined && { app: structuredClone(i.metadata.app) }),
-                ...(i.metadata.device !== undefined && { device: structuredClone(i.metadata.device) }),
-                ...(i.metadata.forAgent === true && { forAgent: true }),
-              },
-            }),
-          );
+      async listSummariesForProject(projectId, opts = {}) {
+        return pageIssues(projectId, opts).map(
+          (i): IssueSummaryRecord => ({
+            id: i.id,
+            projectId: i.projectId,
+            createdAt: new Date(i.createdAt),
+            status: i.status,
+            priority: i.priority,
+            closeReason: i.closeReason,
+            duplicateOf: i.duplicateOf,
+            assigneeId: i.assigneeId,
+            kind: i.kind,
+            importance: i.importance,
+            featureId: i.featureId,
+            text: i.text,
+            screenshotKey: i.screenshotKey,
+            cropKey: i.cropKey,
+            videoKey: i.videoKey,
+            hasSession: i.sessionKey !== null,
+            hasAudio: i.audioKey !== null,
+            hasCrashFile: i.crashKey !== null,
+            crash: i.crash ? structuredClone(i.crash) : null,
+            consoleErrorCount: i.metadata.consoleErrors.length,
+            metadata: {
+              url: i.metadata.url,
+              title: i.metadata.title,
+              ...(i.metadata.platform !== undefined && { platform: i.metadata.platform }),
+              ...(i.metadata.identity !== undefined && { identity: structuredClone(i.metadata.identity) }),
+              ...(i.metadata.fields !== undefined && { fields: structuredClone(i.metadata.fields) }),
+              ...(i.metadata.app !== undefined && { app: structuredClone(i.metadata.app) }),
+              ...(i.metadata.device !== undefined && { device: structuredClone(i.metadata.device) }),
+              ...(i.metadata.forAgent === true && { forAgent: true }),
+            },
+          }),
+        );
       },
       async listSimilarityCandidates(projectId, { status, kind, limit } = {}) {
         const matches = issueFilter({ status, kind });
@@ -587,6 +557,13 @@ export function createMemoryStore(): Store {
  *  then the higher id. */
 function newerFirst(a: IssueCursor, b: IssueCursor): number {
   return b.createdAt.getTime() - a.createdAt.getTime() || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0);
+}
+
+/** Negative when `a` comes before `b` in priority order: urgent..none, then newest, then higher id. */
+function priorityFirst(a: IssueCursor, b: IssueCursor): number {
+  const rankA = a.priority !== undefined ? priorityRank(a.priority) : cursorPriorityRank(a);
+  const rankB = b.priority !== undefined ? priorityRank(b.priority) : cursorPriorityRank(b);
+  return rankA - rankB || newerFirst(a, b);
 }
 
 function maybe<T>(row: T | undefined, copy: (row: T) => T): T | null {

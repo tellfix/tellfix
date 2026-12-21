@@ -1,6 +1,25 @@
-import type { IssueStatus } from "@tellfix/shared";
+import type { IssuePriority, IssueStatus } from "@tellfix/shared";
 
-import type { IssueFilter, IssueRecord } from "../store/types.ts";
+import type { IssueCursor, IssueFilter, IssueRecord } from "../store/types.ts";
+
+/** Priority rank for `sort=priority`: urgent first (0), none last (4). */
+export const PRIORITY_RANK: Record<IssuePriority, number> = {
+  urgent: 0,
+  high: 1,
+  medium: 2,
+  low: 3,
+  none: 4,
+};
+
+export function priorityRank(priority: IssuePriority): number {
+  return PRIORITY_RANK[priority];
+}
+
+export function cursorPriorityRank(cursor: IssueCursor): number {
+  if (cursor.priorityRank !== undefined) return cursor.priorityRank;
+  if (cursor.priority !== undefined) return PRIORITY_RANK[cursor.priority];
+  return PRIORITY_RANK.none;
+}
 
 /** What a search reads of an issue. */
 type Searchable = Pick<IssueRecord, "text" | "audioTranscript" | "videoTranscript" | "metadata"> &
@@ -62,18 +81,32 @@ export function noStatusCounts(): Record<IssueStatus, number> {
 }
 
 /** A test for whether an issue matches the filter (Store.issues), for a
- *  store that filters rows in code. */
+ *  store that filters rows in code. Note: `failed_delivery`, `tagId`, and
+ *  `unresolved` reference related tables and are checked by each store. */
 export function issueFilter(
   filter: IssueFilter = {},
-): (row: Searchable & Pick<IssueRecord, "status" | "kind" | "duplicateOf" | "featureId" | "assigneeId">) => boolean {
-  const { status, kind, forAgent, q, duplicateOf, featureId, assigneeId } = filter;
+): (
+  row: Searchable &
+    Pick<
+      IssueRecord,
+      "status" | "priority" | "kind" | "duplicateOf" | "featureId" | "assigneeId" | "sessionKey" | "videoKey"
+    >,
+) => boolean {
+  const { status, priority, filter: contentFilter, kind, forAgent, q, duplicateOf, featureId, assigneeId } = filter;
+  const priorities = priority ? (Array.isArray(priority) ? priority : [priority]) : null;
   const words = q === undefined ? [] : searchWords(q);
-  return (row) =>
-    (!status?.length || status.includes(row.status)) &&
-    (!kind || row.kind === kind) &&
-    (!forAgent || row.metadata.forAgent === true) &&
-    (duplicateOf === undefined || row.duplicateOf === duplicateOf) &&
-    (featureId === undefined || row.featureId === featureId) &&
-    (assigneeId === undefined || row.assigneeId === assigneeId) &&
-    issueMatches(row, words);
+  return (row) => {
+    if (status?.length && !status.includes(row.status)) return false;
+    if (priorities?.length && !priorities.includes(row.priority)) return false;
+    if (contentFilter === "replay" && row.sessionKey === null) return false;
+    if (contentFilter === "video" && row.videoKey === null) return false;
+    if (contentFilter === "errors" && row.metadata.consoleErrors.length === 0) return false;
+    if (contentFilter === "crash" && (row.crash === null || row.crash === undefined)) return false;
+    if (kind && row.kind !== kind) return false;
+    if (forAgent && row.metadata.forAgent !== true) return false;
+    if (duplicateOf !== undefined && row.duplicateOf !== duplicateOf) return false;
+    if (featureId !== undefined && row.featureId !== featureId) return false;
+    if (assigneeId !== undefined && row.assigneeId !== assigneeId) return false;
+    return issueMatches(row, words);
+  };
 }

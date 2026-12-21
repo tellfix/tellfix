@@ -152,6 +152,14 @@ export const issueEventKind = v.union(
 );
 
 export const issueKind = v.union(v.literal("bug"), v.literal("feature"));
+export const issueContentFilter = v.union(
+  v.literal("replay"),
+  v.literal("video"),
+  v.literal("errors"),
+  v.literal("crash"),
+  v.literal("failed_delivery"),
+);
+export const issueSort = v.union(v.literal("newest"), v.literal("priority"));
 export const importance = v.union(v.literal("nice"), v.literal("important"), v.literal("critical"));
 export const featureStatus = v.union(
   v.literal("under_review"),

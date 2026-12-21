@@ -82,8 +82,9 @@ function makeIssue(index: number, overrides: Partial<Issue> = {}): Issue {
   };
 }
 
-/** Simulate GET /api/projects/:id/issues with status, kind, q, limit, and cursor. */
+/** Simulate GET /api/projects/:id/issues with status, kind, priority, filter, sort, collaboration filters, q, limit, and cursor. */
 function mockPagedIssues(allIssues: Issue[]) {
+  const rank: Record<Issue["priority"], number> = { urgent: 0, high: 1, medium: 2, low: 3, none: 4 };
   return vi
     .spyOn(api, "listIssuesPage")
     .mockImplementation(async (projectId: string, opts: ListIssuesPageOptions = {}): Promise<IssuePage> => {
@@ -94,6 +95,21 @@ function mockPagedIssues(allIssues: Issue[]) {
         if (issue.projectId !== projectId) return false;
         if (opts.kind && issue.kind !== opts.kind) return false;
         if (opts.status?.length && !opts.status.includes(issue.status)) return false;
+        if (opts.priority?.length && !opts.priority.includes(issue.priority)) return false;
+        if (opts.filter === "replay" && !issue.session) return false;
+        if (opts.filter === "video" && !issue.video) return false;
+        if (opts.filter === "errors" && issue.metadata.consoleErrors.length === 0) return false;
+        if (opts.filter === "crash" && !issue.crash) return false;
+        if (
+          opts.filter === "failed_delivery" &&
+          !(issue.deliveries ?? []).some((d) => d.status === "failed" && d.destinationId !== undefined)
+        ) {
+          return false;
+        }
+        if (opts.assigneeId === "unassigned" && issue.assigneeId) return false;
+        if (opts.assigneeId && opts.assigneeId !== "unassigned" && issue.assigneeId !== opts.assigneeId) return false;
+        if (opts.tagId && !(issue.tags ?? []).some((t) => t.id === opts.tagId)) return false;
+        if (opts.unresolved && !(issue.unresolvedThreadCount && issue.unresolvedThreadCount > 0)) return false;
         if (words.length > 0) {
           const hay = [
             issue.text ?? "",
@@ -111,6 +127,14 @@ function mockPagedIssues(allIssues: Issue[]) {
         }
         return true;
       });
+      if (opts.sort === "priority") {
+        matching.sort(
+          (a, b) =>
+            rank[a.priority] - rank[b.priority] ||
+            b.createdAt.localeCompare(a.createdAt) ||
+            (a.id < b.id ? 1 : a.id > b.id ? -1 : 0),
+        );
+      }
       const offset = opts.cursor ? Math.trunc(Number(opts.cursor.replace(/^offset_/, ""))) : 0;
       const slice = matching.slice(offset, offset + limit);
       const nextOffset = offset + slice.length;
@@ -634,7 +658,7 @@ describe("Reports", () => {
     delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView;
   });
 
-  it("applies the Failed delivery filter to every report of the tab, not only the first page", async () => {
+  it("applies the Failed delivery filter server-side in a single page request", async () => {
     const failed = {
       id: "d1",
       issueId: "iss_240",
@@ -648,7 +672,8 @@ describe("Reports", () => {
     const { host, listPageSpy } = await mountReports(issues, makeProject(), "/projects/p1?filter=failed_delivery");
     await settle();
 
-    expect(listPageSpy).toHaveBeenCalledTimes(3);
+    expect(listPageSpy).toHaveBeenCalledTimes(1);
+    expect(listPageSpy).toHaveBeenCalledWith("p1", expect.objectContaining({ filter: "failed_delivery" }));
     expect([...host.querySelectorAll("li[data-issue]")].map((el) => el.getAttribute("data-issue"))).toEqual([
       "iss_240",
     ]);
@@ -1063,6 +1088,9 @@ describe("Reports", () => {
     act(() => {
       urgentItem?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     });
+    await act(async () => {
+      await Promise.resolve();
+    });
 
     expect(getLocation().search).toBe("?priority=urgent");
     expect([...host.querySelectorAll("li[data-issue]")].map((el) => el.getAttribute("data-issue"))).toEqual(["u1"]);
@@ -1431,13 +1459,12 @@ describe("Reports", () => {
     ]);
   });
 
-  it("drops back to All when the picked filter's button isn't shown for this list", async () => {
-    // no report here has a recording, so ?filter=video would leave an empty
-    // list behind a button nobody can see to turn off
+  it("keeps the active filter pill visible when a filtered page returns zero rows so users can clear it", async () => {
     const issues = [makeIssue(1, { id: "a" }), makeIssue(2, { id: "b" })];
     const { host } = await mountReports(issues, makeProject(), "/projects/p1?filter=video");
-    expect([...host.querySelectorAll("li[data-issue]")].map((el) => el.getAttribute("data-issue"))).toEqual(["a", "b"]);
-    expect([...host.querySelectorAll("button")].some((b) => b.textContent.includes("Recordings"))).toBe(false);
+    expect([...host.querySelectorAll("li[data-issue]")].map((el) => el.getAttribute("data-issue"))).toEqual([]);
+    expect([...host.querySelectorAll("button")].some((b) => b.textContent.includes("Recordings"))).toBe(true);
+    expect([...host.querySelectorAll("button")].some((b) => b.textContent.includes("Clear filters"))).toBe(true);
   });
 
   it("drops unticked projects in the all view before the filter and search", async () => {
@@ -1622,5 +1649,180 @@ describe("Reports", () => {
     expect(host.textContent).toContain("Inbox zero.");
     expect([...host.querySelectorAll("button")].find((b) => b.textContent.trim() === "Reset")).toBeUndefined();
     expect([...host.querySelectorAll("button")].find((b) => b.textContent.trim() === "Clear filters")).toBeUndefined();
+  });
+
+  it("calls listIssuesPage once per visible project for every filter and priority sort on a multi-page dataset", async () => {
+    // 250 matching issues (3 pages of 100) so every first page returns next !== null
+    const failedDelivery = {
+      id: "d1",
+      issueId: "iss_0",
+      destinationId: "dest1",
+      provider: "github",
+      status: "failed",
+      attempts: 1,
+      createdAt: new Date().toISOString(),
+    } as NonNullable<Issue["deliveries"]>[number];
+    const sampleTag = {
+      id: "tag1",
+      projectId: "p1",
+      name: "Checkout",
+      slug: "checkout",
+      createdAt: "2026-01-01T00:00:00Z",
+    };
+    const issues = Array.from({ length: 250 }, (_, i) =>
+      makeIssue(i, {
+        id: `iss_${i}`,
+        projectId: "p1",
+        status: "new",
+        priority: "urgent",
+        session: { key: `p1/s_${i}.json.gz`, url: "https://example.com/session" },
+        video: { key: `p1/v_${i}.webm`, url: "https://example.com/video.webm", mime: "video/webm" },
+        crash: {
+          key: `p1/c_${i}.json`,
+          url: "https://example.com/crash.json",
+          kind: "anr",
+          at: 1000,
+          exception: "TypeError",
+          reason: "boom",
+          appVersion: "1.0.0",
+          build: "1",
+          stackHead: "main",
+          stackLines: 5,
+        },
+        deliveries: [{ ...failedDelivery, id: `d_${i}`, issueId: `iss_${i}` }],
+        assigneeId: "u1",
+        tags: [sampleTag],
+        unresolvedThreadCount: 1,
+        metadata: { ...makeIssue(i).metadata, consoleErrors: ["TypeError: boom"] },
+      }),
+    );
+
+    const urls = [
+      "/projects/p1?priority=urgent",
+      "/projects/p1?filter=replay",
+      "/projects/p1?filter=video",
+      "/projects/p1?filter=errors",
+      "/projects/p1?filter=crash",
+      "/projects/p1?filter=failed_delivery",
+      "/projects/p1?sort=priority",
+    ];
+
+    for (const url of urls) {
+      const { host, listPageSpy } = await mountReports(issues, makeProject(), url);
+      await settle();
+      // Must NOT auto-loop loadMore even though next !== null (would be 3 calls if needsEvery existed)
+      expect(listPageSpy).toHaveBeenCalledTimes(1);
+      expect(host.querySelectorAll("li[data-issue]").length).toBe(100);
+      expect([...host.querySelectorAll("button")].some((b) => b.textContent?.includes("Load more"))).toBe(true);
+      act(() => {
+        roots.shift()?.unmount();
+      });
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("forwards collaboration filters (assigneeId, tagId, unresolved) in a single request without crawling", async () => {
+    const sampleTag = {
+      id: "tag1",
+      projectId: "p1",
+      name: "Checkout",
+      slug: "checkout",
+      createdAt: "2026-01-01T00:00:00Z",
+    };
+    vi.spyOn(api, "listMembers").mockResolvedValue([
+      {
+        userId: "u1",
+        name: "Alice",
+        email: "alice@example.com",
+        image: null,
+        role: "member",
+        joinedAt: "2026-01-01T00:00:00Z",
+      },
+    ]);
+    vi.spyOn(api, "listProjectTags").mockResolvedValue([sampleTag]);
+    const issues = Array.from({ length: 250 }, (_, i) =>
+      makeIssue(i, {
+        id: `iss_${i}`,
+        projectId: "p1",
+        status: "new",
+        assigneeId: "u1",
+        tags: [sampleTag],
+        unresolvedThreadCount: 1,
+      }),
+    );
+
+    const collabModules = new Set([...TEST_MODULES, "collaboration" as const, "teams" as const]);
+    const { host, listPageSpy } = await mountReports(issues, makeProject(), "/projects/p1", collabModules);
+    await settle();
+    expect(listPageSpy).toHaveBeenCalledTimes(1);
+
+    // Toggle "Unresolved" filter button -> exactly 1 new request with unresolved: true (no multi-page crawl)
+    listPageSpy.mockClear();
+    const unresolvedBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Unresolved"));
+    expect(unresolvedBtn).toBeDefined();
+    await act(async () => {
+      unresolvedBtn?.click();
+      await Promise.resolve();
+    });
+    await settle();
+    expect(listPageSpy).toHaveBeenCalledTimes(1);
+    expect(listPageSpy).toHaveBeenCalledWith("p1", expect.objectContaining({ unresolved: true }));
+
+    // Open Assignee Select and select Alice -> 1 request with assigneeId: "u1"
+    listPageSpy.mockClear();
+    const assigneeTrigger = host.querySelector<HTMLElement>('[aria-label="Filter by assignee"]');
+    expect(assigneeTrigger).toBeDefined();
+    act(() => {
+      assigneeTrigger?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    const aliceItem = [...document.querySelectorAll('[role="menuitem"], [role="option"]')].find((el) =>
+      el.textContent?.includes("Alice"),
+    );
+    expect(aliceItem).toBeDefined();
+    await act(async () => {
+      aliceItem?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      await Promise.resolve();
+    });
+    await settle();
+    expect(listPageSpy).toHaveBeenCalledTimes(1);
+    expect(listPageSpy).toHaveBeenCalledWith("p1", expect.objectContaining({ assigneeId: "u1", unresolved: true }));
+
+    // Open Tag Select and select Checkout -> 1 request with tagId: "tag1"
+    listPageSpy.mockClear();
+    const tagTrigger = host.querySelector<HTMLElement>('[aria-label="Filter by tag"]');
+    expect(tagTrigger).toBeDefined();
+    act(() => {
+      tagTrigger?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    const checkoutItem = [...document.querySelectorAll('[role="menuitem"], [role="option"]')].find((el) =>
+      el.textContent?.includes("Checkout"),
+    );
+    expect(checkoutItem).toBeDefined();
+    await act(async () => {
+      checkoutItem?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      await Promise.resolve();
+    });
+    await settle();
+    expect(listPageSpy).toHaveBeenCalledTimes(1);
+    expect(listPageSpy).toHaveBeenCalledWith(
+      "p1",
+      expect.objectContaining({ assigneeId: "u1", tagId: "tag1", unresolved: true }),
+    );
+  });
+
+  it("sends exactly 1 request per visible project in all-projects view with sort=priority on a multi-page dataset", async () => {
+    const p1Issues = Array.from({ length: 150 }, (_, i) =>
+      makeIssue(i, { id: `p1_${i}`, projectId: "p1", status: "new", priority: "urgent" }),
+    );
+    const p2Issues = Array.from({ length: 150 }, (_, i) =>
+      makeIssue(i, { id: `p2_${i}`, projectId: "p2", status: "new", priority: "high" }),
+    );
+    const { listPageSpy } = await mountReports([...p1Issues, ...p2Issues], null, "/projects/all?sort=priority");
+    await settle();
+
+    // 2 visible projects -> exactly 2 requests total (1 per project), not 4
+    expect(listPageSpy).toHaveBeenCalledTimes(2);
+    expect(listPageSpy).toHaveBeenCalledWith("p1", expect.objectContaining({ sort: "priority" }));
+    expect(listPageSpy).toHaveBeenCalledWith("p2", expect.objectContaining({ sort: "priority" }));
   });
 });

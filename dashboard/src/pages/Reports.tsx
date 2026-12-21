@@ -47,7 +47,7 @@ import { FilterToggleGroup, FilterToggleItem } from "../components/ui/toggle-gro
 import { LoadError } from "../components/ui/load-error";
 import { Loading } from "../components/ui/loading";
 import { Kbd, Tip } from "../components/ui/tooltip";
-import { api, isAuthRedirect, type IssuePage } from "../lib/api";
+import { api, isAuthRedirect, type IssueContentFilter, type IssuePage } from "../lib/api";
 import { consumeIssuesPage, forgetIssueLists } from "../lib/boot-cache";
 import { providerList } from "../lib/integrations";
 import {
@@ -69,6 +69,7 @@ import {
   parsePriorities,
   parseReportsParams,
   priorityFilterLabel,
+  type ReportSortKey,
   updateReportsParams,
 } from "../lib/reports-params";
 import {
@@ -137,10 +138,33 @@ const RETURN_SEEK_PAGES = 10;
 /** Wait briefly before sending a search query so rapid typing fires one request. */
 export const SEARCH_DEBOUNCE_MS = 200;
 
-interface ReportsResult {
+interface ReportsQueryKey {
   scope: string;
   tab: TriageTabKey;
   q: string;
+  priority: string;
+  filter: ReportFilterKey;
+  sort: ReportSortKey;
+  assigneeId: string;
+  tagId: string;
+  unresolved: boolean;
+}
+
+function sameResultQuery(a: ReportsQueryKey, b: ReportsQueryKey, ignoreQ = false): boolean {
+  return (
+    a.scope === b.scope &&
+    a.tab === b.tab &&
+    (ignoreQ || a.q === b.q) &&
+    a.priority === b.priority &&
+    a.filter === b.filter &&
+    a.sort === b.sort &&
+    a.assigneeId === b.assigneeId &&
+    a.tagId === b.tagId &&
+    a.unresolved === b.unresolved
+  );
+}
+
+interface ReportsResult extends ReportsQueryKey {
   pages: Readonly<Record<string, ProjectPage>>;
   issues: IssueListItem[];
   issueIndex: Map<string, IndexedIssue>;
@@ -179,7 +203,7 @@ function withPages(
   pages: Readonly<Record<string, ProjectPage>>,
 ): ReportsResult {
   if (pages === prev.pages) return prev;
-  const issues = mergePages(projectIds, pages);
+  const issues = mergePages(projectIds, pages, prev.sort);
   return { ...prev, pages, issues, issueIndex: updateIssueIndex(prev.issues, prev.issueIndex, issues) };
 }
 
@@ -723,6 +747,34 @@ export function Reports() {
     ? "all"
     : (pickedTab ?? (fallbackTab?.scope === scope ? fallbackTab.tab : "inbox"));
   const tabDef = useMemo(() => TRIAGE_TABS.find((t) => t.key === activeTab) ?? TRIAGE_TABS[0], [activeTab]);
+  const activeCollab = collabFilter?.scope === scope ? collabFilter : null;
+  const assigneeFilter = activeCollab?.assignee ?? "all";
+  const tagFilter = activeCollab?.tag ?? "all";
+  const unresolvedOnly = activeCollab?.unresolved ?? false;
+  const apiPriority = useMemo(() => {
+    if (activePriorities.size === 0) return undefined;
+    return PRIORITIES.map((p) => p.value).filter((p) => activePriorities.has(p));
+  }, [activePriorities]);
+  const apiPriorityKey = apiPriority ? apiPriority.join(",") : "";
+  const apiFilter: IssueContentFilter | undefined = pickedFilter === "all" ? undefined : pickedFilter;
+  const apiAssigneeId = assigneeFilter !== "all" ? assigneeFilter : undefined;
+  const apiTagId = tagFilter !== "all" ? tagFilter : undefined;
+  const apiUnresolved = unresolvedOnly ? true : undefined;
+  const apiSort = sort === "priority" ? "priority" : undefined;
+  const queryKey = useMemo<ReportsQueryKey>(
+    () => ({
+      scope,
+      tab: activeTab,
+      q: debouncedQuery,
+      priority: apiPriorityKey,
+      filter: pickedFilter,
+      sort,
+      assigneeId: assigneeFilter,
+      tagId: tagFilter,
+      unresolved: unresolvedOnly,
+    }),
+    [scope, activeTab, debouncedQuery, apiPriorityKey, pickedFilter, sort, assigneeFilter, tagFilter, unresolvedOnly],
+  );
   const anchorRef = useRef<string | null>(null);
   const visibleIdsRef = useRef<string[]>([]);
   const hasSelectionRef = useRef(false);
@@ -866,12 +918,21 @@ export function Reports() {
     const kind = featuresOn ? "bug" : undefined;
     const shown = project ? [project] : projects;
     const q = debouncedQuery || undefined;
+    const hasServerFilters = Boolean(
+      debouncedQuery || apiPriority || apiFilter || apiAssigneeId || apiTagId || apiUnresolved,
+    );
     void Promise.allSettled(
       shown.map((p) =>
         consumeIssuesPage(p.id, {
           kind,
           status: tabDef.statuses,
+          priority: apiPriority,
+          filter: apiFilter,
+          sort: apiSort,
           q,
+          assigneeId: apiAssigneeId,
+          tagId: apiTagId,
+          unresolved: apiUnresolved,
           signal: controller.signal,
         }).then((page) => [p.id, page] as const),
       ),
@@ -897,9 +958,7 @@ export function Reports() {
       if (shown.length > 0 && failed.length === shown.length) {
         const firstError = failed[0]?.error ?? "Couldn't load reports.";
         setResult({
-          scope,
-          tab: activeTab,
-          q: debouncedQuery,
+          ...queryKey,
           pages: {},
           issues: [],
           issueIndex: new Map(),
@@ -911,17 +970,16 @@ export function Reports() {
       const merged = mergePages(
         shown.map((p) => p.id),
         pages,
+        sort,
       );
       // With no tab picked, the list opens on the Inbox, or on Open when
       // nothing is new (a picked tab doesn't read this).
-      if (activeTab === "inbox" && !debouncedQuery && failed.length === 0) {
+      if (activeTab === "inbox" && !hasServerFilters && failed.length === 0) {
         const anyNew = shown.some((p) => (pages[p.id]?.total ?? pages[p.id]?.issues.length ?? 0) > 0);
         if (!anyNew) setFallbackTab({ scope, tab: "open" });
       }
       setResult({
-        scope,
-        tab: activeTab,
-        q: debouncedQuery,
+        ...queryKey,
         pages,
         issues: merged,
         issueIndex: updateIssueIndex(undefined, undefined, merged),
@@ -937,7 +995,24 @@ export function Reports() {
       retryController.current?.abort();
       retryController.current = null;
     };
-  }, [project, projects, scope, featuresOn, activeTab, tabDef.statuses, debouncedQuery, attempt]);
+  }, [
+    project,
+    projects,
+    scope,
+    featuresOn,
+    activeTab,
+    tabDef.statuses,
+    debouncedQuery,
+    apiPriority,
+    apiFilter,
+    apiSort,
+    sort,
+    apiAssigneeId,
+    apiTagId,
+    apiUnresolved,
+    queryKey,
+    attempt,
+  ]);
 
   useEffect(() => {
     let cancelled = false;
@@ -975,28 +1050,19 @@ export function Reports() {
   }, []);
 
   const retryFailedProjects = useCallback(() => {
-    const failedToRetry =
-      result && result.scope === scope && result.tab === activeTab && result.q === debouncedQuery
-        ? (result.failedProjects ?? [])
-        : [];
+    const failedToRetry = result && sameResultQuery(result, queryKey) ? (result.failedProjects ?? []) : [];
     if (failedToRetry.length === 0) return;
 
     const controller = new AbortController();
     retryController.current?.abort();
     retryController.current = controller;
 
-    const reqScope = scope;
-    const reqTab = activeTab;
-    const reqQ = debouncedQuery;
+    const reqKey = queryKey;
     const shown = project ? [project] : projects;
     const kind = featuresOn ? "bug" : undefined;
     const q = debouncedQuery || undefined;
 
-    setResult((prev) =>
-      prev && prev.scope === reqScope && prev.tab === reqTab && prev.q === reqQ
-        ? { ...prev, failedProjects: [] }
-        : prev,
-    );
+    setResult((prev) => (prev && sameResultQuery(prev, reqKey) ? { ...prev, failedProjects: [] } : prev));
 
     void Promise.allSettled(
       failedToRetry.map((fp) =>
@@ -1004,7 +1070,13 @@ export function Reports() {
           .listIssuesPage(fp.id, {
             kind,
             status: tabDef.statuses,
+            priority: apiPriority,
+            filter: apiFilter,
+            sort: apiSort,
             q,
+            assigneeId: apiAssigneeId,
+            tagId: apiTagId,
+            unresolved: apiUnresolved,
             signal: controller.signal,
           })
           .then((page) => [fp.id, page] as const),
@@ -1027,7 +1099,7 @@ export function Reports() {
         stillFailed.push({ id: fp.id, name: fp.name, error: message });
       }
       setResult((prev) => {
-        if (!prev || prev.scope !== reqScope || prev.tab !== reqTab || prev.q !== reqQ) return prev;
+        if (!prev || !sameResultQuery(prev, reqKey)) return prev;
         const nextPages: Record<string, ProjectPage> = { ...prev.pages };
         for (const [id, page] of recovered) {
           nextPages[id] = page;
@@ -1042,7 +1114,21 @@ export function Reports() {
         };
       });
     });
-  }, [result, scope, activeTab, debouncedQuery, project, projects, featuresOn, tabDef.statuses]);
+  }, [
+    result,
+    queryKey,
+    debouncedQuery,
+    project,
+    projects,
+    featuresOn,
+    tabDef.statuses,
+    apiPriority,
+    apiFilter,
+    apiSort,
+    apiAssigneeId,
+    apiTagId,
+    apiUnresolved,
+  ]);
 
   // Fetch per-project members and governed tags when viewing a project
   useEffect(() => {
@@ -1069,10 +1155,6 @@ export function Reports() {
     () => (project && collabData?.scope === project.id ? collabData.tags : []),
     [project, collabData],
   );
-  const activeCollab = collabFilter?.scope === scope ? collabFilter : null;
-  const assigneeFilter = activeCollab?.assignee ?? "all";
-  const tagFilter = activeCollab?.tag ?? "all";
-  const unresolvedOnly = activeCollab?.unresolved ?? false;
   const setAssigneeFilter = useCallback(
     (assignee: string) =>
       setCollabFilter((prev) => ({
@@ -1104,17 +1186,15 @@ export function Reports() {
     [scope],
   );
 
-  // the list read for this project, tab and search
-  const fresh =
-    result && result.scope === scope && result.tab === activeTab && result.q === debouncedQuery ? result : null;
+  // the list read for this project, tab, filters, sort, and search
+  const fresh = result && sameResultQuery(result, queryKey) ? result : null;
   const typedQuery = query.trim();
   // While a narrower search is on its way, the last one's list stays, searched
   // again here, rather than a spinner on every pause in typing.
   const current =
     fresh ??
     (result &&
-    result.scope === scope &&
-    result.tab === activeTab &&
+    sameResultQuery(result, queryKey, true) &&
     !result.error &&
     narrowsSearch(result.q, debouncedQuery) &&
     narrowsSearch(result.q, typedQuery)
@@ -1129,7 +1209,12 @@ export function Reports() {
     [project, projects],
   );
   const issueIndex: ReadonlyMap<string, IndexedIssue> = current?.issueIndex ?? EMPTY_INDEX;
-  const visibleFilters = useMemo(() => (issues ? shownFilters(issues) : []), [issues]);
+  const visibleFilters = useMemo(() => {
+    if (!issues) return [];
+    const shown = shownFilters(issues);
+    if (pickedFilter === "all" || shown.some((f) => f.key === pickedFilter)) return shown;
+    return REPORT_FILTERS.filter((f) => f.key === pickedFilter || shown.some((s) => s.key === f.key));
+  }, [issues, pickedFilter]);
   const filter = useMemo<ReportFilterKey>(() => {
     if (!issues) return pickedFilter;
     return visibleFilters.some((f) => f.key === pickedFilter) ? pickedFilter : "all";
@@ -1142,21 +1227,22 @@ export function Reports() {
     () => (project ? [project] : projects.filter((p) => !hiddenProjects.has(p.id))),
     [project, projects, hiddenProjects],
   );
-  // across projects, a report older than where a project's unread pages start
-  // waits for them: shown now, newer ones would land above it later
+  // across projects, a report after where a project's unread pages start
+  // waits for them: shown now, earlier ones would land above it later
   const boundary = useMemo(
     () =>
       current && visibleProjects.length > 1
         ? readBoundary(
             visibleProjects.map((p) => p.id),
             current.pages,
+            current.sort,
           )
         : null,
     [current, visibleProjects],
   );
   const scoped = useMemo(
-    () => issues?.filter((i) => !hidden?.has(i.projectId) && withinBoundary(i, boundary)) ?? null,
-    [issues, hidden, boundary],
+    () => issues?.filter((i) => !hidden?.has(i.projectId) && withinBoundary(i, boundary, current?.sort)) ?? null,
+    [issues, hidden, boundary, current?.sort],
   );
   const totalCount = useMemo(() => {
     if (!fresh || fresh.error) return null;
@@ -1292,8 +1378,12 @@ export function Reports() {
       );
       setResult((prev) => {
         if (!prev || prev.error) return prev;
-        const pages = restoreRows(prev.pages, restored, listHolds(prev.tab, featuresOn), (issue) =>
-          matchesIssue(issue, prev.q),
+        const pages = restoreRows(
+          prev.pages,
+          restored,
+          listHolds(prev.tab, featuresOn),
+          (issue) => matchesIssue(issue, prev.q),
+          prev.sort,
         );
         return withPages(prev, shownIds, pages);
       });
@@ -1385,9 +1475,9 @@ export function Reports() {
     loadMoreController.current = controller;
     const kind = featuresOn ? "bug" : undefined;
     const shownIds = (project ? [project] : projects).map((p) => p.id);
-    const read = { scope, tab: activeTab, q: debouncedQuery };
+    const read = queryKey;
     const sameList = (prev: ReportsResult | null): prev is ReportsResult =>
-      prev !== null && prev.scope === read.scope && prev.tab === read.tab && prev.q === read.q && !prev.error;
+      prev !== null && sameResultQuery(prev, read) && !prev.error;
 
     setResult((prev) => (sameList(prev) ? { ...prev, loadingMore: true, moreError: undefined } : prev));
     const outcomes = await Promise.allSettled(
@@ -1395,7 +1485,13 @@ export function Reports() {
         api.listIssuesPage(id, {
           kind,
           status: tabDef.statuses,
+          priority: apiPriority,
+          filter: apiFilter,
+          sort: apiSort,
           q: read.q || undefined,
+          assigneeId: apiAssigneeId,
+          tagId: apiTagId,
+          unresolved: apiUnresolved,
           cursor,
           signal: controller.signal,
         }),
@@ -1423,28 +1519,31 @@ export function Reports() {
       for (const [id, page] of fetched) pages[id] = appendPage(pages[id], page);
       return { ...withPages(prev, shownIds, pages), loadingMore: false, moreError: failure };
     });
-  }, [fresh, visibleProjects, featuresOn, project, projects, scope, activeTab, debouncedQuery, tabDef.statuses]);
+  }, [
+    fresh,
+    visibleProjects,
+    featuresOn,
+    project,
+    projects,
+    queryKey,
+    tabDef.statuses,
+    apiPriority,
+    apiFilter,
+    apiSort,
+    apiAssigneeId,
+    apiTagId,
+    apiUnresolved,
+  ]);
 
-  // A filter the API doesn't apply, or the priority sort, is over every
-  // report of the tab, as it was before the list came in pages: the rest is
-  // read. So is the next page when every report read so far has left the
-  // tab (triaged), rather than saying it is empty.
-  const needsEvery =
-    pickedFilter !== "all" ||
-    activePriorities.size > 0 ||
-    assigneeFilter !== "all" ||
-    tagFilter !== "all" ||
-    unresolvedOnly ||
-    sort === "priority";
-  // every report of the tab read so far has left it, not hidden by a search
-  // still being typed
+  // Every report read so far has left the tab (e.g. triaged away): read one
+  // more page rather than saying the tab is empty while older matches exist.
   const ranOut = tabIssues !== null && tabIssues.length === 0;
   useEffect(() => {
-    if (!hasMore || !fresh || fresh.loadingMore || fresh.moreError || !(needsEvery || ranOut)) return undefined;
+    if (!hasMore || !fresh || fresh.loadingMore || fresh.moreError || !ranOut) return undefined;
     // after this render, once: a StrictMode remount doesn't ask twice
     const id = window.setTimeout(() => void loadMore(), 0);
     return () => window.clearTimeout(id);
-  }, [hasMore, fresh, needsEvery, ranOut, loadMore]);
+  }, [hasMore, fresh, ranOut, loadMore]);
 
   // Back from a report, the list picks up at that report's row, not at the
   // top: once, when the list first arrives, whether or not that report is
@@ -2064,7 +2163,7 @@ export function Reports() {
                   onRetry={() => void loadMore()}
                   className="w-full max-w-md"
                 />
-              ) : fresh?.loadingMore || needsEvery || ranOut ? (
+              ) : fresh?.loadingMore || ranOut ? (
                 <p className="text-xs text-muted" role="status">
                   Loading older reports…
                 </p>

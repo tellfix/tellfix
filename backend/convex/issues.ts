@@ -1,11 +1,20 @@
 import { v, type ObjectType } from "convex/values";
 
-import { issueFilter, noStatusCounts } from "../src/lib/issue-search.ts";
+import { issueFilter, noStatusCounts, priorityRank } from "../src/lib/issue-search.ts";
 import { planTriageWrite } from "../src/store/issue-triage.ts";
 import type { Doc } from "./_generated/dataModel";
 import type { QueryCtx } from "./_generated/server";
 import { clearDuplicatesOf, serverMutation, serverQuery, strip } from "./lib/server.ts";
-import { issueCloseReason, issueFields, issueKind, issuePriority, issueStatus, nullable } from "./validators.ts";
+import {
+  issueCloseReason,
+  issueContentFilter,
+  issueFields,
+  issueKind,
+  issuePriority,
+  issueSort,
+  issueStatus,
+  nullable,
+} from "./validators.ts";
 
 // Store.issues. See src/store/types.ts for the contract.
 
@@ -13,6 +22,8 @@ import { issueCloseReason, issueFields, issueKind, issuePriority, issueStatus, n
 const issueFilterArgs = {
   projectId: v.string(),
   status: v.optional(v.array(issueStatus)),
+  priority: v.optional(v.array(issuePriority)),
+  filter: v.optional(issueContentFilter),
   kind: v.optional(issueKind),
   forAgent: v.optional(v.boolean()),
   q: v.optional(v.string()),
@@ -23,12 +34,14 @@ const issueFilterArgs = {
   unresolved: v.optional(v.boolean()),
 };
 
-/** The project's issues, newest first, that match the filter, as the
- *  backend reads them (a missing status is "open", a missing kind "bug"). */
+/** The project's issues, newest first (or priority-sorted), that match the
+ *  filter, as the backend reads them (a missing status is "open", a missing
+ *  kind "bug", a missing priority "none"). */
 async function* matching(
   ctx: QueryCtx,
   { projectId, tagId, unresolved, ...filter }: ObjectType<typeof issueFilterArgs>,
-  after?: { createdAt: number; id: string },
+  after?: { createdAt: number; id: string; priorityRank?: number },
+  sort?: "newest" | "priority",
 ) {
   const matches = issueFilter(filter);
   const taggedIds =
@@ -57,16 +70,35 @@ async function* matching(
       )
     : null;
 
+  const failedDeliveryIds =
+    filter.filter === "failed_delivery"
+      ? new Set(
+          (
+            await ctx.db
+              .query("deliveries")
+              .withIndex("by_status_next_attempt", (q) => q.eq("status", "failed"))
+              .collect()
+          )
+            .filter((d) => d.destinationId !== null)
+            .map((d) => d.issueId),
+        )
+      : null;
+
   const matchesRow = (row: Doc<"issues">) => {
     if (taggedIds && !taggedIds.has(row.id)) return false;
+    if (failedDeliveryIds && !failedDeliveryIds.has(row.id)) return false;
     if (
       !matches({
         ...row,
         status: row.status ?? "open",
+        priority: row.priority ?? "none",
         kind: row.kind ?? "bug",
         duplicateOf: row.duplicateOf ?? null,
         featureId: row.featureId ?? null,
         assigneeId: row.assigneeId ?? null,
+        sessionKey: row.sessionKey ?? null,
+        videoKey: row.videoKey ?? null,
+        crash: row.crash ?? null,
       })
     ) {
       return false;
@@ -74,6 +106,42 @@ async function* matching(
     if (openThreadIds && !openThreadIds.has(row.id)) return false;
     return true;
   };
+
+  if (sort === "priority") {
+    const raw =
+      filter.featureId !== undefined
+        ? (
+            await ctx.db
+              .query("issues")
+              .withIndex("by_feature", (q) => q.eq("featureId", filter.featureId))
+              .collect()
+          ).filter((row) => row.projectId === projectId)
+        : await ctx.db
+            .query("issues")
+            .withIndex("by_project_created", (q) => q.eq("projectId", projectId))
+            .collect();
+    const afterRank = after?.priorityRank ?? 4;
+    const rows = raw.sort(
+      (a, b) =>
+        priorityRank(a.priority ?? "none") - priorityRank(b.priority ?? "none") ||
+        b.createdAt - a.createdAt ||
+        (a.id < b.id ? 1 : a.id > b.id ? -1 : 0),
+    );
+    for (const row of rows) {
+      if (after) {
+        const rank = priorityRank(row.priority ?? "none");
+        if (
+          rank < afterRank ||
+          (rank === afterRank &&
+            (row.createdAt > after.createdAt || (row.createdAt === after.createdAt && row.id >= after.id)))
+        ) {
+          continue;
+        }
+      }
+      if (matchesRow(row)) yield row;
+    }
+    return;
+  }
 
   if (filter.featureId !== undefined) {
     const rows = (
@@ -109,15 +177,16 @@ async function* matching(
 export const listForProject = serverQuery({
   args: {
     ...issueFilterArgs,
+    sort: v.optional(issueSort),
     unmergedOnly: v.optional(v.boolean()),
     limit: v.optional(v.number()),
-    after: v.optional(v.object({ createdAt: v.number(), id: v.string() })),
+    after: v.optional(v.object({ createdAt: v.number(), id: v.string(), priorityRank: v.optional(v.number()) })),
   },
-  handler: async (ctx, { limit, after, unmergedOnly, ...filter }) => {
+  handler: async (ctx, { limit, sort, after, unmergedOnly, ...filter }) => {
     const rows = [];
     if (limit === undefined || limit > 0) {
       // stops reading at the limit
-      for await (const row of matching(ctx, filter, after)) {
+      for await (const row of matching(ctx, filter, after, sort)) {
         if (unmergedOnly && row.duplicateOf != null) continue;
         rows.push(strip(row));
         if (rows.length === limit) break;
