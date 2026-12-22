@@ -7,9 +7,12 @@ import {
   isDegenerate,
   isTyping,
   nextColor,
+  normalizeBox,
   pixelateRegion,
   shortcutEventKey,
+  type Box,
   type Mark,
+  type Point,
   type Tool,
 } from "@tellfix/core";
 import { EnsureDismissLayerProvider } from "../lib/dismiss-stack.tsx";
@@ -33,7 +36,38 @@ const KEY_TO_TOOL: Record<string, Tool> = {
   p: "pen",
   t: "text",
   b: "blur",
+  x: "crop",
 };
+
+const MIN_CROP_SIZE = 6;
+/** Room left under a full page, so its end scrolls clear of the toolbar. */
+const TOOLBAR_CLEARANCE = 112;
+type CropCorner = "nw" | "ne" | "sw" | "se";
+
+interface MarkupSnapshot {
+  marks: Mark[];
+  crop: Box | null;
+}
+
+function clampPointToStage(p: Point, stage: { width: number; height: number }): Point {
+  return {
+    x: Math.min(Math.max(0, p.x), stage.width),
+    y: Math.min(Math.max(0, p.y), stage.height),
+  };
+}
+
+function oppositeCorner(box: Box, corner: CropCorner): Point {
+  switch (corner) {
+    case "nw":
+      return { x: box.x + box.width, y: box.y + box.height };
+    case "ne":
+      return { x: box.x, y: box.y + box.height };
+    case "sw":
+      return { x: box.x + box.width, y: box.y };
+    case "se":
+      return { x: box.x, y: box.y };
+  }
+}
 
 function canvasAriaLabel(tool: Tool): string {
   switch (tool) {
@@ -45,6 +79,8 @@ function canvasAriaLabel(tool: Tool): string {
       return "Markup canvas, Text tool. Use arrow keys to move reticle, Enter or Space to place text note.";
     case "blur":
       return "Markup canvas, Blur tool. Use arrow keys to move reticle, Enter or Space to place corners, Escape to cancel.";
+    case "crop":
+      return "Markup canvas, Crop tool. Drag or use arrow keys with Enter or Space to set crop corners, Escape to cancel.";
     case "pen":
       return "Markup canvas, Draw tool.";
     case "select":
@@ -69,6 +105,12 @@ function marksEqual(a: readonly Mark[], b: readonly Mark[]): boolean {
   return true;
 }
 
+function cropsEqual(a: Box | null, b: Box | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+}
+
 export interface MarkupOverlayProps {
   /** The frozen page, once rasterised, shown full-viewport. Until then the
    *  live page shows through, dimmed. Any image works; marks are in viewport
@@ -80,19 +122,26 @@ export interface MarkupOverlayProps {
   captureFailed?: boolean;
   /** Marks already drawn on this screenshot, when returning to re-edit them. */
   initialMarks?: Mark[];
+  /** Crop rectangle already chosen on this screenshot, when returning to re-edit. */
+  initialCrop?: Box | null;
+  /** For a full-page screenshot, the page's width in CSS pixels
+   *  (`DraftState.pageWidth`). It is shown in a scrollable canvas, and marks
+   *  are in the page's pixels, from its top left. Nothing can be drawn, and
+   *  Next waits, until it is there: the page is scrolling behind. */
+  pageWidth?: number | null;
   /** Retry capturing the page when `captureFailed` is true. */
   onRetryCapture?: () => void;
   /** What the line above the toolbar says once the screenshot is up. */
   hint?: string;
-  /** Next: every mark drawn, including a note still being typed. */
-  onDone: (marks: Mark[]) => void;
+  /** Next: every mark drawn (including a note still being typed) and optional crop box. */
+  onDone: (marks: Mark[], crop?: Box | null) => void;
   /** Cancel or Escape. */
   onCancel: () => void;
 }
 
 /**
  * The markup step: the page is frozen and the end-user draws on it - boxes,
- * arrows, freehand, text - before saying what's wrong.
+ * arrows, freehand, text, blur, crop - before saying what's wrong.
  *
  * The screenshot is already rasterising when this mounts, so the marks are held
  * as vectors here and baked onto the shot on the way out. Drawing never waits
@@ -103,30 +152,60 @@ export function MarkupOverlay({
   capturePending = false,
   captureFailed = false,
   initialMarks,
+  initialCrop = null,
+  pageWidth = null,
   onRetryCapture,
   hint = "This is a snapshot of the page. Mark what's wrong, or hit Next",
   onDone,
   onCancel,
 }: MarkupOverlayProps) {
+  const fullPage = pageWidth !== null;
   const [tool, setTool] = useState<Tool>("box");
   const [color, setColor] = useState(DEFAULT_COLOR);
   const [shortcutMode, setShortcutMode] = useShortcutMode();
   const [baselineMarks] = useState<readonly Mark[]>(() => initialMarks ?? []);
+  const [baselineCrop] = useState<Box | null>(() => initialCrop ?? null);
   const [marks, setMarks] = useState<Mark[]>(() => initialMarks ?? []);
-  const [past, setPast] = useState<Mark[][]>([]);
-  const [future, setFuture] = useState<Mark[][]>([]);
+  const [crop, setCrop] = useState<Box | null>(() => initialCrop ?? null);
+  const [cropDraft, setCropDraft] = useState<Box | null>(null);
+  const [cropAnchor, setCropAnchor] = useState<Point | null>(null);
+  const [past, setPast] = useState<MarkupSnapshot[]>([]);
+  const [future, setFuture] = useState<MarkupSnapshot[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [focusedMarkId, setFocusedMarkId] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useStatus();
   const { announce, hasProvider } = useLiveAnnouncer();
   const [typing, setTyping] = useState<{ x: number; y: number; value: string } | null>(null);
   const [imgLoaded, setImgLoaded] = useState(false);
+  const [stageHeight, setStageHeight] = useState<number | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const surfaceRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  /** Active pointer drag for drawing or resizing the crop box. */
+  const cropDragRef = useRef<{ pointerId: number; anchor: Point } | null>(null);
+  /** The fingers on a full page, by pointer id, and whether they scroll it. */
+  const touchesRef = useRef(new Map<number, Point>());
+  const panningRef = useRef(false);
   /** Whether the open text box was placed from the keyboard reticle. */
   const typedByKeyboard = useRef(false);
   const imgRef = useRef<HTMLImageElement>(null);
   const blurCanvasRef = useRef<HTMLCanvasElement>(null);
+
+  const stageSize = useCallback(() => {
+    const rect = stageRef.current?.getBoundingClientRect();
+    const width = rect && rect.width > 0 ? rect.width : window.innerWidth;
+    const height = rect && rect.height > 0 ? rect.height : (stageHeight ?? window.innerHeight);
+    return { width, height };
+  }, [stageHeight]);
+
+  const toStagePoint = useCallback((e: { clientX: number; clientY: number }): Point => {
+    const rect = stageRef.current?.getBoundingClientRect();
+    if (!rect || (rect.width === 0 && rect.height === 0)) {
+      return { x: e.clientX, y: e.clientY };
+    }
+    return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+  }, []);
 
   const labeledMarks = useMemo(() => {
     const counts: Record<Mark["kind"], number> = {
@@ -146,22 +225,36 @@ export function MarkupOverlay({
   // history from inside `setMarks` would then record the same step twice and
   // cost the user a second press of undo to get back.
   const commit = useCallback(
-    (next: Mark[]) => {
-      setPast((p) => [...p, marks]);
+    (nextMarks: Mark[], nextCrop: Box | null = crop) => {
+      setPast((p) => [...p, { marks, crop }]);
       setFuture([]);
-      setMarks(next);
+      setMarks(nextMarks);
+      setCrop(nextCrop);
     },
-    [marks],
+    [crop, marks],
   );
 
-  /** Undo and redo both swap the marks for a step off one stack. The mark
+  const commitCrop = useCallback(
+    (nextCrop: Box | null) => {
+      setPast((p) => [...p, { marks, crop }]);
+      setFuture([]);
+      setCrop(nextCrop);
+    },
+    [crop, marks],
+  );
+
+  /** Undo and redo both swap marks and crop for a step off one stack. The mark
    *  whose button had focus may be gone in that step: its button goes, so
    *  focus goes back to the canvas rather than falling to the page. */
   const restore = useCallback(
-    (next: Mark[]) => {
-      setMarks(next);
+    (snapshot: MarkupSnapshot) => {
+      setMarks(snapshot.marks);
+      setCrop(snapshot.crop);
+      setCropDraft(null);
+      setCropAnchor(null);
+      cropDragRef.current = null;
       setSelected(null);
-      if (focusedMarkId && !next.some((m) => m.id === focusedMarkId)) {
+      if (focusedMarkId && !snapshot.marks.some((m) => m.id === focusedMarkId)) {
         setFocusedMarkId(null);
         surfaceRef.current?.focus();
       }
@@ -173,30 +266,36 @@ export function MarkupOverlay({
     const prev = past[past.length - 1];
     if (!prev) return;
     setPast(past.slice(0, -1));
-    setFuture((f) => [...f, marks]);
+    setFuture((f) => [...f, { marks, crop }]);
     restore(prev);
-    setStatusMessage("Last mark undone.");
-  }, [marks, past, restore, setStatusMessage]);
+    setStatusMessage(prev.marks !== marks ? "Last mark undone." : "Last crop undone.");
+  }, [crop, marks, past, restore, setStatusMessage]);
 
   const redo = useCallback(() => {
     const next = future[future.length - 1];
     if (!next) return;
     setFuture(future.slice(0, -1));
-    setPast((p) => [...p, marks]);
+    setPast((p) => [...p, { marks, crop }]);
     restore(next);
-    setStatusMessage("Mark redone.");
-  }, [future, marks, restore, setStatusMessage]);
+    setStatusMessage(next.marks !== marks ? "Mark redone." : "Crop redone.");
+  }, [crop, future, marks, restore, setStatusMessage]);
 
   const removeSelected = useCallback(() => {
-    if (!selected) return;
-    const removed = labeledMarks.find((entry) => entry.mark.id === selected);
-    const wasFocused = focusedMarkId === selected;
-    commit(marks.filter((m) => m.id !== selected));
-    setSelected(null);
-    setFocusedMarkId(null);
-    setStatusMessage(removed ? `${removed.label} deleted.` : "Mark deleted.");
-    if (wasFocused) surfaceRef.current?.focus();
-  }, [commit, focusedMarkId, labeledMarks, marks, selected, setStatusMessage]);
+    if (selected) {
+      const removed = labeledMarks.find((entry) => entry.mark.id === selected);
+      const wasFocused = focusedMarkId === selected;
+      commit(marks.filter((m) => m.id !== selected));
+      setSelected(null);
+      setFocusedMarkId(null);
+      setStatusMessage(removed ? `${removed.label} deleted.` : "Mark deleted.");
+      if (wasFocused) surfaceRef.current?.focus();
+      return;
+    }
+    if (tool === "crop" && crop) {
+      commitCrop(null);
+      setStatusMessage("Crop cleared.");
+    }
+  }, [commit, commitCrop, crop, focusedMarkId, labeledMarks, marks, selected, setStatusMessage, tool]);
 
   /** The note still open in the text box, as a mark - null if there's nothing
    *  in it worth keeping. */
@@ -250,29 +349,71 @@ export function MarkupOverlay({
     placePoint,
     previewTo,
     cancel: cancelDrawing,
-  } = useDrawing({ color, onCommit: onDrawn, onAnchor });
+  } = useDrawing({ color, onCommit: onDrawn, onAnchor, toPoint: toStagePoint });
+
+  const cancelCropInteraction = useCallback(() => {
+    cropDragRef.current = null;
+    setCropAnchor(null);
+    setCropDraft(null);
+  }, []);
 
   const cancelAnchor = useCallback(() => {
     cancelDrawing();
+    cancelCropInteraction();
     setStatusMessage("Placement cancelled.");
-  }, [cancelDrawing, setStatusMessage]);
+  }, [cancelCropInteraction, cancelDrawing, setStatusMessage]);
 
   const selectTool = useCallback(
     (next: Tool) => {
       cancelDrawing();
+      cancelCropInteraction();
       setTool(next);
       setSelected(null);
     },
-    [cancelDrawing],
+    [cancelCropInteraction, cancelDrawing],
   );
 
   // No new marks once the screenshot has failed: there's nothing to draw on.
-  // A stroke or note already under way still finishes.
+  // A stroke or note already under way still finishes. Nor on a full page
+  // before it is there: a mark would land on wherever the page has scrolled.
+  const waiting = fullPage && !captureFailed && (capturePending || stageHeight === null);
+  const blocked = captureFailed || waiting;
   const reticleActive =
-    !typing && !captureFailed && (tool === "box" || tool === "arrow" || tool === "text" || tool === "blur");
+    !typing &&
+    !blocked &&
+    (tool === "box" || tool === "arrow" || tool === "text" || tool === "blur" || tool === "crop");
+
+  /** The part of a full page on screen above the toolbar, in stage pixels. */
+  const visiblePart = useCallback(() => {
+    const scroller = scrollRef.current;
+    if (!scroller) return null;
+    const height = Math.max(1, scroller.clientHeight - TOOLBAR_CLEARANCE);
+    return { x: scroller.scrollLeft, y: scroller.scrollTop, width: scroller.clientWidth, height };
+  }, []);
+
+  const handleReticleMove = useCallback(
+    (point: Point) => {
+      const scroller = scrollRef.current;
+      const seen = visiblePart();
+      if (scroller && seen) {
+        const margin = 24;
+        if (point.y < seen.y + margin) scroller.scrollTop = point.y - margin;
+        else if (point.y > seen.y + seen.height - margin) scroller.scrollTop = point.y - seen.height + margin;
+        if (point.x < seen.x + margin) scroller.scrollLeft = point.x - margin;
+        else if (point.x > seen.x + seen.width - margin) scroller.scrollLeft = point.x - seen.width + margin;
+      }
+      if (tool === "crop" && cropAnchor) {
+        const clamped = clampPointToStage(point, stageSize());
+        setCropDraft(normalizeBox(cropAnchor, clamped));
+        return;
+      }
+      previewTo(point);
+    },
+    [cropAnchor, previewTo, stageSize, tool, visiblePart],
+  );
 
   const handleReticleActivate = useCallback(
-    (point: { x: number; y: number }) => {
+    (point: Point) => {
       if (typing) return;
       if (tool === "text") {
         typedByKeyboard.current = true;
@@ -280,17 +421,56 @@ export function MarkupOverlay({
         setStatusMessage("Text input opened.");
         return;
       }
+      if (tool === "crop") {
+        const clamped = clampPointToStage(point, stageSize());
+        if (!cropAnchor) {
+          setCropAnchor(clamped);
+          setCropDraft(normalizeBox(clamped, clamped));
+          setStatusMessage(
+            "Crop start corner set. Move to opposite corner and press Enter to finish, or Escape to cancel.",
+          );
+          return;
+        }
+        const nextBox = normalizeBox(cropAnchor, clamped);
+        if (nextBox.width >= MIN_CROP_SIZE && nextBox.height >= MIN_CROP_SIZE) {
+          commitCrop(nextBox);
+          setCropAnchor(null);
+          setCropDraft(null);
+          setStatusMessage("Crop area updated.");
+        }
+        return;
+      }
       if (isTwoPointTool(tool)) {
         setSelected(null);
         placePoint(tool, point);
       }
     },
-    [placePoint, setStatusMessage, tool, typing],
+    [commitCrop, cropAnchor, placePoint, setStatusMessage, stageSize, tool, typing],
+  );
+
+  const reticleBounds = useMemo(
+    () => (pageWidth !== null && stageHeight ? { width: pageWidth, height: stageHeight } : undefined),
+    [pageWidth, stageHeight],
+  );
+
+  /** On a full page scrolled away from the reticle, it starts from the middle
+   *  of what is on screen. */
+  const reticleStart = useCallback(
+    (last: Point): Point => {
+      const seen = visiblePart();
+      if (!seen) return last;
+      const inside = last.x >= seen.x && last.x <= seen.x + seen.width && last.y >= seen.y;
+      if (inside && last.y <= seen.y + seen.height) return last;
+      return { x: Math.round(seen.x + seen.width / 2), y: Math.round(seen.y + seen.height / 2) };
+    },
+    [visiblePart],
   );
 
   const reticle = useKeyboardReticle({
     active: reticleActive,
-    onMove: previewTo,
+    bounds: reticleBounds,
+    start: reticleStart,
+    onMove: handleReticleMove,
     onActivate: handleReticleActivate,
   });
 
@@ -305,13 +485,15 @@ export function MarkupOverlay({
   }, [clearPointerInteraction, markPointerInteraction]);
 
   // The page under the frozen shot must not move while the user draws on it.
-  useEffect(() => lockScroll(), []);
+  // While a full-page capture scrolls it, it is only kept from the user.
+  const scrolling = fullPage && capturePending;
+  useEffect(() => lockScroll(window, { except: () => scrollRef.current, hold: !scrolling }), [scrolling]);
 
   // A first point placed while the capture was pending would otherwise wait
   // for a second click the surface no longer takes.
   useEffect(() => {
     if (captureFailed && anchor) cancelDrawing();
-  }, [anchor, captureFailed, cancelDrawing]);
+  }, [anchor, cancelDrawing, captureFailed]);
 
   useEffect(
     () => (capturePending ? announce("Freezing the page...", "polite") : undefined),
@@ -328,7 +510,16 @@ export function MarkupOverlay({
       // While the text box is open every key belongs to it, as do keys typed
       // into any other field; once the capture has failed, the drawing and
       // history keys are off with their buttons.
-      if (typing || captureFailed || isTyping(e)) return;
+      if (typing || blocked || isTyping(e)) return;
+      const scroller = scrollRef.current;
+      const page = scroller ? Math.max(1, scroller.clientHeight - TOOLBAR_CLEARANCE) : 0;
+      const by: Record<string, number> = { PageDown: page, PageUp: -page, End: Infinity, Home: -Infinity };
+      const step = by[e.key];
+      if (scroller && step !== undefined && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        scroller.scrollTop = Math.min(scroller.scrollHeight, Math.max(0, scroller.scrollTop + step));
+        return;
+      }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
         e.preventDefault();
         if (e.shiftKey) redo();
@@ -360,9 +551,52 @@ export function MarkupOverlay({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [captureFailed, redo, removeSelected, selectTool, shortcutMode, typing, undo]);
+  }, [blocked, redo, removeSelected, selectTool, shortcutMode, typing, undo]);
+
+  const beginCropHandleDrag = useCallback(
+    (corner: CropCorner, e: React.PointerEvent) => {
+      if (!crop || blocked || e.button > 0) return;
+      e.stopPropagation();
+      reticle.markPointerInteraction();
+      setConfirmDiscard(false);
+      if (typing) commitTyping();
+      const opposite = oppositeCorner(crop, corner);
+      cropDragRef.current = { pointerId: e.pointerId, anchor: opposite };
+      setCropAnchor(null);
+      setCropDraft(crop);
+      try {
+        surfaceRef.current?.setPointerCapture(e.pointerId);
+      } catch {
+        /* continue without pointer capture */
+      }
+    },
+    [blocked, commitTyping, crop, reticle, typing],
+  );
 
   const onPointerDown = (e: React.PointerEvent) => {
+    // Ignore clicks on the vertical scrollbar track in full-page mode.
+    const scroller = scrollRef.current;
+    if (
+      scroller &&
+      e.target === scroller &&
+      (e.clientX > scroller.clientWidth || (scroller.clientHeight > 0 && e.clientY > scroller.clientHeight))
+    ) {
+      return;
+    }
+    // Two fingers scroll a full page, and so does one when nothing is drawn
+    // with it. The first finger's stroke was the start of the scroll.
+    if (scroller && !waiting && e.pointerType === "touch") {
+      const touches = touchesRef.current;
+      if (e.isPrimary) touches.clear();
+      touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (touches.size > 1) {
+        panningRef.current = true;
+        cancelDrawing();
+        cancelCropInteraction();
+        return;
+      }
+      panningRef.current = tool === "select";
+    }
     reticle.markPointerInteraction();
     // Back on the canvas: the user chose to keep going.
     setConfirmDiscard(false);
@@ -371,9 +605,25 @@ export function MarkupOverlay({
       commitTyping();
       return;
     }
-    if (captureFailed) return;
+    if (blocked) return;
+    const p = toStagePoint(e);
+    if (tool === "crop") {
+      // A right click opens a menu, and its release may never come.
+      if (e.button > 0) return;
+      setSelected(null);
+      const clamped = clampPointToStage(p, stageSize());
+      cropDragRef.current = { pointerId: e.pointerId, anchor: clamped };
+      setCropAnchor(null);
+      setCropDraft(normalizeBox(clamped, clamped));
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        /* continue without pointer capture */
+      }
+      return;
+    }
     if (tool === "select") {
-      const hit = hitTest(marks, { x: e.clientX, y: e.clientY });
+      const hit = hitTest(marks, p);
       setSelected(hit);
       if (hit) {
         const hitLabel = labeledMarks.find((entry) => entry.mark.id === hit)?.label;
@@ -385,7 +635,7 @@ export function MarkupOverlay({
     }
     if (tool === "text") {
       typedByKeyboard.current = false;
-      setTyping({ x: e.clientX, y: e.clientY, value: "" });
+      setTyping({ x: p.x, y: p.y, value: "" });
       setStatusMessage("Text input opened.");
       return;
     }
@@ -395,6 +645,55 @@ export function MarkupOverlay({
     }
   };
 
+  const onPointerMove = (e: React.PointerEvent) => {
+    const touches = touchesRef.current;
+    const from = touches.get(e.pointerId);
+    const scroller = scrollRef.current;
+    if (from && scroller) {
+      touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (panningRef.current) {
+        scroller.scrollTop -= (e.clientY - from.y) / touches.size;
+        scroller.scrollLeft -= (e.clientX - from.x) / touches.size;
+        return;
+      }
+    }
+    const activeCropDrag = cropDragRef.current;
+    if (activeCropDrag && e.pointerId === activeCropDrag.pointerId) {
+      const clamped = clampPointToStage(toStagePoint(e), stageSize());
+      setCropDraft(normalizeBox(activeCropDrag.anchor, clamped));
+      return;
+    }
+    extend(e);
+  };
+
+  const endPointer = (e: React.PointerEvent) => {
+    reticle.clearPointerInteraction();
+    if (touchesRef.current.delete(e.pointerId) && panningRef.current) {
+      // The finger left down must not draw: it was scrolling.
+      if (touchesRef.current.size === 0) panningRef.current = false;
+      return;
+    }
+    const activeCropDrag = cropDragRef.current;
+    if (activeCropDrag && e.pointerId === activeCropDrag.pointerId) {
+      cropDragRef.current = null;
+      try {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      } catch {
+        /* ignore when capture was not held */
+      }
+      const clamped = clampPointToStage(toStagePoint(e), stageSize());
+      const nextBox = normalizeBox(activeCropDrag.anchor, clamped);
+      setCropDraft(null);
+      if (e.type === "pointercancel") return;
+      if (nextBox.width >= MIN_CROP_SIZE && nextBox.height >= MIN_CROP_SIZE) {
+        commitCrop(nextBox);
+        setStatusMessage("Crop area updated.");
+      }
+      return;
+    }
+    finish(e);
+  };
+
   const committed = useMemo(
     () => marks.map((m) => <MarkShape key={m.id} mark={m} blurLive={imgLoaded} />),
     [marks, imgLoaded],
@@ -402,10 +701,23 @@ export function MarkupOverlay({
 
   const hasBlur = useMemo(() => marks.some((m) => m.kind === "blur") || draft?.kind === "blur", [marks, draft]);
 
+  /** Takes the loaded shot's size. A full page keeps the width it was captured
+   *  at, whatever the window does since, so marks stay in the page's pixels. */
+  const measureImage = useCallback(
+    (img: HTMLImageElement | null) => {
+      const loaded = Boolean(img && img.naturalWidth > 0);
+      setImgLoaded(loaded);
+      setStageHeight(
+        img && loaded && pageWidth !== null ? Math.round((img.naturalHeight * pageWidth) / img.naturalWidth) : null,
+      );
+    },
+    [pageWidth],
+  );
+
   useEffect(() => {
     const img = imgRef.current;
-    setImgLoaded(Boolean(screenshotUrl && img?.complete && img.naturalWidth > 0));
-  }, [screenshotUrl]);
+    measureImage(screenshotUrl && img?.complete ? img : null);
+  }, [measureImage, screenshotUrl]);
 
   /** Pixelates every blur mark onto the canvas, sized to the shot as it is
    *  laid out now. Read through a ref by the resize listeners, so they are
@@ -469,7 +781,9 @@ export function MarkupOverlay({
   const done = () => {
     const mark = typedMark();
     setTyping(null);
-    onDone(mark ? [...marks, mark] : marks);
+    const finalMarks = mark ? [...marks, mark] : marks;
+    if (crop) onDone(finalMarks, crop);
+    else onDone(finalMarks);
   };
 
   const selectedEntry = useMemo(
@@ -477,11 +791,11 @@ export function MarkupOverlay({
     [labeledMarks, selected],
   );
 
-  // Cancel, or Escape on the canvas, with unsaved edits asks first: one stray
-  // key shouldn't cost the user everything they drew. With no changes since
-  // opening it closes at once.
-  const isReEditing = initialMarks !== undefined;
-  const dirty = !marksEqual(marks, baselineMarks) || !!typing?.value.trim();
+  // Cancel, or Escape on the canvas, with unsaved edits (marks, crop, or open
+  // note) asks first: one stray key shouldn't cost the user everything they
+  // drew. With no changes since opening it closes at once.
+  const isReEditing = initialMarks !== undefined || initialCrop !== null;
+  const dirty = !marksEqual(marks, baselineMarks) || !cropsEqual(crop, baselineCrop) || !!typing?.value.trim();
   const confirming = confirmDiscard && dirty;
   const requestCancel = useCallback(() => {
     if (dirty) setConfirmDiscard(true);
@@ -495,167 +809,189 @@ export function MarkupOverlay({
     if (!noteOpen) surfaceRef.current?.focus();
   }, [noteOpen]);
 
-  const cursor =
-    captureFailed || tool === "select" ? "cursor-default" : tool === "text" ? "cursor-text" : "cursor-crosshair";
+  const cursor = blocked || tool === "select" ? "cursor-default" : tool === "text" ? "cursor-text" : "cursor-crosshair";
+
+  const visibleCrop = captureFailed ? crop : (cropDraft ?? crop);
+  const currentStage = { width: pageWidth ?? window.innerWidth, height: stageHeight ?? window.innerHeight };
+
+  const stageContent = (
+    <>
+      {screenshotUrl ? (
+        <img
+          ref={imgRef}
+          src={screenshotUrl}
+          alt=""
+          aria-hidden="true"
+          draggable={false}
+          onLoad={(e) => measureImage(e.currentTarget)}
+          className="absolute inset-0 h-full w-full"
+        />
+      ) : (
+        // Until the freeze lands the live page shows through, dimmed - the user
+        // can already start drawing and the marks land in the same coordinates.
+        <div className="absolute inset-0 bg-black/30" />
+      )}
+
+      {screenshotUrl && imgLoaded && hasBlur && (
+        <canvas ref={blurCanvasRef} aria-hidden="true" className="pointer-events-none absolute inset-0 h-full w-full" />
+      )}
+
+      {/* Hidden from assistive tech: the mark buttons below name each mark. */}
+      <svg className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden="true">
+        {/* Held apart from the draft on purpose: the committed layer keeps the
+          same element identities across a stroke, so React skips it entirely
+          and only the one shape being drawn re-renders per frame. */}
+        {committed}
+        {draft && <MarkShape mark={draft} blurLive={imgLoaded} />}
+        {visibleCrop && <CropMask crop={visibleCrop} stage={currentStage} />}
+        <KeyboardReticle
+          position={reticle.position}
+          visible={reticle.visible}
+          anchor={anchor ?? cropAnchor}
+          color={color}
+        />
+        {focusedBounds && (
+          <g data-tellfix-focus-ring="true" aria-hidden="true">
+            <rect
+              x={focusedBounds.x - 6}
+              y={focusedBounds.y - 6}
+              width={focusedBounds.width + 12}
+              height={focusedBounds.height + 12}
+              fill="none"
+              stroke="#000000"
+              strokeWidth={4}
+            />
+            <rect
+              x={focusedBounds.x - 6}
+              y={focusedBounds.y - 6}
+              width={focusedBounds.width + 12}
+              height={focusedBounds.height + 12}
+              fill="none"
+              stroke="#ffffff"
+              strokeWidth={2}
+            />
+          </g>
+        )}
+        {selectedBounds && (
+          // A dark band under the white dashes, so the outline reads on a
+          // light screenshot as well as a dark one.
+          <g data-selection-outline="true">
+            <rect
+              x={selectedBounds.x - 4}
+              y={selectedBounds.y - 4}
+              width={selectedBounds.width + 8}
+              height={selectedBounds.height + 8}
+              fill="none"
+              stroke="rgba(0, 0, 0, 0.75)"
+              strokeWidth={3}
+            />
+            <rect
+              x={selectedBounds.x - 4}
+              y={selectedBounds.y - 4}
+              width={selectedBounds.width + 8}
+              height={selectedBounds.height + 8}
+              fill="none"
+              stroke="#ffffff"
+              strokeWidth={1.5}
+              strokeDasharray="4 3"
+            />
+          </g>
+        )}
+      </svg>
+
+      {crop && !cropDraft && !captureFailed && <CropHandles crop={crop} onCornerPointerDown={beginCropHandleDrag} />}
+
+      {labeledMarks.length > 0 && (
+        <div role="group" aria-label="Committed marks" className="pointer-events-none absolute inset-0">
+          {labeledMarks.map(({ mark, label }) => {
+            const b = boundsOf(mark);
+            const isSelected = selected === mark.id;
+            return (
+              <button
+                key={mark.id}
+                type="button"
+                aria-label={label}
+                aria-pressed={isSelected}
+                onFocus={() => setFocusedMarkId(mark.id)}
+                onBlur={() => setFocusedMarkId((curr) => (curr === mark.id ? null : curr))}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (isSelected) {
+                    setSelected(null);
+                    setStatusMessage(`${label} deselected.`);
+                  } else {
+                    setSelected(mark.id);
+                    setStatusMessage(`${label} selected. Press Delete or Backspace to remove.`);
+                  }
+                }}
+                className="pointer-events-none absolute rounded-sm bg-transparent p-0 focus-ring [--focus-ring-width:2px]"
+                style={{
+                  left: Math.max(0, b.x - 4),
+                  top: Math.max(0, b.y - 4),
+                  width: Math.max(16, b.width + 8),
+                  height: Math.max(16, b.height + 8),
+                }}
+              />
+            );
+          })}
+        </div>
+      )}
+
+      {typing && (
+        <MarkTextInput
+          at={typing}
+          color={color}
+          onChange={(value) => setTyping({ ...typing, value })}
+          onCommit={() => {
+            commitTyping();
+            refocusSurface();
+          }}
+          onCancel={() => {
+            setTyping(null);
+            refocusSurface();
+          }}
+        />
+      )}
+    </>
+  );
 
   return (
     <EnsureDismissLayerProvider>
       <MarkupDismissLayer onCancel={requestCancel} />
-      <AnchorDismissLayer active={anchor !== null} onDismiss={cancelAnchor} />
+      <AnchorDismissLayer active={anchor !== null || cropAnchor !== null} onDismiss={cancelAnchor} />
       <div
         ref={surfaceRef}
         role="application"
         // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- WCAG G202 keyboard-operable drawing surface
         tabIndex={0}
         aria-label={canvasAriaLabel(tool)}
-        className={`fixed inset-0 z-[2147483647] touch-none select-none overflow-hidden focus-ring-none ${cursor}`}
+        className={`fixed inset-0 z-[2147483647] select-none overflow-hidden focus-ring-none touch-none ${cursor}`}
         onFocus={reticle.onFocus}
         onBlur={reticle.onBlur}
         onKeyDown={reticle.onKeyDown}
         onPointerDown={onPointerDown}
-        onPointerMove={extend}
-        onPointerUp={(e) => {
-          reticle.clearPointerInteraction();
-          finish(e);
-        }}
-        onPointerCancel={(e) => {
-          reticle.clearPointerInteraction();
-          finish(e);
-        }}
+        onPointerMove={onPointerMove}
+        onPointerUp={endPointer}
+        onPointerCancel={endPointer}
       >
-        {screenshotUrl ? (
-          <img
-            ref={imgRef}
-            src={screenshotUrl}
-            alt=""
-            aria-hidden="true"
-            draggable={false}
-            onLoad={(e) => {
-              if (e.currentTarget.naturalWidth > 0) setImgLoaded(true);
-            }}
-            className="absolute inset-0 h-full w-full"
-          />
-        ) : (
-          // Until the freeze lands the live page shows through, dimmed - the user
-          // can already start drawing and the marks land in the same coordinates.
-          <div className="absolute inset-0 bg-black/30" />
-        )}
-
-        {screenshotUrl && imgLoaded && hasBlur && (
-          <canvas
-            ref={blurCanvasRef}
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 h-full w-full"
-          />
-        )}
-
-        {/* Hidden from assistive tech: the mark buttons below name each mark. */}
-        <svg className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden="true">
-          {/* Held apart from the draft on purpose: the committed layer keeps the
-            same element identities across a stroke, so React skips it entirely
-            and only the one shape being drawn re-renders per frame. */}
-          {committed}
-          {draft && <MarkShape mark={draft} blurLive={imgLoaded} />}
-          <KeyboardReticle position={reticle.position} visible={reticle.visible} anchor={anchor} color={color} />
-          {focusedBounds && (
-            <g data-tellfix-focus-ring="true" aria-hidden="true">
-              <rect
-                x={focusedBounds.x - 6}
-                y={focusedBounds.y - 6}
-                width={focusedBounds.width + 12}
-                height={focusedBounds.height + 12}
-                fill="none"
-                stroke="#000000"
-                strokeWidth={4}
-              />
-              <rect
-                x={focusedBounds.x - 6}
-                y={focusedBounds.y - 6}
-                width={focusedBounds.width + 12}
-                height={focusedBounds.height + 12}
-                fill="none"
-                stroke="#ffffff"
-                strokeWidth={2}
-              />
-            </g>
-          )}
-          {selectedBounds && (
-            // A dark band under the white dashes, so the outline reads on a
-            // light screenshot as well as a dark one.
-            <g data-selection-outline="true">
-              <rect
-                x={selectedBounds.x - 4}
-                y={selectedBounds.y - 4}
-                width={selectedBounds.width + 8}
-                height={selectedBounds.height + 8}
-                fill="none"
-                stroke="rgba(0, 0, 0, 0.75)"
-                strokeWidth={3}
-              />
-              <rect
-                x={selectedBounds.x - 4}
-                y={selectedBounds.y - 4}
-                width={selectedBounds.width + 8}
-                height={selectedBounds.height + 8}
-                fill="none"
-                stroke="#ffffff"
-                strokeWidth={1.5}
-                strokeDasharray="4 3"
-              />
-            </g>
-          )}
-        </svg>
-
-        {labeledMarks.length > 0 && (
-          <div role="group" aria-label="Committed marks" className="pointer-events-none absolute inset-0">
-            {labeledMarks.map(({ mark, label }) => {
-              const b = boundsOf(mark);
-              const isSelected = selected === mark.id;
-              return (
-                <button
-                  key={mark.id}
-                  type="button"
-                  aria-label={label}
-                  aria-pressed={isSelected}
-                  onFocus={() => setFocusedMarkId(mark.id)}
-                  onBlur={() => setFocusedMarkId((curr) => (curr === mark.id ? null : curr))}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    if (isSelected) {
-                      setSelected(null);
-                      setStatusMessage(`${label} deselected.`);
-                    } else {
-                      setSelected(mark.id);
-                      setStatusMessage(`${label} selected. Press Delete or Backspace to remove.`);
-                    }
-                  }}
-                  className="pointer-events-none absolute rounded-sm bg-transparent p-0 focus-ring [--focus-ring-width:2px]"
-                  style={{
-                    left: Math.max(0, b.x - 4),
-                    top: Math.max(0, b.y - 4),
-                    width: Math.max(16, b.width + 8),
-                    height: Math.max(16, b.height + 8),
-                  }}
-                />
-              );
-            })}
+        {fullPage ? (
+          <div
+            ref={scrollRef}
+            data-tellfix-markup-scroll="true"
+            // As wide as the page was, so what a classic scrollbar covers here
+            // is where the page has its own. Only a window made narrower since
+            // needs to scroll sideways.
+            className={`absolute inset-0 overflow-y-auto overscroll-contain ${waiting ? "" : "bg-black/30"} ${
+              pageWidth > window.innerWidth ? "overflow-x-auto" : "overflow-x-hidden"
+            }`}
+            style={{ paddingBottom: stageHeight === null ? undefined : TOOLBAR_CLEARANCE }}
+          >
+            <div ref={stageRef} className="relative" style={{ width: pageWidth, height: stageHeight ?? "100%" }}>
+              {stageContent}
+            </div>
           </div>
-        )}
-
-        {typing && (
-          <MarkTextInput
-            at={typing}
-            color={color}
-            onChange={(value) => setTyping({ ...typing, value })}
-            onCommit={() => {
-              commitTyping();
-              refocusSurface();
-            }}
-            onCancel={() => {
-              setTyping(null);
-              refocusSurface();
-            }}
-          />
+        ) : (
+          stageContent
         )}
 
         {/* What just happened, for screen readers. */}
@@ -668,10 +1004,11 @@ export function MarkupOverlay({
           color={color}
           canUndo={past.length > 0}
           canRedo={future.length > 0}
-          canDelete={!!selected}
+          canDelete={!!selected || (tool === "crop" && crop !== null)}
           shortcutMode={shortcutMode}
           onShortcutMode={setShortcutMode}
-          disabled={captureFailed}
+          disabled={blocked}
+          doneDisabled={waiting}
           onPopoverOpen={() => setConfirmDiscard(false)}
           statusSlot={
             confirming ? (
@@ -754,6 +1091,92 @@ export function MarkupOverlay({
         />
       </div>
     </EnsureDismissLayerProvider>
+  );
+}
+
+function CropMask({ crop, stage }: { crop: Box; stage: { width: number; height: number } }) {
+  const outer = `M0 0 H${stage.width} V${stage.height} H0 Z`;
+  const inner = `M${crop.x} ${crop.y} H${crop.x + crop.width} V${crop.y + crop.height} H${crop.x} Z`;
+  return (
+    <g data-tellfix-crop-box="true" aria-hidden="true">
+      <path d={`${outer} ${inner}`} fill="rgba(0, 0, 0, 0.55)" fillRule="evenodd" />
+      <rect
+        x={crop.x}
+        y={crop.y}
+        width={crop.width}
+        height={crop.height}
+        fill="none"
+        stroke="rgba(0, 0, 0, 0.75)"
+        strokeWidth={3}
+      />
+      <rect
+        x={crop.x}
+        y={crop.y}
+        width={crop.width}
+        height={crop.height}
+        fill="none"
+        stroke="#ffffff"
+        strokeWidth={1.5}
+      />
+    </g>
+  );
+}
+
+const CROP_HANDLES: {
+  corner: CropCorner;
+  label: string;
+  cursor: string;
+  x: (b: Box) => number;
+  y: (b: Box) => number;
+}[] = [
+  { corner: "nw", label: "Resize top-left crop corner", cursor: "cursor-nwse-resize", x: (b) => b.x, y: (b) => b.y },
+  {
+    corner: "ne",
+    label: "Resize top-right crop corner",
+    cursor: "cursor-nesw-resize",
+    x: (b) => b.x + b.width,
+    y: (b) => b.y,
+  },
+  {
+    corner: "sw",
+    label: "Resize bottom-left crop corner",
+    cursor: "cursor-nesw-resize",
+    x: (b) => b.x,
+    y: (b) => b.y + b.height,
+  },
+  {
+    corner: "se",
+    label: "Resize bottom-right crop corner",
+    cursor: "cursor-nwse-resize",
+    x: (b) => b.x + b.width,
+    y: (b) => b.y + b.height,
+  },
+];
+
+function CropHandles({
+  crop,
+  onCornerPointerDown,
+}: {
+  crop: Box;
+  onCornerPointerDown: (corner: CropCorner, e: React.PointerEvent) => void;
+}) {
+  return (
+    <>
+      {CROP_HANDLES.map(({ corner, label, cursor, x, y }) => (
+        <div
+          key={corner}
+          title={label}
+          aria-hidden="true"
+          data-crop-handle={corner}
+          onPointerDown={(e) => onCornerPointerDown(corner, e)}
+          className={`absolute h-[14px] w-[14px] rounded-sm border border-default bg-elevated shadow-3xl ${cursor}`}
+          style={{
+            left: Math.round(x(crop) - 7),
+            top: Math.round(y(crop) - 7),
+          }}
+        />
+      ))}
+    </>
   );
 }
 

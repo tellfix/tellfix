@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowUpRight,
   Check,
+  Crop,
   Grid3x3,
   Keyboard,
   KeyboardOff,
@@ -36,6 +37,7 @@ const TOOLS: { tool: Tool; label: string; key: string; Icon: typeof Square }[] =
   { tool: "pen", label: "Draw", key: "p", Icon: Pencil },
   { tool: "text", label: "Text", key: "t", Icon: Type },
   { tool: "blur", label: "Blur", key: "b", Icon: Grid3x3 },
+  { tool: "crop", label: "Crop", key: "x", Icon: Crop },
 ];
 
 /** The markup step's tools, colour, undo, redo and Next. Controlled: it holds
@@ -65,6 +67,8 @@ export interface MarkupToolbarProps {
   onRedo?: () => void;
   onDelete: () => void;
   onCancel: () => void;
+  /** Next can't be pressed yet. */
+  doneDisabled?: boolean;
   /** Next: the marks are done. */
   onDone: () => void;
 }
@@ -86,6 +90,7 @@ export function MarkupToolbar({
   onRedo,
   onDelete,
   onCancel,
+  doneDisabled = false,
   onDone,
 }: MarkupToolbarProps) {
   const [storedMode, setStoredMode, hostOff] = useShortcutMode();
@@ -163,8 +168,10 @@ export function MarkupToolbar({
     // A single flex-column dock holds the active secondary slot (popover,
     // discard strip, capture error, selection guidance, or hint) directly above
     // the toolbar so panels never overlap on desktop or wrapped mobile rows.
-    // Lifted by the safe area, so it clears the home indicator where the page
-    // draws under it.
+    // On a phone under 32rem the bar breaks into two rows (drawing, then undo,
+    // delete, shortcuts and Next), and under 24rem the nine first-row buttons
+    // drop their horizontal gap and narrow slightly to fit. Lifted by the safe
+    // area, so it clears the home indicator where the page draws under it.
     <div
       data-tellfix-dock="true"
       className="pointer-events-none absolute inset-x-0 bottom-[calc(1.5rem+env(safe-area-inset-bottom,0px))] flex flex-col items-center gap-2 px-2"
@@ -231,14 +238,13 @@ export function MarkupToolbar({
       ) : (
         (statusSlot ?? null)
       )}
-
       {/* The toolbar sits inside the drawing surface, so without this a press on
           any button is also a press on the canvas - with Text armed that plants
           a caret over the toolbar itself. The popovers' own dismiss listener is
           capture-phase on `window`, so it still fires. */}
       <div
         onPointerDown={(e) => e.stopPropagation()}
-        className="pointer-events-auto flex max-w-full items-center gap-1 rounded-2xl border border-default bg-elevated p-1.5 shadow-3xl max-[32rem]:flex-wrap max-[32rem]:justify-center"
+        className="pointer-events-auto flex max-w-full items-center gap-1 rounded-2xl border border-default bg-elevated p-1.5 shadow-3xl max-[32rem]:flex-wrap max-[32rem]:justify-center max-[24rem]:gap-x-0 max-[24rem]:[&>button]:min-w-8 max-[24rem]:[&>button[aria-label]]:w-8"
       >
         {/* Leaving is a corner action, not something competing with the tools -
             so it's an icon on the far left, opposite the one button that moves
@@ -353,8 +359,9 @@ export function MarkupToolbar({
             competed with it. Marking up being optional is the hint's job. */}
         <button
           type="button"
+          disabled={doneDisabled}
           onClick={onDone}
-          className="flex h-9 items-center gap-1.5 rounded-xl bg-brand px-4 text-sm font-bold text-on-brand shadow-button focus-ring hover:bg-brand-hover"
+          className="flex h-9 items-center gap-1.5 rounded-xl bg-brand px-4 text-sm font-bold text-on-brand shadow-button focus-ring hover:bg-brand-hover disabled:opacity-30 disabled:hover:bg-brand"
         >
           Next
         </button>
