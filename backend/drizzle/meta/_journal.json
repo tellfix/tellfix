@@ -278,8 +278,15 @@
     {
       "idx": 39,
       "version": "7",
-      "when": 1797773253019,
-      "tag": "0039_team_invite_links",
+      "when": 1797764626850,
+      "tag": "0039_widget_brand",
+      "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1797940022813,
+      "tag": "0040_team_invite_links",
       "breakpoints": true
     }
   ]

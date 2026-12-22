@@ -143,6 +143,7 @@ export default defineSchema({
     aiKey: v.optional(nullable(v.string())),
     emailCapture: v.optional(emailCaptureMode),
     nameCapture: v.optional(v.boolean()),
+    widgetBrand: v.optional(nullable(v.string())),
     sendReceiptEmail: v.optional(v.boolean()),
     sendResolutionEmail: v.optional(v.boolean()),
     replyToEmail: v.optional(nullable(v.string())),
@@ -161,7 +162,14 @@ export default defineSchema({
     issueCount: v.number(),
     // Missing before migrations:issueIndex. A non-null cursor means the
     // counters and search entries are still being built.
-    issueIndex: v.optional(v.object({ bug: statusCounts, feature: statusCounts, cursor: nullable(v.string()) })),
+    issueIndex: v.optional(
+      v.object({
+        bug: statusCounts,
+        feature: statusCounts,
+        oldest: v.optional(nullable(v.number())),
+        cursor: nullable(v.string()),
+      }),
+    ),
     // How many of those are feature requests, kept the same way. Absent on
     // projects from before features: none of their issues were.
     featureRequestCount: v.optional(v.number()),

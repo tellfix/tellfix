@@ -142,6 +142,8 @@ export interface ProjectRecord {
   emailCapture: EmailCaptureMode;
   /** Whether the widget asks unauthenticated visitors for an optional name. */
   nameCapture: boolean;
+  /** Null for Tellfix, empty to hide, otherwise a plain-text brand name. */
+  widgetBrand?: string | null;
   /** Send an automated confirmation email to reporters who supply an email. */
   sendReceiptEmail: boolean;
   /** Send an automated update email to reporters when their issue resolves. */
@@ -186,6 +188,7 @@ export type NewProject = Omit<
   | "sentryOrg"
   | "aiKey"
   | "emailCapture"
+  | "widgetBrand"
   | "nameCapture"
   | "sendReceiptEmail"
   | "sendResolutionEmail"
@@ -535,7 +538,10 @@ export type WebhookResult = "applied" | "duplicate";
 export interface ProjectStore {
   /** Newest first, each with its issue count and how many of those are
    *  feature requests. */
-  listForTeams(teamIds: string[]): Promise<Array<ProjectRecord & { issueCount: number; featureRequestCount: number }>>;
+  listForTeams(
+    teamIds: string[],
+    sinceByTeam?: ReadonlyMap<string, number>,
+  ): Promise<Array<ProjectRecord & { issueCount: number; featureRequestCount: number }>>;
   create(input: NewProject): Promise<ProjectRecord>;
   get(id: string): Promise<ProjectRecord | null>;
   getByKey(key: ProjectKey): Promise<ProjectRecord | null>;
@@ -550,6 +556,7 @@ export interface ProjectStore {
       aiKey?: SealedCredentials | null;
       emailCapture?: EmailCaptureMode;
       nameCapture?: boolean;
+      widgetBrand?: string | null;
       sendReceiptEmail?: boolean;
       sendResolutionEmail?: boolean;
       /** null clears it. */
@@ -576,6 +583,8 @@ export interface ProjectStore {
 /** Which of a project's issues to read. Every part given must match; an
  *  empty filter matches every issue. */
 export interface IssueFilter {
+  /** Inclusive server-side history boundary, in epoch milliseconds. */
+  since?: number;
   /** One of these statuses. Empty means any. */
   status?: readonly IssueStatus[];
   kind?: IssueKind;
@@ -633,7 +642,7 @@ export interface IssueStore {
    *  only the 8 `Comparable` columns used for duplicate detection. */
   listSimilarityCandidates(
     projectId: string,
-    filter?: Pick<IssueFilter, "status" | "kind"> & Pick<IssuePage, "limit">,
+    filter?: Pick<IssueFilter, "status" | "kind" | "since"> & Pick<IssuePage, "limit">,
   ): Promise<SimilarityCandidate[]>;
   /** How many of the project's issues match the filter. */
   countForProject(projectId: string, filter?: IssueFilter): Promise<number>;
@@ -642,7 +651,7 @@ export interface IssueStore {
   countByStatus(projectId: string, filter?: IssueFilter): Promise<Record<IssueStatus, number>>;
   /** How many of the project's issues are merged into each of `ids`
    *  (`duplicateOf`). Ids with zero merged duplicates may be omitted. */
-  mergedCounts(projectId: string, ids: readonly string[]): Promise<Map<string, number>>;
+  mergedCounts(projectId: string, ids: readonly string[], since?: number): Promise<Map<string, number>>;
   get(id: string): Promise<IssueRecord | null>;
   /** The issues with these ids, in no particular order; ids with no issue
    *  are left out and a repeated id comes back once. */
@@ -764,7 +773,7 @@ export interface TriageStore {
 /** Features and the feature requests attached to them. */
 export interface FeatureStore {
   /** Newest first, each with how many requests are attached. */
-  listForProject(projectId: string): Promise<Array<FeatureRecord & { requestCount: number }>>;
+  listForProject(projectId: string, since?: number): Promise<Array<FeatureRecord & { requestCount: number }>>;
   get(id: string): Promise<FeatureRecord | null>;
   /** Starts `under_review` unless a status is given. */
   create(input: {

@@ -1,5 +1,6 @@
 import type { AuthVia, TeamRole } from "@tellfix/shared";
 
+import type { TeamBenefits } from "./lib/billing.ts";
 import type { Deps } from "./deps.ts";
 import type { Store, TeamRecord } from "./store/types.ts";
 
@@ -8,7 +9,7 @@ import type { Store, TeamRecord } from "./store/types.ts";
  *  revocations and subscription webhooks take effect immediately. */
 export interface RequestAccessCache {
   teamsByUser: Map<string, Promise<Array<TeamRecord & { role: TeamRole }>>>;
-  teamAccess: Map<string, boolean>;
+  teamAccess: Map<string, TeamBenefits | null>;
 }
 
 // `authUser` is added to Hono's context by @hono/auth-js's own module

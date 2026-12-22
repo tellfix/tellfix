@@ -48,11 +48,12 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
   ) {
     type Page = FunctionReturnType<typeof api.issues.issuePage>;
     const counts = noStatusCounts();
+    let featureCount = 0;
     const rows: IssueRecord[] = [];
     let position: Page["next"] = after
       ? { after: { createdAt: after.createdAt.getTime(), id: after.id }, scan: false }
       : null;
-    if (limit !== undefined && limit <= 0) return { counts, rows };
+    if (limit !== undefined && limit <= 0) return { counts, featureCount, rows };
     do {
       const page: Page = await convex.query(api.issues.issuePage, {
         projectId,
@@ -63,10 +64,37 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
         ...(limit !== undefined && { limit: limit - rows.length }),
       });
       for (const status of Object.keys(counts) as (keyof typeof counts)[]) counts[status] += page.counts[status];
+      featureCount += page.featureCount;
       rows.push(...page.rows.map(toIssue));
       position = page.next;
     } while (position);
-    return { counts, rows };
+    return { counts, featureCount, rows };
+  }
+
+  async function relatedCounts(
+    projectId: string,
+    ids: readonly string[],
+    relation: "featureId" | "duplicateOf",
+    since?: number,
+  ) {
+    const counts = new Map<string, number>();
+    const unique = [...new Set(ids)];
+    type Page = FunctionReturnType<typeof api.issues.relatedCounts>;
+    let after: Page["after"] = null;
+    let offset = 0;
+    while (offset < unique.length) {
+      const page: Page = await convex.query(api.issues.relatedCounts, {
+        projectId,
+        relation,
+        ids: unique.slice(offset, offset + 128),
+        ...(since !== undefined && { since }),
+        after,
+      });
+      for (const [id, n] of page.entries) counts.set(id, (counts.get(id) ?? 0) + n);
+      offset += page.completed;
+      after = page.after;
+    }
+    return counts;
   }
 
   return {
@@ -139,13 +167,25 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
     },
 
     projects: {
-      async listForTeams(teamIds) {
+      async listForTeams(teamIds, sinceByTeam) {
         const rows = await convex.query(api.projects.listForTeams, { teamIds });
-        return rows.map((row) => ({
-          ...toProject(row),
-          issueCount: row.issueCount,
-          featureRequestCount: row.featureRequestCount ?? 0,
-        }));
+        return Promise.all(
+          rows.map(async (row) => {
+            const project = toProject(row);
+            const since = sinceByTeam?.get(project.teamId);
+            const oldest = row.issueIndex?.cursor === null ? row.issueIndex.oldest : undefined;
+            if (since !== undefined && row.issueCount && oldest !== null && (oldest === undefined || oldest < since)) {
+              const { counts, featureCount: featureRequestCount } = await readIssues(
+                row.id,
+                { since },
+                { countOnly: true },
+              );
+              const issueCount = Object.values(counts).reduce((sum, n) => sum + n, 0);
+              return { ...project, issueCount, featureRequestCount };
+            }
+            return { ...project, issueCount: row.issueCount, featureRequestCount: row.featureRequestCount ?? 0 };
+          }),
+        );
       },
       async create(input) {
         return toProject(await convex.mutation(api.projects.create, input));
@@ -241,24 +281,7 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       async countByStatus(projectId, filter) {
         return (await readIssues(projectId, filter, { countOnly: true })).counts;
       },
-      async mergedCounts(projectId, ids) {
-        const counts = new Map<string, number>();
-        const unique = [...new Set(ids)];
-        type Page = FunctionReturnType<typeof api.issues.mergedCounts>;
-        let after: Page["after"] = null;
-        let offset = 0;
-        while (offset < unique.length) {
-          const page: Page = await convex.query(api.issues.mergedCounts, {
-            projectId,
-            ids: unique.slice(offset, offset + 128),
-            after,
-          });
-          for (const [id, n] of page.entries) counts.set(id, (counts.get(id) ?? 0) + n);
-          offset += page.completed;
-          after = page.after;
-        }
-        return counts;
-      },
+      mergedCounts: (projectId, ids, since) => relatedCounts(projectId, ids, "duplicateOf", since),
       async get(id) {
         return maybe(await convex.query(api.issues.get, { id }), toIssue);
       },
@@ -446,11 +469,15 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
     },
 
     features: {
-      async listForProject(projectId) {
-        return (await convex.query(api.features.listForProject, { projectId })).map((row) => ({
-          ...toFeature(row),
-          requestCount: row.requestCount,
-        }));
+      async listForProject(projectId, since) {
+        const rows = await convex.query(api.features.listForProject, { projectId });
+        const counts = await relatedCounts(
+          projectId,
+          rows.map((row) => row.id),
+          "featureId",
+          since,
+        );
+        return rows.map((row) => ({ ...toFeature(row), requestCount: counts.get(row.id) ?? 0 }));
       },
       async get(id) {
         return maybe(await convex.query(api.features.get, { id }), toFeature);
@@ -828,6 +855,7 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
 /** The filter's own keys only: Convex rejects an argument it has no
  *  validator for, where the other stores ignore what they don't read. */
 function issueFilterArgs({
+  since,
   status,
   kind,
   forAgent,
@@ -839,6 +867,7 @@ function issueFilterArgs({
   unresolved,
 }: IssueFilter = {}) {
   return {
+    ...(since !== undefined && { since }),
     ...(status && { status: [...status] }),
     ...(kind && { kind }),
     ...(forAgent && { forAgent }),
@@ -957,6 +986,7 @@ function toProject(
     aiKey: row.aiKey ? asSealedCredentials(row.aiKey) : null,
     emailCapture: row.emailCapture ?? "off",
     nameCapture: row.nameCapture ?? false,
+    widgetBrand: row.widgetBrand ?? null,
     sendReceiptEmail: row.sendReceiptEmail ?? false,
     sendResolutionEmail: row.sendResolutionEmail ?? false,
     replyToEmail: row.replyToEmail ?? null,
