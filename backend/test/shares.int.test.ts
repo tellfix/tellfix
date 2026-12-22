@@ -7,7 +7,8 @@ import { createApp } from "../src/create-app.ts";
 import { getEmailer } from "../src/email/index.ts";
 import { fromEnv } from "../src/from-env.ts";
 import { newShareToken } from "../src/lib/shares.ts";
-import { SHARED_RATE_LIMIT } from "../src/routes/shares.ts";
+import { GUEST_COMMENT_EMAIL_LIMITS } from "../src/lib/collaboration.ts";
+import { MAX_GUEST_COMMENTS, SHARED_RATE_LIMIT } from "../src/routes/shares.ts";
 import { getStorage } from "../src/storage/index.ts";
 import { getStore } from "../src/store/index.ts";
 import { requireModule } from "../src/store/modules.ts";
@@ -457,7 +458,7 @@ describe("guest report share links", () => {
     expect((await app.request(`/api/shared/${share.token}?format=markdown`)).status).toBe(404);
   });
 
-  it("isolates public comments, enforces opt-in guest commenting, notifies team, and blocks revoked/expired links", async () => {
+  it("isolates public comments, enforces opt-in guest commenting, notifies team, and blocks a revoked link", async () => {
     const { me, cookie, issueId, project } = await seedReport();
     // Seed a public team comment alongside the existing internal comment from seedReport().
     await requireModule(getStore(), "collaboration").createComment({
@@ -564,7 +565,7 @@ describe("guest report share links", () => {
     ).toBe(404);
   });
 
-  it("rate-limits guest comment writes per IP and per share token", async () => {
+  it("rate-limits guest comment writes per IP", async () => {
     const { cookie, issueId } = await seedReport();
     const share = await createShare(cookie, issueId, { allowGuestComments: true });
     const deps = fromEnv();
@@ -591,5 +592,170 @@ describe("guest report share links", () => {
     } finally {
       sendSpy.mockRestore();
     }
+  });
+
+  /** The app as Cloudflare fronts it, and a guest posting from any address. */
+  function guestFrom(token: string) {
+    const deps = fromEnv();
+    const fronted = createApp({ ...deps, options: { ...deps.options, proxyTrust: { mode: "cloudflare" } } });
+    return (ip: string, body: object = {}) =>
+      fronted.request(`/api/shared/${token}/comments`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "cf-connecting-ip": ip },
+        body: JSON.stringify({ guestName: "Guest", body: "Hello", ...body }),
+      });
+  }
+
+  /** `count` posts, each from its own IPv4 address: how many got each status. */
+  async function postFromMany(post: ReturnType<typeof guestFrom>, count: number, net: number) {
+    const statuses: Record<number, number> = {};
+    for (let i = 0; i < count; i++) {
+      const { status } = await post(`198.18.${net}.${i + 1}`);
+      statuses[status] = (statuses[status] ?? 0) + 1;
+    }
+    return statuses;
+  }
+
+  it("counts an IPv6 guest by /64, so changing address within it doesn't help", async () => {
+    const { cookie, issueId } = await seedReport();
+    const post = guestFrom((await createShare(cookie, issueId, { allowGuestComments: true })).token);
+    const { max } = SHARED_RATE_LIMIT.commentWrite;
+    for (let i = 0; i < max; i++) expect((await post(`2001:db8:7:7::${i + 1}`)).status).toBe(201);
+    expect((await post("2001:db8:7:7:ffff::1")).status).toBe(429);
+    expect((await post("2001:db8:7:8::1")).status).toBe(201);
+  });
+
+  it("caps guest comments per link by the minute and by the day, whatever address they come from", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-22T10:00:00Z") });
+    const { cookie, issueId } = await seedReport();
+    const post = guestFrom((await createShare(cookie, issueId, { allowGuestComments: true })).token);
+    const minute = SHARED_RATE_LIMIT.commentWriteToken.max;
+    const day = SHARED_RATE_LIMIT.commentWriteTokenDay.max;
+    expect(await postFromMany(post, minute + 1, 0)).toEqual({ 201: minute, 429: 1 });
+    let left = day - minute;
+    for (let net = 1; left > 0; net++) {
+      vi.setSystemTime(Date.now() + 61_000);
+      const count = Math.min(left, minute);
+      expect(await postFromMany(post, count, net)).toEqual({ 201: count });
+      left -= count;
+    }
+    vi.setSystemTime(Date.now() + 61_000);
+    const over = await post("198.18.99.1");
+    expect(over.status).toBe(429);
+    expect(Number(over.headers.get("retry-after"))).toBeGreaterThan(60 * 60);
+    vi.setSystemTime(Date.now() + DAY);
+    expect((await post("198.18.99.1")).status).toBe(201);
+  });
+
+  it("stops taking guest comments once the report has its fill, and not for the team's own", async () => {
+    const { me, cookie, issueId } = await seedReport();
+    const post = guestFrom((await createShare(cookie, issueId, { allowGuestComments: true })).token);
+    const collab = requireModule(getStore(), "collaboration");
+    const comment = { issueId, parentCommentId: null, visibility: "public" as const, body: "x", mentionedUserIds: [] };
+    await collab.createComment({ ...comment, authorId: me.id });
+    const guests = [];
+    for (let i = 0; i < MAX_GUEST_COMMENTS - 1; i++) {
+      guests.push(await collab.createComment({ ...comment, authorId: null, guestName: "Guest" }));
+    }
+    expect((await post("198.18.0.1")).status).toBe(201);
+    expect((await post("198.18.0.2")).status).toBe(403);
+    await collab.deleteComment(guests[0]!.id);
+    expect((await post("198.18.0.3")).status).toBe(201);
+  });
+
+  it("caps the emails guest comments send, per report and per project, and still keeps the comments", async () => {
+    const { cookie, issueId, project } = await seedReport();
+    const { perReport, perProject } = GUEST_COMMENT_EMAIL_LIMITS;
+    const alerts = Array.from({ length: 20 }, (_, i) => `alert${i}@acme.test`);
+    await getStore().projects.update(project.id, { teamAlertEmails: alerts });
+    const sendSpy = vi.spyOn(getEmailer(), "send").mockResolvedValue({ id: "msg" });
+    try {
+      const share = await createShare(cookie, issueId, { allowGuestComments: true });
+      const post = guestFrom(share.token);
+      for (let i = 0; i < perReport.max + 2; i++) expect((await post(`198.18.0.${i + 1}`)).status).toBe(201);
+      await vi.waitFor(() => expect(sendSpy).toHaveBeenCalledTimes(perReport.max * alerts.length));
+
+      const other = await makeIssue(project.id);
+      const second = guestFrom((await createShare(cookie, other.id, { allowGuestComments: true })).token);
+      for (let i = 0; i < perReport.max; i++) expect((await second(`198.18.1.${i + 1}`)).status).toBe(201);
+      await new Promise((r) => setTimeout(r, 200));
+      expect(sendSpy).toHaveBeenCalledTimes(perProject.max);
+
+      const list = (await (await app.request(`/api/shared/${share.token}/comments`)).json()) as SharedComment[];
+      expect(list).toHaveLength(perReport.max + 2);
+    } finally {
+      sendSpy.mockRestore();
+    }
+  });
+
+  it("turns away an oversized guest body before reading it", async () => {
+    const { cookie, issueId } = await seedReport();
+    const post = guestFrom((await createShare(cookie, issueId, { allowGuestComments: true })).token);
+    const res = await post("198.18.0.1", { junk: "x".repeat(40_000) });
+    expect(res.status).toBe(413);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    // The longest comment allowed fits, even in a script of 3-byte characters.
+    expect((await post("198.18.0.1", { body: "\u0905".repeat(4000) })).status).toBe(201);
+  });
+
+  it("puts a guest's name on one line, with nothing that hides or reverses text", async () => {
+    const { cookie, issueId, project } = await seedReport();
+    await getStore().projects.update(project.id, { teamAlertEmails: ["alerts@acme.test"] });
+    const sendSpy = vi.spyOn(getEmailer(), "send").mockResolvedValue({ id: "msg" });
+    try {
+      const post = guestFrom((await createShare(cookie, issueId, { allowGuestComments: true })).token);
+      const res = await post("198.18.0.1", { guestName: "Dana\r\nBcc: x@y.test\u0000\u202E" });
+      expect(((await res.json()) as SharedComment).authorName).toBe("Dana Bcc: x@y.test");
+      await vi.waitFor(() => expect(sendSpy).toHaveBeenCalledTimes(1));
+      expect(sendSpy.mock.calls[0]![0].subject).toMatch(/^Dana Bcc: x@y\.test commented/);
+      expect((await post("198.18.0.1", { guestName: "\n\u0007 " })).status).toBe(400);
+    } finally {
+      sendSpy.mockRestore();
+    }
+  });
+
+  it("labels a teammate's comment as the team's once their Account is gone", async () => {
+    const { cookie, issueId } = await seedReport();
+    const share = await createShare(cookie, issueId, { allowGuestComments: true });
+    await requireModule(getStore(), "collaboration").createComment({
+      issueId,
+      authorId: null,
+      parentCommentId: null,
+      visibility: "public",
+      body: "From someone who left",
+      mentionedUserIds: [],
+    });
+    const [comment] = (await (await app.request(`/api/shared/${share.token}/comments`)).json()) as SharedComment[];
+    expect(comment).toMatchObject({ authorKind: "team", authorName: "Team" });
+  });
+
+  it("answers 404 on the comment routes of an expired link, and of a Team without a plan", async () => {
+    const both = async (token: string) => [
+      (await app.request(`/api/shared/${token}/comments`)).status,
+      (await guestFrom(token)("198.18.0.1")).status,
+    ];
+    const { cookie, issueId } = await seedReport();
+    const share = await createShare(cookie, issueId, { allowGuestComments: true });
+    expect(await both(share.token)).toEqual([200, 201]);
+    await requireModule(getStore(), "shares").updateForIssue(issueId, { expiresAt: new Date(Date.now() - 1000) });
+    expect(await both(share.token)).toEqual([404, 404]);
+
+    const owner = await makeUser(undefined, { subscribed: false });
+    const issue = await makeIssue((await makeProject(owner.id)).id);
+    const token = newShareToken();
+    await requireModule(getStore(), "shares").create(
+      {
+        issueId: issue.id,
+        tokenHash: await hashToken(token),
+        includeReporter: false,
+        allowGuestComments: true,
+        createdBy: owner.id,
+        expiresAt: null,
+      },
+      new Date(),
+    );
+    expect(await both(token)).toEqual([404, 404]);
+    await subscribeUser(owner.id);
+    expect(await both(token)).toEqual([200, 201]);
   });
 });

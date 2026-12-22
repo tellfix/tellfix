@@ -1,5 +1,6 @@
 import type { CreatedIssueShare, IssueShare, IssueShareState, SharedComment, SharedIssue } from "@tellfix/shared";
 import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 
 import type { Context } from "hono";
@@ -9,7 +10,7 @@ import { inHistory, issueAccess, teamBenefits } from "../lib/access.ts";
 import { sendGuestCommentNotification } from "../lib/collaboration.ts";
 import { isValidEmail, normalizeEmail } from "../lib/email-validation.ts";
 import { protectedFile } from "../lib/file-response.ts";
-import { checkRateLimit, clientIp, type RateRule } from "../lib/rate-limit.ts";
+import { checkRateLimit, clientIp, ipNetwork, type RateRule } from "../lib/rate-limit.ts";
 import { toIssueShare, toSharedIssue } from "../lib/serialize.ts";
 import {
   formatSharedIssueMarkdown,
@@ -32,7 +33,8 @@ import type { AppEnv } from "../types.ts";
 //   team members create, inspect, update, and revoke a report's guest link.
 // - `sharedRoute` (mounted at `/api/shared`, BEFORE `apiAuth()`):
 //   unauthenticated guests read a single report, and its files, by its share
-//   token.
+//   token. Where the link allows it, they also read the report's public
+//   comments and post their own.
 
 const DAY_MS = 24 * 60 * 60_000;
 
@@ -60,8 +62,17 @@ const updateSchema = z
     },
   );
 
+/** A guest's name on one line: it goes into an email subject. Control
+ *  characters, line breaks and the marks that reverse text become spaces. */
+function singleLine(value: string): string {
+  return value
+    .replace(/[\p{Cc}\p{Zl}\p{Zp}\u202A-\u202E\u2066-\u2069]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 const guestCommentSchema = z.object({
-  guestName: z.string().trim().min(1).max(80),
+  guestName: z.string().transform(singleLine).pipe(z.string().min(1).max(80)),
   guestEmail: z
     .string()
     .trim()
@@ -150,15 +161,27 @@ export const issueShareRoute = new Hono<AppEnv>()
 // stops the report and its files at once; nothing here may be cached.
 // Never leaks whether an unshared, expired, or revoked report exists: always 404.
 
-/** Per client IP for report reads, file reads, and guest comment writes, plus
- *  a per-share-token cap on guest comment writes. Tokens are 256 random bits,
- *  so this guards load and spam, not guessing. */
-export const SHARED_RATE_LIMIT: Record<"report" | "files" | "commentWrite" | "commentWriteToken", RateRule> = {
+/** Per client IP for report reads, file reads, and guest comment writes (an
+ *  IPv6 writer by its /64), plus caps per share token on guest comment writes,
+ *  by the minute and by the day. Tokens are 256 random bits, so this guards
+ *  load and spam, not guessing. */
+export const SHARED_RATE_LIMIT: Record<
+  "report" | "files" | "commentWrite" | "commentWriteToken" | "commentWriteTokenDay",
+  RateRule
+> = {
   report: { max: 60, windowMs: 60_000 },
   files: { max: 600, windowMs: 60_000 },
   commentWrite: { max: 10, windowMs: 60_000 },
   commentWriteToken: { max: 30, windowMs: 60_000 },
+  commentWriteTokenDay: { max: 100, windowMs: DAY_MS },
 };
+
+/** Guest comments one report keeps. Every read lists them all, so a link left
+ *  open must not grow them without end; deleting some makes room. */
+export const MAX_GUEST_COMMENTS = 200;
+
+/** Ample for a name, an email and 4,000 characters of comment, escaped. */
+const GUEST_COMMENT_MAX_BYTES = 32_768;
 
 const GUEST_HEADERS = {
   "Cache-Control": "no-store",
@@ -187,7 +210,7 @@ async function limited(c: Context<AppEnv>, kind: "report" | "files" | "commentWr
   if (ip === "unknown") return null;
   const check = await checkRateLimit(
     c.get("deps").hitCounter,
-    `shared:${kind}:${ip}`,
+    `shared:${kind}:${kind === "commentWrite" ? ipNetwork(ip) : ip}`,
     SHARED_RATE_LIMIT[kind],
     new Date(),
   );
@@ -197,15 +220,18 @@ async function limited(c: Context<AppEnv>, kind: "report" | "files" | "commentWr
 }
 
 async function limitedByToken(c: Context<AppEnv>, tokenHash: string): Promise<Response | null> {
-  const check = await checkRateLimit(
-    c.get("deps").hitCounter,
-    `shared:commentWriteToken:${tokenHash}`,
-    SHARED_RATE_LIMIT.commentWriteToken,
-    new Date(),
-  );
-  if (!check.limited) return null;
-  c.header("Retry-After", String(check.retryAfterSeconds));
-  return c.json({ error: "Too many requests" }, 429);
+  for (const rule of ["commentWriteToken", "commentWriteTokenDay"] as const) {
+    const check = await checkRateLimit(
+      c.get("deps").hitCounter,
+      `shared:${rule}:${tokenHash}`,
+      SHARED_RATE_LIMIT[rule],
+      new Date(),
+    );
+    if (!check.limited) continue;
+    c.header("Retry-After", String(check.retryAfterSeconds));
+    return c.json({ error: "Too many requests" }, 429);
+  }
+  return null;
 }
 
 /** Loads display names (never emails) for team authors of public comments. */
@@ -241,8 +267,10 @@ async function loadTeamDisplayNames(
 }
 
 function toSharedComment(row: IssueCommentRecord, teamNames: ReadonlyMap<string, string>): SharedComment {
-  const isTeam = row.authorId !== null;
-  const authorName = row.authorId !== null ? (teamNames.get(row.authorId) ?? "Team") : row.guestName?.trim() || "Guest";
+  // By the guest's name, not a missing author: a teammate's comment outlives
+  // their Account, with no author left on it.
+  const isTeam = row.guestName === null;
+  const authorName = row.guestName ?? ((row.authorId !== null && teamNames.get(row.authorId)) || "Team");
   return {
     id: row.id,
     ...(row.parentCommentId && { parentCommentId: row.parentCommentId }),
@@ -311,58 +339,67 @@ export const sharedRoute = new Hono<AppEnv>()
     );
     return c.json<SharedComment[]>(rows.map((r) => toSharedComment(r, teamNames)));
   })
-  .post("/:token/comments", async (c) => {
-    const tooManyIp = await limited(c, "commentWrite");
-    if (tooManyIp) return tooManyIp;
-    const live = await liveShare(c, c.req.param("token"));
-    if (!live) return c.json({ error: "Not found" }, 404);
-    if (!live.share.allowGuestComments) {
-      return c.json({ error: "Guest comments are disabled for this link" }, 403);
-    }
-    const tooManyToken = await limitedByToken(c, live.share.tokenHash);
-    if (tooManyToken) return tooManyToken;
-
-    const parsed = guestCommentSchema.safeParse(await c.req.json().catch(() => null));
-    if (!parsed.success) return c.json({ error: "Invalid body", issues: parsed.error.issues }, 400);
-
-    const deps = c.get("deps");
-    const collab = requireModule(deps.store, "collaboration");
-    const parentCommentId = parsed.data.parentCommentId ?? null;
-    if (parentCommentId !== null) {
-      const parent = await collab.getComment(parentCommentId);
-      if (!parent || parent.issueId !== live.issue.id || parent.visibility !== "public") {
-        return c.json({ error: "Parent comment not found" }, 404);
+  .post(
+    "/:token/comments",
+    bodyLimit({ maxSize: GUEST_COMMENT_MAX_BYTES, onError: (c) => c.json({ error: "Body too large" }, 413) }),
+    async (c) => {
+      const tooManyIp = await limited(c, "commentWrite");
+      if (tooManyIp) return tooManyIp;
+      const live = await liveShare(c, c.req.param("token"));
+      if (!live) return c.json({ error: "Not found" }, 404);
+      if (!live.share.allowGuestComments) {
+        return c.json({ error: "Guest comments are disabled for this link" }, 403);
       }
-      if (parent.parentCommentId !== null) {
-        return c.json({ error: "Replies cannot be nested more than one level" }, 400);
+      const tooManyToken = await limitedByToken(c, live.share.tokenHash);
+      if (tooManyToken) return tooManyToken;
+
+      const parsed = guestCommentSchema.safeParse(await c.req.json().catch(() => null));
+      if (!parsed.success) return c.json({ error: "Invalid body", issues: parsed.error.issues }, 400);
+
+      const deps = c.get("deps");
+      const collab = requireModule(deps.store, "collaboration");
+      const parentCommentId = parsed.data.parentCommentId ?? null;
+      if (parentCommentId !== null) {
+        const parent = await collab.getComment(parentCommentId);
+        if (!parent || parent.issueId !== live.issue.id || parent.visibility !== "public") {
+          return c.json({ error: "Parent comment not found" }, 404);
+        }
+        if (parent.parentCommentId !== null) {
+          return c.json({ error: "Replies cannot be nested more than one level" }, 400);
+        }
       }
-    }
 
-    const guestEmail = parsed.data.guestEmail ? normalizeEmail(parsed.data.guestEmail) : null;
-    const created = await collab.createComment({
-      issueId: live.issue.id,
-      authorId: null,
-      guestName: parsed.data.guestName,
-      guestEmail,
-      parentCommentId,
-      visibility: "public",
-      body: parsed.data.body,
-      mentionedUserIds: [],
-    });
+      const posted = await collab.listComments(live.issue.id, { visibility: "public" });
+      if (posted.filter((row) => row.guestName !== null).length >= MAX_GUEST_COMMENTS) {
+        return c.json({ error: "This report can't take any more guest comments" }, 403);
+      }
 
-    runInBackground(
-      c,
-      sendGuestCommentNotification(deps, {
-        issue: live.issue,
-        project: live.project,
+      const guestEmail = parsed.data.guestEmail ? normalizeEmail(parsed.data.guestEmail) : null;
+      const created = await collab.createComment({
+        issueId: live.issue.id,
+        authorId: null,
         guestName: parsed.data.guestName,
         guestEmail,
-        commentBody: created.body,
-      }),
-    );
+        parentCommentId,
+        visibility: "public",
+        body: parsed.data.body,
+        mentionedUserIds: [],
+      });
 
-    return c.json<SharedComment>(toSharedComment(created, new Map()), 201);
-  })
+      runInBackground(
+        c,
+        sendGuestCommentNotification(deps, {
+          issue: live.issue,
+          project: live.project,
+          guestName: parsed.data.guestName,
+          guestEmail,
+          commentBody: created.body,
+        }),
+      );
+
+      return c.json<SharedComment>(toSharedComment(created, new Map()), 201);
+    },
+  )
   .get("/:token/files/:kind", async (c) => {
     const tooMany = await limited(c, "files");
     if (tooMany) return tooMany;

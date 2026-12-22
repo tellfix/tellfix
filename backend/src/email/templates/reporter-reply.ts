@@ -3,7 +3,7 @@
 
 import type { IssueKind } from "@tellfix/shared";
 
-import { escapeHtml, renderCtaButton, renderEmailLayout, type RenderedEmail } from "./layout.ts";
+import { escapeHtml, renderEmailLayout, type RenderedEmail } from "./layout.ts";
 
 export interface ReporterReplyEmailInput {
   projectName: string;
@@ -12,12 +12,11 @@ export interface ReporterReplyEmailInput {
   issueTitle: string;
   kind: IssueKind;
   commentBody: string;
-  replyUrl?: string;
   unsubscribeUrl: string;
 }
 
 export function reporterReplyEmail(input: ReporterReplyEmailInput): RenderedEmail {
-  const { projectName, authorName, issueId, issueTitle, kind, commentBody, replyUrl, unsubscribeUrl } = input;
+  const { projectName, authorName, issueId, issueTitle, kind, commentBody, unsubscribeUrl } = input;
   const kindLabel = kind === "feature" ? "feature request" : "report";
   const shortId = issueId.slice(0, 8);
   const snippet = truncate(commentBody.trim(), 1200);
@@ -27,7 +26,6 @@ export function reporterReplyEmail(input: ReporterReplyEmailInput): RenderedEmai
     `${authorName} from ${projectName} replied to your ${kindLabel} (#${shortId}: ${issueTitle}):`,
     "",
     snippet,
-    ...(replyUrl ? ["", "View the report and reply:", replyUrl] : []),
     "",
     `Unsubscribe from updates for ${projectName}: ${unsubscribeUrl}`,
   ].join("\n");
@@ -42,7 +40,6 @@ export function reporterReplyEmail(input: ReporterReplyEmailInput): RenderedEmai
                 <div style="margin:0 0 24px;padding:14px 16px;background:#171717;border:1px solid #262626;border-radius:10px;font-size:14px;line-height:1.6;color:#e5e5e5;white-space:pre-wrap;">
                   ${escapeHtml(snippet)}
                 </div>
-                ${replyUrl ? renderCtaButton(replyUrl, "View report and reply", { size: "compact" }) : ""}
                 <p style="margin:24px 0 0;font-size:12px;line-height:1.6;color:#737373;">
                   You received this because you submitted a ${escapeHtml(kindLabel)} to ${escapeHtml(projectName)}.
                   <a href="${escapeHtml(unsubscribeUrl)}" style="color:#a3a3a3;text-decoration:underline;">Unsubscribe</a>

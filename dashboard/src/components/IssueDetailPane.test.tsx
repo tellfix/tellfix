@@ -2,7 +2,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter, Outlet, Route, Routes, useNavigate } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { CapturedMetadata, Issue, Project } from "@tellfix/shared";
+import type { CapturedMetadata, Issue, Project, TeamMember } from "@tellfix/shared";
 
 import { toast } from "sonner";
 import { api, ApiError } from "../lib/api";
@@ -745,7 +745,9 @@ describe("IssueDetailPane permanent delete and triage gating", () => {
     vi.spyOn(api, "getSimilarIssues").mockResolvedValue([]);
     vi.spyOn(api, "listMergedIssues").mockResolvedValue([]);
     vi.spyOn(api, "listProjectTags").mockResolvedValue([]);
-    vi.spyOn(api, "listMembers").mockResolvedValue([]);
+    vi.spyOn(api, "listMembers").mockResolvedValue([
+      { userId: "u1", email: "alex.rivera@acme.test", name: "Alex Rivera", role: "member" } as TeamMember,
+    ]);
     vi.spyOn(api, "getIssueActivity").mockResolvedValue([]);
     vi.spyOn(api, "listIssueComments").mockResolvedValue([
       {
@@ -760,6 +762,9 @@ describe("IssueDetailPane permanent delete and triage gating", () => {
         updatedAt: "2026-07-01T01:00:00.000Z",
       },
     ]);
+    const audience = vi
+      .spyOn(api, "getPublicReplyAudience")
+      .mockResolvedValue({ reporterEmail: "reporter@acme.test", onShareLink: true });
     const post = vi.spyOn(api, "createIssueComment").mockResolvedValue({
       id: "c_pub",
       issueId: id,
@@ -791,16 +796,42 @@ describe("IssueDetailPane permanent delete and triage gating", () => {
 
     await act(async () => publicRadio.click());
     expect(publicRadio.getAttribute("aria-checked")).toBe("true");
-    expect(panel.textContent).toContain("Emails reporter@acme.test");
-
+    await flush();
     const textarea = panel.querySelector<HTMLTextAreaElement>('textarea[aria-label="Public reply"]')!;
-    act(() => {
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(
-        textarea,
-        "We deployed a fix — can you try again?",
-      );
-      textarea.dispatchEvent(new Event("input", { bubbles: true }));
-    });
+    const hintOf = (field: Element) => document.getElementById(field.getAttribute("aria-describedby")!)?.textContent;
+    const typeIn = (field: HTMLTextAreaElement | HTMLInputElement, text: string) =>
+      act(() => {
+        const proto = field instanceof HTMLTextAreaElement ? HTMLTextAreaElement : HTMLInputElement;
+        Object.getOwnPropertyDescriptor(proto.prototype, "value")?.set?.call(field, text);
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    expect(hintOf(textarea)).toBe("Public. Emails reporter@acme.test. Shown on the share link.");
+
+    // The guest's thread is not the reporter's: it emails nobody, and still says so once text is typed.
+    const threadReply = panel.querySelector<HTMLInputElement>('input[aria-label="Reply publicly to thread"]')!;
+    typeIn(threadReply, "Thanks Pat");
+    expect(hintOf(threadReply)).toBe("Public. Emails neither the guest nor the reporter. Shown on the share link.");
+    expect(threadReply.form?.querySelector('button[type="submit"]')?.textContent).toBe("Send reply");
+
+    // Asked again on focus: the link may have been turned off, the reporter unsubscribed.
+    audience.mockResolvedValue({ reporterEmail: null, onShareLink: false });
+    await act(async () => textarea.focus());
+    await flush();
+    expect(hintOf(textarea)).toBe("Public. Does not email the reporter. Not shown on a share link yet.");
+    audience.mockRejectedValue(new Error("offline"));
+    await act(async () => threadReply.focus());
+    await flush();
+    expect(hintOf(textarea)).toBe("Public. Could not check who it reaches.");
+
+    // No @ list here: what it inserts is part of a teammate's email.
+    typeIn(textarea, "cc @al");
+    expect(panel.querySelector('ul[aria-label="Mention teammate"]')).toBeNull();
+    const internal = [...panel.querySelectorAll<HTMLButtonElement>('button[role="radio"]')][0]!;
+    await act(async () => internal.click());
+    expect(panel.querySelector('ul[aria-label="Mention teammate"]')).not.toBeNull();
+    await act(async () => publicRadio.click());
+
+    typeIn(textarea, "We deployed a fix — can you try again?");
     await act(async () => textarea.form?.querySelector<HTMLButtonElement>('button[type="submit"]')?.click());
     await flush();
 

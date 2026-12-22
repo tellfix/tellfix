@@ -1,16 +1,19 @@
-import type { CommentUser } from "@tellfix/shared";
+import type { CommentUser, PublicReplyAudience } from "@tellfix/shared";
 import { Hono } from "hono";
 import { z } from "zod";
 
 import { issueAccess, projectAccess } from "../lib/access.ts";
 import {
+  reporterReplyAddress,
   resolveMentionedUserIds,
   sendMentionEmails,
   sendReporterReplyEmail,
   slugifyTag,
   toIssueComment,
   toProjectTag,
+  withoutMemberEmails,
 } from "../lib/collaboration.ts";
+import { shareWorks } from "../lib/shares.ts";
 import { runInBackground } from "../runtime/background.ts";
 import { requireModule } from "../store/modules.ts";
 import { TagConflictError } from "../store/tag-conflict.ts";
@@ -152,7 +155,7 @@ async function loadCommentUsers(
   return map;
 }
 
-/** Threaded internal discussion comments: mounted under `/api/issues`. */
+/** Threaded discussion comments, internal and public: mounted under `/api/issues`. */
 export const issueCommentsRoute = new Hono<AppEnv>()
   .get("/:id/comments", async (c) => {
     const access = await issueAccess(c, c.req.param("id"));
@@ -167,6 +170,19 @@ export const issueCommentsRoute = new Hono<AppEnv>()
     );
     return c.json(rows.map((r) => toIssueComment(r, users)));
   })
+  .get("/:id/comments/audience", async (c) => {
+    const access = await issueAccess(c, c.req.param("id"));
+    if (access instanceof Response) return access;
+    const deps = c.get("deps");
+    const [reporterEmail, share] = await Promise.all([
+      reporterReplyAddress(deps, access.issue, access.project.id),
+      deps.store.shares?.getForIssue(access.issue.id),
+    ]);
+    return c.json<PublicReplyAudience>({
+      reporterEmail,
+      onShareLink: !!share && share.allowGuestComments && shareWorks(share, new Date()),
+    });
+  })
   .post("/:id/comments", async (c) => {
     const access = await issueAccess(c, c.req.param("id"));
     if (access instanceof Response) return access;
@@ -179,6 +195,7 @@ export const issueCommentsRoute = new Hono<AppEnv>()
 
     const parentCommentId = parsed.data.parentCommentId ?? null;
     let visibility: "internal" | "public" = parsed.data.visibility ?? "internal";
+    let guestThread = false;
     if (parentCommentId !== null) {
       const parent = await collab.getComment(parentCommentId);
       if (!parent || parent.issueId !== access.issue.id) {
@@ -191,6 +208,7 @@ export const issueCommentsRoute = new Hono<AppEnv>()
         return c.json({ error: "Replies must match the parent comment visibility" }, 400);
       }
       visibility = parent.visibility;
+      guestThread = parent.guestName !== null;
     }
 
     const members: TeamMemberProfile[] = store.teams ? await store.teams.members(access.project.teamId) : [];
@@ -201,7 +219,7 @@ export const issueCommentsRoute = new Hono<AppEnv>()
       authorId: access.uid,
       parentCommentId,
       visibility,
-      body: parsed.data.body,
+      body: visibility === "public" ? withoutMemberEmails(parsed.data.body, members) : parsed.data.body,
       mentionedUserIds,
     });
 
@@ -223,7 +241,9 @@ export const issueCommentsRoute = new Hono<AppEnv>()
         }),
       );
     }
-    if (created.visibility === "public") {
+    // An answer in a guest's thread is for that guest, who need not be the
+    // reporter: it shows on the share link and emails neither of them.
+    if (created.visibility === "public" && !guestThread) {
       runInBackground(
         c,
         sendReporterReplyEmail(deps, {
@@ -255,7 +275,8 @@ export const issueCommentsRoute = new Hono<AppEnv>()
 
     const members: TeamMemberProfile[] = store.teams ? await store.teams.members(access.project.teamId) : [];
     const mentionedUserIds = resolveMentionedUserIds(parsed.data.body, parsed.data.mentionedUserIds, members);
-    const updated = await collab.updateComment(existing.id, parsed.data.body, mentionedUserIds);
+    const body = existing.visibility === "public" ? withoutMemberEmails(parsed.data.body, members) : parsed.data.body;
+    const updated = await collab.updateComment(existing.id, body, mentionedUserIds);
     if (!updated) return c.json({ error: "Comment not found" }, 404);
     const users = await loadCommentUsers(store, access.project.teamId, [updated.authorId, updated.resolvedBy]);
     // an edit tells only the teammates it newly mentions; the rest were told when it was posted

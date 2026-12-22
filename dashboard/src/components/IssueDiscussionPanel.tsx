@@ -1,6 +1,13 @@
-import { useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { Check, CheckCircle2, MessageSquare, Pencil, RotateCcw, Send, Trash2 } from "lucide-react";
-import type { CommentVisibility, Issue, IssueComment, IssueEvent, TeamMember } from "@tellfix/shared";
+import type {
+  CommentVisibility,
+  Issue,
+  IssueComment,
+  IssueEvent,
+  PublicReplyAudience,
+  TeamMember,
+} from "@tellfix/shared";
 
 import { api, isAuthRedirect } from "../lib/api";
 import { mentionHandle, mentionsInBody } from "../lib/mentions";
@@ -49,6 +56,25 @@ function commentTagLabel(comment: IssueComment): string {
   return comment.visibility === "public" ? "Public reply" : "Internal only";
 }
 
+/** Who a public reply reaches, as the backend last answered: undefined until it
+ *  has, null when it could not be asked. */
+type Audience = PublicReplyAudience | null | undefined;
+
+/** What sending a public reply will do. It says only what is known: a reply in
+ *  a guest's thread emails nobody, and a share link shows it only when that
+ *  link allows guest comments. */
+function publicReplyHint(audience: Audience, guestThread: boolean): string {
+  if (audience === undefined) return "Public. Checking who it reaches…";
+  if (audience === null) return "Public. Could not check who it reaches.";
+  const email = guestThread
+    ? "Emails neither the guest nor the reporter."
+    : audience.reporterEmail
+      ? `Emails ${audience.reporterEmail}.`
+      : "Does not email the reporter.";
+  const link = audience.onShareLink ? "Shown on the share link." : "Not shown on a share link yet.";
+  return `Public. ${email} ${link}`;
+}
+
 /**
  * Lower right-rail tabbed panel for IssueDetailPane:
  * - Discussion tab: 1-level threaded comments, internal/public visibility, @mention autocomplete, resolve/reopen, edit/delete.
@@ -86,6 +112,29 @@ export function IssueDiscussionPanel({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const [audience, setAudience] = useState<Audience>(undefined);
+  const hintId = useId();
+
+  const composesPublic = visibility === "public" || comments.some((c) => c.visibility === "public");
+
+  /** Asked again as a public box is opened: the share link's settings change
+   *  beside this panel, and the reporter may unsubscribe. */
+  function loadAudience() {
+    api.getPublicReplyAudience(issue.id).then(setAudience, () => setAudience(null));
+  }
+
+  useEffect(() => {
+    if (!collaborationOn || !composesPublic) return;
+    let current = true;
+    api.getPublicReplyAudience(issue.id).then(
+      (next) => current && setAudience(next),
+      () => current && setAudience(null),
+    );
+    return () => {
+      current = false;
+    };
+  }, [issue.id, collaborationOn, composesPublic]);
+
   const threads = useMemo(() => {
     const roots = comments.filter((c) => !c.parentCommentId);
     const repliesByParent = new Map<string, IssueComment[]>();
@@ -109,7 +158,8 @@ export function IssueDiscussionPanel({
     return entries.sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
   }, [events, comments, collaborationOn]);
 
-  const mentionQuery = activeMentionQuery(draft);
+  // Internal only: a handle is part of a teammate's email, not for outsiders.
+  const mentionQuery = visibility === "internal" ? activeMentionQuery(draft) : null;
   const mentionCandidates = useMemo(() => {
     if (mentionQuery === null) return [];
     const q = mentionQuery.toLowerCase();
@@ -459,24 +509,37 @@ export function IssueDiscussionPanel({
                         e.preventDefault();
                         void postReply(root.id);
                       }}
-                      className="flex items-center gap-1.5 pl-3"
+                      className={isPublic ? "space-y-2 pl-3" : "flex items-center gap-1.5 pl-3"}
                     >
                       <input
                         value={replyDrafts[root.id] ?? ""}
                         onChange={(e) => setReplyDrafts((prev) => ({ ...prev, [root.id]: e.target.value }))}
                         placeholder={isPublic ? "Reply publicly…" : "Reply to thread…"}
                         aria-label={isPublic ? "Reply publicly to thread" : "Reply to thread"}
+                        aria-describedby={isPublic ? `${hintId}-${root.id}` : undefined}
+                        onFocus={isPublic ? loadAudience : undefined}
                         disabled={busy}
-                        className="min-w-0 flex-1 rounded-md border border-interactive bg-background px-2.5 py-1 text-xs text-emphasis focus-ring placeholder:text-muted"
+                        className="w-full min-w-0 flex-1 rounded-md border border-interactive bg-background px-2.5 py-1 text-xs text-emphasis focus-ring placeholder:text-muted"
                       />
-                      <button
-                        type="submit"
-                        disabled={busy || !(replyDrafts[root.id] ?? "").trim()}
-                        aria-label="Send reply"
-                        className="grid size-7 shrink-0 place-items-center rounded-md border border-interactive text-muted hover:bg-interactive-hover hover:text-emphasis disabled:opacity-40"
-                      >
-                        <Send className="size-3" />
-                      </button>
+                      {isPublic ? (
+                        <div className="flex items-center justify-between gap-2">
+                          <span id={`${hintId}-${root.id}`} className="min-w-0 wrap-anywhere text-xs text-muted">
+                            {publicReplyHint(audience, isGuest)}
+                          </span>
+                          <Button type="submit" size="sm" disabled={busy || !(replyDrafts[root.id] ?? "").trim()}>
+                            Send reply
+                          </Button>
+                        </div>
+                      ) : (
+                        <button
+                          type="submit"
+                          disabled={busy || !(replyDrafts[root.id] ?? "").trim()}
+                          aria-label="Send reply"
+                          className="grid size-7 shrink-0 place-items-center rounded-md border border-interactive text-muted hover:bg-interactive-hover hover:text-emphasis disabled:opacity-40"
+                        >
+                          <Send className="size-3" />
+                        </button>
+                      )}
                     </form>
                   </div>
                 );
@@ -544,7 +607,11 @@ export function IssueDiscussionPanel({
                 role="radio"
                 aria-checked={visibility === "public"}
                 disabled={busy}
-                onClick={() => setVisibility("public")}
+                onClick={() => {
+                  setVisibility("public");
+                  // the first time, the effect above asks
+                  if (audience !== undefined) loadAudience();
+                }}
                 className={cn(
                   "rounded-md px-2 py-1 text-xs focus-ring",
                   visibility === "public"
@@ -558,6 +625,8 @@ export function IssueDiscussionPanel({
             <textarea
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
+              onFocus={visibility === "public" ? loadAudience : undefined}
+              aria-describedby={hintId}
               onKeyDown={(e) => {
                 if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && draft.trim()) {
                   e.preventDefault();
@@ -567,9 +636,7 @@ export function IssueDiscussionPanel({
               rows={2}
               disabled={busy}
               placeholder={
-                visibility === "public"
-                  ? "Write a public reply to the reporter…"
-                  : "New comment… Use @ to mention teammates"
+                visibility === "public" ? "Write a public reply…" : "New comment… Use @ to mention teammates"
               }
               aria-label={visibility === "public" ? "Public reply" : "New comment"}
               className="w-full resize-none rounded-lg border border-interactive bg-background p-2 text-xs text-emphasis focus-ring placeholder:text-muted"
@@ -595,11 +662,9 @@ export function IssueDiscussionPanel({
               </ul>
             )}
             <div className="flex items-center justify-between gap-2">
-              <span className="min-w-0 truncate text-xs text-muted">
+              <span id={hintId} className="min-w-0 wrap-anywhere text-xs text-muted">
                 {visibility === "public"
-                  ? issue.metadata.identity?.email
-                    ? `Emails ${issue.metadata.identity.email} · Visible on shared links`
-                    : "Visible on shared links · No reporter email"
+                  ? publicReplyHint(audience, false)
                   : "Internal only · Cmd/Ctrl + Enter to post"}
               </span>
               <Button type="submit" size="sm" disabled={busy || !draft.trim()}>

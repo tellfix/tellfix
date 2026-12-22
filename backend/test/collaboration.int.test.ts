@@ -1,9 +1,10 @@
-import type { Issue, IssueComment, IssueEvent, ProjectTag } from "@tellfix/shared";
+import type { Issue, IssueComment, IssueEvent, ProjectTag, PublicReplyAudience } from "@tellfix/shared";
 import { describe, expect, it, vi } from "vitest";
 
 import { app } from "../src/app.ts";
 import { getEmailer } from "../src/email/index.ts";
 import { getStore } from "../src/store/index.ts";
+import { requireModule } from "../src/store/modules.ts";
 import {
   addMember,
   authCookie,
@@ -420,6 +421,9 @@ describe("project tags, assignment, and threaded discussions", () => {
       expect(sent.to).toBe("pat@reporter.test");
       expect(sent.text).toContain("We deployed a fix — could you re-test?");
       expect(sent.html).toContain("/unsubscribe/");
+      // There is no page to reply on, so it offers none.
+      expect(sent.text).not.toMatch(/view the report|and reply/i);
+      expect(sent.html).not.toMatch(/view report|and reply/i);
 
       // Reply to a public root inherits "public" visibility when omitted.
       sendSpy.mockClear();
@@ -451,6 +455,84 @@ describe("project tags, assignment, and threaded discussions", () => {
       expect(afterUnsubRes.status).toBe(201);
       await new Promise((r) => setTimeout(r, 20));
       expect(sendSpy).not.toHaveBeenCalled();
+    } finally {
+      sendSpy.mockRestore();
+    }
+  });
+
+  async function reportFrom(email: string) {
+    const owner = await makeUser("sam.owner@public.test");
+    const project = await makeProject(owner.id);
+    const issue = await makeIssue(project.id, { metadata: { ...REPORT_METADATA, identity: { email } } });
+    return { project, issue, cookie: await authCookie(owner.id, "sam.owner@public.test") };
+  }
+
+  it("says who a public reply reaches: the reporter unless unsubscribed, and a link only if it shows comments", async () => {
+    const { project, issue, cookie } = await reportFrom("Pat@Reporter.test");
+    const audience = async () =>
+      (await (await jsonReq(`/api/issues/${issue.id}/comments/audience`, "GET", cookie)).json()) as PublicReplyAudience;
+    expect(await audience()).toEqual({ reporterEmail: "pat@reporter.test", onShareLink: false });
+
+    const share = `/api/issues/${issue.id}/share`;
+    expect((await jsonReq(share, "POST", cookie, {})).status).toBe(201);
+    expect((await audience()).onShareLink).toBe(false);
+    await jsonReq(share, "PATCH", cookie, { allowGuestComments: true });
+    expect((await audience()).onShareLink).toBe(true);
+    await jsonReq(share, "DELETE", cookie);
+    expect((await audience()).onShareLink).toBe(false);
+
+    await getStore().projects.unsubscribeEmail(project.id, "pat@reporter.test");
+    expect((await audience()).reporterEmail).toBeNull();
+
+    const outsider = await makeUser("outsider@public.test");
+    const theirs = await authCookie(outsider.id, "outsider@public.test");
+    expect((await jsonReq(`/api/issues/${issue.id}/comments/audience`, "GET", theirs)).status).toBe(404);
+  });
+
+  it("emails nobody about a reply in a guest's thread", async () => {
+    const { issue, cookie } = await reportFrom("pat@reporter.test");
+    const guest = await requireModule(getStore(), "collaboration").createComment({
+      issueId: issue.id,
+      authorId: null,
+      guestName: "Dana",
+      guestEmail: "dana@client.test",
+      parentCommentId: null,
+      visibility: "public",
+      body: "Still broken",
+      mentionedUserIds: [],
+    });
+    const sendSpy = vi.spyOn(getEmailer(), "send").mockResolvedValue({ id: "msg" });
+    try {
+      const path = `/api/issues/${issue.id}/comments`;
+      const reply = await jsonReq(path, "POST", cookie, { body: "Looking, Dana", parentCommentId: guest.id });
+      expect(reply.status).toBe(201);
+      expect(((await reply.json()) as IssueComment).visibility).toBe("public");
+      await new Promise((r) => setTimeout(r, 30));
+      expect(sendSpy).not.toHaveBeenCalled();
+      // The same reporter is emailed about a thread that is for them.
+      await jsonReq(path, "POST", cookie, { body: "Fixed", visibility: "public" });
+      await vi.waitFor(() => expect(sendSpy).toHaveBeenCalledTimes(1));
+      expect(sendSpy.mock.calls[0]![0].to).toBe("pat@reporter.test");
+    } finally {
+      sendSpy.mockRestore();
+    }
+  });
+
+  it("keeps teammates' email handles out of public comments, when posted and when edited", async () => {
+    const { issue, cookie } = await reportFrom("pat@reporter.test");
+    const sendSpy = vi.spyOn(getEmailer(), "send").mockResolvedValue({ id: "msg" });
+    try {
+      const path = `/api/issues/${issue.id}/comments`;
+      const body = "Ask @sam.owner or @sam.owner@public.test";
+      const made = (await (await jsonReq(path, "POST", cookie, { body, visibility: "public" })).json()) as IssueComment;
+      expect(made.body).not.toContain("sam.owner");
+      await vi.waitFor(() => expect(sendSpy).toHaveBeenCalledTimes(1));
+      expect(sendSpy.mock.calls[0]![0].text).not.toContain("sam.owner");
+      const edited = await jsonReq(`${path}/${made.id}`, "PATCH", cookie, { body: "Now @sam.owner" });
+      expect(((await edited.json()) as IssueComment).body).not.toContain("sam.owner");
+      // Inside the team the handle stays as typed.
+      const internal = (await (await jsonReq(path, "POST", cookie, { body })).json()) as IssueComment;
+      expect(internal.body).toBe(body);
     } finally {
       sendSpy.mockRestore();
     }

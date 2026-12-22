@@ -27,6 +27,17 @@ export interface CommentUser {
 /** Whether a comment stays internal to the team or is visible to reporters and guests. */
 export type CommentVisibility = "internal" | "public";
 
+/** GET /api/issues/:id/comments/audience: who a new public comment would reach
+ *  right now, for the composer to say before it is sent. A reply in a guest's
+ *  thread emails nobody, whatever `reporterEmail` says. */
+export interface PublicReplyAudience {
+  /** The reporter's address it is emailed to; null when they left no valid
+   *  email or unsubscribed. */
+  reporterEmail: string | null;
+  /** Whether a working share link shows the report's public comments. */
+  onShareLink: boolean;
+}
+
 /** One discussion comment on a report. Nesting is limited to one
  *  level: replies carry `parentCommentId` pointing to a root comment. */
 export interface IssueComment {

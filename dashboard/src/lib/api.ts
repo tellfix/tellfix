@@ -50,6 +50,7 @@ import type {
   Project,
   ProjectInstallStatus,
   ProjectTag,
+  PublicReplyAudience,
   ReviewLink,
   ReviewLinks,
   SharedComment,
@@ -390,6 +391,8 @@ export const api = {
   deleteProjectTag: (projectId: string, tagId: string) =>
     req<{ ok: boolean }>(`/api/projects/${projectId}/tags/${tagId}`, { method: "DELETE" }),
   listIssueComments: (issueId: string) => req<IssueComment[]>(`/api/issues/${issueId}/comments`),
+  /** Who a public comment on this report would reach if it were sent now. */
+  getPublicReplyAudience: (issueId: string) => req<PublicReplyAudience>(`/api/issues/${issueId}/comments/audience`),
   createIssueComment: (
     issueId: string,
     body: {
