@@ -62,6 +62,7 @@ beforeEach(() => {
 
 afterEach(() => {
   act(() => roots.splice(0).forEach((r) => r.unmount()));
+  vi.restoreAllMocks();
   document.body.innerHTML = "";
 });
 
@@ -519,6 +520,15 @@ describe("SharedReport page link", () => {
       expect(aside?.textContent).toContain(url);
       expect(aside?.querySelector("a")).toBeNull();
     }
+  });
+
+  it("shows a long address in full under Environment", async () => {
+    const url = `https://app.acme.com/checkout?${"step=payment&".repeat(8)}`;
+    const host = await renderSharedUrl("tfs_long_url", url);
+
+    const value = [...host.querySelectorAll("dd")].find((dd) => dd.textContent === url);
+    expect(value?.classList).toContain("break-all");
+    expect(value?.classList).not.toContain("truncate");
   });
 
   it("omits the header link when metadata.url is empty or whitespace", async () => {

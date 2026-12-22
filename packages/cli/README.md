@@ -212,7 +212,7 @@ Run `tellfix skill install` again after updating the CLI.
 
 The CLI is built to be driven by something that is not a person:
 
-- **`--json` on every command** prints the result as JSON, in the shape the
+- **`--json` on every command**, before or after it, prints the result as JSON, in the shape the
   API returns it (`@tellfix/shared` has the types). `issue update`
   prints a list of reports even for one id, so its shape never changes.
 - **Results go to stdout, everything else to stderr.** Progress, hints and

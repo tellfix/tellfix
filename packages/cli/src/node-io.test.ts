@@ -122,3 +122,19 @@ describe("lines", () => {
     expect(() => write("x")).toThrow("disk full");
   });
 });
+
+describe("nodeIo", () => {
+  // Node opens the terminal behind process.stdin when it is first read, and
+  // waits for ever if its window has closed: only a command that reads it may.
+  it("leaves process.stdin alone until it is read", () => {
+    const real = Object.getOwnPropertyDescriptor(process, "stdin")!;
+    let touched = 0;
+    Object.defineProperty(process, "stdin", { configurable: true, get: () => touched++ });
+    try {
+      nodeIo("0.0.0", {} as never);
+      expect(touched).toBe(0);
+    } finally {
+      Object.defineProperty(process, "stdin", real);
+    }
+  });
+});
