@@ -1,4 +1,7 @@
 import type { CapturedMetadata, Importance, IssueKind, Region } from "@tellfix/shared";
+import type { StartMode } from "./widget-store.ts";
+
+export type { StartMode };
 
 // How the widget the browser extension puts on a page talks to the extension.
 //
@@ -110,6 +113,8 @@ export interface ExtensionOpenConfig {
    *  not some other script on the page that knows the message format. A new
    *  one comes with every click of the toolbar button. */
   key: string;
+  /** Go straight into this instead of showing the chooser. */
+  mode?: StartMode;
 }
 
 /** A `data:` URL's bytes as a Blob, decoded by hand: `fetch(dataUrl)` would

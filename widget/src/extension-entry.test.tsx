@@ -152,4 +152,17 @@ describe("open", () => {
     expect(shadow()?.textContent).toContain("Reporting to Shop");
     expect(shadow()?.textContent).not.toContain("Acme staging");
   });
+
+  it("starts directly in the requested mode when config.mode is provided", async () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    vi.stubGlobal("requestAnimationFrame", (fn: FrameRequestCallback) => setTimeout(() => fn(0), 0));
+    const r = relay(() => ({ ok: true, result: { dataUrl: `data:image/png;base64,${btoa("shot")}` } }));
+    stop = r.stop;
+
+    act(() => open({ projectId: "p-mode", projectName: "Direct", key: "k-mode", mode: "screenshot" }));
+    await ready();
+    await vi.waitFor(() => {
+      expect(r.asked.some((a) => a.request.type === "capture")).toBe(true);
+    });
+  });
 });
