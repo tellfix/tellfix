@@ -401,6 +401,7 @@ export function createMemoryStore(): Store {
         }
         const row: IssueShareRecord = {
           ...input,
+          allowGuestComments: input.allowGuestComments ?? false,
           id: crypto.randomUUID(),
           createdAt: new Date(now),
           expiresAt: input.expiresAt ? new Date(input.expiresAt) : null,
@@ -439,6 +440,7 @@ export function createMemoryStore(): Store {
         const row = shares.find((s) => s.issueId === issueId && s.revokedAt === null);
         if (!row) return null;
         if (patch.includeReporter !== undefined) row.includeReporter = patch.includeReporter;
+        if (patch.allowGuestComments !== undefined) row.allowGuestComments = patch.allowGuestComments;
         if (patch.expiresAt !== undefined) row.expiresAt = patch.expiresAt ? new Date(patch.expiresAt) : null;
         return copyShare(row);
       },
@@ -535,9 +537,9 @@ export function createMemoryStore(): Store {
           }
         }
       },
-      async listComments(issueId) {
+      async listComments(issueId, opts) {
         return issueComments
-          .filter((c) => c.issueId === issueId)
+          .filter((c) => c.issueId === issueId && (!opts?.visibility || c.visibility === opts.visibility))
           .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id))
           .map(copyComment);
       },
@@ -547,18 +549,32 @@ export function createMemoryStore(): Store {
           copyComment,
         );
       },
-      async createComment({ issueId, authorId, parentCommentId, body, mentionedUserIds }) {
+      async createComment({
+        issueId,
+        authorId,
+        guestName = null,
+        guestEmail = null,
+        parentCommentId,
+        visibility = "internal",
+        body,
+        mentionedUserIds,
+      }) {
+        let effectiveVisibility = visibility;
         if (parentCommentId !== null) {
           const parent = issueComments.find((c) => c.id === parentCommentId);
           if (!parent || parent.issueId !== issueId) throw new Error("Parent comment not found");
           if (parent.parentCommentId !== null) throw new Error("Replies cannot be nested more than one level");
+          effectiveVisibility = parent.visibility;
         }
         const now = new Date();
         const row: IssueCommentRecord = {
           id: crypto.randomUUID(),
           issueId,
           authorId,
+          guestName,
+          guestEmail,
           parentCommentId,
+          visibility: effectiveVisibility,
           body,
           mentionedUserIds: [...new Set(mentionedUserIds)],
           resolvedAt: null,
