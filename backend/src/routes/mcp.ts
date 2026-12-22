@@ -6,6 +6,7 @@ import { bearerToken } from "../auth/tokens.ts";
 import { createTellfixServer, type ApiCall, type ToolContext } from "../mcp/server.ts";
 import { tokenOwner } from "../middleware/apiAuth.ts";
 import { readStored } from "../storage/types.ts";
+import { untilBodyEnds } from "../runtime/background.ts";
 import type { AppEnv } from "../types.ts";
 import { DEVICE_GRANT_TYPE } from "./oauth.ts";
 import { AUTHORIZATION_CODE_GRANT, issuerOf, mcpUrl } from "./mcp-oauth.ts";
@@ -164,20 +165,7 @@ export function createMcpRoute(app: Hono<AppEnv>) {
         ...(owner.expiresAt && { expiresAt: Math.floor(owner.expiresAt.getTime() / 1000) }),
         extra: { [TOOLS_KEY]: tools, userId: owner.userId },
       };
-      return untilBodyEnds(await handler.fetch(c.req.raw, { authInfo }), executionCtx);
+      // the SDK answers with a streamed body, and runs the tool while it streams
+      return untilBodyEnds(c, await handler.fetch(c.req.raw, { authInfo }));
     });
-}
-
-/**
- * The SDK answers with a streamed body and runs the tool while it streams,
- * so the request's work is not done when the Response is. A host that frees
- * the request's resources once it has the Response (the Worker closes its
- * database connection: runtime/workers.ts) is told, through waitUntil, to
- * wait for the body's end too.
- */
-function untilBodyEnds(res: Response, executionCtx: { waitUntil(task: Promise<unknown>): void } | undefined) {
-  if (!res.body || !executionCtx) return res;
-  const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
-  executionCtx.waitUntil(res.body.pipeTo(writable).catch(() => undefined));
-  return new Response(readable, { status: res.status, statusText: res.statusText, headers: res.headers });
 }
