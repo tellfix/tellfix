@@ -9,6 +9,8 @@ const signedOut: Status = {
   login: null,
   loginError: null,
   projects: [],
+  projectsLoaded: false,
+  projectsError: null,
   projectId: null,
   page: { ok: true, origin: "https://a.test" },
   hasPageWidget: false,
@@ -20,6 +22,7 @@ const signedOut: Status = {
 const signedIn: Status = {
   ...signedOut,
   account: { email: "ana@acme.test", name: "Ana" },
+  projectsLoaded: true,
   projects: [
     { id: "p1", name: "Shop", key: "pk_1", allowedOrigins: [] },
     { id: "p2", name: "<b>Acme</b> staging", key: "pk_2", allowedOrigins: [] },
@@ -30,6 +33,7 @@ function draw(status: Status, state: string | null | PopupViewState = null) {
   const root = document.createElement("main");
   const actions: PopupActions = {
     signIn: vi.fn(),
+    reopenLogin: vi.fn(),
     cancelSignIn: vi.fn(),
     signOut: vi.fn(),
     refreshProjects: vi.fn(),
@@ -65,12 +69,16 @@ describe("the popup", () => {
     expect(actions.signIn).toHaveBeenCalled();
   });
 
-  it("shows the code to check while a sign-in waits", () => {
+  it("shows the code to check while a sign-in waits and lets the user reopen the approval tab", () => {
     const { root, actions, buttonNamed } = draw({
       ...signedOut,
-      login: { userCode: "BCDF-GHJK", verificationUrl: "x" },
+      login: { userCode: "BCDF-GHJK", verificationUrl: "https://app.tellfix.test/cli?code=BCDF-GHJK" },
     });
     expect(root.querySelector(".code")?.textContent).toBe("BCDF-GHJK");
+    const reopen = buttonNamed("Reopen approval tab")!;
+    expect(reopen.disabled).toBe(false);
+    reopen.click();
+    expect(actions.reopenLogin).toHaveBeenCalledTimes(1);
     buttonNamed("Cancel")!.click();
     expect(actions.cancelSignIn).toHaveBeenCalled();
   });
@@ -157,6 +165,69 @@ describe("the popup", () => {
     expect(actions.openDashboard).toHaveBeenCalled();
     buttonNamed("Check again")!.click();
     expect(actions.refreshProjects).toHaveBeenCalled();
+  });
+
+  it("renders the projects-error recovery view instead of zero-project onboarding when projectsLoaded is false", () => {
+    const failedStatus: Status = {
+      ...signedIn,
+      projects: [],
+      projectsLoaded: false,
+      projectsError: "Could not reach Tellfix. Check your connection and try again.",
+    };
+    const { root, actions, buttonNamed } = draw(failedStatus);
+    expect(root.textContent).toContain("We couldn't load your Tellfix projects.");
+    expect(root.textContent).not.toContain("Create one in the Tellfix dashboard");
+    expect(buttonNamed("Open Tellfix dashboard")).toBeUndefined();
+    expect(buttonNamed("Open this site's widget")).toBeUndefined();
+
+    const retry = buttonNamed("Try again")!;
+    expect(retry.className).toBe("primary");
+    retry.click();
+    expect(actions.refreshProjects).toHaveBeenCalledTimes(1);
+
+    const signOut = buttonNamed("Sign out")!;
+    expect(signOut.className).toBe("link");
+    signOut.click();
+    expect(actions.signOut).toHaveBeenCalledTimes(1);
+
+    expect(root.querySelector('[role="alert"]')?.textContent).toBe(
+      "Could not reach Tellfix. Check your connection and try again.",
+    );
+
+    // Optional secondary button appears when the page has an embedded widget
+    const withWidget = draw({ ...failedStatus, hasPageWidget: true });
+    const openSite = withWidget.buttonNamed("Open this site's widget")!;
+    expect(openSite.className).toBe("secondary");
+    openSite.click();
+    expect(withWidget.actions.open).toHaveBeenCalledWith("page");
+  });
+
+  it("deduplicates identical error messages across loginError, projectsError, and action error", async () => {
+    const root = document.createElement("main");
+    const actions: PopupActions = {
+      signIn: vi.fn(),
+      cancelSignIn: vi.fn(),
+      signOut: vi.fn(),
+      refreshProjects: vi.fn(),
+      chooseProject: vi.fn(),
+      open: vi.fn(),
+    };
+    const failedStatus: Status = {
+      ...signedIn,
+      projects: [],
+      projectsLoaded: false,
+      loginError: "Could not reach Tellfix.",
+      projectsError: "Could not reach Tellfix.",
+    };
+    drawPopup(root, failedStatus, actions, { error: "Could not reach Tellfix.", errorSeq: 1 });
+    const alert = root.querySelector('[role="alert"]')!;
+    expect(alert.textContent).toBe("Could not reach Tellfix.");
+
+    // Repeated identical retry error clears and re-populates on the next microtask
+    drawPopup(root, failedStatus, actions, { error: "Could not reach Tellfix.", errorSeq: 2 });
+    expect(alert.textContent).toBe("");
+    await Promise.resolve();
+    expect(alert.textContent).toBe("Could not reach Tellfix.");
   });
 
   it("disables interactive controls while an action is pending and shows inline status text", () => {

@@ -102,8 +102,10 @@ export function Select({
                   "data-[highlighted]:bg-interactive-hover data-[highlighted]:text-emphasis data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
                 )}
               >
-                <SelectPrimitive.ItemText>{o.label}</SelectPrimitive.ItemText>
-                <SelectPrimitive.ItemIndicator>
+                <span className="min-w-0 truncate" title={o.label}>
+                  <SelectPrimitive.ItemText>{o.label}</SelectPrimitive.ItemText>
+                </span>
+                <SelectPrimitive.ItemIndicator className="shrink-0">
                   <Check aria-hidden className="size-3.5 text-emphasis" />
                 </SelectPrimitive.ItemIndicator>
               </SelectPrimitive.Item>

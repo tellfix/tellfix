@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
-import { Navigate, useParams } from "react-router";
+import { Link, Navigate, useNavigate, useParams } from "react-router";
 import { useSession } from "@hono/auth-js/react";
 import type {
   BatchInviteResult,
   CreatedTeamInviteLink,
   InviteRole,
+  Project,
   ProjectTeam,
   TeamInvite,
   TeamInviteLink,
@@ -22,11 +23,13 @@ import { LoadError } from "../components/ui/load-error";
 import { Select } from "../components/ui/select";
 import { StatusBanner } from "../components/ui/status-banner";
 import { Loading } from "../components/ui/loading";
+import { track } from "../lib/analytics";
 import { api, isAuthRedirect } from "../lib/api";
-import { forgetProjects } from "../lib/boot-cache";
+import { forgetProjects, setCachedProjects } from "../lib/boot-cache";
 import {
   assignableRoles,
   canAdmin,
+  createProjectError,
   DEFAULT_INVITE_LINK_EXPIRY,
   INVITE_LINK_EXPIRY_OPTIONS,
   INVITE_LINK_STATUS_LABELS,
@@ -34,6 +37,7 @@ import {
   inviteLinkStatus,
   MAX_BATCH_INVITES,
   mayManage,
+  PROJECT_NAME_MAX,
   parseInviteEmails,
   ROLE_HINTS,
   ROLE_LABELS,
@@ -41,7 +45,7 @@ import {
 import { expiresInDays } from "../lib/tokens";
 import { LAST_PROJECT_KEY, useProject } from "../lib/useProject";
 import { usePageTitle } from "../lib/page-title";
-import { timeAgo, userInitial } from "../lib/utils";
+import { LOCALHOST_ORIGIN, normalizeOrigin, timeAgo, userInitial } from "../lib/utils";
 
 const selectClass =
   "h-8 rounded-md border border-interactive px-2 text-xs text-emphasis focus-ring disabled:opacity-50 data-[state=open]:ring-[3px] data-[state=open]:ring-focus";
@@ -433,8 +437,134 @@ function ShareableInviteLinks({
   );
 }
 
+function TeamProjectForm({ teamId, onCreated }: { teamId: string; onCreated: (project: Project) => void }) {
+  const navigate = useNavigate();
+  const [adding, setAdding] = useState(false);
+  const [name, setName] = useState("");
+  const [domain, setDomain] = useState("");
+  const [allowLocalhost, setAllowLocalhost] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [domainError, setDomainError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function create(e: React.SubmitEvent) {
+    e.preventDefault();
+    if (!name.trim() || busy) return;
+    setError(null);
+    const origin = domain.trim() ? normalizeOrigin(domain) : null;
+    if (domain.trim() && !origin) {
+      setDomainError("Enter a domain like myapp.com, *.myapp.com, or http://localhost:3000");
+      return;
+    }
+    setBusy(true);
+    try {
+      const allowedOrigins = origin
+        ? allowLocalhost && origin !== LOCALHOST_ORIGIN
+          ? [origin, LOCALHOST_ORIGIN]
+          : [origin]
+        : undefined;
+      const project = await api.createProject({
+        name: name.trim(),
+        teamId,
+        ...(allowedOrigins ? { allowedOrigins } : {}),
+      });
+      track("project_created", { first: false });
+      onCreated(project);
+      navigate(`/projects/${project.id}`);
+    } catch (err) {
+      if (!isAuthRedirect(err)) setError(createProjectError(err));
+      setBusy(false);
+    }
+  }
+
+  if (!adding) {
+    return (
+      <Button variant="outline" size="sm" className="mt-3" onClick={() => setAdding(true)}>
+        New project
+      </Button>
+    );
+  }
+
+  return (
+    <div className="mt-3 rounded-xl bg-elevated px-4 py-3.5">
+      <form onSubmit={create} className="space-y-3">
+        <p className="text-sm font-bold text-emphasis">New project</p>
+        <FormField label="Project name" className="space-y-1" labelClassName="block text-xs text-muted">
+          {(control) => (
+            <Input
+              {...control}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Project name - e.g. Acme Store"
+              maxLength={PROJECT_NAME_MAX}
+              autoFocus
+              disabled={busy}
+            />
+          )}
+        </FormField>
+        <FormField
+          label="Domain (optional)"
+          className="space-y-1"
+          labelClassName="block text-xs text-muted"
+          error={domainError}
+        >
+          {(control) => (
+            <div className="space-y-3">
+              <Input
+                {...control}
+                value={domain}
+                onChange={(e) => {
+                  setDomain(e.target.value);
+                  setDomainError(null);
+                }}
+                placeholder="myapp.com or *.myapp.com"
+                disabled={busy}
+              />
+              {domain.trim() && (
+                <label className="flex cursor-pointer items-center gap-2 text-sm text-default select-none">
+                  <input
+                    type="checkbox"
+                    checked={allowLocalhost}
+                    onChange={(e) => setAllowLocalhost(e.target.checked)}
+                    disabled={busy}
+                    className="size-4 accent-[var(--bg-brand)]"
+                  />
+                  Also allow localhost for local testing
+                </label>
+              )}
+              <div className="flex gap-2">
+                <Button type="submit" disabled={busy || !name.trim()}>
+                  {busy ? "Creating…" : "Create project"}
+                </Button>
+                <Button variant="ghost" disabled={busy} onClick={() => setAdding(false)}>
+                  Cancel
+                </Button>
+              </div>
+            </div>
+          )}
+        </FormField>
+        {error && <StatusBanner className="text-sm">{error}</StatusBanner>}
+      </form>
+    </div>
+  );
+}
+
 /** The Team page, for whichever Team it is given. */
-function TeamSettings({ team, onRenamed }: { team: ProjectTeam; onRenamed: (name: string) => void }) {
+function TeamSettings({
+  team,
+  projects,
+  projectsError,
+  onRetryProjects,
+  onRenamed,
+  onProjectCreated,
+}: {
+  team: ProjectTeam;
+  projects: Project[] | null;
+  projectsError?: string | null;
+  onRetryProjects?: () => void;
+  onRenamed: (name: string) => void;
+  onProjectCreated: (project: Project) => void;
+}) {
   const { data: session } = useSession();
   const [members, setMembers] = useState<TeamMember[] | null>(null);
   const [invites, setInvites] = useState<TeamInvite[]>([]);
@@ -670,18 +800,52 @@ function TeamSettings({ team, onRenamed }: { team: ProjectTeam; onRenamed: (name
           </SettingsListCard>
         </SettingsSection>
       )}
+
+      <SettingsSection label="Projects" hint="Everyone in the team can open these.">
+        <SettingsListCard
+          loading={projects === null && !projectsError}
+          error={projectsError}
+          onRetry={onRetryProjects}
+          empty={projects?.length === 0}
+          emptyText="No projects yet."
+        >
+          {projects?.map((p) => (
+            <li key={p.id} className="flex items-center justify-between gap-3 px-4 py-3">
+              <span className="min-w-0 flex-1">
+                <Link
+                  to={`/projects/${p.id}`}
+                  className="block truncate text-sm text-emphasis underline underline-offset-4 focus-ring hover:text-default"
+                >
+                  {p.name}
+                </Link>
+                {p.allowedOrigins.length > 0 && (
+                  <span className="block truncate text-xs text-muted">{p.allowedOrigins.join(", ")}</span>
+                )}
+              </span>
+            </li>
+          ))}
+        </SettingsListCard>
+        {admin && <TeamProjectForm teamId={teamId} onCreated={onProjectCreated} />}
+      </SettingsSection>
     </SettingsPage>
   );
 }
 
 /** `/projects/:projectId/team` - the Team of the project being viewed. */
 export function Team() {
-  const { project, setTeamName } = useProject();
+  const { project, projects, addProject, setTeamName } = useProject();
   usePageTitle(project ? `Team · ${project.team.name}` : null);
   // The all view spans Teams, so has no one Team to show.
   if (!project) return <Navigate to="/projects/all" replace />;
+  const teamProjects = projects.filter((p) => p.team.id === project.team.id);
   return (
-    <TeamSettings key={project.team.id} team={project.team} onRenamed={(name) => setTeamName(project.team.id, name)} />
+    <TeamSettings
+      key={project.team.id}
+      team={project.team}
+      projects={teamProjects}
+      onRenamed={(name) => setTeamName(project.team.id, name)}
+      onProjectCreated={(created) => addProject?.(created)}
+    />
   );
 }
 
@@ -690,6 +854,9 @@ export function Team() {
 export function StandaloneTeam() {
   const { teamId } = useParams<{ teamId: string }>();
   const [team, setTeam] = useState<ProjectTeam | null>();
+  const [projects, setProjects] = useState<Project[] | null>(null);
+  const [projectsError, setProjectsError] = useState<string | null>(null);
+  const [projectsAttempt, setProjectsAttempt] = useState(0);
   usePageTitle(team ? `Team · ${team.name}` : null);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -709,10 +876,36 @@ export function StandaloneTeam() {
     };
   }, [teamId, attempt]);
 
+  useEffect(() => {
+    if (!team) return;
+    let cancelled = false;
+    api
+      .listProjects()
+      .then((nextProjects) => {
+        if (!cancelled) {
+          setProjects(nextProjects);
+          setProjectsError(null);
+        }
+      })
+      .catch((e: Error) => {
+        if (!cancelled && !isAuthRedirect(e)) setProjectsError(e.message);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [team, projectsAttempt]);
+
   const retry = () => {
     setError(null);
     setAttempt((n) => n + 1);
   };
+
+  const retryProjects = () => {
+    setProjectsError(null);
+    setProjectsAttempt((n) => n + 1);
+  };
+
+  const teamProjects = team && projects ? projects.filter((p) => p.team.id === team.id) : null;
 
   return (
     <StandaloneSettingsShell>
@@ -726,12 +919,19 @@ export function StandaloneTeam() {
         <p className="p-8 text-center text-sm text-default">This team doesn't exist, or you're not in it.</p>
       ) : (
         <TeamSettings
-          key={team.name}
+          key={team.id}
           team={team}
+          projects={teamProjects}
+          projectsError={projectsError}
+          onRetryProjects={retryProjects}
           onRenamed={(name) => {
             // the projects' copy of the Team's name, kept for the project pages
             forgetProjects();
             setTeam({ ...team, name });
+          }}
+          onProjectCreated={(created) => {
+            if (projects) setCachedProjects([created, ...projects]);
+            else forgetProjects();
           }}
         />
       )}
