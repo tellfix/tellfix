@@ -173,10 +173,9 @@ export const AGENCY: Plan = {
   branding: "white-label",
   support: "Priority support & an onboarding call",
   features: EVERY_PLAN_INCLUDES,
-  // Agency stays dashboard-only.
   comingSoon: [],
   onSale: true,
-  public: false,
+  public: true,
   featured: false,
 };
 

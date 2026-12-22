@@ -6,7 +6,7 @@ import { Toaster } from "sonner";
 
 import "./index.css";
 import "./lib/authConfig";
-import { createAppRouter, preloadPages } from "./App";
+import { createAppRouter } from "./App";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { initAnalytics, trackPageview } from "./lib/analytics";
 import { movedTo } from "./lib/moved-host";
@@ -22,17 +22,7 @@ if (moved) {
   initAnalytics();
   trackPageview();
   let path = window.location.pathname;
-  let preloaded = false;
-  const preloadWhenIdle = () => {
-    preloaded = true;
-    // After the first page is up, so its code and data go first.
-    const preload = () => void preloadPages();
-    if (typeof window.requestIdleCallback === "function") window.requestIdleCallback(preload);
-    else window.setTimeout(preload, 1000);
-  };
-  if (router.state.initialized) preloadWhenIdle();
-  router.subscribe(({ location, initialized }) => {
-    if (initialized && !preloaded) preloadWhenIdle();
+  router.subscribe(({ location }) => {
     if (location.pathname === path) return;
     path = location.pathname;
     trackPageview();
