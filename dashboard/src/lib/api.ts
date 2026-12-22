@@ -6,12 +6,15 @@ import type {
   AzureDevopsWebhookSetup,
   AzureDevopsWorkItemType,
   AzureDevopsWorkItemTypeInfo,
+  BatchInviteResponse,
   BillingPeriod,
   BillingState,
+  CommentVisibility,
   CreatedApiToken,
   CreatedInvite,
   CreatedIssueShare,
   CreatedReviewLink,
+  CreatedTeamInviteLink,
   Delivery,
   DestinationInputs,
   DeviceGrant,
@@ -19,6 +22,8 @@ import type {
   Feature,
   FeatureDetail,
   FeatureStatus,
+  ImportRequest,
+  ImportResult,
   IntegrationConnection,
   IntegrationProvider,
   IntegrationRepo,
@@ -29,6 +34,7 @@ import type {
   IssueEvent,
   IssueCounts,
   IssueListItem,
+  IssuePriority,
   IssueShare,
   IssueSharePatch,
   IssueShareState,
@@ -47,8 +53,12 @@ import type {
   Project,
   ProjectInstallStatus,
   ProjectTag,
+  PublicPortal,
+  PublicVoteResult,
+  PublicReplyAudience,
   ReviewLink,
   ReviewLinks,
+  SharedComment,
   SharedIssue,
   ProjectDestination,
   ClickupList,
@@ -68,6 +78,7 @@ import type {
   NotionSchema,
   TrelloRef,
   ReceivedInvite,
+  ReceivedInviteLink,
   SignInOptions,
   ShortcutGroup,
   ShortcutLabel,
@@ -77,12 +88,14 @@ import type {
   SlackChannel,
   Team,
   TeamInvite,
+  TeamInviteLink,
   TeamMember,
   TeamRole,
   WebhookEndpoint,
 } from "@tellfix/shared";
 
 import { API_URL } from "./authConfig";
+import { parseFilenameFromDisposition } from "./csv-download";
 
 /**
  * Thrown when the request failed because the session is gone or unpaid, and a
@@ -200,38 +213,67 @@ export interface IssuePage {
   total: number | null;
 }
 
+export type IssueContentFilter = "replay" | "video" | "errors" | "crash" | "failed_delivery";
+
+export type IssueSort = "newest" | "priority";
+
 export interface ListIssuesPageOptions {
   kind?: Issue["kind"];
   status?: readonly IssueStatus[];
+  priority?: readonly IssuePriority[];
+  filter?: IssueContentFilter;
+  sort?: IssueSort;
   q?: string;
   cursor?: string;
   limit?: number;
   assigneeId?: string;
   tagId?: string;
   unresolved?: boolean;
+  unattached?: boolean;
+  view?: "full" | "summary";
   signal?: AbortSignal;
   redirects?: boolean;
 }
 
-/** One page of a project's reports, newest first, and the cursor of the next
- *  page when there is one. The Features board needs the full voice or video
- *  transcript to title requests that have no typed text. */
+/** One page of a project's reports, newest first (or priority-sorted), and
+ *  the cursor of the next page when there is one. Defaults to `summary` (and
+ *  `full` for feature requests unless `view` is explicitly provided). */
 async function listIssuesPage(
   id: string,
-  { kind, status, q, cursor, limit, assigneeId, tagId, unresolved, signal, redirects }: ListIssuesPageOptions = {},
+  {
+    kind,
+    status,
+    priority,
+    filter,
+    sort,
+    q,
+    cursor,
+    limit,
+    assigneeId,
+    tagId,
+    unresolved,
+    unattached,
+    view,
+    signal,
+    redirects,
+  }: ListIssuesPageOptions = {},
 ): Promise<IssuePage> {
   const query = new URLSearchParams({
     limit: String(limit ?? ISSUE_PAGE_SIZE),
-    view: kind === "feature" ? "full" : "summary",
+    view: view ?? (kind === "feature" ? "full" : "summary"),
   });
   if (kind) query.set("kind", kind);
   if (status?.length) query.set("status", status.join(","));
+  if (priority?.length) query.set("priority", priority.join(","));
+  if (filter) query.set("filter", filter);
+  if (sort === "priority") query.set("sort", "priority");
   const trimmed = q?.trim();
   if (trimmed) query.set("q", trimmed);
   if (cursor) query.set("cursor", cursor);
   if (assigneeId) query.set("assigneeId", assigneeId);
   if (tagId) query.set("tagId", tagId);
   if (unresolved !== undefined) query.set("unresolved", String(unresolved));
+  if (unattached !== undefined) query.set("unattached", String(unattached));
   const res = await send(`/api/projects/${id}/issues?${query}`, signal ? { signal } : undefined, { redirects });
   const rawTotal = res.headers.get("X-Total-Count");
   const parsedTotal = rawTotal !== null && rawTotal.trim() !== "" ? Math.trunc(Number(rawTotal)) : Number.NaN;
@@ -271,6 +313,51 @@ async function listIssues(
   }
 }
 
+/** Which reports to export: all that the list's filters match, in its order, or
+ *  the ones picked, in the order given. */
+export type ExportIssuesCsvOptions =
+  | Omit<ListIssuesPageOptions, "cursor" | "limit" | "view" | "unattached" | "signal" | "redirects">
+  | { ids: readonly string[] };
+
+export interface CsvExportResult {
+  blob: Blob;
+  filename: string;
+}
+
+/** A project's reports as a CSV file. */
+async function exportIssuesCsv(id: string, opts: ExportIssuesCsvOptions = {}): Promise<CsvExportResult> {
+  const path = `/api/projects/${id}/issues/export.csv`;
+  const headers = { Accept: "text/csv" };
+  let res: Response;
+  if ("ids" in opts) {
+    // in the body: a URL has room for only a few hundred
+    res = await send(path, {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify({ ids: opts.ids }),
+    });
+  } else {
+    const query = new URLSearchParams();
+    if (opts.kind) query.set("kind", opts.kind);
+    if (opts.status?.length) query.set("status", opts.status.join(","));
+    if (opts.q?.trim()) query.set("q", opts.q.trim());
+    if (opts.assigneeId) query.set("assigneeId", opts.assigneeId);
+    if (opts.tagId) query.set("tagId", opts.tagId);
+    if (opts.unresolved !== undefined) query.set("unresolved", String(opts.unresolved));
+    if (opts.priority?.length) query.set("priority", opts.priority.join(","));
+    if (opts.filter) query.set("filter", opts.filter);
+    if (opts.sort) query.set("sort", opts.sort);
+    res = await send(`${path}${query.size > 0 ? `?${query.toString()}` : ""}`, { headers });
+  }
+  const fallback = `issues-${new Date().toISOString().slice(0, 10)}.csv`;
+  const filename = parseFilenameFromDisposition(res.headers.get("Content-Disposition"), fallback);
+  // The file is read from the database as it downloads, so it can break off.
+  const blob = await res.blob().catch(() => {
+    throw new Error("The export stopped before the end. Try again.");
+  });
+  return { blob, filename };
+}
+
 /** A report's stored file, as text, by the link the report gave. Not an API
  *  call: the link is presigned, or (with local storage) behind the session
  *  cookie, so a failure is the file's, never a reason to sign in again. */
@@ -291,6 +378,47 @@ export const api = {
   /** Public guest report view: no cookies and never redirects to /login or /billing. */
   getSharedIssue: (token: string) =>
     req<SharedIssue>(`/api/shared/${encodeURIComponent(token)}`, { credentials: "omit" }, { redirects: false }),
+  /** Public voting portal & roadmap: no cookies and never redirects to /login or /billing. */
+  getPublicPortal: (slug: string, voterId?: string) =>
+    req<PublicPortal>(
+      `/api/portal/${encodeURIComponent(slug)}/features`,
+      {
+        credentials: "omit",
+        ...(voterId ? { headers: { "x-portal-voter": voterId } } : {}),
+      },
+      { redirects: false },
+    ),
+  votePublicFeature: (
+    slug: string,
+    featureId: string,
+    body: { voterId?: string; email?: string; action?: "toggle" | "vote" | "unvote" },
+  ) =>
+    req<PublicVoteResult>(
+      `/api/portal/${encodeURIComponent(slug)}/features/${encodeURIComponent(featureId)}/vote`,
+      {
+        method: "POST",
+        credentials: "omit",
+        body: JSON.stringify(body),
+      },
+      { redirects: false },
+    ),
+  /** Public comments on a shared report when guest comments are enabled. */
+  getSharedComments: (token: string) =>
+    req<SharedComment[]>(
+      `/api/shared/${encodeURIComponent(token)}/comments`,
+      { credentials: "omit" },
+      { redirects: false },
+    ),
+  /** Post a guest comment on a shared report when guest comments are enabled. */
+  createSharedComment: (
+    token: string,
+    body: { guestName: string; guestEmail?: string | null; body: string; parentCommentId?: string | null },
+  ) =>
+    req<SharedComment>(
+      `/api/shared/${encodeURIComponent(token)}/comments`,
+      { method: "POST", credentials: "omit", body: JSON.stringify(body) },
+      { redirects: false },
+    ),
   /** The signed-in Account, and which optional parts this backend has. */
   getMe: (opts?: RequestOpts) => req<Partial<Me>>("/api/me", undefined, opts),
   listProjects: (opts?: RequestOpts) => req<Project[]>("/api/projects", undefined, opts),
@@ -300,6 +428,8 @@ export const api = {
     req<Project>("/api/projects", { method: "POST", body: JSON.stringify(body) }),
   getInstallStatus: (id: string) => req<ProjectInstallStatus>(`/api/projects/${id}/install-status`),
   createSampleReport: (id: string) => req<Issue>(`/api/projects/${id}/sample-report`, { method: "POST" }),
+  importIssues: (id: string, body: ImportRequest) =>
+    req<ImportResult>(`/api/projects/${id}/issues/import`, { method: "POST", body: JSON.stringify(body) }),
   /** `aiKey`: the project's own OpenAI key for duplicate detection; null removes it. */
   updateProject: (
     id: string,
@@ -318,11 +448,15 @@ export const api = {
       showFixedNotice?: boolean;
       resolutionMessage?: string | null;
       teamAlertEmails?: string[];
+      portalEnabled?: boolean;
+      portalSlug?: string | null;
+      portalShowDeclined?: boolean;
     },
   ) => req<Project>(`/api/projects/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   deleteProject: (id: string) => req<{ ok: boolean }>(`/api/projects/${id}`, { method: "DELETE" }),
   listIssuesPage,
   listIssues,
+  exportIssuesCsv,
   /** How many of a project's reports are in each status, and in all, with the
    *  list's filters: the Reports tabs' counts, in one read. */
   issueCounts: (id: string, { kind }: { kind?: Issue["kind"] } = {}) =>
@@ -359,9 +493,16 @@ export const api = {
   deleteProjectTag: (projectId: string, tagId: string) =>
     req<{ ok: boolean }>(`/api/projects/${projectId}/tags/${tagId}`, { method: "DELETE" }),
   listIssueComments: (issueId: string) => req<IssueComment[]>(`/api/issues/${issueId}/comments`),
+  /** Who a public comment on this report would reach if it were sent now. */
+  getPublicReplyAudience: (issueId: string) => req<PublicReplyAudience>(`/api/issues/${issueId}/comments/audience`),
   createIssueComment: (
     issueId: string,
-    body: { body: string; parentCommentId?: string | null; mentionedUserIds?: string[] },
+    body: {
+      body: string;
+      parentCommentId?: string | null;
+      mentionedUserIds?: string[];
+      visibility?: CommentVisibility;
+    },
   ) => req<IssueComment>(`/api/issues/${issueId}/comments`, { method: "POST", body: JSON.stringify(body) }),
   updateIssueComment: (issueId: string, commentId: string, body: { body: string; mentionedUserIds?: string[] }) =>
     req<IssueComment>(`/api/issues/${issueId}/comments/${commentId}`, {
@@ -382,11 +523,13 @@ export const api = {
   listFeatures: (projectId: string) => req<Feature[]>(`/api/projects/${projectId}/features`),
   createFeature: (
     projectId: string,
-    body: { title: string; description?: string; status?: FeatureStatus; requestIds?: string[] },
+    body: { title: string; description?: string; status?: FeatureStatus; isPublic?: boolean; requestIds?: string[] },
   ) => req<Feature>(`/api/projects/${projectId}/features`, { method: "POST", body: JSON.stringify(body) }),
   getFeature: (id: string) => req<FeatureDetail>(`/api/features/${id}`),
-  updateFeature: (id: string, body: { title?: string; description?: string | null; status?: FeatureStatus }) =>
-    req<Feature>(`/api/features/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  updateFeature: (
+    id: string,
+    body: { title?: string; description?: string | null; status?: FeatureStatus; isPublic?: boolean },
+  ) => req<Feature>(`/api/features/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   deleteFeature: (id: string) => req<{ ok: boolean }>(`/api/features/${id}`, { method: "DELETE" }),
   /** Fold a duplicate into `into`; its requests move over and it is gone. */
   mergeFeature: (id: string, into: string) =>
@@ -714,13 +857,31 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ email, role }),
     }),
+  createInvitesBatch: (teamId: string, emails: string[], role: InviteRole) =>
+    req<BatchInviteResponse>(`/api/teams/${teamId}/invites/batch`, {
+      method: "POST",
+      body: JSON.stringify({ emails, role }),
+    }),
   revokeInvite: (teamId: string, inviteId: string) =>
     req<{ ok: boolean }>(`/api/teams/${teamId}/invites/${inviteId}`, { method: "DELETE" }),
+  listTeamInviteLinks: (teamId: string) => req<TeamInviteLink[]>(`/api/teams/${teamId}/invite-links`),
+  createTeamInviteLink: (teamId: string, input: { expiresInDays: number | null; maxUses: number | null }) =>
+    req<CreatedTeamInviteLink>(`/api/teams/${teamId}/invite-links`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  revokeTeamInviteLink: (teamId: string, linkId: string) =>
+    req<TeamInviteLink>(`/api/teams/${teamId}/invite-links/${linkId}`, { method: "DELETE" }),
 
   // The invited person's side. Never behind the paywall.
   myInvites: (opts?: RequestOpts) => req<ReceivedInvite[]>("/api/invites", undefined, opts),
   getInvite: (inviteId: string) => req<ReceivedInvite>(`/api/invites/${inviteId}`),
   acceptInvite: (inviteId: string) => req<{ teamId: string }>(`/api/invites/${inviteId}/accept`, { method: "POST" }),
+  getInviteLink: (token: string) => req<ReceivedInviteLink>(`/api/invites/links/${encodeURIComponent(token)}`),
+  acceptInviteLink: (token: string) =>
+    req<{ teamId: string; alreadyMember: boolean }>(`/api/invites/links/${encodeURIComponent(token)}/accept`, {
+      method: "POST",
+    }),
 
   // API tokens and the CLI's login. Never behind the paywall.
   /** The `tellfix login` waiting on this code; 404 when there is none. */
@@ -758,7 +919,10 @@ export const api = {
 
   // Per-report guest share links.
   getIssueShare: (issueId: string) => req<IssueShareState>(`/api/issues/${issueId}/share`),
-  createIssueShare: (issueId: string, input: { includeReporter?: boolean; expiresInDays?: number | null } = {}) =>
+  createIssueShare: (
+    issueId: string,
+    input: { includeReporter?: boolean; allowGuestComments?: boolean; expiresInDays?: number | null } = {},
+  ) =>
     req<{ share: CreatedIssueShare }>(`/api/issues/${issueId}/share`, {
       method: "POST",
       body: JSON.stringify(input),

@@ -100,8 +100,17 @@ Call it once, when your app starts. The handle works at once: `init()`
 fetches the widget's code as a chunk of its own, and calls made before it has
 arrived are kept and run in order. Reports go to Tellfix Cloud; `endpoint` sends them to another address. The rest of
 what the engine takes (`privacy`, `beforeSend`, `onSubmitted`, `consoleErrors`,
-`trail`, `slowInteractions`, `sentry`, `sentryFeedback`, `recording`, `screenshot`, `loader`) goes in the same object: see the
+`trail`, `slowInteractions`, `sentry`, `sentryFeedback`, `recording`, `replayBuffer`, `screenshot`, `loader`) goes in the same object: see the
 [install guides](https://tellfix.app/install).
+
+`replayBuffer: true` adds "Attach last 60s" to the widget, for a bug the user
+can't make happen again. While it is on, the page is recorded all the time, in
+memory only, with the masking recordings have, and only for visitors who can
+see the widget (with `optIn`, those who opted in). Nothing is sent unless the
+user picks it. `{ windowMs: 90_000 }` keeps another length, up to 120 seconds.
+It is off by default, since it loads rrweb at once and snapshots the page every
+few seconds; the [core README](https://github.com/tellfix/tellfix/tree/main/packages/core#options)
+says what that costs. The script tag can't turn it on: use `init()`.
 
 Bug reports carry the page's console errors and warnings, uncaught errors and
 unhandled rejections from the moment `init()` runs. For the ones from before,

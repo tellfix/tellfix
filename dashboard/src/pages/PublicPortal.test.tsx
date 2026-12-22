@@ -1,0 +1,239 @@
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { MemoryRouter, Route, Routes } from "react-router";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { PublicPortal as PublicPortalData } from "@tellfix/shared";
+
+import { ApiError, api } from "../lib/api";
+import { PublicPortal } from "./PublicPortal";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const roots: Root[] = [];
+
+const SAMPLE_PORTAL: PublicPortalData = {
+  projectName: "Acme Web",
+  slug: "acme-web",
+  showDeclined: false,
+  notifies: true,
+  whiteLabel: false,
+  features: [
+    {
+      id: "f1",
+      title: "Dark mode",
+      description: "System-aware dark theme",
+      status: "planned",
+      requestCount: 3,
+      voteCount: 5,
+      demandCount: 8,
+      voted: false,
+      createdAt: "2026-06-01T00:00:00.000Z",
+      updatedAt: "2026-07-02T00:00:00.000Z",
+    },
+    {
+      id: "f2",
+      title: "CSV export",
+      description: "Export reports as CSV",
+      status: "in_progress",
+      requestCount: 1,
+      voteCount: 1,
+      demandCount: 2,
+      voted: true,
+      createdAt: "2026-06-05T00:00:00.000Z",
+      updatedAt: "2026-07-10T00:00:00.000Z",
+    },
+    {
+      id: "f3",
+      title: "Slack alerts",
+      description: "Notify Slack on new bugs",
+      status: "shipped",
+      requestCount: 4,
+      voteCount: 6,
+      demandCount: 10,
+      voted: false,
+      createdAt: "2026-05-01T00:00:00.000Z",
+      updatedAt: "2026-07-05T00:00:00.000Z",
+    },
+  ],
+};
+
+async function flush() {
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+}
+
+function mountPortal(slug = "acme-web") {
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  roots.push(root);
+  act(() => {
+    root.render(
+      <MemoryRouter initialEntries={[`/p/${slug}/features`]}>
+        <Routes>
+          <Route path="/p/:slug/features" element={<PublicPortal />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+  });
+  return host;
+}
+
+beforeEach(() => {
+  localStorage.clear();
+});
+
+afterEach(() => {
+  act(() => {
+    for (const r of roots.splice(0)) r.unmount();
+  });
+  vi.restoreAllMocks();
+  document.body.innerHTML = "";
+});
+
+describe("PublicPortal", () => {
+  it("renders voting list sorted by demand, filters by status, switches to roadmap view, and submits upvotes with optional email", async () => {
+    vi.spyOn(api, "getPublicPortal").mockResolvedValue(SAMPLE_PORTAL);
+    const voteSpy = vi.spyOn(api, "votePublicFeature").mockResolvedValue({
+      featureId: "f1",
+      voted: true,
+      requestCount: 3,
+      voteCount: 6,
+      demandCount: 9,
+    });
+
+    const host = mountPortal();
+    await flush();
+
+    // Default filter is Open (excludes shipped), sorted by demand (Dark mode 8 before CSV export 2)
+    expect(host.textContent).toContain("Acme Web");
+    const headings = [...host.querySelectorAll("h3")].map((h) => h.textContent);
+    expect(headings).toEqual(["Dark mode", "CSV export"]);
+
+    // Enter optional email and upvote Dark mode
+    const emailInput = host.querySelector<HTMLInputElement>("#portal-voter-email");
+    expect(emailInput).toBeTruthy();
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    act(() => {
+      setter?.call(emailInput, "guest@example.com");
+      emailInput?.dispatchEvent(new Event("input", { bubbles: true }));
+      emailInput?.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+
+    const upvoteBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Upvote Dark mode"]');
+    expect(upvoteBtn).toBeTruthy();
+    await act(async () => {
+      upvoteBtn?.click();
+    });
+    await flush();
+
+    expect(voteSpy).toHaveBeenCalledWith(
+      "acme-web",
+      "f1",
+      expect.objectContaining({ email: "guest@example.com", action: "toggle" }),
+    );
+    const updatedBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Remove vote for Dark mode"]');
+    expect(updatedBtn?.getAttribute("aria-pressed")).toBe("true");
+    expect(updatedBtn?.textContent).toContain("9");
+
+    // Switch to Roadmap view and verify stages
+    const roadmapTab = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Roadmap");
+    expect(roadmapTab).toBeTruthy();
+    await act(async () => {
+      roadmapTab?.click();
+    });
+    const stageHeadings = [...host.querySelectorAll("h2")].map((h) => h.textContent?.trim());
+    expect(stageHeadings).toEqual(["Under review", "Planned", "In progress", "Shipped"]);
+    expect(host.textContent).toContain("Slack alerts");
+  });
+
+  it("puts the project's name in place of Tellfix's on a white-label plan, on the page and the tab", async () => {
+    const load = vi.spyOn(api, "getPublicPortal").mockResolvedValue({ ...SAMPLE_PORTAL, whiteLabel: true });
+    const host = mountPortal();
+    // not even while the plan is still unknown
+    expect(host.innerHTML + document.title).not.toMatch(/tellfix/i);
+    await flush();
+    expect(host.innerHTML + document.title).not.toMatch(/tellfix/i);
+    expect(host.querySelector("main span")?.textContent).toBe("Acme Web");
+    expect(document.title).toBe("Acme Web · Roadmap");
+
+    load.mockRejectedValue(new ApiError("no", 500, {}));
+    const failed = mountPortal();
+    await flush();
+    expect(failed.querySelector('[role="alert"]')).not.toBeNull();
+    expect(failed.innerHTML).not.toMatch(/tellfix/i);
+  });
+
+  it("keeps Tellfix's logo and name on the other plans", async () => {
+    vi.spyOn(api, "getPublicPortal").mockResolvedValue(SAMPLE_PORTAL);
+    const host = mountPortal();
+    await flush();
+    expect(host.querySelector('img[src="/assets/tellfix-logo.png"]')).not.toBeNull();
+    expect(host.querySelector("main span")?.textContent).toBe("tellfix");
+    expect(document.title).toBe("Acme Web · Roadmap · Tellfix");
+  });
+
+  it("renders unavailable state on 404 without redirecting", async () => {
+    vi.spyOn(api, "getPublicPortal").mockRejectedValue(new ApiError("Not found", 404, { error: "Not found" }));
+
+    const host = mountPortal("missing-portal");
+    await flush();
+
+    expect(host.textContent).toContain("Portal unavailable");
+  });
+
+  it("shows line breaks in a description, and keeps search engines out", async () => {
+    const [first] = SAMPLE_PORTAL.features;
+    vi.spyOn(api, "getPublicPortal").mockResolvedValue({
+      ...SAMPLE_PORTAL,
+      features: [{ ...first!, description: "Night theme\n- follows the system" }],
+    });
+    const host = mountPortal();
+    await flush();
+    const description = [...host.querySelectorAll("p")].find((p) => p.textContent?.startsWith("Night theme"));
+    expect(description?.className).toContain("whitespace-pre-wrap");
+    expect(document.head.querySelector('meta[name="robots"]')?.getAttribute("content")).toBe("noindex, nofollow");
+  });
+
+  it("neither asks for an email nor sends a remembered one when voters aren't emailed", async () => {
+    localStorage.setItem("tellfix:portal-email", "guest@example.com");
+    vi.spyOn(api, "getPublicPortal").mockResolvedValue({ ...SAMPLE_PORTAL, notifies: false });
+    const vote = vi.spyOn(api, "votePublicFeature").mockRejectedValue(new ApiError("no", 500, {}));
+    const host = mountPortal();
+    await flush();
+    expect(host.querySelector("#portal-voter-email")).toBeNull();
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Upvote Dark mode"]')?.click());
+    expect(vote.mock.calls[0]?.[2]).not.toHaveProperty("email");
+  });
+
+  it("gives each visitor an id of their own when storage is blocked, the same one while the page is open", async () => {
+    const blocked = () => {
+      throw new DOMException("blocked", "SecurityError");
+    };
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(blocked);
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(blocked);
+    const load = vi.spyOn(api, "getPublicPortal").mockResolvedValue(SAMPLE_PORTAL);
+    const vote = vi.spyOn(api, "votePublicFeature").mockRejectedValue(new ApiError("no", 500, {}));
+    const host = mountPortal();
+    mountPortal();
+    await flush();
+    const [first, second] = load.mock.calls.map((call) => call[1]);
+    expect(first).toMatch(/^.{8,}$/);
+    expect(second).not.toBe(first);
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Upvote Dark mode"]')?.click());
+    expect(vote.mock.calls[0]?.[2].voterId).toBe(first);
+  });
+
+  it("tells a capped network to come back tomorrow, not in a moment", async () => {
+    vi.spyOn(api, "getPublicPortal").mockResolvedValue(SAMPLE_PORTAL);
+    vi.spyOn(api, "votePublicFeature").mockRejectedValue(
+      new ApiError("Try again tomorrow.", 429, { error: "Try again tomorrow.", code: "vote_cap" }),
+    );
+    const host = mountPortal();
+    await flush();
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Upvote Dark mode"]')?.click());
+    await flush();
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Try again tomorrow.");
+  });
+});
