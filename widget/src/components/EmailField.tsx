@@ -1,31 +1,36 @@
-import { useId, useState } from "react";
+import { useId, useState, type Ref } from "react";
 import { isValidEmail, MAX_NAME_LENGTH } from "../lib/email.ts";
 
 export interface EmailFieldProps {
   mode: "optional" | "required";
   value: string;
   onChange: (value: string) => void;
+  /** Reveal validation state after a submit attempt, even before blur. */
+  showError?: boolean;
+  ref?: Ref<HTMLInputElement>;
 }
 
 /** Compact email input shown inside widget composers when the project
  *  collects reporter email addresses from unauthenticated visitors. */
-export function EmailField({ mode, value, onChange }: EmailFieldProps) {
+export function EmailField({ mode, value, onChange, showError = false, ref }: EmailFieldProps) {
   const id = useId();
   const errorId = useId();
   const [touched, setTouched] = useState(false);
 
   const trimmed = value.trim();
   const invalid =
-    touched && (mode === "required" ? !isValidEmail(trimmed) : trimmed.length > 0 && !isValidEmail(trimmed));
+    (touched || showError) &&
+    (mode === "required" ? !isValidEmail(trimmed) : trimmed.length > 0 && !isValidEmail(trimmed));
   const errorMessage =
     mode === "required" && trimmed.length === 0 ? "Email is required" : "Enter a valid email address";
 
   return (
     <div className="mt-3">
       <label htmlFor={id} className="mb-1 block text-xs text-muted">
-        {mode === "required" ? "Your email" : "Your email (optional)"}
+        {mode === "required" ? "Your email (required)" : "Your email (optional)"}
       </label>
       <input
+        ref={ref}
         id={id}
         type="email"
         inputMode="email"

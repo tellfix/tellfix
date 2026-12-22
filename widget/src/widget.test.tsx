@@ -111,6 +111,27 @@ afterEach(() => {
 });
 
 describe("TellfixWidget", () => {
+  it.each([undefined, "", "<Acme>"])("uses the server's widget footer %s", async (widgetBrand) => {
+    const branded: Transport = { ...transport, access: async () => ({ show: true, review: "none", widgetBrand }) };
+    await act(async () => {
+      root.render(
+        <TellfixProvider transport={branded}>
+          <HostControls />
+          <TellfixWidget trigger="manual" />
+        </TellfixProvider>,
+      );
+    });
+    act(() => hostClick("Report a problem"));
+    await uiReady();
+    expect(findButton("Screenshot")).toBeDefined();
+    const link = shadow()?.querySelector('a[href*="tellfix.app"]');
+    if (widgetBrand === undefined) expect(link?.textContent).toBe("Powered by Tellfix");
+    else {
+      expect(link).toBeNull();
+      expect(shadow()?.textContent?.includes("<Acme>")).toBe(widgetBrand !== "");
+    }
+  });
+
   it("says once that a report this browser sent was fixed, even with no launcher of its own", async () => {
     const dismiss = vi.fn();
     const fixedTransport: Transport = {

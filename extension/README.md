@@ -1,13 +1,14 @@
 # Tellfix browser extension
 
-The Tellfix widget on any web page, for Chrome and Firefox (Manifest V3).
+The Tellfix widget on any web page for Chrome, Firefox and Safari (Manifest V3).
+Safari is a test build for Mac, iPhone and iPad. See the [setup and release guide](safari/README.md).
 Click the toolbar button, sign in, pick a project, and report: the widget
 opens on the page, and reports go to your Tellfix project as you, with a
 screenshot of the visible tab.
 
 ## How it fits together
 
-- `src/background.ts` (service worker in Chrome, event page in Firefox) holds
+- `src/background.ts` (service worker in Chrome and Safari, event page in Firefox) holds
   the sign-in token and is the only part that talks to Tellfix. Its logic is in
   `src/background-core.ts`.
 - `src/popup.ts` is the toolbar popup: sign in, pick the project, open the
@@ -15,7 +16,7 @@ screenshot of the visible tab.
 - Sign-in is the CLI's device login (`POST /api/oauth/device`, then
   `POST /api/oauth/token`): the extension opens the dashboard's approval page
   and polls until it is approved. The token is named "Tellfix for Chrome" (or
-  Firefox) under API tokens in the dashboard.
+  Firefox or Safari) under API tokens in the dashboard.
 - On a click, the background injects `widget-ext.js` (built from
   `widget/src/extension-entry.ts`) into the page's own JavaScript world, and
   `content.js` (`src/content.ts`) into the extension's isolated world beside
@@ -50,8 +51,11 @@ This writes, in `extension/dist/`:
 
 - `chrome/` and `chrome.zip`: for the Chrome Web Store (and Edge Add-ons)
 - `firefox/` and `firefox.zip`: for Firefox Add-ons
+- `safari/` and `safari.zip` for Apple’s Safari Web Extension Packager. On a Mac,
+  `pnpm -F @tellfix/extension build:safari` also generates the Xcode project,
+  checks compatibility and builds both unsigned apps.
 
-Each folder loads as an unpacked extension (Chrome: `chrome://extensions`,
+The Chrome and Firefox folders load as unpacked extensions (Chrome: `chrome://extensions`,
 Developer mode, Load unpacked; Firefox: `about:debugging`, This Firefox, Load
 Temporary Add-on, pick `manifest.json`). The zips are written the same way on
 every build, so the same source makes the same bytes.
@@ -92,6 +96,7 @@ and compare `extension/dist/firefox.zip` with the submitted file.
 - `pnpm -F @tellfix/extension test`: the background (sign-in states, project
   memory, opening the widget, screenshots, uploads), the relay, the popup, the
   manifests and the zip writer.
-- `e2e/tests/browser-extension.spec.ts`: loads the built extension in Chromium,
-  signs in through the real dashboard, and sends a report from a page with a
-  strict Content Security Policy.
+- `e2e/tests/browser-extension.spec.ts`: loads the Chrome and Safari builds in
+  Chromium, signs in through the real dashboard and sends a report from a
+  page with a strict Content Security Policy. The Safari case exercises touch
+  markup and DOM capture with tab screenshots disabled.
