@@ -91,11 +91,11 @@ export function ErrorStatusPopover({ position, aboveLauncher, onRetry, onDismiss
       </p>
       <div data-tellfix-status-actions="">
         {onRetry && (
-          <button type="button" data-tellfix-action="retry" onClick={onRetry}>
+          <button type="button" data-tellfix-action="retry" className="focus-ring" onClick={onRetry}>
             Try again
           </button>
         )}
-        <button type="button" data-tellfix-action="dismiss" onClick={onDismiss}>
+        <button type="button" data-tellfix-action="dismiss" className="focus-ring" onClick={onDismiss}>
           Dismiss
         </button>
       </div>

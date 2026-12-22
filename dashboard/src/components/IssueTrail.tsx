@@ -431,7 +431,7 @@ export function IssueTrail({ metadata, reportedAt, replayStart, replayTime, onSe
                     <button
                       type="button"
                       onClick={() => onSeek(row.at)}
-                      className={cn(rowClass, "hover:bg-interactive-hover")}
+                      className={cn(rowClass, "focus-ring hover:bg-interactive-hover")}
                     >
                       {content}
                     </button>
