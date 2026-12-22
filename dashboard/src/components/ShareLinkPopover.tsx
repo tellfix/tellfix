@@ -5,6 +5,7 @@ import type { IssueShare } from "@tellfix/shared";
 import { api, isAuthRedirect } from "../lib/api";
 import { cachedShareUrl, rememberShare } from "../lib/ai-handoff";
 import { useFlash } from "../lib/flash";
+import { useConfirm } from "./confirm-context";
 import { Button } from "./ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 import { Select } from "./ui/select";
@@ -39,6 +40,7 @@ function formatExpiry(expiresAt: string | undefined): string {
 }
 
 export function ShareLinkPopover({ issueId }: { issueId: string }) {
+  const confirm = useConfirm();
   const [open, setOpen] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [share, setShare] = useState<IssueShare | null>(null);
@@ -178,22 +180,26 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
     }
   }
 
-  async function handleRevoke() {
-    setBusy(true);
-    setError(null);
-    try {
-      await api.revokeIssueShare(issueId);
-      setShare(null);
-      setUrl(null);
-      rememberShare(issueId, null);
-      setIncludeReporter(false);
-      setAllowGuestComments(false);
-      setExpiry(DEFAULT_EXPIRY);
-    } catch (err) {
-      if (!isAuthRedirect(err)) setError((err as Error).message);
-    } finally {
-      setBusy(false);
-    }
+  function handleRevoke() {
+    if (busy) return;
+    void confirm({
+      title: "Revoke guest share link?",
+      description:
+        "All previously shared URLs for this report will stop working immediately. Creating a new link later generates a different URL.",
+      confirmLabel: "Revoke link",
+      busyLabel: "Revoking…",
+      tone: "destructive",
+      onConfirm: async () => {
+        await api.revokeIssueShare(issueId);
+        setShare(null);
+        setUrl(null);
+        rememberShare(issueId, null);
+        setIncludeReporter(false);
+        setAllowGuestComments(false);
+        setExpiry(DEFAULT_EXPIRY);
+        setError(null);
+      },
+    });
   }
 
   return (
@@ -209,13 +215,21 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
         align="end"
         sideOffset={8}
         aria-label="Guest share link"
-        onInteractOutside={(e) => {
-          const target = e.target as HTMLElement | null;
-          if (target?.closest("[data-radix-popper-content-wrapper]")) {
+        onEscapeKeyDown={(e) => {
+          if (document.querySelector('[data-confirm-dialog="true"]')) {
             e.preventDefault();
           }
         }}
-        className="w-80"
+        onInteractOutside={(e) => {
+          const target = e.target as HTMLElement | null;
+          if (
+            target?.closest("[data-radix-popper-content-wrapper]") ||
+            document.querySelector('[data-confirm-dialog="true"]')
+          ) {
+            e.preventDefault();
+          }
+        }}
+        className="z-40 w-80"
       >
         <div className="space-y-4">
           <div className="space-y-1">
@@ -353,7 +367,7 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
               <button
                 type="button"
                 disabled={busy}
-                onClick={() => void handleRevoke()}
+                onClick={handleRevoke}
                 className="text-xs text-error hover:underline underline-offset-4 disabled:opacity-50"
               >
                 Revoke link
