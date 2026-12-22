@@ -680,6 +680,22 @@
       }
     },
     {
+      "files": ["widget/**", "packages/react/**"],
+      "rules": {
+        "no-restricted-syntax": [
+          "error",
+          {
+            "selector": "JSXOpeningElement[name.object.name=/Context$/][name.property.name='Provider']",
+            "message": "Render <Context value={...}> directly in React 19 instead of deprecated <Context.Provider>."
+          },
+          {
+            "selector": "MemberExpression[object.name=/Context$/][property.name='Provider']",
+            "message": "Pass Context directly (e.g. createElement(Context, { value }, children)) in React 19 instead of deprecated Context.Provider."
+          }
+        ]
+      }
+    },
+    {
       "files": ["dashboard/**"],
       "rules": {
         "no-restricted-syntax": [
@@ -687,6 +703,14 @@
           {
             "selector": "JSXOpeningElement[name.name='select']",
             "message": "Use <Select> from components/ui/select, so every picker opens the app's own menu."
+          },
+          {
+            "selector": "JSXOpeningElement[name.object.name=/Context$/][name.property.name='Provider']",
+            "message": "Render <Context value={...}> directly in React 19 instead of deprecated <Context.Provider>."
+          },
+          {
+            "selector": "MemberExpression[object.name=/Context$/][property.name='Provider']",
+            "message": "Pass Context directly (e.g. createElement(Context, { value }, children)) in React 19 instead of deprecated Context.Provider."
           }
         ]
       }

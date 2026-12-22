@@ -1,0 +1,15 @@
+{
+  "expo": {
+    "name": "TellfixDemo",
+    "slug": "tellfix-demo",
+    "scheme": "tellfix-demo",
+    "ios": { "bundleIdentifier": "app.tellfix.expo.demo" },
+    "android": { "package": "app.tellfix.expo.demo" },
+    "plugins": [
+      [
+        "@tellfix/react-native",
+        { "voiceNotes": true, "microphonePermission": "Record a voice note with your bug report." }
+      ]
+    ]
+  }
+}

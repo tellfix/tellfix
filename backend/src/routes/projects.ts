@@ -12,12 +12,15 @@ import { projectWebhookRemover as teamworkWebhookRemover } from "../integrations
 import {
   cachedTeamsWithAccess,
   EVERYONE_TEAM,
+  getAccessCache,
+  teamBenefits,
+  widgetBrand,
   projectAccess,
   teamAccess,
   teamsOf,
   type TeamAccess,
 } from "../lib/access.ts";
-import { userHasAccess } from "../lib/billing.ts";
+import { userHasAccess, type TeamBenefits } from "../lib/billing.ts";
 import { deliveriesForIssues, enrichIssues, enrichIssueSummaries } from "../lib/collaboration.ts";
 import { sealAiKey } from "../lib/embeddings.ts";
 import { isValidEmail, MAX_TEAM_ALERT_EMAILS } from "../lib/email-validation.ts";
@@ -28,7 +31,8 @@ import { SENTRY_ORG_SLUG } from "@tellfix/cli/src/sentry.ts";
 import { toIssue, toProject } from "../lib/serialize.ts";
 import { CANDIDATE_LIMIT, OPEN_STATUSES, similarCounts } from "../lib/similarity.ts";
 import { defaultTeamName } from "../lib/teams.ts";
-import type { IssueCursor } from "../store/types.ts";
+import { PORTAL_SLUG_PATTERN, PortalSlugConflictError } from "../store/portal-slug.ts";
+import type { IssueCursor, ProjectRecord } from "../store/types.ts";
 import type { AppEnv } from "../types.ts";
 
 // An origin as browsers send it (exact, leftmost subdomain wildcard, or localhost port wildcard).
@@ -80,6 +84,7 @@ const updateSchema = z
     aiKey: z.string().trim().min(20).max(400).regex(/^\S+$/, "must be one key, no spaces").nullable().optional(),
     emailCapture: z.enum(["off", "optional", "required"]).optional(),
     nameCapture: z.boolean().optional(),
+    widgetBrand: z.string().trim().max(60).nullable().optional(),
     sendReceiptEmail: z.boolean().optional(),
     sendResolutionEmail: z.boolean().optional(),
     /** Optional Reply-To email address for automated reporter emails; blank or null clears it. */
@@ -107,6 +112,20 @@ const updateSchema = z
       .max(MAX_TEAM_ALERT_EMAILS)
       .transform((list) => [...new Set(list)])
       .optional(),
+    portalEnabled: z.boolean().optional(),
+    /** Unique URL slug for `/p/:slug/features`; blank or null clears it. */
+    portalSlug: z
+      .union([
+        z.string().trim().toLowerCase().regex(PORTAL_SLUG_PATTERN),
+        z
+          .string()
+          .trim()
+          .length(0)
+          .transform(() => null),
+        z.null(),
+      ])
+      .optional(),
+    portalShowDeclined: z.boolean().optional(),
   })
   .refine(
     (b) =>
@@ -117,12 +136,16 @@ const updateSchema = z
       b.aiKey !== undefined ||
       b.emailCapture !== undefined ||
       b.nameCapture !== undefined ||
+      b.widgetBrand !== undefined ||
       b.sendReceiptEmail !== undefined ||
       b.sendResolutionEmail !== undefined ||
       b.replyToEmail !== undefined ||
       b.showFixedNotice !== undefined ||
       b.resolutionMessage !== undefined ||
-      b.teamAlertEmails !== undefined,
+      b.teamAlertEmails !== undefined ||
+      b.portalEnabled !== undefined ||
+      b.portalSlug !== undefined ||
+      b.portalShowDeclined !== undefined,
     { message: "nothing to update" },
   );
 
@@ -180,6 +203,16 @@ const issueQuerySchema = z.object({
     .optional(),
 });
 
+function presentProject(row: ProjectRecord, team: ProjectTeam, benefits: TeamBenefits | null) {
+  const widgetBranding = benefits?.branding ?? "powered-by";
+  return {
+    ...toProject(row, team),
+    widgetBranding,
+    widgetBrand: widgetBrand(row, widgetBranding),
+    historyMonths: benefits?.historyMonths,
+  };
+}
+
 /** Every project in every Team the caller belongs to, leaving out Teams
  *  whose plan has lapsed: opening one would only meet the paywall. Also
  *  what the Shopify app lists (routes/shopify.ts). */
@@ -192,11 +225,20 @@ export async function listProjects(c: Context<AppEnv>, uid: string) {
   );
   const teams = userTeams.filter((team) => accessible.has(team.id));
   const byId = new Map(teams.map((t) => [t.id, t]));
-  const rows = await deps.store.projects.listForTeams(teams.map((t) => t.id));
+  const benefits = getAccessCache(c).teamAccess;
+  const sinceByTeam = new Map<string, number>();
+  for (const team of teams) {
+    const since = benefits.get(team.id)?.since;
+    if (since !== undefined) sinceByTeam.set(team.id, since);
+  }
+  const rows = await deps.store.projects.listForTeams(
+    teams.map((t) => t.id),
+    sinceByTeam,
+  );
   return rows.flatMap((r) => {
     const team = byId.get(r.teamId);
     if (!team) return [];
-    const project = toProject(r, { id: team.id, name: team.name, role: team.role });
+    const project = presentProject(r, { id: team.id, name: team.name, role: team.role }, benefits.get(team.id) ?? null);
     return [{ ...project, issueCount: r.issueCount, featureRequestCount: r.featureRequestCount }];
   });
 }
@@ -242,7 +284,7 @@ export async function createProject(
     allowedOrigins: input.allowedOrigins ?? [],
     allowedApps: input.allowedApps ?? [],
   });
-  return toProject(row, team);
+  return presentProject(row, team, await teamBenefits(c, team.id));
 }
 
 /** Where the next page starts: after the last issue of this one. */
@@ -276,16 +318,41 @@ export const projectsRoute = new Hono<AppEnv>()
   .patch("/:id", async (c) => {
     const parsed = updateSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) {
+      if (parsed.error.issues.some((issue) => issue.path[0] === "portalSlug")) {
+        return c.json(
+          {
+            error:
+              "A portal slug is 2 to 50 lowercase letters, numbers or hyphens, starting and ending with a letter or number",
+            code: "portal_slug_invalid",
+          },
+          400,
+        );
+      }
       return c.json({ error: "Invalid body", issues: parsed.error.issues }, 400);
     }
     const access = await projectAccess(c, c.req.param("id"), "admin");
     if (access instanceof Response) return access;
     const { aiKey, ...rest } = parsed.data;
+    if (
+      rest.widgetBrand != null &&
+      (access.benefits.branding === "powered-by" ||
+        (rest.widgetBrand !== "" && access.benefits.branding !== "white-label"))
+    ) {
+      return c.json({ error: "Your team's plan does not include this widget branding." }, 403);
+    }
     const { ai } = c.get("deps");
     if (aiKey && !ai) {
       return c.json(
         { error: "This server can't keep AI keys: set INTEGRATIONS_ENCRYPTION_KEY", code: "ai_unavailable" },
         409,
+      );
+    }
+    const nextPortalEnabled = rest.portalEnabled ?? access.project.portalEnabled;
+    const nextPortalSlug = rest.portalSlug !== undefined ? rest.portalSlug : access.project.portalSlug;
+    if (nextPortalEnabled && !nextPortalSlug) {
+      return c.json(
+        { error: "Set a portal slug before enabling the public portal", code: "portal_slug_required" },
+        400,
       );
     }
     const patch = {
@@ -294,14 +361,22 @@ export const projectsRoute = new Hono<AppEnv>()
         aiKey: aiKey && ai ? await sealAiKey(ai.encryptionKey, access.project.id, aiKey) : null,
       }),
     };
-    const row = await c.get("store").projects.update(access.project.id, patch);
+    let row;
+    try {
+      row = await c.get("store").projects.update(access.project.id, patch);
+    } catch (err) {
+      if (err instanceof PortalSlugConflictError) {
+        return c.json({ error: "That portal slug is already taken", code: "portal_slug_taken" }, 409);
+      }
+      throw err;
+    }
     if (!row) return c.json({ error: "Not found" }, 404);
-    return c.json(toProject(row, teamOf(access)));
+    return c.json(presentProject(row, teamOf(access), access.benefits));
   })
   .get("/:id", async (c) => {
     const access = await projectAccess(c, c.req.param("id"), "member");
     if (access instanceof Response) return access;
-    return c.json(toProject(access.project, teamOf(access)));
+    return c.json(presentProject(access.project, teamOf(access), access.benefits));
   })
   .get("/:id/install-status", async (c) => {
     const access = await projectAccess(c, c.req.param("id"), "member");
@@ -415,7 +490,9 @@ export const projectsRoute = new Hono<AppEnv>()
     if (access instanceof Response) return access;
     const query = issueQuerySchema.omit({ limit: true, cursor: true, view: true }).safeParse(c.req.query());
     if (!query.success) return c.json({ error: "Invalid query", issues: query.error.issues }, 400);
-    const byStatus = await c.get("deps").store.issues.countByStatus(access.project.id, query.data);
+    const byStatus = await c
+      .get("deps")
+      .store.issues.countByStatus(access.project.id, { ...query.data, since: access.benefits.since });
     const total = Object.values(byStatus).reduce((sum, n) => sum + n, 0);
     return c.json({ byStatus, total } satisfies IssueCounts);
   })
@@ -424,7 +501,8 @@ export const projectsRoute = new Hono<AppEnv>()
     if (access instanceof Response) return access;
     const query = issueQuerySchema.safeParse(c.req.query());
     if (!query.success) return c.json({ error: "Invalid query", issues: query.error.issues }, 400);
-    const { limit, cursor, view, ...filter } = query.data;
+    const { limit, cursor, view, ...criteria } = query.data;
+    const filter = { ...criteria, since: access.benefits.since };
     const { store } = c.get("deps");
     // The store filters and stops at the limit, so a page of a long history
     // never reads the rest of it; counting is a second, narrower read. One
@@ -448,7 +526,11 @@ export const projectsRoute = new Hono<AppEnv>()
       isSummary ? null : store.issues.listForProject(projectId, pageOpts),
       shouldCount ? store.issues.countForProject(projectId, filter) : null,
       mayIncludeOpen
-        ? store.issues.listSimilarityCandidates(projectId, { status: OPEN_STATUSES, limit: CANDIDATE_LIMIT })
+        ? store.issues.listSimilarityCandidates(projectId, {
+            since: filter.since,
+            status: OPEN_STATUSES,
+            limit: CANDIDATE_LIMIT,
+          })
         : [],
     ]);
 
@@ -476,7 +558,7 @@ export const projectsRoute = new Hono<AppEnv>()
         for (let i = 0; i < rowIds.length; i += MERGED_COUNT_CHUNK) {
           chunks.push(rowIds.slice(i, i + MERGED_COUNT_CHUNK));
         }
-        const results = await Promise.all(chunks.map((ids) => store.issues.mergedCounts(projectId, ids)));
+        const results = await Promise.all(chunks.map((ids) => store.issues.mergedCounts(projectId, ids, filter.since)));
         for (const map of results) {
           for (const [id, n] of map) counts.set(id, n);
         }
@@ -499,6 +581,7 @@ export const projectsRoute = new Hono<AppEnv>()
       return c.json(
         await enrichIssueSummaries(c.get("deps"), summaryRows, {
           deliveriesByIssue,
+          limitedHistory: filter.since !== undefined,
           similarByIssue: similar,
           mergedByIssue: merged,
           teamIds: [access.project.teamId],
@@ -510,6 +593,7 @@ export const projectsRoute = new Hono<AppEnv>()
     return c.json(
       await enrichIssues(c.get("deps"), listRows, {
         deliveriesByIssue,
+        limitedHistory: filter.since !== undefined,
         sentryOrgByIssue: new Map(listRows.map((r) => [r.id, org])),
         similarByIssue: similar,
         mergedByIssue: merged,

@@ -1,4 +1,9 @@
-# Every pull request and every push to main runs four jobs side by side once
+# A pull request runs nothing until it has the `ci` label, which a maintainer
+# puts on when it is about to merge; from then on its pushes run too. Every
+# other workflow that runs on pull requests waits for the same label. Pushes to
+# main always run, and nothing deploys without passing there.
+#
+# A labelled pull request and every push to main run four jobs side by side once
 # `scope` has said what to check: lint and typecheck (one job that lists every
 # failure), the unit and integration tests over Postgres, the build, and the
 # browser tests over Postgres. A pull request checks only what it touched:
@@ -25,7 +30,9 @@
 name: CI
 
 on:
+  # `labeled`: putting the `ci` label on starts a run.
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
   push:
     branches: [main]
   workflow_dispatch:
@@ -45,6 +52,7 @@ jobs:
   # all. A push to main, or a manual run, checks everything, but for the
   # frameworks test: a push runs it only when the push changed its files.
   scope:
+    if: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     # paths-filter lists a pull request's files through the API
@@ -86,6 +94,7 @@ jobs:
               - .editorconfig
               - scripts/**
             code:
+              - mobile/react-native/**
               - backend/**
               - dashboard/**
               - widget/**
@@ -131,12 +140,16 @@ jobs:
             # the WordPress plugin's own PHP tests, and the job that runs them
             wordpress:
               - integrations/wordpress/**
-            # the CLI's tests check the browser test runs every command
+            # the CLI's tests check browser coverage and the JetBrains prompt
             cli:
               - e2e/tests/cli.spec.ts
+              - integrations/jetbrains/src/main/resources/agent-prompt.txt
             # the backend's tests check the self-hosted Caddyfile sends the
-            # API's paths to the API, as the Worker's config does
+            # API's paths to the API, as the Worker's config does, and run
+            # the native SDK uploads against the local API
             backend:
+              - mobile/ios/**
+              - mobile/android/**
               - deploy/Caddyfile
             # what the self-hosted Docker images package and how they build
             docker:
@@ -501,6 +514,49 @@ jobs:
             e2e/logs/
           retention-days: 7
 
+  # Pull request gate: wait for every PR verification job and report a single
+  # check on a pull request with the `ci` label, so docs-only PRs don't stall
+  # when path-filtered jobs skip. Without the label it is skipped, which GitHub
+  # counts as passing: requiring `pr-gate` would not make anyone run CI.
+  pr-gate:
+    needs: [scope, checks, test, build, docker, wordpress, e2e, frameworks]
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify pull request checks
+        env:
+          SCOPE: ${{ needs.scope.result }}
+          CHECKS: ${{ needs.checks.result }}
+          TEST: ${{ needs.test.result }}
+          BUILD: ${{ needs.build.result }}
+          DOCKER: ${{ needs.docker.result }}
+          WORDPRESS: ${{ needs.wordpress.result }}
+          E2E: ${{ needs.e2e.result }}
+          FRAMEWORKS: ${{ needs.frameworks.result }}
+        run: |
+          failed=0
+          for entry in "scope:$SCOPE" "checks:$CHECKS"; do
+            job="${entry%%:*}"
+            result="${entry#*:}"
+            if [ "$result" != "success" ]; then
+              echo "::error::Required job '$job' did not succeed (result: ${result:-unknown})"
+              failed=1
+            fi
+          done
+          for entry in "test:$TEST" "build:$BUILD" "docker:$DOCKER" "wordpress:$WORDPRESS" "e2e:$E2E" "frameworks:$FRAMEWORKS"; do
+            job="${entry%%:*}"
+            result="${entry#*:}"
+            if [ "$result" != "success" ] && [ "$result" != "skipped" ]; then
+              echo "::error::Job '$job' must succeed or be skipped (result: ${result:-unknown})"
+              failed=1
+            fi
+          done
+          if [ "$failed" -ne 0 ]; then
+            exit 1
+          fi
+          echo "All PR gate checks passed (scope=$SCOPE, checks=$CHECKS, test=$TEST, build=$BUILD, docker=$DOCKER, wordpress=$WORDPRESS, e2e=$E2E, frameworks=$FRAMEWORKS)."
+
   # What a push to main changed, so the app deploys and the CLI releases only
   # when they have to. A manual run on main does both.
   changes:
@@ -640,6 +696,10 @@ jobs:
           if [ "$status" = 404 ]; then echo "new=true" >> "$GITHUB_OUTPUT"; else echo "new=false" >> "$GITHUB_OUTPUT"; fi
       - uses: ./.github/actions/setup
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cache/tellfix-bun
+          key: tellfix-bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/cli/scripts/binaries.ts') }}
       - id: build
         name: Build standalone binaries if version is new
         run: pnpm -F @tellfix/cli release:binaries --build
