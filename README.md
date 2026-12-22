@@ -15,12 +15,13 @@ that runs it, and you can run it yourself.
 |---|---|---|
 | `backend/` | The API: Hono on Node, Azure Functions or Cloudflare Workers, over Postgres or Convex | AGPL-3.0 |
 | `dashboard/` | The web app where a team reads, triages and sends reports on | AGPL-3.0 |
+| [`mobile/ios`](mobile/ios/README.md) | Swift package and sample apps for SwiftUI and UIKit | MIT |
 | `widget/` | The capture UI users see: the button, markup, recorder and composer | MIT |
 | `packages/web` | `@tellfix/web`, the SDK on npm: `init()`, a React component and the capture engine | MIT |
 | `packages/cli` | `@tellfix/cli`, the `tellfix` command, for people, scripts and coding agents | MIT |
 | `packages/*` | The libraries those are built from: capture, replay, the ingest server, the trackers | MIT |
 | `extension/` | The browser extension | MIT |
-| `integrations/` | WordPress, Shopify, Google Tag Manager and Segment | see each folder |
+| `integrations/` | [JetBrains](integrations/jetbrains), WordPress, Shopify, Google Tag Manager and Segment | see each folder |
 | `e2e/` | Browser tests of the whole thing, and of the SDK in eleven frameworks | AGPL-3.0 |
 | `docs/` | Specs and guides, starting with [self-hosting](docs/self-hosting.md) | |
 

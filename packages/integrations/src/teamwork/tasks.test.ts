@@ -144,7 +144,10 @@ describe("task status", () => {
       { status: 200, body: { task: { id: 501, status: "deleted" } } },
       { status: 404, body: { errors: [{ detail: "Not found" }] } },
     );
-    expect(await getTeamworkTask({ ...ref, fetch }, "501")).toEqual({ ok: true, task: { id: "501", done: true } });
+    expect(await getTeamworkTask({ ...ref, fetch }, "501")).toEqual({
+      ok: true,
+      task: { id: "501", done: true, completedAt: Date.parse("2026-12-16T10:00:00Z") },
+    });
     expect(await getTeamworkTask({ ...ref, fetch }, "501")).toEqual({ ok: true, task: { id: "501", done: false } });
     expect(await getTeamworkTask({ ...ref, fetch }, "501")).toMatchObject({ ok: false, status: 404 });
     expect(await getTeamworkTask({ ...ref, fetch }, "501")).toMatchObject({ ok: false, status: 404 });

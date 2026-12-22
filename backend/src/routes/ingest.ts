@@ -20,6 +20,7 @@ import {
   releaseTranscriptionSlot,
   type TranscriptionSlot,
 } from "../lib/billing.ts";
+import { teamBenefits, widgetBrand, inHistory } from "../lib/access.ts";
 import { cropRegion } from "../lib/crop.ts";
 import { embedIssue } from "../lib/embeddings.ts";
 import { recordProjectInstallSignal } from "../lib/install-status.ts";
@@ -209,7 +210,15 @@ ingest.post(
 
     const review = await checkReview(store, project, parsed.data.reviewToken, now);
     if (review.link) await touchLink(store, review.link, now);
-    return c.json<WidgetAccess>(widgetAccess(review, project.emailCapture, project.nameCapture));
+    // Default attribution needs no additional reads on the page-load path.
+    const brand =
+      project.widgetBrand == null
+        ? null
+        : widgetBrand(project, (await teamBenefits(c, project.teamId))?.branding ?? "powered-by");
+    return c.json<WidgetAccess>({
+      ...widgetAccess(review, project.emailCapture, project.nameCapture),
+      ...(brand !== null && { widgetBrand: brand }),
+    });
   },
 );
 
@@ -260,12 +269,17 @@ ingest.post(
     // every page view for good. The notice follows reports sent while it is on.
     if (!project.showFixedNotice) return c.json<FixedReportsAnswer>({ fixed: [], forget: ids, message: null });
     const answer: FixedReportsAnswer = { fixed: [], forget: [], message: project.resolutionMessage };
+    const benefits = await teamBenefits(c, project.teamId);
     const found = new Map((await store.issues.getMany(ids)).map((issue) => [issue.id, issue]));
     for (const id of ids) {
       const issue = found.get(id);
       // Feature requests are answered by their Feature, not one by one.
       if (!issue || issue.projectId !== project.id || issue.kind === "feature" || issue.status === "closed") {
         answer.forget.push(id);
+      } else if (!benefits || !inHistory(issue, benefits.since)) {
+        // Out of the plan's reach for now. Paying or upgrading brings it back,
+        // so say nothing and let the browser keep asking.
+        continue;
       } else if (issue.status === "resolved") {
         answer.fixed.push(id);
       }
@@ -389,8 +403,10 @@ ingest.post("/", ingestBodyLimit, async (c) => {
   // --- a retry of an upload already stored (Idempotency-Key) ---
   const idempotency = idempotencyKey(c.req.header("idempotency-key"));
   if (idempotency instanceof Response) return idempotency;
-  const once =
-    idempotency === null ? undefined : { key: idempotency, since: new Date(Date.now() - IDEMPOTENCY_WINDOW_MS) };
+  // An iOS upload may have committed just before the connection dropped.
+  // Remember it for the whole lifetime of the device's offline queue.
+  const windowMs = platform === "ios" ? 7 * 24 * 60 * 60 * 1000 : IDEMPOTENCY_WINDOW_MS;
+  const once = idempotency === null ? undefined : { key: idempotency, since: new Date(Date.now() - windowMs) };
   if (once) {
     const earlier = await store.issues.findByIdempotencyKey(project.id, once);
     if (earlier) return c.json({ id: earlier }, 200);

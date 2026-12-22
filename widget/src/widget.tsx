@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useContext, useEffect, useState, useSyncExternalStore } from "react";
+import { lazy, Suspense, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { canSessionRecord, captureShortcut, optInChoice, shortcutModePreference, takeOptInLink } from "@tellfix/core";
 import type { EmailCaptureMode, TriggerMode, WidgetTheme } from "@tellfix/shared";
@@ -6,6 +6,7 @@ import type { FixedReports, Tellfix } from "@tellfix/core";
 import { useTellfix } from "@tellfix/react";
 import { Launcher } from "./components/Launcher.tsx";
 import { LiveAnnouncerProvider } from "./components/LiveAnnouncer.tsx";
+import { ErrorStatusPopover, LoadingStatusPopover, WidgetErrorBoundary } from "./components/StatusPopover.tsx";
 import { LoaderHandoffContext } from "./lib/host-context.ts";
 import { loadCorner, saveCorner } from "./lib/launcher-corner.ts";
 import { launcherCss } from "./lib/launcher-css.ts";
@@ -14,13 +15,21 @@ import type { Position } from "./lib/position.ts";
 import { TELLFIX_HOST_ID } from "./lib/shadow-host.ts";
 import { SHORTCUTS_OFF, ShortcutModeContext } from "./lib/shortcut-mode.ts";
 import { useShadowHost } from "./lib/use-shadow-host.ts";
+import { returnFocus } from "./lib/vanilla-status.ts";
 import { widgetStore } from "./lib/widget-store.ts";
 import type { WidgetComponents } from "./slots.ts";
 import { useTellfixWidget } from "./use-tellfix-widget.ts";
 
 // Keep the heavy screens and stylesheet out of the idle launcher bundle.
 const ui = preloadable(() => import("./widget-ui.tsx"));
-const WidgetUi = lazy(ui.load);
+let WidgetUi = lazy(ui.load);
+
+/** `lazy` keeps a failure for good, so the next attempt, or the next widget
+ *  to mount, needs one that hasn't failed. */
+function resetWidgetUi() {
+  ui.reset();
+  WidgetUi = lazy(ui.load);
+}
 
 export interface TellfixWidgetProps {
   /** `floating` renders our launcher button; `manual` waits for
@@ -126,7 +135,7 @@ export function TellfixWidget({
   // on (its draft and state outlive a close). A host's own launcher is
   // promised the widget's stylesheet (its reset and utility classes), which
   // only the UI brings, so with one the UI loads straight away as before.
-  const { isOpen, open } = useTellfixWidget();
+  const { isOpen, open, close } = useTellfixWidget();
   useEffect(() => {
     if (!host) return;
     if (isOpen) host.element.setAttribute("data-tellfix-open", "true");
@@ -137,6 +146,11 @@ export function TellfixWidget({
   }, [host, isOpen]);
   const ownLauncher = launcher && !!components?.Launcher;
   const [wanted, setWanted] = useState(false);
+  const [dismissed, setDismissed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const [failed, setFailed] = useState(false);
+  const [retried, setRetried] = useState(false);
+  const [LazyWidgetUi, setLazyWidgetUi] = useState(() => WidgetUi);
   const [moved, setMoved] = useState<Position | null>(loadCorner);
   const movable = draggable && launcher;
   const corner = movable ? (moved ?? position) : position;
@@ -169,8 +183,63 @@ export function TellfixWidget({
   }, [tellfix, access.show, tells, asked]);
   const clearFixed = useCallback(() => setFixed(null), []);
   const notice = tells ? fixed : null;
+  // A fresh open clears a prior error dismissal so the next click retries.
+  if (dismissed && isOpen) setDismissed(false);
   // The notice is drawn by the UI, so a fixed report loads it too.
-  if (!wanted && (isOpen || ownLauncher || notice)) setWanted(true);
+  if (!wanted && !dismissed && (isOpen || ownLauncher || notice)) setWanted(true);
+
+  const loadFailed = useCallback(() => {
+    resetWidgetUi();
+    setFailed(true);
+  }, []);
+  const startOver = useCallback(() => {
+    setFailed(false);
+    setLazyWidgetUi(() => WidgetUi);
+    setAttempt((n) => n + 1);
+  }, []);
+  const retryLoad = useCallback(() => {
+    setRetried(true);
+    startOver();
+  }, [startOver]);
+  // The error answers someone who opened the widget. Closed (dismissed, by
+  // the host, by opting out), or never opened (the UI was loading for a
+  // notice), it goes back to idle, and the next open tries again.
+  if (failed && !isOpen) {
+    setDismissed(true);
+    setWanted(false);
+    startOver();
+  }
+
+  // Each of those steps draws the launcher anew. Someone on the keyboard
+  // stays on it, unless focus has moved on by then.
+  const container = host?.container;
+  const focused = useRef<Element | null>(null);
+  useEffect(() => {
+    if (!container) return;
+    const onFocusIn = (e: FocusEvent) => {
+      focused.current = e.target as Element;
+    };
+    const onFocusOut = (e: FocusEvent) => {
+      // Left by the user, or taken off the page by us? Known once it is done.
+      const el = e.target as Element;
+      queueMicrotask(() => {
+        if (focused.current === el && el.isConnected) focused.current = null;
+      });
+    };
+    container.addEventListener("focusin", onFocusIn);
+    container.addEventListener("focusout", onFocusOut);
+    return () => {
+      container.removeEventListener("focusin", onFocusIn);
+      container.removeEventListener("focusout", onFocusOut);
+    };
+  }, [container]);
+  useEffect(() => {
+    if (!container || !focused.current || focused.current.isConnected) return;
+    focused.current = null;
+    const at = document.activeElement;
+    if (at && at !== document.body) return;
+    returnFocus(container, null);
+  }, [container, wanted, failed, attempt]);
 
   // Before WidgetUi loads, Alt+Shift+F, S and R are heard here, so the first
   // press opens or starts the widget; once it is wanted, App's own listener
@@ -200,6 +269,39 @@ export function TellfixWidget({
       </>
     ) : null;
 
+  const loadingFallback = ownLauncher ? null : (
+    <>
+      <style>{launcherCss}</style>
+      {launcher && (
+        <Launcher
+          position={corner}
+          onClick={open}
+          onMove={movable ? moveLauncher : undefined}
+          onIntent={ui.preload}
+          busy={isOpen}
+        />
+      )}
+      {isOpen && <LoadingStatusPopover position={corner} aboveLauncher={launcher} />}
+    </>
+  );
+
+  const errorFallback = (
+    <>
+      <style>{launcherCss}</style>
+      {launcher && !ownLauncher && (
+        <Launcher position={corner} onClick={retryLoad} onMove={movable ? moveLauncher : undefined} />
+      )}
+      {isOpen && (
+        <ErrorStatusPopover
+          position={corner}
+          aboveLauncher={launcher && !ownLauncher}
+          onRetry={retried ? undefined : retryLoad}
+          onDismiss={close}
+        />
+      )}
+    </>
+  );
+
   if (!wanted && !idleLauncher) return null;
 
   return createPortal(
@@ -207,32 +309,35 @@ export function TellfixWidget({
       {!wanted ? (
         idleLauncher
       ) : (
-        // a host's own launcher waits for the stylesheet, as it always has
-        <Suspense fallback={ownLauncher ? null : idleLauncher}>
-          <ShortcutModeContext value={shortcutMode}>
-            <WidgetUi
-              tellfix={tellfix}
-              hostEl={host.element}
-              // the UI draws our launcher only for `floating`
-              trigger={launcher ? "floating" : "manual"}
-              position={position}
-              featureRequests={featureRequests}
-              commentsForAgent={commentsForAgent}
-              draggable={draggable}
-              pageShortcuts={tells}
-              components={components}
-              caption={caption}
-              emailCapture={emailCapture ?? access.emailCapture ?? "off"}
-              nameCapture={nameCapture ?? access.nameCapture ?? false}
-              accessPending={access.pending}
-              reviewerEmail={access.reviewerEmail}
-              reviewerName={access.reviewerName}
-              fixed={notice}
-              onFixedClose={clearFixed}
-              draftScope={optInScope ?? "default"}
-            />
-          </ShortcutModeContext>
-        </Suspense>
+        <WidgetErrorBoundary key={attempt} fallback={errorFallback} onError={loadFailed}>
+          {/* a host's own launcher waits for the stylesheet, as it always has */}
+          <Suspense fallback={loadingFallback}>
+            <ShortcutModeContext value={shortcutMode}>
+              <LazyWidgetUi
+                tellfix={tellfix}
+                hostEl={host.element}
+                // the UI draws our launcher only for `floating`
+                trigger={launcher ? "floating" : "manual"}
+                position={position}
+                featureRequests={featureRequests}
+                commentsForAgent={commentsForAgent}
+                draggable={draggable}
+                pageShortcuts={tells}
+                components={components}
+                caption={caption}
+                emailCapture={emailCapture ?? access.emailCapture ?? "off"}
+                nameCapture={nameCapture ?? access.nameCapture ?? false}
+                widgetBrand={access.pending ? "" : access.widgetBrand}
+                accessPending={access.pending}
+                reviewerEmail={access.reviewerEmail}
+                reviewerName={access.reviewerName}
+                fixed={notice}
+                onFixedClose={clearFixed}
+                draftScope={optInScope ?? "default"}
+              />
+            </ShortcutModeContext>
+          </Suspense>
+        </WidgetErrorBoundary>
       )}
     </LiveAnnouncerProvider>,
     host.container,
@@ -246,6 +351,7 @@ function useAccess(tellfix: Tellfix | null): {
   pending?: boolean;
   emailCapture?: EmailCaptureMode;
   nameCapture?: boolean;
+  widgetBrand?: string;
   reviewerEmail?: string;
   reviewerName?: string;
 } {
@@ -254,19 +360,21 @@ function useAccess(tellfix: Tellfix | null): {
     show: boolean;
     emailCapture?: EmailCaptureMode;
     nameCapture?: boolean;
+    widgetBrand?: string;
     reviewerEmail?: string;
     reviewerName?: string;
   } | null>(null);
   useEffect(() => {
     if (!tellfix) return;
     let current = true;
-    void tellfix.access().then(({ show, emailCapture, nameCapture, reviewer }) => {
+    void tellfix.access().then(({ show, emailCapture, nameCapture, widgetBrand, reviewer }) => {
       if (current) {
         setAnswer({
           for: tellfix,
           show,
           emailCapture,
           nameCapture,
+          widgetBrand,
           reviewerEmail: reviewer?.email,
           reviewerName: reviewer?.name,
         });
@@ -282,6 +390,7 @@ function useAccess(tellfix: Tellfix | null): {
       show: answer.show,
       emailCapture: answer.emailCapture,
       nameCapture: answer.nameCapture,
+      widgetBrand: answer.widgetBrand,
       reviewerEmail: answer.reviewerEmail,
       reviewerName: answer.reviewerName,
     };
