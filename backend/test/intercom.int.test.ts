@@ -74,6 +74,42 @@ function put(headers: Record<string, string>, projectId: string, connectionId: s
 }
 
 describe("Intercom availability", () => {
+  it("restricts discovery, install and callbacks to the review team while the app is private", async () => {
+    const ic = fakeIntercom();
+    const review = await setup();
+    const other = await setup();
+    const options = fromEnv();
+    const restricted = createApp({
+      ...options,
+      integrations: {
+        ...options.integrations,
+        intercom: { ...options.integrations!.intercom!, reviewTeamId: review.project.teamId },
+      },
+    });
+    for (const { project, cookie } of [other, review]) {
+      const allowed = project.teamId === review.project.teamId;
+      const res = await restricted.request(`/api/integrations?teamId=${project.teamId}`, { headers: { cookie } });
+      expect(((await res.json()) as { intercom: unknown }).intercom).toEqual({ available: allowed });
+      const install = await restricted.request("/api/integrations/intercom/install", {
+        method: "POST",
+        headers: { cookie, ...JSON_HEADERS },
+        body: JSON.stringify({ projectId: project.id }),
+      });
+      expect(install.status).toBe(allowed ? 200 : 503);
+      // A legitimate state issued before the restriction must also respect it.
+      const state = await stateFor(cookie, project.id);
+      const result = await restricted.request(
+        `/api/integrations/intercom/callback?${new URLSearchParams({ code: "good-code", state })}`,
+        { headers: { cookie } },
+      );
+      expect(result.headers.get("location")).toBe(
+        `${DASHBOARD}/projects/${project.id}/settings?intercom=${allowed ? "connected" : "error"}`,
+      );
+      expect(await stored.connections(project.teamId)).toHaveLength(allowed ? 1 : 0);
+      if (!allowed) expect(ic.calls).toHaveLength(0);
+    }
+  });
+
   it("reports Intercom as available, and a connection without its token", async () => {
     const { me, project, cookie } = await setup();
     await makeIntercomConnection(me.id);

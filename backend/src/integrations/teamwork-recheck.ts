@@ -14,15 +14,24 @@ import { sendIssueStatusEvents } from "./webhook-events.ts";
 // task read, and only the current task state can change the report.
 const LOOKBACK_MS = 48 * 60 * 60 * 1000;
 
+/** Start no more destinations after this long: the Worker runs retention in
+ *  the same 15-minute Cron Trigger once these jobs are done. */
+const BUDGET_MS = 5 * 60 * 1000;
+
 export async function recheckTeamworkTasks(deps: Deps): Promise<void> {
   const store = deps.store.integrations;
   const settings = deps.integrations.teamwork;
   if (!store || !deps.store.triage || !settings) return;
+  const stopAt = Date.now() + BUDGET_MS;
   for (const conn of await store.listConnectionsByProvider("teamwork")) {
     if (conn.status === "needs_reauth") continue;
     const destinations = await store.listDestinationsByConnection(conn.id);
     for (const dest of destinations) {
       if (dest.provider !== "teamwork" || dest.config.syncStatus === false || !dest.config.webhook) continue;
+      if (Date.now() >= stopAt) {
+        console.error("[jobs] the Teamwork status check ran out of time and skipped the remaining destinations");
+        return;
+      }
       try {
         const catalog = teamworkCatalogFor(await teamworkGrant(settings, conn));
         await checkDestination(deps, dest, catalog);

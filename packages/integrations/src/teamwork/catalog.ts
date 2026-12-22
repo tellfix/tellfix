@@ -94,6 +94,8 @@ export function teamwork(options: TeamworkCatalogOptions): TeamworkCatalog {
       const query = new URLSearchParams({
         updatedAfter: since.toISOString().replace(/\.\d{3}Z$/, "Z"),
         includeCompletedTasks: "true",
+        // A list completed along with its last task still holds that task.
+        showCompletedLists: "true",
         "fields[tasks]": "id,status,dateUpdated",
       });
       const rows = await pages(`/projects/api/v3/projects/${seg(projectId)}/tasks.json?${query.toString()}`, "tasks");

@@ -387,6 +387,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
+      fail-fast: false
       matrix:
         php: ["7.4", "8.4"]
     defaults:
@@ -401,6 +402,14 @@ jobs:
           php-version: ${{ matrix.php }}
           tools: composer:v2
           coverage: none
+      - id: composer-cache
+        run: echo "dir=$(composer config cache-files-dir)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ steps.composer-cache.outputs.dir }}
+          key: composer-${{ runner.os }}-${{ runner.arch }}-php${{ matrix.php }}-${{ hashFiles('integrations/wordpress/composer.lock') }}
+          restore-keys: |
+            composer-${{ runner.os }}-${{ runner.arch }}-php${{ matrix.php }}-
       - run: composer install --no-interaction --no-progress
       - run: composer lint
       - run: composer test
@@ -557,9 +566,14 @@ jobs:
           fi
           echo "All deploy gate checks passed (checks=$CHECKS, test=$TEST, build=$BUILD, e2e=$E2E, frameworks=$FRAMEWORKS)."
 
+  # Both jobs need a status function of their own. Otherwise Actions applies
+  # success() to the whole chain and a skipped frameworks job blocks deployment
+  # even after deploy-gate passed. Require both direct dependencies to succeed.
   deploy-app:
     needs: [deploy-gate, changes]
-    if: needs.changes.outputs.app == 'true' && vars.CLOUDFLARE_ACCOUNT_ID != ''
+    if: >-
+      ${{ !cancelled() && needs.deploy-gate.result == 'success' && needs.changes.result == 'success'
+      && needs.changes.outputs.app == 'true' && vars.CLOUDFLARE_ACCOUNT_ID != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment:
@@ -598,7 +612,9 @@ jobs:
   # (packages/cli/scripts/release.mjs). A version already there is left alone.
   release-cli:
     needs: [deploy-gate, changes]
-    if: needs.changes.outputs.cli == 'true' && vars.CLOUDFLARE_ACCOUNT_ID != ''
+    if: >-
+      ${{ !cancelled() && needs.deploy-gate.result == 'success' && needs.changes.result == 'success'
+      && needs.changes.outputs.cli == 'true' && vars.CLOUDFLARE_ACCOUNT_ID != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

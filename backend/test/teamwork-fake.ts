@@ -28,6 +28,7 @@ export interface FakeTask {
   id: string;
   tasklist: string;
   dateUpdated?: string;
+  completedAt?: string;
   name: string;
   description: string;
   descriptionContentType?: string;
@@ -169,7 +170,7 @@ export function fakeTeamwork(
     name: t.name,
     status: t.status,
     tasklistId: Number(t.tasklist),
-    completedAt: t.status === "completed" ? "2026-12-16T10:00:00Z" : null,
+    completedAt: t.status === "completed" ? (t.completedAt ?? new Date().toISOString()) : null,
   });
   const hookJson = (h: FakeHook) => ({ id: h.id, event: h.event, status: h.status, url: h.url, validated: "1" });
 

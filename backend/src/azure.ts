@@ -35,7 +35,7 @@ if (retentionEnabled(retentionFromEnv())) {
 
 // Daily integration upkeep at 03:00 UTC. Register only when needed, for
 // the same reason as retention.
-if (env.JIRA_CLIENT_ID || deps.integrations?.teamwork) {
+if (env.JIRA_CLIENT_ID || deps.integrations?.teamwork || deps.integrations?.trello?.privacy) {
   functions.timer("daily", { schedule: "0 0 3 * * *", handler: dailyJobs });
 }
 

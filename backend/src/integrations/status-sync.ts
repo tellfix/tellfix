@@ -36,7 +36,14 @@ export function isDone(status: IssueStatus): boolean {
 /** Where a tracker's item is, as far as sync cares. A done item can say how
  *  a report that isn't should close (GitHub's "not planned" is a won't-fix);
  *  without that, it is resolved. */
-export type TrackerSide = { done: false } | { done: true; patch?: IssueTriagePatch };
+export type TrackerSide =
+  | { done: false }
+  | {
+      done: true;
+      patch?: IssueTriagePatch;
+      /** When it was done (epoch ms), for a tool a scheduled check reads. */
+      at?: number;
+    };
 
 /** What the tracker's item being where it is asks of the report; null when
  *  the report is already on that side, which is also what keeps a change
@@ -220,7 +227,13 @@ export async function pullStatus(
   }
   // Read again: someone may have changed the report while the tool answered.
   const current = await store.issues.get(issue.id);
-  if (recheck && current?.statusChangedAt?.getTime() !== issue.statusChangedAt?.getTime()) return null;
+  if (recheck) {
+    const changedAt = current?.statusChangedAt?.getTime();
+    if (changedAt !== issue.statusChangedAt?.getTime()) return null;
+    // `updatedAt` moves with any edit to the item, so an item done before the
+    // report was reopened stays put. A reopened item doesn't say when it was.
+    if (now.done && now.at !== undefined && changedAt !== undefined && changedAt >= now.at) return null;
+  }
   const patch = current && triageFor(current.status, now);
   if (!current || !patch) return null;
   const [moved] = await store.triage.apply([issue.id], patch, null);

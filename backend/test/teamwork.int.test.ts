@@ -793,6 +793,30 @@ describe("daily Teamwork status check", () => {
     expect(await statusOf(issue.id)).toBe("open");
   });
 
+  it("leaves a reopened report open when its completed task is only edited", async () => {
+    const { issue, task } = await filed();
+    task.status = "completed";
+    task.completedAt = new Date(Date.now() - 60_000).toISOString();
+    await getStore().triage.apply([issue.id], { status: "open" }, null);
+    task.dateUpdated = new Date(Date.now() + 1000).toISOString();
+    await dailyJobs();
+    expect(await statusOf(issue.id)).toBe("open");
+  });
+
+  it("stops starting destinations once its time is up", async () => {
+    const { tw, issue, task } = await filed();
+    task.status = "completed";
+    tw.calls.length = 0;
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const start = Date.now();
+    // Every reading of the clock is six minutes after the last.
+    let reads = 0;
+    vi.spyOn(Date, "now").mockImplementation(() => start + 6 * 60_000 * reads++);
+    await dailyJobs();
+    expect(tw.calls).toEqual([]);
+    expect(await statusOf(issue.id)).toBe("new");
+  });
+
   it("does not act on a slow task read after sync is turned off", async () => {
     const { tw, issue, task, project, headers, conn } = await filed();
     task.status = "completed";

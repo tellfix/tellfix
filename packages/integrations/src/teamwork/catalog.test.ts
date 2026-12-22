@@ -83,6 +83,7 @@ describe("teamwork catalog", () => {
       expect(url.pathname).toBe("/projects/api/v3/projects/5/tasks.json");
       expect(url.searchParams.get("updatedAfter")).toBe("2026-12-17T15:00:00Z");
       expect(url.searchParams.get("includeCompletedTasks")).toBe("true");
+      expect(url.searchParams.get("showCompletedLists")).toBe("true");
       expect(url.searchParams.get("page")).toBe(String(i + 1));
     }
   });
