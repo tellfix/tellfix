@@ -1,11 +1,11 @@
-// Builds the extension for Chrome and Firefox from this one source:
+// Builds the extension for Chrome, Firefox and Safari from this one source:
 //
 //   dist/chrome/   and dist/chrome.zip     (the Chrome Web Store, and Edge)
 //   dist/firefox/  and dist/firefox.zip    (Firefox Add-ons)
+//   dist/safari/   and dist/safari.zip     (Safari Web Extension Packager)
 //
-// Each folder loads unpacked as it is. Run with `pnpm -F @tellfix/extension
-// build`, or `node scripts/build.ts` here (Node 22.18 or later runs the
-// TypeScript as it is). Settings, all optional:
+// Run with `pnpm -F @tellfix/extension build`, or `node scripts/build.ts` here
+// (Node 22.18 or later runs the TypeScript as it is). Settings, all optional:
 //
 //   TELLFIX_API_URL                 the Tellfix to talk to (default
 //                                   https://app.tellfix.app), for
@@ -23,7 +23,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "vite";
 
-import { manifest, type Browser } from "../src/manifest.ts";
+import { BROWSERS, manifest, type Browser } from "../src/manifest.ts";
 import { asciiOnly } from "./ascii.ts";
 import { zip } from "./zip.ts";
 
@@ -79,7 +79,7 @@ function filesOf(dir: string, prefix = ""): { name: string; data: Uint8Array }[]
 }
 
 const widget = await buildWidget();
-for (const browser of ["chrome", "firefox"] as const) {
+for (const browser of BROWSERS) {
   const dir = join(out, browser);
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(join(dir, "icons"), { recursive: true });

@@ -1477,6 +1477,15 @@ describe("Reports", () => {
     expect(pressed.some((b) => b.getAttribute("aria-pressed") === "true")).toBe(true);
   });
 
+  it("only blames the plan's history for an empty list when the project is older than it", async () => {
+    vi.spyOn(api, "getInstallStatus").mockResolvedValue({ allowedOrigins: [], lastOk: null, lastBlocked: null });
+    const empty = { ...makeProject(), issueCount: 0, historyMonths: 12 };
+    const fresh = await mountReports([], { ...empty, createdAt: new Date().toISOString() });
+    expect(fresh.host.textContent).toContain("Waiting for the first report");
+    const old = await mountReports([], { ...empty, createdAt: "2020-01-01T00:00:00.000Z" });
+    expect(old.host.textContent).toContain("No reports in the last 12 months");
+  });
+
   it("keeps the status filters on an empty tab after the first sample report", async () => {
     const issues: Issue[] = [];
     vi.spyOn(api, "getInstallStatus").mockResolvedValue({ allowedOrigins: [], lastOk: null, lastBlocked: null });

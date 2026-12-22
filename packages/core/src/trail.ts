@@ -1,6 +1,9 @@
-import type { ConsoleEntry, ConsoleLevel, RequestEntry } from "@tellfix/shared";
+import type { ActionEntry, ConsoleEntry, ConsoleLevel, RequestEntry } from "@tellfix/shared";
+import { elementWords } from "./comment.ts";
 import { earlyErrors, earlyTrail } from "./early.ts";
+import type { PrivacyOptions } from "./privacy.ts";
 import { BODY_SCAN_MAX, redactBody, redactHeaders, redactUrl } from "./redact.ts";
+import { closestAcross, cssPath, ownUi, shadowHost } from "./selector.ts";
 import { stringify } from "./stringify.ts";
 
 // The page's recent past, for a bug report: console messages and the requests
@@ -19,6 +22,8 @@ export const TRAIL_MAX = 50;
 /** The longest a console message or an address is kept. */
 export const TEXT_MAX = 2_000;
 const URL_MAX = 500;
+const ACTION_TARGET_MAX = 500;
+const ACTION_LABEL_MAX = 80;
 /** Default and maximum per-request body character cap for opt-in payload capture. */
 const DEFAULT_MAX_BODY_BYTES = 4_096;
 const MAX_BODY_BYTES_CAP = 8_192;
@@ -29,8 +34,8 @@ export const PAYLOAD_BUDGET_BYTES = 512 * 1024;
 /** The most of a response read to capture its body: as much as redaction
  *  scans, in the worst case of 4 UTF-8 bytes a character. */
 const RESPONSE_READ_MAX = BODY_SCAN_MAX * 4;
-/** A line logged again within this long (ms) of its first time counts as a
- *  repeat of it rather than a new line. */
+/** A line logged, or a control clicked, again within this long (ms) of its
+ *  first time counts as a repeat of it rather than a new entry. */
 const REPEAT_WINDOW = 1_000;
 
 // --- console -----------------------------------------------------------------
@@ -529,6 +534,141 @@ function onRequest(listen: RequestListener, payload: RequestPayloadConfig): () =
   };
 }
 
+// --- actions -----------------------------------------------------------------
+
+/** Something the user did, before a trail makes an entry of it. */
+interface Action {
+  entry: ActionEntry;
+  /** The control clicked. Each trail names it by its own masking rules. */
+  control?: Element;
+}
+
+type ActionListener = (action: Action) => void;
+
+const INTERACTIVE = 'button, a, summary, [role="button"], [role="link"], [role="tab"], [role="menuitem"]';
+const FORM_FIELD = "input, textarea, select, [contenteditable]";
+
+const actionListeners = new Set<ActionListener>();
+let actionUnpatch: (() => void) | null = null;
+
+function emitAction(action: Action): void {
+  for (const listen of actionListeners) listen(action);
+}
+
+/** The page's own element an event happened on, inside web components too;
+ *  null for Tellfix's own UI. */
+function eventElement(e: Event): Element | null {
+  // Heard on the document, `target` is only the outermost component.
+  const el = e.composedPath?.()[0] ?? e.target;
+  return el instanceof Element && !ownUi(el) ? el : null;
+}
+
+/** `cssPath`, from the page down through each shadow root. */
+function actionTarget(el: Element): { target?: string } {
+  const paths: string[] = [];
+  for (let node: Element | null = el; node; node = shadowHost(node)) paths.unshift(cssPath(node) ?? "");
+  const target = paths.filter(Boolean).join(" >> ");
+  return target ? { target: cut(target, ACTION_TARGET_MAX) } : {};
+}
+
+/** The part of an address that says which page of the app it is: its path,
+ *  and a hash a router reads as one (`#/settings`). */
+function routeOf(href: string): string {
+  const url = new URL(href);
+  return `${url.origin}${url.pathname}${/^#!?\//.test(url.hash) ? url.hash.replace(/\?.*/, "") : ""}`;
+}
+
+function patchActions(): () => void {
+  const undo: (() => void)[] = [];
+
+  // Every handler only watches: an error of ours never reaches the page.
+  const quietly =
+    <A extends unknown[]>(watch: (...args: A) => void) =>
+    (...args: A) => {
+      try {
+        watch(...args);
+      } catch {
+        // unrecorded, not broken
+      }
+    };
+
+  const onClick = quietly((e: Event) => {
+    const el = eventElement(e);
+    if (!el) return;
+    const control = closestAcross(el, INTERACTIVE) ?? undefined;
+    emitAction({ entry: { at: Date.now(), type: "click", ...actionTarget(control ?? el) }, control });
+  });
+
+  // Typing sends an event a key: the field's path is worked out once.
+  let field: { el: Element; path: { target?: string } } | undefined;
+  const onInput = quietly((e: Event) => {
+    const el = eventElement(e);
+    if (!el || !(el.matches(FORM_FIELD) || (el as HTMLElement).isContentEditable === true)) return;
+    if (field?.el !== el) field = { el, path: actionTarget(el) };
+    emitAction({ entry: { at: Date.now(), type: "input", ...field.path } });
+  });
+
+  let seen = location.href;
+  /** The address may have changed. `replaced`: through `replaceState`, which
+   *  apps also call to keep a search box, a filter or the scroll position in
+   *  the address; only a new route counts as going somewhere then. */
+  const navigated = quietly((replaced: boolean) => {
+    const before = seen;
+    seen = location.href;
+    if (seen === before || (replaced && routeOf(seen) === routeOf(before))) return;
+    emitAction({ entry: { at: Date.now(), type: "navigate", url: cut(redactUrl(seen), URL_MAX) } });
+  });
+  const onNavigate = () => navigated(false);
+
+  const opts: AddEventListenerOptions = { capture: true, passive: true };
+  document.addEventListener("click", onClick, opts);
+  document.addEventListener("input", onInput, opts);
+  document.addEventListener("change", onInput, opts);
+  window.addEventListener("popstate", onNavigate);
+  window.addEventListener("hashchange", onNavigate);
+  undo.push(() => {
+    document.removeEventListener("click", onClick, opts);
+    document.removeEventListener("input", onInput, opts);
+    document.removeEventListener("change", onInput, opts);
+    window.removeEventListener("popstate", onNavigate);
+    window.removeEventListener("hashchange", onNavigate);
+  });
+
+  for (const method of ["pushState", "replaceState"] as const) {
+    const original = history[method];
+    const patched: History["pushState"] = function (this: History, ...args) {
+      original.apply(this, args);
+      navigated(method === "replaceState");
+    };
+    try {
+      history[method] = patched;
+      undo.push(() => {
+        if (history[method] === patched) history[method] = original;
+      });
+    } catch {
+      // host froze history
+    }
+  }
+
+  return () => {
+    for (const step of undo) step();
+  };
+}
+
+/** Hear clicks, typing in form fields, and moves between an app's pages.
+ *  Listeners and history wrappers are installed once, however many trails
+ *  listen, and restored when the last of them unsubscribes. */
+function onAction(listen: ActionListener): () => void {
+  actionListeners.add(listen);
+  actionUnpatch ??= patchActions();
+  return () => {
+    actionListeners.delete(listen);
+    if (actionListeners.size > 0) return;
+    actionUnpatch?.();
+    actionUnpatch = null;
+  };
+}
+
 // --- the trail -----------------------------------------------------------------
 
 export interface TrailOptions {
@@ -539,6 +679,13 @@ export interface TrailOptions {
   /** Keep the requests the page makes (method, address, status, time).
    *  Default true. */
   network?: boolean;
+  /** Keep what the user did: what they clicked, the fields they typed in and
+   *  the pages of the app they went to. Default true. What they typed, and
+   *  how much, is never kept. */
+  actions?: boolean;
+  /** The text a click's label leaves out, as in recordings. `createTellfix`
+   *  passes its own `privacy` on; give it to a trail you start yourself. */
+  privacy?: PrivacyOptions;
   /** Requests to leave out: an address containing the string, or matching
    *  the pattern. */
   ignore?: readonly (string | RegExp)[];
@@ -568,9 +715,11 @@ export interface TrailSnapshot {
   console?: ConsoleEntry[];
   /** Absent when requests are turned off. */
   requests?: RequestEntry[];
+  /** Absent when user actions are turned off. */
+  actions?: ActionEntry[];
 }
 
-/** The page's recent console messages and requests, kept from the moment
+/** The page's recent console messages, requests and user actions, kept from the moment
  *  `captureTrail()` is called. */
 export interface Trail {
   /** What happened up to `until` (epoch ms, default now), oldest first. */
@@ -625,10 +774,12 @@ function fitPayloads(requests: RequestEntry[]): RequestEntry[] {
   return requests;
 }
 
-/** Start keeping the page's console messages and requests. */
+/** Start keeping the page's console messages, requests and user actions. */
 export function captureTrail({
   console: levels = "warn",
   network = true,
+  actions = true,
+  privacy = {},
   ignore = [],
   capturePayloads = false,
   maxBodyBytes = DEFAULT_MAX_BODY_BYTES,
@@ -636,6 +787,7 @@ export function captureTrail({
 }: TrailOptions = {}): Trail {
   const messages: ConsoleEntry[] = [];
   const requests: RequestEntry[] = [];
+  const actionEntries: ActionEntry[] = [];
   const stops: (() => void)[] = [];
 
   if (levels) {
@@ -691,15 +843,40 @@ export function captureTrail({
     stops.push(onRequest(keepRequest, payloadConfig));
   }
 
+  if (actions) {
+    stops.push(
+      onAction(({ entry, control }) => {
+        const words = control && elementWords(control, privacy, ACTION_LABEL_MAX);
+        const label = words ? cut(words, ACTION_LABEL_MAX) : undefined;
+        const last = actionEntries.at(-1);
+        if (last && last.type === entry.type && last.target === entry.target) {
+          // Typing in one field is one entry, however long it goes on. It
+          // isn't counted: the count would give a password's length away.
+          if (entry.type === "input") return;
+          // A control clicked over and over is one entry that counts.
+          if (entry.type === "click" && last.label === label && entry.at - last.at <= REPEAT_WINDOW) {
+            last.repeats = (last.repeats ?? 1) + 1;
+            return;
+          }
+        }
+        // Each trail's own copy, since it may go on to count repeats in it.
+        actionEntries.push({ ...entry, ...(label && { label }) });
+        if (actionEntries.length > TRAIL_MAX) actionEntries.shift();
+      }),
+    );
+  }
+
   const hold = (until = Date.now()) => {
-    // Console lines are copied now: a later repeat isn't part of what was
-    // held. Requests are kept by reference, so a status that arrives later
-    // still lands; their copies are made when the snapshot is read.
+    // Console lines and actions are copied now: a later repeat isn't part of
+    // what was held. Requests are kept by reference, so a status that arrives
+    // later still lands; their copies are made when the snapshot is read.
     const logged = levels ? messages.filter((m) => m.at <= until).map((m) => ({ ...m })) : undefined;
     const made = network ? requests.filter((r) => r.at <= until) : undefined;
+    const did = actions ? actionEntries.filter((a) => a.at <= until).map((a) => ({ ...a })) : undefined;
     return (): TrailSnapshot => ({
       ...(logged && { console: logged.map((m) => ({ ...m })) }),
       ...(made && { requests: fitPayloads(made.map(cloneRequest)) }),
+      ...(did && { actions: did.map((a) => ({ ...a })) }),
     });
   };
 

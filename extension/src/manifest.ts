@@ -1,12 +1,10 @@
 import type { StartMode } from "@tellfix/widget/extension-bridge";
 
-// The extension's manifest, one per browser, from one description. Chrome
-// runs the background as a service worker; Firefox runs Manifest V3
-// backgrounds as event pages, and needs an add-on id and a statement of what
-// data the extension sends (required of every new Firefox extension since
-// November 2025).
+// Chrome and Safari run the background as a service worker. Firefox uses
+// an event page and requires an add-on id and data collection declaration.
 
-export type Browser = "chrome" | "firefox";
+export const BROWSERS = ["chrome", "firefox", "safari"] as const;
+export type Browser = (typeof BROWSERS)[number];
 
 /** Global keyboard command names declared in the manifest and handled by
  *  `commands.onCommand` in the background. */
@@ -91,8 +89,12 @@ export function manifest({ browser, version, apiUrl, extraHosts = [] }: Manifest
       },
     },
   };
-  if (browser === "chrome") {
-    return { ...common, background: { service_worker: "background.js" }, minimum_chrome_version: "116" };
+  if (browser !== "firefox") {
+    return {
+      ...common,
+      background: { service_worker: "background.js" },
+      ...(browser === "chrome" && { minimum_chrome_version: "116" }),
+    };
   }
   return {
     ...common,

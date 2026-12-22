@@ -365,7 +365,7 @@ describe("Wrike pickers", () => {
     const wr = fakeWrike();
     const { me, headers } = await setup();
     const conn = await makeWrikeConnection(me.id);
-    for (const bad of ["..", `${WR_SPACE}%2F..%2Fcontacts`, `${WR_SPACE}%3Fx`, "not-an-id"]) {
+    for (const bad of ["..", `${WR_SPACE}%2F..%2Fcontacts`, `${WR_SPACE}%3Fx`, "bad%20id", "x".repeat(257)]) {
       const res = await app.request(`/api/integrations/connections/${conn.id}/wrike-spaces/${bad}/folders`, {
         headers,
       });

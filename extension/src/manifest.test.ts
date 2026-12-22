@@ -4,8 +4,8 @@ import { EXTENSION_COMMANDS, FIREFOX_DATA_COLLECTION, GECKO_ID, manifest } from 
 describe("manifest", () => {
   const options = { version: "0.1.0", apiUrl: "https://app.tellfix.app" };
 
-  it("asks for the same few permissions in both browsers, and one host: Tellfix", () => {
-    for (const browser of ["chrome", "firefox"] as const) {
+  it("asks for the same few permissions in every browser, and one host: Tellfix", () => {
+    for (const browser of ["chrome", "firefox", "safari"] as const) {
       const m = manifest({ browser, ...options });
       expect(m.manifest_version).toBe(3);
       expect(m.permissions).toEqual(["activeTab", "scripting", "storage"]);
@@ -41,6 +41,14 @@ describe("manifest", () => {
   it("runs the background as Chrome's service worker, and as Firefox's event page", () => {
     expect(manifest({ browser: "chrome", ...options }).background).toEqual({ service_worker: "background.js" });
     expect(manifest({ browser: "firefox", ...options }).background).toEqual({ scripts: ["background.js"] });
+  });
+
+  it("uses a Safari service worker without Chrome or Firefox settings", () => {
+    const m = manifest({ browser: "safari", ...options, apiUrl: "https://feedback.test/api" });
+    expect(m.background).toEqual({ service_worker: "background.js" });
+    expect(m.host_permissions).toEqual(["https://feedback.test/*"]);
+    expect(m).not.toHaveProperty("browser_specific_settings");
+    expect(m).not.toHaveProperty("minimum_chrome_version");
   });
 
   it("gives Firefox its add-on id and says what data a report sends", () => {

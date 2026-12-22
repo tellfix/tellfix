@@ -37,8 +37,16 @@
 body {
   margin: 0;
   width: 320px;
+  max-width: 100vw;
   background: var(--bg);
   color: var(--text);
+}
+
+/* On an iPhone the popup is a sheet as wide as the screen. */
+@supports (-webkit-touch-callout: none) {
+  body {
+    min-width: 100%;
+  }
 }
 
 main {
@@ -488,4 +496,21 @@ footer.is-empty {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+@media (pointer: coarse) {
+  button,
+  select,
+  .radio-option {
+    min-height: 44px;
+  }
+
+  select {
+    font-size: 16px;
+  }
+
+  footer,
+  .footer-actions {
+    flex-wrap: wrap;
+  }
 }

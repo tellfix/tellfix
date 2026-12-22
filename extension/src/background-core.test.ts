@@ -537,6 +537,39 @@ describe("requests from the widget on a page", () => {
     expect(t.captureVisibleTab).toHaveBeenCalledTimes(2);
   });
 
+  it("lets the widget fall back to DOM capture when the tab API is absent or denied", async () => {
+    const t = await opened();
+    const capture = () => t.fromTab(t.shop, { type: "capture", key: t.key });
+    t.captureVisibleTab.mockRejectedValue(new Error("No permission"));
+    await expect(capture()).rejects.toThrow("No permission");
+    delete t.ext.tabs.captureVisibleTab;
+    await expect(capture()).rejects.toThrow("Tab screenshots are unavailable");
+  });
+
+  it("throws away a picture when the tab changed while it was taken", async () => {
+    const t = await opened();
+    t.captureVisibleTab.mockImplementationOnce(async () => {
+      t.shop.active = false;
+      return "data:image/png;base64,b3RoZXI=";
+    });
+    await expect(t.fromTab({ ...t.shop }, { type: "capture", key: t.key })).rejects.toThrow(/Switch back/);
+    // Already on another tab by the time the message arrives: no picture at all.
+    await expect(t.fromTab({ ...t.shop, active: true }, { type: "capture", key: t.key })).rejects.toThrow(
+      /Switch back/,
+    );
+    expect(t.captureVisibleTab).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not photograph another tab after a failed capture", async () => {
+    const t = await opened();
+    t.captureVisibleTab.mockImplementationOnce(async () => {
+      t.ext.tabs.get = async () => ({ ...t.shop, active: false });
+      throw new Error("No permission");
+    });
+    await expect(t.fromTab(t.shop, { type: "capture", key: t.key })).rejects.toThrow(/Switch back/);
+    expect(t.captureVisibleTab).toHaveBeenCalledTimes(1);
+  });
+
   it("takes at most CAPTURES_PER_MINUTE screenshots of a tab a minute", async () => {
     let clock = 0;
     const t = await opened({ now: () => clock });
@@ -601,7 +634,10 @@ describe("requests from the widget on a page", () => {
 });
 
 describe("reportForm", () => {
-  it("is the widget's /ingest upload, files and all", async () => {
+  it.each([
+    ["audio/webm", "voice.webm"],
+    ["audio/mp4;codecs=mp4a.40.2", "voice.m4a"],
+  ])("uploads a session and its %s voice clip with matching filenames", (mime, filename) => {
     const form = reportForm("pk_shop", {
       kind: "feature",
       importance: "important",
@@ -617,7 +653,7 @@ describe("reportForm", () => {
         consoleErrors: [],
       },
       session: "data:application/gzip;base64,H4sI",
-      audio: "data:audio/webm;base64,GkXf",
+      audio: `data:${mime};base64,GkXf`,
     });
     expect(JSON.parse(form.get("json") as string)).toMatchObject({
       projectKey: "pk_shop",
@@ -625,7 +661,7 @@ describe("reportForm", () => {
       importance: "important",
     });
     expect((form.get("session") as File).name).toBe("session.json.gz");
-    expect((form.get("audio") as File).type).toBe("audio/webm");
+    expect(form.get("audio")).toMatchObject({ name: filename, type: mime.split(";")[0] });
     expect(form.get("screenshot")).toBeNull();
   });
 });

@@ -108,7 +108,7 @@ function ensureApp(): void {
           emailCapture: config.emailCapture,
           nameCapture: config.nameCapture,
           consoleErrors: listening?.errors ?? true,
-          trail: listening?.trail ?? { network: config.network, console: config.console },
+          trail: listening?.trail ?? { network: config.network, console: config.console, actions: config.actions },
           // The built widget-app.js fetches modern-screenshot and rrweb as
           // independent sibling scripts. The dev server has no such files;
           // core's default `import()`s work there instead.
@@ -247,7 +247,7 @@ if (firstRun) {
   if (config) {
     listening = {
       errors: captureErrors(),
-      trail: captureTrail({ network: config.network, console: config.console }),
+      trail: captureTrail({ network: config.network, console: config.console, actions: config.actions }),
     };
   }
 }
@@ -266,7 +266,7 @@ function boot() {
   if (!listening) {
     listening = {
       errors: captureErrors(),
-      trail: captureTrail({ network: config.network, console: config.console }),
+      trail: captureTrail({ network: config.network, console: config.console, actions: config.actions }),
     };
   }
 

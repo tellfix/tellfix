@@ -1,6 +1,6 @@
 // The slice of the WebExtension API this extension uses, typed here rather
-// than taken from @types/chrome: it is small, it is the same in Chrome and
-// Firefox (both return promises in Manifest V3), and the background's tests
+// than taken from @types/chrome: it is small, all three browsers return
+// promises in Manifest V3, and the background's tests
 // stand in for exactly this much.
 
 export interface Tab {
@@ -62,7 +62,7 @@ export interface ExtensionApi {
     get(tabId: number): Promise<Tab>;
     query(query: { active: boolean; currentWindow: boolean }): Promise<Tab[]>;
     create(properties: { url: string }): Promise<Tab>;
-    captureVisibleTab(windowId: number, options: { format: "png" }): Promise<string>;
+    captureVisibleTab?(windowId: number, options: { format: "png" }): Promise<string>;
   };
   scripting: {
     executeScript(injection: InjectionTarget): Promise<Array<{ result?: unknown }>>;
@@ -72,6 +72,8 @@ export interface ExtensionApi {
   };
   permissions: {
     contains(permissions: { origins: string[] }): Promise<boolean>;
+    /** Asks for access, or answers true straight away when it is already
+     *  given. Only works directly in a click. */
     request(permissions: { origins: string[] }): Promise<boolean>;
     remove(permissions: { origins: string[] }): Promise<boolean>;
   };
@@ -82,7 +84,7 @@ export interface ExtensionApi {
   };
 }
 
-/** Firefox's `browser`, or Chrome's `chrome`. */
+/** Firefox and Safari's `browser`, or Chrome's `chrome`. */
 export function browserApi(): ExtensionApi {
   const scope = globalThis as unknown as { browser?: ExtensionApi; chrome?: ExtensionApi };
   const api = scope.browser ?? scope.chrome;
