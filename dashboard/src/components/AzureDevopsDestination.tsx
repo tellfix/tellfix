@@ -544,7 +544,7 @@ function KindFields({
               disabled={busy}
               aria-pressed={iteration === kind}
               onClick={() => set({ iteration: kind })}
-              className={`flex-1 px-2 py-1.5 ${
+              className={`flex-1 px-2 py-1.5 focus-ring focus-ring-inset ${
                 iteration === kind ? "bg-interactive-hover text-emphasis" : "text-muted hover:text-emphasis"
               }`}
             >

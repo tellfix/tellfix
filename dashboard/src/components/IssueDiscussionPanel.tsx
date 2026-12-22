@@ -211,7 +211,7 @@ export function IssueDiscussionPanel({
             aria-selected={effectiveTab === "discussion"}
             onClick={() => setManualTab("discussion")}
             className={cn(
-              "border-b-2 px-2.5 py-1.5 text-sm",
+              "rounded-sm border-b-2 px-2.5 py-1.5 text-sm focus-ring",
               effectiveTab === "discussion"
                 ? "border-current text-emphasis"
                 : "border-transparent text-muted hover:text-emphasis",
@@ -226,7 +226,7 @@ export function IssueDiscussionPanel({
           aria-selected={effectiveTab === "activity"}
           onClick={() => setManualTab("activity")}
           className={cn(
-            "border-b-2 px-2.5 py-1.5 text-sm",
+            "rounded-sm border-b-2 px-2.5 py-1.5 text-sm focus-ring",
             effectiveTab === "activity"
               ? "border-current text-emphasis"
               : "border-transparent text-muted hover:text-emphasis",
@@ -276,7 +276,7 @@ export function IssueDiscussionPanel({
                           disabled={busy}
                           onClick={() => void toggleResolve(root)}
                           aria-label={resolved ? "Reopen thread" : "Resolve thread"}
-                          className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted hover:bg-interactive-hover hover:text-emphasis disabled:opacity-50"
+                          className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted focus-ring hover:bg-interactive-hover hover:text-emphasis disabled:opacity-50"
                         >
                           {resolved ? (
                             <>
@@ -299,7 +299,7 @@ export function IssueDiscussionPanel({
                               setEditBody(root.body);
                             }}
                             aria-label="Edit comment"
-                            className="rounded-md p-1 text-muted hover:bg-interactive-hover hover:text-emphasis disabled:opacity-50"
+                            className="rounded-md p-1 text-muted focus-ring hover:bg-interactive-hover hover:text-emphasis disabled:opacity-50"
                           >
                             <Pencil className="size-3" />
                           </button>
@@ -310,7 +310,7 @@ export function IssueDiscussionPanel({
                             disabled={busy}
                             onClick={() => void removeComment(root)}
                             aria-label="Delete thread"
-                            className="rounded-md p-1 text-muted hover:bg-interactive-hover hover:text-error disabled:opacity-50"
+                            className="rounded-md p-1 text-muted focus-ring hover:bg-interactive-hover hover:text-error disabled:opacity-50"
                           >
                             <Trash2 className="size-3" />
                           </button>
@@ -367,7 +367,7 @@ export function IssueDiscussionPanel({
                                         setEditBody(reply.body);
                                       }}
                                       aria-label="Edit reply"
-                                      className="rounded-md p-1 text-muted hover:bg-interactive-hover hover:text-emphasis"
+                                      className="rounded-md p-1 text-muted focus-ring hover:bg-interactive-hover hover:text-emphasis"
                                     >
                                       <Pencil className="size-3" />
                                     </button>
@@ -378,7 +378,7 @@ export function IssueDiscussionPanel({
                                       disabled={busy}
                                       onClick={() => void removeComment(reply)}
                                       aria-label="Delete reply"
-                                      className="rounded-md p-1 text-muted hover:bg-interactive-hover hover:text-error"
+                                      className="rounded-md p-1 text-muted focus-ring hover:bg-interactive-hover hover:text-error"
                                     >
                                       <Trash2 className="size-3" />
                                     </button>
@@ -434,7 +434,7 @@ export function IssueDiscussionPanel({
                         type="submit"
                         disabled={busy || !(replyDrafts[root.id] ?? "").trim()}
                         aria-label="Send reply"
-                        className="grid size-7 shrink-0 place-items-center rounded-md border border-interactive text-muted hover:bg-interactive-hover hover:text-emphasis disabled:opacity-40"
+                        className="grid size-7 shrink-0 place-items-center rounded-md border border-interactive text-muted focus-ring hover:bg-interactive-hover hover:text-emphasis disabled:opacity-40"
                       >
                         <Send className="size-3" />
                       </button>
@@ -510,7 +510,7 @@ export function IssueDiscussionPanel({
                     <button
                       type="button"
                       onClick={() => insertMention(m)}
-                      className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-xs text-emphasis hover:bg-interactive-hover"
+                      className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-xs text-emphasis focus-ring hover:bg-interactive-hover"
                     >
                       <span className="truncate font-bold">{m.name ?? m.email}</span>
                       <span className="truncate text-muted">{m.email}</span>

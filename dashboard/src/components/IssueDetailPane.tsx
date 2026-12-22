@@ -103,7 +103,7 @@ function Shot({ label, url, onZoom }: { label: string; url: string; onZoom: (u: 
       type="button"
       onClick={() => onZoom(url)}
       aria-label={`Enlarge ${label.toLowerCase()}`}
-      className="group relative block w-full overflow-hidden rounded-xl"
+      className="group relative block w-full overflow-hidden rounded-xl focus-ring focus-ring-inset"
     >
       <img src={url} alt={label} className="w-full cursor-zoom-in group-hover:opacity-95" />
       <span className="pointer-events-none absolute right-3 top-3 flex items-center gap-1 rounded-md bg-elevated px-2 py-1 text-xs text-emphasis opacity-0 group-hover:opacity-100">
@@ -214,7 +214,7 @@ function Step({
   const box = "grid size-6 place-items-center rounded-md [&_svg]:size-4";
   if (!item) {
     return (
-      <button type="button" disabled aria-label={label} className={`${box} opacity-40`}>
+      <button type="button" disabled aria-label={label} className={`${box} focus-ring opacity-40`}>
         {children}
       </button>
     );
@@ -226,7 +226,7 @@ function Step({
         state={{ queue }}
         aria-label={label}
         aria-keyshortcuts={formatAriaKeyShortcuts(shortcut, shortcutMode)}
-        className={`${box} hover:bg-interactive-hover hover:text-emphasis`}
+        className={`${box} focus-ring hover:bg-interactive-hover hover:text-emphasis`}
       >
         {children}
       </Link>
@@ -1054,7 +1054,7 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
                 type="button"
                 disabled={triage.busy}
                 onClick={() => void unmergeCurrent()}
-                className="shrink-0 text-xs text-muted hover:text-emphasis disabled:opacity-50"
+                className="shrink-0 rounded-sm text-xs text-muted focus-ring hover:text-emphasis disabled:opacity-50"
               >
                 Unmerge
               </button>

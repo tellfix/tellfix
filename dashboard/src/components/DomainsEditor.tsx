@@ -125,7 +125,7 @@ export function DomainsEditor({
                 <button
                   type="submit"
                   disabled={saving || !input.trim()}
-                  className="flex h-8 items-center gap-1.5 rounded-md border border-default px-3 text-sm text-default enabled:hover:bg-interactive-hover enabled:hover:text-emphasis disabled:opacity-50"
+                  className="flex h-8 items-center gap-1.5 rounded-md border border-default px-3 text-sm text-default focus-ring enabled:hover:bg-interactive-hover enabled:hover:text-emphasis disabled:opacity-50"
                 >
                   <Plus className="h-3.5 w-3.5" /> Add
                 </button>

@@ -95,9 +95,62 @@ const RULES: Array<{ rule: string; pattern: RegExp; only?: (name: string) => boo
   },
 ];
 
+const FOCUS_RING_UTILITY = /\b(?:focus-ring|focus-ring-inset|forced-focus-ring|focus-ring-none)\b/;
+
+function stripComments(source: string): string {
+  return source.replace(/\/\*[\s\S]*?\*\/|(?<![:\\])\/\/[^\n]*/g, (m) => m.replace(/[^\n]/g, " "));
+}
+
+function readOpeningTag(text: string, start: number): string {
+  let brace = 0;
+  let quote: string | null = null;
+  for (let i = start; i < text.length; i++) {
+    const ch = text[i];
+    if (quote) {
+      if (ch === "\\" && quote !== "`") i++;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") quote = ch;
+    else if (ch === "{") brace++;
+    else if (ch === "}") brace--;
+    else if (ch === ">" && brace === 0) return text.slice(start, i + 1);
+  }
+  return text.slice(start);
+}
+
+function lineNumber(text: string, index: number): number {
+  let line = 1;
+  for (let i = 0; i < index; i++) if (text[i] === "\n") line++;
+  return line;
+}
+
+function missingButtonFocusRings(): string[] {
+  return FILES.filter((f) => f.name.endsWith(".tsx")).flatMap(({ name, text }) => {
+    const cleaned = stripComments(text);
+    const out: string[] = [];
+    for (const m of cleaned.matchAll(/<button(?:\s|>)/g)) {
+      const tag = readOpeningTag(cleaned, m.index);
+      if (FOCUS_RING_UTILITY.test(tag)) continue;
+      out.push(`${name}:${lineNumber(cleaned, m.index)}: <button> without focus-ring`);
+    }
+    return out;
+  });
+}
+
 describe("design rules", () => {
   it.each(RULES)("$rule", ({ pattern, only }) => {
     expect(offences(pattern, only)).toEqual([]);
+  });
+
+  it("every native <button> carries a focus-ring utility", () => {
+    expect(missingButtonFocusRings()).toEqual([]);
+  });
+
+  it("SelectPrimitive.Trigger carries focus-ring", () => {
+    const select = FILES.find((f) => f.name === "components/ui/select.tsx")?.text ?? "";
+    const trigger = select.match(/<SelectPrimitive\.Trigger[\s\S]*?>/)?.[0] ?? "";
+    expect(trigger).toMatch(/\bfocus-ring\b/);
   });
 
   it("finds the source it checks", () => {

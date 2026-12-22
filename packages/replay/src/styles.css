@@ -28,8 +28,28 @@
 }
 
 .bb-replay:focus-visible {
-  outline: 2px solid var(--bb-replay-muted);
+  outline: 2px solid var(--bb-replay-focus, var(--bb-replay-muted));
   outline-offset: -2px;
+}
+
+.bb-replay__btn:focus-visible,
+.bb-replay__text-btn:focus-visible,
+.bb-replay__range:focus-visible,
+.bb-replay__marker:focus-visible,
+.bb-replay__retry:focus-visible {
+  outline: 2px solid var(--bb-replay-focus, var(--bb-replay-muted));
+  outline-offset: 2px;
+}
+
+@media (forced-colors: active) {
+  .bb-replay:focus-visible,
+  .bb-replay__btn:focus-visible,
+  .bb-replay__text-btn:focus-visible,
+  .bb-replay__range:focus-visible,
+  .bb-replay__marker:focus-visible,
+  .bb-replay__retry:focus-visible {
+    outline-color: Highlight;
+  }
 }
 
 /* Kept mounted under an error, so the next recording has a frame to load into. */

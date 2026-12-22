@@ -143,7 +143,7 @@ export function IssuePropertiesCard({
                     disabled={busy}
                     onClick={() => toggleTag(tag.id)}
                     aria-label={`Remove tag ${tag.name}`}
-                    className="rounded-sm text-muted hover:text-emphasis disabled:opacity-50"
+                    className="rounded-sm text-muted focus-ring hover:text-emphasis disabled:opacity-50"
                   >
                     <X className="size-3" />
                   </button>
@@ -158,7 +158,7 @@ export function IssuePropertiesCard({
                   setTimeout(() => inputRef.current?.focus(), 0);
                 }}
                 aria-expanded={popoverOpen}
-                className="inline-flex h-7 items-center gap-1 rounded-md border border-interactive px-2 text-xs text-muted hover:bg-interactive-hover hover:text-emphasis disabled:opacity-50"
+                className="inline-flex h-7 items-center gap-1 rounded-md border border-interactive px-2 text-xs text-muted focus-ring hover:bg-interactive-hover hover:text-emphasis disabled:opacity-50"
               >
                 <Plus className="size-3" aria-hidden />
                 {attached.length === 0 ? "Add tags" : "Add"}
@@ -200,7 +200,7 @@ export function IssuePropertiesCard({
                           disabled={busy}
                           onClick={() => toggleTag(tag.id)}
                           className={cn(
-                            "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-interactive-hover",
+                            "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs focus-ring hover:bg-interactive-hover",
                             active ? "text-emphasis" : "text-default",
                           )}
                         >
@@ -221,7 +221,7 @@ export function IssuePropertiesCard({
                     type="button"
                     disabled={creating || busy}
                     onClick={() => void createAndAttach()}
-                    className="mt-1.5 flex w-full items-center gap-1.5 rounded-md bg-elevated px-2 py-1.5 text-left text-xs text-emphasis hover:bg-interactive-hover disabled:opacity-50"
+                    className="mt-1.5 flex w-full items-center gap-1.5 rounded-md bg-elevated px-2 py-1.5 text-left text-xs text-emphasis focus-ring hover:bg-interactive-hover disabled:opacity-50"
                   >
                     <Plus className="size-3.5 shrink-0" aria-hidden />
                     {creating ? "Creating…" : `Create "${search.trim()}"`}
@@ -241,7 +241,7 @@ export function IssuePropertiesCard({
                   <button
                     type="button"
                     onClick={() => setPopoverOpen(false)}
-                    className="text-xs text-muted hover:text-emphasis"
+                    className="rounded-sm text-xs text-muted focus-ring hover:text-emphasis"
                   >
                     Done
                   </button>

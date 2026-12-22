@@ -222,7 +222,7 @@ function ChannelSettings({
         <span className="text-default">/invite @Tellfix</span> in the channel), then{" "}
         <button
           type="button"
-          className="text-emphasis underline underline-offset-4 disabled:opacity-50"
+          className="rounded-sm text-emphasis underline underline-offset-4 focus-ring disabled:opacity-50"
           disabled={busy}
           onClick={() => setRefresh((n) => n + 1)}
         >

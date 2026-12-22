@@ -61,4 +61,39 @@ describe("replay styles", () => {
     );
     expect(coloured.filter(({ line }) => !line.includes("error"))).toEqual([]);
   });
+
+  it("give the player and every interactive control a :focus-visible outline and forced-colors Highlight", () => {
+    const controls = [
+      ".bb-replay",
+      ".bb-replay__btn",
+      ".bb-replay__text-btn",
+      ".bb-replay__range",
+      ".bb-replay__marker",
+      ".bb-replay__retry",
+    ];
+    const focusRuleBlocks = [...css.matchAll(/([^{}@]+)\{([^{}]+)\}/g)]
+      .filter(([, , body]) => /\boutline:\s*[^;]*(?:solid|auto)/i.test(body ?? ""))
+      .map(([, selector]) => selector ?? "");
+    const forcedBlocks = [...css.matchAll(/@media\s*\(forced-colors:\s*active\)\s*\{([\s\S]*?)\n\}/g)].map(
+      (m) => m[1] ?? "",
+    );
+    const forcedHighlightSelectors = forcedBlocks.flatMap((block) =>
+      [...block.matchAll(/([^{}]+)\{([^{}]+)\}/g)]
+        .filter(([, , body]) => /\boutline(?:-color)?:\s*[^;]*Highlight\b/.test(body ?? ""))
+        .map(([, selector]) => selector ?? ""),
+    );
+
+    for (const control of controls) {
+      const escaped = control.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const selectorPattern = new RegExp(`(?:^|[,\\s])${escaped}:focus-visible(?=[,\\s]|$)`);
+      expect(
+        focusRuleBlocks.some((sel) => selectorPattern.test(sel)),
+        `${control}:focus-visible outline rule`,
+      ).toBe(true);
+      expect(
+        forcedHighlightSelectors.some((sel) => selectorPattern.test(sel)),
+        `${control}:focus-visible forced-colors Highlight rule`,
+      ).toBe(true);
+    }
+  });
 });

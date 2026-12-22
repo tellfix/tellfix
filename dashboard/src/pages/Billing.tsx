@@ -591,7 +591,7 @@ export function Billing() {
                   }}
                   onClick={() => dispatch({ type: "period", period: p.value })}
                   className={cn(
-                    "rounded-md px-5 py-1.5 text-sm",
+                    "rounded-md px-5 py-1.5 text-sm focus-ring",
                     period === p.value ? "bg-brand text-on-brand" : "text-muted hover:text-emphasis",
                   )}
                 >

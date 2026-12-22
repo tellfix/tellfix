@@ -24,8 +24,12 @@ function MyComposer({ screenshotUrl, capturePending, onSubmit, onCancel }: Compo
       <strong>Our own composer</strong>
       {capturePending ? <p>Baking your marks…</p> : screenshotUrl && <img src={screenshotUrl} alt="" />}
       <textarea value={text} onChange={(e) => setText(e.target.value)} placeholder="What broke?" />
-      <button onClick={() => onSubmit(text, null)}>Send it</button>
-      <button onClick={onCancel}>Never mind</button>
+      <button className="focus-ring" onClick={() => onSubmit(text, null)}>
+        Send it
+      </button>
+      <button className="focus-ring" onClick={onCancel}>
+        Never mind
+      </button>
     </div>
   );
 }
@@ -63,7 +67,10 @@ function DraftPanel({ draft, host, onClose }: { draft: Draft; host: ShadowHost; 
         <>
           {state.screenshotPending && <p>Baking…</p>}
           {state.screenshotUrl && <img className="result" src={state.screenshotUrl} alt="baked" />}
-          <button className="host" onClick={() => void draft.submit({ text: "from the markup brick" }).then(onClose)}>
+          <button
+            className="host focus-ring"
+            onClick={() => void draft.submit({ text: "from the markup brick" }).then(onClose)}
+          >
             Submit the draft
           </button>
         </>
@@ -105,19 +112,19 @@ function Page({ sent }: { sent: Report[] }) {
   return (
     <>
       <div className="card">
-        <button className="host" onClick={open}>
+        <button className="host focus-ring" onClick={open}>
           Open the widget
         </button>
-        <button className="host" onClick={() => start("screenshot")}>
+        <button className="host focus-ring" onClick={() => start("screenshot")}>
           Screenshot (custom composer)
         </button>
-        <button className="host" onClick={() => setMode("draft")}>
+        <button className="host focus-ring" onClick={() => setMode("draft")}>
           Markup brick over a draft
         </button>
-        <button className="host" onClick={() => setMode("image")}>
+        <button className="host focus-ring" onClick={() => setMode("image")}>
           Markup over an image
         </button>
-        <button className="host" onClick={() => document.body.classList.toggle("purple")}>
+        <button className="host focus-ring" onClick={() => document.body.classList.toggle("purple")}>
           Toggle purple brand
         </button>
       </div>

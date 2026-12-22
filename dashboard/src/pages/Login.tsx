@@ -249,7 +249,7 @@ export function Login() {
               <button
                 type="button"
                 onClick={changeEmail}
-                className="mt-2 block text-xs text-emphasis underline underline-offset-4"
+                className="mt-2 block rounded-sm text-xs text-emphasis underline underline-offset-4 focus-ring"
               >
                 Use a different email
               </button>
@@ -355,10 +355,10 @@ function CodeForm({ email, alsoLink, callbackUrl, onResend, onChangeEmail }: Cod
         {submitting ? "Signing in…" : "Sign in"}
       </Button>
       <div className="mt-3 flex justify-between text-xs text-emphasis">
-        <button type="button" onClick={onResend} className="underline underline-offset-4">
+        <button type="button" onClick={onResend} className="rounded-sm underline underline-offset-4 focus-ring">
           Send a new code
         </button>
-        <button type="button" onClick={onChangeEmail} className="underline underline-offset-4">
+        <button type="button" onClick={onChangeEmail} className="rounded-sm underline underline-offset-4 focus-ring">
           Use a different email
         </button>
       </div>
