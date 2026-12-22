@@ -1,10 +1,14 @@
 import { eq, sql } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/postgres-js";
+import postgres from "postgres";
 import { describe, expect, it } from "vitest";
 
 import { getDb } from "../src/db/client.ts";
+import * as schema from "../src/db/schema/index.ts";
 import { issues } from "../src/db/schema/index.ts";
 import { getStore } from "../src/store/index.ts";
-import { TEST_STORE } from "./env.ts";
+import { createPostgresStore } from "../src/store/postgres.ts";
+import { TEST_STORE, workerDatabaseUrl } from "./env.ts";
 import { makeIssue, makeProject, makeUser } from "./helpers.ts";
 
 // Postgres-only behaviour; the shared suite covers the store itself.
@@ -108,4 +112,111 @@ describe.skipIf(TEST_STORE !== "postgres")("Postgres store", () => {
       }
     });
   });
+
+  it("runs a constant number of queries for bulk tag replacement and removal across 100 issues and 50 tags", async () => {
+    const user = await makeUser("bulk-tags@pg.test");
+    const project = await makeProject(user.id);
+    const issueIds: string[] = [];
+    for (let i = 0; i < 100; i++) {
+      issueIds.push((await makeIssue(project.id)).id);
+    }
+    const tagIds: string[] = [];
+    for (let i = 0; i < 50; i++) {
+      const tag = await getStore().collaboration.createTag({
+        projectId: project.id,
+        name: `Tag ${String(i).padStart(2, "0")}`,
+        slug: `tag-${i}`,
+        description: null,
+      });
+      tagIds.push(tag.id);
+    }
+
+    let queries: string[] = [];
+    const client = postgres(workerDatabaseUrl());
+    const countedDb = drizzle(client, {
+      schema,
+      logger: {
+        logQuery(query) {
+          queries.push(query);
+        },
+      },
+    });
+    const store = createPostgresStore(countedDb);
+
+    try {
+      // 1. Bulk tagIds replacement across 100 issues x 50 tags
+      queries = [];
+      await store.collaboration.bulkSetIssueTags(issueIds, tagIds, user.id);
+      expect(queries.length).toBeLessThanOrEqual(6);
+
+      // 2. Repeating the exact same tagIds skips writes (the lock and the reads)
+      queries = [];
+      await store.collaboration.bulkSetIssueTags(issueIds, tagIds, user.id);
+      expect(queries.length).toBeLessThanOrEqual(3);
+
+      // 3. Bulk removal of 50 tags across 100 issues (was 5,002 statements)
+      queries = [];
+      await store.collaboration.bulkUpdateIssueTags(issueIds, { removeTagIds: tagIds }, user.id);
+      expect(queries.length).toBeLessThanOrEqual(6);
+
+      // Verify all tags were removed
+      const afterRemove = await store.collaboration.tagsForIssues(issueIds);
+      expect(afterRemove.size).toBe(0);
+
+      // 4. Bulk add + remove simultaneously across 100 issues x 50 tags
+      const firstHalf = tagIds.slice(0, 25);
+      const secondHalf = tagIds.slice(25);
+      await store.collaboration.bulkSetIssueTags(issueIds, firstHalf, user.id);
+      queries = [];
+      await store.collaboration.bulkUpdateIssueTags(
+        issueIds,
+        { addTagIds: secondHalf, removeTagIds: firstHalf },
+        user.id,
+      );
+      expect(queries.length).toBeLessThanOrEqual(6);
+
+      // 5. Bulk clear with [] across 100 issues
+      queries = [];
+      await store.collaboration.bulkSetIssueTags(issueIds, [], user.id);
+      expect(queries.length).toBeLessThanOrEqual(6);
+      expect((await store.collaboration.tagsForIssues(issueIds)).size).toBe(0);
+    } finally {
+      await client.end();
+    }
+  });
+
+  it("keeps bulk tag edits of the same issues apart, whatever order their ids come in", async () => {
+    const { collaboration } = getStore();
+    const user = await makeUser("tag-race@pg.test");
+    const project = await makeProject(user.id);
+    const ids: string[] = [];
+    for (let i = 0; i < 60; i++) ids.push((await makeIssue(project.id)).id);
+    const reversed = [...ids].reverse();
+    const tags: string[] = [];
+    for (const name of ["a", "b", "c", "d", "e", "f"]) {
+      tags.push((await collaboration.createTag({ projectId: project.id, name, slug: name, description: null })).id);
+    }
+    const [first, second] = [tags.slice(0, 3), tags.slice(3)];
+    const tagSets = async () => {
+      const byIssue = await collaboration.tagsForIssues(ids);
+      return new Set(ids.map((id) => (byIssue.get(id) ?? []).map((t) => t.name).join("")));
+    };
+
+    for (let round = 0; round < 8; round++) {
+      await collaboration.bulkSetIssueTags(ids, [], user.id);
+      await Promise.all([
+        collaboration.bulkSetIssueTags(ids, first, user.id),
+        collaboration.bulkSetIssueTags(reversed, second, user.id),
+      ]);
+      // One of the two replacements won, on every issue alike.
+      expect(["abc", "def"]).toContain([...(await tagSets())].join("|"));
+
+      await collaboration.bulkSetIssueTags(ids, [], user.id);
+      await Promise.all([
+        collaboration.bulkUpdateIssueTags(ids, { addTagIds: tags }, user.id),
+        collaboration.bulkUpdateIssueTags(reversed, { addTagIds: tags }, user.id),
+      ]);
+      expect([...(await tagSets())]).toEqual(["abcdef"]);
+    }
+  }, 20_000);
 });
