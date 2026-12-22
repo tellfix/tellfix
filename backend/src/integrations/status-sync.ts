@@ -37,7 +37,14 @@ export function isDone(status: IssueStatus): boolean {
 /** Where a tracker's item is, as far as sync cares. A done item can say how
  *  a report that isn't should close (GitHub's "not planned" is a won't-fix);
  *  without that, it is resolved. */
-export type TrackerSide = { done: false } | { done: true; patch?: IssueTriagePatch };
+export type TrackerSide =
+  | { done: false }
+  | {
+      done: true;
+      patch?: IssueTriagePatch;
+      /** When it was done (epoch ms), for a tool a scheduled check reads. */
+      at?: number;
+    };
 
 /** What the tracker's item being where it is asks of the report; null when
  *  the report is already on that side, which is also what keeps a change
@@ -268,6 +275,8 @@ export async function pullStatus(
   sync: StatusSync,
   event: ({ externalId: string; destinationId?: string } | { externalUrls: readonly string[] }) & {
     from: (conn: ConnectionRecord, destination: DestinationRecord) => boolean;
+    /** A scheduled check must not undo a newer report change or a sync opt-out. */
+    recheck?: { done: boolean; updatedAt: number };
   },
 ): Promise<IssueStatusMove | null> {
   const { store } = deps;
@@ -289,13 +298,30 @@ export async function pullStatus(
   if (!delivery || !destinationId) return null;
   const issue = await store.issues.get(delivery.issueId);
   if (!issue) return null;
+  const { recheck } = event;
+  if (recheck) {
+    if (isDone(issue.status) === recheck.done) return null;
+    if (issue.statusChangedAt && issue.statusChangedAt.getTime() >= recheck.updatedAt) return null;
+  }
   const targets = await store.integrations.deliveryTargets(issue.projectId, { includePaused: true });
   const target = syncing(sync.provider, targets, destinationId);
   if (!target || !event.from(target.connection, target.destination)) return null;
   const now = await sync.read(deps, target, delivery);
   if (!now) return null;
+  if (recheck) {
+    const latest = await store.integrations.deliveryTargets(issue.projectId, { includePaused: true });
+    const kept = syncing(sync.provider, latest, destinationId);
+    if (!kept || !event.from(kept.connection, kept.destination)) return null;
+  }
   // Read again: someone may have changed the report while the tool answered.
   const current = await store.issues.get(issue.id);
+  if (recheck) {
+    const changedAt = current?.statusChangedAt?.getTime();
+    if (changedAt !== issue.statusChangedAt?.getTime()) return null;
+    // `updatedAt` moves with any edit to the item, so an item done before the
+    // report was reopened stays put. A reopened item doesn't say when it was.
+    if (now.done && now.at !== undefined && changedAt !== undefined && changedAt >= now.at) return null;
+  }
   const patch = current && triageFor(current.status, now);
   if (!current || !patch) return null;
   const [moved] = await store.triage.apply([issue.id], patch, null);
