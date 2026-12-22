@@ -415,8 +415,7 @@ describe("project tags, assignment, and threaded discussions", () => {
       const publicRoot = (await publicRes.json()) as IssueComment;
       expect(publicRoot.visibility).toBe("public");
 
-      await new Promise((r) => setTimeout(r, 20));
-      expect(sendSpy).toHaveBeenCalledTimes(1);
+      await vi.waitFor(() => expect(sendSpy).toHaveBeenCalledTimes(1), { timeout: 4000 });
       const [sent] = sendSpy.mock.calls[0]!;
       expect(sent.to).toBe("pat@reporter.test");
       expect(sent.text).toContain("We deployed a fix — could you re-test?");
@@ -434,8 +433,7 @@ describe("project tags, assignment, and threaded discussions", () => {
       expect(inheritedReplyRes.status).toBe(201);
       const inheritedReply = (await inheritedReplyRes.json()) as IssueComment;
       expect(inheritedReply.visibility).toBe("public");
-      await new Promise((r) => setTimeout(r, 20));
-      expect(sendSpy).toHaveBeenCalledTimes(1);
+      await vi.waitFor(() => expect(sendSpy).toHaveBeenCalledTimes(1), { timeout: 4000 });
 
       // Reject internal reply attached to a public root comment.
       const mismatchInt = await jsonReq(`/api/issues/${issueId}/comments`, "POST", cookie, {

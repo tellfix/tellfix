@@ -544,8 +544,7 @@ describe("guest report share links", () => {
       expect(created.authorName).toBe("Pat Guest");
       expect(created.body).toBe("Safari 18 on macOS");
 
-      await new Promise((r) => setTimeout(r, 20));
-      expect(sendSpy).toHaveBeenCalledTimes(1);
+      await vi.waitFor(() => expect(sendSpy).toHaveBeenCalledTimes(1), { timeout: 4000 });
       expect(sendSpy.mock.calls[0]![0].to).toBe("alerts@acme.test");
       expect(sendSpy.mock.calls[0]![0].text).toContain("Safari 18 on macOS");
     } finally {
@@ -679,6 +678,8 @@ describe("guest report share links", () => {
       const other = await makeIssue(project.id);
       const second = guestFrom((await createShare(cookie, other.id, { allowGuestComments: true })).token);
       for (let i = 0; i < perReport.max; i++) expect((await second(`198.18.1.${i + 1}`)).status).toBe(201);
+      await vi.waitFor(() => expect(sendSpy).toHaveBeenCalledTimes(perProject.max), { timeout: 4000 });
+      // Time for one too many to show up.
       await new Promise((r) => setTimeout(r, 200));
       expect(sendSpy).toHaveBeenCalledTimes(perProject.max);
 
