@@ -158,7 +158,7 @@ function ensureApp(): void {
       // but preserve pendingAction so "Try again" replays the requested mode.
       appLoading = null;
       console.error("[tellfix] couldn't load widget UI", err);
-      if (pendingAction) {
+      if (pendingAction && state.shown) {
         setLoadStatus(state, {
           kind: "error",
           onRetry: () => ensureApp(),
@@ -409,6 +409,8 @@ function boot() {
     syncLauncher();
     // an open() or start() that waited on the answer
     if (show && pendingAction) ensureApp();
+    // One that was already loading opens nothing for this visitor.
+    if (!show) setLoadStatus(state, { kind: "idle" });
     if (show) askFixed();
   };
   void Promise.resolve()

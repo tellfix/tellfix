@@ -37,3 +37,23 @@ it("forgets a cached import when reset() is called so a retry starts fresh", asy
   await expect(ui.load()).resolves.toBe("second");
   expect(fetchUi).toHaveBeenCalledTimes(2);
 });
+
+it("gives up on a UI that never arrives, and takes it at once when it has by the next try", async () => {
+  vi.useFakeTimers();
+  try {
+    let arrive!: (ui: string) => void;
+    const chunk = new Promise<string>((resolve) => (arrive = resolve));
+    const ui = preloadable(() => chunk, 10_000);
+    // hovered, then clicked: one wait, not one after the other
+    ui.preload();
+    const opening = ui.load();
+    const failed = expect(opening).rejects.toThrow("Timed out");
+    await vi.advanceTimersByTimeAsync(10_000);
+    await failed;
+    arrive("ready");
+    await expect(ui.load()).resolves.toBe("ready");
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});

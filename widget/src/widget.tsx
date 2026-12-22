@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useContext, useEffect, useState, useSyncExternalStore } from "react";
+import { lazy, Suspense, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { canSessionRecord, captureShortcut, optInChoice, shortcutModePreference, takeOptInLink } from "@tellfix/core";
 import type { EmailCaptureMode, TriggerMode, WidgetTheme } from "@tellfix/shared";
@@ -15,6 +15,7 @@ import type { Position } from "./lib/position.ts";
 import { TELLFIX_HOST_ID } from "./lib/shadow-host.ts";
 import { SHORTCUTS_OFF, ShortcutModeContext } from "./lib/shortcut-mode.ts";
 import { useShadowHost } from "./lib/use-shadow-host.ts";
+import { returnFocus } from "./lib/vanilla-status.ts";
 import { widgetStore } from "./lib/widget-store.ts";
 import type { WidgetComponents } from "./slots.ts";
 import { useTellfixWidget } from "./use-tellfix-widget.ts";
@@ -23,10 +24,11 @@ import { useTellfixWidget } from "./use-tellfix-widget.ts";
 const ui = preloadable(() => import("./widget-ui.tsx"));
 let WidgetUi = lazy(ui.load);
 
+/** `lazy` keeps a failure for good, so the next attempt, or the next widget
+ *  to mount, needs one that hasn't failed. */
 function resetWidgetUi() {
   ui.reset();
   WidgetUi = lazy(ui.load);
-  return WidgetUi;
 }
 
 export interface TellfixWidgetProps {
@@ -138,6 +140,8 @@ export function TellfixWidget({
   const [wanted, setWanted] = useState(false);
   const [dismissed, setDismissed] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [failed, setFailed] = useState(false);
+  const [retried, setRetried] = useState(false);
   const [LazyWidgetUi, setLazyWidgetUi] = useState(() => WidgetUi);
   const [moved, setMoved] = useState<Position | null>(loadCorner);
   const movable = draggable && launcher;
@@ -176,18 +180,58 @@ export function TellfixWidget({
   // The notice is drawn by the UI, so a fixed report loads it too.
   if (!wanted && !dismissed && (isOpen || ownLauncher || notice)) setWanted(true);
 
-  const retryLoad = useCallback(() => {
-    setLazyWidgetUi(() => resetWidgetUi());
+  const loadFailed = useCallback(() => {
+    resetWidgetUi();
+    setFailed(true);
+  }, []);
+  const startOver = useCallback(() => {
+    setFailed(false);
+    setLazyWidgetUi(() => WidgetUi);
     setAttempt((n) => n + 1);
   }, []);
-
-  const dismissLoadError = useCallback(() => {
-    close();
+  const retryLoad = useCallback(() => {
+    setRetried(true);
+    startOver();
+  }, [startOver]);
+  // The error answers someone who opened the widget. Closed (dismissed, by
+  // the host, by opting out), or never opened (the UI was loading for a
+  // notice), it goes back to idle, and the next open tries again.
+  if (failed && !isOpen) {
     setDismissed(true);
     setWanted(false);
-    setLazyWidgetUi(() => resetWidgetUi());
-    setAttempt((n) => n + 1);
-  }, [close]);
+    startOver();
+  }
+
+  // Each of those steps draws the launcher anew. Someone on the keyboard
+  // stays on it, unless focus has moved on by then.
+  const container = host?.container;
+  const focused = useRef<Element | null>(null);
+  useEffect(() => {
+    if (!container) return;
+    const onFocusIn = (e: FocusEvent) => {
+      focused.current = e.target as Element;
+    };
+    const onFocusOut = (e: FocusEvent) => {
+      // Left by the user, or taken off the page by us? Known once it is done.
+      const el = e.target as Element;
+      queueMicrotask(() => {
+        if (focused.current === el && el.isConnected) focused.current = null;
+      });
+    };
+    container.addEventListener("focusin", onFocusIn);
+    container.addEventListener("focusout", onFocusOut);
+    return () => {
+      container.removeEventListener("focusin", onFocusIn);
+      container.removeEventListener("focusout", onFocusOut);
+    };
+  }, [container]);
+  useEffect(() => {
+    if (!container || !focused.current || focused.current.isConnected) return;
+    focused.current = null;
+    const at = document.activeElement;
+    if (at && at !== document.body) return;
+    returnFocus(container, null);
+  }, [container, wanted, failed, attempt]);
 
   // Before WidgetUi loads, Alt+Shift+F, S and R are heard here, so the first
   // press opens or starts the widget; once it is wanted, App's own listener
@@ -239,12 +283,14 @@ export function TellfixWidget({
       {launcher && !ownLauncher && (
         <Launcher position={corner} onClick={retryLoad} onMove={movable ? moveLauncher : undefined} />
       )}
-      <ErrorStatusPopover
-        position={corner}
-        aboveLauncher={launcher && !ownLauncher}
-        onRetry={retryLoad}
-        onDismiss={dismissLoadError}
-      />
+      {isOpen && (
+        <ErrorStatusPopover
+          position={corner}
+          aboveLauncher={launcher && !ownLauncher}
+          onRetry={retried ? undefined : retryLoad}
+          onDismiss={close}
+        />
+      )}
     </>
   );
 
@@ -255,7 +301,7 @@ export function TellfixWidget({
       {!wanted ? (
         idleLauncher
       ) : (
-        <WidgetErrorBoundary key={attempt} fallback={errorFallback}>
+        <WidgetErrorBoundary key={attempt} fallback={errorFallback} onError={loadFailed}>
           {/* a host's own launcher waits for the stylesheet, as it always has */}
           <Suspense fallback={loadingFallback}>
             <ShortcutModeContext value={shortcutMode}>

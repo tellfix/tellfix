@@ -9,6 +9,18 @@ export const LOADING_DELAY_MS = 150;
 export const LOADING_TEXT = "Opening...";
 export const ERROR_TEXT = "Couldn't load feedback widget.";
 
+/** For a page that has already tried again. Some browsers remember that a
+ *  module failed until the page is reloaded, so another try can't work. */
+export const RELOAD_TEXT = "Couldn't load feedback widget. Reload the page to try again.";
+
+/** Puts keyboard focus back once the error it was in is gone: on the launcher,
+ *  or without one on `before`, what had focus when the error came up. */
+export function returnFocus(root: Node, before: Element | null): void {
+  const launcher = (root as ParentNode).querySelector?.<HTMLElement>("[data-tellfix-launcher]");
+  const to = launcher ?? before;
+  if (to instanceof HTMLElement && to.isConnected) to.focus({ preventScroll: true });
+}
+
 export type LauncherStatus =
   | { kind: "idle" }
   | { kind: "loading" }
@@ -60,6 +72,7 @@ export function createVanillaStatusPopover({
   let popoverEl: HTMLDivElement | null = null;
   let ownStyleEl: HTMLStyleElement | null = null;
   let loadingTimer: ReturnType<typeof setTimeout> | null = null;
+  let focusedBefore: Element | null = null;
   let destroyed = false;
 
   const clearTimer = () => {
@@ -86,9 +99,11 @@ export function createVanillaStatusPopover({
   };
 
   const removePopover = () => {
+    const focused = !!popoverEl?.contains((container.getRootNode() as Document | ShadowRoot).activeElement ?? null);
     popoverEl?.remove();
     popoverEl = null;
     ownStyleEl?.remove();
+    if (focused) returnFocus(container, focusedBefore);
   };
 
   const renderLoading = () => {
@@ -141,10 +156,17 @@ export function createVanillaStatusPopover({
     dismissBtn.textContent = "Dismiss";
     dismissBtn.addEventListener("click", onDismiss);
 
+    card.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      onDismiss();
+    });
+
     actions.appendChild(retryBtn);
     actions.appendChild(dismissBtn);
     card.appendChild(actions);
 
+    focusedBefore = document.activeElement;
     popoverEl?.remove();
     popoverEl = card;
     container.appendChild(card);

@@ -48,6 +48,16 @@ describe("loadAppScript", () => {
     await expect(second).resolves.toBe(bundle);
   });
 
+  it("uses a script that arrived after its attempt timed out, without asking again", async () => {
+    vi.resetModules();
+    const { loadAppScript: load } = await import("./load-app.ts");
+    await expect(load("https://cdn.test/widget.js", 1)).rejects.toThrow("Timed out");
+    const bundle = { mount: () => undefined };
+    published[APP_GLOBAL] = bundle;
+    await expect(load("https://cdn.test/widget.js")).resolves.toBe(bundle);
+    expect(injected()).toHaveLength(0);
+  });
+
   it("forgets a failed load so the next open retries cleanly", async () => {
     vi.resetModules();
     const { loadAppScript: load } = await import("./load-app.ts");

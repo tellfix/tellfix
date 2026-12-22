@@ -1,6 +1,6 @@
-import { PureComponent, useEffect, useState, type ReactNode } from "react";
+import { PureComponent, useEffect, useRef, useState, type ReactNode } from "react";
 import type { Position } from "../lib/position.ts";
-import { ERROR_TEXT, LOADING_DELAY_MS, LOADING_TEXT } from "../lib/vanilla-status.ts";
+import { ERROR_TEXT, LOADING_DELAY_MS, LOADING_TEXT, RELOAD_TEXT, returnFocus } from "../lib/vanilla-status.ts";
 
 // Corner status popovers and error boundary for `<TellfixWidget />` while
 // `./widget-ui.tsx` (and the full Tailwind stylesheet) is loading or failed.
@@ -37,13 +37,40 @@ export function LoadingStatusPopover({ position, aboveLauncher }: LoadingStatusP
 export interface ErrorStatusPopoverProps {
   position: Position;
   aboveLauncher: boolean;
-  onRetry: () => void;
+  /** Left out once trying again has failed too: a reload is what's left. */
+  onRetry?: () => void;
   onDismiss: () => void;
 }
 
 export function ErrorStatusPopover({ position, aboveLauncher, onRetry, onDismiss }: ErrorStatusPopoverProps) {
+  const ref = useRef<HTMLDivElement>(null);
+  const focused = useRef(false);
+
+  useEffect(() => {
+    const root = ref.current?.getRootNode();
+    const before = document.activeElement;
+    return () => {
+      if (root && focused.current) returnFocus(root, before);
+    };
+  }, []);
+
   return (
-    <div data-tellfix-status="error" data-position={position} data-above-launcher={aboveLauncher ? "true" : undefined}>
+    <div
+      ref={ref}
+      data-tellfix-status="error"
+      data-position={position}
+      data-above-launcher={aboveLauncher ? "true" : undefined}
+      onFocus={() => (focused.current = true)}
+      onBlur={(e) => {
+        // Removing the focused button may blur it with nothing focused next.
+        if (e.relatedTarget) focused.current = false;
+      }}
+      onKeyDown={(e) => {
+        if (e.key !== "Escape") return;
+        e.stopPropagation();
+        onDismiss();
+      }}
+    >
       <p role="alert" aria-live="assertive" data-tellfix-status-error="">
         <svg
           xmlns="http://www.w3.org/2000/svg"
@@ -60,12 +87,14 @@ export function ErrorStatusPopover({ position, aboveLauncher, onRetry, onDismiss
           <path d="M18 6 6 18" />
           <path d="m6 6 12 12" />
         </svg>
-        <span>{ERROR_TEXT}</span>
+        <span>{onRetry ? ERROR_TEXT : RELOAD_TEXT}</span>
       </p>
       <div data-tellfix-status-actions="">
-        <button type="button" data-tellfix-action="retry" onClick={onRetry}>
-          Try again
-        </button>
+        {onRetry && (
+          <button type="button" data-tellfix-action="retry" onClick={onRetry}>
+            Try again
+          </button>
+        )}
         <button type="button" data-tellfix-action="dismiss" onClick={onDismiss}>
           Dismiss
         </button>
@@ -75,6 +104,7 @@ export function ErrorStatusPopover({ position, aboveLauncher, onRetry, onDismiss
 }
 
 interface WidgetErrorBoundaryProps {
+  onError: () => void;
   fallback: ReactNode;
   children: ReactNode;
 }
@@ -95,6 +125,7 @@ export class WidgetErrorBoundary extends PureComponent<WidgetErrorBoundaryProps,
 
   override componentDidCatch(error: unknown): void {
     console.error("[tellfix] couldn't load widget UI", error);
+    this.props.onError();
   }
 
   override render(): ReactNode {

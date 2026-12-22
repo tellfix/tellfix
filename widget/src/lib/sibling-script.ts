@@ -51,7 +51,12 @@ export const SIBLING_LOAD_TIMEOUT_MS = 10_000;
 export function createSiblingLoader<T>(file: string, globalKey: string) {
   let loading: Promise<T> | null = null;
 
+  const published = () => (window as unknown as Record<string, T | undefined>)[globalKey];
+
   return function load(src = ownScriptSrc, timeoutMs = SIBLING_LOAD_TIMEOUT_MS, nonce = ownNonce): Promise<T> {
+    // Here already: it arrived after an earlier attempt gave up on it.
+    const late = loading ? undefined : published();
+    if (late) loading = Promise.resolve(late);
     loading ??= new Promise<T>((resolve, reject) => {
       const script = document.createElement("script");
       const fail = (err: Error) => {
@@ -67,7 +72,7 @@ export function createSiblingLoader<T>(file: string, globalKey: string) {
       if (nonce) script.nonce = nonce;
       script.onload = () => {
         clearTimeout(timer);
-        const value = (window as unknown as Record<string, T | undefined>)[globalKey];
+        const value = published();
         if (value) resolve(value);
         else fail(new Error(`${file} loaded but published nothing`));
       };
