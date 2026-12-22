@@ -610,6 +610,81 @@ describe("captureViewport and bakeMarks", () => {
     expect(shot.size).toBe(window.innerWidth * 2);
   });
 
+  describe("with images still loading", () => {
+    const pendingImage = () => {
+      const img = document.createElement("img");
+      Object.defineProperty(img, "complete", { value: false, configurable: true });
+      document.body.append(img);
+      return img;
+    };
+    /** Reports `shown` as on screen, and any other image as not. */
+    const showOnly = (...shown: Element[]) =>
+      vi.stubGlobal(
+        "IntersectionObserver",
+        class {
+          private readonly targets: Element[] = [];
+          private readonly done: (entries: unknown[]) => void;
+          constructor(done: (entries: unknown[]) => void) {
+            this.done = done;
+          }
+          observe(target: Element) {
+            if (this.targets.push(target) > 1) return;
+            queueMicrotask(() =>
+              this.done(this.targets.map((t) => ({ target: t, isIntersecting: shown.includes(t) }))),
+            );
+          }
+          disconnect() {}
+        },
+      );
+    const contextLoader = () => {
+      const { loader, domToCanvas } = fakeLoader();
+      const createContext = vi.fn(async (node: Node, opts: object) => ({ node, ...opts }));
+      const draw = vi.fn(async (context: { node: Node; timeout: number }) =>
+        domToCanvas(context.node, context as never),
+      );
+      loader.rasteriser = async () => ({ domToCanvas: draw as never, createContext: createContext as never });
+      return { loader, createContext, draw };
+    };
+
+    afterEach(() => {
+      document.body.innerHTML = "";
+    });
+
+    it("does not wait for one that is not on screen", async () => {
+      pendingImage();
+      showOnly();
+      const { loader, createContext, draw } = contextLoader();
+      await captureViewport({ loader });
+      // The library's own wait, for every image on the page, is cut short, and
+      // what it fetches to draw the shot still gets the whole timeout.
+      expect(createContext).toHaveBeenCalledWith(
+        document.documentElement,
+        expect.objectContaining({ timeout: 1, autoDestruct: true }),
+      );
+      expect(draw).toHaveBeenCalledWith(expect.objectContaining({ timeout: 6000 }));
+    });
+
+    it.each(["load", "error"])("waits for one on screen until its %s event", async (event) => {
+      pendingImage();
+      const img = pendingImage();
+      showOnly(img);
+      const { loader, createContext } = contextLoader();
+      const shot = captureViewport({ loader });
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      expect(createContext).not.toHaveBeenCalled();
+      img.dispatchEvent(new Event(event));
+      await shot;
+      expect(createContext).toHaveBeenCalledOnce();
+    });
+
+    it("gives up on one on screen after the asset timeout", async () => {
+      showOnly(pendingImage());
+      const { loader, createContext } = contextLoader();
+      await captureViewport({ loader, assetTimeoutMs: 30 });
+      expect(createContext).toHaveBeenCalledOnce();
+    });
+  });
+
   it("scales from viewport area rather than full document area and sets SVG viewBox to scroll offset", async () => {
     const origScrollX = window.scrollX;
     const origScrollY = window.scrollY;
