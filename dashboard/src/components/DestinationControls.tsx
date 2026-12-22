@@ -3,6 +3,7 @@ import { ExternalLink } from "lucide-react";
 import type { IntegrationConnection } from "@tellfix/shared";
 
 import type { DestinationAction } from "../lib/use-destination-action";
+import { cn } from "../lib/utils";
 import { Button } from "./ui/button";
 import { Select } from "./ui/select";
 
@@ -256,13 +257,14 @@ export function DestinationHeading({ children }: { children: ReactNode }) {
 /** Shared action row, stop confirmation, error display, and test report link for destination settings forms. */
 export function DestinationSettingsFooter({
   leading,
+  flush = false,
   saved,
   ready,
   busy,
   pending,
   createLabel,
   busyLabel = "Saving…",
-  stopDisabled,
+  stopDisabled = false,
   onTest,
   confirmingStop,
   stopMessage,
@@ -278,6 +280,8 @@ export function DestinationSettingsFooter({
   testLinkSuffix = ". It's safe to close.",
 }: {
   leading?: ReactNode;
+  /** For a form whose rows are already spaced apart: adds no space of its own. */
+  flush?: boolean;
   saved: boolean;
   ready: boolean;
   busy: boolean;
@@ -305,7 +309,7 @@ export function DestinationSettingsFooter({
     <>
       {saved && (
         <>
-          <StopSending disabled={stopDisabled ?? busy} onStop={onRequestStop} />
+          <StopSending disabled={busy || stopDisabled} onStop={onRequestStop} />
           <SendTest disabled={busy} pending={pending === "test"} onTest={onTest} />
         </>
       )}
@@ -318,15 +322,15 @@ export function DestinationSettingsFooter({
   return (
     <>
       {leading ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-3">
+        <div className={cn("flex flex-wrap items-center justify-between gap-2", !flush && "pt-3")}>
           {leading}
           <div className="flex items-center gap-2">{actions}</div>
         </div>
       ) : (
-        <div className="flex flex-wrap items-center justify-end gap-2 pt-3">{actions}</div>
+        <div className={cn("flex flex-wrap items-center justify-end gap-2", !flush && "pt-3")}>{actions}</div>
       )}
       {confirmingStop && saved && (
-        <div className="pt-2">
+        <div className={flush ? undefined : "pt-2"}>
           <InlineConfirm
             message={stopMessage}
             confirmLabel="Stop sending"

@@ -291,6 +291,7 @@ describe("DestinationControls primitives", () => {
 
     const row = host.firstElementChild;
     expect(row?.className).toContain("justify-between");
+    expect(row?.className).toContain("pt-3");
     expect(host.querySelector('[data-testid="leading-toggle"]')?.textContent).toBe("Send every new report");
 
     const buttons = [...host.querySelectorAll("button")];
@@ -306,6 +307,7 @@ describe("DestinationControls primitives", () => {
 
     const busyWithoutPending = render(
       createElement(DestinationSettingsFooter, {
+        flush: true,
         saved: true,
         ready: true,
         busy: true,
@@ -323,6 +325,7 @@ describe("DestinationControls primitives", () => {
         testLinkText: "",
       }),
     );
+    expect(busyWithoutPending.innerHTML).not.toMatch(/\bpt-[23]\b/);
     expect(busyWithoutPending.querySelector('button[type="submit"]')?.textContent).toBe("Working…");
     expect(busyWithoutPending.querySelector('[role="alert"] button')?.textContent).toBe("Stopping…");
   });

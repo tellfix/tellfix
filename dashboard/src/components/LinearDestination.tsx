@@ -302,6 +302,7 @@ function TeamSettings({
       ) : null}
 
       <DestinationSettingsFooter
+        flush
         leading={
           <div className="space-y-2">
             <SendToggle enabled={enabled} onChange={setEnabled} disabled={busy} />

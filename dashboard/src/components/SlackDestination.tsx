@@ -224,6 +224,7 @@ function ChannelSettings({
         .
       </p>
       <DestinationSettingsFooter
+        flush
         leading={<SendToggle enabled={enabled} onChange={setEnabled} disabled={busy} />}
         saved={Boolean(destination)}
         ready={Boolean(picked)}

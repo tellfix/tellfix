@@ -523,6 +523,7 @@ function ProjectSettings({
       {listError && <p className="text-xs text-error">{listError}</p>}
       <p className="text-xs text-muted">GitLab makes any label the project doesn't have yet.</p>
       <DestinationSettingsFooter
+        flush
         leading={
           <div className="space-y-2">
             <SendToggle enabled={enabled} onChange={setEnabled} disabled={busy} />
@@ -542,7 +543,7 @@ function ProjectSettings({
         busy={busy}
         createLabel={name ? `File reports in ${name}` : "Choose a project"}
         busyLabel="Working…"
-        stopDisabled={busy || confirmingStop}
+        stopDisabled={confirmingStop}
         onTest={() =>
           void run(async () => {
             setSent((await api.testDestination(projectId, "gitlab")).url);
