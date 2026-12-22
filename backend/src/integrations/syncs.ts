@@ -2,7 +2,7 @@ import type { IntegrationProvider, IssueStatus } from "@tellfix/shared";
 
 import type { Deps } from "../deps.ts";
 import { deliveriesForIssues } from "../lib/collaboration.ts";
-import type { IssueRecord } from "../store/types.ts";
+import type { DeliveryRecord, IssueRecord } from "../store/types.ts";
 import { asanaSync } from "./asana-sync.ts";
 import { intercomSync } from "./intercom-sync.ts";
 import { zendeskSync } from "./zendesk-sync.ts";
@@ -19,7 +19,7 @@ import { wrikeSync } from "./wrike-sync.ts";
 import { teamworkSync } from "./teamwork-sync.ts";
 import { shortcutSync } from "./shortcut-sync.ts";
 import { trelloSync } from "./trello-sync.ts";
-import { isDone, pushDeliveryStatus, pushStatus, syncing, type StatusSync, type SyncTarget } from "./status-sync.ts";
+import { isDone, pushDeliveryStatus, syncing, type StatusSync, type SyncTarget } from "./status-sync.ts";
 import { CONCURRENCY, pool, START_WITHIN_MS, type IssueStatusMove } from "./webhook-events.ts";
 
 /** Every tracker with two-way status sync (status-sync.ts). */
@@ -42,19 +42,70 @@ const SYNCS: readonly StatusSync[] = [
   teamworkSync,
 ];
 
+export interface PushStatusEverywhereOptions {
+  /** The issue route also needs these deliveries to build its response. */
+  deliveriesByIssue?: ReturnType<typeof deliveriesForIssues>;
+}
+
 /**
  * After a triage change: move what `issue` was sent as in every tracker
  * that syncs, except `except`, the one a pulled change came from (it is
  * already there). A report sent to GitHub, Linear, Shortcut, GitLab, Jira, ClickUp, Trello, Asana,
- * Notion, Zendesk, Intercom, Monday.com, Basecamp, Wrike and Teamwork stays in step with all of them, whichever side moves. Never throws.
+ * Notion, Zendesk, Intercom, Monday.com, Basecamp, Wrike and Teamwork stays in step with all of them, whichever side moves.
+ *
+ * Only a status that crossed between to do and done is sent, and a delivery
+ * whose destination is gone or has sync off is skipped. The deliveries and
+ * their destinations are read once for all of the trackers. Never throws: a
+ * failure is logged, and one tracker's doesn't stop the others.
  */
-export function pushStatusEverywhere(
+export async function pushStatusEverywhere(
   deps: Deps,
   before: IssueStatus,
   issue: IssueRecord,
   except?: IntegrationProvider,
-): Promise<unknown> {
-  return Promise.all(SYNCS.filter((s) => s.provider !== except).map((s) => pushStatus(deps, s, before, issue)));
+  opts: PushStatusEverywhereOptions = {},
+): Promise<void> {
+  try {
+    const integrations = deps.store.integrations;
+    if (!integrations) return;
+    if (isDone(before) === isDone(issue.status)) return;
+    const active = SYNCS.filter((s) => s.provider !== except && s.available(deps));
+    if (active.length === 0) return;
+
+    const allDeliveries = opts.deliveriesByIssue
+      ? (await opts.deliveriesByIssue)?.get(issue.id)
+      : await integrations.listDeliveries(issue.id);
+    if (!allDeliveries) return;
+
+    const syncByProvider = new Map<IntegrationProvider, StatusSync>(active.map((s) => [s.provider, s]));
+    const sent = allDeliveries.filter(
+      (d): d is DeliveryRecord & { destinationId: string } =>
+        d.status === "sent" && d.destinationId !== null && syncByProvider.has(d.provider),
+    );
+    if (sent.length === 0) return;
+
+    const byProvider = new Map<IntegrationProvider, Array<DeliveryRecord & { destinationId: string }>>();
+    for (const delivery of sent) {
+      const list = byProvider.get(delivery.provider);
+      if (list) list.push(delivery);
+      else byProvider.set(delivery.provider, [delivery]);
+    }
+
+    const targets = await integrations.deliveryTargets(issue.projectId, { includePaused: true });
+    await Promise.all(
+      [...byProvider.entries()].map(async ([provider, deliveries]) => {
+        const sync = syncByProvider.get(provider);
+        if (!sync) return;
+        for (const delivery of deliveries) {
+          const target = syncing(sync.provider, targets, delivery.destinationId);
+          if (!target) continue;
+          await pushDeliveryStatus(deps, sync, target, delivery, issue.id);
+        }
+      }),
+    );
+  } catch (err) {
+    console.error(`[integrations] could not sync issue ${issue.id}'s status:`, err);
+  }
 }
 
 export interface PushStatusBatchOptions {
