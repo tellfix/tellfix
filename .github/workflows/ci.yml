@@ -131,9 +131,10 @@ jobs:
             # the WordPress plugin's own PHP tests, and the job that runs them
             wordpress:
               - integrations/wordpress/**
-            # the CLI's tests check the browser test runs every command
+            # the CLI's tests check browser coverage and the JetBrains prompt
             cli:
               - e2e/tests/cli.spec.ts
+              - integrations/jetbrains/src/main/resources/agent-prompt.txt
             # the backend's tests check the self-hosted Caddyfile sends the
             # API's paths to the API, as the Worker's config does
             backend:
