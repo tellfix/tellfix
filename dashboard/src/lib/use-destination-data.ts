@@ -95,7 +95,7 @@ export function DestinationDataProvider({
     () => ({ teamId, projectId, data, error, reload, retry }),
     [teamId, projectId, data, error, reload, retry],
   );
-  return createElement(DestinationDataContext.Provider, { value }, children);
+  return createElement(DestinationDataContext, { value }, children);
 }
 
 /** Loads team integrations and project destinations together with cancellation and reload. */
