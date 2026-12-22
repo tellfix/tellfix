@@ -33,7 +33,8 @@ const ORIGIN = `http://${HOST}`;
 
 const USER = { id: "KUAFAKE1", firstName: "Demo", lastName: "User" };
 const ACCOUNT = { id: "IEAFAKE1", name: "Demo Co" };
-const SPACE = { id: "IEAFAKE1I4SPACE1", title: "Product" };
+// Exercise the current API ID format through the picker, delivery and webhooks.
+const SPACE = { id: "IEAFAKE1_sP1", title: "Product" };
 interface Folder {
   id: string;
   title: string;
@@ -42,7 +43,7 @@ interface Folder {
   workflow: string;
 }
 const FOLDERS: Folder[] = [
-  { id: "IEAFAKE1I4FOLDB1", title: "Bugs", parent: SPACE.id, workflow: "IEAFAKE1K7WFBUG1" },
+  { id: "IEAFAKE1_fB1", title: "Bugs", parent: SPACE.id, workflow: "IEAFAKE1K7WFBUG1" },
   { id: "IEAFAKE1I4FOLDW1", title: "Web", parent: SPACE.id, workflow: "IEAFAKE1K7WFDEF1" },
   { id: "IEAFAKE1I4FOLDI1", title: "Ideas", parent: "IEAFAKE1I4FOLDW1", workflow: "IEAFAKE1K7WFDEF1" },
   { id: "IEAFAKE1I4PROJR1", title: "Roadmap", parent: SPACE.id, project: true, workflow: "IEAFAKE1K7WFDEF1" },
@@ -160,7 +161,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     for (const hook of hooks.values()) hook.status = "Suspended";
     return redirect(res, "/apps");
   }
-  const folderPage = /^\/folders\/([A-Z0-9]+)$/.exec(p);
+  const folderPage = /^\/folders\/([A-Za-z0-9_]+)$/.exec(p);
   if (method === "GET" && folderPage) {
     const folder = FOLDERS.find((f) => f.id === folderPage[1]);
     return folder ? page(res, folderView(folder)) : error(res, 404, "resource_not_found", "Folder not found");
@@ -175,7 +176,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     }
     return page(res, taskView(task));
   }
-  const file = /^\/files\/([A-Z0-9]+)$/.exec(p);
+  const file = /^\/files\/([A-Za-z0-9_]+)$/.exec(p);
   if (method === "GET" && file) {
     const found = files.find((f) => f.id === file[1]);
     if (!found?.bytes) return error(res, 404, "resource_not_found", "File not found");
@@ -232,7 +233,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     return data(res, "workflows", WORKFLOWS.filter((w) => !w.space).map(workflowJson));
   if (method === "GET" && a === `/spaces/${SPACE.id}/workflows`)
     return data(res, "workflows", WORKFLOWS.filter((w) => w.space).map(workflowJson));
-  const create = /^\/folders\/([A-Z0-9]+)\/tasks$/.exec(a);
+  const create = /^\/folders\/([A-Za-z0-9_]+)\/tasks$/.exec(a);
   if (method === "POST" && create) {
     const folder = FOLDERS.find((f) => f.id === create[1]);
     if (!folder) return error(res, 404, "resource_not_found", "Folder not found");
@@ -240,7 +241,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     if (!title) return error(res, 400, "parameter_required", "Parameter 'title' is required");
     const first = must(workflowOf(folder).statuses[0], "status");
     const task: Task = {
-      id: newId("IEAFAKE1KQ"),
+      id: newId("IEAFAKE1_kQ"),
       n: 4000 + tasks.length + 1,
       folder: folder.id,
       title,
@@ -254,7 +255,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     const link = url.searchParams.get("permalink");
     return data(res, "tasks", tasks.filter((t) => permalink(t) === link).map(taskJson));
   }
-  const one = /^\/tasks\/([A-Z0-9]+)$/.exec(a);
+  const one = /^\/tasks\/([A-Za-z0-9_]+)$/.exec(a);
   if (one) {
     const task = tasks.find((t) => t.id === one[1]);
     if (!task) return error(res, 404, "resource_not_found", "Task not found");
@@ -277,7 +278,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       return data(res, "tasks", [taskJson(task)]);
     }
   }
-  const attach = /^\/tasks\/([A-Z0-9]+)\/attachments$/.exec(a);
+  const attach = /^\/tasks\/([A-Za-z0-9_]+)\/attachments$/.exec(a);
   if (method === "POST" && attach) {
     const task = tasks.find((t) => t.id === attach[1]);
     if (!task) return error(res, 404, "resource_not_found", "Task not found");
@@ -309,7 +310,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     }
     return error(res, 400, "invalid_request", "no attachment body");
   }
-  const folderHooks = /^\/folders\/([A-Z0-9]+)\/webhooks$/.exec(a);
+  const folderHooks = /^\/folders\/([A-Za-z0-9_]+)\/webhooks$/.exec(a);
   if (method === "POST" && folderHooks) {
     const folder = FOLDERS.find((f) => f.id === folderHooks[1]);
     if (!folder) return error(res, 404, "resource_not_found", "Folder not found");
@@ -323,7 +324,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     hooks.set(hook.id, hook);
     return data(res, "webhooks", [hookJson(hook)]);
   }
-  const hook = /^\/webhooks\/([A-Z0-9]+)$/.exec(a);
+  const hook = /^\/webhooks\/([A-Za-z0-9_]+)$/.exec(a);
   if (hook) {
     const found = hooks.get(hook[1] ?? "");
     if (!found) return error(res, 404, "resource_not_found", "Webhook not found");

@@ -21,7 +21,7 @@ that runs it, and you can run it yourself.
 | `packages/cli` | `@tellfix/cli`, the `tellfix` command, for people, scripts and coding agents | MIT |
 | `packages/*` | The libraries those are built from: capture, replay, the ingest server, the trackers | MIT |
 | `extension/` | The browser extension | MIT |
-| `integrations/` | WordPress, Shopify, Google Tag Manager and Segment | see each folder |
+| `integrations/` | [JetBrains](integrations/jetbrains), WordPress, Shopify, Google Tag Manager and Segment | see each folder |
 | `e2e/` | Browser tests of the whole thing, and of the SDK in eleven frameworks | AGPL-3.0 |
 | `docs/` | Specs and guides, starting with [self-hosting](docs/self-hosting.md) | |
 
