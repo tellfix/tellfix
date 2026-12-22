@@ -525,6 +525,7 @@ export const azureDevopsWebhook = new Hono<AppEnv>().post("/azure-devops/:projec
     if (moved) {
       runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "azure-devops"));
       runInBackground(c, sendIssueStatusEvents(deps, [moved], { type: "azure-devops" }));
+      runInBackground(c, sendResolutionEmailsForMoves(deps, [moved]));
     }
     return c.json({ received: true });
   } catch (err) {

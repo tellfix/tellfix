@@ -141,14 +141,13 @@ export interface Draft {
    *  One report, sent once. It also rejects, without sending, while a
    *  recording is running or stopping (stop it first), while an earlier
    *  `submit` on this draft is still in flight, after one has succeeded (call
-   *  `cancel()` to start the next report), and when `cancel()` lands before
-   *  the transport is reached. A failed submit leaves the draft as it was, so
-   *  it can be tried again. */
+   *  `cancel()` to start the next report), and when cancelled before sending.
+   *  A failed submit leaves the draft as it was, so it can be tried again. */
   submit(input: SubmitInput): Promise<SubmitResult>;
   /** Throw the report away. Late screenshots are dropped, object URLs revoked,
-   *  a recording stopped and its marks removed, and a submit that has not yet
-   *  reached the transport rejects instead of sending. The draft can be used
-   *  again, including after a successful submit. */
+   *  a recording stopped and its marks removed, and any pending submit
+   *  aborted. The default transport stops retries, but can't take back a
+   *  request the server already received. The draft can be used again. */
   cancel(): void;
 }
 
@@ -240,8 +239,8 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
    *  the handle the UI holds and the rrweb recorder behind it, which
    *  `cancel()` has to stop directly. */
   let recording: { handle: Recording; raw: SessionRecording; releaseBuffer: () => void } | null = null;
-  /** The run whose `submit` is in flight, so a second one can't send twice. */
-  let submitting: number | null = null;
+  /** One controller per submit, so cancelling never affects the next report. */
+  let submitting: AbortController | null = null;
   /** The run whose report went out. It is not sent again until `cancel()`. */
   let sent: number | null = null;
   /** When the page was captured: the first screenshot, or the end of the
@@ -337,21 +336,15 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
   };
   const failShot = () => set({ screenshotFailed: true });
 
-  /** Throws if `cancel()` has started another run since `r`: whatever the
-   *  user threw away must not go out. */
-  const stillLive = (r: number) => {
-    if (run !== r) throw new Error("This report was cancelled");
-  };
-
-  /** Build the report and hand it to the transport, for the run `r`. */
+  /** Build the report and hand it to the transport. */
   const send = async (
     { text, audio, kind = "bug", importance, forAgent, email, name }: SubmitInput,
-    r: number,
+    signal: AbortSignal,
   ): Promise<SubmitResult> => {
     // A sign-in during capture must not link the guest's contact fields to a new account.
     const hostIdentity = ctx.identity();
     const screenshot = await pickScreenshot(pending, shot);
-    stillLive(r);
+    signal.throwIfAborted();
     const body = text?.trim() || undefined;
     const voiceNote = audio ?? voice ?? undefined;
     const feature = kind === "feature";
@@ -395,10 +388,9 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
     // The host's last word: scrub what it may not send, or drop the report.
     const outgoing = ctx.beforeSend ? await ctx.beforeSend(report) : report;
     if (!outgoing) throw new Error("This report was not sent");
-    stillLive(r);
-    // Past this point the report is out: there is no taking it back, so a
-    // cancel that lands mid-request doesn't hide that it was sent.
-    const result = await ctx.transport.send(outgoing);
+    signal.throwIfAborted();
+    // A custom transport may still finish after cancellation. Honor its result.
+    const result = await ctx.transport.send(outgoing, signal);
     try {
       ctx.sentryFeedback?.(outgoing, result);
     } catch (err) {
@@ -609,11 +601,12 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
     async submit(input) {
       const r = run;
       if (recording) throw new Error("Stop the recording before sending");
-      if (submitting === r) throw new Error("This report is already being sent");
+      if (submitting) throw new Error("This report is already being sent");
       if (sent === r) throw new Error("This report was already sent - start a new one");
-      submitting = r;
+      const controller = new AbortController();
+      submitting = controller;
       try {
-        const result = await send(input, r);
+        const result = await send(input, controller.signal);
         // Sent before anything else runs: a host hook that throws below must
         // not make the report look unsent, or a retry would file it twice.
         if (run === r) sent = r;
@@ -624,7 +617,7 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
         }
         return result;
       } finally {
-        if (submitting === r) submitting = null;
+        if (submitting === controller) submitting = null;
       }
     },
 
@@ -638,6 +631,7 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
       voice = null;
       region = null;
       comment = null;
+      submitting?.abort(new DOMException("This report was cancelled", "AbortError"));
       submitting = null;
       sent = null;
       until = null;

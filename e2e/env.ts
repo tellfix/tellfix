@@ -11,6 +11,14 @@ export const DASHBOARD_PORT = 5184;
 export const FAKE_ADO_PORT = 8799;
 /** The fake Slack (backend/scripts/fake-slack.ts). */
 export const FAKE_SLACK_PORT = 8797;
+/** The fake Linear workspace (backend/scripts/fake-linear.ts). */
+export const FAKE_LINEAR_PORT = 8792;
+export const FAKE_LINEAR_URL = `http://localhost:${FAKE_LINEAR_PORT}`;
+export const FAKE_LINEAR_APP = {
+  clientId: "fake-linear-client",
+  clientSecret: "fake-linear-secret",
+  webhookSecret: "fake-linear-webhook",
+};
 /** The fake Jira Cloud and Atlassian sign-in (backend/scripts/fake-jira.ts).
  *  Its two sites are this port on localhost and on 127.0.0.1. */
 export const FAKE_JIRA_PORT = 8791;
@@ -169,6 +177,10 @@ export const backendEnv: Record<string, string> = {
   SLACK_CLIENT_ID: FAKE_SLACK_APP.clientId,
   SLACK_CLIENT_SECRET: FAKE_SLACK_APP.clientSecret,
   SLACK_SIGNING_SECRET: FAKE_SLACK_APP.signingSecret,
+  LINEAR_API_URL: FAKE_LINEAR_URL,
+  LINEAR_CLIENT_ID: FAKE_LINEAR_APP.clientId,
+  LINEAR_CLIENT_SECRET: FAKE_LINEAR_APP.clientSecret,
+  LINEAR_WEBHOOK_SECRET: FAKE_LINEAR_APP.webhookSecret,
   // Jira goes to the fake: Atlassian's sign-in and API both.
   JIRA_AUTH_URL: FAKE_JIRA_URL,
   JIRA_API_URL: FAKE_JIRA_URL,
