@@ -40,7 +40,7 @@ Choose **Dashboard** for the full replay, recordings or unavailable previews.
 The plugin loads report data when you use the tool window. It downloads
 attachments from Tellfix or signed storage links without sending your token
 to other hosts. Downloads are capped at 25 MiB, decompressed event logs at
-8 MiB and the timeline at 200 entries. WebP previews need a WebP reader in
+8 MiB and the timeline at the latest 200 entries. WebP previews need a WebP reader in
 the IDE. No separate analytics are collected. See the
 [Tellfix privacy policy](https://tellfix.app/legal/privacy).
 

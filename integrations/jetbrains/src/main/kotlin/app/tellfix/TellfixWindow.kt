@@ -119,7 +119,10 @@ private class TellfixPanel(private val project: Project) : JPanel(BorderLayout(0
                 login.revoke(token)
                 throw InterruptedException()
             }
+            // Another window may have signed in meanwhile. One token is enough.
+            val earlier = PasswordSafe.instance.getPassword(credentials)
             PasswordSafe.instance.setPassword(credentials, token)
+            if (earlier != null && earlier != token) login.revoke(earlier)
         }) { refresh() }
     }
 
@@ -167,7 +170,7 @@ private class TellfixPanel(private val project: Project) : JPanel(BorderLayout(0
             val report = api.detail(row)
             val native = report.file("session").isBlank()
             val log = api.file(report.file(if (native) "events" else "session"))
-            val steps = timeline(report.metadata, log, native)
+            val steps = timeline(report.metadata, log, native, report.crash)
             val image = api.file(report.file("screenshot"))?.let(::screenshot)
             Triple(report, report.description(steps), image)
         }) { (report, text, image) ->
@@ -196,7 +199,7 @@ private class TellfixPanel(private val project: Project) : JPanel(BorderLayout(0
 
     private fun change(report: Report) {
         val choices = Change.entries.filter { it.patch["status"] != report.status }.toTypedArray()
-        val picked = JOptionPane.showInputDialog(this, "Set this report’s status", "Tellfix",
+        val picked = JOptionPane.showInputDialog(this, "Set this report’s status. Resolving may email the reporter, if the project does that.", "Tellfix",
             JOptionPane.QUESTION_MESSAGE, null, choices, choices.first()) as? Change ?: return
         load("Updating report…", { api().change(report, picked) }) { refresh() }
     }

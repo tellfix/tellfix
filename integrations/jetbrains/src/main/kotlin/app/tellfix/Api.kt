@@ -9,7 +9,13 @@ import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.nio.ByteBuffer
 import java.time.Duration
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Flow
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 internal const val SERVER = "https://app.tellfix.app"
 internal const val MCP_JSON = """{
@@ -41,7 +47,7 @@ internal class Reply(val status: Int, val bytes: ByteArray) {
 
 // No redirects, cookies or ambient authentication. Enforce the limit while reading,
 // even for a chunked response without a Content-Length.
-internal class Transport(private val send: (HttpRequest) -> Reply = ::sendHttp) {
+internal class Transport(private val send: (HttpRequest) -> Reply = { sendHttp(it) }) {
     fun request(url: URI, token: String? = null, body: Map<String, String>? = null, method: String = "POST"): Reply {
         val request = HttpRequest.newBuilder(url).timeout(Duration.ofSeconds(30))
             .header("User-Agent", "Tellfix-JetBrains")
@@ -56,12 +62,48 @@ internal class Transport(private val send: (HttpRequest) -> Reply = ::sendHttp) 
 private const val MAX_BYTES = 25 * 1024 * 1024
 private val client by lazy { HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build() }
 
-private fun sendHttp(request: HttpRequest): Reply {
-    val response = client.send(request, HttpResponse.BodyHandlers.ofInputStream())
-    return response.body().use {
-        val bytes = it.readNBytes(MAX_BYTES + 1)
-        if (bytes.size > MAX_BYTES) throw ApiFailure("Response too large. Open the report in the dashboard.")
-        Reply(response.statusCode(), bytes)
+private class LimitedBody : HttpResponse.BodySubscriber<ByteArray> {
+    private val result = CompletableFuture<ByteArray>()
+    private val bytes = java.io.ByteArrayOutputStream()
+    private lateinit var subscription: Flow.Subscription
+
+    override fun getBody() = result
+    override fun onSubscribe(subscription: Flow.Subscription) {
+        this.subscription = subscription
+        subscription.request(Long.MAX_VALUE)
+    }
+    override fun onNext(items: List<ByteBuffer>) {
+        if (result.isDone) return
+        if (bytes.size() + items.sumOf { it.remaining().toLong() } > MAX_BYTES) {
+            subscription.cancel()
+            result.completeExceptionally(ApiFailure("Response too large. Open the report in the dashboard."))
+            return
+        }
+        for (item in items) bytes.write(ByteArray(item.remaining()).also { item.get(it) })
+    }
+    override fun onError(error: Throwable) {
+        result.completeExceptionally(error)
+    }
+    override fun onComplete() {
+        result.complete(bytes.toByteArray())
+    }
+}
+
+// The request's own timeout ends with the headers. This one covers the body
+// too, so a download that stalls can't leave the window loading for good.
+internal fun sendHttp(request: HttpRequest, limit: Duration = Duration.ofSeconds(60)): Reply {
+    val sent = client.sendAsync(request) { LimitedBody() }
+    try {
+        val response = sent.get(limit.toMillis(), TimeUnit.MILLISECONDS)
+        return Reply(response.statusCode(), response.body())
+    } catch (_: TimeoutException) {
+        throw ApiFailure("Tellfix took too long to answer. Try again.")
+    } catch (e: ExecutionException) {
+        val causes = generateSequence<Throwable>(e.cause) { it.cause }
+        throw causes.filterIsInstance<ApiFailure>().firstOrNull() ?: IOException(e.cause)
+    } finally {
+        // After a timeout, or when the window cancelled its worker.
+        sent.cancel(true)
     }
 }
 

@@ -116,7 +116,11 @@ class ApiTest {
         answer(DEVICE)
         answer("""{"access_token":"invalid"}""")
         answer("{}", 401)
+        answer("{}")
         assertThrows(ApiFailure::class.java) { login.signIn { _, _ -> } }
+        // Approved but never saved, so it must not stay active on the server.
+        assertEquals("/api/oauth/revoke", calls.last().uri().path)
+        assertEquals("""{"token":"invalid"}""", calls.last().payload())
     }
 
     @Test fun cancellationTimeoutAndUntrustedVerificationLinksDoNotPoll() {
@@ -128,6 +132,35 @@ class ApiTest {
         answer(DEVICE.replace(SERVER, "file:///tmp"))
         assertThrows(IllegalArgumentException::class.java) { login.signIn { _, _ -> fail() } }
         assertEquals(3, calls.size)
+    }
+
+    @Test fun downloadThatStallsAfterItsHeadersTimesOut() {
+        val release = java.util.concurrent.CountDownLatch(1)
+        val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        server.executor = java.util.concurrent.Executors.newCachedThreadPool()
+        server.createContext("/stall") {
+            it.sendResponseHeaders(200, 100)
+            it.responseBody.write(1)
+            it.responseBody.flush()
+            release.await()
+            it.close()
+        }
+        server.createContext("/whole") {
+            it.sendResponseHeaders(201, 5)
+            it.responseBody.use { body -> body.write("whole".toByteArray()) }
+        }
+        server.start()
+        try {
+            fun get(path: String) = sendHttp(HttpRequest.newBuilder(
+                java.net.URI("http://127.0.0.1:${server.address.port}$path")).build(), java.time.Duration.ofSeconds(2))
+            val whole = get("/whole")
+            assertEquals(201, whole.status)
+            assertEquals("whole", whole.bytes.decodeToString())
+            assertThrows(ApiFailure::class.java) { get("/stall") }
+        } finally {
+            release.countDown()
+            server.stop(0)
+        }
     }
 
     @Test fun repeatedNetworkFailuresStopAfterThreePolls() {

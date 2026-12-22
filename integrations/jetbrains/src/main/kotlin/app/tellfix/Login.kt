@@ -49,7 +49,15 @@ internal class Login(
             if (reply.status == 200) {
                 val token = result.str("access_token")
                 require(token.isNotBlank())
-                Api(token, http).checkLogin()
+                try {
+                    Api(token, http).checkLogin()
+                } catch (e: Exception) {
+                    // Never leave behind a token that nothing holds. Cancelling
+                    // interrupts this thread, which would stop this request too.
+                    Thread.interrupted()
+                    revoke(token)
+                    throw e
+                }
                 return token
             }
             when (result.str("error")) {

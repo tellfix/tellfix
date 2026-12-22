@@ -37,8 +37,12 @@ internal class Report(private val raw: JsonObject, val projectId: String) {
     val metadata = raw.obj("metadata")
     val page = metadata.str("url")
     val kind = if (raw.str("kind") == "feature") "Feature" else "Bug"
+    val crash = raw.obj("crash")
+    private val crashLine = listOf(crash.str("exception").ifBlank { crash.str("reason") }, crash.str("signal"))
+        .filter(String::isNotBlank).joinToString(" ")
     val text = raw.str("text").trim().ifBlank { raw.obj("audio").str("transcript") }
-        .ifBlank { raw.obj("video").str("transcript") }.ifBlank { metadata.str("title") }.ifBlank { "(No text)" }
+        .ifBlank { raw.obj("video").str("transcript") }
+        .ifBlank { if (crashLine.isBlank()) "" else "Crash: $crashLine" }.ifBlank { metadata.str("title") }.ifBlank { "(No text)" }
     val title = text.replace(Regex("\\s+"), " ").take(100)
     fun file(name: String) = raw.obj(name).str("url")
 
@@ -62,6 +66,11 @@ internal class Report(private val raw: JsonObject, val projectId: String) {
         val identity = metadata.obj("identity")
         val reporter = listOf("name", "email", "phone", "id").map(identity::str).filter(String::isNotBlank)
         appendLine("Reporter: ${reporter.joinToString(" · ").ifBlank { "Anonymous" }}")
+        if (crashLine.isNotBlank()) {
+            appendLine("\nCrash")
+            appendLine(listOf(crashLine, crash.str("reason"), crash.str("stackHead")).filter(String::isNotBlank)
+                .distinct().joinToString("\n"))
+        }
         val errors = metadata.items("consoleErrors").filter { it.isJsonPrimitive }.map { it.asString } +
             metadata.items("console").filter { it.isJsonObject && it.asJsonObject.str("level") == "error" }
                 .map { it.asJsonObject.str("text") }
