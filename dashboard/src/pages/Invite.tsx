@@ -5,6 +5,7 @@ import type { ReceivedInvite } from "@tellfix/shared";
 
 import { ConsentMessage, ConsentShell } from "../components/ConsentPage";
 import { Button } from "../components/ui/button";
+import { LoadError } from "../components/ui/load-error";
 import { Loading } from "../components/ui/loading";
 import { StatusBanner } from "../components/ui/status-banner";
 import { ApiError, api, isAuthRedirect } from "../lib/api";
@@ -16,15 +17,31 @@ type State =
   | { kind: "loading" }
   | { kind: "ready"; invite: ReceivedInvite }
   | { kind: "wrong_account"; email: string | null }
-  | { kind: "gone"; message: string };
+  | { kind: "gone"; message: string }
+  | { kind: "failed"; message: string };
+
+function errorMessage(e: unknown, fallback: string): string {
+  const msg = e instanceof Error ? e.message.trim() : typeof e === "string" ? e.trim() : "";
+  return msg || fallback;
+}
 
 /** `/invite/:inviteId` - the link in an invite email. Signed-in only, and only
  *  the invited address can accept. */
 export function Invite() {
   const { inviteId = "" } = useParams<{ inviteId: string }>();
+
+  return (
+    <ConsentShell>
+      <InviteView key={inviteId} inviteId={inviteId} />
+    </ConsentShell>
+  );
+}
+
+function InviteView({ inviteId }: { inviteId: string }) {
   const { data: session } = useSession();
   const navigate = useNavigate();
   const [state, setState] = useState<State>({ kind: "loading" });
+  const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -39,14 +56,21 @@ export function Invite() {
         if (cancelled || isAuthRedirect(e)) return;
         if (e instanceof ApiError && e.body.code === "wrong_account") {
           setState({ kind: "wrong_account", email: e.body.email ?? null });
+        } else if (e instanceof ApiError && e.status === 404) {
+          setState({ kind: "gone", message: errorMessage(e, "This invite was used, revoked or replaced") });
         } else {
-          setState({ kind: "gone", message: (e as Error).message });
+          setState({ kind: "failed", message: errorMessage(e, "Something went wrong") });
         }
       });
     return () => {
       cancelled = true;
     };
-  }, [inviteId]);
+  }, [inviteId, attempt]);
+
+  const retry = () => {
+    setState({ kind: "loading" });
+    setAttempt((n) => n + 1);
+  };
 
   async function accept() {
     setBusy(true);
@@ -55,7 +79,7 @@ export function Invite() {
       const { teamId } = await api.acceptInvite(inviteId);
       navigate(await landingFor(teamId), { replace: true });
     } catch (e) {
-      if (!isAuthRedirect(e)) setError((e as Error).message);
+      if (!isAuthRedirect(e)) setError(errorMessage(e, "Something went wrong"));
       setBusy(false);
     }
   }
@@ -63,7 +87,7 @@ export function Invite() {
   const me = session?.user?.email;
 
   return (
-    <ConsentShell>
+    <>
       {state.kind === "loading" && <Loading />}
 
       {state.kind === "ready" &&
@@ -105,6 +129,18 @@ export function Invite() {
           .
         </ConsentMessage>
       )}
-    </ConsentShell>
+
+      {state.kind === "failed" && (
+        <ConsentMessage title="Couldn't load this invite">
+          <LoadError
+            variant="section"
+            message={state.message.endsWith(".") ? state.message : `${state.message}.`}
+            onRetry={retry}
+            backLink={{ to: "/", label: "Go to your projects" }}
+            className="items-center"
+          />
+        </ConsentMessage>
+      )}
+    </>
   );
 }
