@@ -149,6 +149,8 @@ describe("lazy page routes", () => {
     const lazy = all.filter((l) => typeof l.route.lazy === "function");
     expect(lazy.map((l) => l.path)).toEqual([
       "/login (index)",
+      "/install",
+      "/install/ios",
       "/share/:token",
       "/p/:slug/features",
       "/billing",
@@ -172,6 +174,19 @@ describe("lazy page routes", () => {
       expect(route.Component).toBeUndefined();
     }
     expect(all.find((l) => l.path === "/*")?.route.element).toBeDefined();
+  });
+
+  it("links to iOS installation without requiring a project or session", async () => {
+    const requested = stubApi();
+    await import("./pages/Install");
+    const { host, router } = await render(appRoutes, "/install");
+    expect(host.querySelector('a[href="/install/ios"]')).not.toBeNull();
+    await act(async () => {
+      await router.navigate("/install/ios");
+    });
+    expect(host.textContent).toContain("Tellfix.start");
+    expect(host.textContent).toContain("NSMicrophoneUsageDescription");
+    expect(requested).toEqual([]);
   });
 
   it("starts the page's data requests while its code is still on the way", async () => {

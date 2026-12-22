@@ -220,6 +220,16 @@ function everyField(projectId: string): Complete<NewIssue> {
           responseBody: '{"error":"failed"}',
         },
       ],
+      actions: [
+        {
+          at: 1_700_000_000_090,
+          type: "click",
+          target: "main > button",
+          label: "Save",
+          url: "https://app.example.com/billing",
+          repeats: 2,
+        },
+      ],
       slowInteractions: [{ at: 1_700_000_000_200, type: "click", target: "main > button", ms: 340 }],
       identity: { id: "u1", email: "ada@example.com", name: "Ada", phone: "+1 555 0100" },
       fields: [{ label: "Plan", value: "pro", type: "text", highlight: true }],

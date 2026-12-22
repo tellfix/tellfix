@@ -15,6 +15,7 @@ that runs it, and you can run it yourself.
 |---|---|---|
 | `backend/` | The API: Hono on Node, Azure Functions or Cloudflare Workers, over Postgres or Convex | AGPL-3.0 |
 | `dashboard/` | The web app where a team reads, triages and sends reports on | AGPL-3.0 |
+| [`mobile/ios`](mobile/ios/README.md) | Swift package and sample apps for SwiftUI and UIKit | MIT |
 | `widget/` | The capture UI users see: the button, markup, recorder and composer | MIT |
 | `packages/web` | `@tellfix/web`, the SDK on npm: `init()`, a React component and the capture engine | MIT |
 | `packages/cli` | `@tellfix/cli`, the `tellfix` command, for people, scripts and coding agents | MIT |

@@ -3,7 +3,7 @@ import { browserApi } from "./browser-api.ts";
 import { createBackground } from "./background-core.ts";
 import { API_URL, CLIENT_NAME } from "./config.ts";
 
-// The background service worker (Chrome) or event page (Firefox): wires the
+// The background service worker (Chrome, Safari) or event page (Firefox): wires the
 // background (background-core.ts) to the browser and to Tellfix.
 
 const ext = browserApi();

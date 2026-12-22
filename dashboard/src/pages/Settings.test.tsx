@@ -622,6 +622,7 @@ describe("Settings page", () => {
       "Project key",
       "Tags",
       "Domains",
+      "Apps",
       "Notifications",
       "Public portal",
       "Danger zone",
