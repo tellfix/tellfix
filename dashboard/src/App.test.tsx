@@ -151,6 +151,7 @@ describe("lazy page routes", () => {
       "/login (index)",
       "/install",
       "/install/ios",
+      "/install/android",
       "/share/:token",
       "/p/:slug/features",
       "/billing",
@@ -174,6 +175,20 @@ describe("lazy page routes", () => {
       expect(route.Component).toBeUndefined();
     }
     expect(all.find((l) => l.path === "/*")?.route.element).toBeDefined();
+  });
+
+  it("links to Android installation without requiring a project or session", async () => {
+    const requested = stubApi();
+    await import("./pages/Install");
+    const { host, router } = await render(appRoutes, "/install");
+    expect(host.querySelector('a[href="/install/android"]')).not.toBeNull();
+    await act(async () => {
+      await router.navigate("/install/android");
+    });
+    expect(host.textContent).toContain("Tellfix.start");
+    expect(host.textContent).toContain("tellfix-compose");
+    expect(host.textContent).toContain("RECORD_AUDIO");
+    expect(requested).toEqual([]);
   });
 
   it("links to iOS installation without requiring a project or session", async () => {

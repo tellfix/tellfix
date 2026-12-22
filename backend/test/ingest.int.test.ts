@@ -380,25 +380,30 @@ describe("POST /ingest", () => {
     expect(await getStore().issues.countForProject(project.id)).toBe(3);
   });
 
-  it("deduplicates a lost iOS response throughout the seven-day offline queue", async () => {
-    const user = await makeUser();
-    const project = await makeProject(user.id);
-    const headers = { "idempotency-key": "delayed-ios" };
-    const upload = () => post(form(appPayload(project.key)), headers);
-    const first = await upload();
-    const now = Date.now();
-    const clock = vi.spyOn(Date, "now");
-    try {
-      clock.mockReturnValue(now + 6 * 86400000);
-      const retry = await upload();
-      expect(retry.status).toBe(200);
-      expect(await retry.json()).toEqual(await first.json());
-      clock.mockReturnValue(now + 8 * 86400000);
-      expect((await upload()).status).toBe(201);
-    } finally {
-      clock.mockRestore();
-    }
-  });
+  it.each(["ios", "android"])(
+    "deduplicates a lost %s response throughout the seven-day offline queue",
+    async (platform) => {
+      const user = await makeUser();
+      const project = await makeProject(user.id);
+      const headers = { "idempotency-key": "delayed-mobile" };
+      const body = appPayload(project.key);
+      body.metadata.platform = platform;
+      const upload = () => post(form(body), headers);
+      const first = await upload();
+      const now = Date.now();
+      const clock = vi.spyOn(Date, "now");
+      try {
+        clock.mockReturnValue(now + 6 * 86400000);
+        const retry = await upload();
+        expect(retry.status).toBe(200);
+        expect(await retry.json()).toEqual(await first.json());
+        clock.mockReturnValue(now + 8 * 86400000);
+        expect((await upload()).status).toBe(201);
+      } finally {
+        clock.mockRestore();
+      }
+    },
+  );
 
   it("stores one report for two uploads with one key at once", async () => {
     const user = await makeUser();
