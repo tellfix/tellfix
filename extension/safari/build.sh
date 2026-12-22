@@ -13,7 +13,10 @@ unzip -q "$out/safari.zip" -d "$work/unpacked"
 diff -r "$out/safari" "$work/unpacked"
 
 # The packager exits successfully even for unsupported manifest keys.
-if ! xcrun safari-web-extension-packager "$out/safari" \
+# Older Xcodes call it safari-web-extension-converter.
+packager=safari-web-extension-packager
+xcrun --find "$packager" >/dev/null 2>&1 || packager=safari-web-extension-converter
+if ! xcrun "$packager" "$out/safari" \
   --project-location "$work" --app-name Tellfix --bundle-identifier app.tellfix.safari \
   --swift --copy-resources --no-open --no-prompt >"$work/compatibility.log" 2>&1; then
   cat "$work/compatibility.log" >&2

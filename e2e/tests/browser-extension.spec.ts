@@ -179,12 +179,18 @@ async function reportBug(browser: "Chrome" | "Safari") {
     // the tab has to be the one on screen to be photographed
     await shop.bringToFront();
     if (browser === "Safari") {
-      // Simulate Safari without captureVisibleTab. The injected widget must
+      // Simulate Safari refusing captureVisibleTab. The injected widget must
       // still produce a PNG using its bundled DOM renderer.
       await context.serviceWorkers()[0]!.evaluate(() => {
         const scope = globalThis as unknown as { chrome: { tabs: object }; browser?: { tabs: object } };
         const { tabs } = scope.browser ?? scope.chrome;
-        Object.defineProperty(tabs, "captureVisibleTab", { value: undefined });
+        const refused = Object.assign(globalThis, { refusedCaptures: 0 });
+        Object.defineProperty(tabs, "captureVisibleTab", {
+          value: async () => {
+            refused.refusedCaptures += 1;
+            throw new Error("No permission");
+          },
+        });
       });
     }
     await shop.getByRole("button", { name: /^Screenshot/ }).click();
@@ -193,6 +199,9 @@ async function reportBug(browser: "Chrome" | "Safari") {
       await canvas.tap({ position: { x: 10, y: 50 } });
       await canvas.tap({ position: { x: 210, y: 145 } });
       await expect(shop.getByRole("button", { name: "Box 1" })).toBeVisible();
+      // The picture above is the DOM renderer's only if the tab capture was tried and refused.
+      const refusals = () => (globalThis as unknown as { refusedCaptures: number }).refusedCaptures;
+      expect(await context.serviceWorkers()[0]!.evaluate(refusals)).toBeGreaterThan(0);
     }
     await shop.getByRole("button", { name: "Next" }).click();
     await shop.getByRole("button", { name: "Prefer to type?" }).click();

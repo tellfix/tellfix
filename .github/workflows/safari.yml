@@ -15,6 +15,20 @@ on:
       - tsconfig.base.json
       - .github/actions/setup/**
       - .github/workflows/safari.yml
+  push:
+    branches: [main]
+    paths:
+      - extension/**
+      - widget/**
+      - packages/core/**
+      - packages/react/**
+      - packages/shared/**
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - tsconfig.base.json
+      - .github/actions/setup/**
+      - .github/workflows/safari.yml
   workflow_dispatch:
 
 permissions:

@@ -55,6 +55,11 @@ export interface ExtensionApi {
     create(properties: { url: string }): Promise<Tab>;
     captureVisibleTab?(windowId: number, options: { format: "png" }): Promise<string>;
   };
+  permissions?: {
+    /** Asks for access, or answers true straight away when it is already
+     *  given. Only works directly in a click. */
+    request(permissions: { origins: string[] }): Promise<boolean>;
+  };
   scripting: {
     executeScript(injection: InjectionTarget): Promise<Array<{ result?: unknown }>>;
   };

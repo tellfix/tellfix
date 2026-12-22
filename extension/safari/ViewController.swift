@@ -38,7 +38,15 @@ final class ViewController: PlatformViewController, WKNavigationDelegate {
         decisionHandler(.cancel)
         #if os(macOS)
         if url.absoluteString == "tellfix:settings", let id = Bundle.main.bundleIdentifier {
-            SFSafariApplication.showPreferencesForExtension(withIdentifier: id + ".Extension") { _ in }
+            SFSafariApplication.showPreferencesForExtension(withIdentifier: id + ".Extension") { error in
+                guard error != nil else { return }
+                DispatchQueue.main.async {
+                    let alert = NSAlert()
+                    alert.messageText = "Couldn’t open Safari Settings"
+                    alert.informativeText = "In Safari, choose Safari > Settings > Extensions and turn on Tellfix."
+                    alert.runModal()
+                }
+            }
             return
         }
         #endif

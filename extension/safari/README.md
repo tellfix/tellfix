@@ -56,7 +56,8 @@ only test data. Repeat on TestFlight before release.
 2. Open an HTTPS page without Tellfix. Choose Tellfix from the Mac toolbar
    or the mobile page menu. Check denial and recovery for website access,
    including the Tellfix API host. No access to all sites should be needed.
-3. Start sign-in. Check the new tab opens the dashboard at `/cli?code=…`,
+3. On a fresh install, start sign-in. Safari should ask for access to the
+   Tellfix host first. Refuse it, check the message, then allow it. Check the new tab opens the dashboard at `/cli?code=…`,
    verify the code and **Tellfix for Safari**, then approve. Return to the
    page and reopen the popup. Check sign-in also completes after switching
    apps mid-flow. Try denial, retry and cancellation.

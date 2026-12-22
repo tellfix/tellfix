@@ -473,10 +473,26 @@ describe("requests from the widget on a page", () => {
     await expect(capture()).rejects.toThrow("Tab screenshots are unavailable");
   });
 
+  it("throws away a picture when the tab changed while it was taken", async () => {
+    const t = await opened();
+    t.captureVisibleTab.mockImplementationOnce(async () => {
+      t.shop.active = false;
+      return "data:image/png;base64,b3RoZXI=";
+    });
+    await expect(t.fromTab({ ...t.shop }, { type: "capture", key: t.key })).rejects.toThrow(/Switch back/);
+    // Already on another tab by the time the message arrives: no picture at all.
+    await expect(t.fromTab({ ...t.shop, active: true }, { type: "capture", key: t.key })).rejects.toThrow(
+      /Switch back/,
+    );
+    expect(t.captureVisibleTab).toHaveBeenCalledTimes(1);
+  });
+
   it("does not photograph another tab after a failed capture", async () => {
     const t = await opened();
-    t.captureVisibleTab.mockRejectedValueOnce(new Error("No permission"));
-    t.ext.tabs.get = async () => ({ ...t.shop, active: false });
+    t.captureVisibleTab.mockImplementationOnce(async () => {
+      t.ext.tabs.get = async () => ({ ...t.shop, active: false });
+      throw new Error("No permission");
+    });
     await expect(t.fromTab(t.shop, { type: "capture", key: t.key })).rejects.toThrow(/Switch back/);
     expect(t.captureVisibleTab).toHaveBeenCalledTimes(1);
   });

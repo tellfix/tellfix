@@ -42,6 +42,13 @@ body {
   color: var(--text);
 }
 
+/* On an iPhone the popup is a sheet as wide as the screen. */
+@supports (-webkit-touch-callout: none) {
+  body {
+    min-width: 100%;
+  }
+}
+
 main {
   display: flex;
   flex-direction: column;

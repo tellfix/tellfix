@@ -339,20 +339,29 @@ export function createBackground({
     if (!tab.active) throw new Error("Switch back to the tab to take its screenshot.");
     // A rejected source tells the widget to render the viewport from the DOM.
     if (!ext.tabs.captureVisibleTab) throw new Error("Tab screenshots are unavailable in this browser.");
+    // The browser photographs whichever tab is on screen, so check that it is
+    // still this one, before the picture and again after it.
+    const onScreen = async () => {
+      const now = await ext.tabs.get(tab.id);
+      if (!now.active || now.windowId !== tab.windowId)
+        throw new Error("Switch back to the tab to take its screenshot.");
+    };
     const recent = (captures.get(tab.id) ?? []).filter((at) => now() - at < 60_000);
     if (recent.length >= CAPTURES_PER_MINUTE)
       throw new Error("That's a lot of screenshots: wait a minute and try again.");
     captures.set(tab.id, [...recent, now()]);
+    await onScreen();
+    let dataUrl: string;
     try {
-      return { dataUrl: await ext.tabs.captureVisibleTab(tab.windowId, { format: "png" }) };
+      dataUrl = await ext.tabs.captureVisibleTab(tab.windowId, { format: "png" });
     } catch {
+      // Too many captures in a second, or Safari said no. Try once more.
       await sleep(CAPTURE_RETRY_MS);
-      // Safari can deny capture. Never retry on a newly active tab.
-      const currentTab = await ext.tabs.get(tab.id);
-      if (!currentTab.active || currentTab.windowId !== tab.windowId)
-        throw new Error("Switch back to the tab to take its screenshot.");
-      return { dataUrl: await ext.tabs.captureVisibleTab(tab.windowId, { format: "png" }) };
+      await onScreen();
+      dataUrl = await ext.tabs.captureVisibleTab(tab.windowId, { format: "png" });
     }
+    await onScreen();
+    return { dataUrl };
   }
 
   async function report(sender: MessageSender, key: string, wire: WireReport): Promise<{ id: string }> {
