@@ -19,8 +19,7 @@ export {
 
 export type PlanOption = Plan;
 
-/** The tiers on sale, cheapest first. Agency is sold here although the public
- *  page keeps it hidden. */
+/** The tiers on sale, cheapest first. */
 export const PLAN_OPTIONS: readonly PlanOption[] = TIERS;
 
 /** Any plan an Account may hold, on sale or not (Founding, legacy Business). */
