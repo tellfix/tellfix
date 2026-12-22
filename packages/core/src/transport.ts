@@ -39,7 +39,8 @@ export interface SubmitResult {
 /** Where reports go. `tellfixTransport()` is the default; a host with its own
  *  backend supplies its own. */
 export interface Transport {
-  send(report: Report): Promise<SubmitResult>;
+  /** The draft aborts the signal on cancel so uploads and retries can stop. */
+  send(report: Report, signal?: AbortSignal): Promise<SubmitResult>;
   /** Whether the widget should show on this page view, and who is reviewing
    *  when the visitor came through a review link. A transport without it
    *  always shows the widget. */
@@ -69,7 +70,19 @@ const RETRY_STATUSES = new Set([500, 502, 503, 504]);
 /** A `Retry-After` longer than this isn't waited out: the error shows instead. */
 const MAX_RETRY_WAIT_MS = 5000;
 
-const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+/** Wake early on cancel. The loop checks the signal before each attempt. */
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  signal?.throwIfAborted();
+  return new Promise<void>((resolve) => {
+    const timer = setTimeout(wake, ms);
+    function wake() {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", wake);
+      resolve();
+    }
+    signal?.addEventListener("abort", wake);
+  });
+}
 
 /** One key per upload, sent with every attempt, so a retry after a lost
  *  answer gets the report already stored instead of filing a second one.
@@ -125,7 +138,7 @@ export function tellfixTransport({
   const hold = reviewLinks && rememberedLinkOnly(projectKey);
 
   return {
-    async send(report) {
+    async send(report, signal) {
       const payload: FeedbackPayload = {
         projectKey,
         kind: report.kind,
@@ -151,10 +164,11 @@ export function tellfixTransport({
         if (report.audio && report.audio.size > 0) {
           fd.append("audio", report.audio, audioFilename(report.audio.type));
         }
-        return { method: "POST", body: fd, mode: "cors", credentials, headers: requestHeaders };
+        return { method: "POST", body: fd, mode: "cors", credentials, headers: requestHeaders, signal };
       };
 
       for (let attempt = 0; ; attempt += 1) {
+        signal?.throwIfAborted();
         const init = buildInit();
         const backoff = INITIAL_RETRY_DELAY_MS * 2 ** attempt;
         let res: Response;
@@ -165,7 +179,7 @@ export function tellfixTransport({
         } catch (err) {
           // fetch rejects with a TypeError when no answer came back at all.
           if (err instanceof TypeError && attempt < MAX_UPLOAD_RETRIES) {
-            await sleep(backoff);
+            await sleep(backoff, signal);
             continue;
           }
           throw err;
@@ -174,7 +188,7 @@ export function tellfixTransport({
         if (RETRY_STATUSES.has(res.status) && attempt < MAX_UPLOAD_RETRIES) {
           const asked = retryAfterHeaderMs(res);
           if (asked === null || asked <= MAX_RETRY_WAIT_MS) {
-            await sleep(Math.max(backoff, asked ?? 0));
+            await sleep(Math.max(backoff, asked ?? 0), signal);
             continue;
           }
         }

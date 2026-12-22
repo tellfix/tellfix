@@ -122,6 +122,8 @@ test("a report becomes an Asana task, and its status syncs both ways", async ({ 
         "Tellfix changed status from New to Resolved",
         { timeout: 1000 },
       );
+      // Activity and the report load separately. The webhook can land between the two reads.
+      await expect(page.getByRole("button", { name: "Reopen", exact: true })).toBeVisible({ timeout: 1000 });
     }).toPass({ timeout: 15_000 });
   });
 
