@@ -36,7 +36,7 @@ export function isSharedFileKind(value: string): value is SharedFileKind {
 
 /** Where a guest loads one of a shared report's files: behind the share's own
  *  token, so it stops working the moment the share does (unlike `/f/` links,
- *  which never expire). */
+ *  which work for as long as the report is in the plan's history). */
 export function sharedFileUrl(publicUrl: string, token: string, kind: SharedFileKind): string {
   return `${publicUrl.replace(/\/$/, "")}/api/shared/${encodeURIComponent(token)}/files/${kind}`;
 }

@@ -1,5 +1,10 @@
 # @tellfix/web
 
+From npm version 0.5.1, you can use the SDK under [MIT](LICENSE) in
+commercial and closed-source apps with Tellfix Cloud or your own server.
+Keep the licence and [third-party notices](THIRD_PARTY_NOTICES) when
+redistributing the SDK. The npm 0.5.0 package has hosted-only terms.
+
 The Tellfix web SDK in one package. Install it once and import the entry that
 fits your app; every entry is the same version of the same code.
 
