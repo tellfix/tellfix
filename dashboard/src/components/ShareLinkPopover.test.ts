@@ -8,22 +8,29 @@ const createIssueShareMock =
   vi.fn<
     (
       id: string,
-      input?: { includeReporter?: boolean; expiresInDays?: number | null },
+      input?: { includeReporter?: boolean; allowGuestComments?: boolean; expiresInDays?: number | null },
     ) => Promise<{ share: CreatedIssueShare }>
   >();
 const updateIssueShareMock =
   vi.fn<
-    (id: string, patch: { includeReporter?: boolean; expiresInDays?: number | null }) => Promise<{ share: IssueShare }>
+    (
+      id: string,
+      patch: { includeReporter?: boolean; allowGuestComments?: boolean; expiresInDays?: number | null },
+    ) => Promise<{ share: IssueShare }>
   >();
 const revokeIssueShareMock = vi.fn<(id: string) => Promise<{ revoked: boolean }>>();
 
 vi.mock("../lib/api", () => ({
   api: {
     getIssueShare: (id: string) => getIssueShareMock(id),
-    createIssueShare: (id: string, input?: { includeReporter?: boolean; expiresInDays?: number | null }) =>
-      createIssueShareMock(id, input),
-    updateIssueShare: (id: string, patch: { includeReporter?: boolean; expiresInDays?: number | null }) =>
-      updateIssueShareMock(id, patch),
+    createIssueShare: (
+      id: string,
+      input?: { includeReporter?: boolean; allowGuestComments?: boolean; expiresInDays?: number | null },
+    ) => createIssueShareMock(id, input),
+    updateIssueShare: (
+      id: string,
+      patch: { includeReporter?: boolean; allowGuestComments?: boolean; expiresInDays?: number | null },
+    ) => updateIssueShareMock(id, patch),
     revokeIssueShare: (id: string) => revokeIssueShareMock(id),
   },
   isAuthRedirect: () => false,
@@ -89,21 +96,34 @@ describe("ShareLinkPopover", () => {
         id: "sh_1",
         issueId: "iss_1",
         includeReporter: false,
+        allowGuestComments: false,
         createdAt: "2026-12-17T10:00:00Z",
         expiresAt: new Date(Date.now() + 30 * 86400_000).toISOString(),
         token: "tfs_abc123",
         url: "https://app.tellfix.dev/share/tfs_abc123",
       },
     });
-    updateIssueShareMock.mockResolvedValue({
-      share: {
-        id: "sh_1",
-        issueId: "iss_1",
-        includeReporter: true,
-        createdAt: "2026-12-17T10:00:00Z",
-        expiresAt: new Date(Date.now() + 30 * 86400_000).toISOString(),
-      },
-    });
+    updateIssueShareMock
+      .mockResolvedValueOnce({
+        share: {
+          id: "sh_1",
+          issueId: "iss_1",
+          includeReporter: true,
+          allowGuestComments: false,
+          createdAt: "2026-12-17T10:00:00Z",
+          expiresAt: new Date(Date.now() + 30 * 86400_000).toISOString(),
+        },
+      })
+      .mockResolvedValueOnce({
+        share: {
+          id: "sh_1",
+          issueId: "iss_1",
+          includeReporter: true,
+          allowGuestComments: true,
+          createdAt: "2026-12-17T10:00:00Z",
+          expiresAt: new Date(Date.now() + 30 * 86400_000).toISOString(),
+        },
+      });
     revokeIssueShareMock.mockResolvedValue({ revoked: true });
 
     const host = render("iss_1");
@@ -128,7 +148,11 @@ describe("ShareLinkPopover", () => {
     await act(async () => {
       createBtn.click();
     });
-    expect(createIssueShareMock).toHaveBeenCalledWith("iss_1", { includeReporter: false, expiresInDays: 30 });
+    expect(createIssueShareMock).toHaveBeenCalledWith("iss_1", {
+      includeReporter: false,
+      allowGuestComments: false,
+      expiresInDays: 30,
+    });
     expect(writeTextMock).toHaveBeenCalledWith("https://app.tellfix.dev/share/tfs_abc123");
     expect(cachedShareUrl("iss_1")).toBe("https://app.tellfix.dev/share/tfs_abc123");
 
@@ -141,15 +165,25 @@ describe("ShareLinkPopover", () => {
     expect(previewLink?.getAttribute("target")).toBe("_blank");
     expect(previewLink?.getAttribute("rel")).toBe("noopener noreferrer");
 
-    // Toggle Include reporter details
-    const toggle = document.body.querySelector<HTMLButtonElement>('button[role="switch"]');
-    if (!toggle) throw new Error("Include reporter toggle not found");
-    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    // Toggle Include reporter details & Allow guest comments
+    const [reporterToggle, guestCommentsToggle] = Array.from(
+      document.body.querySelectorAll<HTMLButtonElement>('button[role="switch"]'),
+    );
+    if (!reporterToggle) throw new Error("Include reporter toggle not found");
+    if (!guestCommentsToggle) throw new Error("Allow guest comments toggle not found");
+    expect(reporterToggle.getAttribute("aria-checked")).toBe("false");
+    expect(guestCommentsToggle.getAttribute("aria-checked")).toBe("false");
     await act(async () => {
-      toggle.click();
+      reporterToggle.click();
     });
     expect(updateIssueShareMock).toHaveBeenCalledWith("iss_1", { includeReporter: true });
-    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    expect(reporterToggle.getAttribute("aria-checked")).toBe("true");
+
+    await act(async () => {
+      guestCommentsToggle.click();
+    });
+    expect(updateIssueShareMock).toHaveBeenCalledWith("iss_1", { allowGuestComments: true });
+    expect(guestCommentsToggle.getAttribute("aria-checked")).toBe("true");
 
     // Revoke link
     const revokeBtn = Array.from(document.body.querySelectorAll("button")).find((b) =>
@@ -166,7 +200,13 @@ describe("ShareLinkPopover", () => {
   });
 
   it("hides the old URL if a teammate has replaced the link", async () => {
-    const share = { id: "old", issueId: "replaced", includeReporter: false, createdAt: new Date().toISOString() };
+    const share = {
+      id: "old",
+      issueId: "replaced",
+      includeReporter: false,
+      allowGuestComments: false,
+      createdAt: new Date().toISOString(),
+    };
     rememberShare(share.issueId, { ...share, token: "tfs_old", url: "https://example.test/share/tfs_old" });
     getIssueShareMock.mockResolvedValue({ share: { ...share, id: "new" } });
     const host = render(share.issueId);
@@ -181,7 +221,13 @@ describe("ShareLinkPopover", () => {
 
   it("reloads the link's state each time it opens, so a link revoked elsewhere shows as gone", async () => {
     getIssueShareMock.mockResolvedValueOnce({
-      share: { id: "sh_2", issueId: "iss_2", includeReporter: false, createdAt: "2026-12-17T10:00:00Z" },
+      share: {
+        id: "sh_2",
+        issueId: "iss_2",
+        includeReporter: false,
+        allowGuestComments: false,
+        createdAt: "2026-12-17T10:00:00Z",
+      },
     });
     getIssueShareMock.mockResolvedValueOnce({ share: null });
 

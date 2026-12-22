@@ -86,6 +86,7 @@ jobs:
               - .editorconfig
               - scripts/**
             code:
+              - mobile/react-native/**
               - backend/**
               - dashboard/**
               - widget/**
