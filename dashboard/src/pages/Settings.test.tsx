@@ -10,7 +10,9 @@ import type {
   ProjectDestination,
 } from "@tellfix/shared";
 
+import { destinationEditorLoaders, resetAllDestinationEditors } from "../lib/destination-loaders";
 import { destinationSummary, oauthCallbackProvider, withoutOauthParams } from "../lib/destinations";
+import { destinationsTab, destinationsTabLoader } from "../lib/destinations-tab-loader";
 import { api } from "../lib/api";
 import { EVERY_MODULE, ModulesContext } from "../lib/modules";
 import type { ProjectOutletContext } from "../lib/useProject";
@@ -75,10 +77,12 @@ function makeIntegrationsState(connections: IntegrationConnection[] = []): Integ
 }
 
 async function flush() {
-  await act(async () => {
-    await Promise.resolve();
-    await Promise.resolve();
-  });
+  for (let i = 0; i < 40; i++) {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, i < 2 ? 0 : 10));
+    });
+    if (!document.querySelector('[data-slot="loading"]')) break;
+  }
 }
 
 function LocationProbe({
@@ -793,6 +797,7 @@ describe("Settings page", () => {
 
     button("Webhook").focus();
     await click("Webhook");
+    await flush();
     expect(document.activeElement).toBe(button("Add webhook"));
     await click("Add webhook");
     const urlInput = host.querySelector('input[type="url"]') as HTMLInputElement;
@@ -987,5 +992,268 @@ describe("Settings page", () => {
     expect(getIntegrations).toHaveBeenCalledTimes(1);
     expect(listDestinations).toHaveBeenCalledTimes(1);
     expect(host.textContent).toContain("Add Microsoft Teams");
+  });
+});
+
+describe("Settings lazy loading and chunk error recovery", () => {
+  afterEach(() => {
+    destinationsTab.reset();
+    resetAllDestinationEditors();
+  });
+
+  it("does not load DestinationsList or provider editors when opening General, Install, or Tools", async () => {
+    destinationsTab.reset();
+    resetAllDestinationEditors();
+
+    const tabSpy = vi.spyOn(destinationsTabLoader, "load");
+    const editorSpies = Object.fromEntries(
+      (Object.keys(destinationEditorLoaders) as Array<keyof typeof destinationEditorLoaders>).map((provider) => [
+        provider,
+        vi.spyOn(destinationEditorLoaders, provider),
+      ]),
+    );
+
+    const { click, headings } = mountSettings();
+    await flush();
+    expect(headings()).toContain("Project key");
+    expect(tabSpy).not.toHaveBeenCalled();
+
+    await click("Install");
+    await flush();
+    expect(tabSpy).not.toHaveBeenCalled();
+
+    await click("Tools");
+    await flush();
+    expect(tabSpy).not.toHaveBeenCalled();
+
+    for (const spy of Object.values(editorSpies)) {
+      expect(spy).not.toHaveBeenCalled();
+    }
+  });
+
+  it("loads DestinationsList and zero provider editors for non-admin members", async () => {
+    destinationsTab.reset();
+    resetAllDestinationEditors();
+
+    const tabSpy = vi.spyOn(destinationsTabLoader, "load");
+    const editorSpies = Object.fromEntries(
+      (Object.keys(destinationEditorLoaders) as Array<keyof typeof destinationEditorLoaders>).map((provider) => [
+        provider,
+        vi.spyOn(destinationEditorLoaders, provider),
+      ]),
+    );
+
+    const connections: IntegrationConnection[] = [
+      {
+        id: "c-wh",
+        provider: "webhook",
+        externalId: "1",
+        label: "hooks.zapier.com",
+        auth: "secret",
+        status: "active",
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
+    ];
+    const destinations: ProjectDestination[] = [
+      {
+        id: "d-wh",
+        projectId: "p1",
+        connectionId: "c-wh",
+        provider: "webhook",
+        config: {},
+        enabled: true,
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
+    ];
+    vi.spyOn(api, "getIntegrations").mockResolvedValue(makeIntegrationsState(connections));
+    vi.spyOn(api, "listDestinations").mockResolvedValue(destinations);
+
+    const memberProject = makeProject({
+      team: { id: "t1", name: "Acme Team", role: "member" },
+    });
+    const { host } = mountSettings({
+      project: memberProject,
+      initialEntry: "/projects/p1/settings?tab=destinations",
+    });
+    await flush();
+
+    expect(host.textContent).toContain("hooks.zapier.com · Sending");
+    expect(tabSpy).toHaveBeenCalledTimes(1);
+    for (const spy of Object.values(editorSpies)) {
+      expect(spy).not.toHaveBeenCalled();
+    }
+  });
+
+  it("loads only active and newly clicked provider editors on the Destinations tab", async () => {
+    destinationsTab.reset();
+    resetAllDestinationEditors();
+
+    const tabSpy = vi.spyOn(destinationsTabLoader, "load");
+    const editorSpies = Object.fromEntries(
+      (Object.keys(destinationEditorLoaders) as Array<keyof typeof destinationEditorLoaders>).map((provider) => [
+        provider,
+        vi.spyOn(destinationEditorLoaders, provider),
+      ]),
+    );
+
+    const connections: IntegrationConnection[] = [
+      {
+        id: "c-gh",
+        provider: "github",
+        externalId: "1",
+        label: "acme",
+        auth: "app",
+        status: "active",
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
+    ];
+    const destinations: ProjectDestination[] = [
+      {
+        id: "d-gh",
+        projectId: "p1",
+        connectionId: "c-gh",
+        provider: "github",
+        config: { owner: "acme", repo: "web-app", labels: ["bug"] },
+        enabled: true,
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
+    ];
+    const getIntegrations = vi.spyOn(api, "getIntegrations").mockResolvedValue(makeIntegrationsState(connections));
+    const listDestinations = vi.spyOn(api, "listDestinations").mockResolvedValue(destinations);
+    vi.spyOn(api, "listRepos").mockResolvedValue([
+      { owner: "acme", name: "web-app", fullName: "acme/web-app", private: false },
+    ]);
+
+    const { host, click } = mountSettings({ initialEntry: "/projects/p1/settings?tab=destinations" });
+    await flush();
+
+    expect(tabSpy).toHaveBeenCalledTimes(1);
+    expect(editorSpies.github).toHaveBeenCalledTimes(1);
+    for (const [provider, spy] of Object.entries(editorSpies)) {
+      if (provider !== "github") expect(spy).not.toHaveBeenCalled();
+    }
+
+    await click("Slack");
+    await flush();
+    expect(host.textContent).toContain("Connect Slack");
+    expect(editorSpies.slack).toHaveBeenCalledTimes(1);
+    for (const [provider, spy] of Object.entries(editorSpies)) {
+      if (provider !== "github" && provider !== "slack") expect(spy).not.toHaveBeenCalled();
+    }
+    expect(getIntegrations).toHaveBeenCalledTimes(1);
+    expect(listDestinations).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders an inline recovery fallback when the Destinations tab chunk fails to load without breaking Settings", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    destinationsTab.reset();
+
+    vi.spyOn(destinationsTabLoader, "load").mockRejectedValue(new Error("Failed to fetch dynamically imported module"));
+    vi.spyOn(api, "getIntegrations").mockResolvedValue(makeIntegrationsState());
+    vi.spyOn(api, "listDestinations").mockResolvedValue([]);
+
+    const { host, click, headings } = mountSettings({ initialEntry: "/projects/p1/settings?tab=destinations" });
+    await flush();
+
+    const alert = host.querySelector('[role="alert"]');
+    expect(alert).not.toBeNull();
+    expect(alert?.textContent).toContain("Couldn't load this section. A new version of Tellfix may be available.");
+    // Trying again can't work: the browser keeps the failed import.
+    expect([...host.querySelectorAll('[role="alert"] button')].map((b) => b.textContent?.trim())).toEqual([
+      "Reload page",
+    ]);
+
+    // Other Settings tabs remain functional while the Destinations tab has errored.
+    await click("General");
+    expect(headings()).toContain("Project key");
+
+    await click("Destinations");
+    await flush();
+    expect(host.querySelector('[role="alert"]')).not.toBeNull();
+  });
+
+  it("renders an inline recovery fallback for a failed provider card without affecting other cards", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    destinationsTab.reset();
+    resetAllDestinationEditors();
+
+    vi.spyOn(destinationEditorLoaders, "slack").mockRejectedValue(
+      new Error("Failed to fetch dynamically imported module"),
+    );
+
+    const connections: IntegrationConnection[] = [
+      {
+        id: "c-gh",
+        provider: "github",
+        externalId: "1",
+        label: "acme",
+        auth: "app",
+        status: "active",
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
+    ];
+    const destinations: ProjectDestination[] = [
+      {
+        id: "d-gh",
+        projectId: "p1",
+        connectionId: "c-gh",
+        provider: "github",
+        config: { owner: "acme", repo: "web-app", labels: ["bug"] },
+        enabled: true,
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
+    ];
+    vi.spyOn(api, "getIntegrations").mockResolvedValue(makeIntegrationsState(connections));
+    vi.spyOn(api, "listDestinations").mockResolvedValue(destinations);
+    vi.spyOn(api, "listRepos").mockResolvedValue([
+      { owner: "acme", name: "web-app", fullName: "acme/web-app", private: false },
+    ]);
+
+    const { host, click } = mountSettings({ initialEntry: "/projects/p1/settings?tab=destinations" });
+    await flush();
+    expect(host.textContent).toContain("Repository");
+
+    await click("Slack");
+    await flush();
+
+    // Slack failed inline, while GitHub and the Add destination picker stay visible.
+    const alert = host.querySelector('[role="alert"]');
+    expect(alert).not.toBeNull();
+    expect(alert?.textContent).toContain("Couldn't load this section. A new version of Tellfix may be available.");
+    expect(host.textContent).toContain("Repository");
+    expect(host.textContent).toContain("Add destination");
+    expect([...host.querySelectorAll('[role="alert"] button')].map((b) => b.textContent?.trim())).toEqual([
+      "Reload page",
+    ]);
+  });
+
+  it.each([
+    ["takes focus when the user waited for it", false],
+    ["leaves focus where the user has moved on to", true],
+  ])("an editor whose code is slow %s", async (_, movedOn) => {
+    resetAllDestinationEditors();
+    const realSlackLoad = destinationEditorLoaders.slack;
+    let arrive = () => {};
+    const arrived = new Promise<void>((resolve) => {
+      arrive = resolve;
+    });
+    vi.spyOn(destinationEditorLoaders, "slack").mockImplementation(() => arrived.then(() => realSlackLoad()));
+    vi.spyOn(api, "getIntegrations").mockResolvedValue(makeIntegrationsState());
+    vi.spyOn(api, "listDestinations").mockResolvedValue([]);
+
+    const { host, click } = mountSettings({ initialEntry: "/projects/p1/settings?tab=destinations" });
+    await flush();
+    await click("Slack");
+    const panel = host.querySelector<HTMLElement>('[role="group"][aria-label="Slack"]');
+    expect(panel).not.toBeNull();
+    expect(document.activeElement).toBe(panel);
+
+    const elsewhere = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Webhook");
+    if (movedOn) elsewhere?.focus();
+    arrive();
+    await flush();
+    expect(host.textContent).toContain("Connect Slack");
+    if (movedOn) expect(document.activeElement).toBe(elsewhere ?? null);
+    else expect(document.activeElement?.textContent).toContain("Connect Slack");
   });
 });
