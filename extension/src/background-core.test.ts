@@ -399,7 +399,126 @@ describe("the project for a site", () => {
     const status = (await t.popup({ type: "status", tabId: 1 })) as Status;
     expect(status.account).toEqual({ email: "ana@acme.test", name: "Ana" });
     expect(status.projectId).toBe("p-shop");
+    expect(status.projectsLoaded).toBe(true);
     expect(status.loginError).toBeNull();
+    expect(status.projectsError).toBeNull();
+  });
+
+  it("reports projectsLoaded: false and projectsError when api.projects() fails after api.account() succeeds, and retries on reopen", async () => {
+    const t = setup({
+      signedIn: false,
+      tabs: [tab(1, "https://shop.acme.test/")],
+      polls: [{ ok: true, token: "tfx_new" }],
+    });
+    t.api.projects.mockRejectedValueOnce(new Error("Could not reach Tellfix."));
+    await t.popup({ type: "sign-in" });
+    await settle();
+    expect(t.local.data.get("account")).toEqual({ email: "ana@acme.test", name: "Ana" });
+    expect(t.local.data.has("projects")).toBe(false);
+    expect(t.session.data.get("projectsError")).toBe("Could not reach Tellfix.");
+    expect(t.session.data.has("loginError")).toBe(false);
+
+    // Reopening while the API still fails retries and reports projectsLoaded: false with projectsError
+    t.api.projects.mockRejectedValueOnce(new Error("Could not reach Tellfix."));
+    const failed = (await t.popup({ type: "status", tabId: 1 })) as Status;
+    expect(failed.account).toEqual({ email: "ana@acme.test", name: "Ana" });
+    expect(failed.projects).toEqual([]);
+    expect(failed.projectsLoaded).toBe(false);
+    expect(failed.projectsError).toBe("Could not reach Tellfix.");
+    expect(failed.loginError).toBeNull();
+
+    // Reopening once the API recovers loads projects and clears projectsError
+    const recovered = (await t.popup({ type: "status", tabId: 1 })) as Status;
+    expect(recovered.projects).toEqual([SHOP, STAGING]);
+    expect(recovered.projectsLoaded).toBe(true);
+    expect(recovered.projectsError).toBeNull();
+    expect(recovered.projectId).toBe("p-shop");
+  });
+
+  it("distinguishes a verified empty project list from a failed load and clears projectsError on sign-out", async () => {
+    const t = setup({
+      signedIn: false,
+      tabs: [tab(1, "https://a.test/")],
+      polls: [{ ok: true, token: "tfx_new" }],
+    });
+    t.api.projects.mockRejectedValueOnce(new Error("Temporary outage"));
+    await t.popup({ type: "sign-in" });
+    await settle();
+    expect(t.session.data.get("projectsError")).toBe("Temporary outage");
+
+    // Reopening when the API returns [] sets projectsLoaded: true and clears projectsError
+    t.api.projects.mockResolvedValueOnce([]);
+    const empty = (await t.popup({ type: "status", tabId: 1 })) as Status;
+    expect(empty.projects).toEqual([]);
+    expect(empty.projectsLoaded).toBe(true);
+    expect(empty.projectsError).toBeNull();
+
+    // Signing out clears any stored projectsError
+    await t.session.set({ projectsError: "Stale error" });
+    await t.popup({ type: "sign-out" });
+    expect(t.session.data.has("projectsError")).toBe(false);
+  });
+
+  const REFUSED = () => new ApiError("Unauthorized", 401);
+  const statusOf = async (t: ReturnType<typeof setup>, load?: false) =>
+    (await t.popup({ type: "status", tabId: 1, load })) as Status;
+  /** Signed in, with the projects still to load. */
+  const withoutProjects = () => {
+    const t = setup({ tabs: [tab(1, "https://shop.acme.test/")] });
+    t.local.data.delete("projects");
+    return t;
+  };
+
+  it("says why it signed out when Tellfix refuses the token while the popup loads", async () => {
+    const t = withoutProjects();
+    t.api.projects.mockRejectedValueOnce(REFUSED());
+    const status = await statusOf(t);
+    expect(status.account).toBeNull();
+    expect(status.loginError).toBe(SIGNED_OUT_MESSAGE);
+  });
+
+  it("reads the status without asking Tellfix when told not to load", async () => {
+    const t = withoutProjects();
+    t.api.projects.mockRejectedValueOnce(new Error("Offline"));
+    await expect(t.popup({ type: "refresh-projects" })).rejects.toThrow("Offline");
+    const status = await statusOf(t, false);
+    expect(status).toMatchObject({ projectsLoaded: false, projectsError: "Offline" });
+    expect(t.api.projects).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows only the last thing that went wrong", async () => {
+    const t = withoutProjects();
+    t.local.data.delete("account");
+    t.api.projects.mockRejectedValueOnce(new Error("Offline"));
+    await t.popup({ type: "refresh-projects" }).catch(() => undefined);
+    t.api.account.mockRejectedValueOnce(new Error("Tellfix answered 500"));
+    expect(await statusOf(t)).toMatchObject({ loginError: "Tellfix answered 500", projectsError: null });
+    t.api.projects.mockRejectedValueOnce(new Error("Offline"));
+    await t.popup({ type: "refresh-projects" }).catch(() => undefined);
+    expect(await statusOf(t, false)).toMatchObject({ loginError: null, projectsError: "Offline" });
+  });
+
+  it("keeps what an old session's request answers out of the next one", async () => {
+    const t = withoutProjects();
+    const late: { resolve: (p: (typeof SHOP)[]) => void; reject: (e: Error) => void }[] = [];
+    const slow = () => new Promise<(typeof SHOP)[]>((resolve, reject) => void late.push({ resolve, reject }));
+    t.api.projects.mockImplementationOnce(slow).mockImplementationOnce(slow).mockImplementationOnce(slow);
+    const open = [statusOf(t), statusOf(t), statusOf(t)];
+    await settle();
+    await t.popup({ type: "sign-out" });
+
+    late[0]!.resolve([SHOP]);
+    await settle();
+    expect(t.local.data.has("projects")).toBe(false);
+
+    // Someone else signs in, and the old token's refusals arrive.
+    t.local.data.set("token", "tfx_bob");
+    late[1]!.reject(REFUSED());
+    late[2]!.reject(new Error("Offline"));
+    await Promise.all(open);
+    expect(t.local.data.get("token")).toBe("tfx_bob");
+    expect(t.session.data.has("projectsError")).toBe(false);
+    expect(t.session.data.has("loginError")).toBe(false);
   });
 
   it("signs out here when Tellfix no longer takes the token", async () => {

@@ -68,6 +68,16 @@ export function createPopupController({
           },
           () => "Sign-in started",
         ),
+      reopenLogin: () => {
+        const url = current.login?.verificationUrl;
+        if (!url) return;
+        void run(
+          "reopen-login",
+          () => openTab(url),
+          () => "Approval tab opened",
+          { reload: false },
+        );
+      },
       cancelSignIn: () =>
         void run(
           "cancel-sign-in",
@@ -160,12 +170,12 @@ export function createPopupController({
     }
   }
 
-  async function refresh(): Promise<void> {
+  async function refresh(load?: false): Promise<void> {
     clearTimeout(waiting);
     const ask = ++asked;
     let next: Status;
     try {
-      next = await send<Status>({ type: "status", tabId });
+      next = await send<Status>({ type: "status", tabId, ...(load === false && { load }) });
     } catch (err) {
       if (ask !== asked) return;
       lastSnapshot = null;
@@ -223,7 +233,8 @@ export function createPopupController({
       notice = null;
       error = err instanceof Error ? err.message : "Something went wrong";
       errorSeq += 1;
-      await refresh();
+      // Loading again here could succeed, and leave the error on a working screen.
+      await refresh(false);
     }
   }
 
@@ -232,5 +243,5 @@ export function createPopupController({
     clearTimeout(closeTimer);
   }
 
-  return { refresh, dispose };
+  return { refresh: () => refresh(), dispose };
 }
