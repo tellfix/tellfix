@@ -126,8 +126,11 @@ describe("Composer email and name capture", () => {
     expect(sendBtn).toBeDefined();
     if (!emailInput || !sendBtn) return;
 
-    const scrollSpy = vi.fn();
-    emailInput.scrollIntoView = scrollSpy;
+    // The whole field scrolls into view, with its message already in it.
+    const scrollSpy = vi.fn(function (this: HTMLElement) {
+      expect(this.querySelector('[role="alert"]')).not.toBeNull();
+    });
+    emailInput.parentElement!.scrollIntoView = scrollSpy;
 
     // Send stays enabled for email validation; clicking reveals the error and focuses the email field.
     expect(sendBtn.disabled).toBe(false);
@@ -228,8 +231,11 @@ describe("Composer email and name capture", () => {
     expect(sendBtn).toBeDefined();
     if (!textarea || !emailInput || !nameInput || !sendBtn) return;
 
-    const scrollSpy = vi.fn();
-    emailInput.scrollIntoView = scrollSpy;
+    // The whole field scrolls into view, with its message already in it.
+    const scrollSpy = vi.fn(function (this: HTMLElement) {
+      expect(this.querySelector('[role="alert"]')).not.toBeNull();
+    });
+    emailInput.parentElement!.scrollIntoView = scrollSpy;
 
     // Disabled while content is empty.
     expect(sendBtn.disabled).toBe(true);
@@ -320,8 +326,11 @@ describe("Composer email and name capture", () => {
       expect(sendBtn.className).toContain("shrink-0");
       expect(sendBtn.disabled).toBe(true);
 
-      const scrollSpy = vi.fn();
-      emailInput.scrollIntoView = scrollSpy;
+      // The whole field scrolls into view, with its message already in it.
+      const scrollSpy = vi.fn(function (this: HTMLElement) {
+        expect(this.querySelector('[role="alert"]')).not.toBeNull();
+      });
+      emailInput.parentElement!.scrollIntoView = scrollSpy;
 
       setInputValue(textarea, "Button wraps awkwardly on narrow screens");
       expect(sendBtn.disabled).toBe(false);
@@ -342,6 +351,21 @@ describe("Composer email and name capture", () => {
       });
       // placePopover clamps top to viewport.height - height - 8 = 480 - 420 - 8 = 52px.
       expect(dialog.style.top).toBe("52px");
+
+      // A press on the popover holds it still until the click is through.
+      vi.useFakeTimers();
+      dialog.getBoundingClientRect = () => ({ left: 100, top: 52, width: 320, height: 440 }) as DOMRect;
+      act(() => {
+        dialog.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+        roCallback?.([], {} as ResizeObserver);
+      });
+      expect(dialog.style.top).toBe("52px");
+      act(() => {
+        window.dispatchEvent(new Event("pointerup"));
+        vi.runAllTimers();
+      });
+      vi.useRealTimers();
+      expect(dialog.style.top).toBe("32px");
 
       // Correcting the email clears the error and submits cleanly.
       setInputValue(emailInput, "alex@company.com");

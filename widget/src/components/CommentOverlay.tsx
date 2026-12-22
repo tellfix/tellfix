@@ -1,4 +1,5 @@
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { flushSync } from "react-dom";
 import type { CommentTarget, PageComment } from "@tellfix/core";
 import type { EmailCaptureMode } from "@tellfix/shared";
 import { isTellfixEvent } from "../lib/shadow-host.ts";
@@ -369,10 +370,19 @@ function Popover({
   // Measured before paint and tracked via ResizeObserver so dynamic content
   // (validation errors, DiscardStrip) keeps the popover inside viewport bounds.
   const [size, setSize] = useState({ width: 320, height: 240 });
+  // Its height when it opened picks the side of the target it is on, so a
+  // message that makes it taller never sends it to the other side.
+  const [openedHeight, setOpenedHeight] = useState(240);
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
+    // Leaving the email field shows its message while the button that was
+    // pressed is still down. Moving then would take it from under the pointer
+    // and lose the click, so wait for the pointer to come up.
+    let pressed = false;
+    let settle: ReturnType<typeof setTimeout> | undefined;
     const measure = () => {
+      if (pressed) return;
       const r = el.getBoundingClientRect();
       if (r.width && r.height) {
         setSize((prev) =>
@@ -381,10 +391,34 @@ function Popover({
       }
     };
     measure();
+    const opened = el.getBoundingClientRect().height;
+    if (opened) setOpenedHeight(opened);
     if (typeof ResizeObserver !== "function") return;
+    const press = () => {
+      clearTimeout(settle);
+      pressed = true;
+    };
+    const release = () => {
+      if (!pressed) return;
+      // After the click, which comes right behind the pointer.
+      clearTimeout(settle);
+      settle = setTimeout(() => {
+        pressed = false;
+        measure();
+      }, 0);
+    };
     const observer = new ResizeObserver(measure);
     observer.observe(el);
-    return () => observer.disconnect();
+    el.addEventListener("pointerdown", press, true);
+    window.addEventListener("pointerup", release, true);
+    window.addEventListener("pointercancel", release, true);
+    return () => {
+      clearTimeout(settle);
+      observer.disconnect();
+      el.removeEventListener("pointerdown", press, true);
+      window.removeEventListener("pointerup", release, true);
+      window.removeEventListener("pointercancel", release, true);
+    };
   }, []);
   useLayoutEffect(() => {
     if (wasConfirmingRef.current && !confirmDropVoice) {
@@ -392,7 +426,12 @@ function Popover({
     }
     wasConfirmingRef.current = confirmDropVoice;
   }, [confirmDropVoice]);
-  const { left, top } = placePopover(anchor, size, { width: window.innerWidth, height: window.innerHeight });
+  const { left, top } = placePopover(
+    anchor,
+    size,
+    { width: window.innerWidth, height: window.innerHeight },
+    openedHeight,
+  );
   const title = useId();
   // Send waits while the voice note is recording or handing over its clip,
   // or what the user is still saying would be left out. Not while the mic
@@ -410,7 +449,12 @@ function Popover({
   const submit = () => {
     if (!ready) return;
     if (!isEmailReady(emailMode, email)) {
-      setEmailSubmitAttempted(true);
+      // Rendered now: the message is there to scroll to, and keeping the voice
+      // note has already put focus back in the comment.
+      flushSync(() => {
+        if (confirmDropVoice) onKeepVoice();
+        setEmailSubmitAttempted(true);
+      });
       focusInvalidEmail(emailInputRef.current);
       return;
     }
@@ -478,7 +522,8 @@ function Popover({
           />
         )}
 
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        {/* The margin and padding leave room for the fields' focus outlines. */}
+        <div className="-m-1 min-h-0 flex-1 overflow-y-auto overscroll-contain p-1">
           {comment.quote ? (
             <blockquote className="mb-2 max-h-20 overflow-y-auto rounded-lg bg-background p-2 text-xs text-default [overflow-wrap:anywhere]">
               &ldquo;{comment.quote}&rdquo;

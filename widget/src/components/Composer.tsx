@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import type { EmailCaptureMode } from "@tellfix/shared";
 import { CompactActionButton } from "./Buttons.tsx";
 import { ImageOff, Pencil, Play, Send } from "./icons.tsx";
@@ -177,7 +178,11 @@ export function Composer({
   const submit = () => {
     if (!canSend) return;
     if (!isEmailReady(emailMode, email)) {
-      setEmailSubmitAttempted(true);
+      // Rendered now, so the message is there to scroll to.
+      flushSync(() => {
+        if (showConfirm) keepEditing();
+        setEmailSubmitAttempted(true);
+      });
       focusInvalidEmail(emailInputRef.current);
       return;
     }

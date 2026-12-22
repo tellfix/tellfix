@@ -25,11 +25,12 @@ export function isEmailReady(mode: EmailCaptureMode, value: string): boolean {
   return trimmed === "" || isValidEmail(trimmed);
 }
 
-/** Scroll an invalid email input into view and move keyboard focus to it. */
+/** Move keyboard focus to an invalid email input and scroll its whole field
+ *  into view, label and message included. Call once the message is rendered. */
 export function focusInvalidEmail(input: HTMLInputElement | null): void {
   if (!input) return;
-  input.scrollIntoView?.({ block: "nearest" });
-  input.focus();
+  input.focus({ preventScroll: true });
+  (input.parentElement ?? input).scrollIntoView?.({ block: "nearest" });
 }
 
 /** Reads the visitor's remembered email from localStorage for this project, or "". */
