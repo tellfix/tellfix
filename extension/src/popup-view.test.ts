@@ -458,7 +458,8 @@ describe("the popup", () => {
     const parsed = new DOMParser().parseFromString(html, "text/html");
     const main = parsed.getElementById("popup")!;
     expect(main.querySelector(".view")?.textContent).toBe("Loading...");
-    expect(main.querySelector('[role="status"]')?.textContent).toBe("Loading...");
+    // Left for the script: a live region announces what changes in it.
+    expect(main.querySelector('[role="status"]')?.textContent).toBe("");
 
     const { root } = draw(null);
     expect(root.querySelector(".view")?.textContent).toBe("Loading...");

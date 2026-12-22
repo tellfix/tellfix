@@ -120,6 +120,8 @@ export function createPopupController({
         root.querySelector<HTMLInputElement>(`input[name="destination"][value="${next}"]`)?.focus();
         // Kept for this site, so the next popup starts on the same choice.
         send({ type: "choose-destination", tabId, target: next }).catch((err: unknown) => {
+          // The screen with "Try again" has replaced this one: leave it.
+          if (!status) return;
           error = err instanceof Error ? err.message : "Couldn't save that choice";
           errorSeq += 1;
           render();

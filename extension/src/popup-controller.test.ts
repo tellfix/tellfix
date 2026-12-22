@@ -430,6 +430,39 @@ describe("popup controller", () => {
     controller.dispose();
   });
 
+  it("keeps Try again on screen when a destination save fails after the status did", async () => {
+    const root = document.createElement("main");
+    const save = deferred<unknown>();
+    let broken = false;
+    const send = vi.fn(async (message: PopupMessage) => {
+      if (message.type === "choose-destination") return save.promise;
+      if (broken) throw new Error("No answer");
+      return baseStatus;
+    });
+    const controller = createPopupController({
+      root,
+      tabId: 1,
+      send: send as <T>(m: PopupMessage) => Promise<T>,
+      openTab: vi.fn(async () => undefined),
+      close: vi.fn(),
+    });
+    await controller.refresh();
+    const mine = root.querySelector<HTMLInputElement>('input[value="extension"]')!;
+    mine.checked = true;
+    mine.dispatchEvent(new Event("change"));
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: "choose-destination" }));
+
+    broken = true;
+    await controller.refresh();
+    expect(root.querySelector(".view")?.textContent).toContain("Try again");
+
+    save.reject(new Error("Couldn't save"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(root.querySelector(".view")?.textContent).toContain("Try again");
+    expect(root.querySelector('[role="alert"]')?.textContent).toBe("No answer");
+    controller.dispose();
+  });
+
   it("handles Try again in projects-error mode with pending state, double-submit protection, and recovery", async () => {
     const root = document.createElement("main");
     const retryDeferred = deferred<unknown>();

@@ -347,7 +347,7 @@ function setAlert(inst: PopupInstance, text: string, forceReannounce: boolean): 
 
 function mountLoading(inst: PopupInstance): LoadingRefs {
   const doc = inst.root.ownerDocument;
-  const label = el(doc, "p", { className: "muted loading-note" }, "Loading...");
+  const label = el(doc, "p", { className: "muted" }, "Loading...");
   inst.view.replaceChildren(label);
   inst.footerActions.replaceChildren();
   return { mode: "loading", label };
