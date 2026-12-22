@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { KeyRound } from "lucide-react";
 
-import { api, isAuthRedirect } from "../lib/api";
+import { api } from "../lib/api";
+import { useSaveFeedback } from "../lib/use-save-feedback";
 import { StatusBanner } from "./ui/status-banner";
 
 /** The project's own OpenAI key, which lets duplicate detection compare what
@@ -16,21 +17,17 @@ export function AiKeyEditor({
   onChange: (hasKey: boolean) => void;
 }) {
   const [input, setInput] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const feedback = useSaveFeedback();
 
   async function save(aiKey: string | null) {
-    setSaving(true);
-    setError(null);
-    try {
-      const updated = await api.updateProject(projectId, { aiKey });
-      setInput("");
-      onChange(updated.aiKey);
-    } catch (e) {
-      if (!isAuthRedirect(e)) setError((e as Error).message);
-    } finally {
-      setSaving(false);
-    }
+    await feedback.run(
+      async () => {
+        const updated = await api.updateProject(projectId, { aiKey });
+        setInput("");
+        onChange(updated.aiKey);
+      },
+      aiKey === null ? "Key removed" : "Key saved",
+    );
   }
 
   return (
@@ -47,11 +44,11 @@ export function AiKeyEditor({
           </span>
           <button
             type="button"
-            disabled={saving}
+            disabled={feedback.pending}
             onClick={() => void save(null)}
             className="flex h-8 items-center rounded-md border border-default px-3 text-sm text-default enabled:hover:bg-interactive-hover enabled:hover:text-error disabled:opacity-50"
           >
-            Remove
+            {feedback.pending ? "Removing…" : "Remove"}
           </button>
         </div>
       ) : (
@@ -69,22 +66,27 @@ export function AiKeyEditor({
             value={input}
             onChange={(e) => {
               setInput(e.target.value);
-              setError(null);
+              feedback.clear();
             }}
             placeholder="sk-…"
-            disabled={saving}
+            disabled={feedback.pending}
             className="h-8 min-w-0 flex-1 rounded-md border border-interactive px-3 text-sm text-emphasis placeholder:text-muted focus-ring disabled:opacity-50 sm:w-72 sm:flex-none"
           />
           <button
             type="submit"
-            disabled={saving || !input.trim()}
+            disabled={feedback.pending || !input.trim()}
             className="flex h-8 items-center rounded-md border border-default px-3 text-sm text-default enabled:hover:bg-interactive-hover enabled:hover:text-emphasis disabled:opacity-50"
           >
-            Save
+            {feedback.pending ? "Saving…" : "Save"}
           </button>
         </form>
       )}
-      {error && <StatusBanner className="mt-2.5 text-xs">{error}</StatusBanner>}
+      {feedback.saved && (
+        <StatusBanner variant="status" className="mt-2.5 text-xs">
+          {feedback.saved}
+        </StatusBanner>
+      )}
+      {feedback.error && <StatusBanner className="mt-2.5 text-xs">{feedback.error}</StatusBanner>}
     </div>
   );
 }

@@ -25,6 +25,7 @@ import { FEATURE_BUTTON_SNIPPET, nativeSdkShipped } from "../lib/snippet";
 import { canAdmin } from "../lib/team";
 import { DestinationDataProvider } from "../lib/use-destination-data";
 import { LAST_PROJECT_KEY, useProject } from "../lib/useProject";
+import { useSaveFeedback } from "../lib/use-save-feedback";
 import { usePageTitle } from "../lib/page-title";
 import { cn } from "../lib/utils";
 
@@ -40,8 +41,12 @@ function ProjectName({
   onRenamed: (updated: Project) => void;
 }) {
   const [value, setValue] = useState(project.name);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [prevName, setPrevName] = useState(project.name);
+  if (prevName !== project.name) {
+    setPrevName(project.name);
+    setValue(project.name);
+  }
+  const feedback = useSaveFeedback();
 
   if (!editable) {
     return <div className="rounded-xl bg-elevated px-4 py-3 text-sm text-emphasis">{project.name}</div>;
@@ -51,16 +56,10 @@ function ProjectName({
     e.preventDefault();
     const trimmed = value.trim();
     if (!trimmed || trimmed === project.name) return;
-    setBusy(true);
-    setError(null);
-    try {
+    await feedback.run(async () => {
       const updated = await api.updateProject(project.id, { name: trimmed });
       onRenamed(updated);
-    } catch (err) {
-      if (!isAuthRedirect(err)) setError((err as Error).message);
-    } finally {
-      setBusy(false);
-    }
+    }, "Saved");
   }
 
   return (
@@ -68,16 +67,28 @@ function ProjectName({
       <form onSubmit={save} className="flex items-center gap-2">
         <Input
           value={value}
-          onChange={(e) => setValue(e.target.value)}
+          onChange={(e) => {
+            setValue(e.target.value);
+            feedback.clear();
+          }}
           maxLength={100}
-          disabled={busy}
+          disabled={feedback.pending}
           aria-label="Project name"
         />
-        <Button type="submit" variant="secondary" disabled={busy || !value.trim() || value.trim() === project.name}>
-          {busy ? "Saving…" : "Save"}
+        <Button
+          type="submit"
+          variant="secondary"
+          disabled={feedback.pending || !value.trim() || value.trim() === project.name}
+        >
+          {feedback.pending ? "Saving…" : "Save"}
         </Button>
       </form>
-      {error && <StatusBanner className="mt-2 text-xs">{error}</StatusBanner>}
+      {feedback.saved && (
+        <StatusBanner variant="status" className="mt-2 text-xs">
+          {feedback.saved}
+        </StatusBanner>
+      )}
+      {feedback.error && <StatusBanner className="mt-2 text-xs">{feedback.error}</StatusBanner>}
     </div>
   );
 }
@@ -289,7 +300,7 @@ export function Settings() {
             }
           >
             <ProjectName
-              key={`${project.id}:${project.name}`}
+              key={project.id}
               project={project}
               editable={admin}
               onRenamed={(updated) => setProject(updated)}

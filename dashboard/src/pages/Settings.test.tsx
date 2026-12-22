@@ -687,6 +687,82 @@ describe("Settings page", () => {
     expect(setProject).toHaveBeenCalledWith(renamed);
   });
 
+  it("preserves inline Saved confirmation on ProjectName when project.name updates without remounting", async () => {
+    vi.useFakeTimers();
+    const renamed = makeProject({ name: "Acme Renamed" });
+    let resolveRename: ((value: Project) => void) | undefined;
+    vi.spyOn(api, "updateProject").mockImplementation(
+      () =>
+        new Promise<Project>((resolve) => {
+          resolveRename = resolve;
+        }),
+    );
+    vi.spyOn(api, "listProjectTags").mockResolvedValue([]);
+    vi.spyOn(api, "getInstallStatus").mockResolvedValue({ allowedOrigins: [], lastOk: null, lastBlocked: null });
+
+    const { useState } = await import("react");
+    function StatefulSettings() {
+      const [project, setProject] = useState(() => makeProject());
+      const context: ProjectOutletContext = {
+        project,
+        projects: [project],
+        setProject,
+        removeProject: vi.fn(),
+        setTeamName: vi.fn(),
+      };
+      return (
+        <ModulesContext value={FULL_MODULES}>
+          <MemoryRouter initialEntries={["/projects/p1/settings"]}>
+            <Routes>
+              <Route path="/projects/:projectId" element={<Outlet context={context} />}>
+                <Route path="settings" element={<Settings />} />
+              </Route>
+            </Routes>
+          </MemoryRouter>
+        </ModulesContext>
+      );
+    }
+
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    act(() => root.render(<StatefulSettings />));
+
+    const input = host.querySelector<HTMLInputElement>('input[aria-label="Project name"]');
+    const form = input?.closest("form");
+    const submitBtn = form?.querySelector<HTMLButtonElement>('button[type="submit"]');
+    if (!input || !form || !submitBtn) throw new Error("ProjectName form missing");
+
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    act(() => {
+      setter?.call(input, "Acme Renamed");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    act(() => {
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    expect(submitBtn.disabled).toBe(true);
+    expect(submitBtn.textContent).toBe("Saving…");
+
+    await act(async () => {
+      resolveRename?.(renamed);
+    });
+
+    expect(submitBtn.textContent).toBe("Save");
+    expect(submitBtn.disabled).toBe(true);
+    expect(input.value).toBe("Acme Renamed");
+    const status = form.parentElement?.querySelector('[role="status"]');
+    expect(status?.textContent).toBe("Saved");
+    expect(status?.getAttribute("aria-live")).toBe("polite");
+
+    act(() => {
+      vi.advanceTimersByTime(2500);
+    });
+    expect(form.parentElement?.querySelector('[role="status"]')).toBeNull();
+    vi.useRealTimers();
+  });
+
   it("fetches destinations once, renders active cards above Add destination picker, and opens picked providers with zero duplicate requests", async () => {
     const connections: IntegrationConnection[] = [
       {

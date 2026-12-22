@@ -190,6 +190,139 @@ describe("NotificationsEditor", () => {
     await act(async () => saveReplyTo.click());
     expect(updateProjectMock).toHaveBeenLastCalledWith("proj_1", { replyToEmail: null });
   });
+
+  it("shows pending button labels and inline Saved confirmations that auto-clear", async () => {
+    vi.useFakeTimers();
+    const project = makeProject({ replyToEmail: "support@acme.test", resolutionMessage: "Old words" });
+    let resolvePatch: ((next: Project) => void) | undefined;
+    updateProjectMock.mockImplementation(
+      (_id: string, patch: Partial<Project>) =>
+        new Promise<Project>((resolve) => {
+          resolvePatch = () => resolve({ ...project, ...patch });
+        }),
+    );
+
+    const host = mount(<NotificationsEditor project={project} admin onChange={() => {}} />);
+
+    // Reply-to form pending -> Saving… -> Saved
+    const replyInput = host.querySelector<HTMLInputElement>("#reply-to-email-proj_1");
+    const replyForm = replyInput?.closest("form");
+    const replyBtn = replyForm?.querySelector<HTMLButtonElement>('button[type="submit"]');
+    if (!replyInput || !replyForm || !replyBtn) throw new Error("Reply-to form missing");
+
+    setInputValue(replyInput, "help@acme.test");
+    act(() => {
+      replyForm.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    expect(replyBtn.disabled).toBe(true);
+    expect(replyBtn.textContent).toBe("Saving…");
+
+    await act(async () => {
+      resolvePatch?.({ ...project, replyToEmail: "help@acme.test" });
+    });
+    expect(replyBtn.textContent).toBe("Save");
+    expect(replyForm.querySelector('[role="status"]')?.textContent).toBe("Saved");
+
+    // Editing clears active Saved confirmation immediately
+    setInputValue(replyInput, "other@acme.test");
+    expect(replyForm.querySelector('[role="status"]')).toBeNull();
+
+    // Resolution message form pending -> Saving… -> Saved
+    const textarea = host.querySelector<HTMLTextAreaElement>("#resolution-message-proj_1");
+    const msgForm = textarea?.closest("form");
+    const msgBtn = msgForm?.querySelector<HTMLButtonElement>('button[type="submit"]');
+    if (!textarea || !msgForm || !msgBtn) throw new Error("Resolution message form missing");
+
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+    act(() => {
+      setter?.call(textarea, "Shipped in v2");
+      textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    act(() => {
+      msgForm.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    expect(msgBtn.disabled).toBe(true);
+    expect(msgBtn.textContent).toBe("Saving…");
+
+    await act(async () => {
+      resolvePatch?.({ ...project, resolutionMessage: "Shipped in v2" });
+    });
+    expect(msgBtn.textContent).toBe("Save message");
+    expect(msgForm.querySelector('[role="status"]')?.textContent).toBe("Saved");
+
+    // Team alert email form pending -> Adding… -> Saved -> auto-clears
+    const emailInput = host.querySelector<HTMLInputElement>('input[aria-label="Team alert email"]');
+    const emailForm = emailInput?.closest("form");
+    const addBtn = emailForm?.querySelector<HTMLButtonElement>('button[type="submit"]');
+    if (!emailInput || !emailForm || !addBtn) throw new Error("Team alert form missing");
+
+    setInputValue(emailInput, "ops@tellfix.dev");
+    act(() => {
+      emailForm.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    expect(addBtn.disabled).toBe(true);
+    expect(addBtn.textContent).toBe("Adding…");
+
+    await act(async () => {
+      resolvePatch?.({ ...project, teamAlertEmails: [...project.teamAlertEmails, "ops@tellfix.dev"] });
+    });
+    expect(addBtn.textContent).toBe("Add");
+    expect(emailInput.value).toBe("");
+    const statuses = [...host.querySelectorAll('[role="status"]')];
+    expect(statuses.some((el) => el.textContent === "Saved")).toBe(true);
+
+    act(() => {
+      vi.advanceTimersByTime(2500);
+    });
+    expect(host.querySelectorAll('[role="status"]').length).toBe(0);
+    vi.useRealTimers();
+  });
+
+  it("shows inline notice for duplicate team alert email without clearing input and scopes field errors", async () => {
+    const project = makeProject();
+    const host = mount(<NotificationsEditor project={project} admin onChange={() => {}} />);
+
+    // Duplicate team alert email
+    const emailInput = host.querySelector<HTMLInputElement>('input[aria-label="Team alert email"]');
+    const emailForm = emailInput?.closest("form");
+    if (!emailInput || !emailForm) throw new Error("Team alert form missing");
+
+    setInputValue(emailInput, "ALEX@tellfix.dev");
+    await act(async () => {
+      emailForm.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+
+    expect(updateProjectMock).not.toHaveBeenCalled();
+    expect(emailInput.value).toBe("ALEX@tellfix.dev");
+    expect(emailInput.getAttribute("aria-invalid")).toBe("true");
+    const emailAlert = emailForm.querySelector('[role="alert"]');
+    expect(emailAlert?.textContent).toContain("already in the alert list");
+    expect(emailInput.getAttribute("aria-describedby")).toContain(emailAlert?.id ?? "");
+
+    // Reply-to invalid email renders scoped to reply-to form only
+    const replyInput = host.querySelector<HTMLInputElement>("#reply-to-email-proj_1");
+    const replyForm = replyInput?.closest("form");
+    if (!replyInput || !replyForm) throw new Error("Reply-to form missing");
+
+    setInputValue(replyInput, "bad-reply");
+    await act(async () => {
+      replyForm.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    expect(replyInput.getAttribute("aria-invalid")).toBe("true");
+    const replyAlert = replyForm.querySelector('[role="alert"]');
+    expect(replyAlert?.textContent).toBe("Enter a valid reply-to email address.");
+    expect(replyInput.getAttribute("aria-describedby")).toContain(replyAlert?.id ?? "");
+
+    // API failure on team alert email preserves typed input
+    updateProjectMock.mockRejectedValueOnce(new Error("Network error"));
+    setInputValue(emailInput, "new@tellfix.dev");
+    expect(emailForm.querySelector('[role="alert"]')).toBeNull();
+    await act(async () => {
+      emailForm.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    expect(emailInput.value).toBe("new@tellfix.dev");
+    expect(emailForm.querySelector('[role="alert"]')?.textContent).toBe("Network error");
+  });
 });
 
 describe("ReporterCard email delivery status", () => {

@@ -2,9 +2,12 @@ import { useState } from "react";
 import { X } from "lucide-react";
 import type { EmailCaptureMode, Project } from "@tellfix/shared";
 
-import { api, isAuthRedirect } from "../lib/api";
+import { api } from "../lib/api";
+import { useSaveFeedback, type SaveFeedback } from "../lib/use-save-feedback";
 import { Button } from "./ui/button";
+import { FormField } from "./ui/form-field";
 import { Input } from "./ui/input";
+import { StatusBanner } from "./ui/status-banner";
 
 const MAX_TEAM_ALERT_EMAILS = 20;
 /** The backend's limit (RESOLUTION_MESSAGE_MAX). */
@@ -16,6 +19,20 @@ const CAPTURE_OPTIONS: Array<{ value: EmailCaptureMode; label: string }> = [
   { value: "optional", label: "Optional" },
   { value: "required", label: "Required" },
 ];
+
+type NotificationPatch = Partial<
+  Pick<
+    Project,
+    | "emailCapture"
+    | "nameCapture"
+    | "sendReceiptEmail"
+    | "sendResolutionEmail"
+    | "replyToEmail"
+    | "showFixedNotice"
+    | "resolutionMessage"
+    | "teamAlertEmails"
+  >
+>;
 
 function isValidEmail(value: string): boolean {
   const trimmed = value.trim();
@@ -38,201 +55,246 @@ export function NotificationsEditor({
   const replyToDirty = replyTo.trim().toLowerCase() !== (project.replyToEmail ?? "");
   const [message, setMessage] = useState(project.resolutionMessage ?? "");
   const messageDirty = message.trim() !== (project.resolutionMessage ?? "");
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [teamAlertAction, setTeamAlertAction] = useState<"add" | "remove" | null>(null);
+
+  const captureFeedback = useSaveFeedback();
+  const reporterFeedback = useSaveFeedback();
+  const replyToFeedback = useSaveFeedback();
+  const messageFeedback = useSaveFeedback();
+  const teamAlertsFeedback = useSaveFeedback();
+
+  const anyPending =
+    captureFeedback.pending ||
+    reporterFeedback.pending ||
+    replyToFeedback.pending ||
+    messageFeedback.pending ||
+    teamAlertsFeedback.pending;
 
   const atLimit = project.teamAlertEmails.length >= MAX_TEAM_ALERT_EMAILS;
 
-  async function patch(
-    body: Partial<
-      Pick<
-        Project,
-        | "emailCapture"
-        | "nameCapture"
-        | "sendReceiptEmail"
-        | "sendResolutionEmail"
-        | "replyToEmail"
-        | "showFixedNotice"
-        | "resolutionMessage"
-        | "teamAlertEmails"
-      >
-    >,
-  ) {
-    setSaving(true);
-    setError(null);
-    try {
+  async function patch(feedback: SaveFeedback, body: NotificationPatch, onSuccess?: (updated: Project) => void) {
+    await feedback.run(async () => {
       const updated = await api.updateProject(project.id, body);
       onChange(updated);
-      if (body.resolutionMessage !== undefined) setMessage(updated.resolutionMessage ?? "");
-      if (body.replyToEmail !== undefined) setReplyTo(updated.replyToEmail ?? "");
-    } catch (err) {
-      if (!isAuthRedirect(err)) setError((err as Error).message);
-    } finally {
-      setSaving(false);
-    }
+      onSuccess?.(updated);
+    }, "Saved");
   }
 
   function saveReplyTo(e: React.FormEvent) {
     e.preventDefault();
     const normalized = replyTo.trim().toLowerCase();
     if (normalized && !isValidEmail(normalized)) {
-      setError("Enter a valid reply-to email address.");
+      replyToFeedback.fail("Enter a valid reply-to email address.");
       return;
     }
-    void patch({ replyToEmail: normalized || null });
+    void patch(replyToFeedback, { replyToEmail: normalized || null }, (updated) => {
+      setReplyTo(updated.replyToEmail ?? "");
+    });
   }
 
-  function addEmail(e: React.FormEvent) {
+  async function addEmail(e: React.FormEvent) {
     e.preventDefault();
     const normalized = input.trim().toLowerCase();
     if (!normalized) return;
     if (!isValidEmail(normalized)) {
-      setError("Enter a valid email address.");
+      teamAlertsFeedback.fail("Enter a valid email address.");
       return;
     }
     if (project.teamAlertEmails.includes(normalized)) {
-      setInput("");
-      setError(null);
+      teamAlertsFeedback.fail("That email address is already in the alert list.");
       return;
     }
     if (atLimit) {
-      setError(`You can add up to ${MAX_TEAM_ALERT_EMAILS} team alert emails.`);
+      teamAlertsFeedback.fail(`You can add up to ${MAX_TEAM_ALERT_EMAILS} team alert emails.`);
       return;
     }
-    setInput("");
-    void patch({ teamAlertEmails: [...project.teamAlertEmails, normalized] });
+    setTeamAlertAction("add");
+    try {
+      await patch(teamAlertsFeedback, { teamAlertEmails: [...project.teamAlertEmails, normalized] }, () => {
+        setInput("");
+      });
+    } finally {
+      setTeamAlertAction(null);
+    }
   }
 
-  function removeEmail(email: string) {
-    void patch({ teamAlertEmails: project.teamAlertEmails.filter((item) => item !== email) });
+  async function removeEmail(email: string) {
+    setTeamAlertAction("remove");
+    try {
+      await patch(teamAlertsFeedback, {
+        teamAlertEmails: project.teamAlertEmails.filter((item) => item !== email),
+      });
+    } finally {
+      setTeamAlertAction(null);
+    }
   }
 
   return (
     <div className="space-y-6 rounded-xl bg-elevated p-5">
       {/* 1. Widget reporter email */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="min-w-0">
-          <p className="text-sm font-bold text-emphasis">Widget reporter email</p>
-          <p className="mt-1 text-xs text-muted">Ask unauthenticated visitors for their email before sending.</p>
+      <div className="space-y-4">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0">
+            <p className="text-sm font-bold text-emphasis">Widget reporter email</p>
+            <p className="mt-1 text-xs text-muted">Ask unauthenticated visitors for their email before sending.</p>
+          </div>
+          <div
+            role="radiogroup"
+            aria-label="Widget reporter email"
+            className="inline-flex shrink-0 items-center self-start rounded-lg border border-default bg-background p-1 sm:self-auto"
+          >
+            {CAPTURE_OPTIONS.map((option) => {
+              const active = project.emailCapture === option.value;
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  disabled={!admin || anyPending}
+                  onClick={() => {
+                    if (!active) void patch(captureFeedback, { emailCapture: option.value });
+                  }}
+                  className={`rounded-md px-3 py-1 text-xs focus-ring disabled:opacity-50 ${
+                    active ? "bg-brand font-bold text-on-brand" : "text-muted hover:text-emphasis"
+                  }`}
+                >
+                  {option.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
-        <div
-          role="radiogroup"
-          aria-label="Widget reporter email"
-          className="inline-flex shrink-0 items-center self-start rounded-lg border border-default bg-background p-1 sm:self-auto"
-        >
-          {CAPTURE_OPTIONS.map((option) => {
-            const active = project.emailCapture === option.value;
-            return (
-              <button
-                key={option.value}
-                type="button"
-                role="radio"
-                aria-checked={active}
-                disabled={!admin || saving}
-                onClick={() => {
-                  if (!active) void patch({ emailCapture: option.value });
-                }}
-                className={`rounded-md px-3 py-1 text-xs focus-ring disabled:opacity-50 ${
-                  active ? "bg-brand font-bold text-on-brand" : "text-muted hover:text-emphasis"
-                }`}
-              >
-                {option.label}
-              </button>
-            );
-          })}
-        </div>
-      </div>
 
-      <ToggleRow
-        label="Ask for visitor name (optional)"
-        description="Show an optional name field for unauthenticated visitors"
-        checked={project.nameCapture}
-        disabled={!admin || saving}
-        onChange={(nameCapture) => void patch({ nameCapture })}
-      />
+        <ToggleRow
+          label="Ask for visitor name (optional)"
+          description="Show an optional name field for unauthenticated visitors"
+          checked={project.nameCapture}
+          disabled={!admin || anyPending}
+          onChange={(nameCapture) => void patch(captureFeedback, { nameCapture })}
+        />
+
+        {captureFeedback.saved && (
+          <StatusBanner variant="status" className="text-xs">
+            {captureFeedback.saved}
+          </StatusBanner>
+        )}
+        {captureFeedback.error && <StatusBanner className="text-xs">{captureFeedback.error}</StatusBanner>}
+      </div>
 
       {/* 2. Reporter emails */}
       <div className="space-y-4">
-        <p className="text-sm font-bold text-emphasis">Reporter emails</p>
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-sm font-bold text-emphasis">Reporter emails</p>
+          {reporterFeedback.saved && (
+            <StatusBanner variant="status" as="span" className="text-xs">
+              {reporterFeedback.saved}
+            </StatusBanner>
+          )}
+        </div>
+
+        {reporterFeedback.error && <StatusBanner className="text-xs">{reporterFeedback.error}</StatusBanner>}
 
         <ToggleRow
           label="Send receipt email"
           description="Confirm submission with a summary link"
           checked={project.sendReceiptEmail}
-          disabled={!admin || saving}
-          onChange={(sendReceiptEmail) => void patch({ sendReceiptEmail })}
+          disabled={!admin || anyPending}
+          onChange={(sendReceiptEmail) => void patch(reporterFeedback, { sendReceiptEmail })}
         />
 
         <ToggleRow
           label="Email reporter when resolved"
           description="Notify the visitor when an issue resolves or a requested feature ships"
           checked={project.sendResolutionEmail}
-          disabled={!admin || saving}
-          onChange={(sendResolutionEmail) => void patch({ sendResolutionEmail })}
+          disabled={!admin || anyPending}
+          onChange={(sendResolutionEmail) => void patch(reporterFeedback, { sendResolutionEmail })}
         />
 
         <form noValidate onSubmit={saveReplyTo}>
-          <label className="block text-sm text-emphasis" htmlFor={`reply-to-email-${project.id}`}>
-            Reply-to email
-          </label>
-          <p className="mt-0.5 text-xs text-muted">Optional address used as Reply-To on automated reporter emails.</p>
-          <div className="mt-2 flex items-center gap-2">
-            <Input
-              id={`reply-to-email-${project.id}`}
-              type="email"
-              value={replyTo}
-              disabled={!admin || saving}
-              onChange={(e) => {
-                setReplyTo(e.target.value);
-                setError(null);
-              }}
-              placeholder="support@company.com"
-              className="flex-1"
-            />
-            {admin && (
-              <Button type="submit" variant="outline" size="sm" disabled={saving || !replyToDirty}>
-                Save
-              </Button>
+          <FormField
+            id={`reply-to-email-${project.id}`}
+            label="Reply-to email"
+            hint="Optional address used as Reply-To on automated reporter emails."
+            error={replyToFeedback.error}
+          >
+            {(control) => (
+              <div className="mt-2 flex items-center gap-2">
+                <Input
+                  {...control}
+                  type="email"
+                  value={replyTo}
+                  disabled={!admin || anyPending}
+                  onChange={(e) => {
+                    setReplyTo(e.target.value);
+                    replyToFeedback.clear();
+                  }}
+                  placeholder="support@company.com"
+                  className="flex-1"
+                />
+                {admin && (
+                  <Button type="submit" variant="outline" size="sm" disabled={anyPending || !replyToDirty}>
+                    {replyToFeedback.pending ? "Saving…" : "Save"}
+                  </Button>
+                )}
+              </div>
             )}
-          </div>
+          </FormField>
+          {replyToFeedback.saved && (
+            <StatusBanner variant="status" className="mt-2 text-xs">
+              {replyToFeedback.saved}
+            </StatusBanner>
+          )}
         </form>
 
         <ToggleRow
           label="Show fixed notice in the widget"
           description={'Say "Fixed since you reported it" on the reporter\'s next visit'}
           checked={project.showFixedNotice}
-          disabled={!admin || saving}
-          onChange={(showFixedNotice) => void patch({ showFixedNotice })}
+          disabled={!admin || anyPending}
+          onChange={(showFixedNotice) => void patch(reporterFeedback, { showFixedNotice })}
         />
 
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            void patch({ resolutionMessage: message.trim() || null });
+            void patch(messageFeedback, { resolutionMessage: message.trim() || null }, (updated) => {
+              setMessage(updated.resolutionMessage ?? "");
+            });
           }}
         >
-          <label className="block text-sm text-emphasis" htmlFor={`resolution-message-${project.id}`}>
-            Message when resolved
-          </label>
-          <p className="mt-0.5 text-xs text-muted">
-            Added to the resolution email. The fixed notice shows it in place of its own words.
-          </p>
-          <textarea
+          <FormField
             id={`resolution-message-${project.id}`}
-            value={message}
-            maxLength={RESOLUTION_MESSAGE_MAX}
-            rows={3}
-            disabled={!admin || saving}
-            onChange={(e) => {
-              setMessage(e.target.value);
-              setError(null);
-            }}
-            className="mt-2 block w-full resize-y rounded-md border border-interactive bg-background px-3 py-2 text-sm text-emphasis placeholder:text-muted focus-ring disabled:opacity-50"
-          />
+            label="Message when resolved"
+            hint="Added to the resolution email. The fixed notice shows it in place of its own words."
+            error={messageFeedback.error}
+          >
+            {(control) => (
+              <textarea
+                {...control}
+                value={message}
+                maxLength={RESOLUTION_MESSAGE_MAX}
+                rows={3}
+                disabled={!admin || anyPending}
+                onChange={(e) => {
+                  setMessage(e.target.value);
+                  messageFeedback.clear();
+                }}
+                className="mt-2 block w-full resize-y rounded-md border border-interactive bg-background px-3 py-2 text-sm text-emphasis placeholder:text-muted focus-ring aria-invalid:border-error disabled:opacity-50"
+              />
+            )}
+          </FormField>
           {admin && (
-            <div className="mt-2 flex justify-end">
-              <Button type="submit" variant="outline" size="sm" disabled={saving || !messageDirty}>
-                Save message
+            <div className="mt-2 flex items-center justify-between gap-2">
+              {messageFeedback.saved ? (
+                <StatusBanner variant="status" className="text-xs">
+                  {messageFeedback.saved}
+                </StatusBanner>
+              ) : (
+                <span />
+              )}
+              <Button type="submit" variant="outline" size="sm" disabled={anyPending || !messageDirty}>
+                {messageFeedback.pending ? "Saving…" : "Save message"}
               </Button>
             </div>
           )}
@@ -256,8 +318,8 @@ export function NotificationsEditor({
                   <button
                     type="button"
                     aria-label={`Remove ${email}`}
-                    disabled={saving}
-                    onClick={() => removeEmail(email)}
+                    disabled={anyPending}
+                    onClick={() => void removeEmail(email)}
                     className="rounded-md p-1 text-muted focus-ring hover:bg-interactive-hover hover:text-error disabled:opacity-50"
                   >
                     <X className="h-3.5 w-3.5" />
@@ -271,35 +333,42 @@ export function NotificationsEditor({
         )}
 
         {admin && (
-          <form onSubmit={addEmail} className="mt-3 flex items-center gap-2">
-            <Input
-              type="email"
-              value={input}
-              onChange={(e) => {
-                setInput(e.target.value);
-                setError(null);
-              }}
-              placeholder="teammate@company.com"
-              aria-label="Team alert email"
-              disabled={saving || atLimit}
-              className="flex-1"
-            />
-            <Button type="submit" disabled={saving || !input.trim() || atLimit}>
-              Add
-            </Button>
+          <form noValidate onSubmit={(e) => void addEmail(e)} className="mt-3">
+            <FormField label="Team alert email" hideLabel error={teamAlertsFeedback.error}>
+              {(control) => (
+                <div className="flex items-center gap-2">
+                  <Input
+                    {...control}
+                    type="email"
+                    value={input}
+                    onChange={(e) => {
+                      setInput(e.target.value);
+                      teamAlertsFeedback.clear();
+                    }}
+                    placeholder="teammate@company.com"
+                    aria-label="Team alert email"
+                    disabled={anyPending || atLimit}
+                    className="flex-1"
+                  />
+                  <Button type="submit" disabled={anyPending || !input.trim() || atLimit}>
+                    {teamAlertsFeedback.pending && teamAlertAction === "add" ? "Adding…" : "Add"}
+                  </Button>
+                </div>
+              )}
+            </FormField>
           </form>
+        )}
+
+        {teamAlertsFeedback.saved && (
+          <StatusBanner variant="status" className="mt-2 text-xs">
+            {teamAlertsFeedback.saved}
+          </StatusBanner>
         )}
 
         {atLimit && admin && (
           <p className="mt-2 text-xs text-muted">Maximum of {MAX_TEAM_ALERT_EMAILS} team alert emails reached.</p>
         )}
       </div>
-
-      {error && (
-        <p role="alert" className="text-xs text-error">
-          {error}
-        </p>
-      )}
     </div>
   );
 }
