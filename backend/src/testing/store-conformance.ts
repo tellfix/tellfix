@@ -777,6 +777,116 @@ function issueTests(get: () => Store) {
     expect([...seen].sort()).toEqual([...created].sort());
   });
 
+  it("filters by priority and content filter across list, summary, and count queries", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const baseMeta = {
+      url: "https://app.example.com/app",
+      title: "App",
+      viewport: { width: 1280, height: 800 },
+      devicePixelRatio: 2,
+      userAgent: "Conformance",
+      language: "en",
+      timezone: "UTC",
+      consoleErrors: [] as string[],
+    };
+    const urgentReplay = await newIssue(store, project.id, {
+      priority: "urgent",
+      sessionKey: `${project.id}/r/session.json.gz`,
+      metadata: baseMeta,
+    });
+    const highVideo = await newIssue(store, project.id, {
+      priority: "high",
+      videoKey: `${project.id}/v/video.webm`,
+      videoMime: "video/webm",
+      metadata: baseMeta,
+    });
+    const mediumErrors = await newIssue(store, project.id, {
+      priority: "medium",
+      metadata: { ...baseMeta, consoleErrors: ["TypeError: boom"] },
+    });
+    const lowCrash = await newIssue(store, project.id, {
+      priority: "low",
+      crashKey: `${project.id}/c/crash.json`,
+      crash: {
+        kind: "anr",
+        at: 1000,
+        reason: "Blocked",
+        appVersion: "1.0.0",
+        build: "1",
+        stackHead: "main",
+        stackLines: 10,
+      },
+      metadata: baseMeta,
+    });
+    const nonePlain = await newIssue(store, project.id, {
+      priority: "none",
+      metadata: baseMeta,
+    });
+
+    const check = async (filter: Parameters<Store["issues"]["listForProject"]>[1], expectedIds: string[]) => {
+      const full = await store.issues.listForProject(project.id, filter);
+      const summaries = await store.issues.listSummariesForProject(project.id, filter);
+      const count = await store.issues.countForProject(project.id, filter);
+      expect(full.map((r) => r.id)).toEqual(expectedIds);
+      expect(summaries.map((r) => r.id)).toEqual(expectedIds);
+      expect(count).toBe(expectedIds.length);
+    };
+
+    await check({ priority: ["urgent"] }, [urgentReplay.id]);
+    await check({ priority: ["high"] }, [highVideo.id]);
+    await check({ priority: ["medium"] }, [mediumErrors.id]);
+    await check({ priority: ["low"] }, [lowCrash.id]);
+    await check({ priority: ["none"] }, [nonePlain.id]);
+    await check({ filter: "replay" }, [urgentReplay.id]);
+    await check({ filter: "video" }, [highVideo.id]);
+    await check({ filter: "errors" }, [mediumErrors.id]);
+    await check({ filter: "crash" }, [lowCrash.id]);
+    await check({ priority: ["urgent"], filter: "replay" }, [urgentReplay.id]);
+    await check({ priority: ["urgent"], filter: "video" }, []);
+  });
+
+  it("sorts by priority rank then newest first and keyset-pages cleanly across duplicate timestamps", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const sameTime = new Date("2026-02-01T12:00:00.000Z");
+    const olderTime = new Date("2026-01-01T12:00:00.000Z");
+
+    const noneNew = await newIssue(store, project.id, { priority: "none", createdAt: sameTime });
+    const lowOld = await newIssue(store, project.id, { priority: "low", createdAt: olderTime });
+    const medium = await newIssue(store, project.id, { priority: "medium", createdAt: sameTime });
+    const highOld = await newIssue(store, project.id, { priority: "high", createdAt: olderTime });
+    const highTieA = await newIssue(store, project.id, { priority: "high", createdAt: sameTime });
+    const highTieB = await newIssue(store, project.id, { priority: "high", createdAt: sameTime });
+    const urgent = await newIssue(store, project.id, { priority: "urgent", createdAt: olderTime });
+
+    const all = await store.issues.listForProject(project.id, { sort: "priority" });
+    const expectedHighTies = [highTieA.id, highTieB.id].sort((a, b) => (a < b ? 1 : -1));
+    const expectedOrder = [urgent.id, ...expectedHighTies, highOld.id, medium.id, lowOld.id, noneNew.id];
+    expect(all.map((r) => r.id)).toEqual(expectedOrder);
+
+    // Keyset-page 2 at a time for both listForProject and listSummariesForProject
+    const pagedFull: string[] = [];
+    let page = await store.issues.listForProject(project.id, { sort: "priority", limit: 2 });
+    while (page.length > 0) {
+      pagedFull.push(...page.map((r) => r.id));
+      const last = page.at(-1);
+      page = last ? await store.issues.listForProject(project.id, { sort: "priority", limit: 2, after: last }) : [];
+    }
+    expect(pagedFull).toEqual(expectedOrder);
+
+    const pagedSummaries: string[] = [];
+    let sPage = await store.issues.listSummariesForProject(project.id, { sort: "priority", limit: 2 });
+    while (sPage.length > 0) {
+      pagedSummaries.push(...sPage.map((r) => r.id));
+      const last = sPage.at(-1);
+      sPage = last
+        ? await store.issues.listSummariesForProject(project.id, { sort: "priority", limit: 2, after: last })
+        : [];
+    }
+    expect(pagedSummaries).toEqual(expectedOrder);
+  });
+
   it("projects lean summaries with consoleErrorCount and attachment flags", async () => {
     const store = get();
     const project = await newProject(store);
@@ -828,6 +938,40 @@ function issueTests(get: () => Store) {
     expect("audioTranscript" in (summary as object)).toBe(false);
     expect("videoTranscript" in (summary as object)).toBe(false);
     expect("region" in (summary as object)).toBe(false);
+    expect(summary?.transcriptTitle).toBeNull();
+
+    // When text is absent, summary projects a short single-line transcriptTitle from audio or video.
+    const voiceOnly = await newIssue(store, project.id, {
+      kind: "feature",
+      text: null,
+      screenshotKey: null,
+      audioKey: "p/i/audio2.webm",
+      audioMime: "audio/webm",
+    });
+    await store.issues.setTranscript(voiceOnly.id, "audio", {
+      status: "done",
+      text: "\n  Export   invoices to CSV\nSecond paragraph should not appear",
+    });
+    const videoOnly = await newIssue(store, project.id, {
+      kind: "feature",
+      text: null,
+      screenshotKey: null,
+      videoKey: "p/i/video.webm",
+      videoMime: "video/webm",
+    });
+    await store.issues.setTranscript(videoOnly.id, "video", {
+      status: "done",
+      text: "x".repeat(120),
+    });
+
+    const featureSummaries = await store.issues.listSummariesForProject(project.id, {
+      kind: "feature",
+      featureId: null,
+      limit: 10,
+    });
+    const byId = new Map(featureSummaries.map((s) => [s.id, s]));
+    expect(byId.get(voiceOnly.id)?.transcriptTitle).toBe("Export invoices to CSV");
+    expect(byId.get(videoOnly.id)?.transcriptTitle).toBe(`${"x".repeat(79)}…`);
   });
 
   it("projects only the Comparable columns and JSONB subfields for similarity candidates and excludes merged duplicates", async () => {
@@ -1862,6 +2006,26 @@ function featureTests(get: () => StoreWith<"features">) {
 
     expect(await store.issues.listForProject(project.id, { featureId: crypto.randomUUID() })).toEqual([]);
     expect(await store.issues.countForProject(project.id, { featureId: crypto.randomUUID() })).toBe(0);
+
+    // Unattached filtering (featureId: null) across list, summaries, count, and countByStatus
+    const unattachedList = await store.issues.listForProject(project.id, { kind: "feature", featureId: null });
+    expect(unattachedList).toHaveLength(1);
+    expect(unattachedList[0]?.featureId).toBeNull();
+    const unattachedSummaries = await store.issues.listSummariesForProject(project.id, {
+      kind: "feature",
+      featureId: null,
+    });
+    expect(unattachedSummaries.map((r) => r.id)).toEqual(unattachedList.map((r) => r.id));
+    expect(await store.issues.countForProject(project.id, { kind: "feature", featureId: null })).toBe(1);
+    const unattachedCounts = await store.issues.countByStatus(project.id, { kind: "feature", featureId: null });
+    expect(unattachedCounts.new).toBe(1);
+
+    // Detaching a request returns it to the unattached pool
+    await store.features.attach(older.id, null);
+    expect(await store.issues.countForProject(project.id, { kind: "feature", featureId: null })).toBe(2);
+    expect(
+      (await store.issues.listSummariesForProject(project.id, { kind: "feature", featureId: null })).map((r) => r.id),
+    ).toContain(older.id);
   });
 
   it("attaches and detaches many requests in one call, skipping an empty list", async () => {
@@ -2474,6 +2638,37 @@ function integrationTests(get: () => StoreWith<"integrations">) {
     const batch = await store.integrations.listDeliveriesForIssues([first.id, second.id, third.id, first.id]);
     expect(batch).toHaveLength(2);
     expect(batch).toEqual(expect.arrayContaining([d1Sent, d2Failed]));
+  });
+
+  it("filters issues by failed_delivery and excludes sent or disconnected destination failures", async () => {
+    const store = get();
+    const { issue: sentIssue, claim: baseClaim } = await delivering(store);
+    const failedIssue = await newIssue(store, sentIssue.projectId);
+    const plainIssue = await newIssue(store, sentIssue.projectId);
+    const now = new Date();
+
+    const dSent = must(await store.integrations.claimDelivery({ ...baseClaim, retry: false, now }));
+    await store.integrations.finishDelivery(dSent, { ok: true, externalId: "1", url: "https://gh/1" });
+
+    const dFailed = must(
+      await store.integrations.claimDelivery({ ...baseClaim, issueId: failedIssue.id, retry: false, now }),
+    );
+    await store.integrations.finishDelivery(dFailed, { ok: false, error: "502 Bad Gateway" });
+
+    expect(
+      (await store.issues.listForProject(sentIssue.projectId, { filter: "failed_delivery" })).map((r) => r.id),
+    ).toEqual([failedIssue.id]);
+    expect(
+      (await store.issues.listSummariesForProject(sentIssue.projectId, { filter: "failed_delivery" })).map((r) => r.id),
+    ).toEqual([failedIssue.id]);
+    expect(await store.issues.countForProject(sentIssue.projectId, { filter: "failed_delivery" })).toBe(1);
+    expect(plainIssue.id).not.toBe(failedIssue.id);
+
+    // Deleting the destination clears destinationId on the delivery; disconnected failures are excluded.
+    await store.integrations.deleteDestination(sentIssue.projectId, "github");
+    expect(await store.issues.listForProject(sentIssue.projectId, { filter: "failed_delivery" })).toEqual([]);
+    expect(await store.issues.listSummariesForProject(sentIssue.projectId, { filter: "failed_delivery" })).toEqual([]);
+    expect(await store.issues.countForProject(sentIssue.projectId, { filter: "failed_delivery" })).toBe(0);
   });
 
   it("refuses a retry while the delivery is in flight, until its lease runs out", async () => {

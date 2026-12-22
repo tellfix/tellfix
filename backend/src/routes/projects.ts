@@ -2,13 +2,7 @@ import type { CapturedMetadata, IssueCounts, ProjectTeam } from "@tellfix/shared
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 
-import { projectWebhookRemover as asanaWebhookRemover } from "../integrations/asana.ts";
-import { projectWebhookRemover } from "../integrations/clickup.ts";
-import { projectWebhookRemover as mondayWebhookRemover } from "../integrations/monday.ts";
-import { zendeskWebhookRemover } from "../integrations/zendesk.ts";
-import { projectWebhookRemover as basecampWebhookRemover } from "../integrations/basecamp.ts";
-import { projectWebhookRemover as wrikeWebhookRemover } from "../integrations/wrike.ts";
-import { projectWebhookRemover as teamworkWebhookRemover } from "../integrations/teamwork.ts";
+import { prepareProjectWebhookRemovers } from "../integrations/webhook-cleanup-registry.ts";
 import {
   cachedTeamsWithAccess,
   EVERYONE_TEAM,
@@ -22,15 +16,19 @@ import {
 } from "../lib/access.ts";
 import { userHasAccess, type TeamBenefits } from "../lib/billing.ts";
 import { deliveriesForIssues, enrichIssues, enrichIssueSummaries } from "../lib/collaboration.ts";
+import { csvDisposition } from "../lib/csv.ts";
 import { sealAiKey } from "../lib/embeddings.ts";
 import { isValidEmail, MAX_TEAM_ALERT_EMAILS } from "../lib/email-validation.ts";
 import { toInstallStatus } from "../lib/install-status.ts";
+import { exportById, exportMatching, streamExport } from "../lib/issue-export.ts";
+import { priorityRank } from "../lib/issue-search.ts";
 import { isValidAllowedOrigin } from "../lib/origins.ts";
 import { generateProjectKey } from "../lib/projectKey.ts";
 import { SENTRY_ORG_SLUG } from "@tellfix/cli/src/sentry.ts";
 import { toIssue, toProject } from "../lib/serialize.ts";
 import { CANDIDATE_LIMIT, OPEN_STATUSES, similarCounts } from "../lib/similarity.ts";
 import { defaultTeamName } from "../lib/teams.ts";
+import { untilBodyEnds } from "../runtime/background.ts";
 import { PORTAL_SLUG_PATTERN, PortalSlugConflictError } from "../store/portal-slug.ts";
 import type { IssueCursor, ProjectRecord } from "../store/types.ts";
 import type { AppEnv } from "../types.ts";
@@ -159,12 +157,19 @@ const updateSchema = z
  *  Postgres's bind-parameter caps. */
 const MERGED_COUNT_CHUNK = 200;
 
-const issueQuerySchema = z.object({
+const issueBaseQuerySchema = z.object({
   status: z
     .string()
     .transform((s) => s.split(",").filter(Boolean))
     .pipe(z.array(z.enum(["new", "open", "in_progress", "resolved", "closed"])))
     .optional(),
+  priority: z
+    .string()
+    .transform((s) => s.split(",").filter(Boolean))
+    .pipe(z.array(z.enum(["urgent", "high", "medium", "low", "none"])))
+    .optional(),
+  filter: z.enum(["replay", "video", "errors", "crash", "failed_delivery"]).optional(),
+  sort: z.enum(["newest", "priority"]).optional(),
   kind: z.enum(["bug", "feature"]).optional(),
   /** `forAgent=true`: only the reports sent to a coding agent. */
   forAgent: z
@@ -189,6 +194,11 @@ const issueQuerySchema = z.object({
     .enum(["true", "false"])
     .transform((v) => v === "true")
     .optional(),
+  /** `unattached=true`: only requests not attached to any feature (`featureId === null`). */
+  unattached: z
+    .enum(["true", "false"])
+    .transform((v) => v === "true")
+    .optional(),
   /** `view=summary`: lean list projection for dashboard views; default returns full `Issue[]`. */
   view: z.enum(["full", "summary"]).optional(),
   /** Opaque: a page's X-Next-Cursor, given back as it came. */
@@ -201,6 +211,25 @@ const issueQuerySchema = z.object({
       return cursor ?? z.NEVER;
     })
     .optional(),
+});
+
+const issueCountsQuerySchema = issueBaseQuerySchema.omit({ limit: true, cursor: true, view: true, sort: true });
+
+const exportQuerySchema = issueBaseQuerySchema.omit({ limit: true, cursor: true, view: true });
+
+/** Most reports one export takes by id. */
+const EXPORT_IDS_MAX = 10_000;
+
+const exportByIdSchema = z.object({ ids: z.array(z.string().min(1).max(200)).min(1).max(EXPORT_IDS_MAX) });
+
+const issueQuerySchema = issueBaseQuerySchema.superRefine((data, ctx) => {
+  if (!data.cursor) return;
+  const sort = data.sort ?? "newest";
+  if (sort === "priority" && data.cursor.priorityRank === undefined) {
+    ctx.addIssue({ code: "custom", path: ["cursor"], message: "cursor does not match sort=priority" });
+  } else if (sort === "newest" && data.cursor.priorityRank !== undefined) {
+    ctx.addIssue({ code: "custom", path: ["cursor"], message: "cursor does not match sort=newest" });
+  }
 });
 
 function presentProject(row: ProjectRecord, team: ProjectTeam, benefits: TeamBenefits | null) {
@@ -288,11 +317,19 @@ export async function createProject(
 }
 
 /** Where the next page starts: after the last issue of this one. */
-function writeCursor({ createdAt, id }: IssueCursor): string {
-  return `${createdAt.getTime().toString(36)}.${id}`;
+function writeCursor({ createdAt, id, priorityRank: rank }: IssueCursor): string {
+  const base = `${createdAt.getTime().toString(36)}.${id}`;
+  return rank !== undefined ? `p${rank}:${base}` : base;
 }
 
 function readCursor(s: string): IssueCursor | null {
+  const priorityMatch = /^p([0-4]):([0-9a-z]+)\.(.+)$/.exec(s);
+  if (priorityMatch) {
+    const [, rankStr, msStr, id] = priorityMatch;
+    if (!rankStr || !msStr || !id) return null;
+    const createdAt = new Date(Number.parseInt(msStr, 36));
+    return Number.isNaN(createdAt.getTime()) ? null : { createdAt, id, priorityRank: Number(rankStr) };
+  }
   const dot = s.indexOf(".");
   const ms = Number.parseInt(s.slice(0, dot), 36);
   const id = s.slice(dot + 1);
@@ -441,45 +478,9 @@ export const projectsRoute = new Hono<AppEnv>()
     // interface has no delete yet). Its ClickUp, Asana, Zendesk, monday, Basecamp,
     // Wrike and Teamwork webhooks are removed in those tools (Zendesk's with its trigger).
     const deps = c.get("deps");
-    const removeClickupWebhook = await projectWebhookRemover(deps.store, deps.integrations.clickup, access.project.id);
-    const removeAsanaWebhook = await asanaWebhookRemover(
-      deps.store,
-      deps.integrations.asana,
-      deps.options.publicUrl,
-      access.project.id,
-    );
-    const removeZendeskWebhook = await zendeskWebhookRemover(deps.store, deps.integrations.zendesk, access.project.id);
-    const removeMondayWebhook = await mondayWebhookRemover(
-      deps.store,
-      deps.integrations.monday,
-      deps.options.publicUrl,
-      access.project.id,
-    );
-    const removeBasecampWebhook = await basecampWebhookRemover(
-      deps.store,
-      deps.integrations.basecamp,
-      deps.options.publicUrl,
-      access.project.id,
-    );
-    const removeWrikeWebhook = await wrikeWebhookRemover(
-      deps.store,
-      deps.integrations.wrike,
-      deps.options.publicUrl,
-      access.project.id,
-    );
-    const removeTeamworkWebhook = await teamworkWebhookRemover(
-      deps.store,
-      deps.integrations.teamwork,
-      access.project.id,
-    );
+    const removeWebhooks = await prepareProjectWebhookRemovers(deps, access.project.id);
     await deps.store.projects.delete(access.project.id);
-    await removeClickupWebhook();
-    await removeAsanaWebhook();
-    await removeZendeskWebhook();
-    await removeMondayWebhook();
-    await removeBasecampWebhook();
-    await removeWrikeWebhook();
-    await removeTeamworkWebhook();
+    await removeWebhooks();
     return c.json({ ok: true });
   })
   // How many of the project's issues match the list's filters, in each status
@@ -488,21 +489,42 @@ export const projectsRoute = new Hono<AppEnv>()
   .get("/:id/issues/counts", async (c) => {
     const access = await projectAccess(c, c.req.param("id"), "member");
     if (access instanceof Response) return access;
-    const query = issueQuerySchema.omit({ limit: true, cursor: true, view: true }).safeParse(c.req.query());
+    const query = issueCountsQuerySchema.safeParse(c.req.query());
     if (!query.success) return c.json({ error: "Invalid query", issues: query.error.issues }, 400);
-    const byStatus = await c
-      .get("deps")
-      .store.issues.countByStatus(access.project.id, { ...query.data, since: access.benefits.since });
+    const { unattached, ...rest } = query.data;
+    const filter = { ...rest, ...(unattached ? { featureId: null } : {}), since: access.benefits.since };
+    const byStatus = await c.get("deps").store.issues.countByStatus(access.project.id, filter);
     const total = Object.values(byStatus).reduce((sum, n) => sum + n, 0);
     return c.json({ byStatus, total } satisfies IssueCounts);
+  })
+  // Every report the list's filters match, in its order, as a CSV file.
+  .get("/:id/issues/export.csv", async (c) => {
+    const access = await projectAccess(c, c.req.param("id"), "member");
+    if (access instanceof Response) return access;
+    const query = exportQuerySchema.safeParse(c.req.query());
+    if (!query.success) return c.json({ error: "Invalid query", issues: query.error.issues }, 400);
+    const { unattached, ...rest } = query.data;
+    const filter = { ...rest, ...(unattached ? { featureId: null } : {}), since: access.benefits.since };
+    const rows = exportMatching(c.get("deps").store, access.project.id, filter);
+    return csvResponse(c, access.project, rows);
+  })
+  // The reports picked, in the order given: in a body, as a URL holds only a
+  // few hundred ids.
+  .post("/:id/issues/export.csv", async (c) => {
+    const access = await projectAccess(c, c.req.param("id"), "member");
+    if (access instanceof Response) return access;
+    const body = exportByIdSchema.safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return c.json({ error: "Invalid body", issues: body.error.issues }, 400);
+    const rows = exportById(c.get("deps").store, access.project.id, body.data.ids, access.benefits.since);
+    return csvResponse(c, access.project, rows);
   })
   .get("/:id/issues", async (c) => {
     const access = await projectAccess(c, c.req.param("id"), "member");
     if (access instanceof Response) return access;
     const query = issueQuerySchema.safeParse(c.req.query());
     if (!query.success) return c.json({ error: "Invalid query", issues: query.error.issues }, 400);
-    const { limit, cursor, view, ...criteria } = query.data;
-    const filter = { ...criteria, since: access.benefits.since };
+    const { limit, cursor, view, sort, unattached, ...criteria } = query.data;
+    const filter = { ...criteria, ...(unattached ? { featureId: null } : {}), since: access.benefits.since };
     const { store } = c.get("deps");
     // The store filters and stops at the limit, so a page of a long history
     // never reads the rest of it; counting is a second, narrower read. One
@@ -512,6 +534,7 @@ export const projectsRoute = new Hono<AppEnv>()
     const projectId = access.project.id;
     const pageOpts = {
       ...filter,
+      ...(sort && { sort }),
       ...(limit !== undefined && { limit: limit + 1 }),
       ...(cursor && { after: cursor }),
     };
@@ -540,7 +563,16 @@ export const projectsRoute = new Hono<AppEnv>()
     const fullRows = fullRead ? (more ? fullRead.slice(0, limit) : fullRead) : null;
     const rows = summaryRows ?? fullRows ?? [];
     const last = rows.at(-1);
-    if (more && last) c.header("X-Next-Cursor", writeCursor(last));
+    if (more && last) {
+      c.header(
+        "X-Next-Cursor",
+        writeCursor(
+          sort === "priority"
+            ? { createdAt: last.createdAt, id: last.id, priorityRank: priorityRank(last.priority) }
+            : last,
+        ),
+      );
+    }
     if (!cursor) {
       // The count is a read of its own, so a report written in between could
       // put it below the page; never claim fewer than were returned.
@@ -604,4 +636,13 @@ export const projectsRoute = new Hono<AppEnv>()
 
 function teamOf({ team, role }: TeamAccess): ProjectTeam {
   return { id: team.id, name: team.name, role };
+}
+
+async function csvResponse(c: Context<AppEnv>, project: ProjectRecord, rows: ReturnType<typeof exportMatching>) {
+  const headers = {
+    "Content-Type": "text/csv; charset=utf-8",
+    "Content-Disposition": csvDisposition(project.name),
+    "Cache-Control": "no-store",
+  };
+  return untilBodyEnds(c, new Response(await streamExport(c, project, rows), { headers }));
 }

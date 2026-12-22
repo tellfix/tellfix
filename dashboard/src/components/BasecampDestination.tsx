@@ -1,29 +1,18 @@
-import { useCallback, useEffect, useEffectEvent, useState } from "react";
-import type { DestinationInputs, IntegrationConnection, ProjectDestination } from "@tellfix/shared";
+import { useCallback, useState } from "react";
+import type { DestinationInputs, ProjectDestination } from "@tellfix/shared";
 
 import { api } from "../lib/api";
 import {
   BASECAMP_INSTALL_NOTICE,
   basecampFeatureTodolist,
   basecampInstallResult,
-  disconnectConfirmationText,
-  pickConnectionId,
   stopSendingConfirmationText,
   syncsStatus,
 } from "../lib/integrations";
 import { useDestinationAction, type DestinationAction } from "../lib/use-destination-action";
-import { useInstallCard } from "../lib/use-install-card";
-import { usePick } from "../lib/use-pick";
-import {
-  Checkbox,
-  DESTINATION_SELECT_CLASS,
-  DestinationStatusBadge,
-  InlineConfirm,
-  OAuthConnectionHeader,
-  SendTest,
-  StopSending,
-  TestReportLink,
-} from "./DestinationControls";
+import { usePick, usePickRejection } from "../lib/use-pick";
+import { Checkbox, DESTINATION_SELECT_CLASS, DestinationSettingsFooter } from "./DestinationControls";
+import { OAuthDestinationCard } from "./OAuthDestinationCard";
 import { BasecampMark } from "./ProviderMark";
 import { Button } from "./ui/button";
 import { Loading } from "./ui/loading";
@@ -51,166 +40,65 @@ export function BasecampDestination({
   teamId: string;
   teamName: string;
 }) {
-  const { notice, loaded, error, connecting, connectError, connect, changed } = useInstallCard({
-    provider: "basecamp",
-    projectId,
-    teamId,
-    result: basecampInstallResult,
-    start: api.startBasecampInstall,
-  });
-  const said = notice && BASECAMP_INSTALL_NOTICE[notice];
-
   return (
-    <div className="rounded-xl bg-elevated px-4 py-3.5">
-      {said && <p className={`mb-3 text-xs ${said.error ? "text-error" : "text-default"}`}>{said.text}</p>}
-      {error ? (
-        <p className="text-xs text-error">{error}</p>
-      ) : !loaded ? (
-        <Loading />
-      ) : !loaded.state.basecamp?.available ? (
-        <p className="text-sm text-muted">Basecamp isn't set up on this deployment.</p>
-      ) : loaded.connections.length === 0 ? (
-        <div className="flex items-center justify-between gap-3">
-          <p className="flex items-center gap-2 text-sm text-default">
-            <BasecampMark className="size-4 shrink-0" /> Basecamp: file every report as a to-do in a project.
+    <OAuthDestinationCard
+      provider="basecamp"
+      projectId={projectId}
+      teamId={teamId}
+      teamName={teamName}
+      result={basecampInstallResult}
+      start={api.startBasecampInstall}
+      resolveNotice={(notice) => BASECAMP_INSTALL_NOTICE[notice]}
+      isAvailable={(state) => Boolean(state.basecamp?.available)}
+      unavailableText="Basecamp isn't set up on this deployment."
+      emptyIcon={<BasecampMark className="size-4 shrink-0" />}
+      emptyText="Basecamp: file every report as a to-do in a project."
+      buttonIcon={<BasecampMark className="size-4" />}
+      connectLabel="Connect Basecamp"
+      headerIcon={<BasecampMark className="size-4 shrink-0" />}
+      selectLabel="Basecamp sign-in"
+      addLabel="Add account"
+      showAdd={false}
+      showStatusBadge
+      renderReauth={({ connection, busy, connecting, onConnect }) => (
+        <div className="space-y-3">
+          <p className="text-sm text-error">
+            Basecamp no longer accepts Tellfix for {connection.label}: its access was revoked or has lapsed. Reports
+            aren't being sent. Connect Basecamp again; the project and to-do lists you picked stay as they are.
           </p>
-          <Button type="button" variant="outline" size="sm" disabled={connecting} onClick={connect}>
-            <BasecampMark className="size-4" /> {connecting ? "Connecting…" : "Connect Basecamp"}
-          </Button>
+          <div className="flex justify-end">
+            <Button type="button" variant="outline" size="sm" disabled={busy || connecting} onClick={onConnect}>
+              <BasecampMark className="size-4" /> {connecting ? "Connecting…" : "Reconnect Basecamp"}
+            </Button>
+          </div>
         </div>
-      ) : (
-        <ConnectionForm
-          key={loaded.destination?.id ?? "new"}
+      )}
+      renderSettings={({
+        connectionId,
+        destination,
+        pending,
+        setPending,
+        confirmingStop,
+        onRequestStop,
+        onCancelStop,
+        onChanged,
+      }) => (
+        <TodoSettings
+          key={connectionId}
           projectId={projectId}
           projectName={projectName}
           teamName={teamName}
-          connections={loaded.connections}
-          destination={loaded.destination}
-          connecting={connecting}
-          onConnect={connect}
-          onChanged={changed}
+          connectionId={connectionId}
+          destination={destination}
+          pending={pending}
+          setPending={setPending}
+          confirmingStop={confirmingStop}
+          onRequestStop={onRequestStop}
+          onCancelStop={onCancelStop}
+          onChanged={onChanged}
         />
       )}
-      {connectError && <p className="mt-3 text-xs text-error">{connectError}</p>}
-    </div>
-  );
-}
-
-function ConnectionForm({
-  projectId,
-  projectName,
-  teamName,
-  connections,
-  destination,
-  connecting,
-  onConnect,
-  onChanged,
-}: {
-  projectId: string;
-  projectName: string;
-  teamName: string;
-  connections: IntegrationConnection[];
-  destination: BasecampDestinationRecord | null;
-  connecting: boolean;
-  onConnect: () => void;
-  onChanged: () => void;
-}) {
-  const [chosen, setConnectionId] = useState(destination?.connectionId ?? connections[0]?.id ?? "");
-  // after a disconnect the picked id can be gone from the list
-  const connectionId = pickConnectionId(chosen, connections, destination?.connectionId);
-  const connection = connections.find((c) => c.id === connectionId);
-  // One action for the whole card: a disconnect and a save or test below must
-  // not run at once.
-  const { busy, pending, setPending, error, run } = useDestinationAction();
-  const [confirmAction, setConfirmAction] = useState<"disconnect" | "stop" | null>(null);
-
-  const rejected = connection?.status === "needs_reauth";
-  const saved = destination?.connectionId === connectionId ? destination : null;
-
-  return (
-    <div className="space-y-3">
-      <OAuthConnectionHeader
-        icon={<BasecampMark className="size-4 shrink-0" />}
-        connections={connections}
-        connectionId={connectionId}
-        onSelectConnection={(id) => {
-          setConnectionId(id);
-          setConfirmAction(null);
-        }}
-        selectLabel="Basecamp sign-in"
-        status={
-          <DestinationStatusBadge
-            errorLabel={rejected ? "Needs reconnecting" : null}
-            active={Boolean(saved)}
-            enabled={saved?.enabled}
-          />
-        }
-        addLabel="Add account"
-        showAdd={false}
-        busy={busy}
-        connecting={connecting}
-        onConnect={onConnect}
-        onDisconnect={() => setConfirmAction("disconnect")}
-        disconnectArmed={confirmAction === "disconnect"}
-      />
-
-      {confirmAction === "disconnect" && connection && (
-        <InlineConfirm
-          message={disconnectConfirmationText({
-            label: connection.label,
-            teamName,
-            provider: "basecamp",
-            usedByProjects: connection.usedByProjects,
-          })}
-          confirmLabel="Disconnect from team"
-          busyLabel="Disconnecting…"
-          busy={pending === "disconnect"}
-          onConfirm={() =>
-            void run("disconnect", async () => {
-              await api.deleteConnection(connectionId);
-              setConfirmAction(null);
-              onChanged();
-            })
-          }
-          onCancel={() => setConfirmAction(null)}
-        />
-      )}
-
-      <div
-        className={confirmAction === "disconnect" ? "pointer-events-none select-none opacity-40" : undefined}
-        aria-hidden={confirmAction === "disconnect" || undefined}
-      >
-        {rejected ? (
-          <div className="space-y-3">
-            <p className="text-sm text-error">
-              Basecamp no longer accepts Tellfix for {connection.label}: its access was revoked or has lapsed. Reports
-              aren't being sent. Connect Basecamp again; the project and to-do lists you picked stay as they are.
-            </p>
-            <div className="flex justify-end">
-              <Button type="button" variant="outline" size="sm" disabled={busy || connecting} onClick={onConnect}>
-                <BasecampMark className="size-4" /> {connecting ? "Connecting…" : "Reconnect Basecamp"}
-              </Button>
-            </div>
-          </div>
-        ) : (
-          <TodoSettings
-            key={connectionId}
-            projectId={projectId}
-            projectName={projectName}
-            teamName={teamName}
-            connectionId={connectionId}
-            destination={saved}
-            pending={pending}
-            setPending={setPending}
-            confirmingStop={confirmAction === "stop"}
-            onRequestStop={() => setConfirmAction("stop")}
-            onCancelStop={() => setConfirmAction(null)}
-            onChanged={onChanged}
-          />
-        )}
-      </div>
-      {error && <p className="text-xs text-error">{error}</p>}
-    </div>
+    />
   );
 }
 
@@ -276,11 +164,7 @@ function TodoSettings({
 
   // Basecamp turned the token down just now: the card has more to say about
   // that than these lists do.
-  const onRejected = useEffectEvent(onChanged);
-  const rejected = [accounts, projects, lists].some((l) => l.rejected);
-  useEffect(() => {
-    if (rejected) onRejected();
-  }, [rejected]);
+  usePickRejection([accounts, projects, lists], onChanged);
 
   const savedLists =
     saved && saved.account.id === account && saved.project.id === project
@@ -427,53 +311,36 @@ function TodoSettings({
         )}
       </div>
 
-      <div className="flex flex-wrap items-center justify-end gap-2 pt-3">
-        {destination && (
-          <>
-            <StopSending disabled={busy} onStop={onRequestStop} />
-            <SendTest
-              disabled={busy}
-              pending={pending === "test"}
-              onTest={() =>
-                void run("test", async () => {
-                  setSent(null);
-                  const todo = await api.testDestination(projectId, "basecamp");
-                  setSent({ url: todo.url, draft: draftKey });
-                })
-              }
-            />
-          </>
-        )}
-        <Button type="submit" variant="outline" size="sm" disabled={busy || !ready}>
-          {pending === "save" ? "Saving…" : destination ? "Save" : "Send reports to Basecamp"}
-        </Button>
-      </div>
-      {confirmingStop && destination && (
-        <div className="pt-2">
-          <InlineConfirm
-            message={stopSendingConfirmationText({ projectName, teamName, provider: "basecamp" })}
-            confirmLabel="Stop sending"
-            busyLabel="Stopping…"
-            busy={pending === "stop"}
-            onConfirm={() =>
-              void run("stop", async () => {
-                setSent(null);
-                await api.deleteDestination(projectId, "basecamp");
-                onCancelStop();
-                onChanged();
-              })
-            }
-            onCancel={onCancelStop}
-          />
-        </div>
-      )}
-      {(error ?? loadError) && <p className="text-xs text-error">{error ?? loadError}</p>}
-      <TestReportLink
+      <DestinationSettingsFooter
+        saved={Boolean(destination)}
+        ready={ready}
+        busy={busy}
+        pending={pending}
+        createLabel="Send reports to Basecamp"
+        onTest={() =>
+          void run("test", async () => {
+            setSent(null);
+            const todo = await api.testDestination(projectId, "basecamp");
+            setSent({ url: todo.url, draft: draftKey });
+          })
+        }
+        confirmingStop={confirmingStop}
+        stopMessage={stopSendingConfirmationText({ projectName, teamName, provider: "basecamp" })}
+        onRequestStop={onRequestStop}
+        onConfirmStop={() =>
+          void run("stop", async () => {
+            setSent(null);
+            await api.deleteDestination(projectId, "basecamp");
+            onCancelStop();
+            onChanged();
+          })
+        }
+        onCancelStop={onCancelStop}
+        error={error ?? loadError}
         sent={sent}
         draftKey={draftKey}
-        prefix="Test report created:"
-        linkText="see the to-do in Basecamp"
-        suffix=". It's safe to delete."
+        testLinkText="see the to-do in Basecamp"
+        testLinkSuffix=". It's safe to delete."
       />
     </form>
   );

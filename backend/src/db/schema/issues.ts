@@ -111,6 +111,17 @@ export const issues = pgTable(
     // A project's issues, newest first (the id settles a tie): the list
     // reads a page of them
     index("issues_project_created_idx").on(t.projectId, t.createdAt, t.id),
+    // A project's issues in priority order (urgent=4 .. none=0, then newest,
+    // then higher id): supports keyset pagination for sort=priority without sorting
+    index("issues_project_priority_created_idx").on(
+      t.projectId,
+      sql`(case ${t.priority} when 'urgent' then 4 when 'high' then 3 when 'medium' then 2 when 'low' then 1 else 0 end)`,
+      t.createdAt,
+      t.id,
+    ),
+    // No index on created_at alone, though the daily retention job would use
+    // it: Postgres then reads a quiet project's list by walking every newer
+    // report of the other projects.
     // Importing the same export twice adds each issue once. Rows that were
     // not imported have nulls here, which never collide.
     uniqueIndex("issues_project_import_idx").on(t.projectId, t.importSource, t.importId),
