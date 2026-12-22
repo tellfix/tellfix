@@ -119,6 +119,9 @@ export const issues = pgTable(
       t.createdAt,
       t.id,
     ),
+    // No index on created_at alone, though the daily retention job would use
+    // it: Postgres then reads a quiet project's list by walking every newer
+    // report of the other projects.
     // Importing the same export twice adds each issue once. Rows that were
     // not imported have nulls here, which never collide.
     uniqueIndex("issues_project_import_idx").on(t.projectId, t.importSource, t.importId),

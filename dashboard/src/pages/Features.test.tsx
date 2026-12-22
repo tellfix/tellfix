@@ -61,7 +61,7 @@ afterEach(() => {
 async function board(project: Project, { feature = FEATURE, path = "/projects/p1/features" } = {}) {
   vi.spyOn(api, "listFeatures").mockResolvedValue([feature]);
   vi.spyOn(api, "getFeature").mockResolvedValue({ ...feature, requests: [] });
-  vi.spyOn(api, "listIssues").mockResolvedValue([]);
+  vi.spyOn(api, "listIssuesPage").mockResolvedValue({ issues: [], next: null, total: 0 });
   const context: ProjectOutletContext = {
     project,
     projects: [project],
@@ -102,6 +102,10 @@ describe("Features and the public portal", () => {
     expect(toggle?.textContent).toBe("Private");
     await act(async () => toggle?.click());
     expect(update).toHaveBeenCalledWith("f1", { isPublic: true });
+    // the row says so from the answer, without reading the board again
+    expect(host.querySelector('button[aria-label="Hide Dark mode from portal"]')?.textContent).toBe("Public");
+    expect(api.listFeatures).toHaveBeenCalledTimes(1);
+    expect(api.listIssuesPage).toHaveBeenCalledTimes(1);
   });
 
   it("offers publishing to admins and owners only, on the list and on the feature", async () => {

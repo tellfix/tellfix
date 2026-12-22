@@ -937,6 +937,40 @@ function issueTests(get: () => Store) {
     expect("audioTranscript" in (summary as object)).toBe(false);
     expect("videoTranscript" in (summary as object)).toBe(false);
     expect("region" in (summary as object)).toBe(false);
+    expect(summary?.transcriptTitle).toBeNull();
+
+    // When text is absent, summary projects a short single-line transcriptTitle from audio or video.
+    const voiceOnly = await newIssue(store, project.id, {
+      kind: "feature",
+      text: null,
+      screenshotKey: null,
+      audioKey: "p/i/audio2.webm",
+      audioMime: "audio/webm",
+    });
+    await store.issues.setTranscript(voiceOnly.id, "audio", {
+      status: "done",
+      text: "\n  Export   invoices to CSV\nSecond paragraph should not appear",
+    });
+    const videoOnly = await newIssue(store, project.id, {
+      kind: "feature",
+      text: null,
+      screenshotKey: null,
+      videoKey: "p/i/video.webm",
+      videoMime: "video/webm",
+    });
+    await store.issues.setTranscript(videoOnly.id, "video", {
+      status: "done",
+      text: "x".repeat(120),
+    });
+
+    const featureSummaries = await store.issues.listSummariesForProject(project.id, {
+      kind: "feature",
+      featureId: null,
+      limit: 10,
+    });
+    const byId = new Map(featureSummaries.map((s) => [s.id, s]));
+    expect(byId.get(voiceOnly.id)?.transcriptTitle).toBe("Export invoices to CSV");
+    expect(byId.get(videoOnly.id)?.transcriptTitle).toBe(`${"x".repeat(79)}…`);
   });
 
   it("projects only the Comparable columns and JSONB subfields for similarity candidates and excludes merged duplicates", async () => {
@@ -1971,6 +2005,26 @@ function featureTests(get: () => StoreWith<"features">) {
 
     expect(await store.issues.listForProject(project.id, { featureId: crypto.randomUUID() })).toEqual([]);
     expect(await store.issues.countForProject(project.id, { featureId: crypto.randomUUID() })).toBe(0);
+
+    // Unattached filtering (featureId: null) across list, summaries, count, and countByStatus
+    const unattachedList = await store.issues.listForProject(project.id, { kind: "feature", featureId: null });
+    expect(unattachedList).toHaveLength(1);
+    expect(unattachedList[0]?.featureId).toBeNull();
+    const unattachedSummaries = await store.issues.listSummariesForProject(project.id, {
+      kind: "feature",
+      featureId: null,
+    });
+    expect(unattachedSummaries.map((r) => r.id)).toEqual(unattachedList.map((r) => r.id));
+    expect(await store.issues.countForProject(project.id, { kind: "feature", featureId: null })).toBe(1);
+    const unattachedCounts = await store.issues.countByStatus(project.id, { kind: "feature", featureId: null });
+    expect(unattachedCounts.new).toBe(1);
+
+    // Detaching a request returns it to the unattached pool
+    await store.features.attach(older.id, null);
+    expect(await store.issues.countForProject(project.id, { kind: "feature", featureId: null })).toBe(2);
+    expect(
+      (await store.issues.listSummariesForProject(project.id, { kind: "feature", featureId: null })).map((r) => r.id),
+    ).toContain(older.id);
   });
 
   it("attaches and detaches many requests in one call, skipping an empty list", async () => {
@@ -4095,6 +4149,59 @@ function collaborationTests(get: () => StoreWith<"collaboration">) {
         ?.map((t) => t.id)
         .sort(),
     ).toEqual([t1.id, t2.id].sort());
+
+    // Overlapping addTagIds and removeTagIds keeps delete-before-insert ordering
+    const t3 = await store.collaboration.createTag({
+      projectId: project.id,
+      name: "Billing",
+      slug: "billing",
+      description: null,
+    });
+    await store.collaboration.bulkUpdateIssueTags(
+      [i1.id, i2.id],
+      { addTagIds: [t2.id, t3.id], removeTagIds: [t1.id, t2.id] },
+      null,
+    );
+    tags = await store.collaboration.tagsForIssues([i1.id, i2.id]);
+    expect(tags.get(i1.id)?.map((t) => t.name)).toEqual(["Auth", "Billing"]);
+    expect(tags.get(i2.id)?.map((t) => t.name)).toEqual(["Auth", "Billing"]);
+
+    // bulkSetIssueTags replaces tags across issues, deduplicates inputs, and skips unchanged issues
+    const i3 = await newIssue(store, project.id);
+    await store.collaboration.bulkSetIssueTags([], [t1.id], null);
+    const eventsBeforeSet = store.triage
+      ? {
+          i1: (await store.triage.listEvents(i1.id)).filter((e) => e.kind === "tags").length,
+          i3: (await store.triage.listEvents(i3.id)).filter((e) => e.kind === "tags").length,
+        }
+      : null;
+
+    await store.collaboration.bulkSetIssueTags([i1.id, i1.id, i3.id], [t3.id, t2.id, t2.id], null);
+    tags = await store.collaboration.tagsForIssues([i1.id, i3.id]);
+    expect(tags.get(i1.id)?.map((t) => t.name)).toEqual(["Auth", "Billing"]);
+    expect(tags.get(i3.id)?.map((t) => t.name)).toEqual(["Auth", "Billing"]);
+
+    if (store.triage && eventsBeforeSet) {
+      // i1 was unchanged so no new event was written; i3 gained Auth, Billing
+      const i1Events = (await store.triage.listEvents(i1.id)).filter((e) => e.kind === "tags");
+      const i3Events = (await store.triage.listEvents(i3.id)).filter((e) => e.kind === "tags");
+      expect(i1Events.length).toBe(eventsBeforeSet.i1);
+      expect(i3Events.length).toBe(eventsBeforeSet.i3 + 1);
+      expect(i3Events.at(-1)).toMatchObject({ kind: "tags", from: null, to: "Auth, Billing" });
+    }
+
+    // bulkSetIssueTags with [] clears tags and logs null `to` only for issues that had tags
+    const i4 = await newIssue(store, project.id);
+    await store.collaboration.bulkSetIssueTags([i3.id, i4.id], [], null);
+    tags = await store.collaboration.tagsForIssues([i3.id, i4.id]);
+    expect(tags.get(i3.id) ?? []).toEqual([]);
+    expect(tags.get(i4.id) ?? []).toEqual([]);
+    if (store.triage) {
+      const i3Events = (await store.triage.listEvents(i3.id)).filter((e) => e.kind === "tags");
+      const i4Events = (await store.triage.listEvents(i4.id)).filter((e) => e.kind === "tags");
+      expect(i3Events.at(-1)).toMatchObject({ kind: "tags", from: "Auth, Billing", to: null });
+      expect(i4Events).toEqual([]);
+    }
 
     // Unresolved thread counts & filtering
     const root = await store.collaboration.createComment({

@@ -4,6 +4,7 @@ import type { FunctionReturnType } from "convex/server";
 import { api } from "../../convex/_generated/api.js";
 import type { ConvexCaller } from "../convex-caller.ts";
 import { cursorPriorityRank, noStatusCounts } from "../lib/issue-search.ts";
+import { transcriptTitleFrom } from "../lib/serialize.ts";
 import { createConvexAuthAdapter } from "./convex-auth.ts";
 import { asSealedCredentials } from "./credentials.ts";
 import { InvalidAssigneeError } from "./issue-triage.ts";
@@ -280,6 +281,7 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
             importance: i.importance,
             featureId: i.featureId,
             text: i.text,
+            transcriptTitle: transcriptTitleFrom(i.text, i.audioTranscript, i.videoTranscript),
             screenshotKey: i.screenshotKey,
             cropKey: i.cropKey,
             videoKey: i.videoKey,
@@ -467,6 +469,13 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
         return (await convex.mutation(api.collaboration.setIssueTags, { issueId, tagIds: [...tagIds], actorId })).map(
           toProjectTag,
         );
+      },
+      async bulkSetIssueTags(issueIds, tagIds, actorId) {
+        await convex.mutation(api.collaboration.bulkSetIssueTags, {
+          issueIds: [...issueIds],
+          tagIds: [...tagIds],
+          actorId,
+        });
       },
       async bulkUpdateIssueTags(issueIds, { addTagIds, removeTagIds }, actorId) {
         await convex.mutation(api.collaboration.bulkUpdateIssueTags, {

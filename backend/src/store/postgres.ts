@@ -21,6 +21,7 @@ import {
 } from "drizzle-orm";
 
 import type { DB } from "../db/connect.ts";
+import { transcriptTitleFrom } from "../lib/serialize.ts";
 import {
   accounts,
   apiTokens,
@@ -170,7 +171,11 @@ function issuesWhere(
     kind ? eq(issues.kind, kind) : undefined,
     forAgent ? sql`${issues.metadata} @> '{"forAgent":true}'::jsonb` : undefined,
     duplicateOf !== undefined ? eq(issues.duplicateOf, duplicateOf) : undefined,
-    featureId !== undefined ? eq(issues.featureId, featureId) : undefined,
+    featureId !== undefined
+      ? featureId === null
+        ? isNull(issues.featureId)
+        : eq(issues.featureId, featureId)
+      : undefined,
     assigneeId !== undefined
       ? assigneeId === null
         ? isNull(issues.assigneeId)
@@ -248,6 +253,13 @@ export const fromPostgres = { destination: toDestination };
  *  about one in this many. Keeps `rate_limits` to the keys seen lately
  *  without a scheduled job. */
 const PRUNE_RATE_LIMITS_EVERY = 100;
+
+/** Locks the issues a tag write is about to read and rewrite: two people
+ *  replacing the tags on the same issues would otherwise leave both sets. In
+ *  id order, as `triage.apply` does, so two bulk edits can't deadlock. */
+async function lockIssues(tx: Tx, ids: string[]): Promise<void> {
+  await tx.select({ id: issues.id }).from(issues).where(inArray(issues.id, ids)).orderBy(asc(issues.id)).for("update");
+}
 
 export function createPostgresStore(db: DB): FullStore {
   /** A project's requests and votes for each feature, each counted by itself:
@@ -709,6 +721,9 @@ export function createPostgresStore(db: DB): FullStore {
             importance: issues.importance,
             featureId: issues.featureId,
             text: issues.text,
+            transcriptTitleRaw: sql<
+              string | null
+            >`case when nullif(btrim(${issues.text}, ' ' || chr(9) || chr(10) || chr(13)), '') is null then left(coalesce(nullif(btrim(${issues.audioTranscript}, ' ' || chr(9) || chr(10) || chr(13)), ''), nullif(btrim(${issues.videoTranscript}, ' ' || chr(9) || chr(10) || chr(13)), '')), 300) else null end`,
             screenshotKey: issues.screenshotKey,
             cropKey: issues.cropKey,
             videoKey: issues.videoKey,
@@ -746,6 +761,7 @@ export function createPostgresStore(db: DB): FullStore {
             importance: r.importance,
             featureId: r.featureId,
             text: r.text,
+            transcriptTitle: transcriptTitleFrom(r.text, r.transcriptTitleRaw, null),
             screenshotKey: r.screenshotKey,
             cropKey: r.cropKey,
             videoKey: r.videoKey,
@@ -1143,6 +1159,7 @@ export function createPostgresStore(db: DB): FullStore {
       async setIssueTags(issueId, tagIds, actorId) {
         return db.transaction(async (tx) => {
           const unique = [...new Set(tagIds)];
+          await lockIssues(tx, [issueId]);
           const beforeRows = await tx
             .select({ tag: projectTags })
             .from(issueTags)
@@ -1175,12 +1192,79 @@ export function createPostgresStore(db: DB): FullStore {
           return afterRows;
         });
       },
+      async bulkSetIssueTags(issueIds, tagIds, actorId) {
+        const uniqueIssues = [...new Set(issueIds)];
+        if (uniqueIssues.length === 0) return;
+        const uniqueTags = [...new Set(tagIds)];
+        await db.transaction(async (tx) => {
+          await lockIssues(tx, uniqueIssues);
+          const existing = await tx
+            .select({ issueId: issueTags.issueId, tag: projectTags })
+            .from(issueTags)
+            .innerJoin(projectTags, eq(projectTags.id, issueTags.tagId))
+            .where(inArray(issueTags.issueId, uniqueIssues))
+            .orderBy(asc(projectTags.name), asc(projectTags.id));
+          const byIssue = new Map<string, Array<typeof projectTags.$inferSelect>>();
+          for (const row of existing) {
+            const list = byIssue.get(row.issueId);
+            if (list) list.push(row.tag);
+            else byIssue.set(row.issueId, [row.tag]);
+          }
+          const targetTags =
+            uniqueTags.length > 0
+              ? await tx
+                  .select()
+                  .from(projectTags)
+                  .where(inArray(projectTags.id, uniqueTags))
+                  .orderBy(asc(projectTags.name), asc(projectTags.id))
+              : [];
+          const afterIds = targetTags.map((t) => t.id).sort();
+          const toVal = targetTags.length > 0 ? targetTags.map((t) => t.name).join(", ") : null;
+
+          const changedIssueIds: string[] = [];
+          const inserts: Array<{ issueId: string; tagId: string }> = [];
+          const events: Array<{
+            issueId: string;
+            actorId: string | null;
+            kind: "tags";
+            from: string | null;
+            to: string | null;
+          }> = [];
+
+          for (const issueId of uniqueIssues) {
+            const before = byIssue.get(issueId) ?? [];
+            const beforeIds = before.map((t) => t.id).sort();
+            if (beforeIds.length === afterIds.length && beforeIds.every((id, i) => id === afterIds[i])) {
+              continue;
+            }
+            changedIssueIds.push(issueId);
+            for (const tag of targetTags) {
+              inserts.push({ issueId, tagId: tag.id });
+            }
+            events.push({
+              issueId,
+              actorId,
+              kind: "tags",
+              from: before.length > 0 ? before.map((t) => t.name).join(", ") : null,
+              to: toVal,
+            });
+          }
+
+          if (changedIssueIds.length === 0) return;
+          await tx.delete(issueTags).where(inArray(issueTags.issueId, changedIssueIds));
+          if (inserts.length > 0) {
+            await tx.insert(issueTags).values(inserts).onConflictDoNothing();
+          }
+          await tx.insert(issueEvents).values(events);
+        });
+      },
       async bulkUpdateIssueTags(issueIds, { addTagIds = [], removeTagIds = [] }, actorId) {
         const uniqueIssues = [...new Set(issueIds)];
         const toAdd = [...new Set(addTagIds)];
         const toRemove = new Set(removeTagIds);
         if (uniqueIssues.length === 0 || (toAdd.length === 0 && toRemove.size === 0)) return;
         await db.transaction(async (tx) => {
+          await lockIssues(tx, uniqueIssues);
           const existing = await tx
             .select({ issueId: issueTags.issueId, tag: projectTags })
             .from(issueTags)
@@ -1237,8 +1321,12 @@ export function createPostgresStore(db: DB): FullStore {
               });
             }
           }
-          for (const pair of removes) {
-            await tx.delete(issueTags).where(and(eq(issueTags.issueId, pair.issueId), eq(issueTags.tagId, pair.tagId)));
+          if (removes.length > 0) {
+            const removeIssueIds = [...new Set(removes.map((r) => r.issueId))];
+            const removeTagIds = [...new Set(removes.map((r) => r.tagId))];
+            await tx
+              .delete(issueTags)
+              .where(and(inArray(issueTags.issueId, removeIssueIds), inArray(issueTags.tagId, removeTagIds)));
           }
           if (inserts.length > 0) {
             await tx.insert(issueTags).values(inserts).onConflictDoNothing();

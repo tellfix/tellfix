@@ -355,4 +355,69 @@ describe("GET /api/projects/:id/issues?view=summary & parallel queries", () => {
       `[benchmark 100 heavy issues] full=${fullBytes}B (${fullMs.toFixed(1)}ms) summary=${summaryBytes}B (${summaryMs.toFixed(1)}ms) reduction=${(((fullBytes - summaryBytes) / fullBytes) * 100).toFixed(1)}%`,
     );
   });
+
+  it("filters unattached feature requests server-side with view=summary and preserves voice/video transcriptTitle", async () => {
+    const me = await makeUser();
+    const project = await makeProject(me.id);
+    const cookie = await authCookie(me.id);
+    const store = getStore();
+
+    const feature = await store.features.create({
+      projectId: project.id,
+      title: "Dark mode",
+      description: null,
+    });
+    const attached = await makeIssue(project.id, { kind: "feature", text: "Already attached", screenshotKey: null });
+    await store.features.attach(attached.id, feature.id);
+
+    const typedWaiting = await makeIssue(project.id, { kind: "feature", text: "Typed waiting", screenshotKey: null });
+    const voiceWaiting = await makeIssue(project.id, {
+      kind: "feature",
+      text: null,
+      screenshotKey: null,
+      audioKey: `${project.id}/voice/audio.webm`,
+      audioMime: "audio/webm",
+    });
+    await store.issues.setTranscript(voiceWaiting.id, "audio", {
+      status: "done",
+      text: "  Spoken waiting title\nSecond paragraph must not be sent",
+    });
+    const videoWaiting = await makeIssue(project.id, {
+      kind: "feature",
+      text: null,
+      screenshotKey: null,
+      videoKey: `${project.id}/video/rec.webm`,
+      videoMime: "video/webm",
+    });
+    await store.issues.setTranscript(videoWaiting.id, "video", {
+      status: "done",
+      text: "v".repeat(120),
+    });
+
+    const [listRes, countsRes] = await Promise.all([
+      app.request(`/api/projects/${project.id}/issues?kind=feature&unattached=true&view=summary&limit=100`, {
+        headers: { cookie },
+      }),
+      app.request(`/api/projects/${project.id}/issues/counts?kind=feature&unattached=true`, {
+        headers: { cookie },
+      }),
+    ]);
+
+    expect(listRes.status).toBe(200);
+    expect(listRes.headers.get("x-total-count")).toBe("3");
+    expect(listRes.headers.get("x-next-cursor")).toBeNull();
+    const bodyText = await listRes.text();
+    expect(bodyText).not.toContain("Second paragraph must not be sent");
+    const items = JSON.parse(bodyText) as IssueSummary[];
+    expect(items.map((i) => i.id).sort()).toEqual([typedWaiting.id, voiceWaiting.id, videoWaiting.id].sort());
+
+    const byId = new Map(items.map((i) => [i.id, i]));
+    expect(byId.get(typedWaiting.id)?.text).toBe("Typed waiting");
+    expect(byId.get(typedWaiting.id)?.transcriptTitle).toBeUndefined();
+    expect(byId.get(voiceWaiting.id)?.transcriptTitle).toBe("Spoken waiting title");
+    expect(byId.get(videoWaiting.id)?.transcriptTitle).toBe(`${"v".repeat(79)}…`);
+
+    expect(countsRes.status).toBe(200);
+    expect(await countsRes.json()).toMatchObject({ total: 3, byStatus: { new: 3 } });
+  });
 });

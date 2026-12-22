@@ -2,13 +2,7 @@ import type { CapturedMetadata, IssueCounts, ProjectTeam } from "@tellfix/shared
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 
-import { projectWebhookRemover as asanaWebhookRemover } from "../integrations/asana.ts";
-import { projectWebhookRemover } from "../integrations/clickup.ts";
-import { projectWebhookRemover as mondayWebhookRemover } from "../integrations/monday.ts";
-import { zendeskWebhookRemover } from "../integrations/zendesk.ts";
-import { projectWebhookRemover as basecampWebhookRemover } from "../integrations/basecamp.ts";
-import { projectWebhookRemover as wrikeWebhookRemover } from "../integrations/wrike.ts";
-import { projectWebhookRemover as teamworkWebhookRemover } from "../integrations/teamwork.ts";
+import { prepareProjectWebhookRemovers } from "../integrations/webhook-cleanup-registry.ts";
 import {
   cachedTeamsWithAccess,
   EVERYONE_TEAM,
@@ -194,6 +188,11 @@ const issueBaseQuerySchema = z.object({
   tagId: z.string().min(1).optional(),
   /** `unresolved=true`: only reports with at least one unresolved discussion thread. */
   unresolved: z
+    .enum(["true", "false"])
+    .transform((v) => v === "true")
+    .optional(),
+  /** `unattached=true`: only requests not attached to any feature (`featureId === null`). */
+  unattached: z
     .enum(["true", "false"])
     .transform((v) => v === "true")
     .optional(),
@@ -469,45 +468,9 @@ export const projectsRoute = new Hono<AppEnv>()
     // interface has no delete yet). Its ClickUp, Asana, Zendesk, monday, Basecamp,
     // Wrike and Teamwork webhooks are removed in those tools (Zendesk's with its trigger).
     const deps = c.get("deps");
-    const removeClickupWebhook = await projectWebhookRemover(deps.store, deps.integrations.clickup, access.project.id);
-    const removeAsanaWebhook = await asanaWebhookRemover(
-      deps.store,
-      deps.integrations.asana,
-      deps.options.publicUrl,
-      access.project.id,
-    );
-    const removeZendeskWebhook = await zendeskWebhookRemover(deps.store, deps.integrations.zendesk, access.project.id);
-    const removeMondayWebhook = await mondayWebhookRemover(
-      deps.store,
-      deps.integrations.monday,
-      deps.options.publicUrl,
-      access.project.id,
-    );
-    const removeBasecampWebhook = await basecampWebhookRemover(
-      deps.store,
-      deps.integrations.basecamp,
-      deps.options.publicUrl,
-      access.project.id,
-    );
-    const removeWrikeWebhook = await wrikeWebhookRemover(
-      deps.store,
-      deps.integrations.wrike,
-      deps.options.publicUrl,
-      access.project.id,
-    );
-    const removeTeamworkWebhook = await teamworkWebhookRemover(
-      deps.store,
-      deps.integrations.teamwork,
-      access.project.id,
-    );
+    const removeWebhooks = await prepareProjectWebhookRemovers(deps, access.project.id);
     await deps.store.projects.delete(access.project.id);
-    await removeClickupWebhook();
-    await removeAsanaWebhook();
-    await removeZendeskWebhook();
-    await removeMondayWebhook();
-    await removeBasecampWebhook();
-    await removeWrikeWebhook();
-    await removeTeamworkWebhook();
+    await removeWebhooks();
     return c.json({ ok: true });
   })
   // How many of the project's issues match the list's filters, in each status
@@ -518,9 +481,9 @@ export const projectsRoute = new Hono<AppEnv>()
     if (access instanceof Response) return access;
     const query = issueCountsQuerySchema.safeParse(c.req.query());
     if (!query.success) return c.json({ error: "Invalid query", issues: query.error.issues }, 400);
-    const byStatus = await c
-      .get("deps")
-      .store.issues.countByStatus(access.project.id, { ...query.data, since: access.benefits.since });
+    const { unattached, ...rest } = query.data;
+    const filter = { ...rest, ...(unattached ? { featureId: null } : {}), since: access.benefits.since };
+    const byStatus = await c.get("deps").store.issues.countByStatus(access.project.id, filter);
     const total = Object.values(byStatus).reduce((sum, n) => sum + n, 0);
     return c.json({ byStatus, total } satisfies IssueCounts);
   })
@@ -529,8 +492,8 @@ export const projectsRoute = new Hono<AppEnv>()
     if (access instanceof Response) return access;
     const query = issueQuerySchema.safeParse(c.req.query());
     if (!query.success) return c.json({ error: "Invalid query", issues: query.error.issues }, 400);
-    const { limit, cursor, view, sort, ...criteria } = query.data;
-    const filter = { ...criteria, since: access.benefits.since };
+    const { limit, cursor, view, sort, unattached, ...criteria } = query.data;
+    const filter = { ...criteria, ...(unattached ? { featureId: null } : {}), since: access.benefits.since };
     const { store } = c.get("deps");
     // The store filters and stops at the limit, so a page of a long history
     // never reads the rest of it; counting is a second, narrower read. One

@@ -38,7 +38,7 @@ const issueFilterArgs = {
   forAgent: v.optional(v.boolean()),
   q: v.optional(v.string()),
   duplicateOf: v.optional(v.string()),
-  featureId: v.optional(v.string()),
+  featureId: v.optional(nullable(v.string())),
   assigneeId: v.optional(nullable(v.string())),
   tagId: v.optional(v.string()),
   unresolved: v.optional(v.boolean()),
@@ -60,7 +60,7 @@ async function* ordered(ctx: QueryCtx, { projectId, featureId, duplicateOf, sinc
   if (after && since !== undefined && after.createdAt < since) return;
   const range = (bound: (q: DateRange) => IndexRange) => {
     const issues = ctx.db.query("issues");
-    if (featureId !== undefined)
+    if (featureId != null)
       return issues.withIndex("by_project_feature_created", (q) =>
         bound(q.eq("projectId", projectId).eq("featureId", featureId)),
       );
