@@ -6,9 +6,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const getSharedIssueMock = vi.fn<(token: string) => Promise<SharedIssue>>();
 let capturedReplayCredentials: RequestCredentials | undefined;
+let replayShouldThrow = false;
 
 vi.mock("@tellfix/replay", () => ({
   SessionReplay: (props: { url: string; credentials?: RequestCredentials }) => {
+    if (replayShouldThrow) throw new Error("Replay crashed");
     capturedReplayCredentials = props.credentials;
     return createElement("div", { "data-testid": "session-replay", "data-url": props.url });
   },
@@ -31,10 +33,13 @@ const roots: Root[] = [];
 beforeEach(() => {
   getSharedIssueMock.mockReset();
   capturedReplayCredentials = undefined;
+  replayShouldThrow = false;
 });
 
 afterEach(() => {
   act(() => roots.splice(0).forEach((r) => r.unmount()));
+  replayShouldThrow = false;
+  vi.restoreAllMocks();
   document.body.innerHTML = "";
 });
 
@@ -126,6 +131,84 @@ describe("SharedReport", () => {
 
     expect(document.head.querySelector('meta[name="robots"]')?.getAttribute("content")).toBe("noindex, nofollow");
     expect(document.head.querySelector('meta[name="referrer"]')?.getAttribute("content")).toBe("no-referrer");
+  });
+
+  it("renders a multiline note in full inside the Note figure with whitespace-pre-wrap", async () => {
+    const note = "Line one: tapped Pay Now.\nLine two: spinner never stopped.";
+    getSharedIssueMock.mockResolvedValue({
+      id: "iss_multiline",
+      projectName: "Acme Web",
+      createdAt: "2026-12-15T10:42:00Z",
+      status: "open",
+      priority: "medium",
+      kind: "bug",
+      text: note,
+      metadata: {
+        url: "https://app.acme.com/checkout",
+        title: "Checkout",
+        viewport: { width: 1440, height: 900 },
+        devicePixelRatio: 2,
+        userAgent: "Mozilla/5.0",
+        language: "en-US",
+        timezone: "UTC",
+        consoleErrors: [],
+      },
+    });
+
+    const host = renderAt("/share/tfs_multiline");
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(host.querySelector("h1")?.className).toContain("line-clamp-2");
+    const noteFigure = [...host.querySelectorAll("figure")].find((f) => f.textContent?.includes("Note"));
+    const paragraph = noteFigure?.querySelector("p");
+    expect(paragraph?.textContent).toBe(note);
+    expect(paragraph?.className).toContain("whitespace-pre-wrap");
+  });
+
+  it("isolates SessionReplay render crashes inside an ErrorBoundary and recovers on retry", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    replayShouldThrow = true;
+    getSharedIssueMock.mockResolvedValue({
+      id: "iss_replay_err",
+      projectName: "Acme Web",
+      createdAt: "2026-12-15T10:42:00Z",
+      status: "open",
+      priority: "high",
+      kind: "bug",
+      text: "Guest report stays usable",
+      session: { key: "session", url: "http://localhost:8787/api/shared/tfs_err/files/session" },
+      metadata: {
+        url: "https://app.acme.com/checkout",
+        title: "Checkout",
+        viewport: { width: 1440, height: 900 },
+        devicePixelRatio: 2,
+        userAgent: "Mozilla/5.0",
+        language: "en-US",
+        timezone: "UTC",
+        consoleErrors: [],
+      },
+    });
+
+    const host = renderAt("/share/tfs_err");
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(host.textContent).toContain("Guest report stays usable");
+    const alert = host.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain("Session replay failed: Replay crashed");
+
+    replayShouldThrow = false;
+    const retry = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Try again");
+    await act(async () => {
+      retry?.click();
+    });
+
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.querySelector('[data-testid="session-replay"]')).not.toBeNull();
+    expect(capturedReplayCredentials).toBe("omit");
   });
 });
 
