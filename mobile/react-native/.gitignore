@@ -1,0 +1,8 @@
+ios/Tellfix/
+android/src/main/sdk/
+android/consumer-rules.pro
+android/build/
+*.tgz
+example/.expo/
+example/ios/
+example/android/

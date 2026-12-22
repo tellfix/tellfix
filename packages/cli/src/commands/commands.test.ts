@@ -26,6 +26,9 @@ function project(id: string, name: string, over: Partial<Project> = {}): Project
     showFixedNotice: false,
     resolutionMessage: null,
     teamAlertEmails: [],
+    portalEnabled: false,
+    portalSlug: null,
+    portalShowDeclined: false,
     team: { id: "t1", name: "Acme", role: "owner" },
     createdAt: "2026-11-01T09:00:00.000Z",
     issueCount: 3,
@@ -1131,6 +1134,26 @@ describe("api", () => {
       const io = loggedIn(fakeIo(tellfix()));
       expect(await run(argv, io)).toBe(EXIT.usage);
       expect(io.calls).toEqual([]);
+    }
+  });
+
+  it("exits 2 with a piping hint instead of hanging when --data - is used with a TTY stdin", async () => {
+    for (const argv of [
+      ["api", "/api/me", "--data", "-"],
+      ["api", "/api/me", "-d", "-"],
+    ]) {
+      const io = loggedIn(fakeIo(tellfix()));
+      io.stdinIsTTY = true;
+      io.readStdin = async () => {
+        throw new Error("readStdin should not be called when stdin is a TTY");
+      };
+      expect(await run(argv, io)).toBe(EXIT.usage);
+      expect(io.calls).toEqual([]);
+      expect(io.stdout).toEqual([]);
+      const stderr = io.stderr.join("\n");
+      expect(stderr).toContain("stdin is a terminal");
+      expect(stderr).toContain("--data -");
+      expect(stderr).toContain("--data");
     }
   });
 });

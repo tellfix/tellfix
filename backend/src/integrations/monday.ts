@@ -16,6 +16,12 @@ import { UnreadableCredentialsError } from "../store/credentials.ts";
 import type { ConnectionRecord, DestinationRecord, IntegrationStore, Store } from "../store/types.ts";
 import { freshAccess, sealStoredTokens, type FreshAccess, type OAuthTokenSet } from "./oauth-tokens.ts";
 import { unreadableDestination, type PreparedDestination } from "./tokens.ts";
+import {
+  createProjectWebhookRemover,
+  errorText,
+  removeStoredConnectionWebhooks,
+  resyncStoredConnectionWebhooks,
+} from "./webhook-lifecycle.ts";
 
 // The backend's side of monday.com: our app's settings, a connection's
 // tokens (sealed at rest, and refreshed when the access token runs out:
@@ -365,21 +371,24 @@ export async function removeWebhook(
  * Returns what removes it afterwards, which never throws; a no-op when
  * there is none.
  */
-export async function projectWebhookRemover(
+export function projectWebhookRemover(
   store: Store,
   settings: MondaySettings | null | undefined,
   publicUrl: string,
   projectId: string,
   connectionId?: string,
 ): Promise<() => Promise<void>> {
-  const integrations = store.integrations;
-  if (!settings || !integrations) return async () => {};
-  const target = (await integrations.deliveryTargets(projectId, { includePaused: true })).find(
-    (t) => t.destination.provider === "monday" && (connectionId === undefined || t.connection.id === connectionId),
-  );
-  const webhook = target?.destination.provider === "monday" ? target.destination.config.webhook : undefined;
-  if (!target || !webhook) return async () => {};
-  return () => removeWebhook(settings, integrations, publicUrl, target.connection, webhook.id);
+  return createProjectWebhookRemover({
+    store,
+    settings,
+    provider: "monday",
+    projectId,
+    connectionId,
+    remove: ({ settings: s, integrations, connection, destination }) => {
+      const webhook = destination.config.webhook;
+      return webhook ? () => removeWebhook(s, integrations, publicUrl, connection, webhook.id) : null;
+    },
+  });
 }
 
 /**
@@ -389,71 +398,48 @@ export async function projectWebhookRemover(
  * monday still has is kept, and one it won't make leaves the destination as
  * it was, for a save to try again. Never throws.
  */
-export async function resyncConnectionWebhooks(
+export function resyncConnectionWebhooks(
   settings: MondaySettings,
   store: CredentialStore & Pick<IntegrationStore, "listDestinationsByConnection" | "saveDestination">,
   publicUrl: string,
   conn: ConnectionRecord,
 ): Promise<void> {
-  try {
-    const syncing = (await store.listDestinationsByConnection(conn.id)).filter(
-      (d): d is MondayDestination => d.provider === "monday" && syncsStatus(d.config),
-    );
-    if (syncing.length === 0) return;
-    const { token } = await mondayAccess(settings, store, publicUrl, conn);
-    for (const destination of syncing) {
-      const { config, obsolete } = await syncWebhook(
+  return resyncStoredConnectionWebhooks({
+    provider: "monday",
+    store,
+    conn,
+    shouldSync: syncsStatus,
+    prepare: () => mondayAccess(settings, store, publicUrl, conn),
+    sync: (destination, { token }) =>
+      syncWebhook(
         settings,
         publicUrl,
         { projectId: destination.projectId, conn, config: destination.config, token },
         { destination, connection: conn },
-      );
-      // Kept, or none made: nothing to save.
-      if (config.webhook?.id === destination.config.webhook?.id) continue;
-      await store.saveDestination({
-        projectId: destination.projectId,
-        connectionId: conn.id,
-        provider: "monday",
-        config,
-        enabled: destination.enabled,
-      });
-      if (obsolete) await removeWebhook(settings, store, publicUrl, obsolete.conn, obsolete.webhookId);
-    }
-  } catch (err) {
-    console.error(`[integrations] could not check monday.com connection ${conn.id}'s webhooks:`, errorText(err));
-  }
+      ),
+    hasChanged: (before, after) => after.webhook?.id !== before.webhook?.id,
+    removeObsolete: (obsolete) => removeWebhook(settings, store, publicUrl, obsolete.conn, obsolete.webhookId),
+    connectionErrorMessage: `[integrations] could not check monday.com connection ${conn.id}'s webhooks:`,
+  });
 }
 
 /** Removes the webhook of every destination a connection serves, in every
  *  project of its Team, before it is disconnected. Never throws: one that
  *  won't go is logged and the rest still go. */
-export async function removeConnectionWebhooks(
+export function removeConnectionWebhooks(
   settings: MondaySettings,
   store: CredentialStore & Pick<IntegrationStore, "listDestinationsByConnection">,
   publicUrl: string,
   conn: ConnectionRecord,
 ): Promise<void> {
-  try {
-    const webhooks = (await store.listDestinationsByConnection(conn.id)).flatMap((d) =>
-      d.provider === "monday" && d.config.webhook ? [d.config.webhook.id] : [],
-    );
-    if (webhooks.length === 0) return;
-    const catalog = mondayCatalogFor(settings, (await mondayAccess(settings, store, publicUrl, conn)).token);
-    for (const id of webhooks) {
-      try {
-        await catalog.deleteWebhook(id);
-      } catch (err) {
-        console.error(
-          `[integrations] could not remove monday.com webhook ${id} of connection ${conn.id}:`,
-          errorText(err),
-        );
-      }
-    }
-  } catch (err) {
-    console.error(`[integrations] could not remove monday.com connection ${conn.id}'s webhooks:`, errorText(err));
-  }
-}
-
-function errorText(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
+  return removeStoredConnectionWebhooks({
+    provider: "monday",
+    store,
+    connectionId: conn.id,
+    extract: (d) => (d.config.webhook ? [d.config.webhook.id] : []),
+    prepare: async () => mondayCatalogFor(settings, (await mondayAccess(settings, store, publicUrl, conn)).token),
+    remove: (id, catalog) => catalog.deleteWebhook(id),
+    itemErrorMessage: (id) => `[integrations] could not remove monday.com webhook ${id} of connection ${conn.id}:`,
+    connectionErrorMessage: `[integrations] could not remove monday.com connection ${conn.id}'s webhooks:`,
+  });
 }
