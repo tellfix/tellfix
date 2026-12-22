@@ -31,7 +31,7 @@ const GLOBAL: Options = {
 };
 
 const GLOBAL_HELP = [
-  "Flags for every command:",
+  "Flags for every command, before or after it:",
   "  --json        Print the result as JSON, as the API gives it",
   "  --url <url>   Talk to this Tellfix server (default: TELLFIX_URL, then",
   "                the one you logged in to, then https://app.tellfix.app)",
@@ -118,7 +118,8 @@ function globalFlagSpan(argv: readonly string[], index: number): number {
     const key = eq === -1 ? arg.slice(2) : arg.slice(2, eq);
     const spec = GLOBAL[key];
     if (!spec) return 0;
-    if (eq !== -1) return spec.type === "string" ? 1 : 0;
+    // `--json=true` too: parseArgs says what is wrong with it.
+    if (eq !== -1) return 1;
     if (spec.type === "string") {
       const next = argv[index + 1];
       return next !== undefined && !next.startsWith("-") ? 2 : 1;
@@ -136,6 +137,18 @@ function globalFlagSpan(argv: readonly string[], index: number): number {
     return 1;
   }
   return 0;
+}
+
+const ROOT_HINT = "Run `tellfix --help` for the commands.";
+
+/** Whether one of `commands` takes `arg` as a flag of its own. */
+function takesFlag(commands: readonly Command[], arg: string): boolean {
+  const [flag = ""] = arg.replace(/^--?/, "").split("=");
+  return commands.some(({ options = {} }) =>
+    arg.startsWith("--")
+      ? Object.hasOwn(options, flag)
+      : Object.values(options).some((option) => option.short === flag),
+  );
 }
 
 function matchesPrefix(words: readonly string[]): boolean {
@@ -171,6 +184,9 @@ function find(argv: readonly string[]): Found {
 
     const span = globalFlagSpan(argv, i);
     if (span > 0) {
+      const value = argv[i + 1];
+      if (words.length === 0 && span === 2 && value !== undefined && matchesPrefix([value]))
+        throw usageError(`${arg} needs a value, but the command "${value}" comes next`, ROOT_HINT);
       hoisted.push(...argv.slice(i, i + span));
       i += span;
       continue;
@@ -227,38 +243,42 @@ async function dispatch(argv: readonly string[], io: Io): Promise<void> {
   }
 
   let found = find(argv);
+  if (found.kind === "none" && found.hoisted.some((arg) => arg === "--help" || arg === "-h")) {
+    for (const line of rootHelp()) io.out(line);
+    return;
+  }
 
   // `tellfix help` shows root help; `tellfix help issue list` is `tellfix issue list --help`.
   if (found.kind === "none" && found.rest[0] === "help") {
     const afterHelp = found.rest.slice(1);
     if (afterHelp.length === 0) {
-      validateGlobalFlags(found.hoisted, "Run `tellfix --help` for the commands.");
+      validateGlobalFlags(found.hoisted, ROOT_HINT);
       for (const line of rootHelp()) io.out(line);
       return;
     }
-    found = find([...found.hoisted, ...afterHelp, "--help"]);
+    // First, so that a `--` after the command can't turn it into plain text
+    // and run the command.
+    found = find(["--help", ...found.hoisted, ...afterHelp]);
   }
 
   if (found.kind === "none") {
     const [next] = found.rest;
     if (next === "--version" || next === "-v" || next === "version") {
-      validateGlobalFlags(found.hoisted, "Run `tellfix --help` for the commands.");
+      validateGlobalFlags(found.hoisted, ROOT_HINT);
       io.out(io.version);
       return;
     }
     if (found.rest.length === 0) {
-      const parsed = validateGlobalFlags(found.hoisted, "Run `tellfix --help` for the commands.");
-      if (parsed.help) {
-        for (const line of rootHelp()) io.out(line);
-        return;
-      }
-      throw usageError("Missing command", "Run `tellfix --help` for the commands.");
+      validateGlobalFlags(found.hoisted, ROOT_HINT);
+      throw usageError("Missing command", ROOT_HINT);
     }
     if (found.unexpectedFlag) {
-      throw usageError(`Unknown option '${found.unexpectedFlag}'`, "Run `tellfix --help` for the commands.");
+      if (takesFlag(COMMANDS, found.unexpectedFlag))
+        throw usageError(`Place command flags like ${found.unexpectedFlag} after the command`, ROOT_HINT);
+      throw usageError(`Unknown option '${found.unexpectedFlag}'`, ROOT_HINT);
     }
     const typed = next === "--" ? "--" : found.rest.filter((arg) => !arg.startsWith("-")).join(" ") || next;
-    throw usageError(`Unknown command: ${typed}`, "Run `tellfix --help` for the commands.");
+    throw usageError(`Unknown command: ${typed}`, ROOT_HINT);
   }
 
   if (found.kind === "group") {
@@ -270,6 +290,8 @@ async function dispatch(argv: readonly string[], io: Io): Promise<void> {
       return;
     }
     if (found.unexpectedFlag) {
+      if (!takesFlag(commands, found.unexpectedFlag))
+        throw usageError(`Unknown option '${found.unexpectedFlag}'`, hint);
       throw usageError(`Place command flags like ${found.unexpectedFlag} after the ${found.group} subcommand`, hint);
     }
     const [next] = found.rest;

@@ -221,7 +221,7 @@ describe("tellfix login", () => {
       expect(io.stdout).toEqual([]);
       const stderr = io.stderr.join("\n");
       expect(stderr).toContain("stdin is a terminal");
-      expect(stderr).toContain("tellfix login --with-token < token.txt");
+      expect(stderr).toContain("| tellfix login --with-token");
       expect(stderr).toContain("tellfix login");
     });
   });

@@ -189,6 +189,37 @@ describe("run", () => {
     }
   });
 
+  it("shows the root help for --help first, whatever follows, unless that is a command", async () => {
+    for (const rest of [["frob"], ["--frob"], ["--url"], ["--version"]]) {
+      const io = fakeIo();
+      expect(await run(["--help", ...rest], io)).toBe(EXIT.ok);
+      expect(io.stdout.join("\n")).toContain("Usage: tellfix <command> [flags]");
+    }
+  });
+
+  it("shows help, and runs nothing, for help <command> --", async () => {
+    const io = fakeIo();
+    expect(await run(["help", "whoami", "--"], io)).toBe(EXIT.ok);
+    expect(io.stdout.join("\n")).toContain("Usage: tellfix whoami");
+    expect(io.calls).toEqual([]);
+  });
+
+  it("says what is wrong with a misplaced or half-typed flag", async () => {
+    for (const [argv, message] of [
+      [["--url", "issue", "list"], '--url needs a value, but the command "issue" comes next'],
+      [["--url", "whoami"], '--url needs a value, but the command "whoami" comes next'],
+      [["issue", "--frob"], "Unknown option '--frob'"],
+      [["issue", "--project", "Acme", "list"], "Place command flags like --project after the issue subcommand"],
+      [["--project", "Acme", "issue", "list"], "Place command flags like --project after the command"],
+      [["--json=true", "whoami"], "does not take an argument"],
+    ] as const) {
+      const io = fakeIo();
+      expect(await run([...argv], io)).toBe(EXIT.usage);
+      expect(io.stderr[0]).toContain(message);
+      expect(io.calls).toEqual([]);
+    }
+  });
+
   it("points at the command's help when a flag is wrong", async () => {
     const io = fakeIo();
     await run(["issue", "list", "--frob"], io);

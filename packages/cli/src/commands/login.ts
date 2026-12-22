@@ -84,7 +84,7 @@ export const login: Command = {
       if (io.stdinIsTTY) {
         throw usageError(
           "--with-token reads the token from stdin, but stdin is a terminal",
-          "Pipe a token in (e.g. `tellfix login --with-token < token.txt`) or run `tellfix login` to log in through your browser.",
+          "Pipe the token in (e.g. `echo $TOKEN | tellfix login --with-token`) or run `tellfix login` to log in through your browser.",
         );
       }
       token = (await io.readStdin()).trim();
