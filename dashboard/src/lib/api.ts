@@ -284,35 +284,6 @@ async function listIssuesPage(
   };
 }
 
-/** Every report of a project (or only its bugs, or only its feature requests),
- *  newest first, read a page at a time so no one request reads the project's
- *  whole history. */
-async function listIssues(
-  id: string,
-  {
-    kind,
-    assigneeId,
-    tagId,
-    unresolved,
-    redirects,
-  }: {
-    kind?: Issue["kind"];
-    assigneeId?: string;
-    tagId?: string;
-    unresolved?: boolean;
-    redirects?: boolean;
-  } = {},
-): Promise<IssueListItem[]> {
-  const issues: IssueListItem[] = [];
-  let cursor: string | undefined;
-  for (;;) {
-    const page = await listIssuesPage(id, { kind, cursor, assigneeId, tagId, unresolved, redirects });
-    issues.push(...page.issues);
-    if (!page.next) return issues;
-    cursor = page.next;
-  }
-}
-
 /** Which reports to export: all that the list's filters match, in its order, or
  *  the ones picked, in the order given. */
 export type ExportIssuesCsvOptions =
@@ -455,7 +426,6 @@ export const api = {
   ) => req<Project>(`/api/projects/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   deleteProject: (id: string) => req<{ ok: boolean }>(`/api/projects/${id}`, { method: "DELETE" }),
   listIssuesPage,
-  listIssues,
   exportIssuesCsv,
   /** How many of a project's reports are in each status, and in all, with the
    *  list's filters: the Reports tabs' counts, in one read. */

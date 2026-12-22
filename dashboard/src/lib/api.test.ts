@@ -82,10 +82,10 @@ describe("401 handling", () => {
     });
 
     const results = await Promise.allSettled([
-      api.listIssues("a"),
-      api.listIssues("b"),
-      api.listIssues("c"),
-      api.listIssues("d"),
+      api.listIssuesPage("a"),
+      api.listIssuesPage("b"),
+      api.listIssuesPage("c"),
+      api.listIssuesPage("d"),
     ]);
 
     expect(setHref).toHaveBeenCalledTimes(1);
@@ -220,60 +220,20 @@ describe("integration requests", () => {
   });
 });
 
-describe("listIssues", () => {
-  /** Answers each page from `pages`, by the cursor it was asked with. */
-  function pagedFetch(pages: Record<string, { ids: string[]; next?: string }>) {
-    return vi.fn(async (url: string) => {
-      const cursor = new URL(url).searchParams.get("cursor") ?? "";
-      const page = pages[cursor]!;
-      return new Response(JSON.stringify(page.ids.map((id) => ({ id }))), {
-        status: 200,
-        headers: { "Content-Type": "application/json", ...(page.next && { "X-Next-Cursor": page.next }) },
-      });
-    });
-  }
-
-  it("reads every page, a page at a time, until there is no next cursor", async () => {
-    const fetch = pagedFetch({
-      "": { ids: ["a", "b"], next: "c1" },
-      c1: { ids: ["c", "d"], next: "c2" },
-      c2: { ids: ["e"] },
-    });
-    vi.stubGlobal("fetch", fetch);
-    const { api, ISSUE_PAGE_SIZE } = await freshApi();
-
-    const issues = await api.listIssues("p1", { kind: "bug" });
-
-    expect(issues.map((i) => i.id)).toEqual(["a", "b", "c", "d", "e"]);
-    const urls = fetch.mock.calls.map(([url]) => new URL(url));
-    expect(urls.map((u) => u.pathname)).toEqual(Array.from({ length: 3 }, () => "/api/projects/p1/issues"));
-    expect(urls.map((u) => u.searchParams.get("cursor"))).toEqual([null, "c1", "c2"]);
-    for (const u of urls) {
-      expect(u.searchParams.get("limit")).toBe(String(ISSUE_PAGE_SIZE));
-      expect(u.searchParams.get("view")).toBe("summary");
-      expect(u.searchParams.get("kind")).toBe("bug");
-    }
-  });
-
-  it("keeps transcripts for voice-only feature titles on every page", async () => {
+describe("listIssuesPage", () => {
+  it("keeps transcripts for voice-only feature titles", async () => {
     const fetch = vi.fn(async (url: string) => {
-      const params = new URL(url).searchParams;
-      const first = !params.has("cursor");
-      const transcript = first ? "Export to CSV" : "Add dark mode";
-      const audio = params.get("view") === "summary" ? true : { key: "k", mime: "audio/webm", transcript };
-      return new Response(JSON.stringify([{ id: first ? "a" : "b", kind: "feature", audio }]), {
-        headers: { "Content-Type": "application/json", ...(first && { "X-Next-Cursor": "c1" }) },
-      });
+      const summary = new URL(url).searchParams.get("view") === "summary";
+      const audio = summary ? true : { key: "k", mime: "audio/webm", transcript: "Export to CSV" };
+      return Response.json([{ id: "a", kind: "feature", audio }]);
     });
     vi.stubGlobal("fetch", fetch);
     const { api } = await freshApi();
     const { titleFromRequest } = await import("./feature");
-    const issues = await api.listIssues("p1", { kind: "feature" });
-    expect(issues.map(titleFromRequest)).toEqual(["Export to CSV", "Add dark mode"]);
+    const { issues } = await api.listIssuesPage("p1", { kind: "feature" });
+    expect(issues.map(titleFromRequest)).toEqual(["Export to CSV"]);
   });
-});
 
-describe("listIssuesPage", () => {
   it("sends kind, status, q, cursor, limit, and signal and returns issues, next cursor, and total count", async () => {
     const fetch = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(
       async () =>
