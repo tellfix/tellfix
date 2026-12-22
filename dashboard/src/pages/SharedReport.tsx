@@ -37,15 +37,45 @@ function Figure({ label, aside, children }: { label: string; aside?: string; chi
   );
 }
 
-function Shot({ label, url, onZoom }: { label: string; url: string; onZoom: (u: string) => void }) {
+function Shot({
+  label,
+  url,
+  width,
+  height,
+  onZoom,
+}: {
+  label: string;
+  url: string;
+  width?: number;
+  height?: number;
+  onZoom: (u: string) => void;
+}) {
+  const hasSize =
+    typeof width === "number" &&
+    typeof height === "number" &&
+    Number.isFinite(width) &&
+    Number.isFinite(height) &&
+    width > 0 &&
+    height > 0;
   return (
     <button
       type="button"
       onClick={() => onZoom(url)}
       aria-label={`Enlarge ${label.toLowerCase()}`}
-      className="group relative block w-full overflow-hidden rounded-xl"
+      className="group relative block w-full overflow-hidden rounded-xl bg-elevated"
+      style={hasSize ? { aspectRatio: `${width} / ${height}` } : undefined}
     >
-      <img src={url} alt={label} className="w-full cursor-zoom-in group-hover:opacity-95" />
+      <img
+        src={url}
+        alt={label}
+        width={hasSize ? width : undefined}
+        height={hasSize ? height : undefined}
+        className={
+          hasSize
+            ? "block h-full w-full cursor-zoom-in object-contain group-hover:opacity-95"
+            : "w-full cursor-zoom-in group-hover:opacity-95"
+        }
+      />
       <span className="pointer-events-none absolute right-3 top-3 flex items-center gap-1 rounded-md bg-elevated px-2 py-1 text-xs text-emphasis opacity-0 group-hover:opacity-100">
         <ZoomIn className="h-3.5 w-3.5" /> Enlarge
       </span>
@@ -228,7 +258,13 @@ export function SharedReport() {
                     : undefined
                 }
               >
-                <Shot label="Highlighted region" url={issue.crop.url} onZoom={setZoomUrl} />
+                <Shot
+                  label="Highlighted region"
+                  url={issue.crop.url}
+                  width={issue.region?.width}
+                  height={issue.region?.height}
+                  onZoom={setZoomUrl}
+                />
               </Figure>
             )}
             {issue.screenshot?.url && (
@@ -236,6 +272,8 @@ export function SharedReport() {
                 <Shot
                   label={issue.session ? "Last frame" : "Full screenshot"}
                   url={issue.screenshot.url}
+                  width={m.viewport.width}
+                  height={m.viewport.height}
                   onZoom={setZoomUrl}
                 />
               </Figure>

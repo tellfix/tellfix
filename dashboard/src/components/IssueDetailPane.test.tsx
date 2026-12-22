@@ -846,3 +846,70 @@ describe("IssueDetailPane Copy for AI", () => {
     expect(writeText).toHaveBeenLastCalledWith(expect.not.stringContaining("tfs_ai_token"));
   });
 });
+
+describe("IssueDetailPane screenshot sizing", () => {
+  it("reserves aspect ratio, dimensions, and elevated placeholder for crop and full screenshots", async () => {
+    const id = "iss_shot_sized";
+    linkIds.push(id);
+    const issue = makeIssue(id, {
+      crop: { key: "crop", url: "https://cdn.example.com/crop.png" },
+      region: { x: 40, y: 80, width: 320, height: 180 },
+      screenshot: { key: "screenshot", url: "https://cdn.example.com/full.png" },
+    });
+    vi.spyOn(api, "getIssue").mockResolvedValue(issue);
+
+    const host = renderPane(id);
+    await flush();
+
+    const cropBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Enlarge highlighted region"]');
+    const cropImg = cropBtn?.querySelector<HTMLImageElement>("img");
+    expect(cropBtn?.classList.contains("bg-elevated")).toBe(true);
+    expect(cropBtn?.style.aspectRatio).toBe("320 / 180");
+    expect(cropImg?.getAttribute("width")).toBe("320");
+    expect(cropImg?.getAttribute("height")).toBe("180");
+    expect(cropImg?.classList.contains("block")).toBe(true);
+    expect(cropImg?.classList.contains("h-full")).toBe(true);
+    expect(cropImg?.classList.contains("object-contain")).toBe(true);
+
+    const fullBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Enlarge full screenshot"]');
+    const fullImg = fullBtn?.querySelector<HTMLImageElement>("img");
+    expect(fullBtn?.classList.contains("bg-elevated")).toBe(true);
+    expect(fullBtn?.style.aspectRatio).toBe("1280 / 720");
+    expect(fullImg?.getAttribute("width")).toBe("1280");
+    expect(fullImg?.getAttribute("height")).toBe("720");
+    expect(fullImg?.classList.contains("block")).toBe(true);
+    expect(fullImg?.classList.contains("h-full")).toBe(true);
+    expect(fullImg?.classList.contains("object-contain")).toBe(true);
+  });
+
+  it("omits aspect ratio and intrinsic dimensions when region is missing or viewport is zero", async () => {
+    const id = "iss_shot_unsized";
+    linkIds.push(id);
+    const base = makeIssue(id);
+    const issue = makeIssue(id, {
+      crop: { key: "crop", url: "https://cdn.example.com/crop.png" },
+      screenshot: { key: "screenshot", url: "https://cdn.example.com/full.png" },
+      metadata: { ...base.metadata, viewport: { width: 0, height: 0 } },
+    });
+    vi.spyOn(api, "getIssue").mockResolvedValue(issue);
+
+    const host = renderPane(id);
+    await flush();
+
+    const cropBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Enlarge highlighted region"]');
+    const cropImg = cropBtn?.querySelector<HTMLImageElement>("img");
+    expect(cropBtn?.classList.contains("bg-elevated")).toBe(true);
+    expect(cropBtn?.style.aspectRatio).toBe("");
+    expect(cropImg?.getAttribute("width")).toBeNull();
+    expect(cropImg?.getAttribute("height")).toBeNull();
+    expect(cropImg?.classList.contains("object-contain")).toBe(false);
+
+    const fullBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Enlarge full screenshot"]');
+    const fullImg = fullBtn?.querySelector<HTMLImageElement>("img");
+    expect(fullBtn?.classList.contains("bg-elevated")).toBe(true);
+    expect(fullBtn?.style.aspectRatio).toBe("");
+    expect(fullImg?.getAttribute("width")).toBeNull();
+    expect(fullImg?.getAttribute("height")).toBeNull();
+    expect(fullImg?.classList.contains("object-contain")).toBe(false);
+  });
+});
