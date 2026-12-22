@@ -387,6 +387,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
+      fail-fast: false
       matrix:
         php: ["7.4", "8.4"]
     defaults:
@@ -401,6 +402,14 @@ jobs:
           php-version: ${{ matrix.php }}
           tools: composer:v2
           coverage: none
+      - id: composer-cache
+        run: echo "dir=$(composer config cache-files-dir)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ steps.composer-cache.outputs.dir }}
+          key: composer-${{ runner.os }}-${{ runner.arch }}-php${{ matrix.php }}-${{ hashFiles('integrations/wordpress/composer.lock') }}
+          restore-keys: |
+            composer-${{ runner.os }}-${{ runner.arch }}-php${{ matrix.php }}-
       - run: composer install --no-interaction --no-progress
       - run: composer lint
       - run: composer test
@@ -673,6 +682,10 @@ jobs:
           if [ "$status" = 404 ]; then echo "new=true" >> "$GITHUB_OUTPUT"; else echo "new=false" >> "$GITHUB_OUTPUT"; fi
       - uses: ./.github/actions/setup
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cache/tellfix-bun
+          key: tellfix-bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/cli/scripts/binaries.ts') }}
       - id: build
         name: Build standalone binaries if version is new
         run: pnpm -F @tellfix/cli release:binaries --build
@@ -757,13 +770,10 @@ jobs:
   # so there is no npm token. It takes only GitHub-hosted runners. Only this
   # repository publishes: a fork's main skips the job.
   publish-npm:
-    # After the install test of the web package, when it ran.
-    needs: [checks, test, build, e2e, frameworks, npm-pending]
+    needs: [deploy-gate, npm-pending]
     if: >-
-      ${{ !cancelled() && github.repository == 'tellfix/tellfix' && needs.npm-pending.outputs.pending == 'true'
-      && needs.checks.result == 'success' && needs.test.result == 'success'
-      && needs.build.result == 'success' && needs.e2e.result == 'success'
-      && needs.frameworks.result != 'failure' }}
+      ${{ !cancelled() && needs.deploy-gate.result == 'success' && needs.npm-pending.result == 'success'
+      && needs.npm-pending.outputs.pending == 'true' && github.repository == 'tellfix/tellfix' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment:
