@@ -3,7 +3,7 @@ import type { IssueStatus } from "@tellfix/shared";
 
 import type { EmailMessage } from "../src/email/types.ts";
 
-import { app } from "../src/app.ts";
+import { app, dailyJobs } from "../src/app.ts";
 import { createApp } from "../src/create-app.ts";
 import { fromEnv } from "../src/from-env.ts";
 import { deliverIssue } from "../src/integrations/dispatch.ts";
@@ -801,6 +801,100 @@ describe("Tellfix to Teamwork", () => {
     await getStore().triage.apply([issue.id], { status: "resolved" }, null);
     await pushToTeamwork("new", (await getStore().issues.get(issue.id))!);
     expect((await getStore().integrations.getConnection(conn.id))?.status).toBe("needs_reauth");
+  });
+});
+
+describe("daily Teamwork status check", () => {
+  it("recovers missed completions and reopenings once, without writing back to Teamwork", async () => {
+    const { tw, issue, task } = await filed();
+    task.status = "completed";
+    tw.tasks.set("999", { ...task, id: "999" });
+    await dailyJobs();
+    expect(await statusOf(issue.id)).toBe("resolved");
+    await dailyJobs();
+    expect(tw.calls.filter((call) => call.path.startsWith("/projects/api/v3/tasks/")).map((call) => call.path)).toEqual(
+      [`/projects/api/v3/tasks/${task.id}.json`],
+    );
+    task.status = "reopened";
+    await dailyJobs();
+    expect(await statusOf(issue.id)).toBe("open");
+    expect(await getStore().triage.listEvents(issue.id)).toHaveLength(2);
+    expect(tw.statusChanges()).toEqual([]);
+  });
+
+  it("leaves newer Tellfix changes in place", async () => {
+    const { issue, task } = await filed();
+    task.status = "completed";
+    task.dateUpdated = new Date(Date.now() - 60_000).toISOString();
+    await getStore().triage.apply([issue.id], { status: "open" }, null);
+    await dailyJobs();
+    expect(await statusOf(issue.id)).toBe("open");
+  });
+
+  it("leaves a reopened report open when its completed task is only edited", async () => {
+    const { issue, task } = await filed();
+    task.status = "completed";
+    task.completedAt = new Date(Date.now() - 60_000).toISOString();
+    await getStore().triage.apply([issue.id], { status: "open" }, null);
+    task.dateUpdated = new Date(Date.now() + 1000).toISOString();
+    await dailyJobs();
+    expect(await statusOf(issue.id)).toBe("open");
+  });
+
+  it("stops starting destinations once its time is up", async () => {
+    const { tw, issue, task } = await filed();
+    task.status = "completed";
+    tw.calls.length = 0;
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const start = Date.now();
+    // Every reading of the clock is six minutes after the last.
+    let reads = 0;
+    vi.spyOn(Date, "now").mockImplementation(() => start + 6 * 60_000 * reads++);
+    await dailyJobs();
+    expect(tw.calls).toEqual([]);
+    expect(await statusOf(issue.id)).toBe("new");
+  });
+
+  it("does not act on a slow task read after sync is turned off", async () => {
+    const { tw, issue, task, project, headers, conn } = await filed();
+    task.status = "completed";
+    let release = () => {};
+    tw.control.holdReads = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const checking = dailyJobs();
+    try {
+      await vi.waitFor(() =>
+        expect(tw.calls.some((c) => c.path === `/projects/api/v3/tasks/${task.id}.json`)).toBe(true),
+      );
+      expect((await put(headers, project.id, conn.id, { ...input, syncStatus: false })).status).toBe(200);
+    } finally {
+      release();
+      await checking;
+    }
+    expect(await statusOf(issue.id)).toBe("new");
+    tw.calls.length = 0;
+    await dailyJobs();
+    expect(tw.calls).toEqual([]);
+  });
+
+  it("does not poll a destination without webhooks", async () => {
+    const { tw, project, conn } = await filed();
+    await makeTeamworkDestination(project.id, conn);
+    tw.calls.length = 0;
+    await dailyJobs();
+    expect(tw.calls).toEqual([]);
+  });
+
+  it("marks a rejected connection and skips it on the next run", async () => {
+    const { conn } = await filed();
+    vi.unstubAllGlobals();
+    const tw = fakeTeamwork({ rejectAll: true });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await dailyJobs();
+    expect((await getStore().integrations.getConnection(conn.id))?.status).toBe("needs_reauth");
+    await dailyJobs();
+    expect(tw.calls).toHaveLength(1);
   });
 });
 

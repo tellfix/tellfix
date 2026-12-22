@@ -280,6 +280,7 @@ async function askAccess(
       ...(answer.reviewer && { reviewer: answer.reviewer }),
       ...(emailCapture && { emailCapture }),
       ...(nameCapture && { nameCapture }),
+      ...(typeof answer.widgetBrand === "string" && { widgetBrand: answer.widgetBrand }),
     };
   } catch {
     return null;

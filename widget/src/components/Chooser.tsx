@@ -34,6 +34,8 @@ export interface ChooserProps {
   /** A line under the panel's title, such as which project reports go to.
    *  The browser extension sets it; a page's own widget has none. */
   caption?: string;
+  /** Undefined shows Tellfix, empty hides the footer, otherwise plain text. */
+  widgetBrand?: string;
 }
 
 export function Chooser({
@@ -47,6 +49,7 @@ export function Chooser({
   onMove,
   shortcuts = false,
   caption,
+  widgetBrand,
 }: ChooserProps) {
   const { announce } = useLiveAnnouncer();
 
@@ -135,14 +138,18 @@ export function Chooser({
         </div>
       )}
 
-      <a
-        href="https://tellfix.app?ref=widget"
-        target="_blank"
-        rel="noopener noreferrer"
-        className="mt-3 block rounded-md text-center text-xs text-muted focus-ring hover:text-emphasis"
-      >
-        Powered by Tellfix
-      </a>
+      {widgetBrand === undefined ? (
+        <a
+          href="https://tellfix.app?ref=widget"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="mt-3 block rounded-md text-center text-xs text-muted focus-ring hover:text-emphasis"
+        >
+          Powered by Tellfix
+        </a>
+      ) : widgetBrand ? (
+        <p className="mt-3 break-words text-center text-xs text-muted">{widgetBrand}</p>
+      ) : null}
     </div>
   );
 }
