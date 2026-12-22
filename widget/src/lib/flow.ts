@@ -11,6 +11,9 @@ type Step =
   /** Stop was pressed: the recorder is handing over the session and the
    *  last frame, which can take seconds on a big page. */
   | { name: "stopping" }
+  /** Retroactive replay was chosen: snapshotting the rolling buffer and
+   *  taking a last-frame thumbnail. */
+  | { name: "attaching" }
   | { name: "composing" }
   /** Comment mode: picking something on the live page, then writing about
    *  it in a popover anchored to it. The popover is this report's form. */
@@ -59,6 +62,9 @@ export type FlowAction =
   /** Stop that recording (the user's click or the duration cap; once). */
   | { type: "stop"; recording: Recording }
   | { type: "stopped"; run: number }
+  /** Snapshot and attach the rolling replay buffer. */
+  | { type: "attachReplay" }
+  | { type: "attached"; run: number }
   | { type: "submit" }
   | { type: "sent"; run: number; issueId: string }
   | { type: "failed"; run: number; message: string; retry: boolean }
@@ -130,6 +136,10 @@ export function reduceFlow(flow: Flow, action: FlowAction): Flow {
       return step.name === "recording" && step.recording === action.recording ? to({ name: "stopping" }) : flow;
     case "stopped":
       return step.name === "stopping" ? to({ name: "composing" }) : flow;
+    case "attachReplay":
+      return canStart(flow) ? to({ name: "attaching" }, "bug") : flow;
+    case "attached":
+      return step.name === "attaching" ? to({ name: "composing" }) : flow;
     case "submit":
       return step.name === form(flow).name ? to({ name: "submitting" }) : flow;
     case "sent":
@@ -140,7 +150,10 @@ export function reduceFlow(flow: Flow, action: FlowAction): Flow {
         ? { ...to({ name: "commenting" }), commentsSent: (flow.commentsSent ?? 0) + 1 }
         : to({ name: "done", issueId: action.issueId });
     case "failed":
-      return step.name === "submitting" || step.name === "recording" || step.name === "stopping"
+      return step.name === "submitting" ||
+        step.name === "recording" ||
+        step.name === "stopping" ||
+        step.name === "attaching"
         ? to({ name: "error", message: action.message, retry: action.retry })
         : flow;
     case "retry":

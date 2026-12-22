@@ -2375,4 +2375,103 @@ describe("TellfixWidget discard confirmation and local draft recovery", () => {
       if (original) Object.defineProperty(window, "sessionStorage", original);
     }
   });
+
+  it("hides retroactive replay by default and attaches buffered replay in one click when enabled", async () => {
+    vi.stubGlobal("CompressionStream", undefined);
+    const origCreate = URL.createObjectURL;
+    const origRevoke = URL.revokeObjectURL;
+    URL.createObjectURL = () => "blob:replay-thumb";
+    URL.revokeObjectURL = () => {};
+    try {
+      const reports: Report[] = [];
+      const capturingTransport: Transport = {
+        send: async (r) => {
+          reports.push(r);
+          return { id: "replay-1" };
+        },
+      };
+
+      // 1. Default (no replayBuffer): Chooser has no retroactive replay button.
+      act(() => {
+        root.render(
+          <TellfixProvider transport={capturingTransport}>
+            <TellfixWidget />
+          </TellfixProvider>,
+        );
+      });
+      await uiReady();
+      act(() => findButton("Send feedback")?.click());
+      await uiReady();
+      expect(findButton("Attach last")).toBeUndefined();
+      act(() => findButton("Close")?.click());
+
+      // 2. With replayBuffer enabled: hidden before first snapshot, shown once events arrive,
+      //    attaches replay + opens Composer with sessionReady, and uploads session on submit.
+      let emit: ((event: Record<string, unknown>, isCheckout?: boolean) => void) | undefined;
+      const stopObserver = vi.fn();
+      const loader = {
+        recorder: vi.fn(async () => ({
+          record: ((opts: { emit?: typeof emit }) => {
+            emit = opts.emit;
+            return stopObserver;
+          }) as unknown as Awaited<ReturnType<import("@tellfix/core").CaptureLoader["recorder"]>>["record"],
+        })),
+        rasteriser: vi.fn(async () => ({
+          domToCanvas: async () => {
+            const canvas = document.createElement("canvas");
+            canvas.width = 10;
+            canvas.height = 10;
+            canvas.toBlob = (cb) => cb(new Blob(["png"], { type: "image/png" }));
+            return canvas;
+          },
+        })),
+      };
+
+      act(() => {
+        root.render(
+          <TellfixProvider
+            transport={{ send: capturingTransport.send }}
+            replayBuffer={{ windowMs: 90_000 }}
+            loader={loader}
+          >
+            <TellfixWidget />
+          </TellfixProvider>,
+        );
+      });
+      await uiReady();
+      act(() => findButton("Send feedback")?.click());
+      await uiReady();
+
+      // Still hidden before any full snapshot is captured.
+      expect(findButton("Attach last 90s")).toBeUndefined();
+
+      // Emit initial full snapshot -> button appears reactively.
+      act(() => {
+        emit?.({ type: 4, timestamp: Date.now() - 1_000, data: { href: "https://app.test/" } }, false);
+        emit?.({ type: 2, timestamp: Date.now() - 900, data: { node: "snap" } }, false);
+      });
+      const replayBtn = findButton("Attach last 90s");
+      expect(replayBtn).toBeDefined();
+
+      await act(async () => {
+        replayBtn?.click();
+        await new Promise((r) => setTimeout(r, 30));
+      });
+
+      // Composer is open with sessionReady preview.
+      expect(shadow()?.textContent).toContain("Session recorded");
+
+      // Submit the report and verify session.json.gz payload was sent.
+      await act(async () => {
+        findButton("Send")?.click();
+        await new Promise((r) => setTimeout(r, 30));
+      });
+      expect(reports).toHaveLength(1);
+      expect(reports[0]?.session).toBeInstanceOf(Blob);
+      expect(stopObserver).not.toHaveBeenCalled();
+    } finally {
+      URL.createObjectURL = origCreate;
+      URL.revokeObjectURL = origRevoke;
+    }
+  });
 });
