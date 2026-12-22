@@ -7,6 +7,7 @@ import {
   firstPage,
   mergePages,
   newerFirst,
+  priorityFirst,
   readBoundary,
   restoreRows,
   withinBoundary,
@@ -114,5 +115,87 @@ describe("restoreRows", () => {
     // a listed one changes whatever the search says
     const listed = restoreRows(pages, new Map([["a1", issue("a1", 1, { priority: "high" })]]), isNew, () => false);
     expect(listed.a?.issues[0]?.priority).toBe("high");
+  });
+});
+
+describe("priorityFirst and sort=priority multi-project paging", () => {
+  it("orders by priority rank (urgent..none), then newest createdAt, then higher id", () => {
+    const same = at(5);
+    const rows = [
+      issue("n1", 1, { priority: "none" }),
+      issue("u_b", 5, { priority: "urgent", createdAt: same }),
+      issue("h1", 2, { priority: "high" }),
+      issue("u_c", 5, { priority: "urgent", createdAt: same }),
+      issue("u_new", 1, { priority: "urgent" }),
+      issue("l1", 1, { priority: "low" }),
+      issue("m1", 1, { priority: "medium" }),
+    ];
+    expect([...rows].sort(priorityFirst).map((r) => r.id)).toEqual(["u_new", "u_c", "u_b", "h1", "m1", "l1", "n1"]);
+  });
+
+  it("holds back lower-priority rows from exhausted projects so Load more never inserts higher-priority rows above them", () => {
+    // p1 still has more urgent/high issues on page 2; p2 is exhausted with a medium issue
+    const p1 = firstPage({
+      issues: [
+        issue("p1_u1", 1, { projectId: "p1", priority: "urgent" }),
+        issue("p1_u2", 2, { projectId: "p1", priority: "urgent" }),
+      ],
+      next: "p0:next",
+      total: 4,
+    });
+    const p2 = firstPage({
+      issues: [
+        issue("p2_u1", 1.5, { projectId: "p2", priority: "urgent" }),
+        issue("p2_m1", 0.5, { projectId: "p2", priority: "medium" }),
+      ],
+      next: null,
+      total: 2,
+    });
+    const pages = { p1, p2 };
+    const merged = mergePages(["p1", "p2"], pages, "priority");
+    expect(merged.map((i) => i.id)).toEqual(["p1_u1", "p2_u1", "p1_u2", "p2_m1"]);
+
+    const boundary = readBoundary(["p1", "p2"], pages, "priority");
+    expect(boundary?.id).toBe("p1_u2");
+    // p2_m1 (medium) is held back behind p1_u2 (urgent) until p1's next page arrives
+    const shownPage1 = merged.filter((i) => withinBoundary(i, boundary, "priority")).map((i) => i.id);
+    expect(shownPage1).toEqual(["p1_u1", "p2_u1", "p1_u2"]);
+
+    // When Load more brings p1's high and low rows, every newly shown row lands strictly AFTER shownPage1
+    const pages2 = {
+      p1: appendPage(p1, {
+        issues: [
+          issue("p1_h1", 3, { projectId: "p1", priority: "high" }),
+          issue("p1_l1", 4, { projectId: "p1", priority: "low" }),
+        ],
+        next: null,
+        total: null,
+      }),
+      p2,
+    };
+    const merged2 = mergePages(["p1", "p2"], pages2, "priority");
+    const boundary2 = readBoundary(["p1", "p2"], pages2, "priority");
+    expect(boundary2).toBeNull();
+    const shownPage2 = merged2.filter((i) => withinBoundary(i, boundary2, "priority")).map((i) => i.id);
+    expect(shownPage2).toEqual(["p1_u1", "p2_u1", "p1_u2", "p1_h1", "p2_m1", "p1_l1"]);
+    expect(shownPage2.slice(0, shownPage1.length)).toEqual(shownPage1);
+  });
+
+  it("restores undone rows in priority order and respects the priority page boundary", () => {
+    const pages = {
+      a: firstPage({
+        issues: [issue("a1", 1, { priority: "urgent" }), issue("a2", 2, { priority: "high" })],
+        next: "p1:next",
+        total: 5,
+      }),
+    };
+    // High-priority row newer than a2 sits within the loaded priority window -> restored in order
+    const restoredHigh = issue("a_h_new", 1.5, { priority: "high" });
+    const next = restoreRows(pages, new Map([["a_h_new", restoredHigh]]), isNew, isNew, "priority");
+    expect(next.a?.issues.map((i) => i.id)).toEqual(["a1", "a_h_new", "a2"]);
+
+    // Low-priority row sits after a2 (high) -> left to its own page
+    const restoredLow = issue("a_low", 0.5, { priority: "low" });
+    expect(restoreRows(pages, new Map([["a_low", restoredLow]]), isNew, isNew, "priority")).toBe(pages);
   });
 });

@@ -22,6 +22,8 @@ export interface ComposerBaseProps {
   position: Position;
   /** Throw the draft away and close. */
   onCancel: () => void;
+  /** Return to the markup overlay to adjust screenshot annotations. */
+  onEditMarkup?: () => void;
   /** A line under the panel's title, such as which project reports go to.
    *  The browser extension sets it; a page's own widget has none. */
   caption?: string;

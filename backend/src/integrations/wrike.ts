@@ -1,4 +1,4 @@
-import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac } from "node:crypto";
 
 import {
   OAuth2Error,
@@ -20,6 +20,14 @@ import type { ConnectionRecord, DestinationRecord, IntegrationStore, Store } fro
 import { newWebhookKey, staleWebhookKey } from "./asana.ts";
 import { freshAccess, openStoredTokens, sealStoredTokens, type OAuthTokenSet } from "./oauth-tokens.ts";
 import { unreadableDestination, type PreparedDestination } from "./tokens.ts";
+import {
+  createProjectWebhookRemover,
+  errorText,
+  removeStoredConnectionWebhooks,
+  resyncStoredConnectionWebhooks,
+  webhookKeyHash,
+  webhookKeyMatches as matchWebhookKey,
+} from "./webhook-lifecycle.ts";
 
 export { newWebhookKey, staleWebhookKey };
 
@@ -87,7 +95,7 @@ export function sealWrikeTokens(
 
 /** Where Wrike sends the browser back after someone approves the app: the
  *  app's redirect URL has to be this. */
-export function wrikeRedirectUri(publicUrl: string): string {
+function wrikeRedirectUri(publicUrl: string): string {
   return `${publicUrl}/api/integrations/wrike/callback`;
 }
 
@@ -106,7 +114,7 @@ export function apiBaseOf(settings: WrikeSettings, host: string | undefined): st
 }
 
 /** A token that works, and where its API is. */
-export interface WrikeGrant {
+interface WrikeGrant {
   token: string;
   apiBase: string;
   /** The sealed credentials the token came from: what a 401 marks. Absent
@@ -192,16 +200,11 @@ export function wrikeExternalId(identity: Pick<WrikeIdentity, "accountId" | "use
 }
 
 /** What is kept of a webhook key: its SHA-256, as hex. */
-export function webhookKeyHash(key: string): string {
-  return createHash("sha256").update(key).digest("hex");
-}
+export { webhookKeyHash };
 
 /** Whether `key` is the one whose hash a destination keeps. */
 export function webhookKeyMatches(key: string, keyHash: string | undefined): boolean {
-  if (!keyHash || !/^[0-9a-f]{64}$/.test(keyHash) || key.length > 200) return false;
-  const a = Buffer.from(webhookKeyHash(key), "hex");
-  const b = Buffer.from(keyHash, "hex");
-  return a.length === b.length && timingSafeEqual(a, b);
+  return matchWebhookKey(key, keyHash, "hex64-hash");
 }
 
 /** The secret the webhooks at one address are signed with: made from the
@@ -234,7 +237,7 @@ export function tasksOptions(config: WrikeDestinationConfig, grant: WrikeGrant):
 
 /** As other tools', with the grant it used and the space's folders: adding
  *  the webhooks needs them next. */
-export type PreparedWrikeDestination =
+type PreparedWrikeDestination =
   | { ok: true; config: WrikeDestinationConfig; grant: WrikeGrant; folders: WrikeFolderRef[] }
   | Extract<PreparedDestination<WrikeDestinationConfig>, { ok: false }>;
 
@@ -316,7 +319,7 @@ export async function prepareWrikeDestination(
 type WrikeDestination = Extract<DestinationRecord, { provider: "wrike" }>;
 
 /** The folders a destination files into, once each. */
-export function destinationFolders(config: Pick<WrikeDestinationConfig, "folder" | "featureFolder">): string[] {
+function destinationFolders(config: Pick<WrikeDestinationConfig, "folder" | "featureFolder">): string[] {
   return [...new Set([config.folder.id, ...(config.featureFolder ? [config.featureFolder.id] : [])])];
 }
 
@@ -327,7 +330,7 @@ export function destinationFolders(config: Pick<WrikeDestinationConfig, "folder"
  * tasks, and a second would deliver each change twice. Without the tree,
  * every folder.
  */
-export function webhookFolders(
+function webhookFolders(
   config: Pick<WrikeDestinationConfig, "folder" | "featureFolder">,
   folders: readonly WrikeFolderRef[] | null,
 ): string[] {
@@ -479,22 +482,27 @@ export async function removeWebhooks(
  * stays. Returns what removes them afterwards, which never throws; a no-op
  * when there are none.
  */
-export async function projectWebhookRemover(
+export function projectWebhookRemover(
   store: Store,
   settings: WrikeSettings | null | undefined,
   publicUrl: string,
   projectId: string,
   connectionId?: string,
 ): Promise<() => Promise<void>> {
-  const integrations = store.integrations;
-  if (!settings || !integrations) return async () => {};
-  const target = (await integrations.deliveryTargets(projectId, { includePaused: true })).find(
-    (t) => t.destination.provider === "wrike" && (connectionId === undefined || t.connection.id === connectionId),
-  );
-  const config = target?.destination.provider === "wrike" ? target.destination.config : undefined;
-  if (!target || !config?.webhook) return async () => {};
-  const ids = config.webhook.hooks.map((h) => h.id);
-  return () => removeWebhooks(settings, integrations, publicUrl, target.connection, ids);
+  return createProjectWebhookRemover({
+    store,
+    settings,
+    provider: "wrike",
+    projectId,
+    connectionId,
+    remove: ({ settings: s, integrations, connection, destination }) => {
+      const webhook = destination.config.webhook;
+      if (!webhook) return null;
+      // read before the row goes, so nothing is deleted if they can't be
+      const ids = webhook.hooks.map((h) => h.id);
+      return () => removeWebhooks(s, integrations, publicUrl, connection, ids);
+    },
+  });
 }
 
 /**
@@ -505,68 +513,49 @@ export async function projectWebhookRemover(
  * delivers to are kept, and ones it won't make leave the destination as it
  * was, for a save to try again. Never throws.
  */
-export async function resyncConnectionWebhooks(
+export function resyncConnectionWebhooks(
   settings: WrikeSettings,
   store: TokenStore & Pick<IntegrationStore, "listDestinationsByConnection" | "saveDestination">,
   publicUrl: string,
   conn: ConnectionRecord,
 ): Promise<void> {
-  try {
-    const syncing = (await store.listDestinationsByConnection(conn.id)).filter(
-      (d): d is WrikeDestination => d.provider === "wrike" && d.config.syncStatus !== false,
-    );
-    if (syncing.length === 0) return;
-    const grant = await wrikeGrant(settings, store, publicUrl, conn);
-    for (const destination of syncing) {
-      try {
-        const { config, obsolete } = await syncWebhook(
-          settings,
-          publicUrl,
-          { projectId: destination.projectId, conn, config: destination.config, grant },
-          { destination, connection: conn },
-        );
-        // Kept, or none made: nothing to save.
-        if (!config.webhook || config.webhook.keyHash === destination.config.webhook?.keyHash) continue;
-        await store.saveDestination({
-          projectId: destination.projectId,
-          connectionId: conn.id,
-          provider: "wrike",
-          config,
-          enabled: destination.enabled,
-        });
-        if (obsolete) await removeWebhooks(settings, store, publicUrl, obsolete.conn, obsolete.webhookIds);
-      } catch (err) {
-        console.error(
-          `[integrations] could not check the Wrike webhooks of destination ${destination.id}:`,
-          errorText(err),
-        );
-      }
-    }
-  } catch (err) {
-    console.error(`[integrations] could not check Wrike connection ${conn.id}'s webhooks:`, errorText(err));
-  }
+  return resyncStoredConnectionWebhooks({
+    provider: "wrike",
+    store,
+    conn,
+    shouldSync: (config) => config.syncStatus !== false,
+    prepare: () => wrikeGrant(settings, store, publicUrl, conn),
+    sync: (destination, grant) =>
+      syncWebhook(
+        settings,
+        publicUrl,
+        { projectId: destination.projectId, conn, config: destination.config, grant },
+        { destination, connection: conn },
+      ),
+    hasChanged: (before, after) => Boolean(after.webhook && after.webhook.keyHash !== before.webhook?.keyHash),
+    removeObsolete: (obsolete) => removeWebhooks(settings, store, publicUrl, obsolete.conn, obsolete.webhookIds),
+    destinationErrorMessage: (destination) =>
+      `[integrations] could not check the Wrike webhooks of destination ${destination.id}:`,
+    connectionErrorMessage: `[integrations] could not check Wrike connection ${conn.id}'s webhooks:`,
+  });
 }
 
 /** Removes the webhooks of every destination a connection serves, in every
  *  project of its Team, before it is disconnected. Never throws: one that
  *  won't go is logged and the rest still go. */
-export async function removeConnectionWebhooks(
+export function removeConnectionWebhooks(
   settings: WrikeSettings,
   store: CredentialStore & Pick<IntegrationStore, "listDestinationsByConnection">,
   publicUrl: string,
   conn: ConnectionRecord,
 ): Promise<void> {
-  try {
-    const ids = (await store.listDestinationsByConnection(conn.id)).flatMap((d) =>
-      d.provider === "wrike" && d.config.webhook ? d.config.webhook.hooks.map((h) => h.id) : [],
-    );
+  return removeStoredConnectionWebhooks({
+    provider: "wrike",
+    store,
+    connectionId: conn.id,
+    extract: (d) => (d.config.webhook ? d.config.webhook.hooks.map((h) => h.id) : []),
     // Each on its own (removeWebhooks): one that won't go doesn't stop the rest.
-    await removeWebhooks(settings, store, publicUrl, conn, ids);
-  } catch (err) {
-    console.error(`[integrations] could not remove Wrike connection ${conn.id}'s webhooks:`, errorText(err));
-  }
-}
-
-function errorText(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
+    removeAll: (ids) => removeWebhooks(settings, store, publicUrl, conn, ids),
+    connectionErrorMessage: `[integrations] could not remove Wrike connection ${conn.id}'s webhooks:`,
+  });
 }

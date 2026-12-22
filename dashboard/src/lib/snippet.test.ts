@@ -1,17 +1,19 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  angularSnippetFor,
   CLOUD_ENDPOINT,
   cmsProviders,
   EARLY_SNIPPET_HASH,
   EARLY_TAG,
   FEATURE_BUTTON_SNIPPET,
-  frameworkSnippetFor,
   gtmSnippetFor,
   installTabs,
   nativeSdkShipped,
   reactSnippetFor,
   snippetFor,
+  svelteSnippetFor,
+  vueSnippetFor,
   WIDGET_SRC,
   type InstallTab,
   type WidgetSnippetOptions,
@@ -48,7 +50,7 @@ describe("snippetFor", () => {
   });
 });
 
-describe("reactSnippetFor and frameworkSnippetFor", () => {
+describe("framework SDK snippet generators", () => {
   it("omits endpoint for Tellfix Cloud and includes it for self-hosted servers", () => {
     const cloudReact = reactSnippetFor("pk_abc", CLOUD_ENDPOINT);
     expect(cloudReact).toContain('import { Tellfix } from "@tellfix/web/react";');
@@ -58,16 +60,35 @@ describe("reactSnippetFor and frameworkSnippetFor", () => {
     const selfHostedReact = reactSnippetFor("pk_abc", "https://feedback.acme.dev/ingest");
     expect(selfHostedReact).toContain('endpoint="https://feedback.acme.dev/ingest"');
 
-    const cloudFramework = frameworkSnippetFor("pk_abc", CLOUD_ENDPOINT);
-    expect(cloudFramework).toContain('import { init } from "@tellfix/web";');
-    expect(cloudFramework).toContain('init({ projectKey: "pk_abc" });');
-    expect(cloudFramework).not.toContain("endpoint:");
+    const cloudVue = vueSnippetFor("pk_abc", CLOUD_ENDPOINT);
+    expect(cloudVue).toContain('import { Tellfix } from "@tellfix/web/vue";');
+    expect(cloudVue).toContain('<Tellfix project-key="pk_abc" />');
+    expect(cloudVue).not.toContain("endpoint=");
+    expect(cloudVue).not.toContain("useTellfix");
 
-    const selfHostedFramework = frameworkSnippetFor("pk_abc", "https://feedback.acme.dev/ingest");
-    expect(selfHostedFramework).toContain('endpoint: "https://feedback.acme.dev/ingest"');
+    const selfHostedVue = vueSnippetFor("pk_abc", "https://feedback.acme.dev/ingest");
+    expect(selfHostedVue).toContain('endpoint="https://feedback.acme.dev/ingest"');
+
+    const cloudSvelte = svelteSnippetFor("pk_abc", CLOUD_ENDPOINT);
+    expect(cloudSvelte).toContain('import { initTellfix } from "@tellfix/web/svelte";');
+    expect(cloudSvelte).toContain('initTellfix({ projectKey: "pk_abc" });');
+    expect(cloudSvelte).not.toContain("endpoint:");
+    expect(cloudSvelte).not.toContain("useTellfix");
+
+    const selfHostedSvelte = svelteSnippetFor("pk_abc", "https://feedback.acme.dev/ingest");
+    expect(selfHostedSvelte).toContain('endpoint: "https://feedback.acme.dev/ingest"');
+
+    const cloudAngular = angularSnippetFor("pk_abc", CLOUD_ENDPOINT);
+    expect(cloudAngular).toContain('import { provideTellfix } from "@tellfix/web/angular";');
+    expect(cloudAngular).toContain('provideTellfix({ projectKey: "pk_abc" })');
+    expect(cloudAngular).not.toContain("endpoint:");
+    expect(cloudAngular).not.toContain("injectTellfix");
+
+    const selfHostedAngular = angularSnippetFor("pk_abc", "https://feedback.acme.dev/ingest");
+    expect(selfHostedAngular).toContain('endpoint: "https://feedback.acme.dev/ingest"');
   });
 
-  it("maps widget options to React props and init() options", () => {
+  it("maps widget options to React, Vue, Svelte, and Angular SDK snippets", () => {
     const custom: WidgetSnippetOptions = {
       position: "bottom-left",
       theme: "system",
@@ -86,15 +107,37 @@ describe("reactSnippetFor and frameworkSnippetFor", () => {
     expect(reactCode).toContain("featureRequests={false}");
     expect(reactCode).toContain('trail={{ network: false, console: "all" }}');
 
-    const frameworkCode = frameworkSnippetFor("pk_abc", CLOUD_ENDPOINT, custom);
-    expect(frameworkCode).toContain('position: "bottom-left"');
-    expect(frameworkCode).toContain('theme: "system"');
-    expect(frameworkCode).toContain('trigger: "manual"');
-    expect(frameworkCode).toContain("const tellfix = init(");
-    expect(frameworkCode).toContain('button.addEventListener("click", () => tellfix.open())');
-    expect(frameworkCode).toContain("document.body.appendChild(button)");
-    expect(frameworkCode).toContain("featureRequests: false");
-    expect(frameworkCode).toContain('trail: { network: false, console: "all" }');
+    const vueCode = vueSnippetFor("pk_abc", CLOUD_ENDPOINT, custom);
+    expect(vueCode).toContain('import { Tellfix, useTellfix } from "@tellfix/web/vue";');
+    expect(vueCode).toContain('project-key="pk_abc"');
+    expect(vueCode).toContain('position="bottom-left"');
+    expect(vueCode).toContain('theme="system"');
+    expect(vueCode).toContain('trigger="manual"');
+    expect(vueCode).toContain(':feature-requests="false"');
+    expect(vueCode).toContain(":trail=\"{ network: false, console: 'all' }\"");
+    expect(vueCode).toContain("const tellfix = useTellfix();");
+    expect(vueCode).toContain('@click="tellfix.open()"');
+
+    const svelteCode = svelteSnippetFor("pk_abc", CLOUD_ENDPOINT, custom);
+    expect(svelteCode).toContain('import { initTellfix, useTellfix } from "@tellfix/web/svelte";');
+    expect(svelteCode).toContain('position: "bottom-left"');
+    expect(svelteCode).toContain('theme: "system"');
+    expect(svelteCode).toContain('trigger: "manual"');
+    expect(svelteCode).toContain("featureRequests: false");
+    expect(svelteCode).toContain('trail: { network: false, console: "all" }');
+    expect(svelteCode).toContain("const tellfix = useTellfix();");
+    expect(svelteCode).toContain("onclick={() => tellfix.open()}");
+
+    const angularCode = angularSnippetFor("pk_abc", CLOUD_ENDPOINT, custom);
+    expect(angularCode).toContain('import { provideTellfix } from "@tellfix/web/angular";');
+    expect(angularCode).toContain('import { injectTellfix } from "@tellfix/web/angular";');
+    expect(angularCode).toContain('position: "bottom-left"');
+    expect(angularCode).toContain('theme: "system"');
+    expect(angularCode).toContain('trigger: "manual"');
+    expect(angularCode).toContain("featureRequests: false");
+    expect(angularCode).toContain('trail: { network: false, console: "all" }');
+    expect(angularCode).toContain("protected readonly tellfix = injectTellfix();");
+    expect(angularCode).toContain('(click)="tellfix.open()"');
   });
 });
 
@@ -105,15 +148,35 @@ describe("FEATURE_BUTTON_SNIPPET", () => {
   });
 });
 
+describe("snippets for a file the app already has", () => {
+  it("say to keep what the root component or app config holds", () => {
+    for (const trigger of ["floating", "manual"] as const) {
+      expect(vueSnippetFor("pk_abc", CLOUD_ENDPOINT, { trigger })).toContain(
+        "keep what it renders, such as <NuxtPage />",
+      );
+      expect(svelteSnippetFor("pk_abc", CLOUD_ENDPOINT, { trigger })).toContain(
+        "keep what it renders: {@render children()}",
+      );
+      expect(angularSnippetFor("pk_abc", CLOUD_ENDPOINT, { trigger })).toContain("next to the providers it has");
+    }
+  });
+});
+
 describe("installTabs", () => {
-  it("offers all six shipped channels on both cloud and self-hosted servers", () => {
+  it("offers all shipped channels on both cloud and self-hosted servers", () => {
     const expectedLabels = [
       "HTML Script",
       "React & Next.js",
-      "Vue, Svelte & Vite",
+      "Vue & Nuxt",
+      "Svelte & SvelteKit",
+      "Angular",
       "CLI",
       "CMS & Tag Managers",
       "Browser Extension",
+      "iOS",
+      "Android",
+      "React Native & Expo",
+      "Flutter",
     ];
     expect(installTabs().map((tab) => tab.label)).toEqual(expectedLabels);
     expect(installTabs(undefined, "https://feedback.acme.dev/ingest").map((tab) => tab.label)).toEqual(expectedLabels);
@@ -190,20 +253,26 @@ describe("installTabs", () => {
   });
 
   it("keeps a platform hidden until its SDK has shipped", () => {
-    const ios: InstallTab = { platform: "ios", label: "iOS", file: "App.swift", shipped: false, code: () => "" };
+    const android: InstallTab = {
+      platform: "android",
+      label: "Android",
+      file: "App.kt",
+      shipped: false,
+      code: () => "",
+    };
     const base = installTabs().map((tab) => tab.platform);
-    expect(installTabs([...installTabs(), ios]).map((tab) => tab.platform)).toEqual(base);
-    expect(installTabs([...installTabs(), { ...ios, shipped: true }]).map((tab) => tab.platform)).toEqual([
+    expect(installTabs([...installTabs(), android]).map((tab) => tab.platform)).toEqual(base);
+    expect(installTabs([...installTabs(), { ...android, shipped: true }]).map((tab) => tab.platform)).toEqual([
       ...base,
-      "ios",
+      "android",
     ]);
   });
 
   it("counts a native SDK as shipped only once a native mobile tab is shipped", () => {
     const ios: InstallTab = { platform: "ios", label: "iOS", file: "App.swift", shipped: false, code: () => "" };
-    expect(nativeSdkShipped()).toBe(false);
-    expect(nativeSdkShipped([...installTabs(), ios])).toBe(false);
-    expect(nativeSdkShipped([...installTabs(), { ...ios, shipped: true }])).toBe(true);
+    expect(nativeSdkShipped()).toBe(true);
+    expect(nativeSdkShipped([ios])).toBe(false);
+    expect(nativeSdkShipped([{ ...ios, shipped: true }])).toBe(true);
   });
 });
 

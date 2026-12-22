@@ -59,11 +59,11 @@ export function TooltipProvider({ children }: { children: ReactNode }) {
     // ActiveTipContext closes an open tooltip when the pointer enters another
     // trigger so Radix's hoverable grace area does not hold the previous tooltip
     // open over adjacent controls.
-    <ActiveTipContext.Provider value={value}>
+    <ActiveTipContext value={value}>
       <TooltipPrimitive.Provider delayDuration={500} skipDelayDuration={400}>
         {children}
       </TooltipPrimitive.Provider>
-    </ActiveTipContext.Provider>
+    </ActiveTipContext>
   );
 }
 

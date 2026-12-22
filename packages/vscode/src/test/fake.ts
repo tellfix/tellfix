@@ -74,6 +74,9 @@ export function project(over: Partial<Project> = {}): Project {
     showFixedNotice: false,
     resolutionMessage: null,
     teamAlertEmails: [],
+    portalEnabled: false,
+    portalSlug: null,
+    portalShowDeclined: false,
     ...over,
   };
 }

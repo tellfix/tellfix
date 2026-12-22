@@ -1,0 +1,5 @@
+<resources>
+    <item name="tellfix_masked" type="id"/>
+    <item name="tellfix_masks" type="id"/>
+    <item type="id" name="tellfix_control"/>
+</resources>

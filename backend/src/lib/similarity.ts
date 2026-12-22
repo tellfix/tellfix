@@ -1,6 +1,6 @@
 import type { IssueStatus, SimilarityReason } from "@tellfix/shared";
 
-import type { IssueRecord } from "../store/types.ts";
+import type { IssueRecord, SimilarityMetadata, SimilarityRegion } from "../store/types.ts";
 
 // Duplicate detection: which open reports look like the same problem. Plain
 // heuristics over what every report carries (the page, the element, the
@@ -25,8 +25,11 @@ const WEIGHT = { page: 0.25, element: 0.15, error: 0.3, text: 0.45 } as const;
 
 export type Comparable = Pick<
   IssueRecord,
-  "id" | "kind" | "text" | "audioTranscript" | "videoTranscript" | "region" | "metadata" | "embedding"
->;
+  "id" | "kind" | "text" | "audioTranscript" | "videoTranscript" | "embedding"
+> & {
+  region: SimilarityRegion | null;
+  metadata: SimilarityMetadata;
+};
 
 /** What a report is compared by, worked out once per report. */
 interface Fingerprint {

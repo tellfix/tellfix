@@ -1,0 +1,68 @@
+name: iOS SDK
+on:
+  # Only with the `ci` label (see ci.yml), so putting it on starts a run.
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+    paths: &paths
+      - .github/workflows/ios.yml
+      - mobile/ios/**
+      - packages/server/**
+      - backend/test/ios.int.test.ts
+      - backend/test/mobile-upload.ts
+      - backend/src/routes/ingest.ts
+  push:
+    branches: [main]
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ios:
+    if: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci') }}
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: ./.github/actions/setup
+      - run: brew install xcodegen postgresql@17
+      - name: Check the contract and host tests
+        working-directory: mobile/ios
+        run: |
+          cmp ../../packages/server/fixtures/mobile-report.json Tests/TellfixTests/mobile-report.json
+          plutil -lint Sources/Tellfix/PrivacyInfo.xcprivacy
+          swift test
+      - name: Send a report through a local backend
+        run: |
+          export PATH="$(brew --prefix postgresql@17)/bin:$PATH"
+          db="$RUNNER_TEMP/ios-postgres"
+          initdb -D "$db" -U tellfix -A trust
+          pg_ctl -D "$db" -l "$RUNNER_TEMP/ios-postgres.log" -o "-h 127.0.0.1 -p 54832" start
+          trap 'pg_ctl -D "$db" stop' EXIT
+          echo 'DATABASE_URL=postgres://tellfix@127.0.0.1:54832/tellfix_test' > backend/.env.test
+          TELLFIX_TEST_IOS=1 pnpm -F @tellfix/backend test test/ios.int.test.ts
+      - name: Test UIKit, SwiftUI and the package on an iPhone simulator
+        working-directory: mobile/ios
+        run: |
+          # A fresh runner can list no simulators until its simulator service is up.
+          for attempt in 1 2 3 4 5 6; do
+            xcodebuild -scheme Tellfix -showdestinations > "$RUNNER_TEMP/destinations"
+            id=$(sed -nE '/platform:iOS Simulator,.*name:iPhone/s/.* id:([A-F0-9-]{36}),.*/\1/p' "$RUNNER_TEMP/destinations" | head -1)
+            [ -z "$id" ] || break
+            sleep 10
+          done
+          test -n "$id"
+          destination="platform=iOS Simulator,id=$id"
+          xcodebuild -scheme Tellfix -destination "$destination" SWIFT_TREAT_WARNINGS_AS_ERRORS=YES test
+          cd Samples
+          xcodegen generate
+          failed=0
+          for scheme in SwiftUIDemo UIKitDemo; do
+            xcodebuild -project TellfixSamples.xcodeproj -scheme "$scheme" -destination "$destination" test || failed=1
+          done
+          exit $failed

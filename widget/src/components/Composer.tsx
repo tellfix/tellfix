@@ -19,8 +19,6 @@ export interface ComposerProps extends ComposerBaseProps {
   voiceClip?: Blob;
   /** The user deleted `voiceClip`: leave it out of the report. */
   onDeleteVoice?: () => void;
-  /** Return to the markup overlay to adjust screenshot annotations. */
-  onEditMarkup?: () => void;
   /** Send the report with what the user typed, the voice note, and their
    *  optional email and name. Send is held while a voice note is still recording. */
   onSubmit: (text: string, audio: Blob | null, email?: string, name?: string) => void;
