@@ -68,7 +68,8 @@ export type BatchInviteResult =
   | { email: string; status: "invited"; invite: TeamInvite; emailed: boolean }
   | { email: string; status: "already_member" }
   | { email: string; status: "invalid"; error: string }
-  | { email: string; status: "limit_reached"; error: string };
+  | { email: string; status: "limit_reached"; error: string }
+  | { email: string; status: "failed"; error: string };
 
 /** Answer to POST /api/teams/:id/invites/batch. */
 export interface BatchInviteResponse {

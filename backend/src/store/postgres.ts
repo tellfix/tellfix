@@ -197,11 +197,27 @@ export function createPostgresStore(db: DB): FullStore {
   }
 
   // Locks the Team's row for the rest of the transaction, so changes to its
-  // members take turns, and returns the member being changed, the member
+  // members take turns. Always taken before a row of its invites or links:
+  // the other order can deadlock with a removal.
+  async function lockTeam(tx: Tx, teamId: string): Promise<void> {
+    await tx.select({ id: teams.id }).from(teams).where(eq(teams.id, teamId)).for("update");
+  }
+
+  // Deletes the invite this person's address still has to the Team. Left
+  // behind, it would let them back in after a removal, in its role.
+  async function dropInvite(tx: Tx, teamId: string, userId: string): Promise<void> {
+    const [user] = await tx.select({ email: users.email }).from(users).where(eq(users.id, userId));
+    if (!user) return;
+    await tx
+      .delete(teamInvites)
+      .where(and(eq(teamInvites.teamId, teamId), eq(teamInvites.email, user.email.trim().toLowerCase())));
+  }
+
+  // Locks the Team, and returns the member being changed, the member
   // making the change ("gone" when no longer in the Team; null when none was
   // named) and how many Owners there are.
   async function lockMembership(tx: Tx, teamId: string, userId: string, actorId: string | undefined) {
-    await tx.select({ id: teams.id }).from(teams).where(eq(teams.id, teamId)).for("update");
+    await lockTeam(tx, teamId);
     const rows = await tx.select().from(teamMembers).where(eq(teamMembers.teamId, teamId));
     return {
       member: rows.find((r) => r.userId === userId) ?? null,
@@ -283,6 +299,14 @@ export function createPostgresStore(db: DB): FullStore {
           if (actor === "gone" || (actor && !mayManage(actor.role, member.role))) return "forbidden";
           if (leavesNoOwner(owners, member.role, null)) return "last_owner";
           await tx.delete(teamMembers).where(and(eq(teamMembers.teamId, teamId), eq(teamMembers.userId, userId)));
+          await dropInvite(tx, teamId, userId);
+          // Someone put out must not walk back in with a link they saw.
+          if (actorId !== undefined) {
+            await tx
+              .update(teamInviteLinks)
+              .set({ revokedAt: new Date() })
+              .where(and(eq(teamInviteLinks.teamId, teamId), isNull(teamInviteLinks.revokedAt)));
+          }
           const teamProjectIds = tx.select({ id: projects.id }).from(projects).where(eq(projects.teamId, teamId));
           await tx
             .update(issues)
@@ -326,6 +350,12 @@ export function createPostgresStore(db: DB): FullStore {
       },
       async acceptInvite(id, userId, now) {
         return db.transaction(async (tx): Promise<InviteAcceptance> => {
+          const [found] = await tx
+            .select({ teamId: teamInvites.teamId })
+            .from(teamInvites)
+            .where(eq(teamInvites.id, id));
+          if (!found) return { status: "not_found" };
+          await lockTeam(tx, found.teamId);
           // Of two accepts at once, the second waits here and then finds the
           // invite gone.
           const [invite] = await tx.select().from(teamInvites).where(eq(teamInvites.id, id)).for("update");
@@ -368,6 +398,12 @@ export function createPostgresStore(db: DB): FullStore {
       },
       async acceptInviteLink(tokenHash, userId, now) {
         return db.transaction(async (tx): Promise<InviteLinkAcceptance> => {
+          const [found] = await tx
+            .select({ teamId: teamInviteLinks.teamId })
+            .from(teamInviteLinks)
+            .where(eq(teamInviteLinks.tokenHash, tokenHash));
+          if (!found) return { status: "not_found" };
+          await lockTeam(tx, found.teamId);
           const [link] = await tx
             .select()
             .from(teamInviteLinks)
@@ -388,6 +424,7 @@ export function createPostgresStore(db: DB): FullStore {
             .set({ useCount: sql`${teamInviteLinks.useCount} + 1` })
             .where(eq(teamInviteLinks.id, link.id));
           await tx.insert(teamMembers).values({ teamId: link.teamId, userId, role: link.role }).onConflictDoNothing();
+          await dropInvite(tx, link.teamId, userId);
           return { status: "accepted", teamId: link.teamId, alreadyMember: false };
         });
       },

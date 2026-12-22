@@ -23,12 +23,17 @@ export const INVITE_LINK_STATUS_LABELS: Record<InviteLinkStatus, string> = {
   exhausted: "Limit reached",
 };
 
-/** Parses comma, semicolon, or newline-separated addresses, trimming whitespace
- *  and deduplicating case-insensitively while preserving order. */
+/** Parses addresses separated by commas, semicolons, spaces or new lines, also
+ *  as mail apps copy them ("Pat Lee <pat@acme.io>"). Drops repeats, ignoring
+ *  case, and keeps the order. */
 export function parseInviteEmails(raw: string): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
-  for (const part of raw.split(/[,;\n\r]+/)) {
+  const parts = raw.split(/[,;\n\r]+/).flatMap((part) => {
+    const named = [...part.matchAll(/<([^<>]+)>/g)].map((m) => m[1] ?? "");
+    return named.length > 0 ? named : part.split(/\s+/);
+  });
+  for (const part of parts) {
     const trimmed = part.trim();
     if (!trimmed) continue;
     const key = trimmed.toLowerCase();

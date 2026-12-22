@@ -127,17 +127,23 @@ function TeamName({
   );
 }
 
+type FailedInvite = Exclude<BatchInviteResult, { status: "invited" | "already_member" }>;
+
+function notInvited(result: BatchInviteResult): result is FailedInvite {
+  return result.status !== "invited" && result.status !== "already_member";
+}
+
 function BatchInviteSummary({ results }: { results: BatchInviteResult[] }) {
   const invited = results.filter((r) => r.status === "invited");
   const emailedCount = invited.filter((r) => r.emailed).length;
   const manualLinks = invited.filter((r) => !r.emailed);
   const skipped = results.filter((r) => r.status === "already_member");
-  const failed = results.filter((r) => r.status === "invalid" || r.status === "limit_reached");
+  const failed = results.filter(notInvited);
 
   const parts: string[] = [];
   if (emailedCount > 0) parts.push(`${emailedCount} ${emailedCount === 1 ? "invite" : "invites"} emailed`);
   if (manualLinks.length > 0) {
-    parts.push(`${manualLinks.length} ${manualLinks.length === 1 ? "invite" : "invites"} created (email delivery off)`);
+    parts.push(`${manualLinks.length} ${manualLinks.length === 1 ? "invite" : "invites"} created, not emailed`);
   }
   if (skipped.length > 0) parts.push(`${skipped.length} already in team`);
   if (failed.length > 0) parts.push(`${failed.length} failed`);
@@ -204,10 +210,14 @@ function InviteForm({ teamId, onInvited }: { teamId: string; onInvited: () => vo
     try {
       const response = await api.createInvitesBatch(teamId, parsed, role);
       setResults(response.results);
-      if (response.results.some((r) => r.status === "invited")) {
-        setRawEmails("");
-        onInvited();
-      }
+      // What failed stays, to correct or try again.
+      setRawEmails(
+        response.results
+          .filter(notInvited)
+          .map((r) => r.email)
+          .join("\n"),
+      );
+      if (response.results.some((r) => r.status === "invited")) onInvited();
     } catch (err) {
       if (!isAuthRedirect(err)) setError((err as Error).message);
     } finally {
@@ -283,22 +293,27 @@ function inviteLinkDetail(link: TeamInviteLink): string {
 function ShareableInviteLinks({
   teamId,
   links,
+  loadError,
   busy,
+  onRetry,
   onCreated,
   onRevoke,
 }: {
   teamId: string;
   links: TeamInviteLink[];
+  loadError: string | null;
   busy: string | null;
+  onRetry: () => void;
   onCreated: () => void;
   onRevoke: (linkId: string) => void;
 }) {
-  const [role, setRole] = useState<InviteRole>("member");
   const [expiry, setExpiry] = useState<string>(DEFAULT_INVITE_LINK_EXPIRY);
   const [maxUsesInput, setMaxUsesInput] = useState("");
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [created, setCreated] = useState<CreatedTeamInviteLink | null>(null);
+  // Revoked since, or stopped by a removal: no longer worth copying.
+  const shown = links.some((l) => l.id === created?.id && inviteLinkStatus(l) !== "active") ? null : created;
 
   async function create(e: React.SubmitEvent) {
     e.preventDefault();
@@ -316,7 +331,6 @@ function ShareableInviteLinks({
     setError(null);
     try {
       const next = await api.createTeamInviteLink(teamId, {
-        role,
         expiresInDays: expiresInDays(expiry),
         maxUses,
       });
@@ -334,18 +348,6 @@ function ShareableInviteLinks({
     <div className="space-y-2.5">
       <div className="rounded-xl bg-elevated px-4 py-3.5">
         <form onSubmit={create} className="flex flex-col gap-2 sm:flex-row sm:items-center">
-          <Select
-            value={role}
-            onValueChange={(v) => setRole(v === "admin" ? "admin" : "member")}
-            disabled={creating}
-            aria-label="Link role"
-            align="start"
-            className={formSelectClass}
-            options={[
-              { value: "member", label: "Member" },
-              { value: "admin", label: "Admin" },
-            ]}
-          />
           <Select
             value={expiry}
             onValueChange={setExpiry}
@@ -374,24 +376,24 @@ function ShareableInviteLinks({
           </Button>
         </form>
         {error && <StatusBanner className="mt-2.5 text-xs">{error}</StatusBanner>}
-        {created && (
+        {shown && (
           <div className="mt-3 space-y-2">
             <StatusBanner variant="status" className="text-sm">
               Copy this link now. It is not shown again. Anyone signed in with it can join as{" "}
-              {ROLE_LABELS[created.role].toLowerCase()}.
+              {ROLE_LABELS[shown.role].toLowerCase()}.
             </StatusBanner>
             <div className="flex items-center justify-between gap-3 rounded-lg bg-interactive-hover px-3 py-2">
               <code className="truncate text-xs text-default" aria-label="New shareable invite link">
-                {created.url}
+                {shown.url}
               </code>
-              <CopyButton text={created.url} label="Copy link" />
+              <CopyButton text={shown.url} label="Copy link" />
             </div>
           </div>
         )}
       </div>
 
-      {links.length > 0 && (
-        <SettingsListCard>
+      {(links.length > 0 || loadError) && (
+        <SettingsListCard error={loadError} onRetry={onRetry}>
           {links.map((link) => {
             const status = inviteLinkStatus(link);
             return (
@@ -427,6 +429,7 @@ function TeamSettings({ team, onRenamed }: { team: ProjectTeam; onRenamed: (name
   const [members, setMembers] = useState<TeamMember[] | null>(null);
   const [invites, setInvites] = useState<TeamInvite[]>([]);
   const [inviteLinks, setInviteLinks] = useState<TeamInviteLink[]>([]);
+  const [linksError, setLinksError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -438,21 +441,29 @@ function TeamSettings({ team, onRenamed }: { team: ProjectTeam; onRenamed: (name
 
   useEffect(() => {
     let cancelled = false;
-    Promise.all([
-      api.listMembers(teamId),
-      admin ? api.listInvites(teamId) : Promise.resolve([]),
-      admin ? api.listTeamInviteLinks(teamId) : Promise.resolve([]),
-    ])
-      .then(([nextMembers, nextInvites, nextLinks]) => {
+    Promise.all([api.listMembers(teamId), admin ? api.listInvites(teamId) : Promise.resolve([])])
+      .then(([nextMembers, nextInvites]) => {
         if (cancelled) return;
         setMembers(nextMembers);
         setInvites(nextInvites);
-        setInviteLinks(nextLinks);
         setError(null);
       })
       .catch((e: Error) => {
         if (!cancelled && !isAuthRedirect(e)) setError(e.message);
       });
+    // On its own, so a failure here leaves the members on the page.
+    if (admin) {
+      api
+        .listTeamInviteLinks(teamId)
+        .then((next) => {
+          if (cancelled) return;
+          setInviteLinks(next);
+          setLinksError(null);
+        })
+        .catch((e: Error) => {
+          if (!cancelled && !isAuthRedirect(e)) setLinksError(e.message);
+        });
+    }
     return () => {
       cancelled = true;
     };
@@ -511,12 +522,17 @@ function TeamSettings({ team, onRenamed }: { team: ProjectTeam; onRenamed: (name
       {admin && (
         <SettingsSection
           label="Shareable invite links"
-          hint="Anyone signed in with an active link can join the team. Revoke a link at any time."
+          hint="Anyone signed in with an active link can join as a member. Revoke a link at any time. Removing someone from the team revokes every link."
         >
           <ShareableInviteLinks
             teamId={teamId}
             links={inviteLinks}
+            loadError={linksError}
             busy={busy}
+            onRetry={() => {
+              setLinksError(null);
+              setReload((n) => n + 1);
+            }}
             onCreated={() => setReload((n) => n + 1)}
             onRevoke={(linkId) => void run(`revoke-link:${linkId}`, () => api.revokeTeamInviteLink(teamId, linkId))}
           />

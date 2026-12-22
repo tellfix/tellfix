@@ -746,7 +746,8 @@ export interface TeamStore {
   /** Stamps `revokedAt` unless already revoked. Null when the link does not exist for this team. */
   revokeInviteLink(teamId: string, id: string, at: Date): Promise<TeamInviteLinkRecord | null>;
   /** Atomically validates revoked/expired/maxUses, joins the user to the team if not already
-   *  a member, and increments `useCount` (only for new joins). Existing members keep their role. */
+   *  a member, and increments `useCount` (only for new joins). Existing members keep their role.
+   *  Joining also deletes the email invite their address had to this Team. */
   acceptInviteLink(tokenHash: string, userId: string, now: Date): Promise<InviteLinkAcceptance>;
 }
 

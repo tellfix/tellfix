@@ -39,7 +39,7 @@ async function invite(owner: Person, email: string, role: "Member" | "Admin" = "
   await page.getByRole("combobox", { name: "Role", exact: true }).click();
   await page.getByRole("option", { name: role, exact: true }).click();
   await page.getByRole("button", { name: "Invite", exact: true }).click();
-  await expect(page.getByText("1 invite created (email delivery off).")).toBeVisible();
+  await expect(page.getByText("1 invite created, not emailed.")).toBeVisible();
   const link = await page.locator("code").filter({ hasText: "/invite/" }).textContent();
   if (!link) throw new Error("no invite link shown");
   await owner.say("copies the invite link to send by chat");

@@ -119,6 +119,12 @@ describe("parseInviteEmails", () => {
       "carol@acme.io",
     ]);
     expect(parseInviteEmails("   , ; \n ")).toEqual([]);
+    expect(parseInviteEmails('"Lee, Pat" <pat@acme.io>, Sam <sam@acme.io>')).toEqual([
+      '"Lee',
+      "pat@acme.io",
+      "sam@acme.io",
+    ]);
+    expect(parseInviteEmails("a@acme.io b@acme.io\tc@acme.io")).toEqual(["a@acme.io", "b@acme.io", "c@acme.io"]);
   });
 });
 

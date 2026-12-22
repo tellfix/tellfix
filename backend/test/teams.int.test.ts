@@ -14,8 +14,14 @@ import { describe, expect, it, vi } from "vitest";
 
 import { app } from "../src/app.ts";
 import { signInAllowed } from "../src/auth/allowed.ts";
-import { hashToken } from "../src/auth/tokens.ts";
-import { MAX_BATCH_INVITES, MAX_OPEN_INVITES } from "../src/lib/teams.ts";
+import { hashToken, newToken } from "../src/auth/tokens.ts";
+import {
+  INVITES_PER_ADDRESS,
+  INVITES_PER_TEAM,
+  MAX_ACTIVE_INVITE_LINKS,
+  MAX_BATCH_INVITES,
+  MAX_OPEN_INVITES,
+} from "../src/lib/teams.ts";
 import { getStore } from "../src/store/index.ts";
 import {
   addMember,
@@ -541,6 +547,50 @@ describe("batch email invites", () => {
   });
 });
 
+describe("invite email limits", () => {
+  it("stops mailing one address, and one Team, past their limits", async () => {
+    const { admin, teamId } = await team();
+    const batch = async (emails: string[]) => {
+      const res = await as(admin, `/api/teams/${teamId}/invites/batch`, { method: "POST", ...json({ emails }) });
+      return ((await res.json()) as BatchInviteResponse).results.map((r) => r.status);
+    };
+    for (let i = 0; i < INVITES_PER_ADDRESS.max; i++) expect(await batch(["often@example.com"])).toEqual(["invited"]);
+    expect(await batch(["often@example.com", "new@example.com"])).toEqual(["limit_reached", "invited"]);
+    const single = await as(admin, `/api/teams/${teamId}/invites`, {
+      method: "POST",
+      ...json({ email: "often@example.com" }),
+    });
+    expect(single.status).toBe(429);
+    expect(Number(single.headers.get("retry-after"))).toBeGreaterThan(0);
+
+    const now = new Date();
+    for (let i = 0; i < INVITES_PER_TEAM.max; i++) {
+      await getStore().rateLimits.hit(`invite:team:${teamId}`, INVITES_PER_TEAM.windowMs, now);
+    }
+    expect(await batch(["late@example.com"])).toEqual(["limit_reached"]);
+  });
+
+  it("reports one failed address and still invites the rest", async () => {
+    const { admin, teamId } = await team();
+    const { teams } = getStore();
+    const create = teams.createInvite.bind(teams);
+    const failing = vi.spyOn(teams, "createInvite").mockImplementation(async (input) => {
+      if (input.email === "b@example.com") throw new Error("connection lost");
+      return create(input);
+    });
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const res = await as(admin, `/api/teams/${teamId}/invites/batch`, {
+      method: "POST",
+      ...json({ emails: ["a@example.com", "b@example.com", "c@example.com"] }),
+    });
+    failing.mockRestore();
+    logged.mockRestore();
+    expect(res.status).toBe(200);
+    const { results } = (await res.json()) as BatchInviteResponse;
+    expect(results.map((r) => r.status)).toEqual(["invited", "failed", "invited"]);
+  });
+});
+
 describe("shareable team invite links", () => {
   it("creates hashed links, lets unpaid users join, and enforces maxUses and revocation", async () => {
     const { admin, member, teamId, project } = await team();
@@ -607,10 +657,11 @@ describe("shareable team invite links", () => {
     const unlimited = (await (
       await as(admin, `/api/teams/${teamId}/invite-links`, {
         method: "POST",
+        // Links never grant more than Member, whatever is asked for.
         ...json({ role: "admin", expiresInDays: null, maxUses: null }),
       })
     ).json()) as CreatedTeamInviteLink;
-    expect(unlimited.role).toBe("admin");
+    expect(unlimited.role).toBe("member");
     expect((await as(admin, `/api/teams/${teamId}/invite-links/${unlimited.id}`, { method: "DELETE" })).status).toBe(
       200,
     );
@@ -619,5 +670,42 @@ describe("shareable team invite links", () => {
 
     // Unknown token returns 404.
     expect((await as(secondUser, "/api/invites/links/tfi_unknown")).status).toBe(404);
+  });
+
+  it("keeps a removed admin out, even with a link they made", async () => {
+    const { owner, admin, teamId } = await team();
+    const link = (await (
+      await as(admin, `/api/teams/${teamId}/invite-links`, { method: "POST", ...json({ expiresInDays: null }) })
+    ).json()) as CreatedTeamInviteLink;
+    expect((await as(owner, `/api/teams/${teamId}/members/${admin.id}`, { method: "DELETE" })).status).toBe(200);
+    expect((await as(admin, `/api/invites/links/${link.token}/accept`, { method: "POST" })).status).toBe(410);
+    expect(await getStore().teams.membership(teamId, admin.id)).toBeNull();
+  });
+
+  it("refuses an API token, and more active links than the cap", async () => {
+    const { admin, teamId } = await team();
+    const token = newToken();
+    await getStore().tokens.create({
+      userId: admin.id,
+      kind: "personal",
+      name: "ci",
+      tokenHash: await hashToken(token),
+      expiresAt: null,
+    });
+    const path = `/api/teams/${teamId}/invite-links`;
+    const byToken = await app.request(path, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      ...json({}),
+    });
+    expect(byToken.status).toBe(403);
+
+    const made: CreatedTeamInviteLink[] = [];
+    for (let i = 0; i < MAX_ACTIVE_INVITE_LINKS; i++) {
+      made.push((await (await as(admin, path, { method: "POST", ...json({}) })).json()) as CreatedTeamInviteLink);
+    }
+    expect((await as(admin, path, { method: "POST", ...json({}) })).status).toBe(409);
+    await as(admin, `${path}/${made[0]?.id}`, { method: "DELETE" });
+    expect((await as(admin, path, { method: "POST", ...json({}) })).status).toBe(201);
   });
 });

@@ -16,6 +16,10 @@ import type { AppEnv } from "../types.ts";
 // verified (a magic link or code reached it, or Google vouched for it). The
 // link is how they find it, not what lets them in, so a forwarded link is no
 // use to anyone else.
+//
+// A shareable link (/links/:token) is the opposite: its token is what lets
+// people in, so anyone signed in can use it, always as a Member, until it
+// expires, runs out or is revoked. Removing a member revokes them all.
 
 /** The signed-in address, as invites store them. */
 function callerEmail(c: Context<AppEnv>): string | null {

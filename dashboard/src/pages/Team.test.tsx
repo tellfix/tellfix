@@ -140,7 +140,9 @@ describe("Team page bulk invites and shareable links", () => {
     });
 
     expect(createInvitesBatch).toHaveBeenCalledWith("team-1", ["sam@acme.io", "alex@acme.io", "bad-email"], "member");
-    expect(host.textContent).toContain("1 invite created (email delivery off)");
+    expect(host.textContent).toContain("1 invite created, not emailed");
+    // The one that failed stays, to correct.
+    expect(host.querySelector("textarea")?.value).toBe("bad-email");
     expect(host.textContent).toContain("1 already in team");
     expect(host.textContent).toContain("1 failed");
     expect(host.textContent).toContain("https://app.tellfix.test/invite/inv-sam");
@@ -158,11 +160,12 @@ describe("Team page bulk invites and shareable links", () => {
     vi.spyOn(api, "listTeams").mockResolvedValue([TEAM]);
     vi.spyOn(api, "listMembers").mockResolvedValue(MEMBERS);
     vi.spyOn(api, "listInvites").mockResolvedValue([]);
-    vi.spyOn(api, "listTeamInviteLinks").mockResolvedValue([EXISTING_LINK]);
+    let links = [EXISTING_LINK];
+    vi.spyOn(api, "listTeamInviteLinks").mockImplementation(async () => links);
     const created: CreatedTeamInviteLink = {
       id: "link-new",
       role: "member",
-      expiresAt: "2026-12-27T00:00:00.000Z",
+      expiresAt: new Date(Date.now() + 7 * 86_400_000).toISOString(),
       maxUses: null,
       useCount: 0,
       revokedAt: null,
@@ -170,10 +173,13 @@ describe("Team page bulk invites and shareable links", () => {
       token: "tfi_secret",
       url: "https://app.tellfix.test/join/tfi_secret",
     };
-    const createLink = vi.spyOn(api, "createTeamInviteLink").mockResolvedValue(created);
-    const revokeLink = vi.spyOn(api, "revokeTeamInviteLink").mockResolvedValue({
-      ...EXISTING_LINK,
-      revokedAt: "2026-12-20T00:00:00.000Z",
+    const createLink = vi.spyOn(api, "createTeamInviteLink").mockImplementation(async () => {
+      links = [created, ...links];
+      return created;
+    });
+    const revokeLink = vi.spyOn(api, "revokeTeamInviteLink").mockImplementation(async (_, id) => {
+      links = links.map((l) => (l.id === id ? { ...l, revokedAt: "2026-12-20T00:00:00.000Z" } : l));
+      return { ...EXISTING_LINK, id };
     });
 
     const host = await renderTeam();
@@ -187,7 +193,7 @@ describe("Team page bulk invites and shareable links", () => {
       await Promise.resolve();
     });
 
-    expect(createLink).toHaveBeenCalledWith("team-1", { role: "member", expiresInDays: 7, maxUses: null });
+    expect(createLink).toHaveBeenCalledWith("team-1", { expiresInDays: 7, maxUses: null });
     expect(host.textContent).toContain("https://app.tellfix.test/join/tfi_secret");
     expect(host.textContent).toContain("2 / 10 uses");
 
@@ -196,6 +202,22 @@ describe("Team page bulk invites and shareable links", () => {
     await act(async () => {
       revokeBtn?.click();
     });
-    expect(revokeLink).toHaveBeenCalledWith("team-1", "link-1");
+    // The new link is listed first. Revoked, it is no longer offered to copy.
+    expect(revokeLink).toHaveBeenCalledWith("team-1", "link-new");
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(host.textContent).not.toContain("https://app.tellfix.test/join/tfi_secret");
+    expect(host.textContent).toContain("Revoked");
+  });
+
+  it("keeps the members on the page when the links fail to load", async () => {
+    vi.spyOn(api, "listTeams").mockResolvedValue([TEAM]);
+    vi.spyOn(api, "listMembers").mockResolvedValue(MEMBERS);
+    vi.spyOn(api, "listInvites").mockResolvedValue([]);
+    vi.spyOn(api, "listTeamInviteLinks").mockRejectedValue(new Error("Links are unavailable"));
+    const host = await renderTeam();
+    expect(host.textContent).toContain("Alex Rivera");
+    expect(host.textContent).toContain("Links are unavailable");
   });
 });

@@ -734,10 +734,7 @@ export const api = {
   revokeInvite: (teamId: string, inviteId: string) =>
     req<{ ok: boolean }>(`/api/teams/${teamId}/invites/${inviteId}`, { method: "DELETE" }),
   listTeamInviteLinks: (teamId: string) => req<TeamInviteLink[]>(`/api/teams/${teamId}/invite-links`),
-  createTeamInviteLink: (
-    teamId: string,
-    input: { role: InviteRole; expiresInDays: number | null; maxUses: number | null },
-  ) =>
+  createTeamInviteLink: (teamId: string, input: { expiresInDays: number | null; maxUses: number | null }) =>
     req<CreatedTeamInviteLink>(`/api/teams/${teamId}/invite-links`, {
       method: "POST",
       body: JSON.stringify(input),
