@@ -1,5 +1,5 @@
 {
-  "id": "43b8736a-af17-475a-a6ff-91ebf7a6e985",
+  "id": "856c14de-b1ae-447b-9a9d-ab3458646b7d",
   "prevId": "96aebd3c-ad92-4d52-b0fe-2b0b7197c38a",
   "version": "7",
   "dialect": "postgresql",
@@ -1541,21 +1541,6 @@
           "method": "btree",
           "with": {}
         },
-        "issues_created_at_idx": {
-          "name": "issues_created_at_idx",
-          "columns": [
-            {
-              "expression": "created_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
         "issues_project_import_idx": {
           "name": "issues_project_import_idx",
           "columns": [
@@ -2865,6 +2850,21 @@
             },
             {
               "expression": "external_url",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "deliveries_destination_id_idx": {
+          "name": "deliveries_destination_id_idx",
+          "columns": [
+            {
+              "expression": "destination_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"

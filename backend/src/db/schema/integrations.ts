@@ -116,6 +116,8 @@ export const deliveries = pgTable(
     index("deliveries_provider_external_id_idx").on(t.provider, t.externalId),
     // Inbound tracker webhooks look up sent deliveries by (provider, external_url).
     index("deliveries_provider_external_url_idx").on(t.provider, t.externalUrl),
+    // Deleting a destination clears it from its deliveries (ON DELETE SET NULL).
+    index("deliveries_destination_id_idx").on(t.destinationId),
     // The retry job's every-minute look for due deliveries (dueDeliveries).
     index("deliveries_status_next_attempt_idx").on(t.status, t.nextAttemptAt),
   ],
