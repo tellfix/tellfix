@@ -49,6 +49,7 @@ const LISTS: List[] = [
 interface Task {
   id: number;
   list: number;
+  dateUpdated: string;
   name: string;
   description: string;
   status: "new" | "completed" | "reopened";
@@ -164,13 +165,29 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     }));
     return send(res, 200, { tasklists: rows, meta: { page: { pageOffset: 0, pageSize: 500, hasMore: false } } });
   }
+  const changed = /^\/projects\/api\/v3\/projects\/(\d+)\/tasks\.json$/.exec(p);
+  if (method === "GET" && changed) {
+    const lists = LISTS.filter((list) => list.project === Number(changed[1]));
+    const since = Date.parse(url.searchParams.get("updatedAfter") ?? "");
+    const rows = tasks.filter(
+      (task) => lists.some((list) => list.id === task.list) && Date.parse(task.dateUpdated) > since,
+    );
+    return send(res, 200, { tasks: rows.map(taskJson), meta: { page: { hasMore: false } } });
+  }
   const create = /^\/projects\/api\/v3\/tasklists\/(\d+)\/tasks\.json$/.exec(p);
   if (method === "POST" && create) {
     const list = LISTS.find((l) => l.id === Number(create[1]));
     if (!list) return v3error(res, 404, "Task list not found");
     const t = (json.task ?? {}) as Record<string, string>;
     if (!t.name) return v3error(res, 400, "name is required");
-    const task: Task = { id: nextTask++, list: list.id, name: t.name, description: t.description ?? "", status: "new" };
+    const task: Task = {
+      id: nextTask++,
+      list: list.id,
+      dateUpdated: new Date().toISOString(),
+      name: t.name,
+      description: t.description ?? "",
+      status: "new",
+    };
     tasks.unshift(task);
     return send(res, 201, { task: taskJson(task) });
   }
@@ -297,6 +314,7 @@ const hmac = (secret: string, value: string) => createHmac("sha256", secret).upd
 function setDone(task: Task, done: boolean, fire: boolean) {
   const was = task.status === "completed";
   if (was === done) return;
+  task.dateUpdated = new Date().toISOString();
   task.status = done ? "completed" : "reopened";
   if (!fire) return;
   const project = LISTS.find((l) => l.id === task.list)?.project;
@@ -340,6 +358,7 @@ async function deliver(hook: Hook, task: Task) {
 function taskJson(t: Task) {
   return {
     id: t.id,
+    dateUpdated: t.dateUpdated,
     name: t.name,
     description: t.description,
     descriptionContentType: "HTML",

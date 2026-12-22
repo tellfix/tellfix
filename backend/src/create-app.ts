@@ -239,9 +239,8 @@ export function createRetryJob(input: AppDeps): () => Promise<{ tried: number; s
 
 /**
  * The daily integration upkeep over the same parts as `createApp`
- * (src/jobs.ts: refreshing Jira's webhooks). A host runs it once a day: the
- * Worker's daily Cron Trigger, a timer on Azure Functions, runDaily in the
- * Node server. It never throws.
+ * (src/jobs.ts). The Worker uses a Cron Trigger, Azure Functions uses a
+ * timer, and the Node server uses runDaily. It never throws.
  */
 export function createDailyJob(input: AppDeps): () => Promise<void> {
   const deps = resolveDeps(input);
