@@ -3,6 +3,7 @@ import { startAudioRecording, type AudioRecorder } from "./audio.ts";
 import { defaultCaptureLoader, type CaptureLoader } from "./loader.ts";
 import { BLOCK_CLASS, IGNORE_CLASS, MASK_CLASS, recordMaskOptions, type PrivacyOptions } from "./privacy.ts";
 import { redactUrl } from "./redact.ts";
+import { takeRrweb } from "./recorder-turn.ts";
 
 export interface SessionCapture {
   session: Blob;
@@ -78,13 +79,41 @@ export interface SessionRecording {
   setMicMuted: (muted: boolean) => void;
 }
 
+/** rrweb's `EventType.FullSnapshot`. */
+export const FULL_SNAPSHOT_EVENT = 2;
+
 /** rrweb's `EventType.Meta`. A type-only import keeps rrweb out of the loader
  *  chunk, so the number is written here. */
-const META_EVENT = 4;
+export const META_EVENT = 4;
 
 /** The longest `stop()` waits for the voice track before sending the session
  *  without it. */
 const MIC_STOP_TIMEOUT_MS = 5_000;
+
+/** Scrub sensitive URL parameters from rrweb Meta events. */
+export function scrubEvent(event: eventWithTime): void {
+  // A Meta event carries the page address; it gets the same scrub as the
+  // report's own URL, or the replay would hand the secret over anyway.
+  if ((event.type as number) === META_EVENT) {
+    const data = event.data as { href?: unknown } | undefined;
+    if (typeof data?.href === "string") data.href = redactUrl(data.href);
+  }
+}
+
+/** Mandatory privacy options spread after any host rrweb options so input and
+ *  text masking cannot be loosened. */
+export function privacyRecordOptions(privacy?: PrivacyOptions) {
+  return {
+    maskAllInputs: true,
+    maskInputOptions: { password: true, email: true, tel: true },
+    maskInputFn: undefined,
+    maskTextFn: undefined,
+    blockClass: BLOCK_CLASS,
+    ignoreClass: IGNORE_CLASS,
+    maskTextClass: MASK_CLASS,
+    ...recordMaskOptions(privacy),
+  };
+}
 
 /** rrweb DOM recording works wherever MutationObserver exists (universal). */
 export function canSessionRecord(): boolean {
@@ -142,38 +171,43 @@ export function startSessionRecording({
     // a pause, the replay starts where the pause did.
     startedAt = (paused && pausedAt !== null ? pausedAt : Date.now()) - totalPausedMs;
     rrwebRecord = record;
-    return record({
-      recordCanvas: false,
-      collectFonts: false,
-      ...rrweb,
-      emit(event) {
-        if (paused) {
-          missed = true;
-          return;
+    // A replay buffer steps aside until this recording's rrweb has stopped.
+    const giveBack = takeRrweb();
+    let stopRrweb: (() => void) | undefined;
+    try {
+      stopRrweb = record({
+        recordCanvas: false,
+        collectFonts: false,
+        ...rrweb,
+        emit(event) {
+          if (paused) {
+            missed = true;
+            return;
+          }
+          if (totalPausedMs > 0 && typeof event.timestamp === "number") {
+            event.timestamp -= totalPausedMs;
+          }
+          scrubEvent(event);
+          events.push(event);
+        },
+        // privacy: never let typed values (passwords, emails, PII) leave as
+        // plaintext. Spread after the host's options, so a key the type leaves
+        // out cannot slip in from plain JS either.
+        ...privacyRecordOptions(privacy),
+      });
+    } finally {
+      if (!stopRrweb) giveBack();
+    }
+    return (
+      stopRrweb &&
+      (() => {
+        try {
+          stopRrweb();
+        } finally {
+          giveBack();
         }
-        if (totalPausedMs > 0 && typeof event.timestamp === "number") {
-          event.timestamp -= totalPausedMs;
-        }
-        // A Meta event carries the page address; it gets the same scrub as the
-        // report's own URL, or the replay would hand the secret over anyway.
-        if ((event.type as number) === META_EVENT) {
-          const data = event.data as { href?: unknown } | undefined;
-          if (typeof data?.href === "string") data.href = redactUrl(data.href);
-        }
-        events.push(event);
-      },
-      // privacy: never let typed values (passwords, emails, PII) leave as
-      // plaintext. Spread after the host's options, so a key the type leaves
-      // out cannot slip in from plain JS either.
-      maskAllInputs: true,
-      maskInputOptions: { password: true, email: true, tel: true },
-      maskInputFn: undefined,
-      maskTextFn: undefined,
-      blockClass: BLOCK_CLASS,
-      ignoreClass: IGNORE_CLASS,
-      maskTextClass: MASK_CLASS,
-      ...recordMaskOptions(privacy),
-    });
+      })
+    );
   });
 
   let mic: AudioRecorder | null = null;
@@ -296,7 +330,7 @@ export function micOffsetMs(sessionStartedAt: number, micStartedAt: number | nul
 }
 
 /** Gzip the event log so the upload stays small (rrweb JSON compresses ~10x). */
-async function gzipJson(json: string): Promise<Blob> {
+export async function gzipJson(json: string): Promise<Blob> {
   const raw = new Blob([json], { type: "application/json" });
   if (typeof CompressionStream === "undefined") return raw;
   const stream = raw.stream().pipeThrough(new CompressionStream("gzip"));

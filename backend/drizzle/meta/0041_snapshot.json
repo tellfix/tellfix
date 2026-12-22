@@ -1,5 +1,5 @@
 {
-  "id": "62a3bcb8-7f9a-4379-8507-b6b0eac94dd4",
+  "id": "f431c739-4bbe-4978-9f8e-de5fd126297f",
   "prevId": "e1008c03-7d4e-463e-9ba7-579711b0cc72",
   "version": "7",
   "dialect": "postgresql",
@@ -411,13 +411,6 @@
           "primaryKey": false,
           "notNull": true,
           "default": false
-        },
-        "widget_form_fields": {
-          "name": "widget_form_fields",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'[]'::jsonb"
         },
         "send_receipt_email": {
           "name": "send_receipt_email",
@@ -1111,6 +1104,13 @@
           "notNull": true,
           "default": false
         },
+        "allow_guest_comments": {
+          "name": "allow_guest_comments",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
         "created_by": {
           "name": "created_by",
           "type": "text",
@@ -1691,11 +1691,30 @@
           "primaryKey": false,
           "notNull": false
         },
+        "guest_name": {
+          "name": "guest_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "guest_email": {
+          "name": "guest_email",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "parent_comment_id": {
           "name": "parent_comment_id",
           "type": "text",
           "primaryKey": false,
           "notNull": false
+        },
+        "visibility": {
+          "name": "visibility",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'internal'"
         },
         "body": {
           "name": "body",

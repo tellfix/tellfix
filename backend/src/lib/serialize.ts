@@ -524,6 +524,7 @@ export function toIssueShare(row: IssueShareRow): IssueShare {
     id: row.id,
     issueId: row.issueId,
     includeReporter: row.includeReporter,
+    allowGuestComments: row.allowGuestComments,
     createdAt: row.createdAt.toISOString(),
     ...(row.expiresAt && { expiresAt: row.expiresAt.toISOString() }),
     ...(row.revokedAt && { revokedAt: row.revokedAt.toISOString() }),
@@ -541,6 +542,7 @@ export function toSharedIssue(
   project: Pick<ProjectRow, "name" | "sentryOrg">,
   fileUrl: (kind: SharedFileKind) => string,
   includeReporter: boolean,
+  allowGuestComments = false,
 ): SharedIssue {
   const file = (kind: SharedFileKind) => ({ key: kind, url: fileUrl(kind) });
   const sentry = issueSentry(row.metadata, project.sentryOrg);
@@ -562,6 +564,7 @@ export function toSharedIssue(
   return {
     id: row.id,
     projectName: project.name,
+    allowGuestComments,
     createdAt: row.createdAt.toISOString(),
     status: row.status,
     priority: row.priority,

@@ -24,7 +24,14 @@ import { DEFAULT_COLOR, unionBounds, type Box, type Mark } from "./marks.ts";
 import { captureMetadata } from "./metadata.ts";
 import type { PrivacyOptions } from "./privacy.ts";
 import { componentPath, cssPath, elementIn } from "./selector.ts";
-import { startSessionRecording, type RecordingOptions, type SessionCapture, type SessionRecording } from "./session.ts";
+import {
+  gzipJson,
+  startSessionRecording,
+  type RecordingOptions,
+  type SessionCapture,
+  type SessionRecording,
+} from "./session.ts";
+import type { ReplayBuffer } from "./replay-buffer.ts";
 import type { TrailSnapshot } from "./trail.ts";
 import type { Report, SubmitResult, Transport } from "./transport.ts";
 
@@ -141,6 +148,11 @@ export interface Draft {
    *  still running or stopping: a second one would leave the first one's
    *  observers and mic running with nothing to stop them. */
   startRecording(options?: { onAutoStop?: () => void; maxMs?: number; audio?: boolean }): Recording;
+  /** Attach what the replay buffer kept of the last moments (the instance's
+   *  `replayBuffer`) as the draft's session, with a screenshot of the page as
+   *  it is now. Rejects while a recording is running or stopping, when there
+   *  is no buffer or it has nothing yet, and when the replay is too large. */
+  attachReplay(): Promise<void>;
   /** Send the report. Waits for a bake in flight rather than sending the
    *  un-marked shot. Rejects if there is nothing to send, `beforeSend` drops
    *  it, or the transport fails. A feature request (`kind: "feature"`) needs
@@ -204,6 +216,8 @@ interface DraftContext {
   privacy?: PrivacyOptions;
   screenshot?: ScreenshotOptions;
   recording?: RecordingOptions;
+  /** The buffer that is running, if any. */
+  replayBuffer?: () => ReplayBuffer | null;
   loader?: CaptureLoader;
   beforeSend?: BeforeSend;
   onSubmitted?: (result: SubmitResult) => void;
@@ -630,6 +644,38 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
       };
       recording = { handle, raw: rec };
       return handle;
+    },
+
+    async attachReplay() {
+      if (recording) throw new Error("A recording is already running - stop it first");
+      const buffer = ctx.replayBuffer?.();
+      if (!buffer) throw new Error("The replay buffer is not running");
+      const generations = buffer.snapshot();
+      if (generations.length === 0) throw new Error("No recent activity captured yet");
+      const r = run;
+      holdPage();
+      let blob = await gzipJson(JSON.stringify({ v: 1, events: generations.flat() }));
+      if (run !== r) return;
+      if (blob.size > MAX_SESSION_BYTES && generations.length > 1) {
+        const newest = generations[generations.length - 1] ?? [];
+        blob = await gzipJson(JSON.stringify({ v: 1, events: newest }));
+        if (run !== r) return;
+      }
+      if (blob.size > MAX_SESSION_BYTES) {
+        throw new Error("Replay too large - try recording a shorter clip");
+      }
+      session = blob;
+      voice = null;
+      region = null;
+      cropped = false;
+      comment = null;
+      set({ pageWidth: null, hasSession: true, hasVoice: false, voice: null });
+      const thumb = shoot();
+      base = thumb;
+      track(thumb, () => {
+        /* the composer falls back to a text note */
+      });
+      await thumb.catch(() => {});
     },
 
     async submit(input) {

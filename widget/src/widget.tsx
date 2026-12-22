@@ -173,6 +173,11 @@ export function TellfixWidget({
       live = false;
     };
   }, [tellfix, access.show, tells, asked]);
+  // The replay buffer (the host's `replayBuffer`) records the page only for a
+  // visitor who can report with it: once the access check has said so, and
+  // the user has opted in where the widget asks.
+  const keepsReplay = access.show && !access.pending && tells;
+  useEffect(() => (keepsReplay ? tellfix?.startReplay?.() : undefined), [tellfix, keepsReplay]);
   const clearFixed = useCallback(() => setFixed(null), []);
   const notice = tells ? fixed : null;
   // A fresh open clears a prior error dismissal so the next click retries.
