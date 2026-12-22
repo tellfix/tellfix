@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { APP_GLOBAL, appUrl, loadAppScript } from "./load-app.ts";
-import { siblingUrl } from "./sibling-script.ts";
+import { SIBLING_LOAD_TIMEOUT_MS, siblingUrl } from "./sibling-script.ts";
 
 const injected = () => Array.from(document.head.querySelectorAll("script"));
 const published = window as unknown as Record<string, unknown>;
@@ -48,6 +48,16 @@ describe("loadAppScript", () => {
     await expect(second).resolves.toBe(bundle);
   });
 
+  it("uses a script that arrived after its attempt timed out, without asking again", async () => {
+    vi.resetModules();
+    const { loadAppScript: load } = await import("./load-app.ts");
+    await expect(load("https://cdn.test/widget.js", 1)).rejects.toThrow("Timed out");
+    const bundle = { mount: () => undefined };
+    published[APP_GLOBAL] = bundle;
+    await expect(load("https://cdn.test/widget.js")).resolves.toBe(bundle);
+    expect(injected()).toHaveLength(0);
+  });
+
   it("forgets a failed load so the next open retries cleanly", async () => {
     vi.resetModules();
     const { loadAppScript: load } = await import("./load-app.ts");
@@ -91,5 +101,26 @@ describe("loadAppScript", () => {
     injected()[0]?.dispatchEvent(new Event("load"));
     await expect(empty).rejects.toThrow("published nothing");
     expect(injected()).toHaveLength(0);
+  });
+
+  it("times out after 10 seconds by default and removes the hanging script tag", async () => {
+    expect(SIBLING_LOAD_TIMEOUT_MS).toBe(10_000);
+    vi.resetModules();
+    vi.useFakeTimers();
+    try {
+      const { loadAppScript: load } = await import("./load-app.ts");
+      const hung = load("https://cdn.test/widget.js");
+      const settled = expect(hung).rejects.toThrow("Timed out");
+      expect(injected()).toHaveLength(1);
+
+      await vi.advanceTimersByTimeAsync(9_999);
+      expect(injected()).toHaveLength(1);
+
+      await vi.advanceTimersByTimeAsync(1);
+      await settled;
+      expect(injected()).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

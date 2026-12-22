@@ -6,8 +6,7 @@ import { createApp } from "../src/create-app.ts";
 import type { EmailMessage } from "../src/email/types.ts";
 import { fromEnv } from "../src/from-env.ts";
 import { deliverIssue } from "../src/integrations/dispatch.ts";
-import { intercomSync } from "../src/integrations/intercom-sync.ts";
-import { pushStatus } from "../src/integrations/status-sync.ts";
+import { pushStatusEverywhere } from "../src/integrations/syncs.ts";
 import { openToken } from "../src/integrations/tokens.ts";
 import { verify } from "../src/lib/signed.ts";
 import { getStore } from "../src/store/index.ts";
@@ -386,8 +385,8 @@ function triage(issueId: string, cookie: string, body: unknown) {
   });
 }
 
-const pushToIntercom = (before: IssueStatus, issue: Parameters<typeof pushStatus>[3]) =>
-  pushStatus(testDeps, intercomSync, before, issue);
+const pushToIntercom = (before: IssueStatus, issue: Parameters<typeof pushStatusEverywhere>[2]) =>
+  pushStatusEverywhere(testDeps, before, issue);
 
 describe("Tellfix to Intercom", () => {
   it("closes the conversation when the report is resolved, and opens it when the report is reopened", async () => {
