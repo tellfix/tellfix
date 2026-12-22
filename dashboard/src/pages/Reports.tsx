@@ -11,6 +11,7 @@ import {
   Play,
   Search,
   Tag,
+  Upload,
   User,
   Video,
   X,
@@ -31,6 +32,7 @@ import { BulkBar } from "../components/BulkBar";
 import { ConfirmDeleteDialog } from "../components/ConfirmDeleteDialog";
 import { EmptyState } from "../components/EmptyState";
 import { InstallSnippet } from "../components/InstallSnippet";
+import { LazyCsvImportWizard } from "../components/LazyCsvImportWizard";
 import { PreviewCapturePanel } from "../components/PreviewCapturePanel";
 import { VerifyInstallPanel } from "../components/VerifyInstallPanel";
 import { PriorityIcon, StatusDot } from "../components/TriageControls";
@@ -84,7 +86,7 @@ import {
   type TriageTabKey,
 } from "../lib/triage";
 import { canAdmin } from "../lib/team";
-import { ALL_PROJECTS, useProject } from "../lib/useProject";
+import { ALL_PROJECTS, useProject, withImported } from "../lib/useProject";
 import { usePageTitle } from "../lib/page-title";
 import { cn, isToday, timeAgo } from "../lib/utils";
 import { useModules } from "../lib/modules";
@@ -867,6 +869,12 @@ export function Reports() {
   const from = readFrom(location.state);
   const returned = useRef(false);
   const seekPages = useRef(0);
+  const [onboardingImportProjectId, setOnboardingImportProjectId] = useState<string | null>(null);
+  const [importing, setImporting] = useState(false);
+  // Closed by going to another project, so coming back shows its reports.
+  if (onboardingImportProjectId !== null && onboardingImportProjectId !== project?.id) {
+    setOnboardingImportProjectId(null);
+  }
 
   // Opening a row notes it, and the tab, on this list's own history entry, so
   // the browser's Back comes back to both, as the report's own link does.
@@ -1578,6 +1586,45 @@ export function Reports() {
     return undefined;
   }, [from, fresh, hasMore, loadMore]);
 
+  // Ahead of everything the list decides: once the first batch is in, the
+  // project isn't empty any more, and the import has to stay on screen.
+  if (project && onboardingImportProjectId === project.id && canAdmin(project.team.role)) {
+    const close = () => {
+      setOnboardingImportProjectId(null);
+      retryAll();
+    };
+    return (
+      <div className="min-h-0 flex-1 lg:overflow-y-auto">
+        <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 py-10 sm:px-6 sm:py-14">
+          <header className="flex flex-wrap items-start justify-between gap-4">
+            <div className="space-y-1.5">
+              <h1 className="text-2xl font-bold tracking-tight text-emphasis">Import reports from CSV</h1>
+              <p className="text-sm text-muted">
+                Bring your existing BugHerd, Marker.io, or spreadsheet backlog into {project.name}.
+              </p>
+            </div>
+            <Button type="button" variant="secondary" size="sm" disabled={importing} onClick={close}>
+              Back to setup
+            </Button>
+          </header>
+          <LazyCsvImportWizard
+            key={`onboarding-import:${project.id}`}
+            projectId={project.id}
+            admin
+            onRunningChange={setImporting}
+            onImported={(added) => {
+              forgetIssueLists();
+              setProject(withImported(project, added));
+              // Imported reports keep their status, so only All is sure to show them.
+              setFallbackTab({ scope: project.id, tab: "all" });
+            }}
+            onViewReports={close}
+          />
+        </div>
+      </div>
+    );
+  }
+
   if (error) {
     return <LoadError variant="page" message={error} onRetry={retryAll} className="min-h-0 flex-1" />;
   }
@@ -1624,6 +1671,7 @@ export function Reports() {
     (singleProjectCount === 0 || (singleProjectCount === undefined && activeTab === "all"));
 
   if (isProjectEmpty && project) {
+    const isAdmin = canAdmin(project.team.role);
     const handleSampleCreated = (created: Issue) => {
       setCounts((prev) => {
         const byStatus = prev?.byProject[project.id];
@@ -1658,7 +1706,7 @@ export function Reports() {
                 : "Waiting for the first report"}
             </h1>
             <p className="text-sm text-muted">
-              Install the widget on your app, verify the connection, or preview capture right here.
+              Install the widget on your app, verify the connection, preview capture, or import an existing CSV backlog.
             </p>
           </header>
 
@@ -1690,7 +1738,38 @@ export function Reports() {
                 projectName={project.name}
                 onSampleCreated={handleSampleCreated}
               />
-              {teamsOn && canAdmin(project.team.role) && (
+              {isAdmin && (
+                <section
+                  aria-label="Import existing reports"
+                  className="flex flex-col gap-3 rounded-xl bg-elevated p-5"
+                >
+                  <div className="space-y-1">
+                    <h2 className="text-sm font-bold text-emphasis">Import existing reports</h2>
+                    <p className="text-xs text-muted">
+                      Moving from BugHerd, Marker.io, or another tracker? Upload a CSV export to bring your backlog into
+                      Tellfix.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => setOnboardingImportProjectId(project.id)}
+                    >
+                      <Upload aria-hidden className="size-4" />
+                      Import from CSV
+                    </Button>
+                    <Link
+                      to={`/projects/${project.id}/settings?tab=tools`}
+                      className="text-xs text-muted underline underline-offset-4 hover:text-emphasis"
+                    >
+                      Open in Settings
+                    </Link>
+                  </div>
+                </section>
+              )}
+              {teamsOn && isAdmin && (
                 <div className="rounded-xl bg-elevated p-5">
                   <h2 className="text-sm font-bold text-emphasis">Invite teammates</h2>
                   <p className="mt-1 text-xs text-muted">

@@ -37,13 +37,14 @@
     "node": ">=20"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "build": "bun build src/bin.ts --outfile dist/bin.js --target node --format esm",
     "typecheck": "bun check -p tsconfig.json",
     "test": "bun test --parallel --isolate=modules --randomize --environment=node --preload ../../scripts/test-reset.ts src",
     "build:binaries": "bun scripts/binaries.ts",
     "release:binaries": "node scripts/release.mjs"
   },
   "devDependencies": {
+    "@tellfix/import": "workspace:*",
     "@tellfix/shared": "workspace:*",
     "@types/node": "catalog:",
     "bun-types": "catalog:",
