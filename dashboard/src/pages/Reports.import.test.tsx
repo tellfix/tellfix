@@ -45,10 +45,17 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-const settle = () =>
-  act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  });
+/** Waits for what `find` looks for: the wizard's code loads on demand, in its own time. */
+async function until<T>(find: () => T | null | undefined | false, what: string): Promise<T> {
+  for (let tries = 0; tries < 300; tries++) {
+    const found = find();
+    if (found) return found;
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+  }
+  throw new Error(`never appeared: ${what}`);
+}
 
 describe("importing a CSV into an empty project", () => {
   it("keeps the result on screen, counts the new reports, and lists them on the way out", async () => {
@@ -99,29 +106,29 @@ describe("importing a CSV into an empty project", () => {
         </ModulesContext>,
       ),
     );
-    await settle();
-    const button = (text: string) => [...host.querySelectorAll("button")].find((b) => b.textContent?.includes(text));
     const click = async (text: string) => {
-      expect(button(text), text).toBeDefined();
-      await act(async () => button(text)?.click());
-      await settle();
+      const button = await until(
+        () => [...host.querySelectorAll("button")].find((b) => !b.disabled && b.textContent?.includes(text)),
+        text,
+      );
+      await act(async () => button.click());
     };
+    const shows = (text: string) => until(() => host.textContent?.includes(text), text);
 
     await click("Import from CSV");
-    const input = host.querySelector<HTMLInputElement>('input[type="file"]');
+    const input = await until(() => host.querySelector<HTMLInputElement>('input[type="file"]'), "the file field");
     const bytes = new TextEncoder().encode(
       "Local Task ID,Description,Status,Type\n1,Logo is blurry,To Do,Bug\n2,Dark mode,To Do,Feature\n3,Broken link,To Do,Bug\n",
     );
     const file = new File([bytes], "bugherd.csv");
     Object.defineProperty(file, "arrayBuffer", { value: async () => bytes.buffer });
     Object.defineProperty(input, "files", { value: [file], configurable: true });
-    await act(async () => input?.dispatchEvent(new Event("change", { bubbles: true })));
-    await settle();
+    await act(async () => input.dispatchEvent(new Event("change", { bubbles: true })));
     await click("Map columns");
     await click("Preview import");
     await click("Import 3 reports");
 
-    expect(host.textContent).toContain("Import complete");
+    await shows("Import complete");
     expect(host.textContent).toContain("3: pageUrl: must be an http(s) link");
     expect(shown.issueCount).toBe(2);
     expect(shown.featureRequestCount).toBe(1);
@@ -129,7 +136,7 @@ describe("importing a CSV into an empty project", () => {
     const before = list.mock.calls.length;
     await click("View reports");
     expect(host.textContent).not.toContain("Import complete");
-    expect(list.mock.calls.length).toBeGreaterThan(before);
+    await until(() => list.mock.calls.length > before, "the reports, asked for again");
     // All, not the Inbox or Open that an empty project opens on
     expect(list.mock.lastCall?.[1]?.status).toBeUndefined();
   });
