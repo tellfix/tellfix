@@ -117,6 +117,7 @@ describe("installTabs", () => {
       "iOS",
       "Android",
       "React Native & Expo",
+      "Flutter",
     ];
     expect(installTabs().map((tab) => tab.label)).toEqual(expectedLabels);
     expect(installTabs(undefined, "https://feedback.acme.dev/ingest").map((tab) => tab.label)).toEqual(expectedLabels);

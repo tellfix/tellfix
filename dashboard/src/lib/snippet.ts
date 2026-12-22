@@ -155,7 +155,7 @@ export type InstallPlatform =
   | "react-native"
   | "flutter";
 
-const NATIVE_PLATFORMS: ReadonlySet<InstallPlatform> = new Set(["ios", "android", "react-native", "flutter"]);
+export const NATIVE_PLATFORMS: ReadonlySet<InstallPlatform> = new Set(["ios", "android", "react-native", "flutter"]);
 
 /** The hosted service's ingest endpoint. Channels that only know this one
  *  (the WordPress plugin hard-codes it) are offered only when the dashboard
@@ -419,6 +419,29 @@ const INSTALL_TABS: readonly InstallTab[] = [
         `  endpoint: ${JSON.stringify(endpoint)},`,
         '  trigger: "shake",',
         "});",
+        "",
+        "// In a button handler, call Tellfix.open()",
+      ].join("\n"),
+  },
+  {
+    platform: "flutter",
+    label: "Flutter",
+    file: "lib/main.dart",
+    shipped: true,
+    code: (projectKey, endpoint) =>
+      [
+        "import 'package:flutter/widgets.dart';",
+        "import 'package:tellfix/tellfix.dart';",
+        "",
+        "Future<void> main() async {",
+        "  WidgetsFlutterBinding.ensureInitialized();",
+        "  await Tellfix.start(",
+        `    projectKey: ${JSON.stringify(projectKey).replaceAll("$", "\\$")},`,
+        `    endpoint: ${JSON.stringify(endpoint).replaceAll("$", "\\$")},`,
+        "    trigger: TellfixTrigger.shake,",
+        "  );",
+        "  runApp(TellfixScope(child: MyApp()));",
+        "}",
         "",
         "// In a button handler, call Tellfix.open()",
       ].join("\n"),

@@ -56,6 +56,7 @@ describe("InstallSnippet", () => {
       "iOS",
       "Android",
       "React Native & Expo",
+      "Flutter",
     ]);
     const first = host.querySelector("code");
     expect(first?.textContent).toContain('data-project="pk_abc123"');
@@ -130,6 +131,17 @@ describe("InstallSnippet", () => {
     expect(host.querySelector("code")?.textContent).toContain("browser extension");
   });
 
+  it("offers a Flutter snippet for the project without web settings", () => {
+    const host = mount({ allowedOrigins: [] });
+    selectTab([...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((b) => b.textContent === "Flutter"));
+    expect(host.textContent).toContain('projectKey: "pk_abc123"');
+    expect(host.textContent).toContain('endpoint: "http://localhost:8787/ingest"');
+    expect(host.textContent).toContain("TellfixScope");
+    expect(host.querySelector('a[href="/install/flutter"]')).not.toBeNull();
+    expect(host.textContent).not.toContain("Allowed domains:");
+    expect(host.textContent).not.toContain("Widget options");
+  });
+
   it("offers a React Native snippet with both install paths and no browser prerequisites", () => {
     const host = mount({ allowedOrigins: [] });
     selectTab(
@@ -193,9 +205,9 @@ describe("InstallSnippet", () => {
     expect(tablist?.getAttribute("aria-label")).toBe("Choose an install channel");
 
     const tabs = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
-    expect(tabs.length).toBe(9);
-    const [htmlTab, reactTab, , , , , , previousTab, lastTab] = tabs;
-    if (!htmlTab || !reactTab || !previousTab || !lastTab) throw new Error("Expected 9 tabs");
+    const [htmlTab, reactTab] = tabs;
+    const [previousTab, lastTab] = tabs.slice(-2);
+    if (!htmlTab || !reactTab || !previousTab || !lastTab) throw new Error("Missing install tabs");
 
     // Active tab has aria-selected="true" and aria-controls matches active tabpanel id
     expect(htmlTab.getAttribute("aria-selected")).toBe("true");

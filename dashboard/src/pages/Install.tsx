@@ -30,6 +30,11 @@ export function Install() {
           </Link>
         </li>
         <li>
+          <Link className="text-emphasis underline" to="/install/flutter">
+            Flutter for Android and iOS
+          </Link>
+        </li>
+        <li>
           <a className="text-emphasis underline" href="https://tellfix.app/install">
             Web widget and integrations
           </a>
@@ -246,6 +251,52 @@ function ReactNativeGuide({ expo }: { expo: boolean }) {
       <p>
         Call <code>useTellfixScreenTracking(navigationRef)</code> with your React Navigation or Expo Router container
         ref. Open feedback, mark a screenshot and check the screen name and masks in the report.
+      </p>
+    </main>
+  );
+}
+
+export function InstallFlutter() {
+  const snippet = installTabs()
+    .find((tab) => tab.platform === "flutter")
+    ?.code("pk_YOUR_KEY", `${API_URL}/ingest`);
+  return (
+    <main className="mx-auto max-w-2xl space-y-5 px-6 py-12 text-default">
+      <Link className="text-sm underline" to="/install">
+        Install guides
+      </Link>
+      <h1 className="text-2xl font-bold text-emphasis">Tellfix for Flutter</h1>
+      <p>Collect feedback on Android (API 24+) and iOS (15+). Use Flutter 3.50, JDK 21 and Xcode 16 or later.</p>
+      <h2 className="text-lg font-bold text-emphasis">Install from source</h2>
+      <p>
+        Put the{" "}
+        <a className="underline" href="https://github.com/tellfix/tellfix">
+          Tellfix checkout
+        </a>{" "}
+        beside your app. From <code>mobile/flutter</code> run <code>sh tool/prepare.sh</code> to include both native
+        SDKs. From your app run <code>flutter pub add tellfix --path ../tellfix/mobile/flutter</code>. Adjust the path
+        for your checkout. Rebuild the app.
+      </p>
+      <h2 className="text-lg font-bold text-emphasis">Start reporting</h2>
+      <p>
+        Use the public key from Settings → Install and your own root widget in place of MyApp. If you restrict apps,
+        allow the package name and bundle ID in Settings → Apps.
+      </p>
+      <pre className="overflow-x-auto rounded-xl bg-elevated p-4 text-sm">
+        <code>{snippet}</code>
+      </pre>
+      <p>
+        Add <code>TellfixNavigatorObserver()</code> to your navigator or go_router observers for named routes. For
+        optional voice notes add <code>NSMicrophoneUsageDescription</code> to Info.plist and declare{" "}
+        <code>android.permission.RECORD_AUDIO</code> in AndroidManifest.xml.
+      </p>
+      <h2 className="text-lg font-bold text-emphasis">Check a test report</h2>
+      <p>
+        Wrap private content in <code>TellfixMask(child: ...)</code> inside the scope. Without the scope the native SDK
+        captures the screen and cannot see Flutter masks. Embedded maps, video and web views may appear blank. Shake or
+        call <code>Tellfix.open()</code>, check the masked screenshot, mark a region and send it. Check the route,
+        recent logs and screenshot in your project. Use <code>captureErrors: false</code> to skip automatic Flutter and
+        Dart error collection.
       </p>
     </main>
   );
