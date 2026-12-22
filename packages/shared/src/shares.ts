@@ -13,6 +13,9 @@ export interface IssueShare {
    *  captured request headers and bodies are included in the guest report
    *  payload. False by default. */
   includeReporter: boolean;
+  /** Whether unauthenticated guests with this link can read public comments
+   *  and post new public comments. False by default. */
+  allowGuestComments: boolean;
   createdAt: string;
   /** Absent on a link that never expires. */
   expiresAt?: string;
@@ -35,13 +38,27 @@ export interface IssueShareState {
 /** PATCH /api/issues/:id/share. */
 export interface IssueSharePatch {
   includeReporter?: boolean;
+  allowGuestComments?: boolean;
   /** Days from now until the link expires, or null for never. */
   expiresInDays?: number | null;
 }
 
-/** GET /api/shared/:token: read-only guest report payload. Leaves out what
+/** A public comment returned on GET/POST /api/shared/:token/comments.
+ *  Never exposes internal notes, team emails, user ids, guest emails, or
+ *  @mention metadata. */
+export interface SharedComment {
+  id: string;
+  parentCommentId?: string;
+  body: string;
+  authorName: string;
+  authorKind: "team" | "guest";
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** GET /api/shared/:token: guest report payload. Leaves out what
  *  only the Team sees: its project id, deliveries, merges, feature, assignee,
- *  tags, discussion, and which emails went to the reporter. Unless
+ *  tags, internal discussion, and which emails went to the reporter. Unless
  *  `includeReporter` is true, it also leaves out the reporter's identity
  *  (with any email the widget captured), custom fields and review link, and
  *  the headers and bodies of captured requests. File URLs go through the
@@ -62,4 +79,5 @@ export type SharedIssue = Omit<
   | "emails"
 > & {
   projectName: string;
+  allowGuestComments: boolean;
 };

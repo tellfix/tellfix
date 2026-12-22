@@ -292,8 +292,15 @@
     {
       "idx": 41,
       "version": "7",
-      "when": 1797952124248,
-      "tag": "0041_issues_project_priority_created",
+      "when": 1797951363813,
+      "tag": "0041_public_comments_and_guest_replies",
+      "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1797956561458,
+      "tag": "0042_issues_project_priority_created",
       "breakpoints": true
     }
   ]
