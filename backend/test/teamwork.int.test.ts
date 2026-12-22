@@ -7,7 +7,7 @@ import { app, dailyJobs } from "../src/app.ts";
 import { createApp } from "../src/create-app.ts";
 import { fromEnv } from "../src/from-env.ts";
 import { deliverIssue } from "../src/integrations/dispatch.ts";
-import { pushStatus } from "../src/integrations/status-sync.ts";
+import { pushStatusEverywhere } from "../src/integrations/syncs.ts";
 import {
   newWebhookKey,
   resyncConnectionWebhooks,
@@ -15,7 +15,6 @@ import {
   teamworkWebhookToken,
   webhookKeyHash,
 } from "../src/integrations/teamwork.ts";
-import { teamworkSync } from "../src/integrations/teamwork-sync.ts";
 import { verify } from "../src/lib/signed.ts";
 import { getStore } from "../src/store/index.ts";
 import { testEnv } from "./env.ts";
@@ -761,8 +760,8 @@ function triage(issueId: string, cookie: string, body: unknown) {
   });
 }
 
-const pushToTeamwork = (before: IssueStatus, issue: Parameters<typeof pushStatus>[3]) =>
-  pushStatus(testDeps, teamworkSync, before, issue);
+const pushToTeamwork = (before: IssueStatus, issue: Parameters<typeof pushStatusEverywhere>[2]) =>
+  pushStatusEverywhere(testDeps, before, issue);
 
 describe("Tellfix to Teamwork", () => {
   it("completes the task when the report is resolved, and reopens it when the report is, without firing webhooks", async () => {

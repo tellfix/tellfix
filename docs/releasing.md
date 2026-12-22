@@ -20,7 +20,14 @@ CI publishes both packages. There is no npm token: npm trusts the
    tarball and runs `npm publish` with a provenance attestation. A version
    npm already has is skipped, so reruns and merges that don't bump a version
    publish nothing. A package that fails doesn't stop the other one.
-4. Check: `npm view @tellfix/web version`, `npx @tellfix/cli --version`.
+4. Check `npm view @tellfix/web version license` and
+   `npm view @tellfix/cli version license`. Both should report the intended
+   version and MIT. Run `npx @tellfix/cli --version` to check the installed CLI.
+
+The pack step checks the MIT declaration and compares each archive's
+`LICENSE` with the package's file. It also checks the web SDK's
+`THIRD_PARTY_NOTICES`. When adding bundled code or assets, review their
+licences and update the notices before publishing.
 
 A bump to `packages/cli` also releases the standalone CLI at tellfix.app/cli
 (the `release-cli` job).

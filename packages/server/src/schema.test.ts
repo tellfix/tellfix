@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import {
+  ACTION_LIMITS,
   APP_LIMITS,
   COMPONENT_LIMITS,
   feedbackSchema,
@@ -222,6 +223,52 @@ describe("feedbackSchema", () => {
     for (const slow of bad) {
       const metadata = { ...valid.metadata, slowInteractions: slow };
       expect(feedbackSchema.safeParse({ ...valid, metadata }).success).toBe(false);
+    }
+  });
+
+  it("accepts user action breadcrumbs, clips long fields, and keeps the newest entries", () => {
+    const actions = [
+      { at: 1, type: "click", target: "button#pay", label: "Pay now" },
+      { at: 2, type: "input", target: "input#email", repeats: 3 },
+      { at: 3, type: "navigate", url: "https://shop.test/checkout?token=redacted" },
+    ];
+    const parsed = feedbackSchema.safeParse({ ...valid, metadata: { ...valid.metadata, actions } });
+    expect(parsed.success && parsed.data.metadata.actions).toEqual(actions);
+
+    const many = Array.from({ length: ACTION_LIMITS.entries + 10 }, (_, at) => ({
+      at,
+      type: "click",
+      target: `button#b-${at}`,
+    }));
+    const long = [
+      {
+        at: 1,
+        type: "click",
+        target: "a".repeat(ACTION_LIMITS.target + 50),
+        label: "b".repeat(ACTION_LIMITS.label + 50),
+        url: "c".repeat(ACTION_LIMITS.url + 50),
+      },
+    ];
+    const parseActions = (input: unknown) => {
+      const res = feedbackSchema.safeParse({ ...valid, metadata: { ...valid.metadata, actions: input } });
+      return res.success ? res.data.metadata.actions : undefined;
+    };
+    expect(parseActions(many)?.map((e) => e.at)).toEqual(many.slice(-ACTION_LIMITS.entries).map((e) => e.at));
+    expect(parseActions(long)?.[0]).toMatchObject({
+      target: "a".repeat(ACTION_LIMITS.target),
+      label: "b".repeat(ACTION_LIMITS.label),
+      url: "c".repeat(ACTION_LIMITS.url),
+    });
+
+    const bad = [
+      [{ at: 1, type: "hover" }],
+      [{ at: 1, type: "input", repeats: 0 }],
+      [{ at: 1, type: "input", repeats: -2 }],
+    ];
+    for (const invalid of bad) {
+      expect(feedbackSchema.safeParse({ ...valid, metadata: { ...valid.metadata, actions: invalid } }).success).toBe(
+        false,
+      );
     }
   });
 

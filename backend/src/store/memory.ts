@@ -252,8 +252,12 @@ export function createMemoryStore(): Store {
               text: i.text,
               audioTranscript: i.audioTranscript,
               videoTranscript: i.videoTranscript,
-              region: i.region ? structuredClone(i.region) : null,
-              metadata: structuredClone(i.metadata),
+              region: i.region?.selector !== undefined ? { selector: i.region.selector } : null,
+              metadata: {
+                url: i.metadata.url,
+                ...(i.metadata.selector !== undefined && { selector: i.metadata.selector }),
+                consoleErrors: [...i.metadata.consoleErrors],
+              },
               embedding: i.embedding ? [...i.embedding] : null,
             }),
           );
@@ -452,12 +456,6 @@ export function createMemoryStore(): Store {
           .filter((t) => t.projectId === projectId)
           .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
           .map(copyTag);
-      },
-      async getTag(id) {
-        return maybe(
-          projectTags.find((t) => t.id === id),
-          copyTag,
-        );
       },
       async createTag(input) {
         if (projectTags.some((t) => t.projectId === input.projectId && t.slug === input.slug)) {
