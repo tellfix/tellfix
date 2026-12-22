@@ -6,6 +6,7 @@ import type { Issue, Project } from "@tellfix/shared";
 
 import { api } from "../lib/api";
 import { ConfirmProvider } from "./ConfirmProvider";
+import { LiveAnnouncerProvider } from "./ui/live-announcer";
 import { VerifyInstallPanel } from "./VerifyInstallPanel";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -228,5 +229,137 @@ describe("VerifyInstallPanel", () => {
     });
     expect(host.querySelector('a[href*="/issues/"]')).toBeNull();
     expect(host.textContent).not.toContain("Sample report created.");
+  });
+
+  it("says nothing about an install verified before, whichever of its sites loads next", async () => {
+    vi.useFakeTimers();
+    try {
+      const ok = (origin: string) => ({
+        allowedOrigins: [],
+        lastOk: { origin, seenAt: "2026-07-01T00:00:00.000Z" },
+        lastBlocked: null,
+      });
+      const getStatus = vi
+        .spyOn(api, "getInstallStatus")
+        .mockResolvedValueOnce(ok("https://www.acmestore.com"))
+        .mockResolvedValue(ok("https://app.acmestore.com"));
+      const host = document.body.appendChild(document.createElement("div"));
+      const root = createRoot(host);
+      roots.push(root);
+      await act(async () => {
+        root.render(
+          <MemoryRouter>
+            <LiveAnnouncerProvider>
+              <VerifyInstallPanel project={makeProject()} pollIntervalMs={5000} />
+            </LiveAnnouncerProvider>
+          </MemoryRouter>,
+        );
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5000);
+      });
+      expect(getStatus).toHaveBeenCalledTimes(2);
+      expect(host.textContent).toContain("Verified on https://app.acmestore.com");
+      expect(host.querySelector('[data-live-announcer="polite"]')?.textContent?.trim()).toBe("");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("announces waiting, verified transition once across polling ticks, added origin, and sample report via polite live regions", async () => {
+    vi.useFakeTimers();
+    try {
+      const project = makeProject();
+      const getStatus = vi
+        .spyOn(api, "getInstallStatus")
+        .mockResolvedValueOnce({ allowedOrigins: [], lastOk: null, lastBlocked: null })
+        .mockResolvedValueOnce({
+          allowedOrigins: project.allowedOrigins,
+          lastOk: { origin: "https://prod.acmestore.com", seenAt: "2026-07-01T00:00:00.000Z" },
+          lastBlocked: null,
+        })
+        .mockResolvedValueOnce({
+          allowedOrigins: project.allowedOrigins,
+          lastOk: { origin: "https://prod.acmestore.com", seenAt: "2026-07-01T00:00:05.000Z" },
+          lastBlocked: null,
+        });
+
+      const host = document.body.appendChild(document.createElement("div"));
+      const root = createRoot(host);
+      roots.push(root);
+
+      await act(async () => {
+        root.render(
+          <MemoryRouter>
+            <LiveAnnouncerProvider>
+              <VerifyInstallPanel project={project} pollIntervalMs={5000} />
+            </LiveAnnouncerProvider>
+          </MemoryRouter>,
+        );
+        await Promise.resolve();
+      });
+
+      const waitingStatus = host.querySelector('div[role="status"]:not([data-live-announcer])');
+      expect(waitingStatus?.getAttribute("aria-live")).toBe("polite");
+      expect(waitingStatus?.textContent).toContain("Waiting for the widget to load");
+
+      // First 5000ms poll transitions from waiting -> verified: announces once.
+      await act(async () => {
+        vi.advanceTimersByTime(5000);
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      const polite = host.querySelector('[data-live-announcer="polite"]');
+      const firstAnnouncement = polite?.textContent;
+      expect(firstAnnouncement?.trim()).toBe("Verified on https://prod.acmestore.com.");
+      // The live timeAgo row itself must not be role="status" so ticks do not re-announce.
+      expect(host.querySelector('div[role="status"]:not([data-live-announcer])')).toBeNull();
+
+      // Second 5000ms poll stays verified with a newer seenAt: must NOT re-announce
+      // (LiveAnnouncerProvider toggles a trailing NBSP on every announce() call).
+      await act(async () => {
+        vi.advanceTimersByTime(5000);
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(getStatus).toHaveBeenCalledTimes(3);
+      expect(polite?.textContent).toBe(firstAnnouncement);
+
+      // Creating a sample report renders a polite role="status" banner.
+      vi.spyOn(api, "createSampleReport").mockResolvedValueOnce({
+        id: "iss-sample-2",
+        projectId: project.id,
+      } as Issue);
+      const sendBtn = [...host.querySelectorAll("button")].find((b) =>
+        b.textContent?.includes("Create sample report"),
+      )!;
+      await act(async () => {
+        sendBtn.focus();
+        sendBtn.click();
+        await Promise.resolve();
+      });
+      const sampleStatus = host.querySelector('div[role="status"]:not([data-live-announcer])');
+      expect(sampleStatus?.getAttribute("aria-live")).toBe("polite");
+      expect(sampleStatus?.textContent).toContain("Sample report created.");
+      expect(document.activeElement).toBe(sendBtn);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("renders added-origin confirmation inside a polite role=status banner", async () => {
+    const project = makeProject({ allowedOrigins: ["https://prod.acmestore.com", "http://localhost:3000"] });
+    vi.spyOn(api, "getInstallStatus").mockResolvedValue({
+      allowedOrigins: project.allowedOrigins,
+      lastOk: null,
+      lastBlocked: { origin: "http://localhost:3000", seenAt: recent(0) },
+    });
+
+    const { host } = await renderPanel(project);
+    const status = host.querySelector('div[role="status"]');
+    expect(status?.getAttribute("aria-live")).toBe("polite");
+    expect(status?.textContent).toContain("Added http://localhost:3000");
   });
 });

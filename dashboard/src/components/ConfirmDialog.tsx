@@ -3,6 +3,7 @@ import { AlertCircle, Trash2 } from "lucide-react";
 
 import type { ConfirmTone } from "./confirm-context";
 import { Button } from "./ui/button";
+import { StatusBanner } from "./ui/status-banner";
 
 const FOCUSABLE =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -144,11 +145,7 @@ export function ConfirmDialog({
             <p id={descId} className="text-xs leading-relaxed wrap-anywhere text-default">
               {description}
             </p>
-            {error && (
-              <p role="alert" className="pt-1 text-xs text-error">
-                {error}
-              </p>
-            )}
+            {error && <StatusBanner className="pt-1 text-xs">{error}</StatusBanner>}
           </div>
         </div>
         <div className="mt-5 flex items-center justify-end gap-2">

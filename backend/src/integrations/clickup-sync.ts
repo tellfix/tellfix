@@ -10,11 +10,17 @@ import {
 import type { ClickupDestinationConfig, IssueStatus } from "@tellfix/shared";
 
 import type { Deps } from "../deps.ts";
-import { UnreadableCredentialsError } from "../store/credentials.ts";
-import type { ConnectionRecord } from "../store/types.ts";
 import { apiUrlOf, clickupCatalogFor } from "./clickup.ts";
-import { isDone, pullStatus, type SentItem, type StatusSync, type SyncTarget } from "./status-sync.ts";
-import { openToken, reportUnreadableToken } from "./tokens.ts";
+import {
+  handleReadFailure,
+  isDone,
+  openSyncCredentials,
+  pullStatus,
+  type SentItem,
+  type StatusSync,
+  type SyncTarget,
+} from "./status-sync.ts";
+import { markConnectionRejected, openToken } from "./tokens.ts";
 import type { IssueStatusMove } from "./webhook-events.ts";
 
 // Two-way status sync with ClickUp, on the rules in status-sync.ts. A task
@@ -38,25 +44,9 @@ async function opened(deps: Deps, target: SyncTarget, { externalUrl }: SentItem)
   if (!settings || destination.provider !== "clickup" || connection.status === "needs_reauth") return null;
   const taskId = externalUrl === null ? null : parseClickupTaskUrl(externalUrl);
   if (taskId === null) return null;
-  let token: string;
-  try {
-    token = await openToken(settings.encryptionKey, connection);
-  } catch (err) {
-    if (!(err instanceof UnreadableCredentialsError)) throw err;
-    reportUnreadableToken(connection, err);
-    return null;
-  }
+  const token = await openSyncCredentials(deps, connection, () => openToken(settings.encryptionKey, connection));
+  if (token === null) return null;
   return { ref: { taskId, token, apiUrl: apiUrlOf(settings) }, config: destination.config };
-}
-
-/** A 401: the token was revoked. Marks the connection, unless it has been
- *  given a new token since. */
-async function rejected(deps: Deps, conn: ConnectionRecord): Promise<void> {
-  try {
-    await deps.store.integrations?.setConnectionStatus(conn.id, "needs_reauth", { credentials: conn.credentials });
-  } catch (err) {
-    console.error(`[integrations] could not mark connection ${conn.id} as needing a new token:`, err);
-  }
 }
 
 /** The status a task moves to so it is done (or not). */
@@ -83,7 +73,7 @@ export const clickupSync: StatusSync = {
     return async (status: IssueStatus) => {
       const now = await getClickupTask(o.ref);
       if (!now.ok) {
-        if (now.status === 401) await rejected(deps, target.connection);
+        if (now.status === 401) await markConnectionRejected(deps.store.integrations, target.connection);
         return { ok: false, error: now.error };
       }
       const done = isDone(status);
@@ -92,12 +82,13 @@ export const clickupSync: StatusSync = {
       try {
         next = await statusFor(deps, o, now.task, done);
       } catch (err) {
-        if (err instanceof ClickupApiError && err.status === 401) await rejected(deps, target.connection);
+        if (err instanceof ClickupApiError && err.status === 401)
+          await markConnectionRejected(deps.store.integrations, target.connection);
         return { ok: false, error: err instanceof Error ? err.message : String(err) };
       }
       if (next === null) return { ok: false, error: `task ${o.ref.taskId}'s list has no status to move it to` };
       const moved = await setClickupTaskStatus(o.ref, next);
-      if (!moved.ok && moved.status === 401) await rejected(deps, target.connection);
+      if (!moved.ok && moved.status === 401) await markConnectionRejected(deps.store.integrations, target.connection);
       return moved.ok ? { ok: true } : { ok: false, error: moved.error };
     };
   },
@@ -107,12 +98,10 @@ export const clickupSync: StatusSync = {
     const now = await getClickupTask(o.ref);
     if (now.ok) return { done: now.task.done };
     // Sending the event again won't bring back a token or a deleted task.
-    if (now.status === 401) {
-      await rejected(deps, target.connection);
-      return null;
-    }
-    if (now.status === 404) return null;
-    throw new Error(`could not read task ${o.ref.taskId}: ${now.error}`);
+    return handleReadFailure(deps, target.connection, now, {
+      permanent: "404",
+      toError: () => new Error(`could not read task ${o.ref.taskId}: ${now.error}`),
+    });
   },
 };
 
