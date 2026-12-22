@@ -99,6 +99,24 @@ export const appRoutes: RouteObject[] = [
         HydrateFallback: PageLoading,
         lazy: () => pages.Install().then((m) => ({ Component: m.InstallAndroid })),
       },
+      {
+        path: "/install/react-native",
+        handle: title("Install Tellfix for React Native"),
+        HydrateFallback: PageLoading,
+        lazy: () => pages.Install().then((m) => ({ Component: m.InstallReactNative })),
+      },
+      {
+        path: "/install/expo",
+        handle: title("Install Tellfix for Expo"),
+        HydrateFallback: PageLoading,
+        lazy: () => pages.Install().then((m) => ({ Component: m.InstallExpo })),
+      },
+      {
+        path: "/install/flutter",
+        handle: title("Install Tellfix for Flutter"),
+        HydrateFallback: PageLoading,
+        lazy: () => pages.Install().then((m) => ({ Component: m.InstallFlutter })),
+      },
       // A guest's view of one shared report: no session, so outside ProtectedRoute.
       {
         path: "/share/:token",

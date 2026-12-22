@@ -1115,11 +1115,14 @@ export function createPostgresStore(db: DB): FullStore {
           }
         });
       },
-      async listComments(issueId) {
+      async listComments(issueId, opts) {
+        const where = opts?.visibility
+          ? and(eq(issueComments.issueId, issueId), eq(issueComments.visibility, opts.visibility))
+          : eq(issueComments.issueId, issueId);
         const rows = await db
           .select()
           .from(issueComments)
-          .where(eq(issueComments.issueId, issueId))
+          .where(where)
           .orderBy(asc(issueComments.createdAt), asc(issueComments.id));
         if (rows.length === 0) return [];
         const mentions = await db
@@ -1148,8 +1151,18 @@ export function createPostgresStore(db: DB): FullStore {
           .where(eq(commentMentions.commentId, id));
         return { ...row, mentionedUserIds: mentions.map((m) => m.mentionedUserId) };
       },
-      async createComment({ issueId, authorId, parentCommentId, body, mentionedUserIds }) {
+      async createComment({
+        issueId,
+        authorId,
+        guestName = null,
+        guestEmail = null,
+        parentCommentId,
+        visibility = "internal",
+        body,
+        mentionedUserIds,
+      }) {
         return db.transaction(async (tx) => {
+          let effectiveVisibility = visibility;
           if (parentCommentId !== null) {
             const [parent] = await tx
               .select()
@@ -1162,11 +1175,22 @@ export function createPostgresStore(db: DB): FullStore {
             if (parent.parentCommentId !== null) {
               throw new Error("Replies cannot be nested more than one level");
             }
+            effectiveVisibility = parent.visibility;
           }
           const now = new Date();
           const [row] = await tx
             .insert(issueComments)
-            .values({ issueId, authorId, parentCommentId, body, createdAt: now, updatedAt: now })
+            .values({
+              issueId,
+              authorId,
+              guestName,
+              guestEmail,
+              parentCommentId,
+              visibility: effectiveVisibility,
+              body,
+              createdAt: now,
+              updatedAt: now,
+            })
             .returning();
           if (!row) throw new Error("comment insert returned no row");
           const uniqueMentions = [...new Set(mentionedUserIds)];
@@ -2055,7 +2079,7 @@ export function createPostgresStore(db: DB): FullStore {
             .where(and(eq(issueShares.issueId, input.issueId), isNull(issueShares.revokedAt)));
           const [row] = await tx
             .insert(issueShares)
-            .values({ ...input, createdAt: now })
+            .values({ ...input, allowGuestComments: input.allowGuestComments ?? false, createdAt: now })
             .returning();
           if (!row) throw new Error("issue share insert returned no row");
           return row;
@@ -2172,8 +2196,9 @@ export function createPostgresStore(db: DB): FullStore {
         };
       },
       async updateForIssue(issueId, patch) {
-        const set: { includeReporter?: boolean; expiresAt?: Date | null } = {};
+        const set: { includeReporter?: boolean; allowGuestComments?: boolean; expiresAt?: Date | null } = {};
         if (patch.includeReporter !== undefined) set.includeReporter = patch.includeReporter;
+        if (patch.allowGuestComments !== undefined) set.allowGuestComments = patch.allowGuestComments;
         if (patch.expiresAt !== undefined) set.expiresAt = patch.expiresAt;
         if (Object.keys(set).length === 0) {
           const [row] = await db
