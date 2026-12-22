@@ -81,38 +81,21 @@ function shown(el: Element): boolean {
   return el.checkVisibility?.({ visibilityProperty: true, opacityProperty: true }) ?? true;
 }
 
-/** Most viewport points sampled inside a drawn box so lookup stays O(1) in DOM size. */
-const MAX_GRID_SAMPLES = 64;
-/** Target spacing between sample points on small boxes so inline controls are hit. */
-const MIN_GRID_STEP = 16;
-
-/** Adaptive grid dimensions covering `width × height` with at most `MAX_GRID_SAMPLES` points. */
-function gridDimensions(width: number, height: number): [cols: number, rows: number] {
-  const rawCols = Math.max(1, Math.ceil(width / MIN_GRID_STEP));
-  const rawRows = Math.max(1, Math.ceil(height / MIN_GRID_STEP));
-  if (rawCols * rawRows <= MAX_GRID_SAMPLES) return [rawCols, rawRows];
-  const scale = Math.sqrt(MAX_GRID_SAMPLES / (rawCols * rawRows));
-  const cols = Math.max(1, Math.min(rawCols, MAX_GRID_SAMPLES, Math.floor(rawCols * scale)));
-  const rows = Math.max(1, Math.min(rawRows, Math.floor(MAX_GRID_SAMPLES / cols)));
-  return [cols, rows];
-}
-
 /** Whether `el` is what the user sees where it sits: the point at its centre
  *  lands on it or on something inside it, not on a layer drawn over it (a
  *  fixed header, a modal) or on what shows where a box clipping it (a
  *  collapsed panel, a scroller, an off-screen skip link) cuts it off. Its
  *  rectangle alone says neither. */
-function onTop(el: Element, r: Rect, exclude?: HTMLElement): boolean {
+function onTop(el: Element, exclude?: HTMLElement): boolean {
+  const r = rectOf(el);
   const hit = elementAt(r.x + r.width / 2, r.y + r.height / 2, exclude);
   return hit !== null && (hit === el || el.contains(hit));
 }
 
-/** The deepest element that contains every one of `els`. */
-function commonAncestor(els: Element[]): Element | null {
-  let common: Element | null = els[0] ?? null;
-  for (const el of els.slice(1)) {
-    while (common && !common.contains(el)) common = common.parentElement;
-  }
+/** The deepest element that contains both `a` and `b`. */
+function commonAncestor(a: Element, b: Element): Element | null {
+  let common: Element | null = a;
+  while (common && !common.contains(b)) common = common.parentElement;
   return common;
 }
 
@@ -132,74 +115,44 @@ function commonAncestor(els: Element[]): Element | null {
  * usually has its middle a few pixels off the link's glyphs, on whatever
  * holds it - on a sparse page, `<body>`. `exclude` (the UI's own host
  * element) is never an answer.
+ *
+ * Every element outside the answer so far is looked at, however small: hit
+ * testing a grid of points instead misses what falls between them.
  */
 export function elementIn(box: Rect, exclude?: HTMLElement): Element | null {
-  const top = document.body;
-  const root = document.documentElement;
-  const seen = new Set<Element>();
-  const rects = new Map<Element, Rect>();
-  const enclosed: Element[] = [];
-
-  const cachedRect = (el: Element): Rect => {
-    let r = rects.get(el);
-    if (!r) {
-      r = rectOf(el);
-      rects.set(el, r);
-    }
-    return r;
+  const root = document.body ?? document.documentElement;
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT, {
+    acceptNode: (node) => (node === exclude ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+  });
+  /** The first element after `el` and everything inside it. */
+  const after = (el: Element): Node | null => {
+    walker.currentNode = el;
+    let next = walker.nextSibling();
+    while (!next && walker.parentNode()) next = walker.nextSibling();
+    return next;
   };
-
-  // When elementsFromPoint is unavailable, hide `exclude` once around the
-  // entire pass rather than toggling visibility per sample point.
-  const hideExclude = Boolean(exclude && typeof document.elementsFromPoint !== "function");
-  const prevVisibility = hideExclude && exclude ? exclude.style.visibility : "";
-  if (hideExclude && exclude) exclude.style.visibility = "hidden";
-  const probeExclude = hideExclude ? undefined : exclude;
-
-  const inspectAncestors = (hit: Element | null) => {
-    for (let cur = hit; cur && cur !== top && cur !== root; cur = cur.parentElement) {
-      if (seen.has(cur)) break;
-      seen.add(cur);
-      if (exclude?.contains(cur)) continue;
-      const r = cachedRect(cur);
-      if (insideShare(r, box) >= ENCLOSED && shown(cur) && onTop(cur, r, probeExclude)) {
-        enclosed.push(cur);
-      }
+  let common: Element | null = null;
+  let node = walker.nextNode();
+  while (node) {
+    const el = node as Element;
+    if (insideShare(rectOf(el), box) >= ENCLOSED && shown(el) && onTop(el, exclude)) {
+      common = common ? commonAncestor(common, el) : el;
+      // Nothing inside the answer so far can change it, and nothing at all
+      // can once it is the root.
+      if (!common || common === root) return common;
+      node = after(common);
+    } else {
+      node = walker.nextNode();
     }
-  };
-
-  try {
-    const vw = typeof window !== "undefined" && window.innerWidth > 0 ? window.innerWidth : Infinity;
-    const vh = typeof window !== "undefined" && window.innerHeight > 0 ? window.innerHeight : Infinity;
-    const x0 = Math.max(0, box.x);
-    const y0 = Math.max(0, box.y);
-    const x1 = Math.min(box.x + box.width, vw);
-    const y1 = Math.min(box.y + box.height, vh);
-
-    if (x1 > x0 && y1 > y0) {
-      const w = x1 - x0;
-      const h = y1 - y0;
-      const [cols, rows] = gridDimensions(w, h);
-      for (let row = 0; row < rows; row++) {
-        const py = y0 + ((row + 0.5) * h) / rows;
-        for (let col = 0; col < cols; col++) {
-          const px = x0 + ((col + 0.5) * w) / cols;
-          inspectAncestors(elementAt(px, py, probeExclude));
-        }
-      }
-    }
-
-    if (enclosed.length > 0) return commonAncestor(enclosed);
-
-    let el = elementAt(box.x + box.width / 2, box.y + box.height / 2, probeExclude);
-    if (el && exclude?.contains(el)) return null;
-    while (el && el !== top && el !== root && !covers(cachedRect(el), box)) {
-      el = el.parentElement;
-    }
-    return el && exclude?.contains(el) ? null : el;
-  } finally {
-    if (hideExclude && exclude) exclude.style.visibility = prevVisibility;
   }
+  if (common) return common;
+
+  let el = elementAt(box.x + box.width / 2, box.y + box.height / 2, exclude);
+  const top = document.body;
+  while (el && el !== top && el !== document.documentElement && !covers(rectOf(el), box)) {
+    el = el.parentElement;
+  }
+  return el;
 }
 
 /** Best-effort CSS path to an element (id wins; else tag + :nth-of-type, depth ≤ 5). */
