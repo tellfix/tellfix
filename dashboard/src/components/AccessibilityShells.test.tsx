@@ -116,7 +116,7 @@ describe("accessibility shells and primitives", () => {
   it("renders SkipLink first, labeled navs, and focusable main in ProjectLayout", () => {
     setCachedProjects([PROJECT]);
     const host = mount(
-      <ModulesContext.Provider value={TEST_MODULES}>
+      <ModulesContext value={TEST_MODULES}>
         <TooltipProvider>
           <MemoryRouter initialEntries={["/projects/p1"]}>
             <Routes>
@@ -126,7 +126,7 @@ describe("accessibility shells and primitives", () => {
             </Routes>
           </MemoryRouter>
         </TooltipProvider>
-      </ModulesContext.Provider>,
+      </ModulesContext>,
     );
 
     const focusables = [...host.querySelectorAll<HTMLElement>("a[href], button:not([disabled])")];
@@ -146,7 +146,7 @@ describe("accessibility shells and primitives", () => {
   it("renders a main landmark in ProjectLayout not-found state", () => {
     setCachedProjects([PROJECT]);
     const host = mount(
-      <ModulesContext.Provider value={TEST_MODULES}>
+      <ModulesContext value={TEST_MODULES}>
         <TooltipProvider>
           <MemoryRouter initialEntries={["/projects/missing"]}>
             <Routes>
@@ -154,7 +154,7 @@ describe("accessibility shells and primitives", () => {
             </Routes>
           </MemoryRouter>
         </TooltipProvider>
-      </ModulesContext.Provider>,
+      </ModulesContext>,
     );
 
     const mains = host.querySelectorAll("main#main-content");

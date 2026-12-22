@@ -6,6 +6,7 @@ import { resolveDeps } from "../src/deps.ts";
 import { fromEnv } from "../src/from-env.ts";
 import { deliverIssue } from "../src/integrations/dispatch.ts";
 import { retryDueDeliveries } from "../src/integrations/retry.ts";
+import { runDailyJobs } from "../src/jobs.ts";
 import { getStore } from "../src/store/index.ts";
 import { newWebhookKey } from "../src/integrations/asana.ts";
 import { newWebhookKey as newBasecampWebhookKey } from "../src/integrations/basecamp.ts";
@@ -1144,7 +1145,7 @@ describe("status change events", () => {
     });
   });
 
-  it("sends issue.status_changed when Teamwork two-way sync moves the report", async () => {
+  it.each(["webhook", "daily check"])("Teamwork %s sends issue.status_changed", async (source) => {
     const tw = fakeTeamwork();
     const s = await setup();
     const conn = await makeTeamworkConnection(s.me.id);
@@ -1164,8 +1165,12 @@ describe("status change events", () => {
     const task = tw.tasks.get(delivery!.externalId!)!;
     task.status = "completed";
     const completed = [...tw.hooks.values()].find((h) => h.event === "TASK.COMPLETED")!;
-    const res = await sendTeamworkEvent(completed, task, undefined, app);
-    expect(res.status).toBe(200);
+    if (source === "webhook") {
+      const res = await sendTeamworkEvent(completed, task, undefined, app);
+      expect(res.status).toBe(200);
+    } else {
+      await runDailyJobs(deps);
+    }
     await vi.waitFor(() => expect(received).toHaveLength(1));
 
     expect(received[0]!.body).toMatchObject({

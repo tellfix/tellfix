@@ -12,6 +12,9 @@ export interface PopupControllerDeps {
   send: <T>(message: PopupMessage) => Promise<T>;
   openTab: (url: string) => Promise<unknown>;
   close: () => void;
+  /** Asks for access to the Tellfix server before a sign-in, where the
+   *  browser doesn't give it on install (Safari). False when refused. */
+  requestAccess?: () => Promise<boolean>;
   /** Delay before closing the popup after opening a widget, so status text can
    *  render first. */
   closeDelayMs?: number;
@@ -24,6 +27,7 @@ export function createPopupController({
   send,
   openTab,
   close,
+  requestAccess,
   closeDelayMs = 150,
   pollIntervalMs = 1500,
 }: PopupControllerDeps) {
@@ -51,7 +55,12 @@ export function createPopupController({
       signIn: () =>
         void run(
           "sign-in",
-          () => send({ type: "sign-in" }),
+          async () => {
+            // First, with nothing awaited before it: the browser only asks in a click.
+            if (requestAccess && !(await requestAccess()))
+              throw new Error(`Allow Tellfix to reach ${new URL(current.dashboardUrl).host}, then sign in again.`);
+            return send({ type: "sign-in" });
+          },
           () => "Sign-in started",
         ),
       cancelSignIn: () =>
