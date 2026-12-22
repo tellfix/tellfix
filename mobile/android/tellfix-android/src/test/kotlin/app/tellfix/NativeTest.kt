@@ -35,6 +35,23 @@ class NativeTest {
         Timber.uprootAll()
     }
 
+    @Test fun runtimeStartedAfterResumeAttachesOnlyOnce() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = controller.get()
+        Tellfix.start(app, "late", TellfixOptions(trigger = Trigger.BUTTON))
+        Tellfix.attach(activity)
+        Tellfix.attach(activity)
+        fun buttons() = (activity.window.decorView as android.view.ViewGroup).childCount
+        val attached = buttons()
+        controller.pause()
+        assertEquals(attached - 1, buttons())
+        controller.resume()
+        assertEquals(attached, buttons())
+        Tellfix.stop()
+        assertEquals(attached - 1, buttons())
+        assertFalse(Tellfix.isEnabled)
+    }
+
     @Test fun preferenceScopedToProjectAndTrustedUri() {
         fun start(key: String) = Tellfix.start(app, key, TellfixOptions(optIn = true))
         start("a")

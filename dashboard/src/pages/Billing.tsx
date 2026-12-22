@@ -10,6 +10,7 @@ import { Eyebrow } from "../components/Eyebrow";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { Loading } from "../components/ui/loading";
+import { RadioGroup, RadioGroupItem } from "../components/ui/radio-group";
 import { track } from "../lib/analytics";
 import { api, isAuthRedirect } from "../lib/api";
 import {
@@ -46,7 +47,6 @@ import {
   tierForProjects,
   type PlanOption,
 } from "../lib/plans";
-import { cn } from "../lib/utils";
 
 const PERIODS: { value: BillingPeriod; label: string }[] = [
   { value: "monthly", label: "Monthly" },
@@ -575,39 +575,22 @@ export function Billing() {
           </div>
 
           <div className="mt-8 flex flex-col items-center gap-3">
-            <div
-              role="radiogroup"
+            <RadioGroup
               aria-label="Billing period"
-              className="inline-flex rounded-lg border border-interactive p-1"
+              value={period}
+              onValueChange={(next) => dispatch({ type: "period", period: next })}
+              className="rounded-lg border border-interactive p-1"
             >
-              {PERIODS.map((p, i) => (
-                <button
+              {PERIODS.map((p) => (
+                <RadioGroupItem
                   key={p.value}
-                  role="radio"
-                  aria-checked={period === p.value}
-                  // Roving tabindex + arrow keys: a radio group is one tab stop.
-                  tabIndex={period === p.value ? 0 : -1}
-                  onKeyDown={(e) => {
-                    if (!["ArrowRight", "ArrowDown", "ArrowLeft", "ArrowUp"].includes(e.key)) return;
-                    e.preventDefault();
-                    const delta = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : -1;
-                    const idx = (i + delta + PERIODS.length) % PERIODS.length;
-                    const next = PERIODS[idx];
-                    if (!next) return;
-                    dispatch({ type: "period", period: next.value });
-                    const radios = e.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="radio"]');
-                    radios?.[idx]?.focus();
-                  }}
-                  onClick={() => dispatch({ type: "period", period: p.value })}
-                  className={cn(
-                    "rounded-md px-5 py-1.5 text-sm",
-                    period === p.value ? "bg-brand text-on-brand" : "text-muted hover:text-emphasis",
-                  )}
+                  value={p.value}
+                  className="rounded-md px-5 py-1.5 text-sm text-muted hover:text-emphasis data-[state=checked]:bg-brand data-[state=checked]:text-on-brand data-[state=checked]:hover:text-on-brand"
                 >
                   {p.label}
-                </button>
+                </RadioGroupItem>
               ))}
-            </div>
+            </RadioGroup>
           </div>
 
           <div className="mt-8 grid gap-5 md:grid-cols-3">

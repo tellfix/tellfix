@@ -5,6 +5,7 @@ import type { EmailCaptureMode, Project } from "@tellfix/shared";
 import { api, isAuthRedirect } from "../lib/api";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
+import { RadioGroup, RadioGroupItem } from "./ui/radio-group";
 
 const MAX_TEAM_ALERT_EMAILS = 20;
 /** The backend's limit (RESOLUTION_MESSAGE_MAX). */
@@ -115,32 +116,25 @@ export function NotificationsEditor({
           <p className="text-sm font-bold text-emphasis">Widget reporter email</p>
           <p className="mt-1 text-xs text-muted">Ask unauthenticated visitors for their email before sending.</p>
         </div>
-        <div
-          role="radiogroup"
+        <RadioGroup
           aria-label="Widget reporter email"
-          className="inline-flex shrink-0 items-center self-start rounded-lg border border-interactive bg-background p-1 sm:self-auto"
+          value={project.emailCapture}
+          disabled={!admin}
+          busy={saving}
+          manual
+          onValueChange={(emailCapture) => void patch({ emailCapture })}
+          className="shrink-0 self-start rounded-lg border border-interactive bg-background p-1 sm:self-auto"
         >
-          {CAPTURE_OPTIONS.map((option) => {
-            const active = project.emailCapture === option.value;
-            return (
-              <button
-                key={option.value}
-                type="button"
-                role="radio"
-                aria-checked={active}
-                disabled={!admin || saving}
-                onClick={() => {
-                  if (!active) void patch({ emailCapture: option.value });
-                }}
-                className={`rounded-md px-3 py-1 text-xs focus-ring disabled:opacity-50 ${
-                  active ? "bg-brand font-bold text-on-brand" : "text-muted hover:text-emphasis"
-                }`}
-              >
-                {option.label}
-              </button>
-            );
-          })}
-        </div>
+          {CAPTURE_OPTIONS.map((option) => (
+            <RadioGroupItem
+              key={option.value}
+              value={option.value}
+              className="rounded-md px-3 py-1 text-xs text-muted hover:text-emphasis data-[state=checked]:bg-brand data-[state=checked]:font-bold data-[state=checked]:text-on-brand data-[state=checked]:hover:text-on-brand"
+            >
+              {option.label}
+            </RadioGroupItem>
+          ))}
+        </RadioGroup>
       </div>
 
       <ToggleRow

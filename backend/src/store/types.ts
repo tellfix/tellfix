@@ -3,6 +3,7 @@ import type {
   ApiTokenKind,
   BillingPeriod,
   CapturedMetadata,
+  CommentVisibility,
   ConnectionAuth,
   ConnectionStatus,
   CrashSummary,
@@ -1249,6 +1250,7 @@ export interface IssueShareRecord {
   issueId: string;
   tokenHash: string;
   includeReporter: boolean;
+  allowGuestComments: boolean;
   /** Who made it; null once their Account is gone. */
   createdBy: string | null;
   createdAt: Date;
@@ -1258,7 +1260,25 @@ export interface IssueShareRecord {
   revokedAt: Date | null;
 }
 
-type NewIssueShare = Pick<IssueShareRecord, "issueId" | "tokenHash" | "includeReporter" | "createdBy" | "expiresAt">;
+type NewIssueShare = Pick<IssueShareRecord, "issueId" | "tokenHash" | "includeReporter" | "createdBy" | "expiresAt"> & {
+  allowGuestComments?: boolean;
+};
+
+/** One Team Owner's billing state as read alongside a guest share lookup. */
+export interface ResolvedShareOwner {
+  userId: string;
+  email: string;
+  subscription: SubscriptionRecord | null;
+  trial: TrialRecord | null;
+}
+
+/** Everything needed to serve or deny a guest share request in one round-trip. */
+export interface ResolvedIssueShare {
+  share: IssueShareRecord;
+  issue: IssueRecord;
+  project: ProjectRecord;
+  owners: ResolvedShareOwner[];
+}
 
 /** Per-report guest share links. Whether a link still works is decided beside
  *  the stores (`lib/shares.ts`): a store only keeps the rows. Deleting an
@@ -1271,11 +1291,16 @@ interface ShareStore {
   getForIssue(issueId: string): Promise<IssueShareRecord | null>;
   /** The share with this token hash, revoked or expired or not. */
   findByTokenHash(tokenHash: string): Promise<IssueShareRecord | null>;
-  /** Updates `includeReporter` and/or `expiresAt` on the active (unrevoked)
-   *  share for `issueId`. Null when there is no active share. */
+  /** Resolves a share by token hash together with its issue, project, and Team
+   *  Owners' billing rows in one round-trip. Null when no share, issue, or
+   *  project exists. Optional so custom stores can omit it and fall back to
+   *  separate reads. */
+  resolveByTokenHash?(tokenHash: string): Promise<ResolvedIssueShare | null>;
+  /** Updates `includeReporter`, `allowGuestComments`, and/or `expiresAt` on
+   *  the active (unrevoked) share for `issueId`. Null when there is no active share. */
   updateForIssue(
     issueId: string,
-    patch: { includeReporter?: boolean; expiresAt?: Date | null },
+    patch: { includeReporter?: boolean; allowGuestComments?: boolean; expiresAt?: Date | null },
   ): Promise<IssueShareRecord | null>;
   /** Marks the active share for `issueId` revoked at `at`. Null when there is
    *  no active share. */
@@ -1292,12 +1317,15 @@ export interface ProjectTagRecord {
   createdAt: Date;
 }
 
-/** One internal discussion comment on an issue (root or 1-level reply). */
+/** One discussion comment on an issue (root or 1-level reply). */
 export interface IssueCommentRecord {
   id: string;
   issueId: string;
   authorId: string | null;
+  guestName: string | null;
+  guestEmail: string | null;
   parentCommentId: string | null;
+  visibility: CommentVisibility;
   body: string;
   mentionedUserIds: string[];
   resolvedAt: Date | null;
@@ -1337,15 +1365,18 @@ interface CollaborationStore {
     actorId: string | null,
   ): Promise<void>;
 
-  /** Oldest first, with each comment's mentionedUserIds. */
-  listComments(issueId: string): Promise<IssueCommentRecord[]>;
+  /** Oldest first, with each comment's mentionedUserIds. Optionally filtered by visibility at the query layer. */
+  listComments(issueId: string, opts?: { visibility?: CommentVisibility }): Promise<IssueCommentRecord[]>;
   getComment(id: string): Promise<IssueCommentRecord | null>;
   /** Creates a root comment or 1-level reply. Throws if `parentCommentId` does
-   *  not reference a root comment on the same issue. */
+   *  not reference a root comment on the same issue. Replies inherit the parent's visibility. */
   createComment(input: {
     issueId: string;
     authorId: string | null;
+    guestName?: string | null;
+    guestEmail?: string | null;
     parentCommentId: string | null;
+    visibility?: CommentVisibility;
     body: string;
     mentionedUserIds: readonly string[];
   }): Promise<IssueCommentRecord>;

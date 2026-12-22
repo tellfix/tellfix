@@ -434,8 +434,13 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
           actorId,
         });
       },
-      async listComments(issueId) {
-        return (await convex.query(api.collaboration.listComments, { issueId })).map(toIssueComment);
+      async listComments(issueId, opts) {
+        return (
+          await convex.query(api.collaboration.listComments, {
+            issueId,
+            ...(opts?.visibility && { visibility: opts.visibility }),
+          })
+        ).map(toIssueComment);
       },
       async getComment(id) {
         return maybe(await convex.query(api.collaboration.getComment, { id }), toIssueComment);
@@ -443,7 +448,13 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       async createComment(input) {
         return toIssueComment(
           await convex.mutation(api.collaboration.createComment, {
-            ...input,
+            issueId: input.issueId,
+            authorId: input.authorId,
+            guestName: input.guestName ?? null,
+            guestEmail: input.guestEmail ?? null,
+            parentCommentId: input.parentCommentId,
+            visibility: input.visibility ?? "internal",
+            body: input.body,
             mentionedUserIds: [...input.mentionedUserIds],
           }),
         );
@@ -802,7 +813,12 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
     shares: {
       async create({ expiresAt, ...input }, now) {
         return toIssueShare(
-          await convex.mutation(api.shares.create, { ...input, expiresAt: millis(expiresAt), now: now.getTime() }),
+          await convex.mutation(api.shares.create, {
+            ...input,
+            allowGuestComments: input.allowGuestComments ?? false,
+            expiresAt: millis(expiresAt),
+            now: now.getTime(),
+          }),
         );
       },
       async getForIssue(issueId) {
@@ -811,12 +827,28 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       async findByTokenHash(tokenHash) {
         return maybe(await convex.query(api.shares.findByTokenHash, { tokenHash }), toIssueShare);
       },
+      async resolveByTokenHash(tokenHash) {
+        const row = await convex.query(api.shares.resolveByTokenHash, { tokenHash });
+        if (!row) return null;
+        return {
+          share: toIssueShare(row.share),
+          issue: toIssue(row.issue),
+          project: toProject(row.project),
+          owners: row.owners.map((owner) => ({
+            userId: owner.userId,
+            email: owner.email,
+            subscription: maybe(owner.subscription, toSubscription),
+            trial: maybe(owner.trial, toTrial),
+          })),
+        };
+      },
       async updateForIssue(issueId, patch) {
         const hasExpiresAt = patch.expiresAt !== undefined;
         return maybe(
           await convex.mutation(api.shares.updateForIssue, {
             issueId,
             ...(patch.includeReporter !== undefined && { includeReporter: patch.includeReporter }),
+            ...(patch.allowGuestComments !== undefined && { allowGuestComments: patch.allowGuestComments }),
             hasExpiresAt,
             expiresAt: hasExpiresAt ? millis(patch.expiresAt ?? null) : null,
           }),
@@ -1082,10 +1114,20 @@ function toProjectTag(row: Stamped<ProjectTagRecord, "createdAt">): ProjectTagRe
 }
 
 function toIssueComment(
-  row: Stamped<IssueCommentRecord, "createdAt" | "updatedAt" | "resolvedAt">,
+  row: Stamped<
+    Omit<IssueCommentRecord, "visibility" | "guestName" | "guestEmail">,
+    "createdAt" | "updatedAt" | "resolvedAt"
+  > & {
+    visibility?: IssueCommentRecord["visibility"];
+    guestName?: string | null;
+    guestEmail?: string | null;
+  },
 ): IssueCommentRecord {
   return {
     ...row,
+    visibility: row.visibility ?? "internal",
+    guestName: row.guestName ?? null,
+    guestEmail: row.guestEmail ?? null,
     createdAt: new Date(row.createdAt),
     updatedAt: new Date(row.updatedAt),
     resolvedAt: row.resolvedAt == null ? null : new Date(row.resolvedAt),
@@ -1200,9 +1242,14 @@ function toReviewLink(
   };
 }
 
-function toIssueShare(row: Stamped<IssueShareRecord, "createdAt" | "expiresAt" | "revokedAt">): IssueShareRecord {
+function toIssueShare(
+  row: Stamped<Omit<IssueShareRecord, "allowGuestComments">, "createdAt" | "expiresAt" | "revokedAt"> & {
+    allowGuestComments?: boolean;
+  },
+): IssueShareRecord {
   return {
     ...row,
+    allowGuestComments: row.allowGuestComments ?? false,
     createdAt: new Date(row.createdAt),
     expiresAt: date(row.expiresAt),
     revokedAt: date(row.revokedAt),

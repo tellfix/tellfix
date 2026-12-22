@@ -30,9 +30,28 @@ screenshot of the visible tab.
 - If the page already has a Tellfix widget (`window.Tellfix`), the button opens
   that one instead.
 
-Permissions: `activeTab`, `scripting`, `storage`, and the Tellfix API's origin
-(`https://app.tellfix.app/*`). No `<all_urls>`, and no code from the network:
-everything the extension runs is in its package.
+- "Auto-capture logs on this site" in the popup, off until someone switches it
+  on, keeps a site's errors, warnings and requests from before the click.
+  The background registers `early-collector.js` (`src/early-collector.ts`) for
+  that site alone, and starts it in the site's open tabs. The log stays in the
+  page's memory, the last 50 lines and 50 requests with secrets taken out of
+  their addresses, and goes nowhere until a report is sent. Switching it off,
+  or signing out, stops it in the open tabs, drops what it kept and gives back
+  the access to the site. Only Chrome can offer it on an address with a port
+  (`http://localhost:3000`): Firefox and Safari can't match one.
+- Shortcuts (`commands` in `src/manifest.ts`): Alt+Shift+B opens the widget,
+  Alt+Shift+S takes a screenshot and Alt+Shift+R starts a recording. A `!` on
+  the toolbar button means one couldn't; the popup says why.
+
+Permissions, on install: `activeTab`, `scripting`, `storage`, and the Tellfix
+API's origin (`https://app.tellfix.app/*`), so the extension reaches a page only
+once its button is clicked or a shortcut pressed there. No `<all_urls>`.
+
+Optional: `https://*/*` and `http://*/*` (`optional_host_permissions`). They are
+never asked for whole. Switching "Auto-capture logs" on asks for that one site,
+where the extension then runs a script as each page loads, before any click.
+
+No code comes from the network: everything the extension runs is in its package.
 
 ## Build
 
