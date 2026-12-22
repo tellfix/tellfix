@@ -8,11 +8,19 @@ import {
 import type { IssueStatus } from "@tellfix/shared";
 
 import type { Deps } from "../deps.ts";
-import { UnreadableCredentialsError, type SealedCredentials } from "../store/credentials.ts";
-import type { ConnectionRecord } from "../store/types.ts";
+import type { SealedCredentials } from "../store/credentials.ts";
 import { apiUrlOf, basecampAccess, isBasecampId } from "./basecamp.ts";
-import { isDone, pullStatus, type SentItem, type StatusSync, type SyncTarget } from "./status-sync.ts";
-import { reportUnreadableToken } from "./tokens.ts";
+import {
+  handleReadFailure,
+  isDone,
+  openForSetter,
+  openSyncCredentials,
+  pullStatus,
+  type SentItem,
+  type StatusSync,
+  type SyncTarget,
+} from "./status-sync.ts";
+import { markConnectionRejected } from "./tokens.ts";
 import type { IssueStatusMove } from "./webhook-events.ts";
 
 // Two-way status sync with Basecamp, on the rules in status-sync.ts. A
@@ -42,56 +50,31 @@ async function opened(deps: Deps, target: SyncTarget, { externalId, externalUrl 
   const todoId = externalId && isBasecampId(externalId) ? externalId : linked?.todoId;
   if (!todoId) return null;
   const accountId = linked?.accountId ?? destination.config.account.id;
-  try {
-    const access = await basecampAccess(settings, integrations, deps.options.publicUrl, connection);
-    return {
-      ref: { accountId, todoId, token: access.token, apiUrl: apiUrlOf(settings) },
-      credentials: access.credentials,
-    };
-  } catch (err) {
-    if (err instanceof UnreadableCredentialsError) {
-      reportUnreadableToken(connection, err);
-      return null;
-    }
-    if (err instanceof BasecampApiError && err.status === 401) {
-      console.error(`[integrations] ${err.message}`);
-      await rejected(deps, connection, connection.credentials);
-      return null;
-    }
-    throw err;
-  }
-}
-
-/** A 401: the token was revoked. Marks the connection, unless it has been
- *  given a new token since `credentials`. */
-async function rejected(deps: Deps, conn: ConnectionRecord, credentials: SealedCredentials | null): Promise<void> {
-  try {
-    await deps.store.integrations?.setConnectionStatus(conn.id, "needs_reauth", { credentials });
-  } catch (err) {
-    console.error(`[integrations] could not mark connection ${conn.id} as needing a new token:`, err);
-  }
+  return openSyncCredentials(
+    deps,
+    connection,
+    async () => {
+      const access = await basecampAccess(settings, integrations, deps.options.publicUrl, connection);
+      return {
+        ref: { accountId, todoId, token: access.token, apiUrl: apiUrlOf(settings) },
+        credentials: access.credentials,
+      };
+    },
+    (err) => err instanceof BasecampApiError && err.status === 401,
+  );
 }
 
 export const basecampSync: StatusSync = {
   provider: "basecamp",
   available: (deps) => deps.integrations.configured("basecamp"),
   async setter(deps, target, item) {
-    let o: Opened | null;
-    try {
-      o = await opened(deps, target, item);
-    } catch (err) {
-      console.error(
-        `[integrations] could not get a Basecamp token to sync ${item.externalUrl}:`,
-        err instanceof Error ? err.message : err,
-      );
-      return null;
-    }
+    const o = await openForSetter("basecamp", item, () => opened(deps, target, item));
     if (!o) return null;
     const { ref: todo, credentials } = o;
     return async (status: IssueStatus) => {
       const now = await getBasecampTodo(todo);
       if (!now.ok) {
-        if (now.status === 401) await rejected(deps, target.connection, credentials);
+        if (now.status === 401) await markConnectionRejected(deps.store.integrations, target.connection, credentials);
         return { ok: false, error: now.error };
       }
       const done = isDone(status);
@@ -99,7 +82,8 @@ export const basecampSync: StatusSync = {
       // change Basecamp told us about from going back to it.
       if (now.completed === done) return { ok: true };
       const set = await setBasecampTodoCompleted(todo, done);
-      if (!set.ok && set.status === 401) await rejected(deps, target.connection, credentials);
+      if (!set.ok && set.status === 401)
+        await markConnectionRejected(deps.store.integrations, target.connection, credentials);
       return set.ok ? { ok: true } : { ok: false, error: set.error };
     };
   },
@@ -109,15 +93,13 @@ export const basecampSync: StatusSync = {
     const ref = o.ref;
     const now = await getBasecampTodo(ref);
     if (now.ok) return { done: now.completed };
-    // Sending the event again won't bring back a token or a deleted to-do.
-    if (now.status === 401) {
-      await rejected(deps, target.connection, o.credentials);
-      return null;
-    }
-    // A to-do trashed, deleted or out of reach stays so: a 500 would only
-    // have Basecamp retry, and then turn the project's webhook off.
-    if (now.status !== undefined && now.status >= 400 && now.status < 500 && now.status !== 429) return null;
-    throw new Error(`could not read to-do ${ref.todoId}: ${now.error}`);
+    // Sending the event again won't bring back a token or a deleted to-do, and
+    // a 500 on a permanent 4xx would only have Basecamp retry and turn off the webhook.
+    return handleReadFailure(deps, target.connection, now, {
+      credentials: o.credentials,
+      permanent: "4xx",
+      toError: () => new Error(`could not read to-do ${ref.todoId}: ${now.error}`),
+    });
   },
 };
 
