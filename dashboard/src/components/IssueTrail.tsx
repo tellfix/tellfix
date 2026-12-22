@@ -21,6 +21,7 @@ import {
 import { cn } from "../lib/utils";
 import { Eyebrow } from "./Eyebrow";
 import { ScrollRegion } from "./ScrollRegion";
+import { useLiveAnnouncer } from "./ui/live-announcer-context";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
 
 type FilterTab = "all" | "errors" | "failed" | "actions" | "slow";
@@ -113,13 +114,17 @@ function matchesQuery(item: TrailItem, needle: string): boolean {
 function RequestDetails({ row }: { row: RequestRow }) {
   const [tab, setTab] = useState<InspectTab>(() => defaultInspectTab(row));
   const [copied, flashCopied] = useFlash(1500);
+  const { announce } = useLiveAnnouncer();
   const curl = useMemo(() => buildCurl(row), [row]);
 
   const copyCurl = () => {
     const clipboard = typeof navigator !== "undefined" ? navigator.clipboard : undefined;
     if (!clipboard?.writeText) return;
     clipboard.writeText(curl).then(
-      () => flashCopied(),
+      () => {
+        flashCopied();
+        announce("Copied as cURL to clipboard", "polite");
+      },
       () => toast.error("Couldn't copy to the clipboard"),
     );
   };

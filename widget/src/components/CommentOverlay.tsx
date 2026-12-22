@@ -14,7 +14,7 @@ import { PanelHeader } from "./PanelHeader.tsx";
 import { ScrollRegion } from "./ScrollRegion.tsx";
 import { visibleName } from "../lib/comment-pins.ts";
 import { EmailField, NameField } from "./EmailField.tsx";
-import { PANEL_MAX_HEIGHT } from "../lib/position.ts";
+import { popoverFitClass } from "../lib/position.ts";
 import { useReporterContact } from "../lib/reporter-contact.ts";
 import { VoiceNote, type VoiceNotePhase } from "./VoiceNote.tsx";
 
@@ -367,6 +367,12 @@ function Popover({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const emailInputRef = useRef<HTMLInputElement>(null);
   const wasConfirmingRef = useRef(false);
+  const pressedRef = useRef(false);
+  // Send waits while the voice note is recording or handing over its clip,
+  // or what the user is still saying would be left out. Not while the mic
+  // prompt is up: Send gives up on it by remounting the voice note.
+  const [voice, setVoice] = useState<VoiceNotePhase>("idle");
+  const [voiceKey, setVoiceKey] = useState(0);
   const [emailSubmitAttempted, setEmailSubmitAttempted] = useState(false);
   // Measured before paint and tracked via ResizeObserver so dynamic content
   // (validation errors, DiscardStrip) keeps the popover inside viewport bounds.
@@ -374,16 +380,17 @@ function Popover({
   // Its height when it opened picks the side of the target it is on, so a
   // message that makes it taller never sends it to the other side.
   const [openedHeight, setOpenedHeight] = useState(240);
+  const viewportWidth = window.innerWidth;
+  const viewportHeight = window.innerHeight;
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
     // Leaving the email field shows its message while the button that was
     // pressed is still down. Moving then would take it from under the pointer
     // and lose the click, so wait for the pointer to come up.
-    let pressed = false;
     let settle: ReturnType<typeof setTimeout> | undefined;
     const measure = () => {
-      if (pressed) return;
+      if (pressedRef.current) return;
       const r = el.getBoundingClientRect();
       if (r.width && r.height) {
         setSize((prev) =>
@@ -397,14 +404,14 @@ function Popover({
     if (typeof ResizeObserver !== "function") return;
     const press = () => {
       clearTimeout(settle);
-      pressed = true;
+      pressedRef.current = true;
     };
     const release = () => {
-      if (!pressed) return;
+      if (!pressedRef.current) return;
       // After the click, which comes right behind the pointer.
       clearTimeout(settle);
       settle = setTimeout(() => {
-        pressed = false;
+        pressedRef.current = false;
         measure();
       }, 0);
     };
@@ -415,6 +422,7 @@ function Popover({
     window.addEventListener("pointercancel", release, true);
     return () => {
       clearTimeout(settle);
+      pressedRef.current = false;
       observer.disconnect();
       el.removeEventListener("pointerdown", press, true);
       window.removeEventListener("pointerup", release, true);
@@ -422,23 +430,23 @@ function Popover({
     };
   }, []);
   useLayoutEffect(() => {
+    if (pressedRef.current) return;
+    const r = ref.current?.getBoundingClientRect();
+    if (r?.width && r.height) {
+      setSize((prev) =>
+        prev.width === r.width && prev.height === r.height ? prev : { width: r.width, height: r.height },
+      );
+    }
+    // Re-measure before paint when viewport bounds or dynamic sections change height.
+  }, [viewportWidth, viewportHeight, confirmDropVoice, voice, emailMode, showName, comment.quote]);
+  useLayoutEffect(() => {
     if (wasConfirmingRef.current && !confirmDropVoice) {
       textareaRef.current?.focus();
     }
     wasConfirmingRef.current = confirmDropVoice;
   }, [confirmDropVoice]);
-  const { left, top } = placePopover(
-    anchor,
-    size,
-    { width: window.innerWidth, height: window.innerHeight },
-    openedHeight,
-  );
+  const { left, top } = placePopover(anchor, size, { width: viewportWidth, height: viewportHeight }, openedHeight);
   const title = useId();
-  // Send waits while the voice note is recording or handing over its clip,
-  // or what the user is still saying would be left out. Not while the mic
-  // prompt is up: Send gives up on it by remounting the voice note.
-  const [voice, setVoice] = useState<VoiceNotePhase>("idle");
-  const [voiceKey, setVoiceKey] = useState(0);
   const voiceBusy = voice === "recording" || voice === "stopping";
   useEffect(() => {
     onVoiceBusyChange(voiceBusy);
@@ -494,7 +502,7 @@ function Popover({
         ref={ref}
         role="dialog"
         aria-labelledby={title}
-        className={`fixed z-[2147483647] flex ${PANEL_MAX_HEIGHT} w-80 max-w-[calc(100%-1rem)] flex-col rounded-2xl bg-elevated p-4 shadow-3xl`}
+        className={`fixed z-[2147483647] flex ${popoverFitClass()} w-80 flex-col rounded-2xl bg-elevated p-4 shadow-3xl`}
         style={{ left, top }}
         onKeyDown={(e) => {
           if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
@@ -523,8 +531,10 @@ function Popover({
           />
         )}
 
-        {/* The margin and padding leave room for the fields' focus outlines. */}
-        <div className="-m-1 min-h-0 flex-1 overflow-y-auto overscroll-contain p-1">
+        {/* The margin and padding leave room for the fields' focus outlines.
+            Never squeezed to nothing: in a very short window the whole dialog
+            scrolls instead. */}
+        <div className="-m-1 min-h-20 flex-1 overflow-y-auto overscroll-contain p-1">
           {comment.quote ? (
             <ScrollRegion label="Quoted text" className="mb-2 max-h-20 overflow-y-auto rounded-lg bg-background p-2">
               <blockquote className="text-xs text-default [overflow-wrap:anywhere]">

@@ -136,6 +136,15 @@ describe("POST /api/projects and Teams", () => {
     expect(res.status).toBe(201);
     expect(((await res.json()) as Project).team.id).toBe(teamId);
   });
+
+  it("never puts a project that names no Team into one the caller only administers", async () => {
+    const { admin, teamId } = await team();
+    const res = await as(admin, "/api/projects", { method: "POST", ...json({ name: "My own app" }) });
+    expect(res.status).toBe(201);
+    const { team: own } = (await res.json()) as Project;
+    expect(own.id).not.toBe(teamId);
+    expect(own.role).toBe("owner");
+  });
 });
 
 describe("invites", () => {
@@ -294,13 +303,28 @@ describe("members and roles", () => {
   it("lists the caller's Teams and lets admins rename one", async () => {
     const { admin, member, teamId } = await team();
     const teams = (await (await as(member, "/api/teams")).json()) as Team[];
-    expect(teams).toMatchObject([{ id: teamId, role: "member" }]);
+    expect(teams).toMatchObject([{ id: teamId, role: "member", planEnded: false }]);
 
     const rename = { method: "PATCH", ...json({ name: "  Acme  " }) };
     expect((await as(member, `/api/teams/${teamId}`, rename)).status).toBe(403);
     const res = await as(admin, `/api/teams/${teamId}`, rename);
     expect(res.status).toBe(200);
     expect(((await res.json()) as Team).name).toBe("Acme");
+  });
+
+  it("says which of the caller's Teams have no plan any more", async () => {
+    const owner = await makeUser("lapsed-owner@example.com", { subscribed: false });
+    const guest = await makeUser();
+    const lapsed = await teamOf(owner.id);
+    await addMember(lapsed, guest.id, "admin");
+    const own = await teamOf(guest.id);
+    const teams = (await (await as(guest, "/api/teams")).json()) as Team[];
+    expect(new Map(teams.map((t) => [t.id, t.planEnded]))).toEqual(
+      new Map([
+        [lapsed, true],
+        [own, false],
+      ]),
+    );
   });
 
   it.each(["single", "bulk"])("rejects a %s assignment when the member leaves after validation", async (mode) => {
