@@ -4,9 +4,9 @@ import { z } from "zod";
 import type { Feature, FeatureDetail } from "@tellfix/shared";
 
 import { sendFeatureStatusEvent } from "../integrations/webhook-events.ts";
-import { projectAccess } from "../lib/access.ts";
+import { projectAccess, inHistory } from "../lib/access.ts";
 import { sendFeatureShippedEmails } from "../lib/lifecycle-emails.ts";
-import { toFeature, toIssues } from "../lib/serialize.ts";
+import { reportLinks, toFeature, toIssues } from "../lib/serialize.ts";
 import { runInBackground } from "../runtime/background.ts";
 import { requireModule } from "../store/modules.ts";
 import type { FeatureRecord, IssueStore, ProjectRecord } from "../store/types.ts";
@@ -47,16 +47,16 @@ const mergeSchema = z.object({ into: z.string().min(1) });
 async function featureAccess(
   c: Context<AppEnv>,
   id: string,
-): Promise<{ feature: FeatureRecord; project: ProjectRecord } | Response> {
+): Promise<{ feature: FeatureRecord; project: ProjectRecord; since?: number } | Response> {
   const feature = await requireModule(c.get("store"), "features").get(id);
   if (!feature) return c.json({ error: "Not found" }, 404);
   const access = await projectAccess(c, feature.projectId, "member");
-  return access instanceof Response ? access : { feature, project: access.project };
+  return access instanceof Response ? access : { feature, project: access.project, since: access.benefits.since };
 }
 
 /** The feature as the API shows it, with its current request count. */
-async function present(issues: IssueStore, feature: FeatureRecord): Promise<Feature> {
-  const requestCount = await issues.countForProject(feature.projectId, { featureId: feature.id });
+async function present(issues: IssueStore, feature: FeatureRecord, since?: number): Promise<Feature> {
+  const requestCount = await issues.countForProject(feature.projectId, { featureId: feature.id, since });
   return toFeature(feature, requestCount);
 }
 
@@ -64,7 +64,10 @@ export const featuresRoute = new Hono<AppEnv>()
   .get("/projects/:projectId/features", async (c) => {
     const access = await projectAccess(c, c.req.param("projectId"), "member");
     if (access instanceof Response) return access;
-    const rows = await requireModule(c.get("store"), "features").listForProject(access.project.id);
+    const rows = await requireModule(c.get("store"), "features").listForProject(
+      access.project.id,
+      access.benefits.since,
+    );
     return c.json(rows.map((r) => toFeature(r, r.requestCount)));
   })
   .post("/projects/:projectId/features", async (c) => {
@@ -83,7 +86,10 @@ export const featuresRoute = new Hono<AppEnv>()
       const issues = await store.issues.getMany(requestIds);
       if (
         issues.length !== requestIds.length ||
-        issues.some((issue) => issue.projectId !== project.id || issue.kind !== "feature")
+        issues.some(
+          (issue) =>
+            issue.projectId !== project.id || issue.kind !== "feature" || !inHistory(issue, access.benefits.since),
+        )
       ) {
         return c.json({ error: "Not a feature request in this project" }, 400);
       }
@@ -98,15 +104,15 @@ export const featuresRoute = new Hono<AppEnv>()
     if (requestIds.length === 0) return c.json(toFeature(feature, 0), 201);
     await features.attachMany(requestIds, feature.id);
     // Counted, not assumed: a request deleted since the check isn't attached.
-    return c.json(await present(store.issues, feature), 201);
+    return c.json(await present(store.issues, feature, access.benefits.since), 201);
   })
   .get("/features/:id", async (c) => {
     const store = c.get("store");
     const access = await featureAccess(c, c.req.param("id"));
     if (access instanceof Response) return access;
     const { feature } = access;
-    const rows = await store.issues.listForProject(feature.projectId, { featureId: feature.id });
-    const { storage } = c.get("deps");
+    const rows = await store.issues.listForProject(feature.projectId, { featureId: feature.id, since: access.since });
+    const storage = reportLinks(c.get("deps"), access.since !== undefined);
     const detail: FeatureDetail = {
       ...toFeature(feature, rows.length),
       requests: await toIssues(rows, storage),
@@ -123,7 +129,7 @@ export const featuresRoute = new Hono<AppEnv>()
     const { feature, project } = access;
     const updated = await features.update(feature.id, parsed.data);
     if (!updated) return c.json({ error: "Not found" }, 404);
-    const shown = await present(store.issues, updated);
+    const shown = await present(store.issues, updated, access.since);
     if (updated.status !== feature.status) {
       const deps = c.get("deps");
       const uid = c.get("authUser").token?.sub ?? null;
@@ -157,5 +163,5 @@ export const featuresRoute = new Hono<AppEnv>()
     await features.merge(from.id, into.id);
     const merged = await features.get(into.id);
     if (!merged) return c.json({ error: "Not found" }, 404);
-    return c.json(await present(store.issues, merged));
+    return c.json(await present(store.issues, merged, intoAccess.since));
   });

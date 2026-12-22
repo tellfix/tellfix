@@ -90,7 +90,7 @@ export const teamworkSync: StatusSync = {
     const found = await opened(deps, target, item);
     if (!found) return null;
     const now = await getTeamworkTask(found.ref, found.taskId);
-    if (now.ok) return { done: now.task.done };
+    if (now.ok) return now.task.done ? { done: true, at: now.task.completedAt } : { done: false };
     // Sending the event again won't bring back a token or a deleted task.
     if (now.status === 401) {
       await markRejected(found.integrations, target.connection);

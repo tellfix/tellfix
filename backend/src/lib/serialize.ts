@@ -25,7 +25,8 @@ import { issueTitle as sharedIssueTitle } from "@tellfix/cli/src/title.ts";
 import { issueSentry } from "@tellfix/cli/src/sentry.ts";
 
 import { formatUserCode } from "../auth/tokens.ts";
-import { presignGetMany, type Storage } from "../storage/types.ts";
+import type { Deps } from "../deps.ts";
+import { presignGetMany, type FileLinks } from "../storage/types.ts";
 import { mimeForKey } from "../storage/mime.ts";
 import type {
   ApiTokenRecord as ApiTokenRow,
@@ -46,6 +47,12 @@ import type {
 } from "../store/types.ts";
 import type { SharedFileKind } from "./shares.ts";
 import { inviteUrl } from "./teams.ts";
+
+/** An unexpiring storage URL (e.g. Convex) would bypass later history
+ * checks. Time-limited reports always link to the authenticated file route. */
+export function reportLinks(deps: Deps, limited: boolean): FileLinks {
+  return limited ? { presignGet: async (key) => `${deps.options.publicUrl}/api/files/${key}` } : deps.storage;
+}
 
 export interface ToIssuesOptions {
   /** The project's Sentry organization (or a per-row lookup for cross-project
@@ -161,7 +168,7 @@ function buildIssue(
  *  report's Sentry ids. */
 export async function toIssue(
   row: IssueRow,
-  storage: Storage,
+  storage: FileLinks,
   deliveryRows?: DeliveryRow[],
   sentryOrg?: string | null,
   duplicateTarget?: DuplicateTarget,
@@ -174,7 +181,7 @@ export async function toIssue(
  *  single batched pass through storage. */
 export async function toIssues(
   rows: readonly IssueRow[],
-  storage: Storage,
+  storage: FileLinks,
   options?: ToIssuesOptions,
 ): Promise<Issue[]> {
   if (rows.length === 0) return [];
@@ -235,7 +242,7 @@ function buildIssueSummary(
  *  the single preview asset per row in one batch. */
 export async function toIssueSummaries(
   rows: readonly IssueSummaryRow[],
-  storage: Storage,
+  storage: FileLinks,
   options?: { deliveries?: ReadonlyMap<string, DeliveryRow[]> },
 ): Promise<IssueSummary[]> {
   if (rows.length === 0) return [];

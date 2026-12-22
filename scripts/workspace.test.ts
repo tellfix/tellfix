@@ -705,6 +705,41 @@ describe("GitHub Actions", () => {
     expect(offences).toEqual([]);
   });
 
+  it("enables Cosign signature verification on Alpine live install legs", () => {
+    const installSection = read(".github/workflows/cli-install.yml").split("\n  install:\n")[1];
+    expect(installSection).toBeDefined();
+    const stepsSection = installSection?.split("\n    steps:\n")[1];
+    expect(stepsSection).toBeDefined();
+
+    const steps: string[] = [];
+    let current: string[] | undefined;
+    for (const line of (stepsSection ?? "").split("\n")) {
+      if (/^ {6}- /.test(line)) {
+        if (current) steps.push(current.join("\n"));
+        current = [line];
+      } else if (current) {
+        current.push(line);
+      }
+    }
+    if (current) steps.push(current.join("\n"));
+
+    const cosignStep = steps.find((step) => /uses:\s*sigstore\/cosign-installer@/.test(step));
+    expect(cosignStep).toBeDefined();
+    expect(cosignStep).toMatch(/^\s*-\s+if:\s*inputs\.site != ''\s*$/m);
+    expect(cosignStep).not.toContain("matrix.alpine");
+
+    const requireSigStep = steps.find((step) => step.includes("TELLFIX_REQUIRE_SIGNATURE=1"));
+    expect(requireSigStep).toBeDefined();
+    expect(requireSigStep).toMatch(/^\s*-\s+if:\s*inputs\.site != ''\s*$/m);
+    expect(requireSigStep).not.toContain("matrix.alpine");
+
+    const alpineStep = steps.find((step) => /^\s*-\s+if:\s*matrix\.alpine\s*$/m.test(step));
+    expect(alpineStep).toBeDefined();
+    expect(alpineStep).toContain("-e TELLFIX_REQUIRE_SIGNATURE");
+    expect(alpineStep).toContain("command -v cosign");
+    expect(alpineStep).toContain(":/usr/local/bin/cosign:ro");
+  });
+
   it("reads the WordPress plugin's version from its header, TELLFIX_VERSION and readme, as the release checks the tag against", () => {
     // The release workflow's own lines, run against the plugin as it is, so a
     // reformatted header or define fails here instead of on a release tag.
