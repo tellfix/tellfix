@@ -21,11 +21,13 @@ export function IssueDeliveries({
   projectId,
   deliveries,
   onChange,
+  onCommentSyncChange,
 }: {
   issueId: string;
   projectId: string;
   deliveries: Delivery[];
   onChange: (next: Delivery[]) => void;
+  onCommentSyncChange?: (providers: IntegrationProvider[]) => void;
 }) {
   const [destinations, setDestinations] = useState<ProjectDestination[]>([]);
   // Several webhooks are told apart by their endpoint's label.
@@ -58,6 +60,19 @@ export function IssueDeliveries({
       cancelled = true;
     };
   }, [projectId]);
+
+  useEffect(() => {
+    if (!onCommentSyncChange) return;
+    const providers: IntegrationProvider[] = [];
+    for (const d of deliveries) {
+      if (d.status !== "sent" || !d.destinationId) continue;
+      const dest = destinations.find((x) => x.id === d.destinationId);
+      if (dest && "syncComments" in dest.config && syncsComments(dest.config) && !providers.includes(d.provider)) {
+        providers.push(d.provider);
+      }
+    }
+    onCommentSyncChange(providers);
+  }, [deliveries, destinations, onCommentSyncChange]);
 
   async function send(provider?: IntegrationProvider, destinationId?: string, fromButton = false) {
     setBusy(true);

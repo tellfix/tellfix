@@ -48,6 +48,15 @@ export const slowInteraction = v.object({
   ms: v.number(),
 });
 
+export const actionEntry = v.object({
+  at: v.number(),
+  type: v.union(v.literal("click"), v.literal("input"), v.literal("navigate")),
+  target: v.optional(v.string()),
+  label: v.optional(v.string()),
+  url: v.optional(v.string()),
+  repeats: v.optional(v.number()),
+});
+
 export const capturedMetadata = v.object({
   url: v.string(),
   title: v.string(),
@@ -61,6 +70,7 @@ export const capturedMetadata = v.object({
   consoleErrors: v.array(v.string()),
   console: v.optional(v.array(consoleEntry)),
   requests: v.optional(v.array(requestEntry)),
+  actions: v.optional(v.array(actionEntry)),
   slowInteractions: v.optional(v.array(slowInteraction)),
   identity: v.optional(
     v.object({

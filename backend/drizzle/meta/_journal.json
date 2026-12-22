@@ -285,8 +285,15 @@
     {
       "idx": 40,
       "version": "7",
-      "when": 1797800000000,
-      "tag": "0040_comment_sync",
+      "when": 1797940022813,
+      "tag": "0040_team_invite_links",
+      "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1797952367747,
+      "tag": "0041_comment_sync",
       "breakpoints": true
     }
   ]

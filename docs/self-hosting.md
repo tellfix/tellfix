@@ -1,5 +1,9 @@
 # Self-hosting Tellfix
 
+You can self-host for your team or clients without a Tellfix subscription.
+See [licensing](../LICENSING.md) for the npm versions to use and how to
+offer source to users when you modify the app.
+
 Tellfix runs on the database, file storage and host you already have. Pick
 one of each; the backend reads the choice from its environment at boot and
 refuses to start if a chosen option is missing its settings.
@@ -113,8 +117,8 @@ A Team installs your GitHub App (Settings → Destinations → Connect GitHub),
 and each project then opens an issue for every new report in the repository
 it picks. The app needs the **Issues (Read & write)** repository permission,
 and its webhook (`<publicUrl>/webhooks/github`, signed with
-`GITHUB_WEBHOOK_SECRET`) needs the **Issues** event as well as the
-installation events.
+`GITHUB_WEBHOOK_SECRET`) needs the **Issues** and **Issue comment** events as
+well as the installation events.
 
 Status syncs both ways while a project's GitHub destination has "Close and
 reopen issues on both sides" on (the default). Resolving or closing a report
@@ -124,6 +128,13 @@ won't fix or duplicate when GitHub was told not planned or duplicate; reopening
 it reopens the report. Changes within one side, such as resolved to closed,
 stay where they are. An app without the Issues event still files issues; only
 GitHub's side of the sync is missing.
+
+Comment sync is opt-in per destination ("Sync comments both ways", off by
+default). When enabled, new comments from GitHub appear on the linked report
+(requires the **Issue comment** webhook event; without it, inbound comment sync
+does nothing) and teammates can opt in to posting a Tellfix comment to the
+linked GitHub issue. Edits and deletions do not sync between Tellfix and
+GitHub.
 
 ## Azure DevOps
 
@@ -1059,6 +1070,10 @@ Without email (the default `console` driver, which only logs), the dashboard
 shows the invite link to copy and pass on by chat. Pending invites keep a
 **Copy link** button too. People who sign in without the link see their
 pending invites on the dashboard's home page.
+
+An Owner or Admin can also create a shareable link. Anyone who can sign in may
+use it to join as a Member, until it expires, reaches its limit or is revoked.
+Removing someone from the Team revokes its links, so create a new one after.
 
 By default anyone who can reach the dashboard can sign in and start a Team of
 their own. To keep a company install to the company, set

@@ -106,6 +106,23 @@ export default defineSchema({
     .index("by_team_email", ["teamId", "email"])
     .index("by_email", ["email"]),
 
+  // Shareable, revocable team invite links. Only the SHA-256 token hash is stored.
+  teamInviteLinks: defineTable({
+    id: v.string(),
+    teamId: v.string(),
+    tokenHash: v.string(),
+    role: inviteRole,
+    createdBy: nullable(v.string()),
+    expiresAt: nullable(v.number()),
+    maxUses: nullable(v.number()),
+    useCount: v.number(),
+    revokedAt: nullable(v.number()),
+    createdAt: v.number(),
+  })
+    .index("with_id", ["id"])
+    .index("by_team", ["teamId"])
+    .index("by_token_hash", ["tokenHash"]),
+
   // `ownerId` is how projects and connections were owned before Teams, and
   // `teamId` is optional only so a deployment holding such rows still
   // validates: migrations:teams moves them over. The store refuses a row
@@ -262,14 +279,15 @@ export default defineSchema({
 
   // Deduplication and mapping between Tellfix comments and external tracker comments.
   issueCommentLinks: defineTable({
-    commentId: v.string(),
+    commentId: nullable(v.string()),
     provider,
-    destinationId: nullable(v.string()),
+    destinationId: v.string(),
     externalCommentId: v.string(),
     createdAt: v.number(),
   })
-    .index("by_provider_external_id", ["provider", "externalCommentId"])
-    .index("by_comment", ["commentId"]),
+    .index("by_provider_dest_external_id", ["provider", "destinationId", "externalCommentId"])
+    .index("by_comment", ["commentId"])
+    .index("by_destination", ["destinationId"]),
 
   // Teammates @mentioned in comments.
   commentMentions: defineTable({

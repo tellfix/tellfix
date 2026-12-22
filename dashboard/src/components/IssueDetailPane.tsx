@@ -18,6 +18,7 @@ import {
 import { toast } from "sonner";
 import type {
   DuplicateTarget,
+  IntegrationProvider,
   Issue,
   IssueComment,
   IssueEvent,
@@ -267,6 +268,7 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
   const [zoomUrl, setZoomUrl] = useState<string | null>(null);
   const [events, setEvents] = useState<IssueEvent[]>([]);
   const [comments, setComments] = useState<IssueComment[]>([]);
+  const [commentSyncProviders, setCommentSyncProviders] = useState<IntegrationProvider[]>([]);
   const [projectTags, setProjectTags] = useState<ProjectTag[]>([]);
   const [members, setMembers] = useState<TeamMember[]>([]);
   const { data: session } = useSession();
@@ -1074,6 +1076,7 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
             projectId={projectId}
             deliveries={issue.deliveries ?? []}
             onChange={(deliveries) => updateIssue((prev) => ({ ...prev, deliveries }))}
+            onCommentSyncChange={setCommentSyncProviders}
           />
         )}
       </header>
@@ -1187,6 +1190,7 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
             currentUserId={currentUserId}
             teamAdmin={teamAdmin}
             collaborationOn={triageOn && collaborationOn}
+            commentSyncProviders={commentSyncProviders}
             onCommentsChange={(next) => {
               setComments(next);
               const unresolved = next.filter((c) => !c.parentCommentId && !c.resolvedAt).length;

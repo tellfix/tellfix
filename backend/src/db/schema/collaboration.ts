@@ -76,20 +76,29 @@ export const issueComments = pgTable(
 );
 
 // Deduplication and mapping between Tellfix comments and external tracker comments.
+// `commentId` is nullable with `onDelete: "set null"` so deleting a synced comment
+// leaves a tombstone that prevents webhook redeliveries from recreating it.
+// Scoped by `(provider, destinationId, externalCommentId)` so providers with
+// site-local comment IDs (such as Jira) never collide across Teams or sites.
 export const issueCommentLinks = pgTable(
   "issue_comment_links",
   {
-    commentId: text("comment_id")
-      .notNull()
-      .references(() => issueComments.id, { onDelete: "cascade" }),
+    commentId: text("comment_id").references(() => issueComments.id, { onDelete: "set null" }),
     provider: text("provider").$type<IntegrationProvider>().notNull(),
-    destinationId: text("destination_id").references(() => projectDestinations.id, { onDelete: "set null" }),
+    destinationId: text("destination_id")
+      .notNull()
+      .references(() => projectDestinations.id, { onDelete: "cascade" }),
     externalCommentId: text("external_comment_id").notNull(),
     createdAt: timestamp("created_at", { mode: "date", withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
-    uniqueIndex("issue_comment_links_provider_external_id_idx").on(t.provider, t.externalCommentId),
+    uniqueIndex("issue_comment_links_provider_dest_external_id_idx").on(
+      t.provider,
+      t.destinationId,
+      t.externalCommentId,
+    ),
     index("issue_comment_links_comment_idx").on(t.commentId),
+    index("issue_comment_links_destination_idx").on(t.destinationId),
   ],
 );
 

@@ -220,6 +220,16 @@ function everyField(projectId: string): Complete<NewIssue> {
           responseBody: '{"error":"failed"}',
         },
       ],
+      actions: [
+        {
+          at: 1_700_000_000_090,
+          type: "click",
+          target: "main > button",
+          label: "Save",
+          url: "https://app.example.com/billing",
+          repeats: 2,
+        },
+      ],
       slowInteractions: [{ at: 1_700_000_000_200, type: "click", target: "main > button", ms: 340 }],
       identity: { id: "u1", email: "ada@example.com", name: "Ada", phone: "+1 555 0100" },
       fields: [{ label: "Plan", value: "pro", type: "text", highlight: true }],
@@ -820,12 +830,42 @@ function issueTests(get: () => Store) {
     expect("region" in (summary as object)).toBe(false);
   });
 
-  it("projects only the 8 Comparable columns for similarity candidates and excludes merged duplicates", async () => {
+  it("projects only the Comparable columns and JSONB subfields for similarity candidates and excludes merged duplicates", async () => {
     const store = get();
     const project = await newProject(store);
     const open = await newIssue(store, project.id, {
+      createdAt: new Date("2026-01-02T00:00:00Z"),
       text: "Save button broken",
-      region: { x: 0, y: 0, width: 10, height: 10, selector: "button.save" },
+      region: { x: 10, y: 20, width: 100, height: 40, selector: "button.save" },
+      metadata: {
+        url: "https://example.com/settings",
+        title: "Settings",
+        viewport: { width: 1280, height: 800 },
+        devicePixelRatio: 2,
+        userAgent: "Mozilla/5.0 TestAgent",
+        language: "en-US",
+        timezone: "UTC",
+        selector: "button.save-meta",
+        consoleErrors: ["TypeError: save failed"],
+        console: [{ at: 1700000000000, level: "error", text: "TypeError: save failed" }],
+        requests: [
+          {
+            at: 1700000000000,
+            method: "POST",
+            url: "https://api.example.com/save",
+            status: 500,
+            ms: 120,
+            requestBody: '{"a":1}',
+            responseBody: '{"error":"boom"}',
+          },
+        ],
+        slowInteractions: [{ at: 1700000000000, type: "click", target: "button.save", ms: 350 }],
+      },
+    });
+    const noSelectors = await newIssue(store, project.id, {
+      createdAt: new Date("2026-01-01T00:00:00Z"),
+      text: "No selector report",
+      region: { x: 1, y: 2, width: 3, height: 4 },
     });
     await store.issues.setTranscript(open.id, "audio", { status: "done", text: "spoken note" });
 
@@ -833,8 +873,9 @@ function issueTests(get: () => Store) {
       status: ["new", "open", "in_progress"],
       limit: 10,
     });
-    expect(candidates).toHaveLength(1);
-    expect(Object.keys(candidates[0] ?? {}).sort()).toEqual([
+    expect(candidates).toHaveLength(2);
+    const [first, second] = candidates;
+    expect(Object.keys(first ?? {}).sort()).toEqual([
       "audioTranscript",
       "embedding",
       "id",
@@ -844,8 +885,33 @@ function issueTests(get: () => Store) {
       "text",
       "videoTranscript",
     ]);
-    expect(candidates[0]?.id).toBe(open.id);
-    expect(candidates[0]?.audioTranscript).toBe("spoken note");
+    expect(first?.id).toBe(open.id);
+    expect(first?.audioTranscript).toBe("spoken note");
+    expect(first?.region).toEqual({ selector: "button.save" });
+    expect(Object.keys(first?.region ?? {})).toEqual(["selector"]);
+    expect(first?.metadata).toEqual({
+      url: "https://example.com/settings",
+      selector: "button.save-meta",
+      consoleErrors: ["TypeError: save failed"],
+    });
+    expect(Object.keys(first?.metadata ?? {}).sort()).toEqual(["consoleErrors", "selector", "url"]);
+    for (const unused of ["console", "requests", "slowInteractions", "userAgent", "title", "viewport"]) {
+      expect(unused in ((first?.metadata ?? {}) as object)).toBe(false);
+    }
+
+    // Mutating returned consoleErrors must not leak into store state
+    first?.metadata.consoleErrors.push("mutated");
+    const reread = await store.issues.get(open.id);
+    expect(reread?.metadata.consoleErrors).toEqual(["TypeError: save failed"]);
+
+    // Region without selector collapses to null; absent metadata.selector is omitted
+    expect(second?.id).toBe(noSelectors.id);
+    expect(second?.region).toBeNull();
+    expect("selector" in ((second?.metadata ?? {}) as object)).toBe(false);
+    expect(second?.metadata).toEqual({
+      url: noSelectors.metadata.url,
+      consoleErrors: noSelectors.metadata.consoleErrors,
+    });
   });
 
   it("has nothing for an unknown id", async () => {
@@ -1294,6 +1360,156 @@ function teamTests(get: () => StoreWith<"auth" | "teams">) {
     ).rejects.toThrow("Assignee must be a member");
     expect((await store.issues.get(teamIssue.id))?.assigneeId).toBeNull();
     expect((await store.issues.get(otherIssue.id))?.priority).toBe("none");
+  });
+
+  it("creates, finds, lists, revokes, and atomically accepts shareable invite links", async () => {
+    const store = get();
+    const owner = await newUser(store);
+    const team = await store.teams.create({ name: "Acme", ownerId: owner.id });
+
+    const hashA = `hash-a-${unique()}`;
+    const link = await store.teams.createInviteLink({
+      teamId: team.id,
+      tokenHash: hashA,
+      role: "member",
+      createdBy: owner.id,
+      expiresAt: new Date(Date.now() + 60_000),
+      maxUses: 2,
+    });
+    expect(link).toMatchObject({ teamId: team.id, tokenHash: hashA, role: "member", useCount: 0, revokedAt: null });
+    expect(await store.teams.findInviteLink(hashA)).toMatchObject({ id: link.id });
+    expect((await store.teams.listInviteLinks(team.id)).map((l) => l.id)).toEqual([link.id]);
+
+    // Existing member keeps their role and does not consume a use.
+    expect(await store.teams.acceptInviteLink(hashA, owner.id, new Date())).toEqual({
+      status: "accepted",
+      teamId: team.id,
+      alreadyMember: true,
+    });
+    expect(await store.teams.membership(team.id, owner.id)).toMatchObject({ role: "owner" });
+    expect((await store.teams.findInviteLink(hashA))?.useCount).toBe(0);
+
+    // Three concurrent non-members racing for 2 slots: at most 2 succeed, 1 is exhausted.
+    const [u1, u2, u3] = await Promise.all([newUser(store), newUser(store), newUser(store)]);
+    const outcomes = await Promise.all([
+      store.teams.acceptInviteLink(hashA, u1.id, new Date()),
+      store.teams.acceptInviteLink(hashA, u2.id, new Date()),
+      store.teams.acceptInviteLink(hashA, u3.id, new Date()),
+    ]);
+    expect(outcomes.filter((o) => o.status === "accepted" && !o.alreadyMember)).toHaveLength(2);
+    expect(outcomes.filter((o) => o.status === "exhausted")).toHaveLength(1);
+    expect((await store.teams.findInviteLink(hashA))?.useCount).toBe(2);
+
+    // Revoking stamps revokedAt once and blocks further accepts.
+    const revokedAt = new Date();
+    const revoked = await store.teams.revokeInviteLink(team.id, link.id, revokedAt);
+    expect(revoked?.revokedAt).toBeInstanceOf(Date);
+    expect(await store.teams.revokeInviteLink(team.id, link.id, new Date(revokedAt.getTime() + 5000))).toMatchObject({
+      revokedAt: revoked?.revokedAt,
+    });
+    const u4 = await newUser(store);
+    expect(await store.teams.acceptInviteLink(hashA, u4.id, new Date())).toEqual({ status: "revoked" });
+
+    // Expired link is rejected.
+    const hashExpired = `hash-exp-${unique()}`;
+    await store.teams.createInviteLink({
+      teamId: team.id,
+      tokenHash: hashExpired,
+      role: "admin",
+      createdBy: owner.id,
+      expiresAt: new Date(Date.now() - 1000),
+      maxUses: null,
+    });
+    expect(await store.teams.acceptInviteLink(hashExpired, u4.id, new Date())).toEqual({ status: "expired" });
+    expect(await store.teams.acceptInviteLink(`missing-${unique()}`, u4.id, new Date())).toEqual({
+      status: "not_found",
+    });
+  });
+
+  it("closes a Team's links when someone is put out, but not when someone leaves", async () => {
+    const store = get();
+    const [owner, leaver, removed] = await Promise.all([newUser(store), newUser(store), newUser(store)]);
+    const team = await store.teams.create({ name: "Acme", ownerId: owner.id });
+    const other = await store.teams.create({ name: "Other", ownerId: owner.id });
+    const link = async (teamId: string) => {
+      const tokenHash = `hash-${unique()}`;
+      await store.teams.createInviteLink({
+        teamId,
+        tokenHash,
+        role: "member",
+        createdBy: owner.id,
+        expiresAt: null,
+        maxUses: null,
+      });
+      return tokenHash;
+    };
+    const mine = await link(team.id);
+    const elsewhere = await link(other.id);
+    await store.teams.acceptInviteLink(mine, leaver.id, new Date());
+    await store.teams.acceptInviteLink(mine, removed.id, new Date());
+
+    expect(await store.teams.removeMember(team.id, leaver.id)).toBe("done");
+    expect((await store.teams.findInviteLink(mine))?.revokedAt).toBeNull();
+    expect(await store.teams.removeMember(team.id, removed.id, owner.id)).toBe("done");
+    expect(await store.teams.acceptInviteLink(mine, removed.id, new Date())).toEqual({ status: "revoked" });
+    expect(await store.teams.membership(team.id, removed.id)).toBeNull();
+    expect((await store.teams.findInviteLink(elsewhere))?.revokedAt).toBeNull();
+  });
+
+  it("drops the email invite of someone who joins by link, or is removed", async () => {
+    const store = get();
+    const [owner, user] = await Promise.all([newUser(store), newUser(store)]);
+    const team = await store.teams.create({ name: "Acme", ownerId: owner.id });
+    const invite = () =>
+      store.teams.createInvite({
+        teamId: team.id,
+        email: user.email.toLowerCase(),
+        role: "admin",
+        invitedBy: owner.id,
+        expiresAt: new Date(Date.now() + 60_000),
+      });
+    await invite();
+    const tokenHash = `hash-${unique()}`;
+    await store.teams.createInviteLink({
+      teamId: team.id,
+      tokenHash,
+      role: "member",
+      createdBy: owner.id,
+      expiresAt: null,
+      maxUses: null,
+    });
+    await store.teams.acceptInviteLink(tokenHash, user.id, new Date());
+    expect(await store.teams.membership(team.id, user.id)).toMatchObject({ role: "member" });
+    expect(await store.teams.listInvites(team.id)).toEqual([]);
+
+    await invite();
+    await store.teams.removeMember(team.id, user.id, owner.id);
+    expect(await store.teams.listInvites(team.id)).toEqual([]);
+  });
+
+  it("settles a removal and an accept at once without a deadlock", async () => {
+    const store = get();
+    const owner = await newUser(store);
+    const team = await store.teams.create({ name: "Acme", ownerId: owner.id });
+    for (let round = 0; round < 5; round++) {
+      const [member, joiner] = await Promise.all([newUser(store), newUser(store)]);
+      const tokenHash = `hash-${unique()}`;
+      await store.teams.createInviteLink({
+        teamId: team.id,
+        tokenHash,
+        role: "member",
+        createdBy: owner.id,
+        expiresAt: null,
+        maxUses: null,
+      });
+      await store.teams.acceptInviteLink(tokenHash, member.id, new Date());
+      const [removal, join] = await Promise.all([
+        store.teams.removeMember(team.id, member.id, owner.id),
+        store.teams.acceptInviteLink(tokenHash, joiner.id, new Date()),
+      ]);
+      expect(removal).toBe("done");
+      expect(["accepted", "revoked"]).toContain(join.status);
+    }
   });
 }
 
@@ -3179,6 +3395,93 @@ function shareTests(get: () => StoreWith<"shares">) {
     await store.projects.delete(project.id);
     expect(await store.shares.findByTokenHash(made.tokenHash)).toBeNull();
   });
+
+  it("resolves a share with its issue, project, and team owners' billing rows", async () => {
+    const store = get();
+    if (!store.shares.resolveByTokenHash) return;
+
+    expect(await store.shares.resolveByTokenHash(`share-hash-${unique()}`)).toBeNull();
+
+    if (!store.auth || !store.teams || !store.billing) {
+      const project = await newProject(store);
+      const issue = await newIssue(store, project.id);
+      const input = shareInput(issue.id);
+      const made = await store.shares.create(input, new Date());
+      const resolved = await store.shares.resolveByTokenHash(input.tokenHash);
+      expect(resolved).toEqual({ share: made, issue, project, owners: [] });
+      return;
+    }
+
+    const authStore = { ...store, auth: store.auth };
+    const ownerOne = await newUser(authStore, `OwnerOne-${unique()}@Conformance.Test`);
+    const ownerTwo = await newUser(authStore, `owner-two-${unique()}@conformance.test`);
+    const member = await newUser(authStore, `member-${unique()}@conformance.test`);
+    const team = await store.teams.create({ name: "Share Owners", ownerId: ownerOne.id });
+    const inviteTwo = await store.teams.createInvite({
+      teamId: team.id,
+      email: ownerTwo.email.toLowerCase(),
+      role: "admin",
+      invitedBy: ownerOne.id,
+      expiresAt: new Date(Date.now() + 86_400_000),
+    });
+    expect(await store.teams.acceptInvite(inviteTwo.id, ownerTwo.id, new Date())).toEqual({
+      status: "accepted",
+      teamId: team.id,
+    });
+    expect(await store.teams.setRole(team.id, ownerTwo.id, "owner", ownerOne.id)).toBe("done");
+    const inviteMember = await store.teams.createInvite({
+      teamId: team.id,
+      email: member.email.toLowerCase(),
+      role: "member",
+      invitedBy: ownerOne.id,
+      expiresAt: new Date(Date.now() + 86_400_000),
+    });
+    expect(await store.teams.acceptInvite(inviteMember.id, member.id, new Date())).toEqual({
+      status: "accepted",
+      teamId: team.id,
+    });
+
+    const startedAt = new Date("2026-12-01T00:00:00.000Z");
+    const endsAt = new Date("2026-12-15T00:00:00.000Z");
+    const trial = await store.billing.ensureTrial(ownerOne.id, ownerOne.email, startedAt, endsAt);
+    const periodEnd = new Date("2027-01-15T00:00:00.000Z");
+    const sentAt = new Date("2026-12-10T12:00:00.000Z");
+    await store.billing.applySubscriptionEvent({
+      eventId: `evt-${unique()}`,
+      eventType: "subscription.active",
+      change: {
+        dodoSubscriptionId: `sub-${unique()}`,
+        status: "active",
+        currentPeriodEnd: periodEnd,
+        sentAt,
+        create: {
+          userId: ownerTwo.id,
+          dodoCustomerId: "cus_share",
+          dodoProductId: "pdt_share",
+          plan: "pro",
+          period: "monthly",
+        },
+      },
+    });
+    const sub = must(await store.billing.subscriptionFor(ownerTwo.id));
+
+    const project = await newProject(store, team.id);
+    const issue = await newIssue(store, project.id);
+    const input = shareInput(issue.id);
+    const made = await store.shares.create(input, new Date());
+
+    const resolved = must(await store.shares.resolveByTokenHash(input.tokenHash));
+    expect(resolved.share).toEqual(made);
+    expect(resolved.issue).toEqual(issue);
+    expect(resolved.project).toEqual(project);
+    expect(resolved.owners).toHaveLength(2);
+    expect(resolved.owners).toEqual(
+      expect.arrayContaining([
+        { userId: ownerOne.id, email: ownerOne.email, subscription: null, trial },
+        { userId: ownerTwo.id, email: ownerTwo.email, subscription: sub, trial: null },
+      ]),
+    );
+  });
 }
 
 // --- retention ---
@@ -3522,13 +3825,15 @@ function collaborationTests(get: () => StoreWith<"collaboration">) {
     expect(await store.collaboration.listComments(issue.id)).toEqual([]);
   });
 
-  it("syncs external comments, deduplicates by provider and externalCommentId, and cascades links", async () => {
+  it("syncs external comments, deduplicates by provider and destinationId, and preserves tombstones on comment delete", async () => {
     const store = get();
     const project = await newProject(store);
     const issue = await newIssue(store, project.id);
-    let destinationId: string | null = null;
+    let ghDestId = "dest-gh";
+    let jiraDest1Id = "dest-jira-1";
+    let jiraDest2Id = "dest-jira-2";
     if (store.integrations) {
-      const conn = await store.integrations.saveConnection({
+      const ghConn = await store.integrations.saveConnection({
         teamId: project.teamId,
         provider: "github",
         externalId: `inst-${unique()}`,
@@ -3536,17 +3841,64 @@ function collaborationTests(get: () => StoreWith<"collaboration">) {
         auth: "app",
         credentials: null,
       });
-      const dest = await store.integrations.saveDestination({
+      const ghDest = await store.integrations.saveDestination({
         projectId: project.id,
-        connectionId: conn.id,
+        connectionId: ghConn.id,
         provider: "github",
         config: { owner: "acme", repo: "web", labels: [], syncComments: true },
         enabled: true,
       });
-      destinationId = dest.id;
+      ghDestId = ghDest.id;
+
+      const jiraConn1 = await store.integrations.saveConnection({
+        teamId: project.teamId,
+        provider: "jira",
+        externalId: `cloud-1-${unique()}`,
+        label: "site1.atlassian.net",
+        auth: "oauth",
+        credentials: null,
+      });
+      const jiraDest1 = await store.integrations.saveDestination({
+        projectId: project.id,
+        connectionId: jiraConn1.id,
+        provider: "jira",
+        config: {
+          siteUrl: "https://site1.atlassian.net",
+          project: { id: "10000", key: "WEB", name: "Web" },
+          bug: { issueType: { id: "10001", name: "Bug" }, labels: [], fields: [], environment: false },
+          feature: { issueType: { id: "10002", name: "Story" }, labels: [], fields: [], environment: false },
+          syncComments: true,
+        },
+        enabled: true,
+      });
+      jiraDest1Id = jiraDest1.id;
+
+      const project2 = await newProject(store);
+      const jiraConn2 = await store.integrations.saveConnection({
+        teamId: project2.teamId,
+        provider: "jira",
+        externalId: `cloud-2-${unique()}`,
+        label: "site2.atlassian.net",
+        auth: "oauth",
+        credentials: null,
+      });
+      const jiraDest2 = await store.integrations.saveDestination({
+        projectId: project2.id,
+        connectionId: jiraConn2.id,
+        provider: "jira",
+        config: {
+          siteUrl: "https://site2.atlassian.net",
+          project: { id: "20000", key: "APP", name: "App" },
+          bug: { issueType: { id: "20001", name: "Bug" }, labels: [], fields: [], environment: false },
+          feature: { issueType: { id: "20002", name: "Story" }, labels: [], fields: [], environment: false },
+          syncComments: true,
+        },
+        enabled: true,
+      });
+      jiraDest2Id = jiraDest2.id;
     }
 
-    // Outbound comment linked to multiple external trackers
+    // Outbound comment linked to an external tracker
     const local = await store.collaboration.createComment({
       issueId: issue.id,
       authorId: null,
@@ -3554,47 +3906,62 @@ function collaborationTests(get: () => StoreWith<"collaboration">) {
       body: "From Tellfix",
       mentionedUserIds: [],
     });
-    expect(await store.collaboration.hasExternalComment("github", "gh-100")).toBe(false);
+    expect(await store.collaboration.hasExternalComment("github", ghDestId, "gh-100")).toBe(false);
     await store.collaboration.recordExternalCommentLink({
       commentId: local.id,
       provider: "github",
-      destinationId,
+      destinationId: ghDestId,
       externalCommentId: "gh-100",
     });
     // Recording the same link again is idempotent
     await store.collaboration.recordExternalCommentLink({
       commentId: local.id,
       provider: "github",
-      destinationId,
+      destinationId: ghDestId,
       externalCommentId: "gh-100",
     });
-    await store.collaboration.recordExternalCommentLink({
-      commentId: local.id,
-      provider: "linear",
-      destinationId: null,
-      externalCommentId: "lin-200",
-    });
-    expect(await store.collaboration.hasExternalComment("github", "gh-100")).toBe(true);
-    expect(await store.collaboration.hasExternalComment("linear", "lin-200")).toBe(true);
-    expect(await store.collaboration.hasExternalComment("jira", "gh-100")).toBe(false);
+    expect(await store.collaboration.hasExternalComment("github", ghDestId, "gh-100")).toBe(true);
+    expect(await store.collaboration.hasExternalComment("jira", jiraDest1Id, "gh-100")).toBe(false);
 
-    // Inbound synced comment with the same externalCommentId is deduplicated
+    // Inbound synced comment with the same (provider, destinationId, externalCommentId) is deduplicated
     const echoed = await store.collaboration.createSyncedComment({
       issueId: issue.id,
       body: "Echoed back",
       provider: "github",
-      destinationId,
+      destinationId: ghDestId,
       externalCommentId: "gh-100",
       externalAuthorName: "Alice",
     });
     expect(echoed).toBeNull();
+
+    // Two different Jira sites sharing the same site-local comment ID ("10001") do not collide
+    const jira1 = await store.collaboration.createSyncedComment({
+      issueId: issue.id,
+      body: "From Jira site 1",
+      provider: "jira",
+      destinationId: jiraDest1Id,
+      externalCommentId: "10001",
+      externalAuthorName: "Alice",
+    });
+    const jira2 = await store.collaboration.createSyncedComment({
+      issueId: issue.id,
+      body: "From Jira site 2",
+      provider: "jira",
+      destinationId: jiraDest2Id,
+      externalCommentId: "10001",
+      externalAuthorName: "Bob",
+    });
+    expect(jira1).not.toBeNull();
+    expect(jira2).not.toBeNull();
+    expect(await store.collaboration.hasExternalComment("jira", jiraDest1Id, "10001")).toBe(true);
+    expect(await store.collaboration.hasExternalComment("jira", jiraDest2Id, "10001")).toBe(true);
 
     // Fresh inbound synced comment creates a root comment with external attribution
     const inbound = await store.collaboration.createSyncedComment({
       issueId: issue.id,
       body: "From GitHub",
       provider: "github",
-      destinationId,
+      destinationId: ghDestId,
       externalCommentId: "gh-101",
       externalAuthorName: "octocat",
     });
@@ -3602,31 +3969,41 @@ function collaborationTests(get: () => StoreWith<"collaboration">) {
     expect(inbound?.parentCommentId).toBeNull();
     expect(inbound?.authorId).toBeNull();
     expect(inbound?.externalProvider).toBe("github");
-    expect(inbound?.externalDestinationId).toBe(destinationId);
+    expect(inbound?.externalDestinationId).toBe(ghDestId);
     expect(inbound?.externalCommentId).toBe("gh-101");
     expect(inbound?.externalAuthorName).toBe("octocat");
-    expect(await store.collaboration.hasExternalComment("github", "gh-101")).toBe(true);
+    expect(await store.collaboration.hasExternalComment("github", ghDestId, "gh-101")).toBe(true);
 
     // Replayed inbound webhook returns null and does not insert a duplicate row
     const replay = await store.collaboration.createSyncedComment({
       issueId: issue.id,
       body: "From GitHub",
       provider: "github",
-      destinationId,
+      destinationId: ghDestId,
       externalCommentId: "gh-101",
       externalAuthorName: "octocat",
     });
     expect(replay).toBeNull();
-    expect(await store.collaboration.listComments(issue.id)).toHaveLength(2);
+    expect(await store.collaboration.listComments(issue.id)).toHaveLength(4);
 
-    // Deleting a comment removes its external comment links
-    await store.collaboration.deleteComment(local.id);
-    expect(await store.collaboration.hasExternalComment("github", "gh-100")).toBe(false);
-    expect(await store.collaboration.hasExternalComment("linear", "lin-200")).toBe(false);
-    expect(await store.collaboration.hasExternalComment("github", "gh-101")).toBe(true);
+    // Deleting a synced comment preserves its link tombstone so redeliveries never resurrect it
+    if (!inbound) throw new Error("expected inbound comment");
+    await store.collaboration.deleteComment(inbound.id);
+    expect(await store.collaboration.hasExternalComment("github", ghDestId, "gh-101")).toBe(true);
+    const resurrected = await store.collaboration.createSyncedComment({
+      issueId: issue.id,
+      body: "From GitHub",
+      provider: "github",
+      destinationId: ghDestId,
+      externalCommentId: "gh-101",
+      externalAuthorName: "octocat",
+    });
+    expect(resurrected).toBeNull();
 
-    // Deleting the project cascades remaining comment links
+    // Deleting the project cascades its destinations and comment links
     await store.projects.delete(project.id);
-    expect(await store.collaboration.hasExternalComment("github", "gh-101")).toBe(false);
+    expect(await store.collaboration.hasExternalComment("github", ghDestId, "gh-100")).toBe(false);
+    expect(await store.collaboration.hasExternalComment("github", ghDestId, "gh-101")).toBe(false);
+    expect(await store.collaboration.hasExternalComment("jira", jiraDest1Id, "10001")).toBe(false);
   });
 }

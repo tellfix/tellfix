@@ -110,4 +110,38 @@ describe("IssueDiscussionPanel", () => {
     expect(host.textContent).toContain("Priya");
     expect(host.textContent).toContain("Jira");
   });
+
+  it("defaults new comments to internal-only and shows an opt-in tracker sync checkbox when linked", () => {
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    act(() =>
+      root.render(
+        createElement(IssueDiscussionPanel, {
+          issue: baseIssue,
+          comments: [],
+          events: [],
+          members: [],
+          currentUserId: "u1",
+          teamAdmin: true,
+          collaborationOn: true,
+          commentSyncProviders: ["github"],
+          onCommentsChange: vi.fn(),
+        }),
+      ),
+    );
+
+    const checkbox = host.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    expect(checkbox).not.toBeNull();
+    expect(checkbox?.checked).toBe(false);
+    expect(host.textContent).toContain("Internal only · Cmd/Ctrl + Enter to post");
+    expect(host.textContent).toContain("Also post to GitHub (edits & deletions stay in Tellfix)");
+
+    act(() => {
+      checkbox?.click();
+    });
+    expect(checkbox?.checked).toBe(true);
+    expect(host.textContent).toContain("Posts to GitHub · Cmd/Ctrl + Enter to post");
+    expect(host.textContent).not.toContain("Internal only · Cmd/Ctrl + Enter to post");
+  });
 });

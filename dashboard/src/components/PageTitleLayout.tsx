@@ -33,7 +33,7 @@ export function PageTitleProvider({ children }: { children: ReactNode }) {
     document.title = formatPageTitle(overrideRef.current ?? routeTitle);
   }, [routeTitle]);
 
-  return <PageTitleContext.Provider value={controller}>{children}</PageTitleContext.Provider>;
+  return <PageTitleContext value={controller}>{children}</PageTitleContext>;
 }
 
 /** Root route layout that keeps `document.title` synchronized with the active route. */

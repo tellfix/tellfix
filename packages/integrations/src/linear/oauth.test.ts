@@ -14,13 +14,13 @@ const granted = {
   access_token: "lin_oauth_access",
   token_type: "Bearer",
   expires_in: 86399,
-  scope: "read issues:create",
+  scope: "read issues:create comments:create",
   refresh_token: "lin_refresh_1",
 };
 
 describe("linearApp", () => {
   it("asks only for what a destination needs", () => {
-    expect([...LINEAR_SCOPES]).toEqual(["read", "issues:create"]);
+    expect([...LINEAR_SCOPES]).toEqual(["read", "issues:create", "comments:create"]);
   });
 
   it("builds the authorize URL: the app files the issues, and a workspace can always be picked", () => {
@@ -30,7 +30,7 @@ describe("linearApp", () => {
       client_id: "lin-client",
       redirect_uri: options.redirectUri,
       response_type: "code",
-      scope: "read,issues:create",
+      scope: "read,issues:create,comments:create",
       state: "signed.state",
       actor: "app",
       prompt: "consent",
@@ -46,7 +46,7 @@ describe("linearApp", () => {
       accessToken: "lin_oauth_access",
       refreshToken: "lin_refresh_1",
       expiresAt: 1_000_000 + 86399 * 1000,
-      scopes: ["read", "issues:create"],
+      scopes: ["read", "issues:create", "comments:create"],
     });
     const call = fetch.calls[0]!;
     expect(call.url).toBe("https://api.linear.app/oauth/token");

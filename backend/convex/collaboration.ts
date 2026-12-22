@@ -31,17 +31,6 @@ export const listTags = serverQuery({
   },
 });
 
-export const getTag = serverQuery({
-  args: { id: v.string() },
-  handler: async (ctx, { id }) => {
-    const row = await ctx.db
-      .query("projectTags")
-      .withIndex("with_id", (q) => q.eq("id", id))
-      .unique();
-    return row && strip(row);
-  },
-});
-
 export const createTag = serverMutation({
   args: {
     projectId: v.string(),
@@ -390,7 +379,7 @@ export const createSyncedComment = serverMutation({
     issueId: v.string(),
     body: v.string(),
     provider,
-    destinationId: nullable(v.string()),
+    destinationId: v.string(),
     externalCommentId: v.string(),
     externalAuthorName: v.string(),
   },
@@ -400,8 +389,8 @@ export const createSyncedComment = serverMutation({
   ) => {
     const existing = await ctx.db
       .query("issueCommentLinks")
-      .withIndex("by_provider_external_id", (q) =>
-        q.eq("provider", extProvider).eq("externalCommentId", externalCommentId),
+      .withIndex("by_provider_dest_external_id", (q) =>
+        q.eq("provider", extProvider).eq("destinationId", destinationId).eq("externalCommentId", externalCommentId),
       )
       .first();
     if (existing) return null;
@@ -442,14 +431,14 @@ export const recordExternalCommentLink = serverMutation({
   args: {
     commentId: v.string(),
     provider,
-    destinationId: nullable(v.string()),
+    destinationId: v.string(),
     externalCommentId: v.string(),
   },
   handler: async (ctx, { commentId, provider: extProvider, destinationId, externalCommentId }) => {
     const existing = await ctx.db
       .query("issueCommentLinks")
-      .withIndex("by_provider_external_id", (q) =>
-        q.eq("provider", extProvider).eq("externalCommentId", externalCommentId),
+      .withIndex("by_provider_dest_external_id", (q) =>
+        q.eq("provider", extProvider).eq("destinationId", destinationId).eq("externalCommentId", externalCommentId),
       )
       .first();
     if (existing) return false;
@@ -467,13 +456,14 @@ export const recordExternalCommentLink = serverMutation({
 export const hasExternalComment = serverQuery({
   args: {
     provider,
+    destinationId: v.string(),
     externalCommentId: v.string(),
   },
-  handler: async (ctx, { provider: extProvider, externalCommentId }) => {
+  handler: async (ctx, { provider: extProvider, destinationId, externalCommentId }) => {
     const existing = await ctx.db
       .query("issueCommentLinks")
-      .withIndex("by_provider_external_id", (q) =>
-        q.eq("provider", extProvider).eq("externalCommentId", externalCommentId),
+      .withIndex("by_provider_dest_external_id", (q) =>
+        q.eq("provider", extProvider).eq("destinationId", destinationId).eq("externalCommentId", externalCommentId),
       )
       .first();
     return Boolean(existing);
@@ -531,7 +521,7 @@ export const deleteComment = serverMutation({
         .query("issueCommentLinks")
         .withIndex("by_comment", (q) => q.eq("commentId", reply.id))
         .collect();
-      for (const l of replyLinks) await ctx.db.delete(l._id);
+      for (const l of replyLinks) await ctx.db.patch(l._id, { commentId: null });
       await ctx.db.delete(reply._id);
     }
     const mentions = await ctx.db
@@ -543,7 +533,8 @@ export const deleteComment = serverMutation({
       .query("issueCommentLinks")
       .withIndex("by_comment", (q) => q.eq("commentId", id))
       .collect();
-    for (const l of links) await ctx.db.delete(l._id);
+    // Preserve tombstones so webhook redeliveries never recreate deleted comments.
+    for (const l of links) await ctx.db.patch(l._id, { commentId: null });
     await ctx.db.delete(row._id);
     return true;
   },

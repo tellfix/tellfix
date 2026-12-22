@@ -1,6 +1,6 @@
 import type { PageComment, Region } from "@tellfix/shared";
 import { BLOCK_CLASS, EDITABLE, MASK_CLASS, type PrivacyOptions } from "./privacy.ts";
-import { cssPath } from "./selector.ts";
+import { closestAcross, cssPath } from "./selector.ts";
 
 /** What a comment on the live page is about: an element the user clicked, or
  *  page text they selected. */
@@ -15,6 +15,9 @@ const NAME_TEXT_MAX = 40;
  *  reports never carry as text. */
 const FIELD = `input, textarea, select, ${EDITABLE}`;
 
+/** Elements whose text is code, not words on the page. */
+const UNSEEN = "script, style, noscript, template";
+
 /** Where the comment points, as a report carries it. */
 export interface Pointed {
   /** The element: the one clicked, or the one holding the selection. */
@@ -28,14 +31,14 @@ export interface Pointed {
  * Whether the page's text inside `el` is held back from reports by the same
  * rules recordings and masked screenshots follow: `.rr-mask` and `.rr-block`,
  * the host's `maskTextSelector` (or `maskAllText`), and form fields and
- * editors, always. A selector the host mistyped hides everything rather than
- * nothing.
+ * editors, always. A mask on a web component covers its shadow root. A
+ * selector the host mistyped hides everything rather than nothing.
  */
 export function textHidden(el: Element, privacy: PrivacyOptions = {}): boolean {
   if (privacy.maskAllText) return true;
   const masked = [`.${MASK_CLASS}`, `.${BLOCK_CLASS}`, FIELD, privacy.maskTextSelector].filter(Boolean).join(", ");
   try {
-    return el.closest(masked) !== null;
+    return closestAcross(el, masked) !== null;
   } catch {
     return true;
   }
@@ -52,9 +55,22 @@ function shownText(el: Element, privacy: PrivacyOptions, max: number): string {
   const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
   for (let node = walker.nextNode(); node && text.length <= max; node = walker.nextNode()) {
     const parent = node.parentElement;
-    if (parent && !textHidden(parent, privacy)) text = squash(`${text} ${node.textContent ?? ""}`);
+    if (parent && !parent.closest(UNSEEN) && !textHidden(parent, privacy))
+      text = squash(`${text} ${node.textContent ?? ""}`);
   }
   return text;
+}
+
+/** What an element says, at least `max` characters of it when it has that
+ *  many: its label, or else its text. Empty when that is hidden. */
+export function elementWords(el: Element, privacy: PrivacyOptions, max: number): string {
+  if (textHidden(el, privacy)) return "";
+  return (
+    squash(el.getAttribute("aria-label") ?? "") ||
+    squash(el.getAttribute("alt") ?? "") ||
+    squash(el.getAttribute("title") ?? "") ||
+    shownText(el, privacy, max)
+  );
 }
 
 /** A short name for an element that a person, or an agent, can find it by:
@@ -63,12 +79,7 @@ export function elementName(el: Element, privacy: PrivacyOptions = {}): string {
   const tag = el.tagName.toLowerCase();
   const role = el.getAttribute("role");
   const head = role && role !== tag ? `${tag}[role=${role}]` : tag;
-  if (textHidden(el, privacy)) return head;
-  const said =
-    squash(el.getAttribute("aria-label") ?? "") ||
-    squash(el.getAttribute("alt") ?? "") ||
-    squash(el.getAttribute("title") ?? "") ||
-    shownText(el, privacy, NAME_TEXT_MAX);
+  const said = elementWords(el, privacy, NAME_TEXT_MAX);
   return said ? `${head} "${clip(said, NAME_TEXT_MAX)}"` : head;
 }
 

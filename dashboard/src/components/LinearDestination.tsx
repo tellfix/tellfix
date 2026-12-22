@@ -318,9 +318,15 @@ function TeamSettings({
           <Checkbox checked={syncStatus} onChange={setSyncStatus} disabled={busy}>
             Complete and reopen issues on both sides
           </Checkbox>
-          <Checkbox checked={syncComments} onChange={setSyncComments} disabled={busy}>
-            Sync comments both ways
-          </Checkbox>
+          <div>
+            <Checkbox checked={syncComments} onChange={setSyncComments} disabled={busy}>
+              Sync comments both ways
+            </Checkbox>
+            <p className="mt-0.5 pl-6 text-xs text-muted">
+              New comments sync both ways; edits and deletions stay on the side where they were made. Existing Linear
+              connections must reconnect to grant comment permission.
+            </p>
+          </div>
         </div>
         <div className="flex items-center gap-2">
           {destination && (

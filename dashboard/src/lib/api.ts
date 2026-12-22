@@ -6,12 +6,14 @@ import type {
   AzureDevopsWebhookSetup,
   AzureDevopsWorkItemType,
   AzureDevopsWorkItemTypeInfo,
+  BatchInviteResponse,
   BillingPeriod,
   BillingState,
   CreatedApiToken,
   CreatedInvite,
   CreatedIssueShare,
   CreatedReviewLink,
+  CreatedTeamInviteLink,
   Delivery,
   DestinationInputs,
   DeviceGrant,
@@ -68,6 +70,7 @@ import type {
   NotionSchema,
   TrelloRef,
   ReceivedInvite,
+  ReceivedInviteLink,
   SignInOptions,
   ShortcutGroup,
   ShortcutLabel,
@@ -77,6 +80,7 @@ import type {
   SlackChannel,
   Team,
   TeamInvite,
+  TeamInviteLink,
   TeamMember,
   TeamRole,
   WebhookEndpoint,
@@ -369,7 +373,7 @@ export const api = {
   listIssueComments: (issueId: string) => req<IssueComment[]>(`/api/issues/${issueId}/comments`),
   createIssueComment: (
     issueId: string,
-    body: { body: string; parentCommentId?: string | null; mentionedUserIds?: string[] },
+    body: { body: string; parentCommentId?: string | null; mentionedUserIds?: string[]; syncToTrackers?: boolean },
   ) => req<IssueComment>(`/api/issues/${issueId}/comments`, { method: "POST", body: JSON.stringify(body) }),
   updateIssueComment: (issueId: string, commentId: string, body: { body: string; mentionedUserIds?: string[] }) =>
     req<IssueComment>(`/api/issues/${issueId}/comments/${commentId}`, {
@@ -722,13 +726,31 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ email, role }),
     }),
+  createInvitesBatch: (teamId: string, emails: string[], role: InviteRole) =>
+    req<BatchInviteResponse>(`/api/teams/${teamId}/invites/batch`, {
+      method: "POST",
+      body: JSON.stringify({ emails, role }),
+    }),
   revokeInvite: (teamId: string, inviteId: string) =>
     req<{ ok: boolean }>(`/api/teams/${teamId}/invites/${inviteId}`, { method: "DELETE" }),
+  listTeamInviteLinks: (teamId: string) => req<TeamInviteLink[]>(`/api/teams/${teamId}/invite-links`),
+  createTeamInviteLink: (teamId: string, input: { expiresInDays: number | null; maxUses: number | null }) =>
+    req<CreatedTeamInviteLink>(`/api/teams/${teamId}/invite-links`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  revokeTeamInviteLink: (teamId: string, linkId: string) =>
+    req<TeamInviteLink>(`/api/teams/${teamId}/invite-links/${linkId}`, { method: "DELETE" }),
 
   // The invited person's side. Never behind the paywall.
   myInvites: (opts?: RequestOpts) => req<ReceivedInvite[]>("/api/invites", undefined, opts),
   getInvite: (inviteId: string) => req<ReceivedInvite>(`/api/invites/${inviteId}`),
   acceptInvite: (inviteId: string) => req<{ teamId: string }>(`/api/invites/${inviteId}/accept`, { method: "POST" }),
+  getInviteLink: (token: string) => req<ReceivedInviteLink>(`/api/invites/links/${encodeURIComponent(token)}`),
+  acceptInviteLink: (token: string) =>
+    req<{ teamId: string; alreadyMember: boolean }>(`/api/invites/links/${encodeURIComponent(token)}/accept`, {
+      method: "POST",
+    }),
 
   // API tokens and the CLI's login. Never behind the paywall.
   /** The `tellfix login` waiting on this code; 404 when there is none. */

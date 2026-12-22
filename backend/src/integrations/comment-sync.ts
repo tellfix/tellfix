@@ -25,9 +25,59 @@ import { PROVIDER_NAME, reportUnreadableToken } from "./tokens.ts";
 
 // Two-way comment sync for GitHub, Linear, and Jira, modeled on status-sync.ts
 // and syncs.ts. Destinations opt in via `syncComments: true` (absent means off).
-// Outbound comments record their `(provider, externalCommentId)` in
-// `issue_comment_links` so inbound webhooks for Tellfix-originated comments
+// Outbound comments record their `(provider, destinationId, externalCommentId)`
+// in `issue_comment_links` so inbound webhooks for Tellfix-originated comments
 // or replayed deliveries never create duplicate rows or echo loops.
+
+const TELLFIX_COMMENT_MARKER_RE = /<!--\s*tellfix:comment:([a-zA-Z0-9_-]+)\s*-->/;
+const VIA_TELLFIX_PREFIX_RE = /^\*{0,2}[^\n]+?\*{0,2}\s+\(via Tellfix\):?\s*\n\n([\s\S]*)$/;
+
+// In-process tracker of outbound comment pushes so an inbound webhook that
+// arrives while `POST .../comment` is still in flight (or before
+// `recordExternalCommentLink` commits) waits before checking deduplication.
+const inFlightPushes = new Map<string, Set<Promise<void>>>();
+
+function pushKey(provider: CommentSyncProvider, destinationId: string, issueId: string): string {
+  return `${provider}:${destinationId}:${issueId}`;
+}
+
+async function trackInFlightPush(key: string, fn: () => Promise<void>): Promise<void> {
+  let set = inFlightPushes.get(key);
+  if (!set) {
+    set = new Set();
+    inFlightPushes.set(key, set);
+  }
+  const task = fn();
+  set.add(task);
+  try {
+    await task;
+  } finally {
+    set.delete(task);
+    if (set.size === 0) inFlightPushes.delete(key);
+  }
+}
+
+async function awaitInFlightPushes(key: string): Promise<void> {
+  const set = inFlightPushes.get(key);
+  if (!set || set.size === 0) return;
+  await Promise.allSettled(set);
+}
+
+/**
+ * Neutralizes `@handle` (and `@org/team`) mentions in Markdown outside fenced
+ * code blocks and inline code spans by wrapping them in backticks, so posting a
+ * Tellfix comment to GitHub or Linear never pings unrelated external users.
+ * Email addresses (e.g. `alex@acme.com`) are left intact.
+ */
+export function neutralizeMarkdownMentions(body: string): string {
+  const segments = body.split(/(```[\s\S]*?```|`[^`\n]+`)/g);
+  return segments
+    .map((segment, index) => {
+      if (index % 2 === 1) return segment;
+      return segment.replace(/(^|[^A-Za-z0-9._%+-])@([A-Za-z0-9](?:[A-Za-z0-9._/-]*[A-Za-z0-9])?)/g, "$1`@$2`");
+    })
+    .join("");
+}
 
 export interface CommentSync {
   provider: CommentSyncProvider;
@@ -36,7 +86,7 @@ export interface CommentSync {
     deps: Deps,
     target: SyncTarget,
     item: SentItem,
-    comment: { body: string; authorName: string },
+    comment: { id: string; body: string; authorName: string },
   ): Promise<{ ok: true; externalCommentId: string } | { ok: false; error: string }>;
 }
 
@@ -54,20 +104,22 @@ export function syncingComments(
   return target;
 }
 
-function formatMarkdownComment(authorName: string, body: string): string {
-  return `**${authorName}** (via Tellfix):\n\n${body}`;
+function formatMarkdownComment(authorName: string, body: string, commentId: string): string {
+  const safeAuthor = neutralizeMarkdownMentions(authorName);
+  const safeBody = neutralizeMarkdownMentions(body);
+  return `**${safeAuthor}** (via Tellfix):\n\n${safeBody}\n\n<!-- tellfix:comment:${commentId} -->`;
 }
 
 export const githubCommentSync: CommentSync = {
   provider: "github",
   available: (deps) => deps.integrations.configured("github"),
-  async post(deps, target, { externalUrl }, { body, authorName }) {
+  async post(deps, target, { externalUrl }, { id, body, authorName }) {
     const ref = externalUrl ? parseGithubIssueUrl(externalUrl) : null;
     if (!ref) return { ok: false, error: "missing or invalid GitHub issue URL" };
     const installationId = target.connection.externalId;
     const result = await createGithubIssueComment(
       { ...ref, token: () => deps.integrations.githubApp().installationToken(installationId) },
-      formatMarkdownComment(authorName, body),
+      formatMarkdownComment(authorName, body, id),
     );
     return result.ok ? { ok: true, externalCommentId: result.id } : { ok: false, error: result.error };
   },
@@ -76,7 +128,7 @@ export const githubCommentSync: CommentSync = {
 export const linearCommentSync: CommentSync = {
   provider: "linear",
   available: (deps) => deps.integrations.configured("linear"),
-  async post(deps, target, { externalId }, { body, authorName }) {
+  async post(deps, target, { externalId }, { id, body, authorName }) {
     const settings = deps.integrations.linear;
     const store = deps.store.integrations;
     if (!settings || !store || !externalId) return { ok: false, error: "missing Linear issue id" };
@@ -86,7 +138,7 @@ export const linearCommentSync: CommentSync = {
     try {
       const created = await createLinearIssueComment({
         issueId: externalId,
-        body: formatMarkdownComment(authorName, body),
+        body: formatMarkdownComment(authorName, body, id),
         token: () => linearAccessToken(settings, store, target.connection),
         apiUrl: settings.apiUrl,
       });
@@ -168,17 +220,19 @@ export async function pushComment(
     for (const delivery of sent) {
       const target = syncingComments(sync.provider, targets, delivery.destinationId);
       if (!target) continue;
-      const result = await sync.post(deps, target, delivery, { body: comment.body, authorName });
-      if (!result.ok) {
-        const where = delivery.externalUrl ?? delivery.externalId ?? delivery.id;
-        console.error(`[integrations] could not sync comment ${comment.id} to ${where}: ${result.error}`);
-        continue;
-      }
-      await collab.recordExternalCommentLink({
-        commentId: comment.id,
-        provider: sync.provider,
-        destinationId: delivery.destinationId,
-        externalCommentId: result.externalCommentId,
+      await trackInFlightPush(pushKey(sync.provider, delivery.destinationId, issue.id), async () => {
+        const result = await sync.post(deps, target, delivery, { id: comment.id, body: comment.body, authorName });
+        if (!result.ok) {
+          const where = delivery.externalUrl ?? delivery.externalId ?? delivery.id;
+          console.error(`[integrations] could not sync comment ${comment.id} to ${where}: ${result.error}`);
+          return;
+        }
+        await collab.recordExternalCommentLink({
+          commentId: comment.id,
+          provider: sync.provider,
+          destinationId: delivery.destinationId,
+          externalCommentId: result.externalCommentId,
+        });
       });
     }
   } catch (err) {
@@ -203,10 +257,41 @@ export function pushCommentEverywhere(
 }
 
 /**
+ * Recognizes a Tellfix-originated outbound comment echoed back by a tracker
+ * webhook before `recordExternalCommentLink` finishes (including across workers).
+ * Returns the matched local comment ID, or null for genuine external comments.
+ */
+async function matchOutboundEcho(deps: Deps, issueId: string, body: string): Promise<string | null> {
+  const collab = deps.store.collaboration;
+  if (!collab) return null;
+  const marker = TELLFIX_COMMENT_MARKER_RE.exec(body);
+  if (marker?.[1]) {
+    const existing = await collab.getComment(marker[1]);
+    if (existing && existing.issueId === issueId && existing.externalProvider === null) {
+      return existing.id;
+    }
+  }
+  const prefixed = VIA_TELLFIX_PREFIX_RE.exec(body);
+  if (!prefixed?.[1]) return null;
+  const extracted = prefixed[1].replace(TELLFIX_COMMENT_MARKER_RE, "").trim();
+  if (!extracted) return null;
+  const comments = await collab.listComments(issueId);
+  for (let i = comments.length - 1; i >= 0; i--) {
+    const c = comments[i];
+    if (!c || c.externalProvider !== null) continue;
+    const raw = c.body.trim();
+    if (raw === extracted || neutralizeMarkdownMentions(raw) === extracted) {
+      return c.id;
+    }
+  }
+  return null;
+}
+
+/**
  * Ingests an inbound tracker comment as a root comment on the linked Tellfix report,
  * when the destination has `syncComments: true`, the event came from the matching
- * connection, and `(provider, externalCommentId)` has not already been recorded.
- * Returns the created comment, or null when skipped or deduplicated.
+ * connection, and `(provider, destinationId, externalCommentId)` has not already been
+ * recorded. Returns the created comment, or null when skipped or deduplicated.
  */
 export async function pullComment(
   deps: Deps,
@@ -222,10 +307,6 @@ export async function pullComment(
   if (!store.integrations || !store.collaboration) return null;
   const body = event.body.trim();
   if (!body) return null;
-
-  if (await store.collaboration.hasExternalComment(provider, event.externalCommentId)) {
-    return null;
-  }
 
   let delivery: DeliveryRecord | null = null;
   if ("externalId" in event) {
@@ -245,6 +326,26 @@ export async function pullComment(
   const targets = await store.integrations.deliveryTargets(issue.projectId, { includePaused: true });
   const target = syncingComments(provider, targets, destinationId);
   if (!target || !event.from(target.connection, target.destination)) return null;
+
+  // Wait for any in-flight outbound push to finish recording its link before checking dedup.
+  await awaitInFlightPushes(pushKey(provider, destinationId, issue.id));
+
+  if (await store.collaboration.hasExternalComment(provider, destinationId, event.externalCommentId)) {
+    return null;
+  }
+
+  // Distributed echo safeguard: if the webhook hit another worker before the
+  // outbound push finished recording its link, recognize our own formatted echo.
+  const echoedCommentId = await matchOutboundEcho(deps, issue.id, body);
+  if (echoedCommentId) {
+    await store.collaboration.recordExternalCommentLink({
+      commentId: echoedCommentId,
+      provider,
+      destinationId,
+      externalCommentId: event.externalCommentId,
+    });
+    return null;
+  }
 
   return store.collaboration.createSyncedComment({
     issueId: issue.id,

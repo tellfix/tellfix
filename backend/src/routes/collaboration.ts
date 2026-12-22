@@ -33,6 +33,7 @@ const createCommentSchema = z.object({
   body: z.string().trim().min(1).max(4000),
   parentCommentId: z.string().min(1).nullable().optional(),
   mentionedUserIds: z.array(z.string().min(1)).max(50).optional(),
+  syncToTrackers: z.boolean().optional(),
 });
 
 const updateCommentSchema = z.object({
@@ -216,7 +217,11 @@ export const issueCommentsRoute = new Hono<AppEnv>()
         }),
       );
     }
-    runInBackground(c, pushCommentEverywhere(deps, access.issue, created, authorName));
+    if (parsed.data.syncToTrackers === true) {
+      // Never expose a teammate's email address to external trackers when they have no display name.
+      const externalAuthorName = author?.name?.trim() || "A teammate";
+      runInBackground(c, pushCommentEverywhere(deps, access.issue, created, externalAuthorName));
+    }
 
     return c.json(toIssueComment(created, users), 201);
   })

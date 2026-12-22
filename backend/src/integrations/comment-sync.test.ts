@@ -10,12 +10,13 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import schema from "../../convex/schema.ts";
 import type { ConvexCaller } from "../convex-caller.ts";
 import { resolveDeps, type Deps } from "../deps.ts";
+import { issueCommentsRoute } from "../routes/collaboration.ts";
 import { githubWebhook, jiraWebhook, linearWebhook } from "../routes/webhooks.ts";
 import { createConvexStore } from "../store/convex.ts";
 import { connectionContext, sealCredentials } from "../store/credentials.ts";
 import type { IntegrationStore, Store } from "../store/types.ts";
 import type { AppEnv } from "../types.ts";
-import { pushCommentEverywhere } from "./comment-sync.ts";
+import { neutralizeMarkdownMentions, pushCommentEverywhere } from "./comment-sync.ts";
 
 const ENC_KEY = Buffer.alloc(32, 7).toString("base64");
 const GH_SECRET = "gh-webhook-secret";
@@ -129,7 +130,7 @@ function makeTestEnv() {
 async function seedProjectAndIssue(store: Store) {
   const user = await store.auth!.adapter().createUser!({
     id: crypto.randomUUID(),
-    email: "owner@tellfix.test",
+    email: `owner-${crypto.randomUUID()}@tellfix.test`,
     emailVerified: null,
     name: "Owner",
   });
@@ -334,8 +335,8 @@ describe("bidirectional comment sync", () => {
       "https://api.github.com/repos/acme/web/issues/42/comments",
       "https://linear.test/graphql",
     ]);
-    expect(await collab.hasExternalComment("github", "5001")).toBe(true);
-    expect(await collab.hasExternalComment("linear", "lin-cmt-1")).toBe(true);
+    expect(await collab.hasExternalComment("github", ghDest.id, "5001")).toBe(true);
+    expect(await collab.hasExternalComment("linear", linDest.id, "lin-cmt-1")).toBe(true);
 
     // Enable syncComments on Jira and push another comment -> now all 3 trackers receive it
     await integrations.saveDestination({
@@ -356,7 +357,7 @@ describe("bidirectional comment sync", () => {
     await pushCommentEverywhere(deps, issue, comment2, "Jane");
     expect(calls).toHaveLength(3);
     expect(calls[2]?.url).toBe("https://jira.test/ex/jira/cloud-1/rest/api/3/issue/WEB-7/comment");
-    expect(await collab.hasExternalComment("jira", "jira-cmt-1")).toBe(true);
+    expect(await collab.hasExternalComment("jira", jiraDestOff.id, "jira-cmt-1")).toBe(true);
   });
 
   it("ingests inbound GitHub issue_comment webhooks, filters bots, and deduplicates replays and echoes", async () => {
@@ -688,5 +689,324 @@ describe("bidirectional comment sync", () => {
     });
     expect(replayRes.status).toBe(200);
     expect(await collab.listComments(issue.id)).toHaveLength(1);
+
+    // Deleting a synced comment keeps its tombstone so a redelivery never brings it back
+    await collab.deleteComment(comments[0]!.id);
+    expect(await collab.listComments(issue.id)).toHaveLength(0);
+    const redeliveryRes = await postJira({
+      webhookEvent: "comment_created",
+      issue: {
+        key: "WEB-7",
+        self: "https://acme.atlassian.net/rest/api/3/issue/20001",
+        fields: { project: { id: "10001" } },
+      },
+      comment: {
+        id: "jira-cmt-10",
+        body: "Fixed in PR #12",
+        author: { displayName: "Priya", accountType: "atlassian" },
+      },
+    });
+    expect(redeliveryRes.status).toBe(200);
+    expect(await collab.listComments(issue.id)).toHaveLength(0);
+  });
+
+  it("neutralizes @mentions in Markdown comments without altering emails or code blocks", () => {
+    expect(neutralizeMarkdownMentions("Hey @alex, cc @org/frontend and (@bob-1)")).toBe(
+      "Hey `@alex`, cc `@org/frontend` and (`@bob-1`)",
+    );
+    expect(neutralizeMarkdownMentions("Contact alex@acme.com or dev+1@example.org")).toBe(
+      "Contact alex@acme.com or dev+1@example.org",
+    );
+    expect(neutralizeMarkdownMentions("Keep `@alex` and ```\n@bob\n``` untouched, ping @carol")).toBe(
+      "Keep `@alex` and ```\n@bob\n``` untouched, ping `@carol`",
+    );
+  });
+
+  it("keeps comments internal by default, requires opt-in syncToTrackers, never leaks author email, and neutralizes @mentions", async () => {
+    const { store, deps } = makeTestEnv();
+    const namelessUser = await store.auth!.adapter().createUser!({
+      id: crypto.randomUUID(),
+      email: "private-email@acme.com",
+      emailVerified: null,
+      name: null,
+    });
+    const team = await store.teams!.create({ name: "Private Team", ownerId: namelessUser.id });
+    const project = await store.projects.create({
+      name: "App",
+      key: `pk_${crypto.randomUUID().slice(0, 12)}`,
+      allowedOrigins: [],
+      teamId: team.id,
+    });
+    const issueId = await store.issues.create({
+      id: crypto.randomUUID(),
+      projectId: project.id,
+      kind: "bug",
+      importance: null,
+      text: "Bug",
+      screenshotKey: null,
+      cropKey: null,
+      videoKey: null,
+      videoMime: null,
+      videoTranscriptStatus: null,
+      sessionKey: null,
+      eventsKey: null,
+      crashKey: null,
+      crash: null,
+      audioKey: null,
+      audioMime: null,
+      audioTranscriptStatus: null,
+      region: null,
+      metadata: {
+        url: "https://app.example.com",
+        title: "App",
+        viewport: { width: 1280, height: 800 },
+        devicePixelRatio: 1,
+        userAgent: "UA",
+        language: "en",
+        timezone: "UTC",
+        consoleErrors: [],
+      },
+    });
+    const integrations = store.integrations!;
+    const ghConn = await integrations.saveConnection({
+      teamId: team.id,
+      provider: "github",
+      auth: "app",
+      externalId: "inst-priv",
+      label: "acme",
+      credentials: null,
+    });
+    const ghDest = await integrations.saveDestination({
+      projectId: project.id,
+      connectionId: ghConn.id,
+      provider: "github",
+      enabled: true,
+      config: { owner: "acme", repo: "public-repo", labels: [], syncComments: true },
+    });
+    await markSent(integrations, {
+      issueId,
+      destinationId: ghDest.id,
+      provider: "github",
+      externalId: "99",
+      externalUrl: "https://github.com/acme/public-repo/issues/99",
+    });
+
+    const postedBodies: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
+      const parsed = JSON.parse(String(init?.body ?? "{}")) as { body?: string };
+      if (parsed.body) postedBodies.push(parsed.body);
+      return new Response(JSON.stringify({ id: 9001 }), {
+        status: 201,
+        headers: { "content-type": "application/json" },
+      });
+    });
+
+    const apiApp = new Hono<AppEnv>();
+    apiApp.use("*", async (c, next) => {
+      c.set("deps", deps);
+      c.set("store", store);
+      c.set("authUser", { token: { sub: namelessUser.id } } as never);
+      await next();
+    });
+    apiApp.route("/api/issues", issueCommentsRoute);
+
+    // Default POST without syncToTrackers stays internal and never posts to GitHub
+    const internalRes = await apiApp.request(`/api/issues/${issueId}/comments`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ body: "Internal triage note for @alex" }),
+    });
+    expect(internalRes.status).toBe(201);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(postedBodies).toHaveLength(0);
+
+    // Explicit syncToTrackers: true posts to GitHub without author email and with neutralized @mention
+    const syncedRes = await apiApp.request(`/api/issues/${issueId}/comments`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ body: "Looping in @alex and support@acme.com", syncToTrackers: true }),
+    });
+    expect(syncedRes.status).toBe(201);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(postedBodies).toHaveLength(1);
+    expect(postedBodies[0]).toContain("**A teammate** (via Tellfix):");
+    expect(postedBodies[0]).not.toContain("private-email@acme.com");
+    expect(postedBodies[0]).toContain("Looping in `@alex` and support@acme.com");
+  });
+
+  it("allows two Jira sites to independently store comment ID 10001 without colliding", async () => {
+    const { store, webhookApp } = makeTestEnv();
+    const first = await seedProjectAndIssue(store);
+    const second = await seedProjectAndIssue(store);
+    const integrations = store.integrations!;
+    const collab = store.collaboration!;
+
+    const conn1 = await integrations.saveConnection({
+      teamId: first.team.id,
+      provider: "jira",
+      auth: "oauth",
+      externalId: "cloud-site-a",
+      label: "site-a.atlassian.net",
+      credentials: null,
+    });
+    const dest1 = await integrations.saveDestination({
+      projectId: first.project.id,
+      connectionId: conn1.id,
+      provider: "jira",
+      enabled: true,
+      config: { ...makeJiraConfig(true), siteUrl: "https://site-a.atlassian.net" },
+    });
+    await markSent(integrations, {
+      issueId: first.issue.id,
+      destinationId: dest1.id,
+      provider: "jira",
+      externalId: "WEB-1",
+      externalUrl: "https://site-a.atlassian.net/browse/WEB-1",
+    });
+
+    const conn2 = await integrations.saveConnection({
+      teamId: second.team.id,
+      provider: "jira",
+      auth: "oauth",
+      externalId: "cloud-site-b",
+      label: "site-b.atlassian.net",
+      credentials: null,
+    });
+    const dest2 = await integrations.saveDestination({
+      projectId: second.project.id,
+      connectionId: conn2.id,
+      provider: "jira",
+      enabled: true,
+      config: { ...makeJiraConfig(true), siteUrl: "https://site-b.atlassian.net" },
+    });
+    await markSent(integrations, {
+      issueId: second.issue.id,
+      destinationId: dest2.id,
+      provider: "jira",
+      externalId: "WEB-1",
+      externalUrl: "https://site-b.atlassian.net/browse/WEB-1",
+    });
+
+    const sendJira = async (siteUrl: string) => {
+      const now = Math.floor(Date.now() / 1000);
+      const token = await signJiraWebhookJwt(
+        { iss: "jira", aud: JIRA_CLIENT_ID, iat: now, exp: now + 300 },
+        JIRA_CLIENT_SECRET,
+      );
+      return webhookApp.request("/webhooks/jira", {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          webhookEvent: "comment_created",
+          issue: {
+            key: "WEB-1",
+            self: `${siteUrl}/rest/api/3/issue/100`,
+            fields: { project: { id: "10001" } },
+          },
+          comment: {
+            id: "10001",
+            body: `Comment from ${siteUrl}`,
+            author: { displayName: "Dev", accountType: "atlassian" },
+          },
+        }),
+      });
+    };
+
+    expect((await sendJira("https://site-a.atlassian.net")).status).toBe(200);
+    expect((await sendJira("https://site-b.atlassian.net")).status).toBe(200);
+    expect(await collab.listComments(first.issue.id)).toHaveLength(1);
+    expect(await collab.listComments(second.issue.id)).toHaveLength(1);
+  });
+
+  it("does not duplicate our own outbound comment when the Jira webhook arrives before the link is saved", async () => {
+    const { store, deps, webhookApp } = makeTestEnv();
+    const { team, project, issue } = await seedProjectAndIssue(store);
+    const integrations = store.integrations!;
+    const collab = store.collaboration!;
+
+    const jiraCreds = await sealCredentials(
+      JSON.stringify({
+        accessToken: "jira-access",
+        refreshToken: "jira-refresh",
+        expiresAt: Date.now() + 3_600_000,
+        siteUrl: "https://acme.atlassian.net",
+      }),
+      { key: ENC_KEY, context: connectionContext({ teamId: team.id, provider: "jira", externalId: "cloud-race" }) },
+    );
+    const jiraConn = await integrations.saveConnection({
+      teamId: team.id,
+      provider: "jira",
+      auth: "oauth",
+      externalId: "cloud-race",
+      label: "acme.atlassian.net",
+      credentials: jiraCreds,
+    });
+    const jiraDest = await integrations.saveDestination({
+      projectId: project.id,
+      connectionId: jiraConn.id,
+      provider: "jira",
+      enabled: true,
+      config: makeJiraConfig(true),
+    });
+    await markSent(integrations, {
+      issueId: issue.id,
+      destinationId: jiraDest.id,
+      provider: "jira",
+      externalId: "WEB-9",
+      externalUrl: "https://acme.atlassian.net/browse/WEB-9",
+    });
+
+    const localComment = await collab.createComment({
+      issueId: issue.id,
+      authorId: null,
+      parentCommentId: null,
+      body: "Shipping a hotfix now",
+      mentionedUserIds: [],
+    });
+
+    let raceWebhookPromise: Promise<Response> | Response | null = null;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+      // Simulate Jira firing comment_created BEFORE our POST response even finishes!
+      const now = Math.floor(Date.now() / 1000);
+      const token = await signJiraWebhookJwt(
+        { iss: "jira", aud: JIRA_CLIENT_ID, iat: now, exp: now + 300 },
+        JIRA_CLIENT_SECRET,
+      );
+      raceWebhookPromise = webhookApp.request("/webhooks/jira", {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          webhookEvent: "comment_created",
+          issue: {
+            key: "WEB-9",
+            self: "https://acme.atlassian.net/rest/api/3/issue/900",
+            fields: { project: { id: "10001" } },
+          },
+          comment: {
+            id: "jira-race-55",
+            body: {
+              type: "doc",
+              version: 1,
+              content: [
+                { type: "paragraph", content: [{ type: "text", text: "Alice (via Tellfix)" }] },
+                { type: "paragraph", content: [{ type: "text", text: "Shipping a hotfix now" }] },
+              ],
+            },
+            author: { displayName: "Alice", accountType: "atlassian" },
+          },
+        }),
+      });
+      return new Response(JSON.stringify({ id: "jira-race-55" }), {
+        status: 201,
+        headers: { "content-type": "application/json" },
+      });
+    });
+
+    await pushCommentEverywhere(deps, issue, localComment, "Alice");
+    const res = await raceWebhookPromise!;
+    expect(res.status).toBe(200);
+    // Only the original local comment exists — zero duplicate created!
+    expect(await collab.listComments(issue.id)).toHaveLength(1);
+    expect(await collab.hasExternalComment("jira", jiraDest.id, "jira-race-55")).toBe(true);
   });
 });
