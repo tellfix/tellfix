@@ -19,17 +19,11 @@ export const listForProject = serverQuery({
       .collect();
     return Promise.all(
       newestFirst(rows).map(async (row) => {
-        const [requests, votes] = await Promise.all([
-          ctx.db
-            .query("issues")
-            .withIndex("by_feature", (q) => q.eq("featureId", row.id))
-            .collect(),
-          ctx.db
-            .query("featureVotes")
-            .withIndex("by_feature", (q) => q.eq("featureId", row.id))
-            .collect(),
-        ]);
-        return { ...strip(row), requestCount: requests.length, voteCount: votes.length };
+        const votes = await ctx.db
+          .query("featureVotes")
+          .withIndex("by_feature", (q) => q.eq("featureId", row.id))
+          .collect();
+        return { ...strip(row), voteCount: votes.length };
       }),
     );
   },
@@ -46,18 +40,12 @@ export const listPublicForProject = serverQuery({
     ).filter((r) => r.isPublic === true);
     return Promise.all(
       newestFirst(rows).map(async (row) => {
-        const [requests, votes] = await Promise.all([
-          ctx.db
-            .query("issues")
-            .withIndex("by_feature", (q) => q.eq("featureId", row.id))
-            .collect(),
-          ctx.db
-            .query("featureVotes")
-            .withIndex("by_feature", (q) => q.eq("featureId", row.id))
-            .collect(),
-        ]);
+        const votes = await ctx.db
+          .query("featureVotes")
+          .withIndex("by_feature", (q) => q.eq("featureId", row.id))
+          .collect();
         const voted = Boolean(voterHash && votes.some((vote) => vote.voterHash === voterHash));
-        return { ...strip(row), requestCount: requests.length, voteCount: votes.length, voted };
+        return { ...strip(row), voteCount: votes.length, voted };
       }),
     );
   },

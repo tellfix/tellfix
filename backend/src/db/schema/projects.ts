@@ -30,6 +30,7 @@ export const projects = pgTable("projects", {
   reviewLinksOnly: boolean("review_links_only").notNull().default(false),
   // Whether the widget asks unauthenticated visitors for an email address.
   emailCapture: text("email_capture").$type<EmailCaptureMode>().notNull().default("off"),
+  widgetBrand: text("widget_brand"),
   // Whether the widget asks unauthenticated visitors for an optional name.
   nameCapture: boolean("name_capture").notNull().default(false),
   // Automated confirmation email sent to reporters who supply an email.

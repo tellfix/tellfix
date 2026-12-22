@@ -1,5 +1,6 @@
 import { ConvexError, v } from "convex/values";
 
+import { deleteSearchEntry, emptyIssueIndex } from "./lib/issueIndex.ts";
 import { clearDuplicatesOf, newestFirst, removeDestination, serverMutation, serverQuery, strip } from "./lib/server.ts";
 import { emailCaptureMode, nullable } from "./validators.ts";
 
@@ -88,6 +89,7 @@ export const create = serverMutation({
       id: crypto.randomUUID(),
       createdAt: Date.now(),
       issueCount: 0,
+      issueIndex: emptyIssueIndex(),
     };
     await ctx.db.insert("projects", record);
     return record;
@@ -137,6 +139,7 @@ export const update = serverMutation({
     allowedApps: v.optional(v.array(v.string())),
     sentryOrg: v.optional(v.union(v.string(), v.null())),
     aiKey: v.optional(nullable(v.string())),
+    widgetBrand: v.optional(nullable(v.string())),
     emailCapture: v.optional(emailCaptureMode),
     nameCapture: v.optional(v.boolean()),
     sendReceiptEmail: v.optional(v.boolean()),
@@ -158,6 +161,7 @@ export const update = serverMutation({
       allowedApps,
       sentryOrg,
       aiKey,
+      widgetBrand,
       emailCapture,
       nameCapture,
       sendReceiptEmail,
@@ -192,6 +196,7 @@ export const update = serverMutation({
       ...(allowedApps !== undefined && { allowedApps }),
       ...(sentryOrg !== undefined && { sentryOrg }),
       ...(aiKey !== undefined && { aiKey }),
+      ...(widgetBrand !== undefined && { widgetBrand }),
       ...(emailCapture !== undefined && { emailCapture }),
       ...(nameCapture !== undefined && { nameCapture }),
       ...(sendReceiptEmail !== undefined && { sendReceiptEmail }),
@@ -305,6 +310,7 @@ export const remove = serverMutation({
         await ctx.db.delete(comment._id);
       }
       await clearDuplicatesOf(ctx.db, issue.id);
+      await deleteSearchEntry(ctx.db, issue._id);
       await ctx.db.delete(issue._id);
     }
 

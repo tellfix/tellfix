@@ -345,6 +345,7 @@ export const api = {
       aiKey?: string | null;
       emailCapture?: EmailCaptureMode;
       nameCapture?: boolean;
+      widgetBrand?: string | null;
       sendReceiptEmail?: boolean;
       sendResolutionEmail?: boolean;
       replyToEmail?: string | null;

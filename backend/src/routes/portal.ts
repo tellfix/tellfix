@@ -3,7 +3,7 @@ import { Hono, type Context } from "hono";
 import { z } from "zod";
 
 import { hashToken } from "../auth/tokens.ts";
-import { cachedTeamHasAccess } from "../lib/access.ts";
+import { teamBenefits } from "../lib/access.ts";
 import { isValidEmail } from "../lib/email-validation.ts";
 import { checkRateLimit, clientIp, type RateRule } from "../lib/rate-limit.ts";
 import { toPublicFeature } from "../lib/serialize.ts";
@@ -56,7 +56,7 @@ async function limitByIp(c: Context<AppEnv>, kind: "readIp" | "voteIp"): Promise
 async function livePortalProject(c: Context<AppEnv>, slug: string): Promise<ProjectRecord | null> {
   const project = await c.get("store").projects.getByPortalSlug(slug);
   if (!project || !project.portalEnabled || !project.portalSlug) return null;
-  if (!(await cachedTeamHasAccess(c, project.teamId))) return null;
+  if (!(await teamBenefits(c, project.teamId))) return null;
   return project;
 }
 
