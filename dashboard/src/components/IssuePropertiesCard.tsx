@@ -8,7 +8,6 @@ import { closeReasonLabel } from "../lib/triage";
 import { cn } from "../lib/utils";
 import { Eyebrow } from "./Eyebrow";
 import { AssigneeMenu, PriorityMenu, StatusMenu } from "./TriageControls";
-import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "./ui/popover";
 
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -50,6 +49,7 @@ export function IssuePropertiesCard({
   const [creating, setCreating] = useState(false);
   const [tagError, setTagError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const addRef = useRef<HTMLButtonElement>(null);
 
   const attached = useMemo(() => issue.tags ?? [], [issue.tags]);
   const attachedIds = useMemo(() => new Set(attached.map((t) => t.id)), [attached]);
@@ -78,6 +78,11 @@ export function IssuePropertiesCard({
     onTriage({ tagIds: next });
   }
 
+  function closePicker() {
+    setPopoverOpen(false);
+    addRef.current?.focus();
+  }
+
   async function createAndAttach() {
     const name = search.trim();
     if (!name || creating) return;
@@ -93,11 +98,6 @@ export function IssuePropertiesCard({
     } finally {
       setCreating(false);
     }
-  }
-
-  function handlePopoverOpenChange(next: boolean) {
-    if (next) setTagError(null);
-    setPopoverOpen(next);
   }
 
   return (
@@ -155,103 +155,112 @@ export function IssuePropertiesCard({
                   </button>
                 </span>
               ))}
-              <Popover open={popoverOpen} onOpenChange={handlePopoverOpenChange}>
-                <PopoverTrigger asChild>
+              {/* Stays enabled while a tag is saved: it takes the focus back then. */}
+              <button
+                ref={addRef}
+                type="button"
+                onClick={() => {
+                  setPopoverOpen((v) => !v);
+                  setTagError(null);
+                }}
+                aria-expanded={popoverOpen}
+                className="inline-flex h-7 items-center gap-1 rounded-md border border-interactive px-2 text-xs text-muted hover:bg-interactive-hover hover:text-emphasis disabled:opacity-50"
+              >
+                <Plus className="size-3" aria-hidden />
+                {attached.length === 0 ? "Add tags" : "Add"}
+              </button>
+            </div>
+
+            {popoverOpen && (
+              <div
+                role="region"
+                aria-label="Manage issue tags"
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") closePicker();
+                }}
+                className="mt-2 rounded-lg border border-default bg-background p-2.5 shadow-lg"
+              >
+                <label className="flex items-center gap-1.5 rounded-md border border-interactive px-2 py-1 text-muted focus-ring-within">
+                  <Search className="size-3.5 shrink-0" aria-hidden />
+                  <input
+                    ref={inputRef}
+                    autoFocus
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && canManageTags && !exactMatch && search.trim()) {
+                        e.preventDefault();
+                        void createAndAttach();
+                      }
+                    }}
+                    placeholder={canManageTags ? "Search or create tag…" : "Search tags…"}
+                    aria-label={canManageTags ? "Search or create project tag" : "Search project tags"}
+                    className="w-full min-w-0 bg-transparent text-xs text-emphasis focus-ring-none placeholder:text-muted"
+                  />
+                </label>
+
+                <ul className="mt-2 max-h-44 space-y-0.5 overflow-y-auto">
+                  {filteredTags.map((tag) => {
+                    const active = attachedIds.has(tag.id);
+                    return (
+                      <li key={tag.id}>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={(e) => {
+                            toggleTag(tag.id);
+                            // Picked by key: saving disables this button, and
+                            // would leave the page's shortcuts to the next one.
+                            if (e.detail === 0) inputRef.current?.focus();
+                          }}
+                          className={cn(
+                            "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-interactive-hover",
+                            active ? "text-emphasis" : "text-default",
+                          )}
+                        >
+                          <Tag aria-hidden className="size-3 shrink-0 text-muted" />
+                          <span className="min-w-0 flex-1 truncate">{tag.name}</span>
+                          {active && <Check aria-label="Attached" className="size-3.5 shrink-0 text-emphasis" />}
+                        </button>
+                      </li>
+                    );
+                  })}
+                  {filteredTags.length === 0 && !search.trim() && (
+                    <li className="px-2 py-1.5 text-xs text-muted">No project tags yet.</li>
+                  )}
+                </ul>
+
+                {canManageTags && !exactMatch && search.trim() && (
                   <button
                     type="button"
-                    disabled={busy}
-                    className="inline-flex h-7 items-center gap-1 rounded-md border border-interactive px-2 text-xs text-muted hover:bg-interactive-hover hover:text-emphasis disabled:opacity-50"
+                    disabled={creating || busy}
+                    onClick={(e) => {
+                      void createAndAttach();
+                      if (e.detail === 0) inputRef.current?.focus();
+                    }}
+                    className="mt-1.5 flex w-full items-center gap-1.5 rounded-md bg-elevated px-2 py-1.5 text-left text-xs text-emphasis hover:bg-interactive-hover disabled:opacity-50"
                   >
-                    <Plus className="size-3" aria-hidden />
-                    {attached.length === 0 ? "Add tags" : "Add"}
+                    <Plus className="size-3.5 shrink-0" aria-hidden />
+                    {creating ? "Creating…" : `Create "${search.trim()}"`}
                   </button>
-                </PopoverTrigger>
+                )}
 
-                <PopoverContent
-                  align="start"
-                  sideOffset={6}
-                  aria-label="Manage issue tags"
-                  onOpenAutoFocus={(e) => {
-                    e.preventDefault();
-                    inputRef.current?.focus();
-                  }}
-                  className="w-64 p-2.5"
-                >
-                  <label className="flex items-center gap-1.5 rounded-md border border-interactive px-2 py-1 text-muted focus-ring-within">
-                    <Search className="size-3.5 shrink-0" aria-hidden />
-                    <input
-                      ref={inputRef}
-                      value={search}
-                      onChange={(e) => setSearch(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" && canManageTags && !exactMatch && search.trim()) {
-                          e.preventDefault();
-                          void createAndAttach();
-                        }
-                      }}
-                      placeholder={canManageTags ? "Search or create tag…" : "Search tags…"}
-                      aria-label={canManageTags ? "Search or create project tag" : "Search project tags"}
-                      className="w-full min-w-0 bg-transparent text-xs text-emphasis focus-ring-none placeholder:text-muted"
-                    />
-                  </label>
+                {tagError && <p className="mt-1.5 px-1 text-xs text-error">{tagError}</p>}
 
-                  <ul className="mt-2 max-h-44 space-y-0.5 overflow-y-auto">
-                    {filteredTags.map((tag) => {
-                      const active = attachedIds.has(tag.id);
-                      return (
-                        <li key={tag.id}>
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => toggleTag(tag.id)}
-                            className={cn(
-                              "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-interactive-hover",
-                              active ? "text-emphasis" : "text-default",
-                            )}
-                          >
-                            <Tag aria-hidden className="size-3 shrink-0 text-muted" />
-                            <span className="min-w-0 flex-1 truncate">{tag.name}</span>
-                            {active && <Check aria-label="Attached" className="size-3.5 shrink-0 text-emphasis" />}
-                          </button>
-                        </li>
-                      );
-                    })}
-                    {filteredTags.length === 0 && !search.trim() && (
-                      <li className="px-2 py-1.5 text-xs text-muted">No project tags yet.</li>
-                    )}
-                  </ul>
-
-                  {canManageTags && !exactMatch && search.trim() && (
-                    <button
-                      type="button"
-                      disabled={creating || busy}
-                      onClick={() => void createAndAttach()}
-                      className="mt-1.5 flex w-full items-center gap-1.5 rounded-md bg-background px-2 py-1.5 text-left text-xs text-emphasis hover:bg-interactive-hover disabled:opacity-50"
-                    >
-                      <Plus className="size-3.5 shrink-0" aria-hidden />
-                      {creating ? "Creating…" : `Create "${search.trim()}"`}
-                    </button>
-                  )}
-
-                  {tagError && <p className="mt-1.5 px-1 text-xs text-error">{tagError}</p>}
-
-                  <div className="mt-2 flex items-center justify-between px-1 pt-1">
-                    <Link
-                      to={`/projects/${projectId}/settings`}
-                      className="inline-flex items-center gap-1 text-xs text-muted hover:text-emphasis"
-                    >
-                      <Settings2 className="size-3" aria-hidden />
-                      Manage project tags
-                    </Link>
-                    <PopoverClose asChild>
-                      <button type="button" className="text-xs text-muted hover:text-emphasis">
-                        Done
-                      </button>
-                    </PopoverClose>
-                  </div>
-                </PopoverContent>
-              </Popover>
-            </div>
+                <div className="mt-2 flex items-center justify-between px-1 pt-1">
+                  <Link
+                    to={`/projects/${projectId}/settings`}
+                    className="inline-flex items-center gap-1 text-xs text-muted hover:text-emphasis"
+                  >
+                    <Settings2 className="size-3" aria-hidden />
+                    Manage project tags
+                  </Link>
+                  <button type="button" onClick={closePicker} className="text-xs text-muted hover:text-emphasis">
+                    Done
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>

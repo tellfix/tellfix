@@ -221,13 +221,9 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
           }
         }}
         onInteractOutside={(e) => {
-          const target = e.target as HTMLElement | null;
-          if (
-            target?.closest("[data-radix-popper-content-wrapper]") ||
-            document.querySelector('[data-confirm-dialog="true"]')
-          ) {
-            e.preventDefault();
-          }
+          // The click that dismisses the question above belongs to it. Asked of
+          // the target: by now the dialog has gone from the page.
+          if ((e.target as Element | null)?.closest('[data-confirm-dialog="true"]')) e.preventDefault();
         }}
         className="z-40 w-80"
       >

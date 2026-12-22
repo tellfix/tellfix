@@ -1,4 +1,4 @@
-import { act } from "react";
+import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -73,8 +73,8 @@ function renderCard(overrides: Partial<Issue> = {}) {
   return { host, onTriage };
 }
 
-function getTagDialog(): HTMLElement | null {
-  return document.body.querySelector<HTMLElement>('[role="dialog"][aria-label="Manage issue tags"]');
+function getTagPicker(): HTMLElement | null {
+  return document.body.querySelector<HTMLElement>('[role="region"][aria-label="Manage issue tags"]');
 }
 
 function getTrigger(host: HTMLElement): HTMLButtonElement {
@@ -85,36 +85,27 @@ function getTrigger(host: HTMLElement): HTMLButtonElement {
   return btn;
 }
 
-// Radix FocusScope schedules onUnmountAutoFocus (which returns focus to the trigger) in setTimeout(..., 0).
-async function flushMacrotask(): Promise<void> {
-  await act(async () => {
-    await new Promise<void>((resolve) => setTimeout(resolve, 0));
-  });
-}
-
 describe("IssuePropertiesCard tag picker focus restoration", () => {
   it("focuses the search input on open and returns focus to Add tags on Escape from the input", async () => {
     const { host } = renderCard();
     const trigger = getTrigger(host);
-    expect(trigger.getAttribute("aria-haspopup")).toBe("dialog");
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
 
     await act(async () => {
       trigger.click();
     });
     expect(trigger.getAttribute("aria-expanded")).toBe("true");
-    const dialog = getTagDialog();
-    expect(dialog).not.toBeNull();
+    const picker = getTagPicker();
+    expect(picker).not.toBeNull();
 
-    const input = dialog?.querySelector<HTMLInputElement>("input");
+    const input = picker?.querySelector<HTMLInputElement>("input");
     if (!input) throw new Error("Tag search input not found");
     expect(document.activeElement).toBe(input);
 
     await act(async () => {
       input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     });
-    await flushMacrotask();
-    expect(getTagDialog()).toBeNull();
+    expect(getTagPicker()).toBeNull();
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
     expect(document.activeElement).toBe(trigger);
   });
@@ -126,8 +117,8 @@ describe("IssuePropertiesCard tag picker focus restoration", () => {
     await act(async () => {
       trigger.click();
     });
-    const dialog = getTagDialog();
-    const tagButton = Array.from(dialog?.querySelectorAll("button") ?? []).find(
+    const picker = getTagPicker();
+    const tagButton = Array.from(picker?.querySelectorAll("button") ?? []).find(
       (b) => b.textContent?.trim() === "Checkout",
     );
     if (!tagButton) throw new Error("Tag button not found");
@@ -140,8 +131,7 @@ describe("IssuePropertiesCard tag picker focus restoration", () => {
     await act(async () => {
       tagButton.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     });
-    await flushMacrotask();
-    expect(getTagDialog()).toBeNull();
+    expect(getTagPicker()).toBeNull();
     expect(document.activeElement).toBe(trigger);
   });
 
@@ -152,8 +142,8 @@ describe("IssuePropertiesCard tag picker focus restoration", () => {
     await act(async () => {
       trigger.click();
     });
-    const dialog = getTagDialog();
-    const doneButton = Array.from(dialog?.querySelectorAll("button") ?? []).find(
+    const picker = getTagPicker();
+    const doneButton = Array.from(picker?.querySelectorAll("button") ?? []).find(
       (b) => b.textContent?.trim() === "Done",
     );
     if (!doneButton) throw new Error("Done button not found");
@@ -161,9 +151,50 @@ describe("IssuePropertiesCard tag picker focus restoration", () => {
     await act(async () => {
       doneButton.click();
     });
-    await flushMacrotask();
-    expect(getTagDialog()).toBeNull();
+    expect(getTagPicker()).toBeNull();
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it("keeps focus in the picker, and gives it back, while a tag picked by key is saved", async () => {
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    function Saving() {
+      const [busy, setBusy] = useState(false);
+      return (
+        <TooltipProvider>
+          <MemoryRouter>
+            <IssuePropertiesCard
+              issue={makeIssue()}
+              projectId="p1"
+              members={[]}
+              projectTags={TAGS}
+              busy={busy}
+              collaborationOn
+              canManageTags
+              onTriage={() => setBusy(true)}
+              onProjectTagCreated={() => {}}
+            />
+          </MemoryRouter>
+        </TooltipProvider>
+      );
+    }
+    act(() => root.render(<Saving />));
+    const trigger = getTrigger(host);
+    act(() => trigger.click());
+    const tagButton = [...(getTagPicker()?.querySelectorAll("button") ?? [])].find((b) => b.textContent === "Checkout");
+    act(() => tagButton?.focus());
+    // What Enter or Space on a button sends: a click with no detail.
+    act(() => tagButton?.click());
+    expect(tagButton?.disabled).toBe(true);
+    const input = getTagPicker()?.querySelector("input");
+    expect(document.activeElement).toBe(input ?? null);
+
+    act(() => {
+      input?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(getTagPicker()).toBeNull();
     expect(document.activeElement).toBe(trigger);
   });
 });

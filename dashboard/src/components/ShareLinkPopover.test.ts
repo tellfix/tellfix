@@ -347,6 +347,49 @@ describe("ShareLinkPopover", () => {
     expect(document.activeElement).toBe(shareBtn);
   });
 
+  /** A mouse click as the browser sends it. Radix waits for the click itself. */
+  async function press(target: Element) {
+    await act(async () => {
+      target.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true, button: 0 }));
+    });
+    await act(async () => {
+      target.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }));
+    });
+    await flushMacrotask();
+  }
+
+  it("stays open when the revoke question is dismissed by its backdrop, and closes for a click elsewhere", async () => {
+    getIssueShareMock.mockResolvedValue({
+      share: {
+        id: "sh_1",
+        issueId: "iss_backdrop",
+        includeReporter: false,
+        allowGuestComments: false,
+        createdAt: "2026-07-01T00:00:00.000Z",
+      },
+    });
+    const host = render("iss_backdrop");
+    await act(async () => host.querySelector("button")?.click());
+    await flushMacrotask();
+    const revoke = [...document.body.querySelectorAll("button")].find((b) => b.textContent?.includes("Revoke link"));
+    act(() => revoke?.focus());
+    await act(async () => revoke?.click());
+    const backdrop = document.querySelector('[data-confirm-dialog="true"]');
+    if (!backdrop) throw new Error("Revoke question not found");
+
+    await press(backdrop);
+    expect(document.querySelector('[data-confirm-dialog="true"]')).toBeNull();
+    expect(getDialog()).not.toBeNull();
+    expect(revokeIssueShareMock).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(revoke ?? null);
+
+    // Another menu of the page is elsewhere too.
+    const menu = document.body.appendChild(document.createElement("div"));
+    menu.setAttribute("data-radix-popper-content-wrapper", "");
+    await press(menu);
+    expect(getDialog()).toBeNull();
+  });
+
   it("leaves focus on an outside focusable element when dismissed by pointer outside", async () => {
     getIssueShareMock.mockResolvedValue({ share: null });
     const host = render("iss_outside");

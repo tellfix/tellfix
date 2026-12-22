@@ -948,9 +948,9 @@ describe("IssueDetailPane Copy for AI", () => {
     });
     const createBtn = Array.from(document.body.querySelectorAll("button")).find((b) =>
       b.textContent?.includes("Create link"),
-    );
+    )!;
     await act(async () => {
-      createBtn?.click();
+      createBtn.click();
     });
 
     const liveShare = {
@@ -983,9 +983,9 @@ describe("IssueDetailPane Copy for AI", () => {
     // After revoking: Copy for AI omits the revoked share link.
     const revokeBtn = Array.from(document.body.querySelectorAll("button")).find((b) =>
       b.textContent?.includes("Revoke link"),
-    );
+    )!;
     act(() => {
-      revokeBtn?.click();
+      revokeBtn.click();
     });
     const confirmRevokeBtn = Array.from(
       host.querySelectorAll<HTMLButtonElement>('[role="dialog"][aria-modal="true"] button'),

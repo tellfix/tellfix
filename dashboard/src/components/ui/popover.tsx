@@ -11,14 +11,6 @@ function PopoverTrigger(props: React.ComponentProps<typeof PopoverPrimitive.Trig
   return <PopoverPrimitive.Trigger data-slot="popover-trigger" {...props} />;
 }
 
-function PopoverAnchor(props: React.ComponentProps<typeof PopoverPrimitive.Anchor>) {
-  return <PopoverPrimitive.Anchor data-slot="popover-anchor" {...props} />;
-}
-
-function PopoverClose(props: React.ComponentProps<typeof PopoverPrimitive.Close>) {
-  return <PopoverPrimitive.Close data-slot="popover-close" {...props} />;
-}
-
 function PopoverContent({
   className,
   align = "center",
@@ -35,7 +27,7 @@ function PopoverContent({
         collisionPadding={collisionPadding}
         className={cn(
           // a raised surface with a hairline edge, so it shows over a raised card; no motion
-          "z-50 w-72 rounded-lg border border-default bg-elevated p-4 shadow-3xl focus-ring-none",
+          "z-50 max-h-(--radix-popover-content-available-height) w-72 overflow-y-auto rounded-lg border border-default bg-elevated p-4 shadow-3xl focus-ring-none",
           className,
         )}
         {...props}
@@ -44,4 +36,4 @@ function PopoverContent({
   );
 }
 
-export { Popover, PopoverTrigger, PopoverAnchor, PopoverClose, PopoverContent };
+export { Popover, PopoverTrigger, PopoverContent };
