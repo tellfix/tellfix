@@ -26,10 +26,11 @@ internal fun WindowInsets.safe(): Rect {
 internal enum class Step { CHOOSER, MARKUP, COMPOSE }
 
 /** What the person has done so far. It outlives the dialog, which an activity takes down when it is recreated. */
-internal class Draft(val info: Metadata, private val fields: List<ReportField>, val image: Bitmap?, initial: Kind? = null) {
+internal class Draft(val info: Metadata, private val fields: List<ReportField>, val image: Bitmap?, initial: Kind? = null,
+    val events: ByteArray? = null, val crash: ByteArray? = null, val video: ByteArray? = null, val replayFailed: Boolean = false) {
     var step = when (initial) {
         null -> Step.CHOOSER
-        Kind.BUG -> Step.MARKUP
+        Kind.BUG -> if (image == null && (crash != null || video != null)) Step.COMPOSE else Step.MARKUP
         Kind.FEATURE -> Step.COMPOSE
     }
     var kind = initial ?: Kind.BUG
@@ -44,7 +45,8 @@ internal class Draft(val info: Metadata, private val fields: List<ReportField>, 
     var delivery: Delivery? = null
 
     suspend fun report(): Report {
-        val report = Report(kind, message, info, fields, importance.takeIf { kind == Kind.FEATURE }, audio = audio)
+        val report = Report(kind, message, info, fields, importance.takeIf { kind == Kind.FEATURE }, audio = audio,
+            events = events, crash = crash, video = video)
         if (kind != Kind.BUG || image == null) return report
         val drawn = marks.toList()
         val (png, ratio) = withContext(Dispatchers.Default) { image.bake(drawn, info.viewport) }
@@ -130,6 +132,12 @@ internal class Flow(val host: Activity, private val client: Client, val draft: D
     private fun chooser() {
         draft.step = Step.CHOOSER
         content.removeAllViews()
+        if (draft.replayFailed) content.addView(text("Replay unavailable. No recording was attached."))
+        val replay = client.options.replay
+        if (client.enabled && replay is Replay.Rolling && !host.protectedScreen()) {
+            content.addView(button("Start masked replay") { client.record() })
+            content.addView(text("Keep the last ${replay.seconds.coerceIn(30, 60)} seconds on this device. Tap Stop replay to review the report. No microphone."))
+        }
         if (editor != null) {
             content.addView(button("Screenshot") { markup() })
             content.addView(text("Mark up the screen, then talk it through"))
@@ -165,7 +173,12 @@ internal class Flow(val host: Activity, private val client: Client, val draft: D
         draft.step = Step.COMPOSE
         draft.kind = choice
         content.removeAllViews()
-        if (choice == Kind.BUG) content.addView(edit) else {
+        if (draft.events != null) content.addView(text("Includes recent app steps."))
+        if (draft.crash != null) content.addView(text("Includes system crash or ANR details."))
+        if (draft.video != null) content.addView(text("Masked replay attached. Close to discard."))
+        if (choice == Kind.BUG) {
+            if (editor != null) content.addView(edit)
+        } else {
             content.addView(text("Importance"))
             val group = RadioGroup(context)
             for ((index, name) in listOf("Nice to have", "Important", "Blocking me").withIndex()) {
