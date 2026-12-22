@@ -26,6 +26,9 @@ export interface KeyboardReticleOptions {
   active: boolean;
   /** Optional stage bounds for clamping (defaults to viewport dimensions). */
   bounds?: { width: number; height: number };
+  /** Where the reticle shows when the canvas gets focus. Default: where it
+   *  was last, or the middle of the viewport. */
+  start?: (last: Point) => Point;
   /** Called whenever the reticle moves via arrow keys. */
   onMove?: (point: Point) => void;
   /** Called when the user presses Enter or Space at the current reticle position. */
@@ -52,6 +55,7 @@ export interface KeyboardReticleState {
 export function useKeyboardReticle({
   active,
   bounds,
+  start,
   onMove,
   onActivate,
 }: KeyboardReticleOptions): KeyboardReticleState {
@@ -76,12 +80,12 @@ export function useKeyboardReticle({
         pointerDownRef.current = false;
         return;
       }
-      const clamped = clampToBounds(posRef.current, bounds);
+      const clamped = clampToBounds(start?.(posRef.current) ?? posRef.current, bounds);
       posRef.current = clamped;
       setPosition(clamped);
       setFocused(true);
     },
-    [bounds],
+    [bounds, start],
   );
 
   const onBlur = useCallback((e: React.FocusEvent) => {

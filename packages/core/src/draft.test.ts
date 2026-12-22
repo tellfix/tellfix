@@ -10,7 +10,7 @@ import type { Report, Transport } from "./transport.ts";
 // tests settle by hand so the timing cases can be driven exactly.
 const capture = vi.hoisted(() => ({
   captureViewport: vi.fn<() => Promise<Blob>>(),
-  captureFullPage: vi.fn<() => Promise<Blob>>(),
+  captureFullPage: vi.fn<(options: { signal: AbortSignal }) => Promise<Blob>>(),
   bakeMarks: vi.fn<(shot: Blob, marks: Mark[], options?: unknown) => Promise<Blob>>(),
 }));
 vi.mock("./capture.ts", async (importOriginal) => ({
@@ -354,7 +354,74 @@ describe("Draft screenshots", () => {
     expect(sent[0]?.screenshot).toBe(full);
   });
 
-  it("computes region from original uncropped coordinates before passing crop to bakeMarks", async () => {
+  it("names the element under a mark on a full page, wherever the page is scrolled", async () => {
+    capture.captureFullPage.mockResolvedValue(blob("full-page"));
+    capture.bakeMarks.mockResolvedValue(blob("baked"));
+    const target = document.createElement("button");
+    target.id = "far-down";
+    document.body.appendChild(target);
+    let scrollY = 1500;
+    vi.spyOn(window, "scrollY", "get").mockImplementation(() => scrollY);
+    const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation((to: unknown) => {
+      scrollY = (to as ScrollToOptions).top ?? 0;
+    });
+    target.getBoundingClientRect = () => new DOMRect(100, 4000 - scrollY, 60, 40);
+    const originalFromPoint = document.elementFromPoint;
+    document.elementFromPoint = (_x, y) => (Math.abs(y - (4020 - scrollY)) < 20 && y < innerHeight ? target : null);
+
+    try {
+      const draft = bb.draft();
+      draft.captureScreenshot({ fullPage: true });
+      expect(draft.getState().pageWidth).toBe(window.innerWidth);
+      await flush();
+      const mark: Mark = { id: "m", kind: "box", color: "#e11d48", x: 96, y: 3996, width: 68, height: 48 };
+      draft.markUp([mark]);
+      await draft.submit({});
+
+      expect(capture.bakeMarks.mock.calls.at(-1)?.[2]).toMatchObject({ pageWidth: window.innerWidth });
+      // The region stays where it is on the page, as on the screenshot.
+      expect(sent[0]?.region).toEqual({ x: 96, y: 3996, width: 68, height: 48, selector: "button#far-down" });
+      expect(scrollY).toBe(1500);
+      expect(scrollTo).toHaveBeenCalled();
+    } finally {
+      document.elementFromPoint = originalFromPoint;
+      target.remove();
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("stops a full-page capture on cancel, and when another screenshot replaces it", () => {
+    capture.captureFullPage.mockReturnValue(new Promise(() => {}));
+    capture.captureViewport.mockResolvedValue(blob("plain"));
+    const draft = bb.draft();
+    const signals = () => capture.captureFullPage.mock.calls.map(([options]) => options.signal.aborted);
+    capture.captureFullPage.mockClear();
+
+    draft.captureScreenshot({ fullPage: true });
+    expect(signals()).toEqual([false]);
+    draft.captureScreenshot({ fullPage: true });
+    expect(signals()).toEqual([true, false]);
+    draft.cancel();
+    expect(signals()).toEqual([true, true]);
+    expect(draft.getState().pageWidth).toBeNull();
+  });
+
+  it("never falls back to the whole screenshot when a crop can't be applied", async () => {
+    capture.captureViewport.mockResolvedValue(blob("whole"));
+    capture.bakeMarks.mockRejectedValue(new Error("The crop is outside the screenshot"));
+    const draft = bb.draft();
+    draft.captureScreenshot();
+    await flush();
+
+    draft.markUp([], { x: 10, y: 10, width: 150, height: 100 });
+    await flush();
+
+    expect(draft.getState()).toMatchObject({ screenshotFailed: true, screenshotUrl: null });
+    await draft.submit({ text: "still send text" });
+    expect(sent[0]?.screenshot).toBeUndefined();
+  });
+
+  it("names the marked element of a cropped report, but sends no region: it is measured on the whole shot", async () => {
     const plain = blob("plain");
     const cropped = blob("cropped");
     capture.captureViewport.mockResolvedValue(plain);
@@ -378,17 +445,12 @@ describe("Draft screenshots", () => {
       draft.markUp([mark], crop);
       await draft.submit({});
 
-      expect(capture.bakeMarks).toHaveBeenCalledWith(plain, [mark], { crop });
+      expect(capture.bakeMarks).toHaveBeenCalledWith(plain, [mark], expect.objectContaining({ crop }));
       expect(sent[0]?.screenshot).toBe(cropped);
       // Sampled at the original uncropped mark center (130, 70), not shifted by crop (40, 10)
       expect(elementFromPoint).toHaveBeenCalledWith(130, 70);
-      expect(sent[0]?.region).toEqual({
-        x: 100,
-        y: 50,
-        width: 60,
-        height: 40,
-        selector: "button#checkout-btn",
-      });
+      expect(sent[0]?.region).toBeUndefined();
+      expect(sent[0]?.metadata.selector).toBe("button#checkout-btn");
     } finally {
       document.elementFromPoint = originalFromPoint;
       target.remove();

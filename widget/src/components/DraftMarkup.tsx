@@ -40,7 +40,8 @@ export function DraftMarkup({ draft, onDone, onCancel, capture = true, hint }: D
       screenshotUrl={state.screenshotUrl ?? undefined}
       capturePending={state.screenshotPending}
       captureFailed={state.screenshotFailed}
-      onRetryCapture={() => draft.captureScreenshot()}
+      pageWidth={state.pageWidth}
+      onRetryCapture={() => draft.captureScreenshot(state.pageWidth === null ? undefined : { fullPage: true })}
       hint={hint}
       onDone={(marks, crop) => {
         if (crop) {

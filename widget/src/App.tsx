@@ -184,7 +184,6 @@ export function App({
   /** The latest screenshot marks and crop, kept so re-editing from Composer restores them. */
   const [marks, setMarks] = useState<Mark[]>([]);
   const [crop, setCrop] = useState<Box | null>(null);
-  const [captureFullPage, setCaptureFullPage] = useState(false);
   const [recordingPaused, setRecordingPaused] = useState(false);
   const [commentPicked, setCommentPicked] = useState(false);
 
@@ -200,7 +199,6 @@ export function App({
       pointed.current = null;
       setMarks([]);
       setCrop(null);
-      setCaptureFullPage(false);
       setRecordingPaused(false);
       setCommentPicked(false);
       formDirty.current = false;
@@ -250,7 +248,6 @@ export function App({
       setConfirmingDiscard(false);
       setMarks([]);
       setCrop(null);
-      setCaptureFullPage(false);
       draft.captureScreenshot();
     }
   }, [draft, dispatch]);
@@ -260,7 +257,6 @@ export function App({
       setConfirmingDiscard(false);
       setMarks([]);
       setCrop(null);
-      setCaptureFullPage(true);
       draft.captureScreenshot({ fullPage: true });
     }
   }, [draft, dispatch]);
@@ -276,8 +272,8 @@ export function App({
   const clearVoice = useCallback(() => draft.clearVoice(), [draft]);
 
   const retryCapture = useCallback(() => {
-    draft.captureScreenshot(captureFullPage ? { fullPage: true } : undefined);
-  }, [captureFullPage, draft]);
+    draft.captureScreenshot(report.pageWidth === null ? undefined : { fullPage: true });
+  }, [draft, report.pageWidth]);
 
   const onMarksDone = useCallback(
     (nextMarks: Mark[], nextCrop?: Box | null) => {
@@ -327,7 +323,6 @@ export function App({
     marked.current = false;
     setMarks([]);
     setCrop(null);
-    setCaptureFullPage(false);
     draft.cancel();
   }, [draft, dispatch]);
 
@@ -646,7 +641,7 @@ export function App({
           captureFailed={report.screenshotFailed}
           initialMarks={step.fromComposing ? marks : undefined}
           initialCrop={step.fromComposing ? crop : undefined}
-          fullPage={captureFullPage}
+          pageWidth={report.pageWidth}
           onRetryCapture={retryCapture}
           onDone={onMarksDone}
           onCancel={kind === "feature" ? dropScreenshot : step.fromComposing ? cancelEditMarkup : reset}

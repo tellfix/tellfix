@@ -976,7 +976,7 @@ describe("MarkupOverlay", () => {
 
   it("renders full-page captures inside a scrollable container while keeping MarkupToolbar fixed at the bottom", () => {
     act(() => {
-      root.render(<MarkupOverlay fullPage screenshotUrl="blob:tall" onDone={() => {}} onCancel={() => {}} />);
+      root.render(<MarkupOverlay pageWidth={1024} screenshotUrl="blob:tall" onDone={() => {}} onCancel={() => {}} />);
     });
     const scrollContainer = container.querySelector('[data-tellfix-markup-scroll="true"]');
     expect(scrollContainer).not.toBeNull();
@@ -986,5 +986,112 @@ describe("MarkupOverlay", () => {
     const nextBtn = next();
     expect(nextBtn).not.toBeNull();
     expect(scrollContainer?.contains(nextBtn ?? null)).toBe(false);
+  });
+
+  describe("on a full page", () => {
+    /** The overlay with a 1000x5000 page on it, its image twice that size. */
+    const mountPage = (props: Partial<React.ComponentProps<typeof MarkupOverlay>> = {}) => {
+      const onDone = vi.fn<(marks: Mark[], crop?: unknown) => void>();
+      act(() => {
+        root.render(
+          <MarkupOverlay pageWidth={1000} screenshotUrl="blob:tall" onDone={onDone} onCancel={() => {}} {...props} />,
+        );
+      });
+      const surface = container.firstElementChild;
+      const scroller = container.querySelector<HTMLElement>('[data-tellfix-markup-scroll="true"]');
+      if (!surface || !scroller) throw new Error("no canvas");
+      Object.defineProperty(scroller, "clientHeight", { value: 800 });
+      Object.defineProperty(scroller, "clientWidth", { value: 1000 });
+      Object.defineProperty(scroller, "scrollHeight", { value: 5112 });
+      const img = container.querySelector("img");
+      if (img) {
+        Object.defineProperty(img, "complete", { value: true });
+        Object.defineProperty(img, "naturalWidth", { value: 2000 });
+        Object.defineProperty(img, "naturalHeight", { value: 10_000 });
+        act(() => {
+          img.dispatchEvent(new Event("load"));
+        });
+      }
+      return { onDone, surface, scroller };
+    };
+    const mouse = { id: 1, primary: true, kind: "mouse" };
+    const press = (target: EventTarget, key: string, init: KeyboardEventInit = {}) =>
+      act(() => {
+        target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, ...init }));
+      });
+    const boxFrom = (surface: Element, p: { id: number; primary: boolean; kind: string }) => {
+      pointerAs(surface, "pointerdown", p, 100, 100);
+      pointerAs(surface, "pointermove", p, 200, 200);
+      pointerAs(surface, "pointerup", p, 200, 200);
+    };
+
+    it("shows the page at the width it was captured at, whatever the window's is now", () => {
+      const { scroller } = mountPage();
+      const stage = scroller.firstElementChild as HTMLElement;
+      expect([stage.style.width, stage.style.height]).toEqual(["1000px", "5000px"]);
+    });
+
+    it("draws nothing and holds Next while the page is still being captured", () => {
+      const { surface, onDone } = mountPage({ screenshotUrl: undefined, capturePending: true });
+      expect(next()?.disabled).toBe(true);
+      boxFrom(surface, mouse);
+      act(() => next()?.click());
+      expect(onDone).not.toHaveBeenCalled();
+      expect(container.querySelector('[aria-label="Committed marks"]')).toBeNull();
+    });
+
+    it("scrolls with PageDown, End and Home, and to a reticle that leaves the screen", () => {
+      const { surface, scroller } = mountPage();
+      press(window, "PageDown");
+      expect(scroller.scrollTop).toBe(688);
+      press(window, "Home");
+      expect(scroller.scrollTop).toBe(0);
+      act(() => (surface as HTMLElement).focus());
+      for (let i = 0; i < 10; i++) press(surface, "ArrowDown", { shiftKey: true });
+      expect(scroller.scrollTop).toBeGreaterThan(200);
+      press(window, "End");
+      expect(scroller.scrollTop).toBe(5112);
+    });
+
+    it("scrolls with two fingers, without leaving a mark, and draws with one", () => {
+      const { surface, scroller, onDone } = mountPage();
+      const one = { id: 1, primary: true, kind: "touch" };
+      const two = { id: 2, primary: false, kind: "touch" };
+      scroller.scrollTop = 500;
+      pointerAs(surface, "pointerdown", one, 100, 400);
+      pointerAs(surface, "pointermove", one, 100, 380);
+      pointerAs(surface, "pointerdown", two, 200, 400);
+      pointerAs(surface, "pointermove", one, 100, 280);
+      pointerAs(surface, "pointermove", two, 200, 300);
+      expect(scroller.scrollTop).toBe(600);
+      pointerAs(surface, "pointerup", one, 100, 280);
+      // The finger still down goes on scrolling rather than drawing.
+      pointerAs(surface, "pointermove", two, 200, 250);
+      expect(scroller.scrollTop).toBe(650);
+      pointerAs(surface, "pointerup", two, 200, 250);
+
+      boxFrom(surface, one);
+      act(() => next()?.click());
+      expect(onDone.mock.calls[0]?.[0]).toHaveLength(1);
+      expect(onDone.mock.calls[0]?.[0][0]).toMatchObject({ kind: "box", width: 100, height: 100 });
+    });
+  });
+
+  it("drops a crop whose pointer was cancelled", () => {
+    const onDone = vi.fn();
+    act(() => {
+      root.render(<MarkupOverlay onDone={onDone} onCancel={() => {}} />);
+    });
+    const surface = container.firstElementChild;
+    if (!surface) throw new Error("surface missing");
+    const mouse = { id: 1, primary: true, kind: "mouse" };
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "x" }));
+    });
+    pointerAs(surface, "pointerdown", mouse, 20, 30);
+    pointerAs(surface, "pointermove", mouse, 220, 180);
+    pointerAs(surface, "pointercancel", mouse, 220, 180);
+    act(() => next()?.click());
+    expect(onDone).toHaveBeenCalledWith([]);
   });
 });

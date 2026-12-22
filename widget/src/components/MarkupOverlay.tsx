@@ -40,6 +40,8 @@ const KEY_TO_TOOL: Record<string, Tool> = {
 };
 
 const MIN_CROP_SIZE = 6;
+/** Room left under a full page, so its end scrolls clear of the toolbar. */
+const TOOLBAR_CLEARANCE = 112;
 type CropCorner = "nw" | "ne" | "sw" | "se";
 
 interface MarkupSnapshot {
@@ -107,8 +109,11 @@ export interface MarkupOverlayProps {
   initialMarks?: Mark[];
   /** Crop rectangle already chosen on this screenshot, when returning to re-edit. */
   initialCrop?: Box | null;
-  /** Whether the screenshot is a tall full-page capture shown in a scrollable canvas. */
-  fullPage?: boolean;
+  /** For a full-page screenshot, the page's width in CSS pixels
+   *  (`DraftState.pageWidth`). It is shown in a scrollable canvas, and marks
+   *  are in the page's pixels, from its top left. Nothing can be drawn, and
+   *  Next waits, until it is there: the page is scrolling behind. */
+  pageWidth?: number | null;
   /** Retry capturing the page when `captureFailed` is true. */
   onRetryCapture?: () => void;
   /** What the line above the toolbar says once the screenshot is up. */
@@ -133,12 +138,13 @@ export function MarkupOverlay({
   captureFailed = false,
   initialMarks,
   initialCrop = null,
-  fullPage = false,
+  pageWidth = null,
   onRetryCapture,
   hint = "This is a snapshot of the page. Mark what's wrong, or hit Next",
   onDone,
   onCancel,
 }: MarkupOverlayProps) {
+  const fullPage = pageWidth !== null;
   const [tool, setTool] = useState<Tool>("box");
   const [color, setColor] = useState(DEFAULT_COLOR);
   const [shortcutMode, setShortcutMode] = useShortcutMode();
@@ -161,6 +167,9 @@ export function MarkupOverlay({
   const stageRef = useRef<HTMLDivElement>(null);
   /** Active pointer drag for drawing or resizing the crop box. */
   const cropDragRef = useRef<{ pointerId: number; anchor: Point } | null>(null);
+  /** The fingers on a full page, by pointer id, and whether they scroll it. */
+  const touchesRef = useRef(new Map<number, Point>());
+  const panningRef = useRef(false);
   /** Whether the open text box was placed from the keyboard reticle. */
   const typedByKeyboard = useRef(false);
   const imgRef = useRef<HTMLImageElement>(null);
@@ -348,14 +357,34 @@ export function MarkupOverlay({
   );
 
   // No new marks once the screenshot has failed: there's nothing to draw on.
-  // A stroke or note already under way still finishes.
+  // A stroke or note already under way still finishes. Nor on a full page
+  // before it is there: a mark would land on wherever the page has scrolled.
+  const waiting = fullPage && !captureFailed && (capturePending || stageHeight === null);
+  const blocked = captureFailed || waiting;
   const reticleActive =
     !typing &&
-    !captureFailed &&
+    !blocked &&
     (tool === "box" || tool === "arrow" || tool === "text" || tool === "blur" || tool === "crop");
+
+  /** The part of a full page on screen above the toolbar, in stage pixels. */
+  const visiblePart = useCallback(() => {
+    const scroller = scrollRef.current;
+    if (!scroller) return null;
+    const height = Math.max(1, scroller.clientHeight - TOOLBAR_CLEARANCE);
+    return { x: scroller.scrollLeft, y: scroller.scrollTop, width: scroller.clientWidth, height };
+  }, []);
 
   const handleReticleMove = useCallback(
     (point: Point) => {
+      const scroller = scrollRef.current;
+      const seen = visiblePart();
+      if (scroller && seen) {
+        const margin = 24;
+        if (point.y < seen.y + margin) scroller.scrollTop = point.y - margin;
+        else if (point.y > seen.y + seen.height - margin) scroller.scrollTop = point.y - seen.height + margin;
+        if (point.x < seen.x + margin) scroller.scrollLeft = point.x - margin;
+        else if (point.x > seen.x + seen.width - margin) scroller.scrollLeft = point.x - seen.width + margin;
+      }
       if (tool === "crop" && cropAnchor) {
         const clamped = clampPointToStage(point, stageSize());
         setCropDraft(normalizeBox(cropAnchor, clamped));
@@ -363,7 +392,7 @@ export function MarkupOverlay({
       }
       previewTo(point);
     },
-    [cropAnchor, previewTo, stageSize, tool],
+    [cropAnchor, previewTo, stageSize, tool, visiblePart],
   );
 
   const handleReticleActivate = useCallback(
@@ -403,13 +432,27 @@ export function MarkupOverlay({
   );
 
   const reticleBounds = useMemo(
-    () => (fullPage && stageHeight ? { width: window.innerWidth, height: stageHeight } : undefined),
-    [fullPage, stageHeight],
+    () => (pageWidth !== null && stageHeight ? { width: pageWidth, height: stageHeight } : undefined),
+    [pageWidth, stageHeight],
+  );
+
+  /** On a full page scrolled away from the reticle, it starts from the middle
+   *  of what is on screen. */
+  const reticleStart = useCallback(
+    (last: Point): Point => {
+      const seen = visiblePart();
+      if (!seen) return last;
+      const inside = last.x >= seen.x && last.x <= seen.x + seen.width && last.y >= seen.y;
+      if (inside && last.y <= seen.y + seen.height) return last;
+      return { x: Math.round(seen.x + seen.width / 2), y: Math.round(seen.y + seen.height / 2) };
+    },
+    [visiblePart],
   );
 
   const reticle = useKeyboardReticle({
     active: reticleActive,
     bounds: reticleBounds,
+    start: reticleStart,
     onMove: handleReticleMove,
     onActivate: handleReticleActivate,
   });
@@ -425,9 +468,9 @@ export function MarkupOverlay({
   }, [clearPointerInteraction, markPointerInteraction]);
 
   // The page under the frozen shot must not move while the user draws on it.
-  // For full-page captures, wait until the scroll-and-stitch capture finishes
-  // before locking host scroll so window.scrollTo can step through every tile.
-  useEffect(() => (fullPage && capturePending ? undefined : lockScroll()), [fullPage, capturePending]);
+  // While a full-page capture scrolls it, it is only kept from the user.
+  const scrolling = fullPage && capturePending;
+  useEffect(() => lockScroll(window, { except: () => scrollRef.current, hold: !scrolling }), [scrolling]);
 
   // A first point placed while the capture was pending would otherwise wait
   // for a second click the surface no longer takes.
@@ -450,7 +493,16 @@ export function MarkupOverlay({
       // While the text box is open every key belongs to it, as do keys typed
       // into any other field; once the capture has failed, the drawing and
       // history keys are off with their buttons.
-      if (typing || captureFailed || isTyping(e)) return;
+      if (typing || blocked || isTyping(e)) return;
+      const scroller = scrollRef.current;
+      const page = scroller ? Math.max(1, scroller.clientHeight - TOOLBAR_CLEARANCE) : 0;
+      const by: Record<string, number> = { PageDown: page, PageUp: -page, End: Infinity, Home: -Infinity };
+      const step = by[e.key];
+      if (scroller && step !== undefined && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        scroller.scrollTop = Math.min(scroller.scrollHeight, Math.max(0, scroller.scrollTop + step));
+        return;
+      }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
         e.preventDefault();
         if (e.shiftKey) redo();
@@ -482,11 +534,11 @@ export function MarkupOverlay({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [captureFailed, redo, removeSelected, selectTool, shortcutMode, typing, undo]);
+  }, [blocked, redo, removeSelected, selectTool, shortcutMode, typing, undo]);
 
   const beginCropHandleDrag = useCallback(
     (corner: CropCorner, e: React.PointerEvent) => {
-      if (!crop || captureFailed) return;
+      if (!crop || blocked || e.button > 0) return;
       e.stopPropagation();
       reticle.markPointerInteraction();
       setConfirmDiscard(false);
@@ -501,13 +553,32 @@ export function MarkupOverlay({
         /* continue without pointer capture */
       }
     },
-    [captureFailed, commitTyping, crop, reticle, typing],
+    [blocked, commitTyping, crop, reticle, typing],
   );
 
   const onPointerDown = (e: React.PointerEvent) => {
     // Ignore clicks on the vertical scrollbar track in full-page mode.
-    if (fullPage && scrollRef.current && e.target === scrollRef.current && e.clientX > scrollRef.current.clientWidth) {
+    const scroller = scrollRef.current;
+    if (
+      scroller &&
+      e.target === scroller &&
+      (e.clientX > scroller.clientWidth || (scroller.clientHeight > 0 && e.clientY > scroller.clientHeight))
+    ) {
       return;
+    }
+    // Two fingers scroll a full page, and so does one when nothing is drawn
+    // with it. The first finger's stroke was the start of the scroll.
+    if (scroller && !waiting && e.pointerType === "touch") {
+      const touches = touchesRef.current;
+      if (e.isPrimary) touches.clear();
+      touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (touches.size > 1) {
+        panningRef.current = true;
+        cancelDrawing();
+        cancelCropInteraction();
+        return;
+      }
+      panningRef.current = tool === "select";
     }
     reticle.markPointerInteraction();
     // Back on the canvas: the user chose to keep going.
@@ -517,9 +588,11 @@ export function MarkupOverlay({
       commitTyping();
       return;
     }
-    if (captureFailed) return;
+    if (blocked) return;
     const p = toStagePoint(e);
     if (tool === "crop") {
+      // A right click opens a menu, and its release may never come.
+      if (e.button > 0) return;
       setSelected(null);
       const clamped = clampPointToStage(p, stageSize());
       cropDragRef.current = { pointerId: e.pointerId, anchor: clamped };
@@ -556,6 +629,17 @@ export function MarkupOverlay({
   };
 
   const onPointerMove = (e: React.PointerEvent) => {
+    const touches = touchesRef.current;
+    const from = touches.get(e.pointerId);
+    const scroller = scrollRef.current;
+    if (from && scroller) {
+      touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (panningRef.current) {
+        scroller.scrollTop -= (e.clientY - from.y) / touches.size;
+        scroller.scrollLeft -= (e.clientX - from.x) / touches.size;
+        return;
+      }
+    }
     const activeCropDrag = cropDragRef.current;
     if (activeCropDrag && e.pointerId === activeCropDrag.pointerId) {
       const clamped = clampPointToStage(toStagePoint(e), stageSize());
@@ -567,6 +651,11 @@ export function MarkupOverlay({
 
   const endPointer = (e: React.PointerEvent) => {
     reticle.clearPointerInteraction();
+    if (touchesRef.current.delete(e.pointerId) && panningRef.current) {
+      // The finger left down must not draw: it was scrolling.
+      if (touchesRef.current.size === 0) panningRef.current = false;
+      return;
+    }
     const activeCropDrag = cropDragRef.current;
     if (activeCropDrag && e.pointerId === activeCropDrag.pointerId) {
       cropDragRef.current = null;
@@ -578,6 +667,7 @@ export function MarkupOverlay({
       const clamped = clampPointToStage(toStagePoint(e), stageSize());
       const nextBox = normalizeBox(activeCropDrag.anchor, clamped);
       setCropDraft(null);
+      if (e.type === "pointercancel") return;
       if (nextBox.width >= MIN_CROP_SIZE && nextBox.height >= MIN_CROP_SIZE) {
         commitCrop(nextBox);
         setStatusMessage("Crop area updated.");
@@ -594,18 +684,23 @@ export function MarkupOverlay({
 
   const hasBlur = useMemo(() => marks.some((m) => m.kind === "blur") || draft?.kind === "blur", [marks, draft]);
 
+  /** Takes the loaded shot's size. A full page keeps the width it was captured
+   *  at, whatever the window does since, so marks stay in the page's pixels. */
+  const measureImage = useCallback(
+    (img: HTMLImageElement | null) => {
+      const loaded = Boolean(img && img.naturalWidth > 0);
+      setImgLoaded(loaded);
+      setStageHeight(
+        img && loaded && pageWidth !== null ? Math.round((img.naturalHeight * pageWidth) / img.naturalWidth) : null,
+      );
+    },
+    [pageWidth],
+  );
+
   useEffect(() => {
     const img = imgRef.current;
-    const loaded = Boolean(screenshotUrl && img?.complete && img.naturalWidth > 0);
-    setImgLoaded(loaded);
-    if (fullPage && loaded && img && img.naturalWidth > 0) {
-      setStageHeight(
-        Math.max(window.innerHeight, Math.round((img.naturalHeight * window.innerWidth) / img.naturalWidth)),
-      );
-    } else if (!fullPage) {
-      setStageHeight(null);
-    }
-  }, [fullPage, screenshotUrl]);
+    measureImage(screenshotUrl && img?.complete ? img : null);
+  }, [measureImage, screenshotUrl]);
 
   /** Pixelates every blur mark onto the canvas, sized to the shot as it is
    *  laid out now. Read through a ref by the resize listeners, so they are
@@ -691,11 +786,10 @@ export function MarkupOverlay({
     if (!noteOpen) surfaceRef.current?.focus();
   }, [noteOpen]);
 
-  const cursor =
-    captureFailed || tool === "select" ? "cursor-default" : tool === "text" ? "cursor-text" : "cursor-crosshair";
+  const cursor = blocked || tool === "select" ? "cursor-default" : tool === "text" ? "cursor-text" : "cursor-crosshair";
 
   const visibleCrop = captureFailed ? crop : (cropDraft ?? crop);
-  const currentStage = { width: window.innerWidth, height: stageHeight ?? window.innerHeight };
+  const currentStage = { width: pageWidth ?? window.innerWidth, height: stageHeight ?? window.innerHeight };
 
   const stageContent = (
     <>
@@ -706,21 +800,8 @@ export function MarkupOverlay({
           alt=""
           aria-hidden="true"
           draggable={false}
-          onLoad={(e) => {
-            const target = e.currentTarget;
-            if (target.naturalWidth > 0) {
-              setImgLoaded(true);
-              if (fullPage) {
-                setStageHeight(
-                  Math.max(
-                    window.innerHeight,
-                    Math.round((target.naturalHeight * window.innerWidth) / target.naturalWidth),
-                  ),
-                );
-              }
-            }
-          }}
-          className={`absolute inset-0 w-full ${fullPage ? "h-auto" : "h-full"}`}
+          onLoad={(e) => measureImage(e.currentTarget)}
+          className="absolute inset-0 h-full w-full"
         />
       ) : (
         // Until the freeze lands the live page shows through, dimmed - the user
@@ -861,7 +942,7 @@ export function MarkupOverlay({
         // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- WCAG G202 keyboard-operable drawing surface
         tabIndex={0}
         aria-label={canvasAriaLabel(tool)}
-        className={`fixed inset-0 z-[2147483647] select-none overflow-hidden focus-ring-none ${fullPage ? "" : "touch-none"} ${cursor}`}
+        className={`fixed inset-0 z-[2147483647] select-none overflow-hidden focus-ring-none touch-none ${cursor}`}
         onFocus={reticle.onFocus}
         onBlur={reticle.onBlur}
         onKeyDown={reticle.onKeyDown}
@@ -874,9 +955,15 @@ export function MarkupOverlay({
           <div
             ref={scrollRef}
             data-tellfix-markup-scroll="true"
-            className="absolute inset-0 overflow-y-auto overflow-x-hidden bg-black/30 pb-28"
+            // As wide as the page was, so what a classic scrollbar covers here
+            // is where the page has its own. Only a window made narrower since
+            // needs to scroll sideways.
+            className={`absolute inset-0 overflow-y-auto overscroll-contain ${waiting ? "" : "bg-black/30"} ${
+              pageWidth > window.innerWidth ? "overflow-x-auto" : "overflow-x-hidden"
+            }`}
+            style={{ paddingBottom: stageHeight === null ? undefined : TOOLBAR_CLEARANCE }}
           >
-            <div ref={stageRef} className="relative w-full" style={{ height: stageHeight ?? "100%" }}>
+            <div ref={stageRef} className="relative" style={{ width: pageWidth, height: stageHeight ?? "100%" }}>
               {stageContent}
             </div>
           </div>
@@ -955,7 +1042,8 @@ export function MarkupOverlay({
           canDelete={!!selected || (tool === "crop" && crop !== null)}
           shortcutMode={shortcutMode}
           onShortcutMode={setShortcutMode}
-          disabled={captureFailed}
+          disabled={blocked}
+          doneDisabled={waiting}
           onTool={(t) => {
             commitTyping();
             selectTool(t);

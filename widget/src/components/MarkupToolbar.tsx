@@ -61,6 +61,8 @@ export interface MarkupToolbarProps {
   onRedo?: () => void;
   onDelete: () => void;
   onCancel: () => void;
+  /** Next can't be pressed yet. */
+  doneDisabled?: boolean;
   /** Next: the marks are done. */
   onDone: () => void;
 }
@@ -80,6 +82,7 @@ export function MarkupToolbar({
   onRedo,
   onDelete,
   onCancel,
+  doneDisabled = false,
   onDone,
 }: MarkupToolbarProps) {
   const [storedMode, setStoredMode, hostOff] = useShortcutMode();
@@ -159,7 +162,8 @@ export function MarkupToolbar({
     // pushing Cancel and Next off either edge, and drops the gaps between its
     // groups, which would otherwise start or end a row. Always two rows there,
     // never one or three: the hint above it (MarkupOverlay) climbs by exactly
-    // one row. Lifted by the safe area, so it clears the home indicator where
+    // one row. The first row is nine buttons, so under 24rem they lose the gaps
+    // and a little width to stay on it. Lifted by the safe area, so it clears the home indicator where
     // the page draws under it.
     <div className="pointer-events-none absolute inset-x-0 bottom-[calc(1.5rem+env(safe-area-inset-bottom,0px))] flex justify-center">
       {/* The toolbar sits inside the drawing surface, so without this a press on
@@ -168,7 +172,7 @@ export function MarkupToolbar({
           capture-phase on `window`, so it still fires. */}
       <div
         onPointerDown={(e) => e.stopPropagation()}
-        className="pointer-events-auto flex items-center gap-1 rounded-2xl bg-elevated p-1.5 shadow-3xl max-[32rem]:max-w-[calc(100%-1rem)] max-[32rem]:flex-wrap max-[32rem]:justify-center"
+        className="pointer-events-auto flex items-center gap-1 rounded-2xl bg-elevated p-1.5 shadow-3xl max-[32rem]:max-w-[calc(100%-1rem)] max-[32rem]:flex-wrap max-[32rem]:justify-center max-[24rem]:gap-x-0 max-[24rem]:[&>button]:min-w-8 max-[24rem]:[&>button[aria-label]]:w-8"
       >
         {/* Leaving is a corner action, not something competing with the tools -
             so it's an icon on the far left, opposite the one button that moves
@@ -332,8 +336,9 @@ export function MarkupToolbar({
             competed with it. Marking up being optional is the hint's job. */}
         <button
           type="button"
+          disabled={doneDisabled}
           onClick={onDone}
-          className="flex h-9 items-center gap-1.5 rounded-xl bg-brand px-4 text-sm font-bold text-on-brand shadow-button focus-ring hover:bg-brand-hover"
+          className="flex h-9 items-center gap-1.5 rounded-xl bg-brand px-4 text-sm font-bold text-on-brand shadow-button focus-ring hover:bg-brand-hover disabled:opacity-30 disabled:hover:bg-brand"
         >
           Next
         </button>

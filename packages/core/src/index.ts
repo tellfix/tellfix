@@ -48,6 +48,7 @@ export {
   MAX_FULL_PAGE_TILES,
   type BakeOptions,
   type CaptureFullPageOptions,
+  type Landmark,
   type CaptureViewportOptions,
   type ScreenshotOptions,
   type ScreenshotSource,
