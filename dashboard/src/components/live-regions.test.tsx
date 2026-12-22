@@ -380,6 +380,7 @@ describe("dashboard live regions", () => {
       id: "sh_1",
       issueId: "iss_share_live",
       includeReporter: false,
+      allowGuestComments: false,
       createdAt: "2026-07-01T00:00:00.000Z",
     };
     rememberShare("iss_share_live", {
