@@ -42,7 +42,16 @@ afterEach(async () => {
 });
 
 it("forwards the public API and delegates URL parsing and consent to the native store", async () => {
-  const options = { projectKey: "pk_demo", trigger: "shake", optIn: true, voiceNotes: false };
+  const options = {
+    projectKey: "pk_demo",
+    trigger: "shake",
+    optIn: true,
+    voiceNotes: false,
+    trail: true,
+    crashContext: true,
+    crashPrompt: false,
+    replaySeconds: 45,
+  };
   await Tellfix.start(options);
   await Tellfix.identify({ id: "42" });
   await Tellfix.identify(null);
@@ -152,11 +161,21 @@ it("leaves values set through the hook alone unless the prop was passed", async 
 
 it("routes asynchronous edits and vetoes to the matching native report", async () => {
   const metadata = { identity: { id: "42" }, title: "Checkout", url: "", fields: [], consoleErrors: ["private"] };
-  const request = { id: "1", json: JSON.stringify({ metadata, text: "Hello" }), hasAudio: true };
+  const request = {
+    id: "1",
+    json: JSON.stringify({ metadata, text: "Hello" }),
+    hasAudio: true,
+    hasEvents: true,
+    hasCrash: true,
+    hasVideo: true,
+  };
   for (const beforeSend of [
     async (report) => ({
       ...report,
       keepAudio: false,
+      keepEvents: false,
+      keepCrash: false,
+      keepVideo: false,
       metadata: { ...report.metadata, identity: null, consoleErrors: [] },
     }),
     () => null,
@@ -175,6 +194,9 @@ it("routes asynchronous edits and vetoes to the matching native report", async (
     identity: null,
     consoleErrors: [],
     keepAudio: false,
+    keepEvents: false,
+    keepCrash: false,
+    keepVideo: false,
   });
   expect(replies.slice(1)).toEqual([
     { id: "1", result: null },
