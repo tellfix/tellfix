@@ -3,6 +3,7 @@ import {
   useEffect,
   useImperativeHandle,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -27,6 +28,10 @@ const SCRUB_STEP_MS = 1000;
  *  (set in styles.css as min/max-height, mirrored here for the scale). */
 const MIN_FRAME_H = 240;
 const MAX_FRAME_H = 560;
+/** Minimum pointer target width/spacing for timeline marker buttons (WCAG 2.2 SC 2.5.8). */
+const MARKER_TARGET_PX = 24;
+/** Fallback scrubber width when layout has not measured yet (e.g. jsdom). */
+const DEFAULT_SCRUBBER_WIDTH = 400;
 
 /** A speed from outside the list (plain JS, a stale value) plays at 1x. */
 const toSpeed = (value: number | undefined): ReplaySpeed => SPEEDS.find((s) => s === value) ?? 1;
@@ -53,20 +58,77 @@ function syncVoice(a: HTMLAudioElement | null, replayMs: number, offsetMs: numbe
   }
 }
 
-/** Gzipped logs are named `.gz`; the check reads the path so a presigned URL's
- *  query string does not hide the extension. */
-function isGzipUrl(url: string): boolean {
-  try {
-    return new URL(url, "http://localhost").pathname.endsWith(".gz");
-  } catch {
-    return url.endsWith(".gz");
-  }
+/** Whether the log is gzipped, by how it starts: a shared report's URL doesn't
+ *  end in `.gz`, and a server may have unzipped one that does. */
+function isGzip(buf: ArrayBuffer): boolean {
+  const head = new Uint8Array(buf, 0, Math.min(2, buf.byteLength));
+  return head[0] === 0x1f && head[1] === 0x8b;
 }
 
 function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   if (target.isContentEditable || target.tagName === "TEXTAREA" || target.tagName === "SELECT") return true;
   return target instanceof HTMLInputElement && target.type !== "range";
+}
+
+interface MarkerTick {
+  at: number;
+  pct: number;
+  tone: "error" | "default";
+  label: string | undefined;
+}
+
+interface MarkerTarget {
+  /** Where the button starts and how wide it is, in px along the rail. */
+  left: number;
+  width: number;
+  ticks: MarkerTick[];
+}
+
+/** Names listed for a target before "+N more". */
+const MARKER_NAMES = 5;
+
+/** Every marker's tick, in time order. */
+function markerTicks(markers: readonly SessionReplayMarker[] | undefined, total: number): MarkerTick[] {
+  if (!markers || total <= 0) return [];
+  return markers
+    .map((marker) => {
+      const at = Math.max(0, Math.min(marker.at, total));
+      return { at, pct: (at / total) * 100, tone: marker.tone ?? "error", label: marker.label };
+    })
+    .sort((a, b) => a.at - b.at);
+}
+
+/**
+ * The buttons over the ticks. The rail is cut into cells of at least 24px, and
+ * the ticks in one cell share a button. A button reaches into an empty cell
+ * beside it, so a lone tick near an edge can be hit from both sides; two never
+ * meet there, as each takes at most half.
+ */
+function markerTargets(ticks: readonly MarkerTick[], railWidthPx: number): MarkerTarget[] {
+  const width = railWidthPx > 0 ? railWidthPx : DEFAULT_SCRUBBER_WIDTH;
+  const count = Math.max(1, Math.floor(width / MARKER_TARGET_PX));
+  const cell = width / count;
+  const cells = new Map<number, MarkerTick[]>();
+  for (const tick of ticks) {
+    const i = Math.min(count - 1, Math.floor((tick.pct / 100) * count));
+    const inCell = cells.get(i);
+    if (inCell) inCell.push(tick);
+    else cells.set(i, [tick]);
+  }
+  return [...cells].map(([i, inCell]) => {
+    const px = (tick: MarkerTick | undefined) => ((tick?.pct ?? 0) / 100) * width;
+    const reach = MARKER_TARGET_PX / 2;
+    const left = cells.has(i - 1) ? i * cell : Math.min(i * cell, px(inCell[0]) - reach);
+    const right = cells.has(i + 1) ? (i + 1) * cell : Math.max((i + 1) * cell, px(inCell.at(-1)) + reach);
+    return { left, width: right - left, ticks: inCell };
+  });
+}
+
+/** What a target's button is called: every marker it reaches, in time order. */
+function targetNames(ticks: readonly MarkerTick[]): string[] {
+  const names = ticks.slice(0, MARKER_NAMES).map((t) => t.label ?? `Jump to ${formatClock(t.at)}`);
+  return ticks.length > MARKER_NAMES ? [...names, `+${ticks.length - MARKER_NAMES} more`] : names;
 }
 
 export interface SessionReplayMeta {
@@ -108,7 +170,8 @@ export interface SessionReplayProps {
   onMeta?: (meta: SessionReplayMeta) => void;
   /** Called as the playback clock advances or seeks. */
   onTimeChange?: (ms: number) => void;
-  /** Clickable ticks drawn along the scrubber track (e.g. failed requests, console errors). */
+  /** Clickable ticks drawn above the scrubber (e.g. failed requests, console errors).
+   *  An empty list keeps their row, for ticks still to come; leave it out for none. */
   markers?: readonly SessionReplayMarker[];
   /** Playback speed to start at: 1, 1.5 or 2 (default 1). Read once, on
    *  mount; after that the viewer's choice holds, across recordings too. */
@@ -132,6 +195,7 @@ export function SessionReplay({
 }: SessionReplayProps) {
   const frameRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
+  const scrubberRef = useRef<HTMLDivElement>(null);
   const replayerRef = useRef<Replayer | null>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
   const audioOffsetRef = useRef(0);
@@ -178,6 +242,26 @@ export function SessionReplay({
   const [muted, setMuted] = useState(false);
   const timeRef = useRef(0);
   const [total, setTotal] = useState(0);
+  const [scrubberWidth, setScrubberWidth] = useState(0);
+
+  useEffect(() => {
+    const el = scrubberRef.current;
+    if (!el) return;
+    const syncWidth = () => {
+      setScrubberWidth(el.clientWidth);
+    };
+    syncWidth();
+    if (typeof ResizeObserver !== "undefined") {
+      const observer = new ResizeObserver(syncWidth);
+      observer.observe(el);
+      return () => observer.disconnect();
+    }
+    window.addEventListener("resize", syncWidth);
+    return () => window.removeEventListener("resize", syncWidth);
+  }, []);
+
+  const ticks = useMemo(() => markerTicks(markers, total), [markers, total]);
+  const targets = useMemo(() => markerTargets(ticks, scrubberWidth), [ticks, scrubberWidth]);
   const totalRef = useRef(0);
   const rangeRef = useRef<HTMLInputElement>(null);
   const clockRef = useRef<HTMLSpanElement>(null);
@@ -268,8 +352,8 @@ export function SessionReplay({
         if (!res.ok) throw new Error(`Session fetch failed (${res.status})`);
         const buf = await res.arrayBuffer();
         let text: string;
-        if (isGzipUrl(url) && typeof DecompressionStream !== "undefined") {
-          const ds = new Blob([buf]).stream().pipeThrough(new DecompressionStream("gzip"));
+        if (isGzip(buf) && typeof DecompressionStream !== "undefined") {
+          const ds = new Response(buf).body?.pipeThrough(new DecompressionStream("gzip"));
           text = await new Response(ds).text();
         } else {
           text = new TextDecoder().decode(buf);
@@ -387,6 +471,12 @@ export function SessionReplay({
   );
 
   useImperativeHandle(ref, () => ({ seek }), [seek]);
+
+  /** Goes to the first of these, and pressed again to the next one along. */
+  function seekToNext(among: readonly MarkerTick[]) {
+    const next = among.find((tick) => tick.at > timeRef.current) ?? among[0];
+    if (next) seek(next.at);
+  }
 
   const applySpeed = useCallback((next: ReplaySpeed) => {
     setSpeed(next);
@@ -541,7 +631,7 @@ export function SessionReplay({
             </span>
           )}
         </div>
-        <div className="bb-replay__bar">
+        <div className={markers ? "bb-replay__bar bb-replay__bar--markers" : "bb-replay__bar"}>
           {/* Nothing to play until the replayer is up: a Play that flips to
               Pause over a frame still loading would say it is playing. */}
           <button
@@ -553,7 +643,32 @@ export function SessionReplay({
           >
             {playing ? <Pause size={14} /> : <Play size={14} />}
           </button>
-          <div className="bb-replay__scrubber">
+          <div ref={scrubberRef} className="bb-replay__scrubber">
+            {markers && (
+              <div className="bb-replay__markers" role="group" aria-label="Timeline markers">
+                {ready &&
+                  ticks.map((tick, i) => (
+                    <span
+                      key={i}
+                      aria-hidden
+                      style={{ left: `${tick.pct}%` }}
+                      className={tick.tone === "error" ? "bb-replay__tick bb-replay__tick--error" : "bb-replay__tick"}
+                    />
+                  ))}
+                {ready &&
+                  targets.map((target) => (
+                    <button
+                      key={target.ticks[0]?.at}
+                      type="button"
+                      onClick={() => seekToNext(target.ticks)}
+                      title={targetNames(target.ticks).join("\n")}
+                      aria-label={targetNames(target.ticks).join(", ")}
+                      style={{ left: target.left, width: target.width }}
+                      className="bb-replay__marker"
+                    />
+                  ))}
+              </div>
+            )}
             <input
               ref={rangeRef}
               type="range"
@@ -568,25 +683,6 @@ export function SessionReplay({
               onPointerDown={startScrub}
               className="bb-replay__range"
             />
-            {ready && total > 0 && markers && markers.length > 0 && (
-              <div className="bb-replay__markers" aria-label="Timeline markers">
-                {markers.map((marker, i) => {
-                  const pct = (Math.max(0, Math.min(marker.at, total)) / total) * 100;
-                  const tone = marker.tone ?? "error";
-                  return (
-                    <button
-                      key={`${marker.at}-${i}`}
-                      type="button"
-                      onClick={() => seek(marker.at)}
-                      title={marker.label}
-                      aria-label={marker.label ?? `Jump to ${formatClock(marker.at)}`}
-                      style={{ left: `${pct}%` }}
-                      className={tone === "error" ? "bb-replay__marker bb-replay__marker--error" : "bb-replay__marker"}
-                    />
-                  );
-                })}
-              </div>
-            )}
           </div>
           <span ref={clockRef} className="bb-replay__clock">
             0:00 / 0:00

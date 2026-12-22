@@ -1,11 +1,22 @@
-import { describe, expect, it, vi } from "vitest";
+import {
+  BUSY_ATTRIBUTE,
+  EXTENSION_GLOBAL,
+  OPEN_ATTRIBUTE,
+  TELLFIX_EXTENSION_HOST_ID,
+  TELLFIX_HOST_ID,
+} from "@tellfix/widget/extension-bridge";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, type Api, type PollResult, type ProjectSummary } from "./api.ts";
 import {
+  BUSY_MESSAGE,
   CAPTURES_PER_MINUTE,
   MAX_FULL_PAGE_TILES,
   collectorScriptId,
   createBackground,
+  hasPageWidget,
+  openWidgetTarget,
   originPattern,
+  pageWidgetOpened,
   reportForm,
   SIGNED_OUT_MESSAGE,
 } from "./background-core.ts";
@@ -399,7 +410,126 @@ describe("the project for a site", () => {
     const status = (await t.popup({ type: "status", tabId: 1 })) as Status;
     expect(status.account).toEqual({ email: "ana@acme.test", name: "Ana" });
     expect(status.projectId).toBe("p-shop");
+    expect(status.projectsLoaded).toBe(true);
     expect(status.loginError).toBeNull();
+    expect(status.projectsError).toBeNull();
+  });
+
+  it("reports projectsLoaded: false and projectsError when api.projects() fails after api.account() succeeds, and retries on reopen", async () => {
+    const t = setup({
+      signedIn: false,
+      tabs: [tab(1, "https://shop.acme.test/")],
+      polls: [{ ok: true, token: "tfx_new" }],
+    });
+    t.api.projects.mockRejectedValueOnce(new Error("Could not reach Tellfix."));
+    await t.popup({ type: "sign-in" });
+    await settle();
+    expect(t.local.data.get("account")).toEqual({ email: "ana@acme.test", name: "Ana" });
+    expect(t.local.data.has("projects")).toBe(false);
+    expect(t.session.data.get("projectsError")).toBe("Could not reach Tellfix.");
+    expect(t.session.data.has("loginError")).toBe(false);
+
+    // Reopening while the API still fails retries and reports projectsLoaded: false with projectsError
+    t.api.projects.mockRejectedValueOnce(new Error("Could not reach Tellfix."));
+    const failed = (await t.popup({ type: "status", tabId: 1 })) as Status;
+    expect(failed.account).toEqual({ email: "ana@acme.test", name: "Ana" });
+    expect(failed.projects).toEqual([]);
+    expect(failed.projectsLoaded).toBe(false);
+    expect(failed.projectsError).toBe("Could not reach Tellfix.");
+    expect(failed.loginError).toBeNull();
+
+    // Reopening once the API recovers loads projects and clears projectsError
+    const recovered = (await t.popup({ type: "status", tabId: 1 })) as Status;
+    expect(recovered.projects).toEqual([SHOP, STAGING]);
+    expect(recovered.projectsLoaded).toBe(true);
+    expect(recovered.projectsError).toBeNull();
+    expect(recovered.projectId).toBe("p-shop");
+  });
+
+  it("distinguishes a verified empty project list from a failed load and clears projectsError on sign-out", async () => {
+    const t = setup({
+      signedIn: false,
+      tabs: [tab(1, "https://a.test/")],
+      polls: [{ ok: true, token: "tfx_new" }],
+    });
+    t.api.projects.mockRejectedValueOnce(new Error("Temporary outage"));
+    await t.popup({ type: "sign-in" });
+    await settle();
+    expect(t.session.data.get("projectsError")).toBe("Temporary outage");
+
+    // Reopening when the API returns [] sets projectsLoaded: true and clears projectsError
+    t.api.projects.mockResolvedValueOnce([]);
+    const empty = (await t.popup({ type: "status", tabId: 1 })) as Status;
+    expect(empty.projects).toEqual([]);
+    expect(empty.projectsLoaded).toBe(true);
+    expect(empty.projectsError).toBeNull();
+
+    // Signing out clears any stored projectsError
+    await t.session.set({ projectsError: "Stale error" });
+    await t.popup({ type: "sign-out" });
+    expect(t.session.data.has("projectsError")).toBe(false);
+  });
+
+  const REFUSED = () => new ApiError("Unauthorized", 401);
+  const statusOf = async (t: ReturnType<typeof setup>, load?: false) =>
+    (await t.popup({ type: "status", tabId: 1, load })) as Status;
+  /** Signed in, with the projects still to load. */
+  const withoutProjects = () => {
+    const t = setup({ tabs: [tab(1, "https://shop.acme.test/")] });
+    t.local.data.delete("projects");
+    return t;
+  };
+
+  it("says why it signed out when Tellfix refuses the token while the popup loads", async () => {
+    const t = withoutProjects();
+    t.api.projects.mockRejectedValueOnce(REFUSED());
+    const status = await statusOf(t);
+    expect(status.account).toBeNull();
+    expect(status.loginError).toBe(SIGNED_OUT_MESSAGE);
+  });
+
+  it("reads the status without asking Tellfix when told not to load", async () => {
+    const t = withoutProjects();
+    t.api.projects.mockRejectedValueOnce(new Error("Offline"));
+    await expect(t.popup({ type: "refresh-projects" })).rejects.toThrow("Offline");
+    const status = await statusOf(t, false);
+    expect(status).toMatchObject({ projectsLoaded: false, projectsError: "Offline" });
+    expect(t.api.projects).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows only the last thing that went wrong", async () => {
+    const t = withoutProjects();
+    t.local.data.delete("account");
+    t.api.projects.mockRejectedValueOnce(new Error("Offline"));
+    await t.popup({ type: "refresh-projects" }).catch(() => undefined);
+    t.api.account.mockRejectedValueOnce(new Error("Tellfix answered 500"));
+    expect(await statusOf(t)).toMatchObject({ loginError: "Tellfix answered 500", projectsError: null });
+    t.api.projects.mockRejectedValueOnce(new Error("Offline"));
+    await t.popup({ type: "refresh-projects" }).catch(() => undefined);
+    expect(await statusOf(t, false)).toMatchObject({ loginError: null, projectsError: "Offline" });
+  });
+
+  it("keeps what an old session's request answers out of the next one", async () => {
+    const t = withoutProjects();
+    const late: { resolve: (p: (typeof SHOP)[]) => void; reject: (e: Error) => void }[] = [];
+    const slow = () => new Promise<(typeof SHOP)[]>((resolve, reject) => void late.push({ resolve, reject }));
+    t.api.projects.mockImplementationOnce(slow).mockImplementationOnce(slow).mockImplementationOnce(slow);
+    const open = [statusOf(t), statusOf(t), statusOf(t)];
+    await settle();
+    await t.popup({ type: "sign-out" });
+
+    late[0]!.resolve([SHOP]);
+    await settle();
+    expect(t.local.data.has("projects")).toBe(false);
+
+    // Someone else signs in, and the old token's refusals arrive.
+    t.local.data.set("token", "tfx_bob");
+    late[1]!.reject(REFUSED());
+    late[2]!.reject(new Error("Offline"));
+    await Promise.all(open);
+    expect(t.local.data.get("token")).toBe("tfx_bob");
+    expect(t.session.data.has("projectsError")).toBe(false);
+    expect(t.session.data.has("loginError")).toBe(false);
   });
 
   it("signs out here when Tellfix no longer takes the token", async () => {
@@ -420,6 +550,7 @@ describe("opening the widget", () => {
       t.injected.map((i) => ("files" in i ? `${i.world ?? "ISOLATED"} ${i.files[0]}` : `MAIN ${i.func.name}`)),
     ).toEqual([
       "MAIN pageWidgetOpened",
+      "MAIN anyWidgetBusy",
       "ISOLATED content.js",
       "MAIN hasExtensionWidget",
       "MAIN widget-ext.js",
@@ -462,7 +593,13 @@ describe("opening the widget", () => {
     expect(await t.popup({ type: "open", tabId: 1, target: "extension" })).toEqual({ opened: "extension" });
     expect(
       t.injected.map((i) => ("files" in i ? `${i.world ?? "ISOLATED"} ${i.files[0]}` : `MAIN ${i.func.name}`)),
-    ).toEqual(["ISOLATED content.js", "MAIN hasExtensionWidget", "MAIN widget-ext.js", "MAIN openExtensionWidget"]);
+    ).toEqual([
+      "MAIN anyWidgetBusy",
+      "ISOLATED content.js",
+      "MAIN hasExtensionWidget",
+      "MAIN widget-ext.js",
+      "MAIN openExtensionWidget",
+    ]);
   });
 
   it("opens only the page widget when target is 'page', and errors if none is present", async () => {
@@ -699,6 +836,216 @@ describe("reportForm", () => {
   });
 });
 
+describe("page probes against a real DOM", () => {
+  const clearPage = () => {
+    document.getElementById(TELLFIX_HOST_ID)?.remove();
+    document.getElementById(TELLFIX_EXTENSION_HOST_ID)?.remove();
+    Reflect.deleteProperty(window, "Tellfix");
+    Reflect.deleteProperty(window, Symbol.for(EXTENSION_GLOBAL));
+  };
+
+  afterEach(clearPage);
+
+  function mountEmbeddedHost(): HTMLElement {
+    const el = document.createElement("div");
+    el.id = TELLFIX_HOST_ID;
+    el.setAttribute("data-tellfix-host", "");
+    document.body.appendChild(el);
+    return el;
+  }
+
+  function mountExtensionHost(): HTMLElement {
+    const el = document.createElement("div");
+    el.id = TELLFIX_EXTENSION_HOST_ID;
+    el.setAttribute("data-tellfix-host", "");
+    document.body.appendChild(el);
+    return el;
+  }
+
+  const openPageWidget = () =>
+    pageWidgetOpened(EXTENSION_GLOBAL, TELLFIX_HOST_ID, TELLFIX_EXTENSION_HOST_ID, BUSY_ATTRIBUTE);
+  const openTarget = () => openWidgetTarget(TELLFIX_HOST_ID, TELLFIX_EXTENSION_HOST_ID, OPEN_ATTRIBUTE);
+
+  /** A background whose page functions run on this document. */
+  function onThisPage() {
+    const t = setup({ tabs: [tab(1, "https://shop.acme.test/")] });
+    t.ext.scripting.executeScript = async (injection) => {
+      t.injected.push(injection);
+      if ("files" in injection) return [{ result: undefined }];
+      return [{ result: (injection.func as (...args: unknown[]) => unknown)(...(injection.args ?? [])) }];
+    };
+    return t;
+  }
+
+  it("keeps detecting the embedded widget even after Symbol.for(EXTENSION_GLOBAL) is set", () => {
+    const pageOpen = vi.fn();
+    Reflect.set(window, "Tellfix", { open: pageOpen });
+    mountEmbeddedHost();
+    expect(hasPageWidget(TELLFIX_HOST_ID)).toBe(true);
+
+    // Extension widget is injected and sets its permanent window symbol + own host
+    Reflect.set(window, Symbol.for(EXTENSION_GLOBAL), { open: vi.fn(), close: vi.fn() });
+    mountExtensionHost();
+    expect(hasPageWidget(TELLFIX_HOST_ID)).toBe(true);
+  });
+
+  it("returns false when only the extension host exists or window.Tellfix.open is missing", () => {
+    mountExtensionHost();
+    Reflect.set(window, Symbol.for(EXTENSION_GLOBAL), { open: vi.fn(), close: vi.fn() });
+    expect(hasPageWidget(TELLFIX_HOST_ID)).toBe(false);
+
+    // Embedded host without window.Tellfix.open
+    mountEmbeddedHost();
+    expect(hasPageWidget(TELLFIX_HOST_ID)).toBe(false);
+
+    // window.Tellfix.open without embedded host
+    document.getElementById(TELLFIX_HOST_ID)?.remove();
+    Reflect.set(window, "Tellfix", { open: vi.fn() });
+    expect(hasPageWidget(TELLFIX_HOST_ID)).toBe(false);
+  });
+
+  it("closes an open extension widget before opening the embedded site widget", () => {
+    const order: string[] = [];
+    const extClose = vi.fn(() => order.push("ext.close"));
+    const pageOpen = vi.fn(() => order.push("page.open"));
+    mountEmbeddedHost();
+    mountExtensionHost();
+    Reflect.set(window, "Tellfix", { open: pageOpen });
+    Reflect.set(window, Symbol.for(EXTENSION_GLOBAL), { open: vi.fn(), close: extClose });
+
+    expect(openPageWidget()).toBe(true);
+    expect(order).toEqual(["ext.close", "page.open"]);
+  });
+
+  it("does not close the extension widget when the embedded widget is absent", () => {
+    const extClose = vi.fn();
+    mountExtensionHost();
+    Reflect.set(window, Symbol.for(EXTENSION_GLOBAL), { open: vi.fn(), close: extClose });
+
+    expect(openPageWidget()).toBe(false);
+    expect(extClose).not.toHaveBeenCalled();
+  });
+
+  it("reports which widget is currently open on the tab", () => {
+    const pageHost = mountEmbeddedHost();
+    const extHost = mountExtensionHost();
+    expect(openTarget()).toBeNull();
+
+    extHost.setAttribute(OPEN_ATTRIBUTE, "");
+    expect(openTarget()).toBe("extension");
+
+    extHost.removeAttribute(OPEN_ATTRIBUTE);
+    pageHost.setAttribute(OPEN_ATTRIBUTE, "");
+    expect(openTarget()).toBe("page");
+  });
+
+  it("leaves a recording in the extension's widget alone when the site's widget is asked for", async () => {
+    const extClose = vi.fn();
+    const pageOpen = vi.fn();
+    mountEmbeddedHost();
+    const extHost = mountExtensionHost();
+    Reflect.set(window, "Tellfix", { open: pageOpen });
+    Reflect.set(window, Symbol.for(EXTENSION_GLOBAL), { open: vi.fn(), close: extClose });
+    const t = onThisPage();
+
+    extHost.setAttribute(BUSY_ATTRIBUTE, "");
+    await expect(t.popup({ type: "open", tabId: 1, target: "page" })).rejects.toThrow(BUSY_MESSAGE);
+    expect(extClose).not.toHaveBeenCalled();
+    expect(pageOpen).not.toHaveBeenCalled();
+
+    extHost.removeAttribute(BUSY_ATTRIBUTE);
+    expect(await t.popup({ type: "open", tabId: 1, target: "page" })).toEqual({ opened: "page" });
+    expect(extClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves a recording in the site's widget alone when the extension's is asked for", async () => {
+    const pageHost = mountEmbeddedHost();
+    const extOpen = vi.fn();
+    Reflect.set(window, "Tellfix", { open: vi.fn(), close: vi.fn() });
+    Reflect.set(window, Symbol.for(EXTENSION_GLOBAL), { open: extOpen, close: vi.fn() });
+    const t = onThisPage();
+
+    pageHost.setAttribute(BUSY_ATTRIBUTE, "");
+    await expect(t.popup({ type: "open", tabId: 1, target: "extension" })).rejects.toThrow(BUSY_MESSAGE);
+    expect(extOpen).not.toHaveBeenCalled();
+    expect(t.session.data.get("opened")).toBeUndefined();
+
+    pageHost.removeAttribute(BUSY_ATTRIBUTE);
+    expect(await t.popup({ type: "open", tabId: 1, target: "extension" })).toEqual({ opened: "extension" });
+  });
+
+  it("doesn't move the extension's own recording to another project", async () => {
+    const extHost = mountExtensionHost();
+    const extOpen = vi.fn();
+    Reflect.set(window, Symbol.for(EXTENSION_GLOBAL), { open: extOpen, close: vi.fn() });
+    const t = onThisPage();
+    await t.popup({ type: "open", tabId: 1, target: "extension" });
+    const before = t.session.data.get("opened");
+
+    extHost.setAttribute(BUSY_ATTRIBUTE, "");
+    await t.popup({ type: "choose-project", tabId: 1, projectId: STAGING.id });
+    await expect(t.popup({ type: "open", tabId: 1, target: "extension" })).rejects.toThrow(BUSY_MESSAGE);
+    // still the first project's, so the recording goes where it was started for
+    expect(t.session.data.get("opened")).toEqual(before);
+    expect(extOpen).toHaveBeenCalledTimes(1);
+
+    // the same project again only brings the widget up
+    await t.popup({ type: "choose-project", tabId: 1, projectId: SHOP.id });
+    await t.popup({ type: "open", tabId: 1, target: "extension" });
+    expect(extOpen).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps destination probing and switching working through createBackground against a real DOM", async () => {
+    const pageHost = mountEmbeddedHost();
+    let extHost: HTMLElement | null = null;
+    const pageOpen = vi.fn(() => pageHost.setAttribute(OPEN_ATTRIBUTE, ""));
+    const pageClose = vi.fn(() => pageHost.removeAttribute(OPEN_ATTRIBUTE));
+    Reflect.set(window, "Tellfix", { open: pageOpen, close: pageClose });
+
+    const t = setup({ tabs: [tab(1, "https://shop.acme.test/")] });
+    // Execute MAIN-world probe/open functions against the real jsdom window
+    t.ext.scripting.executeScript = async (injection) => {
+      t.injected.push(injection);
+      if ("files" in injection) {
+        if (injection.files[0] === "widget-ext.js") {
+          extHost = mountExtensionHost();
+          Reflect.set(window, Symbol.for(EXTENSION_GLOBAL), {
+            open: () => {
+              pageClose();
+              extHost?.setAttribute(OPEN_ATTRIBUTE, "");
+            },
+            close: () => {
+              extHost?.removeAttribute(OPEN_ATTRIBUTE);
+            },
+          });
+        }
+        return [{ result: undefined }];
+      }
+      const result = (injection.func as (...args: unknown[]) => unknown)(...(injection.args ?? []));
+      return [{ result }];
+    };
+
+    // 1. Open extension widget on a page with an embedded widget
+    expect(await t.popup({ type: "open", tabId: 1, target: "extension" })).toEqual({ opened: "extension" });
+    expect(pageClose).toHaveBeenCalledTimes(1);
+
+    // 2. Reopen popup: embedded widget is still detected, and extension is reported as currently open
+    const afterExt = (await t.popup({ type: "status", tabId: 1 })) as Status;
+    expect(afterExt.hasPageWidget).toBe(true);
+    expect(afterExt.openTarget).toBe("extension");
+
+    // 3. Switch to this site's widget: closes extension widget and opens embedded site widget
+    expect(await t.popup({ type: "open", tabId: 1, target: "page" })).toEqual({ opened: "page" });
+    expect(pageOpen).toHaveBeenCalledTimes(1);
+    expect(extHost!.hasAttribute(OPEN_ATTRIBUTE)).toBe(false);
+
+    // 4. Reopen popup: embedded widget is still detected and reported as currently open
+    const afterPage = (await t.popup({ type: "status", tabId: 1 })) as Status;
+    expect(afterPage.hasPageWidget).toBe(true);
+    expect(afterPage.openTarget).toBe("page");
+  });
+});
+
 describe("direct capture modes and keyboard commands", () => {
   it("passes the requested start mode to openExtensionWidget when open includes mode", async () => {
     const shop = tab(1, "https://shop.acme.test/");
@@ -743,11 +1090,25 @@ describe("a shortcut", () => {
     const shop = tab(1, `${SITE}/`);
     const t = setup({ tabs: [shop], page: { pageWidgetOpened: true, hasExtensionWidget: true } });
     await t.background.handleCommand(EXTENSION_COMMANDS.startScreenshot, shop);
-    expect(t.order).toEqual(["pageWidgetOpened 1"]);
+    expect(t.order.at(-1)).toBe("pageWidgetOpened 1");
 
     await t.popup({ type: "choose-destination", tabId: 1, target: "extension" });
     await t.background.handleCommand(EXTENSION_COMMANDS.startScreenshot, shop);
     expect(t.order.at(-1)).toBe("openExtensionWidget 1");
+  });
+
+  it("stays with the extension's widget while that one is open, when nothing was chosen", async () => {
+    const shop = tab(1, `${SITE}/`);
+    const page = { pageWidgetOpened: true, hasExtensionWidget: true, openWidgetTarget: "extension" };
+    const t = setup({ tabs: [shop], page });
+    await t.background.handleCommand(EXTENSION_COMMANDS.openChooser, shop);
+    expect(t.order).not.toContain("pageWidgetOpened 1");
+    expect(t.order.at(-1)).toBe("openExtensionWidget 1");
+
+    // the choice still wins
+    await t.popup({ type: "choose-destination", tabId: 1, target: "page" });
+    await t.background.handleCommand(EXTENSION_COMMANDS.openChooser, shop);
+    expect(t.order.at(-1)).toBe("pageWidgetOpened 1");
   });
 
   it("marks the button when it can't open, until the popup opens or one works", async () => {

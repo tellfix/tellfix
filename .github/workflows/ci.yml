@@ -40,7 +40,9 @@ on:
 # A newer push to a pull request replaces its older run; runs on main all
 # finish, so every merge is checked and deployed in order.
 concurrency:
-  group: ci-${{ github.ref }}
+  # The label is in the group so that a push's run from before it was put on,
+  # which skips everything, can't cancel the run the label started.
+  group: ci-${{ github.ref }}-${{ contains(github.event.pull_request.labels.*.name, 'ci') }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:

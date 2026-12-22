@@ -5,7 +5,9 @@ import type { IssueShare } from "@tellfix/shared";
 import { api, isAuthRedirect } from "../lib/api";
 import { cachedShareUrl, rememberShare } from "../lib/ai-handoff";
 import { useFlash } from "../lib/flash";
+import { useConfirm } from "./confirm-context";
 import { Button } from "./ui/button";
+import { useLiveAnnouncer } from "./ui/live-announcer-context";
 import { Select } from "./ui/select";
 
 const EXPIRY_OPTIONS = [
@@ -38,6 +40,7 @@ function formatExpiry(expiresAt: string | undefined): string {
 }
 
 export function ShareLinkPopover({ issueId }: { issueId: string }) {
+  const confirm = useConfirm();
   const [open, setOpen] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [share, setShare] = useState<IssueShare | null>(null);
@@ -48,6 +51,7 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, flashCopied] = useFlash(1500);
+  const { announce } = useLiveAnnouncer();
 
   const containerRef = useRef<HTMLDivElement>(null);
   // Load the share's state each time the popover opens: a teammate may have
@@ -78,15 +82,19 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
     };
   }, [open, issueId]);
 
-  // Close on Escape or click outside (ignoring Radix Select portal clicks).
+  // Close on Escape or click outside (ignoring Radix Select portal clicks and
+  // any open confirmation modal above the popover).
   useEffect(() => {
     if (!open) return;
     function onKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key !== "Escape") return;
+      if (document.querySelector('[data-confirm-dialog="true"]')) return;
+      setOpen(false);
     }
     function onPointerDown(e: PointerEvent) {
       const target = e.target as HTMLElement | null;
       if (!target) return;
+      if (document.querySelector('[data-confirm-dialog="true"]')) return;
       if (containerRef.current?.contains(target)) return;
       if (target.closest("[data-radix-popper-content-wrapper]")) return;
       setOpen(false);
@@ -110,6 +118,7 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
       await navigator.clipboard.writeText(link);
       setError(null);
       flashCopied();
+      announce("Link copied to clipboard", "polite");
     } catch {
       setError("Couldn't copy to the clipboard. Select and copy the link manually.");
     }
@@ -191,22 +200,26 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
     }
   }
 
-  async function handleRevoke() {
-    setBusy(true);
-    setError(null);
-    try {
-      await api.revokeIssueShare(issueId);
-      setShare(null);
-      setUrl(null);
-      rememberShare(issueId, null);
-      setIncludeReporter(false);
-      setAllowGuestComments(false);
-      setExpiry(DEFAULT_EXPIRY);
-    } catch (err) {
-      if (!isAuthRedirect(err)) setError((err as Error).message);
-    } finally {
-      setBusy(false);
-    }
+  function handleRevoke() {
+    if (busy) return;
+    void confirm({
+      title: "Revoke guest share link?",
+      description:
+        "All previously shared URLs for this report will stop working immediately. Creating a new link later generates a different URL.",
+      confirmLabel: "Revoke link",
+      busyLabel: "Revoking…",
+      tone: "destructive",
+      onConfirm: async () => {
+        await api.revokeIssueShare(issueId);
+        setShare(null);
+        setUrl(null);
+        rememberShare(issueId, null);
+        setIncludeReporter(false);
+        setAllowGuestComments(false);
+        setExpiry(DEFAULT_EXPIRY);
+        setError(null);
+      },
+    });
   }
 
   return (
@@ -370,7 +383,7 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={() => void handleRevoke()}
+                  onClick={handleRevoke}
                   className="text-xs text-error hover:underline underline-offset-4 disabled:opacity-50"
                 >
                   Revoke link

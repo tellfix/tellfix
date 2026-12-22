@@ -5,6 +5,7 @@ import { cleanIdentity, fieldHref, hasReporter, highlightLine, initials, reporte
 import { useFlash } from "../lib/flash";
 import { timeAgo } from "../lib/utils";
 import { Eyebrow } from "./Eyebrow";
+import { useLiveAnnouncer } from "./ui/live-announcer-context";
 
 /**
  * Who filed the report, and everything the host app sent about them. Nothing
@@ -146,12 +147,16 @@ function ActionLink({
 
 function CopyAll({ text }: { text: string }) {
   const [copied, flashCopied] = useFlash(1500);
+  const { announce } = useLiveAnnouncer();
   return (
     <button
       type="button"
       title="Copy every detail"
       onClick={() => {
-        void navigator.clipboard.writeText(text).then(flashCopied);
+        void navigator.clipboard.writeText(text).then(() => {
+          flashCopied();
+          announce("Reporter details copied to clipboard", "polite");
+        });
       }}
       className={ACTION}
     >
