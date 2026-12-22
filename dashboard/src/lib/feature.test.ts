@@ -5,9 +5,12 @@ import {
   byDemand,
   FEATURE_FILTERS,
   isOpen,
+  parseFeatureFilter,
+  readFeaturesBack,
   statusLabel,
   syncDraft,
   titleFromRequest,
+  updateFeatureFilter,
   waitingRequests,
 } from "./feature";
 
@@ -60,6 +63,46 @@ describe("feature filters", () => {
     const shipped = FEATURE_FILTERS.find((f) => f.key === "shipped");
     expect(shipped?.match({ status: "shipped" })).toBe(true);
     expect(statusLabel("in_progress")).toBe("In progress");
+  });
+
+  it("parses valid status query params and falls back to open for missing or unknown values", () => {
+    expect(parseFeatureFilter(new URLSearchParams())).toBe("open");
+    expect(parseFeatureFilter(new URLSearchParams("status="))).toBe("open");
+    expect(parseFeatureFilter(new URLSearchParams("status=bogus"))).toBe("open");
+    for (const f of FEATURE_FILTERS) {
+      expect(parseFeatureFilter(new URLSearchParams(`status=${f.key}`))).toBe(f.key);
+    }
+  });
+
+  it("updates status query param while omitting the default open value and preserving other params", () => {
+    let params = new URLSearchParams("foo=bar");
+    params = updateFeatureFilter(params, "shipped");
+    expect(params.toString()).toBe("foo=bar&status=shipped");
+
+    params = updateFeatureFilter(params, "all");
+    expect(params.toString()).toBe("foo=bar&status=all");
+
+    params = updateFeatureFilter(params, "open");
+    expect(params.toString()).toBe("foo=bar");
+
+    expect(updateFeatureFilter(new URLSearchParams("status=planned"), "open").toString()).toBe("");
+  });
+
+  it("validates the Features return URL from router state", () => {
+    expect(readFeaturesBack(null, "p1")).toBe("/projects/p1/features");
+    expect(readFeaturesBack(undefined, "p1")).toBe("/projects/p1/features");
+    expect(readFeaturesBack({}, "p1")).toBe("/projects/p1/features");
+    expect(readFeaturesBack({ back: 123 }, "p1")).toBe("/projects/p1/features");
+    expect(readFeaturesBack({ back: "/projects/p1/features" }, "p1")).toBe("/projects/p1/features");
+    expect(readFeaturesBack({ back: "/projects/p1/features?status=shipped" }, "p1")).toBe(
+      "/projects/p1/features?status=shipped",
+    );
+    expect(readFeaturesBack({ back: "/projects/p2/features?status=shipped" }, "p1")).toBe("/projects/p1/features");
+    expect(readFeaturesBack({ back: "/projects/p1/features/f2" }, "p1")).toBe("/projects/p1/features");
+    expect(readFeaturesBack({ back: "/projects/p1/features-extra?status=shipped" }, "p1")).toBe(
+      "/projects/p1/features",
+    );
+    expect(readFeaturesBack({ back: "https://evil.example/projects/p1/features" }, "p1")).toBe("/projects/p1/features");
   });
 });
 

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Link, Navigate, useNavigate, useParams } from "react-router";
+import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router";
 import { ArrowLeft } from "lucide-react";
 import type { Feature, FeatureDetail, Issue } from "@tellfix/shared";
 
@@ -11,7 +11,7 @@ import { Select } from "../components/ui/select";
 import { StatusBanner } from "../components/ui/status-banner";
 import { Loading } from "../components/ui/loading";
 import { api, isAuthRedirect } from "../lib/api";
-import { byDemand, FEATURE_STATUSES, syncDraft } from "../lib/feature";
+import { byDemand, FEATURE_STATUSES, readFeaturesBack, syncDraft } from "../lib/feature";
 import { importanceLabel } from "../lib/issue";
 import { cleanIdentity, highlightLine } from "../lib/reporter";
 import { useProject } from "../lib/useProject";
@@ -86,6 +86,8 @@ function FeatureView({
   projectName: string;
 }) {
   const navigate = useNavigate();
+  const location = useLocation();
+  const backUrl = readFeaturesBack(location.state, projectId);
   const [feature, setFeature] = useState<FeatureDetail | null>(null);
   usePageTitle(feature ? `${feature.title} · ${projectName}` : `Feature · ${projectName}`);
   const [others, setOthers] = useState<Feature[]>([]);
@@ -151,10 +153,7 @@ function FeatureView({
   }
 
   const back = (
-    <Link
-      to={`/projects/${projectId}/features`}
-      className="mb-3 flex w-fit items-center gap-1 text-xs text-muted hover:text-emphasis"
-    >
+    <Link to={backUrl} className="mb-3 flex w-fit items-center gap-1 text-xs text-muted hover:text-emphasis">
       <ArrowLeft className="h-3.5 w-3.5" /> Features
     </Link>
   );
@@ -289,7 +288,7 @@ function FeatureView({
                 if (!mergeInto) return;
                 void act(
                   () => api.mergeFeature(feature.id, mergeInto),
-                  () => navigate(`/projects/${projectId}/features/${mergeInto}`),
+                  () => navigate(`/projects/${projectId}/features/${mergeInto}`, { state: { back: backUrl } }),
                 );
               }}
             >
@@ -329,7 +328,7 @@ function FeatureView({
                   confirmDelete
                     ? void act(
                         () => api.deleteFeature(feature.id),
-                        () => navigate(`/projects/${projectId}/features`),
+                        () => navigate(backUrl),
                       )
                     : setConfirmDelete(true)
                 }
