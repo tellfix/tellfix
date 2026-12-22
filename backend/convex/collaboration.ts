@@ -200,6 +200,78 @@ export const setIssueTags = serverMutation({
   },
 });
 
+export const bulkSetIssueTags = serverMutation({
+  args: {
+    issueIds: v.array(v.string()),
+    tagIds: v.array(v.string()),
+    actorId: nullable(v.string()),
+  },
+  handler: async (ctx, { issueIds, tagIds, actorId }) => {
+    const uniqueIssues = [...new Set(issueIds)];
+    if (uniqueIssues.length === 0) return;
+    const uniqueTags = [...new Set(tagIds)];
+
+    const now = Date.now();
+    const tagById = new Map<string, { id: string; name: string }>();
+    const targetTags: Array<{ id: string; name: string }> = [];
+    for (const tagId of uniqueTags) {
+      const t = await ctx.db
+        .query("projectTags")
+        .withIndex("with_id", (q) => q.eq("id", tagId))
+        .unique();
+      if (t) {
+        const info = { id: t.id, name: t.name };
+        tagById.set(t.id, info);
+        targetTags.push(info);
+      }
+    }
+    targetTags.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+    const afterIds = targetTags.map((t) => t.id).sort();
+    const toVal = targetTags.length > 0 ? targetTags.map((t) => t.name).join(", ") : null;
+
+    for (const issueId of uniqueIssues) {
+      const links = await ctx.db
+        .query("issueTags")
+        .withIndex("by_issue", (q) => q.eq("issueId", issueId))
+        .collect();
+      const beforeTags: Array<{ id: string; name: string }> = [];
+      for (const link of links) {
+        let info = tagById.get(link.tagId);
+        if (!info) {
+          const t = await ctx.db
+            .query("projectTags")
+            .withIndex("with_id", (q) => q.eq("id", link.tagId))
+            .unique();
+          if (t) {
+            info = { id: t.id, name: t.name };
+            tagById.set(t.id, info);
+          }
+        }
+        if (info) beforeTags.push(info);
+      }
+      beforeTags.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+      const beforeIds = beforeTags.map((t) => t.id).sort();
+      if (beforeIds.length === afterIds.length && beforeIds.every((id, i) => id === afterIds[i])) {
+        continue;
+      }
+
+      for (const link of links) await ctx.db.delete(link._id);
+      for (const tag of targetTags) {
+        await ctx.db.insert("issueTags", { issueId, tagId: tag.id, createdAt: now });
+      }
+      await ctx.db.insert("issueEvents", {
+        id: crypto.randomUUID(),
+        issueId,
+        actorId,
+        kind: "tags",
+        from: beforeTags.length > 0 ? beforeTags.map((t) => t.name).join(", ") : null,
+        to: toVal,
+        createdAt: now,
+      });
+    }
+  },
+});
+
 export const bulkUpdateIssueTags = serverMutation({
   args: {
     issueIds: v.array(v.string()),
