@@ -370,4 +370,18 @@ describe("the popup", () => {
     expect(document.activeElement).not.toBe(document.body);
     root.remove();
   });
+
+  it("sizes footer link buttons to at least 24x24px without overlapping siblings", () => {
+    const css = readFileSync(join(import.meta.dirname, "popup.css"), "utf8");
+    const linkRule = css.match(/button\.link\s*\{[^}]*\}/)?.[0] ?? "";
+    expect(linkRule).toMatch(/display:\s*inline-flex;/);
+    expect(linkRule).toMatch(/align-items:\s*center;/);
+    expect(linkRule).toMatch(/min-height:\s*24px;/);
+    expect(linkRule).toMatch(/min-width:\s*24px;/);
+    expect(linkRule).toMatch(/padding:\s*4px 4px;/);
+    expect(linkRule).toMatch(/margin:\s*-4px -4px;/);
+
+    const footerActionsRule = css.match(/\.footer-actions\s*\{[^}]*\}/)?.[0] ?? "";
+    expect(footerActionsRule).toMatch(/gap:\s*14px;/);
+  });
 });

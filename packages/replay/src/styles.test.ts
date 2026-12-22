@@ -61,4 +61,23 @@ describe("replay styles", () => {
     );
     expect(coloured.filter(({ line }) => !line.includes("error"))).toEqual([]);
   });
+
+  it("size timeline markers and text controls to at least 24x24px hit areas", () => {
+    const markerRule = css.match(/\.bb-replay__marker\s*\{[^}]*\}/)?.[0] ?? "";
+    expect(markerRule).toMatch(/width:\s*24px;/);
+    expect(markerRule).toMatch(/height:\s*24px;/);
+    expect(markerRule).toMatch(/background:\s*transparent;/);
+
+    const markerAfterRule = css.match(/\.bb-replay__marker::after\s*\{[^}]*\}/)?.[0] ?? "";
+    expect(markerAfterRule).toMatch(/width:\s*2px;/);
+    expect(markerAfterRule).toMatch(/height:\s*14px;/);
+
+    const errorAfterRule = css.match(/\.bb-replay__marker--error::after\s*\{[^}]*\}/)?.[0] ?? "";
+    expect(errorAfterRule).toMatch(/background:\s*var\(--bb-replay-error-fg\);/);
+
+    const textBtnRule = css.match(/\.bb-replay__text-btn\s*\{[^}]*\}/)?.[0] ?? "";
+    expect(textBtnRule).toMatch(/min-width:\s*24px;/);
+    expect(textBtnRule).toMatch(/min-height:\s*24px;/);
+    expect(textBtnRule).toMatch(/padding:\s*6px 6px;/);
+  });
 });
