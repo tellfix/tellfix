@@ -74,6 +74,13 @@ function getDialog(): HTMLElement | null {
   return document.body.querySelector<HTMLElement>('[role="dialog"][aria-label="Guest share link"]');
 }
 
+// Radix FocusScope schedules onUnmountAutoFocus (which returns focus to the trigger) in setTimeout(..., 0).
+async function flushMacrotask(): Promise<void> {
+  await act(async () => {
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  });
+}
+
 describe("ShareLinkPopover", () => {
   it("creates, copies, previews, toggles reporter details, and revokes a guest share link", async () => {
     getIssueShareMock.mockResolvedValue({ share: null });
@@ -219,6 +226,7 @@ describe("ShareLinkPopover", () => {
     await act(async () => {
       toggle.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     });
+    await flushMacrotask();
     expect(getDialog()).toBeNull();
     expect(shareBtn.getAttribute("aria-expanded")).toBe("false");
     expect(document.activeElement).toBe(shareBtn);
@@ -252,6 +260,7 @@ describe("ShareLinkPopover", () => {
         new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
       );
     });
+    await flushMacrotask();
     expect(document.body.querySelector('[role="listbox"]')).toBeNull();
     expect(getDialog()).not.toBeNull();
     expect(document.activeElement).toBe(selectTrigger);
@@ -260,9 +269,7 @@ describe("ShareLinkPopover", () => {
     await act(async () => {
       selectTrigger.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     });
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
+    await flushMacrotask();
     expect(getDialog()).toBeNull();
     expect(document.activeElement).toBe(shareBtn);
   });
@@ -288,6 +295,7 @@ describe("ShareLinkPopover", () => {
       outsideBtn.dispatchEvent(new Event("pointerdown", { bubbles: true, cancelable: true }));
       outsideBtn.focus();
     });
+    await flushMacrotask();
     expect(getDialog()).toBeNull();
     expect(document.activeElement).toBe(outsideBtn);
   });

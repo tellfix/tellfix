@@ -85,6 +85,13 @@ function getTrigger(host: HTMLElement): HTMLButtonElement {
   return btn;
 }
 
+// Radix FocusScope schedules onUnmountAutoFocus (which returns focus to the trigger) in setTimeout(..., 0).
+async function flushMacrotask(): Promise<void> {
+  await act(async () => {
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  });
+}
+
 describe("IssuePropertiesCard tag picker focus restoration", () => {
   it("focuses the search input on open and returns focus to Add tags on Escape from the input", async () => {
     const { host } = renderCard();
@@ -106,6 +113,7 @@ describe("IssuePropertiesCard tag picker focus restoration", () => {
     await act(async () => {
       input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     });
+    await flushMacrotask();
     expect(getTagDialog()).toBeNull();
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
     expect(document.activeElement).toBe(trigger);
@@ -132,6 +140,7 @@ describe("IssuePropertiesCard tag picker focus restoration", () => {
     await act(async () => {
       tagButton.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     });
+    await flushMacrotask();
     expect(getTagDialog()).toBeNull();
     expect(document.activeElement).toBe(trigger);
   });
@@ -152,6 +161,7 @@ describe("IssuePropertiesCard tag picker focus restoration", () => {
     await act(async () => {
       doneButton.click();
     });
+    await flushMacrotask();
     expect(getTagDialog()).toBeNull();
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
     expect(document.activeElement).toBe(trigger);
