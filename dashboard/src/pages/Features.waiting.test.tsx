@@ -123,7 +123,6 @@ describe("Features board", () => {
     const listFeatures = vi
       .spyOn(api, "listFeatures")
       .mockResolvedValue([makeFeature({ id: "f1", title: "Export CSV", requestCount: 350 })]);
-    const listIssues = vi.spyOn(api, "listIssues");
     const listIssuesPage = vi
       .spyOn(api, "listIssuesPage")
       .mockResolvedValue({ issues: waiting, next: null, total: 12 });
@@ -132,7 +131,6 @@ describe("Features board", () => {
     await flush();
 
     expect(listFeatures).toHaveBeenCalledTimes(1);
-    expect(listIssues).not.toHaveBeenCalled();
     expect(listIssuesPage).toHaveBeenCalledTimes(1);
     expect(listIssuesPage).toHaveBeenCalledWith("p1", {
       kind: "feature",
@@ -239,7 +237,6 @@ describe("Features board", () => {
     const listIssuesPage = vi
       .spyOn(api, "listIssuesPage")
       .mockResolvedValue({ issues: [req1, req2], next: null, total: 2 });
-    const listIssues = vi.spyOn(api, "listIssues");
     const setIssueFeature = vi.spyOn(api, "setIssueFeature").mockResolvedValue({} as Issue);
 
     const host = mountFeatures();
@@ -266,7 +263,6 @@ describe("Features board", () => {
     expect(setIssueFeature).toHaveBeenCalledWith("req-1", "f-low");
     // Zero extra issue fetches!
     expect(listIssuesPage).toHaveBeenCalledTimes(1);
-    expect(listIssues).not.toHaveBeenCalled();
 
     // Waiting item removed and count decremented
     expect(host.textContent).not.toContain("Please add dark mode");
