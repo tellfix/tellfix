@@ -5,6 +5,8 @@ import 'package:tellfix/tellfix.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Tellfix.start(
+    trail: true,
+    replaySeconds: 30,
     projectKey: 'pk_demo',
     endpoint: 'http://127.0.0.1:18787/ingest',
     trigger: TellfixTrigger.button,

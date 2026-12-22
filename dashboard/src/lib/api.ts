@@ -22,6 +22,8 @@ import type {
   Feature,
   FeatureDetail,
   FeatureStatus,
+  ImportRequest,
+  ImportResult,
   IntegrationConnection,
   IntegrationProvider,
   IntegrationRepo,
@@ -218,20 +220,35 @@ export interface ListIssuesPageOptions {
   assigneeId?: string;
   tagId?: string;
   unresolved?: boolean;
+  unattached?: boolean;
+  view?: "full" | "summary";
   signal?: AbortSignal;
   redirects?: boolean;
 }
 
 /** One page of a project's reports, newest first, and the cursor of the next
- *  page when there is one. The Features board needs the full voice or video
- *  transcript to title requests that have no typed text. */
+ *  page when there is one. Defaults to `summary` (and `full` for feature
+ *  requests unless `view` is explicitly provided). */
 async function listIssuesPage(
   id: string,
-  { kind, status, q, cursor, limit, assigneeId, tagId, unresolved, signal, redirects }: ListIssuesPageOptions = {},
+  {
+    kind,
+    status,
+    q,
+    cursor,
+    limit,
+    assigneeId,
+    tagId,
+    unresolved,
+    unattached,
+    view,
+    signal,
+    redirects,
+  }: ListIssuesPageOptions = {},
 ): Promise<IssuePage> {
   const query = new URLSearchParams({
     limit: String(limit ?? ISSUE_PAGE_SIZE),
-    view: kind === "feature" ? "full" : "summary",
+    view: view ?? (kind === "feature" ? "full" : "summary"),
   });
   if (kind) query.set("kind", kind);
   if (status?.length) query.set("status", status.join(","));
@@ -241,6 +258,7 @@ async function listIssuesPage(
   if (assigneeId) query.set("assigneeId", assigneeId);
   if (tagId) query.set("tagId", tagId);
   if (unresolved !== undefined) query.set("unresolved", String(unresolved));
+  if (unattached !== undefined) query.set("unattached", String(unattached));
   const res = await send(`/api/projects/${id}/issues?${query}`, signal ? { signal } : undefined, { redirects });
   const rawTotal = res.headers.get("X-Total-Count");
   const parsedTotal = rawTotal !== null && rawTotal.trim() !== "" ? Math.trunc(Number(rawTotal)) : Number.NaN;
@@ -358,6 +376,8 @@ export const api = {
   getProject: (id: string) => req<Project>(`/api/projects/${id}`),
   getInstallStatus: (id: string) => req<ProjectInstallStatus>(`/api/projects/${id}/install-status`),
   createSampleReport: (id: string) => req<Issue>(`/api/projects/${id}/sample-report`, { method: "POST" }),
+  importIssues: (id: string, body: ImportRequest) =>
+    req<ImportResult>(`/api/projects/${id}/issues/import`, { method: "POST", body: JSON.stringify(body) }),
   /** `aiKey`: the project's own OpenAI key for duplicate detection; null removes it. */
   updateProject: (
     id: string,
