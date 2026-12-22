@@ -69,6 +69,36 @@ describe("popup controller", () => {
     controller.dispose();
   });
 
+  it("asks for access to the server in the sign-in click, and only signs in when it is given", async () => {
+    const root = document.createElement("main");
+    const send = vi.fn(async (message: PopupMessage) =>
+      message.type === "status" ? { ...baseStatus, account: null, hasPageWidget: false } : null,
+    );
+    const requestAccess = vi.fn(async () => false);
+    const controller = createPopupController({
+      root,
+      tabId: 1,
+      send: send as <T>(m: PopupMessage) => Promise<T>,
+      openTab: vi.fn(async () => undefined),
+      close: vi.fn(),
+      requestAccess,
+    });
+    await controller.refresh();
+    const signIn = () => [...root.querySelectorAll("button")].find((b) => b.textContent?.startsWith("Sign in"))!;
+    signIn().click();
+    // Before the click returns, or Safari refuses to ask.
+    expect(requestAccess).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() =>
+      expect(root.textContent).toContain("Allow Tellfix to reach app.tellfix.test, then sign in again."),
+    );
+    expect(send).not.toHaveBeenCalledWith({ type: "sign-in" });
+
+    requestAccess.mockResolvedValue(true);
+    signIn().click();
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ type: "sign-in" }));
+    controller.dispose();
+  });
+
   it("sends the selected destination target when opening a widget", async () => {
     const root = document.createElement("main");
     const close = vi.fn();
