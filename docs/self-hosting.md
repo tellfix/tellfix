@@ -1,5 +1,9 @@
 # Self-hosting Tellfix
 
+You can self-host for your team or clients without a Tellfix subscription.
+See [licensing](../LICENSING.md) for the npm versions to use and how to
+offer source to users when you modify the app.
+
 Tellfix runs on the database, file storage and host you already have. Pick
 one of each; the backend reads the choice from its environment at boot and
 refuses to start if a chosen option is missing its settings.
@@ -238,11 +242,19 @@ deliveries stop and the dashboard asks to connect again.
 To set it up:
 
 1. At <https://trello.com/apps/admin>, create a Power-Up (it needs a
-   Workspace) and open its **OAuth 2.0** settings. Add the callback URL
-   `<PUBLIC_API_URL>/api/integrations/trello/callback`, and add your API's
-   origin (`<PUBLIC_API_URL>`) as an allowed origin.
+   Workspace) and open its **OAuth 2.0** settings. Pick a confidential client,
+   enable the three Trello scopes above and add the callback URL
+   `<PUBLIC_API_URL>/api/integrations/trello/callback`.
 2. Set `TRELLO_CLIENT_ID` and `TRELLO_CLIENT_SECRET` on the backend to the
    client's id and secret, and deploy.
+3. Tellfix saves the member's name as the connection label. For a public
+   app, register that storage in **Privacy and compliance** and add your
+   privacy policy URL. Set `TRELLO_PLUGIN_ID` to the Power-Up's ID and
+   `TRELLO_PRIVACY_SECRET` to the separate secret under **Trello Auth**.
+   The daily job checks [Trello's privacy feed](https://developer.atlassian.com/cloud/trello/guides/compliance/personal-data-storage-gdpr/).
+   Profile changes clear the saved name. Account deletion removes that
+   member's connections and their destinations. Keep the scheduler running
+   and check for errors, as Trello requires polling at least every 14 days.
 
 Status syncs both ways once the project picks the list resolved reports move
 to, while "Move cards and reports to done, and back, on both sides" is on:
@@ -420,8 +432,12 @@ To set it up:
    and `conversation.user.replied`.
 4. Copy the **Client ID** and **Client secret** from Basic information into
    `INTERCOM_CLIENT_ID` and `INTERCOM_CLIENT_SECRET` on the backend, and
-   deploy. Other workspaces can install the app once it is listed (or
-   shared) in the Intercom App Store.
+   deploy. While the app is private, set `INTERCOM_REVIEW_TEAM_ID` to your
+   Tellfix test team's ID in the same deployment. Only that team can start
+   or finish a new installation. Existing connections keep working.
+5. Follow [Intercom's review instructions](https://developers.intercom.com/docs/publish-to-the-app-store/review-publish-your-app)
+   for listed and unlisted apps. Once the app is public, remove
+   `INTERCOM_REVIEW_TEAM_ID` to allow other teams to install it.
 
 Status syncs both ways while "Close conversations and resolve reports
 together" is on: resolving or closing a report closes its conversation, as the
@@ -761,7 +777,13 @@ To set it up:
 1. Create an app in the Teamwork Developer Portal with the redirect URI
    `<PUBLIC_API_URL>/api/integrations/teamwork/callback`.
 2. Copy its client id and client secret into `TEAMWORK_CLIENT_ID` and
-   `TEAMWORK_CLIENT_SECRET` on the backend, and deploy.
+   `TEAMWORK_CLIENT_SECRET` on the backend, and deploy. Until Teamwork
+   verifies the app, only your own Teamwork site can approve it: set
+   `TEAMWORK_REVIEW_TEAM_ID` to your Tellfix test team's ID in the same
+   deployment, and only that team can start or finish a new connection.
+3. Ask for [verification](https://apidocs.teamwork.com/guides/teamwork/app-verification).
+   Once the app is published, remove `TEAMWORK_REVIEW_TEAM_ID` to let other
+   teams connect.
 
 Status syncs both ways while "Mark tasks and reports done, and not done, on
 both sides" is on. Resolving or closing a report completes its task
@@ -783,10 +805,12 @@ the destination is saved again. Teamwork counts only a 200 within 5 seconds
 as delivered, retries a failed delivery hourly three times, then drops it,
 and turns off a webhook that drops several; saving the destination again, or
 connecting Teamwork again, resumes it, or makes new ones if they were
-deleted. Tellfix has no scheduler, so an
-event Teamwork dropped is not re-checked later. Changing project, turning
-sync off, removing the destination, deleting the project or disconnecting
-Teamwork deletes the webhooks.
+deleted. Once a day, Tellfix checks projects with status sync and webhooks
+for tasks completed or reopened in the past 48 hours. This catches missed
+events even if one daily run failed. Tellfix checks the task again before
+moving a report and skips reports whose status changed more recently than
+the task. Changing project, turning sync off, removing the destination,
+deleting the project or disconnecting Teamwork deletes the webhooks.
 
 `TEAMWORK_URL` points the backend at another Teamwork (default: sign-in at
 `https://www.teamwork.com`, the API at the site each installation names).
@@ -1040,6 +1064,10 @@ shows the invite link to copy and pass on by chat. Pending invites keep a
 **Copy link** button too. People who sign in without the link see their
 pending invites on the dashboard's home page.
 
+An Owner or Admin can also create a shareable link. Anyone who can sign in may
+use it to join as a Member, until it expires, reaches its limit or is revoked.
+Removing someone from the Team revokes its links, so create a new one after.
+
 By default anyone who can reach the dashboard can sign in and start a Team of
 their own. To keep a company install to the company, set
 `AUTH_ALLOWED_EMAIL_DOMAINS` to your domains, such as `acme.com,acme.io`.
@@ -1124,6 +1152,22 @@ The dashboard sends no analytics unless it is built with `VITE_POSTHOG_KEY`
 PostHog, EU cloud by default). Tellfix's own key is not committed, so a copy
 you build reports to no one. If you set one, say so in your privacy policy.
 
+## Report history and widget branding
+
+Without billing, the dashboard shows all stored reports. Project admins can
+keep the “Powered by Tellfix” link, hide the footer, or replace it with plain
+text under Settings → Widget branding. Changes take effect on page reload
+with a widget that supports branding.
+
+With billing enabled, the active owners of each team determine its history
+and widget options. The longest history and most flexible branding apply
+independently. Trials use Starter limits. Legacy subscriptions keep access to
+all stored reports. History uses the report creation date, including the
+original date on imports, and counts back calendar months in UTC. A plan
+change can hide or restore reports, guest links and saved branding preferences.
+It never deletes data. Files already downloaded or copied into another service
+remain there.
+
 ## Keeping reports for a set time
 
 `RETENTION_DAYS=365` deletes each report a year after it arrives, with its
@@ -1207,8 +1251,29 @@ itself.
 before or with the function app: the Convex functions check every report
 against `convex/validators.ts`, and an older deployment refuses fields newer
 widgets send (a React component, the console and request trail), so those
-reports fail to save. Convex needs no migration for new fields: they are
-optional, and reports stored before them read as they did.
+reports fail to save.
+
+**Report counts and search on existing Convex projects.** Upgrade the API and
+Convex functions together because the internal report queries changed. New
+projects maintain their status counts and substring index from creation.
+For each existing project, run the following from `backend/` against the
+deployment you upgraded, using the project ID from its dashboard URL.
+Use `--prod` for the production deployment of a Convex Cloud project.
+
+```sh
+npx convex run --prod migrations:issueIndex '{"secret":"<TELLFIX_SERVER_SECRET>","projectId":"<PROJECT_ID>"}'
+```
+
+Repeat until the result says `done: true`. Each call commits one batch of up
+to 64 reports and saves its progress. It is safe to interrupt, retry, and
+keep accepting reports or changing their status during the backfill. Budget
+for one additional search document per report plus the Convex search index.
+
+Until a project finishes, counts and searches use bounded pages of reports.
+Afterward, status and kind counts use the project counters. Search checks
+indexed candidates against the full text. Short or common search terms and
+other filters can still require multiple reads across the project. Each page
+runs in its own transaction, so ongoing edits can be visible between pages.
 
 Run it locally first: `func start` in `backend/` after a build, with the same
 settings in a git-ignored `backend/local.settings.json`, against a local Convex
@@ -1351,7 +1416,7 @@ modules your store has:
 | `waitlist` | The marketing site's early-access list | No `/waitlist` |
 | `tokens` | API tokens, `tellfix login` and the MCP server at `/mcp` (needs `auth`) | No CLI or MCP server, and the API takes the dashboard's session only |
 | `reviewLinks` | Review links and link-only widgets ([review-links.md](review-links.md)) | No review links; every widget shows |
-| `shares` | Revocable guest links to one report, at `/share/:token`; the guest's files come through the link too, so they stop when it is revoked or expires | No Share button on a report |
+| `shares` | Revocable guest links to one report, at `/share/:token`; the guest's files come through the link too, so they stop when it is revoked or expires. Read-only unless the link allows guest comments (off by default, and needs `collaboration`): then anyone with it reads the report's public comments and can post, with limits per address, per link and per report | No Share button on a report |
 | `retention` | Finding and deleting reports older than `RETENTION_DAYS`, and webhook ids older than `WEBHOOK_EVENTS_RETENTION_DAYS` | Reports and webhook ids are kept forever, whatever those say |
 
 So a store can start with the core alone and grow. Without `teams`, everyone

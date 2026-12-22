@@ -10,13 +10,28 @@ import type {
 } from "@tellfix/shared";
 import { createAnnotations, type Annotations } from "./annotate.ts";
 import { pointAt, type CommentTarget, type Pointed } from "./comment.ts";
-import { bakeMarks, captureViewport, pickScreenshot, type ScreenshotOptions } from "./capture.ts";
+import {
+  bakeMarks,
+  captureFullPage,
+  captureViewport,
+  pageY,
+  pickScreenshot,
+  type Landmark,
+  type ScreenshotOptions,
+} from "./capture.ts";
 import type { CaptureLoader } from "./loader.ts";
-import { DEFAULT_COLOR, unionBounds, type Mark } from "./marks.ts";
+import { DEFAULT_COLOR, unionBounds, type Box, type Mark } from "./marks.ts";
 import { captureMetadata } from "./metadata.ts";
 import type { PrivacyOptions } from "./privacy.ts";
 import { componentPath, cssPath, elementIn } from "./selector.ts";
-import { startSessionRecording, type RecordingOptions, type SessionCapture, type SessionRecording } from "./session.ts";
+import {
+  gzipJson,
+  startSessionRecording,
+  type RecordingOptions,
+  type SessionCapture,
+  type SessionRecording,
+} from "./session.ts";
+import type { ReplayBuffer } from "./replay-buffer.ts";
 import type { TrailSnapshot } from "./trail.ts";
 import type { Report, SubmitResult, Transport } from "./transport.ts";
 
@@ -33,6 +48,10 @@ export interface DraftState {
   screenshotPending: boolean;
   /** The screenshot could not be taken. The report can still go out without it. */
   screenshotFailed: boolean;
+  /** Set for a full-page screenshot, from the moment it is asked for: the
+   *  page's width in CSS pixels. Marks on it are in these pixels, from the top
+   *  left of the page. Null for a screenshot of the viewport. */
+  pageWidth: number | null;
   /** A session recording is attached. */
   hasSession: boolean;
   /** Voice was captured during the recording. */
@@ -48,6 +67,7 @@ const EMPTY: DraftState = {
   baseScreenshotUrl: null,
   screenshotPending: false,
   screenshotFailed: false,
+  pageWidth: null,
   hasSession: false,
   hasVoice: false,
   voice: null,
@@ -89,6 +109,13 @@ export interface DraftOptions {
   exclude?: HTMLElement;
 }
 
+export interface CaptureScreenshotOptions {
+  /** Scroll and stitch the full page instead of capturing only the visible
+   *  viewport. The page scrolls while it runs, so hold off drawing on it until
+   *  `screenshotPending` clears. */
+  fullPage?: boolean;
+}
+
 /** One feedback report being built. Owns everything that is easy to get wrong
  *  about timing: the screenshot still rendering when the composer opens, the
  *  bake of the marks onto it, and results arriving after the user cancelled. */
@@ -98,10 +125,12 @@ export interface Draft {
   /** Start rasterising the page now. Rendering a big page takes seconds and
    *  marking it up takes tens of them, so by the time the user is done the
    *  shot is usually waiting. */
-  captureScreenshot(): void;
+  captureScreenshot(options?: CaptureScreenshotOptions): void;
   /** Record what the user drew. The marks' bounds become the report's region,
-   *  and the marks are baked onto the screenshot in the background. */
-  markUp(marks: Mark[]): void;
+   *  and the marks (and optional crop) are baked onto the screenshot in the
+   *  background. A cropped report carries no region, only the element: the
+   *  region is a place in the whole screenshot, which is not sent. */
+  markUp(marks: Mark[], crop?: Box | null): void;
   /** Drop the voice a recording caught, so the report goes out without it
    *  (or with a voice note recorded in its place). The session stays. */
   clearVoice(): void;
@@ -119,6 +148,11 @@ export interface Draft {
    *  still running or stopping: a second one would leave the first one's
    *  observers and mic running with nothing to stop them. */
   startRecording(options?: { onAutoStop?: () => void; maxMs?: number; audio?: boolean }): Recording;
+  /** Attach what the replay buffer kept of the last moments (the instance's
+   *  `replayBuffer`) as the draft's session, with a screenshot of the page as
+   *  it is now. Rejects while a recording is running or stopping, when there
+   *  is no buffer or it has nothing yet, and when the replay is too large. */
+  attachReplay(): Promise<void>;
   /** Send the report. Waits for a bake in flight rather than sending the
    *  un-marked shot. Rejects if there is nothing to send, `beforeSend` drops
    *  it, or the transport fails. A feature request (`kind: "feature"`) needs
@@ -128,14 +162,13 @@ export interface Draft {
    *  One report, sent once. It also rejects, without sending, while a
    *  recording is running or stopping (stop it first), while an earlier
    *  `submit` on this draft is still in flight, after one has succeeded (call
-   *  `cancel()` to start the next report), and when `cancel()` lands before
-   *  the transport is reached. A failed submit leaves the draft as it was, so
-   *  it can be tried again. */
+   *  `cancel()` to start the next report), and when cancelled before sending.
+   *  A failed submit leaves the draft as it was, so it can be tried again. */
   submit(input: SubmitInput): Promise<SubmitResult>;
   /** Throw the report away. Late screenshots are dropped, object URLs revoked,
-   *  a recording stopped and its marks removed, and a submit that has not yet
-   *  reached the transport rejects instead of sending. The draft can be used
-   *  again, including after a successful submit. */
+   *  a recording stopped and its marks removed, and any pending submit
+   *  aborted. The default transport stops retries, but can't take back a
+   *  request the server already received. The draft can be used again. */
   cancel(): void;
 }
 
@@ -180,6 +213,8 @@ interface DraftContext {
   privacy?: PrivacyOptions;
   screenshot?: ScreenshotOptions;
   recording?: RecordingOptions;
+  /** The buffer that is running, if any. */
+  replayBuffer?: () => ReplayBuffer | null;
   loader?: CaptureLoader;
   beforeSend?: BeforeSend;
   onSubmitted?: (result: SubmitResult) => void;
@@ -191,10 +226,24 @@ export type BeforeSend = (report: Report) => Report | null | Promise<Report | nu
 
 export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): Draft {
   const { privacy, screenshot, recording: recordingOptions, loader } = ctx;
-  const shoot = () => captureViewport({ ...screenshot, exclude, privacy, loader });
-  const bake = (blob: Blob, marks: Mark[]) => bakeMarks(blob, marks, { maxBytes: screenshot?.maxBytes });
+  const shoot = (options?: CaptureScreenshotOptions) =>
+    options?.fullPage
+      ? captureFullPage({
+          ...screenshot,
+          exclude,
+          privacy,
+          loader,
+          signal: shooting.signal,
+          onLandmark: (l) => landmarks.push(l),
+        })
+      : captureViewport({ ...screenshot, exclude, privacy, loader });
+  const bake = (blob: Blob, marks: Mark[], crop?: Box | null) =>
+    bakeMarks(blob, marks, { maxBytes: screenshot?.maxBytes, pageWidth: state.pageWidth ?? undefined, crop });
   const listeners = new Set<() => void>();
   let state = EMPTY;
+  /** Stops the full-page capture under way: it scrolls the page, which a
+   *  cancelled report must give back at once. */
+  let shooting = new AbortController();
   const set = (patch: Partial<DraftState>) => {
     state = { ...state, ...patch };
     for (const listener of listeners) listener();
@@ -220,14 +269,20 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
   let session: Blob | null = null;
   let voice: Blob | null = null;
   let region: Region | null = null;
+  /** How far the page was scrolled sideways for a full-page screenshot. */
+  let pageLeft = 0;
+  /** Elements down a full-page screenshot, and where each is on it. */
+  let landmarks: Landmark[] = [];
+  /** The screenshot is only part of what `region` is measured on. */
+  let cropped = false;
   /** What a comment is about, once `pointAt` has been called. */
   let comment: PageComment | null = null;
   /** The recording in progress, until its `stop()` has attached the session:
    *  the handle the UI holds and the rrweb recorder behind it, which
    *  `cancel()` has to stop directly. */
   let recording: { handle: Recording; raw: SessionRecording } | null = null;
-  /** The run whose `submit` is in flight, so a second one can't send twice. */
-  let submitting: number | null = null;
+  /** One controller per submit, so cancelling never affects the next report. */
+  let submitting: AbortController | null = null;
   /** The run whose report went out. It is not sent again until `cancel()`. */
   let sent: number | null = null;
   /** When the page was captured: the first screenshot, or the end of the
@@ -269,9 +324,39 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
     const focus = marks.filter((m) => m.kind !== "blur");
     const bounds = unionBounds(focus.length > 0 ? focus : marks);
     if (!bounds) return null;
-    const el = elementIn(bounds, exclude);
+    return pointTo(bounds);
+  };
+
+  /** `box` as a region, with the element it is drawn around. */
+  const pointTo = (box: Box): Region => {
+    const el = state.pageWidth === null ? elementIn(box, exclude) : elementOnPage(box);
     const component = componentPath(el);
-    return { ...bounds, selector: cssPath(el), ...(component && { component }) };
+    return { ...box, selector: cssPath(el), ...(component && { component }) };
+  };
+
+  /** The element under a box on a full-page screenshot. Only what is on screen
+   *  can be looked up, so the page goes there and back between two frames.
+   *  The page may have moved since (a header out of the flow while scrolled):
+   *  the nearest landmark says how far. */
+  const elementOnPage = (box: Box): Element | null => {
+    const { scrollX, scrollY, innerHeight } = window;
+    const middle = box.y + box.height / 2;
+    const onFirstScreen = box.y + box.height <= innerHeight;
+    const near = landmarks
+      .filter((l) => l.el.isConnected)
+      .sort((a, b) => Math.abs(a.y - middle) - Math.abs(b.y - middle))[0];
+    const moved = () => (near ? pageY(near.el) - near.y : 0);
+    window.scrollTo({
+      left: pageLeft,
+      top: onFirstScreen ? 0 : middle + moved() - innerHeight / 2,
+      behavior: "instant",
+    });
+    try {
+      const at = { ...box, x: box.x + pageLeft - window.scrollX, y: box.y + moved() - window.scrollY };
+      return elementIn(at, exclude);
+    } finally {
+      window.scrollTo({ left: scrollX, top: scrollY, behavior: "instant" });
+    }
   };
 
   const setShot = (blob: Blob, isBase = false) => {
@@ -323,21 +408,15 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
   };
   const failShot = () => set({ screenshotFailed: true });
 
-  /** Throws if `cancel()` has started another run since `r`: whatever the
-   *  user threw away must not go out. */
-  const stillLive = (r: number) => {
-    if (run !== r) throw new Error("This report was cancelled");
-  };
-
-  /** Build the report and hand it to the transport, for the run `r`. */
+  /** Build the report and hand it to the transport. */
   const send = async (
     { text, audio, kind = "bug", importance, forAgent, email, name }: SubmitInput,
-    r: number,
+    signal: AbortSignal,
   ): Promise<SubmitResult> => {
     // A sign-in during capture must not link the guest's contact fields to a new account.
     const hostIdentity = ctx.identity();
     const screenshot = await pickScreenshot(pending, shot);
-    stillLive(r);
+    signal.throwIfAborted();
     const body = text?.trim() || undefined;
     const voiceNote = audio ?? voice ?? undefined;
     const feature = kind === "feature";
@@ -359,7 +438,7 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
     const report: Report = {
       ...(feature && { kind, importance }),
       text: body,
-      region: region ?? undefined,
+      region: cropped ? undefined : (region ?? undefined),
       metadata: captureMetadata({
         // Errors on the page say nothing about an idea, and would read as a bug.
         consoleErrors: feature ? [] : ctx.consoleErrors(),
@@ -381,10 +460,9 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
     // The host's last word: scrub what it may not send, or drop the report.
     const outgoing = ctx.beforeSend ? await ctx.beforeSend(report) : report;
     if (!outgoing) throw new Error("This report was not sent");
-    stillLive(r);
-    // Past this point the report is out: there is no taking it back, so a
-    // cancel that lands mid-request doesn't hide that it was sent.
-    const result = await ctx.transport.send(outgoing);
+    signal.throwIfAborted();
+    // A custom transport may still finish after cancellation. Honor its result.
+    const result = await ctx.transport.send(outgoing, signal);
     try {
       ctx.sentryFeedback?.(outgoing, result);
     } catch (err) {
@@ -401,18 +479,24 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
       return () => listeners.delete(listener);
     },
 
-    captureScreenshot() {
+    captureScreenshot(options) {
       if (until === null) holdPage();
-      set({ screenshotFailed: false });
-      base = shoot();
+      shooting.abort();
+      shooting = new AbortController();
+      cropped = false;
+      pageLeft = window.scrollX;
+      landmarks = [];
+      set({ screenshotFailed: false, pageWidth: options?.fullPage ? window.innerWidth : null });
+      base = shoot(options);
       // A failed screenshot must not sink the report - the text and voice
       // note are still worth filing.
       track(base, failShot, true);
     },
 
-    markUp(marks) {
+    markUp(marks, crop) {
       const plain = base;
-      if (marks.length === 0) {
+      cropped = Boolean(crop);
+      if (marks.length === 0 && !crop) {
         region = null;
         if (!plain) return;
         set({ screenshotFailed: false });
@@ -425,12 +509,17 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
         }
         return;
       }
-      // What the user drew *is* the region, so the issue still records where
-      // on the page it happened.
-      region = regionOf(marks) ?? region;
+      // What the user drew *is* the region, computed in original uncropped
+      // coordinates before baking translates and crops the output canvas.
+      if (marks.length > 0) {
+        region = regionOf(marks) ?? region;
+      } else if (crop) {
+        region = pointTo(crop);
+      }
       if (!plain) return;
-      const hasBlur = marks.some((m) => m.kind === "blur");
-      if (hasBlur) {
+      // A crop takes things out of the picture as a blur does.
+      const redacts = Boolean(crop) || marks.some((m) => m.kind === "blur");
+      if (redacts) {
         // Fail closed for redaction: drop any settled unredacted shot so a
         // failed bake can never fall back to uploading it.
         shot = null;
@@ -440,10 +529,10 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
         const nextBaseUrl = sharedWithBase && baseShot ? URL.createObjectURL(baseShot) : state.baseScreenshotUrl;
         set({ screenshotUrl: null, baseScreenshotUrl: nextBaseUrl, screenshotFailed: false });
       }
-      // Without redaction marks, a failed bake falls back to the plain shot.
-      // With blur marks, reject so the unredacted base screenshot is never sent.
+      // Without a blur or a crop, a failed bake falls back to the plain shot.
+      // With one, reject so the unredacted base screenshot is never sent.
       track(
-        plain.then((blob) => (hasBlur ? bake(blob, marks) : bake(blob, marks).catch(() => blob))),
+        plain.then((blob) => (redacts ? bake(blob, marks, crop) : bake(blob, marks, crop).catch(() => blob))),
         failShot,
       );
     },
@@ -518,6 +607,8 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
         const caught = events > 0;
         session = caught ? blob : null;
         voice = audio;
+        set({ pageWidth: null });
+        cropped = false;
         region = regionOf(marks);
         set({ hasSession: caught, hasVoice: audio !== null, voice: audio });
         // Last-frame thumbnail: shown in the composer and uploaded as the
@@ -552,14 +643,47 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
       return handle;
     },
 
+    async attachReplay() {
+      if (recording) throw new Error("A recording is already running - stop it first");
+      const buffer = ctx.replayBuffer?.();
+      if (!buffer) throw new Error("The replay buffer is not running");
+      const generations = buffer.snapshot();
+      if (generations.length === 0) throw new Error("No recent activity captured yet");
+      const r = run;
+      holdPage();
+      let blob = await gzipJson(JSON.stringify({ v: 1, events: generations.flat() }));
+      if (run !== r) return;
+      if (blob.size > MAX_SESSION_BYTES && generations.length > 1) {
+        const newest = generations[generations.length - 1] ?? [];
+        blob = await gzipJson(JSON.stringify({ v: 1, events: newest }));
+        if (run !== r) return;
+      }
+      if (blob.size > MAX_SESSION_BYTES) {
+        throw new Error("Replay too large - try recording a shorter clip");
+      }
+      session = blob;
+      voice = null;
+      region = null;
+      cropped = false;
+      comment = null;
+      set({ pageWidth: null, hasSession: true, hasVoice: false, voice: null });
+      const thumb = shoot();
+      base = thumb;
+      track(thumb, () => {
+        /* the composer falls back to a text note */
+      });
+      await thumb.catch(() => {});
+    },
+
     async submit(input) {
       const r = run;
       if (recording) throw new Error("Stop the recording before sending");
-      if (submitting === r) throw new Error("This report is already being sent");
+      if (submitting) throw new Error("This report is already being sent");
       if (sent === r) throw new Error("This report was already sent - start a new one");
-      submitting = r;
+      const controller = new AbortController();
+      submitting = controller;
       try {
-        const result = await send(input, r);
+        const result = await send(input, controller.signal);
         // Sent before anything else runs: a host hook that throws below must
         // not make the report look unsent, or a retry would file it twice.
         if (run === r) sent = r;
@@ -570,12 +694,13 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
         }
         return result;
       } finally {
-        if (submitting === r) submitting = null;
+        if (submitting === controller) submitting = null;
       }
     },
 
     cancel() {
       run += 1;
+      shooting.abort();
       pending = null;
       base = null;
       baseShot = null;
@@ -583,7 +708,10 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
       session = null;
       voice = null;
       region = null;
+      cropped = false;
+      landmarks = [];
       comment = null;
+      submitting?.abort(new DOMException("This report was cancelled", "AbortError"));
       submitting = null;
       sent = null;
       until = null;

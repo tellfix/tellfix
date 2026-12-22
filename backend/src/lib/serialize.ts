@@ -17,6 +17,7 @@ import type {
   SharedIssue,
   Team,
   TeamInvite,
+  TeamInviteLink,
   TeamMember,
   TeamRole,
 } from "@tellfix/shared";
@@ -25,7 +26,8 @@ import { issueTitle as sharedIssueTitle } from "@tellfix/cli/src/title.ts";
 import { issueSentry } from "@tellfix/cli/src/sentry.ts";
 
 import { formatUserCode } from "../auth/tokens.ts";
-import { presignGetMany, type Storage } from "../storage/types.ts";
+import type { Deps } from "../deps.ts";
+import { presignGetMany, type FileLinks } from "../storage/types.ts";
 import { mimeForKey } from "../storage/mime.ts";
 import type {
   ApiTokenRecord as ApiTokenRow,
@@ -40,12 +42,19 @@ import type {
   IssueSummaryRecord as IssueSummaryRow,
   ProjectRecord as ProjectRow,
   ReviewLinkRecord as ReviewLinkRow,
+  TeamInviteLinkRecord as TeamInviteLinkRow,
   TeamInviteRecord as TeamInviteRow,
   TeamMemberProfile,
   TeamRecord as TeamRow,
 } from "../store/types.ts";
 import type { SharedFileKind } from "./shares.ts";
 import { inviteUrl } from "./teams.ts";
+
+/** An unexpiring storage URL (e.g. Convex) would bypass later history
+ * checks. Time-limited reports always link to the authenticated file route. */
+export function reportLinks(deps: Deps, limited: boolean): FileLinks {
+  return limited ? { presignGet: async (key) => `${deps.options.publicUrl}/api/files/${key}` } : deps.storage;
+}
 
 export interface ToIssuesOptions {
   /** The project's Sentry organization (or a per-row lookup for cross-project
@@ -161,7 +170,7 @@ function buildIssue(
  *  report's Sentry ids. */
 export async function toIssue(
   row: IssueRow,
-  storage: Storage,
+  storage: FileLinks,
   deliveryRows?: DeliveryRow[],
   sentryOrg?: string | null,
   duplicateTarget?: DuplicateTarget,
@@ -174,7 +183,7 @@ export async function toIssue(
  *  single batched pass through storage. */
 export async function toIssues(
   rows: readonly IssueRow[],
-  storage: Storage,
+  storage: FileLinks,
   options?: ToIssuesOptions,
 ): Promise<Issue[]> {
   if (rows.length === 0) return [];
@@ -235,7 +244,7 @@ function buildIssueSummary(
  *  the single preview asset per row in one batch. */
 export async function toIssueSummaries(
   rows: readonly IssueSummaryRow[],
-  storage: Storage,
+  storage: FileLinks,
   options?: { deliveries?: ReadonlyMap<string, DeliveryRow[]> },
 ): Promise<IssueSummary[]> {
   if (rows.length === 0) return [];
@@ -327,6 +336,19 @@ export function toTeamInvite(row: TeamInviteRow, dashboardOrigin: string): TeamI
     role: row.role,
     url: inviteUrl(dashboardOrigin, row.id),
     expiresAt: row.expiresAt.toISOString(),
+    createdAt: row.createdAt.toISOString(),
+  };
+}
+
+/** A shareable team invite link as admins see it listed: never its token hash. */
+export function toTeamInviteLink(row: TeamInviteLinkRow): TeamInviteLink {
+  return {
+    id: row.id,
+    role: row.role,
+    expiresAt: row.expiresAt ? row.expiresAt.toISOString() : null,
+    maxUses: row.maxUses,
+    useCount: row.useCount,
+    revokedAt: row.revokedAt ? row.revokedAt.toISOString() : null,
     createdAt: row.createdAt.toISOString(),
   };
 }
@@ -501,6 +523,7 @@ export function toIssueShare(row: IssueShareRow): IssueShare {
     id: row.id,
     issueId: row.issueId,
     includeReporter: row.includeReporter,
+    allowGuestComments: row.allowGuestComments,
     createdAt: row.createdAt.toISOString(),
     ...(row.expiresAt && { expiresAt: row.expiresAt.toISOString() }),
     ...(row.revokedAt && { revokedAt: row.revokedAt.toISOString() }),
@@ -518,6 +541,7 @@ export function toSharedIssue(
   project: Pick<ProjectRow, "name" | "sentryOrg">,
   fileUrl: (kind: SharedFileKind) => string,
   includeReporter: boolean,
+  allowGuestComments = false,
 ): SharedIssue {
   const file = (kind: SharedFileKind) => ({ key: kind, url: fileUrl(kind) });
   const sentry = issueSentry(row.metadata, project.sentryOrg);
@@ -539,6 +563,7 @@ export function toSharedIssue(
   return {
     id: row.id,
     projectName: project.name,
+    allowGuestComments,
     createdAt: row.createdAt.toISOString(),
     status: row.status,
     priority: row.priority,

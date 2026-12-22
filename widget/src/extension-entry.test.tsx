@@ -89,6 +89,14 @@ describe("tabScreenshot", () => {
     expect(await text(shot)).toBe("shot");
   });
 
+  it("takes one photo at a time, so the widget is not left hidden", async () => {
+    vi.stubGlobal("requestAnimationFrame", (fn: FrameRequestCallback) => setTimeout(() => fn(0), 0));
+    const host = document.createElement("div");
+    stop = relay(() => ({ ok: true, result: { dataUrl: `data:image/png;base64,${btoa("shot")}` } })).stop;
+    await Promise.all([tabScreenshot({ exclude: host }), tabScreenshot({ exclude: host })]);
+    expect(host.style.getPropertyValue("visibility")).toBe("");
+  });
+
   it("puts the widget back when the photo fails", async () => {
     vi.stubGlobal("requestAnimationFrame", (fn: FrameRequestCallback) => setTimeout(() => fn(0), 0));
     const host = document.createElement("div");
@@ -143,5 +151,18 @@ describe("open", () => {
     expect(document.querySelectorAll("#tellfix-widget")).toHaveLength(1);
     expect(shadow()?.textContent).toContain("Reporting to Shop");
     expect(shadow()?.textContent).not.toContain("Acme staging");
+  });
+
+  it("starts directly in the requested mode when config.mode is provided", async () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    vi.stubGlobal("requestAnimationFrame", (fn: FrameRequestCallback) => setTimeout(() => fn(0), 0));
+    const r = relay(() => ({ ok: true, result: { dataUrl: `data:image/png;base64,${btoa("shot")}` } }));
+    stop = r.stop;
+
+    act(() => open({ projectId: "p-mode", projectName: "Direct", key: "k-mode", mode: "screenshot" }));
+    await ready();
+    await vi.waitFor(() => {
+      expect(r.asked.some((a) => a.request.type === "capture")).toBe(true);
+    });
   });
 });

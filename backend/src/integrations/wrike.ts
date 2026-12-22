@@ -67,12 +67,7 @@ export interface StoredWrikeTokens extends OAuthTokenSet {
   host?: string;
 }
 
-/** A Wrike id (a space's or folder's): letters and digits only. Each goes
- *  into an API path, so nothing that could step out of it (`/`, `..`, `?`,
- *  `%`) is let through. */
-export function isWrikeId(value: string): boolean {
-  return /^[A-Za-z0-9]{1,64}$/.test(value);
-}
+export { isWrikeId } from "@tellfix/integrations";
 
 /** Seals a connection's token pair with its host: it won't open on any
  *  other connection. */
@@ -92,7 +87,7 @@ export function sealWrikeTokens(
 
 /** Where Wrike sends the browser back after someone approves the app: the
  *  app's redirect URL has to be this. */
-export function wrikeRedirectUri(publicUrl: string): string {
+function wrikeRedirectUri(publicUrl: string): string {
   return `${publicUrl}/api/integrations/wrike/callback`;
 }
 
@@ -111,7 +106,7 @@ export function apiBaseOf(settings: WrikeSettings, host: string | undefined): st
 }
 
 /** A token that works, and where its API is. */
-export interface WrikeGrant {
+interface WrikeGrant {
   token: string;
   apiBase: string;
   /** The sealed credentials the token came from: what a 401 marks. Absent
@@ -135,7 +130,7 @@ export async function wrikeGrant(
   store: CredentialStore,
   publicUrl: string,
   conn: ConnectionRecord,
-): Promise<WrikeGrant> {
+): Promise<Required<WrikeGrant>> {
   const app = wrikeAppFor(settings, publicUrl);
   const access = await freshAccess<StoredWrikeTokens>({
     key: settings.encryptionKey,
@@ -239,7 +234,7 @@ export function tasksOptions(config: WrikeDestinationConfig, grant: WrikeGrant):
 
 /** As other tools', with the grant it used and the space's folders: adding
  *  the webhooks needs them next. */
-export type PreparedWrikeDestination =
+type PreparedWrikeDestination =
   | { ok: true; config: WrikeDestinationConfig; grant: WrikeGrant; folders: WrikeFolderRef[] }
   | Extract<PreparedDestination<WrikeDestinationConfig>, { ok: false }>;
 
@@ -321,7 +316,7 @@ export async function prepareWrikeDestination(
 type WrikeDestination = Extract<DestinationRecord, { provider: "wrike" }>;
 
 /** The folders a destination files into, once each. */
-export function destinationFolders(config: Pick<WrikeDestinationConfig, "folder" | "featureFolder">): string[] {
+function destinationFolders(config: Pick<WrikeDestinationConfig, "folder" | "featureFolder">): string[] {
   return [...new Set([config.folder.id, ...(config.featureFolder ? [config.featureFolder.id] : [])])];
 }
 
@@ -332,7 +327,7 @@ export function destinationFolders(config: Pick<WrikeDestinationConfig, "folder"
  * tasks, and a second would deliver each change twice. Without the tree,
  * every folder.
  */
-export function webhookFolders(
+function webhookFolders(
   config: Pick<WrikeDestinationConfig, "folder" | "featureFolder">,
   folders: readonly WrikeFolderRef[] | null,
 ): string[] {

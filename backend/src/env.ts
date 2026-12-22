@@ -368,6 +368,8 @@ export const env = {
   // Trello's webhook signatures.
   TRELLO_CLIENT_ID: process.env.TRELLO_CLIENT_ID ?? "",
   TRELLO_CLIENT_SECRET: process.env.TRELLO_CLIENT_SECRET ?? "",
+  TRELLO_PLUGIN_ID: process.env.TRELLO_PLUGIN_ID ?? "",
+  TRELLO_PRIVACY_SECRET: process.env.TRELLO_PRIVACY_SECRET ?? "",
   // Atlassian's sign-in and Trello itself unless set, e.g. to the local fake
   // (`pnpm fake:trello`, http://localhost:8786), which serves the sign-in
   // page, the token endpoint, the API and the card pages from one address.
@@ -411,6 +413,7 @@ export const env = {
   // webhook signatures. Workspaces in Intercom's US region only.
   INTERCOM_CLIENT_ID: process.env.INTERCOM_CLIENT_ID ?? "",
   INTERCOM_CLIENT_SECRET: process.env.INTERCOM_CLIENT_SECRET ?? "",
+  INTERCOM_REVIEW_TEAM_ID: (process.env.INTERCOM_REVIEW_TEAM_ID ?? "").trim(),
   // app.intercom.com and api.intercom.io unless set, e.g. to the local fake
   // (`pnpm fake:intercom`, http://localhost:8785), which serves the sign-in
   // page, the token endpoint, the API and the conversation pages from one
@@ -492,6 +495,7 @@ export const env = {
   // paid Teamwork plan and Teamwork to reach <PUBLIC_API_URL>/webhooks/teamwork/...
   TEAMWORK_CLIENT_ID: process.env.TEAMWORK_CLIENT_ID ?? "",
   TEAMWORK_CLIENT_SECRET: process.env.TEAMWORK_CLIENT_SECRET ?? "",
+  TEAMWORK_REVIEW_TEAM_ID: (process.env.TEAMWORK_REVIEW_TEAM_ID ?? "").trim(),
   // Teamwork itself unless set, e.g. to the local fake (`pnpm fake:teamwork`,
   // http://localhost:8809), which serves the sign-in page, the token endpoint,
   // the API (as the installation's site) and task pages from one address.

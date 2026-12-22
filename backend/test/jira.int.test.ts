@@ -4,8 +4,7 @@ import type { IssueStatus } from "@tellfix/shared";
 import { app } from "../src/app.ts";
 import { deliverIssue } from "../src/integrations/dispatch.ts";
 import { jiraAccess, openJira, refreshJiraWebhooks, type StoredJira } from "../src/integrations/jira.ts";
-import { jiraSync } from "../src/integrations/jira-sync.ts";
-import { pushStatus } from "../src/integrations/status-sync.ts";
+import { pushStatusEverywhere } from "../src/integrations/syncs.ts";
 import { verify } from "../src/lib/signed.ts";
 import { getStorage } from "../src/storage/index.ts";
 import { getStore } from "../src/store/index.ts";
@@ -390,6 +389,24 @@ describe("delivering to Jira", () => {
     expect((await deliverIssue(testDeps, next.id))[0]).toMatchObject({ status: "sent" });
   });
 
+  it("marks the connection when Jira rejects the refreshed token while filing", async () => {
+    const jira = fakeJira();
+    const { me, project } = await setup();
+    const conn = await makeJiraConnection(me.id, jira, { stored: { expiresAt: 0 } });
+    await makeJiraDestination(project.id, conn.id);
+    const issue = await makeIssue(project.id, { screenshotKey: null });
+    jira.failNext("POST /issue", 401);
+
+    const [delivery] = await deliverIssue(testDeps, issue.id);
+    expect(delivery).toMatchObject({
+      status: "failed",
+      error: "Jira rejected the token. Connect Jira again in Settings.",
+    });
+    const after = await reread(conn.id);
+    expect(after.credentials).not.toBe(conn.credentials);
+    expect(after.status).toBe("needs_reauth");
+  });
+
   it("gives other sites from the same sign-in the refreshed pair", async () => {
     const jira = fakeJira();
     const { me } = await setup();
@@ -506,8 +523,8 @@ describe("Jira to Tellfix", () => {
   });
 });
 
-const pushToJira = (before: IssueStatus, issue: Parameters<typeof pushStatus>[3]) =>
-  pushStatus(testDeps, jiraSync, before, issue);
+const pushToJira = (before: IssueStatus, issue: Parameters<typeof pushStatusEverywhere>[2]) =>
+  pushStatusEverywhere(testDeps, before, issue);
 
 describe("Tellfix to Jira", () => {
   it("moves the issue to done when the report is resolved or closed, and back when it is reopened", async () => {

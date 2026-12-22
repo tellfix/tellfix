@@ -68,10 +68,11 @@ Sentry.
 
 A draft is one report, sent once: `submit()` rejects while a recording is
 running or stopping, while an earlier `submit()` is still in flight, and after
-one has succeeded, until `cancel()` starts the next report. A `cancel()` that
-lands before the transport is reached means nothing is sent. A failed submit
-leaves the draft as it was, to try again. After `destroy()`, `draft()` throws
-and the instance's other methods do nothing.
+one has succeeded, until `cancel()` starts the next report. Cancelling before
+the upload starts sends nothing. During an upload, `tellfixTransport()` aborts
+the request and stops retries. It can't undo a report the server already
+received. A failed submit leaves the draft as it was, to try again. After
+`destroy()`, `draft()` throws and the instance's other methods do nothing.
 
 A recording instead of a screenshot:
 
@@ -88,6 +89,22 @@ running or stopping. `stop()` may be called more than once and every call
 gets the same promise. The duration cap (`maxMs`, default 60 s) runs from
 `startRecording()`, so it matches a clock the UI starts there. A Stop that
 beats rrweb's load attaches no session.
+
+Or what already happened, for a bug the user can't make happen again. With
+`replayBuffer` the instance can keep the page's last moments in memory:
+
+```ts
+const tellfix = createTellfix({ transport, replayBuffer: true });
+const stopReplay = tellfix.startReplay?.(); // from here on; stopReplay?.() forgets it
+// ...the user hits a bug, and opens your form
+if (tellfix.hasReplay?.()) await draft.attachReplay(); // the session, and a screenshot
+```
+
+Nothing is kept before `startReplay()`: call it once the visitor may report
+(and has agreed to it, where you ask). Our widget calls it for you, only for a
+visitor who can see the widget: after the project's access check, and with
+`optIn` only once the user has opted in. `subscribeReplay()` says when
+`hasReplay()` changes, and `replayWindowMs()` how much a replay covers at most.
 
 > **New required fields.** `Recording.ready` (a promise that settles once the
 > page is being recorded, and rejects if rrweb could not be loaded) and
@@ -106,7 +123,8 @@ change, so `useSyncExternalStore` and friends can compare by reference.
 
 > **New required members.** `DraftState.voice` and `Draft.clearVoice()` are
 > required. Code that builds a `DraftState` or a `Draft` by hand, such as a
-> test double, has to add `voice: null` and a `clearVoice` method.
+> test double, has to add `voice: null` and a `clearVoice` method. So is
+> `Draft.attachReplay()`; a double without a replay buffer can reject.
 
 ## Privacy
 
@@ -134,6 +152,13 @@ With `maskScreenshots`, a screenshot boxes out `.rr-block` elements and covers
 form field values and masked text, line by line. It is off by default because
 some hosts block heavy elements from recordings only to keep them small.
 
+`replayBuffer` records the page all the time it runs, so it is off unless you
+turn it on. It masks exactly what a recording masks, stays in the page's memory
+and is sent only when the user attaches it: never more than the last
+`windowMs`, and nothing from before a quiet spell longer than that. When
+`identify()` changes or clears the user, what was on the last one's screen is
+forgotten. A report already being written keeps what was attached to it.
+
 ## Options
 
 Everything else `createTellfix()` takes is opt-in or opt-out. Left out, each
@@ -149,8 +174,10 @@ createTellfix({
                                         // the page's recent console messages and requests,
                                         // timed (errors and warnings, and every request's
                                         // method, address, status and time, by default; never
-                                        // headers or bodies). false keeps neither; or a
-                                        // captureTrail() started earlier
+                                        // headers or bodies), and what the user clicked,
+                                        // typed in and went to, never what they typed
+                                        // (`actions: false` for none). false keeps none of
+                                        // it; or a captureTrail() started earlier
   slowInteractions: false,              // don't time clicks and key presses. By default the
                                         // last 10 the page took 200 ms or more to answer (click
                                         // or keypress, the element's CSS path, how long, when)
@@ -160,6 +187,9 @@ createTellfix({
     audio: false,                       // record without the mic (no permission prompt)
     rrweb: { recordCanvas: true, sampling: { scroll: 150 } }, // more rrweb record() options
   },
+  replayBuffer: { windowMs: 90_000 },   // let the user attach the page's last moments: at most
+                                        // this much (true for 60 s; up to 120 s). Off by default.
+                                        // Starts at startReplay(), see above
   screenshot: {
     maxScale: 1,                        // render at 1x instead of up to 2x (default 2)
     assetTimeoutMs: 3000,               // give up on a slow image or font sooner (default 6000)
@@ -174,10 +204,19 @@ draft.startRecording({ audio: true }); // one recording can differ from the inst
 privacy: `emit`, input masking and the `rr-` classes stay the engine's, and
 text masking goes through `privacy`.
 
+`replayBuffer` costs the page something while it runs. It loads rrweb without
+waiting for a recording, and snapshots the whole page every `checkoutMs` (a
+quarter of `windowMs`; at least 1 s, at most half), which on a page of tens of
+thousands of elements takes the main thread 100 ms or more. A replay starts at
+a snapshot, so it covers between `windowMs - checkoutMs` and `windowMs`; a
+longer `checkoutMs` costs less and covers less. Memory is bounded: a page that
+changes very fast keeps a shorter past.
+
 ## Loading the capture libraries
 
 rrweb and modern-screenshot are most of the engine's weight, so they load on
-the first capture, not with this package. By default that is a dynamic
+the first capture (rrweb with `startReplay()`, if you use it), not with this
+package. By default that is a dynamic
 `import()`, which your bundler splits into chunks of their own. To load them
 some other way (a CDN, a copy your app already ships), pass a `loader`:
 
@@ -209,11 +248,11 @@ else, implement the one-method interface:
 import type { Transport } from "@tellfix/core";
 
 const mine: Transport = {
-  async send(report) {
+  async send(report, signal) {
     const fd = new FormData();
     fd.append("json", JSON.stringify({ text: report.text, region: report.region, metadata: report.metadata }));
     if (report.screenshot) fd.append("screenshot", report.screenshot, "screenshot.png");
-    const res = await fetch("/api/feedback", { method: "POST", body: fd, headers: { Authorization: token } });
+    const res = await fetch("/api/feedback", { method: "POST", body: fd, signal, headers: { Authorization: token } });
     return { id: (await res.json()).id };
   },
 };
@@ -221,6 +260,8 @@ const mine: Transport = {
 
 `Report` carries `text`, `region`, `metadata` (`CapturedMetadata` from
 `@tellfix/shared`), and the `screenshot`, `session` and `audio` blobs.
+The optional second argument is an `AbortSignal`. Pass it to `fetch` and
+check it before retrying so `draft.cancel()` can stop the upload.
 
 ## Build your own
 
@@ -274,9 +315,10 @@ async function finish() {
 | `captureViewport(options?)` | PNG of the viewport. `exclude`, `privacy`, `loader`, and the `screenshot` tuning. On a page shorter than the window, the space below it gets the page's background (`html`'s, else `body`'s, else white), as the browser shows it. |
 | `bakeMarks(image, marks, { scale?, maxBytes? }?)` | Marks flattened onto an image, as a PNG. |
 | `startSessionRecording(options?)` | rrweb recording, with or without the mic. `stop()` resolves `{ session, audio }`. |
+| `startReplayBuffer(options?)` | The page's last moments, kept in memory: `windowMs`, `checkoutMs`, `privacy`, `rrweb`, `loader`. `snapshot()` (rrweb events, in parts that each start with a full snapshot), `hasEvents()`, `subscribe()`, `clear()`, `stop()`. |
 | `createAnnotations()` | Marks drawn into the host page (`show`, `undo`, `remove`, `inView`, `clear`). |
 | `captureErrors({ max? }?)` | A rolling buffer of console errors; `snapshot()`, `stop()`. |
-| `captureTrail({ console?, network?, ignore? }?)` | The page's recent console messages and requests, timed; `snapshot(until?)`, `hold(until?)` (keeps them aside and gives a reader, so later ones can't push them out), `stop()`. |
+| `captureTrail({ console?, network?, actions?, ignore?, privacy? }?)` | The page's recent console messages, requests and user actions, timed (`privacy` is the masking a click's label follows; `createTellfix` passes its own); `snapshot(until?)`, `hold(until?)` (keeps them aside and gives a reader, so later ones can't push them out), `stop()`. |
 | `captureSlowInteractions({ max?, threshold? }?)` | The last 10 (`max`, at most 20) clicks and key presses the page took 200 ms or more to answer (Event Timing, worst moment of each; nothing on Safari); `snapshot(until?)`, `hold(until?)` (keeps them aside and gives a reader, like the trail's), `stop()`. |
 | `captureMetadata(input?)` | URL, title, viewport, browser, plus identity, fields, selector, component, errors. |
 | `elementAt(x, y, exclude?)`, `cssPath(el)` | The element under a point, and a CSS path to it. |
@@ -295,6 +337,11 @@ async function finish() {
   first, its result comes back unchanged, and an error of ours is swallowed.
   A request is kept as method, address, status and time, never its headers
   or body, and the report's own upload is never on it.
+- rrweb records for one caller at a time, so the page's recorder is shared too:
+  a replay buffer steps aside while a session recording runs and goes on after
+  it, and when two instances on a page keep one, the first records and the
+  other waits for it to stop. A host that records with the same installed copy
+  of rrweb itself should leave `replayBuffer` off.
 - Privacy defaults in recordings: inputs and rich-text editors
   (`contenteditable`) are masked; `.rr-block`, `.rr-mask` and `.rr-ignore` on
   host elements are honoured. The page address, in the metadata and the
