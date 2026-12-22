@@ -13,6 +13,7 @@ import { api, isAuthRedirect } from "../lib/api";
 import { mentionHandle, mentionsInBody } from "../lib/mentions";
 import { describeEvent } from "../lib/triage";
 import { cn, timeAgo } from "../lib/utils";
+import { useConfirm } from "./confirm-context";
 import { Button } from "./ui/button";
 import { RadioGroup, RadioGroupItem } from "./ui/radio-group";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
@@ -102,6 +103,7 @@ export function IssueDiscussionPanel({
   collaborationOn: boolean;
   onCommentsChange: (next: IssueComment[]) => void;
 }) {
+  const confirm = useConfirm();
   const [manualTab, setManualTab] = useState<"discussion" | "activity" | null>(null);
   const defaultTab = collaborationOn && comments.length > 0 ? "discussion" : "activity";
   const effectiveTab = collaborationOn ? (manualTab ?? defaultTab) : "activity";
@@ -189,8 +191,7 @@ export function IssueDiscussionPanel({
     setMentionDismissed(false);
   }
 
-  async function postRootComment(e: React.FormEvent) {
-    e.preventDefault();
+  async function postRootComment() {
     const body = draft.trim();
     if (!body || busy) return;
     // The first comment changes the default tab. Keep the tab we posted from.
@@ -265,18 +266,32 @@ export function IssueDiscussionPanel({
     }
   }
 
-  async function removeComment(comment: IssueComment) {
+  function requestDeleteComment(comment: IssueComment, replyCount = 0) {
     if (busy) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await api.deleteIssueComment(issue.id, comment.id);
-      onCommentsChange(comments.filter((c) => c.id !== comment.id && c.parentCommentId !== comment.id));
-    } catch (err) {
-      if (!isAuthRedirect(err)) setError((err as Error).message);
-    } finally {
-      setBusy(false);
-    }
+    const isReply = Boolean(comment.parentCommentId);
+    const title = isReply ? "Delete this reply?" : replyCount > 0 ? "Delete this thread?" : "Delete this comment?";
+    const description = isReply
+      ? "This permanently deletes this reply. This cannot be undone."
+      : replyCount > 0
+        ? `This permanently deletes this comment and its ${replyCount === 1 ? "1 reply" : `${replyCount} replies`}. This cannot be undone.`
+        : "This permanently deletes this comment. This cannot be undone.";
+    const confirmLabel = isReply ? "Delete reply" : replyCount > 0 ? "Delete thread" : "Delete comment";
+    void confirm({
+      title,
+      description,
+      confirmLabel,
+      busyLabel: "Deleting…",
+      tone: "destructive",
+      onConfirm: async () => {
+        setError(null);
+        await api.deleteIssueComment(issue.id, comment.id);
+        onCommentsChange(comments.filter((c) => c.id !== comment.id && c.parentCommentId !== comment.id));
+        if (editingId === comment.id || comments.some((c) => c.id === editingId && c.parentCommentId === comment.id)) {
+          setEditingId(null);
+          setEditBody("");
+        }
+      },
+    });
   }
 
   return (
@@ -357,7 +372,7 @@ export function IssueDiscussionPanel({
                             disabled={busy}
                             onClick={() => void toggleResolve(root)}
                             aria-label={resolved ? "Reopen thread" : "Resolve thread"}
-                            className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted hover:bg-interactive-hover hover:text-emphasis disabled:opacity-50"
+                            className="inline-flex min-h-6 items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted hover:bg-interactive-hover hover:text-emphasis disabled:opacity-50"
                           >
                             {resolved ? (
                               <>
@@ -372,29 +387,33 @@ export function IssueDiscussionPanel({
                             )}
                           </button>
                           {isAuthor && (
-                            <button
+                            <Button
                               type="button"
+                              variant="ghost"
+                              size="icon-sm"
                               disabled={busy}
                               onClick={() => {
                                 setEditingId(root.id);
                                 setEditBody(root.body);
                               }}
                               aria-label="Edit comment"
-                              className="rounded-md p-1 text-muted hover:bg-interactive-hover hover:text-emphasis disabled:opacity-50"
+                              className="rounded-md text-muted"
                             >
                               <Pencil className="size-3" />
-                            </button>
+                            </Button>
                           )}
                           {(isAuthor || teamAdmin) && (
-                            <button
+                            <Button
                               type="button"
+                              variant="ghost"
+                              size="icon-sm"
                               disabled={busy}
-                              onClick={() => void removeComment(root)}
+                              onClick={() => requestDeleteComment(root, replies.length)}
                               aria-label="Delete thread"
-                              className="rounded-md p-1 text-muted hover:bg-interactive-hover hover:text-error disabled:opacity-50"
+                              className="rounded-md text-muted hover:text-error"
                             >
                               <Trash2 className="size-3" />
-                            </button>
+                            </Button>
                           )}
                         </div>
                       </div>
@@ -453,31 +472,35 @@ export function IssueDiscussionPanel({
                                     ) : null}
                                     <span className="font-normal text-muted">{timeAgo(reply.createdAt)}</span>
                                   </span>
-                                  <div className="flex shrink-0 items-center gap-0.5">
+                                  <div className="flex shrink-0 items-center gap-1">
                                     {isReplyAuthor && (
-                                      <button
+                                      <Button
                                         type="button"
+                                        variant="ghost"
+                                        size="icon-sm"
                                         disabled={busy}
                                         onClick={() => {
                                           setEditingId(reply.id);
                                           setEditBody(reply.body);
                                         }}
                                         aria-label="Edit reply"
-                                        className="rounded-md p-1 text-muted hover:bg-interactive-hover hover:text-emphasis"
+                                        className="rounded-md text-muted"
                                       >
                                         <Pencil className="size-3" />
-                                      </button>
+                                      </Button>
                                     )}
                                     {(isReplyAuthor || teamAdmin) && (
-                                      <button
+                                      <Button
                                         type="button"
+                                        variant="ghost"
+                                        size="icon-sm"
                                         disabled={busy}
-                                        onClick={() => void removeComment(reply)}
+                                        onClick={() => requestDeleteComment(reply)}
                                         aria-label="Delete reply"
-                                        className="rounded-md p-1 text-muted hover:bg-interactive-hover hover:text-error"
+                                        className="rounded-md text-muted hover:text-error"
                                       >
                                         <Trash2 className="size-3" />
-                                      </button>
+                                      </Button>
                                     )}
                                   </div>
                                 </div>
@@ -596,7 +619,13 @@ export function IssueDiscussionPanel({
               {error}
             </p>
           )}
-          <form onSubmit={(e) => void postRootComment(e)} className="rounded-xl bg-elevated p-3 space-y-2">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void postRootComment();
+            }}
+            className="rounded-xl bg-elevated p-3 space-y-2"
+          >
             <RadioGroup
               aria-label="Comment visibility"
               value={visibility}
@@ -630,7 +659,7 @@ export function IssueDiscussionPanel({
               onKeyDown={(e) => {
                 if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && draft.trim()) {
                   e.preventDefault();
-                  void postRootComment(e);
+                  void postRootComment();
                   return;
                 }
                 // The picker completes the end of the draft, so its keys are the

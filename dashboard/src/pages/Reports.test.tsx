@@ -173,7 +173,6 @@ async function mountReports(
 ) {
   const listPageSpy = mockPagedIssues(issues);
   const countsSpy = mockIssueCounts(issues);
-  const listAllSpy = vi.spyOn(api, "listIssues");
   const projects = project ? [project] : [makeProject("p1", "Alpha"), makeProject("p2", "Beta")];
   const outletCtx: ProjectOutletContext = {
     project,
@@ -235,7 +234,6 @@ async function mountReports(
     host,
     listPageSpy,
     countsSpy,
-    listAllSpy,
     getLocation: () => locationBox.current!,
     navigate: (to: string | number) =>
       act(async () => {
@@ -341,10 +339,9 @@ describe("Reports", () => {
     const indexSpy = vi.spyOn(issueLib, "indexIssue");
     const newestFirstSpy = vi.spyOn(issueLib, "newestFirst");
 
-    const { host, listPageSpy, listAllSpy } = await mountReports(issues);
+    const { host, listPageSpy } = await mountReports(issues);
 
-    // Only 1 request on mount; never calls eager listIssues or newestFirst for single project
-    expect(listAllSpy).not.toHaveBeenCalled();
+    // Only 1 request on mount; never calls newestFirst for single project
     expect(listPageSpy).toHaveBeenCalledTimes(1);
     expect(newestFirstSpy).not.toHaveBeenCalled();
     expect(host.querySelectorAll("li[data-issue]").length).toBe(ISSUE_PAGE_SIZE);
@@ -769,9 +766,9 @@ describe("Reports", () => {
     const issues = Array.from({ length: N }, (_, i) => makeIssue(i));
     const indexSpy = vi.spyOn(issueLib, "indexIssue");
 
-    const { host, listPageSpy, listAllSpy } = await mountReports(issues);
+    const { host, listPageSpy } = await mountReports(issues);
 
-    const mountRequests = listPageSpy.mock.calls.length + listAllSpy.mock.calls.length;
+    const mountRequests = listPageSpy.mock.calls.length;
     const mountIndexCalls = indexSpy.mock.calls.length;
 
     expect(mountRequests).toBe(1);
@@ -2047,7 +2044,17 @@ describe("Reports", () => {
     expect(toastErrorSpy).toHaveBeenCalledWith("Couldn't export", { description: "Export service unavailable" });
   });
 
-  it("calls listIssuesPage once per visible project for every filter and priority sort on a multi-page dataset", async () => {
+  // One test per address: each draws 100 rows, and all seven in one test ran past
+  // the five-second limit on a busy machine.
+  it.each([
+    "/projects/p1?priority=urgent",
+    "/projects/p1?filter=replay",
+    "/projects/p1?filter=video",
+    "/projects/p1?filter=errors",
+    "/projects/p1?filter=crash",
+    "/projects/p1?filter=failed_delivery",
+    "/projects/p1?sort=priority",
+  ])("calls listIssuesPage once, without crawling a multi-page dataset, at %s", async (url) => {
     // 250 matching issues (3 pages of 100) so every first page returns next !== null
     const failedDelivery = {
       id: "d1",
@@ -2093,28 +2100,12 @@ describe("Reports", () => {
       }),
     );
 
-    const urls = [
-      "/projects/p1?priority=urgent",
-      "/projects/p1?filter=replay",
-      "/projects/p1?filter=video",
-      "/projects/p1?filter=errors",
-      "/projects/p1?filter=crash",
-      "/projects/p1?filter=failed_delivery",
-      "/projects/p1?sort=priority",
-    ];
-
-    for (const url of urls) {
-      const { host, listPageSpy } = await mountReports(issues, makeProject(), url);
-      await settle();
-      // Must NOT auto-loop loadMore even though next !== null (would be 3 calls if needsEvery existed)
-      expect(listPageSpy).toHaveBeenCalledTimes(1);
-      expect(host.querySelectorAll("li[data-issue]").length).toBe(100);
-      expect([...host.querySelectorAll("button")].some((b) => b.textContent?.includes("Load more"))).toBe(true);
-      act(() => {
-        roots.shift()?.unmount();
-      });
-      vi.restoreAllMocks();
-    }
+    const { host, listPageSpy } = await mountReports(issues, makeProject(), url);
+    await settle();
+    // Must NOT auto-loop loadMore even though next !== null (would be 3 calls if needsEvery existed)
+    expect(listPageSpy).toHaveBeenCalledTimes(1);
+    expect(host.querySelectorAll("li[data-issue]").length).toBe(100);
+    expect([...host.querySelectorAll("button")].some((b) => b.textContent?.includes("Load more"))).toBe(true);
   });
 
   it("forwards collaboration filters (assigneeId, tagId, unresolved) in a single request without crawling", async () => {
