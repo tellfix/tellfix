@@ -1,0 +1,17 @@
+<idea-plugin url="https://github.com/tellfix/tellfix/tree/main/integrations/jetbrains">
+  <id>app.tellfix</id>
+  <name>Tellfix</name>
+  <vendor url="https://tellfix.app">Tellfix</vendor>
+  <description><![CDATA[
+    Read new and open reports from Tellfix, inspect screenshots and the steps users took,
+    and update status without leaving your editor. Copy a report prompt for your coding
+    agent or start Claude Code from the Terminal tool window.
+    Requires a Tellfix account. <a href="https://github.com/tellfix/tellfix/tree/main/integrations/jetbrains">Source and installation</a>
+    · <a href="https://tellfix.app/legal/privacy">Privacy</a>
+  ]]></description>
+  <depends>com.intellij.modules.platform</depends>
+  <depends optional="true" config-file="terminal.xml">org.jetbrains.plugins.terminal</depends>
+  <extensions defaultExtensionNs="com.intellij">
+    <toolWindow id="Tellfix" anchor="right" icon="/tellfix.svg" factoryClass="app.tellfix.TellfixWindow"/>
+  </extensions>
+</idea-plugin>

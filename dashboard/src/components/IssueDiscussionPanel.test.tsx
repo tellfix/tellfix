@@ -68,10 +68,103 @@ const SAMPLE_MEMBER: TeamMember = {
   joinedAt: "2026-07-01T00:00:00.000Z",
 };
 
+const ISSUE: Issue = {
+  id: "iss_1",
+  projectId: "proj_1",
+  kind: "bug",
+  status: "new",
+  priority: "none",
+  text: "Clicking Pay throws 500",
+  metadata: {
+    url: "https://shop.test/checkout",
+    title: "Checkout",
+    viewport: { width: 1280, height: 800 },
+    devicePixelRatio: 1,
+    userAgent: "test",
+    language: "en",
+    timezone: "UTC",
+    consoleErrors: [],
+  },
+  createdAt: "2026-07-01T10:00:00.000Z",
+};
+
+const MEMBERS: TeamMember[] = [
+  {
+    userId: "u_alice",
+    email: "alice@acme.test",
+    name: "Alice Chen",
+    image: null,
+    role: "admin",
+    joinedAt: "2026-01-01T00:00:00Z",
+  },
+  {
+    userId: "u_bob",
+    email: "bob@acme.test",
+    name: "Bob Ortiz",
+    image: null,
+    role: "member",
+    joinedAt: "2026-01-02T00:00:00Z",
+  },
+];
+
+const COMMENTS: IssueComment[] = [
+  {
+    id: "c_root",
+    issueId: "iss_1",
+    authorId: "u_alice",
+    author: { id: "u_alice", name: "Alice Chen", email: "alice@acme.test" },
+    body: "Root comment text",
+    mentionedUserIds: [],
+    createdAt: "2026-07-01T11:00:00.000Z",
+    updatedAt: "2026-07-01T11:00:00.000Z",
+  },
+  {
+    id: "c_reply",
+    issueId: "iss_1",
+    parentCommentId: "c_root",
+    authorId: "u_alice",
+    author: { id: "u_alice", name: "Alice Chen", email: "alice@acme.test" },
+    body: "Reply text",
+    mentionedUserIds: [],
+    createdAt: "2026-07-01T11:05:00.000Z",
+    updatedAt: "2026-07-01T11:05:00.000Z",
+  },
+];
+
+function mount(over: Partial<React.ComponentProps<typeof IssueDiscussionPanel>> = {}) {
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  roots.push(root);
+  act(() => {
+    root.render(
+      <IssueDiscussionPanel
+        issue={ISSUE}
+        comments={COMMENTS}
+        events={[]}
+        members={MEMBERS}
+        currentUserId="u_alice"
+        teamAdmin
+        collaborationOn
+        onCommentsChange={vi.fn()}
+        {...over}
+      />,
+    );
+  });
+  return host;
+}
+
 function setTextareaValue(el: HTMLTextAreaElement, value: string) {
-  const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")?.set;
-  setter?.call(el, value);
-  el.dispatchEvent(new Event("input", { bubbles: true }));
+  const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+  act(() => {
+    setter?.call(el, value);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+function activateTab(el: HTMLButtonElement | undefined) {
+  act(() => {
+    el?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
+  });
 }
 
 describe("IssueDiscussionPanel", () => {
@@ -150,17 +243,13 @@ describe("IssueDiscussionPanel", () => {
     });
 
     const tabs = () => [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
-    act(() => {
-      tabs()[0]?.click();
-    });
+    activateTab(tabs()[0]);
     expect(tabs()[0]?.getAttribute("aria-selected")).toBe("true");
     expect(host.textContent).toContain("Loading discussion...");
     expect(host.textContent).not.toContain("No discussion yet");
 
     // Switching manually to Activity keeps Activity selected even after comments resolve with threads.
-    act(() => {
-      tabs()[1]?.click();
-    });
+    activateTab(tabs()[1]);
     act(() => {
       root.render(
         <IssueDiscussionPanel
@@ -219,9 +308,7 @@ describe("IssueDiscussionPanel", () => {
     expect(onRetryEvents).toHaveBeenCalledTimes(1);
 
     // Switch to Discussion tab: shows inline retry banner, never "No discussion yet".
-    act(() => {
-      tabs()[0]?.click();
-    });
+    activateTab(tabs()[0]);
     expect(host.textContent).not.toContain("No discussion yet");
     expect(host.querySelector('[role="alert"]')?.textContent).toContain("Comments 500");
 
@@ -256,9 +343,7 @@ describe("IssueDiscussionPanel", () => {
 
     const textarea = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="New comment"]');
     expect(textarea).not.toBeNull();
-    act(() => {
-      if (textarea) setTextareaValue(textarea, "Hey @s");
-    });
+    if (textarea) setTextareaValue(textarea, "Hey @s");
 
     expect(host.textContent).toContain("Loading teammates...");
 
@@ -286,5 +371,155 @@ describe("IssueDiscussionPanel", () => {
       retry?.click();
     });
     expect(onRetryMembers).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("IssueDiscussionPanel accessibility", () => {
+  it("renders Discussion/Activity tabs with ARIA linkage, roving tabIndex, Arrow-key nav, and open count outside tablist", async () => {
+    const host = mount();
+
+    const tablist = host.querySelector<HTMLElement>('[role="tablist"]');
+    expect(tablist).not.toBeNull();
+    expect(tablist?.getAttribute("aria-label")).toBe("Discussion and activity");
+    // Open-thread count must be outside role="tablist"
+    expect(tablist?.textContent).not.toContain("1 open");
+    expect(host.textContent).toContain("1 open");
+
+    const tabs = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+    expect(tabs).toHaveLength(2);
+    const [discussionTab, activityTab] = tabs;
+    expect(discussionTab?.getAttribute("aria-selected")).toBe("true");
+
+    const activePanel = host.querySelector<HTMLElement>('[role="tabpanel"][data-state="active"]');
+    expect(activePanel).not.toBeNull();
+    expect(discussionTab?.getAttribute("aria-controls")).toBe(activePanel?.id);
+    expect(activePanel?.getAttribute("aria-labelledby")).toBe(discussionTab?.id);
+
+    await act(async () => {
+      discussionTab?.focus();
+      await Promise.resolve();
+    });
+    expect(discussionTab?.tabIndex).toBe(0);
+    expect(activityTab?.tabIndex).toBe(-1);
+
+    await act(async () => {
+      discussionTab?.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }),
+      );
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(document.activeElement).toBe(activityTab);
+    expect(activityTab?.getAttribute("aria-selected")).toBe("true");
+    const activityPanel = host.querySelector<HTMLElement>('[role="tabpanel"][data-state="active"]');
+    expect(activityTab?.getAttribute("aria-controls")).toBe(activityPanel?.id);
+    expect(activityPanel?.textContent).toContain("Reported");
+  });
+
+  it("operates the @mention listbox with ArrowDown, ArrowUp, Enter, Tab, and Escape", () => {
+    const host = mount();
+    const textarea = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="New comment"]')!;
+
+    // ARIA in HTML allows a textarea no role, so not aria-expanded either
+    expect(textarea.hasAttribute("role")).toBe(false);
+    expect(textarea.hasAttribute("aria-expanded")).toBe(false);
+    expect(textarea.getAttribute("aria-autocomplete")).toBe("list");
+    expect(textarea.getAttribute("aria-controls")).toBeNull();
+    expect(textarea.getAttribute("aria-activedescendant")).toBeNull();
+
+    // Typing @ opens listbox with direct role="option" children and no nested buttons
+    setTextareaValue(textarea, "Hey @");
+    const listbox = host.querySelector<HTMLElement>('[role="listbox"]');
+    expect(listbox).not.toBeNull();
+    expect(textarea.getAttribute("aria-controls")).toBe(listbox?.id);
+    expect(listbox?.querySelectorAll("button")).toHaveLength(0);
+
+    const options = [...(listbox?.querySelectorAll<HTMLLIElement>('[role="option"]') ?? [])];
+    expect(options).toHaveLength(2);
+    expect(options[0]?.getAttribute("aria-selected")).toBe("true");
+    expect(options[1]?.getAttribute("aria-selected")).toBe("false");
+    expect(textarea.getAttribute("aria-activedescendant")).toBe(options[0]?.id);
+
+    // ArrowDown moves active descendant to Bob
+    act(() => {
+      textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    });
+    expect(options[0]?.getAttribute("aria-selected")).toBe("false");
+    expect(options[1]?.getAttribute("aria-selected")).toBe("true");
+    expect(textarea.getAttribute("aria-activedescendant")).toBe(options[1]?.id);
+
+    // Enter inserts Bob's mention and closes listbox
+    act(() => {
+      textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+    expect(textarea.value).toBe("Hey @bob ");
+    expect(host.querySelector('[role="listbox"]')).toBeNull();
+    expect(textarea.getAttribute("aria-controls")).toBeNull();
+
+    // Typing @ again and pressing Escape dismisses without clearing draft
+    setTextareaValue(textarea, "Hey @bob and @");
+    expect(host.querySelector('[role="listbox"]')).not.toBeNull();
+    act(() => {
+      textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(host.querySelector('[role="listbox"]')).toBeNull();
+    expect(textarea.value).toBe("Hey @bob and @");
+
+    // Editing again re-opens; ArrowUp wraps to the last option, Tab inserts it
+    setTextareaValue(textarea, "Hey @bob and @a");
+    expect(host.querySelectorAll('[role="option"]')).toHaveLength(2);
+    act(() => {
+      textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true }));
+    });
+    act(() => {
+      textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }));
+    });
+    expect(textarea.value).toBe("Hey @bob and @bob ");
+  });
+
+  it("leaves the @mention picker's keys to the text away from the end, with a modifier, or while composing", () => {
+    const host = mount();
+    const textarea = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="New comment"]')!;
+    const press = (init: KeyboardEventInit) => {
+      const e = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+      act(() => {
+        textarea.dispatchEvent(e);
+      });
+      return e.defaultPrevented;
+    };
+    const draft = "first line\ncc @al";
+    setTextareaValue(textarea, draft);
+    expect(host.querySelector('[role="listbox"]')).not.toBeNull();
+
+    textarea.setSelectionRange(5, 5);
+    for (const key of ["Enter", "Tab", "ArrowUp", "ArrowDown"]) expect(press({ key })).toBe(false);
+    textarea.setSelectionRange(0, draft.length);
+    expect(press({ key: "Enter" })).toBe(false);
+
+    textarea.setSelectionRange(draft.length, draft.length);
+    expect(press({ key: "Tab", shiftKey: true })).toBe(false);
+    expect(press({ key: "Enter", shiftKey: true })).toBe(false);
+    expect(press({ key: "ArrowUp", altKey: true })).toBe(false);
+    expect(press({ key: "Enter", isComposing: true })).toBe(false);
+    expect(press({ key: "Enter", keyCode: 229 })).toBe(false);
+    expect(textarea.value).toBe(draft);
+
+    expect(press({ key: "Enter" })).toBe(true);
+    expect(textarea.value).toBe("first line\ncc @alice ");
+  });
+
+  it("exposes accessible labels on inline edit textareas for root comments and replies", () => {
+    const host = mount();
+
+    const editCommentBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Edit comment"]')!;
+    act(() => editCommentBtn.click());
+    const commentTextarea = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Edit comment"]');
+    expect(commentTextarea).not.toBeNull();
+    expect(commentTextarea?.value).toBe("Root comment text");
+
+    const editReplyBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Edit reply"]')!;
+    act(() => editReplyBtn.click());
+    const replyTextarea = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Edit reply"]');
+    expect(replyTextarea).not.toBeNull();
+    expect(replyTextarea?.value).toBe("Reply text");
   });
 });

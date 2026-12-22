@@ -544,7 +544,7 @@ describe("IssueDetailPane permanent delete and triage gating", () => {
     roots.push(root);
     act(() => {
       root.render(
-        <ModulesContext.Provider value={opts.modules ?? ALL_TEST_MODULES}>
+        <ModulesContext value={opts.modules ?? ALL_TEST_MODULES}>
           <TooltipProvider>
             <MemoryRouter initialEntries={["/previous", `/projects/p1/issues/${issueId}`]}>
               <Back />
@@ -560,7 +560,7 @@ describe("IssueDetailPane permanent delete and triage gating", () => {
               </Routes>
             </MemoryRouter>
           </TooltipProvider>
-        </ModulesContext.Provider>,
+        </ModulesContext>,
       );
     });
     return host;
@@ -769,7 +769,7 @@ describe("IssueDetailPane Copy for AI", () => {
     roots.push(root);
     act(() => {
       root.render(
-        <ModulesContext.Provider value={ALL_TEST_MODULES}>
+        <ModulesContext value={ALL_TEST_MODULES}>
           <TooltipProvider>
             <MemoryRouter initialEntries={[`/projects/p1/issues/${issue.id}`]}>
               <Routes>
@@ -782,7 +782,7 @@ describe("IssueDetailPane Copy for AI", () => {
               </Routes>
             </MemoryRouter>
           </TooltipProvider>
-        </ModulesContext.Provider>,
+        </ModulesContext>,
       );
     });
     await flush();

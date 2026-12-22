@@ -70,7 +70,7 @@ export function appUrlOf(settings: NotionSettings): string {
 
 /** Where Notion sends the browser back after someone approves the
  *  integration: one of its redirect URIs has to be this. */
-export function notionRedirectUri(publicUrl: string): string {
+function notionRedirectUri(publicUrl: string): string {
   return `${publicUrl}/api/integrations/notion/callback`;
 }
 
@@ -154,7 +154,7 @@ export function pagesOptions(
   };
 }
 
-export type PreparedNotionDestination = PreparedDestination<NotionDestinationConfig>;
+type PreparedNotionDestination = PreparedDestination<NotionDestinationConfig>;
 
 /**
  * What the dashboard picked, by id, as a destination to save: the data
