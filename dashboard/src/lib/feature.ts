@@ -72,7 +72,14 @@ export function titleFromRequest(
     .map((line) => line.trim().replace(/\s+/g, " "))
     .find((line) => line.length > 0);
   if (!said) return "Untitled feature";
-  return said.length <= TITLE_MAX ? said : `${said.slice(0, TITLE_MAX - 1).trimEnd()}…`;
+  // by whole characters, so the cut can't leave half an emoji
+  const chars = Array.from(said);
+  return chars.length <= TITLE_MAX
+    ? said
+    : `${chars
+        .slice(0, TITLE_MAX - 1)
+        .join("")
+        .trimEnd()}…`;
 }
 
 /** A text field's draft after the saved value moves from `before` to `after`

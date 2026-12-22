@@ -689,6 +689,10 @@ describe("transcriptTitleFrom", () => {
     expect(title).toHaveLength(80);
     expect(title?.endsWith("…")).toBe(true);
   });
+
+  it("never cuts an emoji in half", () => {
+    expect(transcriptTitleFrom(null, `${"a".repeat(78)}🎉🎉🎉`, null)).toBe(`${"a".repeat(78)}🎉…`);
+  });
 });
 
 describe("toIssueSummaries", () => {

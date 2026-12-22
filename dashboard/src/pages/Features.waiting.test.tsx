@@ -282,6 +282,41 @@ describe("Features board", () => {
     expect(featureLinks[0]?.textContent).toContain("3requests");
   });
 
+  it("orders the board as the server will after a request joins a feature, which doesn't touch the feature", async () => {
+    vi.spyOn(api, "listFeatures").mockResolvedValue([
+      makeFeature({ id: "f-new", title: "CSV export", requestCount: 2, updatedAt: "2026-10-02T00:00:00.000Z" }),
+      makeFeature({ id: "f-old", title: "Dark mode", requestCount: 1, updatedAt: "2026-01-01T00:00:00.000Z" }),
+    ]);
+    vi.spyOn(api, "listIssuesPage").mockResolvedValue({
+      issues: [makeSummary({ id: "req-1", text: "Please add dark mode" })],
+      next: null,
+      total: 1,
+    });
+    vi.spyOn(api, "setIssueFeature").mockResolvedValue({} as Issue);
+
+    const host = mountFeatures();
+    await flush();
+    const addBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Add to"));
+    act(() => {
+      addBtn?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    const item = [...document.body.querySelectorAll('[role="menuitem"]')].find((el) =>
+      el.textContent?.includes("Dark mode"),
+    );
+    act(() => {
+      item?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    await flush();
+
+    // Two requests each now, and CSV export is still the one touched last.
+    const rows = [...host.querySelectorAll('a[href^="/projects/p1/features/"]')];
+    expect(rows.map((a) => a.getAttribute("href"))).toEqual([
+      "/projects/p1/features/f-new",
+      "/projects/p1/features/f-old",
+    ]);
+    expect(rows[1]?.textContent).toContain("2requests");
+  });
+
   it("keeps the waiting request in place and shows an error banner when setIssueFeature fails", async () => {
     const feature = makeFeature({ id: "f1", title: "Dark mode", requestCount: 1 });
     const req1 = makeSummary({ id: "req-1", text: "Please add dark mode" });

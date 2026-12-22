@@ -213,7 +213,14 @@ export function transcriptTitleFrom(
     .map((part) => part.trim().replace(/\s+/g, " "))
     .find((part) => part.length > 0);
   if (!line) return null;
-  return line.length <= TRANSCRIPT_TITLE_MAX ? line : `${line.slice(0, TRANSCRIPT_TITLE_MAX - 1).trimEnd()}…`;
+  // by whole characters, so the cut can't leave half an emoji
+  const chars = Array.from(line);
+  return chars.length <= TRANSCRIPT_TITLE_MAX
+    ? line
+    : `${chars
+        .slice(0, TRANSCRIPT_TITLE_MAX - 1)
+        .join("")
+        .trimEnd()}…`;
 }
 
 /** Collect the single visual preview key (crop, screenshot, or video) to presign

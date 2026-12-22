@@ -212,7 +212,6 @@ function FeaturesBoard({ project }: { project: Project }) {
     setError(null);
     try {
       await api.setIssueFeature(request.id, target.id);
-      const now = new Date().toISOString();
       setData((prev) => {
         if (!prev) return prev;
         const nextWaiting = prev.waiting.filter((i) => i.id !== request.id);
@@ -221,10 +220,9 @@ function FeaturesBoard({ project }: { project: Project }) {
           prev.waitingTotal !== null && removed
             ? Math.max(nextWaiting.length, prev.waitingTotal - 1)
             : prev.waitingTotal;
+        // Its updatedAt stays: the server doesn't touch a feature a request joins.
         const nextFeatures = byDemand(
-          prev.features.map((f) =>
-            f.id === target.id ? { ...f, requestCount: f.requestCount + 1, updatedAt: now } : f,
-          ),
+          prev.features.map((f) => (f.id === target.id ? { ...f, requestCount: f.requestCount + 1 } : f)),
         );
         return {
           ...prev,
