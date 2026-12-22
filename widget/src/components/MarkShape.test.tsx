@@ -40,4 +40,24 @@ describe("MarkTextInput", () => {
     await act(nextFrame);
     expect(document.activeElement).toBe(input);
   });
+
+  it("types the text where the mark will put it", () => {
+    act(() => {
+      root.render(
+        <MarkTextInput
+          at={{ x: 100, y: 200, value: "Edge note" }}
+          color="#dc2626"
+          onChange={() => {}}
+          onCommit={() => {}}
+          onCancel={() => {}}
+        />,
+      );
+    });
+    const { style } = container.querySelector("input")!;
+    const px = (value: string) => Number(value.replace("px", ""));
+    // The text starts a padding in from the box, at the x the mark gets.
+    expect(px(style.left) + px(style.paddingLeft)).toBe(100);
+    expect(px(style.top)).toBeLessThan(200);
+    expect(px(style.top) + px(style.height)).toBeGreaterThan(200);
+  });
 });
