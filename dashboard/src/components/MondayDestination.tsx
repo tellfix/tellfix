@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useEffectEvent, useState } from "react";
+import { useCallback, useState } from "react";
 import type { DestinationInputs, ProjectDestination } from "@tellfix/shared";
 
 import { api } from "../lib/api";
@@ -11,15 +11,8 @@ import {
   syncsStatus,
 } from "../lib/integrations";
 import { useDestinationAction, type DestinationAction } from "../lib/use-destination-action";
-import { usePick } from "../lib/use-pick";
-import {
-  Checkbox,
-  DESTINATION_SELECT_CLASS,
-  InlineConfirm,
-  SendTest,
-  StopSending,
-  TestReportLink,
-} from "./DestinationControls";
+import { usePick, usePickRejection } from "../lib/use-pick";
+import { Checkbox, DESTINATION_SELECT_CLASS, DestinationSettingsFooter } from "./DestinationControls";
 import { OAuthDestinationCard } from "./OAuthDestinationCard";
 import { MondayMark } from "./ProviderMark";
 import { Button } from "./ui/button";
@@ -174,11 +167,7 @@ function ItemSettings({
 
   // monday turned the token down just now: the card has more to say about
   // that than these lists do.
-  const onRejected = useEffectEvent(onChanged);
-  const rejected = [boards, detail].some((l) => l.rejected);
-  useEffect(() => {
-    if (rejected) onRejected();
-  }, [rejected]);
+  usePickRejection([boards, detail], onChanged);
 
   const groups = detail.data?.groups ?? [];
   const columns = detail.data?.statusColumns ?? [];
@@ -366,53 +355,36 @@ function ItemSettings({
         </div>
       )}
 
-      <div className="flex flex-wrap items-center justify-end gap-2 pt-3">
-        {destination && (
-          <>
-            <StopSending disabled={busy} onStop={onRequestStop} />
-            <SendTest
-              disabled={busy}
-              pending={pending === "test"}
-              onTest={() =>
-                void run("test", async () => {
-                  setSent(null);
-                  const item = await api.testDestination(projectId, "monday");
-                  setSent({ url: item.url, draft: draftKey });
-                })
-              }
-            />
-          </>
-        )}
-        <Button type="submit" variant="outline" size="sm" disabled={busy || !ready}>
-          {pending === "save" ? "Saving…" : destination ? "Save" : "Send reports to Monday.com"}
-        </Button>
-      </div>
-      {confirmingStop && destination && (
-        <div className="pt-2">
-          <InlineConfirm
-            message={stopSendingConfirmationText({ projectName, teamName, provider: "monday" })}
-            confirmLabel="Stop sending"
-            busyLabel="Stopping…"
-            busy={pending === "stop"}
-            onConfirm={() =>
-              void run("stop", async () => {
-                setSent(null);
-                await api.deleteDestination(projectId, "monday");
-                onCancelStop();
-                onChanged();
-              })
-            }
-            onCancel={onCancelStop}
-          />
-        </div>
-      )}
-      {(error ?? loadError) && <p className="text-xs text-error">{error ?? loadError}</p>}
-      <TestReportLink
+      <DestinationSettingsFooter
+        saved={Boolean(destination)}
+        ready={ready}
+        busy={busy}
+        pending={pending}
+        createLabel="Send reports to Monday.com"
+        onTest={() =>
+          void run("test", async () => {
+            setSent(null);
+            const item = await api.testDestination(projectId, "monday");
+            setSent({ url: item.url, draft: draftKey });
+          })
+        }
+        confirmingStop={confirmingStop}
+        stopMessage={stopSendingConfirmationText({ projectName, teamName, provider: "monday" })}
+        onRequestStop={onRequestStop}
+        onConfirmStop={() =>
+          void run("stop", async () => {
+            setSent(null);
+            await api.deleteDestination(projectId, "monday");
+            onCancelStop();
+            onChanged();
+          })
+        }
+        onCancelStop={onCancelStop}
+        error={error ?? loadError}
         sent={sent}
         draftKey={draftKey}
-        prefix="Test report created:"
-        linkText="see the item in Monday.com"
-        suffix=". It's safe to delete."
+        testLinkText="see the item in Monday.com"
+        testLinkSuffix=". It's safe to delete."
       />
     </form>
   );
