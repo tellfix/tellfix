@@ -1,7 +1,23 @@
 import { describe, expect, it, vi } from "vitest";
 import { ApiError, type Api, type PollResult, type ProjectSummary } from "./api.ts";
-import { CAPTURES_PER_MINUTE, createBackground, reportForm, SIGNED_OUT_MESSAGE } from "./background-core.ts";
-import type { ExtensionApi, InjectionTarget, MessageSender, StorageArea, Tab } from "./browser-api.ts";
+import {
+  CAPTURES_PER_MINUTE,
+  MAX_FULL_PAGE_TILES,
+  collectorScriptId,
+  createBackground,
+  originPattern,
+  reportForm,
+  SIGNED_OUT_MESSAGE,
+} from "./background-core.ts";
+import type {
+  ExtensionApi,
+  InjectionTarget,
+  MessageSender,
+  RegisteredContentScript,
+  StorageArea,
+  Tab,
+} from "./browser-api.ts";
+import { EXTENSION_COMMANDS } from "./manifest.ts";
 import type { Status, WireReport } from "./messages.ts";
 
 // The background against a stand-in browser and a stand-in Tellfix.
@@ -38,19 +54,48 @@ interface Setup {
   signedIn?: boolean;
   dashboardUrl?: string;
   now?: () => number;
+  /** The site patterns the extension has access to. */
+  granted?: string[];
+  portPatterns?: boolean;
 }
 
-function setup({ tabs = [], page = {}, polls = [], signedIn = true, dashboardUrl, now }: Setup = {}) {
+function setup({
+  tabs = [],
+  page = {},
+  polls = [],
+  signedIn = true,
+  dashboardUrl,
+  now,
+  granted = [],
+  portPatterns,
+}: Setup = {}) {
   const local = storage();
   const session = storage();
   const injected: InjectionTarget[] = [];
   const created: string[] = [];
+  const grantedOrigins = new Set(granted);
+  /** What was done to pages and permissions, in order. */
+  const order: string[] = [];
+  const badges = new Map<number, string>();
+  const registeredScripts = new Map<string, RegisteredContentScript>();
   const captureVisibleTab = vi.fn(async () => "data:image/png;base64,iVBORw0KGgo=");
+  const permissions = {
+    contains: vi.fn(async ({ origins }: { origins: string[] }) => origins.every((o) => grantedOrigins.has(o))),
+    request: vi.fn(async () => {
+      throw new Error("This function must be called during a user gesture");
+    }),
+    remove: vi.fn(async ({ origins }: { origins: string[] }) => {
+      for (const o of origins) grantedOrigins.delete(o);
+      order.push(`remove ${origins.join(",")}`);
+      return true;
+    }),
+  };
   const ext: ExtensionApi = {
     runtime: {
       id: "ext-id",
       getURL: (path) => `chrome-extension://ext-id/${path}`,
       sendMessage: async () => undefined,
+      onInstalled: { addListener: () => {} },
       onMessage: { addListener: () => {} },
     },
     storage: { local, session },
@@ -60,7 +105,7 @@ function setup({ tabs = [], page = {}, polls = [], signedIn = true, dashboardUrl
         if (!tab) throw new Error(`No tab with id: ${id}`);
         return tab;
       },
-      query: async () => tabs.filter((t) => t.active),
+      query: async ({ active }) => tabs.filter((t) => active === undefined || t.active === active),
       create: async ({ url }) => {
         created.push(url);
         return { id: 99, url, windowId: 1, active: true };
@@ -70,9 +115,31 @@ function setup({ tabs = [], page = {}, polls = [], signedIn = true, dashboardUrl
     scripting: {
       async executeScript(injection) {
         injected.push(injection);
+        const what = "func" in injection ? injection.func.name : injection.files.join(",");
+        order.push(`${what} ${injection.target.tabId}`);
         if ("func" in injection) return [{ result: page[injection.func.name] }];
         return [{ result: undefined }];
       },
+      async registerContentScripts(scripts) {
+        for (const s of scripts) {
+          if (registeredScripts.has(s.id)) throw new Error(`Duplicate script ID '${s.id}'`);
+          registeredScripts.set(s.id, s);
+        }
+      },
+      async unregisterContentScripts(filter) {
+        for (const id of filter.ids) if (!registeredScripts.has(id)) throw new Error(`Nonexistent script ID '${id}'`);
+        for (const id of filter.ids) registeredScripts.delete(id);
+      },
+      getRegisteredContentScripts: async () => [...registeredScripts.values()],
+    },
+    action: {
+      setBadgeText: async ({ tabId, text }) => {
+        badges.set(tabId, text);
+      },
+    },
+    permissions,
+    commands: {
+      onCommand: { addListener: () => {} },
     },
   };
   const answers = [...polls];
@@ -105,12 +172,29 @@ function setup({ tabs = [], page = {}, polls = [], signedIn = true, dashboardUrl
     ...(dashboardUrl && { dashboardUrl }),
     sleep,
     ...(now && { now }),
+    ...(portPatterns !== undefined && { portPatterns }),
   });
   const popup = (message: unknown) =>
     background.handle(message, { id: "ext-id", url: "chrome-extension://ext-id/popup.html" });
   const fromTab = (tab: Tab, message: unknown) =>
     background.handle(message, { id: "ext-id", tab, url: tab.url } satisfies MessageSender);
-  return { background, popup, fromTab, ext, api, local, session, injected, created, captureVisibleTab };
+  return {
+    background,
+    popup,
+    fromTab,
+    ext,
+    api,
+    local,
+    session,
+    injected,
+    created,
+    captureVisibleTab,
+    permissions,
+    grantedOrigins,
+    registeredScripts,
+    order,
+    badges,
+  };
 }
 
 /** Let a sign-in that runs on its own get to its end. */
@@ -506,6 +590,28 @@ describe("requests from the widget on a page", () => {
     expect(await t.fromTab(t.shop, { type: "capture", key: t.key })).toMatchObject({ dataUrl: expect.any(String) });
   });
 
+  it("counts one multi-tile full-page capture as a single rate-limit event", async () => {
+    const clock = 0;
+    const t = await opened({ now: () => clock });
+    // Take CAPTURES_PER_MINUTE - 1 single viewport captures first
+    for (let i = 0; i < CAPTURES_PER_MINUTE - 1; i++) {
+      await t.fromTab(t.shop, { type: "capture", key: t.key });
+    }
+    // One full-page capture of 5 tiles should succeed under the 1 remaining slot
+    for (let tileIndex = 0; tileIndex < 5; tileIndex++) {
+      await t.fromTab(t.shop, { type: "capture", key: t.key, captureId: "fp-1", tileIndex });
+    }
+    // The next standalone capture is now rate-limited
+    await expect(t.fromTab(t.shop, { type: "capture", key: t.key })).rejects.toThrow(/wait a minute/);
+    // Exceeding MAX_FULL_PAGE_TILES on the same captureId is also rate-limited
+    for (let tileIndex = 5; tileIndex < MAX_FULL_PAGE_TILES; tileIndex++) {
+      await t.fromTab(t.shop, { type: "capture", key: t.key, captureId: "fp-1", tileIndex });
+    }
+    await expect(
+      t.fromTab(t.shop, { type: "capture", key: t.key, captureId: "fp-1", tileIndex: MAX_FULL_PAGE_TILES }),
+    ).rejects.toThrow(/wait a minute/);
+  });
+
   it("won't photograph a tab in the background", async () => {
     const t = await opened();
     await expect(t.fromTab({ ...t.shop, active: false }, { type: "capture", key: t.key })).rejects.toThrow(
@@ -590,5 +696,185 @@ describe("reportForm", () => {
     expect((form.get("session") as File).name).toBe("session.json.gz");
     expect(form.get("audio")).toMatchObject({ name: filename, type: mime.split(";")[0] });
     expect(form.get("screenshot")).toBeNull();
+  });
+});
+
+describe("direct capture modes and keyboard commands", () => {
+  it("passes the requested start mode to openExtensionWidget when open includes mode", async () => {
+    const shop = tab(1, "https://shop.acme.test/");
+    const t = setup({ tabs: [shop], page: { pageWidgetOpened: false, hasExtensionWidget: false } });
+    expect(await t.popup({ type: "open", tabId: 1, target: "extension", mode: "screenshot" })).toEqual({
+      opened: "extension",
+    });
+    const last = t.injected.at(-1)!;
+    const { key } = (t.session.data.get("opened") as Record<string, { key: string }>)["1"]!;
+    expect("args" in last && last.args).toEqual([
+      "tellfix.extension",
+      { projectId: "p-shop", projectName: "Shop", key, mode: "screenshot" },
+    ]);
+  });
+
+  it("routes keyboard commands to the active tab with the corresponding mode", async () => {
+    const shop = tab(1, "https://shop.acme.test/");
+    const t = setup({ tabs: [shop], page: { pageWidgetOpened: false, hasExtensionWidget: true } });
+
+    await t.background.handleCommand(EXTENSION_COMMANDS.startScreenshot);
+    const shotCall = t.injected.at(-1)!;
+    expect("args" in shotCall && shotCall.args?.[1]).toMatchObject({ mode: "screenshot" });
+
+    await t.background.handleCommand(EXTENSION_COMMANDS.startRecording, shop);
+    const recCall = t.injected.at(-1)!;
+    expect("args" in recCall && recCall.args?.[1]).toMatchObject({ mode: "record" });
+
+    await t.background.handleCommand(EXTENSION_COMMANDS.openChooser, shop);
+    const chooserCall = t.injected.at(-1)!;
+    expect("args" in chooserCall && chooserCall.args?.[1]).not.toHaveProperty("mode");
+
+    const countBefore = t.injected.length;
+    await t.background.handleCommand("unknown-command", shop);
+    expect(t.injected.length).toBe(countBefore);
+  });
+});
+
+describe("a shortcut", () => {
+  const SITE = "https://shop.acme.test";
+
+  it("goes where the person chose to report on a site with its own widget", async () => {
+    const shop = tab(1, `${SITE}/`);
+    const t = setup({ tabs: [shop], page: { pageWidgetOpened: true, hasExtensionWidget: true } });
+    await t.background.handleCommand(EXTENSION_COMMANDS.startScreenshot, shop);
+    expect(t.order).toEqual(["pageWidgetOpened 1"]);
+
+    await t.popup({ type: "choose-destination", tabId: 1, target: "extension" });
+    await t.background.handleCommand(EXTENSION_COMMANDS.startScreenshot, shop);
+    expect(t.order.at(-1)).toBe("openExtensionWidget 1");
+  });
+
+  it("marks the button when it can't open, until the popup opens or one works", async () => {
+    const shop = tab(1, `${SITE}/`);
+    const t = setup({ tabs: [shop], page: { hasExtensionWidget: true } });
+    t.local.data.delete("token");
+    await t.background.handleCommand(EXTENSION_COMMANDS.openChooser, shop);
+    expect(t.badges.get(1)).toBe("!");
+    await t.popup({ type: "status", tabId: 1 });
+    expect(t.badges.get(1)).toBe("");
+
+    await t.background.handleCommand(EXTENSION_COMMANDS.openChooser, shop);
+    expect(t.badges.get(1)).toBe("!");
+    t.local.data.set("token", "tfx_secret");
+    await t.background.handleCommand(EXTENSION_COMMANDS.openChooser, shop);
+    expect(t.badges.get(1)).toBe("");
+  });
+});
+
+describe("auto-capture logs", () => {
+  const SHOP_SITE = "https://shop.acme.test";
+  const STAGING_SITE = "https://staging.acme.test";
+  const granted = [originPattern(SHOP_SITE), originPattern(STAGING_SITE)];
+  const tabs = [tab(1, `${SHOP_SITE}/checkout`), tab(2, `${STAGING_SITE}/`), tab(3, `${SHOP_SITE}/cart`)];
+  const isOn = async (t: ReturnType<typeof setup>, tabId = 1) =>
+    ((await t.popup({ type: "status", tabId })) as Status).autoCapture;
+  const turn = (t: ReturnType<typeof setup>, enabled: boolean, tabId = 1) =>
+    t.popup({ type: "set-log-capture", tabId, enabled });
+
+  it("runs the collector as the site's pages load, and in the ones open now", async () => {
+    const t = setup({ tabs, granted });
+    expect(await isOn(t)).toBe(false);
+
+    t.order.length = 0;
+    expect(await turn(t, true)).toEqual({ enabled: true });
+    expect([...t.registeredScripts.values()]).toEqual([
+      {
+        id: collectorScriptId(SHOP_SITE),
+        matches: [`${SHOP_SITE}/*`],
+        js: ["early-collector.js"],
+        runAt: "document_start",
+        world: "MAIN",
+        persistAcrossSessions: true,
+      },
+    ]);
+    expect(t.order).toEqual(["early-collector.js 1", "early-collector.js 3"]);
+    expect(t.injected.at(-1)).toMatchObject({ world: "MAIN", injectImmediately: true });
+    expect(await isOn(t)).toBe(true);
+    expect(await isOn(t, 2)).toBe(false);
+  });
+
+  it("stops the open pages' logs when switched off, before it gives the access back", async () => {
+    const t = setup({ tabs, granted });
+    await turn(t, true);
+    t.order.length = 0;
+    expect(await turn(t, false)).toEqual({ enabled: false });
+    expect(t.registeredScripts.size).toBe(0);
+    expect(t.order).toEqual(["stopExtensionLog 1", "stopExtensionLog 3", `remove ${SHOP_SITE}/*`]);
+    expect(await isOn(t)).toBe(false);
+  });
+
+  it("isn't held up by a page that doesn't answer", async () => {
+    const t = setup({ tabs, granted });
+    await turn(t, true);
+    t.ext.scripting.executeScript = () => new Promise(() => {});
+    expect(await turn(t, false)).toEqual({ enabled: false });
+    expect(t.grantedOrigins.has(`${SHOP_SITE}/*`)).toBe(false);
+  });
+
+  it("still signs out when the browser won't say which scripts are registered", async () => {
+    const t = setup({ tabs, granted });
+    await turn(t, true);
+    t.ext.scripting.getRegisteredContentScripts = () => Promise.reject(new Error("browser trouble"));
+    await t.popup({ type: "sign-out" });
+    expect(t.local.data.has("token")).toBe(false);
+  });
+
+  it("stops everywhere on sign-out, whatever the browser already dropped", async () => {
+    const t = setup({ tabs, granted });
+    await turn(t, true);
+    await turn(t, true, 2);
+    t.registeredScripts.delete(collectorScriptId(SHOP_SITE));
+    t.order.length = 0;
+
+    await t.popup({ type: "sign-out" });
+    expect(t.registeredScripts.size).toBe(0);
+    expect(t.order).toEqual([
+      "stopExtensionLog 1",
+      "stopExtensionLog 3",
+      `remove ${SHOP_SITE}/*`,
+      "stopExtensionLog 2",
+      `remove ${STAGING_SITE}/*`,
+    ]);
+    expect(t.local.data.has("autoCaptureOrigins")).toBe(false);
+  });
+
+  it("registers the collectors an update dropped, where it still has access", async () => {
+    const t = setup({ tabs, granted: [`${SHOP_SITE}/*`] });
+    t.local.data.set("autoCaptureOrigins", [SHOP_SITE, STAGING_SITE]);
+    await t.background.restoreAutoCapture();
+    expect([...t.registeredScripts.keys()]).toEqual([collectorScriptId(SHOP_SITE)]);
+    expect(await isOn(t)).toBe(true);
+    expect(await isOn(t, 2)).toBe(false);
+  });
+
+  it("is on only while the collector is really registered", async () => {
+    const t = setup({ tabs, granted });
+    await turn(t, true);
+    t.registeredScripts.clear();
+    expect(await isOn(t)).toBe(false);
+    // and switching it on again puts it back
+    await turn(t, true);
+    expect(await isOn(t)).toBe(true);
+  });
+
+  it("stays off without access to the site", async () => {
+    const t = setup({ tabs });
+    await expect(turn(t, true)).rejects.toThrow(/not granted/);
+    expect(t.registeredScripts.size).toBe(0);
+    expect(await isOn(t)).toBe(false);
+  });
+
+  it("isn't offered on an address with a port where match patterns can't name one", async () => {
+    const local = [tab(1, "http://localhost:3000/"), tab(2, "http://localhost/")];
+    expect(await isOn(setup({ tabs: local }))).toBe(false);
+    const firefox = setup({ tabs: local, portPatterns: false });
+    expect(await isOn(firefox)).toBeNull();
+    expect(await isOn(firefox, 2)).toBe(false);
   });
 });
