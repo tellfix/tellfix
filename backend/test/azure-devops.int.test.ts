@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { app } from "../src/app.ts";
+import { createApp } from "../src/create-app.ts";
 import { resolveDeps } from "../src/deps.ts";
 import { fromEnv } from "../src/from-env.ts";
 import { patExternalId } from "../src/integrations/azure-devops.ts";
@@ -12,6 +13,7 @@ import { fakeGithub } from "./github-fake.ts";
 import { stored, testDeps } from "./harness.ts";
 import {
   ADO_CONFIG,
+  REPORT_METADATA,
   authCookie,
   makeAzureDevopsConnection,
   makeAzureDevopsDestination,
@@ -811,7 +813,7 @@ describe("pause toggle and two-way status sync", () => {
     });
   });
 
-  it("handles inbound Service Hook webhooks with secret verification, live state fetch, and echo-loop prevention", async () => {
+  async function setupServiceHook() {
     const ado = fakeAzureDevops();
     const { me, project, headers } = await setup();
     const conn = await makeAzureDevopsConnection(me.id);
@@ -823,7 +825,11 @@ describe("pause toggle and two-way status sync", () => {
     const { secret } = (await (
       await app.request(`/api/projects/${project.id}/destinations/azure-devops/webhook`, { headers })
     ).json()) as { secret: string };
+    return { ado, project, secret };
+  }
 
+  it("handles inbound Service Hook webhooks with secret verification, live state fetch, and echo-loop prevention", async () => {
+    const { ado, project, secret } = await setupServiceHook();
     const issue = await makeIssue(project.id, { screenshotKey: null });
     await deliverIssue(testDeps, issue.id);
 
@@ -883,6 +889,52 @@ describe("pause toggle and two-way status sync", () => {
     await new Promise((r) => setTimeout(r, 50));
     expect((await getStore().issues.get(issue.id))?.status).toBe("open");
     expect(ado.calls.filter((c) => c.method === "PATCH")).toHaveLength(patchCountBefore);
+  });
+
+  it("emails the reporter once when a work item resolves, even if the Service Hook is delivered twice", async () => {
+    const recipients: string[] = [];
+    const withMail = createApp({
+      ...fromEnv(),
+      emailer: {
+        send: async ({ to }) => {
+          recipients.push(to);
+          return { id: "msg_1" };
+        },
+      },
+    });
+    const { ado, project, secret } = await setupServiceHook();
+    await getStore().projects.update(project.id, { sendResolutionEmail: true });
+    const issue = await makeIssue(project.id, { screenshotKey: null, metadata: REPORT_METADATA });
+    await deliverIssue(testDeps, issue.id);
+    ado.setState(100, "Resolved");
+
+    const send = async () => {
+      const pending: Promise<unknown>[] = [];
+      const res = await withMail.request(
+        `/webhooks/azure-devops/${project.id}`,
+        {
+          method: "POST",
+          headers: { ...JSON_HEADERS, "x-tellfix-secret": secret },
+          body: JSON.stringify({
+            eventType: "workitem.updated",
+            resource: { workItemId: 100, fields: { "System.State": { oldValue: "New", newValue: "Resolved" } } },
+          }),
+        },
+        undefined,
+        { waitUntil: (task) => pending.push(task), passThroughOnException() {}, props: undefined },
+      );
+      expect(res.status).toBe(200);
+      await Promise.all(pending);
+    };
+
+    await send();
+    const resolved = await getStore().issues.get(issue.id);
+    expect(resolved?.status).toBe("resolved");
+    expect(recipients).toEqual([REPORT_METADATA.identity.email]);
+    expect(resolved?.resolutionEmailSentAt).toBeTruthy();
+
+    await send();
+    expect(recipients).toEqual([REPORT_METADATA.identity.email]);
   });
 
   it("finds the report among this destination's work items only: the same number elsewhere is another item", async () => {

@@ -1,5 +1,5 @@
 {
-  "id": "c1faf7a7-86e4-4c50-9fb2-c89fc5417c79",
+  "id": "fc4c6dec-8806-4b1d-8f90-100f8897b50b",
   "prevId": "20814c5e-38e9-4c3b-9adb-d7929da8ae41",
   "version": "7",
   "dialect": "postgresql",
@@ -399,6 +399,12 @@
           "notNull": true,
           "default": "'off'"
         },
+        "widget_brand": {
+          "name": "widget_brand",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "name_capture": {
           "name": "name_capture",
           "type": "boolean",
@@ -478,23 +484,7 @@
           "default": "now()"
         }
       },
-      "indexes": {
-        "projects_team_id_idx": {
-          "name": "projects_team_id_idx",
-          "columns": [
-            {
-              "expression": "team_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
+      "indexes": {},
       "foreignKeys": {
         "projects_team_id_teams_id_fk": {
           "name": "projects_team_id_teams_id_fk",
@@ -1365,21 +1355,6 @@
             },
             {
               "expression": "id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "issues_created_at_idx": {
-          "name": "issues_created_at_idx",
-          "columns": [
-            {
-              "expression": "created_at",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -2388,23 +2363,7 @@
           "default": "now()"
         }
       },
-      "indexes": {
-        "webhook_events_received_at_idx": {
-          "name": "webhook_events_received_at_idx",
-          "columns": [
-            {
-              "expression": "received_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
+      "indexes": {},
       "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
@@ -2532,27 +2491,6 @@
             },
             {
               "expression": "external_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "deliveries_provider_external_url_idx": {
-          "name": "deliveries_provider_external_url_idx",
-          "columns": [
-            {
-              "expression": "provider",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "external_url",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -2708,21 +2646,6 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
-        },
-        "integration_connections_provider_idx": {
-          "name": "integration_connections_provider_idx",
-          "columns": [
-            {
-              "expression": "provider",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
         }
       },
       "foreignKeys": {
@@ -2874,21 +2797,6 @@
           ],
           "isUnique": true,
           "where": "\"project_destinations\".\"provider\" = 'webhook'",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "project_destinations_connection_id_idx": {
-          "name": "project_destinations_connection_id_idx",
-          "columns": [
-            {
-              "expression": "connection_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
           "concurrently": false,
           "method": "btree",
           "with": {}
