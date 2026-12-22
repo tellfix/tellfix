@@ -238,11 +238,19 @@ deliveries stop and the dashboard asks to connect again.
 To set it up:
 
 1. At <https://trello.com/apps/admin>, create a Power-Up (it needs a
-   Workspace) and open its **OAuth 2.0** settings. Add the callback URL
-   `<PUBLIC_API_URL>/api/integrations/trello/callback`, and add your API's
-   origin (`<PUBLIC_API_URL>`) as an allowed origin.
+   Workspace) and open its **OAuth 2.0** settings. Pick a confidential client,
+   enable the three Trello scopes above and add the callback URL
+   `<PUBLIC_API_URL>/api/integrations/trello/callback`.
 2. Set `TRELLO_CLIENT_ID` and `TRELLO_CLIENT_SECRET` on the backend to the
    client's id and secret, and deploy.
+3. Tellfix saves the member's name as the connection label. For a public
+   app, register that storage in **Privacy and compliance** and add your
+   privacy policy URL. Set `TRELLO_PLUGIN_ID` to the Power-Up's ID and
+   `TRELLO_PRIVACY_SECRET` to the separate secret under **Trello Auth**.
+   The daily job checks [Trello's privacy feed](https://developer.atlassian.com/cloud/trello/guides/compliance/personal-data-storage-gdpr/).
+   Profile changes clear the saved name. Account deletion removes that
+   member's connections and their destinations. Keep the scheduler running
+   and check for errors, as Trello requires polling at least every 14 days.
 
 Status syncs both ways once the project picks the list resolved reports move
 to, while "Move cards and reports to done, and back, on both sides" is on:
@@ -420,8 +428,12 @@ To set it up:
    and `conversation.user.replied`.
 4. Copy the **Client ID** and **Client secret** from Basic information into
    `INTERCOM_CLIENT_ID` and `INTERCOM_CLIENT_SECRET` on the backend, and
-   deploy. Other workspaces can install the app once it is listed (or
-   shared) in the Intercom App Store.
+   deploy. While the app is private, set `INTERCOM_REVIEW_TEAM_ID` to your
+   Tellfix test team's ID in the same deployment. Only that team can start
+   or finish a new installation. Existing connections keep working.
+5. Follow [Intercom's review instructions](https://developers.intercom.com/docs/publish-to-the-app-store/review-publish-your-app)
+   for listed and unlisted apps. Once the app is public, remove
+   `INTERCOM_REVIEW_TEAM_ID` to allow other teams to install it.
 
 Status syncs both ways while "Close conversations and resolve reports
 together" is on: resolving or closing a report closes its conversation, as the
@@ -761,7 +773,13 @@ To set it up:
 1. Create an app in the Teamwork Developer Portal with the redirect URI
    `<PUBLIC_API_URL>/api/integrations/teamwork/callback`.
 2. Copy its client id and client secret into `TEAMWORK_CLIENT_ID` and
-   `TEAMWORK_CLIENT_SECRET` on the backend, and deploy.
+   `TEAMWORK_CLIENT_SECRET` on the backend, and deploy. Until Teamwork
+   verifies the app, only your own Teamwork site can approve it: set
+   `TEAMWORK_REVIEW_TEAM_ID` to your Tellfix test team's ID in the same
+   deployment, and only that team can start or finish a new connection.
+3. Ask for [verification](https://apidocs.teamwork.com/guides/teamwork/app-verification).
+   Once the app is published, remove `TEAMWORK_REVIEW_TEAM_ID` to let other
+   teams connect.
 
 Status syncs both ways while "Mark tasks and reports done, and not done, on
 both sides" is on. Resolving or closing a report completes its task
@@ -1207,8 +1225,29 @@ itself.
 before or with the function app: the Convex functions check every report
 against `convex/validators.ts`, and an older deployment refuses fields newer
 widgets send (a React component, the console and request trail), so those
-reports fail to save. Convex needs no migration for new fields: they are
-optional, and reports stored before them read as they did.
+reports fail to save.
+
+**Report counts and search on existing Convex projects.** Upgrade the API and
+Convex functions together because the internal report queries changed. New
+projects maintain their status counts and substring index from creation.
+For each existing project, run the following from `backend/` against the
+deployment you upgraded, using the project ID from its dashboard URL.
+Use `--prod` for the production deployment of a Convex Cloud project.
+
+```sh
+npx convex run --prod migrations:issueIndex '{"secret":"<TELLFIX_SERVER_SECRET>","projectId":"<PROJECT_ID>"}'
+```
+
+Repeat until the result says `done: true`. Each call commits one batch of up
+to 64 reports and saves its progress. It is safe to interrupt, retry, and
+keep accepting reports or changing their status during the backfill. Budget
+for one additional search document per report plus the Convex search index.
+
+Until a project finishes, counts and searches use bounded pages of reports.
+Afterward, status and kind counts use the project counters. Search checks
+indexed candidates against the full text. Short or common search terms and
+other filters can still require multiple reads across the project. Each page
+runs in its own transaction, so ongoing edits can be visible between pages.
 
 Run it locally first: `func start` in `backend/` after a build, with the same
 settings in a git-ignored `backend/local.settings.json`, against a local Convex

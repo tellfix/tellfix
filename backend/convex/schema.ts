@@ -23,6 +23,14 @@ import {
   webhookAutoPause,
 } from "./validators.ts";
 
+const statusCounts = v.object({
+  new: v.number(),
+  open: v.number(),
+  in_progress: v.number(),
+  resolved: v.number(),
+  closed: v.number(),
+});
+
 // The Convex store's tables: the same data as the Postgres schema in
 // src/db/schema/. Foreign-key cascades that Postgres does for free are done by
 // hand in the mutations that delete.
@@ -134,6 +142,9 @@ export default defineSchema({
     // Kept up to date by issues.create and project deletion, so listing
     // projects never reads every issue.
     issueCount: v.number(),
+    // Missing before migrations:issueIndex. A non-null cursor means the
+    // counters and search entries are still being built.
+    issueIndex: v.optional(v.object({ bug: statusCounts, feature: statusCounts, cursor: nullable(v.string()) })),
     // How many of those are feature requests, kept the same way. Absent on
     // projects from before features: none of their issues were.
     featureRequestCount: v.optional(v.number()),
@@ -151,11 +162,25 @@ export default defineSchema({
     // a project's issues newest first, read a page at a time; the id
     // settles a tie, as in every store
     .index("by_project_created", ["projectId", "createdAt", "id"])
+    .index("by_project_feature_created", ["projectId", "featureId", "createdAt", "id"])
+    .index("by_project_duplicate_created", ["projectId", "duplicateOf", "createdAt", "id"])
     // an imported issue by where it came from: one per (source, id)
     .index("by_project_import", ["projectId", "importSource", "importId"])
     .index("by_feature", ["featureId"])
     .index("by_duplicate_of", ["duplicateOf"])
     .index("by_assignee", ["assigneeId"]),
+
+  // Kept separate so even a near-limit report can be indexed. One row per
+  // indexed issue, also the marker for concurrent writes during backfill.
+  issueSearch: defineTable({
+    issue: v.id("issues"),
+    projectId: v.string(),
+    createdAt: v.number(),
+    id: v.string(),
+    terms: v.string(),
+  })
+    .index("by_issue", ["issue"])
+    .searchIndex("by_terms", { searchField: "terms", filterFields: ["projectId"] }),
 
   // An upload's Idempotency-Key and the issue it made (src/store/types.ts,
   // IssueStore.create). Removed with the project (projects.remove).
@@ -208,8 +233,7 @@ export default defineSchema({
   issueComments: defineTable({
     id: v.string(),
     issueId: v.string(),
-    // the issue's project, so the "unresolved" filter reads a project's open
-    // threads in one index range instead of one query per issue
+    // Scopes the unresolved-thread lookup to the project.
     projectId: v.string(),
     authorId: nullable(v.string()),
     parentCommentId: nullable(v.string()),
@@ -222,7 +246,7 @@ export default defineSchema({
     .index("with_id", ["id"])
     .index("by_issue", ["issueId", "createdAt"])
     .index("by_parent", ["parentCommentId"])
-    .index("by_project_open_root", ["projectId", "parentCommentId", "resolvedAt"]),
+    .index("by_project_open_issue", ["projectId", "parentCommentId", "resolvedAt", "issueId"]),
 
   // Teammates @mentioned in comments.
   commentMentions: defineTable({
