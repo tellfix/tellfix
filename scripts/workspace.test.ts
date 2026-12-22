@@ -28,11 +28,9 @@ const read = (path: string) => readFileSync(new URL(path, ROOT), "utf8");
 const manifest = (dir: string): Manifest => JSON.parse(read(`${dir}/package.json`));
 const deps = (dir: string) => Object.keys(manifest(dir).dependencies ?? {});
 
-/** The packages on npm: the web SDK and the CLI. Everything else stays in the
- *  monorepo: the web package's build bundles core, the framework bindings
- *  (react, vue, svelte, angular), widget and shared into it, and the CLI uses
- *  shared for types only. */
-const PUBLISHED = ["packages/web", "packages/cli"];
+/** Public package manifests. React Native is installed from a local tarball
+ *  until its first release. Automatic publishing has a separate allowlist. */
+const PUBLISHED = ["packages/web", "packages/cli", "mobile/react-native"];
 const PRIVATE = [
   ...[
     "shared",
@@ -58,8 +56,12 @@ const PRIVATE = [
 const FRAMEWORK_APPS = "e2e/frameworks/apps/";
 
 describe("publishing", () => {
-  it("publishes only @tellfix/web and @tellfix/cli, and nothing they can't install", () => {
-    expect(PUBLISHED.map((dir) => manifest(dir).name)).toEqual(["@tellfix/web", "@tellfix/cli"]);
+  it("keeps the npm packages installable without private dependencies", () => {
+    expect(PUBLISHED.map((dir) => manifest(dir).name)).toEqual([
+      "@tellfix/web",
+      "@tellfix/cli",
+      "@tellfix/react-native",
+    ]);
     for (const dir of PUBLISHED) {
       const m = manifest(dir);
       expect(m.private, dir).toBeUndefined();
@@ -83,9 +85,9 @@ describe("publishing", () => {
       .split("\n")
       .filter((file) => file !== "" && file !== "package.json" && !file.includes("node_modules"))
       .map((file) => file.replace(/\/package\.json$/, ""));
-    // The frameworks test's apps (e2e/frameworks/apps) are not packages of
-    // this workspace: npm installs each on its own. They are private too.
-    const apps = all.filter((dir) => dir.startsWith(FRAMEWORK_APPS));
+    // The browser test apps and Expo example install their SDK tarballs
+    // with npm outside the workspace. They are private too.
+    const apps = all.filter((dir) => dir.startsWith(FRAMEWORK_APPS) || dir === "mobile/react-native/example");
     expect(apps.length).toBeGreaterThan(5);
     expect(all.filter((dir) => !apps.includes(dir)).toSorted()).toEqual([...PUBLISHED, ...PRIVATE].toSorted());
     for (const dir of [...PRIVATE, ...apps]) expect(manifest(dir).private, dir).toBe(true);
@@ -426,7 +428,7 @@ describe("steps that can't be taken back", () => {
     ]);
   });
 
-  it("runs pr-gate on every pull request and validates required and path-filtered job results", () => {
+  it("runs pr-gate on every labelled pull request and validates required and path-filtered job results", () => {
     const jobs = parseWorkflowWiring(read(".github/workflows/ci.yml"));
     const prGate = jobs.find((j) => j.id === "pr-gate");
     const requiredJobs = ["scope", "checks"] as const;
@@ -435,7 +437,11 @@ describe("steps that can't be taken back", () => {
 
     expect(prGate?.needs).toEqual(allJobs);
     const condition = prGate?.if?.match(/\$\{\{(.+)\}\}/s)?.[1]?.trim();
-    expect(condition?.split(/\s*&&\s*/)).toEqual(["!cancelled()", "github.event_name == 'pull_request'"]);
+    expect(condition?.split(/\s*&&\s*/)).toEqual([
+      "!cancelled()",
+      "github.event_name == 'pull_request'",
+      "contains(github.event.pull_request.labels.*.name, 'ci')",
+    ]);
 
     // Lightweight gate: one script step, no checkout or external actions.
     expect(prGate?.steps).toHaveLength(1);
@@ -480,6 +486,46 @@ describe("steps that can't be taken back", () => {
         expect(res.stdout).toContain(`'${job}'`);
       }
     }
+  });
+
+  it("runs nothing on a pull request without the ci label", () => {
+    const labelled = "contains(github.event.pull_request.labels.*.name, 'ci')";
+    const files = execFileSync("git", ["ls-files", ".github/workflows/*.yml", ".github/workflows/*.yaml"], {
+      cwd: fileURLToPath(ROOT),
+      encoding: "utf8",
+    })
+      .split("\n")
+      .filter((file) => file !== "" && /^ {2}pull_request:/m.test(read(file)));
+    expect(files).toContain(".github/workflows/ci.yml");
+    expect(files).toContain(".github/workflows/safari.yml");
+    const offences = files.flatMap((file) => {
+      const source = read(file);
+      const jobs = parseWorkflowWiring(source);
+      expect(jobs.length).toBeGreaterThan(0);
+      const waits = (job: WorkflowJobWiring): boolean => {
+        const condition = job.if ?? "";
+        if (condition.includes(labelled) || condition.includes("github.event_name != 'pull_request' &&")) return true;
+        const needed = job.needs.flatMap((id) => jobs.find((j) => j.id === id) ?? []);
+        // A job is skipped with the job it needs, unless its own condition has
+        // a status function. Then it has to ask for that job's success.
+        return /\b(?:always|cancelled|failure)\(\)/.test(condition)
+          ? needed.some(
+              (n) =>
+                waits(n) &&
+                condition.includes(`needs.${n.id}.result == 'success'`) &&
+                !condition.includes(`needs.${n.id}.result == 'skipped'`),
+            )
+          : needed.some(waits);
+      };
+      return [
+        // Without `labeled`, putting the label on would start nothing.
+        ...(/^ {2}pull_request:\n {4}types: \[opened, synchronize, reopened, labeled\]$/m.test(source)
+          ? []
+          : [`${file}: pull_request types`]),
+        ...jobs.filter((job) => !waits(job)).map((job) => `${file}: jobs.${job.id}`),
+      ];
+    });
+    expect(offences).toEqual([]);
   });
 
   it("deploys the app only after its migrations have run", () => {

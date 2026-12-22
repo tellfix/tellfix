@@ -44,6 +44,9 @@ function makeProject(over: Partial<Project> = {}): Project {
     showFixedNotice: false,
     resolutionMessage: null,
     teamAlertEmails: ["alex@tellfix.dev", "support@tellfix.dev"],
+    portalEnabled: false,
+    portalSlug: null,
+    portalShowDeclined: false,
     team: { id: "team_1", name: "Core", role: "owner" },
     createdAt: "2026-01-01T00:00:00Z",
     ...over,
@@ -220,6 +223,40 @@ describe("NotificationsEditor", () => {
     setInputValue(replyInput, "   ");
     await act(async () => saveReplyTo.click());
     expect(updateProjectMock).toHaveBeenLastCalledWith("proj_1", { replyToEmail: null });
+  });
+
+  it("moves through the widget reporter email options with arrows, and saves only the one picked", async () => {
+    const project = makeProject({ emailCapture: "off" });
+    let saved: (next: Project) => void = () => {};
+    updateProjectMock.mockReset();
+    updateProjectMock.mockImplementation(() => new Promise<Project>((resolve) => (saved = resolve)));
+    const host = mount(<NotificationsEditor project={project} admin onChange={() => {}} />);
+
+    const group = host.querySelector('[role="radiogroup"][aria-label="Widget reporter email"]');
+    const radios = [...(group?.querySelectorAll<HTMLButtonElement>('[role="radio"]') ?? [])];
+    expect(radios.map((r) => r.tabIndex)).toEqual([0, -1, -1]);
+
+    act(() => radios[0]?.focus());
+    for (const radio of radios.slice(0, 2)) {
+      act(() => {
+        radio.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+      });
+    }
+    expect(document.activeElement).toBe(radios[2]);
+    expect(updateProjectMock).not.toHaveBeenCalled();
+
+    act(() => radios[2]?.click());
+    expect(updateProjectMock.mock.calls).toEqual([["proj_1", { emailCapture: "required" }]]);
+
+    // Not disabled while it saves (a browser would drop focus; jsdom doesn't), but it takes no second change.
+    expect(radios.map((r) => r.disabled)).toEqual([false, false, false]);
+    expect(radios.map((r) => r.getAttribute("aria-disabled"))).toEqual(["true", "true", "true"]);
+    act(() => radios[1]?.click());
+    expect(updateProjectMock).toHaveBeenCalledTimes(1);
+
+    await act(async () => saved({ ...project, emailCapture: "required" }));
+    expect(document.activeElement).toBe(radios[2]);
+    expect(radios.map((r) => r.getAttribute("aria-disabled"))).toEqual([null, null, null]);
   });
 });
 
