@@ -54,9 +54,9 @@ export interface Status {
   /** Where the person chose to report on this site, when it has its own
    *  widget; null when they haven't chosen (or are signed out). */
   destination: OpenTarget | null;
-  /** Whether automatic pre-click console and network log capture is enabled
-   *  for the current tab's origin. */
-  autoCapture: boolean;
+  /** Whether this site's errors and requests are kept from before the click;
+   *  null where that can't be offered. */
+  autoCapture: boolean | null;
   /** The Tellfix dashboard URL, for onboarding when the account has no projects. */
   dashboardUrl: string;
 }

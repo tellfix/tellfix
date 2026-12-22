@@ -154,9 +154,8 @@ function pendingStatusText(pending: PendingAction | null | undefined): string | 
     case "refresh-projects":
       return "Refreshing...";
     case "choose-project":
-      return "Saving...";
     case "toggle-auto-capture":
-      return "Updating site capture...";
+      return "Saving...";
     case "open":
       return "Opening...";
     case "open-dashboard":
@@ -409,33 +408,15 @@ function mountReady(inst: PopupInstance): ReadyRefs {
   const captureActions = el(doc, "div", { className: "capture-actions" }, screenshotBtn, recordBtn);
   const reportBtn = button(doc, "Report a bug on this page", "secondary", () => inst.actions.open(inst.destination));
 
-  const autoCaptureInput = el(doc, "input", {
-    className: "sr-only",
-    type: "checkbox",
-    id: "auto-capture",
-  });
-  autoCaptureInput.setAttribute("role", "switch");
-  autoCaptureInput.addEventListener("change", () => {
-    inst.actions.toggleAutoCapture?.(autoCaptureInput.checked);
-  });
-  const toggleThumb = el(doc, "span", { className: "toggle-thumb" });
-  const toggleTrack = el(doc, "span", { className: "toggle-track" }, toggleThumb);
-  toggleTrack.setAttribute("aria-hidden", "true");
-  const autoCaptureCaption = el(doc, "span", { className: "toggle-caption" });
-  const autoCaptureCopy = el(
-    doc,
-    "span",
-    { className: "toggle-copy" },
-    el(doc, "span", { className: "toggle-title" }, "Auto-capture logs on this site"),
-    autoCaptureCaption,
-  );
+  const autoCaptureInput = el(doc, "input", { type: "checkbox" });
+  autoCaptureInput.addEventListener("change", () => inst.actions.toggleAutoCapture?.(autoCaptureInput.checked));
+  const autoCaptureCaption = el(doc, "span", { className: "check-caption" });
   const autoCaptureRow = el(
     doc,
     "label",
-    { className: "toggle-row", htmlFor: "auto-capture" },
+    { className: "check-row" },
     autoCaptureInput,
-    autoCaptureCopy,
-    toggleTrack,
+    el(doc, "span", {}, "Auto-capture logs on this site", autoCaptureCaption),
   );
 
   const refreshBtn = button(doc, "Refresh projects", "link", () => inst.actions.refreshProjects());
@@ -672,19 +653,16 @@ export function drawPopup(
     setText(refs.reportBtn, reportLabel);
     refs.reportBtn.disabled = captureDisabled;
 
-    const origin = status.page.ok ? status.page.origin : null;
-    if (origin) {
+    const { autoCapture, page } = status;
+    if (autoCapture !== null && page.ok && page.origin) {
       if (refs.autoCaptureRow.parentNode !== inst.view) inst.view.append(refs.autoCaptureRow);
-      if (refs.autoCaptureInput.checked !== status.autoCapture) refs.autoCaptureInput.checked = status.autoCapture;
-      refs.autoCaptureInput.setAttribute("aria-checked", String(status.autoCapture));
+      // Left as the person set it while the browser asks them for access.
+      if (pending !== "toggle-auto-capture") refs.autoCaptureInput.checked = autoCapture;
       refs.autoCaptureInput.disabled = busy;
-      const host = hostLabel(origin);
       setText(
         refs.autoCaptureCaption,
-        status.autoCapture ? `Pre-click console & network logs on for ${host}` : `Pre-click logs are off for ${host}`,
+        `Adds the errors, warnings and requests from before you click, on ${hostLabel(page.origin)}`,
       );
-      const toggleClass = `toggle-row${status.autoCapture ? " is-checked" : ""}${busy ? " is-disabled" : ""}`;
-      if (refs.autoCaptureRow.className !== toggleClass) refs.autoCaptureRow.className = toggleClass;
     } else if (refs.autoCaptureRow.parentNode) {
       refs.autoCaptureRow.remove();
     }

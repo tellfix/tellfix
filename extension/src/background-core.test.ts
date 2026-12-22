@@ -53,8 +53,9 @@ interface Setup {
   signedIn?: boolean;
   dashboardUrl?: string;
   now?: () => number;
-  /** Whether permissions.request grants optional host permissions (default true). */
-  grantPermission?: boolean;
+  /** The site patterns the extension has access to. */
+  granted?: string[];
+  portPatterns?: boolean;
 }
 
 function setup({
@@ -64,24 +65,27 @@ function setup({
   signedIn = true,
   dashboardUrl,
   now,
-  grantPermission = true,
+  granted = [],
+  portPatterns,
 }: Setup = {}) {
   const local = storage();
   const session = storage();
   const injected: InjectionTarget[] = [];
   const created: string[] = [];
-  const grantedOrigins = new Set<string>();
+  const grantedOrigins = new Set(granted);
+  /** What was done to pages and permissions, in order. */
+  const order: string[] = [];
+  const badges = new Map<number, string>();
   const registeredScripts = new Map<string, RegisteredContentScript>();
   const captureVisibleTab = vi.fn(async () => "data:image/png;base64,iVBORw0KGgo=");
   const permissions = {
     contains: vi.fn(async ({ origins }: { origins: string[] }) => origins.every((o) => grantedOrigins.has(o))),
-    request: vi.fn(async ({ origins }: { origins: string[] }) => {
-      if (!grantPermission) return false;
-      for (const o of origins) grantedOrigins.add(o);
-      return true;
+    request: vi.fn(async () => {
+      throw new Error("This function must be called during a user gesture");
     }),
     remove: vi.fn(async ({ origins }: { origins: string[] }) => {
       for (const o of origins) grantedOrigins.delete(o);
+      order.push(`remove ${origins.join(",")}`);
       return true;
     }),
   };
@@ -90,6 +94,7 @@ function setup({
       id: "ext-id",
       getURL: (path) => `chrome-extension://ext-id/${path}`,
       sendMessage: async () => undefined,
+      onInstalled: { addListener: () => {} },
       onMessage: { addListener: () => {} },
     },
     storage: { local, session },
@@ -99,7 +104,7 @@ function setup({
         if (!tab) throw new Error(`No tab with id: ${id}`);
         return tab;
       },
-      query: async () => tabs.filter((t) => t.active),
+      query: async ({ active }) => tabs.filter((t) => active === undefined || t.active === active),
       create: async ({ url }) => {
         created.push(url);
         return { id: 99, url, windowId: 1, active: true };
@@ -109,24 +114,26 @@ function setup({
     scripting: {
       async executeScript(injection) {
         injected.push(injection);
+        const what = "func" in injection ? injection.func.name : injection.files.join(",");
+        order.push(`${what} ${injection.target.tabId}`);
         if ("func" in injection) return [{ result: page[injection.func.name] }];
         return [{ result: undefined }];
       },
       async registerContentScripts(scripts) {
-        for (const s of scripts) registeredScripts.set(s.id, s);
+        for (const s of scripts) {
+          if (registeredScripts.has(s.id)) throw new Error(`Duplicate script ID '${s.id}'`);
+          registeredScripts.set(s.id, s);
+        }
       },
       async unregisterContentScripts(filter) {
-        if (!filter?.ids) {
-          registeredScripts.clear();
-          return;
-        }
+        for (const id of filter.ids) if (!registeredScripts.has(id)) throw new Error(`Nonexistent script ID '${id}'`);
         for (const id of filter.ids) registeredScripts.delete(id);
       },
-      async getRegisteredContentScripts(filter) {
-        if (!filter?.ids) return [...registeredScripts.values()];
-        return filter.ids
-          .map((id) => registeredScripts.get(id))
-          .filter((s): s is RegisteredContentScript => Boolean(s));
+      getRegisteredContentScripts: async () => [...registeredScripts.values()],
+    },
+    action: {
+      setBadgeText: async ({ tabId, text }) => {
+        badges.set(tabId, text);
       },
     },
     permissions,
@@ -164,6 +171,7 @@ function setup({
     ...(dashboardUrl && { dashboardUrl }),
     sleep,
     ...(now && { now }),
+    ...(portPatterns !== undefined && { portPatterns }),
   });
   const popup = (message: unknown) =>
     background.handle(message, { id: "ext-id", url: "chrome-extension://ext-id/popup.html" });
@@ -183,6 +191,8 @@ function setup({
     permissions,
     grantedOrigins,
     registeredScripts,
+    order,
+    badges,
   };
 }
 
@@ -703,52 +713,145 @@ describe("direct capture modes and keyboard commands", () => {
   });
 });
 
-describe("per-origin automatic log capture", () => {
-  it("requests host permission, registers document_start MAIN collector, and revokes both on disable", async () => {
-    const staging = tab(1, "https://shop.acme.test/checkout");
-    const t = setup({ tabs: [staging] });
-    const origin = "https://shop.acme.test";
-    const id = collectorScriptId(origin);
-    const pattern = originPattern(origin);
+describe("a shortcut", () => {
+  const SITE = "https://shop.acme.test";
 
-    expect(((await t.popup({ type: "status", tabId: 1 })) as Status).autoCapture).toBe(false);
+  it("goes where the person chose to report on a site with its own widget", async () => {
+    const shop = tab(1, `${SITE}/`);
+    const t = setup({ tabs: [shop], page: { pageWidgetOpened: true, hasExtensionWidget: true } });
+    await t.background.handleCommand(EXTENSION_COMMANDS.startScreenshot, shop);
+    expect(t.order).toEqual(["pageWidgetOpened 1"]);
 
-    expect(await t.popup({ type: "set-log-capture", tabId: 1, enabled: true })).toEqual({ enabled: true });
-    expect(t.permissions.request).toHaveBeenCalledWith({ origins: [pattern] });
-    expect(t.registeredScripts.get(id)).toEqual({
-      id,
-      matches: [pattern],
-      js: ["early-collector.js"],
-      runAt: "document_start",
-      world: "MAIN",
-      persistAcrossSessions: true,
-    });
-    expect(((await t.popup({ type: "status", tabId: 1 })) as Status).autoCapture).toBe(true);
-
-    expect(await t.popup({ type: "set-log-capture", tabId: 1, enabled: false })).toEqual({ enabled: false });
-    expect(t.registeredScripts.has(id)).toBe(false);
-    expect(t.permissions.remove).toHaveBeenCalledWith({ origins: [pattern] });
-    expect(t.grantedOrigins.has(pattern)).toBe(false);
-    expect(((await t.popup({ type: "status", tabId: 1 })) as Status).autoCapture).toBe(false);
+    await t.popup({ type: "choose-destination", tabId: 1, target: "extension" });
+    await t.background.handleCommand(EXTENSION_COMMANDS.startScreenshot, shop);
+    expect(t.order.at(-1)).toBe("openExtensionWidget 1");
   });
 
-  it("refuses to enable when the user denies the host permission prompt", async () => {
-    const t = setup({ tabs: [tab(1, "https://shop.acme.test/")], grantPermission: false });
-    await expect(t.popup({ type: "set-log-capture", tabId: 1, enabled: true })).rejects.toThrow(/not granted/);
+  it("marks the button when it can't open, until the popup opens or one works", async () => {
+    const shop = tab(1, `${SITE}/`);
+    const t = setup({ tabs: [shop], page: { hasExtensionWidget: true } });
+    t.local.data.delete("token");
+    await t.background.handleCommand(EXTENSION_COMMANDS.openChooser, shop);
+    expect(t.badges.get(1)).toBe("!");
+    await t.popup({ type: "status", tabId: 1 });
+    expect(t.badges.get(1)).toBe("");
+
+    await t.background.handleCommand(EXTENSION_COMMANDS.openChooser, shop);
+    expect(t.badges.get(1)).toBe("!");
+    t.local.data.set("token", "tfx_secret");
+    await t.background.handleCommand(EXTENSION_COMMANDS.openChooser, shop);
+    expect(t.badges.get(1)).toBe("");
+  });
+});
+
+describe("auto-capture logs", () => {
+  const SHOP_SITE = "https://shop.acme.test";
+  const STAGING_SITE = "https://staging.acme.test";
+  const granted = [originPattern(SHOP_SITE), originPattern(STAGING_SITE)];
+  const tabs = [tab(1, `${SHOP_SITE}/checkout`), tab(2, `${STAGING_SITE}/`), tab(3, `${SHOP_SITE}/cart`)];
+  const isOn = async (t: ReturnType<typeof setup>, tabId = 1) =>
+    ((await t.popup({ type: "status", tabId })) as Status).autoCapture;
+  const turn = (t: ReturnType<typeof setup>, enabled: boolean, tabId = 1) =>
+    t.popup({ type: "set-log-capture", tabId, enabled });
+
+  it("runs the collector as the site's pages load, and in the ones open now", async () => {
+    const t = setup({ tabs, granted });
+    expect(await isOn(t)).toBe(false);
+
+    t.order.length = 0;
+    expect(await turn(t, true)).toEqual({ enabled: true });
+    expect([...t.registeredScripts.values()]).toEqual([
+      {
+        id: collectorScriptId(SHOP_SITE),
+        matches: [`${SHOP_SITE}/*`],
+        js: ["early-collector.js"],
+        runAt: "document_start",
+        world: "MAIN",
+        persistAcrossSessions: true,
+      },
+    ]);
+    expect(t.order).toEqual(["early-collector.js 1", "early-collector.js 3"]);
+    expect(t.injected.at(-1)).toMatchObject({ world: "MAIN", injectImmediately: true });
+    expect(await isOn(t)).toBe(true);
+    expect(await isOn(t, 2)).toBe(false);
+  });
+
+  it("stops the open pages' logs when switched off, before it gives the access back", async () => {
+    const t = setup({ tabs, granted });
+    await turn(t, true);
+    t.order.length = 0;
+    expect(await turn(t, false)).toEqual({ enabled: false });
     expect(t.registeredScripts.size).toBe(0);
-    expect(((await t.popup({ type: "status", tabId: 1 })) as Status).autoCapture).toBe(false);
+    expect(t.order).toEqual(["stopExtensionLog 1", "stopExtensionLog 3", `remove ${SHOP_SITE}/*`]);
+    expect(await isOn(t)).toBe(false);
   });
 
-  it("unregisters all dynamic content scripts and revokes optional host permissions on sign-out", async () => {
-    const t = setup({ tabs: [tab(1, "https://shop.acme.test/"), tab(2, "https://staging.acme.test/")] });
-    await t.popup({ type: "set-log-capture", tabId: 1, enabled: true });
-    await t.popup({ type: "set-log-capture", tabId: 2, enabled: true });
-    expect(t.registeredScripts.size).toBe(2);
-    expect(t.grantedOrigins.size).toBe(2);
+  it("isn't held up by a page that doesn't answer", async () => {
+    const t = setup({ tabs, granted });
+    await turn(t, true);
+    t.ext.scripting.executeScript = () => new Promise(() => {});
+    expect(await turn(t, false)).toEqual({ enabled: false });
+    expect(t.grantedOrigins.has(`${SHOP_SITE}/*`)).toBe(false);
+  });
+
+  it("still signs out when the browser won't say which scripts are registered", async () => {
+    const t = setup({ tabs, granted });
+    await turn(t, true);
+    t.ext.scripting.getRegisteredContentScripts = () => Promise.reject(new Error("browser trouble"));
+    await t.popup({ type: "sign-out" });
+    expect(t.local.data.has("token")).toBe(false);
+  });
+
+  it("stops everywhere on sign-out, whatever the browser already dropped", async () => {
+    const t = setup({ tabs, granted });
+    await turn(t, true);
+    await turn(t, true, 2);
+    t.registeredScripts.delete(collectorScriptId(SHOP_SITE));
+    t.order.length = 0;
 
     await t.popup({ type: "sign-out" });
     expect(t.registeredScripts.size).toBe(0);
-    expect(t.grantedOrigins.size).toBe(0);
+    expect(t.order).toEqual([
+      "stopExtensionLog 1",
+      "stopExtensionLog 3",
+      `remove ${SHOP_SITE}/*`,
+      "stopExtensionLog 2",
+      `remove ${STAGING_SITE}/*`,
+    ]);
     expect(t.local.data.has("autoCaptureOrigins")).toBe(false);
+  });
+
+  it("registers the collectors an update dropped, where it still has access", async () => {
+    const t = setup({ tabs, granted: [`${SHOP_SITE}/*`] });
+    t.local.data.set("autoCaptureOrigins", [SHOP_SITE, STAGING_SITE]);
+    await t.background.restoreAutoCapture();
+    expect([...t.registeredScripts.keys()]).toEqual([collectorScriptId(SHOP_SITE)]);
+    expect(await isOn(t)).toBe(true);
+    expect(await isOn(t, 2)).toBe(false);
+  });
+
+  it("is on only while the collector is really registered", async () => {
+    const t = setup({ tabs, granted });
+    await turn(t, true);
+    t.registeredScripts.clear();
+    expect(await isOn(t)).toBe(false);
+    // and switching it on again puts it back
+    await turn(t, true);
+    expect(await isOn(t)).toBe(true);
+  });
+
+  it("stays off without access to the site", async () => {
+    const t = setup({ tabs });
+    await expect(turn(t, true)).rejects.toThrow(/not granted/);
+    expect(t.registeredScripts.size).toBe(0);
+    expect(await isOn(t)).toBe(false);
+  });
+
+  it("isn't offered on an address with a port where match patterns can't name one", async () => {
+    const local = [tab(1, "http://localhost:3000/"), tab(2, "http://localhost/")];
+    expect(await isOn(setup({ tabs: local }))).toBe(false);
+    const firefox = setup({ tabs: local, portPatterns: false });
+    expect(await isOn(firefox)).toBeNull();
+    expect(await isOn(firefox, 2)).toBe(false);
   });
 });

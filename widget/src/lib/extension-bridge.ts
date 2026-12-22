@@ -1,8 +1,7 @@
 import type { CapturedMetadata, Importance, IssueKind, Region } from "@tellfix/shared";
-import type { CaptureMode, StartMode } from "./widget-store.ts";
+import type { StartMode } from "./widget-store.ts";
 
-export { installEarlyCollector } from "@tellfix/core";
-export type { CaptureMode, StartMode };
+export type { StartMode };
 
 // How the widget the browser extension puts on a page talks to the extension.
 //
@@ -101,8 +100,7 @@ export interface ExtensionOpenConfig {
    *  not some other script on the page that knows the message format. A new
    *  one comes with every click of the toolbar button. */
   key: string;
-  /** When set, launch straight into this capture mode instead of showing the
-   *  chooser first. */
+  /** Go straight into this instead of showing the chooser. */
   mode?: StartMode;
 }
 

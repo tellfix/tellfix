@@ -12,9 +12,8 @@ export interface PopupControllerDeps {
   tabId: number;
   send: <T>(message: PopupMessage) => Promise<T>;
   openTab: (url: string) => Promise<unknown>;
-  /** Requests host permission for `origin` inside the popup's user gesture
-   *  handler (required by Firefox MV3 before the background registers a
-   *  dynamic content script). */
+  /** Asks for access to the site at `origin`, to keep its logs from before
+   *  the click. Only works directly in a click. */
   requestPermission?: (origin: string) => Promise<boolean>;
   close: () => void;
   /** Asks for access to the Tellfix server before a sign-in, where the
@@ -120,8 +119,7 @@ export function createPopupController({
         ),
       toggleAutoCapture: (enabled) => {
         const origin = current.page.ok ? current.page.origin : null;
-        // Request optional host permission synchronously from the user gesture
-        // before awaiting anything else, so Firefox keeps the gesture token.
+        // First, with nothing awaited before it: the browser only asks in a click.
         const permissionPromise = enabled && origin && requestPermission ? requestPermission(origin) : null;
         void run(
           "toggle-auto-capture",
@@ -132,7 +130,7 @@ export function createPopupController({
             }
             return send<{ enabled: boolean }>({ type: "set-log-capture", tabId, enabled });
           },
-          (result) => (result.enabled ? "Automatic log capture enabled" : "Automatic log capture disabled"),
+          (result) => (result.enabled ? "Log capture on" : "Log capture off"),
         );
       },
       open: (target, mode?: StartMode) =>

@@ -1,7 +1,7 @@
-import { installEarlyCollector } from "@tellfix/widget/extension-bridge";
+import { startExtensionLog } from "@tellfix/widget/extension-log";
 
-// Runs at `document_start` in the page MAIN world only on origins the user
-// explicitly opted into via `scripting.registerContentScripts`. Buffers
-// pre-click console and network entries in page memory until the widget mounts
-// and drains them.
-installEarlyCollector();
+// Runs in the page's own world, as the page starts to load, on the sites the
+// person switched "Auto-capture logs" on for and nowhere else
+// (background-core.ts registers it). The widget reads the log it starts.
+
+startExtensionLog();

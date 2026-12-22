@@ -6,8 +6,8 @@ import type { StartMode } from "@tellfix/widget/extension-bridge";
 export const BROWSERS = ["chrome", "firefox", "safari"] as const;
 export type Browser = (typeof BROWSERS)[number];
 
-/** Global keyboard command names declared in the manifest and handled by
- *  `commands.onCommand` in the background. */
+/** The keyboard shortcuts' names, as the manifest declares them and the
+ *  background hears them. */
 export const EXTENSION_COMMANDS = {
   openChooser: "open-chooser",
   startScreenshot: "start-screenshot",
@@ -16,7 +16,7 @@ export const EXTENSION_COMMANDS = {
 
 export type ExtensionCommand = (typeof EXTENSION_COMMANDS)[keyof typeof EXTENSION_COMMANDS];
 
-/** Maps each keyboard command to the widget start mode (`undefined` opens the chooser). */
+/** What each shortcut starts; undefined opens the chooser. */
 export const COMMAND_MODES: Record<ExtensionCommand, StartMode | undefined> = {
   [EXTENSION_COMMANDS.openChooser]: undefined,
   [EXTENSION_COMMANDS.startScreenshot]: "screenshot",
@@ -67,12 +67,14 @@ export function manifest({ browser, version, apiUrl, extraHosts = [] }: Manifest
     homepage_url: "https://tellfix.app/install/browser-extension",
     icons,
     action: { default_title: "Report a bug with Tellfix", default_popup: "popup.html", default_icon: icons },
-    // activeTab: the tab whose button was clicked, until it navigates away.
-    // No access to any page before that click, and no <all_urls>.
+    // activeTab: the tab whose button was clicked, or a shortcut pressed on,
+    // until it navigates away. On install that is all: no access to any page
+    // before then, and no <all_urls>.
     permissions: ["activeTab", "scripting", "storage"],
     host_permissions: [`${new URL(apiUrl).origin}/*`, ...extraHosts],
-    // Requested per origin only when the user opts a site into automatic
-    // pre-click console and network log capture.
+    // Asked for one site at a time, when the person switches "Auto-capture
+    // logs" on for it: its pages then run early-collector.js as they load,
+    // before any click. Given back when they switch it off or sign out.
     optional_host_permissions: ["https://*/*", "http://*/*"],
     commands: {
       [EXTENSION_COMMANDS.openChooser]: {

@@ -458,14 +458,14 @@ describe("popup controller", () => {
     });
 
     await controller.refresh();
-    const toggle = root.querySelector<HTMLInputElement>('input[role="switch"]')!;
+    const toggle = root.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
     toggle.checked = true;
     toggle.dispatchEvent(new Event("change"));
 
     await vi.waitFor(() => {
       expect(requestPermission).toHaveBeenCalledWith("https://acme.test");
       expect(send).toHaveBeenCalledWith({ type: "set-log-capture", tabId: 9, enabled: true });
-      expect(root.querySelector(".status-note")?.textContent).toBe("Automatic log capture enabled");
+      expect(root.querySelector(".status-note")?.textContent).toBe("Log capture on");
     });
 
     // Disabling does not call requestPermission again
@@ -473,7 +473,7 @@ describe("popup controller", () => {
     toggle.dispatchEvent(new Event("change"));
     await vi.waitFor(() => {
       expect(send).toHaveBeenCalledWith({ type: "set-log-capture", tabId: 9, enabled: false });
-      expect(root.querySelector(".status-note")?.textContent).toBe("Automatic log capture disabled");
+      expect(root.querySelector(".status-note")?.textContent).toBe("Log capture off");
     });
     expect(requestPermission).toHaveBeenCalledTimes(1);
 

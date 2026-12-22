@@ -8,7 +8,7 @@ import type {
   SlowInteraction,
 } from "@tellfix/shared";
 import { redactUrl } from "./redact.ts";
-import { earlyErrors, earlyTrail } from "./early.ts";
+import { earlyErrors } from "./early.ts";
 import { cssPath, ownUi } from "./selector.ts";
 import { cut, onConsole, TEXT_MAX, type TrailSnapshot } from "./trail.ts";
 
@@ -36,9 +36,6 @@ export function captureErrors({ max = MAX_ERRORS }: { max?: number } = {}): Erro
   };
   // read before the patch below, so nothing is in both
   for (const { text } of earlyErrors()) push(text);
-  for (const entry of earlyTrail().console) {
-    if (entry.level === "error") push(entry.text);
-  }
   const stop = onConsole(["error"], (_level, msg) => push(msg));
   return {
     snapshot: () => [...buffer],

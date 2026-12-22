@@ -27,10 +27,11 @@ export interface StorageArea {
   remove(keys: string | string[]): Promise<void>;
 }
 
-export type InjectionTarget = { target: { tabId: number }; world?: "ISOLATED" | "MAIN" } & (
-  | { files: string[] }
-  | { func: (...args: never[]) => unknown; args?: unknown[] }
-);
+export type InjectionTarget = {
+  target: { tabId: number };
+  world?: "ISOLATED" | "MAIN";
+  injectImmediately?: boolean;
+} & ({ files: string[] } | { func: (...args: never[]) => unknown; args?: unknown[] });
 
 export interface RegisteredContentScript {
   id: string;
@@ -47,6 +48,7 @@ export interface ExtensionApi {
     /** The address of a file in the extension: "" gives its base. */
     getURL(path: string): string;
     sendMessage(message: unknown): Promise<unknown>;
+    onInstalled: { addListener(listener: () => void): void };
     onMessage: {
       addListener(
         listener: (message: unknown, sender: MessageSender, respond: (answer: unknown) => void) => boolean | undefined,
@@ -60,15 +62,20 @@ export interface ExtensionApi {
   };
   tabs: {
     get(tabId: number): Promise<Tab>;
-    query(query: { active: boolean; currentWindow: boolean }): Promise<Tab[]>;
+    query(query: { active?: boolean; currentWindow?: boolean }): Promise<Tab[]>;
     create(properties: { url: string }): Promise<Tab>;
     captureVisibleTab?(windowId: number, options: { format: "png" }): Promise<string>;
   };
   scripting: {
     executeScript(injection: InjectionTarget): Promise<Array<{ result?: unknown }>>;
     registerContentScripts(scripts: RegisteredContentScript[]): Promise<void>;
-    unregisterContentScripts(filter?: { ids?: string[] }): Promise<void>;
-    getRegisteredContentScripts(filter?: { ids?: string[] }): Promise<RegisteredContentScript[]>;
+    /** Rejects, and unregisters nothing, when one of `ids` isn't registered. */
+    unregisterContentScripts(filter: { ids: string[] }): Promise<void>;
+    getRegisteredContentScripts(): Promise<RegisteredContentScript[]>;
+  };
+  action: {
+    /** The few letters on the toolbar button, for one tab; "" takes them off. */
+    setBadgeText(details: { tabId: number; text: string }): Promise<void>;
   };
   permissions: {
     contains(permissions: { origins: string[] }): Promise<boolean>;

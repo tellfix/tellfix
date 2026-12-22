@@ -390,18 +390,19 @@ describe("the popup", () => {
     expect(actions.open).toHaveBeenCalledWith("extension");
   });
 
-  it("renders the per-origin automatic log capture switch and calls toggleAutoCapture", () => {
+  it("offers the site's logs from before the click as a checkbox, where they can be kept", () => {
+    const checkbox = (root: HTMLElement) => root.querySelector<HTMLInputElement>('input[type="checkbox"]');
     const off = draw({ ...signedIn, projectId: "p1", autoCapture: false });
-    const toggle = off.root.querySelector<HTMLInputElement>('input[role="switch"]')!;
-    expect(toggle.checked).toBe(false);
-    expect(off.root.textContent).toContain("Pre-click logs are off for a.test");
-
-    toggle.checked = true;
-    toggle.dispatchEvent(new Event("change"));
+    expect(checkbox(off.root)!.checked).toBe(false);
+    expect(checkbox(off.root)!.labels![0]!.textContent).toContain("before you click, on a.test");
+    checkbox(off.root)!.checked = true;
+    checkbox(off.root)!.dispatchEvent(new Event("change"));
     expect(off.actions.toggleAutoCapture).toHaveBeenCalledWith(true);
+    // stays as clicked while the browser asks the person for access
+    drawPopup(off.root, { ...signedIn, projectId: "p1" }, off.actions, { pending: "toggle-auto-capture" });
+    expect(checkbox(off.root)!.checked).toBe(true);
 
-    const on = draw({ ...signedIn, projectId: "p1", autoCapture: true });
-    expect(on.root.querySelector<HTMLInputElement>('input[role="switch"]')!.checked).toBe(true);
-    expect(on.root.textContent).toContain("Pre-click console & network logs on for a.test");
+    expect(checkbox(draw({ ...signedIn, projectId: "p1", autoCapture: true }).root)!.checked).toBe(true);
+    expect(checkbox(draw({ ...signedIn, projectId: "p1", autoCapture: null }).root)).toBeNull();
   });
 });

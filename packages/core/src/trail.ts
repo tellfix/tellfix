@@ -1,6 +1,6 @@
 import type { ActionEntry, ConsoleEntry, ConsoleLevel, RequestEntry } from "@tellfix/shared";
 import { elementWords } from "./comment.ts";
-import { earlyErrors, earlyTrail } from "./early.ts";
+import { earlyErrors } from "./early.ts";
 import type { PrivacyOptions } from "./privacy.ts";
 import { BODY_SCAN_MAX, redactBody, redactHeaders, redactUrl } from "./redact.ts";
 import { closestAcross, cssPath, ownUi, shadowHost } from "./selector.ts";
@@ -814,13 +814,9 @@ export function captureTrail({
       messages.splice(repeated === -1 ? 0 : repeated, 1);
     };
     // What the page logged before Tellfix arrived (the <head> snippet,
-    // early.ts, or the browser extension's document_start collector) comes
-    // first, read before the console is patched so no line is both in that
-    // buffer and heard live.
+    // early.ts) comes first, read before the console is patched so no line
+    // is both in that buffer and heard live.
     for (const { at, text } of earlyErrors()) keep("error", text, at);
-    for (const entry of earlyTrail().console) {
-      if (heard.includes(entry.level)) keep(entry.level, entry.text, entry.at);
-    }
     stops.push(onConsole(heard, (level, raw) => keep(level, raw, Date.now())));
   }
 
@@ -830,17 +826,17 @@ export function captureTrail({
       maxBodyBytes: Math.max(0, Math.min(maxBodyBytes, MAX_BODY_BYTES_CAP)),
       redactHeaders: extraRedactHeaders,
     };
-    const keepRequest = (entry: RequestEntry) => {
-      if (ignore.some((rule) => ignores(rule, entry.url))) return;
-      requests.push(entry);
-      if (requests.length <= TRAIL_MAX) return;
-      // Full: let go of the oldest request that went fine, since a failure
-      // is the one most likely to explain the bug.
-      const fine = requests.findIndex((r) => r.status !== undefined && r.status < 400);
-      requests.splice(fine === -1 ? 0 : fine, 1);
-    };
-    for (const entry of earlyTrail().requests) keepRequest(entry);
-    stops.push(onRequest(keepRequest, payloadConfig));
+    stops.push(
+      onRequest((entry) => {
+        if (ignore.some((rule) => ignores(rule, entry.url))) return;
+        requests.push(entry);
+        if (requests.length <= TRAIL_MAX) return;
+        // Full: let go of the oldest request that went fine, since a failure
+        // is the one most likely to explain the bug.
+        const fine = requests.findIndex((r) => r.status !== undefined && r.status < 400);
+        requests.splice(fine === -1 ? 0 : fine, 1);
+      }, payloadConfig),
+    );
   }
 
   if (actions) {
