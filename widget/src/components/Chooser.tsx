@@ -43,7 +43,11 @@ export function Chooser({
   return (
     <div className={`${panelClass(position)} w-72 rounded-2xl bg-elevated p-4 shadow-3xl`}>
       <PanelHeader title="Send feedback" onClose={onCancel} />
-      {caption && <p className="-mt-2 mb-3 truncate text-xs text-muted">{caption}</p>}
+      {caption && (
+        <p title={caption} className="-mt-2 mb-3 truncate text-xs text-muted">
+          {caption}
+        </p>
+      )}
 
       <button
         onClick={onScreenshot}

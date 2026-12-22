@@ -927,13 +927,18 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
       href={pageHref}
       target="_blank"
       rel="noreferrer"
+      title={pageText}
       className="flex min-w-0 max-w-full items-center gap-1 text-emphasis underline underline-offset-4"
     >
       <span className="truncate">{pageText}</span>
       <ExternalLink className="h-3 w-3 shrink-0" />
     </a>
   ) : (
-    pageText && <span className="min-w-0 max-w-full truncate text-emphasis">{pageText}</span>
+    pageText && (
+      <span className="min-w-0 max-w-full truncate text-emphasis" title={pageText}>
+        {pageText}
+      </span>
+    )
   );
   return (
     <article className="mx-auto w-full max-w-6xl">
@@ -947,7 +952,10 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
             className="mb-3"
           />
         )}
-        <h1 className={cn("text-lg tracking-tight text-emphasis wrap-anywhere", !noteIsTitle && "line-clamp-2")}>
+        <h1
+          title={!noteIsTitle ? issueTitle(issue) : undefined}
+          className={cn("text-lg tracking-tight text-emphasis wrap-anywhere", !noteIsTitle && "line-clamp-2")}
+        >
           {issueTitle(issue)}
         </h1>
         <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
@@ -1038,6 +1046,7 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
               <span className="shrink-0 text-muted">Merged into</span>
               <Link
                 to={`/projects/${issue.projectId}/issues/${issue.duplicateOf}`}
+                title={issue.duplicateTarget?.title ?? "another report"}
                 className="min-w-0 truncate text-emphasis underline underline-offset-4"
               >
                 {issue.duplicateTarget?.title ?? "another report"}

@@ -65,6 +65,7 @@ export function Select({
         aria-describedby={ariaDescribedBy}
         aria-invalid={ariaInvalid}
         className={cn(
+          // truncate-ok: Radix SelectValue chrome
           "flex items-center justify-between gap-2 text-left data-[placeholder]:text-muted [&>span]:truncate",
           "aria-invalid:border-error disabled:cursor-not-allowed",
           className,

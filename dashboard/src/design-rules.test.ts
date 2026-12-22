@@ -95,9 +95,256 @@ const RULES: Array<{ rule: string; pattern: RegExp; only?: (name: string) => boo
   },
 ];
 
+const TRUNCATE_CLASS = /\b(?:truncate|line-clamp-)/;
+const TRUNCATE_ALLOW = "truncate-ok:";
+const TAG_START = /^<([A-Za-z][A-Za-z0-9_.]*)(?=[\s/>])/;
+const TAG_CLOSE = /^<\/([A-Za-z][A-Za-z0-9_.]*)\s*>/;
+
+function lineAt(text: string, index: number): number {
+  let line = 1;
+  for (let i = 0; i < index; i++) {
+    if (text[i] === "\n") line++;
+  }
+  return line;
+}
+
+function skipString(text: string, start: number): number {
+  const quote = text[start];
+  let i = start + 1;
+  while (i < text.length) {
+    if (text[i] === "\\") {
+      i += 2;
+      continue;
+    }
+    if (text[i] === quote) return i + 1;
+    i++;
+  }
+  return i;
+}
+
+function skipBrace(text: string, start: number): number {
+  let depth = 1;
+  let i = start + 1;
+  while (i < text.length && depth > 0) {
+    const ch = text[i];
+    if (ch === '"' || ch === "'" || ch === "`") {
+      i = skipString(text, i);
+      continue;
+    }
+    if (ch === "/" && text[i + 1] === "/") {
+      const nl = text.indexOf("\n", i + 2);
+      i = nl === -1 ? text.length : nl + 1;
+      continue;
+    }
+    if (ch === "/" && text[i + 1] === "*") {
+      const end = text.indexOf("*/", i + 2);
+      i = end === -1 ? text.length : end + 2;
+      continue;
+    }
+    if (ch === "{") depth++;
+    else if (ch === "}") depth--;
+    i++;
+  }
+  return i;
+}
+
+/** Find the closing `>` of a JSX opening/self-closing tag, or -1 if not a tag. */
+function findTagEnd(text: string, start: number): number {
+  let i = start;
+  while (i < text.length) {
+    const ch = text[i];
+    if (ch === '"' || ch === "'" || ch === "`") {
+      i = skipString(text, i);
+      continue;
+    }
+    if (ch === "{") {
+      i = skipBrace(text, i);
+      continue;
+    }
+    if (ch === ";") return -1;
+    if (ch === ">") return i;
+    i++;
+  }
+  return -1;
+}
+
+interface ParsedAttrs {
+  hasTitle: boolean;
+  classValue: string | null;
+  classOffset: number;
+  nestedExprs: Array<{ text: string; offset: number }>;
+}
+
+function parseTagAttrs(text: string, from: number, to: number): ParsedAttrs {
+  let hasTitle = false;
+  let classValue: string | null = null;
+  let classOffset = from;
+  const nestedExprs: Array<{ text: string; offset: number }> = [];
+  let i = from;
+  while (i < to) {
+    if (/\s/.test(text[i] ?? "")) {
+      i++;
+      continue;
+    }
+    if (text[i] === "{") {
+      const end = skipBrace(text, i);
+      nestedExprs.push({ text: text.slice(i + 1, end - 1), offset: i + 1 });
+      i = end;
+      continue;
+    }
+    const nameMatch = /^([A-Za-z_][\w:-]*)/.exec(text.slice(i, to));
+    const attr = nameMatch?.[1];
+    if (!attr) {
+      i++;
+      continue;
+    }
+    const attrStart = i;
+    i += attr.length;
+    while (i < to && /\s/.test(text[i] ?? "")) i++;
+    if (text[i] !== "=") continue;
+    i++;
+    while (i < to && /\s/.test(text[i] ?? "")) i++;
+    const valStart = i;
+    if (text[i] === '"' || text[i] === "'") {
+      i = skipString(text, i);
+    } else if (text[i] === "{") {
+      i = skipBrace(text, i);
+      if (attr !== "className") nestedExprs.push({ text: text.slice(valStart + 1, i - 1), offset: valStart + 1 });
+    }
+    if (attr === "title") hasTitle = true;
+    if (attr === "className") {
+      classValue = text.slice(valStart, i);
+      classOffset = attrStart;
+    }
+  }
+  return { hasTitle, classValue, classOffset, nestedExprs };
+}
+
+function hasTruncateAllowComment(lines: string[], tagLine: number, classEndLine: number): boolean {
+  const from = Math.max(0, tagLine - 2);
+  const to = Math.min(lines.length - 1, classEndLine - 1);
+  for (let i = from; i <= to; i++) {
+    if (lines[i]?.includes(TRUNCATE_ALLOW)) return true;
+  }
+  return false;
+}
+
+function popTag(stack: Array<{ tag: string; covered: boolean }>, closingTag: string) {
+  for (let s = stack.length - 1; s >= 0; s--) {
+    if (stack[s]?.tag === closingTag) {
+      stack.length = s;
+      return;
+    }
+  }
+}
+
+/**
+ * Every `file:line: <tag>` in TSX source where an element applies `truncate` or
+ * `line-clamp-` without a `title` attribute on itself or an ancestor, an
+ * enclosing `<Tip>`, or an explicit `truncate-ok:` comment.
+ */
+function truncationOffences(name: string, text: string): string[] {
+  const lines = text.split("\n");
+  const found: string[] = [];
+
+  function checkTag(
+    source: string,
+    baseOffset: number,
+    start: number,
+    openMatch: RegExpExecArray,
+    stack: Array<{ tag: string; covered: boolean }>,
+    initialCovered: boolean,
+  ): number {
+    const tag = openMatch[1];
+    if (!tag) return start + 1;
+    const end = findTagEnd(source, start + openMatch[0].length);
+    if (end === -1) return start + 1;
+
+    const selfClosing = source[end - 1] === "/";
+    const attrEnd = selfClosing ? end - 1 : end;
+    const attrs = parseTagAttrs(source, start + openMatch[0].length, attrEnd);
+    const parentCovered = stack.length > 0 ? Boolean(stack[stack.length - 1]?.covered) : initialCovered;
+    const uncovered = attrs.classValue && TRUNCATE_CLASS.test(attrs.classValue) && !parentCovered && !attrs.hasTitle;
+    if (uncovered) {
+      const tagLine = lineAt(text, baseOffset + start);
+      const classLine = lineAt(text, baseOffset + attrs.classOffset);
+      const classEndLine = lineAt(text, baseOffset + attrEnd);
+      if (!hasTruncateAllowComment(lines, tagLine, classEndLine)) {
+        found.push(`${name}:${classLine}: <${tag}>`);
+      }
+    }
+    for (const expr of attrs.nestedExprs) {
+      scan(expr.text, baseOffset + expr.offset, parentCovered);
+    }
+    if (!selfClosing) {
+      stack.push({ tag, covered: parentCovered || tag === "Tip" || attrs.hasTitle });
+    }
+    return end + 1;
+  }
+
+  function scan(source: string, baseOffset: number, initialCovered: boolean) {
+    const stack: Array<{ tag: string; covered: boolean }> = [];
+    let i = 0;
+    while (i < source.length) {
+      const ch = source[i];
+      if (ch === "/" && source[i + 1] === "/") {
+        const nl = source.indexOf("\n", i + 2);
+        i = nl === -1 ? source.length : nl + 1;
+        continue;
+      }
+      if (ch === "/" && source[i + 1] === "*") {
+        const end = source.indexOf("*/", i + 2);
+        i = end === -1 ? source.length : end + 2;
+        continue;
+      }
+      if (ch !== "<") {
+        i++;
+        continue;
+      }
+      const closeMatch = TAG_CLOSE.exec(source.slice(i));
+      if (closeMatch?.[1]) {
+        popTag(stack, closeMatch[1]);
+        i += closeMatch[0].length;
+        continue;
+      }
+      const openMatch = TAG_START.exec(source.slice(i));
+      i = openMatch ? checkTag(source, baseOffset, i, openMatch, stack, initialCovered) : i + 1;
+    }
+  }
+
+  scan(text, 0, false);
+  return found;
+}
+
 describe("design rules", () => {
   it.each(RULES)("$rule", ({ pattern, only }) => {
     expect(offences(pattern, only)).toEqual([]);
+  });
+
+  it("truncated text exposes full value via title or Tip", () => {
+    const found = FILES.filter((f) => f.name.endsWith(".tsx")).flatMap(({ name, text }) =>
+      truncationOffences(name, text),
+    );
+    expect(found).toEqual([]);
+  });
+
+  it("flags unrecoverable truncate and line-clamp elements while allowing title, Tip, and allowlist", () => {
+    const sample = `
+      function Sample({ text }: { text: string }) {
+        return (
+          <div>
+            <span className="truncate">{text}</span>
+            <h1 className="line-clamp-2">{text}</h1>
+            <span className="truncate" title={text}>{text}</span>
+            <a href="/" title={text}><span className="truncate">{text}</span></a>
+            <Tip label={text}><span className="truncate">{text}</span></Tip>
+            {/* truncate-ok: static chrome */}
+            <span className="truncate">Static</span>
+          </div>
+        );
+      }
+    `;
+    expect(truncationOffences("sample.tsx", sample)).toEqual(["sample.tsx:5: <span>", "sample.tsx:6: <h1>"]);
   });
 
   it("finds the source it checks", () => {

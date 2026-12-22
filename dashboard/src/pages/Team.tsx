@@ -167,7 +167,9 @@ function InviteForm({ teamId, onInvited }: { teamId: string; onInvited: (created
               This deployment doesn't send email. Send {sent.invite.email} this link. Only that address can use it.
             </StatusBanner>
             <div className="flex items-center justify-between gap-3 rounded-lg bg-interactive-hover px-3 py-2">
-              <code className="truncate text-xs text-default">{sent.invite.url}</code>
+              <code className="truncate text-xs text-default" title={sent.invite.url}>
+                {sent.invite.url}
+              </code>
               <CopyButton text={sent.invite.url} label="Copy link" />
             </div>
           </div>
@@ -280,11 +282,15 @@ function TeamSettings({ team, onRenamed }: { team: ProjectTeam; onRenamed: (name
               <li key={m.userId} className="flex items-center gap-3 px-4 py-3">
                 <Avatar member={m} />
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm text-emphasis">
+                  <span className="block truncate text-sm text-emphasis" title={m.name?.trim() || m.email}>
                     {m.name?.trim() || m.email}
                     {self && <span className="ml-1.5 text-xs text-muted">(you)</span>}
                   </span>
-                  {m.name?.trim() && <span className="block truncate text-xs text-muted">{m.email}</span>}
+                  {m.name?.trim() && (
+                    <span className="block truncate text-xs text-muted" title={m.email}>
+                      {m.email}
+                    </span>
+                  )}
                 </span>
                 {roles.length > 0 ? (
                   <Select
@@ -337,7 +343,9 @@ function TeamSettings({ team, onRenamed }: { team: ProjectTeam; onRenamed: (name
               return (
                 <li key={invite.id} className="flex flex-wrap items-center gap-2 px-4 py-3">
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm text-emphasis">{invite.email}</span>
+                    <span className="block truncate text-sm text-emphasis" title={invite.email}>
+                      {invite.email}
+                    </span>
                     <span className="block text-xs text-muted">
                       {ROLE_LABELS[invite.role]} · invited {timeAgo(invite.createdAt)}
                     </span>

@@ -165,13 +165,18 @@ export function SharedReport() {
       href={pageHref}
       target="_blank"
       rel="noreferrer"
+      title={pageText}
       className="flex min-w-0 max-w-full items-center gap-1 text-emphasis underline underline-offset-4"
     >
       <span className="truncate">{pageText}</span>
       <ExternalLink className="h-3 w-3 shrink-0" />
     </a>
   ) : (
-    pageText && <span className="min-w-0 max-w-full truncate text-emphasis">{pageText}</span>
+    pageText && (
+      <span className="min-w-0 max-w-full truncate text-emphasis" title={pageText}>
+        {pageText}
+      </span>
+    )
   );
 
   return (
@@ -180,7 +185,10 @@ export function SharedReport() {
       <article className="mx-auto w-full max-w-6xl">
         <header className="px-4 pt-6 sm:px-6">
           <GuestBrand projectName={issue.projectName} />
-          <h1 className="line-clamp-2 text-lg font-bold tracking-tight text-emphasis wrap-anywhere">
+          <h1
+            title={issueTitle(issue)}
+            className="line-clamp-2 text-lg font-bold tracking-tight text-emphasis wrap-anywhere"
+          >
             {issueTitle(issue)}
           </h1>
           <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">

@@ -266,7 +266,9 @@ export function IssueDiscussionPanel({
                           {initials(root.author?.name, root.author?.email)}
                         </span>
                         <div className="min-w-0">
-                          <span className="block truncate text-xs font-bold text-emphasis">{authorLabel}</span>
+                          <span className="block truncate text-xs font-bold text-emphasis" title={authorLabel}>
+                            {authorLabel}
+                          </span>
                           <span className="block text-xs text-muted">{timeAgo(root.createdAt)}</span>
                         </div>
                       </div>
@@ -353,7 +355,7 @@ export function IssueDiscussionPanel({
                           return (
                             <div key={reply.id} className="rounded-lg bg-background p-2.5 space-y-1.5">
                               <div className="flex items-center justify-between gap-2">
-                                <span className="truncate text-xs font-bold text-emphasis">
+                                <span className="truncate text-xs font-bold text-emphasis" title={replyAuthor}>
                                   {replyAuthor}{" "}
                                   <span className="font-normal text-muted">{timeAgo(reply.createdAt)}</span>
                                 </span>
@@ -512,8 +514,12 @@ export function IssueDiscussionPanel({
                       onClick={() => insertMention(m)}
                       className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-xs text-emphasis hover:bg-interactive-hover"
                     >
-                      <span className="truncate font-bold">{m.name ?? m.email}</span>
-                      <span className="truncate text-muted">{m.email}</span>
+                      <span className="truncate font-bold" title={m.name ?? m.email}>
+                        {m.name ?? m.email}
+                      </span>
+                      <span className="truncate text-muted" title={m.email}>
+                        {m.email}
+                      </span>
                     </button>
                   </li>
                 ))}

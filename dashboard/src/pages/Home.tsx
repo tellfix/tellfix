@@ -170,8 +170,13 @@ function PendingInvites({ invites, onSkip }: { invites: ReceivedInvite[]; onSkip
           {invites.map((invite) => (
             <li key={invite.id} className="flex items-center gap-3 rounded-xl bg-elevated px-4 py-3">
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm text-emphasis">{invite.teamName}</span>
-                <span className="block truncate text-xs text-muted">
+                <span className="block truncate text-sm text-emphasis" title={invite.teamName}>
+                  {invite.teamName}
+                </span>
+                <span
+                  className="block truncate text-xs text-muted"
+                  title={`${ROLE_LABELS[invite.role]}${invite.invitedBy ? `, invited by ${invite.invitedBy}` : ""}`}
+                >
                   {ROLE_LABELS[invite.role]}
                   {invite.invitedBy ? `, invited by ${invite.invitedBy}` : ""}
                 </span>

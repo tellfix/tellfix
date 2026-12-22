@@ -167,7 +167,9 @@ export function ProjectSwitcher({
         }}
         className="flex w-full min-w-0 items-center gap-2 rounded-lg border border-interactive px-2.5 py-2 text-left text-sm text-emphasis focus-ring hover:bg-interactive-hover"
       >
-        <span className="min-w-0 flex-1 truncate">{current?.name ?? "All projects"}</span>
+        <span className="min-w-0 flex-1 truncate" title={current?.name ?? "All projects"}>
+          {current?.name ?? "All projects"}
+        </span>
         <span className="sr-only">, switch project</span>
         <ChevronsUpDown aria-hidden className="h-3.5 w-3.5 shrink-0 text-muted" />
       </button>
@@ -204,7 +206,9 @@ export function ProjectSwitcher({
                         current === null ? "text-emphasis" : "text-default",
                       )}
                     >
-                      <span className="min-w-0 flex-1 truncate">All projects</span>
+                      <span className="min-w-0 flex-1 truncate" title="All projects">
+                        All projects
+                      </span>
                       {current === null && <Check aria-hidden className="h-3.5 w-3.5 shrink-0 text-muted" />}
                     </button>
                   </li>
@@ -213,7 +217,11 @@ export function ProjectSwitcher({
             {groups.map(({ team, projects: inTeam }) => (
               <li key={team.id} role="presentation">
                 {/* Headings only once there is more than one Team to tell apart. */}
-                {groups.length > 1 && <p className="truncate px-3 pb-1 pt-2 text-xs text-muted">{team.name}</p>}
+                {groups.length > 1 && (
+                  <p className="truncate px-3 pb-1 pt-2 text-xs text-muted" title={team.name}>
+                    {team.name}
+                  </p>
+                )}
                 <ul role="group" aria-label={team.name}>
                   {inTeam.map((p) => {
                     const idx = optionCursor++;
@@ -234,7 +242,9 @@ export function ProjectSwitcher({
                             p.id === current?.id ? "text-emphasis" : "text-default",
                           )}
                         >
-                          <span className="min-w-0 flex-1 truncate">{p.name}</span>
+                          <span className="min-w-0 flex-1 truncate" title={p.name}>
+                            {p.name}
+                          </span>
                           {p.id === current?.id && <Check aria-hidden className="h-3.5 w-3.5 shrink-0 text-muted" />}
                         </button>
                       </li>

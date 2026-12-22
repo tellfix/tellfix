@@ -137,7 +137,9 @@ export function IssuePropertiesCard({
                   className="inline-flex items-center gap-1 rounded-md bg-background px-2 py-1 text-xs text-emphasis"
                 >
                   <Tag aria-hidden className="size-3 shrink-0 text-muted" />
-                  <span className="max-w-32 truncate">{tag.name}</span>
+                  <span className="max-w-32 truncate" title={tag.name}>
+                    {tag.name}
+                  </span>
                   <button
                     type="button"
                     disabled={busy}
@@ -205,7 +207,9 @@ export function IssuePropertiesCard({
                           )}
                         >
                           <Tag aria-hidden className="size-3 shrink-0 text-muted" />
-                          <span className="min-w-0 flex-1 truncate">{tag.name}</span>
+                          <span className="min-w-0 flex-1 truncate" title={tag.name}>
+                            {tag.name}
+                          </span>
                           {active && <Check aria-label="Attached" className="size-3.5 shrink-0 text-emphasis" />}
                         </button>
                       </li>

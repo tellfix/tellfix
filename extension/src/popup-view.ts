@@ -498,9 +498,11 @@ export function drawPopup(
   // Header email
   if (status.account) {
     setText(inst.email, status.account.email);
+    inst.email.title = status.account.email;
     inst.email.hidden = false;
   } else {
     setText(inst.email, "");
+    inst.email.title = "";
     inst.email.hidden = true;
   }
 
@@ -613,7 +615,9 @@ export function drawPopup(
   setAlert(inst, alertText, isNewErrorSeq);
 
   // Persistent status region in footer
-  setText(inst.statusNote, statusText ?? "");
+  const note = statusText ?? "";
+  setText(inst.statusNote, note);
+  inst.statusNote.title = note;
   const hasFooterContent = inst.footerActions.childElementCount > 0 || Boolean(statusText);
   inst.footer.classList.toggle("is-empty", !hasFooterContent);
 

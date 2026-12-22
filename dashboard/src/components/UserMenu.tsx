@@ -66,8 +66,14 @@ export function UserMenu({ compact = false }: { compact?: boolean }) {
           <>
             <Avatar image={user?.image} initial={initial} className="size-8" />
             <span className="min-w-0 flex-1">
-              <span className="block truncate text-sm text-emphasis">{name}</span>
-              {user?.email && user.name && <span className="block truncate text-xs text-muted">{user.email}</span>}
+              <span className="block truncate text-sm text-emphasis" title={name}>
+                {name}
+              </span>
+              {user?.email && user.name && (
+                <span className="block truncate text-xs text-muted" title={user.email}>
+                  {user.email}
+                </span>
+              )}
               {hasVisibleName && <span className="sr-only"> (Account menu)</span>}
             </span>
             <EllipsisVertical aria-hidden className="h-4 w-4 shrink-0 text-muted" />
@@ -80,9 +86,13 @@ export function UserMenu({ compact = false }: { compact?: boolean }) {
         <DropdownMenuLabel className="flex items-center gap-2.5">
           <Avatar image={user?.image} initial={initial} className="size-8" />
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-sm">{name}</span>
+            <span className="block truncate text-sm" title={name}>
+              {name}
+            </span>
             {user?.email && user.name && (
-              <span className="block truncate text-xs font-normal text-muted">{user.email}</span>
+              <span className="block truncate text-xs font-normal text-muted" title={user.email}>
+                {user.email}
+              </span>
             )}
           </span>
         </DropdownMenuLabel>

@@ -183,7 +183,11 @@ export function FeatureComposer({
       }}
     >
       <PanelHeader title="Suggest a feature" onClose={requestClose} />
-      {caption && <p className="-mt-2 mb-3 truncate text-xs text-muted">{caption}</p>}
+      {caption && (
+        <p title={caption} className="-mt-2 mb-3 truncate text-xs text-muted">
+          {caption}
+        </p>
+      )}
       {showConfirm && (
         <DiscardStrip message="Discard this draft?" onKeep={keepEditing} onDiscard={handleConfirmDiscard} />
       )}

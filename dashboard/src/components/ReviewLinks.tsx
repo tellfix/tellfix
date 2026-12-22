@@ -50,7 +50,11 @@ function NewLinkShown({ link, allowedOrigins }: { link: CreatedReviewLink; allow
       />
       {wildcardHint && <p className="text-xs text-muted">Wildcard origins like *.myapp.com cannot be used directly.</p>}
       <div className="flex items-center justify-between gap-3 rounded-lg bg-interactive-hover px-3 py-2">
-        <code className={`truncate text-xs ${url ? "text-default" : "text-muted"}`} aria-label="New review link">
+        <code
+          className={`truncate text-xs ${url ? "text-default" : "text-muted"}`}
+          title={url ?? "Enter a concrete http:// or https:// page URL above to build the link."}
+          aria-label="New review link"
+        >
           {url ?? "Enter a concrete http:// or https:// page URL above to build the link."}
         </code>
         {url && <CopyButton text={url} label="Copy link" />}
@@ -267,8 +271,12 @@ export function ReviewLinks({
               return (
                 <li key={link.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm text-emphasis">{link.name}</span>
-                    <span className="block truncate text-xs text-muted">{reviewLinkDetail(link)}</span>
+                    <span className="block truncate text-sm text-emphasis" title={link.name}>
+                      {link.name}
+                    </span>
+                    <span className="block truncate text-xs text-muted" title={reviewLinkDetail(link)}>
+                      {reviewLinkDetail(link)}
+                    </span>
                   </span>
                   <Badge variant={BADGE_VARIANTS[status]}>{REVIEW_STATUS_LABELS[status]}</Badge>
                   {admin && status !== "revoked" && (

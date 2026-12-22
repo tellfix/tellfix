@@ -377,7 +377,10 @@ export function VoiceNote({
           // mic failure takes the label's place, wrapping rather than being cut
           // off, and so does the wait for the permission prompt: static words
           // in place of a spinner.
-          <span className={`min-w-0 flex-1 text-left text-sm ${err ? "leading-snug" : "truncate"}`}>
+          <span
+            title={err ? undefined : shown === "requesting" ? "Waiting for the microphone…" : prompt}
+            className={`min-w-0 flex-1 text-left text-sm ${err ? "leading-snug" : "truncate"}`}
+          >
             {err ? (
               <span role="alert" aria-live="assertive" className="text-error">
                 {err}

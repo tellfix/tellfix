@@ -271,7 +271,9 @@ export function DestinationsList({
               </span>
               <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
                 <span className="text-sm font-bold text-emphasis">{name}</span>
-                <span className="truncate text-xs text-muted">{summaryText}</span>
+                <span className="truncate text-xs text-muted" title={summaryText}>
+                  {summaryText}
+                </span>
               </div>
             </div>
           );
