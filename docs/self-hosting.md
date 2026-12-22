@@ -1,5 +1,9 @@
 # Self-hosting Tellfix
 
+You can self-host for your team or clients without a Tellfix subscription.
+See [licensing](../LICENSING.md) for the npm versions to use and how to
+offer source to users when you modify the app.
+
 Tellfix runs on the database, file storage and host you already have. Pick
 one of each; the backend reads the choice from its environment at boot and
 refuses to start if a chosen option is missing its settings.
@@ -801,10 +805,12 @@ the destination is saved again. Teamwork counts only a 200 within 5 seconds
 as delivered, retries a failed delivery hourly three times, then drops it,
 and turns off a webhook that drops several; saving the destination again, or
 connecting Teamwork again, resumes it, or makes new ones if they were
-deleted. Tellfix has no scheduler, so an
-event Teamwork dropped is not re-checked later. Changing project, turning
-sync off, removing the destination, deleting the project or disconnecting
-Teamwork deletes the webhooks.
+deleted. Once a day, Tellfix checks projects with status sync and webhooks
+for tasks completed or reopened in the past 48 hours. This catches missed
+events even if one daily run failed. Tellfix checks the task again before
+moving a report and skips reports whose status changed more recently than
+the task. Changing project, turning sync off, removing the destination,
+deleting the project or disconnecting Teamwork deletes the webhooks.
 
 `TEAMWORK_URL` points the backend at another Teamwork (default: sign-in at
 `https://www.teamwork.com`, the API at the site each installation names).
@@ -1141,6 +1147,22 @@ The dashboard sends no analytics unless it is built with `VITE_POSTHOG_KEY`
 (a PostHog project key; `VITE_POSTHOG_HOST` picks the region or your own
 PostHog, EU cloud by default). Tellfix's own key is not committed, so a copy
 you build reports to no one. If you set one, say so in your privacy policy.
+
+## Report history and widget branding
+
+Without billing, the dashboard shows all stored reports. Project admins can
+keep the “Powered by Tellfix” link, hide the footer, or replace it with plain
+text under Settings → Widget branding. Changes take effect on page reload
+with a widget that supports branding.
+
+With billing enabled, the active owners of each team determine its history
+and widget options. The longest history and most flexible branding apply
+independently. Trials use Starter limits. Legacy subscriptions keep access to
+all stored reports. History uses the report creation date, including the
+original date on imports, and counts back calendar months in UTC. A plan
+change can hide or restore reports, guest links and saved branding preferences.
+It never deletes data. Files already downloaded or copied into another service
+remain there.
 
 ## Keeping reports for a set time
 

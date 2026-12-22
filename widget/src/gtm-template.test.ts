@@ -170,6 +170,7 @@ describe("the GTM template's code", () => {
       optIn: false,
       optInLink: true,
       commentsForAgent: true,
+      actions: true,
       sentry: true,
     });
   });

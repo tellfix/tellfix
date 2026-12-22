@@ -40,6 +40,9 @@ import {
   displayPriceCents,
   formatUsd,
   planHighlights,
+  planOption,
+  historyLabel,
+  brandingLabel,
   tierForProjects,
   type PlanOption,
 } from "../lib/plans";
@@ -130,6 +133,7 @@ function ActiveBilling({ subscription }: { subscription: Subscription }) {
 
   const periodLabel = subscription.period === "annual" ? "Annual" : "Monthly";
   const priceLabel = planPriceLabel(subscription.plan, subscription.period);
+  const plan = planOption(subscription.plan);
   const summaryParts = [
     priceLabel,
     subscription.currentPeriodEnd ? `Current period ends ${formatBillingDate(subscription.currentPeriodEnd)}` : null,
@@ -162,6 +166,11 @@ function ActiveBilling({ subscription }: { subscription: Subscription }) {
                 <h2 className="text-lg font-bold tracking-tight text-emphasis">
                   {planDisplayName(subscription.plan)} · {periodLabel}
                 </h2>
+                {plan && (
+                  <p className="mt-1 text-sm text-default">
+                    {historyLabel(plan)} · {brandingLabel(plan)}
+                  </p>
+                )}
                 {isFounding(subscription.plan) && (
                   <p className="mt-1 text-sm text-default">
                     Your launch price and unlimited projects stay locked while this subscription stays active.
