@@ -15,15 +15,7 @@ export const listForProject = serverQuery({
       .query("features")
       .withIndex("by_project", (q) => q.eq("projectId", projectId))
       .collect();
-    return Promise.all(
-      newestFirst(rows).map(async (row) => {
-        const requests = await ctx.db
-          .query("issues")
-          .withIndex("by_feature", (q) => q.eq("featureId", row.id))
-          .collect();
-        return { ...strip(row), requestCount: requests.length };
-      }),
-    );
+    return newestFirst(rows).map(strip);
   },
 });
 

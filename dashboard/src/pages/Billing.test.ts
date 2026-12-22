@@ -112,7 +112,9 @@ describe("Billing page", () => {
     expect(host.textContent).toContain("3 projects1,000 reports a month, then $0.05 each12 months of history");
     expect(host.textContent).toContain("15 projects5,000 reports a month, then $0.04 each24 months of history");
     expect(host.textContent).toContain("50 projects15,000 reports a month, then $0.03 each");
-    expect(host.textContent).toContain("White-label widget (coming soon)");
+    expect(host.textContent).toContain("Remove “Powered by Tellfix”");
+    expect(host.textContent).toContain("Custom widget branding");
+    expect(host.textContent).not.toContain("(coming soon)");
     expect(host.textContent).toContain("MCP server, CLI & agent install");
     const radios = Array.from(host.querySelectorAll('[role="radio"]'));
     expect(radios.map((r) => r.textContent)).toEqual(["Monthly", "Annual (Save 17%)"]);
