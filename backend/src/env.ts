@@ -413,6 +413,7 @@ export const env = {
   // webhook signatures. Workspaces in Intercom's US region only.
   INTERCOM_CLIENT_ID: process.env.INTERCOM_CLIENT_ID ?? "",
   INTERCOM_CLIENT_SECRET: process.env.INTERCOM_CLIENT_SECRET ?? "",
+  INTERCOM_REVIEW_TEAM_ID: (process.env.INTERCOM_REVIEW_TEAM_ID ?? "").trim(),
   // app.intercom.com and api.intercom.io unless set, e.g. to the local fake
   // (`pnpm fake:intercom`, http://localhost:8785), which serves the sign-in
   // page, the token endpoint, the API and the conversation pages from one

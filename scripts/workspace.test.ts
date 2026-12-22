@@ -469,6 +469,8 @@ type WorkflowJob = {
   id: string;
   hasRunsOn: boolean;
   timeoutMinutes: string | undefined;
+  hasMatrix: boolean;
+  failFast: string | undefined;
 };
 
 function parseWorkflowJobs(source: string): WorkflowJob[] {
@@ -476,6 +478,8 @@ function parseWorkflowJobs(source: string): WorkflowJob[] {
   let inJobs = false;
   let jobIndent: number | undefined;
   let propIndent: number | undefined;
+  let inStrategy = false;
+  let strategyIndent: number | undefined;
   let blockIndent: number | undefined;
   let current: WorkflowJob | undefined;
 
@@ -502,9 +506,17 @@ function parseWorkflowJobs(source: string): WorkflowJob[] {
       // A key this parser can't read must fail loudly: skipping it would
       // credit that job's runs-on and timeout to the job before it.
       if (!match) throw new Error(`unrecognised workflow job key: ${trimmed}`);
-      current = { id: match[2] ?? "", hasRunsOn: false, timeoutMinutes: undefined };
+      current = {
+        id: match[2] ?? "",
+        hasRunsOn: false,
+        timeoutMinutes: undefined,
+        hasMatrix: false,
+        failFast: undefined,
+      };
       jobs.push(current);
       propIndent = undefined;
+      inStrategy = false;
+      strategyIndent = undefined;
       continue;
     }
 
@@ -512,10 +524,21 @@ function parseWorkflowJobs(source: string): WorkflowJob[] {
     if (propIndent === undefined) propIndent = indent;
 
     if (indent === propIndent) {
+      inStrategy = /^strategy:\s*(?:#.*)?$/.test(trimmed);
+      strategyIndent = undefined;
       if (/^runs-on:(?:\s|$)/.test(trimmed)) current.hasRunsOn = true;
       const timeout = /^timeout-minutes:\s*(.*)$/.exec(trimmed);
       if (timeout) {
         current.timeoutMinutes = (timeout[1] ?? "").replace(/\s+#.*$/, "").trim();
+      }
+    } else if (inStrategy && indent > propIndent) {
+      if (strategyIndent === undefined) strategyIndent = indent;
+      if (indent === strategyIndent) {
+        if (/^matrix:(?:\s|$)/.test(trimmed)) current.hasMatrix = true;
+        const failFast = /^fail-fast:\s*(.*)$/.exec(trimmed);
+        if (failFast) {
+          current.failFast = (failFast[1] ?? "").replace(/\s+#.*$/, "").trim();
+        }
       }
     }
 
@@ -585,6 +608,32 @@ describe("GitHub Actions", () => {
         ".github/workflows/wordpress.yml: jobs.tag",
         ".github/workflows/wordpress.yml: jobs.verify",
         ".github/workflows/wordpress.yml: jobs.publish",
+      ]),
+    );
+    expect(offences).toEqual([]);
+  });
+
+  it("sets fail-fast: false on every matrix workflow job", () => {
+    const files = execFileSync("git", ["ls-files", ".github/workflows/*.yml", ".github/workflows/*.yaml"], {
+      cwd: fileURLToPath(ROOT),
+      encoding: "utf8",
+    })
+      .split("\n")
+      .filter((file) => file !== "");
+    expect(files.length).toBeGreaterThanOrEqual(3);
+    const checked: string[] = [];
+    const offences = files.flatMap((file) =>
+      parseWorkflowJobs(read(file)).flatMap((job) => {
+        if (!job.hasMatrix) return [];
+        checked.push(`${file}: jobs.${job.id}`);
+        return job.failFast === "false" ? [] : [`${file}: jobs.${job.id} (fail-fast: ${job.failFast ?? "missing"})`];
+      }),
+    );
+    expect(checked).toEqual(
+      expect.arrayContaining([
+        ".github/workflows/ci.yml: jobs.wordpress",
+        ".github/workflows/cli-install.yml: jobs.install",
+        ".github/workflows/wordpress.yml: jobs.verify",
       ]),
     );
     expect(offences).toEqual([]);
@@ -678,9 +727,45 @@ jobs:
     timeout-minutes: 5 # inline comment
 `);
     expect(jobs).toEqual([
-      { id: "step-only-timeout", hasRunsOn: true, timeoutMinutes: undefined },
-      { id: "reusable-caller", hasRunsOn: false, timeoutMinutes: undefined },
-      { id: "valid-job", hasRunsOn: true, timeoutMinutes: "5" },
+      { id: "step-only-timeout", hasRunsOn: true, timeoutMinutes: undefined, hasMatrix: false, failFast: undefined },
+      { id: "reusable-caller", hasRunsOn: false, timeoutMinutes: undefined, hasMatrix: false, failFast: undefined },
+      { id: "valid-job", hasRunsOn: true, timeoutMinutes: "5", hasMatrix: false, failFast: undefined },
+    ]);
+  });
+
+  it("reads strategy matrix and fail-fast settings while ignoring step-level keys", () => {
+    const jobs = parseWorkflowJobs(`
+jobs:
+  matrix-missing-fail-fast:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        php: ["7.4", "8.4"]
+    steps:
+      - run: |
+          fail-fast: false
+  matrix-valid:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        os: [ubuntu-latest]
+      fail-fast: false # keep sibling legs running
+`);
+    expect(jobs).toEqual([
+      {
+        id: "matrix-missing-fail-fast",
+        hasRunsOn: true,
+        timeoutMinutes: undefined,
+        hasMatrix: true,
+        failFast: undefined,
+      },
+      {
+        id: "matrix-valid",
+        hasRunsOn: true,
+        timeoutMinutes: undefined,
+        hasMatrix: true,
+        failFast: "false",
+      },
     ]);
   });
 
@@ -695,8 +780,8 @@ jobs:
     timeout-minutes: 5
 `),
     ).toEqual([
-      { id: "a", hasRunsOn: true, timeoutMinutes: undefined },
-      { id: "b", hasRunsOn: true, timeoutMinutes: "5" },
+      { id: "a", hasRunsOn: true, timeoutMinutes: undefined, hasMatrix: false, failFast: undefined },
+      { id: "b", hasRunsOn: true, timeoutMinutes: "5", hasMatrix: false, failFast: undefined },
     ]);
     expect(() =>
       parseWorkflowJobs(`

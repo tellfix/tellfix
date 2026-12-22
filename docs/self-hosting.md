@@ -428,8 +428,12 @@ To set it up:
    and `conversation.user.replied`.
 4. Copy the **Client ID** and **Client secret** from Basic information into
    `INTERCOM_CLIENT_ID` and `INTERCOM_CLIENT_SECRET` on the backend, and
-   deploy. Other workspaces can install the app once it is listed (or
-   shared) in the Intercom App Store.
+   deploy. While the app is private, set `INTERCOM_REVIEW_TEAM_ID` to your
+   Tellfix test team's ID in the same deployment. Only that team can start
+   or finish a new installation. Existing connections keep working.
+5. Follow [Intercom's review instructions](https://developers.intercom.com/docs/publish-to-the-app-store/review-publish-your-app)
+   for listed and unlisted apps. Once the app is public, remove
+   `INTERCOM_REVIEW_TEAM_ID` to allow other teams to install it.
 
 Status syncs both ways while "Close conversations and resolve reports
 together" is on: resolving or closing a report closes its conversation, as the
