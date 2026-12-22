@@ -28,11 +28,9 @@ const read = (path: string) => readFileSync(new URL(path, ROOT), "utf8");
 const manifest = (dir: string): Manifest => JSON.parse(read(`${dir}/package.json`));
 const deps = (dir: string) => Object.keys(manifest(dir).dependencies ?? {});
 
-/** The packages on npm: the web SDK and the CLI. Everything else stays in the
- *  monorepo: the web package's build bundles core, the framework bindings
- *  (react, vue, svelte, angular), widget and shared into it, and the CLI uses
- *  shared for types only. */
-const PUBLISHED = ["packages/web", "packages/cli"];
+/** Public package manifests. React Native is installed from a local tarball
+ *  until its first release. Automatic publishing has a separate allowlist. */
+const PUBLISHED = ["packages/web", "packages/cli", "mobile/react-native"];
 const PRIVATE = [
   ...[
     "shared",
@@ -58,8 +56,12 @@ const PRIVATE = [
 const FRAMEWORK_APPS = "e2e/frameworks/apps/";
 
 describe("publishing", () => {
-  it("publishes only @tellfix/web and @tellfix/cli, and nothing they can't install", () => {
-    expect(PUBLISHED.map((dir) => manifest(dir).name)).toEqual(["@tellfix/web", "@tellfix/cli"]);
+  it("keeps the npm packages installable without private dependencies", () => {
+    expect(PUBLISHED.map((dir) => manifest(dir).name)).toEqual([
+      "@tellfix/web",
+      "@tellfix/cli",
+      "@tellfix/react-native",
+    ]);
     for (const dir of PUBLISHED) {
       const m = manifest(dir);
       expect(m.private, dir).toBeUndefined();
@@ -83,9 +85,9 @@ describe("publishing", () => {
       .split("\n")
       .filter((file) => file !== "" && file !== "package.json" && !file.includes("node_modules"))
       .map((file) => file.replace(/\/package\.json$/, ""));
-    // The frameworks test's apps (e2e/frameworks/apps) are not packages of
-    // this workspace: npm installs each on its own. They are private too.
-    const apps = all.filter((dir) => dir.startsWith(FRAMEWORK_APPS));
+    // The browser test apps and Expo example install their SDK tarballs
+    // with npm outside the workspace. They are private too.
+    const apps = all.filter((dir) => dir.startsWith(FRAMEWORK_APPS) || dir === "mobile/react-native/example");
     expect(apps.length).toBeGreaterThan(5);
     expect(all.filter((dir) => !apps.includes(dir)).toSorted()).toEqual([...PUBLISHED, ...PRIVATE].toSorted());
     for (const dir of [...PRIVATE, ...apps]) expect(manifest(dir).private, dir).toBe(true);
