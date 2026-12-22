@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from "react";
 import { useParams } from "react-router";
 import { MessageSquare } from "lucide-react";
 import type { SharedComment, SharedIssue } from "@tellfix/shared";
-
 import { Eyebrow } from "../components/Eyebrow";
 import { ReporterCard } from "../components/IssueReporter";
 import { IssueSentry } from "../components/IssueSentry";
@@ -10,12 +9,18 @@ import { IssueTrail } from "../components/IssueTrail";
 import { Lightbox } from "../components/Lightbox";
 import { ReportEnvironment, ReportHeaderMeta, ReportMediaColumn, ReportTranscript } from "../components/ReportContent";
 import { Button } from "../components/ui/button";
+import { LoadError } from "../components/ui/load-error";
 import { Loading } from "../components/ui/loading";
-import { api } from "../lib/api";
+import { api, ApiError } from "../lib/api";
 import { getReportNoteDisplay, issueTitle } from "../lib/issue";
 import { useAppEvents } from "../lib/use-app-events";
 import { usePageTitle } from "../lib/page-title";
 import { cn, timeAgo } from "../lib/utils";
+
+type LoadResult =
+  | { token: string; attempt: number; status: "ready"; issue: SharedIssue }
+  | { token: string; attempt: number; status: "unavailable" }
+  | { token: string; attempt: number; status: "error"; message: string };
 
 function GuestBrand({ projectName }: { projectName?: string }) {
   return (
@@ -83,7 +88,7 @@ function GuestCommentsSection({ token }: { token: string }) {
     return roots.map((root) => ({ root, replies: repliesByParent.get(root.id) ?? [] }));
   }, [comments]);
 
-  async function handleSubmit(e: React.FormEvent) {
+  async function handleSubmit(e: React.SubmitEvent) {
     e.preventDefault();
     const trimmedName = guestName.trim();
     const trimmedBody = body.trim();
@@ -244,12 +249,14 @@ function GuestCommentsSection({ token }: { token: string }) {
  */
 export function SharedReport() {
   const { token } = useParams<{ token: string }>();
-  const [result, setResult] = useState<{ token: string; issue: SharedIssue | null; unavailable: boolean } | null>(null);
+  const [result, setResult] = useState<LoadResult | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [zoomUrl, setZoomUrl] = useState<string | null>(null);
 
-  const current = token && result?.token === token ? result : null;
-  const issue = current?.issue ?? null;
-  const unavailable = !token || (current?.unavailable ?? false);
+  const current = token && result?.token === token && result.attempt === attempt ? result : null;
+  const issue = current?.status === "ready" ? current.issue : null;
+  const unavailable = !token || current?.status === "unavailable";
+  const loadError = current?.status === "error" ? current.message : null;
 
   usePageTitle(issue ? issueTitle(issue) : unavailable ? "Report unavailable" : null);
 
@@ -261,15 +268,32 @@ export function SharedReport() {
     api
       .getSharedIssue(token)
       .then((loaded) => {
-        if (!cancelled) setResult({ token, issue: loaded, unavailable: false });
+        // Something between here and Tellfix can answer 200 with no report in it.
+        if (!loaded?.metadata) throw new Error("No report in the answer");
+        if (!cancelled) setResult({ token, attempt, status: "ready", issue: loaded });
       })
-      .catch(() => {
-        if (!cancelled) setResult({ token, issue: null, unavailable: true });
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        if (err instanceof ApiError && (err.status === 404 || err.status === 410)) {
+          setResult({ token, attempt, status: "unavailable" });
+          return;
+        }
+        const message =
+          err instanceof ApiError && err.status === 429
+            ? "Too many requests. Wait a moment and try again."
+            : "Couldn't load this shared report. Check your connection and try again.";
+        setResult({ token, attempt, status: "error", message });
       });
     return () => {
       cancelled = true;
     };
-  }, [token]);
+  }, [token, attempt]);
+
+  /** The button goes away with the error: focus moves to the page, not nowhere. */
+  const retry = () => {
+    document.querySelector<HTMLElement>("#main-content")?.focus();
+    setAttempt((n) => n + 1);
+  };
 
   if (unavailable) {
     return (
@@ -281,6 +305,18 @@ export function SharedReport() {
           <p className="mt-2 text-sm text-default">
             This share link is invalid, expired, or has been revoked by the team.
           </p>
+        </div>
+      </main>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <main id="main-content" tabIndex={-1} className="min-h-screen bg-background px-4 py-12 sm:px-6 focus-ring-none">
+        <GuestHead />
+        <div className="mx-auto max-w-lg rounded-xl bg-elevated p-6">
+          <GuestBrand />
+          <LoadError variant="section" message={loadError} onRetry={retry} />
         </div>
       </main>
     );

@@ -9,17 +9,33 @@ const getSharedCommentsMock = vi.fn<(token: string) => Promise<SharedComment[]>>
 const createSharedCommentMock =
   vi.fn<(token: string, input: { guestName: string; guestEmail?: string; body: string }) => Promise<SharedComment>>();
 let capturedReplayCredentials: RequestCredentials | undefined;
-let replayShouldThrow = false;
+let replayError: Error | null = null;
 
 vi.mock("@tellfix/replay", () => ({
   SessionReplay: (props: { url: string; credentials?: RequestCredentials }) => {
-    if (replayShouldThrow) throw new Error("Replay crashed");
+    if (replayError) throw replayError;
     capturedReplayCredentials = props.credentials;
     return createElement("div", { "data-testid": "session-replay", "data-url": props.url });
   },
 }));
 
+const { ApiError: MockApiError } = vi.hoisted(() => {
+  class ApiError extends Error {
+    readonly status: number;
+    readonly body: Record<string, unknown>;
+
+    constructor(message: string, status: number, body: Record<string, unknown> = {}) {
+      super(message);
+      this.name = "ApiError";
+      this.status = status;
+      this.body = body;
+    }
+  }
+  return { ApiError };
+});
+
 vi.mock("../lib/api", () => ({
+  ApiError: MockApiError,
   api: {
     getSharedIssue: (token: string) => getSharedIssueMock(token),
     getSharedComments: (token: string) => getSharedCommentsMock(token),
@@ -41,12 +57,11 @@ beforeEach(() => {
   getSharedCommentsMock.mockReset();
   createSharedCommentMock.mockReset();
   capturedReplayCredentials = undefined;
-  replayShouldThrow = false;
+  replayError = null;
 });
 
 afterEach(() => {
   act(() => roots.splice(0).forEach((r) => r.unmount()));
-  replayShouldThrow = false;
   vi.restoreAllMocks();
   document.body.innerHTML = "";
 });
@@ -203,7 +218,7 @@ describe("SharedReport", () => {
   });
 
   it("shows an unavailable state when the share link is invalid, expired, or revoked", async () => {
-    getSharedIssueMock.mockRejectedValue(new Error("HTTP 404"));
+    getSharedIssueMock.mockRejectedValue(new MockApiError("Not found", 404));
 
     const host = renderAt("/share/tfs_revoked");
     await act(async () => {
@@ -214,20 +229,174 @@ describe("SharedReport", () => {
     expect(host.textContent).toContain("invalid, expired, or has been revoked");
   });
 
-  it("keeps the page out of search engines and the token out of the Referer", async () => {
-    getSharedIssueMock.mockRejectedValue(new Error("HTTP 404"));
+  it("recovers from HTTP 429 rate limits when the guest retries", async () => {
+    getSharedIssueMock.mockRejectedValueOnce(new MockApiError("Too many requests", 429)).mockResolvedValueOnce({
+      id: "iss_429",
+      projectName: "Acme Web",
+      createdAt: "2026-12-15T10:42:00Z",
+      status: "open",
+      priority: "medium",
+      kind: "bug",
+      allowGuestComments: false,
+      text: "Checkout button freezes after applying promo code",
+      metadata: {
+        url: "https://app.acme.com/checkout",
+        title: "Checkout",
+        viewport: { width: 1440, height: 900 },
+        devicePixelRatio: 2,
+        userAgent: "Mozilla/5.0",
+        language: "en-US",
+        timezone: "UTC",
+        consoleErrors: [],
+      },
+    });
 
-    renderAt("/share/tfs_any");
+    const host = renderAt("/share/tfs_rate_limited");
     await act(async () => {
       await Promise.resolve();
     });
 
-    expect(document.head.querySelector('meta[name="robots"]')?.getAttribute("content")).toBe("noindex, nofollow");
-    expect(document.head.querySelector('meta[name="referrer"]')?.getAttribute("content")).toBe("no-referrer");
+    expect(host.textContent).toContain("Too many requests. Wait a moment and try again.");
+    expect(host.textContent).not.toContain("Report unavailable");
+
+    const retry = [...host.querySelectorAll("button")].find((btn) => btn.textContent?.includes("Try again"));
+    expect(retry).toBeDefined();
+    await act(async () => {
+      retry?.click();
+      await Promise.resolve();
+    });
+
+    expect(getSharedIssueMock).toHaveBeenCalledTimes(2);
+    expect(host.textContent).toContain("Checkout button freezes after applying promo code");
   });
 
-  it("renders a multiline note in full inside the Note figure with whitespace-pre-wrap", async () => {
-    const note = "Line one: tapped Pay Now.\nLine two: spinner never stopped.";
+  it("recovers from offline network errors when the guest retries", async () => {
+    getSharedIssueMock.mockRejectedValueOnce(new TypeError("Failed to fetch")).mockResolvedValueOnce({
+      id: "iss_offline",
+      projectName: "Acme Web",
+      createdAt: "2026-12-15T10:42:00Z",
+      status: "open",
+      priority: "medium",
+      kind: "bug",
+      allowGuestComments: false,
+      text: "Checkout recovered after reconnect",
+      metadata: {
+        url: "https://app.acme.com/checkout",
+        title: "Checkout",
+        viewport: { width: 1440, height: 900 },
+        devicePixelRatio: 2,
+        userAgent: "Mozilla/5.0",
+        language: "en-US",
+        timezone: "UTC",
+        consoleErrors: [],
+      },
+    });
+
+    const host = renderAt("/share/tfs_offline");
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(host.textContent).toContain("Couldn't load this shared report. Check your connection and try again.");
+    expect(host.textContent).not.toContain("Report unavailable");
+
+    const retry = [...host.querySelectorAll("button")].find((btn) => btn.textContent?.includes("Try again"));
+    expect(retry).toBeDefined();
+    await act(async () => {
+      retry?.click();
+      await Promise.resolve();
+    });
+
+    expect(getSharedIssueMock).toHaveBeenCalledTimes(2);
+    expect(host.textContent).toContain("Checkout recovered after reconnect");
+  });
+
+  it("isolates SessionReplay render crashes to the replay figure and recovers on retry", async () => {
+    const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      replayError = new Error("Malformed replay payload");
+      getSharedIssueMock.mockResolvedValue({
+        id: "iss_crash",
+        projectName: "Acme Web",
+        createdAt: "2026-12-15T10:42:00Z",
+        status: "open",
+        priority: "high",
+        kind: "bug",
+        allowGuestComments: false,
+        text: "Checkout button freezes after applying promo code",
+        session: { key: "session", url: "http://localhost:8787/api/shared/tfs_crash/files/session" },
+        screenshot: { key: "screenshot", url: "http://localhost:8787/api/shared/tfs_crash/files/screenshot" },
+        audio: {
+          key: "audio",
+          url: "http://localhost:8787/api/shared/tfs_crash/files/audio",
+          mime: "audio/webm",
+          transcript: "Voice note stays readable.",
+          transcriptStatus: "done",
+        },
+        metadata: {
+          url: "https://app.acme.com/checkout",
+          title: "Checkout",
+          viewport: { width: 1440, height: 900 },
+          devicePixelRatio: 2,
+          userAgent: "Mozilla/5.0",
+          language: "en-US",
+          timezone: "UTC",
+          consoleErrors: ["TypeError: boom"],
+        },
+      });
+
+      const host = renderAt("/share/tfs_crash");
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      expect(host.textContent).toContain("Session replay failed: Malformed replay payload");
+      expect(host.querySelector('img[alt="Last frame"]')).not.toBeNull();
+      expect(host.textContent).toContain("Voice note stays readable.");
+      expect(host.textContent).toContain("TypeError: boom");
+
+      replayError = null;
+      const retry = [...host.querySelectorAll("button")].find((btn) => btn.textContent?.includes("Try again"));
+      expect(retry).toBeDefined();
+      act(() => {
+        retry?.click();
+      });
+
+      expect(host.querySelector('[data-testid="session-replay"]')).not.toBeNull();
+      expect(host.textContent).not.toContain("Session replay failed");
+    } finally {
+      consoleErrorSpy.mockRestore();
+    }
+  });
+
+  it("treats an answer without a report as one that didn't load", async () => {
+    for (const body of [null, {}]) {
+      getSharedIssueMock.mockResolvedValueOnce(body as unknown as SharedIssue);
+      const host = renderAt(`/share/tfs_odd_${String(body)}`);
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(host.textContent).toContain("Couldn't load this shared report.");
+    }
+  });
+
+  it("keeps focus on the page when the retry button goes away", async () => {
+    getSharedIssueMock.mockRejectedValue(new TypeError("Failed to fetch"));
+    const host = renderAt("/share/tfs_focus");
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const retry = [...host.querySelectorAll("button")].find((btn) => btn.textContent?.includes("Try again"))!;
+    retry.focus();
+    await act(async () => {
+      retry.click();
+      await Promise.resolve();
+    });
+    expect(document.activeElement?.id).toBe("main-content");
+  });
+
+  it("shows short multiline notes in the Note figure with preserved line breaks", async () => {
+    const multilineNote = "Applied promo code SAVE20 on checkout.\nPay button stayed unresponsive for 15 seconds.";
     getSharedIssueMock.mockResolvedValue({
       id: "iss_multiline",
       projectName: "Acme Web",
@@ -236,7 +405,7 @@ describe("SharedReport", () => {
       priority: "medium",
       kind: "bug",
       allowGuestComments: false,
-      text: note,
+      text: multilineNote,
       metadata: {
         url: "https://app.acme.com/checkout",
         title: "Checkout",
@@ -254,56 +423,28 @@ describe("SharedReport", () => {
       await Promise.resolve();
     });
 
-    expect(host.querySelector("h1")?.className).toContain("line-clamp-2");
-    const noteFigure = [...host.querySelectorAll("figure")].find((f) => f.textContent?.includes("Note"));
-    const paragraph = noteFigure?.querySelector("p");
-    expect(paragraph?.textContent).toBe(note);
-    expect(paragraph?.className).toContain("whitespace-pre-wrap");
+    const heading = host.querySelector("h1");
+    expect(heading?.className).toContain("line-clamp-2");
+
+    const noteFigure = [...host.querySelectorAll("figure")].find(
+      (fig) => fig.querySelector("h2")?.textContent === "Note",
+    );
+    expect(noteFigure).toBeDefined();
+    const noteParagraph = noteFigure?.querySelector("p");
+    expect(noteParagraph?.className).toContain("whitespace-pre-wrap");
+    expect(noteParagraph?.textContent).toBe(multilineNote);
   });
 
-  it("isolates SessionReplay render crashes inside an ErrorBoundary and recovers on retry", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => {});
-    replayShouldThrow = true;
-    getSharedIssueMock.mockResolvedValue({
-      id: "iss_replay_err",
-      projectName: "Acme Web",
-      createdAt: "2026-12-15T10:42:00Z",
-      status: "open",
-      priority: "high",
-      kind: "bug",
-      allowGuestComments: false,
-      text: "Guest report stays usable",
-      session: { key: "session", url: "http://localhost:8787/api/shared/tfs_err/files/session" },
-      metadata: {
-        url: "https://app.acme.com/checkout",
-        title: "Checkout",
-        viewport: { width: 1440, height: 900 },
-        devicePixelRatio: 2,
-        userAgent: "Mozilla/5.0",
-        language: "en-US",
-        timezone: "UTC",
-        consoleErrors: [],
-      },
-    });
+  it("keeps the page out of search engines and the token out of the Referer", async () => {
+    getSharedIssueMock.mockRejectedValue(new MockApiError("Not found", 404));
 
-    const host = renderAt("/share/tfs_err");
+    renderAt("/share/tfs_any");
     await act(async () => {
       await Promise.resolve();
     });
 
-    expect(host.textContent).toContain("Guest report stays usable");
-    const alert = host.querySelector('[role="alert"]');
-    expect(alert?.textContent).toContain("Session replay failed: Replay crashed");
-
-    replayShouldThrow = false;
-    const retry = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Try again");
-    await act(async () => {
-      retry?.click();
-    });
-
-    expect(host.querySelector('[role="alert"]')).toBeNull();
-    expect(host.querySelector('[data-testid="session-replay"]')).not.toBeNull();
-    expect(capturedReplayCredentials).toBe("omit");
+    expect(document.head.querySelector('meta[name="robots"]')?.getAttribute("content")).toBe("noindex, nofollow");
+    expect(document.head.querySelector('meta[name="referrer"]')?.getAttribute("content")).toBe("no-referrer");
   });
 });
 
