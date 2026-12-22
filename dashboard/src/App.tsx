@@ -6,8 +6,7 @@ import { ProjectLayout } from "./components/ProjectLayout";
 import { GuestOnly, PageLoading, ProtectedRoute } from "./components/ProtectedRoute";
 import { RequireModule } from "./components/RequireModule";
 import {
-  defaultIssueKind,
-  defaultIssueStatuses,
+  firstIssuesPage,
   prefetchBootIssue,
   prefetchInvites,
   prefetchIssuesPage,
@@ -213,11 +212,7 @@ export const appRoutes: RouteObject[] = [
                     loader: ({ params, request }) => {
                       if (params.projectId && params.projectId !== ALL_PROJECTS) {
                         const parsed = parseReportsParams(new URL(request.url).searchParams);
-                        prefetchIssuesPage(params.projectId, {
-                          kind: defaultIssueKind(),
-                          status: defaultIssueStatuses(parsed.tab),
-                          q: parsed.q.trim() || undefined,
-                        });
+                        prefetchIssuesPage(params.projectId, firstIssuesPage(parsed));
                       }
                       return null;
                     },
