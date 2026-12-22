@@ -87,16 +87,18 @@ test("an agency's client reports through a review link, until it is revoked", as
   await test.step("revoke it", async () => {
     await page.goto(`/projects/${projectId}/settings?tab=install`);
     await ada.say("revokes the link once the review is over");
-    page.once("dialog", (dialog) => void dialog.accept());
     await section.getByRole("button", { name: "Revoke Dana at Client Co" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Revoke link" }).click();
     await expect(section.getByText("Revoked", { exact: true })).toBeVisible();
     expect(await access(token)).toMatchObject({ show: true, review: "invalid" });
   });
 
   await test.step("show the widget only to review-link visitors", async () => {
     await ada.say("shows the widget only to visitors with a review link");
-    page.once("dialog", (dialog) => void dialog.accept());
-    await section.getByLabel("Show the widget only to visitors with a review link").check();
+    const linkOnly = section.getByLabel("Show the widget only to visitors with a review link");
+    await linkOnly.click();
+    await page.getByRole("dialog").getByRole("button", { name: "Enable link-only mode" }).click();
+    await expect(linkOnly).toBeChecked();
     await expect(section.getByText(/No active review links exist/)).toBeVisible();
     await expect.poll(async () => (await access()).show).toBe(false);
     await section.screenshot({ path: testInfo.outputPath("review-links-settings-revoked.png") });

@@ -1,12 +1,15 @@
-import { AlertCircle, CheckCircle2, Radio, RefreshCw, Send } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { AlertCircle, CheckCircle2, Radio, RefreshCw, Send, ShieldCheck } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import type { Issue, Project, ProjectInstallStatus } from "@tellfix/shared";
 
 import { api, isAuthRedirect } from "../lib/api";
 import { canAdmin } from "../lib/team";
 import { timeAgo } from "../lib/utils";
+import { useConfirm } from "./confirm-context";
 import { Button } from "./ui/button";
+import { useLiveAnnouncer } from "./ui/live-announcer-context";
+import { StatusBanner } from "./ui/status-banner";
 
 const POLL_INTERVAL_MS = 5000;
 
@@ -37,13 +40,15 @@ function ProjectInstallPanel({
   showSettingsLink = false,
   pollIntervalMs = POLL_INTERVAL_MS,
 }: VerifyInstallPanelProps) {
+  const confirm = useConfirm();
   const [status, setStatus] = useState<ProjectInstallStatus | null>(null);
   const [checking, setChecking] = useState(false);
-  const [addingOrigin, setAddingOrigin] = useState(false);
   const [creatingSample, setCreatingSample] = useState(false);
   const [sampleReport, setSampleReport] = useState<Issue | null>(null);
   const [sampleError, setSampleError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const { announce } = useLiveAnnouncer();
+  const waitedRef = useRef(false);
 
   const admin = canAdmin(project.team.role);
 
@@ -110,25 +115,39 @@ function ProjectInstallPanel({
   const blockedOrigin = blocked?.origin ?? null;
   const nowAllowed =
     blockedOrigin !== null && (project.allowedOrigins.length === 0 || listed(project.allowedOrigins, blockedOrigin));
+  const waiting = status !== null && !lastOk;
+  const verified = lastOk !== null;
+  const verifiedOrigin = lastOk?.origin ?? null;
 
-  async function handleAddOrigin() {
-    if (!blockedOrigin || addingOrigin) return;
+  // Said once, when the wait ends: not on a page opened after the install
+  // worked, nor again when a second site of the project loads the widget.
+  useEffect(() => {
+    if (waiting) waitedRef.current = true;
+    if (!verified || !waitedRef.current) return;
+    waitedRef.current = false;
+    announce(verifiedOrigin ? `Verified on ${verifiedOrigin}.` : "Install verified.", "polite");
+  }, [waiting, verified, verifiedOrigin, announce]);
+
+  function handleAddOrigin() {
+    if (!blockedOrigin) return;
     // Anyone with the project key can send any Origin from a script, so the
     // address shown is a claim, not proof: the admin says it is theirs.
-    if (!window.confirm(`Let ${blockedOrigin} send reports to ${project.name}? Only add a site you run.`)) return;
-    setAddingOrigin(true);
-    setError(null);
-    try {
-      const updated = await api.updateProject(project.id, {
-        allowedOrigins: [...project.allowedOrigins, blockedOrigin],
-      });
-      onProjectChange?.(updated);
-      await load(false);
-    } catch (e) {
-      if (!isAuthRedirect(e)) setError((e as Error).message);
-    } finally {
-      setAddingOrigin(false);
-    }
+    void confirm({
+      title: `Allow ${blockedOrigin}?`,
+      description: `Let ${blockedOrigin} send reports to ${project.name}. Only add a site you run.`,
+      confirmLabel: "Add origin",
+      busyLabel: "Adding…",
+      tone: "neutral",
+      icon: <ShieldCheck className="size-4" />,
+      onConfirm: async () => {
+        setError(null);
+        const updated = await api.updateProject(project.id, {
+          allowedOrigins: [...project.allowedOrigins, blockedOrigin],
+        });
+        onProjectChange?.(updated);
+        await load(false);
+      },
+    });
   }
 
   return (
@@ -152,13 +171,13 @@ function ProjectInstallPanel({
         )}
 
         {!error && status && !lastOk && !blocked && (
-          <div className="flex items-start gap-2 text-muted">
+          <StatusBanner variant="status" as="div" className="flex items-start gap-2 text-muted">
             <Radio aria-hidden className="mt-0.5 h-4 w-4 shrink-0 text-default" />
             <p>
               Waiting for the widget to load. Open your app in a browser tab (including localhost or staging) and
               Tellfix will confirm the connection automatically.
             </p>
-          </div>
+          </StatusBanner>
         )}
 
         {!error && lastOk && (
@@ -173,10 +192,10 @@ function ProjectInstallPanel({
         )}
 
         {!error && blocked && nowAllowed && blockedOrigin && (
-          <div className="flex items-center gap-2 text-default">
+          <StatusBanner variant="status" as="div" className="flex items-center gap-2">
             <CheckCircle2 aria-hidden className="h-4 w-4 shrink-0 text-emphasis" />
             <span>Added {blockedOrigin}. Reload your app to confirm the connection.</span>
-          </div>
+          </StatusBanner>
         )}
 
         {!error && blocked && !nowAllowed && (
@@ -190,8 +209,8 @@ function ProjectInstallPanel({
               </span>
             </div>
             {admin && blockedOrigin && (
-              <Button type="button" size="sm" onClick={() => void handleAddOrigin()} disabled={addingOrigin}>
-                {addingOrigin ? "Adding..." : "Add origin"}
+              <Button type="button" size="sm" onClick={handleAddOrigin}>
+                Add origin
               </Button>
             )}
           </div>
@@ -224,7 +243,11 @@ function ProjectInstallPanel({
             {creatingSample ? "Creating sample report..." : "Create sample report"}
           </Button>
           {sampleReport && (
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-default">
+            <StatusBanner
+              variant="status"
+              as="div"
+              className="flex flex-wrap items-center justify-between gap-2 text-xs"
+            >
               <span className="flex items-center gap-1.5">
                 <CheckCircle2 aria-hidden className="h-3.5 w-3.5 shrink-0 text-emphasis" />
                 <span>Sample report created.</span>
@@ -235,7 +258,7 @@ function ProjectInstallPanel({
               >
                 View sample report
               </Link>
-            </div>
+            </StatusBanner>
           )}
 
           {sampleError && (
