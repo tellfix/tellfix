@@ -21,6 +21,7 @@ import {
 } from "drizzle-orm";
 
 import type { DB } from "../db/connect.ts";
+import { transcriptTitleFrom } from "../lib/serialize.ts";
 import {
   accounts,
   apiTokens,
@@ -119,7 +120,11 @@ function issuesWhere(
     kind ? eq(issues.kind, kind) : undefined,
     forAgent ? sql`${issues.metadata} @> '{"forAgent":true}'::jsonb` : undefined,
     duplicateOf !== undefined ? eq(issues.duplicateOf, duplicateOf) : undefined,
-    featureId !== undefined ? eq(issues.featureId, featureId) : undefined,
+    featureId !== undefined
+      ? featureId === null
+        ? isNull(issues.featureId)
+        : eq(issues.featureId, featureId)
+      : undefined,
     assigneeId !== undefined
       ? assigneeId === null
         ? isNull(issues.assigneeId)
@@ -665,6 +670,9 @@ export function createPostgresStore(db: DB): FullStore {
             importance: issues.importance,
             featureId: issues.featureId,
             text: issues.text,
+            transcriptTitleRaw: sql<
+              string | null
+            >`case when nullif(btrim(${issues.text}, ' ' || chr(9) || chr(10) || chr(13)), '') is null then left(coalesce(nullif(btrim(${issues.audioTranscript}, ' ' || chr(9) || chr(10) || chr(13)), ''), nullif(btrim(${issues.videoTranscript}, ' ' || chr(9) || chr(10) || chr(13)), '')), 300) else null end`,
             screenshotKey: issues.screenshotKey,
             cropKey: issues.cropKey,
             videoKey: issues.videoKey,
@@ -702,6 +710,7 @@ export function createPostgresStore(db: DB): FullStore {
             importance: r.importance,
             featureId: r.featureId,
             text: r.text,
+            transcriptTitle: transcriptTitleFrom(r.text, r.transcriptTitleRaw, null),
             screenshotKey: r.screenshotKey,
             cropKey: r.cropKey,
             videoKey: r.videoKey,
