@@ -6,7 +6,8 @@ import { defaultCaptureLoader, preloadCapture, type CaptureLoader } from "./load
 import { captureErrors, captureSlowInteractions, type ErrorLog, type SlowInteractionLog } from "./metadata.ts";
 import { captureTrail, type Trail, type TrailOptions } from "./trail.ts";
 import type { PrivacyOptions } from "./privacy.ts";
-import type { RecordingOptions } from "./session.ts";
+import { startReplayBuffer, type ReplayBuffer, type ReplayBufferOptions } from "./replay-buffer.ts";
+import { canSessionRecord, type RecordingOptions } from "./session.ts";
 import { readSentry, sendSentryFeedback, type SentrySource } from "./sentry.ts";
 import { SHOW_WIDGET, type SubmitResult, type Transport } from "./transport.ts";
 
@@ -56,6 +57,12 @@ export interface TellfixOptions {
   /** Session recordings: whether to record narration over the mic (default
    *  yes), and extra rrweb options. */
   recording?: RecordingOptions;
+  /** Let the user attach what just happened: keep the last moments of the
+   *  page in memory, masked like a recording, from `startReplay()` on (our
+   *  widget calls it, for visitors who can see it). `true` keeps 60 seconds;
+   *  `{ windowMs, checkoutMs }` sets it, up to 120. Default false: nothing is
+   *  kept, and rrweb still waits for the first recording. */
+  replayBuffer?: boolean | ReplayBufferOptions;
   /** Screenshot tuning: pixel density, asset timeout, size budget. */
   screenshot?: ScreenshotOptions;
   /** How rrweb and modern-screenshot are loaded. Default `import()`, which a
@@ -82,6 +89,17 @@ export interface Tellfix {
   getIdentity?(): Identity | undefined;
   /** Subscribe to changes made via `identify()`. */
   subscribeIdentity?(listener: () => void): () => void;
+  /** Start keeping the page's last moments, until the function it returns is
+   *  called (which forgets them). Several callers share one buffer, which
+   *  stops with the last of them. Does nothing without `replayBuffer`. A UI
+   *  calls it once the visitor may report, so nobody else is recorded. */
+  startReplay?(): () => void;
+  /** Whether there is something for `draft.attachReplay()` to attach. */
+  hasReplay?(): boolean;
+  /** The most a replay covers, in milliseconds, while the buffer runs. */
+  replayWindowMs?(): number | undefined;
+  /** Subscribe to changes in `hasReplay()`. */
+  subscribeReplay?(listener: () => void): () => void;
   /** Replaces the details sent with every report from now on. */
   setFields(fields: ReportField[]): void;
   /** Where Sentry ids come from from now on: your Sentry namespace, ids
@@ -123,6 +141,7 @@ export function createTellfix({
   sentry = true,
   sentryFeedback = false,
   recording,
+  replayBuffer: replayBufferOption = false,
   screenshot,
   loader = defaultCaptureLoader,
   beforeSend,
@@ -135,12 +154,23 @@ export function createTellfix({
   const errors = consoleErrors === true ? captureErrors() : consoleErrors || null;
   const trail = startTrail(trailOption, consoleErrors !== false, privacy);
   const slow = slowInteractions === true ? captureSlowInteractions() : slowInteractions || null;
+  let replayBuffer: ReplayBuffer | null = null;
+  let replayUsers = 0;
+  const replayListeners = new Set<() => void>();
   const drafts = new Set<Draft>();
   let destroyed = false;
+  const stopReplay = () => {
+    const buffer = replayBuffer;
+    // gone first: stopping tells the listeners, who ask `hasReplay()`
+    replayBuffer = null;
+    buffer?.stop();
+  };
 
   return {
     identify(next) {
       if (destroyed) return;
+      // What was on one user's screen is not the next one's to send.
+      if (who && !sameUser(who, next)) replayBuffer?.clear();
       who = next ?? undefined;
       for (const listener of identityListeners) listener();
     },
@@ -151,6 +181,40 @@ export function createTellfix({
       identityListeners.add(listener);
       return () => {
         identityListeners.delete(listener);
+      };
+    },
+    startReplay() {
+      if (destroyed || !replayBufferOption || !canSessionRecord()) return () => {};
+      replayUsers += 1;
+      if (!replayBuffer) {
+        replayBuffer = startReplayBuffer({
+          ...(typeof replayBufferOption === "object" && replayBufferOption),
+          privacy,
+          rrweb: recording?.rrweb,
+          loader,
+        });
+        replayBuffer.subscribe(() => {
+          for (const listener of replayListeners) listener();
+        });
+      }
+      let using = true;
+      return () => {
+        if (!using) return;
+        using = false;
+        replayUsers -= 1;
+        if (replayUsers === 0) stopReplay();
+      };
+    },
+    hasReplay() {
+      return replayBuffer?.hasEvents() ?? false;
+    },
+    replayWindowMs() {
+      return replayBuffer?.windowMs;
+    },
+    subscribeReplay(listener) {
+      replayListeners.add(listener);
+      return () => {
+        replayListeners.delete(listener);
       };
     },
     setFields(next) {
@@ -176,6 +240,7 @@ export function createTellfix({
           privacy,
           screenshot,
           recording,
+          replayBuffer: () => replayBuffer,
           loader,
           beforeSend,
           onSubmitted,
@@ -219,8 +284,16 @@ export function createTellfix({
       errors?.stop();
       trail?.stop();
       slow?.stop();
+      stopReplay();
     },
   };
+}
+
+/** Whether two identities are one person: by id, else by email, else by name.
+ *  With nothing to compare them by they are not. */
+function sameUser(a: Identity, b: Identity | null | undefined): boolean {
+  for (const key of ["id", "email", "name"] as const) if (a[key] && b?.[key]) return a[key] === b[key];
+  return false;
 }
 
 /** The trail `option` asks for. With the console turned off (`consoleErrors:
