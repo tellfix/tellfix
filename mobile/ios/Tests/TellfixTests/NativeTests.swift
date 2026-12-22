@@ -29,6 +29,14 @@
       #expect(marked != blank)
     }
 
+    @Test func stopEndsTheClient() {
+      Tellfix.start(projectKey: "pk_stop", options: .init(trigger: .manual))
+      #expect(Tellfix.isEnabled)
+      Tellfix.stop()
+      #expect(!Tellfix.isEnabled)
+      Tellfix.stop()
+    }
+
     @Test func metadataAndDrop() async throws {
       let client = Client(
         projectKey: "pk_native",
