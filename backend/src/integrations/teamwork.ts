@@ -23,6 +23,7 @@ import {
 } from "../store/credentials.ts";
 import type { ConnectionRecord, DestinationRecord, IntegrationStore, Store } from "../store/types.ts";
 import { newWebhookKey, staleWebhookKey } from "./asana.ts";
+import type { ReviewableSettings } from "./review.ts";
 import { unreadableDestination, type PreparedDestination } from "./tokens.ts";
 import { webhookKeyHash, webhookKeyMatches } from "./wrike.ts";
 
@@ -51,7 +52,7 @@ export { newWebhookKey, staleWebhookKey, webhookKeyHash, webhookKeyMatches };
 // from Teamwork, by the id it was filed with, before a report changes.
 
 /** A Teamwork Developer Portal app of your own. */
-export interface TeamworkSettings {
+export interface TeamworkSettings extends ReviewableSettings {
   clientId: string;
   clientSecret: string;
   /** Seals stored tokens and makes webhook tokens: INTEGRATIONS_ENCRYPTION_KEY. */
@@ -66,7 +67,7 @@ type TokenStore = Pick<IntegrationStore, "setConnectionStatus">;
 
 /** Where Teamwork sends the browser back after someone approves the app:
  *  the app's redirect URL has to be this. */
-export function teamworkRedirectUri(publicUrl: string): string {
+function teamworkRedirectUri(publicUrl: string): string {
   return `${publicUrl}/api/integrations/teamwork/callback`;
 }
 
@@ -164,7 +165,7 @@ export function teamworkWebhookToken(
 }
 
 /** Where one destination's webhooks send events. */
-export function teamworkWebhookUrl(publicUrl: string, connectionId: string, projectId: string, key: string): string {
+function teamworkWebhookUrl(publicUrl: string, connectionId: string, projectId: string, key: string): string {
   return `${publicUrl}/webhooks/teamwork/${encodeURIComponent(connectionId)}/${encodeURIComponent(projectId)}/${encodeURIComponent(key)}`;
 }
 
@@ -192,7 +193,7 @@ export async function markRejected(
 }
 
 /** As other tools', with the grant it used: adding the webhooks needs it next. */
-export type PreparedTeamworkDestination =
+type PreparedTeamworkDestination =
   | { ok: true; config: TeamworkDestinationConfig; grant: TeamworkGrant }
   | Extract<PreparedDestination<TeamworkDestinationConfig>, { ok: false }>;
 

@@ -7,10 +7,9 @@ import { createApp } from "../src/create-app.ts";
 import { fromEnv } from "../src/from-env.ts";
 import { deliverIssue } from "../src/integrations/dispatch.ts";
 import { openStoredTokens, type OAuthTokenSet } from "../src/integrations/oauth-tokens.ts";
-import { pushStatus } from "../src/integrations/status-sync.ts";
+import { pushStatusEverywhere } from "../src/integrations/syncs.ts";
 import { trelloAccess, trelloPkce } from "../src/integrations/trello.ts";
 import { pollTrelloPrivacy } from "../src/integrations/trello-privacy.ts";
-import { trelloSync } from "../src/integrations/trello-sync.ts";
 import { verify } from "../src/lib/signed.ts";
 import { getStore } from "../src/store/index.ts";
 import { testEnv } from "./env.ts";
@@ -538,23 +537,52 @@ describe("delivering to Trello", () => {
     expect(tr.refreshes()).toHaveLength(1);
   });
 
-  it("marks a connection whose token is revoked, and stops calling until it is reconnected", async () => {
+  it.each([false, true])(
+    "stops calling after a revoked token until reconnected (refresh first: %s)",
+    async (refresh) => {
+      const tr = fakeTrello({ rejectAll: true });
+      const { me, project } = await setup();
+      const conn = await makeTrelloConnection(me.id, refresh ? { expiresAt: 0 } : {});
+      await makeTrelloDestination(project.id, conn);
+
+      const [failed] = await deliverIssue(testDeps, (await makeIssue(project.id, { screenshotKey: null })).id);
+      expect(failed).toMatchObject({
+        status: "failed",
+        error: "Trello rejected the token. Connect Trello again in Settings.",
+      });
+      expect((await getStore().integrations.getConnection(conn.id))?.status).toBe("needs_reauth");
+
+      expect(tr.refreshes()).toHaveLength(refresh ? 1 : 0);
+      const callsBefore = tr.calls.length;
+      const [skipped] = await deliverIssue(testDeps, (await makeIssue(project.id, { screenshotKey: null })).id);
+      expect(skipped?.status).toBe("failed");
+      expect(tr.calls).toHaveLength(callsBefore);
+    },
+  );
+
+  it("leaves a reconnect active when the refreshed token's rejection arrives late", async () => {
     const tr = fakeTrello({ rejectAll: true });
     const { me, project } = await setup();
-    const conn = await makeTrelloConnection(me.id);
+    const conn = await makeTrelloConnection(me.id, { expiresAt: 0 });
     await makeTrelloDestination(project.id, conn);
+    const issue = await makeIssue(project.id, { screenshotKey: null });
+    // Reconnect after Trello received the card request, before dispatch sees its 401.
+    const send = globalThis.fetch;
+    vi.stubGlobal("fetch", async (...args: Parameters<typeof fetch>) => {
+      const response = await send(...args);
+      if (response.status === 401) await makeTrelloConnection(me.id, { accessToken: "reconnected" });
+      return response;
+    });
 
-    const [failed] = await deliverIssue(testDeps, (await makeIssue(project.id, { screenshotKey: null })).id);
-    expect(failed).toMatchObject({
+    const [delivery] = await deliverIssue(testDeps, issue.id);
+    expect(delivery).toMatchObject({
       status: "failed",
       error: "Trello rejected the token. Connect Trello again in Settings.",
     });
-    expect((await getStore().integrations.getConnection(conn.id))?.status).toBe("needs_reauth");
-
-    const callsBefore = tr.calls.length;
-    const [skipped] = await deliverIssue(testDeps, (await makeIssue(project.id, { screenshotKey: null })).id);
-    expect(skipped?.status).toBe("failed");
-    expect(tr.calls).toHaveLength(callsBefore);
+    expect(tr.refreshes()).toHaveLength(1);
+    const after = (await getStore().integrations.getConnection(conn.id))!;
+    expect(after.status).toBe("active");
+    expect(await openStoredTokens(KEY, after)).toMatchObject({ accessToken: "reconnected" });
   });
 
   it("marks a connection whose refresh token is refused", async () => {
@@ -612,8 +640,8 @@ function triage(issueId: string, cookie: string, body: unknown) {
   });
 }
 
-const pushToTrello = (before: IssueStatus, issue: Parameters<typeof pushStatus>[3]) =>
-  pushStatus(testDeps, trelloSync, before, issue);
+const pushToTrello = (before: IssueStatus, issue: Parameters<typeof pushStatusEverywhere>[2]) =>
+  pushStatusEverywhere(testDeps, before, issue);
 
 describe("Tellfix to Trello", () => {
   it("moves the card to the done list when the report is resolved, and back when it is reopened", async () => {

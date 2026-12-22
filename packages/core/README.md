@@ -68,10 +68,11 @@ Sentry.
 
 A draft is one report, sent once: `submit()` rejects while a recording is
 running or stopping, while an earlier `submit()` is still in flight, and after
-one has succeeded, until `cancel()` starts the next report. A `cancel()` that
-lands before the transport is reached means nothing is sent. A failed submit
-leaves the draft as it was, to try again. After `destroy()`, `draft()` throws
-and the instance's other methods do nothing.
+one has succeeded, until `cancel()` starts the next report. Cancelling before
+the upload starts sends nothing. During an upload, `tellfixTransport()` aborts
+the request and stops retries. It can't undo a report the server already
+received. A failed submit leaves the draft as it was, to try again. After
+`destroy()`, `draft()` throws and the instance's other methods do nothing.
 
 A recording instead of a screenshot:
 
@@ -149,8 +150,10 @@ createTellfix({
                                         // the page's recent console messages and requests,
                                         // timed (errors and warnings, and every request's
                                         // method, address, status and time, by default; never
-                                        // headers or bodies). false keeps neither; or a
-                                        // captureTrail() started earlier
+                                        // headers or bodies), and what the user clicked,
+                                        // typed in and went to, never what they typed
+                                        // (`actions: false` for none). false keeps none of
+                                        // it; or a captureTrail() started earlier
   slowInteractions: false,              // don't time clicks and key presses. By default the
                                         // last 10 the page took 200 ms or more to answer (click
                                         // or keypress, the element's CSS path, how long, when)
@@ -209,11 +212,11 @@ else, implement the one-method interface:
 import type { Transport } from "@tellfix/core";
 
 const mine: Transport = {
-  async send(report) {
+  async send(report, signal) {
     const fd = new FormData();
     fd.append("json", JSON.stringify({ text: report.text, region: report.region, metadata: report.metadata }));
     if (report.screenshot) fd.append("screenshot", report.screenshot, "screenshot.png");
-    const res = await fetch("/api/feedback", { method: "POST", body: fd, headers: { Authorization: token } });
+    const res = await fetch("/api/feedback", { method: "POST", body: fd, signal, headers: { Authorization: token } });
     return { id: (await res.json()).id };
   },
 };
@@ -221,6 +224,8 @@ const mine: Transport = {
 
 `Report` carries `text`, `region`, `metadata` (`CapturedMetadata` from
 `@tellfix/shared`), and the `screenshot`, `session` and `audio` blobs.
+The optional second argument is an `AbortSignal`. Pass it to `fetch` and
+check it before retrying so `draft.cancel()` can stop the upload.
 
 ## Build your own
 
@@ -276,7 +281,7 @@ async function finish() {
 | `startSessionRecording(options?)` | rrweb recording, with or without the mic. `stop()` resolves `{ session, audio }`. |
 | `createAnnotations()` | Marks drawn into the host page (`show`, `undo`, `remove`, `inView`, `clear`). |
 | `captureErrors({ max? }?)` | A rolling buffer of console errors; `snapshot()`, `stop()`. |
-| `captureTrail({ console?, network?, ignore? }?)` | The page's recent console messages and requests, timed; `snapshot(until?)`, `hold(until?)` (keeps them aside and gives a reader, so later ones can't push them out), `stop()`. |
+| `captureTrail({ console?, network?, actions?, ignore?, privacy? }?)` | The page's recent console messages, requests and user actions, timed (`privacy` is the masking a click's label follows; `createTellfix` passes its own); `snapshot(until?)`, `hold(until?)` (keeps them aside and gives a reader, so later ones can't push them out), `stop()`. |
 | `captureSlowInteractions({ max?, threshold? }?)` | The last 10 (`max`, at most 20) clicks and key presses the page took 200 ms or more to answer (Event Timing, worst moment of each; nothing on Safari); `snapshot(until?)`, `hold(until?)` (keeps them aside and gives a reader, like the trail's), `stop()`. |
 | `captureMetadata(input?)` | URL, title, viewport, browser, plus identity, fields, selector, component, errors. |
 | `elementAt(x, y, exclude?)`, `cssPath(el)` | The element under a point, and a CSS path to it. |
