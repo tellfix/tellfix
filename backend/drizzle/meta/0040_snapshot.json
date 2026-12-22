@@ -1,5 +1,5 @@
 {
-  "id": "4781bf85-5b45-40e6-b8aa-d5533fc9ec4c",
+  "id": "e1008c03-7d4e-463e-9ba7-579711b0cc72",
   "prevId": "fc4c6dec-8806-4b1d-8f90-100f8897b50b",
   "version": "7",
   "dialect": "postgresql",
@@ -514,6 +514,132 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.team_invite_links": {
+      "name": "team_invite_links",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "team_id": {
+          "name": "team_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "token_hash": {
+          "name": "token_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "role": {
+          "name": "role",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "max_uses": {
+          "name": "max_uses",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "use_count": {
+          "name": "use_count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "revoked_at": {
+          "name": "revoked_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "team_invite_links_team_id_idx": {
+          "name": "team_invite_links_team_id_idx",
+          "columns": [
+            {
+              "expression": "team_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "team_invite_links_team_id_teams_id_fk": {
+          "name": "team_invite_links_team_id_teams_id_fk",
+          "tableFrom": "team_invite_links",
+          "tableTo": "teams",
+          "columnsFrom": [
+            "team_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "team_invite_links_created_by_users_id_fk": {
+          "name": "team_invite_links_created_by_users_id_fk",
+          "tableFrom": "team_invite_links",
+          "tableTo": "users",
+          "columnsFrom": [
+            "created_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "team_invite_links_token_hash_unique": {
+          "name": "team_invite_links_token_hash_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "token_hash"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.team_invites": {
       "name": "team_invites",
       "schema": "",
@@ -973,13 +1099,6 @@
         },
         "include_reporter": {
           "name": "include_reporter",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
-        "allow_guest_comments": {
-          "name": "allow_guest_comments",
           "type": "boolean",
           "primaryKey": false,
           "notNull": true,
@@ -1565,30 +1684,11 @@
           "primaryKey": false,
           "notNull": false
         },
-        "guest_name": {
-          "name": "guest_name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "guest_email": {
-          "name": "guest_email",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "parent_comment_id": {
           "name": "parent_comment_id",
           "type": "text",
           "primaryKey": false,
           "notNull": false
-        },
-        "visibility": {
-          "name": "visibility",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'internal'"
         },
         "body": {
           "name": "body",

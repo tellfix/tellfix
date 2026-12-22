@@ -1,4 +1,4 @@
-import { index, pgTable, primaryKey, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
+import { index, integer, pgTable, primaryKey, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
 import type { InviteRole, TeamRole } from "@tellfix/shared";
 
 import { users } from "./auth-schema.ts";
@@ -51,4 +51,29 @@ export const teamInvites = pgTable(
     uniqueIndex("team_invites_team_id_email_key").on(t.teamId, t.email),
     index("team_invites_email_idx").on(t.email),
   ],
+);
+
+// Shareable, revocable team invite links. Only the SHA-256 of the link's token
+// is stored, so a copy of this table exposes no usable link.
+export const teamInviteLinks = pgTable(
+  "team_invite_links",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => crypto.randomUUID()),
+    teamId: text("team_id")
+      .notNull()
+      .references(() => teams.id, { onDelete: "cascade" }),
+    tokenHash: text("token_hash").notNull().unique(),
+    role: text("role").$type<InviteRole>().notNull(),
+    createdBy: text("created_by").references(() => users.id, { onDelete: "set null" }),
+    // Null never expires.
+    expiresAt: timestamp("expires_at", { mode: "date", withTimezone: true }),
+    // Null allows unlimited uses.
+    maxUses: integer("max_uses"),
+    useCount: integer("use_count").notNull().default(0),
+    revokedAt: timestamp("revoked_at", { mode: "date", withTimezone: true }),
+    createdAt: timestamp("created_at", { mode: "date", withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("team_invite_links_team_id_idx").on(t.teamId)],
 );

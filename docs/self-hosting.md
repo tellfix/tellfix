@@ -1,5 +1,9 @@
 # Self-hosting Tellfix
 
+You can self-host for your team or clients without a Tellfix subscription.
+See [licensing](../LICENSING.md) for the npm versions to use and how to
+offer source to users when you modify the app.
+
 Tellfix runs on the database, file storage and host you already have. Pick
 one of each; the backend reads the choice from its environment at boot and
 refuses to start if a chosen option is missing its settings.
@@ -1059,6 +1063,10 @@ Without email (the default `console` driver, which only logs), the dashboard
 shows the invite link to copy and pass on by chat. Pending invites keep a
 **Copy link** button too. People who sign in without the link see their
 pending invites on the dashboard's home page.
+
+An Owner or Admin can also create a shareable link. Anyone who can sign in may
+use it to join as a Member, until it expires, reaches its limit or is revoked.
+Removing someone from the Team revokes its links, so create a new one after.
 
 By default anyone who can reach the dashboard can sign in and start a Team of
 their own. To keep a company install to the company, set
