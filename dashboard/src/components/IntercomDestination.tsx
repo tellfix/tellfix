@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useEffectEvent, useState } from "react";
+import { useCallback, useState } from "react";
 import type { DestinationInputs, ProjectDestination } from "@tellfix/shared";
 
 import { api } from "../lib/api";
@@ -9,15 +9,8 @@ import {
   syncsStatus,
 } from "../lib/integrations";
 import { useDestinationAction, type DestinationAction } from "../lib/use-destination-action";
-import { usePick } from "../lib/use-pick";
-import {
-  Checkbox,
-  DESTINATION_SELECT_CLASS,
-  InlineConfirm,
-  SendTest,
-  StopSending,
-  TestReportLink,
-} from "./DestinationControls";
+import { usePick, usePickRejection } from "../lib/use-pick";
+import { Checkbox, DESTINATION_SELECT_CLASS, DestinationSettingsFooter } from "./DestinationControls";
 import { OAuthDestinationCard } from "./OAuthDestinationCard";
 import { IntercomMark } from "./ProviderMark";
 import { Button } from "./ui/button";
@@ -141,10 +134,7 @@ function ConversationSettings({
   const [sent, setSent] = useState<{ url: string; draft: string } | null>(null);
 
   const teams = usePick(useCallback(() => api.intercomTeams(conn), [conn]));
-  const onRejected = useEffectEvent(onChanged);
-  useEffect(() => {
-    if (teams.rejected) onRejected();
-  }, [teams.rejected]);
+  usePickRejection([teams], onChanged);
 
   const inbox = teams.data?.some((t) => t.id === inboxId) ? inboxId : NO_TEAM;
   const draftKey = JSON.stringify([inbox, syncStatus]);
@@ -204,53 +194,35 @@ function ConversationSettings({
         </p>
       </div>
 
-      <div className="flex flex-wrap items-center justify-end gap-2 pt-3">
-        {destination && (
-          <>
-            <StopSending disabled={busy} onStop={onRequestStop} />
-            <SendTest
-              disabled={busy}
-              pending={pending === "test"}
-              onTest={() =>
-                void run("test", async () => {
-                  setSent(null);
-                  const conversation = await api.testDestination(projectId, "intercom");
-                  setSent({ url: conversation.url, draft: draftKey });
-                })
-              }
-            />
-          </>
-        )}
-        <Button type="submit" variant="outline" size="sm" disabled={busy || !ready}>
-          {pending === "save" ? "Saving…" : destination ? "Save" : "Send reports to Intercom"}
-        </Button>
-      </div>
-      {confirmingStop && destination && (
-        <div className="pt-2">
-          <InlineConfirm
-            message={stopSendingConfirmationText({ projectName, teamName, provider: "intercom" })}
-            confirmLabel="Stop sending"
-            busyLabel="Stopping…"
-            busy={pending === "stop"}
-            onConfirm={() =>
-              void run("stop", async () => {
-                setSent(null);
-                await api.deleteDestination(projectId, "intercom");
-                onCancelStop();
-                onChanged();
-              })
-            }
-            onCancel={onCancelStop}
-          />
-        </div>
-      )}
-      {error && <p className="text-xs text-error">{error}</p>}
-      <TestReportLink
+      <DestinationSettingsFooter
+        saved={Boolean(destination)}
+        ready={ready}
+        busy={busy}
+        pending={pending}
+        createLabel="Send reports to Intercom"
+        onTest={() =>
+          void run("test", async () => {
+            setSent(null);
+            const conversation = await api.testDestination(projectId, "intercom");
+            setSent({ url: conversation.url, draft: draftKey });
+          })
+        }
+        confirmingStop={confirmingStop}
+        stopMessage={stopSendingConfirmationText({ projectName, teamName, provider: "intercom" })}
+        onRequestStop={onRequestStop}
+        onConfirmStop={() =>
+          void run("stop", async () => {
+            setSent(null);
+            await api.deleteDestination(projectId, "intercom");
+            onCancelStop();
+            onChanged();
+          })
+        }
+        onCancelStop={onCancelStop}
+        error={error}
         sent={sent}
         draftKey={draftKey}
-        prefix="Test report created:"
-        linkText="see the conversation in Intercom"
-        suffix=". It's safe to close."
+        testLinkText="see the conversation in Intercom"
       />
     </form>
   );

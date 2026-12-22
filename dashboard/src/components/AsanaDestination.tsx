@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useEffectEvent, useState } from "react";
+import { useCallback, useState } from "react";
 import type { DestinationInputs, ProjectDestination } from "@tellfix/shared";
 
 import { api } from "../lib/api";
@@ -10,15 +10,8 @@ import {
   syncsStatus,
 } from "../lib/integrations";
 import { useDestinationAction, type DestinationAction } from "../lib/use-destination-action";
-import { usePick } from "../lib/use-pick";
-import {
-  Checkbox,
-  DESTINATION_SELECT_CLASS,
-  InlineConfirm,
-  SendTest,
-  StopSending,
-  TestReportLink,
-} from "./DestinationControls";
+import { usePick, usePickRejection } from "../lib/use-pick";
+import { Checkbox, DESTINATION_SELECT_CLASS, DestinationSettingsFooter } from "./DestinationControls";
 import { OAuthDestinationCard } from "./OAuthDestinationCard";
 import { AsanaMark } from "./ProviderMark";
 import { Button } from "./ui/button";
@@ -163,11 +156,7 @@ function TaskSettings({
 
   // Asana turned the token down just now: the card has more to say about
   // that than these lists do.
-  const onRejected = useEffectEvent(onChanged);
-  const rejected = [workspaces, projects, sections].some((l) => l.rejected);
-  useEffect(() => {
-    if (rejected) onRejected();
-  }, [rejected]);
+  usePickRejection([workspaces, projects, sections], onChanged);
 
   const options = sections.data ?? [];
   const section = options.some((s) => s.id === sectionId) ? sectionId : NO_SECTION;
@@ -305,53 +294,36 @@ function TaskSettings({
         )}
       </div>
 
-      <div className="flex flex-wrap items-center justify-end gap-2 pt-3">
-        {destination && (
-          <>
-            <StopSending disabled={busy} onStop={onRequestStop} />
-            <SendTest
-              disabled={busy}
-              pending={pending === "test"}
-              onTest={() =>
-                void run("test", async () => {
-                  setSent(null);
-                  const task = await api.testDestination(projectId, "asana");
-                  setSent({ url: task.url, draft: draftKey });
-                })
-              }
-            />
-          </>
-        )}
-        <Button type="submit" variant="outline" size="sm" disabled={busy || !ready}>
-          {pending === "save" ? "Saving…" : destination ? "Save" : "Send reports to Asana"}
-        </Button>
-      </div>
-      {confirmingStop && destination && (
-        <div className="pt-2">
-          <InlineConfirm
-            message={stopSendingConfirmationText({ projectName, teamName, provider: "asana" })}
-            confirmLabel="Stop sending"
-            busyLabel="Stopping…"
-            busy={pending === "stop"}
-            onConfirm={() =>
-              void run("stop", async () => {
-                setSent(null);
-                await api.deleteDestination(projectId, "asana");
-                onCancelStop();
-                onChanged();
-              })
-            }
-            onCancel={onCancelStop}
-          />
-        </div>
-      )}
-      {(error ?? loadError) && <p className="text-xs text-error">{error ?? loadError}</p>}
-      <TestReportLink
+      <DestinationSettingsFooter
+        saved={Boolean(destination)}
+        ready={ready}
+        busy={busy}
+        pending={pending}
+        createLabel="Send reports to Asana"
+        onTest={() =>
+          void run("test", async () => {
+            setSent(null);
+            const task = await api.testDestination(projectId, "asana");
+            setSent({ url: task.url, draft: draftKey });
+          })
+        }
+        confirmingStop={confirmingStop}
+        stopMessage={stopSendingConfirmationText({ projectName, teamName, provider: "asana" })}
+        onRequestStop={onRequestStop}
+        onConfirmStop={() =>
+          void run("stop", async () => {
+            setSent(null);
+            await api.deleteDestination(projectId, "asana");
+            onCancelStop();
+            onChanged();
+          })
+        }
+        onCancelStop={onCancelStop}
+        error={error ?? loadError}
         sent={sent}
         draftKey={draftKey}
-        prefix="Test report created:"
-        linkText="see the task in Asana"
-        suffix=". It's safe to delete."
+        testLinkText="see the task in Asana"
+        testLinkSuffix=". It's safe to delete."
       />
     </form>
   );
