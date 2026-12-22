@@ -1,6 +1,8 @@
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/rendering.dart' show PlatformViewHitTestBehavior;
+import 'package:flutter/services.dart' show PlatformViewController;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:tellfix/src/capture.dart';
@@ -48,6 +50,17 @@ Future<({int leaked, int black})> scan(WidgetTester tester) async {
     image.dispose();
   });
   return (leaked: leaked, black: black);
+}
+
+class _NativeView extends PlatformViewController {
+  @override
+  int get viewId => 1;
+  @override
+  Future<void> clearFocus() async {}
+  @override
+  Future<void> dispatchPointerEvent(PointerEvent event) async {}
+  @override
+  Future<void> dispose() async {}
 }
 
 void main() {
@@ -129,6 +142,81 @@ void main() {
       expect(result.black, greaterThan(0));
     });
   }
+
+  testWidgets('forwards only unmasked interactions from the Flutter surface', (
+    tester,
+  ) async {
+    final points = <Offset>[];
+    Frames.interaction = (x, y, direction) async => points.add(Offset(x, y));
+    addTearDown(() => Frames.interaction = null);
+    await tester.pumpWidget(
+      const TellfixScope(
+        child: ColoredBox(
+          color: Color(0xffeeeeee),
+          child: Center(
+            child: TellfixMask(child: SizedBox.square(dimension: 80)),
+          ),
+        ),
+      ),
+    );
+    await tester.tapAt(tester.getCenter(find.byType(TellfixMask)));
+    await tester.tapAt(const Offset(10, 10));
+    expect(points, [const Offset(10, 10)]);
+  });
+
+  testWidgets('a page underneath does not hide taps on the one in front', (
+    tester,
+  ) async {
+    final points = <Offset>[];
+    Frames.interaction = (x, y, direction) async => points.add(Offset(x, y));
+    addTearDown(() => Frames.interaction = null);
+    await tester.pumpWidget(app(Center(child: masked(width: 800))));
+    tester
+        .state<NavigatorState>(find.byType(Navigator))
+        .push(
+          MaterialPageRoute<void>(
+            builder: (_) =>
+                const Scaffold(body: TellfixMask(child: SizedBox())),
+          ),
+        );
+    await tester.pumpAndSettle();
+    await tester.tapAt(const Offset(400, 300));
+    expect(points, [const Offset(400, 300)]);
+  });
+
+  testWidgets('leaves out taps inside an embedded native view', (tester) async {
+    final points = <Offset>[];
+    Frames.interaction = (x, y, direction) async => points.add(Offset(x, y));
+    addTearDown(() => Frames.interaction = null);
+    await tester.pumpWidget(
+      app(
+        Center(
+          child: SizedBox.square(
+            dimension: 100,
+            child: PlatformViewSurface(
+              controller: _NativeView(),
+              hitTestBehavior: PlatformViewHitTestBehavior.opaque,
+              gestureRecognizers: const {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tapAt(const Offset(400, 300));
+    await tester.tapAt(const Offset(10, 10));
+    expect(points, [const Offset(10, 10)]);
+  });
+
+  testWidgets('a step that cannot be recorded does not reach the app', (
+    tester,
+  ) async {
+    Frames.interaction = (_, _, _) async => throw StateError('detached');
+    addTearDown(() => Frames.interaction = null);
+    await tester.pumpWidget(app(const SizedBox.expand()));
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('only missing scopes request native fallback', (tester) async {
     expect(await Frames().capture(), isNull);
