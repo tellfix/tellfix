@@ -31,6 +31,7 @@ const TABLES: TableNames[] = [
   "commentMentions",
   "ingestKeys",
   "features",
+  "featureVotes",
   "connections",
   "destinations",
   "deliveries",
