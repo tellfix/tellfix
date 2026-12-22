@@ -6,10 +6,9 @@ import type { EmailMessage } from "../src/email/types.ts";
 import { createApp } from "../src/create-app.ts";
 import { fromEnv } from "../src/from-env.ts";
 import { newWebhookKey } from "../src/integrations/basecamp.ts";
-import { basecampSync } from "../src/integrations/basecamp-sync.ts";
 import { deliverIssue } from "../src/integrations/dispatch.ts";
 import { openStoredTokens, type OAuthTokenSet } from "../src/integrations/oauth-tokens.ts";
-import { pushStatus } from "../src/integrations/status-sync.ts";
+import { pushStatusEverywhere } from "../src/integrations/syncs.ts";
 import { verify } from "../src/lib/signed.ts";
 import { getStore } from "../src/store/index.ts";
 import { BC_TOKEN, fakeBasecamp, sendBasecampEvent, todoEvent, type FakeHook } from "./basecamp-fake.ts";
@@ -711,8 +710,8 @@ function triage(issueId: string, cookie: string, body: unknown) {
   });
 }
 
-const pushToBasecamp = (before: IssueStatus, issue: Parameters<typeof pushStatus>[3]) =>
-  pushStatus(testDeps, basecampSync, before, issue);
+const pushToBasecamp = (before: IssueStatus, issue: Parameters<typeof pushStatusEverywhere>[2]) =>
+  pushStatusEverywhere(testDeps, before, issue);
 
 describe("Tellfix to Basecamp", () => {
   it("completes the to-do when the report is resolved, and uncompletes it when it is reopened", async () => {

@@ -44,6 +44,33 @@ const PROBES: Probe[] = [
   { dir: "dashboard/src/pages", code: `export const load = () => window.fetch("/api/x");`, fires: true },
   { dir: "dashboard/src/pages", code: `export const load = () => globalThis.fetch("/api/x");`, fires: true },
   { dir: "dashboard/src/lib", code: `export const load = () => fetch("/api/x");`, fires: false },
+  { dir: "dashboard/src/components", code: `export const x = <select />;`, fires: true },
+  {
+    dir: "dashboard/src/components",
+    code: `export const x = <FooContext.Provider value={1}><div /></FooContext.Provider>;`,
+    fires: true,
+  },
+  {
+    dir: "dashboard/src/components",
+    code: `export const x = <TooltipPrimitive.Provider><div /></TooltipPrimitive.Provider>;`,
+    fires: false,
+  },
+  { dir: "dashboard/src/lib", code: `export const x = createElement(FooContext.Provider, { value: 1 });`, fires: true },
+  {
+    dir: "widget/src/components",
+    code: `export const x = <FooContext.Provider value={1}><div /></FooContext.Provider>;`,
+    fires: true,
+  },
+  {
+    dir: "widget/src/components",
+    code: `export const x = createElement(FooContext.Provider, { value: 1 });`,
+    fires: true,
+  },
+  {
+    dir: "packages/react/src",
+    code: `export const x = createElement(FooContext.Provider, { value: 1 });`,
+    fires: true,
+  },
 ];
 
 const files = PROBES.map((probe, i) => {

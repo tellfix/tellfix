@@ -173,3 +173,39 @@ function notFoundResponse(): Response {
     headers: { "Content-Type": "application/json" },
   });
 }
+
+/** Stream through Tellfix even for URL-only drivers. A guest share can
+ * expire and a report can age out before a storage URL expires. */
+export async function protectedFile(
+  storage: Storage,
+  key: string,
+  rangeHeader?: string,
+  extraHeaders: Record<string, string> = { "Cache-Control": "private, no-store" },
+): Promise<Response> {
+  if (storage.readStream || storage.read) {
+    return fileResponse(storage, key, { rangeHeader, headers: extraHeaders });
+  }
+  let upstream: Response;
+  try {
+    upstream = await fetch(await storage.presignGet(key), {
+      headers: rangeHeader ? { range: rangeHeader } : {},
+    });
+  } catch {
+    return notFoundResponse();
+  }
+  if (!upstream.ok) {
+    await upstream.body?.cancel().catch(() => undefined);
+    if (upstream.status === 416) return new Response(null, { status: 416, headers: { "Accept-Ranges": "bytes" } });
+    return new Response(JSON.stringify({ error: "Not found" }), {
+      status: 404,
+      headers: { "Content-Type": "application/json", ...extraHeaders },
+    });
+  }
+  const headers = new Headers({ ...extraHeaders, "Accept-Ranges": "bytes", "X-Content-Type-Options": "nosniff" });
+  headers.set("Content-Type", mimeForKey(key));
+  for (const name of ["content-length", "content-range"]) {
+    const value = upstream.headers.get(name);
+    if (value) headers.set(name, value);
+  }
+  return new Response(upstream.body, { status: upstream.status, headers });
+}

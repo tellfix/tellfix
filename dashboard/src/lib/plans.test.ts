@@ -27,8 +27,9 @@ describe("plan catalogue", () => {
     expect(PLAN_OPTIONS.filter((p) => p.featured).map((p) => p.id)).toEqual(["team"]);
   });
 
-  it("marks Agency's white-label as coming soon", () => {
-    expect(byId("agency").comingSoon).toContain("White-label widget");
+  it("offers removable and custom widget branding", () => {
+    expect(byId("team").branding).toBe("removable");
+    expect(byId("agency").branding).toBe("white-label");
   });
 
   it("names every tool a report can be sent to, and claims two-way sync only for the trackers that have it", () => {

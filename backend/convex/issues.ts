@@ -28,6 +28,7 @@ import {
 
 // Optional on the args as on Store.issues.listForProject: see IssueFilter.
 const issueFilterArgs = {
+  since: v.optional(v.number()),
   projectId: v.string(),
   status: v.optional(v.array(issueStatus)),
   kind: v.optional(issueKind),
@@ -52,7 +53,8 @@ type DateRange =
 
 // Two disjoint ranges avoid re-reading a large tie at the page boundary,
 // including when the issue named by the caller has since been deleted.
-async function* ordered(ctx: QueryCtx, { projectId, featureId, duplicateOf }: Filter, after?: Position) {
+async function* ordered(ctx: QueryCtx, { projectId, featureId, duplicateOf, since }: Filter, after?: Position) {
+  if (after && since !== undefined && after.createdAt < since) return;
   const range = (bound: (q: DateRange) => IndexRange) => {
     const issues = ctx.db.query("issues");
     if (featureId !== undefined)
@@ -66,7 +68,11 @@ async function* ordered(ctx: QueryCtx, { projectId, featureId, duplicateOf }: Fi
     return issues.withIndex("by_project_created", (q) => bound(q.eq("projectId", projectId)));
   };
   if (after) yield* range((q) => q.eq("createdAt", after.createdAt).lt("id", after.id)).order("desc");
-  yield* range((q) => (after ? q.lt("createdAt", after.createdAt) : q)).order("desc");
+  yield* range((q) => {
+    if (since === undefined) return after ? q.lt("createdAt", after.createdAt) : q;
+    const visible = q.gte("createdAt", since);
+    return after ? visible.lt("createdAt", after.createdAt) : visible;
+  }).order("desc");
 }
 
 async function* indexed(ctx: QueryCtx, candidates: Doc<"issueSearch">[], after?: Position) {
@@ -80,11 +86,13 @@ async function* indexed(ctx: QueryCtx, candidates: Doc<"issueSearch">[], after?:
 
 function aggregate(index: NonNullable<Doc<"projects">["issueIndex"]>, filter: Filter) {
   const counts = noStatusCounts();
+  let featureCount = 0;
   for (const status of Object.keys(counts) as (keyof typeof counts)[]) {
     if (filter.status?.length && !filter.status.includes(status)) continue;
+    if (filter.kind !== "bug") featureCount += index.feature[status];
     counts[status] = filter.kind ? index[filter.kind][status] : index.bug[status] + index.feature[status];
   }
-  return counts;
+  return { counts, featureCount };
 }
 
 /** A page of work, which can have zero matches and still have a continuation.
@@ -104,6 +112,7 @@ export const issuePage = serverQuery({
     const query = filter.q?.trim();
     const counts = noStatusCounts();
     const rows: IssueDoc[] = [];
+    let featureCount = 0;
     let candidates = null;
     if (!scan && (query || countOnly)) {
       const project = await ctx.db
@@ -112,8 +121,11 @@ export const issuePage = serverQuery({
         .unique();
       const index = project?.issueIndex;
       if (index?.cursor === null) {
-        if (query) candidates = await searchCandidates(ctx.db, projectId, query);
-        else if (
+        if (query) {
+          candidates = await searchCandidates(ctx.db, projectId, query);
+          const since = filter.since;
+          if (candidates && since !== undefined) candidates = candidates.filter((hit) => hit.createdAt >= since);
+        } else if (
           !after &&
           !unmergedOnly &&
           !forAgent &&
@@ -123,7 +135,20 @@ export const issuePage = serverQuery({
           featureId === undefined &&
           assigneeId === undefined
         ) {
-          return { counts: aggregate(index, filter), rows, next: null };
+          // The all-time histogram is exact only if nothing falls outside
+          // the window. Probe older indexes without a maintained bound.
+          const since = filter.since;
+          if (
+            since === undefined ||
+            index.oldest === null ||
+            (index.oldest !== undefined && index.oldest >= since) ||
+            !(await ctx.db
+              .query("issues")
+              .withIndex("by_project_created", (q) => q.eq("projectId", projectId).lt("createdAt", since))
+              .first())
+          ) {
+            return { ...aggregate(index, filter), rows, next: null };
+          }
         }
       }
     }
@@ -165,6 +190,7 @@ export const issuePage = serverQuery({
       }
       if (match) {
         counts[row.status ?? "open"]++;
+        if (row.kind === "feature") featureCount++;
         if (!countOnly) {
           rows.push(strip(row));
           if (rows.length === limit) break;
@@ -173,18 +199,29 @@ export const issuePage = serverQuery({
       // Leave room for the project, search entries and the last iteration
       // (up to three more 1 MiB documents). Resume after the last *read*.
       if (read >= 256 || bytes >= 4 * 1024 * 1024) {
-        return { counts, rows, next: { after: { createdAt: row.createdAt, id: row.id }, scan: !candidates } };
+        return {
+          counts,
+          featureCount,
+          rows,
+          next: { after: { createdAt: row.createdAt, id: row.id }, scan: !candidates },
+        };
       }
     }
-    return { counts, rows, next: null };
+    return { counts, featureCount, rows, next: null };
   },
 });
 
-// The reports list also requests duplicate totals. A single parent can
-// have more merged reports than fit in one transaction.
-export const mergedCounts = serverQuery({
-  args: { projectId: v.string(), ids: v.array(v.string()), after: nullable(position) },
-  handler: async (ctx, { projectId, ids, after }) => {
+// Both merged reports and requests attached to a feature can exceed
+// one transaction per parent. Count through the matching date index.
+export const relatedCounts = serverQuery({
+  args: {
+    projectId: v.string(),
+    ids: v.array(v.string()),
+    after: nullable(position),
+    since: v.optional(v.number()),
+    relation: v.union(v.literal("featureId"), v.literal("duplicateOf")),
+  },
+  handler: async (ctx, { projectId, ids, after, since, relation }) => {
     const entries: [string, number][] = [];
     let completed = 0;
     let bytes = 0;
@@ -192,7 +229,7 @@ export const mergedCounts = serverQuery({
     for (const id of ids.slice(0, 128)) {
       let count = 0;
       const start = completed === 0 ? (after ?? undefined) : undefined;
-      for await (const row of ordered(ctx, { projectId, duplicateOf: id }, start)) {
+      for await (const row of ordered(ctx, { projectId, [relation]: id, since }, start)) {
         count++;
         bytes += getDocumentSize(row);
         if (++read >= 256 || bytes >= 4 * 1024 * 1024) {
