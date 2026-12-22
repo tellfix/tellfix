@@ -75,7 +75,7 @@ export function appUrlOf(settings: MondaySettings, slug: string): string {
 
 /** Where monday sends the browser back after someone approves the app: the
  *  app's redirect URL has to be this. */
-export function mondayRedirectUri(publicUrl: string): string {
+function mondayRedirectUri(publicUrl: string): string {
   return `${publicUrl}/api/integrations/monday/callback`;
 }
 
@@ -174,7 +174,7 @@ export function itemsOptions(
 }
 
 /** As other tools', with the token it used: adding the webhook needs it next. */
-export type PreparedMondayDestination =
+type PreparedMondayDestination =
   | { ok: true; config: MondayDestinationConfig; token: string }
   | Extract<PreparedDestination<MondayDestinationConfig>, { ok: false }>;
 

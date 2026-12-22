@@ -78,7 +78,7 @@ export function appUrlOf(settings: AsanaSettings): string {
 
 /** Where Asana sends the browser back after someone approves the app: the
  *  app's redirect URL has to be this. */
-export function asanaRedirectUri(publicUrl: string): string {
+function asanaRedirectUri(publicUrl: string): string {
   return `${publicUrl}/api/integrations/asana/callback`;
 }
 
@@ -158,7 +158,7 @@ function webhookPrefix(publicUrl: string, connectionId: string): string {
 }
 
 /** Where one destination's webhook sends task events. */
-export function asanaWebhookUrl(publicUrl: string, connectionId: string, projectId: string, key: string): string {
+function asanaWebhookUrl(publicUrl: string, connectionId: string, projectId: string, key: string): string {
   return `${webhookPrefix(publicUrl, connectionId)}${encodeURIComponent(projectId)}/${encodeURIComponent(key)}`;
 }
 
@@ -241,7 +241,7 @@ export function tasksOptions(
 }
 
 /** As other tools', with the token it used: adding the webhook needs it next. */
-export type PreparedAsanaDestination =
+type PreparedAsanaDestination =
   | { ok: true; config: AsanaDestinationConfig; token: string }
   | Extract<PreparedDestination<AsanaDestinationConfig>, { ok: false }>;
 
