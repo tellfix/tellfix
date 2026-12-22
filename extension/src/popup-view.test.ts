@@ -180,7 +180,7 @@ describe("the popup", () => {
     expect(buttonNamed("Open Tellfix dashboard")).toBeUndefined();
     expect(buttonNamed("Open this site's widget")).toBeUndefined();
 
-    const retry = buttonNamed("Retry")!;
+    const retry = buttonNamed("Try again")!;
     expect(retry.className).toBe("primary");
     retry.click();
     expect(actions.refreshProjects).toHaveBeenCalledTimes(1);

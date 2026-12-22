@@ -374,9 +374,9 @@ function mountProjectsError(inst: PopupInstance): ProjectsErrorRefs {
     doc,
     "p",
     { className: "notice" },
-    "We couldn't load your Tellfix projects. Retry to reconnect your account.",
+    "We couldn't load your Tellfix projects. You're still signed in.",
   );
-  const retryBtn = button(doc, "Retry", "primary", () => inst.actions.refreshProjects());
+  const retryBtn = button(doc, "Try again", "primary", () => inst.actions.refreshProjects());
   const openSiteBtn = button(doc, "Open this site's widget", "secondary", () => inst.actions.open("page"));
   const signOutBtn = button(doc, "Sign out", "link", () => inst.actions.signOut());
 
@@ -623,7 +623,7 @@ export function drawPopup(
     setText(refs.signInBtn, pending === "sign-in" ? "Signing in..." : "Sign in to Tellfix");
     refs.signInBtn.disabled = busy;
   } else if (refs.mode === "projects-error") {
-    setText(refs.retryBtn, pending === "refresh-projects" ? "Retrying..." : "Retry");
+    setText(refs.retryBtn, pending === "refresh-projects" ? "Trying again..." : "Try again");
     refs.retryBtn.disabled = busy;
     if (canUsePageWidget) {
       if (!refs.openSiteBtn.isConnected) inst.view.append(refs.openSiteBtn);

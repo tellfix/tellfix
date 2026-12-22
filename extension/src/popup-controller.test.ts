@@ -517,7 +517,7 @@ describe("popup controller", () => {
     });
 
     await controller.refresh();
-    const retryBtn = [...root.querySelectorAll("button")].find((b) => b.textContent === "Retry")!;
+    const retryBtn = [...root.querySelectorAll("button")].find((b) => b.textContent === "Try again")!;
     expect(retryBtn.className).toBe("primary");
     expect(root.querySelector('[role="alert"]')?.textContent).toBe("Could not reach Tellfix.");
 
@@ -529,6 +529,8 @@ describe("popup controller", () => {
     });
     await Promise.resolve();
     expect(root.querySelector('[role="alert"]')?.textContent).toBe("Could not reach Tellfix.");
+    // and the status read after it doesn't ask Tellfix a second time
+    expect(send.mock.calls.at(-1)![0]).toEqual({ type: "status", tabId: 1, load: false });
 
     // Second Retry succeeds -> moves to ready view and clears alert
     failing = false;

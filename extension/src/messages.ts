@@ -10,7 +10,9 @@ export type OpenTarget = "page" | "extension";
 
 /** From the popup, about the tab it was opened over. */
 export type PopupMessage =
-  | { type: "status"; tabId: number }
+  /** `load: false` reads what is there, without asking Tellfix for an account
+   *  or projects that are missing: for right after a request that failed. */
+  | { type: "status"; tabId: number; load?: boolean }
   | { type: "sign-in" }
   | { type: "cancel-sign-in" }
   | { type: "sign-out" }
