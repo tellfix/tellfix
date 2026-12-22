@@ -11,7 +11,7 @@
  * scaling.
  */
 
-export type Tool = "select" | "box" | "arrow" | "pen" | "text" | "blur";
+export type Tool = "select" | "box" | "arrow" | "pen" | "text" | "blur" | "crop";
 
 export interface Point {
   x: number;

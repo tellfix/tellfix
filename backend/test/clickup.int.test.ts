@@ -6,8 +6,7 @@ import { createApp } from "../src/create-app.ts";
 import { fromEnv } from "../src/from-env.ts";
 import { deliverIssue } from "../src/integrations/dispatch.ts";
 import { openWebhookSecret } from "../src/integrations/clickup.ts";
-import { clickupSync } from "../src/integrations/clickup-sync.ts";
-import { pushStatus } from "../src/integrations/status-sync.ts";
+import { pushStatusEverywhere } from "../src/integrations/syncs.ts";
 import { openToken } from "../src/integrations/tokens.ts";
 import { verify } from "../src/lib/signed.ts";
 import { getStore } from "../src/store/index.ts";
@@ -582,8 +581,8 @@ function triage(issueId: string, cookie: string, body: unknown) {
   });
 }
 
-const pushToClickup = (before: IssueStatus, issue: Parameters<typeof pushStatus>[3]) =>
-  pushStatus(testDeps, clickupSync, before, issue);
+const pushToClickup = (before: IssueStatus, issue: Parameters<typeof pushStatusEverywhere>[2]) =>
+  pushStatusEverywhere(testDeps, before, issue);
 
 describe("Tellfix to ClickUp", () => {
   it("moves the task to the done status when the report is resolved, and back when it is reopened", async () => {

@@ -150,8 +150,10 @@ createTellfix({
                                         // the page's recent console messages and requests,
                                         // timed (errors and warnings, and every request's
                                         // method, address, status and time, by default; never
-                                        // headers or bodies). false keeps neither; or a
-                                        // captureTrail() started earlier
+                                        // headers or bodies), and what the user clicked,
+                                        // typed in and went to, never what they typed
+                                        // (`actions: false` for none). false keeps none of
+                                        // it; or a captureTrail() started earlier
   slowInteractions: false,              // don't time clicks and key presses. By default the
                                         // last 10 the page took 200 ms or more to answer (click
                                         // or keypress, the element's CSS path, how long, when)
@@ -279,7 +281,7 @@ async function finish() {
 | `startSessionRecording(options?)` | rrweb recording, with or without the mic. `stop()` resolves `{ session, audio }`. |
 | `createAnnotations()` | Marks drawn into the host page (`show`, `undo`, `remove`, `inView`, `clear`). |
 | `captureErrors({ max? }?)` | A rolling buffer of console errors; `snapshot()`, `stop()`. |
-| `captureTrail({ console?, network?, ignore? }?)` | The page's recent console messages and requests, timed; `snapshot(until?)`, `hold(until?)` (keeps them aside and gives a reader, so later ones can't push them out), `stop()`. |
+| `captureTrail({ console?, network?, actions?, ignore?, privacy? }?)` | The page's recent console messages, requests and user actions, timed (`privacy` is the masking a click's label follows; `createTellfix` passes its own); `snapshot(until?)`, `hold(until?)` (keeps them aside and gives a reader, so later ones can't push them out), `stop()`. |
 | `captureSlowInteractions({ max?, threshold? }?)` | The last 10 (`max`, at most 20) clicks and key presses the page took 200 ms or more to answer (Event Timing, worst moment of each; nothing on Safari); `snapshot(until?)`, `hold(until?)` (keeps them aside and gives a reader, like the trail's), `stop()`. |
 | `captureMetadata(input?)` | URL, title, viewport, browser, plus identity, fields, selector, component, errors. |
 | `elementAt(x, y, exclude?)`, `cssPath(el)` | The element under a point, and a CSS path to it. |

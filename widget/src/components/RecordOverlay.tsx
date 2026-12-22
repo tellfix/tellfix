@@ -28,7 +28,7 @@ import { MarkShape, MarkTextInput } from "./MarkShape.tsx";
 
 /** `null` means "hands off - the user is driving their own app". Everything
  *  else arms the drawing surface. */
-type RecordTool = Tool | null;
+type RecordTool = Exclude<Tool, "crop"> | null;
 
 function recordCanvasAriaLabel(tool: Exclude<RecordTool, null>): string {
   switch (tool) {
