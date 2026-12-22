@@ -71,6 +71,8 @@ export interface MarkupOverlayProps {
   captureFailed?: boolean;
   /** Marks already drawn on this screenshot, when returning to re-edit them. */
   initialMarks?: Mark[];
+  /** Whether the user is re-editing marks on an existing screenshot. */
+  reEditing?: boolean;
   /** Retry capturing the page when `captureFailed` is true. */
   onRetryCapture?: () => void;
   /** What the line above the toolbar says once the screenshot is up. */
@@ -94,6 +96,7 @@ export function MarkupOverlay({
   capturePending = false,
   captureFailed = false,
   initialMarks,
+  reEditing,
   onRetryCapture,
   hint = "This is a snapshot of the page. Mark what's wrong, or hit Next",
   onDone,
@@ -102,7 +105,9 @@ export function MarkupOverlay({
   const [tool, setTool] = useState<Tool>("box");
   const [color, setColor] = useState(DEFAULT_COLOR);
   const [shortcutMode, setShortcutMode] = useShortcutMode();
-  const [marks, setMarks] = useState<Mark[]>(() => initialMarks ?? []);
+  const [baselineMarks] = useState<Mark[]>(() => [...(initialMarks ?? [])]);
+  const [marks, setMarks] = useState<Mark[]>(baselineMarks);
+  const isReEditing = reEditing ?? initialMarks !== undefined;
   const [past, setPast] = useState<Mark[][]>([]);
   const [future, setFuture] = useState<Mark[][]>([]);
   const [selected, setSelected] = useState<string | null>(null);
@@ -462,10 +467,12 @@ export function MarkupOverlay({
     onDone(mark ? [...marks, mark] : marks);
   };
 
-  // Cancel, or Escape on the canvas, with marks drawn asks first: one stray
-  // key shouldn't cost the user everything they drew. With nothing drawn it
-  // closes at once, as before.
-  const dirty = marks.length > 0 || !!typing?.value.trim();
+  // Cancel, or Escape on the canvas, with unsaved edits asks first: one stray
+  // key shouldn't cost the user what they changed. When unchanged it closes at
+  // once.
+  const marksChanged =
+    marks.length !== baselineMarks.length || marks.some((mark, index) => mark !== baselineMarks[index]);
+  const dirty = marksChanged || !!typing?.value.trim();
   const confirming = confirmDiscard && dirty;
   const requestCancel = useCallback(() => {
     if (dirty) setConfirmDiscard(true);
@@ -653,7 +660,8 @@ export function MarkupOverlay({
         <div className="pointer-events-none absolute inset-x-0 bottom-[calc(6rem+env(safe-area-inset-bottom,0px))] flex justify-center max-[32rem]:bottom-[calc(8.875rem+env(safe-area-inset-bottom,0px))]">
           {confirming ? (
             <DiscardStrip
-              message="Discard your marks?"
+              message={isReEditing ? "Discard your changes?" : "Discard your marks?"}
+              discardLabel={isReEditing ? "Discard changes" : "Discard"}
               onKeep={keepEditing}
               onDiscard={() => {
                 setConfirmDiscard(false);

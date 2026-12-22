@@ -1605,6 +1605,110 @@ describe("TellfixWidget keyboard focus and Escape layering", () => {
     }
   });
 
+  it("closes unchanged re-edits cleanly and confirms discarding changes while preserving saved marks", async () => {
+    const origCreateUrl = URL.createObjectURL;
+    const origRevokeUrl = URL.revokeObjectURL;
+    const origGetContext = HTMLCanvasElement.prototype.getContext;
+    const origToBlob = HTMLCanvasElement.prototype.toBlob;
+    let urlCount = 0;
+    URL.createObjectURL = () => `blob:shot-${++urlCount}`;
+    URL.revokeObjectURL = () => {};
+    HTMLCanvasElement.prototype.getContext = (() => ({
+      save: () => {},
+      restore: () => {},
+      fillRect: () => {},
+      drawImage: () => {},
+    })) as unknown as typeof HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.toBlob = function (cb) {
+      cb(new Blob(["png"], { type: "image/png" }));
+    };
+    const drawBox = (surface: Element, x1: number, y1: number, x2: number, y2: number) => {
+      for (const [type, x, y] of [
+        ["pointerdown", x1, y1],
+        ["pointermove", x2, y2],
+        ["pointerup", x2, y2],
+      ] as const) {
+        act(() => {
+          const e = new MouseEvent(type, { bubbles: true, clientX: x, clientY: y });
+          Object.defineProperty(e, "pointerId", { value: 1 });
+          Object.defineProperty(e, "isPrimary", { value: true });
+          Object.defineProperty(e, "pointerType", { value: "mouse" });
+          surface.dispatchEvent(e);
+        });
+      }
+    };
+    try {
+      act(() => {
+        root.render(
+          <TellfixProvider
+            transport={transport}
+            loader={{
+              rasteriser: async () => ({
+                domToCanvas: (async (node: Node, opts?: { onCloneEachNode?: (c: Node) => void }) => {
+                  opts?.onCloneEachNode?.(node.cloneNode(false));
+                  return document.createElement("canvas");
+                }) as never,
+              }),
+              recorder: () => Promise.reject(new Error("unused")),
+            }}
+          >
+            <TellfixWidget />
+          </TellfixProvider>,
+        );
+      });
+      await uiReady();
+
+      act(() => findButton("Send feedback")?.click());
+      await uiReady();
+      act(() => findButton("Screenshot")?.click());
+      await act(async () => {
+        await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 20)));
+      });
+
+      // Initial capture: draw one box and advance to Composer.
+      const surface1 = must(shadow()?.querySelector('[role="application"]'), "markup surface");
+      drawBox(surface1, 20, 20, 120, 80);
+      expect(surface1.querySelectorAll(":scope > svg rect")).toHaveLength(1);
+      act(() => findButton("Next")?.click());
+
+      // Re-open markup with saved box and cancel immediately without confirmation.
+      act(() => must(findButton("Edit markup"), "Edit markup").click());
+      const surface2 = must(shadow()?.querySelector('[role="application"]'), "re-edit surface");
+      expect(surface2.querySelectorAll(":scope > svg rect")).toHaveLength(1);
+      act(() => findButton("Cancel")?.click());
+      expect(shadow()?.querySelector('[role="alertdialog"]')).toBeNull();
+      expect(findButton("Edit markup")).toBeTruthy();
+
+      // Re-open markup, delete the saved box, and cancel -> prompts with re-edit copy.
+      act(() => must(findButton("Edit markup"), "Edit markup").click());
+      const surface3 = must(shadow()?.querySelector('[role="application"]'), "re-edit surface");
+      const markBtn = must(
+        shadow()?.querySelector<HTMLButtonElement>('[aria-label="Committed marks"] button'),
+        "saved mark button",
+      );
+      act(() => markBtn.click());
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete" }));
+      });
+      expect(surface3.querySelectorAll(":scope > svg rect")).toHaveLength(0);
+      act(() => findButton("Cancel")?.click());
+      const prompt = must(shadow()?.querySelector('[role="alertdialog"]'), "discard prompt");
+      expect(prompt.textContent).toContain("Discard your changes?");
+      act(() => must(findButton("Discard changes"), "Discard changes").click());
+
+      // Back in Composer with the previously saved mark preserved when re-opening again.
+      expect(findButton("Edit markup")).toBeTruthy();
+      act(() => must(findButton("Edit markup"), "Edit markup").click());
+      const surface4 = must(shadow()?.querySelector('[role="application"]'), "re-edit surface after discard");
+      expect(surface4.querySelectorAll(":scope > svg rect")).toHaveLength(1);
+    } finally {
+      URL.createObjectURL = origCreateUrl;
+      URL.revokeObjectURL = origRevokeUrl;
+      HTMLCanvasElement.prototype.getContext = origGetContext;
+      HTMLCanvasElement.prototype.toBlob = origToBlob;
+    }
+  });
+
   it("shows the 60s cap, pauses/resumes the clock, and cancels recording cleanly", async () => {
     vi.useFakeTimers();
     try {

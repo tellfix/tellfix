@@ -573,6 +573,133 @@ describe("MarkupOverlay", () => {
     expect(onCancel).toHaveBeenCalledTimes(2);
   });
 
+  it("closes unchanged re-edits without confirmation and uses re-edit copy when marks change", () => {
+    const onCancel = vi.fn();
+    const savedMark: Mark = {
+      kind: "box",
+      id: "saved-1",
+      color: "#ff3b30",
+      x: 20,
+      y: 20,
+      width: 100,
+      height: 60,
+    };
+    act(() => {
+      root.render(<MarkupOverlay initialMarks={[savedMark]} onDone={() => {}} onCancel={onCancel} />);
+    });
+    const surface = container.firstElementChild;
+    if (!surface) throw new Error("surface missing");
+    const button = (name: string) =>
+      Array.from(container.querySelectorAll("button")).find(
+        (b) => b.textContent?.trim() === name || b.getAttribute("aria-label") === name,
+      );
+    const question = () => container.querySelector('[role="alertdialog"]');
+    const escape = () =>
+      act(() => {
+        document.activeElement?.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Escape", bubbles: true, composed: true }),
+        );
+      });
+
+    // Reopening saved marks without edits: Cancel and Escape close immediately.
+    act(() => button("Cancel (Esc)")?.click());
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(question()).toBeNull();
+
+    // Parent re-render with a fresh initialMarks array reference still reads as unchanged.
+    act(() => {
+      root.render(<MarkupOverlay initialMarks={[savedMark]} onDone={() => {}} onCancel={onCancel} />);
+    });
+    act(() => (surface as HTMLElement).focus());
+    escape();
+    expect(onCancel).toHaveBeenCalledTimes(2);
+    expect(question()).toBeNull();
+
+    // Adding a new mark prompts with re-edit copy.
+    const mouse = { id: 1, primary: true, kind: "mouse" };
+    pointerAs(surface, "pointerdown", mouse, 140, 20);
+    pointerAs(surface, "pointermove", mouse, 220, 80);
+    pointerAs(surface, "pointerup", mouse, 220, 80);
+    act(() => button("Cancel (Esc)")?.click());
+    expect(onCancel).toHaveBeenCalledTimes(2);
+    expect(question()?.textContent).toContain("Discard your changes?");
+    expect(button("Discard changes")).toBeTruthy();
+    expect(button("Discard")).toBeUndefined();
+
+    // Undoing back to baseline clears dirty state so Cancel closes immediately.
+    act(() => button("Keep editing")?.click());
+    expect(question()).toBeNull();
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "z", metaKey: true }));
+    });
+    act(() => button("Cancel (Esc)")?.click());
+    expect(onCancel).toHaveBeenCalledTimes(3);
+    expect(question()).toBeNull();
+
+    // Deleting every pre-existing mark still counts as a change and prompts.
+    const markButton = container.querySelector<HTMLButtonElement>('[aria-label="Committed marks"] button');
+    if (!markButton) throw new Error("saved mark button missing");
+    act(() => markButton.click());
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete" }));
+    });
+    expect(surface.querySelectorAll(":scope > svg rect")).toHaveLength(0);
+    act(() => button("Cancel (Esc)")?.click());
+    expect(onCancel).toHaveBeenCalledTimes(3);
+    expect(question()?.textContent).toContain("Discard your changes?");
+    expect(button("Discard changes")).toBeTruthy();
+
+    // Undoing the deletion returns to baseline so Cancel closes immediately.
+    act(() => button("Keep editing")?.click());
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "z", metaKey: true }));
+    });
+    expect(surface.querySelectorAll(":scope > svg rect")).toHaveLength(1);
+    act(() => button("Cancel (Esc)")?.click());
+    expect(onCancel).toHaveBeenCalledTimes(4);
+    expect(question()).toBeNull();
+
+    // Confirming "Discard changes" closes.
+    pointerAs(surface, "pointerdown", mouse, 140, 20);
+    pointerAs(surface, "pointermove", mouse, 220, 80);
+    pointerAs(surface, "pointerup", mouse, 220, 80);
+    act(() => button("Cancel (Esc)")?.click());
+    act(() => button("Discard changes")?.click());
+    expect(onCancel).toHaveBeenCalledTimes(5);
+  });
+
+  it("uses re-edit discard copy when reopening a screenshot with zero saved marks", () => {
+    const onCancel = vi.fn();
+    act(() => {
+      root.render(<MarkupOverlay initialMarks={[]} reEditing onDone={() => {}} onCancel={onCancel} />);
+    });
+    const surface = container.firstElementChild;
+    if (!surface) throw new Error("surface missing");
+    const button = (name: string) =>
+      Array.from(container.querySelectorAll("button")).find(
+        (b) => b.textContent?.trim() === name || b.getAttribute("aria-label") === name,
+      );
+    const question = () => container.querySelector('[role="alertdialog"]');
+
+    // Unchanged empty re-edit closes cleanly.
+    act(() => button("Cancel (Esc)")?.click());
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(question()).toBeNull();
+
+    // Adding a mark triggers re-edit copy instead of initial-capture copy.
+    const mouse = { id: 1, primary: true, kind: "mouse" };
+    pointerAs(surface, "pointerdown", mouse, 20, 20);
+    pointerAs(surface, "pointermove", mouse, 100, 80);
+    pointerAs(surface, "pointerup", mouse, 100, 80);
+    act(() => button("Cancel (Esc)")?.click());
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(question()?.textContent).toContain("Discard your changes?");
+    expect(button("Discard changes")).toBeTruthy();
+
+    act(() => button("Discard changes")?.click());
+    expect(onCancel).toHaveBeenCalledTimes(2);
+  });
+
   it("drops only the note on Escape in an open text box", () => {
     const onCancel = vi.fn();
     const onDone = vi.fn<(marks: Mark[]) => void>();

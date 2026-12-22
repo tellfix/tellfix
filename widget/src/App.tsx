@@ -619,6 +619,7 @@ export function App({
           capturePending={report.screenshotPending}
           captureFailed={report.screenshotFailed}
           initialMarks={step.fromComposing ? marks : undefined}
+          reEditing={step.fromComposing}
           onRetryCapture={retryCapture}
           onDone={onMarksDone}
           onCancel={kind === "feature" ? dropScreenshot : step.fromComposing ? cancelEditMarkup : reset}
