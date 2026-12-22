@@ -34,7 +34,7 @@ export interface MountOptions extends TellfixOptions {
   /** Names the remembered choices (opt-in and keyboard shortcut mode): pass
    *  your project key, so two projects on one site keep their own. */
   optInScope?: string;
-  /** Let the end user drag the launcher to another corner (default `true`). */
+  /** Let the end user move the launcher to another corner (default `true`). */
   draggable?: boolean;
   /** Keyboard shortcuts, page-wide and in the markup step (default `true`);
    *  `false` turns them all off, whatever the user picked. */

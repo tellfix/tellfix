@@ -16,6 +16,19 @@ export interface ShadowHost {
  *  of `<TellfixShadow>`s, and ids must be unique. */
 export const TELLFIX_HOST_ID = "tellfix-widget";
 
+/** The `id` of the browser extension's widget host, kept distinct from
+ *  `TELLFIX_HOST_ID` so the extension and a site's embedded widget coexist on
+ *  the same page without colliding. */
+export const TELLFIX_EXTENSION_HOST_ID = "tellfix-extension-widget";
+
+/** On the widget's host while its panel is open. */
+export const OPEN_ATTRIBUTE = "data-tellfix-open";
+
+/** On the widget's host while closing it would lose something: a recording, a
+ *  report being sent, marks or a comment not finished yet. The browser
+ *  extension reads it before it closes one widget to open the other. */
+export const BUSY_ATTRIBUTE = "data-tellfix-busy";
+
 /** On every Tellfix shadow host, the widget's and each standalone one: what
  *  `isTellfixEvent` and page theming (`[data-tellfix-host]::part(root)`)
  *  match. */
