@@ -9,7 +9,7 @@ import { TellfixWidget } from "./widget.tsx";
 import { useTellfixWidget } from "./use-tellfix-widget.ts";
 import { CommentPins } from "./components/CommentPins.tsx";
 import type { CommentOverlayProps } from "./components/CommentOverlay.tsx";
-import { popoverFitClass } from "./lib/position.ts";
+import { PANEL_MAX_HEIGHT, POPOVER_MAX_WIDTH, popoverFitClass } from "./lib/position.ts";
 
 // Comment mode end to end, through the widget as a host mounts it: pick
 // something on the live page, write about it, send it, find its pin.
@@ -716,7 +716,11 @@ describe("comment mode", () => {
     const popover = inWidget('[role="dialog"]')!;
     expect(popover).not.toBeNull();
     const popoverTokens = popover.className.split(/\s+/);
-    for (const token of expectedTokens) expect(popoverTokens).toContain(token);
+    expect(popoverTokens).toContain("flex-col");
+    expect(popoverTokens).toContain(PANEL_MAX_HEIGHT);
+    expect(popoverTokens).toContain(POPOVER_MAX_WIDTH);
+    const popoverScrollBody = popover.querySelector<HTMLElement>(".overflow-y-auto.overscroll-contain");
+    expect(popoverScrollBody).not.toBeNull();
 
     act(() => typeInto(inWidget("textarea") as HTMLTextAreaElement, "Check scroll classes"));
     act(() => findButton("Send comment")?.click());
