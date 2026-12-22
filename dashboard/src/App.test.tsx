@@ -152,6 +152,9 @@ describe("lazy page routes", () => {
       "/install",
       "/install/ios",
       "/install/android",
+      "/install/react-native",
+      "/install/expo",
+      "/install/flutter",
       "/share/:token",
       "/p/:slug/features",
       "/billing",
@@ -176,6 +179,34 @@ describe("lazy page routes", () => {
       expect(route.Component).toBeUndefined();
     }
     expect(all.find((l) => l.path === "/*")?.route.element).toBeDefined();
+  });
+
+  it("links to the Flutter guide without requiring a session", async () => {
+    const requested = stubApi();
+    await import("./pages/Install");
+    const { host, router } = await render(appRoutes, "/install");
+    expect(host.querySelector('a[href="/install/flutter"]')).not.toBeNull();
+    await act(async () => {
+      await router.navigate("/install/flutter");
+    });
+    expect(host.textContent).toContain("TellfixScope");
+    expect(host.textContent).toContain("TellfixMask");
+    expect(host.textContent).toContain("RECORD_AUDIO");
+    expect(requested).toEqual([]);
+  });
+
+  it.each(["react-native", "expo"])("offers a public %s guide for development builds", async (platform) => {
+    const requested = stubApi();
+    await import("./pages/Install");
+    const { host, router } = await render(appRoutes, "/install");
+    expect(host.querySelector(`a[href="/install/${platform}"]`)).not.toBeNull();
+    await act(async () => {
+      await router.navigate(`/install/${platform}`);
+    });
+    expect(host.textContent).toContain("Expo Go");
+    expect(host.textContent).toContain("Tellfix.start");
+    expect(host.textContent).toContain(platform === "expo" ? "voiceNotes" : "install-expo-modules");
+    expect(requested).toEqual([]);
   });
 
   it("links to Android installation without requiring a project or session", async () => {
