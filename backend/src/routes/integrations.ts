@@ -133,7 +133,8 @@ import {
   trelloPkce,
 } from "../integrations/trello.ts";
 import { openToken, reportUnreadableToken, sealToken, unreadableToken } from "../integrations/tokens.ts";
-import { canInstallIntercom, intercomAppFor, intercomCatalogFor } from "../integrations/intercom.ts";
+import { intercomAppFor, intercomCatalogFor } from "../integrations/intercom.ts";
+import { canInstall } from "../integrations/review.ts";
 import {
   baseUrlOf as zendeskBaseUrlOf,
   removeConnectionZendeskWebhooks,
@@ -659,8 +660,12 @@ async function installState(c: Context<AppEnv>, provider: InstallProvider): Prom
   }
   const access = await projectAccess(c, parsed.data.projectId, "admin");
   if (access instanceof Response) return access;
-  if (provider === "intercom" && !canInstallIntercom(c.get("deps").integrations.intercom, access.project.teamId)) {
+  const { intercom, teamwork } = c.get("deps").integrations;
+  if (provider === "intercom" && !canInstall(intercom, access.project.teamId)) {
     return c.json({ error: INTERCOM_UNAVAILABLE }, 503);
+  }
+  if (provider === "teamwork" && !canInstall(teamwork, access.project.teamId)) {
+    return c.json({ error: TEAMWORK_UNAVAILABLE }, 503);
   }
   return signState(c.get("deps").options.secret, provider, {
     uid: access.uid,
@@ -848,12 +853,12 @@ export const integrationsRoute = new Hono<AppEnv>()
       trello: { available: integrations.configured("trello") },
       asana: { available: integrations.configured("asana") },
       zendesk: { available: integrations.configured("zendesk") },
-      intercom: { available: canInstallIntercom(integrations.intercom, access.team.id) },
+      intercom: { available: canInstall(integrations.intercom, access.team.id) },
       notion: { available: integrations.configured("notion"), webhooks: !!integrations.notion?.webhookToken },
       monday: { available: integrations.configured("monday") },
       basecamp: { available: integrations.configured("basecamp") },
       wrike: { available: integrations.configured("wrike") },
-      teamwork: { available: integrations.configured("teamwork") },
+      teamwork: { available: canInstall(integrations.teamwork, access.team.id) },
       connections: rows.map(toConnection),
     });
   })
@@ -1340,7 +1345,7 @@ export const integrationsRoute = new Hono<AppEnv>()
     if (cb instanceof Response) return cb;
     const { deps, state, code, settings, back } = cb;
 
-    if (!canInstallIntercom(settings, state.teamId)) return back("error");
+    if (!canInstall(settings, state.teamId)) return back("error");
     try {
       const token = await intercomAppFor(settings, deps.options.publicUrl).exchangeCode(code);
       const me = await intercomCatalogFor(settings, token).me();
@@ -1619,6 +1624,7 @@ export const integrationsRoute = new Hono<AppEnv>()
     if (cb instanceof Response) return cb;
     const { deps, state, code, settings, back } = cb;
 
+    if (!canInstall(settings, state.teamId)) return back("error");
     const store = requireModule(deps.store, "integrations");
     let row;
     try {

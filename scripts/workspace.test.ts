@@ -414,6 +414,72 @@ describe("steps that can't be taken back", () => {
         "vars.CLOUDFLARE_ACCOUNT_ID != ''",
       ]);
     }
+    const publishNpm = jobs.find((j) => j.id === "publish-npm");
+    expect(publishNpm?.needs).toEqual(["deploy-gate", "npm-pending"]);
+    const publishCondition = publishNpm?.if?.match(/\$\{\{(.+)\}\}/s)?.[1]?.trim();
+    expect(publishCondition?.split(/\s*&&\s*/)).toEqual([
+      "!cancelled()",
+      "needs.deploy-gate.result == 'success'",
+      "needs.npm-pending.result == 'success'",
+      "needs.npm-pending.outputs.pending == 'true'",
+      "github.repository == 'tellfix/tellfix'",
+    ]);
+  });
+
+  it("runs pr-gate on every pull request and validates required and path-filtered job results", () => {
+    const jobs = parseWorkflowWiring(read(".github/workflows/ci.yml"));
+    const prGate = jobs.find((j) => j.id === "pr-gate");
+    const requiredJobs = ["scope", "checks"] as const;
+    const filteredJobs = ["test", "build", "docker", "wordpress", "e2e", "frameworks"] as const;
+    const allJobs = [...requiredJobs, ...filteredJobs];
+
+    expect(prGate?.needs).toEqual(allJobs);
+    const condition = prGate?.if?.match(/\$\{\{(.+)\}\}/s)?.[1]?.trim();
+    expect(condition?.split(/\s*&&\s*/)).toEqual(["!cancelled()", "github.event_name == 'pull_request'"]);
+
+    // Lightweight gate: one script step, no checkout or external actions.
+    expect(prGate?.steps).toHaveLength(1);
+    const step = prGate?.steps[0];
+    expect(step?.uses).toBeUndefined();
+    for (const job of allJobs) {
+      expect(step?.env.get(job.toUpperCase())).toBe(`\${{ needs.${job}.result }}`);
+    }
+
+    const script = step?.run?.replace(/^[|>][+-]?\n/, "") ?? "";
+    expect(script.trim()).not.toBe("");
+    const runGate = (results: Record<string, string>) =>
+      spawnSync("sh", ["-c", script], {
+        env: {
+          PATH: process.env.PATH,
+          ...Object.fromEntries(Object.entries(results).map(([k, v]) => [k.toUpperCase(), v])),
+        },
+        encoding: "utf8",
+      });
+
+    const allSuccess = Object.fromEntries(allJobs.map((job) => [job, "success"]));
+    expect(runGate(allSuccess).status).toBe(0);
+
+    const docsOnly = {
+      ...Object.fromEntries(requiredJobs.map((job) => [job, "success"])),
+      ...Object.fromEntries(filteredJobs.map((job) => [job, "skipped"])),
+    };
+    expect(runGate(docsOnly).status).toBe(0);
+
+    for (const job of requiredJobs) {
+      for (const badResult of ["failure", "skipped", "cancelled"]) {
+        const res = runGate({ ...allSuccess, [job]: badResult });
+        expect(res.status).not.toBe(0);
+        expect(res.stdout).toContain(`'${job}'`);
+      }
+    }
+
+    for (const job of filteredJobs) {
+      for (const badResult of ["failure", "cancelled"]) {
+        const res = runGate({ ...allSuccess, [job]: badResult });
+        expect(res.status).not.toBe(0);
+        expect(res.stdout).toContain(`'${job}'`);
+      }
+    }
   });
 
   it("deploys the app only after its migrations have run", () => {
@@ -793,6 +859,29 @@ jobs:
 `),
     ).toThrow("unrecognised workflow job key");
   });
+
+  it("caches pinned Bun archives before building standalone CLI binaries", () => {
+    const targets = [
+      { file: ".github/workflows/cli-install.yml", job: "build", buildRun: "build:binaries" },
+      { file: ".github/workflows/ci.yml", job: "release-cli", buildRun: "release:binaries --build" },
+    ];
+    for (const { file, job: jobId, buildRun } of targets) {
+      const job = parseWorkflowWiring(read(file)).find((j) => j.id === jobId);
+      expect(job, `${file}: jobs.${jobId}`).toBeDefined();
+      const steps = job?.steps ?? [];
+      const cacheIndex = steps.findIndex(
+        (step) => step.uses?.startsWith("actions/cache@") === true && step.with.get("path") === "~/.cache/tellfix-bun",
+      );
+      const buildIndex = steps.findIndex((step) => step.run?.includes(buildRun) === true);
+      expect(cacheIndex, `${file}: jobs.${jobId} cache step`).toBeGreaterThanOrEqual(0);
+      expect(buildIndex, `${file}: jobs.${jobId} build step`).toBeGreaterThan(cacheIndex);
+      const cacheStep = steps[cacheIndex];
+      expect(cacheStep?.with.get("key")).toBe(
+        "tellfix-bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/cli/scripts/binaries.ts') }}",
+      );
+      expect(cacheStep?.with.has("restore-keys")).toBe(false);
+    }
+  });
 });
 
 describe("typecheck", () => {
@@ -959,6 +1048,7 @@ type WorkflowStep = {
   uses: string | undefined;
   run: string | undefined;
   env: Map<string, string>;
+  with: Map<string, string>;
   /** a dorny/paths-filter step's filters: name to patterns */
   filters: Map<string, string[]> | undefined;
 };
@@ -1054,6 +1144,7 @@ function parseWorkflowWiring(source: string): WorkflowJobWiring[] {
         uses,
         run: valueOf(step, prop("run")),
         env: mappingOf(linesUnder(step, new RegExp(`${prop("env").source}\\s*$`))),
+        with: mappingOf(linesUnder(step, new RegExp(`${prop("with").source}\\s*$`))),
         filters: filters === undefined ? undefined : parsePathsFilters(filters),
       };
     });
