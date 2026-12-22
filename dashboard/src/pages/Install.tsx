@@ -104,13 +104,13 @@ export function InstallAndroid() {
         <a className="underline" href="https://github.com/tellfix/tellfix">
           Tellfix source
         </a>{" "}
-        alongside your project. Add <code>includeBuild("../tellfix/mobile/android")</code> in settings.gradle.kts.
-        Adjust the path to your checkout.
+        and run <code>./gradlew publishToMavenLocal</code> in its mobile/android folder. You need JDK 21 and Android
+        platform 36. Then add <code>mavenLocal()</code> to the repositories in your settings.gradle.kts.
       </p>
       <p>
         In your app’s Gradle dependencies, add <code>implementation("app.tellfix:tellfix-android:0.1.0")</code> for
-        Views or <code>implementation("app.tellfix:tellfix-compose:0.1.0")</code> for Compose. The local build supplies
-        both libraries. The Compose package includes the Views SDK.
+        Views or <code>implementation("app.tellfix:tellfix-compose:0.1.0")</code> for Compose. The Compose package
+        includes the Views SDK.
       </p>
       <h2 className="text-lg font-bold text-emphasis">Start reporting</h2>
       <p>

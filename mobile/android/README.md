@@ -7,18 +7,30 @@ compile against API 36.
 
 ## Install from source
 
-Use Gradle 9.3.1, JDK 21 and the Android SDK with platform 36. The examples
-use Android Gradle Plugin 9.1.0 and its built-in Kotlin support. Put a
-Tellfix checkout beside your app. In your app's `settings.gradle.kts`, after
-the plugin and repository blocks, add the local build.
+The libraries are not on Maven Central yet, so build them once from a Tellfix
+checkout. You need JDK 21 and the Android SDK with platform 36. No signing
+key is needed.
 
-```kotlin
-includeBuild("../tellfix/mobile/android")
+```sh
+cd tellfix/mobile/android
+./gradlew publishToMavenLocal
 ```
 
-Use `google()` and `mavenCentral()` for dependencies. In the app module,
-choose one line. Gradle substitutes the local projects for these coordinates.
-The instructions require the checkout.
+In your app's `settings.gradle.kts`, let Gradle find them. Run the command
+again after you update the checkout.
+
+```kotlin
+dependencyResolutionManagement {
+    repositories {
+        mavenLocal { content { includeGroup("app.tellfix") } }
+        google()
+        mavenCentral()
+    }
+}
+```
+
+Your app needs compileSdk 36. We tested with Android Gradle Plugin 8.13 and
+Kotlin 2.2. In the app module, choose one line.
 
 ```kotlin
 dependencies {
@@ -26,6 +38,10 @@ dependencies {
     // implementation("app.tellfix:tellfix-compose:0.1.0") // Compose
 }
 ```
+
+If your app uses Android Gradle Plugin 9.1.0 exactly, you can add
+`includeBuild("../tellfix/mobile/android")` to `settings.gradle.kts` instead.
+Gradle does not allow two versions of the plugin in one build.
 
 Copy your public project key from Settings → Install → Android. If you
 restrict reports in Settings → Apps, include each build's application ID.
@@ -46,6 +62,9 @@ class CheckoutApp : Application() {
     }
 }
 ```
+
+Calling `start` again replaces the client. Set the identity, fields and
+hooks again after it.
 
 The default endpoint is `https://app.tellfix.app/ingest`. For self-hosting
 pass your full HTTPS ingest URL as `endpoint`. A device needs a reachable
@@ -124,7 +143,8 @@ the application element.
 
 The button is hidden without that declaration or with `voiceNotes = false`.
 The first recording asks for permission. A note uses AAC in MPEG-4, up to
-two minutes and 10 MiB. Leaving the app cancels an active recording.
+two minutes and 10 MiB. Leaving the app or rotating the device cancels an
+active recording. Rotating keeps the rest of the report.
 A feature needs text or a voice note and has three importance levels.
 
 ## Native bridges
@@ -163,10 +183,11 @@ provide. The library declares INTERNET and ACCESS_NETWORK_STATE. It reads
 neither logcat nor network traffic.
 
 The filtered multipart request is staged in the app's private no-backup
-files directory. On network errors and 5xx responses the SDK retries with
+files directory before it is sent. Closing the form does not stop it. On
+network errors and 408, 429 and 5xx responses the SDK retries with
 the original Idempotency-Key after 10 seconds, doubling up to one hour.
-Restarting the same project and endpoint retries pending reports. A 4xx
-ends retries. The next scan discards requests at seven days. The matching
+Restarting the same project and endpoint retries pending reports. Any other
+4xx ends retries. The next scan discards requests at seven days. The matching
 backend deduplicates Android uploads for seven days. Removing the app
 deletes pending requests.
 

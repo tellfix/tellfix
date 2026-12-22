@@ -2,12 +2,16 @@ package app.tellfix
 
 import android.app.Activity
 import android.app.Application
+import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Rect
 import android.hardware.*
 import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.widget.Button
 import android.widget.FrameLayout
 import kotlinx.coroutines.*
@@ -21,8 +25,8 @@ object Tellfix {
     internal val client: Client? get() = reference.get()
 
     fun start(application: Application, projectKey: String, options: TellfixOptions = TellfixOptions()) {
-        client?.stop()
-        reference = WeakReference(Client(application, projectKey, options).also { it.start() })
+        val visible = client?.stop().orEmpty()
+        reference = WeakReference(Client(application, projectKey, options).also { it.start(visible) })
     }
 
     fun identify(identity: Identity?) { client?.identity = identity }
@@ -85,6 +89,39 @@ internal class Shake(private val open: () -> Unit) : SensorEventListener {
     }
 }
 
+/** Sits on the decor view, so it keeps itself clear of the system bars. */
+@android.annotation.SuppressLint("ViewConstructor", "AppCompatCustomView")
+internal class FloatingButton(context: Context) : Button(context), ViewTreeObserver.OnGlobalLayoutListener {
+    init {
+        setOnApplyWindowInsetsListener { _, insets ->
+            onGlobalLayout()
+            insets
+        }
+    }
+
+    // The decor view consumes the bars when it fits content inside them, and
+    // then this view is passed none. The root insets always have them.
+    override fun onGlobalLayout() {
+        clear(rootWindowInsets?.safe() ?: return)
+    }
+
+    fun clear(bars: Rect) {
+        translationY = -bars.bottom.toFloat()
+        translationX = (if (layoutDirection == View.LAYOUT_DIRECTION_RTL) bars.left else -bars.right).toFloat()
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        viewTreeObserver.addOnGlobalLayoutListener(this)
+        onGlobalLayout()
+    }
+
+    override fun onDetachedFromWindow() {
+        viewTreeObserver.removeOnGlobalLayoutListener(this)
+        super.onDetachedFromWindow()
+    }
+}
+
 internal class Client(
     private val app: Application,
     private val key: String,
@@ -117,33 +154,50 @@ internal class Client(
     private var flow: Flow? = null
     private var opening: Job? = null
 
-    fun start() {
+    /** A report whose activity is being recreated, and that activity's class. */
+    private var kept: Pair<Class<out Activity>, Draft>? = null
+
+    fun start(visible: List<Activity> = emptyList()) {
         app.registerActivityLifecycleCallbacks(this)
-        io.launch { queue.retry() }
+        resumed.addAll(visible)
+        refresh()
+        io.launch {
+            Voice.sweep(app.cacheDir)
+            queue.retry()
+        }
     }
 
-    fun stop() {
+    /** Returns the resumed activities, for a client that takes over. */
+    fun stop(): List<Activity> {
         app.unregisterActivityLifecycleCallbacks(this)
+        val visible = resumed.toList()
         resumed.clear()
         close()
         scope.cancel()
         io.cancel()
+        return visible
     }
 
     override fun onActivityResumed(activity: Activity) {
         resumed.add(activity)
+        val (host, draft) = kept ?: return refresh()
+        kept = null
+        if (host == activity.javaClass && !activity.isFinishing) show(activity, draft)
         refresh()
     }
     override fun onActivityPaused(activity: Activity) {
         resumed.remove(activity)
-        opening?.cancel()
+        cancelOpening()
         refresh()
     }
     override fun onActivityStopped(activity: Activity) {
         flow?.takeIf { it.host === activity }?.cancelRecording()
     }
     override fun onActivityDestroyed(activity: Activity) {
-        if (flow?.host === activity) close()
+        val open = flow?.takeIf { it.host === activity } ?: return
+        close()
+        // Rotation, dark mode, font size: the person is still in the form.
+        if (activity.isChangingConfigurations) kept = activity.javaClass to open.draft
     }
     override fun onActivityCreated(activity: Activity, state: Bundle?) = Unit
     override fun onActivityStarted(activity: Activity) = Unit
@@ -165,41 +219,54 @@ internal class Client(
                 val params = FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END)
                 val margin = (16 * activity.resources.displayMetrics.density).toInt()
                 params.setMargins(margin, margin, margin, margin)
-                button = Button(activity).apply {
+                button = FloatingButton(activity).apply {
                     feedbackStyle(primary = true)
                     setText(R.string.tellfix_feedback)
                     contentDescription = "Report feedback"
                     setOnClickListener { open() }
-                    setOnApplyWindowInsetsListener { _, insets ->
-                        val safe = insets.safe()
-                        translationY = -safe.bottom.toFloat()
-                        translationX = (safe.left - safe.right).toFloat()
-                        insets
-                    }
                     root.addView(this, params)
-                    requestApplyInsets()
                 }
             }
         }
     }
 
     fun close() {
-        opening?.cancel()
+        cancelOpening()
+        kept = null
         flow?.dismiss()
         flow = null
         refresh()
     }
 
+    // A coroutine cancelled before its first step never reaches its finally.
+    private fun cancelOpening() {
+        opening?.cancel()
+        opening = null
+    }
+
+    private fun show(activity: Activity, draft: Draft) {
+        val dialog = Flow(activity, this, draft)
+        flow = dialog
+        dialog.setOnDismissListener {
+            if (flow === dialog) {
+                flow = null
+                refresh()
+            }
+        }
+        dialog.open()
+    }
+
     fun open(kind: Kind? = null, screenshot: Bitmap? = null) {
         val activity = resumed.lastOrNull() ?: return
         if (flow != null || opening != null || activity.isFinishing) return
-        opening = scope.launch(start = CoroutineStart.LAZY) {
+        opening = scope.launch {
+            val job = coroutineContext.job
             try {
                 refresh()
                 val root = activity.window.decorView
                 if (!root.afterDraw() || root.width == 0 || root.height == 0) return@launch
                 val image = if (kind == Kind.FEATURE || activity.protectedScreen()) null else try {
-                    activity.capture(screenshot ?: provider?.invoke())
+                    activity.capture { screenshot ?: provider?.invoke() }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
@@ -208,21 +275,34 @@ internal class Client(
                 ensureActive()
                 if (activity !== resumed.lastOrNull() || activity.isFinishing || activity.isDestroyed) return@launch
                 val info = activity.metadata(title, url, options.sdk).copy(identity = identity, consoleErrors = logs.snapshot())
-                val dialog = Flow(activity, this@Client, info, fields, image)
-                flow = dialog
-                dialog.setOnDismissListener {
-                    if (flow === dialog) {
-                        flow = null
-                        refresh()
-                    }
-                }
-                dialog.show(kind)
+                show(activity, Draft(info, fields, image, kind))
             } finally {
-                opening = null
-                refresh()
+                if (opening === job) {
+                    opening = null
+                    refresh()
+                }
             }
         }
-        opening?.start()
+    }
+
+    /** Runs here rather than in the form, so closing it or rotating cannot stop a report on its way out. */
+    fun send(draft: Draft) {
+        draft.sending = true
+        draft.problem = null
+        scope.launch {
+            val delivery = try {
+                submit(draft.report())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                draft.problem = e.message ?: "Could not send feedback."
+                null
+            }
+            draft.sending = false
+            draft.delivery = delivery
+            flow?.takeIf { it.draft === draft }?.sent()
+            if (delivery != null) result?.invoke(delivery)
+        }
     }
 
     suspend fun submit(report: Report): Delivery {

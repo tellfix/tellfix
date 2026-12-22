@@ -91,14 +91,14 @@ class NativeTest {
             android.view.View.MeasureSpec.makeMeasureSpec(800, android.view.View.MeasureSpec.EXACTLY))
         root.layout(0, 0, 500, 800)
         val image = Bitmap.createBitmap(500, 800, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.RED) }
-        val result = checkNotNull(activity.capture(image))
+        val result = checkNotNull(activity.capture { image })
         for (view in listOf(password, private)) {
             val point = IntArray(2).also(view::getLocationInWindow)
             assertEquals(Color.BLACK, result.getPixel(point[0] + 50, point[1] + 50))
         }
         assertEquals(Color.RED, result.getPixel(300, 300))
         activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        assertNull(activity.capture(image))
+        assertNull(activity.capture { image })
     }
 
     @Test fun filtersBeforeWireAndDiskAndHonorsHttpStatus() = runBlocking {

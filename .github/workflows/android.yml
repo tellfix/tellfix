@@ -33,7 +33,8 @@ jobs:
         run: |
           ./gradlew :tellfix-android:assembleRelease :tellfix-compose:assembleRelease \
             :tellfix-android:testDebugUnitTest assembleDebug \
-            :samples:views:assembleDebugAndroidTest :samples:compose:assembleDebugAndroidTest
+            :samples:views:assembleDebugAndroidTest :samples:compose:assembleDebugAndroidTest \
+            :tellfix-android:lintRelease :tellfix-compose:lintRelease publishToMavenLocal
       - uses: ./.github/actions/postgres
         with:
           wait: "true"

@@ -11,7 +11,8 @@ import android.text.Editable
 import android.text.TextWatcher
 import android.view.*
 import android.widget.*
-import kotlinx.coroutines.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Suppress("DEPRECATION")
 internal fun WindowInsets.safe(): Rect {
@@ -22,27 +23,49 @@ internal fun WindowInsets.safe(): Rect {
     return Rect(systemWindowInsetLeft, systemWindowInsetTop, systemWindowInsetRight, systemWindowInsetBottom)
 }
 
-internal class Flow(
-    val host: Activity,
-    private val client: Client,
-    private val info: Metadata,
-    private val fields: List<ReportField>,
-    image: Bitmap?,
-) : Dialog(host, if (host.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
+internal enum class Step { CHOOSER, MARKUP, COMPOSE }
+
+/** What the person has done so far. It outlives the dialog, which an activity takes down when it is recreated. */
+internal class Draft(val info: Metadata, private val fields: List<ReportField>, val image: Bitmap?, initial: Kind? = null) {
+    var step = when (initial) {
+        null -> Step.CHOOSER
+        Kind.BUG -> Step.MARKUP
+        Kind.FEATURE -> Step.COMPOSE
+    }
+    var kind = initial ?: Kind.BUG
+    var message = ""
+    var importance = Importance.NICE
+    var audio: ByteArray? = null
+    var tool = Tool.BOX
+    var label = ""
+    val marks = mutableListOf<Mark>()
+    var sending = false
+    var problem: String? = null
+    var delivery: Delivery? = null
+
+    suspend fun report(): Report {
+        val report = Report(kind, message, info, fields, importance.takeIf { kind == Kind.FEATURE }, audio = audio)
+        if (kind != Kind.BUG || image == null) return report
+        val drawn = marks.toList()
+        val (png, ratio) = withContext(Dispatchers.Default) { image.bake(drawn, info.viewport) }
+        return report.copy(metadata = info.copy(devicePixelRatio = ratio),
+            region = drawn.region(info.viewport), screenshot = png)
+    }
+}
+
+internal class Flow(val host: Activity, private val client: Client, val draft: Draft) : Dialog(host, if (host.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
         Configuration.UI_MODE_NIGHT_YES) android.R.style.Theme_Material_NoActionBar
     else android.R.style.Theme_Material_Light_NoActionBar) {
-    private val scope = MainScope()
     private val content = column()
-    private val editor = image?.let { Editor(context, it, info.viewport) }
-    private var message = ""
-    private var importance = Importance.NICE
-    private var kind = Kind.BUG
-    private var sending = false
+    private val editor = draft.image?.let { Editor(context, it, draft) }
     private val error = text("").apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
     private val record = button("") { voice.tap() }
-    private val submit = button("", primary = true) { send() }
+    private val submit = button("", primary = true) { if (it.isEnabled) send() }
     private val edit = button("Edit screenshot") { markup() }
-    private val voice: Voice = Voice(host) { update(it) }
+    private val voice: Voice = Voice(host, draft) {
+        draft.problem = it
+        update()
+    }
 
     private fun dp(units: Int) = (units * context.resources.displayMetrics.density).toInt()
     private fun column() = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
@@ -52,10 +75,10 @@ internal class Flow(
         setPadding(0, dp(12), 0, dp(8))
     }
 
-    private fun button(label: String, primary: Boolean = false, action: () -> Unit) = Button(context).apply {
+    private fun button(label: String, primary: Boolean = false, action: (View) -> Unit) = Button(context).apply {
         text = label
         feedbackStyle(primary)
-        setOnClickListener { if (!sending) action() }
+        setOnClickListener(action)
     }
 
     private fun input(prompt: String, initial: String, change: (String) -> Unit) = EditText(context).apply {
@@ -70,7 +93,7 @@ internal class Flow(
     }
 
     @Suppress("DEPRECATION")
-    fun show(initial: Kind?) {
+    fun open() {
         val root = column()
         root.setBackgroundColor(if (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
             Configuration.UI_MODE_NIGHT_YES) android.graphics.Color.BLACK else android.graphics.Color.WHITE)
@@ -84,7 +107,8 @@ internal class Flow(
         root.addView(ScrollView(context).apply { addView(content) })
         root.setOnApplyWindowInsetsListener { view, insets ->
             val box = insets.safe()
-            val margin = maxOf(dp(16), (view.width - dp(680)) / 2)
+            // The view has no width yet when the first insets arrive.
+            val margin = dp(maxOf(16, (context.resources.configuration.screenWidthDp - 680) / 2))
             view.setPadding(margin + box.left, dp(12) + box.top, margin + box.right, dp(12) + box.bottom)
             insets
         }
@@ -93,16 +117,18 @@ internal class Flow(
             setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         }
         setContentView(root)
-        when (initial) {
-            null -> chooser()
-            Kind.BUG -> markup()
-            Kind.FEATURE -> compose(Kind.FEATURE)
+        when {
+            draft.delivery != null -> sent()
+            draft.step == Step.CHOOSER -> chooser()
+            draft.step == Step.MARKUP -> markup()
+            else -> compose(draft.kind)
         }
         show()
         window?.setLayout(-1, -1)
     }
 
     private fun chooser() {
+        draft.step = Step.CHOOSER
         content.removeAllViews()
         if (editor != null) {
             content.addView(button("Screenshot") { markup() })
@@ -116,16 +142,17 @@ internal class Flow(
 
     private fun markup() {
         val canvas = editor ?: return chooser()
+        draft.step = Step.MARKUP
         content.removeAllViews()
         val tools = LinearLayout(context)
-        val label = input("Type a label, then tap to place", canvas.label) { canvas.label = it }
-        label.visibility = if (canvas.tool == Tool.TEXT) View.VISIBLE else View.GONE
+        val label = input("Type a label, then tap to place", draft.label) { draft.label = it }
+        label.visibility = if (draft.tool == Tool.TEXT) View.VISIBLE else View.GONE
         for (tool in Tool.entries) {
             tools.addView(button(tool.name.lowercase().replaceFirstChar { it.uppercase() }) {
-                canvas.tool = tool
+                draft.tool = tool
                 label.visibility = if (tool == Tool.TEXT) View.VISIBLE else View.GONE
                 for (i in 0 until Tool.entries.size) tools.getChildAt(i).isSelected = i == tool.ordinal
-            }.apply { isSelected = canvas.tool == tool })
+            }.apply { isSelected = draft.tool == tool })
         }
         tools.addView(button("Undo") { canvas.undo() })
         content.addView(HorizontalScrollView(context).apply { addView(tools) })
@@ -135,9 +162,10 @@ internal class Flow(
     }
 
     private fun compose(choice: Kind) {
-        kind = choice
+        draft.step = Step.COMPOSE
+        draft.kind = choice
         content.removeAllViews()
-        if (kind == Kind.BUG) content.addView(edit) else {
+        if (choice == Kind.BUG) content.addView(edit) else {
             content.addView(text("Importance"))
             val group = RadioGroup(context)
             for ((index, name) in listOf("Nice to have", "Important", "Blocking me").withIndex()) {
@@ -145,15 +173,16 @@ internal class Flow(
                 group.addView(RadioButton(context).apply {
                     id = View.generateViewId()
                     text = name
-                    isChecked = value == importance
-                    setOnClickListener { importance = value }
+                    isChecked = value == draft.importance
+                    setOnClickListener { draft.importance = value }
                 })
             }
             content.addView(group)
         }
-        val prompt = if (kind == Kind.BUG) "What went wrong?" else "What would you like to see?"
-        content.addView(input(prompt, message) {
-            message = it
+        val prompt = if (choice == Kind.BUG) "What went wrong?" else "What would you like to see?"
+        content.addView(input(prompt, draft.message) {
+            draft.message = it
+            draft.problem = null
             update()
         }.apply { minLines = 4 })
         if (client.options.voiceNotes && host.declaresMicrophone()) content.addView(record)
@@ -165,59 +194,41 @@ internal class Flow(
     fun cancelRecording() {
         if (voice.busy) {
             voice.cancel()
-            update("Recording cancelled.")
+            draft.problem = "Recording cancelled."
+            update()
         }
     }
 
     override fun onStop() {
         voice.cancel()
-        scope.cancel()
         super.onStop()
     }
 
-    private fun update(problem: String? = null) {
+    private fun update() {
+        val sending = draft.sending
         record.text = voice.label
         edit.isEnabled = !voice.busy && !sending
         record.isEnabled = !sending
-        submit.isEnabled = !sending && !voice.busy && message.length <= 10000 &&
-            (kind == Kind.BUG || message.isNotBlank() || voice.audio != null)
-        submit.text = if (sending) "Sending…" else if (kind == Kind.BUG) "Send report" else "Send idea"
-        error.text = if (message.length > 10000) "Keep your message under 10,000 characters." else problem
+        submit.isEnabled = !sending && !voice.busy && draft.message.length <= 10000 &&
+            (draft.kind == Kind.BUG || draft.message.isNotBlank() || draft.audio != null)
+        submit.text = if (sending) "Sending…" else if (draft.kind == Kind.BUG) "Send report" else "Send idea"
+        error.text = if (draft.message.length > 10000) "Keep your message under 10,000 characters." else draft.problem
     }
 
     private fun send() {
-        if (!submit.isEnabled) return
-        sending = true
+        client.send(draft)
         update()
-        setCancelable(false)
-        val draft = Report(kind, message, info, fields, importance.takeIf { kind == Kind.FEATURE }, audio = voice.audio)
-        scope.launch {
-            val delivery = try {
-                val report = if (kind == Kind.BUG && editor != null) {
-                    val marks = editor.marks.toList()
-                    val (png, ratio) = withContext(Dispatchers.Default) { editor.bake(marks) }
-                    draft.copy(metadata = info.copy(devicePixelRatio = ratio),
-                        region = marks.region(info.viewport), screenshot = png)
-                } else draft
-                client.submit(report)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                sending = false
-                update(e.message ?: "Could not send feedback.")
-                return@launch
-            } finally {
-                setCancelable(true)
-            }
-            sending = false
-            content.removeAllViews()
-            content.addView(text(when (delivery) {
-                is Delivery.Sent -> "Thanks for your feedback!"
-                Delivery.Queued -> "Saved on this device. We’ll retry when you’re online."
-                Delivery.Dropped -> "Report cancelled."
-            }))
-            content.addView(button("Done", primary = true) { dismiss() })
-            client.result?.invoke(delivery)
-        }
+    }
+
+    /** Shows how sending went: the result, or the form again with what went wrong. */
+    fun sent() {
+        val delivery = draft.delivery ?: return update()
+        content.removeAllViews()
+        content.addView(text(when (delivery) {
+            is Delivery.Sent -> "Thanks for your feedback!"
+            Delivery.Queued -> "Saved on this device. We’ll retry when you’re online."
+            Delivery.Dropped -> "Report cancelled."
+        }))
+        content.addView(button("Done", primary = true) { dismiss() })
     }
 }

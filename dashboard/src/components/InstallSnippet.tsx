@@ -131,7 +131,8 @@ export function InstallSnippet({ projectKey, projectId, allowedOrigins, manageDo
       {tab.platform === "android" && (
         <p className="text-sm text-muted">
           Add the Kotlin SDK from source (Android 7.0+). If you restrict apps in Settings, include your package name.
-          For voice notes, declare RECORD_AUDIO in your manifest.{" "}
+          For voice notes, declare RECORD_AUDIO in your manifest. To check it works, send a test report: the connection
+          check is for websites.{" "}
           <a className="underline" href="/install/android">
             Android install guide
           </a>

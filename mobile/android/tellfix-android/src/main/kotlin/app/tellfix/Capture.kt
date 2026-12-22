@@ -145,14 +145,17 @@ private suspend fun Canvas.surfaces(root: View, scale: Float) {
     }
 }
 
-internal suspend fun Activity.capture(supplied: Bitmap?): Bitmap? {
+/** [supply] is asked for a host's own image. Null means draw the windows. */
+internal suspend fun Activity.capture(supply: suspend () -> Bitmap? = { null }): Bitmap? {
     if (protectedScreen()) return null
     val root = window.decorView
     val scale = minOf(1f, 2f / resources.displayMetrics.density)
     val image = bitmap(root.width, root.height, scale)
     val canvas = Canvas(image).apply { scale(scale, scale) }
     val windows = roots()
+    // Before and after the pixels are taken, so a view that moves meanwhile is covered in both places.
     val masks = windows.associateWith { it.masks() }
+    val supplied = supply()
     if (supplied != null) {
         val source = if (Build.VERSION.SDK_INT >= 26 && supplied.config == Bitmap.Config.HARDWARE)
             supplied.copy(Bitmap.Config.ARGB_8888, false) else supplied
@@ -165,10 +168,15 @@ internal suspend fun Activity.capture(supplied: Bitmap?): Bitmap? {
         canvas.surfaces(root, scale)
         for (overlay in windows.drop(1)) {
             val offset = overlay.offsetFrom(root)
-            canvas.save()
+            val saved = canvas.save()
             canvas.translate(offset.x.toFloat(), offset.y.toFloat())
-            overlay.draw(canvas)
-            canvas.restore()
+            // A hardware bitmap, which image loaders use by default, cannot be
+            // drawn in software. Cover that window and keep the rest.
+            val drawn = runCatching { overlay.draw(canvas) }.isSuccess
+            canvas.restoreToCount(saved)
+            if (!drawn) canvas.drawRect(offset.x.toFloat(), offset.y.toFloat(),
+                (offset.x + overlay.width).toFloat(), (offset.y + overlay.height).toFloat(),
+                Paint().apply { color = Color.BLACK })
         }
     }
     if (protectedScreen() || roots() != windows) return null

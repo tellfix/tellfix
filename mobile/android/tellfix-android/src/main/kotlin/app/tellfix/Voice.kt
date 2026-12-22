@@ -28,20 +28,27 @@ internal fun Activity.declaresMicrophone() =
     packageManager.getPackageInfo(packageName, PackageManager.GET_PERMISSIONS)
         .requestedPermissions?.contains(RECORD_AUDIO) == true
 
-internal class Voice(private val host: Activity, private val update: (String?) -> Unit) {
+internal class Voice(private val host: Activity, private val draft: Draft, private val update: (String?) -> Unit) {
     private val handler = Handler(Looper.getMainLooper())
     private val timeout = Runnable { stop() }
     private var recorder: MediaRecorder? = null
     private var permission: MicPermission? = null
     private var file: File? = null
-    var audio: ByteArray? = null
-        private set
+    private var audio by draft::audio
     val busy get() = recorder != null || permission != null
     val label get() = when {
         permission != null -> "Waiting for permission…"
         recorder != null -> "Stop recording"
         audio != null -> "Remove voice note"
         else -> "Record voice note (up to 2 min)"
+    }
+
+    companion object {
+        /** Deletes recordings left by a process that died. A live one is minutes old at most. */
+        fun sweep(cache: File, now: Long = System.currentTimeMillis()) {
+            cache.listFiles { file -> file.name.startsWith("tellfix-") && file.extension == "m4a" }.orEmpty()
+                .filter { now - it.lastModified() > 600000 }.forEach { it.delete() }
+        }
     }
 
     fun tap() {

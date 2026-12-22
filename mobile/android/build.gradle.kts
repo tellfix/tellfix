@@ -11,7 +11,10 @@ subprojects {
     plugins.withId("com.vanniktech.maven.publish") {
         extensions.configure<com.vanniktech.maven.publish.MavenPublishBaseExtension> {
             publishToMavenCentral()
-            signAllPublications()
+            // Maven Central needs signatures. publishToMavenLocal works without a key.
+            if (listOf("signingInMemoryKey", "signing.keyId").any { providers.gradleProperty(it).isPresent }) {
+                signAllPublications()
+            }
             coordinates(project.group.toString(), project.name, project.version.toString())
             pom {
                 name.set(project.name)

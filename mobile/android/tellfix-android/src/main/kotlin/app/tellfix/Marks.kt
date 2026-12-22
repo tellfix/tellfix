@@ -90,10 +90,9 @@ internal fun Bitmap.bake(marks: List<Mark>, size: Viewport): Pair<ByteArray, Flo
 
 // Constructed only from an in-memory capture, never from XML.
 @android.annotation.SuppressLint("ViewConstructor")
-internal class Editor(context: Context, private val image: Bitmap, private val size: Viewport) : View(context) {
-    var tool = Tool.BOX
-    var label = ""
-    val marks = mutableListOf<Mark>()
+internal class Editor(context: Context, private val image: Bitmap, private val draft: Draft) : View(context) {
+    private val size = draft.info.viewport
+    private val marks = draft.marks
     private val bounds = RectF(0f, 0f, size.width, size.height)
     private var pending: Mark? = null
     private val scale get() = min(width / size.width, height / size.height)
@@ -104,8 +103,6 @@ internal class Editor(context: Context, private val image: Bitmap, private val s
         isFocusable = true
         update()
     }
-
-    fun bake(snapshot: List<Mark>) = image.bake(snapshot, size)
 
     fun undo() {
         marks.removeLastOrNull()
@@ -134,14 +131,14 @@ internal class Editor(context: Context, private val image: Bitmap, private val s
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 parent.requestDisallowInterceptTouchEvent(true)
-                pending = Mark(tool, listOf(point), label.trim())
+                pending = Mark(draft.tool, listOf(point), draft.label.trim())
             }
             MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP -> {
                 val current = pending ?: return false
-                pending = current.copy(points = if (tool == Tool.PEN) current.points + point
+                pending = current.copy(points = if (current.tool == Tool.PEN) current.points + point
                     else listOf(current.points.first(), point))
                 if (event.actionMasked == MotionEvent.ACTION_UP) {
-                    if (tool != Tool.TEXT || current.text.isNotBlank()) marks.add(checkNotNull(pending))
+                    if (current.tool != Tool.TEXT || current.text.isNotBlank()) marks.add(checkNotNull(pending))
                     pending = null
                     update()
                     performClick()
