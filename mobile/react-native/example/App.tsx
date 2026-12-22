@@ -48,6 +48,8 @@ export default function App() {
   useTellfixScreenTracking(ref);
   return (
     <TellfixProvider
+      trail
+      replaySeconds={30}
       projectKey="pk_demo"
       endpoint="http://127.0.0.1:18787/ingest"
       identity={user}
