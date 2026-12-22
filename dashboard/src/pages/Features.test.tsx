@@ -144,6 +144,7 @@ function mountApp(initialEntries: Array<string | { pathname: string; search?: st
         children: [
           { path: "/projects/:projectId/features", element: <Features /> },
           { path: "/projects/:projectId/features/:featureId", element: <FeaturePage /> },
+          { path: "/projects/:projectId/issues/:issueId", element: <p>A report</p> },
         ],
       },
     ],
@@ -241,6 +242,62 @@ describe("Features status filter URL persistence", () => {
     clickElement(findPill(host, "Open"));
     expect(router.state.location.search).toBe("");
     expect(findPill(host, "Open")?.getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("leaves the board in one Back, however many filters were picked", async () => {
+    vi.spyOn(api, "listFeatures").mockResolvedValue([makeFeature({ id: "f1", title: "Dark mode", status: "shipped" })]);
+    vi.spyOn(api, "listIssuesPage").mockResolvedValue({ issues: [], next: null, total: 0 });
+    vi.spyOn(api, "getFeature").mockResolvedValue(makeDetail(FEATURE));
+    const { host, router } = mountApp(["/projects/p1/features/f9", "/projects/p1/features"]);
+    await flush();
+
+    clickElement(findPill(host, "All"));
+    clickElement(findPill(host, "Shipped"));
+    expect(router.state.location.search).toBe("?status=shipped");
+
+    await act(async () => {
+      await router.navigate(-1);
+    });
+    expect(router.state.location.pathname).toBe("/projects/p1/features/f9");
+  });
+
+  it("hands the filtered board's URL to a new feature and to a waiting request", async () => {
+    vi.spyOn(api, "listFeatures").mockResolvedValue([]);
+    vi.spyOn(api, "listIssuesPage").mockResolvedValue({
+      issues: [
+        {
+          id: "w1",
+          projectId: "p1",
+          createdAt: "2026-07-01T00:00:00.000Z",
+          status: "new",
+          priority: "none",
+          kind: "feature",
+          text: "Please add tags",
+          consoleErrorCount: 0,
+          metadata: { url: "https://app.example.com/", title: "App" },
+        },
+      ],
+      next: null,
+      total: 1,
+    });
+    const created = makeFeature({ id: "f9", title: "Please add tags" });
+    vi.spyOn(api, "createFeature").mockResolvedValue(created);
+    vi.spyOn(api, "getFeature").mockResolvedValue(makeDetail(created));
+    const { host, router } = mountApp(["/projects/p1/features?status=all"]);
+    await flush();
+
+    clickElement(host.querySelector<HTMLAnchorElement>('a[href="/projects/p1/issues/w1"]'));
+    expect(router.state.location.state).toEqual({ back: "/projects/p1/features?status=all" });
+
+    await act(async () => {
+      await router.navigate(-1);
+    });
+    await flush();
+    clickElement([...host.querySelectorAll("button")].findLast((b) => b.textContent?.trim() === "New feature"));
+    await flush();
+    expect(router.state.location.pathname).toBe("/projects/p1/features/f9");
+    const back = [...host.querySelectorAll("a")].find((a) => a.textContent?.includes("Features"));
+    expect(back?.getAttribute("href")).toBe("/projects/p1/features?status=all");
   });
 
   it("restores the filtered board URL via the in-app Features back link and keeps a zero-count selected pill visible", async () => {

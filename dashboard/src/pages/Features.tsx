@@ -94,6 +94,7 @@ function PublishToggle({ feature, busy, onToggle }: { feature: Feature; busy: bo
 function WaitingRow({
   request,
   projectId,
+  back,
   features,
   busy,
   onStart,
@@ -101,6 +102,7 @@ function WaitingRow({
 }: {
   request: IssueListItem;
   projectId: string;
+  back: string;
   features: Feature[];
   busy: boolean;
   onStart: (request: IssueListItem) => void;
@@ -114,7 +116,7 @@ function WaitingRow({
   ].filter(Boolean);
   return (
     <div className="flex flex-wrap items-center gap-3 px-4 py-3">
-      <Link to={`/projects/${projectId}/issues/${request.id}`} className="min-w-0 flex-1 basis-64">
+      <Link to={`/projects/${projectId}/issues/${request.id}`} state={{ back }} className="min-w-0 flex-1 basis-64">
         <span className="block truncate text-sm text-emphasis hover:underline">{titleFromRequest(request)}</span>
         <span className="block truncate text-xs text-muted">{meta.join(" · ")}</span>
       </Link>
@@ -306,7 +308,7 @@ function FeaturesBoard({ project }: { project: Project }) {
     reportError(null);
     try {
       const feature = await api.createFeature(projectId, { title, requestIds });
-      navigate(`/projects/${projectId}/features/${feature.id}`);
+      navigate(`/projects/${projectId}/features/${feature.id}`, { state: { back: currentUrl } });
     } catch (e) {
       if (!isAuthRedirect(e)) reportError((e as Error).message);
       setBusy(false);
@@ -416,6 +418,7 @@ function FeaturesBoard({ project }: { project: Project }) {
                   <li key={request.id}>
                     <WaitingRow
                       request={request}
+                      back={currentUrl}
                       projectId={projectId}
                       features={data.features}
                       busy={busy}
