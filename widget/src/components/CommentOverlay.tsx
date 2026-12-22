@@ -3,6 +3,7 @@ import type { CommentTarget, PageComment } from "@tellfix/core";
 import type { EmailCaptureMode } from "@tellfix/shared";
 import { isTellfixEvent } from "../lib/shadow-host.ts";
 import { boxOf, placePopover, useViewportTick, type Rect } from "../lib/anchor.ts";
+import { popoverFitClass } from "../lib/position.ts";
 import { isEmailReady } from "../lib/email.ts";
 import { EnsureDismissLayerProvider } from "../lib/dismiss-stack.tsx";
 import { deepActiveElement } from "../lib/modal-focus.ts";
@@ -363,26 +364,31 @@ function Popover({
   const ref = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const wasConfirmingRef = useRef(false);
-  // Measured once, before it paints: it opens afresh for every pick, and its
-  // size doesn't change while it is open.
+  // Send waits while the voice note is recording or handing over its clip,
+  // or what the user is still saying would be left out. Not while the mic
+  // prompt is up: Send gives up on it by remounting the voice note.
+  const [voice, setVoice] = useState<VoiceNotePhase>("idle");
+  const [voiceKey, setVoiceKey] = useState(0);
   const [size, setSize] = useState({ width: 320, height: 240 });
+  const viewportWidth = window.innerWidth;
+  const viewportHeight = window.innerHeight;
   useLayoutEffect(() => {
     const r = ref.current?.getBoundingClientRect();
-    if (r?.width && r.height) setSize({ width: r.width, height: r.height });
-  }, []);
+    if (r?.width && r.height) {
+      setSize((prev) =>
+        prev.width === r.width && prev.height === r.height ? prev : { width: r.width, height: r.height },
+      );
+    }
+    // Re-measure when viewport bounds or dynamic sections change its height.
+  }, [viewportWidth, viewportHeight, confirmDropVoice, voice, emailMode, showName, comment.quote]);
   useLayoutEffect(() => {
     if (wasConfirmingRef.current && !confirmDropVoice) {
       textareaRef.current?.focus();
     }
     wasConfirmingRef.current = confirmDropVoice;
   }, [confirmDropVoice]);
-  const { left, top } = placePopover(anchor, size, { width: window.innerWidth, height: window.innerHeight });
+  const { left, top } = placePopover(anchor, size, { width: viewportWidth, height: viewportHeight });
   const title = useId();
-  // Send waits while the voice note is recording or handing over its clip,
-  // or what the user is still saying would be left out. Not while the mic
-  // prompt is up: Send gives up on it by remounting the voice note.
-  const [voice, setVoice] = useState<VoiceNotePhase>("idle");
-  const [voiceKey, setVoiceKey] = useState(0);
   const voiceBusy = voice === "recording" || voice === "stopping";
   useEffect(() => {
     onVoiceBusyChange(voiceBusy);
@@ -428,7 +434,7 @@ function Popover({
         ref={ref}
         role="dialog"
         aria-labelledby={title}
-        className="fixed z-[2147483647] w-80 max-w-[calc(100%-1rem)] rounded-2xl bg-elevated p-4 shadow-3xl"
+        className={`fixed z-[2147483647] w-80 ${popoverFitClass()} rounded-2xl bg-elevated p-4 shadow-3xl`}
         style={{ left, top }}
         onKeyDown={(e) => {
           if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {

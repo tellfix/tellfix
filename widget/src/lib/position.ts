@@ -37,6 +37,22 @@ export function panelClass(p: Position): string {
   return `fixed ${posClass(p)} z-[2147483647] ${FIT} overflow-y-auto overscroll-contain`;
 }
 
+/** At most the viewport less both 0.5rem (8px) margins and both safe areas,
+ *  matching `MARGIN = 8` in `anchor.ts`. Whole class names, for Tailwind's
+ *  scanner. */
+const POPOVER_FIT =
+  "max-h-[calc(100dvh-1rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] " +
+  "max-w-[calc(100%-1rem-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px))]";
+
+/**
+ * Viewport fit and contained vertical scroll shared by anchored comment
+ * dialogs (`Popover`, `PinCard`), so short or zoomed viewports never clip
+ * their header or bottom action off screen.
+ */
+export function popoverFitClass(): string {
+  return `${POPOVER_FIT} overflow-y-auto overscroll-contain`;
+}
+
 export const POSITIONS: readonly Position[] = ["bottom-right", "bottom-left", "top-right", "top-left"];
 
 export const POSITION_LABELS: Readonly<Record<Position, string>> = {

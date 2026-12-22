@@ -9,6 +9,7 @@ import { TellfixWidget } from "./widget.tsx";
 import { useTellfixWidget } from "./use-tellfix-widget.ts";
 import { CommentPins } from "./components/CommentPins.tsx";
 import type { CommentOverlayProps } from "./components/CommentOverlay.tsx";
+import { popoverFitClass } from "./lib/position.ts";
 
 // Comment mode end to end, through the widget as a host mounts it: pick
 // something on the live page, write about it, send it, find its pin.
@@ -702,6 +703,106 @@ describe("comment mode", () => {
       expect(sessionStorage.getItem("tellfix:draft:default")).toBe(saved);
     } finally {
       sessionStorage.removeItem("tellfix:draft:default");
+    }
+  });
+
+  it("applies viewport fit and internal scroll classes to Popover and PinCard", async () => {
+    const expectedTokens = popoverFitClass().split(" ");
+
+    await startCommenting();
+    act(() => page.querySelector<HTMLButtonElement>("#buy")?.click());
+    await settle();
+
+    const popover = inWidget('[role="dialog"]')!;
+    expect(popover).not.toBeNull();
+    const popoverTokens = popover.className.split(/\s+/);
+    for (const token of expectedTokens) expect(popoverTokens).toContain(token);
+
+    act(() => typeInto(inWidget("textarea") as HTMLTextAreaElement, "Check scroll classes"));
+    act(() => findButton("Send comment")?.click());
+    await settle();
+    act(() => findButton("Stop commenting")?.click());
+    await settle();
+
+    act(() => findButton("Comment 1: Check scroll classes")?.click());
+    await settle();
+
+    const pinCard = inWidget('[role="dialog"]')!;
+    expect(pinCard).not.toBeNull();
+    const pinCardTokens = pinCard.className.split(/\s+/);
+    for (const token of expectedTokens) expect(pinCardTokens).toContain(token);
+  });
+
+  it("re-measures Popover height when DiscardStrip toggles and when the viewport resizes", async () => {
+    const origInnerWidth = window.innerWidth;
+    const origInnerHeight = window.innerHeight;
+    Object.defineProperty(window, "innerWidth", { value: 800, configurable: true });
+    Object.defineProperty(window, "innerHeight", { value: 600, configurable: true });
+
+    const origGetRect = HTMLElement.prototype.getBoundingClientRect;
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      if (this.getAttribute("role") === "dialog") {
+        const hasDiscard = this.querySelector('[role="alertdialog"]') !== null;
+        const width = Math.min(320, window.innerWidth - 16);
+        const height = Math.min(hasDiscard ? 300 : 240, window.innerHeight - 16);
+        return {
+          left: 0,
+          top: 0,
+          width,
+          height,
+          right: width,
+          bottom: height,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        } as DOMRect;
+      }
+      return origGetRect.call(this);
+    };
+
+    try {
+      const buy = page.querySelector<HTMLButtonElement>("#buy")!;
+      buy.getBoundingClientRect = () =>
+        ({ left: 100, top: 400, width: 80, height: 30, right: 180, bottom: 430, x: 100, y: 400 }) as DOMRect;
+
+      await startCommenting();
+      act(() => buy.click());
+      await settle();
+
+      const popover = inWidget('[role="dialog"]')!;
+      // Placed above anchor: 400 - 8 - 240 = 152
+      expect(popover.style.top).toBe("152px");
+      expect(popover.style.left).toBe("100px");
+
+      // Record voice note and click Close to show DiscardStrip (height grows to 300)
+      act(() => findButton("Record a voice note")?.click());
+      await settle();
+      act(() => findButton("Pick something else")?.click());
+      await settle();
+      expect(inWidget('[role="alertdialog"]')).not.toBeNull();
+      // Re-measured above anchor: 400 - 8 - 300 = 92
+      expect(popover.style.top).toBe("92px");
+
+      // Dismiss DiscardStrip with Keep (height shrinks back to 240)
+      act(() => findButton("Keep")?.click());
+      await settle();
+      expect(inWidget('[role="alertdialog"]')).toBeNull();
+      expect(popover.style.top).toBe("152px");
+
+      // Resize viewport to 320x256 (400% zoom) and let useViewportTick fire
+      Object.defineProperty(window, "innerWidth", { value: 320, configurable: true });
+      Object.defineProperty(window, "innerHeight", { value: 256, configurable: true });
+      await act(async () => {
+        window.dispatchEvent(new Event("resize"));
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      });
+      // Width caps to 304 and height caps to 240, clamping left and top to 8px
+      expect(popover.style.left).toBe("8px");
+      expect(popover.style.top).toBe("8px");
+    } finally {
+      HTMLElement.prototype.getBoundingClientRect = origGetRect;
+      Object.defineProperty(window, "innerWidth", { value: origInnerWidth, configurable: true });
+      Object.defineProperty(window, "innerHeight", { value: origInnerHeight, configurable: true });
     }
   });
 });

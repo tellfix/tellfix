@@ -19,6 +19,13 @@ describe("placePopover", () => {
     expect(placePopover({ x: 900, y: 100, width: 80, height: 30 }, size, viewport).left).toBe(672);
     expect(placePopover({ x: -50, y: -400, width: 2000, height: 2000 }, size, viewport)).toEqual({ left: 8, top: 552 });
   });
+
+  it("clamps to the 8px viewport margin on a 320x256 viewport when the dialog fills the available space", () => {
+    const zoomed = { width: 320, height: 256 };
+    const capped = { width: 304, height: 240 };
+    expect(placePopover({ x: 100, y: 120, width: 80, height: 30 }, capped, zoomed)).toEqual({ left: 8, top: 8 });
+    expect(placePopover({ x: 20, y: 200, width: 60, height: 24 }, capped, zoomed)).toEqual({ left: 8, top: 8 });
+  });
 });
 
 describe("onScreen", () => {
