@@ -555,4 +555,30 @@ describe("Billing page", () => {
     expect(setSpendCapMock).toHaveBeenCalledWith(3_550);
     expect(host.textContent).toContain("Overage stops being billed at $35.50 a month.");
   });
+
+  it("supports roving tabIndex and Arrow-key navigation in the billing period radiogroup", async () => {
+    getBillingStateMock.mockResolvedValue({
+      subscription: null,
+      trial: null,
+      exempt: false,
+      coveredByTeam: false,
+      hasAccess: false,
+    });
+    const host = await renderBilling();
+
+    const group = host.querySelector('[role="radiogroup"][aria-label="Billing period"]');
+    expect(group).not.toBeNull();
+    const radios = [...(group?.querySelectorAll<HTMLButtonElement>('[role="radio"]') ?? [])];
+    expect(radios.map((r) => r.textContent)).toEqual(["Monthly", "Annual"]);
+    expect(radios.map((r) => r.getAttribute("aria-checked"))).toEqual(["false", "true"]);
+    expect(radios.map((r) => r.tabIndex)).toEqual([-1, 0]);
+
+    act(() => radios[1]?.focus());
+    act(() => {
+      radios[1]?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+    });
+    expect(document.activeElement).toBe(radios[0]);
+    expect(radios.map((r) => r.getAttribute("aria-checked"))).toEqual(["true", "false"]);
+    expect(radios.map((r) => r.tabIndex)).toEqual([0, -1]);
+  });
 });
