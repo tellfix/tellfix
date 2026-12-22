@@ -321,6 +321,7 @@ describe("SharedReport screenshot sizing", () => {
     getSharedIssueMock.mockResolvedValue({
       id: "iss_shot_sized",
       projectName: "Acme Web",
+      allowGuestComments: false,
       createdAt: "2026-12-15T10:42:00Z",
       status: "open",
       priority: "medium",
@@ -371,6 +372,7 @@ describe("SharedReport screenshot sizing", () => {
     getSharedIssueMock.mockResolvedValue({
       id: "iss_shot_unsized",
       projectName: "Acme Web",
+      allowGuestComments: false,
       createdAt: "2026-12-15T10:42:00Z",
       status: "open",
       priority: "medium",
