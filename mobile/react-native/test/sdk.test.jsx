@@ -25,7 +25,8 @@ mock.module("expo", () => ({
   requireNativeView: () => "Mask",
 }));
 mock.module("react-native", () => ({
-  Platform: { constants: { reactNativeVersion: { major: 0, minor: 81, patch: 5 } } },
+  Platform: { OS: "ios", constants: { reactNativeVersion: { major: 0, minor: 81, patch: 5 } } },
+  View: "View",
 }));
 const { Tellfix, TellfixProvider, TellfixMask, useTellfixScreenTracking, useTellfix } = await import(
   "../src/index.tsx"
@@ -72,7 +73,8 @@ it("forwards the public API and delegates URL parsing and consent to the native 
 
 it("chains both host handlers once through restarts and leaves later handlers alone", async () => {
   const host = mock(() => undefined);
-  const previous = mock(() => undefined);
+  // As React Native's own handler does.
+  const previous = mock((error) => console.error(error));
   console.error = host;
   let handler = previous;
   globalThis.ErrorUtils = {
@@ -88,11 +90,14 @@ it("chains both host handlers once through restarts and leaves later handlers al
   const error = new Error("failed");
   handler(error, true);
   console.error({
+    toJSON() {
+      throw new Error("unserialisable");
+    },
     toString() {
       throw new Error("unprintable");
     },
   });
-  expect(host).toHaveBeenCalledTimes(2);
+  expect(host).toHaveBeenCalledTimes(3);
   expect(previous).toHaveBeenCalledWith(error, true);
   expect(calls.filter(([action]) => action === "log")).toEqual([
     ["log", { message: "payment 42", level: "error" }],
@@ -105,6 +110,44 @@ it("chains both host handlers once through restarts and leaves later handlers al
   expect(console.error).toBe(host);
   await Tellfix.start({ ...options, captureErrors: false });
   expect(console.error).toBe(host);
+});
+
+it("logs what an object holds, even one that cannot be serialised", async () => {
+  console.error = () => undefined;
+  await Tellfix.start({ projectKey: "pk_demo" });
+  const circular = {};
+  circular.self = circular;
+  console.error("Payment failed", { code: 402 }, null);
+  console.error("Loop", circular);
+  expect(calls.filter(([action]) => action === "log").map(([, data]) => data.message)).toEqual([
+    'Payment failed {"code":402} null',
+    "Loop [object Object]",
+  ]);
+});
+
+it("leaves values set through the hook alone unless the prop was passed", async () => {
+  function tree(props) {
+    return <TellfixProvider projectKey="pk_demo" {...props} />;
+  }
+  let root;
+  await act(() => {
+    root = create(tree({ identity: { id: "42" } }));
+  });
+  await Tellfix.setFields([{ label: "Plan", value: "Pro" }]);
+  calls.length = 0;
+  await act(() => {
+    root.update(tree({ identity: { id: "42" } }));
+  });
+  expect(calls).toEqual([["identify", { identity: { id: "42" } }]]);
+  calls.length = 0;
+  // Signing out can pass undefined rather than null.
+  await act(() => {
+    root.update(tree({}));
+  });
+  expect(calls).toEqual([["identify", { identity: null }]]);
+  await act(() => {
+    root.unmount();
+  });
 });
 
 it("routes asynchronous edits and vetoes to the matching native report", async () => {

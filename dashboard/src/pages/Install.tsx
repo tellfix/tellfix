@@ -240,6 +240,10 @@ function ReactNativeGuide({ expo }: { expo: boolean }) {
         recording even if your app already uses the microphone.
       </p>
       <p>
+        <code>beforeSend</code> can edit or drop a report. If it takes more than three seconds, the original report is
+        sent, so keep secrets out of logs and fields rather than relying on it to remove them.
+      </p>
+      <p>
         Call <code>useTellfixScreenTracking(navigationRef)</code> with your React Navigation or Expo Router container
         ref. Open feedback, mark a screenshot and check the screen name and masks in the report.
       </p>

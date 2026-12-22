@@ -1,8 +1,8 @@
 # Tellfix for React Native and Expo
 
 **Use a development build. Expo Go cannot load Tellfix.** For React Native
-0.76+ on iOS and Android, with the matching Expo modules (SDK 52+). Use
-`@tellfix/web` on the web. The native SDKs handle the chooser, screenshot
+0.76+ on iOS and Android, with the matching Expo modules (SDK 52+). On the
+web this package loads but does nothing. Use `@tellfix/web` there. The native SDKs handle the chooser, screenshot
 markup, microphone, consent, offline queue and upload.
 
 ## Install the local package
@@ -107,8 +107,9 @@ It returns true for a handled `?tellfix=on` or `?tellfix=off` choice.
 ### React and navigation
 
 The provider owns startup and teardown. Use it in place of calling
-`start()` yourself. Identity and fields follow the props. The hook returns
-the same client as the imperative API.
+`start()` yourself. Identity and fields follow the props when you pass them.
+Leave a prop out to set that value through the hook, which returns the same
+client as the imperative API.
 
 ```tsx
 import { Button, Text } from "react-native";

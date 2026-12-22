@@ -149,7 +149,8 @@ export function InstallSnippet({ projectKey, projectId, allowedOrigins, manageDo
           <a className="underline" href="/install/expo">
             Expo guide
           </a>
-          . If you restrict apps, include both app IDs.
+          . If you restrict apps, include both app IDs. To check it works, send a test report: the connection check is
+          for websites.
         </p>
       )}
       {tab.platform !== "ios" &&

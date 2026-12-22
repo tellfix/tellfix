@@ -27,7 +27,7 @@ public final class TellfixModule: Module {
     View(TellfixMaskView.self) {}
     AsyncFunction("dispatch") { (action: String, json: String) -> Bool in
       let command = try JSONDecoder().decode(Command.self, from: Data(json.utf8))
-      return MainActor.assumeIsolated { self.dispatch(action, command) }
+      return try MainActor.assumeIsolated { try self.dispatch(action, command) }
     }.runOnQueue(.main)
     OnDestroy {
       DispatchQueue.main.async { self.stop() }
@@ -42,19 +42,23 @@ public final class TellfixModule: Module {
     waiting.removeAll()
   }
 
-  @MainActor private func dispatch(_ action: String, _ command: Command) -> Bool {
+  @MainActor private func dispatch(_ action: String, _ command: Command) throws -> Bool {
     switch action {
     case "start":
       guard let key = command.projectKey, let version = command.version else { return false }
+      // Check this before stopping a client that works.
+      let endpoint = try command.endpoint.map { text in
+        guard let url = URL(string: text), url.host != nil else {
+          throw Exception(name: "InvalidEndpoint", description: "Tellfix endpoint is not a full URL: \(text)")
+        }
+        return url
+      }
       Self.owner?.stop()
       Self.owner = self
       var options = Tellfix.Options(
         optIn: command.optIn ?? false, voiceNotes: command.voiceNotes ?? true,
         sdk: .init(name: "tellfix-react-native", version: "0.1.0"))
-      if let endpoint = command.endpoint {
-        guard let url = URL(string: endpoint) else { return false }
-        options.endpoint = url
-      }
+      if let endpoint { options.endpoint = endpoint }
       if command.trigger == "button" { options.trigger = .button }
       if command.trigger == "manual" { options.trigger = .manual }
       Tellfix.start(projectKey: key, options: options)

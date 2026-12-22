@@ -13,6 +13,7 @@
   "files": [
     "dist",
     "android/build.gradle",
+    "android/consumer-rules.pro",
     "android/src/main",
     "ios",
     "expo-module.config.json",
@@ -23,7 +24,7 @@
     "typecheck": "tsc --noEmit",
     "build": "tsc && node bundle.mjs",
     "prepack": "pnpm build",
-    "test": "bun test test"
+    "test": "bun test --isolate=modules test"
   },
   "peerDependencies": {
     "react": ">=18.3.1",

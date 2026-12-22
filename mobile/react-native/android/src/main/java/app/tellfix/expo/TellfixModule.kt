@@ -76,13 +76,18 @@ class TellfixModule : Module() {
     private fun dispatch(action: String, args: JSONObject): Boolean {
         when (action) {
             "start" -> {
+                // Check this before stopping a client that works.
+                val endpoint = args.string("endpoint")
+                require(endpoint == null || Uri.parse(endpoint).host != null) {
+                    "Tellfix endpoint is not a full URL: $endpoint"
+                }
                 stop()
                 val app = appContext.reactContext?.applicationContext as Application
                 val options = TellfixOptions(
                     trigger = Trigger.valueOf(args.optString("trigger", "shake").uppercase()),
                     optIn = args.optBoolean("optIn"),
                     voiceNotes = args.optBoolean("voiceNotes", true),
-                    endpoint = args.string("endpoint") ?: TellfixOptions().endpoint,
+                    endpoint = endpoint ?: TellfixOptions().endpoint,
                     sdk = Sdk("tellfix-react-native", "0.1.0"),
                 )
                 Tellfix.start(app, args.getString("projectKey"), options)

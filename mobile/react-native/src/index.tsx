@@ -1,6 +1,6 @@
 import { requireNativeModule, requireNativeView } from "expo";
 import { useEffect, useLayoutEffect, useRef, type ReactElement, type ReactNode } from "react";
-import { Platform, type ViewProps } from "react-native";
+import { Platform, View, type ViewProps } from "react-native";
 import { captureErrors } from "./errors";
 
 export interface Identity {
@@ -60,14 +60,18 @@ export interface TellfixOptions {
 }
 
 type Request = { id: string; json: string; hasAudio: boolean };
-const native = requireNativeModule<{
+interface Native {
   dispatch(action: string, json: string): Promise<boolean>;
   addListener(event: "beforeSend", handle: (event: Request) => void): { remove(): void };
-}>("Tellfix");
-const Mask = requireNativeView<ViewProps>("Tellfix");
+}
 
-function dispatch(action: string, data: object = {}) {
-  return native.dispatch(action, JSON.stringify(data));
+// An app that also builds for the web must still load there, where every call
+// does nothing and resolves to false.
+const native = Platform.OS === "web" ? undefined : requireNativeModule<Native>("Tellfix");
+const Mask = native ? requireNativeView<ViewProps>("Tellfix") : View;
+
+async function dispatch(action: string, data: object = {}) {
+  return native ? native.dispatch(action, JSON.stringify(data)) : false;
 }
 
 async function filter({ id, json, hasAudio }: Request, hook: BeforeSend) {
@@ -96,6 +100,7 @@ async function filter({ id, json, hasAudio }: Request, hook: BeforeSend) {
 const trackers = new Set<() => void>();
 let cleanup: (() => void) | undefined;
 function start({ beforeSend, captureErrors: capture = true, ...options }: TellfixOptions) {
+  if (!native) return Promise.resolve(false);
   cleanup?.();
   const { major, minor, patch } = Platform.constants.reactNativeVersion;
   const subscription = beforeSend
@@ -159,7 +164,7 @@ export function TellfixProvider({
     hook.current = beforeSend;
   }, [beforeSend]);
   useLayoutEffect(() => {
-    void start({
+    start({
       projectKey,
       endpoint,
       trigger,
@@ -167,15 +172,26 @@ export function TellfixProvider({
       voiceNotes,
       captureErrors: capture,
       beforeSend: hasHook ? (report) => hook.current?.(report) ?? null : undefined,
+    }).catch((error: unknown) => {
+      console.warn("Tellfix could not start.", error);
     });
     return () => {
       void Tellfix.stop();
     };
   }, [projectKey, endpoint, trigger, optIn, voiceNotes, capture, hasHook]);
+  // A prop that was never passed leaves what useTellfix() set alone. One that
+  // goes away, as at sign-out, clears its value.
+  const passed = useRef({ identity: false, fields: false });
   useLayoutEffect(() => {
+    if (identity === undefined && !passed.current.identity) return;
+    passed.current.identity = identity !== undefined;
     void Tellfix.identify(identity ?? null);
+  }, [identity, projectKey, endpoint, trigger, optIn, voiceNotes, capture, hasHook]);
+  useLayoutEffect(() => {
+    if (fields === undefined && !passed.current.fields) return;
+    passed.current.fields = fields !== undefined;
     void Tellfix.setFields(fields ?? []);
-  }, [identity, fields, projectKey, endpoint, trigger, optIn, voiceNotes, capture, hasHook]);
+  }, [fields, projectKey, endpoint, trigger, optIn, voiceNotes, capture, hasHook]);
   return <>{children}</>;
 }
 
