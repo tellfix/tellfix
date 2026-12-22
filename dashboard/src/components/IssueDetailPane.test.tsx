@@ -350,6 +350,17 @@ describe("IssueDetailPane Notify reporter", () => {
 });
 
 describe("IssueDetailPane replay and trail", () => {
+  it("asks the player for no marker row when nothing failed", async () => {
+    const issue = makeIssue("iss_calm", { session: { key: "s1", url: "/session.json" } });
+    vi.spyOn(api, "getIssueActivity").mockResolvedValue([]);
+    vi.spyOn(api, "getSimilarIssues").mockResolvedValue([]);
+    vi.spyOn(api, "getIssue").mockResolvedValue(issue);
+    renderPane("iss_calm");
+    await flush();
+    expect(replayControl.props?.onMeta).toBeDefined();
+    expect(replayControl.props?.markers).toBeUndefined();
+  });
+
   it("marks failed requests and console errors on the replay, and seeks it from a trail row", async () => {
     const T0 = 1_765_000_000_000;
     const issue = makeIssue("iss_sync", {

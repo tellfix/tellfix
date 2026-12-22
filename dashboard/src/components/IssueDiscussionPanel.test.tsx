@@ -209,6 +209,56 @@ function setTextareaValue(el: HTMLTextAreaElement, value: string) {
 }
 
 describe("IssueDiscussionPanel accessibility", () => {
+  it("renders comment and reply Edit/Delete buttons with 24x24px minimum targets and gap-1 spacing", () => {
+    const host = mount();
+
+    const resolveBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Resolve thread"]');
+    const editCommentBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Edit comment"]');
+    const deleteThreadBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Delete thread"]');
+    const editReplyBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Edit reply"]');
+    const deleteReplyBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Delete reply"]');
+
+    expect(resolveBtn).not.toBeNull();
+    expect(resolveBtn?.className).toContain("min-h-6");
+
+    for (const btn of [editCommentBtn, deleteThreadBtn, editReplyBtn, deleteReplyBtn]) {
+      expect(btn).not.toBeNull();
+      expect(btn?.getAttribute("data-slot")).toBe("button");
+      expect(btn?.className).toContain("min-h-[24px]");
+      expect(btn?.className).toContain("min-w-[24px]");
+      expect(btn?.className).toContain("size-6");
+      expect(btn?.className).toContain("focus-ring");
+    }
+
+    expect(editCommentBtn?.parentElement?.className).toContain("gap-1");
+    expect(editReplyBtn?.parentElement?.className).toContain("gap-1");
+    expect(editReplyBtn?.parentElement?.className).not.toContain("gap-0.5");
+  });
+
+  it("preserves edit and delete actions on comments and replies", async () => {
+    const deleteSpy = vi.spyOn(api, "deleteIssueComment").mockResolvedValue({ ok: true });
+    const onCommentsChange = vi.fn();
+    const host = mount({ onCommentsChange });
+
+    const editReplyBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Edit reply"]');
+    act(() => editReplyBtn?.click());
+    const editArea = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Edit reply"]');
+    expect(editArea?.value).toBe("Reply text");
+
+    const deleteReplyBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Delete reply"]');
+    await act(async () => {
+      deleteReplyBtn?.click();
+      await Promise.resolve();
+    });
+
+    const confirmBtn = [...host.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(
+      (b) => b.textContent === "Delete reply",
+    )!;
+    await act(async () => confirmBtn.click());
+    expect(deleteSpy).toHaveBeenCalledWith("iss_1", "c_reply");
+    expect(onCommentsChange).toHaveBeenCalledWith([COMMENTS[0]]);
+  });
+
   it("renders Discussion/Activity tabs with ARIA linkage, roving tabIndex, Arrow-key nav, and open count outside tablist", async () => {
     const host = mount();
 
