@@ -6,9 +6,8 @@ import type { EmailMessage } from "../src/email/types.ts";
 import { createApp } from "../src/create-app.ts";
 import { fromEnv } from "../src/from-env.ts";
 import { deliverIssue } from "../src/integrations/dispatch.ts";
-import { notionSync } from "../src/integrations/notion-sync.ts";
 import { openStoredTokens, type OAuthTokenSet } from "../src/integrations/oauth-tokens.ts";
-import { pushStatus } from "../src/integrations/status-sync.ts";
+import { pushStatusEverywhere } from "../src/integrations/syncs.ts";
 import { verify } from "../src/lib/signed.ts";
 import { getStore } from "../src/store/index.ts";
 import { testEnv } from "./env.ts";
@@ -550,8 +549,8 @@ function triage(issueId: string, cookie: string, body: unknown) {
   });
 }
 
-const pushToNotion = (before: IssueStatus, issue: Parameters<typeof pushStatus>[3]) =>
-  pushStatus(testDeps, notionSync, before, issue);
+const pushToNotion = (before: IssueStatus, issue: Parameters<typeof pushStatusEverywhere>[2]) =>
+  pushStatusEverywhere(testDeps, before, issue);
 
 describe("Tellfix to Notion", () => {
   it("sets the done option when the report is resolved, and the open one when it is reopened", async () => {
