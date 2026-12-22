@@ -27,12 +27,55 @@ import { useModules } from "../lib/modules";
 function Onboarding({ teams }: { teams: Team[] }) {
   const into = onboardingTeam(teams);
   const navigate = useNavigate();
+  const [personalOptIn, setPersonalOptIn] = useState(false);
   const [name, setName] = useState("");
   const [domain, setDomain] = useState("");
   const [allowLocalhost, setAllowLocalhost] = useState(false);
   const [busy, setBusy] = useState(false);
   const [domainError, setDomainError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const [onlyTeam] = teams;
+  if (teams.length > 0 && !into && !personalOptIn) {
+    return (
+      <div className="flex flex-1 items-center justify-center px-6 py-16">
+        <div className="w-full max-w-sm">
+          <span className="mx-auto grid h-10 w-10 place-items-center rounded-xl bg-emphasis">
+            <span className="h-2.5 w-2.5 rounded-full bg-background" />
+          </span>
+          <h1 className="mt-6 text-center text-lg font-bold tracking-tight text-emphasis">
+            {teams.length === 1 && onlyTeam ? `No projects in ${onlyTeam.name} yet` : "No projects in your teams yet"}
+          </h1>
+          <p className="mt-2 text-center text-sm text-muted">
+            Ask a team admin to create the first project. Once it's set up, it will appear here.
+          </p>
+          <ul className="mt-8 space-y-2">
+            {teams.map((t) => (
+              <li key={t.id} className="flex items-center justify-between gap-3 rounded-xl bg-elevated px-4 py-3">
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm text-emphasis">{t.name}</span>
+                  <span className="block truncate text-xs text-muted">{ROLE_LABELS[t.role]}</span>
+                </span>
+                <Link
+                  to={`/teams/${t.id}`}
+                  className="shrink-0 text-sm text-emphasis underline underline-offset-4 focus-ring hover:text-default"
+                >
+                  View team
+                </Link>
+              </li>
+            ))}
+          </ul>
+          <button
+            type="button"
+            onClick={() => setPersonalOptIn(true)}
+            className="mx-auto mt-6 block text-xs text-muted underline underline-offset-4 focus-ring hover:text-emphasis"
+          >
+            Create a personal project instead
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   async function create(e: React.SubmitEvent) {
     e.preventDefault();

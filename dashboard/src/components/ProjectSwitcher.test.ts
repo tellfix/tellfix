@@ -2,8 +2,9 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Project } from "@tellfix/shared";
+import type { Project, Team } from "@tellfix/shared";
 
+import { api } from "../lib/api";
 import { ProjectSwitcher } from "./ProjectSwitcher";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -71,18 +72,24 @@ const PROJECTS: Project[] = [
   },
 ];
 
-function mount(current: Project | null = PROJECTS[0] ?? null) {
+function mount(current: Project | null = PROJECTS[0] ?? null, projects: Project[] = PROJECTS, teams: Team[] = []) {
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
   roots.push(root);
   const onCreated = vi.fn();
   act(() => {
     root.render(
-      createElement(MemoryRouter, null, createElement(ProjectSwitcher, { current, projects: PROJECTS, onCreated })),
+      createElement(MemoryRouter, null, createElement(ProjectSwitcher, { current, projects, teams, onCreated })),
     );
   });
   const trigger = host.querySelector('button[aria-haspopup="listbox"]') as HTMLButtonElement;
-  return { host, trigger };
+  return { host, trigger, onCreated };
+}
+
+function setInputValue(input: HTMLInputElement, value: string) {
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+  setter?.call(input, value);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
 function keyDown(target: HTMLElement, key: string) {
@@ -162,5 +169,93 @@ describe("ProjectSwitcher keyboard navigation", () => {
         expect(icon.getAttribute("aria-hidden")).toBe("true");
       }
     }
+  });
+});
+
+describe("ProjectSwitcher team ownership and creation", () => {
+  it("lists empty teams with a link to team settings", () => {
+    const emptyTeam: Team = { id: "t3", name: "Design Studio", role: "admin", createdAt: "2026-01-04T00:00:00Z" };
+    const { host, trigger } = mount(PROJECTS[0] ?? null, [PROJECTS[0]!], [emptyTeam]);
+    act(() => trigger.click());
+
+    expect(host.textContent).toContain("Design Studio");
+    expect(host.textContent).toContain("No projects yet");
+    const link = host.querySelector<HTMLAnchorElement>('a[href="/teams/t3"]');
+    expect(link?.textContent).toBe("Team settings");
+  });
+
+  it("renders a team Select when administering multiple teams and includes localhost origin when checked", async () => {
+    const emptyTeam: Team = { id: "t3", name: "Design Studio", role: "admin", createdAt: "2026-01-04T00:00:00Z" };
+    const created: Project = {
+      ...PROJECTS[0]!,
+      id: "p-new",
+      name: "Marketing Site",
+      allowedOrigins: ["https://designstudio.com", "http://localhost:*"],
+      team: { id: "t1", name: "Core", role: "owner" },
+    };
+    const createSpy = vi.spyOn(api, "createProject").mockResolvedValue(created);
+    const { host, trigger, onCreated } = mount(PROJECTS[0] ?? null, [PROJECTS[0]!], [emptyTeam]);
+
+    act(() => trigger.click());
+    const newBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("New project"));
+    expect(newBtn).toBeDefined();
+    act(() => newBtn?.click());
+
+    const teamTrigger = host.querySelector<HTMLButtonElement>('button[role="combobox"]');
+    expect(teamTrigger).not.toBeNull();
+    expect(teamTrigger?.textContent).toContain("Core");
+
+    const nameInput = host.querySelector<HTMLInputElement>('input[placeholder="Project name"]');
+    const domainInput = host.querySelector<HTMLInputElement>('input[placeholder="myapp.com or *.myapp.com"]');
+    expect(host.querySelector('input[type="checkbox"]')).toBeNull();
+
+    await act(async () => {
+      if (nameInput) setInputValue(nameInput, "Marketing Site");
+      if (domainInput) setInputValue(domainInput, "designstudio.com");
+    });
+
+    const checkbox = host.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    expect(checkbox).not.toBeNull();
+    await act(async () => {
+      checkbox?.click();
+    });
+
+    await act(async () => {
+      nameInput?.closest("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(createSpy).toHaveBeenCalledWith({
+      name: "Marketing Site",
+      teamId: "t1",
+      allowedOrigins: ["https://designstudio.com", "http://localhost:*"],
+    });
+    expect(onCreated).toHaveBeenCalledWith(created);
+    createSpy.mockRestore();
+  });
+
+  it("shows a read-only team label when administering only one team", () => {
+    const onlyProject = PROJECTS[0];
+    if (!onlyProject) throw new Error("Missing project");
+    const { host, trigger } = mount(onlyProject, [onlyProject], []);
+    act(() => trigger.click());
+    const newBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("New project"));
+    act(() => newBtn?.click());
+
+    expect(host.querySelector('button[role="combobox"]')).toBeNull();
+    expect(host.textContent).toContain("Team: Core");
+  });
+
+  it("hides New project when the user administers zero teams", () => {
+    const base = PROJECTS[0];
+    if (!base) throw new Error("Missing project");
+    const memberProject: Project = { ...base, team: { id: "t9", name: "External", role: "member" } };
+    const { host, trigger } = mount(memberProject, [memberProject], []);
+    act(() => trigger.click());
+
+    const newBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("New project"));
+    expect(newBtn).toBeUndefined();
   });
 });

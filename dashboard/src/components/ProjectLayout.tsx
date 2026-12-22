@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, Outlet, useLocation, useParams } from "react-router";
 import { LayoutGrid, LifeBuoy, Lightbulb, Settings, Users } from "lucide-react";
-import type { BillingState, Project } from "@tellfix/shared";
+import type { BillingState, Project, Team } from "@tellfix/shared";
 
 import { api, isAuthRedirect } from "../lib/api";
 import { cachedProjects, loadProjects, setCachedProjects } from "../lib/boot-cache";
@@ -68,11 +68,13 @@ export function ProjectLayout() {
   const { projectId } = useParams<{ projectId: string }>();
   const location = useLocation();
   const [projects, setProjects] = useState<Project[] | null>(() => cachedProjects());
+  const [teams, setTeams] = useState<Team[]>([]);
   const [billing, setBilling] = useState<BillingState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const { has } = useModules();
   const billingOn = has("billing");
+  const teamsOn = has("teams");
 
   useEffect(() => {
     let cancelled = false;
@@ -98,6 +100,22 @@ export function ProjectLayout() {
     setError(null);
     setAttempt((n) => n + 1);
   };
+
+  useEffect(() => {
+    if (!teamsOn) return;
+    let cancelled = false;
+    api
+      .listTeams()
+      .then((nextTeams) => {
+        if (!cancelled) setTeams(nextTeams);
+      })
+      .catch(() => {
+        // Non-fatal: the switcher still renders teams derived from projects.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [teamsOn, attempt]);
 
   useEffect(() => {
     if (!billingOn) return;
@@ -174,12 +192,16 @@ export function ProjectLayout() {
   const context: ProjectOutletContext = {
     project: project ?? null,
     projects,
+    teams,
+    addProject: onCreated,
     setProject: (next) => syncProjects((prev) => prev?.map((p) => (p.id === next.id ? next : p)) ?? prev),
     removeProject: (id) => syncProjects((prev) => prev?.filter((p) => p.id !== id) ?? prev),
-    setTeamName: (teamId, name) =>
+    setTeamName: (teamId, name) => {
       syncProjects(
         (prev) => prev?.map((p) => (p.team.id === teamId ? { ...p, team: { ...p.team, name } } : p)) ?? prev,
-      ),
+      );
+      setTeams((prev) => prev.map((t) => (t.id === teamId ? { ...t, name } : t)));
+    },
   };
 
   return (
@@ -190,7 +212,7 @@ export function ProjectLayout() {
           <Wordmark />
         </div>
         <div className="px-3">
-          <ProjectSwitcher current={project ?? null} projects={projects} onCreated={onCreated} />
+          <ProjectSwitcher current={project ?? null} projects={projects} teams={teams} onCreated={onCreated} />
         </div>
         <nav aria-label="Project navigation" className="mt-4 flex flex-col gap-0.5 px-3">
           <NavItem to={base} active={isReports} icon={<LayoutGrid />} label="Reports" count={reportCount} />
@@ -230,7 +252,7 @@ export function ProjectLayout() {
           <div className="flex items-center gap-2 px-4 py-2.5">
             {/* the switcher keeps room to read the project; the tabs scroll */}
             <div className="min-w-32 flex-1">
-              <ProjectSwitcher current={project ?? null} projects={projects} onCreated={onCreated} />
+              <ProjectSwitcher current={project ?? null} projects={projects} teams={teams} onCreated={onCreated} />
             </div>
             <nav
               aria-label="Mobile project navigation"

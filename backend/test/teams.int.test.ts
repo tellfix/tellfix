@@ -118,6 +118,19 @@ describe("POST /api/projects and Teams", () => {
     expect(res.status).toBe(201);
     expect(((await res.json()) as Project).team.id).toBe(teamId);
   });
+
+  it("falls back to an administered Team when teamId is omitted instead of requiring personal billing", async () => {
+    const owner = await makeUser();
+    const admin = await makeUser("admin-only@example.com", { subscribed: false });
+    const teamId = await teamOf(owner.id);
+    await addMember(teamId, admin.id, "admin");
+
+    const res = await as(admin, "/api/projects", { method: "POST", ...json({ name: "Fallback App" }) });
+    expect(res.status).toBe(201);
+    const created = (await res.json()) as Project;
+    expect(created.team.id).toBe(teamId);
+    expect(created.team.role).toBe("admin");
+  });
 });
 
 describe("invites", () => {

@@ -26,6 +26,7 @@ vi.mock("../lib/logout", () => ({
 vi.mock("../lib/api", () => ({
   api: {
     listProjects: () => listProjectsMock(),
+    listTeams: () => Promise.resolve([]),
     getBillingState: () => Promise.resolve({ subscription: null, trial: null, exempt: false, hasAccess: false }),
   },
   isAuthRedirect: () => false,

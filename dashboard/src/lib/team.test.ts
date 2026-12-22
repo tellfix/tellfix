@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Project, Team, TeamRole } from "@tellfix/shared";
 
 import {
+  adminTeams,
   assignableRoles,
   canAdmin,
   groupByTeam,
@@ -76,11 +77,36 @@ describe("groupByTeam", () => {
       ["t2", ["b"]],
     ]);
   });
+
+  it("merges empty teams after populated teams without duplicating existing teams", () => {
+    const teams: Team[] = [
+      { id: "t1", name: "t1", role: "owner", createdAt: "2026-07-01T00:00:00Z" },
+      { id: "t3", name: "Empty Studio", role: "admin", createdAt: "2026-07-02T00:00:00Z" },
+    ];
+    const groups = groupByTeam([project("a", "t1", "owner")], teams);
+    expect(groups.map((g) => [g.team.id, g.team.name, g.projects.map((p) => p.id)])).toEqual([
+      ["t1", "t1", ["a"]],
+      ["t3", "Empty Studio", []],
+    ]);
+  });
+});
+
+describe("adminTeams", () => {
+  it("returns deduplicated owner and admin teams including empty teams", () => {
+    const teams: Team[] = [
+      { id: "t1", name: "Core", role: "owner", createdAt: "2026-07-01T00:00:00Z" },
+      { id: "t2", name: "Viewer", role: "member", createdAt: "2026-07-01T00:00:00Z" },
+      { id: "t3", name: "Empty Admin", role: "admin", createdAt: "2026-07-02T00:00:00Z" },
+    ];
+    const result = adminTeams([project("a", "t1", "owner"), project("b", "t2", "member")], teams);
+    expect(result.map((t) => t.id)).toEqual(["t1", "t3"]);
+  });
 });
 
 describe("newProjectTeam", () => {
   const mine = project("a", "mine", "owner");
   const theirs = project("b", "theirs", "member");
+  const emptyAdmin: Team = { id: "studio", name: "Studio", role: "admin", createdAt: "2026-07-02T00:00:00Z" };
 
   it("adds to the current Team when the caller administers it", () => {
     expect(newProjectTeam(mine, [theirs, mine])).toBe("mine");
@@ -88,6 +114,10 @@ describe("newProjectTeam", () => {
 
   it("falls back to a Team the caller administers", () => {
     expect(newProjectTeam(theirs, [theirs, mine])).toBe("mine");
+  });
+
+  it("falls back to an empty administered Team from teams", () => {
+    expect(newProjectTeam(theirs, [theirs], [emptyAdmin])).toBe("studio");
   });
 
   it("leaves it to the API when the caller administers no Team", () => {
