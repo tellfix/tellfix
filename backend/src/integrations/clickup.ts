@@ -22,6 +22,7 @@ import {
 } from "../store/credentials.ts";
 import type { ConnectionRecord, DestinationRecord, Store } from "../store/types.ts";
 import { openToken, reportUnreadableToken, unreadableToken } from "./tokens.ts";
+import { createProjectWebhookRemover, errorText } from "./webhook-lifecycle.ts";
 
 // The backend's side of ClickUp: our OAuth app's settings, a connection's
 // token (sealed at rest, like Slack's), and a stored destination turned into
@@ -312,19 +313,23 @@ export async function removeWebhook(
  * Returns what removes it afterwards, which never throws; a no-op when
  * there is none.
  */
-export async function projectWebhookRemover(
+export function projectWebhookRemover(
   store: Store,
   settings: ClickupSettings | null | undefined,
   projectId: string,
   connectionId?: string,
 ): Promise<() => Promise<void>> {
-  if (!settings || !store.integrations) return async () => {};
-  const target = (await store.integrations.deliveryTargets(projectId, { includePaused: true })).find(
-    (t) => t.destination.provider === "clickup" && (connectionId === undefined || t.connection.id === connectionId),
-  );
-  const webhook = target?.destination.provider === "clickup" ? target.destination.config.webhook : undefined;
-  if (!target || !webhook) return async () => {};
-  return () => removeWebhook(settings, target.connection, webhook.id);
+  return createProjectWebhookRemover({
+    store,
+    settings,
+    provider: "clickup",
+    projectId,
+    connectionId,
+    remove: ({ settings: s, connection, destination }) => {
+      const webhook = destination.config.webhook;
+      return webhook ? () => removeWebhook(s, connection, webhook.id) : null;
+    },
+  });
 }
 
 /** Removes every webhook a connection made, in every Workspace its token
@@ -343,9 +348,6 @@ export async function removeConnectionWebhooks(
       }
     }
   } catch (err) {
-    console.error(
-      `[integrations] could not remove ClickUp connection ${conn.id}'s webhooks:`,
-      err instanceof Error ? err.message : err,
-    );
+    console.error(`[integrations] could not remove ClickUp connection ${conn.id}'s webhooks:`, errorText(err));
   }
 }

@@ -13,6 +13,7 @@ import type {
   Project,
   ProjectDestination,
   ProjectTeam,
+  PublicFeature,
   ReviewLink,
   SharedIssue,
   Team,
@@ -196,6 +197,32 @@ export async function toIssues(
   });
 }
 
+const TRANSCRIPT_TITLE_MAX = 80;
+
+/** Short single-line title extracted from audio or video transcripts when an
+ *  issue has no typed text. Returns `null` whenever `text` has content so
+ *  summary payloads never leak transcripts for text reports. */
+export function transcriptTitleFrom(
+  text: string | null,
+  audioTranscript: string | null,
+  videoTranscript: string | null,
+): string | null {
+  if (text && text.trim().length > 0) return null;
+  const line = [audioTranscript, videoTranscript]
+    .flatMap((s) => (s ?? "").split("\n"))
+    .map((part) => part.trim().replace(/\s+/g, " "))
+    .find((part) => part.length > 0);
+  if (!line) return null;
+  // by whole characters, so the cut can't leave half an emoji
+  const chars = Array.from(line);
+  return chars.length <= TRANSCRIPT_TITLE_MAX
+    ? line
+    : `${chars
+        .slice(0, TRANSCRIPT_TITLE_MAX - 1)
+        .join("")
+        .trimEnd()}…`;
+}
+
 /** Collect the single visual preview key (crop, screenshot, or video) to presign
  *  for a summary row. */
 function issueSummaryPreviewKey(row: IssueSummaryRow): string | null {
@@ -228,6 +255,7 @@ function buildIssueSummary(
     ...(row.importance !== null && { importance: row.importance }),
     ...(row.featureId !== null && { featureId: row.featureId }),
     ...(row.text !== null && { text: row.text }),
+    ...(row.transcriptTitle !== null && { transcriptTitle: row.transcriptTitle }),
     ...(crop && { crop }),
     ...(screenshot && { screenshot }),
     ...(video && { video }),
@@ -277,14 +305,36 @@ export function toIssueEvent(
   };
 }
 
-export function toFeature(row: FeatureRow, requestCount: number): Feature {
+export function toFeature(row: FeatureRow, requestCount: number, voteCount = 0): Feature {
   return {
     id: row.id,
     projectId: row.projectId,
     title: row.title,
     description: row.description ?? undefined,
     status: row.status,
+    isPublic: row.isPublic,
     requestCount,
+    voteCount,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+/** Public portal projection: only customer-authored fields and aggregate counts,
+ *  never `projectId`, attached requests, or reporter metadata. */
+export function toPublicFeature(
+  row: FeatureRow,
+  counts: { requestCount: number; voteCount: number; voted: boolean },
+): PublicFeature {
+  return {
+    id: row.id,
+    title: row.title,
+    description: row.description ?? undefined,
+    status: row.status,
+    requestCount: counts.requestCount,
+    voteCount: counts.voteCount,
+    demandCount: counts.requestCount + counts.voteCount,
+    voted: counts.voted,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -308,6 +358,9 @@ export function toProject(row: ProjectRow, team: ProjectTeam): Project {
     showFixedNotice: row.showFixedNotice,
     resolutionMessage: row.resolutionMessage,
     teamAlertEmails: row.teamAlertEmails,
+    portalEnabled: row.portalEnabled,
+    portalSlug: row.portalSlug,
+    portalShowDeclined: row.portalShowDeclined,
     aiKey: row.aiKey !== null,
     team,
     createdAt: row.createdAt.toISOString(),

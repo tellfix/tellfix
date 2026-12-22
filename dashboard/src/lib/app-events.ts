@@ -70,3 +70,24 @@ export function tapMarks(
   }
   return marks;
 }
+
+/** The route visible at this point, including one entered before the buffer began. */
+export function screenAt(events: readonly unknown[], duration: number, time: number): string | undefined {
+  if (!Number.isFinite(duration) || duration <= 0) return;
+  const ago = (duration - time) * 1000;
+  let closest = Infinity;
+  let screen: string | undefined;
+  for (const raw of events) {
+    const event = record(raw);
+    const at = num(event?.at);
+    if (at === undefined || at < ago || at > closest) continue;
+    if (event?.type === "screen" && typeof event.name === "string") {
+      screen = event.name.slice(0, 200);
+      closest = at;
+    } else if (event?.type === "launch") {
+      screen = undefined;
+      closest = at;
+    }
+  }
+  return screen;
+}
