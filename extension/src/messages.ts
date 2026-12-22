@@ -15,6 +15,7 @@ export type PopupMessage =
   | { type: "cancel-sign-in" }
   | { type: "sign-out" }
   | { type: "refresh-projects" }
+  | { type: "retry-load" }
   | { type: "choose-project"; tabId: number; projectId: string }
   | { type: "choose-destination"; tabId: number; target: OpenTarget }
   | { type: "open"; tabId: number; target?: OpenTarget };
@@ -37,6 +38,9 @@ export interface LoginView {
   verificationUrl: string;
 }
 
+/** Whether the signed-in account's project list has been fetched. */
+export type ProjectsState = "unloaded" | "loaded" | "error";
+
 /** Everything the popup draws. */
 export interface Status {
   account: Account | null;
@@ -45,6 +49,10 @@ export interface Status {
   /** Why the last sign-in ended without one, until the next starts. */
   loginError: string | null;
   projects: ProjectSummary[];
+  /** Distinguishes an unreached or failed project fetch from a verified empty list. */
+  projectsState: ProjectsState;
+  /** Why account or project loading failed while signed in. */
+  loadError: string | null;
   /** The project this tab's reports go to, if there is one yet. */
   projectId: string | null;
   page: { ok: true; origin: string | null } | { ok: false; reason: string };

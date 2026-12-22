@@ -2,7 +2,7 @@ import { dataUrlToBlob, EXTENSION_GLOBAL, type ExtensionOpenConfig } from "@tell
 import { ApiError, type Account, type Api, type ProjectSummary } from "./api.ts";
 import type { ExtensionApi, MessageSender, Tab } from "./browser-api.ts";
 import { startLogin, waitForApproval, type PendingLogin } from "./login.ts";
-import type { ContentMessage, OpenTarget, PopupMessage, Status, WireReport } from "./messages.ts";
+import type { ContentMessage, OpenTarget, PopupMessage, ProjectsState, Status, WireReport } from "./messages.ts";
 import { EMPTY_MEMORY, originOf, pickProject, rememberPick, reportable, type ProjectMemory } from "./projects.ts";
 
 // The extension's background: the one part that holds the token and talks to
@@ -29,6 +29,7 @@ interface Saved {
 interface Session {
   login?: PendingLogin;
   loginError?: string;
+  loadError?: string;
   /** By tab id (as a string): the project the tab's reports go to, and the
    *  key the widget there was opened with. */
   opened?: Record<string, OpenedTab>;
@@ -69,6 +70,8 @@ export const CAPTURES_PER_MINUTE = 10;
 
 export const SIGNED_OUT_MESSAGE = "You're signed out of Tellfix. Click the Tellfix button to sign in again.";
 
+const LOAD_ERROR_FALLBACK = "Couldn't load your Tellfix projects. Try again.";
+
 export function createBackground({
   ext,
   api,
@@ -82,7 +85,8 @@ export function createBackground({
   const session = ext.storage.session;
   const saved = async (): Promise<Saved> =>
     (await local.get(["token", "account", "projects", "memory", "destinations", "dashboard"])) as Saved;
-  const current = async (): Promise<Session> => (await session.get(["login", "loginError", "opened"])) as Session;
+  const current = async (): Promise<Session> =>
+    (await session.get(["login", "loginError", "loadError", "opened"])) as Session;
 
   /** The login this background is polling for, so a second wait for the
    *  same one (a resume racing a sign-in) doesn't start. */
@@ -95,11 +99,11 @@ export function createBackground({
     if ((await current()).login?.deviceCode === login.deviceCode) await session.remove(["login"]);
   }
 
-  const messageOf = (err: unknown, fallback: string) => (err instanceof Error ? err.message : fallback);
+  const messageOf = (err: unknown, fallback: string) => (err instanceof Error && err.message ? err.message : fallback);
 
   async function signOutLocally(): Promise<void> {
     await local.remove(["token", "account", "projects", "destinations"]);
-    await session.remove(["opened"]);
+    await session.remove(["opened", "loadError"]);
   }
 
   /** The signed-in token, or an error that says to sign in. */
@@ -124,20 +128,42 @@ export function createBackground({
   }
 
   async function refreshProjects(): Promise<ProjectSummary[]> {
-    const projects = await withToken((t) => api.projects(t));
-    await local.set({ projects });
-    await session.remove(["loginError"]);
-    return projects;
+    try {
+      const projects = await withToken((t) => api.projects(t));
+      await local.set({ projects });
+      await session.remove(["loadError"]);
+      return projects;
+    } catch (err) {
+      if ((await saved()).token) {
+        await session.set({ loadError: messageOf(err, LOAD_ERROR_FALLBACK) });
+      }
+      throw err;
+    }
+  }
+
+  /** Fetches missing account details if needed, then refreshes projects. */
+  async function retryLoad(): Promise<ProjectSummary[]> {
+    try {
+      const { account } = await saved();
+      if (!account) {
+        await local.set({ account: await withToken((t) => api.account(t)) });
+      }
+      return await refreshProjects();
+    } catch (err) {
+      if ((await saved()).token) {
+        await session.set({ loadError: messageOf(err, LOAD_ERROR_FALLBACK) });
+      }
+      throw err;
+    }
   }
 
   /** Who the token belongs to, and their projects. A failure keeps the
    *  token (signed in) and says what went wrong; the next popup tries again. */
   async function loadAccount(): Promise<void> {
     try {
-      await local.set({ account: await withToken((t) => api.account(t)) });
-      await refreshProjects();
-    } catch (err) {
-      await session.set({ loginError: messageOf(err, "Couldn't load your Tellfix projects. Try again.") });
+      await retryLoad();
+    } catch {
+      // retryLoad already persisted loadError when still signed in.
     }
   }
 
@@ -160,6 +186,7 @@ export function createBackground({
         // Kept before anything else can fail: a token made and then dropped
         // would sit unused under API tokens.
         await local.set({ token: outcome.token, ...dashboardOf(login.verificationUrl) });
+        await session.remove(["loginError"]);
         await loadAccount();
         return;
       }
@@ -189,17 +216,27 @@ export function createBackground({
   }
 
   async function status(tabId: number): Promise<Status> {
-    if ((await saved()).token && !(await saved()).account) await loadAccount();
-    const [{ token: t, account, projects = [] }, { login, loginError }] = await Promise.all([saved(), current()]);
+    const initial = await saved();
+    if (initial.token && (!initial.account || initial.projects === undefined)) await loadAccount();
+    const [{ token: t, account, projects, destinations = {}, dashboard }, { login, loginError, loadError }] =
+      await Promise.all([saved(), current()]);
     const { url, origin } = await tabOrigin(tabId).catch(() => ({ url: undefined, origin: null }));
     const page = reportable(url);
     const embedded = page.ok && (await probePageWidget(tabId));
-    const { destinations = {}, dashboard } = await saved();
+    const projectsState: ProjectsState = !t
+      ? "unloaded"
+      : projects !== undefined
+        ? "loaded"
+        : loadError
+          ? "error"
+          : "unloaded";
     return {
       account: t ? (account ?? { email: "", name: null }) : null,
       login: login ? { userCode: login.userCode, verificationUrl: login.verificationUrl } : null,
       loginError: loginError ?? null,
-      projects,
+      projects: projects ?? [],
+      projectsState,
+      loadError: t ? (loadError ?? null) : null,
       projectId: t ? ((await projectFor(origin))?.id ?? null) : null,
       page: page.ok ? { ok: true, origin } : page,
       hasPageWidget: embedded,
@@ -229,14 +266,14 @@ export function createBackground({
   async function signIn(): Promise<void> {
     const login = await startLogin(api, clientName, now());
     await session.set({ login });
-    await session.remove(["loginError"]);
+    await session.remove(["loginError", "loadError"]);
     await ext.tabs.create({ url: login.verificationUrl });
     void finishLogin(login);
   }
 
   async function signOut(): Promise<void> {
     const { token: t } = await saved();
-    await session.remove(["login", "loginError"]);
+    await session.remove(["login", "loginError", "loadError"]);
     await signOutLocally();
     // Best effort: signed out here either way, and the dashboard can revoke it.
     if (t) await api.revoke(t).catch(() => undefined);
@@ -392,7 +429,9 @@ export function createBackground({
         case "sign-out":
           return signOut();
         case "refresh-projects":
-          return refreshProjects();
+          return retryLoad();
+        case "retry-load":
+          return retryLoad();
         case "choose-project":
           return chooseProject(m.tabId, m.projectId);
         case "choose-destination":

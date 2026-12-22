@@ -300,21 +300,87 @@ describe("the project for a site", () => {
     await expect(t.popup({ type: "choose-destination", tabId: 1, target: "page" })).rejects.toThrow(SIGNED_OUT_MESSAGE);
   });
 
-  it("keeps the token when the account can't be read yet, and reads it later", async () => {
+  it("keeps the token when the account can't be read yet, reports loadError, and recovers on retry-load", async () => {
     const t = setup({
       signedIn: false,
       tabs: [tab(1, "https://shop.acme.test/")],
       polls: [{ ok: true, token: "tfx_new" }],
     });
     t.api.account.mockRejectedValueOnce(new Error("Failed to fetch"));
+    t.api.account.mockRejectedValueOnce(new Error("Still offline"));
     await t.popup({ type: "sign-in" });
     await settle();
     expect(t.local.data.get("token")).toBe("tfx_new");
-    expect(t.session.data.get("loginError")).toBe("Failed to fetch");
+    expect(t.session.data.get("loginError")).toBeUndefined();
+    expect(t.session.data.get("loadError")).toBe("Failed to fetch");
+
+    const failed = (await t.popup({ type: "status", tabId: 1 })) as Status;
+    expect(failed.account).toEqual({ email: "", name: null });
+    expect(failed.projects).toEqual([]);
+    expect(failed.projectsState).toBe("error");
+    expect(failed.loadError).toBe("Still offline");
+    expect(failed.loginError).toBeNull();
+    expect(t.local.data.get("token")).toBe("tfx_new");
+
+    await t.popup({ type: "retry-load" });
+    const recovered = (await t.popup({ type: "status", tabId: 1 })) as Status;
+    expect(recovered.account).toEqual({ email: "ana@acme.test", name: "Ana" });
+    expect(recovered.projects).toEqual([SHOP, STAGING]);
+    expect(recovered.projectsState).toBe("loaded");
+    expect(recovered.loadError).toBeNull();
+    expect(recovered.projectId).toBe("p-shop");
+    expect(recovered.loginError).toBeNull();
+  });
+
+  it("retries loading projects when account is cached but /api/projects failed", async () => {
+    const t = setup({
+      signedIn: false,
+      tabs: [tab(1, "https://shop.acme.test/")],
+      polls: [{ ok: true, token: "tfx_new" }],
+    });
+    t.api.projects.mockRejectedValueOnce(new Error("Projects API down"));
+    t.api.projects.mockRejectedValueOnce(new Error("Projects API still down"));
+    await t.popup({ type: "sign-in" });
+    await settle();
+
+    // Account is cached, but projects remain unset and loadError is recorded
+    expect(t.local.data.get("account")).toEqual({ email: "ana@acme.test", name: "Ana" });
+    expect(t.local.data.has("projects")).toBe(false);
+    expect(t.session.data.get("loadError")).toBe("Projects API down");
+
+    // Subsequent status call still attempts to load projects without re-fetching /api/me
+    const stillFailing = (await t.popup({ type: "status", tabId: 1 })) as Status;
+    expect(t.api.account).toHaveBeenCalledTimes(1);
+    expect(t.api.projects).toHaveBeenCalledTimes(2);
+    expect(stillFailing.account).toEqual({ email: "ana@acme.test", name: "Ana" });
+    expect(stillFailing.projectsState).toBe("error");
+    expect(stillFailing.loadError).toBe("Projects API still down");
+    expect(stillFailing.loginError).toBeNull();
+
+    // Next status call succeeds once /api/projects recovers
+    const loaded = (await t.popup({ type: "status", tabId: 1 })) as Status;
+    expect(t.api.account).toHaveBeenCalledTimes(1);
+    expect(t.api.projects).toHaveBeenCalledTimes(3);
+    expect(loaded.projectsState).toBe("loaded");
+    expect(loaded.loadError).toBeNull();
+    expect(loaded.projects).toEqual([SHOP, STAGING]);
+  });
+
+  it("reports projectsState as loaded when an account genuinely has zero projects", async () => {
+    const t = setup({
+      signedIn: false,
+      tabs: [tab(1, "https://shop.acme.test/")],
+      polls: [{ ok: true, token: "tfx_new" }],
+    });
+    t.api.projects.mockResolvedValueOnce([]);
+    await t.popup({ type: "sign-in" });
+    await settle();
 
     const status = (await t.popup({ type: "status", tabId: 1 })) as Status;
     expect(status.account).toEqual({ email: "ana@acme.test", name: "Ana" });
-    expect(status.projectId).toBe("p-shop");
+    expect(status.projects).toEqual([]);
+    expect(status.projectsState).toBe("loaded");
+    expect(status.loadError).toBeNull();
     expect(status.loginError).toBeNull();
   });
 

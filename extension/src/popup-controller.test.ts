@@ -20,6 +20,8 @@ const baseStatus: Status = {
     { id: "p1", name: "Acme Staging", key: "pk_1", allowedOrigins: [] },
     { id: "p2", name: "Acme Production", key: "pk_2", allowedOrigins: [] },
   ],
+  projectsState: "loaded",
+  loadError: null,
   projectId: "p1",
   page: { ok: true, origin: "https://acme.test" },
   hasPageWidget: true,
@@ -366,6 +368,84 @@ describe("popup controller", () => {
     await controller.refresh();
     expect(root.querySelector('[role="alert"]')?.textContent).toBe("");
     expect(root.textContent).toContain("ana@acme.test");
+    controller.dispose();
+  });
+
+  it("renders a loading state while initial status is pending and transitions to ready", async () => {
+    const root = document.createElement("main");
+    const statusDeferred = deferred<Status>();
+    const send = vi.fn(async (message: PopupMessage) => {
+      if (message.type === "status") return statusDeferred.promise;
+      return null;
+    });
+    const controller = createPopupController({
+      root,
+      tabId: 1,
+      send: send as <T>(m: PopupMessage) => Promise<T>,
+      openTab: vi.fn(async () => undefined),
+      close: vi.fn(),
+    });
+
+    const pending = controller.refresh();
+    expect(root.querySelector(".view")?.textContent).toBe("Loading...");
+    expect(root.querySelector('[role="status"]')?.textContent).toBe("Loading...");
+
+    statusDeferred.resolve(baseStatus);
+    await pending;
+    expect(root.querySelector(".view")?.textContent).not.toContain("Loading...");
+    expect(root.textContent).toContain("ana@acme.test");
+    expect(root.querySelector("select")).not.toBeNull();
+    controller.dispose();
+  });
+
+  it("handles Try again in load-error mode with pending state, double-submit protection, and recovery", async () => {
+    const root = document.createElement("main");
+    const retryDeferred = deferred<unknown>();
+    let recovered = false;
+    const errorStatus: Status = {
+      ...baseStatus,
+      account: { email: "", name: null },
+      projects: [],
+      projectsState: "error",
+      loadError: "Failed to fetch",
+      projectId: null,
+      hasPageWidget: false,
+    };
+    const send = vi.fn(async (message: PopupMessage) => {
+      if (message.type === "status") return recovered ? baseStatus : errorStatus;
+      if (message.type === "retry-load") return retryDeferred.promise;
+      return null;
+    });
+    const controller = createPopupController({
+      root,
+      tabId: 1,
+      send: send as <T>(m: PopupMessage) => Promise<T>,
+      openTab: vi.fn(async () => undefined),
+      close: vi.fn(),
+    });
+
+    await controller.refresh();
+    expect(root.textContent).not.toContain("You don't have a project yet");
+    expect(root.querySelector('[role="alert"]')?.textContent).toBe("Failed to fetch");
+
+    const retryBtn = [...root.querySelectorAll("button")].find((b) => b.textContent === "Try again")!;
+    expect(retryBtn.className).toBe("primary");
+    retryBtn.click();
+    // Duplicate click while pending is ignored
+    retryBtn.click();
+
+    expect(send.mock.calls.filter(([m]) => m.type === "retry-load")).toHaveLength(1);
+    expect(retryBtn.disabled).toBe(true);
+    expect(retryBtn.textContent).toBe("Retrying...");
+    expect(root.querySelector('[role="status"]')?.textContent).toBe("Retrying...");
+
+    recovered = true;
+    retryDeferred.resolve(baseStatus.projects);
+    await vi.waitFor(() => {
+      expect(root.querySelector("select")).not.toBeNull();
+      expect(root.querySelector('[role="alert"]')?.textContent).toBe("");
+      expect(root.querySelector('[role="status"]')?.textContent).toBe("Projects loaded");
+    });
     controller.dispose();
   });
 });

@@ -9,6 +9,8 @@ const signedOut: Status = {
   login: null,
   loginError: null,
   projects: [],
+  projectsState: "unloaded",
+  loadError: null,
   projectId: null,
   page: { ok: true, origin: "https://a.test" },
   hasPageWidget: false,
@@ -23,15 +25,17 @@ const signedIn: Status = {
     { id: "p1", name: "Shop", key: "pk_1", allowedOrigins: [] },
     { id: "p2", name: "<b>Acme</b> staging", key: "pk_2", allowedOrigins: [] },
   ],
+  projectsState: "loaded",
 };
 
-function draw(status: Status, state: string | null | PopupViewState = null) {
+function draw(status: Status | null, state: string | null | PopupViewState = null) {
   const root = document.createElement("main");
   const actions: PopupActions = {
     signIn: vi.fn(),
     cancelSignIn: vi.fn(),
     signOut: vi.fn(),
     refreshProjects: vi.fn(),
+    retryLoad: vi.fn(),
     chooseProject: vi.fn(),
     open: vi.fn(),
     chooseDestination: vi.fn(),
@@ -369,5 +373,100 @@ describe("the popup", () => {
     expect(document.activeElement).toBe(root.querySelector("#project"));
     expect(document.activeElement).not.toBe(document.body);
     root.remove();
+  });
+
+  it("renders initial loading markup in popup.html and loading view mode when status is null", () => {
+    const html = readFileSync(join(import.meta.dirname, "popup.html"), "utf8");
+    const parsed = new DOMParser().parseFromString(html, "text/html");
+    const main = parsed.getElementById("popup")!;
+    expect(main.querySelector(".view")?.textContent).toBe("Loading...");
+    expect(main.querySelector('[role="status"]')?.textContent).toBe("Loading...");
+
+    const { root } = draw(null);
+    expect(root.querySelector(".view")?.textContent).toBe("Loading...");
+    expect(root.querySelector('[role="status"]')?.textContent).toBe("Loading...");
+    expect(root.querySelector("footer")?.classList.contains("is-empty")).toBe(true);
+  });
+
+  it("renders load-error instead of no-projects when projects failed to load, and keeps error copy plain text", () => {
+    const failed: Status = {
+      ...signedIn,
+      account: { email: "", name: null },
+      projects: [],
+      projectsState: "error",
+      loadError: "<img src=x>API unreachable",
+    };
+    const { root, actions, buttonNamed } = draw(failed);
+    expect(root.textContent).not.toContain("You don't have a project yet");
+    expect(root.querySelector("img")).toBeNull();
+    expect(root.querySelector('[role="alert"]')?.textContent).toBe("<img src=x>API unreachable");
+    expect(root.querySelector<HTMLElement>(".email")?.hidden).toBe(true);
+
+    const retryBtn = buttonNamed("Try again")!;
+    expect(retryBtn.className).toBe("primary");
+    retryBtn.click();
+    expect(actions.retryLoad).toHaveBeenCalledTimes(1);
+
+    const signOutBtn = buttonNamed("Sign out")!;
+    expect(signOutBtn.closest("footer")).not.toBeNull();
+    signOutBtn.click();
+    expect(actions.signOut).toHaveBeenCalledTimes(1);
+    expect(buttonNamed("Open this site's widget")).toBeUndefined();
+
+    // Pending retry-load state disables controls and updates button and status text
+    drawPopup(root, failed, actions, { pending: "retry-load" });
+    expect(retryBtn.textContent).toBe("Retrying...");
+    expect(retryBtn.disabled).toBe(true);
+    expect(signOutBtn.disabled).toBe(true);
+    expect(root.querySelector('[role="status"]')?.textContent).toBe("Retrying...");
+  });
+
+  it("exposes Open this site's widget as a secondary button in load-error mode when the page has a widget", () => {
+    const failedOnWidgetPage: Status = {
+      ...signedIn,
+      projects: [],
+      projectsState: "error",
+      loadError: "Failed to fetch",
+      hasPageWidget: true,
+    };
+    const { root, actions, buttonNamed } = draw(failedOnWidgetPage);
+    expect(root.querySelector<HTMLElement>(".email")?.hidden).toBe(false);
+    expect(root.querySelector(".email")?.textContent).toBe("ana@acme.test");
+
+    const retryBtn = buttonNamed("Try again")!;
+    const openSiteBtn = buttonNamed("Open this site's widget")!;
+    expect(retryBtn.className).toBe("primary");
+    expect(openSiteBtn.className).toBe("secondary");
+    openSiteBtn.click();
+    expect(actions.open).toHaveBeenCalledWith("page");
+  });
+
+  it("moves focus from loading to the primary control when transitioning to load-error or ready", () => {
+    const root = document.createElement("main");
+    document.body.append(root);
+    const actions: PopupActions = {
+      signIn: vi.fn(),
+      cancelSignIn: vi.fn(),
+      signOut: vi.fn(),
+      refreshProjects: vi.fn(),
+      retryLoad: vi.fn(),
+      chooseProject: vi.fn(),
+      open: vi.fn(),
+    };
+    try {
+      drawPopup(root, null, actions);
+      const heading = root.querySelector<HTMLElement>("h1")!;
+      heading.focus();
+      expect(document.activeElement).toBe(heading);
+
+      drawPopup(root, { ...signedIn, projects: [], projectsState: "error", loadError: "Offline" }, actions);
+      const retryBtn = [...root.querySelectorAll("button")].find((b) => b.textContent === "Try again")!;
+      expect(document.activeElement).toBe(retryBtn);
+
+      drawPopup(root, { ...signedIn, projectId: "p1" }, actions);
+      expect(document.activeElement).toBe(root.querySelector("#project"));
+    } finally {
+      root.remove();
+    }
   });
 });

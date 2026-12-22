@@ -41,7 +41,12 @@ export function createPopupController({
   let asked = 0;
 
   function render(): void {
-    if (!status) return;
+    if (!status) {
+      if (lastSnapshot === "loading") return;
+      lastSnapshot = "loading";
+      drawPopup(root, null);
+      return;
+    }
     const current = status;
     const snapshot = JSON.stringify({ status: current, error, errorSeq, pending, notice, destination });
     if (snapshot === lastSnapshot) return;
@@ -74,6 +79,12 @@ export function createPopupController({
           "refresh-projects",
           () => send({ type: "refresh-projects" }),
           () => "Projects updated",
+        ),
+      retryLoad: () =>
+        void run(
+          "retry-load",
+          () => send({ type: "retry-load" }),
+          () => "Projects loaded",
         ),
       chooseProject: (projectId) => {
         if (!projectId) return;
@@ -127,6 +138,7 @@ export function createPopupController({
 
   async function refresh(): Promise<void> {
     clearTimeout(waiting);
+    if (!status) render();
     const ask = ++asked;
     let next: Status;
     try {
