@@ -2,11 +2,12 @@
   "name": "@tellfix/extension",
   "version": "0.1.0",
   "private": true,
-  "description": "The Tellfix browser extension for Chrome and Firefox: the widget on any page, reporting to your Tellfix project.",
+  "description": "The Tellfix browser extension for Chrome, Firefox and Safari: the widget on any page, reporting to your Tellfix project.",
   "license": "MIT",
   "type": "module",
   "scripts": {
     "build": "node scripts/build.ts",
+    "build:safari": "node scripts/build.ts && sh safari/build.sh",
     "source": "node scripts/source-export.ts",
     "typecheck": "bun check -p tsconfig.json",
     "test": "bun test --parallel --isolate=modules --randomize --environment=jsdom --preload ../scripts/test-reset.ts src scripts"

@@ -3,7 +3,8 @@ import type { Context } from "hono";
 
 import type { IssueRecord, ProjectRecord, TeamRecord } from "../store/types.ts";
 import type { AppEnv, RequestAccessCache } from "../types.ts";
-import { teamHasAccess, teamsWithAccess } from "./billing.ts";
+import { benefitsForTeams, type TeamBenefits } from "./billing.ts";
+import { issueFileKeys } from "./retention.ts";
 import { atLeast } from "./teams.ts";
 
 // Who may reach a Team's things. Every route that reads or changes a Team, or
@@ -14,6 +15,7 @@ import { atLeast } from "./teams.ts";
 export interface TeamAccess {
   uid: string;
   team: TeamRecord;
+  benefits: TeamBenefits;
   role: TeamRole;
 }
 
@@ -48,22 +50,35 @@ export async function cachedTeamsWithAccess(c: Context<AppEnv>, teamIds: readonl
   const cache = getAccessCache(c);
   const missing = unique.filter((id) => !cache.teamAccess.has(id));
   if (missing.length > 0) {
-    const granted = await teamsWithAccess(c.get("deps"), missing);
+    const granted = await benefitsForTeams(c.get("deps"), missing);
     for (const id of missing) {
-      cache.teamAccess.set(id, granted.has(id));
+      cache.teamAccess.set(id, granted.get(id) ?? null);
     }
   }
-  return new Set(unique.filter((id) => cache.teamAccess.get(id) === true));
+  return new Set(unique.filter((id) => cache.teamAccess.get(id) != null));
 }
 
-/** Request-memoized `teamHasAccess` for a single team. */
-export async function cachedTeamHasAccess(c: Context<AppEnv>, teamId: string): Promise<boolean> {
-  const cache = getAccessCache(c);
-  const cached = cache.teamAccess.get(teamId);
-  if (cached !== undefined) return cached;
-  const granted = await teamHasAccess(c.get("deps"), teamId);
-  cache.teamAccess.set(teamId, granted);
-  return granted;
+export async function teamBenefits(c: Context<AppEnv>, teamId: string) {
+  await cachedTeamsWithAccess(c, [teamId]);
+  return getAccessCache(c).teamAccess.get(teamId) ?? null;
+}
+
+export function inHistory(issue: IssueRecord, since?: number) {
+  return since === undefined || issue.createdAt.getTime() >= since;
+}
+
+/** Report files are stored as projectId/issueId/filename. Check both the
+ * report and its key before serving bytes from a time-limited history. */
+export async function fileInHistory(c: Context<AppEnv>, key: string, since?: number) {
+  const [projectId, id] = key.split("/");
+  const issue = id && (await c.get("store").issues.get(id));
+  return !!issue && issue.projectId === projectId && inHistory(issue, since) && issueFileKeys(issue).includes(key);
+}
+
+/** Resolve the stored preference on every read, including after a downgrade. */
+export function widgetBrand(project: ProjectRecord, branding: TeamBenefits["branding"]) {
+  if (branding === "powered-by" || project.widgetBrand == null) return null;
+  return branding === "white-label" ? project.widgetBrand : "";
 }
 
 /**
@@ -77,15 +92,16 @@ export async function teamAccess(c: Context<AppEnv>, teamId: string, min: TeamRo
   const { teams } = c.get("store");
   if (!teams) {
     if (teamId !== EVERYONE_TEAM.id) return c.json({ error: "Not found" }, 404);
-    return { uid, team: EVERYONE_TEAM, role: "owner" };
+    return { uid, team: EVERYONE_TEAM, role: "owner", benefits: { branding: "white-label" } };
   }
   const [membership, team] = await Promise.all([teams.membership(teamId, uid), teams.get(teamId)]);
   if (!membership || !team) return c.json({ error: "Not found" }, 404);
   if (!atLeast(membership.role, min)) return c.json({ error: FORBIDDEN[min] }, 403);
-  if (!(await cachedTeamHasAccess(c, team.id))) {
+  const benefits = await teamBenefits(c, team.id);
+  if (!benefits) {
     return c.json({ error: "Subscription required", code: "subscription_required" }, 402);
   }
-  return { uid, team, role: membership.role };
+  return { uid, team, role: membership.role, benefits };
 }
 
 /** The Teams the user is in, with their role: just the implicit one when the
@@ -134,16 +150,23 @@ export async function isProjectMember(c: Context<AppEnv>, project: ProjectRecord
  * response to send. Access is the issue's project's, through its Team: every
  * member may read and triage (404 outside the Team, the same as no issue;
  * 402 when the Team's plan has lapsed). The one place issue access is decided.
+ * `anyAge` also reaches reports past the plan's history: for taking things
+ * away (deleting, revoking a link), which must not need an upgrade.
  */
 export async function issueAccess(
   c: Context<AppEnv>,
   id: string,
   min: TeamRole = "member",
-): Promise<{ uid: string; role: TeamRole; issue: IssueRecord; project: ProjectRecord } | Response> {
+  { anyAge = false } = {},
+): Promise<
+  { uid: string; role: TeamRole; issue: IssueRecord; project: ProjectRecord; benefits: TeamBenefits } | Response
+> {
   const issue = await c.get("store").issues.get(id);
   if (!issue) return c.json({ error: "Not found" }, 404);
   const access = await projectAccess(c, issue.projectId, min);
-  return access instanceof Response ? access : { uid: access.uid, role: access.role, issue, project: access.project };
+  if (access instanceof Response) return access;
+  if (!anyAge && !inHistory(issue, access.benefits.since)) return c.json({ error: "Not found" }, 404);
+  return { ...access, issue };
 }
 
 /**
@@ -155,6 +178,7 @@ export async function issuesAccess(
   c: Context<AppEnv>,
   ids: readonly string[],
   min: TeamRole = "member",
+  { anyAge = false } = {},
 ): Promise<{ uid: string; issues: Map<string, IssueRecord>; projects: Map<string, ProjectRecord> } | Response> {
   const uid = c.get("authUser").token?.sub;
   if (!uid) return c.json({ error: "Unauthorized" }, 401);
@@ -180,6 +204,7 @@ export async function issuesAccess(
       access = teamResult;
       teams.set(project.teamId, access);
     }
+    if (!anyAge && !inHistory(issue, access.benefits.since)) return c.json({ error: "Not found" }, 404);
   }
   return { uid, issues: byId, projects };
 }

@@ -54,6 +54,21 @@ describe("listen", () => {
     expect(send).toHaveBeenCalledWith({ type: "capture", key: "k1" });
   });
 
+  it("forwards captureId and tileIndex for full-page capture tiles", async () => {
+    const send = vi.fn(async () => ({ ok: true, result: { dataUrl: "data:image/png;base64,AA==" } }));
+    stop = listen(window, send);
+    const answered = answers();
+    fromPage({
+      channel: BRIDGE_CHANNEL,
+      dir: "ask",
+      id: "q-fp",
+      key: "k1",
+      request: { type: "capture", captureId: "fp-1", tileIndex: 2 },
+    });
+    expect(await answered).toMatchObject({ id: "q-fp", ok: true });
+    expect(send).toHaveBeenCalledWith({ type: "capture", key: "k1", captureId: "fp-1", tileIndex: 2 });
+  });
+
   it("answers with the background's refusal", async () => {
     stop = listen(window, async () => ({ ok: false, error: "Click the Tellfix button to report on this page." }));
     const answered = answers();
