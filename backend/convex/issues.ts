@@ -1,16 +1,34 @@
-import { v, type ObjectType } from "convex/values";
+import type { IndexRange, IndexRangeBuilder } from "convex/server";
+import { getDocumentSize, v, type ObjectType } from "convex/values";
 
 import { issueFilter, noStatusCounts } from "../src/lib/issue-search.ts";
 import { planTriageWrite } from "../src/store/issue-triage.ts";
-import type { Doc } from "./_generated/dataModel";
+import type { DataModel, Doc } from "./_generated/dataModel";
 import type { QueryCtx } from "./_generated/server";
+import {
+  changeCount,
+  deleteSearchEntry,
+  indexIssue,
+  searchCandidates,
+  searchEntry,
+  searchTermsForIssue,
+} from "./lib/issueIndex.ts";
 import { clearDuplicatesOf, serverMutation, serverQuery, strip } from "./lib/server.ts";
-import { issueCloseReason, issueFields, issueKind, issuePriority, issueStatus, nullable } from "./validators.ts";
+import {
+  type IssueDoc,
+  issueCloseReason,
+  issueFields,
+  issueKind,
+  issuePriority,
+  issueStatus,
+  nullable,
+} from "./validators.ts";
 
 // Store.issues. See src/store/types.ts for the contract.
 
 // Optional on the args as on Store.issues.listForProject: see IssueFilter.
 const issueFilterArgs = {
+  since: v.optional(v.number()),
   projectId: v.string(),
   status: v.optional(v.array(issueStatus)),
   kind: v.optional(issueKind),
@@ -23,145 +41,206 @@ const issueFilterArgs = {
   unresolved: v.optional(v.boolean()),
 };
 
-/** The project's issues, newest first, that match the filter, as the
- *  backend reads them (a missing status is "open", a missing kind "bug"). */
-async function* matching(
-  ctx: QueryCtx,
-  { projectId, tagId, unresolved, ...filter }: ObjectType<typeof issueFilterArgs>,
-  after?: { createdAt: number; id: string },
-) {
-  const matches = issueFilter(filter);
-  const taggedIds =
-    tagId !== undefined
-      ? new Set(
-          (
-            await ctx.db
-              .query("issueTags")
-              .withIndex("by_tag", (q) => q.eq("tagId", tagId))
-              .collect()
-          ).map((r) => r.issueId),
-        )
-      : null;
+type Filter = ObjectType<typeof issueFilterArgs>;
+const position = v.object({ createdAt: v.number(), id: v.string() });
+type Position = typeof position.type;
 
-  // the issues with an open thread: one index range for the whole project
-  const openThreadIds = unresolved
-    ? new Set(
-        (
-          await ctx.db
-            .query("issueComments")
-            .withIndex("by_project_open_root", (q) =>
-              q.eq("projectId", projectId).eq("parentCommentId", null).eq("resolvedAt", null),
-            )
-            .collect()
-        ).map((c) => c.issueId),
-      )
-    : null;
+type IssueIndexes = DataModel["issues"]["indexes"];
+type DateRange =
+  | IndexRangeBuilder<Doc<"issues">, IssueIndexes["by_project_created"], 1>
+  | IndexRangeBuilder<Doc<"issues">, IssueIndexes["by_project_feature_created"], 2>
+  | IndexRangeBuilder<Doc<"issues">, IssueIndexes["by_project_duplicate_created"], 2>;
 
-  const matchesRow = (row: Doc<"issues">) => {
-    if (taggedIds && !taggedIds.has(row.id)) return false;
-    if (
-      !matches({
-        ...row,
-        status: row.status ?? "open",
-        kind: row.kind ?? "bug",
-        duplicateOf: row.duplicateOf ?? null,
-        featureId: row.featureId ?? null,
-        assigneeId: row.assigneeId ?? null,
-      })
-    ) {
-      return false;
-    }
-    if (openThreadIds && !openThreadIds.has(row.id)) return false;
-    return true;
+// Two disjoint ranges avoid re-reading a large tie at the page boundary,
+// including when the issue named by the caller has since been deleted.
+async function* ordered(ctx: QueryCtx, { projectId, featureId, duplicateOf, since }: Filter, after?: Position) {
+  if (after && since !== undefined && after.createdAt < since) return;
+  const range = (bound: (q: DateRange) => IndexRange) => {
+    const issues = ctx.db.query("issues");
+    if (featureId !== undefined)
+      return issues.withIndex("by_project_feature_created", (q) =>
+        bound(q.eq("projectId", projectId).eq("featureId", featureId)),
+      );
+    if (duplicateOf !== undefined)
+      return issues.withIndex("by_project_duplicate_created", (q) =>
+        bound(q.eq("projectId", projectId).eq("duplicateOf", duplicateOf)),
+      );
+    return issues.withIndex("by_project_created", (q) => bound(q.eq("projectId", projectId)));
   };
+  if (after) yield* range((q) => q.eq("createdAt", after.createdAt).lt("id", after.id)).order("desc");
+  yield* range((q) => {
+    if (since === undefined) return after ? q.lt("createdAt", after.createdAt) : q;
+    const visible = q.gte("createdAt", since);
+    return after ? visible.lt("createdAt", after.createdAt) : visible;
+  }).order("desc");
+}
 
-  if (filter.featureId !== undefined) {
-    const rows = (
-      await ctx.db
-        .query("issues")
-        .withIndex("by_feature", (q) => q.eq("featureId", filter.featureId))
-        .collect()
-    )
-      .filter((row) => row.projectId === projectId)
-      .sort((a, b) => b.createdAt - a.createdAt || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
-    for (const row of rows) {
-      if (after && (row.createdAt > after.createdAt || (row.createdAt === after.createdAt && row.id >= after.id))) {
-        continue;
-      }
-      if (matchesRow(row)) yield row;
-    }
-    return;
-  }
-
-  const rows = ctx.db
-    .query("issues")
-    .withIndex("by_project_created", (q) =>
-      after ? q.eq("projectId", projectId).lte("createdAt", after.createdAt) : q.eq("projectId", projectId),
-    )
-    .order("desc");
-  for await (const row of rows) {
-    // of the issues as old as `after`, only those with a lower id come after it
-    if (after && row.createdAt === after.createdAt && row.id >= after.id) continue;
-    if (matchesRow(row)) yield row;
+async function* indexed(ctx: QueryCtx, candidates: Doc<"issueSearch">[], after?: Position) {
+  for (const hit of candidates) {
+    if (after && (hit.createdAt > after.createdAt || (hit.createdAt === after.createdAt && hit.id >= after.id)))
+      continue;
+    const row = await ctx.db.get(hit.issue);
+    if (row && row.projectId === hit.projectId) yield row;
   }
 }
 
-export const listForProject = serverQuery({
+function aggregate(index: NonNullable<Doc<"projects">["issueIndex"]>, filter: Filter) {
+  const counts = noStatusCounts();
+  let featureCount = 0;
+  for (const status of Object.keys(counts) as (keyof typeof counts)[]) {
+    if (filter.status?.length && !filter.status.includes(status)) continue;
+    if (filter.kind !== "bug") featureCount += index.feature[status];
+    counts[status] = filter.kind ? index[filter.kind][status] : index.bug[status] + index.feature[status];
+  }
+  return { counts, featureCount };
+}
+
+/** A page of work, which can have zero matches and still have a continuation.
+ * Count requests return only the histogram. The backend follows continuations
+ * in separate transactions until the requested list or count is complete. */
+export const issuePage = serverQuery({
   args: {
     ...issueFilterArgs,
+    countOnly: v.boolean(),
     unmergedOnly: v.optional(v.boolean()),
     limit: v.optional(v.number()),
-    after: v.optional(v.object({ createdAt: v.number(), id: v.string() })),
+    after: v.optional(position),
+    scan: v.optional(v.boolean()),
   },
-  handler: async (ctx, { limit, after, unmergedOnly, ...filter }) => {
-    const rows = [];
-    if (limit === undefined || limit > 0) {
-      // stops reading at the limit
-      for await (const row of matching(ctx, filter, after)) {
-        if (unmergedOnly && row.duplicateOf != null) continue;
-        rows.push(strip(row));
-        if (rows.length === limit) break;
+  handler: async (ctx, { limit, after, unmergedOnly, countOnly, scan, ...filter }) => {
+    const { projectId, tagId, unresolved, duplicateOf, featureId, assigneeId, forAgent } = filter;
+    const query = filter.q?.trim();
+    const counts = noStatusCounts();
+    const rows: IssueDoc[] = [];
+    let featureCount = 0;
+    let candidates = null;
+    if (!scan && (query || countOnly)) {
+      const project = await ctx.db
+        .query("projects")
+        .withIndex("with_id", (q) => q.eq("id", projectId))
+        .unique();
+      const index = project?.issueIndex;
+      if (index?.cursor === null) {
+        if (query) {
+          candidates = await searchCandidates(ctx.db, projectId, query);
+          const since = filter.since;
+          if (candidates && since !== undefined) candidates = candidates.filter((hit) => hit.createdAt >= since);
+        } else if (
+          !after &&
+          !unmergedOnly &&
+          !forAgent &&
+          !unresolved &&
+          tagId === undefined &&
+          duplicateOf === undefined &&
+          featureId === undefined &&
+          assigneeId === undefined
+        ) {
+          // The all-time histogram is exact only if nothing falls outside
+          // the window. Probe older indexes without a maintained bound.
+          const since = filter.since;
+          if (
+            since === undefined ||
+            index.oldest === null ||
+            (index.oldest !== undefined && index.oldest >= since) ||
+            !(await ctx.db
+              .query("issues")
+              .withIndex("by_project_created", (q) => q.eq("projectId", projectId).lt("createdAt", since))
+              .first())
+          ) {
+            return { ...aggregate(index, filter), rows, next: null };
+          }
+        }
       }
     }
-    return rows;
+
+    const matches = issueFilter(filter);
+    const source = candidates ? indexed(ctx, candidates, after) : ordered(ctx, filter, after);
+    let read = 0;
+    let bytes = 0;
+    for await (const row of source) {
+      read++;
+      bytes += getDocumentSize(row);
+      let match =
+        (!unmergedOnly || row.duplicateOf == null) &&
+        matches({
+          ...row,
+          status: row.status ?? "open",
+          kind: row.kind ?? "bug",
+          duplicateOf: row.duplicateOf ?? null,
+          featureId: row.featureId ?? null,
+          assigneeId: row.assigneeId ?? null,
+        });
+      if (match && tagId !== undefined) {
+        const tag = await ctx.db
+          .query("issueTags")
+          .withIndex("by_issue_tag", (q) => q.eq("issueId", row.id).eq("tagId", tagId))
+          .first();
+        if (tag) bytes += getDocumentSize(tag);
+        else match = false;
+      }
+      if (match && unresolved) {
+        const thread = await ctx.db
+          .query("issueComments")
+          .withIndex("by_project_open_issue", (q) =>
+            q.eq("projectId", projectId).eq("parentCommentId", null).eq("resolvedAt", null).eq("issueId", row.id),
+          )
+          .first();
+        if (thread) bytes += getDocumentSize(thread);
+        else match = false;
+      }
+      if (match) {
+        counts[row.status ?? "open"]++;
+        if (row.kind === "feature") featureCount++;
+        if (!countOnly) {
+          rows.push(strip(row));
+          if (rows.length === limit) break;
+        }
+      }
+      // Leave room for the project, search entries and the last iteration
+      // (up to three more 1 MiB documents). Resume after the last *read*.
+      if (read >= 256 || bytes >= 4 * 1024 * 1024) {
+        return {
+          counts,
+          featureCount,
+          rows,
+          next: { after: { createdAt: row.createdAt, id: row.id }, scan: !candidates },
+        };
+      }
+    }
+    return { counts, featureCount, rows, next: null };
   },
 });
 
-export const countForProject = serverQuery({
-  args: issueFilterArgs,
-  handler: async (ctx, filter) => {
-    let n = 0;
-    for await (const _ of matching(ctx, filter)) n++;
-    return n;
+// Both merged reports and requests attached to a feature can exceed
+// one transaction per parent. Count through the matching date index.
+export const relatedCounts = serverQuery({
+  args: {
+    projectId: v.string(),
+    ids: v.array(v.string()),
+    after: nullable(position),
+    since: v.optional(v.number()),
+    relation: v.union(v.literal("featureId"), v.literal("duplicateOf")),
   },
-});
-
-/** One read of the matching issues, counted by status (a missing one is
- *  "open"): a scan, as `countForProject` is. */
-export const countByStatus = serverQuery({
-  args: issueFilterArgs,
-  handler: async (ctx, filter) => {
-    const counts = noStatusCounts();
-    for await (const row of matching(ctx, filter)) counts[row.status ?? "open"] += 1;
-    return counts;
-  },
-});
-
-export const mergedCounts = serverQuery({
-  args: { projectId: v.string(), ids: v.array(v.string()) },
-  handler: async (ctx, { projectId, ids }) => {
-    const unique = [...new Set(ids)];
-    const entries = await Promise.all(
-      unique.map(async (id) => {
-        const rows = await ctx.db
-          .query("issues")
-          .withIndex("by_duplicate_of", (q) => q.eq("duplicateOf", id))
-          .collect();
-        const n = rows.filter((row) => row.projectId === projectId).length;
-        return [id, n] as const;
-      }),
-    );
-    return Object.fromEntries(entries.filter(([, n]) => n > 0));
+  handler: async (ctx, { projectId, ids, after, since, relation }) => {
+    const entries: [string, number][] = [];
+    let completed = 0;
+    let bytes = 0;
+    let read = 0;
+    for (const id of ids.slice(0, 128)) {
+      let count = 0;
+      const start = completed === 0 ? (after ?? undefined) : undefined;
+      for await (const row of ordered(ctx, { projectId, [relation]: id, since }, start)) {
+        count++;
+        bytes += getDocumentSize(row);
+        if (++read >= 256 || bytes >= 4 * 1024 * 1024) {
+          entries.push([id, count]);
+          return { entries, completed, after: { createdAt: row.createdAt, id: row.id } };
+        }
+      }
+      if (count) entries.push([id, count]);
+      completed++;
+    }
+    return { entries, completed, after: null };
   },
 });
 
@@ -285,7 +364,7 @@ export const create = serverMutation({
           createdAt: now,
         });
     }
-    await ctx.db.insert("issues", {
+    const row: IssueDoc = {
       ...input,
       createdAt: createdAt ?? Date.now(),
       status: status ?? "new",
@@ -300,8 +379,12 @@ export const create = serverMutation({
       duplicateOf: null,
       assigneeId: null,
       embedding: null,
-    });
+    };
+    const issue = await ctx.db.insert("issues", row);
+    const { issueIndex } = project;
+    if (issueIndex) await indexIssue(ctx.db, issueIndex, issue, row);
     await ctx.db.patch(project._id, {
+      issueIndex,
       issueCount: project.issueCount + 1,
       ...(input.kind === "feature" && { featureRequestCount: (project.featureRequestCount ?? 0) + 1 }),
     });
@@ -322,6 +405,13 @@ export const setTranscript = serverMutation({
       .withIndex("with_id", (q) => q.eq("id", id))
       .unique();
     if (!row) return;
+    if (text !== undefined) {
+      const entry = await searchEntry(ctx.db, row._id);
+      if (entry) {
+        const updated = kind === "audio" ? { ...row, audioTranscript: text } : { ...row, videoTranscript: text };
+        await ctx.db.patch(entry._id, { terms: searchTermsForIssue(updated) });
+      }
+    }
     await ctx.db.patch(
       row._id,
       kind === "audio"
@@ -457,7 +547,25 @@ export const triage = serverMutation({
       planned.push({ row, patchValues, events: write.events });
       out.push(strip({ ...row, ...patchValues }));
     }
+    // Accumulate a bulk change once per project. During backfill only
+    // issues with a search entry have contributed to the partial counts.
+    const projects = new Map<string, Doc<"projects">>();
+    for (const { row, patchValues } of planned) {
+      if ((row.status ?? "open") === patchValues.status) continue;
+      const project =
+        projects.get(row.projectId) ??
+        (await ctx.db
+          .query("projects")
+          .withIndex("with_id", (q) => q.eq("id", row.projectId))
+          .unique());
+      if (!project?.issueIndex) continue;
+      if (project.issueIndex.cursor !== null && !(await searchEntry(ctx.db, row._id))) continue;
+      changeCount(project.issueIndex, row, -1);
+      changeCount(project.issueIndex, { ...row, status: patchValues.status }, 1);
+      projects.set(row.projectId, project);
+    }
     await Promise.all([
+      ...Array.from(projects.values(), (project) => ctx.db.patch(project._id, { issueIndex: project.issueIndex })),
       ...planned.map(({ row, patchValues }) => ctx.db.patch(row._id, patchValues)),
       ...planned.flatMap(({ row, events }) =>
         events.map((event) =>
@@ -643,6 +751,7 @@ export const removeMany = serverMutation({
         .collect();
       for (const keyRow of ingestKeyRows) await ctx.db.delete(keyRow._id);
       await clearDuplicatesOf(ctx.db, id);
+      const indexed = await deleteSearchEntry(ctx.db, issue._id);
       await ctx.db.delete(issue._id);
       removed++;
 
@@ -651,7 +760,10 @@ export const removeMany = serverMutation({
         .withIndex("with_id", (q) => q.eq("id", issue.projectId))
         .unique();
       if (project) {
+        const { issueIndex } = project;
+        if (indexed && issueIndex) changeCount(issueIndex, issue, -1);
         await ctx.db.patch(project._id, {
+          issueIndex,
           issueCount: Math.max(0, project.issueCount - 1),
           ...(issue.kind === "feature" && {
             featureRequestCount: Math.max(0, (project.featureRequestCount ?? 0) - 1),

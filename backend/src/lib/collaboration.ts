@@ -19,7 +19,7 @@ import type {
   ProjectTagRecord,
   TeamMemberProfile,
 } from "../store/types.ts";
-import { toDuplicateTarget, toIssues, toIssueSummaries } from "./serialize.ts";
+import { reportLinks, toDuplicateTarget, toIssues, toIssueSummaries } from "./serialize.ts";
 
 /** Normalizes a tag name into a URL-safe project-unique slug. */
 export function slugifyTag(name: string): string {
@@ -191,14 +191,16 @@ export async function enrichIssues(
   opts: {
     deliveriesByIssue?: ReadonlyMap<string, DeliveryRecord[]>;
     sentryOrgByIssue?: ReadonlyMap<string, string | null>;
+    limitedHistory?: boolean;
     similarByIssue?: ReadonlyMap<string, number>;
     mergedByIssue?: ReadonlyMap<string, number>;
-    duplicateTargets?: boolean;
+    duplicateTargets?: (target: IssueRecord) => boolean;
     teamIds?: readonly string[];
   } = {},
 ): Promise<Issue[]> {
   if (rows.length === 0) return [];
-  const { store, storage } = deps;
+  const { store } = deps;
+  const storage = reportLinks(deps, !!opts.limitedHistory);
 
   const targetIds = opts.duplicateTargets
     ? [...new Set(rows.map((r) => r.duplicateOf).filter((id): id is string => id !== null))]
@@ -212,7 +214,7 @@ export async function enrichIssues(
       const projectOf = new Map(rows.map((r) => [r.duplicateOf, r.projectId]));
       for (const t of await store.issues.getMany(targetIds)) {
         // A target in another project is never named (it should not exist).
-        if (projectOf.get(t.id) === t.projectId) map.set(t.id, toDuplicateTarget(t));
+        if (projectOf.get(t.id) === t.projectId && opts.duplicateTargets?.(t)) map.set(t.id, toDuplicateTarget(t));
       }
       return map;
     })(),
@@ -247,13 +249,15 @@ export async function enrichIssueSummaries(
   rows: readonly IssueSummaryRecord[],
   opts: {
     deliveriesByIssue?: ReadonlyMap<string, DeliveryRecord[]>;
+    limitedHistory?: boolean;
     similarByIssue?: ReadonlyMap<string, number>;
     mergedByIssue?: ReadonlyMap<string, number>;
     teamIds?: readonly string[];
   } = {},
 ): Promise<IssueSummary[]> {
   if (rows.length === 0) return [];
-  const { store, storage } = deps;
+  const { store } = deps;
+  const storage = reportLinks(deps, !!opts.limitedHistory);
   const [{ tagsMap, unresolvedMap, assignees }, summaries] = await Promise.all([
     loadRowMeta(store, rows, opts.teamIds),
     toIssueSummaries(rows, storage, { deliveries: opts.deliveriesByIssue }),

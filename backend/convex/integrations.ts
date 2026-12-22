@@ -143,6 +143,17 @@ export const listConnectionsByProvider = serverQuery({
   },
 });
 
+export const setConnectionLabel = serverMutation({
+  args: { id: v.string(), label: v.string() },
+  handler: async (ctx, { id, label }) => {
+    const row = await ctx.db
+      .query("connections")
+      .withIndex("with_id", (q) => q.eq("id", id))
+      .unique();
+    if (row) await ctx.db.patch(row._id, { label });
+  },
+});
+
 export const deleteConnection = serverMutation({
   args: { id: v.string() },
   handler: async (ctx, { id }) => removeConnection(ctx.db, id),

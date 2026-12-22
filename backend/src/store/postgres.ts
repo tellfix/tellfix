@@ -80,7 +80,7 @@ const issueHaystack = sql`lower(concat_ws(' ',
 /** The project's issues that match the filter (Store.issues). */
 function issuesWhere(
   projectId: string,
-  { status, kind, forAgent, q, duplicateOf, featureId, assigneeId, tagId, unresolved }: IssueFilter = {},
+  { since, status, kind, forAgent, q, duplicateOf, featureId, assigneeId, tagId, unresolved }: IssueFilter = {},
 ): SQL | undefined {
   const words = [...new Set(q === undefined ? [] : searchTerms(q))];
   // Postgres text can't hold a NUL, so no issue has such a word (and the
@@ -88,6 +88,7 @@ function issuesWhere(
   if (words.some((word) => word.includes("\0"))) return sql`false`;
   return and(
     eq(issues.projectId, projectId),
+    since === undefined ? undefined : gte(issues.createdAt, new Date(since)),
     status?.length ? inArray(issues.status, [...status]) : undefined,
     kind ? eq(issues.kind, kind) : undefined,
     forAgent ? sql`${issues.metadata} @> '{"forAgent":true}'::jsonb` : undefined,
@@ -340,8 +341,26 @@ export function createPostgresStore(db: DB): FullStore {
     },
 
     projects: {
-      async listForTeams(teamIds) {
+      async listForTeams(teamIds, sinceByTeam) {
         if (teamIds.length === 0) return [];
+        // Keep empty projects in the outer join. Group teams sharing a cutoff.
+        const groups = new Map<number | undefined, string[]>();
+        for (const id of teamIds) {
+          const since = sinceByTeam?.get(id);
+          const ids = groups.get(since) ?? [];
+          ids.push(id);
+          groups.set(since, ids);
+        }
+        const visible = sinceByTeam?.size
+          ? or(
+              ...Array.from(groups, ([since, ids]) =>
+                and(
+                  inArray(projects.teamId, ids),
+                  since === undefined ? undefined : gte(issues.createdAt, new Date(since)),
+                ),
+              ),
+            )
+          : undefined;
         const rows = await db
           .select({
             project: projects,
@@ -349,7 +368,7 @@ export function createPostgresStore(db: DB): FullStore {
             featureRequestCount: sql<number>`count(*) filter (where ${issues.kind} = 'feature')`.mapWith(Number),
           })
           .from(projects)
-          .leftJoin(issues, eq(issues.projectId, projects.id))
+          .leftJoin(issues, and(eq(issues.projectId, projects.id), visible))
           .where(inArray(projects.teamId, teamIds))
           .groupBy(projects.id)
           .orderBy(desc(projects.createdAt));
@@ -382,6 +401,7 @@ export function createPostgresStore(db: DB): FullStore {
             ...(patch.sentryOrg !== undefined && { sentryOrg: patch.sentryOrg }),
             ...(patch.aiKey !== undefined && { aiKey: patch.aiKey }),
             ...(patch.emailCapture !== undefined && { emailCapture: patch.emailCapture }),
+            ...(patch.widgetBrand !== undefined && { widgetBrand: patch.widgetBrand }),
             ...(patch.nameCapture !== undefined && { nameCapture: patch.nameCapture }),
             ...(patch.sendReceiptEmail !== undefined && { sendReceiptEmail: patch.sendReceiptEmail }),
             ...(patch.sendResolutionEmail !== undefined && { sendResolutionEmail: patch.sendResolutionEmail }),
@@ -520,7 +540,7 @@ export function createPostgresStore(db: DB): FullStore {
           }),
         );
       },
-      async listSimilarityCandidates(projectId, { status, kind, limit } = {}) {
+      async listSimilarityCandidates(projectId, { status, kind, limit, since } = {}) {
         const query = db
           .select({
             id: issues.id,
@@ -533,7 +553,7 @@ export function createPostgresStore(db: DB): FullStore {
             embedding: issues.embedding,
           })
           .from(issues)
-          .where(and(issuesWhere(projectId, { status, kind }), isNull(issues.duplicateOf)))
+          .where(and(issuesWhere(projectId, { status, kind, since }), isNull(issues.duplicateOf)))
           .orderBy(desc(issues.createdAt), desc(issues.id));
         return limit === undefined ? query : query.limit(limit);
       },
@@ -551,14 +571,14 @@ export function createPostgresStore(db: DB): FullStore {
         for (const { status, n } of rows) counts[status] += n;
         return counts;
       },
-      async mergedCounts(projectId, ids) {
+      async mergedCounts(projectId, ids, since) {
         const counts = new Map<string, number>();
         if (ids.length === 0) return counts;
         const unique = [...new Set(ids)];
         const rows = await db
           .select({ parentId: issues.duplicateOf, n: count() })
           .from(issues)
-          .where(and(eq(issues.projectId, projectId), inArray(issues.duplicateOf, unique)))
+          .where(and(issuesWhere(projectId, { since }), inArray(issues.duplicateOf, unique)))
           .groupBy(issues.duplicateOf);
         for (const row of rows) {
           if (row.parentId && row.n > 0) counts.set(row.parentId, row.n);
@@ -1178,11 +1198,17 @@ export function createPostgresStore(db: DB): FullStore {
     },
 
     features: {
-      async listForProject(projectId) {
+      async listForProject(projectId, since) {
         const rows = await db
           .select({ feature: features, requestCount: count(issues.id) })
           .from(features)
-          .leftJoin(issues, eq(issues.featureId, features.id))
+          .leftJoin(
+            issues,
+            and(
+              eq(issues.featureId, features.id),
+              since === undefined ? undefined : gte(issues.createdAt, new Date(since)),
+            ),
+          )
           .where(eq(features.projectId, projectId))
           .groupBy(features.id)
           .orderBy(desc(features.createdAt));
@@ -1309,6 +1335,9 @@ export function createPostgresStore(db: DB): FullStore {
           .from(integrationConnections)
           .where(eq(integrationConnections.provider, provider))
           .orderBy(asc(integrationConnections.createdAt));
+      },
+      async setConnectionLabel(id, label) {
+        await db.update(integrationConnections).set({ label }).where(eq(integrationConnections.id, id));
       },
       async deleteConnection(id) {
         await db.delete(integrationConnections).where(eq(integrationConnections.id, id));
