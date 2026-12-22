@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react-router";
-import { ExternalLink, Globe, Lightbulb, Lock, Plus } from "lucide-react";
+import { Download, ExternalLink, Globe, Lightbulb, Lock, Plus } from "lucide-react";
 import type { Feature, IssueListItem, Project } from "@tellfix/shared";
 
 import { EmptyState } from "../components/EmptyState";
@@ -19,6 +19,7 @@ import { LoadError } from "../components/ui/load-error";
 import { Loading } from "../components/ui/loading";
 import { StatusBanner } from "../components/ui/status-banner";
 import { api, isAuthRedirect } from "../lib/api";
+import { triggerCsvDownload } from "../lib/csv-download";
 import {
   byDemand,
   FEATURE_FILTERS,
@@ -179,6 +180,7 @@ function FeaturesBoard({ project }: { project: Project }) {
   const [titleError, setTitleError] = useState<string | null>(null);
   const [newTitle, setNewTitle] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
 
   const load = useCallback(
@@ -311,6 +313,21 @@ function FeaturesBoard({ project }: { project: Project }) {
     }
   }
 
+  /** The requests themselves, not the features they are grouped into. */
+  async function exportRequests() {
+    if (exporting) return;
+    setExporting(true);
+    setError(null);
+    try {
+      const { blob, filename } = await api.exportIssuesCsv(projectId, { kind: "feature" });
+      triggerCsvDownload(blob, filename);
+    } catch (e) {
+      if (!isAuthRedirect(e)) setError((e as Error).message);
+    } finally {
+      setExporting(false);
+    }
+  }
+
   const active = FEATURE_FILTERS.find((f) => f.key === filter) ?? FEATURE_FILTERS[0];
   const shown = data?.features.filter(active.match) ?? [];
   const publishes = project.portalEnabled && canAdmin(project.team.role);
@@ -331,6 +348,9 @@ function FeaturesBoard({ project }: { project: Project }) {
                 </a>
               </Button>
             )}
+            <Button size="sm" variant="ghost" aria-disabled={exporting} onClick={() => void exportRequests()}>
+              <Download /> {exporting ? "Exporting…" : "Export requests"}
+            </Button>
             <Button
               size="sm"
               variant="secondary"

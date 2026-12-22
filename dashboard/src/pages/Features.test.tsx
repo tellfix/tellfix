@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Feature, FeatureDetail, Project } from "@tellfix/shared";
 
 import { api } from "../lib/api";
+import * as csvDownload from "../lib/csv-download";
 import { ALL_MODULES, ModulesContext } from "../lib/modules";
 import type { ProjectOutletContext } from "../lib/useProject";
 import { FeaturePage } from "./Feature";
@@ -399,5 +400,43 @@ describe("Features and the public portal", () => {
         }
       }
     }
+  });
+});
+
+describe("Features CSV export", () => {
+  it("downloads feature requests CSV when Export requests is clicked", async () => {
+    const blob = new Blob(["\uFEFFid,title\r\nf1,Dark mode\r\n"], { type: "text/csv" });
+    const exportSpy = vi.spyOn(api, "exportIssuesCsv").mockResolvedValue({
+      blob,
+      filename: "web-app-issues-2026-07-04.csv",
+    });
+    const downloadSpy = vi.spyOn(csvDownload, "triggerCsvDownload").mockImplementation(() => {});
+
+    const host = await board(PROJECT);
+
+    const btn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Export requests"));
+    expect(btn).toBeTruthy();
+
+    await act(async () => {
+      btn?.click();
+      await Promise.resolve();
+    });
+
+    expect(exportSpy).toHaveBeenCalledWith(PROJECT.id, { kind: "feature" });
+    expect(downloadSpy).toHaveBeenCalledWith(blob, "web-app-issues-2026-07-04.csv");
+  });
+
+  it("shows an inline error banner without navigating away when export fails", async () => {
+    vi.spyOn(api, "exportIssuesCsv").mockRejectedValue(new Error("Export timed out"));
+
+    const host = await board(PROJECT);
+
+    const btn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Export requests"));
+    await act(async () => {
+      btn?.click();
+      await Promise.resolve();
+    });
+
+    expect(host.textContent).toContain("Export timed out");
   });
 });
