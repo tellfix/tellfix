@@ -36,7 +36,13 @@ interface Drag {
   moved: boolean;
 }
 
-export function Launcher({ position, onClick, onMove, onIntent }: LauncherProps & { onIntent?: () => void }) {
+export function Launcher({
+  position,
+  onClick,
+  onMove,
+  onIntent,
+  busy,
+}: LauncherProps & { onIntent?: () => void; busy?: boolean }) {
   const drag = useRef<Drag | null>(null);
   // The click that ends a drag is not a request to open.
   const swallowClick = useRef(false);
@@ -130,6 +136,7 @@ export function Launcher({ position, onClick, onMove, onIntent }: LauncherProps 
           if (drag.current?.pointerId === e.pointerId) endDrag();
         }}
         aria-label="Send feedback"
+        aria-busy={busy ? "true" : undefined}
         aria-keyshortcuts={onMove ? "ArrowUp ArrowDown ArrowLeft ArrowRight" : undefined}
         data-tellfix-launcher=""
         data-position={position}

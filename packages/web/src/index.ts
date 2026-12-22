@@ -33,8 +33,9 @@ export type InitOptions = Destination &
     /** Keep the page's recent console messages (errors and warnings, or
      *  every level with `{ console: "all" }`) and the requests it makes
      *  (method, address, status and time; `{ network: false }` for none),
-     *  from the moment `init()` is called. Default true; false keeps
-     *  neither. */
+     *  and what the user clicked, typed in and went to (never what they
+     *  typed; `{ actions: false }` for none), from the moment `init()` is
+     *  called. Default true; false keeps none of it. */
     trail?: boolean | TrailOptions;
     /** Keep the last 10 clicks and key presses the page took 200 ms or more
      *  to answer, with those the browser kept from before `init()`. Default
@@ -102,6 +103,7 @@ export function init({ projectKey, endpoint, transport: given, ...options }: Ini
     options.trail === false
       ? null
       : captureTrail({
+          privacy: options.privacy,
           ...(options.consoleErrors === false && { console: false }),
           ...(typeof options.trail === "object" && options.trail),
         });

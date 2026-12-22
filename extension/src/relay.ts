@@ -41,7 +41,12 @@ export function listen(win: Window, send: (message: unknown) => Promise<unknown>
         const message: ContentMessage =
           request.type === "report"
             ? { type: "report", key, report: await toWire(request.report) }
-            : { type: "capture", key };
+            : {
+                type: "capture",
+                key,
+                ...(request.captureId !== undefined && { captureId: request.captureId }),
+                ...(request.tileIndex !== undefined && { tileIndex: request.tileIndex }),
+              };
         reply({ ok: true, result: await ask(send, message) });
       } catch (err) {
         reply({

@@ -46,8 +46,7 @@ interface OpenedTab {
 export interface BackgroundDeps {
   ext: ExtensionApi;
   api: Api;
-  /** "Tellfix for Chrome" or "Tellfix for Firefox": the token's name in the
-   *  dashboard's list. */
+  /** The token's name in the dashboard, e.g. "Tellfix for Safari". */
   clientName: string;
   /** The Tellfix dashboard, for zero-project onboarding, until a sign-in
    *  says where it is (a self-hosted API and dashboard can differ). */
@@ -66,6 +65,9 @@ const CAPTURE_RETRY_MS = 600;
 /** Screenshots one tab may ask for a minute: more than a person takes, and
  *  a cap on what a script on the page could collect if it got the key. */
 export const CAPTURES_PER_MINUTE = 10;
+
+/** Maximum tiles grouped under one full-page capture rate-limit event. */
+export const MAX_FULL_PAGE_TILES = 12;
 
 export const SIGNED_OUT_MESSAGE = "You're signed out of Tellfix. Click the Tellfix button to sign in again.";
 
@@ -89,6 +91,8 @@ export function createBackground({
   let polling: string | null = null;
   /** When each tab's recent screenshots were taken. */
   const captures = new Map<number, number[]>();
+  /** Active full-page capture session per tab so all tiles share one rate-limit event. */
+  const fullPageCaptures = new Map<number, { captureId: string; tiles: number; startedAt: number }>();
 
   /** Drops `login` from the session, unless a newer sign-in took its place. */
   async function forget(login: PendingLogin): Promise<void> {
@@ -335,19 +339,58 @@ export function createBackground({
     return { tab: { ...tab, id: tab.id }, projectId: opened.projectId };
   }
 
-  async function capture(sender: MessageSender, key: string): Promise<{ dataUrl: string }> {
+  async function capture(
+    sender: MessageSender,
+    key: string,
+    options?: { captureId?: string; tileIndex?: number },
+  ): Promise<{ dataUrl: string }> {
     const { tab } = await openedOn(sender, key);
     if (!tab.active) throw new Error("Switch back to the tab to take its screenshot.");
-    const recent = (captures.get(tab.id) ?? []).filter((at) => now() - at < 60_000);
-    if (recent.length >= CAPTURES_PER_MINUTE)
-      throw new Error("That's a lot of screenshots: wait a minute and try again.");
-    captures.set(tab.id, [...recent, now()]);
-    try {
-      return { dataUrl: await ext.tabs.captureVisibleTab(tab.windowId, { format: "png" }) };
-    } catch {
-      await sleep(CAPTURE_RETRY_MS);
-      return { dataUrl: await ext.tabs.captureVisibleTab(tab.windowId, { format: "png" }) };
+    // A rejected source tells the widget to render the viewport from the DOM.
+    if (!ext.tabs.captureVisibleTab) throw new Error("Tab screenshots are unavailable in this browser.");
+    // The browser photographs whichever tab is on screen, so check that it is
+    // still this one, before the picture and again after it.
+    const onScreen = async () => {
+      const currentTab = await ext.tabs.get(tab.id);
+      if (!currentTab.active || currentTab.windowId !== tab.windowId)
+        throw new Error("Switch back to the tab to take its screenshot.");
+    };
+    const at = now();
+    const captureId = options?.captureId;
+    const tileIndex = options?.tileIndex;
+    const activeSession = captureId ? fullPageCaptures.get(tab.id) : undefined;
+    const continuingSession =
+      Boolean(captureId) &&
+      tileIndex !== undefined &&
+      tileIndex > 0 &&
+      activeSession !== undefined &&
+      activeSession.captureId === captureId &&
+      activeSession.tiles < MAX_FULL_PAGE_TILES &&
+      at - activeSession.startedAt < 60_000;
+
+    if (continuingSession && activeSession) {
+      activeSession.tiles += 1;
+    } else {
+      const recent = (captures.get(tab.id) ?? []).filter((t) => at - t < 60_000);
+      if (recent.length >= CAPTURES_PER_MINUTE)
+        throw new Error("That's a lot of screenshots: wait a minute and try again.");
+      captures.set(tab.id, [...recent, at]);
+      if (captureId && (tileIndex === undefined || tileIndex === 0)) {
+        fullPageCaptures.set(tab.id, { captureId, tiles: 1, startedAt: at });
+      }
     }
+    await onScreen();
+    let dataUrl: string;
+    try {
+      dataUrl = await ext.tabs.captureVisibleTab(tab.windowId, { format: "png" });
+    } catch {
+      // Too many captures in a second, or Safari said no. Try once more.
+      await sleep(CAPTURE_RETRY_MS);
+      await onScreen();
+      dataUrl = await ext.tabs.captureVisibleTab(tab.windowId, { format: "png" });
+    }
+    await onScreen();
+    return { dataUrl };
   }
 
   async function report(sender: MessageSender, key: string, wire: WireReport): Promise<{ id: string }> {
@@ -378,7 +421,7 @@ export function createBackground({
       if (sender.id !== undefined && sender.id !== ext.runtime.id) throw new Error("Not from this extension");
       const ownPage = sender.url?.startsWith(ext.runtime.getURL("")) === true;
       if (!ownPage) {
-        if (m.type === "capture") return capture(sender, m.key);
+        if (m.type === "capture") return capture(sender, m.key, { captureId: m.captureId, tileIndex: m.tileIndex });
         if (m.type === "report") return report(sender, m.key, m.report);
         throw new Error("Not a message a page may send");
       }
@@ -437,7 +480,11 @@ export function reportForm(projectKey: string, wire: WireReport): FormData {
     const session = dataUrlToBlob(wire.session);
     form.append("session", session, session.type.includes("gzip") ? "session.json.gz" : "session.json");
   }
-  if (wire.audio) form.append("audio", dataUrlToBlob(wire.audio), "voice.webm");
+  if (wire.audio) {
+    const audio = dataUrlToBlob(wire.audio);
+    // Safari's MediaRecorder can produce MP4 instead of WebM.
+    form.append("audio", audio, audio.type === "audio/mp4" ? "voice.m4a" : "voice.webm");
+  }
   return form;
 }
 

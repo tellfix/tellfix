@@ -29,7 +29,9 @@ export type WireReport = Omit<BridgeReport, "screenshot" | "session" | "audio"> 
 
 /** From a tab's content script, for the widget the extension put there,
  *  with the key the widget was opened with. */
-export type ContentMessage = { type: "capture"; key: string } | { type: "report"; key: string; report: WireReport };
+export type ContentMessage =
+  | { type: "capture"; key: string; captureId?: string; tileIndex?: number }
+  | { type: "report"; key: string; report: WireReport };
 
 /** A sign-in in progress, as the popup shows it. */
 export interface LoginView {

@@ -53,6 +53,40 @@ describe("teamwork catalog", () => {
     ]);
     expect(fetch.calls[0]!.url).toBe(`${apiBase}/projects/api/v3/projects/5/tasklists.json?page=1&pageSize=500`);
   });
+  it("pages through recent completions and reopenings, excluding new, stale and invalid tasks", async () => {
+    const since = new Date("2026-12-17T15:00:00.123Z");
+    const dateUpdated = "2026-12-18T10:00:00Z";
+    const fetch = fakeFetch(
+      {
+        status: 200,
+        body: {
+          tasks: [
+            { id: 1, status: "completed", dateUpdated },
+            { id: 2, status: "new", dateUpdated },
+            { id: 3, status: "completed", dateUpdated: "2026-12-15T00:00:00Z" },
+            { id: 4, status: "deleted", dateUpdated },
+            { id: 5, status: "completed", dateUpdated: "unknown" },
+            { id: "../6", status: "completed", dateUpdated },
+          ],
+          meta: { page: { hasMore: true } },
+        },
+      },
+      { status: 200, body: { tasks: [{ id: 7, status: "reopened", updatedAt: dateUpdated }] } },
+    );
+    expect(await teamwork({ token: "t", apiBase, fetch }).changedTasks("5", since)).toEqual([
+      { id: "1", done: true, updatedAt: Date.parse(dateUpdated) },
+      { id: "7", done: false, updatedAt: Date.parse(dateUpdated) },
+    ]);
+    expect(fetch.calls).toHaveLength(2);
+    for (const [i, call] of fetch.calls.entries()) {
+      const url = new URL(call.url);
+      expect(url.pathname).toBe("/projects/api/v3/projects/5/tasks.json");
+      expect(url.searchParams.get("updatedAfter")).toBe("2026-12-17T15:00:00Z");
+      expect(url.searchParams.get("includeCompletedTasks")).toBe("true");
+      expect(url.searchParams.get("showCompletedLists")).toBe("true");
+      expect(url.searchParams.get("page")).toBe(String(i + 1));
+    }
+  });
   it("makes a signed version 2 JSON webhook on the project", async () => {
     const fetch = fakeFetch({ status: 200, body: { id: "123", STATUS: "OK" } });
     expect(

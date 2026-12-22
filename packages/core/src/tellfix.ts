@@ -36,8 +36,9 @@ export interface TellfixOptions {
   /** Keep the page's recent console messages (errors and warnings, unless
    *  asked for every level) and the requests it makes (method, address,
    *  status and time; headers and text bodies only when `capturePayloads` is
-   *  opted in), each with its time, for bug reports. Default true. False keeps
-   *  neither; `consoleErrors: false` leaves the console alone here too. Or a
+   *  opted in), and what the user clicked, typed in and went to (never what
+   *  they typed), each with its time, for bug reports. Default true. False
+   *  keeps none of it; `consoleErrors: false` leaves the console alone here too. Or a
    *  trail from `captureTrail()` started earlier; the engine then owns it and
    *  stops it on `destroy()`. */
   trail?: boolean | TrailOptions | Trail;
@@ -150,7 +151,7 @@ export function createTellfix({
   let details = fields;
   let sentrySource = sentry;
   const errors = consoleErrors === true ? captureErrors() : consoleErrors || null;
-  const trail = startTrail(trailOption, consoleErrors !== false);
+  const trail = startTrail(trailOption, consoleErrors !== false, privacy);
   const slow = slowInteractions === true ? captureSlowInteractions() : slowInteractions || null;
   const replayBuffer: ReplayBuffer | null =
     replayBufferOption && canSessionRecord()
@@ -263,8 +264,12 @@ export function createTellfix({
 
 /** The trail `option` asks for. With the console turned off (`consoleErrors:
  *  false`), a trail made here leaves it alone unless told otherwise. */
-function startTrail(option: boolean | TrailOptions | Trail, console: boolean): Trail | null {
+function startTrail(
+  option: boolean | TrailOptions | Trail,
+  console: boolean,
+  privacy: PrivacyOptions | undefined,
+): Trail | null {
   if (option === false) return null;
   if (option !== true && "snapshot" in option) return option;
-  return captureTrail({ ...(!console && { console: false }), ...(option === true ? {} : option) });
+  return captureTrail({ privacy, ...(!console && { console: false }), ...(option === true ? {} : option) });
 }

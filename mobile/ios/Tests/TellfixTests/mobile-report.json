@@ -1,0 +1,33 @@
+{
+  "projectKey": "pk_contract_fixture",
+  "kind": "bug",
+  "text": "The Pay button does nothing after I change the card",
+  "region": { "x": 24, "y": 640, "width": 342, "height": 56, "selector": "CheckoutView > PayButton" },
+  "metadata": {
+    "url": "acme://checkout/payment",
+    "title": "CheckoutViewController",
+    "viewport": { "width": 393, "height": 852 },
+    "devicePixelRatio": 2,
+    "userAgent": "Tellfix-iOS/0.1.0 (iPhone16,2; iOS 18.1) com.acme.app/2.3.0 (45)",
+    "language": "en-GB",
+    "timezone": "Europe/London",
+    "selector": "CheckoutView > PayButton",
+    "consoleErrors": [
+      "PaymentService: card token request failed (HTTP 502)",
+      "CheckoutViewController: pay tapped while busy"
+    ],
+    "identity": { "id": "u_1042", "email": "ana@example.com", "name": "Ana Lima" },
+    "fields": [{ "label": "Plan", "value": "Pro", "highlight": true }],
+    "platform": "ios",
+    "app": { "id": "com.acme.app", "name": "Acme", "version": "2.3.0", "build": "45" },
+    "device": {
+      "model": "iPhone16,2",
+      "manufacturer": "Apple",
+      "osName": "iOS",
+      "osVersion": "18.1",
+      "orientation": "portrait",
+      "network": "wifi"
+    },
+    "sdk": { "name": "tellfix-ios", "version": "0.1.0" }
+  }
+}
