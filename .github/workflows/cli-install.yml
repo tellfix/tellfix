@@ -18,6 +18,7 @@ on:
     types: [opened, synchronize, reopened, labeled]
     paths:
       - packages/cli/**
+      - packages/import/**
       - .github/workflows/cli-install.yml
   workflow_dispatch:
     inputs:

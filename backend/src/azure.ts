@@ -5,6 +5,7 @@ import { env } from "./env.ts";
 import { retentionFromEnv } from "./from-env.ts";
 import { retentionEnabled, runRetention } from "./lib/retention.ts";
 import { toResponseInit, toWebRequest } from "./runtime/azure-http.ts";
+import { settleBeforeResponding } from "./runtime/background.ts";
 
 // Azure Functions entry. One HTTP function takes every path (host.json clears
 // the default /api prefix) and hands it to the same Hono app the Node server
@@ -51,6 +52,6 @@ async function handle(req: HttpRequest): Promise<HttpResponseInit> {
   // Azure may freeze the instance as soon as this returns, stranding
   // transcription and delivery halfway. Finish them first: the response waits
   // a little, but the work is never lost.
-  await Promise.allSettled(background);
+  await settleBeforeResponding(background);
   return toResponseInit(res);
 }
