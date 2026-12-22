@@ -5,6 +5,7 @@ import {
   adminTeams,
   assignableRoles,
   canAdmin,
+  emptyTeams,
   groupByTeam,
   inviteExpired,
   inviteLinkStatus,
@@ -82,17 +83,19 @@ describe("groupByTeam", () => {
       ["t2", ["b"]],
     ]);
   });
+});
 
-  it("merges empty teams after populated teams without duplicating existing teams", () => {
-    const teams: Team[] = [
-      { id: "t1", name: "t1", role: "owner", createdAt: "2026-07-01T00:00:00Z" },
-      { id: "t3", name: "Empty Studio", role: "admin", createdAt: "2026-07-02T00:00:00Z" },
-    ];
-    const groups = groupByTeam([project("a", "t1", "owner")], teams);
-    expect(groups.map((g) => [g.team.id, g.team.name, g.projects.map((p) => p.id)])).toEqual([
-      ["t1", "t1", ["a"]],
-      ["t3", "Empty Studio", []],
-    ]);
+describe("emptyTeams", () => {
+  it("keeps the Teams without projects, leaving out one whose plan has ended", () => {
+    const team = (id: string, planEnded?: boolean): Team => ({
+      id,
+      name: id,
+      role: "admin",
+      createdAt: "2026-07-01T00:00:00Z",
+      planEnded,
+    });
+    const teams = [team("t1"), team("t2", false), team("t3", true)];
+    expect(emptyTeams([project("a", "t1", "owner")], teams).map((t) => t.id)).toEqual(["t2"]);
   });
 });
 
@@ -141,6 +144,7 @@ describe("onboardingTeam", () => {
   it("leaves it to the API when the caller administers none", () => {
     expect(onboardingTeam([team("theirs", "member")])).toBeUndefined();
     expect(onboardingTeam([])).toBeUndefined();
+    expect(onboardingTeam([{ ...team("acme", "admin"), planEnded: true }])).toBeUndefined();
   });
 });
 

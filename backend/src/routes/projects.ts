@@ -274,10 +274,10 @@ export async function listProjects(c: Context<AppEnv>, uid: string) {
 
 /**
  * A new project for the signed-in caller. Into `teamId` when given. Without
- * it, into a Team the caller owns or administers, or a new one for them when
- * they administer none: their first project is how an Account comes to have a
- * Team. Without the teams module, into the one implicit Team. Otherwise the
- * response to send. Also how the Shopify app makes one.
+ * it, into the Team the caller owns, or a new one for them when they own
+ * none: their first project is how an Account comes to have a Team. Without
+ * the teams module, into the one implicit Team. Otherwise the response to
+ * send. Also how the Shopify app makes one.
  */
 export async function createProject(
   c: Context<AppEnv>,
@@ -288,15 +288,8 @@ export async function createProject(
   if (!uid) return c.json({ error: "Unauthorized" }, 401);
   const deps = c.get("deps");
   const { store } = deps;
-  let teamId = input.teamId;
-  if (!teamId) {
-    if (!store.teams) {
-      teamId = EVERYONE_TEAM.id;
-    } else {
-      const userTeams = await teamsOf(c, uid);
-      teamId = (userTeams.find((t) => t.role === "owner") ?? userTeams.find((t) => t.role === "admin"))?.id;
-    }
-  }
+  const teamId =
+    input.teamId ?? (store.teams ? (await teamsOf(c, uid)).find((t) => t.role === "owner")?.id : EVERYONE_TEAM.id);
   let team: ProjectTeam;
   if (teamId || !store.teams) {
     const access = await teamAccess(c, teamId ?? EVERYONE_TEAM.id, "admin");

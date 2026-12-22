@@ -63,7 +63,7 @@ describe("Home member empty state", () => {
     expect(host.querySelector('input[placeholder*="Project name"]')).toBeNull();
 
     const optIn = [...host.querySelectorAll("button")].find((b) =>
-      b.textContent?.includes("Create a personal project instead"),
+      b.textContent?.includes("Create a project of your own instead"),
     );
     expect(optIn).toBeDefined();
     await act(async () => {
@@ -71,7 +71,28 @@ describe("Home member empty state", () => {
     });
 
     expect(host.querySelector("h1")?.textContent).toBe("Create your project");
+    expect(host.textContent).toContain("It goes in a new team of your own, on your own plan or trial.");
     expect(host.querySelector('input[placeholder*="Project name"]')).not.toBeNull();
+  });
+
+  it("doesn't call a team empty when its plan has ended, nor put a project in it", async () => {
+    const ended: Team = {
+      id: "t1",
+      name: "Acme Corp",
+      role: "admin",
+      createdAt: "2026-01-01T00:00:00Z",
+      planEnded: true,
+    };
+    vi.spyOn(api, "getMe").mockResolvedValue({ modules: ["teams"] });
+    vi.spyOn(api, "myInvites").mockResolvedValue([]);
+    vi.spyOn(api, "listProjects").mockResolvedValue([]);
+    vi.spyOn(api, "listTeams").mockResolvedValue([ended]);
+
+    const host = renderHome();
+    await flush();
+
+    expect(host.querySelector("h1")?.textContent).toBe("Create your project");
+    expect(host.textContent).not.toContain("No projects in");
   });
 
   it("shows the team project form directly for admins of an empty team", async () => {

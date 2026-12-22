@@ -29,6 +29,7 @@ import { forgetProjects, setCachedProjects } from "../lib/boot-cache";
 import {
   assignableRoles,
   canAdmin,
+  createProjectError,
   DEFAULT_INVITE_LINK_EXPIRY,
   INVITE_LINK_EXPIRY_OPTIONS,
   INVITE_LINK_STATUS_LABELS,
@@ -36,6 +37,7 @@ import {
   inviteLinkStatus,
   MAX_BATCH_INVITES,
   mayManage,
+  PROJECT_NAME_MAX,
   parseInviteEmails,
   ROLE_HINTS,
   ROLE_LABELS,
@@ -427,6 +429,7 @@ function ShareableInviteLinks({
 
 function TeamProjectForm({ teamId, onCreated }: { teamId: string; onCreated: (project: Project) => void }) {
   const navigate = useNavigate();
+  const [adding, setAdding] = useState(false);
   const [name, setName] = useState("");
   const [domain, setDomain] = useState("");
   const [allowLocalhost, setAllowLocalhost] = useState(false);
@@ -459,9 +462,17 @@ function TeamProjectForm({ teamId, onCreated }: { teamId: string; onCreated: (pr
       onCreated(project);
       navigate(`/projects/${project.id}`);
     } catch (err) {
-      if (!isAuthRedirect(err)) setError((err as Error).message);
+      if (!isAuthRedirect(err)) setError(createProjectError(err));
       setBusy(false);
     }
+  }
+
+  if (!adding) {
+    return (
+      <Button variant="outline" size="sm" className="mt-3" onClick={() => setAdding(true)}>
+        New project
+      </Button>
+    );
   }
 
   return (
@@ -475,6 +486,8 @@ function TeamProjectForm({ teamId, onCreated }: { teamId: string; onCreated: (pr
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="Project name - e.g. Acme Store"
+              maxLength={PROJECT_NAME_MAX}
+              autoFocus
               disabled={busy}
             />
           )}
@@ -509,9 +522,14 @@ function TeamProjectForm({ teamId, onCreated }: { teamId: string; onCreated: (pr
                   Also allow localhost for local testing
                 </label>
               )}
-              <Button type="submit" disabled={busy || !name.trim()}>
-                {busy ? "Creating…" : "Create project"}
-              </Button>
+              <div className="flex gap-2">
+                <Button type="submit" disabled={busy || !name.trim()}>
+                  {busy ? "Creating…" : "Create project"}
+                </Button>
+                <Button variant="ghost" disabled={busy} onClick={() => setAdding(false)}>
+                  Cancel
+                </Button>
+              </div>
             </div>
           )}
         </FormField>
@@ -620,36 +638,6 @@ function TeamSettings({
     >
       <SettingsSection label="Name" hint="Shown to everyone in the team.">
         <TeamName key={team.name} teamId={teamId} name={team.name} editable={admin} onRenamed={onRenamed} />
-      </SettingsSection>
-
-      <SettingsSection
-        label="Projects"
-        hint={admin ? "Projects in this team. Create one to get an install snippet." : "Projects in this team."}
-      >
-        <SettingsListCard
-          loading={projects === null && !projectsError}
-          error={projectsError}
-          onRetry={onRetryProjects}
-          empty={projects?.length === 0}
-          emptyText="No projects yet."
-        >
-          {projects?.map((p) => (
-            <li key={p.id} className="flex items-center justify-between gap-3 px-4 py-3">
-              <span className="min-w-0 flex-1">
-                <Link
-                  to={`/projects/${p.id}`}
-                  className="block truncate text-sm text-emphasis underline underline-offset-4 focus-ring hover:text-default"
-                >
-                  {p.name}
-                </Link>
-                {p.allowedOrigins.length > 0 && (
-                  <span className="block truncate text-xs text-muted">{p.allowedOrigins.join(", ")}</span>
-                )}
-              </span>
-            </li>
-          ))}
-        </SettingsListCard>
-        {admin && <TeamProjectForm teamId={teamId} onCreated={onProjectCreated} />}
       </SettingsSection>
 
       {admin && (
@@ -796,6 +784,33 @@ function TeamSettings({
           </SettingsListCard>
         </SettingsSection>
       )}
+
+      <SettingsSection label="Projects" hint="Everyone in the team can open these.">
+        <SettingsListCard
+          loading={projects === null && !projectsError}
+          error={projectsError}
+          onRetry={onRetryProjects}
+          empty={projects?.length === 0}
+          emptyText="No projects yet."
+        >
+          {projects?.map((p) => (
+            <li key={p.id} className="flex items-center justify-between gap-3 px-4 py-3">
+              <span className="min-w-0 flex-1">
+                <Link
+                  to={`/projects/${p.id}`}
+                  className="block truncate text-sm text-emphasis underline underline-offset-4 focus-ring hover:text-default"
+                >
+                  {p.name}
+                </Link>
+                {p.allowedOrigins.length > 0 && (
+                  <span className="block truncate text-xs text-muted">{p.allowedOrigins.join(", ")}</span>
+                )}
+              </span>
+            </li>
+          ))}
+        </SettingsListCard>
+        {admin && <TeamProjectForm teamId={teamId} onCreated={onProjectCreated} />}
+      </SettingsSection>
     </SettingsPage>
   );
 }

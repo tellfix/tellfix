@@ -121,6 +121,10 @@ async function flush() {
   });
 }
 
+/** The form is behind a button, so the page isn't mostly form. */
+const openProjectForm = (host: HTMLElement) =>
+  act(() => [...host.querySelectorAll("button")].find((b) => b.textContent === "New project")?.click());
+
 async function renderTeam() {
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
@@ -190,6 +194,8 @@ describe("Team settings Projects section", () => {
     const projectLink = host.querySelector<HTMLAnchorElement>('a[href="/projects/p1"]');
     expect(projectLink?.textContent).toBe("Acme Store");
 
+    expect(host.querySelector('input[placeholder="Project name - e.g. Acme Store"]')).toBeNull();
+    openProjectForm(host);
     const nameInput = host.querySelector<HTMLInputElement>('input[placeholder="Project name - e.g. Acme Store"]');
     const domainInput = host.querySelector<HTMLInputElement>('input[placeholder="myapp.com or *.myapp.com"]');
     expect(nameInput).not.toBeNull();
@@ -257,6 +263,8 @@ describe("Team settings Projects section", () => {
 
     expect(host.textContent).toContain("No projects yet.");
 
+    expect(host.querySelector('input[placeholder="Project name - e.g. Acme Store"]')).toBeNull();
+    openProjectForm(host);
     const nameInput = host.querySelector<HTMLInputElement>('input[placeholder="Project name - e.g. Acme Store"]');
     expect(nameInput).not.toBeNull();
     await act(async () => {
@@ -297,7 +305,7 @@ describe("Team settings Projects section", () => {
     await flush();
 
     expect(host.textContent).toContain("No projects yet.");
-    expect(host.querySelector('input[placeholder="Project name - e.g. Acme Store"]')).toBeNull();
+    expect([...host.querySelectorAll("button")].some((b) => b.textContent === "New project")).toBe(false);
   });
 });
 

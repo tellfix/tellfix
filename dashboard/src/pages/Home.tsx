@@ -17,7 +17,14 @@ import { consumeInvites, setCachedProjects } from "../lib/boot-cache";
 import { landingFor } from "../lib/invites";
 import { logout } from "../lib/logout";
 import { homeTarget, LAST_PROJECT_KEY } from "../lib/useProject";
-import { canAdmin, onboardingTeam, ROLE_LABELS } from "../lib/team";
+import {
+  canAdmin,
+  createProjectError,
+  onboardingTeam,
+  OWN_TEAM_HINT,
+  PROJECT_NAME_MAX,
+  ROLE_LABELS,
+} from "../lib/team";
 import { LOCALHOST_ORIGIN, normalizeOrigin } from "../lib/utils";
 import { useModules } from "../lib/modules";
 
@@ -27,7 +34,7 @@ import { useModules } from "../lib/modules";
 function Onboarding({ teams }: { teams: Team[] }) {
   const into = onboardingTeam(teams);
   const navigate = useNavigate();
-  const [personalOptIn, setPersonalOptIn] = useState(false);
+  const [ownTeam, setOwnTeam] = useState(false);
   const [name, setName] = useState("");
   const [domain, setDomain] = useState("");
   const [allowLocalhost, setAllowLocalhost] = useState(false);
@@ -35,8 +42,10 @@ function Onboarding({ teams }: { teams: Team[] }) {
   const [domainError, setDomainError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const [onlyTeam] = teams;
-  if (teams.length > 0 && !into && !personalOptIn) {
+  // Not one whose plan has ended: it may have projects, only not listed.
+  const waitingOn = teams.filter((t) => !t.planEnded);
+  const [onlyTeam] = waitingOn;
+  if (onlyTeam && !into && !ownTeam) {
     return (
       <div className="flex flex-1 items-center justify-center px-6 py-16">
         <div className="w-full max-w-sm">
@@ -44,13 +53,13 @@ function Onboarding({ teams }: { teams: Team[] }) {
             <span className="h-2.5 w-2.5 rounded-full bg-background" />
           </span>
           <h1 className="mt-6 text-center text-lg font-bold tracking-tight text-emphasis">
-            {teams.length === 1 && onlyTeam ? `No projects in ${onlyTeam.name} yet` : "No projects in your teams yet"}
+            {waitingOn.length === 1 ? `No projects in ${onlyTeam.name} yet` : "No projects in your teams yet"}
           </h1>
           <p className="mt-2 text-center text-sm text-muted">
             Ask a team admin to create the first project. Once it's set up, it will appear here.
           </p>
           <ul className="mt-8 space-y-2">
-            {teams.map((t) => (
+            {waitingOn.map((t) => (
               <li key={t.id} className="flex items-center justify-between gap-3 rounded-xl bg-elevated px-4 py-3">
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm text-emphasis">{t.name}</span>
@@ -67,10 +76,10 @@ function Onboarding({ teams }: { teams: Team[] }) {
           </ul>
           <button
             type="button"
-            onClick={() => setPersonalOptIn(true)}
+            onClick={() => setOwnTeam(true)}
             className="mx-auto mt-6 block text-xs text-muted underline underline-offset-4 focus-ring hover:text-emphasis"
           >
-            Create a personal project instead
+            Create a project of your own instead
           </button>
         </div>
       </div>
@@ -102,7 +111,7 @@ function Onboarding({ teams }: { teams: Team[] }) {
       track("project_created", { first: true });
       navigate(`/projects/${project.id}`, { replace: true });
     } catch (err) {
-      if (!isAuthRedirect(err)) setError((err as Error).message);
+      if (!isAuthRedirect(err)) setError(createProjectError(err));
       setBusy(false);
     }
   }
@@ -118,6 +127,7 @@ function Onboarding({ teams }: { teams: Team[] }) {
         </h1>
         <p className="mt-2 text-center text-sm text-muted">
           One per site or app. You'll get the install snippet right after.
+          {ownTeam && ` ${OWN_TEAM_HINT}`}
         </p>
         <form onSubmit={create} className="mt-8 space-y-3">
           <FormField label="Project name" hideLabel>
@@ -127,6 +137,7 @@ function Onboarding({ teams }: { teams: Team[] }) {
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="Project name - e.g. Acme Store"
+                maxLength={PROJECT_NAME_MAX}
                 autoFocus
               />
             )}
