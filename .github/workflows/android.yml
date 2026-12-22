@@ -1,0 +1,52 @@
+name: Android SDK
+on:
+  pull_request:
+    paths: &paths
+      - .github/workflows/android.yml
+      - mobile/android/**
+      - packages/server/**
+      - backend/test/android.int.test.ts
+      - backend/test/mobile-upload.ts
+      - backend/src/routes/ingest.ts
+  push:
+    branches: [main]
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: ./.github/actions/postgres
+      - uses: ./.github/actions/setup
+      - name: Use JDK 21 and Android API 36
+        run: |
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
+      - name: Build the libraries and samples and check the mobile contract
+        working-directory: mobile/android
+        run: |
+          ./gradlew :tellfix-android:assembleRelease :tellfix-compose:assembleRelease \
+            :tellfix-android:testDebugUnitTest assembleDebug \
+            :samples:views:assembleDebugAndroidTest :samples:compose:assembleDebugAndroidTest \
+            :tellfix-android:lintRelease :tellfix-compose:lintRelease publishToMavenLocal
+      - uses: ./.github/actions/postgres
+        with:
+          wait: "true"
+      - name: Send a report through a local backend
+        run: TELLFIX_TEST_ANDROID=1 pnpm -F @tellfix/backend test test/android.int.test.ts
+      - name: Enable hardware acceleration
+        run: sudo chmod 666 /dev/kvm
+      - name: Run Espresso and Compose UI tests
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 36
+          arch: x86_64
+          target: google_apis
+          working-directory: mobile/android
+          script: ./gradlew :samples:views:connectedDebugAndroidTest :samples:compose:connectedDebugAndroidTest
