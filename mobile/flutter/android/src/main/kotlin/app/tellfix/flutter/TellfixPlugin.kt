@@ -2,16 +2,24 @@ package app.tellfix.flutter
 
 import android.app.Activity
 import android.app.Application
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Rect
 import android.net.Uri
+import android.view.View
+import android.view.ViewGroup
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import app.tellfix.*
+import io.flutter.embedding.android.FlutterView
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.embedding.engine.plugins.activity.ActivityAware
 import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withTimeout
+import kotlin.math.roundToInt
 
 internal fun Field.native() = ReportField(label, value, type?.let { FieldType.valueOf(it.name) }, highlight)
 
@@ -24,6 +32,23 @@ internal fun options(endpoint: String?, trigger: TellfixTrigger, optIn: Boolean,
         sdk = Sdk("tellfix-flutter", "0.1.0"),
     )
 
+private fun View.flutterView(): View? = when (this) {
+    is FlutterView -> this
+    is ViewGroup -> (0 until childCount).firstNotNullOfOrNull { getChildAt(it).flutterView() }
+    else -> null
+}
+
+/** Flutter's picture at [area] of a window. The SDK stretches what it is given over the whole window. */
+internal fun Bitmap.placed(area: Rect, width: Int, height: Int): Bitmap {
+    if (area.isEmpty || area == Rect(0, 0, width, height)) return this
+    val scale = this.width.toFloat() / area.width()
+    return Bitmap.createBitmap((width * scale).roundToInt(), (height * scale).roundToInt(), Bitmap.Config.ARGB_8888).also {
+        val canvas = Canvas(it)
+        canvas.drawColor(Color.BLACK)
+        canvas.drawBitmap(this, area.left * scale, area.top * scale, null)
+    }
+}
+
 class TellfixPlugin : FlutterPlugin, ActivityAware, TellfixHost {
     private lateinit var application: Application
     private lateinit var frames: TellfixFrames
@@ -32,16 +57,19 @@ class TellfixPlugin : FlutterPlugin, ActivityAware, TellfixHost {
     // A background engine detaching must not stop the foreground client.
     private companion object {
         var owner: TellfixPlugin? = null
+        val plugins = mutableSetOf<TellfixPlugin>()
     }
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         application = binding.applicationContext as Application
         frames = TellfixFrames(binding.binaryMessenger)
         TellfixHost.setUp(binding.binaryMessenger, this)
+        plugins.add(this)
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         TellfixHost.setUp(binding.binaryMessenger, null)
+        plugins.remove(this)
         stop()
     }
 
@@ -55,11 +83,25 @@ class TellfixPlugin : FlutterPlugin, ActivityAware, TellfixHost {
     override fun onDetachedFromActivityForConfigChanges() = onDetachedFromActivity()
     override fun onDetachedFromActivity() { activity = null }
 
+    private fun resumedActivity() = activity?.takeIf {
+        (it as? LifecycleOwner)?.lifecycle?.currentState == Lifecycle.State.RESUMED
+    }
+
     private fun attachIfResumed() {
-        val host = activity ?: return
-        if ((host as? LifecycleOwner)?.lifecycle?.currentState == Lifecycle.State.RESUMED) {
-            Tellfix.attach(host)
+        resumedActivity()?.let { Tellfix.attach(it) }
+    }
+
+    // Client.open treats exceptions as a protected screenshot.
+    private suspend fun capture(host: Activity): Bitmap? = try {
+        withTimeout(5000) { frames.capture() }?.let { png ->
+            val image = checkNotNull(BitmapFactory.decodeByteArray(png, 0, png.size))
+            val root = host.window.decorView
+            val view = root.flutterView() ?: return@let image
+            val corner = IntArray(2).also(view::getLocationInWindow)
+            image.placed(Rect(corner[0], corner[1], corner[0] + view.width, corner[1] + view.height), root.width, root.height)
         }
+    } catch (error: TimeoutCancellationException) {
+        throw IllegalStateException("Flutter screenshot timed out", error)
     }
 
     override fun start(projectKey: String, endpoint: String?, trigger: TellfixTrigger,
@@ -68,15 +110,11 @@ class TellfixPlugin : FlutterPlugin, ActivityAware, TellfixHost {
         owner = this
         attachIfResumed()
         Tellfix.setScreenshotProvider {
-            // Only an explicit null (no scope) may fall back to native capture.
-            // Client.open treats provider exceptions as a protected screenshot.
-            try {
-                withTimeout(5000) { frames.capture() }?.let {
-                    checkNotNull(BitmapFactory.decodeByteArray(it, 0, it.size))
-                }
-            } catch (error: TimeoutCancellationException) {
-                throw IllegalStateException("Flutter screenshot timed out", error)
-            }
+            // Null asks for native capture: when Flutter has no scope, or when a
+            // native activity is in front. Ask the engine that is in front, so
+            // a second Flutter screen is never captured without its masks.
+            plugins.firstNotNullOfOrNull { plugin -> plugin.resumedActivity()?.let { plugin to it } }
+                ?.let { (plugin, host) -> plugin.capture(host) }
         }
         Tellfix.beforeSend { report ->
             report.copy(metadata = report.metadata.copy(userAgent = "${report.metadata.userAgent} $runtime"))

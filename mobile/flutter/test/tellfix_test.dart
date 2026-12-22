@@ -1,5 +1,4 @@
-import 'dart:ui';
-
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tellfix/src/messages.g.dart';
@@ -182,6 +181,60 @@ void main() {
       }
     },
   );
+
+  test('an app that awaits start still launches when it fails', () async {
+    final flutter = FlutterError.onError;
+    // No native side answers this host.
+    Tellfix.host = TellfixHost();
+    await Tellfix.start(projectKey: 'pk_test');
+    expect(FlutterError.onError, flutter);
+    Tellfix.host = host;
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      await Tellfix.start(projectKey: 'pk_test');
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+    expect(host.calls, isEmpty);
+  });
+
+  test('ignores a badly encoded link', () async {
+    final link = Uri.parse('demo://app?q=%E0%A4&tellfix=on');
+    expect(await Tellfix.handleUri(link), isFalse);
+    expect(host.calls, isEmpty);
+  });
+
+  testWidgets('navigation works without a native side', (tester) async {
+    Tellfix.host = TellfixHost();
+    await tester.pumpWidget(
+      MaterialApp(
+        navigatorObservers: [TellfixNavigatorObserver()],
+        home: const Text('home'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('home'), findsOneWidget);
+    Tellfix.host = host;
+  });
+
+  testWidgets('a dialog keeps the name of the page under it', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        navigatorObservers: [TellfixNavigatorObserver()],
+        initialRoute: '/checkout',
+        routes: {
+          '/': (_) => const Text('root'),
+          '/checkout': (_) => const Text('checkout'),
+        },
+      ),
+    );
+    showDialog<void>(
+      context: tester.element(find.text('checkout')),
+      builder: (_) => const Text('dialog'),
+    );
+    await tester.pumpAndSettle();
+    expect(host.calls.last, '/checkout');
+  });
 
   testWidgets(
     'tracks the top route including a pop without private query data',

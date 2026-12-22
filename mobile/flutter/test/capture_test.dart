@@ -1,8 +1,8 @@
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:tellfix/src/capture.dart';
 
 Future<ui.Image> decode(Uint8List bytes) async {
@@ -14,7 +14,122 @@ Future<ui.Image> decode(Uint8List bytes) async {
   }
 }
 
+const secret = Color(0xffff0000);
+
+Widget masked({double width = 300, double height = 150}) => TellfixMask(
+  child: SizedBox(
+    width: width,
+    height: height,
+    child: const ColoredBox(color: secret),
+  ),
+);
+
+Widget app(Widget body, {PreferredSizeWidget? bar}) => TellfixScope(
+  child: MaterialApp(
+    debugShowCheckedModeBanner: false,
+    home: Scaffold(appBar: bar, body: body),
+  ),
+);
+
+/// Counts uncovered secret pixels and black ones.
+Future<({int leaked, int black})> scan(WidgetTester tester) async {
+  var leaked = 0;
+  var black = 0;
+  await tester.runAsync(() async {
+    final future = Frames().capture();
+    await tester.pump();
+    final image = await decode((await future)!);
+    final pixels = (await image.toByteData())!;
+    for (var at = 0; at < pixels.lengthInBytes; at += 4) {
+      final color = pixels.getUint32(at);
+      if (color == 0xff0000ff) leaked++;
+      if (color == 0x000000ff) black++;
+    }
+    image.dispose();
+  });
+  return (leaked: leaked, black: black);
+}
+
 void main() {
+  testWidgets('leaves out masks on a covered page and a hidden tab', (
+    tester,
+  ) async {
+    await tester.pumpWidget(app(masked()));
+    expect((await scan(tester)).black, greaterThan(0));
+    final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+    navigator.push(
+      MaterialPageRoute<void>(builder: (_) => const Scaffold(body: SizedBox())),
+    );
+    await tester.pumpAndSettle();
+    expect(await scan(tester), (leaked: 0, black: 0));
+    navigator.pop();
+    await tester.pumpAndSettle();
+
+    await tester.pumpWidget(
+      app(IndexedStack(index: 1, children: [masked(), const SizedBox()])),
+    );
+    expect(await scan(tester), (leaked: 0, black: 0));
+    await tester.pumpWidget(
+      app(IndexedStack(index: 0, children: [masked(), const SizedBox()])),
+    );
+    final shown = await scan(tester);
+    expect(shown.leaked, 0);
+    expect(shown.black, greaterThan(0));
+  });
+
+  testWidgets('a mask scrolled away does not cover the app bar', (
+    tester,
+  ) async {
+    final scroll = ScrollController();
+    addTearDown(scroll.dispose);
+    await tester.pumpWidget(
+      app(
+        ListView(
+          controller: scroll,
+          children: [masked(height: 200), const SizedBox(height: 3000)],
+        ),
+        bar: AppBar(backgroundColor: const Color(0xffffffff)),
+      ),
+    );
+    final whole = (await scan(tester)).black;
+    scroll.jumpTo(100);
+    await tester.pumpAndSettle();
+    final half = await scan(tester);
+    expect(half.leaked, 0);
+    expect(half.black, inExclusiveRange(whole * 0.4, whole * 0.6));
+    scroll.jumpTo(210);
+    await tester.pumpAndSettle();
+    expect(await scan(tester), (leaked: 0, black: 0));
+  });
+
+  // Semantics leaves these out, but they are painted.
+  final painted = <String, Widget Function(Widget)>{
+    'ExcludeSemantics': (child) => ExcludeSemantics(child: child),
+    'Semantics': (child) =>
+        Semantics(label: 'x', excludeSemantics: true, child: child),
+    'AbsorbPointer': (child) =>
+        AbsorbPointer(child: ExcludeFocus(child: child)),
+    'a stack': (child) => Stack(children: [ExcludeSemantics(child: child)]),
+    'a dialog barrier': (child) => Stack(
+      children: [
+        child,
+        const BlockSemantics(child: SizedBox()),
+      ],
+    ),
+    'OverlayPortal': (child) => OverlayPortal(
+      controller: OverlayPortalController()..show(),
+      overlayChildBuilder: (_) => Center(child: child),
+    ),
+  };
+  for (final MapEntry(key: name, value: wrap) in painted.entries) {
+    testWidgets('covers a mask inside $name', (tester) async {
+      await tester.pumpWidget(app(wrap(masked())));
+      final result = await scan(tester);
+      expect(result.leaked, 0);
+      expect(result.black, greaterThan(0));
+    });
+  }
+
   testWidgets('only missing scopes request native fallback', (tester) async {
     expect(await Frames().capture(), isNull);
     await tester.pumpWidget(const TellfixScope(child: SizedBox.expand()));

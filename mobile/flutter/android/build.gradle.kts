@@ -23,7 +23,8 @@ extensions.configure<com.android.build.api.dsl.LibraryExtension> {
     if (bundled) {
         sourceSets.getByName("main") {
             manifest.srcFile("sdk/AndroidManifest.xml")
-            java.srcDir("sdk/kotlin")
+            // Not java.srcDir, which AGP's built-in Kotlin does not compile.
+            kotlin.srcDir("sdk/kotlin")
             res.srcDir("sdk/res")
         }
         defaultConfig.consumerProguardFiles("sdk/consumer-rules.pro")

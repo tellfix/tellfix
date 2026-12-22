@@ -25,11 +25,28 @@ class TellfixField {
   final bool? highlight;
 }
 
+/// Stands in where there is no native SDK: web, macOS, Windows and Linux.
+class _NoHost implements TellfixHost {
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      switch (invocation.memberName) {
+        #isEnabled || #handleUri => Future<bool>.value(false),
+        _ => Future<void>.value(),
+      };
+}
+
 /// One client per application. Start before mounting the navigator.
 abstract final class Tellfix {
-  @visibleForTesting
-  static TellfixHost host = TellfixHost();
+  static bool get _supported =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS);
 
+  @visibleForTesting
+  static TellfixHost host = _supported ? TellfixHost() : _NoHost();
+
+  /// Never throws, so an app that awaits it before runApp always launches.
+  /// Does nothing on platforms other than Android and iOS.
   static Future<void> start({
     required String projectKey,
     TellfixTrigger trigger = TellfixTrigger.shake,
@@ -39,17 +56,23 @@ abstract final class Tellfix {
     bool captureErrors = true,
   }) async {
     WidgetsFlutterBinding.ensureInitialized();
+    if (!_supported) return;
     TellfixFrames.setUp(Frames());
     const flutter = FlutterVersion.version ?? 'unknown';
     const dart = FlutterVersion.dartVersion ?? 'unknown';
-    await host.start(
-      projectKey,
-      endpoint,
-      trigger,
-      optIn,
-      voiceNotes,
-      'Flutter/$flutter Dart/$dart',
-    );
+    try {
+      await host.start(
+        projectKey,
+        endpoint,
+        trigger,
+        optIn,
+        voiceNotes,
+        'Flutter/$flutter Dart/$dart',
+      );
+    } catch (error) {
+      debugPrint('Tellfix could not start: $error');
+      return;
+    }
     _restoreErrors();
     if (captureErrors) _captureErrors();
   }
@@ -85,7 +108,13 @@ abstract final class Tellfix {
 
   /// Pass only trusted links. Native consent storage is scoped to the project.
   static Future<bool> handleUri(Uri uri) async {
-    final choices = uri.queryParametersAll['tellfix'];
+    final List<String>? choices;
+    try {
+      choices = uri.queryParametersAll['tellfix'];
+    } on FormatException {
+      // Badly encoded, as links from outside the app can be.
+      return false;
+    }
     if (choices == null ||
         choices.length != 1 ||
         !const {'on', 'off'}.contains(choices.single)) {
@@ -140,11 +169,14 @@ abstract final class Tellfix {
   }
 }
 
-/// Reports the current named route, excluding arguments and query parameters.
+/// Reports the current named page, excluding arguments and query parameters.
+/// Dialogs, sheets and menus keep the name of the page under them.
 class TellfixNavigatorObserver extends NavigatorObserver {
   @override
   void didChangeTop(Route<dynamic> topRoute, Route<dynamic>? previousTopRoute) {
+    if (topRoute is! PageRoute) return;
     final name = topRoute.settings.name;
-    unawaited(Tellfix.setScreen(name?.split(RegExp(r'[?#]')).first));
+    // Navigation must work without a native side, as in a widget test.
+    Tellfix.setScreen(name?.split(RegExp(r'[?#]')).first).ignore();
   }
 }

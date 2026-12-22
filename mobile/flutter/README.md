@@ -36,6 +36,9 @@ Future<void> main() async {
 }
 ```
 
+`start` never throws. If it fails it prints the reason and your app still
+launches. On the web and desktop every call does nothing.
+
 Start once in the foreground engine. Choose `shake` (default), `button`
 (floating control) or `manual` (only your controls). These calls return
 futures and can be awaited in event handlers.
@@ -62,11 +65,14 @@ true for a handled `?tellfix=on` or `?tellfix=off` choice.
 
 Add `TellfixNavigatorObserver()` to `MaterialApp.navigatorObservers` or
 `GoRouter.observers`. Use non-sensitive route names or call
-`Tellfix.setScreen('Checkout')`. Reports include the app, device, screen,
+`Tellfix.setScreen('Checkout')`. Dialogs and sheets keep the page's name.
+With `StatefulShellRoute`, switching back to a tab is not a navigation, so
+call `setScreen` when the tab changes. Reports include the app, device, screen,
 Flutter and Dart versions, identity and custom fields you provide, and the
 last 20 log entries. Automatic logging chains the existing FlutterError and
 PlatformDispatcher handlers. Use `captureErrors: false` to opt out.
-Keep secrets out of logs and review your privacy disclosures.
+Keep secrets out of logs and review your privacy disclosures. There is no
+`beforeSend` hook in Dart yet, so nothing can edit a report after it is made.
 
 Wrap the entire app once in `TellfixScope`. Cover private content explicitly,
 including password inputs and overlays, and keep it inside the mask bounds.
@@ -75,9 +81,15 @@ including password inputs and overlays, and keep it inside the mask bounds.
 TellfixMask(child: CardNumberField())
 ```
 
+Put the mask inside a `Hero`, and outside a blur or other `ImageFiltered`.
+A mask follows its own position, so a `Hero` in flight or a filter can draw
+its child somewhere else. Check any custom page transition the same way.
+
 The plugin paints over the transformed bounds of masks before returning
 a PNG (up to 2048 pixels on the longest side and 5 MiB). Without a scope
 the native SDK captures the screen and **cannot apply Flutter masks**.
+On Android, a native screen in front of Flutter is captured by the native
+SDK. On iOS a native sheet over Flutter is missing from the picture.
 A failed scoped capture disables the Android screenshot or produces a
 black placeholder on iOS.
 

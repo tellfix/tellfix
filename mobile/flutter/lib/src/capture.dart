@@ -29,6 +29,27 @@ class TellfixMask extends SingleChildRenderObjectWidget {
 
 class _Mask extends RenderProxyBox {}
 
+/// Visits the children that [parent] paints. A mask on a covered page or a
+/// hidden tab must not black out the screen in front of it.
+void _visitPainted(RenderObject parent, RenderObjectVisitor visit) {
+  // Overlay and IndexedStack keep hidden children, and only their semantics
+  // visitor leaves those out. It is wrong for other widgets, which can paint
+  // what they exclude from semantics.
+  var overlay = false;
+  if (parent is! RenderStack) {
+    parent.visitChildren((child) {
+      overlay = overlay || child.parentData is StackParentData;
+    });
+  }
+  if (overlay || parent is RenderIndexedStack) {
+    parent.visitChildrenForSemantics(visit);
+  } else {
+    parent.visitChildren((child) {
+      if (parent.paintsChild(child)) visit(child);
+    });
+  }
+}
+
 class Frames implements TellfixFrames {
   @override
   Future<Uint8List?> capture() async {
@@ -47,19 +68,35 @@ class Frames implements TellfixFrames {
 
     // Snapshot transforms and pixels in the same frame, before any await.
     final masks = <Rect>[];
-    void collect(RenderObject object) {
-      if (object is _Mask && object.hasSize) {
-        final rect = MatrixUtils.transformRect(
-          object.getTransformTo(root),
-          Offset.zero & object.size,
-        );
-        if (!rect.isFinite) throw StateError('Invalid mask bounds');
-        masks.add(rect);
-      }
-      object.visitChildren(collect);
+    Rect bounds(RenderBox box) {
+      final rect = MatrixUtils.transformRect(
+        box.getTransformTo(root),
+        Offset.zero & box.size,
+      );
+      if (!rect.isFinite) throw StateError('Invalid mask bounds');
+      return rect;
     }
 
-    root.visitChildren(collect);
+    void collect(RenderObject object, Rect clip) {
+      if (object is _Mask && object.hasSize) {
+        final rect = bounds(object).intersect(clip);
+        if (!rect.isEmpty) masks.add(rect);
+      }
+      _visitPainted(object, (child) {
+        // Only scroll views. Other clips describe themselves approximately,
+        // and too small a clip would uncover private pixels.
+        final scrolls =
+            object is RenderAbstractViewport &&
+            object is RenderBox &&
+            object.describeApproximatePaintClip(child) != null;
+        collect(
+          child,
+          scrolls ? clip.intersect(bounds(object as RenderBox)) : clip,
+        );
+      });
+    }
+
+    collect(root, Offset.zero & size);
     final ratio = math.min(
       View.of(context).devicePixelRatio,
       2048 / size.longestSide,

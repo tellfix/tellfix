@@ -67,6 +67,13 @@ jobs:
           cd android
           ./gradlew :tellfix:testDebugUnitTest
           sudo chmod 666 /dev/kvm
+      - name: Build with the Android Gradle Plugin's built-in Kotlin
+        if: runner.os == 'Linux'
+        working-directory: mobile/flutter/example
+        run: |
+          sed -i '/^android\.\(newDsl\|builtInKotlin\)=false$/d' android/gradle.properties
+          flutter build apk --debug
+          git checkout -- android/gradle.properties
       - name: Check native consent and hybrid platform views
         if: runner.os == 'Linux'
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
@@ -82,8 +89,13 @@ jobs:
         run: |
           flutter build ios --simulator --no-codesign
           cd ios
-          xcodebuild -workspace Runner.xcworkspace -scheme Runner -showdestinations > "$RUNNER_TEMP/destinations"
-          id=$(sed -nE '/platform:iOS Simulator,.*name:iPhone/s/.* id:([A-F0-9-]{36}),.*/\1/p' "$RUNNER_TEMP/destinations" | head -1)
+          # A fresh runner can list no simulators until its simulator service is up.
+          for attempt in 1 2 3 4 5 6; do
+            xcodebuild -workspace Runner.xcworkspace -scheme Runner -showdestinations > "$RUNNER_TEMP/destinations"
+            id=$(sed -nE '/platform:iOS Simulator,.*name:iPhone/s/.* id:([A-F0-9-]{36}),.*/\1/p' "$RUNNER_TEMP/destinations" | head -1)
+            [ -z "$id" ] || break
+            sleep 10
+          done
           test -n "$id"
           xcodebuild -workspace Runner.xcworkspace -scheme Runner -destination "platform=iOS Simulator,id=$id" test
       - name: Install in a fresh CocoaPods app
