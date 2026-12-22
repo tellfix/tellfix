@@ -32,7 +32,7 @@ import { usePageTitle } from "../lib/page-title";
 import { cn } from "../lib/utils";
 import { useModules } from "../lib/modules";
 import { useAppEvents } from "../lib/use-app-events";
-import { ConfirmDeleteDialog } from "./ConfirmDeleteDialog";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { IssueDeliveries } from "./IssueDeliveries";
 import { IssueDiscussionPanel } from "./IssueDiscussionPanel";
 import { IssueFeature } from "./IssueFeature";
@@ -273,30 +273,27 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
     [issueId, replayTrailTimes],
   );
 
-  const replayMarkers = useMemo<SessionReplayMarker[]>(() => {
-    if (!replayMeta || !issue) return [];
+  // None at all when nothing failed; an empty list until the recording says
+  // when it began, so the player keeps their row from the start.
+  const replayMarkers = useMemo<SessionReplayMarker[] | undefined>(() => {
+    if (!issue) return undefined;
     const meta = issue.metadata;
-    const markers: SessionReplayMarker[] = [];
-    for (const req of meta.requests ?? []) {
-      if (!requestFailed(req)) continue;
-      const at = Math.max(0, Math.min(req.at - replayMeta.startTime, replayMeta.totalTime));
-      const outcome = req.status !== undefined ? String(req.status) : `failed: ${req.failed}`;
-      markers.push({
-        at,
-        label: `${req.method} ${requestAddress(req.url, meta.url)} (${outcome})`,
-        tone: "error",
-      });
-    }
-    for (const entry of meta.console ?? []) {
-      if (entry.level !== "error") continue;
-      const at = Math.max(0, Math.min(entry.at - replayMeta.startTime, replayMeta.totalTime));
-      markers.push({
-        at,
-        label: entry.text.slice(0, 120),
-        tone: "error",
-      });
-    }
-    return markers;
+    const failures = [
+      ...(meta.requests ?? []).filter(requestFailed).map((req) => ({
+        at: req.at,
+        label: `${req.method} ${requestAddress(req.url, meta.url)} (${req.status ?? `failed: ${req.failed}`})`,
+      })),
+      ...(meta.console ?? [])
+        .filter((entry) => entry.level === "error")
+        .map((entry) => ({ at: entry.at, label: entry.text.slice(0, 120) })),
+    ];
+    if (failures.length === 0) return undefined;
+    if (!replayMeta) return [];
+    return failures.map(({ at, label }) => ({
+      at: Math.max(0, Math.min(at - replayMeta.startTime, replayMeta.totalTime)),
+      label,
+      tone: "error",
+    }));
   }, [issue, replayMeta]);
 
   const seekReplayTo = useCallback(
@@ -1045,10 +1042,13 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
       </div>
 
       {zoomUrl && <Lightbox src={zoomUrl} onClose={() => setZoomUrl(null)} />}
-      <ConfirmDeleteDialog
+      <ConfirmDialog
         open={confirmDelete}
         title="Delete this report?"
         description="This permanently removes the report, its comments and activity, and all attached media (screenshots, recordings, replays, voice notes, and logs). This cannot be undone."
+        confirmLabel="Delete permanently"
+        busyLabel="Deleting…"
+        tone="destructive"
         busy={deleting}
         error={deleteError}
         onCancel={() => {

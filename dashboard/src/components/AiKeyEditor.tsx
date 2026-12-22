@@ -2,7 +2,7 @@ import { useState } from "react";
 import { KeyRound } from "lucide-react";
 
 import { api, isAuthRedirect } from "../lib/api";
-import { ConfirmDeleteDialog } from "./ConfirmDeleteDialog";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { StatusBanner } from "./ui/status-banner";
 
 /** The project's own OpenAI key, which lets duplicate detection compare what
@@ -106,7 +106,7 @@ export function AiKeyEditor({
         </form>
       )}
       {error && <StatusBanner className="mt-2.5 text-xs">{error}</StatusBanner>}
-      <ConfirmDeleteDialog
+      <ConfirmDialog
         open={confirmRemove}
         title="Remove OpenAI key?"
         description="This write-only key cannot be recovered from Tellfix. Semantic duplicate detection will stop immediately until you save a new key."

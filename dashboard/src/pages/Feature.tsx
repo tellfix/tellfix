@@ -3,7 +3,7 @@ import { Link, Navigate, useNavigate, useParams } from "react-router";
 import { ArrowLeft, Globe, Lock } from "lucide-react";
 import type { Feature, FeatureDetail, Issue, Project } from "@tellfix/shared";
 
-import { ConfirmDeleteDialog } from "../components/ConfirmDeleteDialog";
+import { ConfirmDialog } from "../components/ConfirmDialog";
 import { Eyebrow } from "../components/Eyebrow";
 import { Button } from "../components/ui/button";
 import { FormField } from "../components/ui/form-field";
@@ -382,7 +382,7 @@ function FeatureView({ featureId, project }: { featureId: string; project: Proje
           </div>
         </section>
       </article>
-      <ConfirmDeleteDialog
+      <ConfirmDialog
         open={confirmMerge && mergeTarget !== null}
         title={mergeTarget ? `Merge into "${mergeTarget.title}"?` : ""}
         description={
