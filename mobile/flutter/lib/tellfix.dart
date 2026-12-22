@@ -53,6 +53,10 @@ abstract final class Tellfix {
     String? endpoint,
     bool optIn = false,
     bool voiceNotes = true,
+    bool trail = false,
+    bool crashContext = false,
+    bool crashPrompt = false,
+    int replaySeconds = 0,
     bool captureErrors = true,
   }) async {
     WidgetsFlutterBinding.ensureInitialized();
@@ -68,17 +72,23 @@ abstract final class Tellfix {
         optIn,
         voiceNotes,
         'Flutter/$flutter Dart/$dart',
+        trail,
+        crashContext,
+        crashPrompt,
+        replaySeconds,
       );
     } catch (error) {
       debugPrint('Tellfix could not start: $error');
       return;
     }
+    Frames.interaction = trail ? host.interaction : null;
     _restoreErrors();
     if (captureErrors) _captureErrors();
   }
 
   static Future<void> stop() {
     _restoreErrors();
+    Frames.interaction = null;
     TellfixFrames.setUp(null);
     return host.stop();
   }

@@ -233,3 +233,14 @@ export function environmentMeta(metadata: CapturedMetadata): Array<{ label: stri
   // An imported report knows only what the tool it came from kept: no empty rows.
   return rows.filter((row): row is { label: string; value: string } => !!row.value);
 }
+
+/** Decides whether the report note is shown in a dedicated `Note` figure and
+ *  whether the heading reads the full single-line note without clamping. */
+export function getReportNoteDisplay(text: string | undefined): { showNoteFigure: boolean; noteIsTitle: boolean } {
+  const trimmedNote = text?.trim() ?? "";
+  const showNoteFigure = trimmedNote.length > 140 || /[\r\n]/.test(trimmedNote);
+  // a short one-line note is read in full as the title, so it isn't clamped;
+  // anything else in the title (a long note, a page title, a URL, a crash) is
+  const noteIsTitle = trimmedNote !== "" && !showNoteFigure;
+  return { showNoteFigure, noteIsTitle };
+}
