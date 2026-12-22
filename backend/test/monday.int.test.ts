@@ -8,9 +8,8 @@ import { createApp } from "../src/create-app.ts";
 import { fromEnv } from "../src/from-env.ts";
 import { deliverIssue } from "../src/integrations/dispatch.ts";
 import { mondayPkce } from "../src/integrations/monday.ts";
-import { mondaySync } from "../src/integrations/monday-sync.ts";
 import { openStoredTokens, type OAuthTokenSet } from "../src/integrations/oauth-tokens.ts";
-import { pushStatus } from "../src/integrations/status-sync.ts";
+import { pushStatusEverywhere } from "../src/integrations/syncs.ts";
 import { verify } from "../src/lib/signed.ts";
 import { getStore } from "../src/store/index.ts";
 import { testEnv } from "./env.ts";
@@ -692,8 +691,8 @@ function triage(issueId: string, cookie: string, body: unknown) {
   });
 }
 
-const pushToMonday = (before: IssueStatus, issue: Parameters<typeof pushStatus>[3]) =>
-  pushStatus(testDeps, mondaySync, before, issue);
+const pushToMonday = (before: IssueStatus, issue: Parameters<typeof pushStatusEverywhere>[2]) =>
+  pushStatusEverywhere(testDeps, before, issue);
 
 describe("Tellfix to monday.com", () => {
   it("sets the done label when the report is resolved, and the open label when it is reopened", async () => {

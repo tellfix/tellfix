@@ -1,0 +1,52 @@
+name: TellfixSamples
+options:
+  bundleIdPrefix: app.tellfix.samples
+  deploymentTarget:
+    iOS: '15.0'
+packages:
+  Tellfix:
+    path: ..
+settings:
+  base:
+    SWIFT_VERSION: '6.0'
+    GENERATE_INFOPLIST_FILE: YES
+    TARGETED_DEVICE_FAMILY: '1,2'
+targetTemplates:
+  Sample:
+    type: application
+    platform: iOS
+    sources:
+      - Demo.swift
+    dependencies:
+      - package: Tellfix
+    settings:
+      base:
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+  FlowTests:
+    deploymentTarget: "17.0"
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+targets:
+  SwiftUIDemo:
+    templates: [Sample]
+    sources: [SwiftUI]
+    settings:
+      base:
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: Record a voice note for your feedback.
+    scheme:
+      testTargets: [SwiftUIFlowTests]
+  UIKitDemo:
+    templates: [Sample]
+    sources: [UIKit]
+    scheme:
+      testTargets: [UIKitFlowTests]
+  SwiftUIFlowTests:
+    templates: [FlowTests]
+    dependencies:
+      - target: SwiftUIDemo
+  UIKitFlowTests:
+    templates: [FlowTests]
+    dependencies:
+      - target: UIKitDemo

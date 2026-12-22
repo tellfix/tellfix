@@ -168,6 +168,7 @@ export const issueShares = pgTable(
       .references(() => issues.id, { onDelete: "cascade" }),
     tokenHash: text("token_hash").notNull().unique(),
     includeReporter: boolean("include_reporter").notNull().default(false),
+    allowGuestComments: boolean("allow_guest_comments").notNull().default(false),
     createdBy: text("created_by").references(() => users.id, { onDelete: "set null" }),
     createdAt: timestamp("created_at", { mode: "date", withTimezone: true }).notNull().defaultNow(),
     expiresAt: timestamp("expires_at", { mode: "date", withTimezone: true }),

@@ -8,9 +8,8 @@ import { createApp } from "../src/create-app.ts";
 import { fromEnv } from "../src/from-env.ts";
 import { deliverIssue } from "../src/integrations/dispatch.ts";
 import { openStoredTokens } from "../src/integrations/oauth-tokens.ts";
-import { pushStatus } from "../src/integrations/status-sync.ts";
+import { pushStatusEverywhere } from "../src/integrations/syncs.ts";
 import { newWebhookKey, wrikeWebhookSecret, type StoredWrikeTokens } from "../src/integrations/wrike.ts";
-import { wrikeSync } from "../src/integrations/wrike-sync.ts";
 import { verify } from "../src/lib/signed.ts";
 import { getStore } from "../src/store/index.ts";
 import { testEnv } from "./env.ts";
@@ -794,8 +793,8 @@ function triage(issueId: string, cookie: string, body: unknown) {
   });
 }
 
-const pushToWrike = (before: IssueStatus, issue: Parameters<typeof pushStatus>[3]) =>
-  pushStatus(testDeps, wrikeSync, before, issue);
+const pushToWrike = (before: IssueStatus, issue: Parameters<typeof pushStatusEverywhere>[2]) =>
+  pushStatusEverywhere(testDeps, before, issue);
 
 describe("Tellfix to Wrike", () => {
   it("moves the task to its workflow's Completed status when the report is resolved, and to its Active one when reopened", async () => {

@@ -4,10 +4,13 @@ import type { Mark } from "./marks.ts";
 import {
   bakeMarks,
   canvasBackgrounds,
+  captureFullPage,
   captureScale,
   captureViewport,
+  fullPageScale,
   keepForViewport,
   maskedCloneHooks,
+  MAX_CANVAS_PIXELS,
   overBudget,
   pickScreenshot,
   SCREENSHOT_BUDGET_BYTES,
@@ -542,6 +545,8 @@ describe("captureViewport and bakeMarks", () => {
   const dpr = window.devicePixelRatio;
 
   beforeEach(() => {
+    // jsdom has no layout to look an element up in.
+    document.elementFromPoint = () => null;
     scales.length = 0;
     drawCalls.length = 0;
     fills.length = 0;
@@ -561,6 +566,7 @@ describe("captureViewport and bakeMarks", () => {
   });
 
   afterEach(() => {
+    Reflect.deleteProperty(document, "elementFromPoint");
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     Object.defineProperty(window, "devicePixelRatio", { value: dpr, configurable: true });
@@ -871,5 +877,222 @@ describe("captureViewport and bakeMarks", () => {
     expect(drawCalls[1]?.slice(1)).toEqual([20, 40, 200, 80, 0, 0, 5, 2]);
     expect(drawCalls[2]?.slice(1)).toEqual([0, 0, 5, 2, 20, 40, 200, 80]);
     expect(baked.size).toBe(400);
+  });
+
+  it("crops the output canvas and translates marks and blur regions by the crop offset", async () => {
+    const blurMark: Mark = { kind: "blur", id: "r", color: "#f00", x: 60, y: 40, width: 40, height: 20 };
+    const baked = await bakeMarks(new Blob(["png"]), [blurMark], {
+      scale: 2,
+      crop: { x: 50, y: 25, width: 100, height: 50 },
+    });
+    // Cropped canvas is 100*2 = 200px wide, 50*2 = 100px tall
+    expect(encoded).toEqual([200]);
+    expect(baked.size).toBe(200);
+    // Initial bitmap draw copies from source (100, 50, 200, 100) into (0, 0, 200, 100)
+    expect(drawCalls[0]?.slice(1)).toEqual([100, 50, 200, 100, 0, 0, 200, 100]);
+    // Blur mark (60, 40) shifted by (-50, -25) -> (10, 15) in CSS px -> (20, 30, 80, 40) in canvas px
+    expect(drawCalls[1]?.slice(1)).toEqual([20, 30, 80, 40, 0, 0, 3, 2]);
+  });
+
+  it("computes fullPageScale below 1x on very tall pages to stay within MAX_CANVAS_PIXELS", () => {
+    const scale = fullPageScale(2, 1440, 20_000);
+    expect(scale).toBeLessThan(1);
+    expect(Math.floor(1440 * scale) * Math.floor(20_000 * scale)).toBeLessThanOrEqual(MAX_CANVAS_PIXELS);
+  });
+
+  describe("captureFullPage", () => {
+    const VIEW = window.innerHeight;
+    let scrollY = 0;
+    let height = 2100;
+    const restore: (() => void)[] = [];
+    const fake = (target: object, name: string, get: () => unknown) => {
+      const before = Object.getOwnPropertyDescriptor(target, name);
+      Object.defineProperty(target, name, { configurable: true, get });
+      restore.push(() => {
+        if (before) Object.defineProperty(target, name, before);
+        else Reflect.deleteProperty(target, name);
+      });
+    };
+    let scrollTo: ReturnType<typeof vi.spyOn>;
+
+    beforeEach(() => {
+      scrollY = 120;
+      // A photo of the viewport, at twice its size.
+      vi.stubGlobal("createImageBitmap", async () => ({
+        width: window.innerWidth * 2,
+        height: VIEW * 2,
+        close: () => {},
+      }));
+      height = 2100;
+      fake(document.documentElement, "scrollHeight", () => height);
+      fake(window, "scrollY", () => scrollY);
+      scrollTo = vi.spyOn(window, "scrollTo").mockImplementation((to: unknown) => {
+        scrollY = Math.min((to as ScrollToOptions).top ?? 0, height - VIEW);
+      });
+    });
+    afterEach(() => {
+      for (const undo of restore.splice(0)) undo();
+      document.body.innerHTML = "";
+    });
+    const pin = (style: string) => {
+      const el = document.createElement("div");
+      el.setAttribute("style", style);
+      document.body.append(el);
+      return el;
+    };
+    const tile = async () => new Blob(["tile"], { type: "image/png" });
+
+    it("shows a fixed element on the first tile only and a sticky one in its own place, then puts the page back", async () => {
+      const header = pin("position: fixed; transform: scale(1);");
+      const badge = pin("position: sticky; top: 0px;");
+      const seen: [string, string][] = [];
+      const calls: { captureId?: string; tileIndex?: number }[] = [];
+      const shot = await captureFullPage({
+        source: async ({ captureId, tileIndex }) => {
+          calls.push({ captureId, tileIndex });
+          seen.push([header.style.transform, badge.style.position]);
+          return tile();
+        },
+      });
+
+      expect(shot).toBeInstanceOf(Blob);
+      expect(calls.map((c) => c.tileIndex)).toEqual([0, 1, 2]);
+      expect(calls[0]?.captureId).toBeTruthy();
+      expect(new Set(calls.map((c) => c.captureId)).size).toBe(1);
+      const away = "translateY(-100000px)";
+      expect(seen).toEqual([
+        ["scale(1)", "relative"],
+        [away, "relative"],
+        [away, "relative"],
+      ]);
+      expect(header.getAttribute("style")).toBe("position: fixed; transform: scale(1);");
+      expect(badge.getAttribute("style")).toBe("position: sticky; top: 0px;");
+      expect(document.documentElement.style.length).toBe(0);
+      expect(scrollY).toBe(120);
+    });
+
+    it("jumps rather than glides, so a page that scrolls smoothly is where the tile expects it", async () => {
+      await captureFullPage({ source: tile });
+      expect(scrollTo.mock.calls.length).toBeGreaterThan(3);
+      for (const [to] of scrollTo.mock.calls) expect(to).toMatchObject({ behavior: "instant" });
+    });
+
+    it("leaves a sticky element alone in a scroller of its own", async () => {
+      const scroller = pin("overflow-y: auto");
+      const heading = document.createElement("div");
+      heading.style.position = "sticky";
+      scroller.append(heading);
+      const seen: string[] = [];
+      await captureFullPage({
+        source: async () => {
+          seen.push(heading.style.position);
+          return tile();
+        },
+      });
+      expect(seen).toEqual(["sticky", "sticky", "sticky"]);
+    });
+
+    it("follows the page when something above moves it", async () => {
+      // Scrolled, a header 100px tall leaves the flow, and all below moves up.
+      const row = pin("");
+      row.getBoundingClientRect = () => new DOMRect(0, 1000 - (scrollY > 50 ? 100 : 0) - scrollY, 100, 100);
+      document.elementFromPoint = () => row;
+      const tops: number[] = [];
+      await captureFullPage({
+        source: async () => {
+          tops.push(scrollY);
+          return tile();
+        },
+      });
+      expect(tops[1]).toBe((tops[0] ?? 0) + VIEW - 100);
+    });
+
+    it("gives the page back as soon as it is aborted, and takes no more tiles", async () => {
+      const header = pin("position: fixed;");
+      const controller = new AbortController();
+      let tiles = 0;
+      let onAbort: unknown[] = [];
+      const capture = captureFullPage({
+        signal: controller.signal,
+        source: async () => {
+          if (++tiles === 2) {
+            controller.abort();
+            onAbort = [scrollY, header.getAttribute("style")];
+          }
+          return tile();
+        },
+      });
+      await expect(capture).rejects.toThrow();
+      expect(tiles).toBe(2);
+      expect(onAbort).toEqual([120, "position: fixed;"]);
+    });
+
+    it("waits for the capture before it to put the page back", async () => {
+      const header = pin("position: fixed;");
+      const seen: string[] = [];
+      const source = (name: string) => async () => {
+        seen.push(`${name} ${header.style.transform ? "away" : "shown"}`);
+        return tile();
+      };
+      await Promise.all([captureFullPage({ source: source("a") }), captureFullPage({ source: source("b") })]);
+      expect(seen).toEqual(["a shown", "a away", "a away", "b shown", "b away", "b away"]);
+      expect(header.getAttribute("style")).toBe("position: fixed;");
+    });
+
+    it("puts the page back when a tile can't be taken", async () => {
+      const header = pin("position: fixed;");
+      const loader: CaptureLoader = {
+        recorder: () => Promise.reject(new Error("not here")),
+        rasteriser: () => Promise.reject(new Error("offline")),
+      };
+      await expect(captureFullPage({ loader })).rejects.toThrow("offline");
+      expect(header.getAttribute("style")).toBe("position: fixed;");
+      expect(scrollY).toBe(120);
+    });
+  });
+
+  it("refuses to bake a crop that is not on the screenshot", async () => {
+    await expect(
+      bakeMarks(new Blob(["png"]), [], { scale: 1, crop: { x: 5000, y: 0, width: 100, height: 50 } }),
+    ).rejects.toThrow("outside the screenshot");
+  });
+
+  it("caps infinite-scroll full-page captures at maxTiles and restores scroll even if capture throws", async () => {
+    const origScrollHeight = Object.getOwnPropertyDescriptor(document.documentElement, "scrollHeight");
+    const origScrollY = Object.getOwnPropertyDescriptor(window, "scrollY");
+    let currentScrollY = 50;
+    let docHeight = 50_000;
+
+    const sticky = document.createElement("nav");
+    sticky.style.position = "fixed";
+    document.body.appendChild(sticky);
+
+    Object.defineProperty(document.documentElement, "scrollHeight", { configurable: true, get: () => docHeight });
+    Object.defineProperty(window, "scrollY", { configurable: true, get: () => currentScrollY });
+    vi.spyOn(window, "scrollTo").mockImplementation((to: unknown) => {
+      currentScrollY = (to as ScrollToOptions).top ?? 0;
+      // Simulate infinite scroll growing the page on every scroll
+      docHeight += 2000;
+    });
+
+    try {
+      const { loader } = fakeLoader();
+      let tiles = 0;
+      await captureFullPage({
+        loader,
+        maxTiles: 3,
+        source: async () => {
+          tiles += 1;
+          return new Blob(["tile"], { type: "image/png" });
+        },
+      });
+      expect(tiles).toBe(3);
+      expect(sticky.style.transform).toBe("");
+      expect(currentScrollY).toBe(50);
+    } finally {
+      sticky.remove();
+      if (origScrollHeight) Object.defineProperty(document.documentElement, "scrollHeight", origScrollHeight);
+      if (origScrollY) Object.defineProperty(window, "scrollY", origScrollY);
+    }
   });
 });

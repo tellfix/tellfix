@@ -1,6 +1,6 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { createMemoryRouter, Outlet, RouterProvider } from "react-router";
+import { createMemoryRouter, MemoryRouter, Outlet, Route, RouterProvider, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Feature, FeatureDetail, Project } from "@tellfix/shared";
 
@@ -15,7 +15,49 @@ import { Features } from "./Features";
 const TEST_MODULES = new Set(ALL_MODULES);
 const roots: Root[] = [];
 
+const PROJECT: Project = {
+  id: "p1",
+  name: "Web App",
+  key: "pk_p1",
+  allowedOrigins: [],
+  allowedApps: [],
+  aiKey: false,
+  emailCapture: "off",
+  nameCapture: false,
+  sendReceiptEmail: false,
+  sendResolutionEmail: false,
+  replyToEmail: null,
+  showFixedNotice: false,
+  resolutionMessage: null,
+  teamAlertEmails: [],
+  portalEnabled: false,
+  portalSlug: null,
+  portalShowDeclined: false,
+  team: { id: "t1", name: "Core", role: "owner" },
+  createdAt: "2026-07-01T00:00:00.000Z",
+};
+
+const FEATURE: Feature = {
+  id: "f1",
+  projectId: "p1",
+  title: "Dark mode",
+  status: "planned",
+  isPublic: false,
+  requestCount: 2,
+  voteCount: 0,
+  createdAt: "2026-07-01T00:00:00.000Z",
+  updatedAt: "2026-07-01T00:00:00.000Z",
+};
+
+let root: Root | null = null;
+
+function unmount() {
+  act(() => root?.unmount());
+  root = null;
+}
+
 afterEach(() => {
+  unmount();
   act(() => {
     for (const r of roots.splice(0)) r.unmount();
   });
@@ -25,31 +67,17 @@ afterEach(() => {
 
 function makeProject(id = "p1", name = "Web App"): Project {
   return {
+    ...PROJECT,
     id,
     name,
     key: `pk_${id}`,
-    allowedOrigins: [],
-    allowedApps: [],
-    aiKey: false,
-    emailCapture: "off",
-    nameCapture: false,
-    sendReceiptEmail: false,
-    sendResolutionEmail: false,
-    replyToEmail: null,
-    showFixedNotice: false,
-    resolutionMessage: null,
-    teamAlertEmails: [],
-    team: { id: "t1", name: "Core", role: "owner" },
-    createdAt: "2026-07-01T00:00:00.000Z",
   };
 }
 
 function makeFeature(over: Partial<Feature> & { id: string; title: string }): Feature {
   return {
-    projectId: "p1",
-    status: "planned",
+    ...FEATURE,
     requestCount: 3,
-    createdAt: "2026-07-01T00:00:00.000Z",
     updatedAt: "2026-07-02T00:00:00.000Z",
     ...over,
   };
@@ -68,6 +96,34 @@ function ProjectOutletProvider({ project }: { project: Project }) {
     setTeamName: vi.fn(),
   };
   return <Outlet context={ctx} />;
+}
+
+async function board(project: Project, { feature = FEATURE, path = "/projects/p1/features" } = {}) {
+  vi.spyOn(api, "listFeatures").mockResolvedValue([feature]);
+  vi.spyOn(api, "getFeature").mockResolvedValue({ ...feature, requests: [] });
+  vi.spyOn(api, "listIssues").mockResolvedValue([]);
+  const context: ProjectOutletContext = {
+    project,
+    projects: [project],
+    setProject: vi.fn(),
+    removeProject: vi.fn(),
+    setTeamName: vi.fn(),
+  };
+  const host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  await act(async () => {
+    root?.render(
+      <MemoryRouter initialEntries={[path]}>
+        <Routes>
+          <Route element={<Outlet context={context} />}>
+            <Route path="/projects/:projectId/features" element={<Features />} />
+            <Route path="/projects/:projectId/features/:featureId" element={<FeaturePage />} />
+          </Route>
+        </Routes>
+      </MemoryRouter>,
+    );
+  });
+  return host;
 }
 
 async function flush() {
@@ -299,5 +355,45 @@ describe("Features status filter URL persistence", () => {
     expect(router.state.location.pathname).toBe("/projects/p1/features");
     expect(router.state.location.search).toBe("?status=shipped");
     expect(findPill(host, "Shipped")?.getAttribute("aria-pressed")).toBe("true");
+  });
+});
+
+describe("Features and the public portal", () => {
+  it("shows nothing of the portal while it is off, even with a slug saved", async () => {
+    const host = await board({ ...PROJECT, portalSlug: "web-app" });
+    expect(host.textContent).toContain("Dark mode");
+    expect(host.textContent).not.toMatch(/Private|Public/);
+    expect(host.querySelector('a[href^="/p/"]')).toBeNull();
+  });
+
+  it("links to the portal and publishes a feature from its row while it is on", async () => {
+    const update = vi.spyOn(api, "updateFeature").mockResolvedValue({ ...FEATURE, isPublic: true });
+    const host = await board({ ...PROJECT, portalEnabled: true, portalSlug: "web-app" });
+    expect(host.querySelector('a[href="/p/web-app/features"]')).not.toBeNull();
+    const toggle = host.querySelector<HTMLButtonElement>('button[aria-label="Publish Dark mode on portal"]');
+    expect(toggle?.textContent).toBe("Private");
+    await act(async () => toggle?.click());
+    expect(update).toHaveBeenCalledWith("f1", { isPublic: true });
+  });
+
+  it("offers publishing to admins and owners only, on the list and on the feature", async () => {
+    for (const role of ["owner", "admin", "member"] as const) {
+      const project = {
+        ...PROJECT,
+        portalEnabled: true,
+        portalSlug: "web-app",
+        team: { ...PROJECT.team, role },
+      };
+      for (const path of ["/projects/p1/features", "/projects/p1/features/f1"]) {
+        for (const isPublic of [true, false]) {
+          const host = await board(project, { feature: { ...FEATURE, isPublic }, path });
+          expect(host.querySelector("h1")).not.toBeNull();
+          const toggles = [...host.querySelectorAll("button")].filter((b) => /^(Public|Private)/.test(b.textContent));
+          expect(toggles, `${role} ${path}`).toHaveLength(role === "member" ? 0 : 1);
+          unmount();
+          host.remove();
+        }
+      }
+    }
   });
 });

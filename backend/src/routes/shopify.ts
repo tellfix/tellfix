@@ -419,7 +419,7 @@ async function status(c: Context<ShopifyEnv>, opts: ShopifyOptions) {
         missingOrigins: missing,
         reportsUrl: `${c.get("deps").options.dashboardOrigin}/projects/${access.project.id}`,
       };
-      const [latest] = await store.issues.listForProject(access.project.id, { limit: 1 });
+      const [latest] = await store.issues.listForProject(access.project.id, { limit: 1, since: access.benefits.since });
       lastReportAt = latest ? latest.createdAt.toISOString() : null;
     }
   }

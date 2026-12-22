@@ -153,7 +153,7 @@ export function formatIssueLines(issue: Issue, options: IssueFormatOptions): str
       const visible = truncated ? timeline.slice(-cap) : timeline;
       lines.push(
         "",
-        "Requests and console (oldest first, times from the first):",
+        "Requests, console and user actions (oldest first, times from the first):",
         ...(truncated ? [`  ... ${timeline.length - cap} earlier`] : []),
         ...timelineLines(visible).map((line) => `  ${line}`),
       );

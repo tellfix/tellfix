@@ -58,9 +58,24 @@ export function readFeaturesBack(state: unknown, projectId: string): string {
   return back === fallback || back.startsWith(`${fallback}?`) ? back : fallback;
 }
 
+/** Default roadmap columns in workflow order (declined is opt-in). */
+export const ROADMAP_STATUSES: ReadonlyArray<{ value: FeatureStatus; label: string }> = [
+  { value: "under_review", label: "Under review" },
+  { value: "planned", label: "Planned" },
+  { value: "in_progress", label: "In progress" },
+  { value: "shipped", label: "Shipped" },
+];
+
+/** Combined demand: widget requests plus public portal upvotes. */
+export function totalDemand(feature: Pick<Feature, "requestCount"> & { voteCount?: number }): number {
+  return feature.requestCount + (feature.voteCount ?? 0);
+}
+
 /** Most asked for first; between equals, the one touched last. */
-export function byDemand<T extends Pick<Feature, "requestCount" | "updatedAt">>(features: T[]): T[] {
-  return [...features].sort((a, b) => b.requestCount - a.requestCount || b.updatedAt.localeCompare(a.updatedAt));
+export function byDemand<T extends Pick<Feature, "requestCount" | "updatedAt"> & { voteCount?: number }>(
+  features: T[],
+): T[] {
+  return [...features].sort((a, b) => totalDemand(b) - totalDemand(a) || b.updatedAt.localeCompare(a.updatedAt));
 }
 
 /** Feature requests no feature has taken in yet, newest first. */

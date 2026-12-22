@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react-router";
-import { Lightbulb, Plus } from "lucide-react";
-import type { Feature, IssueListItem } from "@tellfix/shared";
+import { ExternalLink, Globe, Lightbulb, Lock, Plus } from "lucide-react";
+import type { Feature, IssueListItem, Project } from "@tellfix/shared";
 
 import { EmptyState } from "../components/EmptyState";
 import { FeatureStatusBadge } from "../components/FeatureStatusBadge";
@@ -25,12 +25,14 @@ import {
   type FeatureFilterKey,
   parseFeatureFilter,
   titleFromRequest,
+  totalDemand,
   updateFeatureFilter,
   waitingRequests,
 } from "../lib/feature";
 import { importanceLabel } from "../lib/issue";
 import { usePageTitle } from "../lib/page-title";
 import { cleanIdentity } from "../lib/reporter";
+import { canAdmin } from "../lib/team";
 import { useProject } from "../lib/useProject";
 import { timeAgo } from "../lib/utils";
 
@@ -39,11 +41,13 @@ function GroupLabel({ children }: { children: React.ReactNode }) {
 }
 
 /** How many asked, as the number a voting board would show. */
-function Demand({ count }: { count: number }) {
+function Demand({ requestCount, voteCount }: { requestCount: number; voteCount: number }) {
+  const count = requestCount + voteCount;
+  const label = voteCount > 0 ? "demand" : count === 1 ? "request" : "requests";
   return (
     <span className="flex w-14 shrink-0 flex-col items-center py-1">
       <span className="text-sm font-bold leading-tight text-emphasis">{count}</span>
-      <span className="text-xs text-muted">{count === 1 ? "request" : "requests"}</span>
+      <span className="text-xs text-muted">{label}</span>
     </span>
   );
 }
@@ -53,9 +57,9 @@ function FeatureRow({ feature, projectId, back }: { feature: Feature; projectId:
     <Link
       to={`/projects/${projectId}/features/${feature.id}`}
       state={{ back }}
-      className="flex items-center gap-4 px-4 py-3 hover:bg-interactive-hover"
+      className="flex min-w-0 flex-1 items-center gap-4 px-4 py-3 hover:bg-interactive-hover"
     >
-      <Demand count={feature.requestCount} />
+      <Demand requestCount={feature.requestCount} voteCount={feature.voteCount} />
       <span className="min-w-0 flex-1">
         <span className="block truncate text-sm text-emphasis">{feature.title}</span>
         {feature.description && <span className="block truncate text-xs text-muted">{feature.description}</span>}
@@ -63,6 +67,25 @@ function FeatureRow({ feature, projectId, back }: { feature: Feature; projectId:
       <FeatureStatusBadge status={feature.status} />
       <span className="hidden w-14 shrink-0 text-right text-xs text-muted sm:block">{timeAgo(feature.updatedAt)}</span>
     </Link>
+  );
+}
+
+/** Whether a feature is on the project's public portal, and the way to change
+ *  it: for admins, whom alone the API lets. */
+function PublishToggle({ feature, busy, onToggle }: { feature: Feature; busy: boolean; onToggle: () => void }) {
+  return (
+    <Button
+      type="button"
+      size="sm"
+      variant="ghost"
+      disabled={busy}
+      aria-pressed={feature.isPublic}
+      aria-label={feature.isPublic ? `Hide ${feature.title} from portal` : `Publish ${feature.title} on portal`}
+      onClick={onToggle}
+    >
+      {feature.isPublic ? <Globe /> : <Lock />}
+      {feature.isPublic ? "Public" : "Private"}
+    </Button>
   );
 }
 
@@ -106,7 +129,7 @@ function WaitingRow({
               {features.map((feature) => (
                 <DropdownMenuItem key={feature.id} onSelect={() => onAdd(request, feature)}>
                   <span className="truncate">{feature.title}</span>
-                  <span className="ml-auto pl-3 text-xs text-muted">{feature.requestCount}</span>
+                  <span className="ml-auto pl-3 text-xs text-muted">{totalDemand(feature)}</span>
                 </DropdownMenuItem>
               ))}
             </DropdownMenuContent>
@@ -125,10 +148,11 @@ export function Features() {
   usePageTitle(project ? `Features · ${project.name}` : null);
   // Features belong to one project; there is no all-projects board.
   if (!project) return <Navigate to="/projects/all" replace />;
-  return <FeaturesBoard key={project.id} projectId={project.id} />;
+  return <FeaturesBoard key={project.id} project={project} />;
 }
 
-function FeaturesBoard({ projectId }: { projectId: string }) {
+function FeaturesBoard({ project }: { project: Project }) {
+  const projectId = project.id;
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -210,6 +234,7 @@ function FeaturesBoard({ projectId }: { projectId: string }) {
 
   const active = FEATURE_FILTERS.find((f) => f.key === filter) ?? FEATURE_FILTERS[0];
   const shown = data?.features.filter(active.match) ?? [];
+  const publishes = project.portalEnabled && canAdmin(project.team.role);
 
   return (
     <div className="min-h-0 flex-1 lg:overflow-y-auto">
@@ -219,19 +244,27 @@ function FeaturesBoard({ projectId }: { projectId: string }) {
             <h1 className="text-lg font-bold tracking-tight text-emphasis">Features</h1>
             <span className="text-xs text-muted">{data ? data.features.length : "…"}</span>
           </div>
-          <Button
-            className="ml-auto"
-            size="sm"
-            variant="secondary"
-            // closing mid-create would hide the form the error belongs to
-            disabled={busy}
-            onClick={() => {
-              setTitleError(null);
-              setNewTitle((t) => (t === null ? "" : null));
-            }}
-          >
-            <Plus /> New feature
-          </Button>
+          <div className="ml-auto flex items-center gap-2">
+            {project.portalEnabled && project.portalSlug && (
+              <Button asChild size="sm" variant="ghost">
+                <a href={`/p/${encodeURIComponent(project.portalSlug)}/features`} target="_blank" rel="noreferrer">
+                  Public portal <ExternalLink />
+                </a>
+              </Button>
+            )}
+            <Button
+              size="sm"
+              variant="secondary"
+              // closing mid-create would hide the form the error belongs to
+              disabled={busy}
+              onClick={() => {
+                setTitleError(null);
+                setNewTitle((t) => (t === null ? "" : null));
+              }}
+            >
+              <Plus /> New feature
+            </Button>
+          </div>
         </div>
         <p className="mt-1 text-sm text-muted">
           What your users want built. Sort each new request into a feature; the most asked for rise to the top.
@@ -330,8 +363,15 @@ function FeaturesBoard({ projectId }: { projectId: string }) {
             {shown.length > 0 ? (
               <ul className="overflow-hidden rounded-xl bg-elevated">
                 {shown.map((feature) => (
-                  <li key={feature.id}>
+                  <li key={feature.id} className={publishes ? "flex items-center gap-2 pr-3" : undefined}>
                     <FeatureRow feature={feature} projectId={projectId} back={currentUrl} />
+                    {publishes && (
+                      <PublishToggle
+                        feature={feature}
+                        busy={busy}
+                        onToggle={() => void act(() => api.updateFeature(feature.id, { isPublic: !feature.isPublic }))}
+                      />
+                    )}
                   </li>
                 ))}
               </ul>
