@@ -1,10 +1,13 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter, Route, Routes } from "react-router";
-import type { SharedIssue } from "@tellfix/shared";
+import type { SharedComment, SharedIssue } from "@tellfix/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const getSharedIssueMock = vi.fn<(token: string) => Promise<SharedIssue>>();
+const getSharedCommentsMock = vi.fn<(token: string) => Promise<SharedComment[]>>();
+const createSharedCommentMock =
+  vi.fn<(token: string, input: { guestName: string; guestEmail?: string; body: string }) => Promise<SharedComment>>();
 let capturedReplayCredentials: RequestCredentials | undefined;
 
 vi.mock("@tellfix/replay", () => ({
@@ -17,6 +20,9 @@ vi.mock("@tellfix/replay", () => ({
 vi.mock("../lib/api", () => ({
   api: {
     getSharedIssue: (token: string) => getSharedIssueMock(token),
+    getSharedComments: (token: string) => getSharedCommentsMock(token),
+    createSharedComment: (token: string, input: { guestName: string; guestEmail?: string; body: string }) =>
+      createSharedCommentMock(token, input),
   },
   fileText: vi.fn(),
 }));
@@ -30,6 +36,8 @@ const roots: Root[] = [];
 
 beforeEach(() => {
   getSharedIssueMock.mockReset();
+  getSharedCommentsMock.mockReset();
+  createSharedCommentMock.mockReset();
   capturedReplayCredentials = undefined;
 });
 
@@ -68,6 +76,7 @@ describe("SharedReport", () => {
       status: "open",
       priority: "high",
       kind: "bug",
+      allowGuestComments: false,
       text: "Checkout button freezes after applying promo code",
       session: { key: "session", url: "http://localhost:8787/api/shared/tfs_valid/files/session" },
       screenshot: { key: "screenshot", url: "http://localhost:8787/api/shared/tfs_valid/files/screenshot" },
@@ -102,6 +111,90 @@ describe("SharedReport", () => {
     expect(host.textContent).toContain("Cannot read properties of undefined");
     expect(host.textContent).not.toContain("Reported by");
     expect(capturedReplayCredentials).toBe("omit");
+    expect(getSharedCommentsMock).not.toHaveBeenCalled();
+    expect(host.querySelector('section[aria-label="Comments"]')).toBeNull();
+  });
+
+  it("renders public comments and submits guest replies when allowGuestComments is enabled", async () => {
+    getSharedIssueMock.mockResolvedValue({
+      id: "iss_comments",
+      projectName: "Acme Web",
+      createdAt: "2026-12-15T10:42:00Z",
+      status: "open",
+      priority: "high",
+      kind: "bug",
+      allowGuestComments: true,
+      text: "Checkout button freezes",
+      metadata: {
+        url: "https://app.acme.com/checkout",
+        title: "Checkout",
+        viewport: { width: 1440, height: 900 },
+        devicePixelRatio: 2,
+        userAgent: "Mozilla/5.0",
+        language: "en-US",
+        timezone: "UTC",
+        consoleErrors: [],
+      },
+    });
+    getSharedCommentsMock.mockResolvedValue([
+      {
+        id: "c_team",
+        body: "Thanks for reporting — can you share which browser you used?",
+        authorName: "Alex Rivera",
+        authorKind: "team",
+        createdAt: "2026-12-15T11:00:00Z",
+        updatedAt: "2026-12-15T11:00:00Z",
+      },
+    ]);
+    createSharedCommentMock.mockResolvedValue({
+      id: "c_guest_new",
+      body: "Safari 18 on macOS",
+      authorName: "Pat",
+      authorKind: "guest",
+      createdAt: "2026-12-15T11:05:00Z",
+      updatedAt: "2026-12-15T11:05:00Z",
+    });
+
+    const host = renderAt("/share/tfs_guest_on");
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(getSharedCommentsMock).toHaveBeenCalledWith("tfs_guest_on");
+    const section = host.querySelector('section[aria-label="Comments"]')!;
+    expect(section).not.toBeNull();
+    expect(section.textContent).toContain("Alex Rivera");
+    expect(section.textContent).toContain("Team");
+    expect(section.textContent).toContain("Thanks for reporting");
+
+    const nameInput = section.querySelector<HTMLInputElement>('input[id="guest-comment-name"]')!;
+    const emailInput = section.querySelector<HTMLInputElement>('input[id="guest-comment-email"]')!;
+    const bodyInput = section.querySelector<HTMLTextAreaElement>('textarea[id="guest-comment-body"]')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(nameInput, "Pat");
+      nameInput.dispatchEvent(new Event("input", { bubbles: true }));
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(emailInput, "pat@acme.test");
+      emailInput.dispatchEvent(new Event("input", { bubbles: true }));
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(
+        bodyInput,
+        "Safari 18 on macOS",
+      );
+      bodyInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    await act(async () => {
+      section.querySelector<HTMLButtonElement>('button[type="submit"]')?.click();
+    });
+
+    expect(createSharedCommentMock).toHaveBeenCalledWith("tfs_guest_on", {
+      guestName: "Pat",
+      guestEmail: "pat@acme.test",
+      body: "Safari 18 on macOS",
+    });
+    expect(section.textContent).toContain("Safari 18 on macOS");
+    expect(section.textContent).toContain("Guest");
+    expect(bodyInput.value).toBe("");
   });
 
   it("shows an unavailable state when the share link is invalid, expired, or revoked", async () => {
@@ -143,6 +236,7 @@ async function renderSharedUrl(token: string, url: string, metadata: Partial<Sha
     status: "open",
     priority: "medium",
     kind: "bug",
+    allowGuestComments: false,
     text: "Something broke",
     metadata: {
       url,
