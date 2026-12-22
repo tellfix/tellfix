@@ -6,10 +6,9 @@ import { createApp } from "../src/create-app.ts";
 import type { EmailMessage } from "../src/email/types.ts";
 import { fromEnv } from "../src/from-env.ts";
 import { deliverIssue } from "../src/integrations/dispatch.ts";
-import { pushStatus } from "../src/integrations/status-sync.ts";
+import { pushStatusEverywhere } from "../src/integrations/syncs.ts";
 import { openToken } from "../src/integrations/tokens.ts";
 import { openWebhookSecret } from "../src/integrations/zendesk.ts";
-import { zendeskSync } from "../src/integrations/zendesk-sync.ts";
 import { verify } from "../src/lib/signed.ts";
 import { getStore } from "../src/store/index.ts";
 import { testEnv } from "./env.ts";
@@ -489,8 +488,8 @@ function triage(issueId: string, cookie: string, body: unknown) {
   });
 }
 
-const pushToZendesk = (before: IssueStatus, issue: Parameters<typeof pushStatus>[3]) =>
-  pushStatus(testDeps, zendeskSync, before, issue);
+const pushToZendesk = (before: IssueStatus, issue: Parameters<typeof pushStatusEverywhere>[2]) =>
+  pushStatusEverywhere(testDeps, before, issue);
 
 describe("Tellfix to Zendesk", () => {
   it("solves the ticket when the report is resolved (assigning it), and opens it when the report is reopened", async () => {

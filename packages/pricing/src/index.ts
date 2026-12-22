@@ -10,7 +10,7 @@
 // as long as the subscription stays active, and `business` was never sold
 // publicly but the backend once took it.
 
-import type { BillingPeriod, IntegrationProvider, PlanId, StatusSyncProvider } from "@tellfix/shared";
+import type { Project, BillingPeriod, IntegrationProvider, PlanId, StatusSyncProvider } from "@tellfix/shared";
 
 export type { BillingPeriod, PlanId };
 
@@ -75,7 +75,7 @@ function integrationNames(syncing: boolean): string[] {
 export type TierId = "starter" | "team" | "agency";
 
 /** How the widget is branded on a plan. */
-export type Branding = "powered-by" | "removable" | "white-label";
+export type Branding = NonNullable<Project["widgetBranding"]>;
 
 export interface Plan {
   id: PlanId;
@@ -94,8 +94,8 @@ export interface Plan {
   /** Projects (apps or sites) included; null is unlimited. Going over is a
    *  nudge to upgrade, never a block. */
   projectLimit: number | null;
-  /** Months of report history the plan promises at least. */
-  historyMonths: number;
+  /** Months of report history, or null for unrestricted legacy history. */
+  historyMonths: number | null;
   branding: Branding;
   support: string;
   /** What the plan's card lists, after its numbers. */
@@ -154,8 +154,7 @@ export const TEAM: Plan = {
   branding: "removable",
   support: "Priority email support",
   features: EVERY_PLAN_INCLUDES,
-  // Removing "Powered by Tellfix" from the widget is not built yet.
-  comingSoon: ['Remove "Powered by Tellfix"'],
+  comingSoon: [],
   onSale: true,
   public: true,
   featured: true,
@@ -174,11 +173,9 @@ export const AGENCY: Plan = {
   branding: "white-label",
   support: "Priority support & an onboarding call",
   features: EVERY_PLAN_INCLUDES,
-  // White-label is not built yet, so the tier is sold from the dashboard but
-  // kept off the public pages until it is.
-  comingSoon: ["White-label widget"],
+  comingSoon: [],
   onSale: true,
-  public: false,
+  public: true,
   featured: false,
 };
 
@@ -194,7 +191,7 @@ export const FOUNDING: Plan = {
   // carry no `tellfix.report` meter.
   overageCentsPerReport: null,
   projectLimit: null,
-  historyMonths: 12,
+  historyMonths: null,
   branding: "powered-by",
   support: "Email support",
   features: EVERY_PLAN_INCLUDES,
@@ -281,7 +278,7 @@ export function projectsLabel(plan: Plan): string {
 
 /** "12 months of history". */
 export function historyLabel(plan: Plan): string {
-  return `${plan.historyMonths} months of history`;
+  return plan.historyMonths === null ? "All stored history" : `${plan.historyMonths} months of history`;
 }
 
 /** A plan whose reports past the allowance are billed. */
@@ -300,9 +297,18 @@ export function reportsLabel(plan: Plan): string {
   return hasOverage(plan) ? `${included}, then ${formatUsd(plan.overageCentsPerReport)} each` : included;
 }
 
+export function brandingLabel(plan: Plan): string {
+  const branding: Record<Branding, string> = {
+    "powered-by": "“Powered by Tellfix” on the widget",
+    removable: "Remove “Powered by Tellfix”",
+    "white-label": "Custom widget branding",
+  };
+  return branding[plan.branding];
+}
+
 /** The plan's own lines, before what every plan includes. */
 export function planHighlights(plan: Plan): string[] {
-  return [projectsLabel(plan), reportsLabel(plan), historyLabel(plan), plan.support];
+  return [projectsLabel(plan), reportsLabel(plan), historyLabel(plan), brandingLabel(plan), plan.support];
 }
 
 /** Whether `projects` is past the plan's cap: a nudge, never a block. */

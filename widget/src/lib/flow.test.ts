@@ -148,4 +148,19 @@ describe("reduceFlow", () => {
     expect(reduceFlow(reEditing, { type: "cancelMark" }).step.name).toBe("composing");
     expect(reduceFlow(reEditing, { type: "marked" }).step.name).toBe("composing");
   });
+
+  it("attaches a retroactive replay through attaching onto composing, and handles errors and stale runs", () => {
+    const attaching = run([{ type: "attachReplay" }]);
+    expect(attaching).toMatchObject({ step: { name: "attaching" }, kind: "bug" });
+    expect(canStart(attaching)).toBe(false);
+
+    const composing = reduceFlow(attaching, { type: "attached", run: 0 });
+    expect(composing.step.name).toBe("composing");
+
+    const failed = reduceFlow(attaching, { type: "failed", run: 0, message: "Replay too large", retry: false });
+    expect(failed.step).toEqual({ name: "error", message: "Replay too large", retry: false });
+
+    const reopened = run([{ type: "reset" }, { type: "open" }], attaching);
+    expect(reduceFlow(reopened, { type: "attached", run: 0 })).toBe(reopened);
+  });
 });

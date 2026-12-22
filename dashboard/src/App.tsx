@@ -34,9 +34,11 @@ const pages = {
   Feature: () => import("./pages/Feature"),
   Features: () => import("./pages/Features"),
   Home: () => import("./pages/Home"),
+  Install: () => import("./pages/Install"),
   Invite: () => import("./pages/Invite"),
   LegacyIssue: () => import("./pages/LegacyIssue"),
   Login: () => import("./pages/Login"),
+  PublicPortal: () => import("./pages/PublicPortal"),
   Report: () => import("./pages/Report"),
   Reports: () => import("./pages/Reports"),
   Settings: () => import("./pages/Settings"),
@@ -80,6 +82,42 @@ export const appRoutes: RouteObject[] = [
           },
         ],
       },
+      {
+        path: "/install",
+        handle: title("Install Tellfix"),
+        HydrateFallback: PageLoading,
+        lazy: () => pages.Install().then((m) => ({ Component: m.Install })),
+      },
+      {
+        path: "/install/ios",
+        handle: title("Install Tellfix for iOS"),
+        HydrateFallback: PageLoading,
+        lazy: () => pages.Install().then((m) => ({ Component: m.InstallIOS })),
+      },
+      {
+        path: "/install/android",
+        handle: title("Install Tellfix for Android"),
+        HydrateFallback: PageLoading,
+        lazy: () => pages.Install().then((m) => ({ Component: m.InstallAndroid })),
+      },
+      {
+        path: "/install/react-native",
+        handle: title("Install Tellfix for React Native"),
+        HydrateFallback: PageLoading,
+        lazy: () => pages.Install().then((m) => ({ Component: m.InstallReactNative })),
+      },
+      {
+        path: "/install/expo",
+        handle: title("Install Tellfix for Expo"),
+        HydrateFallback: PageLoading,
+        lazy: () => pages.Install().then((m) => ({ Component: m.InstallExpo })),
+      },
+      {
+        path: "/install/flutter",
+        handle: title("Install Tellfix for Flutter"),
+        HydrateFallback: PageLoading,
+        lazy: () => pages.Install().then((m) => ({ Component: m.InstallFlutter })),
+      },
       // A guest's view of one shared report: no session, so outside ProtectedRoute.
       {
         path: "/share/:token",
@@ -87,6 +125,14 @@ export const appRoutes: RouteObject[] = [
         errorElement: <RouteErrorFallback />,
         HydrateFallback: PageLoading,
         lazy: () => pages.SharedReport().then((m) => ({ Component: m.SharedReport })),
+      },
+      // Public voting portal and roadmap for a project: no session, so outside ProtectedRoute.
+      {
+        path: "/p/:slug/features",
+        handle: title("Roadmap"),
+        errorElement: <RouteErrorFallback />,
+        HydrateFallback: PageLoading,
+        lazy: () => pages.PublicPortal().then((m) => ({ Component: m.PublicPortal })),
       },
       {
         element: <ProtectedRoute />,
@@ -125,6 +171,11 @@ export const appRoutes: RouteObject[] = [
                 path: "/invite/:inviteId",
                 handle: title("Team invite"),
                 lazy: () => pages.Invite().then((m) => ({ Component: m.Invite })),
+              },
+              {
+                path: "/join/:token",
+                handle: title("Join team"),
+                lazy: () => pages.Invite().then((m) => ({ Component: m.JoinTeam })),
               },
               {
                 path: "/teams/:teamId",

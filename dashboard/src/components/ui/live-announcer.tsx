@@ -41,7 +41,7 @@ export function LiveAnnouncerProvider({ children }: { children: ReactNode }) {
   const value = useMemo<LiveAnnouncerContextValue>(() => ({ announce }), [announce]);
 
   return (
-    <LiveAnnouncerContext.Provider value={value}>
+    <LiveAnnouncerContext value={value}>
       {children}
       <div role="status" aria-live="polite" aria-atomic="true" data-live-announcer="polite" className="sr-only">
         {formatAnnouncement(polite)}
@@ -49,6 +49,6 @@ export function LiveAnnouncerProvider({ children }: { children: ReactNode }) {
       <div role="alert" aria-live="assertive" aria-atomic="true" data-live-announcer="assertive" className="sr-only">
         {formatAnnouncement(assertive)}
       </div>
-    </LiveAnnouncerContext.Provider>
+    </LiveAnnouncerContext>
   );
 }

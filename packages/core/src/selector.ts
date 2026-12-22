@@ -1,5 +1,30 @@
 import type { ComponentInfo } from "@tellfix/shared";
 
+/** Tellfix's own UI, and the host's buttons that open it. */
+const OWN_UI = "[data-tellfix],[data-tellfix-host],[data-tellfix-root],[data-tellfix-highlight]";
+
+/** Whether `el` is in Tellfix's own UI. The widget renders in a shadow root,
+ *  which `closest()` doesn't leave, so the walk goes on from each root's
+ *  host. */
+export function ownUi(el: Element): boolean {
+  return closestAcross(el, OWN_UI) !== null;
+}
+
+/** The element whose shadow root `el` is in, if it is in one. */
+export function shadowHost(el: Element): Element | null {
+  const root = el.getRootNode();
+  return typeof ShadowRoot !== "undefined" && root instanceof ShadowRoot ? root.host : null;
+}
+
+/** `el.closest(selector)`, going on from each shadow root's host. */
+export function closestAcross(el: Element, selector: string): Element | null {
+  for (let node: Element | null = el; node; node = shadowHost(node)) {
+    const found = node.closest(selector);
+    if (found) return found;
+  }
+  return null;
+}
+
 /** The host-page element under a viewport point. `exclude` (the UI's own host
  *  element) and everything in it are skipped, so the answer is never the
  *  widget itself. The widget pins its host's `visibility` against the page's
