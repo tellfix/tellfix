@@ -115,6 +115,44 @@ describe("Teamwork availability", () => {
   });
 });
 
+describe("Teamwork while the app is in review", () => {
+  it("lets only the review team see, start and finish a connection", async () => {
+    const tw = fakeTeamwork();
+    const review = await setup();
+    const other = await setup();
+    const options = fromEnv();
+    const restricted = createApp({
+      ...options,
+      integrations: {
+        ...options.integrations,
+        teamwork: { ...settings(), reviewTeamId: review.project.teamId },
+      },
+    });
+    for (const { project, cookie, headers } of [other, review]) {
+      const allowed = project.teamId === review.project.teamId;
+      const res = await restricted.request(`/api/integrations?teamId=${project.teamId}`, { headers: { cookie } });
+      expect(((await res.json()) as { teamwork: unknown }).teamwork).toEqual({ available: allowed });
+      const install = await restricted.request("/api/integrations/teamwork/install", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ projectId: project.id }),
+      });
+      expect(install.status).toBe(allowed ? 200 : 503);
+      // A state signed before the restriction must respect it too.
+      const state = await stateFor(cookie, project.id);
+      const result = await restricted.request(
+        `/api/integrations/teamwork/callback?${new URLSearchParams({ code: "good-code", state })}`,
+        { headers: { cookie } },
+      );
+      expect(result.headers.get("location")).toBe(
+        `${DASHBOARD}/projects/${project.id}/settings?teamwork=${allowed ? "connected" : "error"}`,
+      );
+      expect(await stored.connections(project.teamId)).toHaveLength(allowed ? 1 : 0);
+      if (!allowed) expect(tw.calls).toHaveLength(0);
+    }
+  });
+});
+
 describe("connecting Teamwork", () => {
   it("sends people to Teamwork's launchpad sign-in with a signed state, for admins only", async () => {
     const { me, project, cookie } = await setup();
