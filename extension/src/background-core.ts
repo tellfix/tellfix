@@ -46,8 +46,7 @@ interface OpenedTab {
 export interface BackgroundDeps {
   ext: ExtensionApi;
   api: Api;
-  /** "Tellfix for Chrome" or "Tellfix for Firefox": the token's name in the
-   *  dashboard's list. */
+  /** The token's name in the dashboard, e.g. "Tellfix for Safari". */
   clientName: string;
   /** The Tellfix dashboard, for zero-project onboarding, until a sign-in
    *  says where it is (a self-hosted API and dashboard can differ). */
@@ -347,6 +346,15 @@ export function createBackground({
   ): Promise<{ dataUrl: string }> {
     const { tab } = await openedOn(sender, key);
     if (!tab.active) throw new Error("Switch back to the tab to take its screenshot.");
+    // A rejected source tells the widget to render the viewport from the DOM.
+    if (!ext.tabs.captureVisibleTab) throw new Error("Tab screenshots are unavailable in this browser.");
+    // The browser photographs whichever tab is on screen, so check that it is
+    // still this one, before the picture and again after it.
+    const onScreen = async () => {
+      const currentTab = await ext.tabs.get(tab.id);
+      if (!currentTab.active || currentTab.windowId !== tab.windowId)
+        throw new Error("Switch back to the tab to take its screenshot.");
+    };
     const at = now();
     const captureId = options?.captureId;
     const tileIndex = options?.tileIndex;
@@ -371,12 +379,18 @@ export function createBackground({
         fullPageCaptures.set(tab.id, { captureId, tiles: 1, startedAt: at });
       }
     }
+    await onScreen();
+    let dataUrl: string;
     try {
-      return { dataUrl: await ext.tabs.captureVisibleTab(tab.windowId, { format: "png" }) };
+      dataUrl = await ext.tabs.captureVisibleTab(tab.windowId, { format: "png" });
     } catch {
+      // Too many captures in a second, or Safari said no. Try once more.
       await sleep(CAPTURE_RETRY_MS);
-      return { dataUrl: await ext.tabs.captureVisibleTab(tab.windowId, { format: "png" }) };
+      await onScreen();
+      dataUrl = await ext.tabs.captureVisibleTab(tab.windowId, { format: "png" });
     }
+    await onScreen();
+    return { dataUrl };
   }
 
   async function report(sender: MessageSender, key: string, wire: WireReport): Promise<{ id: string }> {
@@ -466,7 +480,11 @@ export function reportForm(projectKey: string, wire: WireReport): FormData {
     const session = dataUrlToBlob(wire.session);
     form.append("session", session, session.type.includes("gzip") ? "session.json.gz" : "session.json");
   }
-  if (wire.audio) form.append("audio", dataUrlToBlob(wire.audio), "voice.webm");
+  if (wire.audio) {
+    const audio = dataUrlToBlob(wire.audio);
+    // Safari's MediaRecorder can produce MP4 instead of WebM.
+    form.append("audio", audio, audio.type === "audio/mp4" ? "voice.m4a" : "voice.webm");
+  }
   return form;
 }
 

@@ -22,6 +22,6 @@ if (retentionEnabled(retentionFromEnv())) {
   runDaily("retention", () => runRetention(deps.store, deps.storage, retentionFromEnv()));
 }
 
-// Integration upkeep no request starts (refreshing Jira's webhooks), once a
-// day. It never throws, and a second instance running it is no harm.
+// Daily integration upkeep (src/jobs.ts) refreshes Jira webhooks and
+// checks for missed Teamwork events.
 runDaily("jobs", dailyJobs);

@@ -111,6 +111,27 @@ afterEach(() => {
 });
 
 describe("TellfixWidget", () => {
+  it.each([undefined, "", "<Acme>"])("uses the server's widget footer %s", async (widgetBrand) => {
+    const branded: Transport = { ...transport, access: async () => ({ show: true, review: "none", widgetBrand }) };
+    await act(async () => {
+      root.render(
+        <TellfixProvider transport={branded}>
+          <HostControls />
+          <TellfixWidget trigger="manual" />
+        </TellfixProvider>,
+      );
+    });
+    act(() => hostClick("Report a problem"));
+    await uiReady();
+    expect(findButton("Screenshot")).toBeDefined();
+    const link = shadow()?.querySelector('a[href*="tellfix.app"]');
+    if (widgetBrand === undefined) expect(link?.textContent).toBe("Powered by Tellfix");
+    else {
+      expect(link).toBeNull();
+      expect(shadow()?.textContent?.includes("<Acme>")).toBe(widgetBrand !== "");
+    }
+  });
+
   it("says once that a report this browser sent was fixed, even with no launcher of its own", async () => {
     const dismiss = vi.fn();
     const fixedTransport: Transport = {
@@ -1089,6 +1110,40 @@ describe("TellfixWidget flow", () => {
     // the same element, changing its words in place
     expect(panel()).toBe(sending);
     expect(sending?.textContent).toContain("Thanks! Your idea was sent.");
+  });
+
+  it("stops an upload waiting for Retry-After when the host closes the widget", async () => {
+    const { send } = tellfixTransport({ endpoint: "http://x/ingest", projectKey: "pk_x" });
+    act(() => {
+      root.render(
+        <TellfixProvider transport={{ send }}>
+          <HostControls />
+          <HostStart modes={["feature"]} label="Idea" />
+          <TellfixWidget trigger="manual" />
+        </TellfixProvider>,
+      );
+    });
+    act(() => hostClick("Idea"));
+    await uiReady();
+    act(() => typeInto(shadow()!.querySelector("textarea")!, "Dark mode"));
+    vi.useFakeTimers();
+    try {
+      const upload = vi.fn(async () => new Response("busy", { status: 503, headers: { "Retry-After": "2" } }));
+      vi.stubGlobal("fetch", upload);
+      await act(async () => findButton("Send idea")?.click());
+      expect(upload).toHaveBeenCalledTimes(1);
+      expect(shadow()?.textContent).toContain("Sending");
+
+      act(() => hostClick("Never mind"));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5000);
+      });
+      expect(upload).toHaveBeenCalledTimes(1);
+      expect(hostSees()).toBe("closed");
+      expect(buttons()).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("stays closed when a send the host closed over finishes late", async () => {

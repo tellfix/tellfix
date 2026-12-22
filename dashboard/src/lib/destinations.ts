@@ -108,18 +108,6 @@ export function isProviderAvailable(provider: IntegrationProvider, state: Integr
   }
 }
 
-/** Quiet footer copy listing how many providers are unavailable on this deployment. */
-export function unavailableProvidersNotice(count: number, hasOther: boolean): string {
-  const noun = hasOther
-    ? count === 1
-      ? "other provider is"
-      : "other providers are"
-    : count === 1
-      ? "provider is"
-      : "providers are";
-  return `${count} ${noun} not set up on this deployment.`;
-}
-
 export type DestinationSummaryStatus = "Sending" | "Paused" | "Not configured";
 
 export interface DestinationSummary {
