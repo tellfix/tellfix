@@ -173,4 +173,80 @@ describe("widget.js's own launcher", () => {
     handle?.show();
     expect(button()).toBeNull();
   });
+
+  it("sets aria-busy immediately and delays the Opening... popover by 150ms without flickering on repeat calls", () => {
+    vi.useFakeTimers();
+    try {
+      launch();
+      handle?.setStatus({ kind: "loading" });
+      expect(button().getAttribute("aria-busy")).toBe("true");
+      expect(container.querySelector("[data-tellfix-status]")).toBeNull();
+
+      vi.advanceTimersByTime(149);
+      expect(container.querySelector("[data-tellfix-status]")).toBeNull();
+
+      // Repeat loading call while pending keeps the same timer without restarting.
+      handle?.setStatus({ kind: "loading" });
+      vi.advanceTimersByTime(1);
+
+      const popover = container.querySelector<HTMLElement>('[data-tellfix-status="loading"]');
+      expect(popover).not.toBeNull();
+      expect(popover?.dataset.position).toBe("bottom-right");
+      expect(popover?.dataset.aboveLauncher).toBe("true");
+      const status = popover?.querySelector("p");
+      expect(status?.getAttribute("role")).toBe("status");
+      expect(status?.getAttribute("aria-live")).toBe("polite");
+      expect(status?.textContent).toBe("Opening...");
+
+      // Repeat loading call while visible keeps the exact same DOM node.
+      handle?.setStatus({ kind: "loading" });
+      expect(container.querySelector('[data-tellfix-status="loading"]')).toBe(popover);
+
+      // Moving the launcher moves the popover to the same corner.
+      button().dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true }));
+      expect(popover?.dataset.position).toBe("top-right");
+
+      // Returning to idle clears aria-busy and removes the popover.
+      handle?.setStatus({ kind: "idle" });
+      expect(button().hasAttribute("aria-busy")).toBe(false);
+      expect(container.querySelector("[data-tellfix-status]")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("cancels pending loading timer on error and renders alert with Try again and Dismiss actions", () => {
+    vi.useFakeTimers();
+    try {
+      launch();
+      handle?.setStatus({ kind: "loading" });
+      vi.advanceTimersByTime(50);
+
+      const onRetry = vi.fn();
+      const onDismiss = vi.fn();
+      handle?.setStatus({ kind: "error", onRetry, onDismiss });
+
+      expect(button().hasAttribute("aria-busy")).toBe(false);
+      const popover = container.querySelector<HTMLElement>('[data-tellfix-status="error"]');
+      expect(popover).not.toBeNull();
+      const alert = popover?.querySelector('[role="alert"]');
+      expect(alert?.getAttribute("aria-live")).toBe("assertive");
+      expect(alert?.textContent).toBe("Couldn't load feedback widget.");
+
+      // Advancing past 150ms must not overwrite the error popover with Opening...
+      vi.advanceTimersByTime(200);
+      expect(container.querySelector('[data-tellfix-status="error"]')).toBe(popover);
+
+      popover?.querySelector<HTMLButtonElement>('[data-tellfix-action="retry"]')?.click();
+      expect(onRetry).toHaveBeenCalledTimes(1);
+
+      popover?.querySelector<HTMLButtonElement>('[data-tellfix-action="dismiss"]')?.click();
+      expect(onDismiss).toHaveBeenCalledTimes(1);
+
+      handle?.destroy();
+      expect(container.querySelector("[data-tellfix-status]")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
