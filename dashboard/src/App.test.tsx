@@ -153,6 +153,7 @@ describe("lazy page routes", () => {
       "/billing",
       "/billing/return",
       "/invite/:inviteId",
+      "/join/:token",
       "/teams/:teamId",
       "/cli",
       "/connect",

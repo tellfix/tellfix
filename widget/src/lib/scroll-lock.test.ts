@@ -52,6 +52,30 @@ describe("lockScroll", () => {
     Object.assign(window, { scrollY: 0 });
   });
 
+  it("leaves the wheel to a scroller of our own, but nothing else", () => {
+    const scroller = document.body.appendChild(document.createElement("div"));
+    unlock = lockScroll(window, { except: () => scroller });
+    const wheel = (target: Element) => {
+      const e = new WheelEvent("wheel", { cancelable: true, bubbles: true });
+      target.dispatchEvent(e);
+      return e.defaultPrevented;
+    };
+    expect(wheel(scroller)).toBe(false);
+    expect(wheel(document.body)).toBe(true);
+    scroller.remove();
+  });
+
+  it("lets our own code scroll the page when it does not hold it", () => {
+    const scrollTo = vi.fn();
+    Object.assign(window, { scrollTo, scrollY: 0 });
+    unlock = lockScroll(window, { hold: false });
+    Object.assign(window, { scrollY: 300 });
+    expect(fire(new WheelEvent("wheel", { cancelable: true }))).toBe(true);
+    fire(new Event("scroll"));
+    expect(scrollTo).not.toHaveBeenCalled();
+    Object.assign(window, { scrollY: 0 });
+  });
+
   it("lets the page scroll again once unlocked", () => {
     lockScroll()();
     expect(fire(new WheelEvent("wheel", { cancelable: true }))).toBe(false);
