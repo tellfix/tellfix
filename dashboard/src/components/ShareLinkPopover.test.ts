@@ -1,7 +1,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { CreatedIssueShare, IssueShare, IssueShareState } from "@tellfix/shared";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const getIssueShareMock = vi.fn<(id: string) => Promise<IssueShareState>>();
 const createIssueShareMock =
@@ -37,6 +37,10 @@ import { ShareLinkPopover } from "./ShareLinkPopover";
 const roots: Root[] = [];
 const writeTextMock = vi.fn<(text: string) => Promise<void>>();
 
+beforeAll(() => {
+  Element.prototype.scrollIntoView = () => {};
+});
+
 beforeEach(() => {
   getIssueShareMock.mockReset();
   createIssueShareMock.mockReset();
@@ -64,6 +68,10 @@ function render(issueId: string) {
     root.render(createElement(ShareLinkPopover, { issueId }));
   });
   return host;
+}
+
+function getDialog(): HTMLElement | null {
+  return document.body.querySelector<HTMLElement>('[role="dialog"][aria-label="Guest share link"]');
 }
 
 describe("ShareLinkPopover", () => {
@@ -94,15 +102,22 @@ describe("ShareLinkPopover", () => {
     const host = render("iss_1");
 
     // Click 1: open Share popover
-    const shareBtn = host.querySelector("button")!;
+    const shareBtn = host.querySelector("button");
+    if (!shareBtn) throw new Error("Share button not found");
+    expect(shareBtn.getAttribute("aria-haspopup")).toBe("dialog");
+    expect(shareBtn.getAttribute("aria-expanded")).toBe("false");
     await act(async () => {
       shareBtn.click();
     });
+    expect(shareBtn.getAttribute("aria-expanded")).toBe("true");
     expect(getIssueShareMock).toHaveBeenCalledWith("iss_1");
-    expect(host.textContent).toContain("Guest share link");
+    expect(getDialog()?.textContent).toContain("Guest share link");
 
     // Click 2: Create link (creates and copies automatically)
-    const createBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.includes("Create link"))!;
+    const createBtn = Array.from(document.body.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Create link"),
+    );
+    if (!createBtn) throw new Error("Create link button not found");
     await act(async () => {
       createBtn.click();
     });
@@ -110,17 +125,18 @@ describe("ShareLinkPopover", () => {
     expect(writeTextMock).toHaveBeenCalledWith("https://app.tellfix.dev/share/tfs_abc123");
     expect(cachedShareUrl("iss_1")).toBe("https://app.tellfix.dev/share/tfs_abc123");
 
-    const urlInput = host.querySelector<HTMLInputElement>('input[aria-label="Guest share link URL"]');
+    const urlInput = document.body.querySelector<HTMLInputElement>('input[aria-label="Guest share link URL"]');
     expect(urlInput?.value).toBe("https://app.tellfix.dev/share/tfs_abc123");
 
     // Preview link opens the guest share page in a new tab without leaking referrer
-    const previewLink = Array.from(host.querySelectorAll("a")).find((a) => a.textContent?.includes("Preview"));
+    const previewLink = Array.from(document.body.querySelectorAll("a")).find((a) => a.textContent?.includes("Preview"));
     expect(previewLink?.getAttribute("href")).toBe("https://app.tellfix.dev/share/tfs_abc123");
     expect(previewLink?.getAttribute("target")).toBe("_blank");
     expect(previewLink?.getAttribute("rel")).toBe("noopener noreferrer");
 
     // Toggle Include reporter details
-    const toggle = host.querySelector<HTMLButtonElement>('button[role="switch"]')!;
+    const toggle = document.body.querySelector<HTMLButtonElement>('button[role="switch"]');
+    if (!toggle) throw new Error("Include reporter toggle not found");
     expect(toggle.getAttribute("aria-checked")).toBe("false");
     await act(async () => {
       toggle.click();
@@ -129,14 +145,17 @@ describe("ShareLinkPopover", () => {
     expect(toggle.getAttribute("aria-checked")).toBe("true");
 
     // Revoke link
-    const revokeBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.includes("Revoke link"))!;
+    const revokeBtn = Array.from(document.body.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Revoke link"),
+    );
+    if (!revokeBtn) throw new Error("Revoke link button not found");
     await act(async () => {
       revokeBtn.click();
     });
     expect(revokeIssueShareMock).toHaveBeenCalledWith("iss_1");
     expect(cachedShareUrl("iss_1")).toBeNull();
-    expect(host.querySelector('input[aria-label="Guest share link URL"]')).toBeNull();
-    expect(host.textContent).toContain("Create link");
+    expect(document.body.querySelector('input[aria-label="Guest share link URL"]')).toBeNull();
+    expect(getDialog()?.textContent).toContain("Create link");
   });
 
   it("hides the old URL if a teammate has replaced the link", async () => {
@@ -144,11 +163,13 @@ describe("ShareLinkPopover", () => {
     rememberShare(share.issueId, { ...share, token: "tfs_old", url: "https://example.test/share/tfs_old" });
     getIssueShareMock.mockResolvedValue({ share: { ...share, id: "new" } });
     const host = render(share.issueId);
-    await act(async () => host.querySelector("button")!.click());
-    expect(host.querySelector('input[aria-label="Guest share link URL"]')).toBeNull();
-    expect(host.querySelector("a")).toBeNull();
+    const shareBtn = host.querySelector("button");
+    if (!shareBtn) throw new Error("Share button not found");
+    await act(async () => shareBtn.click());
+    expect(document.body.querySelector('input[aria-label="Guest share link URL"]')).toBeNull();
+    expect(document.body.querySelector("a")).toBeNull();
     expect(cachedShareUrl(share.issueId)).toBeNull();
-    expect(host.textContent).toContain("New link");
+    expect(getDialog()?.textContent).toContain("New link");
   });
 
   it("reloads the link's state each time it opens, so a link revoked elsewhere shows as gone", async () => {
@@ -158,11 +179,12 @@ describe("ShareLinkPopover", () => {
     getIssueShareMock.mockResolvedValueOnce({ share: null });
 
     const host = render("iss_2");
-    const shareBtn = host.querySelector("button")!;
+    const shareBtn = host.querySelector("button");
+    if (!shareBtn) throw new Error("Share button not found");
     await act(async () => {
       shareBtn.click();
     });
-    expect(host.textContent).toContain("Revoke link");
+    expect(getDialog()?.textContent).toContain("Revoke link");
 
     // Close, then a teammate revokes it; opening again asks the server.
     await act(async () => {
@@ -172,7 +194,101 @@ describe("ShareLinkPopover", () => {
       shareBtn.click();
     });
     expect(getIssueShareMock).toHaveBeenCalledTimes(2);
-    expect(host.textContent).toContain("Create link");
-    expect(host.textContent).not.toContain("Revoke link");
+    expect(getDialog()?.textContent).toContain("Create link");
+    expect(getDialog()?.textContent).not.toContain("Revoke link");
+  });
+
+  it("returns focus to the Share button when dismissed with Escape", async () => {
+    getIssueShareMock.mockResolvedValue({ share: null });
+    const host = render("iss_esc");
+    const shareBtn = host.querySelector("button");
+    if (!shareBtn) throw new Error("Share button not found");
+
+    await act(async () => {
+      shareBtn.click();
+    });
+    expect(getDialog()).not.toBeNull();
+
+    const toggle = document.body.querySelector<HTMLButtonElement>('button[role="switch"]');
+    if (!toggle) throw new Error("Include reporter toggle not found");
+    act(() => {
+      toggle.focus();
+    });
+    expect(document.activeElement).toBe(toggle);
+
+    await act(async () => {
+      toggle.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(getDialog()).toBeNull();
+    expect(shareBtn.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(shareBtn);
+  });
+
+  it("closes only the nested Link expires Select on Escape and keeps ShareLinkPopover open", async () => {
+    getIssueShareMock.mockResolvedValue({ share: null });
+    const host = render("iss_nested_select");
+    const shareBtn = host.querySelector("button");
+    if (!shareBtn) throw new Error("Share button not found");
+
+    await act(async () => {
+      shareBtn.click();
+    });
+    expect(getDialog()).not.toBeNull();
+
+    const selectTrigger = document.body.querySelector<HTMLButtonElement>(
+      'button[role="combobox"][aria-label="Link expires"]',
+    );
+    if (!selectTrigger) throw new Error("Link expires Select trigger not found");
+
+    await act(async () => {
+      selectTrigger.focus();
+      selectTrigger.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+    expect(document.body.querySelector('[role="listbox"]')).not.toBeNull();
+
+    // First Escape closes only the Select listbox and returns focus to the Select trigger
+    await act(async () => {
+      document.activeElement?.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      );
+    });
+    expect(document.body.querySelector('[role="listbox"]')).toBeNull();
+    expect(getDialog()).not.toBeNull();
+    expect(document.activeElement).toBe(selectTrigger);
+
+    // Second Escape closes the ShareLinkPopover and returns focus to the Share button
+    await act(async () => {
+      selectTrigger.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(getDialog()).toBeNull();
+    expect(document.activeElement).toBe(shareBtn);
+  });
+
+  it("leaves focus on an outside focusable element when dismissed by pointer outside", async () => {
+    getIssueShareMock.mockResolvedValue({ share: null });
+    const host = render("iss_outside");
+    const outsideBtn = document.createElement("button");
+    outsideBtn.type = "button";
+    outsideBtn.textContent = "Outside action";
+    document.body.appendChild(outsideBtn);
+
+    const shareBtn = host.querySelector("button");
+    if (!shareBtn) throw new Error("Share button not found");
+
+    await act(async () => {
+      shareBtn.click();
+    });
+    expect(getDialog()).not.toBeNull();
+
+    // Simulate pointer focus moving to an outside focusable button
+    await act(async () => {
+      outsideBtn.dispatchEvent(new Event("pointerdown", { bubbles: true, cancelable: true }));
+      outsideBtn.focus();
+    });
+    expect(getDialog()).toBeNull();
+    expect(document.activeElement).toBe(outsideBtn);
   });
 });

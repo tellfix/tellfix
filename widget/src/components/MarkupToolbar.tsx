@@ -236,7 +236,7 @@ export function MarkupToolbar({
                     aria-pressed={c === color}
                     onClick={() => {
                       onColor(c);
-                      setPickerOpen(false);
+                      dismissPicker();
                     }}
                     className={`flex h-7 w-7 items-center justify-center rounded-lg focus-ring hover:bg-interactive-hover ${
                       c === color ? "bg-interactive-hover" : ""

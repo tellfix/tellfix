@@ -113,6 +113,7 @@ export function MarkupOverlay({
   const [imgLoaded, setImgLoaded] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const surfaceRef = useRef<HTMLDivElement>(null);
+  const noteInputRef = useRef<HTMLInputElement>(null);
   /** Whether the open text box was placed from the keyboard reticle. */
   const typedByKeyboard = useRef(false);
   const imgRef = useRef<HTMLImageElement>(null);
@@ -476,7 +477,8 @@ export function MarkupOverlay({
   const noteOpen = typing !== null;
   const keepEditing = useCallback(() => {
     setConfirmDiscard(false);
-    if (!noteOpen) surfaceRef.current?.focus();
+    if (noteOpen) noteInputRef.current?.focus();
+    else surfaceRef.current?.focus();
   }, [noteOpen]);
 
   const cursor =
@@ -628,6 +630,7 @@ export function MarkupOverlay({
 
         {typing && (
           <MarkTextInput
+            ref={noteInputRef}
             at={typing}
             color={color}
             onChange={(value) => setTyping({ ...typing, value })}

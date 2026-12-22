@@ -902,4 +902,73 @@ describe("MarkupOverlay", () => {
       expect(btn.className).not.toContain("outline-none");
     }
   });
+
+  it("returns focus to the colour toggle button inside a shadow root when a colour swatch is chosen", () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const shadow = host.attachShadow({ mode: "open" });
+    const mount = document.createElement("div");
+    shadow.appendChild(mount);
+    const shadowRoot = createRoot(mount);
+
+    try {
+      act(() => {
+        shadowRoot.render(<MarkupOverlay onDone={() => {}} onCancel={() => {}} />);
+      });
+      const colorBtn = shadow.querySelector<HTMLButtonElement>('button[aria-label^="Colour:"]');
+      if (!colorBtn) throw new Error("Colour button not found");
+
+      act(() => colorBtn.click());
+      expect(colorBtn.getAttribute("aria-expanded")).toBe("true");
+
+      const blueSwatch = shadow.querySelector<HTMLButtonElement>('button[aria-label="Blue"]');
+      if (!blueSwatch) throw new Error("Blue swatch button not found");
+      act(() => blueSwatch.focus());
+      expect(shadow.activeElement).toBe(blueSwatch);
+
+      act(() => blueSwatch.click());
+      expect(colorBtn.getAttribute("aria-expanded")).toBe("false");
+      expect(colorBtn.getAttribute("aria-label")).toBe("Colour: Blue");
+      expect(shadow.activeElement).toBe(colorBtn);
+    } finally {
+      act(() => shadowRoot.unmount());
+      host.remove();
+    }
+  });
+
+  it("returns focus to the open MarkTextInput when Keep editing or Escape dismisses DiscardStrip", () => {
+    act(() => {
+      root.render(<MarkupOverlay onDone={() => {}} onCancel={() => {}} />);
+    });
+
+    typeNote("unsaved note");
+    const noteInput = container.querySelector<HTMLInputElement>('input[aria-label="Annotation note"]');
+    if (!noteInput) throw new Error("MarkTextInput not found");
+
+    const cancelBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Cancel (Esc)"]');
+    if (!cancelBtn) throw new Error("Cancel button not found");
+
+    // Open DiscardStrip and dismiss via Keep editing button
+    act(() => cancelBtn.click());
+    const keepBtn = Array.from(container.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "Keep editing",
+    );
+    if (!keepBtn) throw new Error("Keep editing button not found");
+    expect(document.activeElement).toBe(keepBtn);
+
+    act(() => keepBtn.click());
+    expect(container.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(document.activeElement).toBe(noteInput);
+
+    // Reopen DiscardStrip and dismiss via Escape
+    act(() => cancelBtn.click());
+    expect(container.querySelector('[role="alertdialog"]')).not.toBeNull();
+    act(() => {
+      document.activeElement?.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true, composed: true }),
+      );
+    });
+    expect(container.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(document.activeElement).toBe(noteInput);
+  });
 });
