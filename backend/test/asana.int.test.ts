@@ -7,10 +7,9 @@ import { createApp } from "../src/create-app.ts";
 import type { EmailMessage } from "../src/email/types.ts";
 import { fromEnv } from "../src/from-env.ts";
 import { asanaPkce, newWebhookKey } from "../src/integrations/asana.ts";
-import { asanaSync } from "../src/integrations/asana-sync.ts";
 import { deliverIssue } from "../src/integrations/dispatch.ts";
 import { openStoredTokens, type OAuthTokenSet } from "../src/integrations/oauth-tokens.ts";
-import { pushStatus } from "../src/integrations/status-sync.ts";
+import { pushStatusEverywhere } from "../src/integrations/syncs.ts";
 import { verify } from "../src/lib/signed.ts";
 import { getStore } from "../src/store/index.ts";
 import { AS_USER, AS_TOKEN, fakeAsana, sendAsanaEvent, taskCompleted, type FakeHook } from "./asana-fake.ts";
@@ -661,8 +660,8 @@ function triage(issueId: string, cookie: string, body: unknown) {
   });
 }
 
-const pushToAsana = (before: IssueStatus, issue: Parameters<typeof pushStatus>[3]) =>
-  pushStatus(testDeps, asanaSync, before, issue);
+const pushToAsana = (before: IssueStatus, issue: Parameters<typeof pushStatusEverywhere>[2]) =>
+  pushStatusEverywhere(testDeps, before, issue);
 
 describe("Tellfix to Asana", () => {
   it("marks the task complete when the report is resolved, and incomplete when it is reopened", async () => {

@@ -52,12 +52,12 @@ export function baseUrlOf(settings: AzureDevopsSettings): string {
 }
 
 /** Where Azure DevOps Service Hooks post workitem.updated events for a project. */
-export function adoWebhookUrl(publicUrl: string, projectId: string): string {
+function adoWebhookUrl(publicUrl: string, projectId: string): string {
   return `${publicUrl}/webhooks/azure-devops/${encodeURIComponent(projectId)}`;
 }
 
 /** A new per-destination webhook secret: 32 random bytes as hex. */
-export function newAdoWebhookSecret(): string {
+function newAdoWebhookSecret(): string {
   return [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
@@ -65,7 +65,7 @@ function adoWebhookContext(projectId: string, connectionId: string): string {
   return `azure-devops-hook:${projectId}:${connectionId}`;
 }
 
-export function sealAdoWebhookSecret(
+function sealAdoWebhookSecret(
   settings: AzureDevopsSettings,
   projectId: string,
   connectionId: string,

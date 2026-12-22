@@ -366,6 +366,45 @@ const INSTALL_TABS: readonly InstallTab[] = [
     copyLabel: "Copy steps",
     code: extensionSteps,
   },
+  {
+    platform: "ios",
+    label: "iOS",
+    file: "App.swift or AppDelegate.swift",
+    shipped: true,
+    code: (projectKey, endpoint) =>
+      [
+        "// In Xcode, add mobile/ios from the Tellfix source as a local package.",
+        "import Foundation",
+        "import Tellfix",
+        "",
+        "// Inside App.init() or application(_:didFinishLaunchingWithOptions:)",
+        `Tellfix.start(projectKey: "${projectKey}", options: .init(`,
+        "    trigger: .shake,",
+        `    endpoint: URL(string: "${endpoint}")!`,
+        "))",
+        "",
+        "// In a button action, call Tellfix.open()",
+      ].join("\n"),
+  },
+  {
+    platform: "android",
+    label: "Android",
+    file: "Application.kt",
+    shipped: true,
+    code: (projectKey, endpoint) =>
+      [
+        "// Add the Tellfix Android source build first. See /install/android.",
+        "import app.tellfix.*",
+        "",
+        "// In Application.onCreate(), after super.onCreate()",
+        `Tellfix.start(this, projectKey = "${projectKey}", options = TellfixOptions(`,
+        "    trigger = Trigger.SHAKE,",
+        `    endpoint = "${endpoint}"`,
+        "))",
+        "",
+        "// In a button action, call Tellfix.open()",
+      ].join("\n"),
+  },
 ];
 
 /** The tabs to offer: those whose channel or SDK has shipped, HTML first,
