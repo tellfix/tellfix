@@ -388,6 +388,39 @@ function projectTests(get: () => Store) {
 }
 
 function issueTests(get: () => Store) {
+  it("applies the inclusive history boundary before paging, search, projections and totals", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const since = Date.UTC(2024, 1, 29);
+    const old = await newIssue(store, project.id, {
+      createdAt: new Date(since - 1),
+      text: "matching old",
+      kind: "feature",
+    });
+    const current = await newIssue(store, project.id, { createdAt: new Date(since), text: "matching visible" });
+    const filter = { since, q: "matching" };
+    expect((await store.issues.listForProject(project.id, filter)).map((i) => i.id)).toEqual([current.id]);
+    expect(await store.issues.listForProject(project.id, { since, after: current })).toEqual([]);
+    expect(await store.issues.listForProject(project.id, { since, after: old })).toEqual([]);
+    expect((await store.issues.listSummariesForProject(project.id, { since })).map((i) => i.id)).toEqual([current.id]);
+    expect((await store.issues.listSimilarityCandidates(project.id, { since })).map((i) => i.id)).toEqual([current.id]);
+    expect(await store.issues.countForProject(project.id, filter)).toBe(1);
+    expect((await store.issues.countByStatus(project.id, { since })).new).toBe(1);
+    expect(await store.projects.listForTeams([project.teamId], new Map([[project.teamId, since]]))).toMatchObject([
+      { issueCount: 1, featureRequestCount: 0 },
+    ]);
+    expect(await store.issues.countForProject(project.id)).toBe(2);
+  });
+
+  it("preserves a hidden footer separately from the default and custom text", async () => {
+    const store = get();
+    const project = await newProject(store);
+    for (const widgetBrand of ["Acme", "", null]) {
+      await store.projects.update(project.id, { widgetBrand });
+      expect((await store.projects.getByKey(project.key))?.widgetBrand).toBe(widgetBrand);
+    }
+  });
+
   it("reserves a reporter's resolution emails together and only releases the winning claim", async () => {
     const store = get();
     const project = await newProject(store);
@@ -1419,6 +1452,13 @@ function triageTests(get: () => StoreWith<"triage">) {
     expect(await store.issues.countForProject(project.id, { duplicateOf: kept.id })).toBe(2);
     expect(await store.issues.mergedCounts(project.id, [kept.id, a.id])).toEqual(new Map([[kept.id, 2]]));
     expect(await store.issues.mergedCounts(project.id, [])).toEqual(new Map());
+    expect(
+      await store.issues.mergedCounts(
+        project.id,
+        [kept.id],
+        Math.max(a.createdAt.getTime(), b.createdAt.getTime()) + 1,
+      ),
+    ).toEqual(new Map());
 
     const [reopened] = await store.triage.apply([a.id], { status: "open" }, null);
     expect(reopened).toMatchObject({ status: "open", closeReason: null, duplicateOf: null });
@@ -1497,6 +1537,9 @@ function featureTests(get: () => StoreWith<"features">) {
     expect((await store.issues.get(request.id))?.featureId).toBe(feature.id);
     const [listed] = await store.features.listForProject(project.id);
     expect(listed).toMatchObject({ id: feature.id, requestCount: 1 });
+    expect(await store.features.listForProject(project.id, request.createdAt.getTime() + 1)).toMatchObject([
+      { id: feature.id, requestCount: 0 },
+    ]);
     await store.features.attach(request.id, null);
     expect((await store.issues.get(request.id))?.featureId).toBeNull();
   });

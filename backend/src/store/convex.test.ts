@@ -119,6 +119,12 @@ it("pages a project larger than one transaction and backfills it while reports c
   expect(await issues.countForProject(projectId, { kind: "feature" })).toBe(1);
   expect((await issues.countByStatus(projectId, rare)).resolved).toBe(2);
   expect(query).toHaveBeenCalledTimes(4);
+  expect((await issues.countByStatus(projectId, { since: at.getTime() })).resolved).toBe(2);
+  expect(await issues.countForProject(projectId, { since: at.getTime() + 1 })).toBe(0);
+  expect(await issues.listForProject(projectId, { ...rare, since: at.getTime() + 1 })).toEqual([]);
+  expect(await projects.listForTeams(["t"], new Map([["t", at.getTime() + 1]]))).toMatchObject([
+    { issueCount: 0, featureRequestCount: 0 },
+  ]);
   const first = await issues.listSummariesForProject(projectId, { ...rare, limit: 2 });
   expect(first.map((r) => r.id)).toEqual(["1099", "0001"]);
   await retention.deleteIssues(["0001"]);
@@ -153,7 +159,7 @@ it("keeps substring matches beyond the term budget and cleans up the index", asy
 
 it("bounds bytes even for a small number of large filtered reports and merged counts", async () => {
   const t = convexTest({ schema, modules, transactionLimits: true });
-  const { projects, issues } = createConvexStore(caller(t));
+  const { projects, issues, features } = createConvexStore(caller(t));
   const { id: projectId } = await projects.create({
     teamId: "t",
     name: "Large reports",
@@ -161,6 +167,7 @@ it("bounds bytes even for a small number of large filtered reports and merged co
     allowedOrigins: [],
   });
   const template = issueInput(projectId);
+  const feature = await features.create({ projectId, title: "Large", description: null });
   for (let batch = 0; batch < 3; batch++) {
     await t.run(async ({ db }) => {
       for (let i = 0; i < 10; i++) {
@@ -170,7 +177,7 @@ it("bounds bytes even for a small number of large filtered reports and merged co
           id,
           createdAt: 1,
           kind: "feature",
-          featureId: "feature",
+          featureId: feature.id,
           duplicateOf: "parent",
           status: "closed",
           closeReason: "duplicate",
@@ -193,8 +200,10 @@ it("bounds bytes even for a small number of large filtered reports and merged co
       }
     });
   }
-  const filter = { featureId: "feature", tagId: "tag", unresolved: true };
+  const filter = { featureId: feature.id, tagId: "tag", unresolved: true };
   expect(await issues.countForProject(projectId, filter)).toBe(30);
+  expect(await features.listForProject(projectId, 1)).toMatchObject([{ requestCount: 30 }]);
+  expect(await features.listForProject(projectId, 2)).toMatchObject([{ requestCount: 0 }]);
   expect((await issues.listForProject(projectId, { ...filter, limit: 12 })).map((row) => row.id)).toEqual(
     Array.from({ length: 30 }, (_, i) => String(i))
       .sort()
