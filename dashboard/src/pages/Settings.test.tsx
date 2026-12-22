@@ -614,7 +614,16 @@ describe("Settings page", () => {
       "Tools",
     ]);
     expect(button("General").getAttribute("aria-current")).toBe("page");
-    expect(headings()).toEqual(["Name", "Project key", "Tags", "Domains", "Apps", "Notifications", "Danger zone"]);
+    expect(headings()).toEqual([
+      "Name",
+      "Project key",
+      "Tags",
+      "Domains",
+      "Apps",
+      "Widget form fields",
+      "Notifications",
+      "Danger zone",
+    ]);
 
     await click("Install");
     await flush();

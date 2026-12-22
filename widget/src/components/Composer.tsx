@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import type { EmailCaptureMode } from "@tellfix/shared";
+import type { EmailCaptureMode, ReportField, WidgetFormField } from "@tellfix/shared";
 import { CompactActionButton } from "./Buttons.tsx";
+import { CustomFormFields } from "./CustomFormFields.tsx";
 import { ImageOff, Pencil, Play, Send } from "./icons.tsx";
 import { DiscardStrip } from "./DiscardStrip.tsx";
 import { EmailField, NameField } from "./EmailField.tsx";
@@ -11,6 +12,14 @@ import { PanelHeader } from "./PanelHeader.tsx";
 import { VoiceNote, type VoiceNoteErrorKind, type VoiceNotePhase } from "./VoiceNote.tsx";
 import { loadStoredDraft, saveStoredDraft } from "../lib/draft-storage.ts";
 import { focusInvalidEmail, isEmailReady } from "../lib/email.ts";
+import {
+  filterFormFields,
+  findFirstInvalidFormField,
+  focusInvalidFormField,
+  hasAnyFormValues,
+  toReportFormFields,
+  type FormFieldValues,
+} from "../lib/form-fields.ts";
 import { panelClass, type Position } from "../lib/position.ts";
 
 /** The bug report's last step: the capture, and what the user says about it. */
@@ -38,9 +47,12 @@ export interface ComposerProps {
   onCancel: () => void;
   /** Return to the markup overlay to adjust screenshot annotations. */
   onEditMarkup?: () => void;
-  /** Send the report with what the user typed, the voice note, and their
-   *  optional email and name. Send is held while a voice note is still recording. */
-  onSubmit: (text: string, audio: Blob | null, email?: string, name?: string) => void;
+  /** Send the report with what the user typed, the voice note, their
+   *  optional email and name, and any custom form field answers. Send is held
+   *  while a voice note is still recording. */
+  onSubmit: (text: string, audio: Blob | null, email?: string, name?: string, formFields?: ReportField[]) => void;
+  /** Project-configured custom form fields (filtered to `bug` and `both`). */
+  formFields?: WidgetFormField[];
   /** A line under the panel's title, such as which project reports go to.
    *  The browser extension sets it; a page's own widget has none. */
   caption?: string;
@@ -83,6 +95,7 @@ export function Composer({
   onCancel,
   onEditMarkup,
   onSubmit,
+  formFields,
   caption,
   emailMode = "off",
   defaultEmail = "",
@@ -95,14 +108,21 @@ export function Composer({
   onKeepEditing,
   onConfirmDiscard,
 }: ComposerProps) {
-  const [initialText] = useState(() =>
-    draftScope === undefined ? "" : (loadStoredDraft(draftScope, "bug")?.text ?? ""),
-  );
+  const [restored] = useState(() => (draftScope === undefined ? null : loadStoredDraft(draftScope, "bug")));
+  const initialText = restored?.text ?? "";
   const [text, setText] = useState(initialText);
+  const [formValues, setFormValues] = useState<FormFieldValues>(() => restored?.formValues ?? {});
   const [audio, setAudio] = useState<Blob | null>(null);
   const { email, setEmail, name, setName } = useReporterContact(defaultEmail, defaultName);
   const [emailSubmitAttempted, setEmailSubmitAttempted] = useState(false);
+  const [formSubmitAttempted, setFormSubmitAttempted] = useState(false);
   const emailInputRef = useRef<HTMLInputElement>(null);
+  const formControlRefs = useRef(new Map<string, HTMLElement>());
+  const registerFormControl = useCallback((id: string, el: HTMLElement | null) => {
+    if (el) formControlRefs.current.set(id, el);
+    else formControlRefs.current.delete(id);
+  }, []);
+  const visibleFormFields = useMemo(() => filterFormFields(formFields, "bug"), [formFields]);
   // The record flow already captures voice, so the composer only offers a mic
   // when there isn't one attached already, or plays back the one there is.
   const voiceDone = !!voiceCaptured;
@@ -135,7 +155,7 @@ export function Composer({
     [capturePending, announce],
   );
 
-  const dirty = text.trim().length > 0 || audio !== null || voiceBusy;
+  const dirty = text.trim().length > 0 || audio !== null || voiceBusy || hasAnyFormValues(formValues);
   useEffect(() => {
     onDirtyChange?.(dirty);
   }, [dirty, onDirtyChange]);
@@ -171,7 +191,13 @@ export function Composer({
   const handleTextChange = (next: string) => {
     setText(next);
     if (showConfirm) keepEditing();
-    if (draftScope !== undefined) saveStoredDraft(draftScope, { kind: "bug", text: next });
+    if (draftScope !== undefined) saveStoredDraft(draftScope, { kind: "bug", text: next, formValues });
+  };
+  const handleFormFieldChange = (id: string, value: string | boolean) => {
+    const next = { ...formValues, [id]: value };
+    setFormValues(next);
+    if (showConfirm) keepEditing();
+    if (draftScope !== undefined) saveStoredDraft(draftScope, { kind: "bug", text, formValues: next });
   };
   const canSend = !voiceBusy && (!captureFailed || !!text.trim() || !!audio || voiceDone || !!sessionReady);
 
@@ -186,11 +212,22 @@ export function Composer({
       focusInvalidEmail(emailInputRef.current);
       return;
     }
+    const invalidFieldId = findFirstInvalidFormField(visibleFormFields, formValues);
+    if (invalidFieldId) {
+      flushSync(() => {
+        if (showConfirm) keepEditing();
+        setFormSubmitAttempted(true);
+      });
+      focusInvalidFormField(formControlRefs.current.get(invalidFieldId) ?? null);
+      return;
+    }
     if (showConfirm) keepEditing();
     dropMicRequest();
     const trimmedEmail = emailMode !== "off" ? email.trim() || undefined : undefined;
     const trimmedName = showName ? name.trim() || undefined : undefined;
-    if (trimmedName) onSubmit(text, audio, trimmedEmail, trimmedName);
+    const reportFormFields = toReportFormFields(visibleFormFields, formValues);
+    if (reportFormFields.length > 0) onSubmit(text, audio, trimmedEmail, trimmedName, reportFormFields);
+    else if (trimmedName) onSubmit(text, audio, trimmedEmail, trimmedName);
     else if (trimmedEmail) onSubmit(text, audio, trimmedEmail);
     else onSubmit(text, audio);
   };
@@ -304,10 +341,19 @@ export function Composer({
         />
       )}
       {showName && <NameField value={name} onChange={setName} />}
+      <CustomFormFields
+        fields={visibleFormFields}
+        values={formValues}
+        onChange={handleFormFieldChange}
+        showErrors={formSubmitAttempted}
+        registerControl={registerFormControl}
+      />
 
       <button
         onMouseDown={(e) => {
-          if (!isEmailReady(emailMode, email)) e.preventDefault();
+          if (!isEmailReady(emailMode, email) || findFirstInvalidFormField(visibleFormFields, formValues)) {
+            e.preventDefault();
+          }
         }}
         onClick={submit}
         disabled={!canSend}

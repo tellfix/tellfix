@@ -10,6 +10,7 @@ import { DomainsEditor } from "../components/DomainsEditor";
 import { InstallSnippet } from "../components/InstallSnippet";
 import { WidgetBrandingEditor } from "../components/WidgetBrandingEditor";
 import { NotificationsEditor } from "../components/NotificationsEditor";
+import { WidgetFormFieldsEditor } from "../components/WidgetFormFieldsEditor";
 import { ProjectTagsSettings } from "../components/ProjectTagsSettings";
 import { ReviewLinks } from "../components/ReviewLinks";
 import { SentryOrgEditor } from "../components/SentryOrgEditor";
@@ -377,6 +378,22 @@ export function Settings() {
               <WidgetBrandingEditor key={project.id} project={project} admin={admin} onChange={setProject} />
             </SettingsSection>
           )}
+
+          <SettingsSection
+            label="Widget form fields"
+            hint={
+              admin
+                ? "Ask reporters for structured details in the widget. Answers appear on every report, webhook, and ticket."
+                : "Ask reporters for structured details in the widget. Answers appear on every report, webhook, and ticket. Team admins change settings."
+            }
+          >
+            <WidgetFormFieldsEditor
+              key={`form-fields:${project.id}`}
+              project={project}
+              admin={admin}
+              onChange={setProject}
+            />
+          </SettingsSection>
 
           <SettingsSection
             label="Notifications"

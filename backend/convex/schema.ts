@@ -21,6 +21,7 @@ import {
   teamRole,
   waitlistEmailStatus,
   webhookAutoPause,
+  widgetFormField,
 } from "./validators.ts";
 
 const statusCounts = v.object({
@@ -143,6 +144,7 @@ export default defineSchema({
     aiKey: v.optional(nullable(v.string())),
     emailCapture: v.optional(emailCaptureMode),
     nameCapture: v.optional(v.boolean()),
+    widgetFormFields: v.optional(v.array(widgetFormField)),
     widgetBrand: v.optional(nullable(v.string())),
     sendReceiptEmail: v.optional(v.boolean()),
     sendResolutionEmail: v.optional(v.boolean()),

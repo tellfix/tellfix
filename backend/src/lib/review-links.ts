@@ -1,4 +1,4 @@
-import type { EmailCaptureMode, ReportReviewLink, WidgetAccess } from "@tellfix/shared";
+import type { EmailCaptureMode, ReportReviewLink, WidgetAccess, WidgetFormField } from "@tellfix/shared";
 
 import { hashToken, randomBase64Url } from "../auth/tokens.ts";
 import type { ProjectRecord, ReviewLinkRecord, Store } from "../store/types.ts";
@@ -65,6 +65,7 @@ export function widgetAccess(
   { required, link, sent }: ReviewCheck,
   emailCapture?: EmailCaptureMode,
   nameCapture?: boolean,
+  formFields?: WidgetFormField[],
 ): WidgetAccess {
   return {
     show: !required || link !== null,
@@ -73,6 +74,7 @@ export function widgetAccess(
     // "off" is what a widget assumes when it isn't told
     ...(emailCapture && emailCapture !== "off" && { emailCapture }),
     ...(nameCapture && { nameCapture: true }),
+    ...(formFields && formFields.length > 0 && { formFields }),
   };
 }
 

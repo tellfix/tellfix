@@ -1,4 +1,4 @@
-import type { EmailCaptureMode } from "./project.ts";
+import type { EmailCaptureMode, WidgetFormField } from "./project.ts";
 
 // Review links: a project's way to let someone without an account, such as an
 // agency's client, send reports as themselves. Each link is a secret made for
@@ -64,4 +64,6 @@ export interface WidgetAccess {
   nameCapture?: boolean;
   /** Omitted for Tellfix attribution, empty for no footer, otherwise plain text. */
   widgetBrand?: string;
+  /** Project-configured custom form fields; omitted when none are configured. */
+  formFields?: WidgetFormField[];
 }

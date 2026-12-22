@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { Importance } from "@tellfix/core";
-import type { EmailCaptureMode } from "@tellfix/shared";
+import type { EmailCaptureMode, ReportField, WidgetFormField } from "@tellfix/shared";
 import { CompactActionButton } from "./Buttons.tsx";
+import { CustomFormFields } from "./CustomFormFields.tsx";
 import { Camera, ImageOff, Send } from "./icons.tsx";
 import { DiscardStrip } from "./DiscardStrip.tsx";
 import { EmailField, NameField } from "./EmailField.tsx";
@@ -11,6 +12,14 @@ import { PanelHeader } from "./PanelHeader.tsx";
 import { VoiceNote, type VoiceNotePhase } from "./VoiceNote.tsx";
 import { loadStoredDraft, saveStoredDraft } from "../lib/draft-storage.ts";
 import { focusInvalidEmail, isEmailReady } from "../lib/email.ts";
+import {
+  filterFormFields,
+  findFirstInvalidFormField,
+  focusInvalidFormField,
+  hasAnyFormValues,
+  toReportFormFields,
+  type FormFieldValues,
+} from "../lib/form-fields.ts";
 import { panelClass, type Position } from "../lib/position.ts";
 
 const IMPORTANCE: Array<{ value: Importance; label: string }> = [
@@ -43,7 +52,10 @@ export interface FeatureComposerProps {
     importance: Importance | undefined,
     email?: string,
     name?: string,
+    formFields?: ReportField[],
   ) => void;
+  /** Project-configured custom form fields (filtered to `feature` and `both`). */
+  formFields?: WidgetFormField[];
   /** A line under the panel's title, such as which project reports go to.
    *  The browser extension sets it; a page's own widget has none. */
   caption?: string;
@@ -85,6 +97,7 @@ export function FeatureComposer({
   onRemoveScreenshot,
   onCancel,
   onSubmit,
+  formFields,
   caption,
   emailMode = "off",
   defaultEmail = "",
@@ -99,11 +112,19 @@ export function FeatureComposer({
 }: FeatureComposerProps) {
   const [restored] = useState(() => (draftScope === undefined ? null : loadStoredDraft(draftScope, "feature")));
   const [text, setText] = useState(restored?.text ?? "");
+  const [formValues, setFormValues] = useState<FormFieldValues>(() => restored?.formValues ?? {});
   const [audio, setAudio] = useState<Blob | null>(null);
   const [importance, setImportance] = useState<Importance | undefined>(restored?.importance);
   const { email, setEmail, name, setName } = useReporterContact(defaultEmail, defaultName);
   const [emailSubmitAttempted, setEmailSubmitAttempted] = useState(false);
+  const [formSubmitAttempted, setFormSubmitAttempted] = useState(false);
   const emailInputRef = useRef<HTMLInputElement>(null);
+  const formControlRefs = useRef(new Map<string, HTMLElement>());
+  const registerFormControl = useCallback((id: string, el: HTMLElement | null) => {
+    if (el) formControlRefs.current.set(id, el);
+    else formControlRefs.current.delete(id);
+  }, []);
+  const visibleFormFields = useMemo(() => filterFormFields(formFields, "feature"), [formFields]);
 
   // Held while a voice note is recording or handing over its clip: sending
   // then would leave out what the user is in the middle of saying. Not while
@@ -116,7 +137,8 @@ export function FeatureComposer({
     if (voicePhase === "requesting") setVoiceKey((k) => k + 1);
   };
 
-  const dirty = text.trim().length > 0 || audio !== null || importance !== undefined || voiceBusy;
+  const dirty =
+    text.trim().length > 0 || audio !== null || importance !== undefined || voiceBusy || hasAnyFormValues(formValues);
   useEffect(() => {
     onDirtyChange?.(dirty);
   }, [dirty, onDirtyChange]);
@@ -153,14 +175,21 @@ export function FeatureComposer({
   const handleTextChange = (next: string) => {
     setText(next);
     if (showConfirm) keepEditing();
-    if (draftScope !== undefined) saveStoredDraft(draftScope, { kind: "feature", text: next, importance });
+    if (draftScope !== undefined) saveStoredDraft(draftScope, { kind: "feature", text: next, importance, formValues });
   };
 
   const toggleImportance = (value: Importance) => {
     const next = importance === value ? undefined : value;
     setImportance(next);
     if (showConfirm) keepEditing();
-    if (draftScope !== undefined) saveStoredDraft(draftScope, { kind: "feature", text, importance: next });
+    if (draftScope !== undefined) saveStoredDraft(draftScope, { kind: "feature", text, importance: next, formValues });
+  };
+
+  const handleFormFieldChange = (id: string, value: string | boolean) => {
+    const next = { ...formValues, [id]: value };
+    setFormValues(next);
+    if (showConfirm) keepEditing();
+    if (draftScope !== undefined) saveStoredDraft(draftScope, { kind: "feature", text, importance, formValues: next });
   };
   const canSend = !voiceBusy && (!!text.trim() || !!audio);
 
@@ -175,11 +204,22 @@ export function FeatureComposer({
       focusInvalidEmail(emailInputRef.current);
       return;
     }
+    const invalidFieldId = findFirstInvalidFormField(visibleFormFields, formValues);
+    if (invalidFieldId) {
+      flushSync(() => {
+        if (showConfirm) keepEditing();
+        setFormSubmitAttempted(true);
+      });
+      focusInvalidFormField(formControlRefs.current.get(invalidFieldId) ?? null);
+      return;
+    }
     if (showConfirm) keepEditing();
     dropMicRequest();
     const trimmedEmail = emailMode !== "off" ? email.trim() || undefined : undefined;
     const trimmedName = showName ? name.trim() || undefined : undefined;
-    if (trimmedName) onSubmit(text, audio, importance, trimmedEmail, trimmedName);
+    const reportFormFields = toReportFormFields(visibleFormFields, formValues);
+    if (reportFormFields.length > 0) onSubmit(text, audio, importance, trimmedEmail, trimmedName, reportFormFields);
+    else if (trimmedName) onSubmit(text, audio, importance, trimmedEmail, trimmedName);
     else if (trimmedEmail) onSubmit(text, audio, importance, trimmedEmail);
     else onSubmit(text, audio, importance);
   };
@@ -285,10 +325,19 @@ export function FeatureComposer({
         />
       )}
       {showName && <NameField value={name} onChange={setName} />}
+      <CustomFormFields
+        fields={visibleFormFields}
+        values={formValues}
+        onChange={handleFormFieldChange}
+        showErrors={formSubmitAttempted}
+        registerControl={registerFormControl}
+      />
 
       <button
         onMouseDown={(e) => {
-          if (!isEmailReady(emailMode, email)) e.preventDefault();
+          if (!isEmailReady(emailMode, email) || findFirstInvalidFormField(visibleFormFields, formValues)) {
+            e.preventDefault();
+          }
         }}
         onClick={submit}
         disabled={!canSend}

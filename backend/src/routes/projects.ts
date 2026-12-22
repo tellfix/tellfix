@@ -62,6 +62,70 @@ const alertEmail = z.string().trim().toLowerCase().refine(isValidEmail, "must be
 /** The longest `resolutionMessage` a project may set, in characters. */
 export const RESOLUTION_MESSAGE_MAX = 1000;
 
+/** Caps on project-configured custom widget form fields. */
+export const WIDGET_FORM_FIELD_LIMITS = {
+  count: 10,
+  id: 64,
+  label: 60,
+  placeholder: 120,
+  options: 20,
+  option: 100,
+} as const;
+
+const widgetFormFieldSchema = z
+  .object({
+    id: z.string().trim().min(1).max(WIDGET_FORM_FIELD_LIMITS.id),
+    label: z.string().trim().min(1).max(WIDGET_FORM_FIELD_LIMITS.label),
+    type: z.enum(["select", "text", "textarea", "checkbox"]),
+    placeholder: z.string().trim().max(WIDGET_FORM_FIELD_LIMITS.placeholder).optional(),
+    options: z
+      .array(z.string().trim().min(1).max(WIDGET_FORM_FIELD_LIMITS.option))
+      .max(WIDGET_FORM_FIELD_LIMITS.options)
+      .optional(),
+    required: z.boolean(),
+    appliesTo: z.enum(["bug", "feature", "both"]),
+  })
+  .superRefine((field, ctx) => {
+    if (field.type === "select" && (!field.options || field.options.length === 0)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["options"],
+        message: "dropdown fields require at least one option",
+      });
+    }
+  })
+  .transform((field) => {
+    const placeholder = field.type === "text" || field.type === "textarea" ? field.placeholder || undefined : undefined;
+    const options = field.type === "select" && field.options ? [...new Set(field.options)] : undefined;
+    return {
+      id: field.id,
+      label: field.label,
+      type: field.type,
+      ...(placeholder !== undefined && { placeholder }),
+      ...(options !== undefined && { options }),
+      required: field.required,
+      appliesTo: field.appliesTo,
+    };
+  });
+
+const widgetFormFieldsSchema = z
+  .array(widgetFormFieldSchema)
+  .max(WIDGET_FORM_FIELD_LIMITS.count)
+  .superRefine((fields, ctx) => {
+    const seen = new Set<string>();
+    for (let i = 0; i < fields.length; i++) {
+      const id = fields[i]?.id;
+      if (id && seen.has(id)) {
+        ctx.addIssue({
+          code: "custom",
+          path: [i, "id"],
+          message: "field ids must be unique",
+        });
+      }
+      if (id) seen.add(id);
+    }
+  });
+
 const updateSchema = z
   .object({
     name: z.string().min(1).max(100).optional(),
@@ -83,6 +147,7 @@ const updateSchema = z
     aiKey: z.string().trim().min(20).max(400).regex(/^\S+$/, "must be one key, no spaces").nullable().optional(),
     emailCapture: z.enum(["off", "optional", "required"]).optional(),
     nameCapture: z.boolean().optional(),
+    widgetFormFields: widgetFormFieldsSchema.optional(),
     widgetBrand: z.string().trim().max(60).nullable().optional(),
     sendReceiptEmail: z.boolean().optional(),
     sendResolutionEmail: z.boolean().optional(),
@@ -121,6 +186,7 @@ const updateSchema = z
       b.aiKey !== undefined ||
       b.emailCapture !== undefined ||
       b.nameCapture !== undefined ||
+      b.widgetFormFields !== undefined ||
       b.widgetBrand !== undefined ||
       b.sendReceiptEmail !== undefined ||
       b.sendResolutionEmail !== undefined ||

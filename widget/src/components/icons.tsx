@@ -48,6 +48,12 @@ export const Check = (props: IconProps) => (
   </Svg>
 );
 
+export const ChevronDown = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="m6 9 6 6 6-6" />
+  </Svg>
+);
+
 export const Crop = (props: IconProps) => (
   <Svg {...props}>
     <path d="M6 2v14a2 2 0 0 0 2 2h14" />
