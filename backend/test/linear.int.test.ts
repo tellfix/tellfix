@@ -6,8 +6,7 @@ import { createApp } from "../src/create-app.ts";
 import { fromEnv } from "../src/from-env.ts";
 import { deliverIssue } from "../src/integrations/dispatch.ts";
 import { linearAccessToken } from "../src/integrations/linear.ts";
-import { linearSync } from "../src/integrations/linear-sync.ts";
-import { pushStatus } from "../src/integrations/status-sync.ts";
+import { pushStatusEverywhere } from "../src/integrations/syncs.ts";
 import { verify } from "../src/lib/signed.ts";
 import { getStore } from "../src/store/index.ts";
 import { testEnv } from "./env.ts";
@@ -411,8 +410,8 @@ describe("filing reports in Linear", () => {
       expect(linear.moves()).toEqual(["st-done", "st-todo", "st-canceled"]);
     });
 
-    const pushToLinear = (before: IssueStatus, issue: Parameters<typeof pushStatus>[3]) =>
-      pushStatus(testDeps, linearSync, before, issue);
+    const pushToLinear = (before: IssueStatus, issue: Parameters<typeof pushStatusEverywhere>[2]) =>
+      pushStatusEverywhere(testDeps, before, issue);
 
     it("leaves Linear alone for a change within one side, an issue already there, or with sync off", async () => {
       const linear = fakeLinear();
