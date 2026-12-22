@@ -1,28 +1,19 @@
 import { useCallback, useState } from "react";
-import type { DestinationInputs, IntegrationConnection, ProjectDestination } from "@tellfix/shared";
+import type { DestinationInputs, ProjectDestination } from "@tellfix/shared";
 
 import { api } from "../lib/api";
 import {
-  disconnectConfirmationText,
   MONDAY_INSTALL_NOTICE,
   mondayFeatureGroup,
   mondayInstallResult,
   mondaySuggestedStatus,
-  pickConnectionId,
   stopSendingConfirmationText,
   syncsStatus,
 } from "../lib/integrations";
 import { useDestinationAction, type DestinationAction } from "../lib/use-destination-action";
-import { useInstallCard } from "../lib/use-install-card";
 import { usePick, usePickRejection } from "../lib/use-pick";
-import {
-  Checkbox,
-  DESTINATION_SELECT_CLASS,
-  DestinationSettingsFooter,
-  DestinationStatusBadge,
-  InlineConfirm,
-  OAuthConnectionHeader,
-} from "./DestinationControls";
+import { Checkbox, DESTINATION_SELECT_CLASS, DestinationSettingsFooter } from "./DestinationControls";
+import { OAuthDestinationCard } from "./OAuthDestinationCard";
 import { MondayMark } from "./ProviderMark";
 import { Button } from "./ui/button";
 import { Loading } from "./ui/loading";
@@ -54,166 +45,65 @@ export function MondayDestination({
   teamId: string;
   teamName: string;
 }) {
-  const { notice, loaded, error, connecting, connectError, connect, changed } = useInstallCard({
-    provider: "monday",
-    projectId,
-    teamId,
-    result: mondayInstallResult,
-    start: api.startMondayInstall,
-  });
-  const said = notice && MONDAY_INSTALL_NOTICE[notice];
-
   return (
-    <div className="rounded-xl bg-elevated px-4 py-3.5">
-      {said && <p className={`mb-3 text-xs ${said.error ? "text-error" : "text-default"}`}>{said.text}</p>}
-      {error ? (
-        <p className="text-xs text-error">{error}</p>
-      ) : !loaded ? (
-        <Loading />
-      ) : !loaded.state.monday?.available ? (
-        <p className="text-sm text-muted">Monday.com isn't set up on this deployment.</p>
-      ) : loaded.connections.length === 0 ? (
-        <div className="flex items-center justify-between gap-3">
-          <p className="flex items-center gap-2 text-sm text-default">
-            <MondayMark className="size-4 shrink-0" /> Monday.com: file every report as an item on a board.
+    <OAuthDestinationCard
+      provider="monday"
+      projectId={projectId}
+      teamId={teamId}
+      teamName={teamName}
+      result={mondayInstallResult}
+      start={api.startMondayInstall}
+      resolveNotice={(notice) => MONDAY_INSTALL_NOTICE[notice]}
+      isAvailable={(state) => Boolean(state.monday?.available)}
+      unavailableText="Monday.com isn't set up on this deployment."
+      emptyIcon={<MondayMark className="size-4 shrink-0" />}
+      emptyText="Monday.com: file every report as an item on a board."
+      buttonIcon={<MondayMark className="size-4" />}
+      connectLabel="Connect Monday.com"
+      headerIcon={<MondayMark className="size-4 shrink-0" />}
+      selectLabel="Monday.com account"
+      addLabel="Add account"
+      showAdd={false}
+      showStatusBadge
+      renderReauth={({ connection, busy, connecting, onConnect }) => (
+        <div className="space-y-3">
+          <p className="text-sm text-error">
+            Monday.com no longer accepts Tellfix for {connection.label}: its access was revoked or has lapsed. Reports
+            aren't being sent. Connect Monday.com again; the board and what you picked on it stay as they are.
           </p>
-          <Button type="button" variant="outline" size="sm" disabled={connecting} onClick={connect}>
-            <MondayMark className="size-4" /> {connecting ? "Connecting…" : "Connect Monday.com"}
-          </Button>
+          <div className="flex justify-end">
+            <Button type="button" variant="outline" size="sm" disabled={busy || connecting} onClick={onConnect}>
+              <MondayMark className="size-4" /> {connecting ? "Connecting…" : "Reconnect Monday.com"}
+            </Button>
+          </div>
         </div>
-      ) : (
-        <ConnectionForm
-          key={loaded.destination?.id ?? "new"}
+      )}
+      renderSettings={({
+        connectionId,
+        destination,
+        pending,
+        setPending,
+        confirmingStop,
+        onRequestStop,
+        onCancelStop,
+        onChanged,
+      }) => (
+        <ItemSettings
+          key={connectionId}
           projectId={projectId}
           projectName={projectName}
           teamName={teamName}
-          connections={loaded.connections}
-          destination={loaded.destination}
-          connecting={connecting}
-          onConnect={connect}
-          onChanged={changed}
+          connectionId={connectionId}
+          destination={destination}
+          pending={pending}
+          setPending={setPending}
+          confirmingStop={confirmingStop}
+          onRequestStop={onRequestStop}
+          onCancelStop={onCancelStop}
+          onChanged={onChanged}
         />
       )}
-      {connectError && <p className="mt-3 text-xs text-error">{connectError}</p>}
-    </div>
-  );
-}
-
-function ConnectionForm({
-  projectId,
-  projectName,
-  teamName,
-  connections,
-  destination,
-  connecting,
-  onConnect,
-  onChanged,
-}: {
-  projectId: string;
-  projectName: string;
-  teamName: string;
-  connections: IntegrationConnection[];
-  destination: MondayDestinationRecord | null;
-  connecting: boolean;
-  onConnect: () => void;
-  onChanged: () => void;
-}) {
-  const [chosen, setConnectionId] = useState(destination?.connectionId ?? connections[0]?.id ?? "");
-  // after a disconnect the picked id can be gone from the list
-  const connectionId = pickConnectionId(chosen, connections, destination?.connectionId);
-  const connection = connections.find((c) => c.id === connectionId);
-  // One action for the whole card: a disconnect and a save or test below must
-  // not run at once.
-  const { busy, pending, setPending, error, run } = useDestinationAction();
-  const [confirmAction, setConfirmAction] = useState<"disconnect" | "stop" | null>(null);
-
-  const rejected = connection?.status === "needs_reauth";
-  const saved = destination?.connectionId === connectionId ? destination : null;
-
-  return (
-    <div className="space-y-3">
-      <OAuthConnectionHeader
-        icon={<MondayMark className="size-4 shrink-0" />}
-        connections={connections}
-        connectionId={connectionId}
-        onSelectConnection={(id) => {
-          setConnectionId(id);
-          setConfirmAction(null);
-        }}
-        selectLabel="Monday.com account"
-        status={
-          <DestinationStatusBadge
-            errorLabel={rejected ? "Needs reconnecting" : null}
-            active={Boolean(saved)}
-            enabled={saved?.enabled}
-          />
-        }
-        addLabel="Add account"
-        showAdd={false}
-        busy={busy}
-        connecting={connecting}
-        onConnect={onConnect}
-        onDisconnect={() => setConfirmAction("disconnect")}
-        disconnectArmed={confirmAction === "disconnect"}
-      />
-
-      {confirmAction === "disconnect" && connection && (
-        <InlineConfirm
-          message={disconnectConfirmationText({
-            label: connection.label,
-            teamName,
-            provider: "monday",
-            usedByProjects: connection.usedByProjects,
-          })}
-          confirmLabel="Disconnect from team"
-          busyLabel="Disconnecting…"
-          busy={pending === "disconnect"}
-          onConfirm={() =>
-            void run("disconnect", async () => {
-              await api.deleteConnection(connectionId);
-              setConfirmAction(null);
-              onChanged();
-            })
-          }
-          onCancel={() => setConfirmAction(null)}
-        />
-      )}
-
-      <div
-        className={confirmAction === "disconnect" ? "pointer-events-none select-none opacity-40" : undefined}
-        aria-hidden={confirmAction === "disconnect" || undefined}
-      >
-        {rejected ? (
-          <div className="space-y-3">
-            <p className="text-sm text-error">
-              Monday.com no longer accepts Tellfix for {connection.label}: its access was revoked or has lapsed. Reports
-              aren't being sent. Connect Monday.com again; the board and what you picked on it stay as they are.
-            </p>
-            <div className="flex justify-end">
-              <Button type="button" variant="outline" size="sm" disabled={busy || connecting} onClick={onConnect}>
-                <MondayMark className="size-4" /> {connecting ? "Connecting…" : "Reconnect Monday.com"}
-              </Button>
-            </div>
-          </div>
-        ) : (
-          <ItemSettings
-            key={connectionId}
-            projectId={projectId}
-            projectName={projectName}
-            teamName={teamName}
-            connectionId={connectionId}
-            destination={saved}
-            pending={pending}
-            setPending={setPending}
-            confirmingStop={confirmAction === "stop"}
-            onRequestStop={() => setConfirmAction("stop")}
-            onCancelStop={() => setConfirmAction(null)}
-            onChanged={onChanged}
-          />
-        )}
-      </div>
-      {error && <p className="text-xs text-error">{error}</p>}
-    </div>
+    />
   );
 }
 
