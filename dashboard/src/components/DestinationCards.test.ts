@@ -1753,6 +1753,51 @@ describe("migrated OAuth destination cards", () => {
     await flush();
   });
 
+  it.each(migratedCards)("$name starts the settings over for the other account when it is picked", async (spec) => {
+    const conn = (n: number, label: string): IntegrationConnection => ({
+      id: `${spec.provider}-${n}`,
+      provider: spec.provider,
+      externalId: `${spec.externalId}-${n}`,
+      label,
+      auth: "oauth",
+      status: "active",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      usedByProjects: [],
+    });
+    vi.spyOn(api, "getIntegrations").mockResolvedValue({
+      ...makeState([conn(1, "First account"), conn(2, "Second account")]),
+      [spec.provider]: { available: true },
+    });
+    vi.spyOn(api, "listDestinations").mockResolvedValue([]);
+    const load = spec.stubSettingsLoad();
+
+    const { host } = mount(
+      createElement(spec.component, { projectId: "p1", projectName: "Web App", teamId: "t1", teamName: "Acme Team" }),
+    );
+    await flush();
+    await flush();
+    expect(load.mock.lastCall?.[0]).toBe(`${spec.provider}-1`);
+    // An unsaved change made for the first account.
+    const checkbox = () => host.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    const before = checkbox()?.checked;
+    act(() => checkbox()?.click());
+    if (before !== undefined) expect(checkbox()?.checked).toBe(!before);
+
+    await act(async () => {
+      host
+        .querySelector('[role="combobox"]')
+        ?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    const other = [...document.querySelectorAll('[role="option"]')].find((o) => o.textContent === "Second account");
+    await act(async () => {
+      other?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    await flush();
+
+    expect(load.mock.lastCall?.[0]).toBe(`${spec.provider}-2`);
+    expect(checkbox()?.checked).toBe(before);
+  });
+
   it.each(migratedCards)("$name renders needs_reauth reconnect UI and triggers reconnect", async (spec) => {
     const conn: IntegrationConnection = {
       id: `${spec.provider}-expired`,

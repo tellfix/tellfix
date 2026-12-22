@@ -67,6 +67,7 @@ export function ZendeskDestination({
       headerIcon={<ZendeskMark className="size-4 shrink-0" />}
       selectLabel="Zendesk account"
       addLabel="Add account"
+      // A sign-in needs the account's address first, which "Add account" doesn't ask for.
       showAdd={false}
       showStatusBadge
       renderReauth={({ connection, busy, connecting, onConnect }) => (
