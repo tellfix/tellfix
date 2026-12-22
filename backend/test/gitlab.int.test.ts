@@ -6,8 +6,7 @@ import { resolveDeps, type AppDeps } from "../src/deps.ts";
 import { fromEnv } from "../src/from-env.ts";
 import { deliverIssue } from "../src/integrations/dispatch.ts";
 import { gitlabAccess, gitlabHookSecret, gitlabPkce, SYNC_NEEDS_MAINTAINER } from "../src/integrations/gitlab.ts";
-import { gitlabSync } from "../src/integrations/gitlab-sync.ts";
-import { pushStatus } from "../src/integrations/status-sync.ts";
+import { pushStatusEverywhere } from "../src/integrations/syncs.ts";
 import { verify } from "../src/lib/signed.ts";
 import { getStore } from "../src/store/index.ts";
 import { testEnv } from "./env.ts";
@@ -61,8 +60,8 @@ const settings = { ...configured.gitlab!, fetch: viaGlobalFetch, resolveHost: as
 const input: AppDeps = { ...options, integrations: { ...configured, gitlab: settings } };
 const app = createApp(input);
 const deps = resolveDeps(input);
-const pushToGitlab = (before: IssueStatus, issue: Parameters<typeof pushStatus>[3]) =>
-  pushStatus(deps, gitlabSync, before, issue);
+const pushToGitlab = (before: IssueStatus, issue: Parameters<typeof pushStatusEverywhere>[2]) =>
+  pushStatusEverywhere(deps, before, issue);
 
 const JSON_HEADERS = { "content-type": "application/json" };
 const DASHBOARD = testEnv.DASHBOARD_ORIGIN ?? "http://localhost:5173";

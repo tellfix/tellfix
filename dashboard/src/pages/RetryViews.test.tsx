@@ -264,6 +264,7 @@ describe("inline LoadError and Try again across dashboard views", () => {
       .mockRejectedValueOnce(new Error("Members unavailable"))
       .mockResolvedValueOnce(members);
     vi.spyOn(api, "listInvites").mockResolvedValue([]);
+    vi.spyOn(api, "listTeamInviteLinks").mockResolvedValue([]);
 
     const host = mount(
       <MemoryRouter initialEntries={["/projects/p1/team"]}>
@@ -292,6 +293,7 @@ describe("inline LoadError and Try again across dashboard views", () => {
       .mockResolvedValueOnce([{ id: "t1", name: "Core", role: "owner", createdAt: "2026-07-01T00:00:00.000Z" }]);
     vi.spyOn(api, "listMembers").mockResolvedValue([]);
     vi.spyOn(api, "listInvites").mockResolvedValue([]);
+    vi.spyOn(api, "listTeamInviteLinks").mockResolvedValue([]);
 
     const host = mount(
       <MemoryRouter initialEntries={["/teams/t1"]}>
