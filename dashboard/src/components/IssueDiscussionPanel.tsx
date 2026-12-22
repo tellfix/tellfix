@@ -65,8 +65,66 @@ function filterMentionCandidates(query: string | null, members: readonly TeamMem
   if (query === null) return [];
   const q = query.toLowerCase();
   return members
-    .filter((m) => (m.name?.toLowerCase().includes(q) ?? false) || m.email.toLowerCase().includes(q))
-    .slice(0, 5);
+    .map((member) => ({ member, rank: mentionRank(member, q) }))
+    .filter(({ rank }) => rank < NO_MATCH)
+    .sort((a, b) => a.rank - b.rank)
+    .slice(0, 5)
+    .map(({ member }) => member);
+}
+
+const NO_MATCH = 3;
+
+/** How well a teammate fits what was typed, best first: a handle typed in full
+ *  must be the one Enter picks. The email's domain is most teammates' own, so
+ *  it is left out. */
+function mentionRank(member: TeamMember, q: string): number {
+  const handle = mentionHandle(member).toLowerCase();
+  const name = member.name?.toLowerCase() ?? "";
+  if (handle === q) return 0;
+  if (handle.startsWith(q) || name.split(/\s+/).some((word) => word.startsWith(q))) return 1;
+  return handle.includes(q) || name.includes(q) ? 2 : NO_MATCH;
+}
+
+/** Whether an IME is still composing: Safari says so by key code only. */
+function isComposing(e: React.KeyboardEvent): boolean {
+  return e.nativeEvent.isComposing || e.keyCode === 229;
+}
+
+/** The text box of a comment being edited: focused as it opens, to type on
+ *  from the end, and read-only while it saves so nothing typed then is lost. */
+function CommentEditBox({
+  label,
+  value,
+  busy,
+  onChange,
+  onKeyDown,
+  className,
+}: {
+  label: string;
+  value: string;
+  busy: boolean;
+  onChange: (next: string) => void;
+  onKeyDown: (e: React.KeyboardEvent<HTMLTextAreaElement>) => void;
+  className: string;
+}) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    const box = ref.current;
+    box?.focus();
+    box?.setSelectionRange(box.value.length, box.value.length);
+  }, []);
+  return (
+    <textarea
+      ref={ref}
+      aria-label={label}
+      value={value}
+      readOnly={busy}
+      onChange={(e) => onChange(e.target.value)}
+      onKeyDown={onKeyDown}
+      rows={2}
+      className={cn("w-full rounded-lg border border-interactive p-2 text-xs text-emphasis focus-ring", className)}
+    />
+  );
 }
 
 function resolveMentionMenu(
@@ -206,6 +264,9 @@ export function IssueDiscussionPanel({
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
   const [replyMentionedIds, setReplyMentionedIds] = useState<Record<string, string[]>>({});
   const [replyMentionState, setReplyMentionState] = useState<Record<string, MentionMenuState>>({});
+  const editButtonRef = useRef<HTMLButtonElement>(null);
+  const editorRef = useRef<HTMLDivElement>(null);
+  const returnToEditButton = useRef(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editBody, setEditBody] = useState("");
   const [busy, setBusy] = useState(false);
@@ -324,8 +385,7 @@ export function IssueDiscussionPanel({
       e.altKey ||
       e.ctrlKey ||
       e.metaKey ||
-      e.nativeEvent.isComposing ||
-      e.keyCode === 229
+      isComposing(e)
     ) {
       return false;
     }
@@ -361,13 +421,41 @@ export function IssueDiscussionPanel({
     return false;
   }
 
-  function cancelEdit() {
+  // The Edit button is disabled until the save is through.
+  useEffect(() => {
+    if (editingId !== null || busy || !returnToEditButton.current) return;
+    returnToEditButton.current = false;
+    editButtonRef.current?.focus();
+  }, [editingId, busy]);
+
+  function startEdit(comment: IssueComment, button: HTMLButtonElement) {
+    editButtonRef.current = button;
+    setEditingId(comment.id);
+    setEditBody(comment.body);
+  }
+
+  function closeEdit() {
+    returnToEditButton.current = true;
     setEditingId(null);
     setEditBody("");
   }
 
+  async function escapeEdit(commentId: string) {
+    const saved = comments.find((c) => c.id === commentId)?.body ?? "";
+    const discard =
+      editBody.trim() === saved.trim() ||
+      (await confirm({
+        title: "Discard your changes?",
+        description: "This edit hasn't been saved.",
+        confirmLabel: "Discard",
+        cancelLabel: "Keep editing",
+        tone: "destructive",
+      }));
+    if (discard) closeEdit();
+  }
+
   function handleEditKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>, commentId: string) {
-    if (e.nativeEvent.isComposing) return;
+    if (isComposing(e)) return;
     if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
       e.preventDefault();
       if (editBody.trim() && !busy) void saveEdit(commentId);
@@ -375,7 +463,7 @@ export function IssueDiscussionPanel({
     }
     if (e.key === "Escape") {
       e.preventDefault();
-      cancelEdit();
+      if (!busy) void escapeEdit(commentId);
     }
   }
 
@@ -450,8 +538,10 @@ export function IssueDiscussionPanel({
     try {
       const updated = await api.updateIssueComment(issue.id, commentId, { body });
       onCommentsChange(comments.map((c) => (c.id === updated.id ? updated : c)));
-      setEditingId(null);
-      setEditBody("");
+      // Unless they have gone on to something else while it saved.
+      const stayed = document.activeElement === document.body || editorRef.current?.contains(document.activeElement);
+      closeEdit();
+      returnToEditButton.current = Boolean(stayed);
     } catch (err) {
       if (!isAuthRedirect(err)) setError((err as Error).message);
     } finally {
@@ -594,10 +684,7 @@ export function IssueDiscussionPanel({
                               variant="ghost"
                               size="icon-sm"
                               disabled={busy}
-                              onClick={() => {
-                                setEditingId(root.id);
-                                setEditBody(root.body);
-                              }}
+                              onClick={(e) => startEdit(root, e.currentTarget)}
                               aria-label="Edit comment"
                               className="rounded-md text-muted"
                             >
@@ -621,15 +708,14 @@ export function IssueDiscussionPanel({
                       </div>
 
                       {editingId === root.id ? (
-                        <div className="space-y-2">
-                          <textarea
-                            autoFocus
-                            aria-label="Edit comment"
+                        <div ref={editorRef} className="space-y-2">
+                          <CommentEditBox
+                            label="Edit comment"
                             value={editBody}
-                            onChange={(e) => setEditBody(e.target.value)}
+                            busy={busy}
+                            onChange={setEditBody}
                             onKeyDown={(e) => handleEditKeyDown(e, root.id)}
-                            rows={2}
-                            className="w-full rounded-lg border border-interactive bg-background p-2 text-xs text-emphasis focus-ring"
+                            className="bg-background"
                           />
                           <div className="flex items-center gap-1.5">
                             <Button
@@ -639,7 +725,7 @@ export function IssueDiscussionPanel({
                             >
                               <Check className="size-3" /> Save
                             </Button>
-                            <Button size="sm" variant="ghost" onClick={cancelEdit}>
+                            <Button size="sm" variant="ghost" disabled={busy} onClick={closeEdit}>
                               Cancel
                             </Button>
                           </div>
@@ -683,10 +769,7 @@ export function IssueDiscussionPanel({
                                         variant="ghost"
                                         size="icon-sm"
                                         disabled={busy}
-                                        onClick={() => {
-                                          setEditingId(reply.id);
-                                          setEditBody(reply.body);
-                                        }}
+                                        onClick={(e) => startEdit(reply, e.currentTarget)}
                                         aria-label="Edit reply"
                                         className="rounded-md text-muted"
                                       >
@@ -709,15 +792,14 @@ export function IssueDiscussionPanel({
                                   </div>
                                 </div>
                                 {editingId === reply.id ? (
-                                  <div className="space-y-2">
-                                    <textarea
-                                      autoFocus
-                                      aria-label="Edit reply"
+                                  <div ref={editorRef} className="space-y-2">
+                                    <CommentEditBox
+                                      label="Edit reply"
                                       value={editBody}
-                                      onChange={(e) => setEditBody(e.target.value)}
+                                      busy={busy}
+                                      onChange={setEditBody}
                                       onKeyDown={(e) => handleEditKeyDown(e, reply.id)}
-                                      rows={2}
-                                      className="w-full rounded-lg border border-interactive bg-elevated p-2 text-xs text-emphasis focus-ring"
+                                      className="bg-elevated"
                                     />
                                     <div className="flex items-center gap-1.5">
                                       <Button
@@ -727,7 +809,7 @@ export function IssueDiscussionPanel({
                                       >
                                         Save
                                       </Button>
-                                      <Button size="sm" variant="ghost" onClick={cancelEdit}>
+                                      <Button size="sm" variant="ghost" disabled={busy} onClick={closeEdit}>
                                         Cancel
                                       </Button>
                                     </div>
@@ -782,13 +864,17 @@ export function IssueDiscussionPanel({
                                 value={replyDraft}
                                 onChange={(e) => handleReplyDraftChange(root.id, e.target.value, false)}
                                 onKeyDown={(e) => {
-                                  handleMentionKeyDown(
+                                  const picked = handleMentionKeyDown(
                                     e,
                                     replyDraft,
                                     replyMention,
                                     (next) => setReplyMentionState((prev) => ({ ...prev, [root.id]: next })),
                                     (member) => insertReplyMention(root.id, member),
                                   );
+                                  // Enter would send the half-typed mention.
+                                  if (!picked && e.key === "Enter" && replyMention.open && !isComposing(e)) {
+                                    e.preventDefault();
+                                  }
                                 }}
                                 placeholder="Reply to thread…"
                                 aria-label="Reply to thread"

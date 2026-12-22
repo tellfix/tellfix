@@ -446,7 +446,7 @@ describe("IssueDiscussionPanel accessibility", () => {
     expect(textarea.value).toBe("Hey @bob and @");
 
     // Editing again re-opens; ArrowUp wraps to the last option, Tab inserts it
-    setFieldValue(textarea, "Hey @bob and @a");
+    setFieldValue(textarea, "Hey @bob and @i");
     expect(host.querySelectorAll('[role="option"]')).toHaveLength(2);
     act(() => {
       textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true }));
@@ -668,7 +668,79 @@ describe("IssueDiscussionPanel thread reply mentions", () => {
   });
 });
 
+describe("IssueDiscussionPanel mention matching", () => {
+  const member = (userId: string, name: string, email: string): TeamMember => ({
+    ...MEMBERS[0]!,
+    userId,
+    name,
+    email,
+  });
+  const people = [
+    member("u_lee", "Ann Lee", "annlee@acme.test"),
+    member("u_joann", "Jo", "joann@acme.test"),
+    member("u_ann", "Ann", "ann@acme.test"),
+  ];
+  const offered = (host: HTMLElement) =>
+    [...host.querySelectorAll('[role="option"]')].map((o) => o.lastElementChild?.textContent);
+
+  it("puts a handle typed in full first, and leaves out the email's domain", () => {
+    const host = mount({ members: people });
+    const reply = host.querySelector<HTMLInputElement>('input[aria-label="Reply to thread"]')!;
+    setFieldValue(reply, "@ann");
+    expect(offered(host)).toEqual(["ann@acme.test", "annlee@acme.test", "joann@acme.test"]);
+    setFieldValue(reply, "@acme");
+    expect(offered(host)).toEqual([]);
+    setFieldValue(reply, "@ann");
+    pressKey(reply, "Enter");
+    expect(reply.value).toBe("@ann ");
+  });
+
+  it("doesn't send a half-typed mention from a reply while the list shows", () => {
+    const host = mount({ members: people });
+    const reply = host.querySelector<HTMLInputElement>('input[aria-label="Reply to thread"]')!;
+    setFieldValue(reply, "cc @an");
+    expect(pressKey(reply, "Enter", { shiftKey: true }).defaultPrevented).toBe(true);
+    reply.setSelectionRange(2, 2);
+    expect(pressKey(reply, "Enter").defaultPrevented).toBe(true);
+    // Enter that ends an IME composition is the IME's
+    expect(pressKey(reply, "Enter", { keyCode: 229 }).defaultPrevented).toBe(false);
+    reply.setSelectionRange(6, 6);
+    pressKey(reply, "Escape");
+    expect(pressKey(reply, "Enter").defaultPrevented).toBe(false);
+  });
+});
+
 describe("IssueDiscussionPanel inline edit shortcuts", () => {
+  it("asks before Escape discards a changed edit, and ignores an IME's Escape", async () => {
+    const host = renderPanel([ROOT_COMMENT]);
+    const editBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Edit comment"]')!;
+    const editArea = () => host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Edit comment"]');
+    const dialogButton = (label: string) =>
+      [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((b) => b.textContent === label);
+    act(() => editBtn.click());
+    setFieldValue(editArea()!, "A much longer note");
+
+    pressKey(editArea()!, "Escape", { keyCode: 229 });
+    await flush();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+
+    pressKey(editArea()!, "Escape");
+    await flush();
+    await act(async () => dialogButton("Keep editing")?.click());
+    await flush();
+    expect(editArea()?.value).toBe("A much longer note");
+
+    pressKey(editArea()!, "Escape");
+    await flush();
+    await act(async () => {
+      dialogButton("Discard")?.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(editArea()).toBeNull();
+    expect(host.textContent).toContain("Initial note");
+    expect(document.activeElement).toBe(editBtn);
+  });
+
   it("auto-focuses root edit textarea, saves on Cmd/Ctrl+Enter, guards empty/busy saves, and cancels on Escape", async () => {
     let finishSave!: () => void;
     const pending = new Promise<void>((resolve) => {
@@ -687,10 +759,13 @@ describe("IssueDiscussionPanel inline edit shortcuts", () => {
     expect(editArea()).not.toBeNull();
     expect(document.activeElement).toBe(editArea());
 
-    // Escape cancels editing and clears edit state.
-    setFieldValue(editArea()!, "Unsaved draft");
+    expect(editArea()?.selectionStart).toBe("Initial note".length);
+
+    // Escape closes an edit with nothing to lose, back to its Edit button.
     pressKey(editArea()!, "Escape");
+    await flush();
     expect(editArea()).toBeNull();
+    expect(document.activeElement).toBe(editBtn());
     expect(updateComment).not.toHaveBeenCalled();
 
     // Reopen edit: empty/whitespace Cmd+Enter does not save.
@@ -707,9 +782,16 @@ describe("IssueDiscussionPanel inline edit shortcuts", () => {
     expect(updateComment).toHaveBeenCalledTimes(1);
     expect(updateComment).toHaveBeenCalledWith(ISSUE.id, ROOT_COMMENT.id, { body: "Updated root note" });
 
+    // Nothing typed or pressed while it saves is taken, since the save would drop it.
+    expect(editArea()?.readOnly).toBe(true);
+    pressKey(editArea()!, "Escape");
+    await flush();
+    expect(editArea()).not.toBeNull();
+
     finishSave();
     await flush();
     expect(editArea()).toBeNull();
+    expect(document.activeElement).toBe(editBtn());
     expect(host.textContent).toContain("Updated root note");
   });
 
@@ -728,6 +810,7 @@ describe("IssueDiscussionPanel inline edit shortcuts", () => {
     expect(document.activeElement).toBe(editReplyArea());
 
     pressKey(editReplyArea()!, "Escape");
+    await flush();
     expect(editReplyArea()).toBeNull();
 
     act(() => editReplyBtn().click());
