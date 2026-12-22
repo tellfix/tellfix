@@ -35,6 +35,9 @@ import {
   FAKE_ADO_PORT,
   FAKE_ADO_URL,
   FAKE_JIRA_URL,
+  FAKE_LINEAR_APP,
+  FAKE_LINEAR_PORT,
+  FAKE_LINEAR_URL,
   FAKE_SHORTCUT_PORT,
   FAKE_SHORTCUT_TOKEN,
   FAKE_SHORTCUT_URL,
@@ -80,6 +83,20 @@ export default defineConfig({
   },
   webServer: [
     backendServer,
+    {
+      command: "pnpm exec tsx scripts/fake-linear.ts",
+      cwd: "../backend",
+      url: `${FAKE_LINEAR_URL}/issues`,
+      env: {
+        FAKE_LINEAR_PORT: String(FAKE_LINEAR_PORT),
+        FAKE_LINEAR_CLIENT_ID: FAKE_LINEAR_APP.clientId,
+        FAKE_LINEAR_CLIENT_SECRET: FAKE_LINEAR_APP.clientSecret,
+        FAKE_LINEAR_WEBHOOK_SECRET: FAKE_LINEAR_APP.webhookSecret,
+        FAKE_LINEAR_WEBHOOK_URL: `${API_URL}/webhooks/linear`,
+      },
+      reuseExistingServer: false,
+      timeout: 60_000,
+    },
     {
       command: "pnpm exec tsx scripts/fake-azure-devops.ts",
       cwd: "../backend",

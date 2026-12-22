@@ -1,5 +1,6 @@
 import { v } from "convex/values";
 
+import { deleteSearchEntry, emptyIssueIndex } from "./lib/issueIndex.ts";
 import { clearDuplicatesOf, newestFirst, removeDestination, serverMutation, serverQuery, strip } from "./lib/server.ts";
 import { emailCaptureMode, nullable } from "./validators.ts";
 
@@ -71,6 +72,7 @@ export const create = serverMutation({
       id: crypto.randomUUID(),
       createdAt: Date.now(),
       issueCount: 0,
+      issueIndex: emptyIssueIndex(),
     };
     await ctx.db.insert("projects", record);
     return record;
@@ -256,6 +258,7 @@ export const remove = serverMutation({
         await ctx.db.delete(comment._id);
       }
       await clearDuplicatesOf(ctx.db, issue.id);
+      await deleteSearchEntry(ctx.db, issue._id);
       await ctx.db.delete(issue._id);
     }
 
