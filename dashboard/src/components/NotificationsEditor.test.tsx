@@ -12,6 +12,7 @@ vi.mock("../lib/api", () => ({
   isAuthRedirect: () => false,
 }));
 
+import { WidgetBrandingEditor } from "./WidgetBrandingEditor";
 import { NotificationsEditor } from "./NotificationsEditor";
 import { ReporterCard } from "./IssueReporter";
 
@@ -62,6 +63,36 @@ afterEach(() => {
   act(() => roots.splice(0).forEach((r) => r.unmount()));
   document.body.innerHTML = "";
   updateProjectMock.mockReset();
+});
+
+describe("WidgetBrandingEditor", () => {
+  it("keeps required attribution read-only and restricts changes to admins", () => {
+    const starter = mount(
+      <WidgetBrandingEditor project={makeProject({ widgetBranding: "powered-by" })} admin onChange={vi.fn()} />,
+    );
+    expect(starter.textContent).toContain("Powered by Tellfix");
+    expect(starter.querySelector("input")).toBeNull();
+    const member = mount(
+      <WidgetBrandingEditor project={makeProject({ widgetBranding: "removable" })} admin={false} onChange={vi.fn()} />,
+    );
+    expect(member.querySelector("input")?.disabled).toBe(true);
+    expect(member.querySelector("button")).toBeNull();
+  });
+
+  it.each(["removable", "white-label"] as const)("saves a %s footer", async (widgetBranding) => {
+    const project = makeProject({ widgetBranding });
+    const onChange = vi.fn();
+    updateProjectMock.mockImplementation(async (_id: string, patch: Partial<Project>) => ({ ...project, ...patch }));
+    const host = mount(<WidgetBrandingEditor project={project} admin onChange={onChange} />);
+    act(() => host.querySelector("input")!.click());
+    const custom = host.querySelector<HTMLInputElement>("input:not([type=checkbox])");
+    if (widgetBranding === "white-label") setInputValue(custom!, " Acme ");
+    else expect(custom).toBeNull();
+    await act(async () => host.querySelector("button")!.click());
+    const widgetBrand = widgetBranding === "white-label" ? "Acme" : "";
+    expect(updateProjectMock).toHaveBeenCalledWith(project.id, { widgetBrand });
+    expect(onChange).toHaveBeenCalledWith({ ...project, widgetBrand });
+  });
 });
 
 describe("NotificationsEditor", () => {

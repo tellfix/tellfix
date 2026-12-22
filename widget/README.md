@@ -33,6 +33,7 @@ For a page with no build step. Paste before `</body>`:
 | `data-comments-for-agent` | `off` leaves comments unmarked for coding agents | on |
 | `data-network` | Set to `off` to exclude the page's requests from bug reports | on |
 | `data-console` | Set to `all` to include every console message in bug reports, not just errors and warnings | errors and warnings |
+| `data-actions` | Set to `off` to exclude what the user clicked, typed in and went to from bug reports. What they typed is never included, and a click names a button only when its text isn't masked | on |
 | `data-sentry` | Set to `off` to stop reading Sentry ids from `window.Sentry` | on |
 | `data-opt-in` | `on` hides our button until the user opts in (see [Only for users who opt in](#only-for-users-who-opt-in)) | off |
 | `data-opt-in-link` | `off` ignores `?tellfix=on` / `?tellfix=off` in the page address | on |
