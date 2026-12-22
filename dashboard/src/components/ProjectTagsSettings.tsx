@@ -42,7 +42,7 @@ export function ProjectTagsSettings({ projectId, canManage }: { projectId: strin
     };
   }, [projectId, reload]);
 
-  async function addTag(e: React.FormEvent) {
+  async function addTag(e: React.SubmitEvent) {
     e.preventDefault();
     const trimmed = name.trim();
     if (!trimmed || busy) return;
