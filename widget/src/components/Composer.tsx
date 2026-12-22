@@ -9,6 +9,11 @@ import { useComposerDraftState } from "../lib/use-composer-draft.ts";
 
 /** The bug report's last step: the capture, and what the user says about it. */
 export interface ComposerProps extends ComposerBaseProps {
+  /** The screenshot, or a recording's last frame, as an object URL. Already
+   *  carries the user's marks once their bake lands. */
+  screenshotUrl?: string;
+  /** Screenshot still rasterising - the composer opens without waiting for it. */
+  capturePending?: boolean;
   /** A session recording is attached. */
   sessionReady?: boolean;
   /** The recording caught the user's voice, so the composer needn't ask for it. */

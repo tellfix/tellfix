@@ -12,10 +12,6 @@ import type { ComposerDraftState } from "../lib/use-composer-draft.ts";
 
 /** Props shared by the bug and feature composers. */
 export interface ComposerBaseProps {
-  /** The screenshot, or a recording's last frame, as an object URL. */
-  screenshotUrl?: string;
-  /** Screenshot still rasterising or baking. */
-  capturePending?: boolean;
   /** The screenshot could not be taken. The report still goes out with words. */
   captureFailed?: boolean;
   /** The viewport corner it sits in. */
@@ -35,7 +31,7 @@ export interface ComposerBaseProps {
   showName?: boolean;
   /** Prefilled guest name remembered from an earlier report for this project. */
   defaultName?: string;
-  /** Whether the form holds something the user typed or said, each time
+  /** Whether the form holds something the user typed, said or picked, each time
    *  that changes. */
   onDirtyChange?: (dirty: boolean) => void;
   /** Keep what the user types in this tab's `sessionStorage` under this name
@@ -110,7 +106,9 @@ export function ComposerShell({
     <div
       className={`${panelClass(position)} w-96 rounded-2xl bg-elevated p-4 shadow-3xl`}
       onKeyDown={(e) => {
-        if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
+        // On "Discard", Enter answers the question rather than sending.
+        const asking = e.target instanceof Element && e.target.closest('[role="alertdialog"]') !== null;
+        if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing && !asking) {
           e.preventDefault();
           submit();
         }
@@ -136,6 +134,7 @@ export function ComposerShell({
       {showName && <NameField value={name} onChange={setName} />}
 
       <button
+        type="button"
         onMouseDown={(e) => {
           if (!isEmailReady(emailMode, email)) e.preventDefault();
         }}

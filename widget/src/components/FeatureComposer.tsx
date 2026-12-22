@@ -14,6 +14,10 @@ const IMPORTANCE: Array<{ value: Importance; label: string }> = [
 ];
 
 export interface FeatureComposerProps extends ComposerBaseProps {
+  /** The attached screenshot, marked up, as an object URL. */
+  screenshotUrl?: string;
+  /** The attached screenshot is still rasterising or baking. */
+  capturePending?: boolean;
   /** Take a screenshot to mark up. The built-in flow keeps this form mounted,
    *  hidden, until the markup is done, so what was typed survives. */
   onScreenshot: () => void;
