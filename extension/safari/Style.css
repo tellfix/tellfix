@@ -1,0 +1,57 @@
+:root {
+  color-scheme: light dark;
+  font: -apple-system-body;
+  line-height: 1.45;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  display: grid;
+  align-items: center;
+}
+
+body:not(.mac) .mac,
+body:not(.ios) .ios {
+  display: none;
+}
+
+main {
+  max-width: 28rem;
+  padding: 20px 24px;
+  margin: auto;
+}
+
+header,
+footer {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+h1 {
+  font: -apple-system-title2;
+  font-weight: bold;
+  margin: 0;
+}
+
+ol {
+  margin: 16px 0 4px;
+  padding-left: 1.5em;
+}
+
+li + li {
+  margin-top: 10px;
+}
+
+footer {
+  flex-wrap: wrap;
+}
+
+a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: LinkText;
+  font-weight: 600;
+}

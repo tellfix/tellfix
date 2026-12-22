@@ -34,6 +34,7 @@ const pages = {
   Feature: () => import("./pages/Feature"),
   Features: () => import("./pages/Features"),
   Home: () => import("./pages/Home"),
+  Install: () => import("./pages/Install"),
   Invite: () => import("./pages/Invite"),
   LegacyIssue: () => import("./pages/LegacyIssue"),
   Login: () => import("./pages/Login"),
@@ -79,6 +80,18 @@ export const appRoutes: RouteObject[] = [
             lazy: () => pages.Login().then((m) => ({ Component: m.Login })),
           },
         ],
+      },
+      {
+        path: "/install",
+        handle: title("Install Tellfix"),
+        HydrateFallback: PageLoading,
+        lazy: () => pages.Install().then((m) => ({ Component: m.Install })),
+      },
+      {
+        path: "/install/ios",
+        handle: title("Install Tellfix for iOS"),
+        HydrateFallback: PageLoading,
+        lazy: () => pages.Install().then((m) => ({ Component: m.InstallIOS })),
       },
       // A guest's view of one shared report: no session, so outside ProtectedRoute.
       {

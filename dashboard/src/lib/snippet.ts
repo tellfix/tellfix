@@ -357,19 +357,26 @@ function segmentSteps(projectKey: string, endpoint: string, options?: Partial<Wi
 }
 
 function extensionSteps(_projectKey: string, endpoint: string): string {
+  const build = `TELLFIX_API_URL="${endpoint.replace(/\/ingest$/, "")}" pnpm -F @tellfix/extension build`;
   const install =
     endpoint === CLOUD_ENDPOINT
-      ? ["Install the Tellfix browser extension for Chrome or Firefox."]
+      ? [
+          "Install the Tellfix browser extension for Chrome or Firefox.",
+          "Safari is in testing. If you have a test build, open the Tellfix app for setup instructions.",
+        ]
       : [
           "Build the browser extension for your server from the Tellfix repository root.",
           "pnpm install --frozen-lockfile",
-          `TELLFIX_API_URL="${endpoint.replace(/\/ingest$/, "")}" pnpm -F @tellfix/extension build`,
+          build,
           "In Chrome, enable Developer mode at chrome://extensions and load extension/dist/chrome unpacked.",
           "In Firefox, open about:debugging > This Firefox > Load Temporary Add-on and select extension/dist/firefox/manifest.json.",
+          "For Safari on Mac, iPhone or iPad, build the test apps on a Mac with Xcode.",
+          `${build}:safari`,
+          "See extension/safari/README.md for signing and setup.",
         ];
   return [
     ...install,
-    "Click the Tellfix toolbar button and sign in.",
+    "Open Tellfix from the browser toolbar or Safari page menu and sign in.",
     "Select your project by name and report a bug on the current page.",
   ].join("\n");
 }
@@ -473,10 +480,30 @@ const INSTALL_TABS: readonly InstallTab[] = [
   {
     platform: "extension",
     label: "Browser Extension",
-    file: "Chrome & Firefox",
+    file: "Chrome, Firefox & Safari (testing)",
     shipped: true,
     copyLabel: "Copy steps",
     code: extensionSteps,
+  },
+  {
+    platform: "ios",
+    label: "iOS",
+    file: "App.swift or AppDelegate.swift",
+    shipped: true,
+    code: (projectKey, endpoint) =>
+      [
+        "// In Xcode, add mobile/ios from the Tellfix source as a local package.",
+        "import Foundation",
+        "import Tellfix",
+        "",
+        "// Inside App.init() or application(_:didFinishLaunchingWithOptions:)",
+        `Tellfix.start(projectKey: "${projectKey}", options: .init(`,
+        "    trigger: .shake,",
+        `    endpoint: URL(string: "${endpoint}")!`,
+        "))",
+        "",
+        "// In a button action, call Tellfix.open()",
+      ].join("\n"),
   },
 ];
 

@@ -1,12 +1,8 @@
 import { useRef, useState } from "react";
 import type { IntegrationProvider, Project } from "@tellfix/shared";
 
-import {
-  DESTINATION_PROVIDERS,
-  destinationSummary,
-  isProviderAvailable,
-  unavailableProvidersNotice,
-} from "../lib/destinations";
+import { DESTINATION_PROVIDERS, destinationSummary, isProviderAvailable } from "../lib/destinations";
+import { SUPPORT_URL } from "../lib/support";
 import { DestinationDataProvider, useDestinationData } from "../lib/use-destination-data";
 import { AsanaDestination } from "./AsanaDestination";
 import { BasecampDestination } from "./BasecampDestination";
@@ -302,9 +298,9 @@ export function DestinationsList({
   const availableToAdd = DESTINATION_PROVIDERS.filter(
     ({ provider }) => !shownSet.has(provider) && isProviderAvailable(provider, data.state),
   );
-  const unavailableCount = DESTINATION_PROVIDERS.filter(
+  const unavailable = DESTINATION_PROVIDERS.filter(
     ({ provider }) => !shownSet.has(provider) && !isProviderAvailable(provider, data.state),
-  ).length;
+  );
 
   return (
     <DestinationDataProvider
@@ -359,13 +355,30 @@ export function DestinationsList({
             </div>
           </div>
         )}
-        {unavailableCount > 0 && (
-          <p className="text-xs text-muted">
-            {unavailableProvidersNotice(
-              unavailableCount,
-              activeProviders.length + pickedProviders.length + availableToAdd.length > 0,
-            )}
-          </p>
+        {unavailable.length > 0 && (
+          <details className="text-xs text-muted">
+            <summary className="cursor-pointer hover:text-default">
+              {unavailable.length === 1 ? "1 destination needs setup" : `${unavailable.length} destinations need setup`}
+            </summary>
+            <p className="mt-2 text-default">{unavailable.map(({ name }) => name).join(", ")}</p>
+            <p className="mt-1">
+              The server administrator needs to configure these integrations before you can connect them.{" "}
+              {SUPPORT_URL ? (
+                <a href={SUPPORT_URL} target="_blank" rel="noreferrer" className="underline underline-offset-2">
+                  Contact support
+                </a>
+              ) : (
+                <a
+                  href="https://github.com/tellfix/tellfix/blob/main/docs/self-hosting.md#settings-for-each-option"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="underline underline-offset-2"
+                >
+                  Setup instructions
+                </a>
+              )}
+            </p>
+          </details>
         )}
       </div>
     </DestinationDataProvider>

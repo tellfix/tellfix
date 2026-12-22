@@ -348,6 +348,22 @@ describe("filing reports in Linear", () => {
     expect(linear.calls.filter((c) => c.op === "oauth/token")).toHaveLength(1);
   });
 
+  it("marks the connection when Linear rejects the refreshed token while filing", async () => {
+    const linear = fakeLinear({ rejectAll: true });
+    const { project, conn } = await connected({ tokens: { expiresAt: 0 } });
+    const issue = await makeIssue(project.id);
+
+    const [delivery] = await deliverIssue(testDeps, issue.id);
+    expect(delivery).toMatchObject({
+      status: "failed",
+      error: "Linear rejected the token. Connect Linear again in Settings.",
+    });
+    expect(linear.calls).toContainEqual(
+      expect.objectContaining({ op: "Create", authorization: "Bearer lin_oauth_refreshed_1" }),
+    );
+    expect((await getStore().integrations.getConnection(conn.id))?.status).toBe("needs_reauth");
+  });
+
   it("keeps the refresh that landed first when two run at once", async () => {
     fakeLinear();
     const { conn } = await connected({ tokens: { expiresAt: Date.now() - 1 } });
