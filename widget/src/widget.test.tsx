@@ -1091,6 +1091,40 @@ describe("TellfixWidget flow", () => {
     expect(sending?.textContent).toContain("Thanks! Your idea was sent.");
   });
 
+  it("stops an upload waiting for Retry-After when the host closes the widget", async () => {
+    const { send } = tellfixTransport({ endpoint: "http://x/ingest", projectKey: "pk_x" });
+    act(() => {
+      root.render(
+        <TellfixProvider transport={{ send }}>
+          <HostControls />
+          <HostStart modes={["feature"]} label="Idea" />
+          <TellfixWidget trigger="manual" />
+        </TellfixProvider>,
+      );
+    });
+    act(() => hostClick("Idea"));
+    await uiReady();
+    act(() => typeInto(shadow()!.querySelector("textarea")!, "Dark mode"));
+    vi.useFakeTimers();
+    try {
+      const upload = vi.fn(async () => new Response("busy", { status: 503, headers: { "Retry-After": "2" } }));
+      vi.stubGlobal("fetch", upload);
+      await act(async () => findButton("Send idea")?.click());
+      expect(upload).toHaveBeenCalledTimes(1);
+      expect(shadow()?.textContent).toContain("Sending");
+
+      act(() => hostClick("Never mind"));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5000);
+      });
+      expect(upload).toHaveBeenCalledTimes(1);
+      expect(hostSees()).toBe("closed");
+      expect(buttons()).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("stays closed when a send the host closed over finishes late", async () => {
     let finish: (id: string) => void = () => {};
     const slow: Transport = {
