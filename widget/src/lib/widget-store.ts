@@ -46,7 +46,11 @@ export function createWidgetStore(): WidgetStore {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    open: () => set(true),
+    open() {
+      // Already open: tell the widget anyway, which starts over from "sent".
+      if (open) notify();
+      else set(true);
+    },
     start(mode) {
       requested = mode;
       // Already open (on the chooser): tell the widget anyway, so it moves on.

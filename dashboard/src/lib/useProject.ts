@@ -1,5 +1,5 @@
 import { useOutletContext } from "react-router";
-import type { Project } from "@tellfix/shared";
+import type { Project, Team } from "@tellfix/shared";
 
 /** localStorage key remembering the project `/` forwards to. */
 export const LAST_PROJECT_KEY = "tellfix:lastProject";
@@ -13,12 +13,27 @@ export const ALL_PROJECTS = "all";
 export interface ProjectOutletContext {
   project: Project | null;
   projects: Project[];
+  /** All Teams the caller belongs to, including Teams with no projects yet. */
+  teams?: Team[];
+  /** Add a newly created project to the layout's cache. */
+  addProject?: (next: Project) => void;
   /** Patch the project in the layout's cache after a mutation. */
   setProject: (next: Project) => void;
   /** Drop a project from the layout's cache after deleting it. */
   removeProject: (id: string) => void;
   /** Rename a Team on every project of it in the layout's cache. */
   setTeamName: (teamId: string, name: string) => void;
+}
+
+/** The project with an import's new reports in its counts, which the sidebar shows. */
+export function withImported(project: Project, added: { created: number; features: number }): Project {
+  return {
+    ...project,
+    ...(project.issueCount !== undefined && { issueCount: project.issueCount + added.created }),
+    ...(project.featureRequestCount !== undefined && {
+      featureRequestCount: project.featureRequestCount + added.features,
+    }),
+  };
 }
 
 export function useProject(): ProjectOutletContext {

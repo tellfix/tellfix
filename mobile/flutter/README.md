@@ -126,3 +126,13 @@ The local build uses the bundled Kotlin sources. The Gradle dependency
 for a build without bundled sources requires the matching Maven release.
 Check that both SDKs are included in `flutter pub publish --dry-run`.
 See [the example](example/README.md) for a local smoke test.
+
+## Optional mobile diagnostics
+
+Pass `optIn: true, trail: true, crashContext: true, replaySeconds: 30` to Tellfix.start. Set `crashPrompt: true` to offer the composer after an unexpected exit. Use TellfixScope and TellfixNavigatorObserver for mask-aware gestures and route changes.
+
+Steps, crash context and replay default to off. Obtain consent before calling
+`Tellfix.enable()`. Replay also needs the user to choose **Start masked replay**
+in the feedback chooser. Update your privacy notice and review the
+[masking, storage and device limitations](https://github.com/tellfix/tellfix/blob/main/mobile/REPLAY.md)
+before enabling these options. Custom rendering can appear as solid blocks.

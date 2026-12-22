@@ -1,20 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { useSession } from "@hono/auth-js/react";
-import {
-  ArrowLeft,
-  Check,
-  ChevronDown,
-  ChevronUp,
-  ExternalLink,
-  GitMerge,
-  Inbox,
-  Lightbulb,
-  RotateCcw,
-  Sparkles,
-  Trash2,
-  ZoomIn,
-} from "lucide-react";
+import { ArrowLeft, Check, ChevronDown, ChevronUp, GitMerge, Inbox, RotateCcw, Sparkles, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import type {
   DuplicateTarget,
@@ -25,13 +12,7 @@ import type {
   ProjectTag,
   TeamMember,
 } from "@tellfix/shared";
-import {
-  SessionReplay,
-  type SessionReplayHandle,
-  type SessionReplayMarker,
-  type SessionReplayMeta,
-} from "@tellfix/replay";
-import "@tellfix/replay/styles.css";
+import type { SessionReplayHandle, SessionReplayMarker, SessionReplayMeta } from "@tellfix/replay";
 import { requestAddress, requestFailed } from "@tellfix/cli/src/timeline.ts";
 
 import { api, ApiError, isAuthRedirect } from "../lib/api";
@@ -41,15 +22,7 @@ import { useFlash } from "../lib/flash";
 import { cachedIssue, forgetIssue, prefetchIssue } from "../lib/issue-cache";
 import { formatAriaKeyShortcuts, formatShortcutHint, notForShortcuts, shortcutKey, useShortcutMode } from "../lib/keys";
 import { trailCursor, trailTimes } from "../lib/trail";
-import {
-  environmentMeta,
-  importanceLabel,
-  importSourceName,
-  isAppReport,
-  issueTitle,
-  openableUrl,
-  pageLabel,
-} from "../lib/issue";
+import { getReportNoteDisplay, issueTitle } from "../lib/issue";
 import { requestGate } from "../lib/latest";
 import { afterTriage, issuePath, position, readQueue, type Queue, type QueueItem } from "../lib/queue";
 import { applyTriage, revertTriage, statusLabel, TRIAGE_TABS, undoPatch } from "../lib/triage";
@@ -60,17 +33,14 @@ import { cn } from "../lib/utils";
 import { useModules } from "../lib/modules";
 import { useAppEvents } from "../lib/use-app-events";
 import { ConfirmDeleteDialog } from "./ConfirmDeleteDialog";
-import { CopyButton } from "./CopyButton";
-import { ErrorBoundary } from "./ErrorBoundary";
-import { Eyebrow } from "./Eyebrow";
 import { IssueDeliveries } from "./IssueDeliveries";
 import { IssueDiscussionPanel } from "./IssueDiscussionPanel";
 import { IssueFeature } from "./IssueFeature";
 import { IssuePropertiesCard } from "./IssuePropertiesCard";
-import { AppSteps, CrashBlock, VideoWithTaps } from "./IssueAppEvents";
 import { IssueTrail } from "./IssueTrail";
 import { ReporterCard } from "./IssueReporter";
 import { IssueSentry } from "./IssueSentry";
+import { ReportEnvironment, ReportHeaderMeta, ReportMediaColumn, ReportTranscript } from "./ReportContent";
 import { ShareLinkPopover } from "./ShareLinkPopover";
 import { SimilarReports } from "./SimilarReports";
 import { Lightbox } from "./Lightbox";
@@ -80,38 +50,6 @@ import { StatusBanner } from "./ui/status-banner";
 import { LoadError } from "./ui/load-error";
 import { Loading } from "./ui/loading";
 import { Tip } from "./ui/tooltip";
-
-function renderReplayFallback(error: Error, reset: () => void) {
-  return <LoadError variant="inline" message={`Session replay failed: ${error.message}`} onRetry={reset} />;
-}
-
-function Figure({ label, aside, children }: { label: string; aside?: string; children: React.ReactNode }) {
-  return (
-    <figure>
-      <div className="flex items-baseline justify-between px-1 pb-2">
-        <Eyebrow as="h2">{label}</Eyebrow>
-        {aside && <span className="text-xs text-muted">{aside}</span>}
-      </div>
-      {children}
-    </figure>
-  );
-}
-
-function Shot({ label, url, onZoom }: { label: string; url: string; onZoom: (u: string) => void }) {
-  return (
-    <button
-      type="button"
-      onClick={() => onZoom(url)}
-      aria-label={`Enlarge ${label.toLowerCase()}`}
-      className="group relative block w-full overflow-hidden rounded-xl"
-    >
-      <img src={url} alt={label} className="w-full cursor-zoom-in group-hover:opacity-95" />
-      <span className="pointer-events-none absolute right-3 top-3 flex items-center gap-1 rounded-md bg-elevated px-2 py-1 text-xs text-emphasis opacity-0 group-hover:opacity-100">
-        <ZoomIn className="h-3.5 w-3.5" /> Enlarge
-      </span>
-    </button>
-  );
-}
 
 /** A move to resolved, told not to email the reporter when "Notify reporter"
  *  is unticked on a report that has an email. */
@@ -242,17 +180,6 @@ function forgetMerge(id: string, targetId: string): void {
   forgetIssueLists();
 }
 
-function Meta({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="flex items-baseline justify-between gap-4 py-2 text-xs">
-      <span className="shrink-0 text-muted">{label}</span>
-      <span className="truncate text-default" title={value}>
-        {value}
-      </span>
-    </div>
-  );
-}
-
 export function IssueDetailPane({ issueId, projectId }: { issueId: string; projectId: string }) {
   // a report fetched ahead, as the one before or after, paints at once
   const [issue, setIssue] = useState<Issue | null>(() => cachedIssue(issueId) ?? null);
@@ -346,30 +273,27 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
     [issueId, replayTrailTimes],
   );
 
-  const replayMarkers = useMemo<SessionReplayMarker[]>(() => {
-    if (!replayMeta || !issue) return [];
+  // None at all when nothing failed; an empty list until the recording says
+  // when it began, so the player keeps their row from the start.
+  const replayMarkers = useMemo<SessionReplayMarker[] | undefined>(() => {
+    if (!issue) return undefined;
     const meta = issue.metadata;
-    const markers: SessionReplayMarker[] = [];
-    for (const req of meta.requests ?? []) {
-      if (!requestFailed(req)) continue;
-      const at = Math.max(0, Math.min(req.at - replayMeta.startTime, replayMeta.totalTime));
-      const outcome = req.status !== undefined ? String(req.status) : `failed: ${req.failed}`;
-      markers.push({
-        at,
-        label: `${req.method} ${requestAddress(req.url, meta.url)} (${outcome})`,
-        tone: "error",
-      });
-    }
-    for (const entry of meta.console ?? []) {
-      if (entry.level !== "error") continue;
-      const at = Math.max(0, Math.min(entry.at - replayMeta.startTime, replayMeta.totalTime));
-      markers.push({
-        at,
-        label: entry.text.slice(0, 120),
-        tone: "error",
-      });
-    }
-    return markers;
+    const failures = [
+      ...(meta.requests ?? []).filter(requestFailed).map((req) => ({
+        at: req.at,
+        label: `${req.method} ${requestAddress(req.url, meta.url)} (${req.status ?? `failed: ${req.failed}`})`,
+      })),
+      ...(meta.console ?? [])
+        .filter((entry) => entry.level === "error")
+        .map((entry) => ({ at: entry.at, label: entry.text.slice(0, 120) })),
+    ];
+    if (failures.length === 0) return undefined;
+    if (!replayMeta) return [];
+    return failures.map(({ at, label }) => ({
+      at: Math.max(0, Math.min(at - replayMeta.startTime, replayMeta.totalTime)),
+      label,
+      tone: "error",
+    }));
   }, [issue, replayMeta]);
 
   const seekReplayTo = useCallback(
@@ -907,34 +831,7 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
   }
 
   const m = issue.metadata;
-  const trimmedNote = issue.text?.trim() ?? "";
-  const showNoteFigure = trimmedNote.length > 140 || /[\r\n]/.test(trimmedNote);
-  // a short one-line note is read in full as the title, so it isn't clamped;
-  // anything else in the title (a long note, a page title, a URL, a crash) is
-  const noteIsTitle = trimmedNote !== "" && !showNoteFigure;
-  // one transcript panel beside the media: a report has voice OR a recording
-  const transcript = issue.audio?.transcriptStatus
-    ? { label: "Voice transcript", text: issue.audio.transcript, status: issue.audio.transcriptStatus }
-    : issue.video?.transcriptStatus
-      ? { label: "Recording transcript", text: issue.video.transcript, status: issue.video.transcriptStatus }
-      : null;
-  // Link the page or screen only when its URL is a valid http(s) address:
-  // deep links, custom schemes, relative paths, and unparseable values stay plain text.
-  const pageHref = openableUrl(m);
-  const pageText = isAppReport(m) ? m.title.trim() || m.url : pageLabel(m.url);
-  const pageLink = pageHref ? (
-    <a
-      href={pageHref}
-      target="_blank"
-      rel="noreferrer"
-      className="flex min-w-0 max-w-full items-center gap-1 text-emphasis underline underline-offset-4"
-    >
-      <span className="truncate">{pageText}</span>
-      <ExternalLink className="h-3 w-3 shrink-0" />
-    </a>
-  ) : (
-    pageText && <span className="min-w-0 max-w-full truncate text-emphasis">{pageText}</span>
-  );
+  const { noteIsTitle } = getReportNoteDisplay(issue.text);
   return (
     <article className="mx-auto w-full max-w-6xl">
       <header className="px-4 pt-6 sm:px-6">
@@ -950,17 +847,7 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
         <h1 className={cn("text-lg tracking-tight text-emphasis wrap-anywhere", !noteIsTitle && "line-clamp-2")}>
           {issueTitle(issue)}
         </h1>
-        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
-          {issue.kind === "feature" && (
-            <span className="flex items-center gap-1 text-emphasis">
-              <Lightbulb className="h-3.5 w-3.5" aria-hidden />
-              Feature request
-              {issue.importance && ` · ${importanceLabel(issue.importance)}`}
-            </span>
-          )}
-          <span>{new Date(issue.createdAt).toLocaleString()}</span>
-          {pageLink}
-        </div>
+        <ReportHeaderMeta issue={issue} />
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
           {triageOn ? (
             <TriageBar
@@ -1079,75 +966,17 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
       </header>
 
       <div className="mt-6 grid gap-8 p-4 pt-6 sm:p-6 lg:grid-cols-[minmax(0,1.75fr)_minmax(260px,1fr)]">
-        <div className="min-w-0 space-y-6">
-          {issue.session?.url && (
-            <Figure label="Session replay" aside={issue.audio ? "with voice" : undefined}>
-              <ErrorBoundary resetKey={issue.session.url} fallback={renderReplayFallback}>
-                <SessionReplay
-                  ref={replayRef}
-                  url={issue.session.url}
-                  audioUrl={issue.audio?.url}
-                  vw={m.viewport.width}
-                  vh={m.viewport.height}
-                  // local storage serves files behind the session cookie
-                  credentials="include"
-                  onMeta={handleReplayMeta}
-                  onTimeChange={handleReplayTime}
-                  markers={replayMarkers}
-                />
-              </ErrorBoundary>
-            </Figure>
-          )}
-          {issue.crash && <CrashBlock crash={issue.crash} />}
-          {issue.video?.url && (
-            <Figure label="Screen recording" aside={appEvents?.state === "ready" ? "taps marked" : undefined}>
-              {appEvents?.state === "ready" ? (
-                <VideoWithTaps url={issue.video.url} events={appEvents.events} viewport={m.viewport} />
-              ) : (
-                <video controls src={issue.video.url} className="w-full rounded-xl" />
-              )}
-            </Figure>
-          )}
-          {issue.crop?.url && (
-            <Figure
-              label="Highlighted region"
-              aside={
-                issue.region
-                  ? `${issue.region.width}×${issue.region.height} · (${issue.region.x}, ${issue.region.y})`
-                  : undefined
-              }
-            >
-              <Shot label="Highlighted region" url={issue.crop.url} onZoom={setZoomUrl} />
-            </Figure>
-          )}
-          {issue.screenshot?.url && (
-            <Figure label={issue.session ? "Last frame" : "Full screenshot"}>
-              <Shot
-                label={issue.session ? "Last frame" : "Full screenshot"}
-                url={issue.screenshot.url}
-                onZoom={setZoomUrl}
-              />
-            </Figure>
-          )}
-          {/* single-line notes up to 140 chars already read in full as the header title */}
-          {showNoteFigure && (
-            <Figure label="Note">
-              {/* a pasted URL or stack trace has nowhere to break; break it anyway */}
-              <p className="whitespace-pre-wrap rounded-xl bg-elevated p-4 text-sm leading-relaxed text-default wrap-anywhere">
-                {issue.text}
-              </p>
-            </Figure>
-          )}
-          {appEvents && <AppSteps loaded={appEvents} crash={issue.crash} />}
-          {/* with a session, the voice plays inside the replay instead */}
-          {issue.audio && !issue.session && (
-            <Figure label="Voice note">
-              <audio controls src={issue.audio.url} className="w-full">
-                <track kind="captions" />
-              </audio>
-            </Figure>
-          )}
-        </div>
+        <ReportMediaColumn
+          issue={issue}
+          appEvents={appEvents}
+          onZoom={setZoomUrl}
+          // local storage serves files behind the session cookie
+          replayCredentials="include"
+          replayRef={replayRef}
+          onReplayMeta={handleReplayMeta}
+          onReplayTimeChange={handleReplayTime}
+          replayMarkers={replayMarkers}
+        />
 
         <aside className="min-w-0">
           {triageOn && (
@@ -1196,40 +1025,11 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
 
           <ReporterCard identity={m.identity} fields={m.fields} reviewLink={m.reviewLink} emails={issue.emails} />
 
-          {/* status is only set when transcription ran; "done" implies text */}
-          {transcript && (
-            <div className="mb-6">
-              <div className="flex items-center justify-between px-1 pb-2">
-                <Eyebrow as="h2">{transcript.label}</Eyebrow>
-                {transcript.text && <CopyButton text={transcript.text} />}
-              </div>
-              {transcript.text ? (
-                <p className="max-h-80 overflow-y-auto overscroll-contain whitespace-pre-wrap wrap-anywhere rounded-xl bg-elevated p-4 text-sm leading-relaxed text-default">
-                  {transcript.text}
-                </p>
-              ) : (
-                <p className="px-1 text-xs text-muted">
-                  {transcript.status === "pending" ? "Transcribing…" : "Transcription failed."}
-                </p>
-              )}
-            </div>
-          )}
+          <ReportTranscript issue={issue} />
 
           <IssueSentry issue={issue} />
 
-          <Eyebrow as="h2" className="block px-1 pb-1">
-            Environment
-          </Eyebrow>
-          {issue.imported && (
-            <Meta
-              label="Imported from"
-              value={`${importSourceName(issue.imported.source)} · ${issue.imported.originalId}`}
-            />
-          )}
-          {/* an imported report knows only what the tool it came from kept */}
-          {environmentMeta(m).map((row) => (
-            <Meta key={row.label} label={row.label} value={row.value} />
-          ))}
+          <ReportEnvironment issue={issue} />
 
           <IssueTrail
             metadata={m}
