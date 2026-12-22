@@ -548,7 +548,7 @@ describe("IssueDetailPane permanent delete and triage gating", () => {
 
   function renderWithRole(
     issueId: string,
-    opts: { role?: "owner" | "admin" | "member"; modules?: typeof ALL_TEST_MODULES } = {},
+    opts: { role?: "owner" | "admin" | "member"; modules?: typeof ALL_TEST_MODULES; state?: unknown } = {},
   ) {
     const project: Project = {
       ...PROJECT,
@@ -562,7 +562,9 @@ describe("IssueDetailPane permanent delete and triage gating", () => {
       root.render(
         <ModulesContext value={opts.modules ?? ALL_TEST_MODULES}>
           <TooltipProvider>
-            <MemoryRouter initialEntries={["/previous", `/projects/p1/issues/${issueId}`]}>
+            <MemoryRouter
+              initialEntries={["/previous", { pathname: `/projects/p1/issues/${issueId}`, state: opts.state ?? null }]}
+            >
               <Back />
               <Routes>
                 <Route path="/previous" element={<div>Previous page</div>} />
@@ -626,6 +628,23 @@ describe("IssueDetailPane permanent delete and triage gating", () => {
 
     expect(del).toHaveBeenCalledWith(id);
     expect(host.querySelector('[data-testid="project-inbox"]')).not.toBeNull();
+  });
+
+  it("goes back to the filtered Features board a request was opened from", async () => {
+    vi.spyOn(api, "getIssue").mockImplementation(async (id) => ({ ...makeIssue(id), kind: "feature" }));
+    vi.spyOn(api, "getIssueActivity").mockResolvedValue([]);
+    vi.spyOn(api, "getSimilarIssues").mockResolvedValue([]);
+    vi.spyOn(api, "listIssueComments").mockResolvedValue([]);
+    for (const [id, back, href] of [
+      ["iss_req_a", "/projects/p1/features?status=shipped", "/projects/p1/features?status=shipped"],
+      ["iss_req_b", "https://elsewhere.test/", "/projects/p1/features"],
+    ] as const) {
+      linkIds.push(id);
+      const host = renderWithRole(id, { state: { back } });
+      await flush();
+      const link = [...host.querySelectorAll("a")].find((a) => a.textContent?.trim() === "Features");
+      expect(link?.getAttribute("href")).toBe(href);
+    }
   });
 
   it("invalidates the deleted report without navigating away after Back", async () => {
