@@ -38,6 +38,9 @@ export async function checkMobileUpload(platform: "ios" | "android", command: st
           metadata: { platform, app: { id: "com.acme.app" }, device: { network: "wifi" } },
           region: { x: 24, y: 640, width: 342, height: 56 },
           audio: { mime: "audio/mp4", transcript: "Checkout is broken" },
+          events: { key: expect.stringContaining("events.json") },
+          crash: { kind: "crash", at: 1000, build: "45", key: expect.stringContaining("crash.json") },
+          video: { mime: "video/mp4", key: expect.stringContaining("recording.mp4") },
           crop: { key: expect.stringContaining("crop.png") },
         });
       },
