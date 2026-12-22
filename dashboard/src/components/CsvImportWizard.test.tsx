@@ -376,6 +376,23 @@ describe("CsvImportWizard", () => {
     expect(host.textContent).toContain("1 row repeats an ID used earlier in the file and will be skipped.");
   });
 
+  it("notices in the preview when statuses or dates couldn't be read and are kept as extra details", async () => {
+    const { host } = await renderWizard();
+    await uploadCsv(
+      host,
+      "marker-export.csv",
+      [
+        "Issue ID,Title,Status,Created At",
+        "MK-1,Known,Open,2025-03-04",
+        "MK-2,Mystery status,Waiting on customer,05/03/2025",
+        "MK-3,Bad date,Done,06/03/2025",
+      ].join("\n"),
+    );
+    await toPreview(host);
+    expect(host.textContent).toContain("1 row has a status Tellfix doesn't recognize");
+    expect(host.textContent).toContain("2 rows have a date Tellfix can't read");
+  });
+
   it("reads a CSV saved by Excel on Windows, and explains one without commas", async () => {
     const { host } = await renderWizard();
     // "Café" in Windows-1252, where é is one byte that UTF-8 doesn't allow there

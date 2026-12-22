@@ -93,6 +93,20 @@ describe("rows the server would refuse", () => {
       },
     ]);
   });
+
+  it("counts valid rows whose status or date couldn't be read, without counting rejected rows", () => {
+    const rows = [
+      ["ID", "Title", "Status", "Created At"],
+      ["1", "Known values", "To Do", "2025-03-04"],
+      ["2", "Unknown status and date", "Waiting on client", "05/03/2025"],
+      ["3", "Unknown date only", "Done", "not-a-date"],
+      ["", "Rejected row", "Bogus status", "05/03/2025"],
+    ];
+    const parsed = csvRowsToImport(rows, { format: "csv", source: "sheet" });
+    expect(parsed.items).toHaveLength(3);
+    expect(parsed.problems).toHaveLength(1);
+    expect(parsed.unrecognized).toEqual({ status: 1, date: 2 });
+  });
 });
 
 describe("chunkImportItems", () => {

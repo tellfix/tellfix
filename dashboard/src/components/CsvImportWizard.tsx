@@ -773,6 +773,21 @@ export function CsvImportWizard({
               </p>
             )}
 
+            {parsed.unrecognized.status > 0 && (
+              <p className="text-xs text-default">
+                {parsed.unrecognized.status} {parsed.unrecognized.status === 1 ? "row has" : "rows have"} a status
+                Tellfix doesn&apos;t recognize: imported as new, with the original kept as an extra detail.
+              </p>
+            )}
+
+            {parsed.unrecognized.date > 0 && (
+              <p className="text-xs text-default">
+                {parsed.unrecognized.date} {parsed.unrecognized.date === 1 ? "row has" : "rows have"} a date Tellfix
+                can&apos;t read (use YYYY-MM-DD): imported with today&apos;s date, with the original kept as an extra
+                detail.
+              </p>
+            )}
+
             {parsed.problems.length > 0 && (
               <div className="space-y-2 rounded-xl bg-background p-4">
                 <div className="flex items-center gap-2 text-xs font-bold text-error">

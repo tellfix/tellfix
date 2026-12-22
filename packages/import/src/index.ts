@@ -44,12 +44,20 @@ export interface Problem {
   error: string;
 }
 
+/** Valid rows whose status or date couldn't be read and was kept as an extra detail. */
+export interface UnrecognizedValues {
+  status: number;
+  date: number;
+}
+
 export interface ParsedFile {
   format: ImportFormat;
   items: ImportItem[];
   problems: Problem[];
   /** CSV columns kept as details because nothing maps them. */
   unmapped: string[];
+  /** Valid rows whose status or date couldn't be read and was kept as an extra detail. */
+  unrecognized: UnrecognizedValues;
 }
 
 export class ImportFileError extends Error {
@@ -408,6 +416,7 @@ export function csvRowsToImport(rows: readonly (readonly string[])[], opts: CsvI
   const normalizedSource = source.trim().toLowerCase();
   const items: ImportItem[] = [];
   const problems: Problem[] = [];
+  const unrecognized: UnrecognizedValues = { status: 0, date: 0 };
   body.forEach((cells, index) => {
     const row = index + 2;
     const cell = (target: ImportTarget) => {
@@ -434,12 +443,14 @@ export function csvRowsToImport(rows: readonly (readonly string[])[], opts: CsvI
       if (value !== "") fields.push({ label, value });
     };
 
-    const status = statusFrom(cell("status"));
-    if (!status) keep(`Status in ${normalizedSource}`, cell("status"));
+    const rawStatus = cell("status");
+    const status = statusFrom(rawStatus);
+    if (!status) keep(`Status in ${normalizedSource}`, rawStatus);
     const priority = priorityFrom(cell("priority"));
     if (!priority) keep(`Priority in ${normalizedSource}`, cell("priority"));
-    const createdAt = dateFrom(cell("createdAt"));
-    if (!createdAt) keep("Reported", cell("createdAt"));
+    const rawDate = cell("createdAt");
+    const createdAt = dateFrom(rawDate);
+    if (!createdAt) keep("Reported", rawDate);
 
     const page = cell("pageUrl");
     const pageUrl = isWebLink(page) ? page : undefined;
@@ -490,6 +501,9 @@ export function csvRowsToImport(rows: readonly (readonly string[])[], opts: CsvI
       return;
     }
 
+    if (rawStatus !== "" && !status) unrecognized.status += 1;
+    if (rawDate !== "" && !createdAt) unrecognized.date += 1;
+
     items.push({
       source: normalizedSource,
       originalId,
@@ -509,7 +523,7 @@ export function csvRowsToImport(rows: readonly (readonly string[])[], opts: CsvI
       ...(fields.length > 0 && { fields }),
     });
   });
-  return { format, items, problems, unmapped };
+  return { format, items, problems, unmapped, unrecognized };
 }
 
 // --- JSON ---
@@ -554,7 +568,7 @@ function jsonItems(text: string, fallbackSource: string | undefined): ParsedFile
     // The server checks the rest, item by item.
     items.push({ ...rest, source: itemSource, originalId });
   });
-  return { format: "json", items, problems, unmapped: [] };
+  return { format: "json", items, problems, unmapped: [], unrecognized: { status: 0, date: 0 } };
 }
 
 /** Reads an export. `from` is the format asked for; without it a `.json`
