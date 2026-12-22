@@ -24,7 +24,7 @@ import {
 import type { ConnectionRecord, DestinationRecord, IntegrationStore, Store } from "../store/types.ts";
 import { newWebhookKey, staleWebhookKey } from "./asana.ts";
 import type { ReviewableSettings } from "./review.ts";
-import { unreadableDestination, type PreparedDestination } from "./tokens.ts";
+import { markConnectionRejected, unreadableDestination, type PreparedDestination } from "./tokens.ts";
 import { webhookKeyHash, webhookKeyMatches } from "./wrike.ts";
 
 export { newWebhookKey, staleWebhookKey, webhookKeyHash, webhookKeyMatches };
@@ -127,7 +127,7 @@ export async function teamworkGrant(
   try {
     return { token: stored.accessToken, apiBase: teamworkApiBase(stored.apiBase, settings.url) };
   } catch {
-    if (store) await markRejected(store, conn);
+    if (store) await markConnectionRejected(store, conn);
     throw new TeamworkApiError(401, { MESSAGE: "the connection's Teamwork site isn't one this server uses" });
   }
 }
@@ -179,19 +179,6 @@ export function tasksOptions(config: TeamworkDestinationConfig, grant: TeamworkG
   };
 }
 
-/** Marks a connection whose token Teamwork refused (a 401), unless it has
- *  been given a new token since. Never throws. */
-export async function markRejected(
-  store: Pick<IntegrationStore, "setConnectionStatus">,
-  conn: ConnectionRecord,
-): Promise<void> {
-  try {
-    await store.setConnectionStatus(conn.id, "needs_reauth", { credentials: conn.credentials });
-  } catch (err) {
-    console.error(`[integrations] could not mark connection ${conn.id} as needing a new token:`, err);
-  }
-}
-
 /** As other tools', with the grant it used: adding the webhooks needs it next. */
 export type PreparedTeamworkDestination =
   | { ok: true; config: TeamworkDestinationConfig; grant: TeamworkGrant }
@@ -222,7 +209,7 @@ export async function prepareTeamworkDestination(
   } catch (err) {
     if (err instanceof UnreadableCredentialsError) return unreadableDestination(conn, err);
     if (err instanceof TeamworkApiError && err.status === 401) {
-      await markRejected(store, conn);
+      await markConnectionRejected(store, conn);
       return { ok: false, rejected: true, status: 502, error: err.message };
     }
     throw err;
@@ -255,7 +242,7 @@ export async function prepareTeamworkDestination(
     };
   } catch (err) {
     if (!(err instanceof TeamworkApiError)) throw err;
-    if (err.status === 401) await markRejected(store, conn);
+    if (err.status === 401) await markConnectionRejected(store, conn);
     return { ok: false, rejected: err.status === 401, status: 502, error: err.message };
   }
 }
