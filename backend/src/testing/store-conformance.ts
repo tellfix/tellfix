@@ -106,7 +106,7 @@ async function newProject(store: Store, teamId?: string) {
   });
 }
 
-function issueInput(projectId: string, over: Partial<NewIssue> = {}): NewIssue {
+export function issueInput(projectId: string, over: Partial<NewIssue> = {}): NewIssue {
   return {
     id: crypto.randomUUID(),
     projectId,

@@ -8,8 +8,9 @@ CI publishes both packages. There is no npm token: npm trusts the
 
 1. In a pull request, bump `version` in `packages/web/package.json`,
    `packages/cli/package.json`, or both.
-2. Merge it. On main, once `checks`, `test`, `build`, `e2e` (and `frameworks`
-   when it ran) pass, `publish-npm` runs `node scripts/publish-npm.mjs`. Every
+2. Merge it. On main, once `deploy-gate` passes (`checks`, `test`, `build`,
+   `e2e`, and `frameworks` when it ran), `publish-npm` runs
+   `node scripts/publish-npm.mjs`. Every
    push to main asks npm whether a version is new (`npm-pending`), so if the
    bump's own run fails, the next green run on main publishes it; to publish
    sooner, rerun the failed jobs.
