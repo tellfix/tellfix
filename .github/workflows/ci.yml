@@ -388,6 +388,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
+      fail-fast: false
       matrix:
         php: ["7.4", "8.4"]
     defaults:
@@ -402,6 +403,14 @@ jobs:
           php-version: ${{ matrix.php }}
           tools: composer:v2
           coverage: none
+      - id: composer-cache
+        run: echo "dir=$(composer config cache-files-dir)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ steps.composer-cache.outputs.dir }}
+          key: composer-${{ runner.os }}-${{ runner.arch }}-php${{ matrix.php }}-${{ hashFiles('integrations/wordpress/composer.lock') }}
+          restore-keys: |
+            composer-${{ runner.os }}-${{ runner.arch }}-php${{ matrix.php }}-
       - run: composer install --no-interaction --no-progress
       - run: composer lint
       - run: composer test

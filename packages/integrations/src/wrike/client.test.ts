@@ -4,6 +4,7 @@ import { fakeFetch } from "../test/fake-fetch.ts";
 import {
   WrikeApiError,
   formOf,
+  idOf,
   isWrikeHost,
   wrikeApiBase,
   wrikeData,
@@ -12,6 +13,20 @@ import {
 } from "./client.ts";
 
 const apiBase = "https://app-eu.wrike.com/api/v4";
+
+describe("Wrike API v4 identifiers", () => {
+  it("preserves both old and new identifiers without parsing them", () => {
+    for (const value of ["IEAAAAAQKQAB5FKW", "ABcDeFGH_i12", "a-b:c.d=e", "x".repeat(256)]) {
+      expect(idOf(value)).toBe(value);
+    }
+  });
+
+  it("rejects path segments, delimiters and out-of-range values", () => {
+    for (const value of [null, 12, "", ".", "..", "a/b", "%2e", "a?x", "a#b", "a b", "x".repeat(257)]) {
+      expect(idOf(value)).toBeUndefined();
+    }
+  });
+});
 
 describe("wrikeApiBase", () => {
   it("is the token's host, over HTTPS, for Wrike's data centres only", () => {
