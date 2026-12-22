@@ -22,6 +22,11 @@ data class TellfixOptions(
     val voiceNotes: Boolean = true,
     val endpoint: String = "https://app.tellfix.app/ingest",
     val sdk: Sdk = Sdk(),
+    val trail: Boolean = false,
+    val crashContext: Boolean = false,
+    val crashPrompt: Boolean = false,
+    val replay: Replay = Replay.Off,
+
 )
 
 data class Identity(
@@ -54,6 +59,7 @@ data class Report(
     val kind: Kind, val text: String, val metadata: Metadata,
     val fields: List<ReportField> = emptyList(), val importance: Importance? = null,
     val region: Region? = null, val screenshot: ByteArray? = null, val audio: ByteArray? = null,
+    val events: ByteArray? = null, val crash: ByteArray? = null, val video: ByteArray? = null,
 )
 
 internal fun String.clip(limit: Int): String =
@@ -61,12 +67,14 @@ internal fun String.clip(limit: Int): String =
 
 // Use explicit wire names so R8 can rename every class and property.
 internal fun Report.encode(projectKey: String): String {
-    require(if (kind == Kind.BUG) screenshot != null else text.isNotBlank() || audio != null) {
-        "Include a screenshot for a bug, or text or a voice note for a feature."
+    require(if (kind == Kind.BUG) screenshot != null || crash != null || video != null else text.isNotBlank() || audio != null) {
+        "Include a screenshot, replay or crash for a bug, or text or a voice note for a feature."
     }
     require((screenshot?.size ?: 0) <= PNG_LIMIT && (audio?.size ?: 0) <= AUDIO_LIMIT) {
         "The attachment is too large."
     }
+    require((video?.size ?: 0) <= 50 * 1024 * 1024 && (events?.size ?: 0) <= 1024 * 1024 &&
+        (crash?.size ?: 0) <= 1024 * 1024) { "The attachment is too large." }
     val info = with(metadata) {
         JSONObject().put("platform", platform).put("url", url).put("title", title)
             .put("viewport", JSONObject().put("width", viewport.width).put("height", viewport.height))
@@ -116,7 +124,7 @@ internal fun Activity.metadata(title: String?, url: String?, sdk: Sdk): Metadata
         density, agent, resources.configuration.locales[0].toLanguageTag(), TimeZone.getDefault().id, app, device, sdk)
 }
 
-private fun Activity.network(): String = try {
+internal fun android.content.Context.network(): String = try {
     val manager = getSystemService(ConnectivityManager::class.java)
     val caps = manager?.getNetworkCapabilities(manager.activeNetwork)
     when {

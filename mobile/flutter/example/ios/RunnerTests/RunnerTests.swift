@@ -26,7 +26,8 @@ struct RunnerTests {
     let plugin = TellfixPlugin(frames: Frames())
     try plugin.start(
       projectKey: "pk_" + UUID().uuidString, endpoint: "http://127.0.0.1:18787/ingest",
-      trigger: .manual, optIn: true, voiceNotes: false, runtime: "Flutter/test")
+      trigger: .manual, optIn: true, voiceNotes: false, runtime: "Flutter/test",
+      trail: true, crashContext: false, crashPrompt: false, replaySeconds: 0)
     defer { plugin.stop() }
     #expect(!plugin.isEnabled())
     #expect(plugin.handleUri(uri: "?tellfix=on"))

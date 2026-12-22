@@ -26,6 +26,9 @@ export interface Report {
   readonly region?: Readonly<{ x: number; y: number; width: number; height: number }>;
   text: string;
   keepAudio: boolean;
+  keepEvents: boolean;
+  keepCrash: boolean;
+  keepVideo: boolean;
   metadata: {
     title: string;
     url: string;
@@ -55,11 +58,22 @@ export interface TellfixOptions {
   trigger?: "manual" | "shake" | "button";
   optIn?: boolean;
   voiceNotes?: boolean;
+  trail?: boolean;
+  crashContext?: boolean;
+  crashPrompt?: boolean;
+  replaySeconds?: number;
   captureErrors?: boolean;
   beforeSend?: BeforeSend;
 }
 
-type Request = { id: string; json: string; hasAudio: boolean };
+type Request = {
+  id: string;
+  json: string;
+  hasAudio: boolean;
+  hasEvents: boolean;
+  hasCrash: boolean;
+  hasVideo: boolean;
+};
 interface Native {
   dispatch(action: string, json: string): Promise<boolean>;
   addListener(event: "beforeSend", handle: (event: Request) => void): { remove(): void };
@@ -74,15 +88,24 @@ async function dispatch(action: string, data: object = {}) {
   return native ? native.dispatch(action, JSON.stringify(data)) : false;
 }
 
-async function filter({ id, json, hasAudio }: Request, hook: BeforeSend) {
+async function filter({ id, json, hasAudio, hasEvents, hasCrash, hasVideo }: Request, hook: BeforeSend) {
   let result: string | null = null;
   try {
-    const report = await hook({ ...JSON.parse(json), keepAudio: hasAudio });
+    const report = await hook({
+      ...JSON.parse(json),
+      keepAudio: hasAudio,
+      keepEvents: hasEvents,
+      keepCrash: hasCrash,
+      keepVideo: hasVideo,
+    });
     if (report) {
       const { title, url, identity, fields, consoleErrors } = report.metadata;
       result = JSON.stringify({
         text: report.text,
         keepAudio: report.keepAudio,
+        keepEvents: report.keepEvents,
+        keepCrash: report.keepCrash,
+        keepVideo: report.keepVideo,
         title,
         url,
         identity,
@@ -152,6 +175,10 @@ export function TellfixProvider({
   trigger,
   optIn,
   voiceNotes,
+  trail,
+  crashContext,
+  crashPrompt,
+  replaySeconds,
   captureErrors: capture,
   beforeSend,
   identity,
@@ -170,6 +197,10 @@ export function TellfixProvider({
       trigger,
       optIn,
       voiceNotes,
+      trail,
+      crashContext,
+      crashPrompt,
+      replaySeconds,
       captureErrors: capture,
       beforeSend: hasHook ? (report) => hook.current?.(report) ?? null : undefined,
     }).catch((error: unknown) => {
@@ -178,7 +209,19 @@ export function TellfixProvider({
     return () => {
       void Tellfix.stop();
     };
-  }, [projectKey, endpoint, trigger, optIn, voiceNotes, capture, hasHook]);
+  }, [
+    projectKey,
+    endpoint,
+    trigger,
+    optIn,
+    voiceNotes,
+    trail,
+    crashContext,
+    crashPrompt,
+    replaySeconds,
+    capture,
+    hasHook,
+  ]);
   // A prop that was never passed leaves what useTellfix() set alone. One that
   // goes away, as at sign-out, clears its value.
   const passed = useRef({ identity: false, fields: false });
@@ -186,12 +229,38 @@ export function TellfixProvider({
     if (identity === undefined && !passed.current.identity) return;
     passed.current.identity = identity !== undefined;
     void Tellfix.identify(identity ?? null);
-  }, [identity, projectKey, endpoint, trigger, optIn, voiceNotes, capture, hasHook]);
+  }, [
+    identity,
+    projectKey,
+    endpoint,
+    trigger,
+    optIn,
+    voiceNotes,
+    trail,
+    crashContext,
+    crashPrompt,
+    replaySeconds,
+    capture,
+    hasHook,
+  ]);
   useLayoutEffect(() => {
     if (fields === undefined && !passed.current.fields) return;
     passed.current.fields = fields !== undefined;
     void Tellfix.setFields(fields ?? []);
-  }, [fields, projectKey, endpoint, trigger, optIn, voiceNotes, capture, hasHook]);
+  }, [
+    fields,
+    projectKey,
+    endpoint,
+    trigger,
+    optIn,
+    voiceNotes,
+    trail,
+    crashContext,
+    crashPrompt,
+    replaySeconds,
+    capture,
+    hasHook,
+  ]);
   return <>{children}</>;
 }
 

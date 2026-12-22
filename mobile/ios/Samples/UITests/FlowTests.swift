@@ -2,6 +2,23 @@ import XCTest
 
 @MainActor
 final class FlowTests: XCTestCase {
+  func testReplayRequiresStartAndStop() {
+    let app = XCUIApplication()
+    app.launch()
+    let stop = app.buttons["Stop replay"]
+    XCTAssertFalse(stop.exists)
+    app.buttons["Report feedback"].tap()
+    app.buttons["Start masked replay"].tap()
+    XCTAssertTrue(stop.waitForExistence(timeout: 3))
+    app.buttons["Switch screen"].tap()
+    XCTAssertTrue(app.staticTexts["Cart"].waitForExistence(timeout: 3))
+    stop.tap()
+    XCTAssertTrue(
+      app.staticTexts["Masked replay attached. Close to discard."].waitForExistence(timeout: 10))
+    app.buttons["Close"].tap()
+    XCTAssertFalse(stop.exists)
+  }
+
   func testFloatingButtonAndScreenshot() {
     let app = XCUIApplication()
     app.launch()

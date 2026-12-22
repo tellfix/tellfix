@@ -105,8 +105,12 @@ class TellfixPlugin : FlutterPlugin, ActivityAware, TellfixHost {
     }
 
     override fun start(projectKey: String, endpoint: String?, trigger: TellfixTrigger,
-                       optIn: Boolean, voiceNotes: Boolean, runtime: String) {
-        Tellfix.start(application, projectKey, options(endpoint, trigger, optIn, voiceNotes))
+                       optIn: Boolean, voiceNotes: Boolean, runtime: String,
+                       trail: Boolean, crashContext: Boolean, crashPrompt: Boolean, replaySeconds: Long) {
+        Tellfix.start(application, projectKey, options(endpoint, trigger, optIn, voiceNotes).copy(
+            trail = trail, crashContext = crashContext, crashPrompt = crashPrompt,
+            replay = if (replaySeconds > 0) Replay.Rolling(replaySeconds.coerceAtMost(60).toInt()) else Replay.Off,
+        ))
         owner = this
         attachIfResumed()
         Tellfix.setScreenshotProvider {
@@ -119,6 +123,11 @@ class TellfixPlugin : FlutterPlugin, ActivityAware, TellfixHost {
         Tellfix.beforeSend { report ->
             report.copy(metadata = report.metadata.copy(userAgent = "${report.metadata.userAgent} $runtime"))
         }
+    }
+
+    override fun interaction(x: Double, y: Double, direction: String?) {
+        val host = activity ?: return
+        if (owner === this) Tellfix.flutterInteraction(host, x, y, direction)
     }
 
     override fun stop() {

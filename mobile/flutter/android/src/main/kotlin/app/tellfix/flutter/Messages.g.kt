@@ -423,7 +423,8 @@ private open class MessagesPigeonCodec : StandardMessageCodec() {
 
 /** Generated interface from Pigeon that represents a handler of messages from Flutter. */
 interface TellfixHost {
-  fun start(projectKey: String, endpoint: String?, trigger: TellfixTrigger, optIn: Boolean, voiceNotes: Boolean, runtime: String)
+  fun start(projectKey: String, endpoint: String?, trigger: TellfixTrigger, optIn: Boolean, voiceNotes: Boolean, runtime: String, trail: Boolean, crashContext: Boolean, crashPrompt: Boolean, replaySeconds: Long)
+  fun interaction(x: Double, y: Double, direction: String?)
   fun stop()
   fun identify(identity: TellfixIdentity?)
   fun setFields(fields: List<Field>)
@@ -457,8 +458,32 @@ interface TellfixHost {
             val optInArg = args[3] as Boolean
             val voiceNotesArg = args[4] as Boolean
             val runtimeArg = args[5] as String
+            val trailArg = args[6] as Boolean
+            val crashContextArg = args[7] as Boolean
+            val crashPromptArg = args[8] as Boolean
+            val replaySecondsArg = args[9] as Long
             val wrapped: List<Any?> = try {
-              api.start(projectKeyArg, endpointArg, triggerArg, optInArg, voiceNotesArg, runtimeArg)
+              api.start(projectKeyArg, endpointArg, triggerArg, optInArg, voiceNotesArg, runtimeArg, trailArg, crashContextArg, crashPromptArg, replaySecondsArg)
+              listOf(null)
+            } catch (exception: Throwable) {
+              MessagesPigeonUtils.wrapError(exception)
+            }
+            reply.reply(wrapped)
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.tellfix.TellfixHost.interaction$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val xArg = args[0] as Double
+            val yArg = args[1] as Double
+            val directionArg = args[2] as String?
+            val wrapped: List<Any?> = try {
+              api.interaction(xArg, yArg, directionArg)
               listOf(null)
             } catch (exception: Throwable) {
               MessagesPigeonUtils.wrapError(exception)
