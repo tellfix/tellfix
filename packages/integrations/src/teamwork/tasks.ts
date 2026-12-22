@@ -153,6 +153,8 @@ export interface TeamworkTaskRef {
 export interface TeamworkTaskState {
   id: string;
   done: boolean;
+  /** When a done task was completed (epoch ms), when Teamwork says. */
+  completedAt?: number;
 }
 
 export type TeamworkResult<T> = ({ ok: true } & T) | { ok: false; status?: number; error: string };
@@ -177,7 +179,8 @@ export async function getTeamworkTask(
   const status = str(task.status);
   if (status === "deleted") return { ok: false, status: 404, error: "The task was deleted in Teamwork" };
   const done = status ? status === "completed" : Boolean(task.completedAt ?? task.completedOn);
-  return { ok: true, task: { id, done } };
+  const completedAt = done ? Date.parse(str(task.completedAt) ?? "") : Number.NaN;
+  return { ok: true, task: { id, done, ...(Number.isFinite(completedAt) && { completedAt }) } };
 }
 
 /** Completes a task or reopens it (`PUT /tasks/<id>/complete.json` or

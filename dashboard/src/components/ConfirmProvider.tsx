@@ -107,7 +107,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
   }, []);
 
   return (
-    <ConfirmContext.Provider value={confirm}>
+    <ConfirmContext value={confirm}>
       {children}
       <ConfirmDialog
         open={pending !== null}
@@ -123,6 +123,6 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
         onCancel={handleCancel}
         onConfirm={handleConfirm}
       />
-    </ConfirmContext.Provider>
+    </ConfirmContext>
   );
 }
