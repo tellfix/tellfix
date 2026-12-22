@@ -28,6 +28,10 @@
     "./extension-bridge": {
       "types": "./src/lib/extension-bridge.ts",
       "default": "./src/lib/extension-bridge.ts"
+    },
+    "./extension-log": {
+      "types": "./src/lib/extension-log.ts",
+      "default": "./src/lib/extension-log.ts"
     }
   },
   "main": "./src/index.ts",

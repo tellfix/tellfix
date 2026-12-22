@@ -17,7 +17,7 @@ import { consumeInvites, setCachedProjects } from "../lib/boot-cache";
 import { landingFor } from "../lib/invites";
 import { logout } from "../lib/logout";
 import { homeTarget, LAST_PROJECT_KEY } from "../lib/useProject";
-import { onboardingTeam, ROLE_LABELS } from "../lib/team";
+import { canAdmin, onboardingTeam, ROLE_LABELS } from "../lib/team";
 import { LOCALHOST_ORIGIN, normalizeOrigin } from "../lib/utils";
 import { useModules } from "../lib/modules";
 
@@ -126,11 +126,11 @@ function Onboarding({ teams }: { teams: Team[] }) {
           {error && <StatusBanner className="mt-3 text-center text-sm">{error}</StatusBanner>}
         </form>
         {teams.length > 0 && (
-          <ul className="mt-10 space-y-1 text-center text-xs text-muted">
+          <ul className="mt-10 space-y-1.5 text-center text-xs text-muted">
             {teams.map((t) => (
               <li key={t.id}>
-                <Link to={`/teams/${t.id}`} className="hover:text-emphasis">
-                  Manage {t.name}
+                <Link to={`/teams/${t.id}`} className="text-emphasis underline underline-offset-4">
+                  {canAdmin(t.role) ? `Invite teammates to ${t.name}` : `Manage ${t.name}`}
                 </Link>
               </li>
             ))}
