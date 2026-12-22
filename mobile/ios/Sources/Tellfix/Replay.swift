@@ -15,6 +15,9 @@ struct ReplayBuffer: Sendable {
   private var frames: [Frame] = []
   private var size: CGSize = .zero
   let seconds: Int
+  // Written out: before Swift 6.2 the private properties hide the implicit one.
+  init(seconds: Int) { self.seconds = seconds }
+
   mutating func add(_ png: Data, size: CGSize, now: Int) {
     if self.size != size {
       frames = []
