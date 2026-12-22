@@ -1,4 +1,6 @@
 import {
+  type Branding,
+  STARTER,
   billableReportLimit,
   formatUsd,
   hasOverage,
@@ -41,8 +43,12 @@ function grantsAccess(status: SubscriptionStatus): boolean {
  * the target month's length (e.g. Mar 31 minus one month -> Feb 28/29).
  */
 export function subtractBillingCycle(end: Date, period: BillingPeriod): Date {
-  const year = end.getUTCFullYear() - (period === "annual" ? 1 : 0);
-  const month = end.getUTCMonth() - (period === "monthly" ? 1 : 0);
+  return subtractMonths(end, period === "annual" ? 12 : 1);
+}
+
+export function subtractMonths(end: Date, months: number): Date {
+  const year = end.getUTCFullYear();
+  const month = end.getUTCMonth() - months;
   const anchor = new Date(Date.UTC(year, month, 1));
   const targetYear = anchor.getUTCFullYear();
   const targetMonth = anchor.getUTCMonth();
@@ -350,38 +356,55 @@ async function ownerBilling(
   };
 }
 
-/**
- * Which of `teamIds` may use the product: those with at least one Owner who
- * may (exempt, paid, or on a trial that counts: `ownerHasAccess`). The plan
- * or trial stays with the Owner and covers every Team they own and everyone
- * in those Teams. Resolves the whole batch in at most three store calls.
- */
-export async function teamsWithAccess(
+export interface TeamBenefits {
+  since?: number;
+  historyMonths?: number;
+  branding: Branding;
+}
+
+const unrestricted: TeamBenefits = { branding: "white-label" };
+
+/** Resolve access and plan features together, in the same three batched reads.
+ * Any eligible owner covers the team. Combine their best benefits independently
+ * so an additional owner can never reduce access. Trials use the entry tier. */
+export async function benefitsForTeams(
   deps: Deps,
   teamIds: readonly string[],
   now: Date = new Date(),
-): Promise<Set<string>> {
+): Promise<Map<string, TeamBenefits>> {
   const unique = [...new Set(teamIds)];
-  if (unique.length === 0) return new Set();
+  const result = new Map<string, TeamBenefits>();
+  if (unique.length === 0) return result;
   const { billing, store } = deps;
-  if (!billing || billing.disabled || !store.teams) return new Set(unique);
+  if (!billing || billing.disabled || !store.teams) return new Map(unique.map((id) => [id, unrestricted]));
 
   const owners = await store.teams.ownersForTeams(unique);
-  const accessible = new Set<string>();
-  // Teams with an exempt Owner need no further reads.
   for (const owner of owners) {
-    if (isExempt(billing, owner.email)) accessible.add(owner.teamId);
+    if (isExempt(billing, owner.email)) result.set(owner.teamId, unrestricted);
   }
-  const pending = owners.filter((owner) => !accessible.has(owner.teamId));
-  if (pending.length === 0) return accessible;
-
+  const pending = owners.filter((owner) => !result.has(owner.teamId));
   const { subscriptions, trials } = await ownerBilling(billing, pending);
+  const rank: Record<Branding, number> = { "powered-by": 0, removable: 1, "white-label": 2 };
   for (const owner of pending) {
     const sub = subscriptions.get(owner.userId) ?? null;
     const trial = trials.get(owner.email.toLowerCase()) ?? null;
-    if (ownerHasAccess(billing, owner.email, sub, trial, now)) accessible.add(owner.teamId);
+    if (!ownerHasAccess(billing, owner.email, sub, trial, now)) continue;
+    const plan = sub && grantsAccess(sub.status) ? planFor(sub.plan) : STARTER;
+    const previous = result.get(owner.teamId);
+    const branding = previous && rank[previous.branding] > rank[plan.branding] ? previous.branding : plan.branding;
+    const months = Math.max(previous ? (previous.historyMonths ?? Infinity) : 0, plan.historyMonths ?? Infinity);
+    result.set(
+      owner.teamId,
+      Number.isFinite(months)
+        ? { branding, historyMonths: months, since: subtractMonths(now, months).getTime() }
+        : { branding },
+    );
   }
-  return accessible;
+  return result;
+}
+
+export async function teamsWithAccess(deps: Deps, teamIds: readonly string[], now?: Date): Promise<Set<string>> {
+  return new Set((await benefitsForTeams(deps, teamIds, now)).keys());
 }
 
 /**

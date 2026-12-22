@@ -414,6 +414,72 @@ describe("steps that can't be taken back", () => {
         "vars.CLOUDFLARE_ACCOUNT_ID != ''",
       ]);
     }
+    const publishNpm = jobs.find((j) => j.id === "publish-npm");
+    expect(publishNpm?.needs).toEqual(["deploy-gate", "npm-pending"]);
+    const publishCondition = publishNpm?.if?.match(/\$\{\{(.+)\}\}/s)?.[1]?.trim();
+    expect(publishCondition?.split(/\s*&&\s*/)).toEqual([
+      "!cancelled()",
+      "needs.deploy-gate.result == 'success'",
+      "needs.npm-pending.result == 'success'",
+      "needs.npm-pending.outputs.pending == 'true'",
+      "github.repository == 'tellfix/tellfix'",
+    ]);
+  });
+
+  it("runs pr-gate on every pull request and validates required and path-filtered job results", () => {
+    const jobs = parseWorkflowWiring(read(".github/workflows/ci.yml"));
+    const prGate = jobs.find((j) => j.id === "pr-gate");
+    const requiredJobs = ["scope", "checks"] as const;
+    const filteredJobs = ["test", "build", "docker", "wordpress", "e2e", "frameworks"] as const;
+    const allJobs = [...requiredJobs, ...filteredJobs];
+
+    expect(prGate?.needs).toEqual(allJobs);
+    const condition = prGate?.if?.match(/\$\{\{(.+)\}\}/s)?.[1]?.trim();
+    expect(condition?.split(/\s*&&\s*/)).toEqual(["!cancelled()", "github.event_name == 'pull_request'"]);
+
+    // Lightweight gate: one script step, no checkout or external actions.
+    expect(prGate?.steps).toHaveLength(1);
+    const step = prGate?.steps[0];
+    expect(step?.uses).toBeUndefined();
+    for (const job of allJobs) {
+      expect(step?.env.get(job.toUpperCase())).toBe(`\${{ needs.${job}.result }}`);
+    }
+
+    const script = step?.run?.replace(/^[|>][+-]?\n/, "") ?? "";
+    expect(script.trim()).not.toBe("");
+    const runGate = (results: Record<string, string>) =>
+      spawnSync("sh", ["-c", script], {
+        env: {
+          PATH: process.env.PATH,
+          ...Object.fromEntries(Object.entries(results).map(([k, v]) => [k.toUpperCase(), v])),
+        },
+        encoding: "utf8",
+      });
+
+    const allSuccess = Object.fromEntries(allJobs.map((job) => [job, "success"]));
+    expect(runGate(allSuccess).status).toBe(0);
+
+    const docsOnly = {
+      ...Object.fromEntries(requiredJobs.map((job) => [job, "success"])),
+      ...Object.fromEntries(filteredJobs.map((job) => [job, "skipped"])),
+    };
+    expect(runGate(docsOnly).status).toBe(0);
+
+    for (const job of requiredJobs) {
+      for (const badResult of ["failure", "skipped", "cancelled"]) {
+        const res = runGate({ ...allSuccess, [job]: badResult });
+        expect(res.status).not.toBe(0);
+        expect(res.stdout).toContain(`'${job}'`);
+      }
+    }
+
+    for (const job of filteredJobs) {
+      for (const badResult of ["failure", "cancelled"]) {
+        const res = runGate({ ...allSuccess, [job]: badResult });
+        expect(res.status).not.toBe(0);
+        expect(res.stdout).toContain(`'${job}'`);
+      }
+    }
   });
 
   it("deploys the app only after its migrations have run", () => {
@@ -469,6 +535,8 @@ type WorkflowJob = {
   id: string;
   hasRunsOn: boolean;
   timeoutMinutes: string | undefined;
+  hasMatrix: boolean;
+  failFast: string | undefined;
 };
 
 function parseWorkflowJobs(source: string): WorkflowJob[] {
@@ -476,6 +544,8 @@ function parseWorkflowJobs(source: string): WorkflowJob[] {
   let inJobs = false;
   let jobIndent: number | undefined;
   let propIndent: number | undefined;
+  let inStrategy = false;
+  let strategyIndent: number | undefined;
   let blockIndent: number | undefined;
   let current: WorkflowJob | undefined;
 
@@ -502,9 +572,17 @@ function parseWorkflowJobs(source: string): WorkflowJob[] {
       // A key this parser can't read must fail loudly: skipping it would
       // credit that job's runs-on and timeout to the job before it.
       if (!match) throw new Error(`unrecognised workflow job key: ${trimmed}`);
-      current = { id: match[2] ?? "", hasRunsOn: false, timeoutMinutes: undefined };
+      current = {
+        id: match[2] ?? "",
+        hasRunsOn: false,
+        timeoutMinutes: undefined,
+        hasMatrix: false,
+        failFast: undefined,
+      };
       jobs.push(current);
       propIndent = undefined;
+      inStrategy = false;
+      strategyIndent = undefined;
       continue;
     }
 
@@ -512,10 +590,21 @@ function parseWorkflowJobs(source: string): WorkflowJob[] {
     if (propIndent === undefined) propIndent = indent;
 
     if (indent === propIndent) {
+      inStrategy = /^strategy:\s*(?:#.*)?$/.test(trimmed);
+      strategyIndent = undefined;
       if (/^runs-on:(?:\s|$)/.test(trimmed)) current.hasRunsOn = true;
       const timeout = /^timeout-minutes:\s*(.*)$/.exec(trimmed);
       if (timeout) {
         current.timeoutMinutes = (timeout[1] ?? "").replace(/\s+#.*$/, "").trim();
+      }
+    } else if (inStrategy && indent > propIndent) {
+      if (strategyIndent === undefined) strategyIndent = indent;
+      if (indent === strategyIndent) {
+        if (/^matrix:(?:\s|$)/.test(trimmed)) current.hasMatrix = true;
+        const failFast = /^fail-fast:\s*(.*)$/.exec(trimmed);
+        if (failFast) {
+          current.failFast = (failFast[1] ?? "").replace(/\s+#.*$/, "").trim();
+        }
       }
     }
 
@@ -590,6 +679,67 @@ describe("GitHub Actions", () => {
     expect(offences).toEqual([]);
   });
 
+  it("sets fail-fast: false on every matrix workflow job", () => {
+    const files = execFileSync("git", ["ls-files", ".github/workflows/*.yml", ".github/workflows/*.yaml"], {
+      cwd: fileURLToPath(ROOT),
+      encoding: "utf8",
+    })
+      .split("\n")
+      .filter((file) => file !== "");
+    expect(files.length).toBeGreaterThanOrEqual(3);
+    const checked: string[] = [];
+    const offences = files.flatMap((file) =>
+      parseWorkflowJobs(read(file)).flatMap((job) => {
+        if (!job.hasMatrix) return [];
+        checked.push(`${file}: jobs.${job.id}`);
+        return job.failFast === "false" ? [] : [`${file}: jobs.${job.id} (fail-fast: ${job.failFast ?? "missing"})`];
+      }),
+    );
+    expect(checked).toEqual(
+      expect.arrayContaining([
+        ".github/workflows/ci.yml: jobs.wordpress",
+        ".github/workflows/cli-install.yml: jobs.install",
+        ".github/workflows/wordpress.yml: jobs.verify",
+      ]),
+    );
+    expect(offences).toEqual([]);
+  });
+
+  it("enables Cosign signature verification on Alpine live install legs", () => {
+    const installSection = read(".github/workflows/cli-install.yml").split("\n  install:\n")[1];
+    expect(installSection).toBeDefined();
+    const stepsSection = installSection?.split("\n    steps:\n")[1];
+    expect(stepsSection).toBeDefined();
+
+    const steps: string[] = [];
+    let current: string[] | undefined;
+    for (const line of (stepsSection ?? "").split("\n")) {
+      if (/^ {6}- /.test(line)) {
+        if (current) steps.push(current.join("\n"));
+        current = [line];
+      } else if (current) {
+        current.push(line);
+      }
+    }
+    if (current) steps.push(current.join("\n"));
+
+    const cosignStep = steps.find((step) => /uses:\s*sigstore\/cosign-installer@/.test(step));
+    expect(cosignStep).toBeDefined();
+    expect(cosignStep).toMatch(/^\s*-\s+if:\s*inputs\.site != ''\s*$/m);
+    expect(cosignStep).not.toContain("matrix.alpine");
+
+    const requireSigStep = steps.find((step) => step.includes("TELLFIX_REQUIRE_SIGNATURE=1"));
+    expect(requireSigStep).toBeDefined();
+    expect(requireSigStep).toMatch(/^\s*-\s+if:\s*inputs\.site != ''\s*$/m);
+    expect(requireSigStep).not.toContain("matrix.alpine");
+
+    const alpineStep = steps.find((step) => /^\s*-\s+if:\s*matrix\.alpine\s*$/m.test(step));
+    expect(alpineStep).toBeDefined();
+    expect(alpineStep).toContain("-e TELLFIX_REQUIRE_SIGNATURE");
+    expect(alpineStep).toContain("command -v cosign");
+    expect(alpineStep).toContain(":/usr/local/bin/cosign:ro");
+  });
+
   it("reads the WordPress plugin's version from its header, TELLFIX_VERSION and readme, as the release checks the tag against", () => {
     // The release workflow's own lines, run against the plugin as it is, so a
     // reformatted header or define fails here instead of on a release tag.
@@ -643,9 +793,45 @@ jobs:
     timeout-minutes: 5 # inline comment
 `);
     expect(jobs).toEqual([
-      { id: "step-only-timeout", hasRunsOn: true, timeoutMinutes: undefined },
-      { id: "reusable-caller", hasRunsOn: false, timeoutMinutes: undefined },
-      { id: "valid-job", hasRunsOn: true, timeoutMinutes: "5" },
+      { id: "step-only-timeout", hasRunsOn: true, timeoutMinutes: undefined, hasMatrix: false, failFast: undefined },
+      { id: "reusable-caller", hasRunsOn: false, timeoutMinutes: undefined, hasMatrix: false, failFast: undefined },
+      { id: "valid-job", hasRunsOn: true, timeoutMinutes: "5", hasMatrix: false, failFast: undefined },
+    ]);
+  });
+
+  it("reads strategy matrix and fail-fast settings while ignoring step-level keys", () => {
+    const jobs = parseWorkflowJobs(`
+jobs:
+  matrix-missing-fail-fast:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        php: ["7.4", "8.4"]
+    steps:
+      - run: |
+          fail-fast: false
+  matrix-valid:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        os: [ubuntu-latest]
+      fail-fast: false # keep sibling legs running
+`);
+    expect(jobs).toEqual([
+      {
+        id: "matrix-missing-fail-fast",
+        hasRunsOn: true,
+        timeoutMinutes: undefined,
+        hasMatrix: true,
+        failFast: undefined,
+      },
+      {
+        id: "matrix-valid",
+        hasRunsOn: true,
+        timeoutMinutes: undefined,
+        hasMatrix: true,
+        failFast: "false",
+      },
     ]);
   });
 
@@ -660,8 +846,8 @@ jobs:
     timeout-minutes: 5
 `),
     ).toEqual([
-      { id: "a", hasRunsOn: true, timeoutMinutes: undefined },
-      { id: "b", hasRunsOn: true, timeoutMinutes: "5" },
+      { id: "a", hasRunsOn: true, timeoutMinutes: undefined, hasMatrix: false, failFast: undefined },
+      { id: "b", hasRunsOn: true, timeoutMinutes: "5", hasMatrix: false, failFast: undefined },
     ]);
     expect(() =>
       parseWorkflowJobs(`
@@ -672,6 +858,29 @@ jobs:
   : runs-on: ubuntu-latest
 `),
     ).toThrow("unrecognised workflow job key");
+  });
+
+  it("caches pinned Bun archives before building standalone CLI binaries", () => {
+    const targets = [
+      { file: ".github/workflows/cli-install.yml", job: "build", buildRun: "build:binaries" },
+      { file: ".github/workflows/ci.yml", job: "release-cli", buildRun: "release:binaries --build" },
+    ];
+    for (const { file, job: jobId, buildRun } of targets) {
+      const job = parseWorkflowWiring(read(file)).find((j) => j.id === jobId);
+      expect(job, `${file}: jobs.${jobId}`).toBeDefined();
+      const steps = job?.steps ?? [];
+      const cacheIndex = steps.findIndex(
+        (step) => step.uses?.startsWith("actions/cache@") === true && step.with.get("path") === "~/.cache/tellfix-bun",
+      );
+      const buildIndex = steps.findIndex((step) => step.run?.includes(buildRun) === true);
+      expect(cacheIndex, `${file}: jobs.${jobId} cache step`).toBeGreaterThanOrEqual(0);
+      expect(buildIndex, `${file}: jobs.${jobId} build step`).toBeGreaterThan(cacheIndex);
+      const cacheStep = steps[cacheIndex];
+      expect(cacheStep?.with.get("key")).toBe(
+        "tellfix-bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/cli/scripts/binaries.ts') }}",
+      );
+      expect(cacheStep?.with.has("restore-keys")).toBe(false);
+    }
   });
 });
 
@@ -839,6 +1048,7 @@ type WorkflowStep = {
   uses: string | undefined;
   run: string | undefined;
   env: Map<string, string>;
+  with: Map<string, string>;
   /** a dorny/paths-filter step's filters: name to patterns */
   filters: Map<string, string[]> | undefined;
 };
@@ -934,6 +1144,7 @@ function parseWorkflowWiring(source: string): WorkflowJobWiring[] {
         uses,
         run: valueOf(step, prop("run")),
         env: mappingOf(linesUnder(step, new RegExp(`${prop("env").source}\\s*$`))),
+        with: mappingOf(linesUnder(step, new RegExp(`${prop("with").source}\\s*$`))),
         filters: filters === undefined ? undefined : parsePathsFilters(filters),
       };
     });

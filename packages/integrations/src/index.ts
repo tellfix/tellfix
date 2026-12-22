@@ -468,7 +468,7 @@ export {
   WRIKE_HANDSHAKE_TYPE,
   type WrikeStatusEvent,
 } from "./wrike/webhook.ts";
-export { isWrikeHost, WrikeApiError, WRIKE_DEFAULT_HOST, wrikeApiBase } from "./wrike/client.ts";
+export { isWrikeHost, isWrikeId, WrikeApiError, WRIKE_DEFAULT_HOST, wrikeApiBase } from "./wrike/client.ts";
 
 export {
   oauth2Client,
