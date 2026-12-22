@@ -7,7 +7,7 @@ import { loadStoredDraft, saveStoredDraft } from "./lib/draft-storage.ts";
 import { loadReporterEmail, loadReporterName, saveReporterEmail, saveReporterName } from "./lib/email.ts";
 import { TellfixWidget } from "./widget.tsx";
 import { useTellfixWidget } from "./use-tellfix-widget.ts";
-import { TELLFIX_HOST_ID, isTellfixEvent } from "./lib/shadow-host.ts";
+import { BUSY_ATTRIBUTE, OPEN_ATTRIBUTE, TELLFIX_HOST_ID, isTellfixEvent } from "./lib/shadow-host.ts";
 
 // jsdom has no mic. A recording that caught voice opens the composer with
 // its textarea already up (and autofocused), the case a focus trap catches.
@@ -47,6 +47,9 @@ const uiReady = () =>
     await import("./widget-ui.tsx");
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
+/** Let the widget work until `check` stops throwing. For work that takes as long
+ *  as the machine takes, where a fixed sleep fails on a slow one. */
+const eventually = (check: () => void) => act(() => vi.waitFor(check, { timeout: 4_000, interval: 5 }));
 /** A button inside the widget, by the start of its label. */
 const findButton = (label: string) =>
   Array.from(shadow()?.querySelectorAll("button") ?? []).find((b) =>
@@ -1449,7 +1452,69 @@ describe("TellfixWidget keyboard focus and Escape layering", () => {
     expect(shadow()?.activeElement).toBe(findButton("Send feedback"));
   });
 
-  it("restores focus to a manual host trigger (even inside a host shadow root) after Result 3000ms auto-dismiss", async () => {
+  it("leaves the page usable while the success panel waits, and starts the next report from it", async () => {
+    const field = document.createElement("input");
+    document.body.appendChild(field);
+    let ui: ReturnType<typeof useTellfixWidget> | undefined;
+    function Grab() {
+      const widget = useTellfixWidget();
+      useEffect(() => {
+        ui = widget;
+      });
+      return null;
+    }
+    try {
+      act(() => {
+        root.render(
+          <TellfixProvider transport={transport}>
+            <Grab />
+            <TellfixWidget trigger="manual" />
+          </TellfixProvider>,
+        );
+      });
+      const box = () => shadow()?.querySelector<HTMLTextAreaElement>("textarea") ?? null;
+      const send = async (text: string) => {
+        await uiReady();
+        act(() => typeInto(must(box(), "textarea"), text));
+        await act(async () => findButton("Send idea")?.click());
+        await settle();
+        expect(shadow()?.textContent).toContain("Thanks! Your idea was sent.");
+      };
+      const host = must(document.getElementById("tellfix-widget"), "host");
+
+      act(() => ui?.start("feature"));
+      await uiReady();
+      expect(host.getAttribute("aria-modal")).toBe("true");
+      await send("First");
+
+      // Still named for a screen reader, but no longer in the way.
+      expect(host.getAttribute("role")).toBe("dialog");
+      expect(host.getAttribute("aria-modal")).toBeNull();
+      act(() => field.focus());
+      expect(document.activeElement).toBe(field);
+
+      // The host's own button starts afresh, with nothing left of the last one.
+      act(() => ui?.start("feature"));
+      expect(shadow()?.textContent).not.toContain("Thanks!");
+      expect(box()?.value).toBe("");
+      await send("Second");
+      act(() => ui?.open());
+      expect(shadow()?.textContent).not.toContain("Thanks!");
+      expect(findButton("Suggest a feature")).toBeDefined();
+
+      // Closed after going back to the page, it leaves focus there.
+      act(() => ui?.start("feature"));
+      await send("Third");
+      act(() => field.focus());
+      act(() => ui?.close());
+      expect(ui?.isOpen).toBe(false);
+      expect(document.activeElement).toBe(field);
+    } finally {
+      field.remove();
+    }
+  });
+
+  it("keeps the success dialog open past 3000ms and restores focus to a manual host trigger (even inside a host shadow root) on Close or Escape", async () => {
     const hostShadowEl = document.createElement("div");
     const hostShadow = hostShadowEl.attachShadow({ mode: "open" });
     const nestedTrigger = document.createElement("button");
@@ -1492,7 +1557,7 @@ describe("TellfixWidget keyboard focus and Escape layering", () => {
 
       const textarea = must(shadow()?.querySelector<HTMLTextAreaElement>("textarea"), "textarea");
       expect(shadow()?.activeElement).toBe(textarea);
-      act(() => typeInto(textarea, "Auto dismiss check"));
+      act(() => typeInto(textarea, "Manual dismiss check"));
 
       await act(async () => {
         findButton("Send idea")?.click();
@@ -1502,10 +1567,39 @@ describe("TellfixWidget keyboard focus and Escape layering", () => {
       expect(shadow()?.textContent).toContain("Thanks! Your idea was sent.");
       expect(shadow()?.activeElement).toBe(findButton("Close"));
 
-      // Advance past SUCCESS_DISMISS_MS (3000ms): focus returns to the host shadow trigger.
+      // Advancing past 3000ms leaves the success dialog open with focus on Close.
       act(() => {
-        vi.advanceTimersByTime(3000);
+        vi.advanceTimersByTime(10000);
       });
+      expect(shadow()?.textContent).toContain("Thanks! Your idea was sent.");
+      expect(shadow()?.activeElement).toBe(findButton("Close"));
+
+      // Clicking Close dismisses the dialog and restores focus to the host shadow trigger.
+      act(() => findButton("Close")?.click());
+      expect(shadow()?.textContent).not.toContain("Thanks! Your idea was sent.");
+      expect(hostShadow.activeElement).toBe(nestedTrigger);
+
+      // Re-open, submit again, and confirm Escape also dismisses and restores focus.
+      act(() => nestedTrigger.click());
+      await act(async () => {
+        vi.advanceTimersByTime(0);
+      });
+      const textarea2 = must(shadow()?.querySelector<HTMLTextAreaElement>("textarea"), "textarea");
+      act(() => typeInto(textarea2, "Escape dismiss check"));
+      await act(async () => {
+        findButton("Send idea")?.click();
+        await Promise.resolve();
+      });
+      expect(shadow()?.textContent).toContain("Thanks! Your idea was sent.");
+      expect(shadow()?.activeElement).toBe(findButton("Close"));
+
+      act(() => {
+        vi.advanceTimersByTime(10000);
+      });
+      expect(shadow()?.textContent).toContain("Thanks! Your idea was sent.");
+
+      pressKey(shadow()?.activeElement, "Escape");
+      expect(shadow()?.textContent).not.toContain("Thanks! Your idea was sent.");
       expect(hostShadow.activeElement).toBe(nestedTrigger);
     } finally {
       vi.useRealTimers();
@@ -1778,6 +1872,9 @@ describe("TellfixWidget keyboard focus and Escape layering", () => {
       expect(shadow()?.textContent).toContain("/ 1:00");
       expect(findButton("Pause recording")).toBeTruthy();
       expect(findButton("Discard recording")).toBeTruthy();
+      // Tells the browser extension not to close it for its own widget.
+      const host = document.getElementById(TELLFIX_HOST_ID);
+      expect(host?.hasAttribute(BUSY_ATTRIBUTE)).toBe(true);
 
       act(() => {
         vi.advanceTimersByTime(2_000);
@@ -1802,9 +1899,46 @@ describe("TellfixWidget keyboard focus and Escape layering", () => {
       // Discard within 3s discards recording immediately and returns to idle Launcher
       act(() => findButton("Discard recording")?.click());
       expect(findButton("Send feedback")).toBeTruthy();
+      expect(host?.hasAttribute(BUSY_ATTRIBUTE)).toBe(false);
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("says on its host when it is open, and when closing it would lose something", async () => {
+    let sent: (result: { id: string }) => void = () => {};
+    const slow: Transport = { send: () => new Promise((resolve) => (sent = resolve)) };
+    const offline = () => Promise.reject(new Error("unused"));
+    act(() => {
+      root.render(
+        <TellfixProvider transport={slow} loader={{ rasteriser: offline, recorder: offline }}>
+          <TellfixWidget />
+        </TellfixProvider>,
+      );
+    });
+    await uiReady();
+    const says = () => {
+      const host = document.getElementById(TELLFIX_HOST_ID);
+      return [OPEN_ATTRIBUTE, BUSY_ATTRIBUTE].filter((name) => host?.hasAttribute(name));
+    };
+    expect(says()).toEqual([]);
+
+    act(() => findButton("Send feedback")?.click());
+    await uiReady();
+    expect(says()).toEqual([OPEN_ATTRIBUTE]);
+
+    // Marks not finished yet would go; the form after them is kept on a close.
+    act(() => findButton("Screenshot")?.click());
+    expect(says()).toEqual([OPEN_ATTRIBUTE, BUSY_ATTRIBUTE]);
+    act(() => findButton("Next")?.click());
+    expect(says()).toEqual([OPEN_ATTRIBUTE]);
+
+    act(() => findButton("Send")?.click());
+    await eventually(() => expect(says()).toEqual([OPEN_ATTRIBUTE, BUSY_ATTRIBUTE]));
+    await eventually(() => {
+      sent({ id: "r1" });
+      expect(says()).toEqual([OPEN_ATTRIBUTE]);
+    });
   });
 
   it("submits Composer and FeatureComposer on Cmd/Ctrl+Enter unless IME composing", async () => {
@@ -2453,20 +2587,14 @@ describe("TellfixWidget discard confirmation and local draft recovery", () => {
       const replayBtn = findButton("Attach last 90s");
       expect(replayBtn).toBeDefined();
 
-      await act(async () => {
-        replayBtn?.click();
-        await new Promise((r) => setTimeout(r, 30));
-      });
+      act(() => replayBtn?.click());
 
       // Composer is open with sessionReady preview.
-      expect(shadow()?.textContent).toContain("Session recorded");
+      await eventually(() => expect(shadow()?.textContent).toContain("Session recorded"));
 
       // Submit the report and verify session.json.gz payload was sent.
-      await act(async () => {
-        findButton("Send")?.click();
-        await new Promise((r) => setTimeout(r, 30));
-      });
-      expect(reports).toHaveLength(1);
+      act(() => findButton("Send")?.click());
+      await eventually(() => expect(reports).toHaveLength(1));
       expect(reports[0]?.session).toBeInstanceOf(Blob);
       expect(stopObserver).not.toHaveBeenCalled();
     } finally {

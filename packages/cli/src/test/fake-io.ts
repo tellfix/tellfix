@@ -33,6 +33,7 @@ export interface FakeIo extends Io {
   dirs: Set<string>;
   env: Record<string, string | undefined>;
   stdin: string;
+  stdinIsTTY: boolean;
   interactive: boolean;
   /** What the person types at each question, in order; none left is a stdin
    *  that is not a terminal. */
@@ -69,6 +70,7 @@ export function fakeIo(server: Server = () => ({ status: 404, body: { error: "No
     ran: [],
     programs: {},
     stdin: "",
+    stdinIsTTY: false,
     interactive: false,
     answers: [],
     asked: [],

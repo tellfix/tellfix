@@ -15,6 +15,11 @@ export interface OAuthNotice {
   error: boolean;
 }
 
+export interface OAuthEmptyRenderProps {
+  connecting: boolean;
+  onConnect: () => void;
+}
+
 export interface OAuthReauthRenderProps {
   connection: IntegrationConnection;
   busy: boolean;
@@ -23,6 +28,7 @@ export interface OAuthReauthRenderProps {
 }
 
 export interface OAuthSettingsRenderProps<P extends InstallProvider> {
+  state: IntegrationsState;
   connectionId: string;
   destination: Extract<ProjectDestination, { provider: P }> | null;
   pending: DestinationAction | null;
@@ -34,7 +40,23 @@ export interface OAuthSettingsRenderProps<P extends InstallProvider> {
   runAndRefresh: (kind: DestinationAction, action: () => Promise<unknown>) => Promise<void>;
 }
 
-export interface OAuthDestinationCardProps<P extends InstallProvider, N> {
+type OAuthEmptyProps =
+  | {
+      renderEmpty: (props: OAuthEmptyRenderProps) => ReactNode;
+      emptyIcon?: ReactNode;
+      emptyText?: string;
+      buttonIcon?: ReactNode;
+      connectLabel?: string;
+    }
+  | {
+      renderEmpty?: undefined;
+      emptyIcon: ReactNode;
+      emptyText: string;
+      buttonIcon: ReactNode;
+      connectLabel: string;
+    };
+
+export type OAuthDestinationCardProps<P extends InstallProvider, N> = {
   provider: P;
   projectId: string;
   teamId: string;
@@ -44,10 +66,6 @@ export interface OAuthDestinationCardProps<P extends InstallProvider, N> {
   resolveNotice: (notice: N) => OAuthNotice | null;
   isAvailable: (state: IntegrationsState) => boolean;
   unavailableText: string;
-  emptyIcon: ReactNode;
-  emptyText: string;
-  buttonIcon: ReactNode;
-  connectLabel: string;
   headerIcon: ReactNode;
   headerWrap?: boolean;
   selectLabel: string;
@@ -56,7 +74,7 @@ export interface OAuthDestinationCardProps<P extends InstallProvider, N> {
   showStatusBadge?: boolean;
   renderReauth?: (props: OAuthReauthRenderProps) => ReactNode;
   renderSettings: (props: OAuthSettingsRenderProps<P>) => ReactNode;
-}
+} & OAuthEmptyProps;
 
 /** Shared outer card and connection shell for OAuth-backed destination cards. */
 export function OAuthDestinationCard<P extends InstallProvider, N>({
@@ -69,6 +87,7 @@ export function OAuthDestinationCard<P extends InstallProvider, N>({
   resolveNotice,
   isAvailable,
   unavailableText,
+  renderEmpty,
   emptyIcon,
   emptyText,
   buttonIcon,
@@ -102,19 +121,24 @@ export function OAuthDestinationCard<P extends InstallProvider, N>({
       ) : !isAvailable(loaded.state) ? (
         <p className="text-sm text-muted">{unavailableText}</p>
       ) : loaded.connections.length === 0 ? (
-        <div className="flex items-center justify-between gap-3">
-          <p className="flex items-center gap-2 text-sm text-default">
-            {emptyIcon} {emptyText}
-          </p>
-          <Button type="button" variant="outline" size="sm" disabled={connecting} onClick={connect}>
-            {buttonIcon} {connecting ? "Connecting…" : connectLabel}
-          </Button>
-        </div>
+        renderEmpty ? (
+          renderEmpty({ connecting, onConnect: connect })
+        ) : (
+          <div className="flex items-center justify-between gap-3">
+            <p className="flex items-center gap-2 text-sm text-default">
+              {emptyIcon} {emptyText}
+            </p>
+            <Button type="button" variant="outline" size="sm" disabled={connecting} onClick={connect}>
+              {buttonIcon} {connecting ? "Connecting…" : connectLabel}
+            </Button>
+          </div>
+        )
       ) : (
         <OAuthConnectionShell
           key={loadedDestination?.id ?? "new"}
           provider={provider}
           teamName={teamName}
+          state={loaded.state}
           connections={loaded.connections}
           destination={loaded.destination}
           connecting={connecting}
@@ -138,6 +162,7 @@ export function OAuthDestinationCard<P extends InstallProvider, N>({
 function OAuthConnectionShell<P extends InstallProvider>({
   provider,
   teamName,
+  state,
   connections,
   destination,
   connecting,
@@ -154,6 +179,7 @@ function OAuthConnectionShell<P extends InstallProvider>({
 }: {
   provider: P;
   teamName: string;
+  state: IntegrationsState;
   connections: IntegrationConnection[];
   destination: Extract<ProjectDestination, { provider: P }> | null;
   connecting: boolean;
@@ -243,6 +269,7 @@ function OAuthConnectionShell<P extends InstallProvider>({
         {rejected && connection && renderReauth
           ? renderReauth({ connection, busy, connecting, onConnect })
           : renderSettings({
+              state,
               connectionId,
               destination: saved,
               pending,
