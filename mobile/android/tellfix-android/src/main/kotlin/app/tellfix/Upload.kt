@@ -37,6 +37,9 @@ internal fun Report.writeMultipart(out: OutputStream, key: String, id: String) {
     part("json", encode(key).toByteArray())
     screenshot?.let { part("screenshot", it, "screenshot.png", "image/png") }
     audio?.let { part("audio", it, "note.m4a", "audio/mp4") }
+    events?.let { part("events", it, "events.json", "application/json") }
+    crash?.let { part("crash", it, "crash.json", "application/json") }
+    video?.let { part("video", it, "recording.mp4", "video/mp4") }
     line("--Tellfix-$id--")
 }
 

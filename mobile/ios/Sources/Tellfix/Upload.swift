@@ -35,6 +35,15 @@ struct Upload: Codable, Sendable {
     if let image = report.screenshot {
       part("screenshot", image, filename: "screenshot.png", type: "image/png")
     }
+    if let events = report.events {
+      part("events", events, filename: "events.json", type: "application/json")
+    }
+    if let crash = report.crash {
+      part("crash", crash, filename: "crash.json", type: "application/json")
+    }
+    if let video = report.video {
+      part("video", video, filename: "recording.mp4", type: "video/mp4")
+    }
     if let audio = report.audio { part("audio", audio, filename: "note.m4a", type: "audio/mp4") }
     line("--Tellfix-" + uuid.uuidString + "--")
     body = data

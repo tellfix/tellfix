@@ -4,6 +4,7 @@ import { Link } from "react-router";
 
 import { logout } from "../lib/logout";
 import { useModules } from "../lib/modules";
+import { preloadPage } from "../lib/route-preload";
 import { SUPPORT_URL } from "../lib/support";
 import { cn, userInitial } from "../lib/utils";
 import { ShortcutModeRadioItems } from "./ShortcutModeMenu";
@@ -98,7 +99,11 @@ export function UserMenu({ compact = false }: { compact?: boolean }) {
         </DropdownMenuLabel>
         {has("tokens") && (
           <DropdownMenuItem asChild className="mt-1">
-            <Link to="/account/tokens">
+            <Link
+              to="/account/tokens"
+              onPointerEnter={() => void preloadPage("Tokens")}
+              onFocus={() => void preloadPage("Tokens")}
+            >
               <KeyRound />
               API tokens
             </Link>
@@ -106,7 +111,11 @@ export function UserMenu({ compact = false }: { compact?: boolean }) {
         )}
         {has("billing") && (
           <DropdownMenuItem asChild className={has("tokens") ? undefined : "mt-1"}>
-            <Link to="/billing">
+            <Link
+              to="/billing"
+              onPointerEnter={() => void preloadPage("Billing")}
+              onFocus={() => void preloadPage("Billing")}
+            >
               <CreditCard />
               Billing
             </Link>

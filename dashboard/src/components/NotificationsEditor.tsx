@@ -73,7 +73,7 @@ export function NotificationsEditor({
     }
   }
 
-  function saveReplyTo(e: React.FormEvent) {
+  function saveReplyTo(e: React.SubmitEvent) {
     e.preventDefault();
     const normalized = replyTo.trim().toLowerCase();
     if (normalized && !isValidEmail(normalized)) {
@@ -83,7 +83,7 @@ export function NotificationsEditor({
     void patch({ replyToEmail: normalized || null });
   }
 
-  function addEmail(e: React.FormEvent) {
+  function addEmail(e: React.SubmitEvent) {
     e.preventDefault();
     const normalized = input.trim().toLowerCase();
     if (!normalized) return;

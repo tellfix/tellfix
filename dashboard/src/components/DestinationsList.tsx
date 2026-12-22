@@ -1,219 +1,112 @@
-import { useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import type { IntegrationProvider, Project } from "@tellfix/shared";
 
+import { destinationEditors } from "../lib/destination-loaders";
 import { DESTINATION_PROVIDERS, destinationSummary, isProviderAvailable } from "../lib/destinations";
 import { SUPPORT_URL } from "../lib/support";
 import { DestinationDataProvider, useDestinationData } from "../lib/use-destination-data";
-import { AsanaDestination } from "./AsanaDestination";
-import { BasecampDestination } from "./BasecampDestination";
-import { IntercomDestination } from "./IntercomDestination";
-import { ZendeskDestination } from "./ZendeskDestination";
-import { AzureDevopsDestination } from "./AzureDevopsDestination";
-import { DiscordDestination, TeamsDestination } from "./ChatDestination";
-import { ClickupDestination } from "./ClickupDestination";
-import { GithubDestination } from "./GithubDestination";
-import { GitlabDestination } from "./GitlabDestination";
-import { JiraDestination } from "./JiraDestination";
-import { LinearDestination } from "./LinearDestination";
-import { MondayDestination } from "./MondayDestination";
-import { NotionDestination } from "./NotionDestination";
+import { ErrorBoundary } from "./ErrorBoundary";
 import { ProviderMark } from "./ProviderMark";
-import { ShortcutDestination } from "./ShortcutDestination";
-import { SlackDestination } from "./SlackDestination";
-import { TrelloDestination } from "./TrelloDestination";
-import { WebhookDestination } from "./WebhookDestination";
-import { WrikeDestination } from "./WrikeDestination";
-import { TeamworkDestination } from "./TeamworkDestination";
 import { Button } from "./ui/button";
 import { LoadError } from "./ui/load-error";
 import { Loading } from "./ui/loading";
 
-function DestinationFormPanel({ provider, project }: { provider: IntegrationProvider; project: Project }) {
-  switch (provider) {
-    case "github":
-      return (
-        <GithubDestination
-          key={`github:${project.id}`}
-          projectId={project.id}
-          projectName={project.name}
-          teamId={project.team.id}
-          teamName={project.team.name}
-        />
-      );
-    case "azure-devops":
-      return (
-        <AzureDevopsDestination
-          key={`azure:${project.id}`}
-          projectId={project.id}
-          projectName={project.name}
-          teamId={project.team.id}
-          teamName={project.team.name}
-        />
-      );
-    case "gitlab":
-      return (
-        <GitlabDestination
-          key={`gitlab:${project.id}`}
-          projectId={project.id}
-          projectName={project.name}
-          teamId={project.team.id}
-          teamName={project.team.name}
-        />
-      );
-    case "jira":
-      return (
-        <JiraDestination
-          key={`jira:${project.id}`}
-          projectId={project.id}
-          projectName={project.name}
-          teamId={project.team.id}
-          teamName={project.team.name}
-        />
-      );
-    case "linear":
-      return (
-        <LinearDestination
-          key={`linear:${project.id}`}
-          projectId={project.id}
-          projectName={project.name}
-          teamId={project.team.id}
-          teamName={project.team.name}
-        />
-      );
-    case "shortcut":
-      return (
-        <ShortcutDestination
-          key={`shortcut:${project.id}`}
-          projectId={project.id}
-          projectName={project.name}
-          teamId={project.team.id}
-          teamName={project.team.name}
-        />
-      );
-    case "clickup":
-      return (
-        <ClickupDestination
-          key={`clickup:${project.id}`}
-          projectId={project.id}
-          projectName={project.name}
-          teamId={project.team.id}
-          teamName={project.team.name}
-        />
-      );
-    case "trello":
-      return (
-        <TrelloDestination
-          key={`trello:${project.id}`}
-          projectId={project.id}
-          projectName={project.name}
-          teamId={project.team.id}
-          teamName={project.team.name}
-        />
-      );
-    case "asana":
-      return (
-        <AsanaDestination
-          key={`asana:${project.id}`}
-          projectId={project.id}
-          projectName={project.name}
-          teamId={project.team.id}
-          teamName={project.team.name}
-        />
-      );
-    case "zendesk":
-      return (
-        <ZendeskDestination
-          key={`zendesk:${project.id}`}
-          projectId={project.id}
-          projectName={project.name}
-          teamId={project.team.id}
-          teamName={project.team.name}
-        />
-      );
-    case "intercom":
-      return (
-        <IntercomDestination
-          key={`intercom:${project.id}`}
-          projectId={project.id}
-          projectName={project.name}
-          teamId={project.team.id}
-          teamName={project.team.name}
-        />
-      );
-    case "notion":
-      return (
-        <NotionDestination
-          key={`notion:${project.id}`}
-          projectId={project.id}
-          projectName={project.name}
-          teamId={project.team.id}
-          teamName={project.team.name}
-        />
-      );
-    case "monday":
-      return (
-        <MondayDestination
-          key={`monday:${project.id}`}
-          projectId={project.id}
-          projectName={project.name}
-          teamId={project.team.id}
-          teamName={project.team.name}
-        />
-      );
-    case "basecamp":
-      return (
-        <BasecampDestination
-          key={`basecamp:${project.id}`}
-          projectId={project.id}
-          projectName={project.name}
-          teamId={project.team.id}
-          teamName={project.team.name}
-        />
-      );
-    case "wrike":
-      return (
-        <WrikeDestination
-          key={`wrike:${project.id}`}
-          projectId={project.id}
-          projectName={project.name}
-          teamId={project.team.id}
-          teamName={project.team.name}
-        />
-      );
-    case "teamwork":
-      return (
-        <TeamworkDestination
-          key={`teamwork:${project.id}`}
-          projectId={project.id}
-          projectName={project.name}
-          teamId={project.team.id}
-          teamName={project.team.name}
-        />
-      );
-    case "slack":
-      return (
-        <SlackDestination
-          key={`slack:${project.id}`}
-          projectId={project.id}
-          projectName={project.name}
-          teamId={project.team.id}
-          teamName={project.team.name}
-        />
-      );
-    case "teams":
-      return <TeamsDestination key={`teams:${project.id}`} projectId={project.id} teamId={project.team.id} />;
-    case "discord":
-      return <DiscordDestination key={`discord:${project.id}`} projectId={project.id} teamId={project.team.id} />;
-    case "webhook":
-      return (
-        <WebhookDestination
-          key={`webhook:${project.id}`}
-          projectId={project.id}
-          projectName={project.name}
-          teamId={project.team.id}
-        />
-      );
-  }
+/** Moves focus to a just-opened editor's first control once its code is in,
+ *  unless the user has gone on to something else while it loaded. */
+function PanelFocusEffect({
+  provider,
+  panelRef,
+  consumeFocusTarget,
+}: {
+  provider: IntegrationProvider;
+  panelRef: RefObject<HTMLDivElement | null>;
+  consumeFocusTarget: (provider: IntegrationProvider) => boolean;
+}) {
+  useEffect(() => {
+    const panel = panelRef.current;
+    if (!panel || !consumeFocusTarget(provider)) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== panel) return;
+    const control = panel.querySelector<HTMLElement>(
+      "input:not(:disabled, [type=hidden]), select:not(:disabled), button:not(:disabled), a[href]",
+    );
+    (control ?? panel).focus();
+  }, [provider, panelRef, consumeFocusTarget]);
+  return null;
+}
+
+function LazyDestinationEditor({ provider, project }: { provider: IntegrationProvider; project: Project }) {
+  const Editor = destinationEditors[provider];
+  return (
+    <Editor
+      key={`${provider}:${project.id}`}
+      projectId={project.id}
+      projectName={project.name}
+      teamId={project.team.id}
+      teamName={project.team.name}
+    />
+  );
+}
+
+function DestinationFormPanel({
+  provider,
+  project,
+  panelRef,
+  consumeFocusTarget,
+}: {
+  provider: IntegrationProvider;
+  project: Project;
+  panelRef: RefObject<HTMLDivElement | null>;
+  consumeFocusTarget: (provider: IntegrationProvider) => boolean;
+}) {
+  return (
+    <ErrorBoundary variant="inline" resetKey={`${provider}:${project.id}`}>
+      <Suspense
+        fallback={
+          <div className="rounded-xl bg-elevated px-4 py-3.5">
+            <Loading />
+          </div>
+        }
+      >
+        <LazyDestinationEditor provider={provider} project={project} />
+        <PanelFocusEffect provider={provider} panelRef={panelRef} consumeFocusTarget={consumeFocusTarget} />
+      </Suspense>
+    </ErrorBoundary>
+  );
+}
+
+function DestinationPanel({
+  provider,
+  project,
+  isFocusTarget,
+  consumeFocusTarget,
+}: {
+  provider: IntegrationProvider;
+  project: Project;
+  isFocusTarget: (provider: IntegrationProvider) => boolean;
+  consumeFocusTarget: (provider: IntegrationProvider) => boolean;
+}) {
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  // The button that opened this is gone: hold focus here until the editor's
+  // code is in. An editor already loaded took it in its own effect, before this.
+  useEffect(() => {
+    if (isFocusTarget(provider)) panelRef.current?.focus();
+  }, [provider, isFocusTarget]);
+  return (
+    <div
+      role="group"
+      aria-label={DESTINATION_PROVIDERS.find((entry) => entry.provider === provider)?.name}
+      tabIndex={-1}
+      ref={panelRef}
+    >
+      <DestinationFormPanel
+        provider={provider}
+        project={project}
+        panelRef={panelRef}
+        consumeFocusTarget={consumeFocusTarget}
+      />
+    </div>
+  );
 }
 
 export function DestinationsList({
@@ -231,6 +124,12 @@ export function DestinationsList({
   );
 
   const focusOnOpen = useRef<IntegrationProvider | null>(null);
+  const isFocusTarget = useCallback((provider: IntegrationProvider) => focusOnOpen.current === provider, []);
+  const consumeFocusTarget = useCallback((provider: IntegrationProvider) => {
+    if (focusOnOpen.current !== provider) return false;
+    focusOnOpen.current = null;
+    return true;
+  }, []);
   // Nothing loaded yet: there are no cards to show, only the way to try again.
   if (error && !data) {
     return (
@@ -318,22 +217,13 @@ export function DestinationsList({
           </div>
         )}
         {shownProviders.map((provider) => (
-          <div
+          <DestinationPanel
             key={provider}
-            role="group"
-            aria-label={DESTINATION_PROVIDERS.find((entry) => entry.provider === provider)?.name}
-            tabIndex={-1}
-            ref={(panel) => {
-              if (!panel || focusOnOpen.current !== provider) return;
-              focusOnOpen.current = null;
-              const control = panel.querySelector<HTMLElement>(
-                "input:not(:disabled, [type=hidden]), select:not(:disabled), button:not(:disabled), a[href]",
-              );
-              (control ?? panel).focus();
-            }}
-          >
-            <DestinationFormPanel provider={provider} project={project} />
-          </div>
+            provider={provider}
+            project={project}
+            isFocusTarget={isFocusTarget}
+            consumeFocusTarget={consumeFocusTarget}
+          />
         ))}
         {availableToAdd.length > 0 && (
           <div className="space-y-3 rounded-xl bg-elevated px-4 py-3.5">

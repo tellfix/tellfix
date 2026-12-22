@@ -1,6 +1,8 @@
 name: Flutter SDK
 on:
+  # Only with the `ci` label (see ci.yml), so putting it on starts a run.
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
     paths: &paths
       - .github/workflows/flutter.yml
       - mobile/flutter/**
@@ -17,6 +19,7 @@ permissions:
 
 jobs:
   example:
+    if: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci') }}
     strategy:
       fail-fast: false
       matrix:
