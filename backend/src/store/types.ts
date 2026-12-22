@@ -806,6 +806,8 @@ export interface IntegrationStore {
   /** Every Team's connections to one tool, for the jobs that look after them
    *  (refreshing Jira's webhooks). Oldest first. */
   listConnectionsByProvider(provider: IntegrationProvider): Promise<ConnectionRecord[]>;
+  /** Remove a stale member name without overwriting credentials or reactivating the connection. */
+  setConnectionLabel(id: string, label: string): Promise<void>;
   /** Also removes its destinations; their deliveries keep their links. */
   deleteConnection(id: string): Promise<void>;
 

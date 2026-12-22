@@ -1,8 +1,9 @@
-import type { ProjectKey } from "@tellfix/shared";
+import type { IssuePriority, ProjectKey } from "@tellfix/shared";
+import type { FunctionReturnType } from "convex/server";
 
 import { api } from "../../convex/_generated/api.js";
 import type { ConvexCaller } from "../convex-caller.ts";
-import { cursorPriorityRank } from "../lib/issue-search.ts";
+import { cursorPriorityRank, noStatusCounts } from "../lib/issue-search.ts";
 import { createConvexAuthAdapter } from "./convex-auth.ts";
 import { asSealedCredentials } from "./credentials.ts";
 import { InvalidAssigneeError } from "./issue-triage.ts";
@@ -17,6 +18,7 @@ import type {
   IssueEventRecord,
   FeatureRecord,
   IssueFilter,
+  IssuePage,
   IssueRecord,
   IssueShareRecord,
   IssueSummaryRecord,
@@ -34,10 +36,65 @@ import type {
   WaitlistSignupRecord,
 } from "./types.ts";
 
-/** The Convex store: each method is one Convex function (convex/*.ts), which
- *  also does the cascades Postgres gets from foreign keys. Convex keeps epoch
- *  milliseconds; records leave here with Dates like every other store. */
+const PRIORITIES_BY_RANK: readonly IssuePriority[] = ["urgent", "high", "medium", "low", "none"];
+
+/** The functions in convex/*.ts also do the cascades Postgres gets
+ *  from foreign keys. Convex stores epoch milliseconds. Records leave
+ *  here with Dates like every other store. */
 export function createConvexStore(convex: ConvexCaller): FullStore {
+  async function readIssues(
+    projectId: string,
+    { limit, sort, after, ...filter }: IssueFilter & IssuePage = {},
+    { countOnly = false, unmergedOnly = false } = {},
+  ) {
+    type Page = FunctionReturnType<typeof api.issues.issuePage>;
+    const counts = noStatusCounts();
+    const rows: IssueRecord[] = [];
+    if (limit !== undefined && limit <= 0) return { counts, rows };
+
+    async function scan(passFilter: IssueFilter, start: Page["next"]) {
+      let position = start;
+      do {
+        const page: Page = await convex.query(api.issues.issuePage, {
+          projectId,
+          ...issueFilterArgs(passFilter),
+          countOnly,
+          unmergedOnly,
+          ...position,
+          ...(limit !== undefined && { limit: limit - rows.length }),
+        });
+        for (const status of Object.keys(counts) as (keyof typeof counts)[]) counts[status] += page.counts[status];
+        rows.push(...page.rows.map(toIssue));
+        position = page.next;
+        if (limit !== undefined && rows.length >= limit) break;
+      } while (position);
+    }
+
+    if (!countOnly && sort === "priority") {
+      const allowed = filter.priority
+        ? new Set(Array.isArray(filter.priority) ? filter.priority : [filter.priority])
+        : null;
+      const startRank = after ? cursorPriorityRank(after) : 0;
+      for (let rank = startRank; rank < PRIORITIES_BY_RANK.length; rank++) {
+        const priority = PRIORITIES_BY_RANK[rank];
+        if (!priority || (allowed && allowed.size > 0 && !allowed.has(priority))) continue;
+        const start: Page["next"] =
+          rank === startRank && after
+            ? { after: { createdAt: after.createdAt.getTime(), id: after.id }, scan: false }
+            : null;
+        await scan({ ...filter, priority: [priority] }, start);
+        if (limit !== undefined && rows.length >= limit) break;
+      }
+      return { counts, rows };
+    }
+
+    const start: Page["next"] = after
+      ? { after: { createdAt: after.createdAt.getTime(), id: after.id }, scan: false }
+      : null;
+    await scan(filter, start);
+    return { counts, rows };
+  }
+
   return {
     teams: {
       async create(input) {
@@ -131,37 +188,11 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
     },
 
     issues: {
-      async listForProject(projectId, { limit, sort, after, ...filter } = {}) {
-        const args = {
-          projectId,
-          ...issueFilterArgs(filter),
-          ...(sort && { sort }),
-          ...(limit !== undefined && { limit }),
-          ...(after && {
-            after: {
-              createdAt: after.createdAt.getTime(),
-              id: after.id,
-              ...(sort === "priority" && { priorityRank: cursorPriorityRank(after) }),
-            },
-          }),
-        };
-        return (await convex.query(api.issues.listForProject, args)).map(toIssue);
+      async listForProject(projectId, options) {
+        return (await readIssues(projectId, options)).rows;
       },
-      async listSummariesForProject(projectId, { limit, sort, after, ...filter } = {}) {
-        const args = {
-          projectId,
-          ...issueFilterArgs(filter),
-          ...(sort && { sort }),
-          ...(limit !== undefined && { limit }),
-          ...(after && {
-            after: {
-              createdAt: after.createdAt.getTime(),
-              id: after.id,
-              ...(sort === "priority" && { priorityRank: cursorPriorityRank(after) }),
-            },
-          }),
-        };
-        const rows = (await convex.query(api.issues.listForProject, args)).map(toIssue);
+      async listSummariesForProject(projectId, options) {
+        const { rows } = await readIssues(projectId, options);
         return rows.map(
           (i): IssueSummaryRecord => ({
             id: i.id,
@@ -197,14 +228,8 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
           }),
         );
       },
-      async listSimilarityCandidates(projectId, { status, kind, limit } = {}) {
-        const args = {
-          projectId,
-          ...issueFilterArgs({ status, kind }),
-          unmergedOnly: true,
-          ...(limit !== undefined && { limit }),
-        };
-        const rows = (await convex.query(api.issues.listForProject, args)).map(toIssue);
+      async listSimilarityCandidates(projectId, options) {
+        const { rows } = await readIssues(projectId, options, { unmergedOnly: true });
         return rows.map(
           (i): SimilarityCandidate => ({
             id: i.id,
@@ -219,15 +244,29 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
         );
       },
       async countForProject(projectId, filter) {
-        return convex.query(api.issues.countForProject, { projectId, ...issueFilterArgs(filter) });
+        const { counts } = await readIssues(projectId, filter, { countOnly: true });
+        return Object.values(counts).reduce((sum, n) => sum + n, 0);
       },
       async countByStatus(projectId, filter) {
-        return convex.query(api.issues.countByStatus, { projectId, ...issueFilterArgs(filter) });
+        return (await readIssues(projectId, filter, { countOnly: true })).counts;
       },
       async mergedCounts(projectId, ids) {
-        if (ids.length === 0) return new Map();
-        const record = await convex.query(api.issues.mergedCounts, { projectId, ids: [...new Set(ids)] });
-        return new Map(Object.entries(record));
+        const counts = new Map<string, number>();
+        const unique = [...new Set(ids)];
+        type Page = FunctionReturnType<typeof api.issues.mergedCounts>;
+        let after: Page["after"] = null;
+        let offset = 0;
+        while (offset < unique.length) {
+          const page: Page = await convex.query(api.issues.mergedCounts, {
+            projectId,
+            ids: unique.slice(offset, offset + 128),
+            after,
+          });
+          for (const [id, n] of page.entries) counts.set(id, (counts.get(id) ?? 0) + n);
+          offset += page.completed;
+          after = page.after;
+        }
+        return counts;
       },
       async get(id) {
         return maybe(await convex.query(api.issues.get, { id }), toIssue);
@@ -471,6 +510,9 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       },
       async listConnectionsByProvider(provider) {
         return (await convex.query(api.integrations.listConnectionsByProvider, { provider })).map(toConnection);
+      },
+      async setConnectionLabel(id, label) {
+        await convex.mutation(api.integrations.setConnectionLabel, { id, label });
       },
       async deleteConnection(id) {
         await convex.mutation(api.integrations.deleteConnection, { id });

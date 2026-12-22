@@ -43,8 +43,15 @@ export function searchWords(query: string): string[] {
  *  what the dashboard's list searches (and titles a report by). Read from the stored row,
  *  so a search serializes only the reports it finds. */
 export function issueMatches(row: Searchable, words: readonly string[]): boolean {
+  if (words.length === 0) return true;
+  const haystack = issueSearchText(row);
+  return words.every((word) => haystack.includes(word));
+}
+
+/** Keep the Convex substring index and the final match on exactly the same text. */
+export function issueSearchText(row: Searchable): string {
   const { metadata } = row;
-  const haystack = [
+  return [
     row.text,
     row.audioTranscript,
     row.videoTranscript,
@@ -71,7 +78,6 @@ export function issueMatches(row: Searchable, words: readonly string[]): boolean
     .filter(Boolean)
     .join("\n")
     .toLowerCase();
-  return words.every((word) => haystack.includes(word));
 }
 
 /** Every status at 0: what `countByStatus` counts into, so a status with
