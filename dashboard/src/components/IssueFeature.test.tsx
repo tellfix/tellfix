@@ -63,7 +63,9 @@ function makeFeature(id: string, title: string, requestCount: number): Feature {
     projectId: "p1",
     title,
     status: "planned",
+    isPublic: false,
     requestCount,
+    voteCount: 0,
     createdAt: "2026-07-01T00:00:00.000Z",
     updatedAt: "2026-07-01T00:00:00.000Z",
   };
