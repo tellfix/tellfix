@@ -29,6 +29,16 @@ object Tellfix {
         reference = WeakReference(Client(application, projectKey, options).also { it.start(visible) })
     }
 
+    /** A runtime started from an already resumed Activity misses its first callback. */
+    fun attach(activity: Activity) {
+        if (!activity.isFinishing && !activity.isDestroyed) client?.onActivityResumed(activity)
+    }
+
+    fun stop() {
+        client?.stop()
+        reference.clear()
+    }
+
     fun identify(identity: Identity?) { client?.identity = identity }
     fun setFields(fields: List<ReportField>) { client?.fields = fields.toList() }
     fun setScreen(title: String?, url: String? = null) {
@@ -179,6 +189,7 @@ internal class Client(
     }
 
     override fun onActivityResumed(activity: Activity) {
+        if (activity in resumed) return
         resumed.add(activity)
         val (host, draft) = kept ?: return refresh()
         kept = null
