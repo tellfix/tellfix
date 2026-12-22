@@ -52,6 +52,18 @@ export const appRoutes: RouteObject[] = [
           },
         ],
       },
+      {
+        path: "/install",
+        handle: title("Install Tellfix"),
+        HydrateFallback: PageLoading,
+        lazy: () => pages.Install().then((m) => ({ Component: m.Install })),
+      },
+      {
+        path: "/install/ios",
+        handle: title("Install Tellfix for iOS"),
+        HydrateFallback: PageLoading,
+        lazy: () => pages.Install().then((m) => ({ Component: m.InstallIOS })),
+      },
       // A guest's view of one shared report: no session, so outside ProtectedRoute.
       {
         path: "/share/:token",

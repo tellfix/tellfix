@@ -21,6 +21,7 @@ export const pages = {
   Feature: () => import("../pages/Feature"),
   Features: () => import("../pages/Features"),
   Home: () => import("../pages/Home"),
+  Install: () => import("../pages/Install"),
   Invite: () => import("../pages/Invite"),
   LegacyIssue: () => import("../pages/LegacyIssue"),
   Login: () => import("../pages/Login"),
