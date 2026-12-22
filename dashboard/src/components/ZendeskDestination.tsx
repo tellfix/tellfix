@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import type { DestinationInputs, IntegrationConnection, ProjectDestination } from "@tellfix/shared";
 
 import { api } from "../lib/api";
@@ -14,16 +14,14 @@ import {
 } from "../lib/integrations";
 import { useDestinationAction, type DestinationAction } from "../lib/use-destination-action";
 import { useInstallCard } from "../lib/use-install-card";
-import { usePick } from "../lib/use-pick";
+import { usePick, usePickRejection } from "../lib/use-pick";
 import {
   Checkbox,
   DESTINATION_SELECT_CLASS,
+  DestinationSettingsFooter,
   DestinationStatusBadge,
   InlineConfirm,
   OAuthConnectionHeader,
-  SendTest,
-  StopSending,
-  TestReportLink,
 } from "./DestinationControls";
 import { ZendeskMark } from "./ProviderMark";
 import { Button } from "./ui/button";
@@ -293,10 +291,7 @@ function TicketSettings({
   const [sent, setSent] = useState<{ url: string; draft: string } | null>(null);
 
   const groups = usePick(useCallback(() => api.zendeskGroups(conn), [conn]));
-  const onRejected = useEffectEvent(onChanged);
-  useEffect(() => {
-    if (groups.rejected) onRejected();
-  }, [groups.rejected]);
+  usePickRejection([groups], onChanged);
 
   const group = groups.data?.some((g) => g.id === groupId) ? groupId : NO_GROUP;
   const picked = zendeskTags(tags);
@@ -380,53 +375,36 @@ function TicketSettings({
         )}
       </div>
 
-      <div className="flex flex-wrap items-center justify-end gap-2 pt-3">
-        {destination && (
-          <>
-            <StopSending disabled={busy} onStop={onRequestStop} />
-            <SendTest
-              disabled={busy}
-              pending={pending === "test"}
-              onTest={() =>
-                void run("test", async () => {
-                  setSent(null);
-                  const ticket = await api.testDestination(projectId, "zendesk");
-                  setSent({ url: ticket.url, draft: draftKey });
-                })
-              }
-            />
-          </>
-        )}
-        <Button type="submit" variant="outline" size="sm" disabled={busy || !ready}>
-          {pending === "save" ? "Saving…" : destination ? "Save" : "Send reports to Zendesk"}
-        </Button>
-      </div>
-      {confirmingStop && destination && (
-        <div className="pt-2">
-          <InlineConfirm
-            message={stopSendingConfirmationText({ projectName, teamName, provider: "zendesk" })}
-            confirmLabel="Stop sending"
-            busyLabel="Stopping…"
-            busy={pending === "stop"}
-            onConfirm={() =>
-              void run("stop", async () => {
-                setSent(null);
-                await api.deleteDestination(projectId, "zendesk");
-                onCancelStop();
-                onChanged();
-              })
-            }
-            onCancel={onCancelStop}
-          />
-        </div>
-      )}
-      {error && <StatusBanner className="text-xs">{error}</StatusBanner>}
-      <TestReportLink
+      <DestinationSettingsFooter
+        saved={Boolean(destination)}
+        ready={ready}
+        busy={busy}
+        pending={pending}
+        createLabel="Send reports to Zendesk"
+        onTest={() =>
+          void run("test", async () => {
+            setSent(null);
+            const ticket = await api.testDestination(projectId, "zendesk");
+            setSent({ url: ticket.url, draft: draftKey });
+          })
+        }
+        confirmingStop={confirmingStop}
+        stopMessage={stopSendingConfirmationText({ projectName, teamName, provider: "zendesk" })}
+        onRequestStop={onRequestStop}
+        onConfirmStop={() =>
+          void run("stop", async () => {
+            setSent(null);
+            await api.deleteDestination(projectId, "zendesk");
+            onCancelStop();
+            onChanged();
+          })
+        }
+        onCancelStop={onCancelStop}
+        error={error}
         sent={sent}
         draftKey={draftKey}
-        prefix="Test report created:"
-        linkText="see the ticket in Zendesk"
-        suffix=". It's safe to delete."
+        testLinkText="see the ticket in Zendesk"
+        testLinkSuffix=". It's safe to delete."
       />
     </form>
   );

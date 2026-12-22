@@ -1,10 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { CompactActionButton } from "./Buttons.tsx";
 import { Check, X } from "./icons.tsx";
 import { DiscardStrip } from "./DiscardStrip.tsx";
 import { panelClass, type Position } from "../lib/position.ts";
-
-const SUCCESS_DISMISS_MS = 3000;
 
 /** After Send: sending, sent, or failed. Also what shows while a recording
  *  finishes. */
@@ -22,8 +20,7 @@ export interface ResultProps {
   thanks?: string;
   /** The viewport corner it sits in. */
   position: Position;
-  /** Close the widget. Unset while sending. The built-in success closes
-   *  itself after a few seconds. On an error this throws the report away. */
+  /** Close the widget. Unset while sending. On an error this throws the report away. */
   onClose?: () => void;
   /** On an error, go back and try again with the report as it was: the built-in
    *  flow returns to the form with what the user typed and said still in it.
@@ -44,13 +41,6 @@ export function Result({
   const tryAgainRef = useRef<HTMLButtonElement>(null);
   const wasConfirmingRef = useRef(false);
   const confirming = kind === "error" && !!onRetry && confirmDiscard;
-
-  // success is a confirmation, not a decision - dismiss itself. Errors stay.
-  useEffect(() => {
-    if (kind !== "success" || !onClose) return;
-    const t = setTimeout(onClose, SUCCESS_DISMISS_MS);
-    return () => clearTimeout(t);
-  }, [kind, onClose]);
 
   useLayoutEffect(() => {
     if (wasConfirmingRef.current && !confirming) {
