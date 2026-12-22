@@ -76,7 +76,14 @@ function Shot({ label, url, onZoom }: { label: string; url: string; onZoom: (u: 
   );
 }
 
-function Meta({ label, value }: { label: string; value: string }) {
+function Meta({ label, value, wrap }: { label: string; value: string; wrap: boolean }) {
+  if (wrap)
+    return (
+      <div className="px-1 py-2 text-xs">
+        <dt className="text-muted">{label}</dt>
+        <dd className="mt-0.5 break-all text-emphasis">{value}</dd>
+      </div>
+    );
   return (
     <div className="flex items-baseline justify-between gap-4 py-2 text-xs">
       <dt className="shrink-0 text-muted">{label}</dt>
@@ -252,7 +259,14 @@ export function ReportTranscript({ issue }: { issue: Pick<ReportIssue, "audio" |
   );
 }
 
-export function ReportEnvironment({ issue }: { issue: Pick<ReportIssue, "imported" | "metadata"> }) {
+export function ReportEnvironment({
+  issue,
+  wrap = false,
+}: {
+  issue: Pick<ReportIssue, "imported" | "metadata">;
+  /** Show each value in full under its label, not cut to one line. */
+  wrap?: boolean;
+}) {
   return (
     <>
       <Eyebrow as="h2" className="block px-1 pb-1">
@@ -261,13 +275,14 @@ export function ReportEnvironment({ issue }: { issue: Pick<ReportIssue, "importe
       <dl>
         {issue.imported && (
           <Meta
+            wrap={wrap}
             label="Imported from"
             value={`${importSourceName(issue.imported.source)} · ${issue.imported.originalId}`}
           />
         )}
         {/* an imported report knows only what the tool it came from kept */}
         {environmentMeta(issue.metadata).map((row) => (
-          <Meta key={row.label} label={row.label} value={row.value} />
+          <Meta key={row.label} wrap={wrap} label={row.label} value={row.value} />
         ))}
       </dl>
     </>

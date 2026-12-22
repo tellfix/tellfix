@@ -522,6 +522,15 @@ describe("SharedReport page link", () => {
     }
   });
 
+  it("shows a long address in full under Environment", async () => {
+    const url = `https://app.acme.com/checkout?${"step=payment&".repeat(8)}`;
+    const host = await renderSharedUrl("tfs_long_url", url);
+
+    const value = [...host.querySelectorAll("dd")].find((dd) => dd.textContent === url);
+    expect(value?.classList).toContain("break-all");
+    expect(value?.classList).not.toContain("truncate");
+  });
+
   it("omits the header link when metadata.url is empty or whitespace", async () => {
     for (const [index, url] of ["", "   "].entries()) {
       const host = await renderSharedUrl(`tfs_empty_${index}`, url);

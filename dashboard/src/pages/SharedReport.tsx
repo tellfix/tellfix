@@ -366,7 +366,7 @@ export function SharedReport() {
 
             <IssueSentry issue={issue} />
 
-            <ReportEnvironment issue={issue} />
+            <ReportEnvironment issue={issue} wrap />
 
             <IssueTrail metadata={m} />
           </aside>
