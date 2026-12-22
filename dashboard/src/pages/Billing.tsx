@@ -4,8 +4,10 @@ import { useEffect, useReducer, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import type { BillingPeriod, BillingState, PlanId, Subscription } from "@tellfix/shared";
 
+import { BillingPeriodToggle } from "../components/BillingPeriodToggle";
 import { BillingShell } from "../components/BillingShell";
 import { Eyebrow } from "../components/Eyebrow";
+import { PlanSwitcher, type PlanSwitcherHandle } from "../components/PlanSwitcher";
 
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
@@ -37,69 +39,15 @@ import { usePageRestore } from "../lib/use-page-restore";
 import {
   PLAN_OPTIONS,
   annualSavingsPercent,
-  brandingLabel,
   displayPriceCents,
   formatUsd,
-  historyLabel,
   planHighlights,
   planOption,
-  projectsLabel,
-  reportsPerPeriod,
+  historyLabel,
+  brandingLabel,
   tierForProjects,
   type PlanOption,
 } from "../lib/plans";
-import { cn } from "../lib/utils";
-
-function BillingPeriodToggle({
-  period,
-  onChange,
-  disabled = false,
-}: {
-  period: BillingPeriod;
-  onChange: (period: BillingPeriod) => void;
-  disabled?: boolean;
-}) {
-  const firstPlan = PLAN_OPTIONS[0];
-  const savingsPct = firstPlan ? annualSavingsPercent(firstPlan) : 0;
-  const periods: { value: BillingPeriod; label: string }[] = [
-    { value: "monthly", label: "Monthly" },
-    { value: "annual", label: savingsPct > 0 ? `Annual (Save ${savingsPct}%)` : "Annual" },
-  ];
-
-  return (
-    <div role="radiogroup" aria-label="Billing period" className="inline-flex rounded-lg border border-default p-1">
-      {periods.map((p, i) => (
-        <button
-          key={p.value}
-          type="button"
-          role="radio"
-          aria-checked={period === p.value}
-          disabled={disabled}
-          // Roving tabindex + arrow keys: a radio group is one tab stop.
-          tabIndex={period === p.value ? 0 : -1}
-          onKeyDown={(e) => {
-            if (!["ArrowRight", "ArrowDown", "ArrowLeft", "ArrowUp"].includes(e.key)) return;
-            e.preventDefault();
-            const delta = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : -1;
-            const idx = (i + delta + periods.length) % periods.length;
-            const next = periods[idx];
-            if (!next) return;
-            onChange(next.value);
-            const radios = e.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="radio"]');
-            radios?.[idx]?.focus();
-          }}
-          onClick={() => onChange(p.value)}
-          className={cn(
-            "rounded-md px-5 py-1.5 text-sm",
-            period === p.value ? "bg-brand text-on-brand" : "text-muted hover:text-emphasis",
-          )}
-        >
-          {p.label}
-        </button>
-      ))}
-    </div>
-  );
-}
 
 function isPeriod(v: string | null): v is BillingPeriod {
   return v === "monthly" || v === "annual";
@@ -183,20 +131,8 @@ function ActiveBilling({
   subscription: Subscription;
   onStateUpdated: (state: BillingState) => void;
 }) {
+  const switcher = useRef<PlanSwitcherHandle | null>(null);
   const portal = useBillingPortal();
-  const [selectedPeriod, setSelectedPeriod] = useState<BillingPeriod>(subscription.period);
-  const [pendingChange, setPendingChange] = useState<{ plan: PlanOption; period: BillingPeriod } | null>(null);
-  const [changing, setChanging] = useState(false);
-  const [changeError, setChangeError] = useState<string | null>(null);
-  const [changeStatus, setChangeStatus] = useState<string | null>(null);
-  const switcherRef = useRef<HTMLElement | null>(null);
-  const mounted = useRef(false);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
 
   const periodLabel = subscription.period === "annual" ? "Annual" : "Monthly";
   const priceLabel = planPriceLabel(subscription.plan, subscription.period);
@@ -212,67 +148,6 @@ function ActiveBilling({
     subscription.ticketsPerPeriod,
   );
   const periodRange = formatPeriodRange(subscription.currentPeriodStart, subscription.currentPeriodEnd);
-  const isLegacyPlan = isFounding(subscription.plan) || subscription.plan === "business";
-
-  function selectPlanTarget(plan: PlanOption, period: BillingPeriod) {
-    setSelectedPeriod(period);
-    setPendingChange({ plan, period });
-    setChangeError(null);
-    setChangeStatus(null);
-  }
-
-  function handleProjectsUpgrade(plan: PlanOption) {
-    selectPlanTarget(plan, subscription.period);
-    switcherRef.current?.scrollIntoView?.();
-  }
-
-  function handlePeriodChange(nextPeriod: BillingPeriod) {
-    setSelectedPeriod(nextPeriod);
-    setPendingChange(null);
-    setChangeError(null);
-  }
-
-  async function confirmPlanChange() {
-    if (!pendingChange || changing) return;
-    const target = pendingChange;
-    setChanging(true);
-    setChangeError(null);
-    setChangeStatus(null);
-    try {
-      await api.changePlan(target.plan.id, target.period);
-      if (!mounted.current) return;
-      const targetPeriodLabel = target.period === "annual" ? "Annual" : "Monthly";
-      try {
-        const nextState = await api.getBillingState();
-        if (!mounted.current) return;
-        onStateUpdated(nextState);
-        if (nextState.subscription) {
-          setSelectedPeriod(nextState.subscription.period);
-        }
-        setPendingChange(null);
-        if (nextState.subscription?.plan === target.plan.id && nextState.subscription?.period === target.period) {
-          setChangeStatus(`Plan updated to ${target.plan.name} (${targetPeriodLabel}).`);
-        } else {
-          setChangeStatus(
-            `Plan change to ${target.plan.name} (${targetPeriodLabel}) requested. Your updated plan will appear here shortly.`,
-          );
-        }
-      } catch (refreshErr) {
-        if (isAuthRedirect(refreshErr)) return;
-        if (mounted.current) {
-          setPendingChange(null);
-          setChangeStatus("Plan change requested. Refresh the page shortly to see your updated plan.");
-        }
-      }
-    } catch (e) {
-      if (isAuthRedirect(e)) return;
-      if (mounted.current) {
-        setChangeError(e instanceof Error ? e.message : "Could not change plan");
-      }
-    } finally {
-      if (mounted.current) setChanging(false);
-    }
-  }
 
   return (
     <main
@@ -307,7 +182,7 @@ function ActiveBilling({
                 <p className="mt-1 text-sm text-muted tabular-nums">{summaryParts.join(" · ")}</p>
               </div>
               <Button className="shrink-0" disabled={portal.busy} onClick={() => void portal.open()}>
-                <span>{portal.busy ? "Opening portal…" : "Manage payment & invoices"}</span>
+                <span>{portal.busy ? "Opening portal…" : "Manage billing & cancel"}</span>
                 <ExternalLink aria-hidden="true" />
               </Button>
             </div>
@@ -369,134 +244,13 @@ function ActiveBilling({
           </div>
         </section>
 
-        <ProjectsSection subscription={subscription} onUpgrade={handleProjectsUpgrade} />
+        <ProjectsSection subscription={subscription} onUpgrade={(plan) => switcher.current?.choose(plan)} />
 
         {/* Founding and legacy Business bill nothing past the allowance, so
             there is nothing to cap. */}
         {subscription.overageCentsPerTicket !== null && <SpendCapSection subscription={subscription} />}
 
-        <section ref={switcherRef} id="change-plan">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <Eyebrow className="block">Change plan</Eyebrow>
-              <p className="mt-1 text-sm text-muted">Compare tiers or move between monthly and annual billing.</p>
-            </div>
-            <BillingPeriodToggle period={selectedPeriod} onChange={handlePeriodChange} disabled={changing} />
-          </div>
-
-          {isLegacyPlan && (
-            <p className="mt-4 rounded-xl bg-elevated p-4 text-sm text-default">
-              {isFounding(subscription.plan)
-                ? "Founding locks your launch price and unlimited projects while it stays active. Moving to a current tier is one-way and you cannot return to Founding."
-                : "Business is a legacy plan. Moving to a current tier is one-way and you cannot return to Business."}
-            </p>
-          )}
-
-          {pendingChange && (
-            <div role="region" aria-label="Confirm plan change" className="mt-4 rounded-xl bg-elevated p-6">
-              <h3 className="text-sm font-bold text-emphasis">Confirm plan change</h3>
-              <p className="mt-2 text-sm text-default">
-                Move from {planDisplayName(subscription.plan)} ({periodLabel}) to {pendingChange.plan.name} (
-                {pendingChange.period === "annual" ? "Annual" : "Monthly"}) at{" "}
-                {planPriceLabel(pendingChange.plan.id, pendingChange.period)}. Includes{" "}
-                {projectsLabel(pendingChange.plan).toLowerCase()} and{" "}
-                {reportsPerPeriod(pendingChange.plan, pendingChange.period).toLocaleString("en-US")} tickets per{" "}
-                {pendingChange.period === "annual" ? "year" : "month"}.
-              </p>
-              {isLegacyPlan && (
-                <p className="mt-2 text-sm font-bold text-emphasis">
-                  {isFounding(subscription.plan)
-                    ? "This change is one-way: leaving Founding gives up your locked launch price and unlimited projects, and you cannot return."
-                    : "This change is one-way: Business is a legacy plan and you cannot return after changing tiers."}
-                </p>
-              )}
-              <div className="mt-4 flex flex-wrap gap-3">
-                <Button disabled={changing} onClick={() => void confirmPlanChange()}>
-                  {changing ? "Updating plan…" : "Confirm change"}
-                </Button>
-                <Button variant="secondary" disabled={changing} onClick={() => setPendingChange(null)}>
-                  Cancel
-                </Button>
-              </div>
-            </div>
-          )}
-
-          {changeStatus && (
-            <p role="status" className="mt-4 text-sm text-default">
-              {changeStatus}
-            </p>
-          )}
-          {changeError && (
-            <p role="alert" className="mt-4 text-sm text-error">
-              {changeError}
-            </p>
-          )}
-
-          <div className="mt-4 grid gap-5 md:grid-cols-3">
-            {PLAN_OPTIONS.map((plan) => {
-              const isCurrent = subscription.plan === plan.id && subscription.period === selectedPeriod;
-              const isSameTier = subscription.plan === plan.id && subscription.period !== selectedPeriod;
-              const isSelected = pendingChange?.plan.id === plan.id && pendingChange.period === selectedPeriod;
-              const actionLabel = isCurrent
-                ? "Current plan"
-                : isSameTier
-                  ? selectedPeriod === "annual"
-                    ? "Switch to Annual"
-                    : "Switch to Monthly"
-                  : `Select ${plan.name}`;
-
-              return (
-                <div key={plan.id} className="flex flex-col rounded-2xl bg-elevated p-6">
-                  <div className="flex items-center justify-between gap-3">
-                    <h3 className="text-sm font-bold text-emphasis">{plan.name}</h3>
-                    {isCurrent ? (
-                      <span className="text-xs font-bold text-emphasis">Current plan</span>
-                    ) : isSameTier ? (
-                      <span className="text-xs text-muted">Current tier</span>
-                    ) : (
-                      plan.featured && <span className="text-xs text-muted">Most popular</span>
-                    )}
-                  </div>
-                  <p className="mt-1 text-sm text-muted">{plan.tagline}</p>
-
-                  <div className="mt-5 flex items-end gap-1.5">
-                    <span className="text-2xl font-bold tracking-tight text-emphasis">
-                      {formatUsd(displayPriceCents(plan, selectedPeriod))}
-                    </span>
-                    <span className="mb-1 text-sm text-muted">
-                      / month,{" "}
-                      {selectedPeriod === "annual"
-                        ? `${formatUsd(plan.annualCents)} billed yearly, save ${annualSavingsPercent(plan)}%`
-                        : "billed monthly"}
-                    </span>
-                  </div>
-
-                  <Button
-                    className="mt-5 w-full"
-                    variant={isSelected ? "default" : "secondary"}
-                    disabled={isCurrent || changing}
-                    onClick={() => selectPlanTarget(plan, selectedPeriod)}
-                  >
-                    {actionLabel}
-                  </Button>
-
-                  <ul className="mt-5 space-y-2">
-                    {planHighlights(plan).map((f) => (
-                      <li key={f} className="text-sm text-emphasis">
-                        {f}
-                      </li>
-                    ))}
-                    {plan.comingSoon.map((f) => (
-                      <li key={f} className="text-sm text-muted">
-                        {f} (coming soon)
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              );
-            })}
-          </div>
-        </section>
+        <PlanSwitcher ref={switcher} subscription={subscription} onStateUpdated={onStateUpdated} />
       </div>
     </main>
   );
@@ -507,16 +261,11 @@ function ProjectsSection({
   onUpgrade,
 }: {
   subscription: Subscription;
-  onUpgrade?: (plan: PlanOption) => void;
+  onUpgrade: (plan: PlanOption) => void;
 }) {
   const { projectsUsed, projectLimit } = subscription;
-  const recommendedTier = tierForProjects(projectsUsed);
-  const nudge = projectNudge(subscription, recommendedTier);
-  const canUpgrade =
-    projectLimit !== null &&
-    projectsUsed > projectLimit &&
-    recommendedTier !== null &&
-    recommendedTier.id !== subscription.plan;
+  const nextTier = tierForProjects(projectsUsed);
+  const nudge = projectNudge(subscription, nextTier);
   return (
     <section>
       <Eyebrow className="block">Projects</Eyebrow>
@@ -528,16 +277,14 @@ function ProjectsSection({
         </div>
         {projectLimit === null && <p className="mt-1 text-sm text-muted">Unlimited on your plan.</p>}
         {nudge && (
-          <div className="mt-3 space-y-3">
-            <p role="status" className="text-sm text-default">
-              {nudge}
-            </p>
-            {canUpgrade && onUpgrade && (
-              <Button variant="secondary" size="sm" onClick={() => onUpgrade(recommendedTier)}>
-                Upgrade to {recommendedTier.name}
-              </Button>
-            )}
-          </div>
+          <p role="status" className="mt-3 text-sm text-default">
+            {nudge}
+          </p>
+        )}
+        {nudge && nextTier && (
+          <Button className="mt-3" variant="secondary" size="sm" onClick={() => onUpgrade(nextTier)}>
+            Move to {nextTier.name}
+          </Button>
         )}
       </div>
     </section>
@@ -623,7 +370,7 @@ export function Billing() {
     // price here rather than the monthly one, which would read as a bait and
     // switch.
     const requested = params.get("period");
-    const period: BillingPeriod = isPeriod(requested) ? requested : "monthly";
+    const period: BillingPeriod = isPeriod(requested) ? requested : "annual";
     // The plan they picked on the marketing page, if this is that arrival and
     // we have not already acted on it.
     const plan = PLAN_OPTIONS.find((p) => p.id === requestedPlan);
@@ -749,7 +496,7 @@ export function Billing() {
       <BillingShell email={email} showProjects={state.hasAccess}>
         <ActiveBilling
           subscription={state.subscription}
-          onStateUpdated={(nextState) => dispatch({ type: "loaded", state: nextState })}
+          onStateUpdated={(next) => dispatch({ type: "loaded", state: next })}
         />
       </BillingShell>
     );

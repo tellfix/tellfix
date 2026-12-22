@@ -182,11 +182,6 @@ export function ProjectLayout() {
       ),
   };
 
-  const activeTrial =
-    billing && !billing.exempt && !billing.subscription?.hasAccess && billing.trial?.status === "active"
-      ? billing.trial
-      : null;
-
   return (
     <div className="min-h-dvh bg-background lg:flex lg:h-dvh lg:overflow-hidden">
       <SkipLink />
@@ -223,7 +218,9 @@ export function ProjectLayout() {
           )}
         </nav>
         <div className="mt-auto flex flex-col gap-2 p-2">
-          {activeTrial && <TrialCard trial={activeTrial} />}
+          {billing && !billing.exempt && !billing.subscription?.hasAccess && billing.trial?.status === "active" && (
+            <TrialCard trial={billing.trial} />
+          )}
           <UserMenu />
         </div>
       </aside>
@@ -255,14 +252,6 @@ export function ProjectLayout() {
                 </a>
               )}
             </nav>
-            {activeTrial && (
-              <Link
-                to="/billing"
-                className="shrink-0 rounded-md bg-elevated px-2.5 py-1.5 text-xs font-bold text-emphasis hover:bg-interactive-hover focus-visible:outline-offset-[-2px]"
-              >
-                {activeTrial.daysRemaining === 1 ? "1 day left" : `${activeTrial.daysRemaining} days left`}
-              </Link>
-            )}
             <UserMenu compact />
           </div>
         </header>

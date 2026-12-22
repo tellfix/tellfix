@@ -8,7 +8,7 @@ const sessionMock = { data: { user: { email: "dev@tellfix.io", name: "Dev User" 
 const logoutMock = vi.fn().mockResolvedValue(undefined);
 const getBillingStateMock = vi.fn<() => Promise<BillingState>>();
 const startCheckoutMock = vi.fn();
-const changePlanMock = vi.fn<() => Promise<{ ok: boolean; plan: string; period: string }>>();
+const previewPlanChangeMock = vi.fn<() => Promise<{ charge: { amount: number; currency: string } }>>();
 const openBillingPortalMock = vi.fn<() => Promise<{ portalUrl: string }>>();
 const setSpendCapMock = vi.fn<(cents: number | null) => Promise<{ spendCapCents: number | null }>>();
 
@@ -28,7 +28,7 @@ vi.mock("../lib/api", () => ({
   api: {
     getBillingState: getBillingStateMock,
     startCheckout: startCheckoutMock,
-    changePlan: changePlanMock,
+    previewPlanChange: previewPlanChangeMock,
     openBillingPortal: openBillingPortalMock,
     setSpendCap: setSpendCapMock,
   },
@@ -45,7 +45,6 @@ beforeEach(() => {
   logoutMock.mockClear();
   getBillingStateMock.mockReset();
   startCheckoutMock.mockReset();
-  changePlanMock.mockReset();
   openBillingPortalMock.mockReset();
   setSpendCapMock.mockReset();
 });
@@ -116,10 +115,6 @@ describe("Billing page", () => {
     expect(host.textContent).toContain("Custom widget branding");
     expect(host.textContent).not.toContain("(coming soon)");
     expect(host.textContent).toContain("MCP server, CLI & agent install");
-    const radios = Array.from(host.querySelectorAll('[role="radio"]'));
-    expect(radios.map((r) => r.textContent)).toEqual(["Monthly", "Annual (Save 17%)"]);
-    expect(radios[0]?.getAttribute("aria-checked")).toBe("true");
-    expect(radios[1]?.getAttribute("aria-checked")).toBe("false");
 
     await act(async () => {
       logOutBtn?.click();
@@ -312,10 +307,6 @@ describe("Billing page", () => {
     expect(host.textContent).toContain("Your launch price and unlimited projects stay locked");
     // Founding has no overage: no price, no usage emails, no spend cap.
     expect(host.textContent).toContain("and your plan never charges for reports past it.");
-    const usageSection = Array.from(host.querySelectorAll("section")).find((s) =>
-      s.textContent?.includes("Ticket usage"),
-    );
-    expect(usageSection?.textContent).not.toMatch(/\$0\.0\d|each report past it costs|We email you at 80%/);
     expect(host.textContent).not.toMatch(/each report past it costs|We email you at 80%/);
     expect(host.textContent).not.toMatch(/spend cap|No cap/i);
     expect(host.querySelector("input")).toBeNull();
@@ -333,7 +324,7 @@ describe("Billing page", () => {
     expect(bar?.getAttribute("aria-valuenow")).toBe("1140");
 
     const portalBtn = Array.from(host.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("Manage payment & invoices"),
+      b.textContent?.includes("Manage billing & cancel"),
     );
     expect(portalBtn).toBeDefined();
     await act(async () => {
@@ -390,7 +381,7 @@ describe("Billing page", () => {
     expect(host.textContent).toContain("Covered by your team");
     expect(host.textContent).toContain("Back to your projects");
     expect(host.textContent).not.toContain("Choose a plan");
-    expect(host.textContent).not.toContain("Manage payment & invoices");
+    expect(host.textContent).not.toContain("Manage billing & cancel");
   });
 
   it("shows an error alert when opening the portal fails", async () => {
@@ -418,7 +409,7 @@ describe("Billing page", () => {
 
     const host = await renderBilling();
     const portalBtn = Array.from(host.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("Manage payment & invoices"),
+      b.textContent?.includes("Manage billing & cancel"),
     );
     await act(async () => {
       portalBtn?.click();
@@ -457,6 +448,16 @@ describe("Billing page", () => {
     );
     expect(host.textContent).toContain("Overage stops being billed at $20 a month.");
     expect((host.querySelector("input") as HTMLInputElement).value).toBe("20");
+
+    // The nudge's own button opens the confirmation further down the page.
+    previewPlanChangeMock.mockResolvedValue({ charge: { amount: 3_150, currency: "USD" } });
+    const move = Array.from(host.querySelectorAll("button")).find((b) => b.textContent === "Move to Team");
+    await act(async () => {
+      move?.click();
+      await Promise.resolve();
+    });
+    expect(previewPlanChangeMock).toHaveBeenCalledWith("team", "monthly");
+    expect(host.textContent).toContain("$31.50 is due now.");
   });
 
   it("says an annual plan's spend cap is spent over the billing year, not each month", async () => {
@@ -565,194 +566,5 @@ describe("Billing page", () => {
     });
     expect(setSpendCapMock).toHaveBeenCalledWith(3_550);
     expect(host.textContent).toContain("Overage stops being billed at $35.50 a month.");
-  });
-
-  it("lets an active Starter subscriber upgrade to Team from ProjectsSection nudge with confirmation", async () => {
-    const initial: BillingState = {
-      trial: null,
-      exempt: false,
-      coveredByTeam: false,
-      hasAccess: true,
-      subscription: {
-        plan: "starter",
-        period: "monthly",
-        status: "active",
-        ticketsPerPeriod: 1_000,
-        ticketsUsed: 120,
-        projectsUsed: 4,
-        projectLimit: 3,
-        overageCentsPerTicket: 5,
-        spendCapCents: null,
-        currentPeriodStart: "2026-12-15T00:00:00.000Z",
-        currentPeriodEnd: "2027-01-15T00:00:00.000Z",
-        hasAccess: true,
-      },
-    };
-    const updated: BillingState = {
-      ...initial,
-      subscription: {
-        plan: "team",
-        period: "monthly",
-        status: "active",
-        ticketsPerPeriod: 5_000,
-        ticketsUsed: 120,
-        projectsUsed: 4,
-        projectLimit: 15,
-        overageCentsPerTicket: 4,
-        spendCapCents: null,
-        currentPeriodStart: "2026-12-15T00:00:00.000Z",
-        currentPeriodEnd: "2027-01-15T00:00:00.000Z",
-        hasAccess: true,
-      },
-    };
-    getBillingStateMock.mockResolvedValueOnce(initial).mockResolvedValueOnce(updated);
-    changePlanMock.mockResolvedValue({ ok: true, plan: "team", period: "monthly" });
-
-    const host = await renderBilling();
-    const upgradeBtn = Array.from(host.querySelectorAll("button")).find(
-      (b) => b.textContent?.trim() === "Upgrade to Team",
-    );
-    expect(upgradeBtn).toBeDefined();
-
-    await act(async () => {
-      upgradeBtn?.click();
-      await Promise.resolve();
-    });
-
-    // Confirmation step appears before calling the API.
-    expect(changePlanMock).not.toHaveBeenCalled();
-    expect(host.textContent).toContain("Confirm plan change");
-    expect(host.textContent).toContain("Move from Starter (Monthly) to Team (Monthly) at $49 / month.");
-
-    const confirmBtn = Array.from(host.querySelectorAll("button")).find(
-      (b) => b.textContent?.trim() === "Confirm change",
-    );
-    expect(confirmBtn).toBeDefined();
-    await act(async () => {
-      confirmBtn?.click();
-      await Promise.resolve();
-    });
-
-    expect(changePlanMock).toHaveBeenCalledWith("team", "monthly");
-    expect(getBillingStateMock).toHaveBeenCalledTimes(2);
-    expect(host.textContent).toContain("Team · Monthly");
-    expect(host.textContent).toContain("4 / 15 projects");
-    expect(host.textContent).toContain("120 / 5,000 tickets");
-    expect(host.textContent).toContain("Plan updated to Team (Monthly).");
-    // Now within project limit, so the upgrade nudge button is hidden.
-    expect(Array.from(host.querySelectorAll("button")).some((b) => b.textContent?.includes("Upgrade to"))).toBe(false);
-  });
-
-  it("lets an active monthly subscriber switch to annual billing with upfront savings shown", async () => {
-    const monthlyState: BillingState = {
-      trial: null,
-      exempt: false,
-      coveredByTeam: false,
-      hasAccess: true,
-      subscription: {
-        plan: "starter",
-        period: "monthly",
-        status: "active",
-        ticketsPerPeriod: 1_000,
-        ticketsUsed: 40,
-        projectsUsed: 2,
-        projectLimit: 3,
-        overageCentsPerTicket: 5,
-        spendCapCents: null,
-        currentPeriodStart: "2026-12-15T00:00:00.000Z",
-        currentPeriodEnd: "2027-01-15T00:00:00.000Z",
-        hasAccess: true,
-      },
-    };
-    const annualState: BillingState = {
-      ...monthlyState,
-      subscription: {
-        plan: "starter",
-        period: "annual",
-        status: "active",
-        ticketsPerPeriod: 12_000,
-        ticketsUsed: 40,
-        projectsUsed: 2,
-        projectLimit: 3,
-        overageCentsPerTicket: 5,
-        spendCapCents: null,
-        currentPeriodStart: "2026-12-15T00:00:00.000Z",
-        currentPeriodEnd: "2027-12-15T00:00:00.000Z",
-        hasAccess: true,
-      },
-    };
-    getBillingStateMock.mockResolvedValueOnce(monthlyState).mockResolvedValueOnce(annualState);
-    changePlanMock.mockResolvedValue({ ok: true, plan: "starter", period: "annual" });
-
-    const host = await renderBilling();
-    const annualRadio = Array.from(host.querySelectorAll('[role="radio"]')).find((r) =>
-      r.textContent?.includes("Annual (Save 17%)"),
-    ) as HTMLButtonElement | undefined;
-    expect(annualRadio).toBeDefined();
-
-    await act(async () => {
-      annualRadio?.click();
-      await Promise.resolve();
-    });
-
-    const switchBtn = Array.from(host.querySelectorAll("button")).find(
-      (b) => b.textContent?.trim() === "Switch to Annual",
-    );
-    expect(switchBtn).toBeDefined();
-    await act(async () => {
-      switchBtn?.click();
-      await Promise.resolve();
-    });
-
-    const confirmBtn = Array.from(host.querySelectorAll("button")).find(
-      (b) => b.textContent?.trim() === "Confirm change",
-    );
-    await act(async () => {
-      confirmBtn?.click();
-      await Promise.resolve();
-    });
-
-    expect(changePlanMock).toHaveBeenCalledWith("starter", "annual");
-    expect(host.textContent).toContain("Starter · Annual");
-    expect(host.textContent).toContain("40 / 12,000 tickets");
-  });
-
-  it("warns Founding subscribers that leaving Founding is one-way before confirming", async () => {
-    getBillingStateMock.mockResolvedValue({
-      trial: null,
-      exempt: false,
-      coveredByTeam: false,
-      hasAccess: true,
-      subscription: {
-        plan: "pro",
-        period: "monthly",
-        status: "active",
-        ticketsPerPeriod: 1_000,
-        ticketsUsed: 50,
-        projectsUsed: 2,
-        projectLimit: null,
-        overageCentsPerTicket: null,
-        spendCapCents: null,
-        currentPeriodStart: "2026-12-15T00:00:00.000Z",
-        currentPeriodEnd: "2027-01-15T00:00:00.000Z",
-        hasAccess: true,
-      },
-    });
-
-    const host = await renderBilling();
-    expect(host.textContent).toContain("Moving to a current tier is one-way and you cannot return to Founding.");
-
-    const selectTeamBtn = Array.from(host.querySelectorAll("button")).find(
-      (b) => b.textContent?.trim() === "Select Team",
-    );
-    await act(async () => {
-      selectTeamBtn?.click();
-      await Promise.resolve();
-    });
-
-    expect(host.textContent).toContain(
-      "This change is one-way: leaving Founding gives up your locked launch price and unlimited projects, and you cannot return.",
-    );
-    expect(changePlanMock).not.toHaveBeenCalled();
   });
 });

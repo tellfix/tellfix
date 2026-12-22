@@ -1,12 +1,11 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter, Route, Routes } from "react-router";
-import type { BackendModule, BillingState, Project } from "@tellfix/shared";
+import type { BackendModule, Project } from "@tellfix/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 let enabledModules = new Set<BackendModule>();
 const listProjectsMock = vi.fn<() => Promise<Project[]>>();
-const getBillingStateMock = vi.fn<() => Promise<BillingState>>();
 
 vi.mock("@hono/auth-js/react", () => ({
   useSession: () => ({ data: { user: { email: "alex@team.dev", name: "Alex" } } }),
@@ -27,7 +26,7 @@ vi.mock("../lib/logout", () => ({
 vi.mock("../lib/api", () => ({
   api: {
     listProjects: () => listProjectsMock(),
-    getBillingState: () => getBillingStateMock(),
+    getBillingState: () => Promise.resolve({ subscription: null, trial: null, exempt: false, hasAccess: false }),
   },
   isAuthRedirect: () => false,
 }));
@@ -41,14 +40,6 @@ import { clearBootCache } from "../lib/boot-cache";
 beforeEach(() => {
   enabledModules = new Set();
   listProjectsMock.mockReset();
-  getBillingStateMock.mockReset();
-  getBillingStateMock.mockResolvedValue({
-    subscription: null,
-    trial: null,
-    exempt: false,
-    coveredByTeam: false,
-    hasAccess: false,
-  });
   listProjectsMock.mockResolvedValue([
     {
       id: "proj_1",
@@ -145,71 +136,5 @@ describe("Billing navigation links", () => {
     const hostWithoutBilling = await mountLayout();
     const mobileHeaderWithout = hostWithoutBilling.querySelector("header");
     expect(mobileHeaderWithout?.querySelector('a[href="/billing"]')).toBeNull();
-  });
-
-  it("shows a compact trial days-remaining link to /billing in the mobile header for active trials only", async () => {
-    const mountLayout = async () => {
-      const host = document.body.appendChild(document.createElement("div"));
-      const root = createRoot(host);
-      roots.push(root);
-      await act(async () => {
-        root.render(
-          createElement(
-            MemoryRouter,
-            { initialEntries: ["/projects/proj_1"] },
-            createElement(
-              Routes,
-              null,
-              createElement(
-                Route,
-                { path: "/projects/:projectId", element: createElement(ProjectLayout) },
-                createElement(Route, { index: true, element: createElement("div", null, "Reports") }),
-              ),
-            ),
-          ),
-        );
-        await Promise.resolve();
-      });
-      return host;
-    };
-
-    enabledModules = new Set(["billing"]);
-    getBillingStateMock.mockResolvedValue({
-      subscription: null,
-      trial: {
-        status: "active",
-        startedAt: "2026-12-10T00:00:00.000Z",
-        endsAt: "2026-12-24T00:00:00.000Z",
-        totalDays: 14,
-        daysRemaining: 6,
-      },
-      exempt: false,
-      coveredByTeam: false,
-      hasAccess: true,
-    });
-    const host = await mountLayout();
-    const billingLinks = Array.from(host.querySelectorAll('header a[href="/billing"]')).map((a) => a.textContent);
-    expect(billingLinks).toContain("6 days left");
-
-    act(() => roots.splice(0).forEach((r) => r.unmount()));
-    document.body.innerHTML = "";
-
-    // Exempt users do not see the trial link even if a trial record existed.
-    getBillingStateMock.mockResolvedValue({
-      subscription: null,
-      trial: {
-        status: "active",
-        startedAt: "2026-12-10T00:00:00.000Z",
-        endsAt: "2026-12-24T00:00:00.000Z",
-        totalDays: 14,
-        daysRemaining: 6,
-      },
-      exempt: true,
-      coveredByTeam: false,
-      hasAccess: true,
-    });
-    const exemptHost = await mountLayout();
-    const exemptLinks = Array.from(exemptHost.querySelectorAll('header a[href="/billing"]')).map((a) => a.textContent);
-    expect(exemptLinks).not.toContain("6 days left");
   });
 });
