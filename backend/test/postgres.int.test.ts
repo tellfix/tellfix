@@ -9,7 +9,7 @@ import { issues } from "../src/db/schema/index.ts";
 import { getStore } from "../src/store/index.ts";
 import { createPostgresStore } from "../src/store/postgres.ts";
 import { TEST_STORE, workerDatabaseUrl } from "./env.ts";
-import { makeIssue, makeProject, makeUser } from "./helpers.ts";
+import { makeIssue, makeProject, makeUser, REPORT_METADATA } from "./helpers.ts";
 
 // Postgres-only behaviour; the shared suite covers the store itself.
 
@@ -56,6 +56,20 @@ describe.skipIf(TEST_STORE !== "postgres")("Postgres store", () => {
     for (const [name, on] of Object.entries(expected)) {
       expect(found.get(name)).toBe(`CREATE INDEX ${name} ON public.${on}`);
     }
+  });
+
+  it("lists reports with errors past one whose console errors aren't a list", async () => {
+    const project = await makeProject((await makeUser()).id);
+    const broken = await makeIssue(project.id);
+    await getDb()
+      .update(issues)
+      .set({ metadata: sql`jsonb_set(${issues.metadata}, '{consoleErrors}', 'null')` })
+      .where(eq(issues.id, broken.id));
+    const { id } = await makeIssue(project.id, {
+      metadata: { ...REPORT_METADATA, consoleErrors: ["TypeError: boom"] },
+    });
+    const found = await getStore().issues.listSummariesForProject(project.id, { filter: "errors" });
+    expect(found.map((r) => r.id)).toEqual([id]);
   });
 
   it("runs a constant number of queries for bulk tag replacement and removal across 100 issues and 50 tags", async () => {
