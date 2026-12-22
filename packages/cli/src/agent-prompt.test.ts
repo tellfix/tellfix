@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import { agentFixPrompt, reportUrl } from "./agent-prompt.ts";
@@ -6,6 +7,16 @@ const REPORT = { id: "0b9f3c1e-7d1a-4c0e-9f43-0f3a2b1c4d5e", projectId: "1111111
 
 describe("agentFixPrompt", () => {
   const prompt = agentFixPrompt(REPORT);
+
+  it("keeps the JetBrains plugin's bundled prompt identical to the CLI and VS Code", () => {
+    const template = readFileSync(
+      new URL("../../../integrations/jetbrains/src/main/resources/agent-prompt.txt", import.meta.url),
+      "utf8",
+    );
+    expect(template.trimEnd().replaceAll("\r\n", "\n")).toBe(
+      agentFixPrompt({ id: "{id}", projectId: "{projectId}" }, "{server}"),
+    );
+  });
 
   it("has the agent read the report itself, and links it for the pull request", () => {
     expect(prompt).toContain(`\`npx -y @tellfix/cli issue view ${REPORT.id}\``);

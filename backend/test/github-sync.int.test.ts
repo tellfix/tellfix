@@ -4,8 +4,7 @@ import type { IssueStatus } from "@tellfix/shared";
 
 import { app } from "../src/app.ts";
 import { deliverIssue } from "../src/integrations/dispatch.ts";
-import { githubSync } from "../src/integrations/github-sync.ts";
-import { pushStatus } from "../src/integrations/status-sync.ts";
+import { pushStatusEverywhere } from "../src/integrations/syncs.ts";
 import { getStore } from "../src/store/index.ts";
 import { testEnv } from "./env.ts";
 import { fakeGithub, sendGithubEvent } from "./github-fake.ts";
@@ -54,8 +53,8 @@ async function statusOf(issueId: string) {
   return { status: issue?.status, closeReason: issue?.closeReason };
 }
 
-const pushToGithub = (before: IssueStatus, issue: Parameters<typeof pushStatus>[3]) =>
-  pushStatus(testDeps, githubSync, before, issue);
+const pushToGithub = (before: IssueStatus, issue: Parameters<typeof pushStatusEverywhere>[2]) =>
+  pushStatusEverywhere(testDeps, before, issue);
 
 describe("Tellfix to GitHub", () => {
   it("closes the GitHub issue when the report is resolved or closed, and reopens it", async () => {

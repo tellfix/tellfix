@@ -4,6 +4,10 @@ Tellfix from the command line: your projects and the feedback they receive,
 for you, for scripts, and for coding agents such as Claude Code and Codex.
 The command is `tellfix`.
 
+From npm version 0.5.1, the CLI is available under [MIT](LICENSE) for
+Tellfix Cloud and self-hosted installations. The npm 0.5.0 package has
+hosted-only terms.
+
 ```sh
 curl -fsSL https://tellfix.app/install.sh | sh
 tellfix login
