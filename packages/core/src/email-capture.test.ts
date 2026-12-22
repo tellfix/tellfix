@@ -74,6 +74,12 @@ describe("widget email capture in @tellfix/core", () => {
     }
   });
 
+  it.each(["", "Acme"])("preserves the server's widget footer %s", async (widgetBrand) => {
+    vi.stubGlobal("fetch", async () => Response.json({ show: true, review: "none", widgetBrand }));
+    const transport = tellfixTransport({ endpoint: "https://api.tellfix.test/ingest", projectKey: "pk_test" });
+    expect(await transport.access?.()).toMatchObject({ widgetBrand });
+  });
+
   it("reads emailCapture and nameCapture from POST /ingest/access", async () => {
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
       new Response(JSON.stringify({ show: true, review: "none", emailCapture: "required", nameCapture: true }), {
