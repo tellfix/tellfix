@@ -1,7 +1,9 @@
 name: JetBrains plugin
 
 on:
+  # Only with the `ci` label (see ci.yml), so putting it on starts a run.
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
     paths: [integrations/jetbrains/**, .github/workflows/jetbrains.yml]
   push:
     branches: [main]
@@ -23,6 +25,7 @@ defaults:
 
 jobs:
   check:
+    if: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci') }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:
