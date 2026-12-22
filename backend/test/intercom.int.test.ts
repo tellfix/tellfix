@@ -6,8 +6,7 @@ import { createApp } from "../src/create-app.ts";
 import type { EmailMessage } from "../src/email/types.ts";
 import { fromEnv } from "../src/from-env.ts";
 import { deliverIssue } from "../src/integrations/dispatch.ts";
-import { intercomSync } from "../src/integrations/intercom-sync.ts";
-import { pushStatus } from "../src/integrations/status-sync.ts";
+import { pushStatusEverywhere } from "../src/integrations/syncs.ts";
 import { openToken } from "../src/integrations/tokens.ts";
 import { verify } from "../src/lib/signed.ts";
 import { getStore } from "../src/store/index.ts";
@@ -74,6 +73,42 @@ function put(headers: Record<string, string>, projectId: string, connectionId: s
 }
 
 describe("Intercom availability", () => {
+  it("restricts discovery, install and callbacks to the review team while the app is private", async () => {
+    const ic = fakeIntercom();
+    const review = await setup();
+    const other = await setup();
+    const options = fromEnv();
+    const restricted = createApp({
+      ...options,
+      integrations: {
+        ...options.integrations,
+        intercom: { ...options.integrations!.intercom!, reviewTeamId: review.project.teamId },
+      },
+    });
+    for (const { project, cookie } of [other, review]) {
+      const allowed = project.teamId === review.project.teamId;
+      const res = await restricted.request(`/api/integrations?teamId=${project.teamId}`, { headers: { cookie } });
+      expect(((await res.json()) as { intercom: unknown }).intercom).toEqual({ available: allowed });
+      const install = await restricted.request("/api/integrations/intercom/install", {
+        method: "POST",
+        headers: { cookie, ...JSON_HEADERS },
+        body: JSON.stringify({ projectId: project.id }),
+      });
+      expect(install.status).toBe(allowed ? 200 : 503);
+      // A legitimate state issued before the restriction must also respect it.
+      const state = await stateFor(cookie, project.id);
+      const result = await restricted.request(
+        `/api/integrations/intercom/callback?${new URLSearchParams({ code: "good-code", state })}`,
+        { headers: { cookie } },
+      );
+      expect(result.headers.get("location")).toBe(
+        `${DASHBOARD}/projects/${project.id}/settings?intercom=${allowed ? "connected" : "error"}`,
+      );
+      expect(await stored.connections(project.teamId)).toHaveLength(allowed ? 1 : 0);
+      if (!allowed) expect(ic.calls).toHaveLength(0);
+    }
+  });
+
   it("reports Intercom as available, and a connection without its token", async () => {
     const { me, project, cookie } = await setup();
     await makeIntercomConnection(me.id);
@@ -350,8 +385,8 @@ function triage(issueId: string, cookie: string, body: unknown) {
   });
 }
 
-const pushToIntercom = (before: IssueStatus, issue: Parameters<typeof pushStatus>[3]) =>
-  pushStatus(testDeps, intercomSync, before, issue);
+const pushToIntercom = (before: IssueStatus, issue: Parameters<typeof pushStatusEverywhere>[2]) =>
+  pushStatusEverywhere(testDeps, before, issue);
 
 describe("Tellfix to Intercom", () => {
   it("closes the conversation when the report is resolved, and opens it when the report is reopened", async () => {

@@ -76,7 +76,7 @@ export function baseUrlOf(settings: ZendeskSettings, subdomain: string): string 
 
 /** Where Zendesk sends the browser back after someone approves the client:
  *  one of the OAuth client's redirect URLs has to be this. */
-export function zendeskRedirectUri(publicUrl: string): string {
+function zendeskRedirectUri(publicUrl: string): string {
   return `${publicUrl}/api/integrations/zendesk/callback`;
 }
 
@@ -102,7 +102,7 @@ export async function zendeskPkce(secret: string, state: string): Promise<{ veri
 }
 
 /** Where one destination's webhook sends ticket events. */
-export function zendeskWebhookUrl(publicUrl: string, connectionId: string, projectId: string): string {
+function zendeskWebhookUrl(publicUrl: string, connectionId: string, projectId: string): string {
   return `${publicUrl}/webhooks/zendesk/${encodeURIComponent(connectionId)}/${encodeURIComponent(projectId)}`;
 }
 
@@ -154,7 +154,7 @@ export function ticketsOptions(
 }
 
 /** As other tools', with the token it used: adding the webhook needs it next. */
-export type PreparedZendeskDestination =
+type PreparedZendeskDestination =
   | { ok: true; config: ZendeskDestinationConfig; token: string }
   | Extract<PreparedDestination<ZendeskDestinationConfig>, { ok: false }>;
 
