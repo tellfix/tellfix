@@ -106,7 +106,7 @@ describe("FEATURE_BUTTON_SNIPPET", () => {
 });
 
 describe("installTabs", () => {
-  it("offers all six shipped channels on both cloud and self-hosted servers", () => {
+  it("offers all shipped channels on both cloud and self-hosted servers", () => {
     const expectedLabels = [
       "HTML Script",
       "React & Next.js",
@@ -114,6 +114,8 @@ describe("installTabs", () => {
       "CLI",
       "CMS & Tag Managers",
       "Browser Extension",
+      "iOS",
+      "Android",
     ];
     expect(installTabs().map((tab) => tab.label)).toEqual(expectedLabels);
     expect(installTabs(undefined, "https://feedback.acme.dev/ingest").map((tab) => tab.label)).toEqual(expectedLabels);
@@ -179,28 +181,37 @@ describe("installTabs", () => {
 
   it("targets self-hosted extension builds at the server root", () => {
     const extension = installTabs().find((tab) => tab.platform === "extension");
-    expect(extension?.code("pk_abc", CLOUD_ENDPOINT)).not.toContain("TELLFIX_API_URL");
+    const cloud = extension?.code("pk_abc", CLOUD_ENDPOINT);
+    expect(cloud).not.toContain("TELLFIX_API_URL");
+    expect(cloud).toContain("Safari is in testing");
     const code = extension?.code("pk_abc", "https://feedback.acme.dev/ingest");
     expect(code).toContain('TELLFIX_API_URL="https://feedback.acme.dev" pnpm -F @tellfix/extension build');
     expect(code).toContain("extension/dist/chrome");
     expect(code).toContain("extension/dist/firefox/manifest.json");
+    expect(code).toContain('TELLFIX_API_URL="https://feedback.acme.dev" pnpm -F @tellfix/extension build:safari');
   });
 
   it("keeps a platform hidden until its SDK has shipped", () => {
-    const ios: InstallTab = { platform: "ios", label: "iOS", file: "App.swift", shipped: false, code: () => "" };
+    const android: InstallTab = {
+      platform: "android",
+      label: "Android",
+      file: "App.kt",
+      shipped: false,
+      code: () => "",
+    };
     const base = installTabs().map((tab) => tab.platform);
-    expect(installTabs([...installTabs(), ios]).map((tab) => tab.platform)).toEqual(base);
-    expect(installTabs([...installTabs(), { ...ios, shipped: true }]).map((tab) => tab.platform)).toEqual([
+    expect(installTabs([...installTabs(), android]).map((tab) => tab.platform)).toEqual(base);
+    expect(installTabs([...installTabs(), { ...android, shipped: true }]).map((tab) => tab.platform)).toEqual([
       ...base,
-      "ios",
+      "android",
     ]);
   });
 
   it("counts a native SDK as shipped only once a native mobile tab is shipped", () => {
     const ios: InstallTab = { platform: "ios", label: "iOS", file: "App.swift", shipped: false, code: () => "" };
-    expect(nativeSdkShipped()).toBe(false);
-    expect(nativeSdkShipped([...installTabs(), ios])).toBe(false);
-    expect(nativeSdkShipped([...installTabs(), { ...ios, shipped: true }])).toBe(true);
+    expect(nativeSdkShipped()).toBe(true);
+    expect(nativeSdkShipped([ios])).toBe(false);
+    expect(nativeSdkShipped([{ ...ios, shipped: true }])).toBe(true);
   });
 });
 

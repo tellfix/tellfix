@@ -1,13 +1,7 @@
 import type { IntegrationProvider, IssueStatus, IssueTriagePatch, StatusSyncProvider } from "@tellfix/shared";
 
 import type { Deps } from "../deps.ts";
-import type {
-  ConnectionRecord,
-  DeliveryRecord,
-  DestinationRecord,
-  IntegrationStore,
-  IssueRecord,
-} from "../store/types.ts";
+import type { ConnectionRecord, DeliveryRecord, DestinationRecord, IntegrationStore } from "../store/types.ts";
 import { PROVIDER_NAME } from "./tokens.ts";
 import type { IssueStatusMove } from "./webhook-events.ts";
 
@@ -134,36 +128,6 @@ export async function pushDeliveryStatus(
     }
   } catch (err) {
     console.error(`[integrations] could not sync issue ${issueId}'s status to ${PROVIDER_NAME[sync.provider]}:`, err);
-  }
-}
-
-/**
- * After a triage change: move each item of this tool that `issue` was sent
- * as, when its status crossed between to do and done. Skips a delivery whose
- * destination is gone or has sync off. What it sends is the issue's status
- * when it sends, read again then and once more after the tool has taken it,
- * so two changes made in quick succession leave the item where the last one
- * left the report, whichever request lands first. Never throws: a failure
- * is logged.
- */
-export async function pushStatus(deps: Deps, sync: StatusSync, before: IssueStatus, issue: IssueRecord): Promise<void> {
-  const integrations = deps.store.integrations;
-  if (!integrations || !sync.available(deps)) return;
-  if (isDone(before) === isDone(issue.status)) return;
-  try {
-    const sent = (await integrations.listDeliveries(issue.id)).filter(
-      (d): d is DeliveryRecord & { destinationId: string } =>
-        d.provider === sync.provider && d.status === "sent" && d.destinationId !== null,
-    );
-    if (sent.length === 0) return;
-    const targets = await integrations.deliveryTargets(issue.projectId, { includePaused: true });
-    for (const delivery of sent) {
-      const target = syncing(sync.provider, targets, delivery.destinationId);
-      if (!target) continue;
-      await pushDeliveryStatus(deps, sync, target, delivery, issue.id);
-    }
-  } catch (err) {
-    console.error(`[integrations] could not sync issue ${issue.id}'s status to ${PROVIDER_NAME[sync.provider]}:`, err);
   }
 }
 
