@@ -34,40 +34,43 @@
               width: 44, height: 44)
           }.accessibilityLabel("Close")
         }
-        switch step {
-        case .chooser:
-          ScrollView {
-            VStack(spacing: 12) {
-              choice("Screenshot", "Mark up the screen, then talk it through", "camera") {
-                choose(.bug)
-              }
-              choice("Suggest a feature", "Tell us what you wish it did", "lightbulb") {
-                choose(.feature)
-              }
-            }
-          }
-        case .markup:
-          if let capture { Editor(image: capture.image, marks: $marks) }
-          Button("Continue") { step = .compose }.buttonStyle(.borderedProminent)
-        case .compose:
-          composer
-        case .result(let message):
-          Spacer()
-          Text(message).font(.headline).multilineTextAlignment(.center)
-          Button("Done") { client.close() }.buttonStyle(.borderedProminent)
-          Spacer()
-        }
+        Group { content }.disabled(sending)
       }
       .padding().frame(maxWidth: 680)
       .background(Color(uiColor: .systemBackground))
       .tint(.primary)
-      .disabled(sending)
       .onAppear { if let initial { choose(initial) } }
       .onDisappear { voice.cancel() }
       .onReceive(
         NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)
       ) { _ in
         if voice.busy { voice.cancel() }
+      }
+    }
+
+    @ViewBuilder private var content: some View {
+      switch step {
+      case .chooser:
+        ScrollView {
+          VStack(spacing: 12) {
+            choice("Screenshot", "Mark up the screen, then talk it through", "camera") {
+              choose(.bug)
+            }
+            choice("Suggest a feature", "Tell us what you wish it did", "lightbulb") {
+              choose(.feature)
+            }
+          }
+        }
+      case .markup:
+        if let capture { Editor(image: capture.image, marks: $marks) }
+        Button("Continue") { step = .compose }.prominent()
+      case .compose:
+        composer
+      case .result(let message):
+        Spacer()
+        Text(message).font(.headline).multilineTextAlignment(.center)
+        Button("Done") { client.close() }.prominent()
+        Spacer()
       }
     }
 
@@ -132,7 +135,7 @@
         ProgressView("Sending…")
       } else {
         Button(kind == .bug ? "Send report" : "Send idea", action: send)
-          .buttonStyle(.borderedProminent)
+          .prominent()
           .disabled(
             voice.busy || text.utf16.count > 10000
               || (kind == .feature && text.trimmed.isEmpty && voice.audio == nil))
@@ -141,6 +144,7 @@
       if writing { Button("Hide keyboard") { writing = false } }
     }
 
+    /// Closing the form doesn't recall a report on its way: the outbox has it.
     private func send() {
       guard !sending else { return }
       sending = true
@@ -173,6 +177,13 @@
           client.result?(delivery)
         } catch { self.error = error.localizedDescription }
       }
+    }
+  }
+
+  extension View {
+    /// The tint is the text color, so the label takes the background's.
+    fileprivate func prominent() -> some View {
+      buttonStyle(.borderedProminent).foregroundStyle(Color(uiColor: .systemBackground))
     }
   }
 

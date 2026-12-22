@@ -45,7 +45,7 @@ final class FlowTests: XCTestCase {
     app.buttons["Send feedback"].tap()
     app.buttons["Suggest a feature"].tap()
     XCTAssertFalse(app.buttons["Send idea"].isEnabled)
-    app.staticTexts["Important"].firstMatch.tap()
+    app.pickerWheels.firstMatch.adjust(toPickerWheelValue: "Important")
     let editor = app.textViews.firstMatch
     editor.tap()
     editor.typeText("Export receipts")

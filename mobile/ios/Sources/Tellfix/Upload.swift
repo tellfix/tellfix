@@ -43,6 +43,7 @@ struct Upload: Codable, Sendable {
   var request: URLRequest {
     var request = URLRequest(url: endpoint)
     request.httpMethod = "POST"
+    request.timeoutInterval = 30
     request.httpShouldHandleCookies = false
     request.setValue(id.uuidString, forHTTPHeaderField: "Idempotency-Key")
     request.setValue(
@@ -56,7 +57,8 @@ struct Upload: Codable, Sendable {
     let status = (response as? HTTPURLResponse)?.statusCode ?? 0
     let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
     if status == 200 || status == 201, let id = json?["id"] as? String { return id }
-    if status >= 500 { throw URLError(.badServerResponse) }
+    // Busy or down, not a refusal: the same report can go later.
+    if status >= 500 || status == 408 || status == 429 { throw URLError(.badServerResponse) }
     throw UploadError(json?["error"] as? String ?? "Could not send feedback (HTTP \(status)).")
   }
 }
@@ -76,6 +78,7 @@ actor Outbox {
   let projectKey: String
   let send: Transport
   private var draining = false
+  private var sending: Set<UUID> = []
   private var timer: Task<Void, Never>?
   private var delay: UInt64 = 10
 
@@ -93,14 +96,30 @@ actor Outbox {
 
   func submit(_ report: Report) async throws -> Delivery {
     let upload = try Upload(report, projectKey: projectKey, endpoint: endpoint)
+    // Saved first, so it outlives the app being closed while it uploads. A
+    // full disk only matters if the upload fails as well.
+    sending.insert(upload.id)
+    defer { sending.remove(upload.id) }
+    let saved = Result { try save(upload) }
     do {
-      return .sent(try await send(upload))
+      let id = try await send(upload)
+      discard(upload)
+      return .sent(id)
     } catch is URLError {
-      try save(upload)
+      try saved.get()
       schedule()
       return .queued
+    } catch {
+      discard(upload)
+      throw error
     }
   }
+
+  private func file(_ upload: Upload) -> URL {
+    directory.appendingPathComponent(upload.id.uuidString + ".upload")
+  }
+
+  private func discard(_ upload: Upload) { try? FileManager.default.removeItem(at: file(upload)) }
 
   private func save(_ upload: Upload) throws {
     var folder = directory
@@ -109,7 +128,7 @@ actor Outbox {
     values.isExcludedFromBackup = true
     try folder.setResourceValues(values)
     let data = try PropertyListEncoder().encode(upload)
-    let file = folder.appendingPathComponent(upload.id.uuidString + ".upload")
+    let file = file(upload)
     #if os(iOS)
       try data.write(to: file, options: [.atomic, .completeFileProtection])
     #else
@@ -153,14 +172,16 @@ actor Outbox {
         try? files.removeItem(at: path)
         continue
       }
-      guard upload.projectKey == projectKey, upload.endpoint == endpoint else { continue }
+      guard upload.projectKey == projectKey, upload.endpoint == endpoint,
+        !sending.contains(upload.id)
+      else { continue }
       do {
         _ = try await send(upload)
       } catch is URLError {
         schedule()
         continue
       } catch {
-        // Permanent failure, including 4xx. Never replay a rejected report.
+        // Refused. Never replay a rejected report.
       }
       try? files.removeItem(at: path)
     }

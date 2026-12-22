@@ -150,6 +150,56 @@ private actor Attempts {
   #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).isEmpty)
 }
 
+@Test func savesBeforeSending() async throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let saved: @Sendable () -> Int = {
+    (try? FileManager.default.contentsOfDirectory(atPath: directory.path).count) ?? 0
+  }
+  let outbox = Outbox(projectKey: "pk_test", endpoint: endpoint, directory: directory) { _ in
+    // The app could be killed here.
+    #expect(saved() == 1)
+    return "issued"
+  }
+  #expect(try await outbox.submit(fixture()) == .sent("issued"))
+  #expect(saved() == 0)
+
+  // A folder that can't be made: the report still goes when the network is up.
+  let blocked = directory.appendingPathComponent("file")
+  try Data().write(to: blocked)
+  let full = Outbox(projectKey: "pk_test", endpoint: endpoint, directory: blocked) { _ in "issued" }
+  #expect(try await full.submit(fixture()) == .sent("issued"))
+}
+
+private final class StubServer: URLProtocol {
+  override class func canInit(with request: URLRequest) -> Bool {
+    request.url?.host == "status.test"
+  }
+  override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+  override func startLoading() {
+    let status = Int(request.url!.lastPathComponent)!
+    client?.urlProtocol(
+      self,
+      didReceive: HTTPURLResponse(
+        url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!,
+      cacheStoragePolicy: .notAllowed)
+    client?.urlProtocolDidFinishLoading(self)
+  }
+  override func stopLoading() {}
+}
+
+@Test(arguments: [408, 429, 503]) func keepsReportWhenServerIsBusy(status: Int) async throws {
+  URLProtocol.registerClass(StubServer.self)
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let busy = Outbox(
+    projectKey: "pk_test", endpoint: URL(string: "https://status.test/\(status)")!,
+    directory: directory)
+  #expect(try await busy.submit(fixture()) == .queued)
+  await busy.retry()
+  #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).count == 1)
+}
+
 #if os(macOS)
   @Test(.enabled(if: ProcessInfo.processInfo.environment["TELLFIX_LOCAL_PORT"] != nil))
   func localIngest() async throws {

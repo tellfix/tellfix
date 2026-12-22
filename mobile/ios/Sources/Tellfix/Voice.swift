@@ -33,7 +33,8 @@
           allowed = await AVAudioApplication.requestRecordPermission()
         } else {
           allowed = await withCheckedContinuation { continuation in
-            session.requestRecordPermission { continuation.resume(returning: $0) }
+            // Called on a queue of the system's, so it can't be the main actor's.
+            session.requestRecordPermission { @Sendable in continuation.resume(returning: $0) }
           }
         }
         guard !Task.isCancelled else { return }

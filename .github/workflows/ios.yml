@@ -15,6 +15,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   ios:
     runs-on: macos-15
@@ -48,6 +52,8 @@ jobs:
           xcodebuild -scheme Tellfix -destination "$destination" SWIFT_TREAT_WARNINGS_AS_ERRORS=YES test
           cd Samples
           xcodegen generate
+          failed=0
           for scheme in SwiftUIDemo UIKitDemo; do
-            xcodebuild -project TellfixSamples.xcodeproj -scheme "$scheme" -destination "$destination" test
+            xcodebuild -project TellfixSamples.xcodeproj -scheme "$scheme" -destination "$destination" test || failed=1
           done
+          exit $failed

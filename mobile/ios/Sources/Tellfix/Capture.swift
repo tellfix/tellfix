@@ -24,11 +24,19 @@
     }
 
     func masks(in space: UICoordinateSpace) -> [CGRect] {
-      guard !isHidden, alpha > 0 else { return [] }
+      // Mid-animation the screen shows the presentation layer, on its way to
+      // what the view already says. Cover both.
+      let shown = layer.presentation()
+      guard !isHidden, alpha > 0 || (shown?.opacity ?? 0) > 0 else { return [] }
       if self is MaskMarker || tellfixMasked
         || (self as? UITextInputTraits)?.isSecureTextEntry == true
       {
-        return [convert(bounds, to: space).integral]
+        var rects = [convert(bounds, to: space).integral]
+        if let shown, let window, let root = window.layer.presentation() {
+          let moving = window.convert(shown.convert(shown.bounds, to: root), to: space).integral
+          if moving != rects[0] { rects.append(moving) }
+        }
+        return rects
       }
       return subviews.flatMap { $0.masks(in: space) }
     }
@@ -45,13 +53,22 @@
       let format = UIGraphicsImageRendererFormat()
       format.scale = min(2, scale)
       format.opaque = true
+      // Without it a wide-color screen gives a 16-bit PNG, over twice the size.
+      format.preferredRange = .standard
+      // Drawn straight into the image, a clear window (the keyboard's stays
+      // around once used) wipes what is under it. So each is drawn on its own.
+      let layer = UIGraphicsImageRendererFormat()
+      layer.scale = format.scale
+      layer.opaque = false
+      layer.preferredRange = .standard
       image = UIGraphicsImageRenderer(size: space.bounds.size, format: format).image { renderer in
         if let supplied {
           supplied.draw(in: space.bounds)
         } else {
           for window in visible {
-            window.drawHierarchy(
-              in: window.convert(window.bounds, to: space), afterScreenUpdates: false)
+            UIGraphicsImageRenderer(size: window.bounds.size, format: layer).image { _ in
+              window.drawHierarchy(in: window.bounds, afterScreenUpdates: false)
+            }.draw(in: window.convert(window.bounds, to: space))
           }
         }
         UIColor.black.setFill()
@@ -64,6 +81,7 @@
         let format = UIGraphicsImageRendererFormat()
         format.scale = scale
         format.opaque = true
+        format.preferredRange = .standard
         let data = UIGraphicsImageRenderer(size: image.size, format: format).pngData { renderer in
           image.draw(at: .zero)
           for mark in marks { mark.draw(in: renderer.cgContext) }

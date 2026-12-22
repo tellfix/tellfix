@@ -107,13 +107,14 @@ file, limited to two minutes and 10 MB. The server receives `audio/mp4`.
 Recording uses the shared audio session and can interrupt other playback.
 Feature requests need text or a voice note and support three importance levels.
 
-Each submission is a multipart POST. A network failure or server 5xx saves
-the filtered upload with its original idempotency key in Application
-Support/Tellfix, protected while the device is locked and excluded from
-backups. Retries back off from 10 seconds to an hour while the app runs,
+Each submission is a multipart POST. The filtered upload is saved with its
+idempotency key in Application Support/Tellfix, protected while the device
+is locked and excluded from backups, and deleted once it is sent. Closing
+the form while it sends doesn't cancel it. A network failure, a server 5xx,
+408 or 429 keeps it for later. Retries back off from 10 seconds to an hour while the app runs,
 and resume at launch for the same project and endpoint. After seven days
 the next queue scan discards it. The matching backend deduplicates iOS
-retries for seven days. A 4xx stops retries and an immediate rejection
+retries for seven days. Any other 4xx stops retries and an immediate rejection
 shows the server's error. A queued result means delivery is still pending.
 
 ## Native bridges and custom rendering

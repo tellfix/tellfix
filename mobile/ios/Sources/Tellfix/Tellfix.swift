@@ -101,27 +101,22 @@
   }
 
   extension UIWindow {
-    // Install on UIWindow only. motionEnded may be inherited from UIResponder.
+    // Install on UIWindow only. Its motionEnded is UIResponder's, which passes
+    // the event to the next responder by the selector it was called with, so
+    // the original has to be called by its own.
     fileprivate static let installShake: Void = {
-      let original = #selector(UIResponder.motionEnded(_:with:))
-      let hook = #selector(UIWindow.tellfixMotion(_:with:))
-      guard let first = class_getInstanceMethod(UIWindow.self, original),
-        let second = class_getInstanceMethod(UIWindow.self, hook)
-      else { return }
-      if class_addMethod(
-        UIWindow.self, original, method_getImplementation(second), method_getTypeEncoding(second))
-      {
-        class_replaceMethod(
-          UIWindow.self, hook, method_getImplementation(first), method_getTypeEncoding(first))
-      } else {
-        method_exchangeImplementations(first, second)
+      let selector = #selector(UIResponder.motionEnded(_:with:))
+      guard let method = class_getInstanceMethod(UIWindow.self, selector) else { return }
+      typealias Motion = @convention(c) (UIWindow, Selector, UIEvent.EventSubtype, UIEvent?) -> Void
+      let original = unsafeBitCast(method_getImplementation(method), to: Motion.self)
+      let hook: @convention(block) (UIWindow, UIEvent.EventSubtype, UIEvent?) -> Void = {
+        window, motion, event in
+        original(window, selector, motion, event)
+        if motion == .motionShake { Tellfix.shake(in: window.windowScene) }
       }
+      class_replaceMethod(
+        UIWindow.self, selector, imp_implementationWithBlock(hook), method_getTypeEncoding(method))
     }()
-
-    @objc private dynamic func tellfixMotion(_ motion: UIEvent.EventSubtype, with event: UIEvent?) {
-      tellfixMotion(motion, with: event)
-      if motion == .motionShake { Tellfix.shake(in: windowScene) }
-    }
   }
 
   @MainActor
@@ -292,10 +287,14 @@
 
     func metadata(size: CGSize, scale: CGFloat, screen: String, network: String) -> Metadata {
       let bundle = Bundle.main
-      func value(_ key: String) -> String? { bundle.object(forInfoDictionaryKey: key) as? String }
+      // The server refuses a report with a blank or overlong value here.
+      func value(_ key: String, _ limit: Int = 50) -> String? {
+        let text = (bundle.object(forInfoDictionaryKey: key) as? String)?.trimmed ?? ""
+        return text.isEmpty ? nil : text.clipped(limit)
+      }
       let app = Metadata.App(
         id: bundle.bundleIdentifier ?? "unknown",
-        name: (value("CFBundleDisplayName") ?? value("CFBundleName"))?.clipped(100),
+        name: value("CFBundleDisplayName", 100) ?? value("CFBundleName", 100),
         version: value("CFBundleShortVersionString") ?? "0", build: value("CFBundleVersion") ?? "0")
       var system = utsname()
       uname(&system)
