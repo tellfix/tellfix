@@ -801,10 +801,12 @@ the destination is saved again. Teamwork counts only a 200 within 5 seconds
 as delivered, retries a failed delivery hourly three times, then drops it,
 and turns off a webhook that drops several; saving the destination again, or
 connecting Teamwork again, resumes it, or makes new ones if they were
-deleted. Tellfix has no scheduler, so an
-event Teamwork dropped is not re-checked later. Changing project, turning
-sync off, removing the destination, deleting the project or disconnecting
-Teamwork deletes the webhooks.
+deleted. Once a day, Tellfix checks projects with status sync and webhooks
+for tasks completed or reopened in the past 48 hours. This catches missed
+events even if one daily run failed. Tellfix checks the task again before
+moving a report and skips reports whose status changed more recently than
+the task. Changing project, turning sync off, removing the destination,
+deleting the project or disconnecting Teamwork deletes the webhooks.
 
 `TEAMWORK_URL` points the backend at another Teamwork (default: sign-in at
 `https://www.teamwork.com`, the API at the site each installation names).
