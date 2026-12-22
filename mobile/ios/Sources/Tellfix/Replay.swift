@@ -134,7 +134,7 @@ struct ReplayBuffer: Sendable {
         context.fill(window.bounds)
         // Only rasterize solid colors. Never render a label, image, web page
         // or the contents of a custom drawing layer into the replay buffer.
-        func draw(_ view: UIView) {
+        @MainActor func draw(_ view: UIView) {
           guard !view.isHidden, view.alpha > 0 else { return }
           let rect = view.convert(view.bounds, to: window)
           if view.tellfixMasked || view.subviews.isEmpty || view is UITextInput || view is UILabel
