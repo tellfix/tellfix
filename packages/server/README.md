@@ -299,7 +299,7 @@ The Tellfix backend adds, after parsing:
 
 | Status | Body | When |
 |---|---|---|
-| `200` | `{ "id": "<issue id>" }` | a retry: the project already has a report from an upload with this `Idempotency-Key`, sent in the last 24 hours (7 days for iOS). Nothing more is stored |
+| `200` | `{ "id": "<issue id>" }` | a retry: the project already has a report from an upload with this `Idempotency-Key`, sent in the last 24 hours (7 days for iOS and Android). Nothing more is stored |
 | `400` | `{ "error": "Idempotency-Key must be ..." }` | the key is blank, over 255 characters, or not printable ASCII |
 | `401` | `{ "error": "Unknown project key" }` | |
 | `403` | `{ "error": "Origin not allowed" }` | the request's `Origin` is not one of the project's domains |
