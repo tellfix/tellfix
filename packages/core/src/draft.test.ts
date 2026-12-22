@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { captureErrors } from "./metadata.ts";
-import { createTellfix, type Tellfix } from "./tellfix.ts";
+import { createTellfix, type Tellfix, type TellfixOptions } from "./tellfix.ts";
 import type { CaptureLoader } from "./loader.ts";
 import type { Mark } from "./marks.ts";
 import type { SessionRecordingOptions } from "./session.ts";
@@ -376,6 +376,8 @@ describe("Draft screenshots", () => {
 
     try {
       const draft = bb.draft();
+      capture.captureFullPage.mockResolvedValue(blob("full-page"));
+      capture.bakeMarks.mockResolvedValue(blob("cropped"));
       draft.captureScreenshot({ fullPage: true });
       expect(draft.getState().pageWidth).toBe(window.innerWidth);
       await flush();
@@ -1351,174 +1353,127 @@ describe("Draft markup re-editing and recording controls", () => {
   });
 });
 
-describe("Rolling replay buffer & Draft.attachReplay", () => {
-  it("does not invoke loader.recorder() when replayBuffer is disabled (default)", () => {
-    const loader: CaptureLoader = {
-      recorder: vi.fn(() => Promise.reject(new Error("should not load"))),
-      rasteriser: vi.fn(() => Promise.reject(new Error("should not load"))),
-    };
-    const instance = createTellfix({ transport, loader });
-    expect(loader.recorder).not.toHaveBeenCalled();
-    expect(instance.hasReplay?.()).toBe(false);
-    expect(instance.replayWindowMs?.()).toBeUndefined();
-    instance.destroy();
-  });
-
-  it("starts a rolling rrweb buffer when replayBuffer is true, attaches replay + thumbnail, and stops on destroy", async () => {
-    vi.stubGlobal("CompressionStream", undefined);
-    const stopObserver = vi.fn();
-    let emit: ((event: Record<string, unknown>, isCheckout?: boolean) => void) | undefined;
-    const recordFn = vi.fn((opts: { emit?: typeof emit }) => {
-      emit = opts.emit;
-      return stopObserver;
-    });
-    const loader: CaptureLoader = {
+describe("attachReplay", () => {
+  // The buffer itself is tested against rrweb in session.rrweb.test.ts; here
+  // rrweb is a stand-in that says what it is told to.
+  const setup = async (option: TellfixOptions["replayBuffer"] = true) => {
+    let emit: (event: Record<string, unknown>) => void = () => {};
+    const stopRrweb = vi.fn();
+    const loader = {
       recorder: vi.fn(async () => ({
-        record: recordFn as unknown as Awaited<ReturnType<CaptureLoader["recorder"]>>["record"],
-      })),
-      rasteriser: vi.fn(() => Promise.reject(new Error("unused"))),
-    };
-    capture.captureViewport.mockResolvedValue(blob("thumb"));
-
-    const sentryEventId = "0123456789abcdef0123456789abcdef";
-    const instance = createTellfix({
-      transport,
-      loader,
-      replayBuffer: true,
-      sentry: { eventId: sentryEventId },
-    });
-    try {
-      await flush();
-      expect(loader.recorder).toHaveBeenCalledOnce();
-      expect(recordFn).toHaveBeenCalledWith(expect.objectContaining({ checkoutEveryNms: 60_000 }));
-      expect(instance.hasReplay?.()).toBe(false);
-
-      emit?.({ type: 4, timestamp: Date.now() - 2_000, data: { href: "https://app.test/?token=abc" } }, false);
-      emit?.({ type: 2, timestamp: Date.now() - 1_500, data: { node: "snap1" } }, false);
-      emit?.({ type: 3, timestamp: Date.now() - 500, data: { source: 1 } }, false);
-      expect(instance.hasReplay?.()).toBe(true);
-
-      const draft = instance.draft();
-      await draft.attachReplay();
-      expect(draft.getState().hasSession).toBe(true);
-      expect(draft.getState().screenshotUrl).toBe("blob:1");
-
-      await draft.submit({ text: "unexpected error" });
-      expect(sent).toHaveLength(1);
-      expect(sent[0]?.session).toBeInstanceOf(Blob);
-      expect(sent[0]?.screenshot).toBeInstanceOf(Blob);
-      expect(sent[0]?.metadata.sentry?.eventId).toBe(sentryEventId);
-    } finally {
-      instance.destroy();
-      vi.unstubAllGlobals();
-    }
-    expect(stopObserver).toHaveBeenCalledOnce();
-  });
-
-  it("pauses rolling buffer during forward recording and resumes on stop or cancel", async () => {
-    const stopObserver = vi.fn();
-    let emit: ((event: Record<string, unknown>, isCheckout?: boolean) => void) | undefined;
-    const takeFullSnapshot = vi.fn();
-    const recordFn = Object.assign(
-      vi.fn((opts: { emit?: typeof emit }) => {
-        emit = opts.emit;
-        return stopObserver;
-      }),
-      { takeFullSnapshot },
-    );
-    const loader: CaptureLoader = {
-      recorder: vi.fn(async () => ({
-        record: recordFn as unknown as Awaited<ReturnType<CaptureLoader["recorder"]>>["record"],
-      })),
-      rasteriser: vi.fn(() => Promise.reject(new Error("unused"))),
-    };
-    recorder.stop.mockResolvedValue({ session: blob("s"), audio: null });
-    capture.captureViewport.mockResolvedValue(blob("thumb"));
-
-    const instance = createTellfix({ transport, loader, replayBuffer: true });
-    await flush();
-    emit?.({ type: 2, timestamp: 100, data: { node: "base" } }, false);
-
-    const draft = instance.draft();
-    const rec = draft.startRecording();
-    // Mutations emitted while forward recording is active are ignored by the rolling buffer.
-    emit?.({ type: 3, timestamp: 200, data: { duringForward: true } }, false);
-    await rec.stop();
-    expect(takeFullSnapshot).toHaveBeenCalledWith(true);
-
-    // Also resumes cleanly when cancelled mid-recording.
-    takeFullSnapshot.mockClear();
-    draft.startRecording();
-    emit?.({ type: 3, timestamp: 300, data: { duringCancelled: true } }, false);
-    draft.cancel();
-    expect(takeFullSnapshot).toHaveBeenCalledWith(true);
-
-    instance.destroy();
-  });
-
-  it("prunes to the newest full-snapshot generation when two generations exceed MAX_SESSION_BYTES", async () => {
-    let emit: ((event: Record<string, unknown>, isCheckout?: boolean) => void) | undefined;
-    const loader: CaptureLoader = {
-      recorder: vi.fn(async () => ({
-        record: ((opts: { emit?: typeof emit }) => {
-          emit = opts.emit;
-          return () => {};
+        record: ((options: { emit: typeof emit }) => {
+          emit = options.emit;
+          return stopRrweb;
         }) as unknown as Awaited<ReturnType<CaptureLoader["recorder"]>>["record"],
       })),
       rasteriser: vi.fn(() => Promise.reject(new Error("unused"))),
     };
     capture.captureViewport.mockResolvedValue(blob("thumb"));
+    const tellfix = createTellfix({
+      transport,
+      loader,
+      replayBuffer: option,
+      sentry: { eventId: "0123456789abcdef0123456789abcdef" },
+    });
+    const page = (n: number) => emit({ type: 2, timestamp: Date.now(), data: { n } });
+    return { tellfix, loader, stopRrweb, page };
+  };
 
-    const sizedBlob = (json: string, fakeSize: number) => {
-      const b = new Blob([json], { type: "application/gzip" });
-      Object.defineProperty(b, "size", { value: fakeSize });
-      return b;
-    };
-
-    const instance = createTellfix({ transport, loader, replayBuffer: true });
-    try {
-      await flush();
-
-      emit?.({ type: 2, timestamp: 100, data: { gen: 1 } }, false);
-      emit?.({ type: 2, timestamp: 200, data: { gen: 2 } }, true);
-
-      // Combined 2 generations report 18 MiB (> 15 MiB), single newest generation reports 8 MiB (<= 15 MiB).
-      recorder.gzipJson = async (json) => {
-        const parsed = JSON.parse(json) as { events: { data: { gen: number } }[] };
-        const fakeSize = parsed.events.length > 1 ? 18 * 1024 * 1024 : 8 * 1024 * 1024;
-        return sizedBlob(json, fakeSize);
-      };
-
-      const draft = instance.draft();
-      await draft.attachReplay();
-      expect(draft.getState().hasSession).toBe(true);
-      await draft.submit({ text: "pruned" });
-      expect(sent[0]?.session).toBeInstanceOf(Blob);
-      expect(sent[0]!.session!.size).toBe(8 * 1024 * 1024);
-
-      // Single generation > 15 MiB rejects with a clear error.
-      recorder.gzipJson = async (json) => sizedBlob(json, 16 * 1024 * 1024);
-      const draft2 = instance.draft();
-      await expect(draft2.attachReplay()).rejects.toThrow("Replay too large");
-    } finally {
-      recorder.gzipJson = null;
-      instance.destroy();
-    }
+  it("keeps nothing and loads nothing without the option", async () => {
+    const { tellfix, loader } = await setup(false);
+    tellfix.startReplay?.();
+    expect(loader.recorder).not.toHaveBeenCalled();
+    expect(tellfix.hasReplay?.()).toBe(false);
+    expect(tellfix.replayWindowMs?.()).toBeUndefined();
+    await expect(tellfix.draft().attachReplay()).rejects.toThrow("not running");
+    tellfix.destroy();
   });
 
-  it("rejects attachReplay when buffer is disabled or empty", async () => {
-    const draft = bb.draft();
-    await expect(draft.attachReplay()).rejects.toThrow("Replay buffer is not enabled");
-
-    const loader: CaptureLoader = {
-      recorder: vi.fn(async () => ({
-        record: (() => () => {}) as unknown as Awaited<ReturnType<CaptureLoader["recorder"]>>["record"],
-      })),
-      rasteriser: vi.fn(() => Promise.reject(new Error("unused"))),
-    };
-    const instance = createTellfix({ transport, loader, replayBuffer: true });
+  it("records from startReplay() until its last caller is done", async () => {
+    const { tellfix, loader, stopRrweb, page } = await setup({ windowMs: 90_000 });
+    const heard = vi.fn();
+    tellfix.subscribeReplay?.(heard);
     await flush();
-    await expect(instance.draft().attachReplay()).rejects.toThrow("No recent activity captured yet");
-    instance.destroy();
+    expect(loader.recorder).not.toHaveBeenCalled();
+
+    const done = tellfix.startReplay?.();
+    const alsoDone = tellfix.startReplay?.();
+    await flush();
+    expect(loader.recorder).toHaveBeenCalledOnce();
+    expect(tellfix.replayWindowMs?.()).toBe(90_000);
+    await expect(tellfix.draft().attachReplay()).rejects.toThrow("No recent activity captured yet");
+    page(1);
+    expect(heard).toHaveBeenCalledOnce();
+    expect(tellfix.hasReplay?.()).toBe(true);
+
+    done?.();
+    done?.();
+    expect(tellfix.hasReplay?.()).toBe(true);
+    alsoDone?.();
+    expect(stopRrweb).toHaveBeenCalledOnce();
+    expect(tellfix.hasReplay?.()).toBe(false);
+    expect(heard).toHaveBeenCalledTimes(2);
+    tellfix.destroy();
+  });
+
+  it("sends the replay with a screenshot and the page's Sentry ids, and destroy() stops the buffer", async () => {
+    const { tellfix, stopRrweb, page } = await setup();
+    tellfix.startReplay?.();
+    await flush();
+    page(1);
+    const draft = tellfix.draft();
+    await draft.attachReplay();
+    expect(draft.getState()).toMatchObject({ hasSession: true, screenshotUrl: "blob:1" });
+    await draft.submit({ text: "it broke" });
+    expect(sent[0]?.session).toBeInstanceOf(Blob);
+    expect(sent[0]?.screenshot).toBeInstanceOf(Blob);
+    expect(sent[0]?.metadata.sentry?.eventId).toBe("0123456789abcdef0123456789abcdef");
+    tellfix.destroy();
+    expect(stopRrweb).toHaveBeenCalledOnce();
+  });
+
+  it("replaces a full-page, cropped screenshot taken before it", async () => {
+    const { tellfix, page } = await setup();
+    tellfix.startReplay?.();
+    await flush();
+    page(1);
+    const draft = tellfix.draft();
+    capture.captureFullPage.mockResolvedValue(blob("full-page"));
+    capture.bakeMarks.mockResolvedValue(blob("cropped"));
+    draft.captureScreenshot({ fullPage: true });
+    draft.markUp([], { x: 0, y: 0, width: 10, height: 10 });
+    expect(draft.getState().pageWidth).not.toBeNull();
+    await draft.attachReplay();
+    expect(draft.getState().pageWidth).toBeNull();
+    // no longer cropped: what is pointed at next is on the whole viewport
+    draft.pointAt(document.body);
+    await draft.submit({ text: "here" });
+    expect(sent[0]?.region).toBeDefined();
+    tellfix.destroy();
+    capture.captureFullPage.mockReset();
+  });
+
+  it("sends the latest part alone when the whole is too large, and says so when that is too", async () => {
+    const { tellfix, page } = await setup();
+    tellfix.startReplay?.();
+    await flush();
+    page(1);
+    page(2);
+    const sized = (json: string, size: number) =>
+      Object.defineProperty(new Blob([json], { type: "application/gzip" }), "size", { value: size });
+    const MiB = 1024 * 1024;
+    try {
+      recorder.gzipJson = async (json) => sized(json, json.includes('"n":1') ? 18 * MiB : 8 * MiB);
+      const draft = tellfix.draft();
+      await draft.attachReplay();
+      await draft.submit({ text: "pruned" });
+      expect(sent[0]?.session?.size).toBe(8 * MiB);
+
+      recorder.gzipJson = async (json) => sized(json, 16 * MiB);
+      await expect(tellfix.draft().attachReplay()).rejects.toThrow("Replay too large");
+    } finally {
+      recorder.gzipJson = null;
+      tellfix.destroy();
+    }
   });
 });

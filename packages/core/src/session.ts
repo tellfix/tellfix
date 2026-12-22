@@ -3,6 +3,7 @@ import { startAudioRecording, type AudioRecorder } from "./audio.ts";
 import { defaultCaptureLoader, type CaptureLoader } from "./loader.ts";
 import { BLOCK_CLASS, IGNORE_CLASS, MASK_CLASS, recordMaskOptions, type PrivacyOptions } from "./privacy.ts";
 import { redactUrl } from "./redact.ts";
+import { takeRrweb } from "./recorder-turn.ts";
 
 export interface SessionCapture {
   session: Blob;
@@ -79,69 +80,18 @@ export interface SessionRecording {
 }
 
 /** rrweb's `EventType.FullSnapshot`. */
-const FULL_SNAPSHOT_EVENT = 2;
+export const FULL_SNAPSHOT_EVENT = 2;
 
 /** rrweb's `EventType.Meta`. A type-only import keeps rrweb out of the loader
  *  chunk, so the number is written here. */
-const META_EVENT = 4;
-
-/** Default rolling replay window (60 seconds). */
-export const DEFAULT_REPLAY_WINDOW_MS = 60_000;
-
-/** Maximum rolling replay window (120 seconds). */
-export const MAX_REPLAY_WINDOW_MS = 120_000;
-
-/** Configuration for the opt-in rolling rrweb replay buffer. */
-export interface ReplayBufferOptions {
-  /** How much recent activity to keep, in milliseconds. Default 60 000 ms, max 120 000 ms. */
-  windowMs?: number;
-  /** Interval between rrweb full-snapshot checkouts, in milliseconds. Defaults to `windowMs`. */
-  checkoutMs?: number;
-}
-
-export interface StartReplayBufferOptions extends ReplayBufferOptions {
-  /** Mask more text than `.rr-mask`. */
-  privacy?: PrivacyOptions;
-  /** Extra rrweb options, laid over the engine's defaults. */
-  rrweb?: RrwebRecordOptions;
-  /** Where rrweb comes from. Default `defaultCaptureLoader`. */
-  loader?: CaptureLoader;
-}
-
-/** A point-in-time snapshot of the rolling replay buffer, split by full-snapshot generation. */
-export interface ReplayBufferSnapshot {
-  /** Generations in chronological order; each begins with a full snapshot (optionally preceded by Meta). */
-  generations: eventWithTime[][];
-  /** Configured rolling window in milliseconds. */
-  windowMs: number;
-}
-
-/** A continuously running rolling rrweb ring buffer retaining at most two full-snapshot generations. */
-export interface ReplayBuffer {
-  /** Configured rolling window in milliseconds. */
-  windowMs: number;
-  /** Settles once rrweb is recording (or `stop()` beat it there), and rejects if rrweb could not load. */
-  ready: Promise<void>;
-  /** Whether the buffer currently holds at least one full snapshot and can be attached to a report. */
-  hasEvents(): boolean;
-  /** Subscribe to changes in `hasEvents()`. */
-  subscribe(listener: () => void): () => void;
-  /** Snapshot buffered generations up to `until` (epoch ms, default now). */
-  snapshot(until?: number): ReplayBufferSnapshot;
-  /** Ignore mutations while a forward recording is active. Reference-counted. */
-  pause(): void;
-  /** Resume buffering after a forward recording finishes. */
-  resume(): void;
-  /** Stop the rrweb observer and release all buffered events. Safe to call more than once. */
-  stop(): void;
-}
+export const META_EVENT = 4;
 
 /** The longest `stop()` waits for the voice track before sending the session
  *  without it. */
 const MIC_STOP_TIMEOUT_MS = 5_000;
 
 /** Scrub sensitive URL parameters from rrweb Meta events. */
-function scrubEvent(event: eventWithTime): void {
+export function scrubEvent(event: eventWithTime): void {
   // A Meta event carries the page address; it gets the same scrub as the
   // report's own URL, or the replay would hand the secret over anyway.
   if ((event.type as number) === META_EVENT) {
@@ -152,7 +102,7 @@ function scrubEvent(event: eventWithTime): void {
 
 /** Mandatory privacy options spread after any host rrweb options so input and
  *  text masking cannot be loosened. */
-function privacyRecordOptions(privacy?: PrivacyOptions) {
+export function privacyRecordOptions(privacy?: PrivacyOptions) {
   return {
     maskAllInputs: true,
     maskInputOptions: { password: true, email: true, tel: true },
@@ -162,140 +112,6 @@ function privacyRecordOptions(privacy?: PrivacyOptions) {
     ignoreClass: IGNORE_CLASS,
     maskTextClass: MASK_CLASS,
     ...recordMaskOptions(privacy),
-  };
-}
-
-/** Clamp a caller-supplied duration to `[1, MAX_REPLAY_WINDOW_MS]`, falling back to `fallback`. */
-function clampWindowMs(value: number | undefined, fallback: number): number {
-  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return fallback;
-  return Math.min(MAX_REPLAY_WINDOW_MS, Math.max(1, Math.floor(value)));
-}
-
-function hasFullSnapshot(events: readonly eventWithTime[]): boolean {
-  return events.some((event) => (event.type as number) === FULL_SNAPSHOT_EVENT);
-}
-
-/** Start a rolling rrweb ring buffer that keeps at most two full-snapshot
- *  generations in memory using `checkoutEveryNms`. Never requests microphone
- *  access. Applies the same privacy and URL redaction rules as
- *  `startSessionRecording`. */
-export function startReplayBuffer({
-  windowMs: rawWindowMs,
-  checkoutMs: rawCheckoutMs,
-  privacy,
-  rrweb,
-  loader = defaultCaptureLoader,
-}: StartReplayBufferOptions = {}): ReplayBuffer {
-  const windowMs = clampWindowMs(rawWindowMs, DEFAULT_REPLAY_WINDOW_MS);
-  const checkoutMs = clampWindowMs(rawCheckoutMs, windowMs);
-  const generations: eventWithTime[][] = [];
-  const listeners = new Set<() => void>();
-  let available = false;
-  let stopped = false;
-  let pauseCount = 0;
-  let missed = false;
-  let stopFn: (() => void) | undefined;
-  let rrwebRecord: { takeFullSnapshot?: (isCheckout?: boolean) => void } | null = null;
-
-  const notify = () => {
-    const next = !stopped && generations.some(hasFullSnapshot);
-    if (next === available) return;
-    available = next;
-    for (const listener of listeners) listener();
-  };
-
-  const recorder = loader.recorder().then(({ record }) => {
-    if (stopped) return undefined;
-    rrwebRecord = record;
-    stopFn = record({
-      recordCanvas: false,
-      collectFonts: false,
-      ...rrweb,
-      checkoutEveryNms: checkoutMs,
-      emit(event, isCheckout) {
-        if (stopped) return;
-        if (pauseCount > 0) {
-          missed = true;
-          return;
-        }
-        scrubEvent(event);
-        const type = event.type as number;
-        const current = generations[generations.length - 1];
-        if (isCheckout && type === META_EVENT) {
-          generations.push([event]);
-        } else if (isCheckout && type === FULL_SNAPSHOT_EVENT) {
-          if (current && current.length === 1 && (current[0]?.type as number) === META_EVENT) {
-            current.push(event);
-          } else {
-            generations.push([event]);
-          }
-        } else if (!current) {
-          generations.push([event]);
-        } else {
-          current.push(event);
-        }
-        // Keep at most two full-snapshot generations so memory stays bounded.
-        while (generations.length > 2 && hasFullSnapshot(generations[generations.length - 1] ?? [])) {
-          generations.shift();
-        }
-        notify();
-      },
-      ...privacyRecordOptions(privacy),
-    });
-    return stopFn;
-  });
-
-  const ready = recorder.then(() => {});
-  ready.catch(() => {
-    /* background load failure leaves the buffer unavailable without crashing the page */
-  });
-
-  return {
-    windowMs,
-    ready,
-    hasEvents: () => available,
-    subscribe(listener) {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-    snapshot(until = Date.now()): ReplayBufferSnapshot {
-      if (stopped) return { generations: [], windowMs };
-      const kept: eventWithTime[][] = [];
-      for (const gen of generations) {
-        const filtered = gen.filter((event) => typeof event.timestamp !== "number" || event.timestamp <= until);
-        if (hasFullSnapshot(filtered)) kept.push(filtered);
-      }
-      return { generations: kept, windowMs };
-    },
-    pause() {
-      if (stopped) return;
-      pauseCount += 1;
-    },
-    resume() {
-      if (stopped || pauseCount === 0) return;
-      pauseCount -= 1;
-      if (pauseCount === 0 && missed && rrwebRecord) {
-        missed = false;
-        try {
-          rrwebRecord.takeFullSnapshot?.(true);
-        } catch {
-          /* rrweb not recording after all: nothing to bring up to date */
-        }
-      }
-    },
-    stop() {
-      if (stopped) return;
-      stopped = true;
-      generations.length = 0;
-      notify();
-      listeners.clear();
-      const stop = stopFn;
-      stopFn = undefined;
-      rrwebRecord = null;
-      stop?.();
-    },
   };
 }
 
@@ -355,26 +171,43 @@ export function startSessionRecording({
     // a pause, the replay starts where the pause did.
     startedAt = (paused && pausedAt !== null ? pausedAt : Date.now()) - totalPausedMs;
     rrwebRecord = record;
-    return record({
-      recordCanvas: false,
-      collectFonts: false,
-      ...rrweb,
-      emit(event) {
-        if (paused) {
-          missed = true;
-          return;
+    // A replay buffer steps aside until this recording's rrweb has stopped.
+    const giveBack = takeRrweb();
+    let stopRrweb: (() => void) | undefined;
+    try {
+      stopRrweb = record({
+        recordCanvas: false,
+        collectFonts: false,
+        ...rrweb,
+        emit(event) {
+          if (paused) {
+            missed = true;
+            return;
+          }
+          if (totalPausedMs > 0 && typeof event.timestamp === "number") {
+            event.timestamp -= totalPausedMs;
+          }
+          scrubEvent(event);
+          events.push(event);
+        },
+        // privacy: never let typed values (passwords, emails, PII) leave as
+        // plaintext. Spread after the host's options, so a key the type leaves
+        // out cannot slip in from plain JS either.
+        ...privacyRecordOptions(privacy),
+      });
+    } finally {
+      if (!stopRrweb) giveBack();
+    }
+    return (
+      stopRrweb &&
+      (() => {
+        try {
+          stopRrweb();
+        } finally {
+          giveBack();
         }
-        if (totalPausedMs > 0 && typeof event.timestamp === "number") {
-          event.timestamp -= totalPausedMs;
-        }
-        scrubEvent(event);
-        events.push(event);
-      },
-      // privacy: never let typed values (passwords, emails, PII) leave as
-      // plaintext. Spread after the host's options, so a key the type leaves
-      // out cannot slip in from plain JS either.
-      ...privacyRecordOptions(privacy),
-    });
+      })
+    );
   });
 
   let mic: AudioRecorder | null = null;

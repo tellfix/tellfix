@@ -367,10 +367,8 @@ export function App({
   const subscribeReplay = useCallback((cb: () => void) => tellfix.subscribeReplay?.(cb) ?? noopUnsubscribe, [tellfix]);
   const getHasReplay = useCallback(() => tellfix.hasReplay?.() ?? false, [tellfix]);
   const replayReady = useSyncExternalStore(subscribeReplay, getHasReplay, getFalseOnServer);
-  const replayWindowSeconds = useMemo(() => {
-    const ms = tellfix.replayWindowMs?.();
-    return ms ? Math.max(1, Math.round(ms / 1_000)) : undefined;
-  }, [tellfix]);
+  const replayWindowMs = replayReady ? tellfix.replayWindowMs?.() : undefined;
+  const replayWindowSeconds = replayWindowMs && Math.max(1, Math.round(replayWindowMs / 1_000));
 
   const attachReplay = useCallback(async () => {
     if (!dispatch({ type: "attachReplay" })) return;

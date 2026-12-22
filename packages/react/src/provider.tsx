@@ -55,7 +55,8 @@ interface OwnedProps {
   slowInteractions?: boolean;
   /** Record narration with sessions (default yes), and extra rrweb options. */
   recording?: RecordingOptions;
-  /** Opt-in rolling rrweb ring buffer for attaching recent activity. Default false. */
+  /** Keep the page's last moments in memory, so the user can attach them. Our
+   *  widget starts it; a UI of your own calls `startReplay()`. Default false. */
   replayBuffer?: boolean | ReplayBufferOptions;
   /** Screenshot pixel density, asset timeout and size budget. */
   screenshot?: ScreenshotOptions;

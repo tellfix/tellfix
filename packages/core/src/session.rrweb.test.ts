@@ -1,5 +1,8 @@
-import { afterEach, expect, it, vi } from "vitest";
-import { startReplayBuffer, startSessionRecording } from "./session.ts";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { startReplayBuffer, type ReplayBuffer, type StartReplayBufferOptions } from "./replay-buffer.ts";
+import { startSessionRecording } from "./session.ts";
+import { createTellfix } from "./tellfix.ts";
+import type { Report, Transport } from "./transport.ts";
 
 // session.test.ts stubs rrweb to check the options it is given. This file runs
 // the real recorder, to prove those options do what the privacy policy says.
@@ -63,24 +66,171 @@ it("snapshots the page again on resume, so what changed while paused is in the r
   expect(JSON.stringify(snapshots[1])).toContain("opened while paused");
 });
 
-it("rolling replay buffer masks inputs and rich-text editors and scrubs Meta URLs", async () => {
-  history.replaceState(null, "", "/checkout?api_key=supersecret&step=1");
-  document.body.innerHTML = `<p>visible replay text</p><input type="text" value="typed-secret" /><div contenteditable="true"><p>private note</p></div>`;
+describe("the replay buffer", () => {
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const say = (text: string) => {
+    const p = document.createElement("p");
+    p.textContent = text;
+    document.body.appendChild(p);
+    // rrweb hears of it from a MutationObserver
+    return sleep(5);
+  };
+  const reports: Report[] = [];
+  const transport: Transport = {
+    send: async (report) => {
+      reports.push(report);
+      return { id: "1" };
+    },
+  };
+  const running: { stop: () => void }[] = [];
+  const buffer = async (options?: StartReplayBufferOptions) => {
+    const kept = startReplayBuffer(options);
+    running.push(kept);
+    await kept.ready;
+    return kept;
+  };
+  const text = (kept: ReplayBuffer) => JSON.stringify(kept.snapshot());
+  const count = (log: string, words: string) => log.split(words).length - 1;
+  const logOf = async (rec: ReturnType<typeof startSessionRecording>) => readText((await rec.stop()).session);
+  afterEach(() => {
+    for (const one of running.splice(0)) one.stop();
+    reports.length = 0;
+  });
 
-  const buf = startReplayBuffer({ windowMs: 60_000, checkoutMs: 60_000 });
-  await buf.ready;
-  await new Promise((r) => setTimeout(r, 20));
+  it("masks inputs and rich-text editors and scrubs the page's address", async () => {
+    history.replaceState(null, "", "/checkout?api_key=supersecret&step=1");
+    document.body.innerHTML = `<p>visible words</p><input value="typed-secret" /><div contenteditable="true"><p>private note</p></div>`;
+    const log = text(await buffer());
+    expect(log).toContain("visible words");
+    for (const secret of ["typed-secret", "private note", "supersecret"]) expect(log).not.toContain(secret);
+    expect(log).toContain("/checkout?api_key=redacted&step=1");
+  });
 
-  expect(buf.hasEvents()).toBe(true);
-  const { generations } = buf.snapshot();
-  expect(generations.length).toBeGreaterThanOrEqual(1);
-  const serialized = JSON.stringify(generations.flat());
-  expect(serialized).toContain("visible replay text");
-  expect(serialized).not.toContain("typed-secret");
-  expect(serialized).not.toContain("private note");
-  expect(serialized).not.toContain("supersecret");
-  expect(serialized).toContain("/checkout?api_key=redacted&step=1");
+  it("stays out of a recording, and goes on after it", async () => {
+    const kept = await buffer();
+    await say("before it");
+    const rec = startSessionRecording({ audio: false });
+    await rec.ready;
+    await say("during it");
+    const log = await logOf(rec);
+    expect(count(log, "during it")).toBe(1);
 
-  buf.stop();
-  expect(buf.hasEvents()).toBe(false);
+    await say("after it");
+    expect(kept.snapshot()).toHaveLength(2);
+    expect(count(text(kept), "before it")).toBe(2); // the change, and the page after the recording
+    expect(count(text(kept), "after it")).toBe(1);
+    // each part plays on its own: Meta, then the page
+    for (const part of kept.snapshot()) expect(part.slice(0, 2).map((e) => e.type as number)).toEqual([4, 2]);
+  });
+
+  it("goes on after a recording that was cancelled, even before it began", async () => {
+    const tellfix = createTellfix({
+      transport,
+      replayBuffer: true,
+      recording: { audio: false },
+      loader: { recorder: () => import("rrweb"), rasteriser: () => Promise.reject(new Error("no canvas in jsdom")) },
+    });
+    running.push({ stop: () => tellfix.destroy() });
+    tellfix.startReplay?.();
+    await vi.waitFor(() => expect(tellfix.hasReplay?.()).toBe(true));
+    const draft = tellfix.draft();
+
+    draft.startRecording();
+    draft.cancel();
+    await sleep(5);
+    await say("after the first");
+    const rec = draft.startRecording();
+    await rec.ready;
+    draft.cancel();
+    await sleep(5);
+    await say("after the second");
+
+    await draft.attachReplay();
+    await draft.submit({ text: "it broke" });
+    const log = await readText(reports[0]?.session as Blob);
+    // each as the change it was, and the first again in the page after the second
+    expect(count(log, "after the first")).toBe(2);
+    expect(count(log, "after the second")).toBe(1);
+  });
+
+  it("lets one of two buffers record at a time", async () => {
+    const first = await buffer();
+    const second = await buffer();
+    await say("on the page");
+    expect(count(text(first), "on the page")).toBe(1);
+    expect(second.hasEvents()).toBe(false);
+
+    first.stop();
+    expect(second.hasEvents()).toBe(true);
+    await say("later on");
+    expect(count(text(second), "later on")).toBe(1);
+  });
+
+  it("carries no more than its window while the page is busy", async () => {
+    const kept = await buffer({ windowMs: 200 });
+    for (let i = 0; i < 80; i++) await say(`line ${i}`);
+    const events = kept.snapshot().flat();
+    expect(Date.now() - (events[0]?.timestamp ?? 0)).toBeLessThanOrEqual(210);
+    expect(JSON.stringify(events.at(-1))).toContain("line 79");
+  });
+
+  it("sends nothing from before a quiet spell", async () => {
+    const kept = await buffer({ windowMs: 200 });
+    await say("a private thing");
+    document.querySelector("p")?.remove();
+    await sleep(300);
+    const quiet = kept.snapshot();
+    expect(quiet).toHaveLength(1);
+    expect(JSON.stringify(quiet)).not.toContain("a private thing");
+
+    await say("back again");
+    const log = text(kept);
+    expect(log).toContain("back again");
+    expect(log).not.toContain("a private thing");
+  });
+
+  it("forgets the screen of a user who signed out or changed", async () => {
+    const tellfix = createTellfix({
+      transport,
+      identity: { id: "a" },
+      replayBuffer: true,
+      loader: { recorder: () => import("rrweb"), rasteriser: () => Promise.reject(new Error("no canvas in jsdom")) },
+    });
+    running.push({ stop: () => tellfix.destroy() });
+    tellfix.startReplay?.();
+    await vi.waitFor(() => expect(tellfix.hasReplay?.()).toBe(true));
+    const attached = async () => {
+      const draft = tellfix.draft();
+      await draft.attachReplay();
+      await draft.submit({ text: "it broke" });
+      return readText(reports.at(-1)?.session as Blob);
+    };
+    const show = async (words: string) => {
+      document.body.innerHTML = "";
+      await say(words);
+    };
+
+    await show("balance of A");
+    // the same person, better known: nothing to forget
+    tellfix.identify({ id: "a", email: "a@app.test" });
+    expect(await attached()).toContain("balance of A");
+
+    // signed out before the page has changed
+    tellfix.identify(null);
+    await show("signed out");
+    expect(tellfix.hasReplay?.()).toBe(true);
+    const guest = await attached();
+    expect(guest).toContain("signed out");
+    expect(guest).not.toContain("balance of A");
+
+    // a guest who signs in is the same person at the same screen
+    tellfix.identify({ id: "b" });
+    await show("balance of B");
+    expect(await attached()).toContain("signed out");
+    tellfix.identify({ id: "c" });
+    await show("balance of C");
+    const other = await attached();
+    expect(other).toContain("balance of C");
+    expect(other).not.toContain("balance of B");
+  });
 });
