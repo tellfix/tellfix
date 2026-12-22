@@ -9,6 +9,9 @@ import {
   type Insets,
   type Position,
 } from "./position.ts";
+import { createVanillaStatusPopover, type LauncherStatus } from "./vanilla-status.ts";
+
+export type { LauncherStatus };
 
 // Vanilla-DOM floating launcher rendered by the thin `widget.js` loader inside
 // the Shadow DOM host before `widget-app.js` is ever fetched. Visual appearance,
@@ -31,6 +34,7 @@ export interface VanillaLauncherOptions {
 export interface VanillaLauncherHandle {
   /** Where the user dragged it, or null for `position`. */
   corner(): Position | null;
+  setStatus(status: LauncherStatus): void;
   show(): void;
   hide(): void;
   destroy(): void;
@@ -100,8 +104,15 @@ export function createVanillaLauncher({
   let buttonEl: HTMLButtonElement | null = null;
   let statusEl: HTMLSpanElement | null = null;
   let visible = false;
+  let busy = false;
   let destroyed = false;
   let moved: Position | null = draggable ? loadCorner() : null;
+  const activePosition = () => (draggable ? (moved ?? position) : position);
+  const popover = createVanillaStatusPopover({
+    container,
+    position: activePosition(),
+    aboveLauncher: false,
+  });
 
   let drag: DragState | null = null;
   let swallowClick = false;
@@ -119,7 +130,9 @@ export function createVanillaLauncher({
   const moveTo = (next: Position) => {
     moved = next === position ? null : next;
     saveCorner(moved);
-    buttonEl?.setAttribute("data-position", moved ?? position);
+    const corner = activePosition();
+    buttonEl?.setAttribute("data-position", corner);
+    popover.setPosition(corner);
   };
 
   const ensureElements = () => {
@@ -133,8 +146,9 @@ export function createVanillaLauncher({
       btn.type = "button";
       btn.setAttribute("data-tellfix-launcher", "");
       btn.setAttribute("aria-label", "Send feedback");
-      btn.setAttribute("data-position", draggable ? (moved ?? position) : position);
+      btn.setAttribute("data-position", activePosition());
       if (draggable) btn.setAttribute("data-draggable", "true");
+      if (busy) btn.setAttribute("aria-busy", "true");
       btn.appendChild(createIcon());
 
       btn.addEventListener("click", () => {
@@ -223,6 +237,16 @@ export function createVanillaLauncher({
 
   return {
     corner: () => moved,
+    setStatus(next) {
+      if (destroyed) return;
+      busy = next.kind === "loading";
+      if (buttonEl) {
+        if (busy) buttonEl.setAttribute("aria-busy", "true");
+        else buttonEl.removeAttribute("aria-busy");
+      }
+      popover.setPosition(activePosition(), visible);
+      popover.setStatus(next);
+    },
     show() {
       if (destroyed || visible) return;
       ensureElements();
@@ -230,19 +254,23 @@ export function createVanillaLauncher({
       if (buttonEl && !buttonEl.isConnected) container.appendChild(buttonEl);
       if (statusEl && !statusEl.isConnected) container.appendChild(statusEl);
       visible = true;
+      popover.setPosition(activePosition(), true);
     },
     hide() {
       if (!visible) return;
       endDrag();
       buttonEl?.remove();
       statusEl?.remove();
-      styleEl?.remove();
+      if (!popover.isShown()) styleEl?.remove();
       visible = false;
+      popover.setPosition(activePosition(), false);
     },
     destroy() {
       if (destroyed) return;
       destroyed = true;
+      busy = false;
       endDrag();
+      popover.destroy();
       buttonEl?.remove();
       statusEl?.remove();
       styleEl?.remove();
