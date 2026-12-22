@@ -13,7 +13,7 @@ import {
   saveReporterEmail,
   saveReporterName,
 } from "../lib/email.ts";
-import { PANEL_MAX_HEIGHT } from "../lib/position.ts";
+import { popoverFitClass } from "../lib/position.ts";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -307,10 +307,10 @@ describe("Composer email and name capture", () => {
 
       // Flex-column dialog capped to safe viewport height with a scrollable body and pinned footer.
       expect(dialog.className).toContain("flex-col");
-      expect(dialog.className).toContain(PANEL_MAX_HEIGHT);
+      expect(dialog.className).toContain(popoverFitClass());
       const scrollBody = dialog.querySelector<HTMLElement>(".overflow-y-auto.overscroll-contain");
       expect(scrollBody).not.toBeNull();
-      expect(scrollBody?.className).toContain("min-h-0");
+      expect(scrollBody?.className).toContain("min-h-20");
       expect(scrollBody?.className).toContain("flex-1");
 
       const textarea = dialog.querySelector("textarea");

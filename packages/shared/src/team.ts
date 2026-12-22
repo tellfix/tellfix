@@ -15,6 +15,9 @@ export interface Team {
   /** The caller's role in it. */
   role: TeamRole;
   createdAt: string; // ISO 8601
+  /** In the list of Teams: its plan or trial has ended, so its projects can't
+   *  be opened or added to until it has one again. */
+  planEnded?: boolean;
 }
 
 /** The Team a project belongs to, with the caller's role in it. */
