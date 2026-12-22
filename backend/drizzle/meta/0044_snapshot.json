@@ -1,5 +1,5 @@
 {
-  "id": "91e2f401-efcd-46e3-b02d-2a73a4545b97",
+  "id": "5d4b83ac-13e6-4575-a6f4-7b2b43ed801a",
   "prevId": "856c14de-b1ae-447b-9a9d-ab3458646b7d",
   "version": "7",
   "dialect": "postgresql",
@@ -1541,6 +1541,39 @@
           "method": "btree",
           "with": {}
         },
+        "issues_project_priority_created_idx": {
+          "name": "issues_project_priority_created_idx",
+          "columns": [
+            {
+              "expression": "project_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "(case \"priority\" when 'urgent' then 4 when 'high' then 3 when 'medium' then 2 when 'low' then 1 else 0 end)",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "issues_project_import_idx": {
           "name": "issues_project_import_idx",
           "columns": [
@@ -1712,135 +1745,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.issue_comment_links": {
-      "name": "issue_comment_links",
-      "schema": "",
-      "columns": {
-        "comment_id": {
-          "name": "comment_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "provider": {
-          "name": "provider",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "destination_id": {
-          "name": "destination_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "external_comment_id": {
-          "name": "external_comment_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "issue_comment_links_provider_dest_external_id_idx": {
-          "name": "issue_comment_links_provider_dest_external_id_idx",
-          "columns": [
-            {
-              "expression": "provider",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "destination_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "external_comment_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "issue_comment_links_comment_idx": {
-          "name": "issue_comment_links_comment_idx",
-          "columns": [
-            {
-              "expression": "comment_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "issue_comment_links_destination_idx": {
-          "name": "issue_comment_links_destination_idx",
-          "columns": [
-            {
-              "expression": "destination_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "issue_comment_links_comment_id_issue_comments_id_fk": {
-          "name": "issue_comment_links_comment_id_issue_comments_id_fk",
-          "tableFrom": "issue_comment_links",
-          "tableTo": "issue_comments",
-          "columnsFrom": [
-            "comment_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "issue_comment_links_destination_id_project_destinations_id_fk": {
-          "name": "issue_comment_links_destination_id_project_destinations_id_fk",
-          "tableFrom": "issue_comment_links",
-          "tableTo": "project_destinations",
-          "columnsFrom": [
-            "destination_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "public.issue_comments": {
       "name": "issue_comments",
       "schema": "",
@@ -1902,30 +1806,6 @@
         },
         "resolved_by": {
           "name": "resolved_by",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "external_provider": {
-          "name": "external_provider",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "external_destination_id": {
-          "name": "external_destination_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "external_comment_id": {
-          "name": "external_comment_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "external_author_name": {
-          "name": "external_author_name",
           "type": "text",
           "primaryKey": false,
           "notNull": false
@@ -2029,19 +1909,6 @@
           "tableTo": "users",
           "columnsFrom": [
             "resolved_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "issue_comments_external_destination_id_project_destinations_id_fk": {
-          "name": "issue_comments_external_destination_id_project_destinations_id_fk",
-          "tableFrom": "issue_comments",
-          "tableTo": "project_destinations",
-          "columnsFrom": [
-            "external_destination_id"
           ],
           "columnsTo": [
             "id"
