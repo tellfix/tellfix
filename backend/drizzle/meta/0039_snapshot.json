@@ -1,5 +1,5 @@
 {
-  "id": "74af25f2-55c0-4fc0-9039-4303938e7281",
+  "id": "fc4c6dec-8806-4b1d-8f90-100f8897b50b",
   "prevId": "20814c5e-38e9-4c3b-9adb-d7929da8ae41",
   "version": "7",
   "dialect": "postgresql",
@@ -398,6 +398,12 @@
           "primaryKey": false,
           "notNull": true,
           "default": "'off'"
+        },
+        "widget_brand": {
+          "name": "widget_brand",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         },
         "name_capture": {
           "name": "name_capture",
@@ -1339,39 +1345,6 @@
               "expression": "project_id",
               "isExpression": false,
               "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "created_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "issues_project_priority_created_idx": {
-          "name": "issues_project_priority_created_idx",
-          "columns": [
-            {
-              "expression": "project_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "(case \"priority\" when 'urgent' then 4 when 'high' then 3 when 'medium' then 2 when 'low' then 1 else 0 end)",
-              "asc": true,
-              "isExpression": true,
               "nulls": "last"
             },
             {

@@ -278,8 +278,15 @@
     {
       "idx": 39,
       "version": "7",
-      "when": 1797860042338,
-      "tag": "0039_issues_project_priority_created",
+      "when": 1797764626850,
+      "tag": "0039_widget_brand",
+      "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1797940066553,
+      "tag": "0040_issues_project_priority_created",
       "breakpoints": true
     }
   ]
