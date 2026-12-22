@@ -14,6 +14,7 @@ export function formatPageTitle(title?: string | null): string {
 }
 
 export interface PageTitleController {
+  /** `title` as the tab shows it, already formatted. */
   setOverride: (title: string) => void;
   clearOverride: (title: string) => void;
 }
@@ -30,22 +31,24 @@ export function routeTitleFromMatches(matches: readonly UIMatch[]): string | nul
   return null;
 }
 
-/** Refines `document.title` once async route data (such as a report, feature, or project name) loads. */
-export function usePageTitle(title: string | null | undefined): void {
+/** Refines `document.title` once async route data (such as a report, feature, or project name) loads.
+ *  `branded: false` leaves Tellfix's name off it. */
+export function usePageTitle(title: string | null | undefined, { branded = true } = {}): void {
   const controller = useContext(PageTitleContext);
   useEffect(() => {
     const trimmed = title?.trim();
     if (!trimmed) return;
+    const shown = branded ? formatPageTitle(trimmed) : trimmed;
     if (controller) {
-      controller.setOverride(trimmed);
+      controller.setOverride(shown);
       return () => {
-        controller.clearOverride(trimmed);
+        controller.clearOverride(shown);
       };
     }
     const previous = document.title;
-    document.title = formatPageTitle(trimmed);
+    document.title = shown;
     return () => {
       document.title = previous;
     };
-  }, [controller, title]);
+  }, [controller, title, branded]);
 }
