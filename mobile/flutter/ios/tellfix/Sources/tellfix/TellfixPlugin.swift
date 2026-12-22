@@ -1,7 +1,7 @@
 import Flutter
 import UIKit
 #if SWIFT_PACKAGE
-  import TellfixNative
+  @_spi(Flutter) import TellfixNative
 #endif
 
 extension Field {
@@ -36,11 +36,16 @@ public final class TellfixPlugin: NSObject, @preconcurrency FlutterPlugin, @prec
 
   func start(
     projectKey: String, endpoint: String?, trigger: TellfixTrigger,
-    optIn: Bool, voiceNotes: Bool, runtime: String
+    optIn: Bool, voiceNotes: Bool, runtime: String,
+    trail: Bool, crashContext: Bool, crashPrompt: Bool, replaySeconds: Int64
   ) throws {
     var options = Tellfix.Options(
       optIn: optIn, voiceNotes: voiceNotes,
       sdk: .init(name: "tellfix-flutter", version: "0.1.0"))
+    options.trail = trail
+    options.crashContext = crashContext
+    options.crashPrompt = crashPrompt
+    if replaySeconds > 0 { options.replay = .rolling(seconds: Int(replaySeconds)) }
     switch trigger {
     case .shake: options.trigger = .shake
     case .manual: options.trigger = .manual
@@ -73,6 +78,11 @@ public final class TellfixPlugin: NSObject, @preconcurrency FlutterPlugin, @prec
       UIColor.black.setFill()
       context.fill(CGRect(origin: .zero, size: size))
     }
+  }
+
+  func interaction(x: Double, y: Double, direction: String?) {
+    guard Self.owner === self else { return }
+    Tellfix.flutterInteraction(x: x, y: y, direction: direction)
   }
 
   func stop() {

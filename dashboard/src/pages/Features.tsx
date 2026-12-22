@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, Navigate, useNavigate } from "react-router";
-import { ExternalLink, Globe, Lightbulb, Lock, Plus } from "lucide-react";
+import { Download, ExternalLink, Globe, Lightbulb, Lock, Plus } from "lucide-react";
 import type { Feature, IssueListItem, Project } from "@tellfix/shared";
 
 import { EmptyState } from "../components/EmptyState";
@@ -19,6 +19,7 @@ import { LoadError } from "../components/ui/load-error";
 import { Loading } from "../components/ui/loading";
 import { StatusBanner } from "../components/ui/status-banner";
 import { api, isAuthRedirect } from "../lib/api";
+import { triggerCsvDownload } from "../lib/csv-download";
 import {
   byDemand,
   FEATURE_FILTERS,
@@ -148,10 +149,17 @@ export function Features() {
   return <FeaturesBoard key={project.id} project={project} />;
 }
 
+interface BoardData {
+  features: Feature[];
+  waiting: IssueListItem[];
+  waitingNext: string | null;
+  waitingTotal: number | null;
+}
+
 function FeaturesBoard({ project }: { project: Project }) {
   const projectId = project.id;
   const navigate = useNavigate();
-  const [data, setData] = useState<{ features: Feature[]; waiting: IssueListItem[] } | null>(null);
+  const [data, setData] = useState<BoardData | null>(null);
   // A failed read of the board, which Try again repeats; a failed change
   // goes to `error` instead, since reading the board again wouldn't redo it.
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -160,13 +168,20 @@ function FeaturesBoard({ project }: { project: Project }) {
   const [titleError, setTitleError] = useState<string | null>(null);
   const [newTitle, setNewTitle] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
 
   const load = useCallback(
     () =>
-      Promise.all([api.listFeatures(projectId), api.listIssues(projectId, { kind: "feature" })]).then(
-        ([features, issues]) => ({
+      Promise.all([
+        api.listFeatures(projectId),
+        api.listIssuesPage(projectId, { kind: "feature", unattached: true, view: "summary" }),
+      ]).then(
+        ([features, page]): BoardData => ({
           features: byDemand(features),
-          waiting: waitingRequests(issues),
+          waiting: waitingRequests(page.issues),
+          waitingNext: page.next,
+          waitingTotal: page.total,
         }),
       ),
     [projectId],
@@ -193,17 +208,83 @@ function FeaturesBoard({ project }: { project: Project }) {
     setAttempt((n) => n + 1);
   };
 
-  /** Run a change, then refresh; errors show above the list. */
-  async function act(change: () => Promise<unknown>) {
+  /** Attach a waiting request to a feature and update local board state without re-fetching issues. */
+  async function assignToFeature(request: IssueListItem, target: Feature) {
     setBusy(true);
     setError(null);
     try {
-      await change();
-      setData(await load());
+      await api.setIssueFeature(request.id, target.id);
+      setData((prev) => {
+        if (!prev) return prev;
+        const nextWaiting = prev.waiting.filter((i) => i.id !== request.id);
+        const removed = nextWaiting.length !== prev.waiting.length;
+        const nextTotal =
+          prev.waitingTotal !== null && removed
+            ? Math.max(nextWaiting.length, prev.waitingTotal - 1)
+            : prev.waitingTotal;
+        // Its updatedAt stays: the server doesn't touch a feature a request joins.
+        const nextFeatures = byDemand(
+          prev.features.map((f) => (f.id === target.id ? { ...f, requestCount: f.requestCount + 1 } : f)),
+        );
+        return {
+          ...prev,
+          features: nextFeatures,
+          waiting: nextWaiting,
+          waitingTotal: nextTotal,
+        };
+      });
     } catch (e) {
       if (!isAuthRedirect(e)) setError((e as Error).message);
     } finally {
       setBusy(false);
+    }
+  }
+
+  /** Put a feature on the public portal or take it off, and update its row. */
+  async function setPublic(feature: Feature, isPublic: boolean) {
+    setBusy(true);
+    setError(null);
+    try {
+      const updated = await api.updateFeature(feature.id, { isPublic });
+      setData(
+        (prev) =>
+          prev && { ...prev, features: byDemand(prev.features.map((f) => (f.id === updated.id ? updated : f))) },
+      );
+    } catch (e) {
+      if (!isAuthRedirect(e)) setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function loadMore() {
+    if (!data?.waitingNext || loadingMore) return;
+    setLoadingMore(true);
+    setError(null);
+    try {
+      const page = await api.listIssuesPage(projectId, {
+        kind: "feature",
+        unattached: true,
+        view: "summary",
+        cursor: data.waitingNext,
+      });
+      setData((prev) => {
+        if (!prev) return prev;
+        const seen = new Set(prev.waiting.map((i) => i.id));
+        const added = waitingRequests(page.issues).filter((i) => !seen.has(i.id));
+        const nextWaiting = [...prev.waiting, ...added];
+        return {
+          ...prev,
+          waiting: nextWaiting,
+          waitingNext: page.next,
+          waitingTotal:
+            prev.waitingTotal !== null ? Math.max(prev.waitingTotal, nextWaiting.length) : prev.waitingTotal,
+        };
+      });
+    } catch (e) {
+      if (!isAuthRedirect(e)) setError((e as Error).message);
+    } finally {
+      setLoadingMore(false);
     }
   }
 
@@ -217,6 +298,21 @@ function FeaturesBoard({ project }: { project: Project }) {
     } catch (e) {
       if (!isAuthRedirect(e)) reportError((e as Error).message);
       setBusy(false);
+    }
+  }
+
+  /** The requests themselves, not the features they are grouped into. */
+  async function exportRequests() {
+    if (exporting) return;
+    setExporting(true);
+    setError(null);
+    try {
+      const { blob, filename } = await api.exportIssuesCsv(projectId, { kind: "feature" });
+      triggerCsvDownload(blob, filename);
+    } catch (e) {
+      if (!isAuthRedirect(e)) setError((e as Error).message);
+    } finally {
+      setExporting(false);
     }
   }
 
@@ -240,6 +336,9 @@ function FeaturesBoard({ project }: { project: Project }) {
                 </a>
               </Button>
             )}
+            <Button size="sm" variant="ghost" aria-disabled={exporting} onClick={() => void exportRequests()}>
+              <Download /> {exporting ? "Exporting…" : "Export requests"}
+            </Button>
             <Button
               size="sm"
               variant="secondary"
@@ -296,27 +395,46 @@ function FeaturesBoard({ project }: { project: Project }) {
 
         {!data && !loadError && <Loading className="mt-6 block" />}
 
-        {data && data.waiting.length > 0 && (
+        {data && (data.waiting.length > 0 || data.waitingNext !== null) && (
           <section className="mt-6">
-            <GroupLabel>Waiting to be sorted · {data.waiting.length}</GroupLabel>
-            <ul className="overflow-hidden rounded-xl bg-elevated">
-              {data.waiting.map((request) => (
-                <li key={request.id}>
-                  <WaitingRow
-                    request={request}
-                    projectId={projectId}
-                    features={data.features}
-                    busy={busy}
-                    onStart={(r) => void start(titleFromRequest(r), [r.id])}
-                    onAdd={(r, feature) => void act(() => api.setIssueFeature(r.id, feature.id))}
-                  />
-                </li>
-              ))}
-            </ul>
+            <GroupLabel>Waiting to be sorted · {data.waitingTotal ?? data.waiting.length}</GroupLabel>
+            {data.waiting.length > 0 && (
+              <ul className="overflow-hidden rounded-xl bg-elevated">
+                {data.waiting.map((request) => (
+                  <li key={request.id}>
+                    <WaitingRow
+                      request={request}
+                      projectId={projectId}
+                      features={data.features}
+                      busy={busy}
+                      onStart={(r) => void start(titleFromRequest(r), [r.id])}
+                      onAdd={(r, feature) => void assignToFeature(r, feature)}
+                    />
+                  </li>
+                ))}
+              </ul>
+            )}
+            {data.waitingNext && (
+              <div className="mt-3 flex items-center justify-between px-0.5">
+                <p className="text-xs text-muted" role="status">
+                  Showing {data.waiting.length}
+                  {data.waitingTotal !== null ? ` of ${data.waitingTotal}` : ""} waiting requests
+                </p>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  disabled={busy || loadingMore}
+                  onClick={() => void loadMore()}
+                >
+                  {loadingMore ? "Loading…" : "Load more"}
+                </Button>
+              </div>
+            )}
           </section>
         )}
 
-        {data && data.features.length === 0 && data.waiting.length === 0 && (
+        {data && data.features.length === 0 && data.waiting.length === 0 && data.waitingNext === null && (
           <div className="py-16">
             <EmptyState icon={<Lightbulb />} title="No feature requests yet">
               <p className="mt-1 max-w-sm text-sm text-muted">
@@ -357,7 +475,7 @@ function FeaturesBoard({ project }: { project: Project }) {
                       <PublishToggle
                         feature={feature}
                         busy={busy}
-                        onToggle={() => void act(() => api.updateFeature(feature.id, { isPublic: !feature.isPublic }))}
+                        onToggle={() => void setPublic(feature, !feature.isPublic)}
                       />
                     )}
                   </li>

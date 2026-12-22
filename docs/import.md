@@ -6,8 +6,13 @@ comes across with its text, status, priority, page, reporter and date, plus
 links to its screenshot and files. Columns that Tellfix has no field for are
 kept with the report as extra details, not dropped.
 
-There are three ways to import:
+There are four ways to import:
 
+- **The dashboard** includes an interactive CSV import wizard under **Project
+  Settings → Tools** (and on the empty-project onboarding screen). Drop a CSV
+  export from BugHerd, Marker.io, or another tool, review or override column
+  mappings, preview valid rows and row-level errors, and import in batches of
+  100 right in the browser.
 - **The CLI** reads a CSV export from BugHerd or Marker.io, or a JSON file in
   the format below: `tellfix issue import <file>`.
 - **An AI app connected to Tellfix** (MCP) uses its `import_issues` tool. It
@@ -21,8 +26,9 @@ one, and only the reports that are new get added.
 
 Imported reports **are not sent** to the project's trackers (GitHub, Azure
 DevOps, Slack, webhooks). Without that, importing a backlog of 500 would file
-500 tickets. To send them anyway, pass `--deliver` to the CLI or
-`"deliver": true` to the API.
+500 tickets. To send them anyway, enable **Send imported reports to connected
+destinations** in the dashboard preview step, pass `--deliver` to the CLI, or
+pass `"deliver": true` to the API.
 
 Importing needs an admin or owner role in the project's team.
 
@@ -39,6 +45,25 @@ Both tools let you choose columns and have renamed some over time. The CLI
 matches columns by name, ignoring case, spaces and punctuation, and knows
 several names for each field (see the table below). If a column isn't
 recognized, it is kept as an extra detail.
+
+## In the dashboard
+
+Team admins can import a CSV export directly in the browser without installing
+the CLI:
+
+1. Open **Project Settings → Tools** (or click **Import from CSV** on the
+   empty-project onboarding screen).
+2. Drop a `.csv` file or choose one from disk. BugHerd and Marker.io exports are
+   detected automatically; for any other tool, enter a short lowercase source
+   name (such as `jira`).
+3. Review the automatic column matches and adjust any column via dropdown. Map
+   an ID column plus a title or description column. Unmapped columns stay
+   attached as extra report details unless you choose **Skip column**.
+4. Review the dry-run preview (valid row counts by kind and status, sample rows,
+   and any row-level problems by 1-based spreadsheet row number), then run the
+   import. Reports are sent in sequential batches of up to 100 items, and if a
+   network error interrupts a run, **Retry remaining** resumes without
+   duplicating already imported rows.
 
 ## 2. Check the import with a dry run
 

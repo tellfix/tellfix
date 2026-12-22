@@ -211,8 +211,7 @@ export function IssueDiscussionPanel({
     setMentionDismissed(false);
   }
 
-  async function postRootComment(e: React.FormEvent) {
-    e.preventDefault();
+  async function postRootComment() {
     const body = draft.trim();
     if (!body || busy) return;
     // The first comment changes the default tab. Keep the tab we posted from.
@@ -641,7 +640,13 @@ export function IssueDiscussionPanel({
       {collaborationOn && (
         <div className="mt-3 space-y-2">
           {error && <StatusBanner className="text-xs">{error}</StatusBanner>}
-          <form onSubmit={(e) => void postRootComment(e)} className="rounded-xl bg-elevated p-3 space-y-2">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void postRootComment();
+            }}
+            className="rounded-xl bg-elevated p-3 space-y-2"
+          >
             <RadioGroup
               aria-label="Comment visibility"
               value={visibility}
@@ -675,7 +680,7 @@ export function IssueDiscussionPanel({
               onKeyDown={(e) => {
                 if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && draft.trim()) {
                   e.preventDefault();
-                  void postRootComment(e);
+                  void postRootComment();
                   return;
                 }
                 // The picker completes the end of the draft, so its keys are the
