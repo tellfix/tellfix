@@ -13,9 +13,12 @@
 name: CLI install
 
 on:
+  # Only with the `ci` label (see ci.yml), so putting it on starts a run.
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
     paths:
       - packages/cli/**
+      - packages/import/**
       - .github/workflows/cli-install.yml
   workflow_dispatch:
     inputs:
@@ -41,7 +44,7 @@ permissions:
 jobs:
   # A release, as release-cli builds it, laid out as tellfix.app serves it.
   build:
-    if: inputs.site == ''
+    if: ${{ inputs.site == '' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -49,6 +52,10 @@ jobs:
         with:
           filter: blob:none
       - uses: ./.github/actions/setup
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cache/tellfix-bun
+          key: tellfix-bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/cli/scripts/binaries.ts') }}
       - run: |
           version="$(node -p 'require("./packages/cli/package.json").version')"
           pnpm -F @tellfix/cli run build:binaries --out "$PWD/site/cli/v$version"
@@ -63,7 +70,7 @@ jobs:
 
   install:
     needs: build
-    if: ${{ !cancelled() && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
+    if: ${{ !cancelled() && (needs.build.result == 'success' || needs.build.result == 'skipped') && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci')) }}
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
@@ -95,11 +102,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           sparse-checkout: packages/cli/scripts
-      - if: inputs.site != '' && !matrix.alpine
+      - if: inputs.site != ''
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       # A live install has to pass the signature check when the version it
       # gets is signed: every release from the first signed one on.
-      - if: inputs.site != '' && !matrix.alpine
+      - if: inputs.site != ''
         shell: bash
         run: |
           latest="$(curl --fail --silent --show-error --retry 3 --retry-all-errors "$SITE/cli/latest" | tr -d ' \r\n')"
@@ -132,8 +139,20 @@ jobs:
       - if: runner.os != 'Windows' && !matrix.alpine
         run: sh packages/cli/scripts/smoke.sh "$SITE"
       - if: matrix.alpine
+        shell: bash
         run: |
-          docker run --rm --network host -e TELLFIX_SMOKE_ARCH -e TELLFIX_SKIP_SIGNATURE -v "$PWD/packages/cli/scripts:/scripts:ro" alpine:3 \
+          docker_args=(
+            --rm
+            --network host
+            -e TELLFIX_SMOKE_ARCH
+            -e TELLFIX_SKIP_SIGNATURE
+            -e TELLFIX_REQUIRE_SIGNATURE
+            -v "$PWD/packages/cli/scripts:/scripts:ro"
+          )
+          if cosign_bin="$(command -v cosign)"; then
+            docker_args+=(-v "$cosign_bin:/usr/local/bin/cosign:ro")
+          fi
+          docker run "${docker_args[@]}" alpine:3 \
             sh -c 'apk add --quiet curl libstdc++ && sh /scripts/smoke.sh "$0"' "$SITE"
       - if: runner.os == 'Windows'
         shell: pwsh

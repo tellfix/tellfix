@@ -6,7 +6,7 @@ import type { IssueDoc } from "../validators.ts";
 type IssueIndex = NonNullable<Doc<"projects">["issueIndex"]>;
 
 export function emptyIssueIndex(): IssueIndex {
-  return { bug: noStatusCounts(), feature: noStatusCounts(), cursor: null };
+  return { bug: noStatusCounts(), feature: noStatusCounts(), oldest: null, cursor: null };
 }
 
 export function changeCount(index: IssueIndex, row: IssueDoc, delta: number) {
@@ -44,6 +44,9 @@ export function searchEntry(db: DatabaseReader, issue: Id<"issues">) {
 
 export async function indexIssue(db: DatabaseWriter, index: IssueIndex, issue: Id<"issues">, row: IssueDoc) {
   changeCount(index, row, 1);
+  // A lower bound, safe even after deletion. Older indexes with no bound
+  // stay unknown until rebuilt, since they can contain earlier imports.
+  if (index.oldest !== undefined) index.oldest = Math.min(index.oldest ?? row.createdAt, row.createdAt);
   const { projectId, createdAt, id } = row;
   await db.insert("issueSearch", { issue, projectId, createdAt, id, terms: searchTermsForIssue(row) });
 }

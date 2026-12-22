@@ -8,6 +8,8 @@ import { featureStatus, nullable } from "./validators.ts";
 // foreign keys, so deleting or merging a feature moves its requests by hand,
 // as Postgres's ON DELETE SET NULL and the merge transaction do there.
 
+const voteAction = v.union(v.literal("toggle"), v.literal("vote"), v.literal("unvote"));
+
 export const listForProject = serverQuery({
   args: { projectId: v.string() },
   handler: async (ctx, { projectId }) => {
@@ -17,11 +19,33 @@ export const listForProject = serverQuery({
       .collect();
     return Promise.all(
       newestFirst(rows).map(async (row) => {
-        const requests = await ctx.db
-          .query("issues")
+        const votes = await ctx.db
+          .query("featureVotes")
           .withIndex("by_feature", (q) => q.eq("featureId", row.id))
           .collect();
-        return { ...strip(row), requestCount: requests.length };
+        return { ...strip(row), voteCount: votes.length };
+      }),
+    );
+  },
+});
+
+export const listPublicForProject = serverQuery({
+  args: { projectId: v.string(), voterHash: v.optional(nullable(v.string())) },
+  handler: async (ctx, { projectId, voterHash }) => {
+    const rows = (
+      await ctx.db
+        .query("features")
+        .withIndex("by_project", (q) => q.eq("projectId", projectId))
+        .collect()
+    ).filter((r) => r.isPublic === true);
+    return Promise.all(
+      newestFirst(rows).map(async (row) => {
+        const votes = await ctx.db
+          .query("featureVotes")
+          .withIndex("by_feature", (q) => q.eq("featureId", row.id))
+          .collect();
+        const voted = Boolean(voterHash && votes.some((vote) => vote.voterHash === voterHash));
+        return { ...strip(row), voteCount: votes.length, voted };
       }),
     );
   },
@@ -38,19 +62,132 @@ export const get = serverQuery({
   },
 });
 
+export const countVotes = serverQuery({
+  args: { featureId: v.string() },
+  handler: async (ctx, { featureId }) => {
+    const votes = await ctx.db
+      .query("featureVotes")
+      .withIndex("by_feature", (q) => q.eq("featureId", featureId))
+      .collect();
+    return votes.length;
+  },
+});
+
+export const toggleVote = serverMutation({
+  args: {
+    featureId: v.string(),
+    projectId: v.string(),
+    voterHash: v.string(),
+    voterEmail: nullable(v.string()),
+    action: v.optional(voteAction),
+  },
+  handler: async (ctx, { featureId, projectId, voterHash, voterEmail, action = "toggle" }) => {
+    const feature = await ctx.db
+      .query("features")
+      .withIndex("with_id", (q) => q.eq("id", featureId))
+      .unique();
+    if (!feature) return null;
+    const email = voterEmail?.trim().toLowerCase() || null;
+    const mine = await ctx.db
+      .query("featureVotes")
+      .withIndex("by_feature_voter", (q) => q.eq("featureId", featureId).eq("voterHash", voterHash))
+      .unique();
+    const voted = action === "vote" || (action === "toggle" && !mine);
+    if (mine && !voted) {
+      await ctx.db.delete(mine._id);
+    } else if (mine && email && !mine.voterEmail) {
+      await ctx.db.patch(mine._id, { voterEmail: email });
+    } else if (!mine && voted) {
+      await ctx.db.insert("featureVotes", {
+        id: crypto.randomUUID(),
+        featureId,
+        projectId,
+        voterHash,
+        voterEmail: email,
+        shippedEmailSentAt: null,
+        createdAt: Date.now(),
+      });
+    }
+
+    const votes = await ctx.db
+      .query("featureVotes")
+      .withIndex("by_feature", (q) => q.eq("featureId", featureId))
+      .collect();
+    return { voted, voteCount: votes.length };
+  },
+});
+
+export const hasVoted = serverQuery({
+  args: { featureId: v.string(), voterHash: v.string() },
+  handler: async (ctx, { featureId, voterHash }) => {
+    const mine = await ctx.db
+      .query("featureVotes")
+      .withIndex("by_feature_voter", (q) => q.eq("featureId", featureId).eq("voterHash", voterHash))
+      .unique();
+    return mine !== null;
+  },
+});
+
+export const listEmailVotes = serverQuery({
+  args: { featureId: v.string() },
+  handler: async (ctx, { featureId }) => {
+    const rows = await ctx.db
+      .query("featureVotes")
+      .withIndex("by_feature_email", (q) => q.eq("featureId", featureId).gt("voterEmail", null))
+      .collect();
+    return rows.sort((a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : 1)).map(strip);
+  },
+});
+
+export const claimVoteShippedEmail = serverMutation({
+  args: { ids: v.array(v.string()), at: v.number() },
+  handler: async (ctx, { ids, at }) => {
+    const uniqueIds = [...new Set(ids)];
+    if (uniqueIds.length === 0) return false;
+    const docs = [];
+    for (const id of uniqueIds) {
+      const doc = await ctx.db
+        .query("featureVotes")
+        .withIndex("with_id", (q) => q.eq("id", id))
+        .unique();
+      if (!doc || doc.shippedEmailSentAt != null) return false;
+      docs.push(doc);
+    }
+    for (const doc of docs) await ctx.db.patch(doc._id, { shippedEmailSentAt: at });
+    return true;
+  },
+});
+
+export const releaseVoteShippedEmail = serverMutation({
+  args: { ids: v.array(v.string()), at: v.number() },
+  handler: async (ctx, { ids, at }) => {
+    for (const id of new Set(ids)) {
+      const doc = await ctx.db
+        .query("featureVotes")
+        .withIndex("with_id", (q) => q.eq("id", id))
+        .unique();
+      if (doc && doc.shippedEmailSentAt === at) {
+        await ctx.db.patch(doc._id, { shippedEmailSentAt: null });
+      }
+    }
+  },
+});
+
 export const create = serverMutation({
   args: {
     projectId: v.string(),
     title: v.string(),
     description: nullable(v.string()),
     status: v.optional(featureStatus),
+    isPublic: v.optional(v.boolean()),
   },
-  handler: async (ctx, { status, ...input }) => {
+  handler: async (ctx, { status, isPublic, ...input }) => {
     const now = Date.now();
     const record = {
       ...input,
       id: crypto.randomUUID(),
       status: status ?? "under_review",
+      isPublic: isPublic ?? false,
       createdAt: now,
       updatedAt: now,
     };
@@ -65,6 +202,7 @@ export const update = serverMutation({
     title: v.optional(v.string()),
     description: v.optional(nullable(v.string())),
     status: v.optional(featureStatus),
+    isPublic: v.optional(v.boolean()),
   },
   handler: async (ctx, { id, ...patch }) => {
     const row = await ctx.db
@@ -96,6 +234,11 @@ export const remove = serverMutation({
       .unique();
     if (!row) return;
     await moveRequests(ctx.db, id, null);
+    const votes = await ctx.db
+      .query("featureVotes")
+      .withIndex("by_feature", (q) => q.eq("featureId", id))
+      .collect();
+    for (const vote of votes) await ctx.db.delete(vote._id);
     await ctx.db.delete(row._id);
   },
 });
@@ -113,6 +256,21 @@ export const merge = serverMutation({
       .unique();
     if (!from || !into) return;
     await moveRequests(ctx.db, fromId, intoId);
+    const [fromVotes, intoVotes] = await Promise.all([
+      ctx.db
+        .query("featureVotes")
+        .withIndex("by_feature", (q) => q.eq("featureId", fromId))
+        .collect(),
+      ctx.db
+        .query("featureVotes")
+        .withIndex("by_feature", (q) => q.eq("featureId", intoId))
+        .collect(),
+    ]);
+    const voters = new Set(intoVotes.map((vote) => vote.voterHash));
+    for (const vote of fromVotes) {
+      if (voters.has(vote.voterHash)) await ctx.db.delete(vote._id);
+      else await ctx.db.patch(vote._id, { featureId: intoId });
+    }
     await ctx.db.delete(from._id);
     await ctx.db.patch(into._id, { updatedAt: Date.now() });
   },

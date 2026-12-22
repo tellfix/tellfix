@@ -1,4 +1,5 @@
 import { browserApi } from "./browser-api.ts";
+import { API_URL, BROWSER } from "./config.ts";
 import { ask, type PopupMessage } from "./messages.ts";
 import { createPopupController } from "./popup-controller.ts";
 import { showPopupError } from "./popup-view.ts";
@@ -31,7 +32,12 @@ void targetTab()
       tabId,
       send,
       openTab: (url) => ext.tabs.create({ url }),
+      requestPermission: (origin) => ext.permissions.request({ origins: [`${origin}/*`] }),
       close: () => window.close(),
+      // Safari gives no host access on install, not even to the Tellfix server.
+      ...(BROWSER === "safari" && {
+        requestAccess: () => ext.permissions.request({ origins: [`${new URL(API_URL).origin}/*`] }),
+      }),
     });
     void controller.refresh();
   })

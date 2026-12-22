@@ -111,6 +111,27 @@ afterEach(() => {
 });
 
 describe("TellfixWidget", () => {
+  it.each([undefined, "", "<Acme>"])("uses the server's widget footer %s", async (widgetBrand) => {
+    const branded: Transport = { ...transport, access: async () => ({ show: true, review: "none", widgetBrand }) };
+    await act(async () => {
+      root.render(
+        <TellfixProvider transport={branded}>
+          <HostControls />
+          <TellfixWidget trigger="manual" />
+        </TellfixProvider>,
+      );
+    });
+    act(() => hostClick("Report a problem"));
+    await uiReady();
+    expect(findButton("Screenshot")).toBeDefined();
+    const link = shadow()?.querySelector('a[href*="tellfix.app"]');
+    if (widgetBrand === undefined) expect(link?.textContent).toBe("Powered by Tellfix");
+    else {
+      expect(link).toBeNull();
+      expect(shadow()?.textContent?.includes("<Acme>")).toBe(widgetBrand !== "");
+    }
+  });
+
   it("says once that a report this browser sent was fixed, even with no launcher of its own", async () => {
     const dismiss = vi.fn();
     const fixedTransport: Transport = {
@@ -1634,6 +1655,121 @@ describe("TellfixWidget keyboard focus and Escape layering", () => {
     }
   });
 
+  it("re-edits markup from FeatureComposer preserving text and importance, with clean cancel and discard-changes prompt", async () => {
+    const origCreateUrl = URL.createObjectURL;
+    const origRevokeUrl = URL.revokeObjectURL;
+    const origGetContext = HTMLCanvasElement.prototype.getContext;
+    const origToBlob = HTMLCanvasElement.prototype.toBlob;
+    let urlCount = 0;
+    URL.createObjectURL = () => `blob:feat-shot-${++urlCount}`;
+    URL.revokeObjectURL = () => {};
+    HTMLCanvasElement.prototype.getContext = (() => ({
+      save: () => {},
+      restore: () => {},
+      fillRect: () => {},
+      drawImage: () => {},
+      beginPath: () => {},
+      moveTo: () => {},
+      lineTo: () => {},
+      stroke: () => {},
+      strokeRect: () => {},
+      fill: () => {},
+    })) as unknown as typeof HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.toBlob = function (cb) {
+      cb(new Blob(["png"], { type: "image/png" }));
+    };
+    const drawBox = (surface: Element, x1: number, y1: number, x2: number, y2: number) => {
+      const dispatch = (type: string, x: number, y: number) => {
+        const e = new MouseEvent(type, { bubbles: true, clientX: x, clientY: y });
+        Object.defineProperty(e, "pointerId", { value: 1 });
+        Object.defineProperty(e, "isPrimary", { value: true });
+        Object.defineProperty(e, "pointerType", { value: "mouse" });
+        surface.dispatchEvent(e);
+      };
+      act(() => {
+        dispatch("pointerdown", x1, y1);
+        dispatch("pointermove", x2, y2);
+        dispatch("pointerup", x2, y2);
+      });
+    };
+    try {
+      act(() => {
+        root.render(
+          <TellfixProvider
+            transport={transport}
+            loader={{
+              rasteriser: async () => ({
+                domToCanvas: (async (node: Node, opts?: { onCloneEachNode?: (c: Node) => void }) => {
+                  opts?.onCloneEachNode?.(node.cloneNode(false));
+                  return document.createElement("canvas");
+                }) as never,
+              }),
+              recorder: () => Promise.reject(new Error("unused")),
+            }}
+          >
+            <TellfixWidget />
+          </TellfixProvider>,
+        );
+      });
+      await uiReady();
+
+      act(() => findButton("Send feedback")?.click());
+      await uiReady();
+      act(() => findButton("Suggest a feature")?.click());
+
+      // Type feature idea and pick importance
+      const textarea = shadow()?.querySelector<HTMLTextAreaElement>("textarea");
+      expect(textarea).not.toBeNull();
+      act(() => typeInto(textarea!, "Add keyboard shortcut sheet"));
+      act(() => findButton("Important")?.click());
+      expect(findButton("Important")?.getAttribute("aria-pressed")).toBe("true");
+
+      // Attach a screenshot and draw one box
+      act(() => findButton("Add a screenshot")?.click());
+      await act(async () => {
+        await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 20)));
+      });
+      const surface1 = shadow()?.querySelector('[role="application"]');
+      if (!surface1) throw new Error("markup surface missing");
+      drawBox(surface1, 20, 20, 120, 80);
+      act(() => findButton("Next")?.click());
+
+      // FeatureComposer shows attached screenshot with Edit markup and preserves text + importance
+      expect(shadow()?.querySelector<HTMLTextAreaElement>("textarea")?.value).toBe("Add keyboard shortcut sheet");
+      expect(findButton("Important")?.getAttribute("aria-pressed")).toBe("true");
+      expect(findButton("Edit markup")).toBeTruthy();
+
+      // Re-open markup with no edits -> Cancel returns immediately without DiscardStrip and keeps screenshot
+      act(() => findButton("Edit markup")?.click());
+      expect(shadow()?.querySelectorAll('[role="application"] > svg rect')).toHaveLength(1);
+      act(() => findButton("Cancel")?.click());
+      expect(shadow()?.querySelector('[role="alertdialog"]')).toBeNull();
+      expect(findButton("Edit markup")).toBeTruthy();
+      expect(shadow()?.querySelector<HTMLTextAreaElement>("textarea")?.value).toBe("Add keyboard shortcut sheet");
+      expect(findButton("Important")?.getAttribute("aria-pressed")).toBe("true");
+
+      // Re-open markup, draw a second box, cancel -> asks "Discard your changes?", confirming restores 1 box
+      act(() => findButton("Edit markup")?.click());
+      const surface2 = shadow()?.querySelector('[role="application"]');
+      if (!surface2) throw new Error("markup surface missing");
+      drawBox(surface2, 160, 20, 240, 80);
+      expect(shadow()?.querySelectorAll('[role="application"] > svg rect')).toHaveLength(2);
+      act(() => findButton("Cancel")?.click());
+      expect(shadow()?.querySelector('[role="alertdialog"]')?.textContent).toContain("Discard your changes?");
+      act(() => findButton("Discard")?.click());
+
+      // Screenshot still attached and previous 1 mark preserved when re-opened again
+      expect(findButton("Edit markup")).toBeTruthy();
+      act(() => findButton("Edit markup")?.click());
+      expect(shadow()?.querySelectorAll('[role="application"] > svg rect')).toHaveLength(1);
+    } finally {
+      URL.createObjectURL = origCreateUrl;
+      URL.revokeObjectURL = origRevokeUrl;
+      HTMLCanvasElement.prototype.getContext = origGetContext;
+      HTMLCanvasElement.prototype.toBlob = origToBlob;
+    }
+  });
+
   it("shows the 60s cap, pauses/resumes the clock, and cancels recording cleanly", async () => {
     vi.useFakeTimers();
     try {
@@ -2266,6 +2402,105 @@ describe("TellfixWidget discard confirmation and local draft recovery", () => {
       expect(buttons()).toEqual(["Send feedback"]);
     } finally {
       if (original) Object.defineProperty(window, "sessionStorage", original);
+    }
+  });
+
+  it("hides retroactive replay by default and attaches buffered replay in one click when enabled", async () => {
+    vi.stubGlobal("CompressionStream", undefined);
+    const origCreate = URL.createObjectURL;
+    const origRevoke = URL.revokeObjectURL;
+    URL.createObjectURL = () => "blob:replay-thumb";
+    URL.revokeObjectURL = () => {};
+    try {
+      const reports: Report[] = [];
+      const capturingTransport: Transport = {
+        send: async (r) => {
+          reports.push(r);
+          return { id: "replay-1" };
+        },
+      };
+
+      // 1. Default (no replayBuffer): Chooser has no retroactive replay button.
+      act(() => {
+        root.render(
+          <TellfixProvider transport={capturingTransport}>
+            <TellfixWidget />
+          </TellfixProvider>,
+        );
+      });
+      await uiReady();
+      act(() => findButton("Send feedback")?.click());
+      await uiReady();
+      expect(findButton("Attach last")).toBeUndefined();
+      act(() => findButton("Close")?.click());
+
+      // 2. With replayBuffer enabled: hidden before first snapshot, shown once events arrive,
+      //    attaches replay + opens Composer with sessionReady, and uploads session on submit.
+      let emit: ((event: Record<string, unknown>, isCheckout?: boolean) => void) | undefined;
+      const stopObserver = vi.fn();
+      const loader = {
+        recorder: vi.fn(async () => ({
+          record: ((opts: { emit?: typeof emit }) => {
+            emit = opts.emit;
+            return stopObserver;
+          }) as unknown as Awaited<ReturnType<import("@tellfix/core").CaptureLoader["recorder"]>>["record"],
+        })),
+        rasteriser: vi.fn(async () => ({
+          domToCanvas: async () => {
+            const canvas = document.createElement("canvas");
+            canvas.width = 10;
+            canvas.height = 10;
+            canvas.toBlob = (cb) => cb(new Blob(["png"], { type: "image/png" }));
+            return canvas;
+          },
+        })),
+      };
+
+      act(() => {
+        root.render(
+          <TellfixProvider
+            transport={{ send: capturingTransport.send }}
+            replayBuffer={{ windowMs: 90_000 }}
+            loader={loader}
+          >
+            <TellfixWidget />
+          </TellfixProvider>,
+        );
+      });
+      await uiReady();
+      act(() => findButton("Send feedback")?.click());
+      await uiReady();
+
+      // Still hidden before any full snapshot is captured.
+      expect(findButton("Attach last 90s")).toBeUndefined();
+
+      // Emit initial full snapshot -> button appears reactively.
+      act(() => {
+        emit?.({ type: 4, timestamp: Date.now() - 1_000, data: { href: "https://app.test/" } }, false);
+        emit?.({ type: 2, timestamp: Date.now() - 900, data: { node: "snap" } }, false);
+      });
+      const replayBtn = findButton("Attach last 90s");
+      expect(replayBtn).toBeDefined();
+
+      await act(async () => {
+        replayBtn?.click();
+        await new Promise((r) => setTimeout(r, 30));
+      });
+
+      // Composer is open with sessionReady preview.
+      expect(shadow()?.textContent).toContain("Session recorded");
+
+      // Submit the report and verify session.json.gz payload was sent.
+      await act(async () => {
+        findButton("Send")?.click();
+        await new Promise((r) => setTimeout(r, 30));
+      });
+      expect(reports).toHaveLength(1);
+      expect(reports[0]?.session).toBeInstanceOf(Blob);
+      expect(stopObserver).not.toHaveBeenCalled();
+    } finally {
+      URL.createObjectURL = origCreate;
+      URL.revokeObjectURL = origRevoke;
     }
   });
 });

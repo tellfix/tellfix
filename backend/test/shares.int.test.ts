@@ -1,16 +1,19 @@
-import type { CreatedIssueShare, IssueShare, IssueShareState, SharedIssue } from "@tellfix/shared";
+import type { CreatedIssueShare, IssueShare, IssueShareState, SharedComment, SharedIssue } from "@tellfix/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { app } from "../src/app.ts";
 import { hashToken } from "../src/auth/tokens.ts";
 import { createApp } from "../src/create-app.ts";
+import { getEmailer } from "../src/email/index.ts";
 import { fromEnv } from "../src/from-env.ts";
+import { generateProjectKey } from "../src/lib/projectKey.ts";
 import { newShareToken } from "../src/lib/shares.ts";
-import { SHARED_RATE_LIMIT } from "../src/routes/shares.ts";
+import { GUEST_COMMENT_EMAIL_LIMITS } from "../src/lib/collaboration.ts";
+import { MAX_GUEST_COMMENTS, SHARED_RATE_LIMIT } from "../src/routes/shares.ts";
 import { getStorage } from "../src/storage/index.ts";
 import { getStore } from "../src/store/index.ts";
 import { requireModule } from "../src/store/modules.ts";
-import { authCookie, makeIssue, makeProject, makeUser, REPORT_METADATA, subscribeUser } from "./helpers.ts";
+import { authCookie, makeIssue, makeProject, makeUser, REPORT_METADATA, seedTrial, subscribeUser } from "./helpers.ts";
 
 const DAY = 24 * 60 * 60_000;
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
@@ -454,5 +457,495 @@ describe("guest report share links", () => {
     // Revoking immediately blocks the Markdown endpoint as well.
     await app.request(`/api/issues/${issueId}/share`, { method: "DELETE", headers: { cookie } });
     expect((await app.request(`/api/shared/${share.token}?format=markdown`)).status).toBe(404);
+  });
+
+  it("isolates public comments, enforces opt-in guest commenting, notifies team, and blocks a revoked link", async () => {
+    const { me, cookie, issueId, project } = await seedReport();
+    // Seed a public team comment alongside the existing internal comment from seedReport().
+    await requireModule(getStore(), "collaboration").createComment({
+      issueId,
+      authorId: me.id,
+      parentCommentId: null,
+      visibility: "public",
+      body: "Public team reply: can you share your browser version?",
+      mentionedUserIds: [],
+    });
+    // Set project teamAlertEmails fallback for guest comment notifications.
+    await getStore().projects.update(project.id, { teamAlertEmails: ["alerts@acme.test"] });
+
+    // Default share has allowGuestComments: false.
+    const share = await createShare(cookie, issueId);
+    expect(share.allowGuestComments).toBe(false);
+    const sharedBefore = (await (await app.request(`/api/shared/${share.token}`)).json()) as SharedIssue;
+    expect(sharedBefore.allowGuestComments).toBe(false);
+
+    // Guest comment endpoints return 403 with guest headers when disabled.
+    const disabledGet = await app.request(`/api/shared/${share.token}/comments`);
+    expect(disabledGet.status).toBe(403);
+    expect(disabledGet.headers.get("cache-control")).toBe("no-store");
+    expect(disabledGet.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+    const disabledPost = await app.request(`/api/shared/${share.token}/comments`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ guestName: "Pat", body: "Hello" }),
+    });
+    expect(disabledPost.status).toBe(403);
+
+    // Enable allowGuestComments via PATCH.
+    const enableRes = await app.request(`/api/issues/${issueId}/share`, {
+      method: "PATCH",
+      headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify({ allowGuestComments: true }),
+    });
+    expect(enableRes.status).toBe(200);
+    expect(((await enableRes.json()) as { share: IssueShare }).share.allowGuestComments).toBe(true);
+
+    // GET /api/shared/:token/comments returns ONLY public comments and never leaks internal notes or team emails.
+    const listRes = await app.request(`/api/shared/${share.token}/comments`);
+    expect(listRes.status).toBe(200);
+    expect(listRes.headers.get("cache-control")).toBe("no-store");
+    expect(listRes.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+    expect(listRes.headers.get("referrer-policy")).toBe("no-referrer");
+    const listRaw = await listRes.text();
+    expect(listRaw).not.toContain("churn list");
+    expect(listRaw).not.toContain(me.email);
+    const comments = JSON.parse(listRaw) as SharedComment[];
+    expect(comments).toHaveLength(1);
+    expect(comments[0]!.authorKind).toBe("team");
+    expect(comments[0]!.body).toBe("Public team reply: can you share your browser version?");
+
+    // Reject oversized guest body (>4000 chars).
+    const tooLong = await app.request(`/api/shared/${share.token}/comments`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ guestName: "Pat", body: "x".repeat(4001) }),
+    });
+    expect(tooLong.status).toBe(400);
+
+    // POST /api/shared/:token/comments creates a public guest comment and notifies project.teamAlertEmails.
+    const sendSpy = vi.spyOn(getEmailer(), "send").mockResolvedValue({ id: "msg_guest" });
+    try {
+      const postRes = await app.request(`/api/shared/${share.token}/comments`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          guestName: "Pat Guest",
+          guestEmail: "pat.guest@external.test",
+          body: "Safari 18 on macOS",
+        }),
+      });
+      expect(postRes.status).toBe(201);
+      expect(postRes.headers.get("cache-control")).toBe("no-store");
+      expect(postRes.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+      const postRaw = await postRes.text();
+      expect(postRaw).not.toContain("pat.guest@external.test");
+      const created = JSON.parse(postRaw) as SharedComment;
+      expect(created.authorKind).toBe("guest");
+      expect(created.authorName).toBe("Pat Guest");
+      expect(created.body).toBe("Safari 18 on macOS");
+
+      await vi.waitFor(() => expect(sendSpy).toHaveBeenCalledTimes(1), { timeout: 4000 });
+      expect(sendSpy.mock.calls[0]![0].to).toBe("alerts@acme.test");
+      expect(sendSpy.mock.calls[0]![0].text).toContain("Safari 18 on macOS");
+    } finally {
+      sendSpy.mockRestore();
+    }
+
+    // Revoking immediately returns 404 for both GET and POST comments.
+    await app.request(`/api/issues/${issueId}/share`, { method: "DELETE", headers: { cookie } });
+    expect((await app.request(`/api/shared/${share.token}/comments`)).status).toBe(404);
+    expect(
+      (
+        await app.request(`/api/shared/${share.token}/comments`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ guestName: "Pat", body: "After revoke" }),
+        })
+      ).status,
+    ).toBe(404);
+  });
+
+  it("rate-limits guest comment writes per IP", async () => {
+    const { cookie, issueId } = await seedReport();
+    const share = await createShare(cookie, issueId, { allowGuestComments: true });
+    const deps = fromEnv();
+    const behindCloudflare = createApp({ ...deps, options: { ...deps.options, proxyTrust: { mode: "cloudflare" } } });
+    const sendSpy = vi.spyOn(getEmailer(), "send").mockResolvedValue({ id: "msg_rl" });
+    try {
+      const ip = `203.0.113.${Math.floor(Math.random() * 200) + 10}`;
+      const headers = { "content-type": "application/json", "cf-connecting-ip": ip };
+      for (let i = 0; i < SHARED_RATE_LIMIT.commentWrite.max; i++) {
+        const res = await behindCloudflare.request(`/api/shared/${share.token}/comments`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ guestName: "Guest", body: `Comment ${i}` }),
+        });
+        expect(res.status).toBe(201);
+      }
+      const limited = await behindCloudflare.request(`/api/shared/${share.token}/comments`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ guestName: "Guest", body: "Too many" }),
+      });
+      expect(limited.status).toBe(429);
+      expect(Number(limited.headers.get("retry-after"))).toBeGreaterThan(0);
+    } finally {
+      sendSpy.mockRestore();
+    }
+  });
+
+  /** The app as Cloudflare fronts it, and a guest posting from any address. */
+  function guestFrom(token: string) {
+    const deps = fromEnv();
+    const fronted = createApp({ ...deps, options: { ...deps.options, proxyTrust: { mode: "cloudflare" } } });
+    return (ip: string, body: object = {}) =>
+      fronted.request(`/api/shared/${token}/comments`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "cf-connecting-ip": ip },
+        body: JSON.stringify({ guestName: "Guest", body: "Hello", ...body }),
+      });
+  }
+
+  /** `count` posts, each from its own IPv4 address: how many got each status. */
+  async function postFromMany(post: ReturnType<typeof guestFrom>, count: number, net: number) {
+    const statuses: Record<number, number> = {};
+    for (let i = 0; i < count; i++) {
+      const { status } = await post(`198.18.${net}.${i + 1}`);
+      statuses[status] = (statuses[status] ?? 0) + 1;
+    }
+    return statuses;
+  }
+
+  it("counts an IPv6 guest by /64, so changing address within it doesn't help", async () => {
+    const { cookie, issueId } = await seedReport();
+    const post = guestFrom((await createShare(cookie, issueId, { allowGuestComments: true })).token);
+    const { max } = SHARED_RATE_LIMIT.commentWrite;
+    for (let i = 0; i < max; i++) expect((await post(`2001:db8:7:7::${i + 1}`)).status).toBe(201);
+    expect((await post("2001:db8:7:7:ffff::1")).status).toBe(429);
+    expect((await post("2001:db8:7:8::1")).status).toBe(201);
+  });
+
+  it("caps guest comments per link by the minute and by the day, whatever address they come from", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-22T10:00:00Z") });
+    const { cookie, issueId } = await seedReport();
+    const post = guestFrom((await createShare(cookie, issueId, { allowGuestComments: true })).token);
+    const minute = SHARED_RATE_LIMIT.commentWriteToken.max;
+    const day = SHARED_RATE_LIMIT.commentWriteTokenDay.max;
+    expect(await postFromMany(post, minute + 1, 0)).toEqual({ 201: minute, 429: 1 });
+    let left = day - minute;
+    for (let net = 1; left > 0; net++) {
+      vi.setSystemTime(Date.now() + 61_000);
+      const count = Math.min(left, minute);
+      expect(await postFromMany(post, count, net)).toEqual({ 201: count });
+      left -= count;
+    }
+    vi.setSystemTime(Date.now() + 61_000);
+    const over = await post("198.18.99.1");
+    expect(over.status).toBe(429);
+    expect(Number(over.headers.get("retry-after"))).toBeGreaterThan(60 * 60);
+    vi.setSystemTime(Date.now() + DAY);
+    expect((await post("198.18.99.1")).status).toBe(201);
+  });
+
+  it("stops taking guest comments once the report has its fill, and not for the team's own", async () => {
+    const { me, cookie, issueId } = await seedReport();
+    const post = guestFrom((await createShare(cookie, issueId, { allowGuestComments: true })).token);
+    const collab = requireModule(getStore(), "collaboration");
+    const comment = { issueId, parentCommentId: null, visibility: "public" as const, body: "x", mentionedUserIds: [] };
+    await collab.createComment({ ...comment, authorId: me.id });
+    const guests = [];
+    for (let i = 0; i < MAX_GUEST_COMMENTS - 1; i++) {
+      guests.push(await collab.createComment({ ...comment, authorId: null, guestName: "Guest" }));
+    }
+    expect((await post("198.18.0.1")).status).toBe(201);
+    expect((await post("198.18.0.2")).status).toBe(403);
+    await collab.deleteComment(guests[0]!.id);
+    expect((await post("198.18.0.3")).status).toBe(201);
+  });
+
+  it("caps the emails guest comments send, per report and per project, and still keeps the comments", async () => {
+    const { cookie, issueId, project } = await seedReport();
+    const { perReport, perProject } = GUEST_COMMENT_EMAIL_LIMITS;
+    const alerts = Array.from({ length: 20 }, (_, i) => `alert${i}@acme.test`);
+    await getStore().projects.update(project.id, { teamAlertEmails: alerts });
+    const sendSpy = vi.spyOn(getEmailer(), "send").mockResolvedValue({ id: "msg" });
+    try {
+      const share = await createShare(cookie, issueId, { allowGuestComments: true });
+      const post = guestFrom(share.token);
+      for (let i = 0; i < perReport.max + 2; i++) expect((await post(`198.18.0.${i + 1}`)).status).toBe(201);
+      await vi.waitFor(() => expect(sendSpy).toHaveBeenCalledTimes(perReport.max * alerts.length));
+
+      const other = await makeIssue(project.id);
+      const second = guestFrom((await createShare(cookie, other.id, { allowGuestComments: true })).token);
+      for (let i = 0; i < perReport.max; i++) expect((await second(`198.18.1.${i + 1}`)).status).toBe(201);
+      await vi.waitFor(() => expect(sendSpy).toHaveBeenCalledTimes(perProject.max), { timeout: 4000 });
+      // Time for one too many to show up.
+      await new Promise((r) => setTimeout(r, 200));
+      expect(sendSpy).toHaveBeenCalledTimes(perProject.max);
+
+      const list = (await (await app.request(`/api/shared/${share.token}/comments`)).json()) as SharedComment[];
+      expect(list).toHaveLength(perReport.max + 2);
+    } finally {
+      sendSpy.mockRestore();
+    }
+  });
+
+  it("turns away an oversized guest body before reading it", async () => {
+    const { cookie, issueId } = await seedReport();
+    const post = guestFrom((await createShare(cookie, issueId, { allowGuestComments: true })).token);
+    const res = await post("198.18.0.1", { junk: "x".repeat(40_000) });
+    expect(res.status).toBe(413);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    // The longest comment allowed fits, even in a script of 3-byte characters.
+    expect((await post("198.18.0.1", { body: "\u0905".repeat(4000) })).status).toBe(201);
+  });
+
+  it("puts a guest's name on one line, with nothing that hides or reverses text", async () => {
+    const { cookie, issueId, project } = await seedReport();
+    await getStore().projects.update(project.id, { teamAlertEmails: ["alerts@acme.test"] });
+    const sendSpy = vi.spyOn(getEmailer(), "send").mockResolvedValue({ id: "msg" });
+    try {
+      const post = guestFrom((await createShare(cookie, issueId, { allowGuestComments: true })).token);
+      const res = await post("198.18.0.1", { guestName: "Dana\r\nBcc: x@y.test\u0000\u202E" });
+      expect(((await res.json()) as SharedComment).authorName).toBe("Dana Bcc: x@y.test");
+      await vi.waitFor(() => expect(sendSpy).toHaveBeenCalledTimes(1));
+      expect(sendSpy.mock.calls[0]![0].subject).toMatch(/^Dana Bcc: x@y\.test commented/);
+      expect((await post("198.18.0.1", { guestName: "\n\u0007 " })).status).toBe(400);
+    } finally {
+      sendSpy.mockRestore();
+    }
+  });
+
+  it("labels a teammate's comment as the team's once their Account is gone", async () => {
+    const { cookie, issueId } = await seedReport();
+    const share = await createShare(cookie, issueId, { allowGuestComments: true });
+    await requireModule(getStore(), "collaboration").createComment({
+      issueId,
+      authorId: null,
+      parentCommentId: null,
+      visibility: "public",
+      body: "From someone who left",
+      mentionedUserIds: [],
+    });
+    const [comment] = (await (await app.request(`/api/shared/${share.token}/comments`)).json()) as SharedComment[];
+    expect(comment).toMatchObject({ authorKind: "team", authorName: "Team" });
+  });
+
+  it("answers 404 on the comment routes of an expired link, and of a Team without a plan", async () => {
+    const both = async (token: string) => [
+      (await app.request(`/api/shared/${token}/comments`)).status,
+      (await guestFrom(token)("198.18.0.1")).status,
+    ];
+    const { cookie, issueId } = await seedReport();
+    const share = await createShare(cookie, issueId, { allowGuestComments: true });
+    expect(await both(share.token)).toEqual([200, 201]);
+    await requireModule(getStore(), "shares").updateForIssue(issueId, { expiresAt: new Date(Date.now() - 1000) });
+    expect(await both(share.token)).toEqual([404, 404]);
+
+    const owner = await makeUser(undefined, { subscribed: false });
+    const issue = await makeIssue((await makeProject(owner.id)).id);
+    const token = newShareToken();
+    await requireModule(getStore(), "shares").create(
+      {
+        issueId: issue.id,
+        tokenHash: await hashToken(token),
+        includeReporter: false,
+        allowGuestComments: true,
+        createdBy: owner.id,
+        expiresAt: null,
+      },
+      new Date(),
+    );
+    expect(await both(token)).toEqual([404, 404]);
+    await subscribeUser(owner.id);
+    expect(await both(token)).toEqual([200, 201]);
+  });
+
+  it("resolves guest file range requests in one store call and enforces live revocation, expiry, and billing", async () => {
+    const { cookie, issueId, project } = await seedReport();
+    const videoKey = `${project.id}/${issueId}/recording.webm`;
+    const videoBytes = new Uint8Array([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    await getStorage().put(videoKey, videoBytes, "video/webm");
+
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const start = new Date("2026-12-17T12:00:00Z");
+    vi.setSystemTime(start);
+
+    const share = await createShare(cookie, issueId, { expiresInDays: 7 });
+
+    const deps = fromEnv();
+    const baseStore = deps.store;
+    const baseShares = requireModule(baseStore, "shares");
+    const baseBilling = requireModule(baseStore, "billing");
+    const baseTeams = requireModule(baseStore, "teams");
+    const resolveSpy = vi.fn((tokenHash: string) => baseShares.resolveByTokenHash!(tokenHash));
+    const findSpy = vi.fn((tokenHash: string) => baseShares.findByTokenHash(tokenHash));
+    const issueGetSpy = vi.fn((id: string) => baseStore.issues.get(id));
+    const projectGetSpy = vi.fn((id: string) => baseStore.projects.get(id));
+    const ownersSpy = vi.fn((teamIds: readonly string[]) => baseTeams.ownersForTeams(teamIds));
+    const subsSpy = vi.fn((userIds: readonly string[]) => baseBilling.subscriptionsForUsers(userIds));
+    const trialsSpy = vi.fn((emails: readonly string[]) => baseBilling.trialsForEmails(emails));
+
+    const instrumentedStore = new Proxy(baseStore, {
+      get(target, prop, receiver) {
+        if (prop === "issues")
+          return new Proxy(target.issues, { get: (t, p, r) => (p === "get" ? issueGetSpy : Reflect.get(t, p, r)) });
+        if (prop === "projects")
+          return new Proxy(target.projects, { get: (t, p, r) => (p === "get" ? projectGetSpy : Reflect.get(t, p, r)) });
+        if (prop === "teams")
+          return new Proxy(baseTeams, {
+            get: (t, p, r) => (p === "ownersForTeams" ? ownersSpy : Reflect.get(t, p, r)),
+          });
+        if (prop === "billing") {
+          return new Proxy(baseBilling, {
+            get: (t, p, r) => {
+              if (p === "subscriptionsForUsers") return subsSpy;
+              if (p === "trialsForEmails") return trialsSpy;
+              return Reflect.get(t, p, r);
+            },
+          });
+        }
+        if (prop === "shares") {
+          return new Proxy(baseShares, {
+            get: (t, p, r) => {
+              if (p === "findByTokenHash") return findSpy;
+              if (p === "resolveByTokenHash") return resolveSpy;
+              return Reflect.get(t, p, r);
+            },
+          });
+        }
+        return Reflect.get(target, prop, receiver);
+      },
+    });
+    const instrumented = createApp({ ...deps, store: instrumentedStore });
+
+    const firstRange = await instrumented.request(`/api/shared/${share.token}/files/video`, {
+      headers: { range: "bytes=0-3" },
+    });
+    expect(firstRange.status).toBe(206);
+    expect(firstRange.headers.get("content-range")).toBe("bytes 0-3/10");
+    expect(firstRange.headers.get("cache-control")).toBe("no-store");
+    expect(firstRange.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+    expect(firstRange.headers.get("referrer-policy")).toBe("no-referrer");
+    expect(new Uint8Array(await firstRange.arrayBuffer())).toEqual(new Uint8Array([0, 1, 2, 3]));
+
+    const secondRange = await instrumented.request(`/api/shared/${share.token}/files/video`, {
+      headers: { range: "bytes=4-9" },
+    });
+    expect(secondRange.status).toBe(206);
+    expect(new Uint8Array(await secondRange.arrayBuffer())).toEqual(new Uint8Array([4, 5, 6, 7, 8, 9]));
+
+    const invalidRange = await instrumented.request(`/api/shared/${share.token}/files/video`, {
+      headers: { range: "bytes=50-60" },
+    });
+    expect(invalidRange.status).toBe(416);
+
+    const full = await instrumented.request(`/api/shared/${share.token}/files/video`);
+    expect(full.status).toBe(200);
+    expect(new Uint8Array(await full.arrayBuffer())).toEqual(videoBytes);
+
+    // Every request resolved the share, issue, project, and team billing in one call.
+    expect(resolveSpy).toHaveBeenCalledTimes(4);
+    expect(findSpy).not.toHaveBeenCalled();
+    expect(issueGetSpy).not.toHaveBeenCalled();
+    expect(projectGetSpy).not.toHaveBeenCalled();
+    expect(ownersSpy).not.toHaveBeenCalled();
+    expect(subsSpy).not.toHaveBeenCalled();
+    expect(trialsSpy).not.toHaveBeenCalled();
+
+    // Expiry stops range requests immediately.
+    vi.setSystemTime(new Date(start.getTime() + 7 * DAY + 1000));
+    expect(
+      (await instrumented.request(`/api/shared/${share.token}/files/video`, { headers: { range: "bytes=0-3" } }))
+        .status,
+    ).toBe(404);
+    vi.setSystemTime(start);
+
+    // Replacement and revocation stop range requests immediately.
+    const replaced = await createShare(cookie, issueId, { expiresInDays: 7 });
+    expect(
+      (await instrumented.request(`/api/shared/${share.token}/files/video`, { headers: { range: "bytes=0-3" } }))
+        .status,
+    ).toBe(404);
+    expect(
+      (await instrumented.request(`/api/shared/${replaced.token}/files/video`, { headers: { range: "bytes=0-3" } }))
+        .status,
+    ).toBe(206);
+
+    await app.request(`/api/issues/${issueId}/share`, { method: "DELETE", headers: { cookie } });
+    expect(
+      (await instrumented.request(`/api/shared/${replaced.token}/files/video`, { headers: { range: "bytes=0-3" } }))
+        .status,
+    ).toBe(404);
+  });
+
+  it("matches case-insensitive trials and multi-owner billing in consolidated share lookup", async () => {
+    const lapsedOwner = await makeUser(`Lapsed-${crypto.randomUUID()}@Example.COM`, { subscribed: false });
+    const trialOwner = await makeUser(`Trial-${crypto.randomUUID()}@Example.COM`, { subscribed: false });
+    const store = getStore();
+    const team = await store.teams!.create({ name: "Multi Owner", ownerId: lapsedOwner.id });
+    const invite = await store.teams!.createInvite({
+      teamId: team.id,
+      email: trialOwner.email.toLowerCase(),
+      role: "admin",
+      invitedBy: lapsedOwner.id,
+      expiresAt: new Date(Date.now() + DAY),
+    });
+    expect(await store.teams!.acceptInvite(invite.id, trialOwner.id, new Date())).toEqual({
+      status: "accepted",
+      teamId: team.id,
+    });
+    expect(await store.teams!.setRole(team.id, trialOwner.id, "owner", lapsedOwner.id)).toBe("done");
+
+    const project = await store.projects.create({
+      teamId: team.id,
+      name: "Multi Owner Project",
+      key: generateProjectKey(),
+      allowedOrigins: [],
+    });
+    const issue = await makeIssue(project.id);
+    const token = newShareToken();
+    await requireModule(store, "shares").create(
+      {
+        issueId: issue.id,
+        tokenHash: await hashToken(token),
+        includeReporter: false,
+        createdBy: lapsedOwner.id,
+        expiresAt: null,
+      },
+      new Date(),
+    );
+
+    // Neither owner has a plan or trial yet.
+    expect((await app.request(`/api/shared/${token}`)).status).toBe(404);
+
+    // A live trial on the second owner (with mixed-case email) grants access.
+    await seedTrial(trialOwner, { startedAt: new Date(Date.now() - DAY), endsAt: new Date(Date.now() + DAY) });
+    expect((await app.request(`/api/shared/${token}`)).status).toBe(200);
+  });
+
+  it("falls back to sequential lookup when a custom store omits resolveByTokenHash", async () => {
+    const { cookie, issueId } = await seedReport();
+    const share = await createShare(cookie, issueId);
+
+    const deps = fromEnv();
+    const baseShares = requireModule(deps.store, "shares");
+    const legacyShares = {
+      create: baseShares.create.bind(baseShares),
+      getForIssue: baseShares.getForIssue.bind(baseShares),
+      findByTokenHash: baseShares.findByTokenHash.bind(baseShares),
+      updateForIssue: baseShares.updateForIssue.bind(baseShares),
+      revokeForIssue: baseShares.revokeForIssue.bind(baseShares),
+    };
+    const legacyStore = new Proxy(deps.store, {
+      get: (target, prop, receiver) => (prop === "shares" ? legacyShares : Reflect.get(target, prop, receiver)),
+    });
+    const legacyApp = createApp({ ...deps, store: legacyStore });
+
+    expect((await legacyApp.request(`/api/shared/${share.token}`)).status).toBe(200);
+    expect((await legacyApp.request(`/api/shared/${share.token}/files/screenshot`)).status).toBe(200);
+
+    await app.request(`/api/issues/${issueId}/share`, { method: "DELETE", headers: { cookie } });
+    expect((await legacyApp.request(`/api/shared/${share.token}/files/screenshot`)).status).toBe(404);
   });
 });
