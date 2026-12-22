@@ -374,11 +374,18 @@ describe("Send while a voice note records", () => {
     act(() => button("Record a voice note")?.click());
     mic.grant();
     await settle();
-    expect(button("Send")?.disabled).toBe(true);
+    const sendBtn = button("Send")!;
+    expect(sendBtn.disabled).toBe(false);
+    act(() => sendBtn.click());
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(container.textContent).toContain("Stop recording before sending.");
+    expect(sendBtn.getAttribute("aria-describedby")).toBeTruthy();
+    expect(button("Stop recording")).toBeDefined();
 
     await act(async () => button("Stop recording")?.click());
     await settle();
-    expect(button("Send")?.disabled).toBe(false);
+    expect(container.textContent).not.toContain("Stop recording before sending.");
+    expect(sendBtn.getAttribute("aria-describedby")).toBeNull();
     act(() => button("Send")?.click());
     expect(onSubmit).toHaveBeenCalledWith("", expect.any(Blob));
   });
@@ -397,14 +404,20 @@ describe("Send while a voice note records", () => {
       ),
     );
     act(() => typeInto(container.querySelector("textarea")!, "Dark mode"));
-    expect(button("Send idea")?.disabled).toBe(false);
+    const sendBtn = button("Send idea")!;
+    expect(sendBtn.disabled).toBe(false);
     act(() => button("Record a voice note")?.click());
     mic.grant();
     await settle();
-    expect(button("Send idea")?.disabled).toBe(true);
+    expect(sendBtn.disabled).toBe(false);
+    act(() => sendBtn.click());
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(container.textContent).toContain("Stop recording before sending.");
+    expect(sendBtn.getAttribute("aria-describedby")).toBeTruthy();
 
     await act(async () => button("Stop recording")?.click());
     await settle();
+    expect(container.textContent).not.toContain("Stop recording before sending.");
     act(() => button("Send idea")?.click());
     expect(onSubmit).toHaveBeenCalledWith("Dark mode", expect.any(Blob), undefined);
   });

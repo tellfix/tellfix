@@ -1,31 +1,40 @@
-import { useId, useState } from "react";
+import { useId, useState, type Ref } from "react";
 import { isValidEmail, MAX_NAME_LENGTH } from "../lib/email.ts";
 
 export interface EmailFieldProps {
   mode: "optional" | "required";
   value: string;
   onChange: (value: string) => void;
+  /** Reveal validation errors immediately after a parent submit attempt. */
+  showError?: boolean;
+  /** Optional id for the inline error message so a parent submit button can reference it. */
+  errorId?: string;
+  /** Forwarded ref to the underlying email input so parents can focus it on submit error. */
+  ref?: Ref<HTMLInputElement>;
 }
 
 /** Compact email input shown inside widget composers when the project
  *  collects reporter email addresses from unauthenticated visitors. */
-export function EmailField({ mode, value, onChange }: EmailFieldProps) {
+export function EmailField({ mode, value, onChange, showError = false, errorId, ref }: EmailFieldProps) {
   const id = useId();
-  const errorId = useId();
+  const generatedErrorId = useId();
+  const resolvedErrorId = errorId ?? generatedErrorId;
   const [touched, setTouched] = useState(false);
 
   const trimmed = value.trim();
   const invalid =
-    touched && (mode === "required" ? !isValidEmail(trimmed) : trimmed.length > 0 && !isValidEmail(trimmed));
+    (touched || showError) &&
+    (mode === "required" ? !isValidEmail(trimmed) : trimmed.length > 0 && !isValidEmail(trimmed));
   const errorMessage =
     mode === "required" && trimmed.length === 0 ? "Email is required" : "Enter a valid email address";
 
   return (
     <div className="mt-3">
       <label htmlFor={id} className="mb-1 block text-xs text-muted">
-        {mode === "required" ? "Your email" : "Your email (optional)"}
+        {mode === "required" ? "Your email (required)" : "Your email (optional)"}
       </label>
       <input
+        ref={ref}
         id={id}
         type="email"
         inputMode="email"
@@ -34,7 +43,7 @@ export function EmailField({ mode, value, onChange }: EmailFieldProps) {
         maxLength={254}
         required={mode === "required"}
         aria-invalid={invalid || undefined}
-        aria-describedby={invalid ? errorId : undefined}
+        aria-describedby={invalid ? resolvedErrorId : undefined}
         onChange={(e) => onChange(e.target.value)}
         onBlur={() => setTouched(true)}
         placeholder="you@company.com"
@@ -43,7 +52,7 @@ export function EmailField({ mode, value, onChange }: EmailFieldProps) {
         }`}
       />
       {invalid && (
-        <p id={errorId} role="alert" className="mt-1 text-xs text-error">
+        <p id={resolvedErrorId} role="alert" aria-live="assertive" className="mt-1 text-xs text-error">
           {errorMessage}
         </p>
       )}

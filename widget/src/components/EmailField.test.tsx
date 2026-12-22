@@ -101,18 +101,30 @@ describe("Composer email and name capture", () => {
     const emailInput = host.querySelector<HTMLInputElement>('input[type="email"]')!;
     const sendBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.includes("Send"))!;
     expect(emailInput).not.toBeNull();
-    expect(sendBtn.disabled).toBe(true);
+    expect(host.textContent).toContain("Your email (required)");
+    expect(sendBtn.disabled).toBe(false);
 
+    // Submitting with blank required email reveals error without blur and focuses the email input.
+    act(() => sendBtn.click());
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(host.textContent).toContain("Email is required");
+    expect(document.activeElement).toBe(emailInput);
+    const errorId = sendBtn.getAttribute("aria-describedby");
+    expect(errorId).toBeTruthy();
+    expect(document.getElementById(errorId!)?.textContent).toBe("Email is required");
+
+    // Typing an invalid email and pressing Ctrl+Enter without blurring reveals syntax error and focuses input.
     setInputValue(emailInput, "invalid-email");
     act(() => {
-      emailInput.focus();
-      emailInput.blur();
+      emailInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true }));
     });
-    expect(sendBtn.disabled).toBe(true);
+    expect(onSubmit).not.toHaveBeenCalled();
     expect(host.textContent).toContain("Enter a valid email address");
+    expect(document.activeElement).toBe(emailInput);
 
     setInputValue(emailInput, "alex@company.com");
     expect(sendBtn.disabled).toBe(false);
+    expect(host.textContent).not.toContain("Enter a valid email address");
     act(() => sendBtn.click());
     expect(onSubmit).toHaveBeenCalledWith("", null, "alex@company.com");
   });
@@ -126,6 +138,7 @@ describe("Composer email and name capture", () => {
     const nameInput = host.querySelector<HTMLInputElement>('input[autocomplete="name"]')!;
     const sendBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.includes("Send"))!;
     expect(nameInput).not.toBeNull();
+    expect(host.textContent).toContain("Your email (optional)");
 
     setInputValue(emailInput, "alex@company.com");
     setInputValue(nameInput, "  Alex Rivera ");
@@ -133,7 +146,7 @@ describe("Composer email and name capture", () => {
     expect(onSubmit).toHaveBeenCalledWith("", null, "alex@company.com", "Alex Rivera");
   });
 
-  it("allows empty email when optional, but blocks invalid non-empty email", () => {
+  it("allows empty email when optional, but blocks invalid non-empty email on submit without blur", () => {
     const onSubmit = vi.fn();
     const host = mount(
       <Composer position="bottom-right" onCancel={() => {}} onSubmit={onSubmit} emailMode="optional" />,
@@ -143,15 +156,44 @@ describe("Composer email and name capture", () => {
     expect(sendBtn.disabled).toBe(false);
 
     setInputValue(emailInput, "not-valid");
-    expect(sendBtn.disabled).toBe(true);
+    expect(sendBtn.disabled).toBe(false);
+    act(() => sendBtn.click());
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(host.textContent).toContain("Enter a valid email address");
+    expect(document.activeElement).toBe(emailInput);
+    expect(emailInput.value).toBe("not-valid");
 
     setInputValue(emailInput, "");
     expect(sendBtn.disabled).toBe(false);
+    expect(host.textContent).not.toContain("Enter a valid email address");
     act(() => sendBtn.click());
     expect(onSubmit).toHaveBeenCalledWith("", null);
   });
 
-  it("enforces required email and passes optional name in FeatureComposer", () => {
+  it("expands textarea when captureFailed is true and validates empty bug reports on submit", () => {
+    const onSubmit = vi.fn();
+    const host = mount(<Composer position="bottom-right" onCancel={() => {}} onSubmit={onSubmit} captureFailed />);
+    const textarea = host.querySelector("textarea");
+    const sendBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.includes("Send"))!;
+    expect(textarea).not.toBeNull();
+    expect(host.textContent).not.toContain("Prefer to type?");
+    expect(sendBtn.disabled).toBe(false);
+
+    act(() => sendBtn.click());
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(host.textContent).toContain("Add a note or voice clip before sending.");
+    expect(document.activeElement).toBe(textarea);
+    const errorId = sendBtn.getAttribute("aria-describedby");
+    expect(errorId).toBeTruthy();
+    expect(document.getElementById(errorId!)?.getAttribute("role")).toBe("alert");
+
+    setInputValue(textarea!, "Checkout crashes");
+    expect(host.textContent).not.toContain("Add a note or voice clip before sending.");
+    act(() => sendBtn.click());
+    expect(onSubmit).toHaveBeenCalledWith("Checkout crashes", null);
+  });
+
+  it("enforces required email and passes optional name in FeatureComposer without clearing draft", () => {
     const onSubmit = vi.fn();
     const host = mount(
       <FeatureComposer
@@ -168,14 +210,35 @@ describe("Composer email and name capture", () => {
     const emailInput = host.querySelector<HTMLInputElement>('input[type="email"]')!;
     const nameInput = host.querySelector<HTMLInputElement>('input[autocomplete="name"]')!;
     const sendBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.includes("Send idea"))!;
+    const blockingBtn = Array.from(host.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Blocking me"),
+    )!;
 
     setInputValue(textarea, "Dark mode toggle");
-    expect(sendBtn.disabled).toBe(true);
+    act(() => blockingBtn.click());
+    expect(sendBtn.disabled).toBe(false);
+
+    // Clicking Send idea without required email reveals error, focuses email, and preserves draft.
+    act(() => sendBtn.click());
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(host.textContent).toContain("Email is required");
+    expect(document.activeElement).toBe(emailInput);
+    expect(textarea.value).toBe("Dark mode toggle");
+    expect(blockingBtn.getAttribute("aria-pressed")).toBe("true");
+
+    // Typing an invalid email and pressing Cmd+Enter without blurring keeps focus in email field.
+    setInputValue(emailInput, "user@bad");
+    act(() => {
+      emailInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true }));
+    });
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(host.textContent).toContain("Enter a valid email address");
+    expect(document.activeElement).toBe(emailInput);
 
     setInputValue(emailInput, "user@acme.io");
     setInputValue(nameInput, "Jordan");
     expect(sendBtn.disabled).toBe(false);
     act(() => sendBtn.click());
-    expect(onSubmit).toHaveBeenCalledWith("Dark mode toggle", null, undefined, "user@acme.io", "Jordan");
+    expect(onSubmit).toHaveBeenCalledWith("Dark mode toggle", null, "critical", "user@acme.io", "Jordan");
   });
 });

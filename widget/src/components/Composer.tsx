@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { EmailCaptureMode } from "@tellfix/shared";
 import { CompactActionButton } from "./Buttons.tsx";
 import { ImageOff, Pencil, Play, Send } from "./icons.tsx";
@@ -11,6 +11,7 @@ import { VoiceNote, type VoiceNoteErrorKind, type VoiceNotePhase } from "./Voice
 import { loadStoredDraft, saveStoredDraft } from "../lib/draft-storage.ts";
 import { isEmailReady } from "../lib/email.ts";
 import { panelClass, type Position } from "../lib/position.ts";
+import { getSubmitBlocker, VOICE_BUSY_ERROR } from "../lib/submit-validation.ts";
 
 /** The bug report's last step: the capture, and what the user says about it. */
 export interface ComposerProps {
@@ -104,6 +105,13 @@ export function Composer({
   // when there isn't one attached already, or plays back the one there is.
   const voiceDone = !!voiceCaptured;
   const [typing, setTyping] = useState(voiceDone || initialText.length > 0);
+  const showTyping = typing || !!captureFailed;
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const emailRef = useRef<HTMLInputElement>(null);
+  const submitErrorId = useId();
+  const emailErrorId = useId();
+  const [blockedOn, setBlockedOn] = useState<"voice" | "content" | null>(null);
+  const [emailSubmitted, setEmailSubmitted] = useState(false);
   // Whether the textarea takes focus when it opens. Not when it opens beside
   // a voice error the mic is worth retrying (focus stays on the mic), nor
   // while the form is put away (focus belongs to the host page then).
@@ -170,13 +178,36 @@ export function Composer({
     if (showConfirm) keepEditing();
     if (draftScope !== undefined) saveStoredDraft(draftScope, { kind: "bug", text: next });
   };
-  const canSend =
-    !voiceBusy &&
-    (!captureFailed || !!text.trim() || !!audio || voiceDone || !!sessionReady) &&
-    isEmailReady(emailMode, email);
+  const hasContent = !captureFailed || !!text.trim() || !!audio || voiceDone || !!sessionReady;
+  const submitAlert =
+    blockedOn === "voice" && voiceBusy
+      ? VOICE_BUSY_ERROR
+      : blockedOn === "content" && !hasContent
+        ? "Add a note or voice clip before sending."
+        : null;
+  const emailAlertActive = emailMode !== "off" && emailSubmitted && !isEmailReady(emailMode, email);
+  const submitDescribedBy = submitAlert ? submitErrorId : emailAlertActive ? emailErrorId : undefined;
 
   const submit = () => {
-    if (!canSend) return;
+    const blocker = getSubmitBlocker({ voiceBusy, hasContent, emailMode, email });
+    if (blocker === "voice") {
+      setBlockedOn("voice");
+      return;
+    }
+    if (blocker === "content") {
+      setBlockedOn("content");
+      openTyping(true);
+      textareaRef.current?.focus();
+      return;
+    }
+    if (blocker === "email") {
+      setBlockedOn(null);
+      setEmailSubmitted(true);
+      emailRef.current?.focus();
+      return;
+    }
+    setBlockedOn(null);
+    setEmailSubmitted(false);
     if (showConfirm) keepEditing();
     dropMicRequest();
     const trimmedEmail = emailMode !== "off" ? email.trim() || undefined : undefined;
@@ -259,13 +290,14 @@ export function Composer({
             onChange={setAudio}
             onPhaseChange={setVoicePhase}
             onError={onVoiceError}
-            autoFocus={!typing || !focusTyping}
+            autoFocus={!showTyping || !focusTyping}
             active={active}
           />
         )}
-        {typing && (
+        {showTyping && (
           <div>
             <textarea
+              ref={textareaRef}
               value={text}
               maxLength={10000}
               autoFocus={focusTyping}
@@ -279,19 +311,35 @@ export function Composer({
         )}
       </div>
 
-      {!typing && (
+      {!showTyping && (
         <CompactActionButton onClick={() => openTyping(true)} className="mt-2 text-default hover:text-emphasis">
           <Pencil className="h-3 w-3" /> Prefer to type?
         </CompactActionButton>
       )}
 
-      {emailMode !== "off" && <EmailField mode={emailMode} value={email} onChange={setEmail} />}
+      {emailMode !== "off" && (
+        <EmailField
+          ref={emailRef}
+          mode={emailMode}
+          value={email}
+          onChange={setEmail}
+          showError={emailSubmitted}
+          errorId={emailErrorId}
+        />
+      )}
       {showName && <NameField value={name} onChange={setName} />}
 
+      {submitAlert && (
+        <p id={submitErrorId} role="alert" aria-live="assertive" className="mt-2 text-xs text-error">
+          {submitAlert}
+        </p>
+      )}
+
       <button
+        type="button"
         onClick={submit}
-        disabled={!canSend}
-        className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-brand py-2 text-sm font-bold text-on-brand shadow-button focus-ring hover:bg-brand-hover disabled:opacity-40"
+        aria-describedby={submitDescribedBy}
+        className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-brand py-2 text-sm font-bold text-on-brand shadow-button focus-ring hover:bg-brand-hover"
       >
         <Send className="h-4 w-4" /> Send
       </button>

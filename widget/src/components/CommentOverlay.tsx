@@ -4,6 +4,7 @@ import type { EmailCaptureMode } from "@tellfix/shared";
 import { isTellfixEvent } from "../lib/shadow-host.ts";
 import { boxOf, placePopover, useViewportTick, type Rect } from "../lib/anchor.ts";
 import { isEmailReady } from "../lib/email.ts";
+import { getSubmitBlocker, VOICE_BUSY_ERROR } from "../lib/submit-validation.ts";
 import { EnsureDismissLayerProvider } from "../lib/dismiss-stack.tsx";
 import { deepActiveElement } from "../lib/modal-focus.ts";
 import { FormHiddenContext, useDismissLayer } from "../lib/use-dismiss-layer.ts";
@@ -362,7 +363,12 @@ function Popover({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const emailRef = useRef<HTMLInputElement>(null);
   const wasConfirmingRef = useRef(false);
+  const submitErrorId = useId();
+  const emailErrorId = useId();
+  const [blockedOn, setBlockedOn] = useState<"voice" | "content" | null>(null);
+  const [emailSubmitted, setEmailSubmitted] = useState(false);
   // Measured once, before it paints: it opens afresh for every pick, and its
   // size doesn't change while it is open.
   const [size, setSize] = useState({ width: 320, height: 240 });
@@ -387,12 +393,37 @@ function Popover({
   useEffect(() => {
     onVoiceBusyChange(voiceBusy);
   }, [voiceBusy, onVoiceBusyChange]);
-  const ready = (!!text.trim() || !!audio) && !voiceBusy && isEmailReady(emailMode, email);
+  const hasContent = !!text.trim() || !!audio;
+  const submitAlert =
+    blockedOn === "voice" && voiceBusy
+      ? VOICE_BUSY_ERROR
+      : blockedOn === "content" && !hasContent
+        ? "Add a comment or record a voice note."
+        : null;
+  const emailAlertActive = emailMode !== "off" && emailSubmitted && !isEmailReady(emailMode, email);
+  const submitDescribedBy = submitAlert ? submitErrorId : emailAlertActive ? emailErrorId : undefined;
   const dropMicRequest = () => {
     if (voice === "requesting") setVoiceKey((k) => k + 1);
   };
   const submit = () => {
-    if (!ready) return;
+    const blocker = getSubmitBlocker({ voiceBusy, hasContent, emailMode, email });
+    if (blocker === "voice") {
+      setBlockedOn("voice");
+      return;
+    }
+    if (blocker === "content") {
+      setBlockedOn("content");
+      textareaRef.current?.focus();
+      return;
+    }
+    if (blocker === "email") {
+      setBlockedOn(null);
+      setEmailSubmitted(true);
+      emailRef.current?.focus();
+      return;
+    }
+    setBlockedOn(null);
+    setEmailSubmitted(false);
     if (confirmDropVoice) onKeepVoice();
     dropMicRequest();
     onSubmit();
@@ -431,7 +462,7 @@ function Popover({
         className="fixed z-[2147483647] w-80 max-w-[calc(100%-1rem)] rounded-2xl bg-elevated p-4 shadow-3xl"
         style={{ left, top }}
         onKeyDown={(e) => {
-          if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+          if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
             e.preventDefault();
             submit();
           }
@@ -482,14 +513,29 @@ function Popover({
           <VoiceNote key={voiceKey} onChange={onAudio} onPhaseChange={setVoice} prompt="Or say it" />
         </div>
 
-        {emailMode !== "off" && <EmailField mode={emailMode} value={email} onChange={onEmail} />}
+        {emailMode !== "off" && (
+          <EmailField
+            ref={emailRef}
+            mode={emailMode}
+            value={email}
+            onChange={onEmail}
+            showError={emailSubmitted}
+            errorId={emailErrorId}
+          />
+        )}
         {showName && <NameField value={name} onChange={onName} />}
+
+        {submitAlert && (
+          <p id={submitErrorId} role="alert" aria-live="assertive" className="mt-2 text-xs text-error">
+            {submitAlert}
+          </p>
+        )}
 
         <button
           type="button"
           onClick={submit}
-          disabled={!ready}
-          className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-brand py-2 text-sm font-bold text-on-brand shadow-button focus-ring hover:bg-brand-hover disabled:opacity-40"
+          aria-describedby={submitDescribedBy}
+          className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-brand py-2 text-sm font-bold text-on-brand shadow-button focus-ring hover:bg-brand-hover"
         >
           <Send className="h-4 w-4" /> Send comment
         </button>
