@@ -368,6 +368,32 @@ describe("SharedReport", () => {
     }
   });
 
+  it("treats an answer without a report as one that didn't load", async () => {
+    for (const body of [null, {}]) {
+      getSharedIssueMock.mockResolvedValueOnce(body as unknown as SharedIssue);
+      const host = renderAt(`/share/tfs_odd_${String(body)}`);
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(host.textContent).toContain("Couldn't load this shared report.");
+    }
+  });
+
+  it("keeps focus on the page when the retry button goes away", async () => {
+    getSharedIssueMock.mockRejectedValue(new TypeError("Failed to fetch"));
+    const host = renderAt("/share/tfs_focus");
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const retry = [...host.querySelectorAll("button")].find((btn) => btn.textContent?.includes("Try again"))!;
+    retry.focus();
+    await act(async () => {
+      retry.click();
+      await Promise.resolve();
+    });
+    expect(document.activeElement?.id).toBe("main-content");
+  });
+
   it("shows short multiline notes in the Note figure with preserved line breaks", async () => {
     const multilineNote = "Applied promo code SAVE20 on checkout.\nPay button stayed unresponsive for 15 seconds.";
     getSharedIssueMock.mockResolvedValue({

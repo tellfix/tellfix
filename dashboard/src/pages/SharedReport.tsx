@@ -142,7 +142,7 @@ function GuestCommentsSection({ token }: { token: string }) {
     return roots.map((root) => ({ root, replies: repliesByParent.get(root.id) ?? [] }));
   }, [comments]);
 
-  async function handleSubmit(e: React.FormEvent) {
+  async function handleSubmit(e: React.SubmitEvent) {
     e.preventDefault();
     const trimmedName = guestName.trim();
     const trimmedBody = body.trim();
@@ -322,11 +322,13 @@ export function SharedReport() {
     api
       .getSharedIssue(token)
       .then((loaded) => {
+        // Something between here and Tellfix can answer 200 with no report in it.
+        if (!loaded?.metadata) throw new Error("No report in the answer");
         if (!cancelled) setResult({ token, attempt, status: "ready", issue: loaded });
       })
       .catch((err: unknown) => {
         if (cancelled) return;
-        if (err instanceof ApiError && err.status === 404) {
+        if (err instanceof ApiError && (err.status === 404 || err.status === 410)) {
           setResult({ token, attempt, status: "unavailable" });
           return;
         }
@@ -340,6 +342,12 @@ export function SharedReport() {
       cancelled = true;
     };
   }, [token, attempt]);
+
+  /** The button goes away with the error: focus moves to the page, not nowhere. */
+  const retry = () => {
+    document.querySelector<HTMLElement>("#main-content")?.focus();
+    setAttempt((n) => n + 1);
+  };
 
   if (unavailable) {
     return (
@@ -362,7 +370,7 @@ export function SharedReport() {
         <GuestHead />
         <div className="mx-auto max-w-lg rounded-xl bg-elevated p-6">
           <GuestBrand />
-          <LoadError variant="section" message={loadError} onRetry={() => setAttempt((n) => n + 1)} />
+          <LoadError variant="section" message={loadError} onRetry={retry} />
         </div>
       </main>
     );
