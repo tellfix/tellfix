@@ -1,3 +1,4 @@
+import type { StartMode } from "@tellfix/widget/extension-bridge";
 import type { OpenTarget, PopupMessage, Status } from "./messages.ts";
 import { drawPopup, showPopupError, type PendingAction, type PopupActions } from "./popup-view.ts";
 
@@ -11,6 +12,9 @@ export interface PopupControllerDeps {
   tabId: number;
   send: <T>(message: PopupMessage) => Promise<T>;
   openTab: (url: string) => Promise<unknown>;
+  /** Asks for access to the site at `origin`, to keep its logs from before
+   *  the click. Only works directly in a click. */
+  requestPermission?: (origin: string) => Promise<boolean>;
   close: () => void;
   /** Asks for access to the Tellfix server before a sign-in, where the
    *  browser doesn't give it on install (Safari). False when refused. */
@@ -26,6 +30,7 @@ export function createPopupController({
   tabId,
   send,
   openTab,
+  requestPermission,
   close,
   requestAccess,
   closeDelayMs = 150,
@@ -112,11 +117,32 @@ export function createPopupController({
           () => "Dashboard opened",
           { reload: false },
         ),
-      open: (target) =>
+      toggleAutoCapture: (enabled) => {
+        const origin = current.page.ok ? current.page.origin : null;
+        // First, with nothing awaited before it: the browser only asks in a click.
+        const permissionPromise = enabled && origin && requestPermission ? requestPermission(origin) : null;
+        void run(
+          "toggle-auto-capture",
+          async () => {
+            if (permissionPromise) {
+              const granted = await permissionPromise;
+              if (!granted) throw new Error("Permission to capture logs on this site was not granted.");
+            }
+            return send<{ enabled: boolean }>({ type: "set-log-capture", tabId, enabled });
+          },
+          (result) => (result.enabled ? "Log capture on" : "Log capture off"),
+        );
+      },
+      open: (target, mode?: StartMode) =>
         void run(
           "open",
-          () => send<{ opened: OpenTarget }>({ type: "open", tabId, target }),
-          (result) => (result.opened === "page" ? "Opened site widget" : "Widget opened"),
+          () => send<{ opened: OpenTarget }>({ type: "open", tabId, target, ...(mode && { mode }) }),
+          (result) => {
+            if (result.opened === "page") return "Opened site widget";
+            if (mode === "screenshot") return "Screenshot started";
+            if (mode === "record") return "Recording started";
+            return "Widget opened";
+          },
           { reload: false, closeAfter: true },
         ),
     };

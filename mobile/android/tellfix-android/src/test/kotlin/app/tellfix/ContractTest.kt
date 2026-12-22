@@ -59,6 +59,17 @@ class ContractTest {
         assertTrue(wire.endsWith("Content-Type: audio/mp4\r\n\r\n\u0003\u0004\r\n--Tellfix-stable--\r\n"))
     }
 
+    @Test fun crashWithoutScreenshotAndPartCaps() {
+        val draft = report.copy(screenshot = null, text = "", audio = null, crash = "{}".toByteArray())
+        val bytes = ByteArrayOutputStream()
+        draft.writeMultipart(bytes, "pk", "id")
+        assertTrue(bytes.toString("UTF-8").contains("crash.json"))
+        val huge = ByteArray(1024 * 1024 + 1)
+        assertThrows(IllegalArgumentException::class.java) { draft.copy(events = huge).encode("pk") }
+        assertThrows(IllegalArgumentException::class.java) { draft.copy(crash = huge).encode("pk") }
+        assertThrows(IllegalArgumentException::class.java) { draft.copy(kind = Kind.FEATURE).encode("pk") }
+    }
+
     @Test fun featureAndLimits() {
         val feature = Report(Kind.FEATURE, "Idea", info, List(31) { ReportField(" Foo ", "x".repeat(499) + "🙂") },
             Importance.CRITICAL)
@@ -138,8 +149,16 @@ class ContractTest {
         val port = System.getenv("TELLFIX_LOCAL_PORT")?.toInt() ?: return
         val key = checkNotNull(System.getenv("TELLFIX_LOCAL_KEY"))
         val request = File(temp.root, "${UUID.randomUUID()}.upload")
+        val previous = Trail()
+        val now = System.currentTimeMillis()
+        previous.add("screen", "name" to "Checkout", now = now)
+        val trail = Trail()
+        trail.restore(previous.checkpoint("2.3.0", "45", now),
+            Exit(now + 1000, android.app.ApplicationExitInfo.REASON_CRASH, "App crash"), now + 2000)
+        val (events, crash) = trail.snapshot(now + 2000, true)
         request.outputStream().use {
-            report.copy(screenshot = image().bake(listOf(box), size).first).writeMultipart(it, key, request.nameWithoutExtension)
+            report.copy(screenshot = image().bake(listOf(box), size).first, events = events, crash = crash,
+                video = "fake-video".toByteArray()).writeMultipart(it, key, request.nameWithoutExtension)
         }
         val endpoint = "http://127.0.0.1:$port/ingest"
         val id = send(endpoint, request)

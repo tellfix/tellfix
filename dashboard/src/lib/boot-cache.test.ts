@@ -44,6 +44,9 @@ const sampleProject = (id = "p1"): Project =>
     showFixedNotice: false,
     resolutionMessage: null,
     teamAlertEmails: [],
+    portalEnabled: false,
+    portalSlug: null,
+    portalShowDeclined: false,
     team: { id: "t1", name: "Team", role: "owner" },
     createdAt: "2026-07-01T00:00:00.000Z",
   }) as Project;
@@ -336,5 +339,29 @@ describe("boot-cache", () => {
     prefetchMe(3);
     await consumeMe(4);
     expect(defaultIssueStatuses("inbox")).toBeUndefined();
+  });
+
+  it("keys prefetched issue pages by priority, filter, and sort", async () => {
+    const pageDefault = { issues: [sampleIssue("i1")], next: null, total: 1 };
+    const pagePriority = { issues: [sampleIssue("i2")], next: null, total: 1 };
+    const listIssuesPage = vi
+      .spyOn(api, "listIssuesPage")
+      .mockResolvedValueOnce(pageDefault)
+      .mockResolvedValueOnce(pagePriority);
+
+    prefetchIssuesPage("p1", { kind: "bug", status: ["new"] }, 0);
+    // sort: "newest" normalizes to the same cache key as omitted sort
+    expect(await consumeIssuesPage("p1", { kind: "bug", status: ["new"], sort: "newest" }, 1)).toEqual(pageDefault);
+    expect(listIssuesPage).toHaveBeenCalledTimes(1);
+
+    // priority / filter / sort="priority" miss the default cache entry
+    expect(
+      await consumeIssuesPage(
+        "p1",
+        { kind: "bug", status: ["new"], priority: ["urgent"], filter: "errors", sort: "priority" },
+        2,
+      ),
+    ).toEqual(pagePriority);
+    expect(listIssuesPage).toHaveBeenCalledTimes(2);
   });
 });

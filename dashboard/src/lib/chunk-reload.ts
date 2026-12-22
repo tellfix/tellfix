@@ -1,8 +1,9 @@
 /** A page's code that couldn't be fetched: after a deploy the old build's
- *  chunks are gone, so the open tab asks for files that now 404. Vite words
+ *  chunks are gone, so the open tab asks for files that now 404, or that the
+ *  app's own page answers for (Safari then complains of its type). Vite words
  *  it per browser, and per JS or CSS. */
 const CHUNK_ERROR =
-  /Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module|Unable to preload CSS|ChunkLoadError/i;
+  /Failed to fetch dynamically imported module|Importing a module script failed|is not a valid JavaScript MIME type|error loading dynamically imported module|Unable to preload CSS|ChunkLoadError/i;
 
 export function isChunkLoadError(error: unknown): boolean {
   if (!(error instanceof Error)) return false;

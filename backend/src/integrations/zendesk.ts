@@ -21,6 +21,12 @@ import {
 } from "../store/credentials.ts";
 import type { ConnectionRecord, DestinationRecord, IntegrationStore, Store } from "../store/types.ts";
 import { openToken, unreadableDestination, type PreparedDestination } from "./tokens.ts";
+import {
+  createProjectWebhookRemover,
+  errorText,
+  removeStoredConnectionWebhooks,
+  resyncStoredConnectionWebhooks,
+} from "./webhook-lifecycle.ts";
 
 // The backend's side of Zendesk: our global OAuth client's settings, a
 // connection's token (sealed at rest, like ClickUp's: Zendesk's don't
@@ -313,19 +319,23 @@ export async function removeZendeskWebhook(
  * the destination of that connection's. Returns what removes it afterwards,
  * which never throws; a no-op when there is none.
  */
-export async function zendeskWebhookRemover(
+export function zendeskWebhookRemover(
   store: Store,
   settings: ZendeskSettings | null | undefined,
   projectId: string,
   connectionId?: string,
 ): Promise<() => Promise<void>> {
-  if (!settings || !store.integrations) return async () => {};
-  const target = (await store.integrations.deliveryTargets(projectId, { includePaused: true })).find(
-    (t) => t.destination.provider === "zendesk" && (connectionId === undefined || t.connection.id === connectionId),
-  );
-  const webhook = target?.destination.provider === "zendesk" ? target.destination.config.webhook : undefined;
-  if (!target || !webhook) return async () => {};
-  return () => removeZendeskWebhook(settings, target.connection, webhook);
+  return createProjectWebhookRemover({
+    store,
+    settings,
+    provider: "zendesk",
+    projectId,
+    connectionId,
+    remove: ({ settings: s, connection, destination }) => {
+      const webhook = destination.config.webhook;
+      return webhook ? () => removeZendeskWebhook(s, connection, webhook) : null;
+    },
+  });
 }
 
 /**
@@ -336,58 +346,44 @@ export async function zendeskWebhookRemover(
  * ones Zendesk won't make leave the destination as it was, for a save to try
  * again. Never throws.
  */
-export async function resyncConnectionZendeskWebhooks(
+export function resyncConnectionZendeskWebhooks(
   settings: ZendeskSettings,
   store: Pick<IntegrationStore, "listDestinationsByConnection" | "saveDestination">,
   publicUrl: string,
   conn: ConnectionRecord,
 ): Promise<void> {
-  try {
-    const syncing = (await store.listDestinationsByConnection(conn.id)).filter(
-      (d): d is ZendeskDestination => d.provider === "zendesk" && d.config.syncStatus !== false,
-    );
-    if (syncing.length === 0) return;
-    const token = await openToken(settings.encryptionKey, conn);
-    for (const destination of syncing) {
-      const { config, obsolete } = await syncZendeskWebhook(
+  return resyncStoredConnectionWebhooks({
+    provider: "zendesk",
+    store,
+    conn,
+    shouldSync: (config) => config.syncStatus !== false,
+    prepare: () => openToken(settings.encryptionKey, conn),
+    sync: (destination, token) =>
+      syncZendeskWebhook(
         settings,
         publicUrl,
         { projectId: destination.projectId, conn, config: destination.config, token },
         { destination, connection: conn },
-      );
-      // Kept, or none made: nothing to save.
-      if (config.webhook?.id === destination.config.webhook?.id) continue;
-      await store.saveDestination({
-        projectId: destination.projectId,
-        connectionId: conn.id,
-        provider: "zendesk",
-        config,
-        enabled: destination.enabled,
-      });
-      if (obsolete) await removeZendeskWebhook(settings, obsolete.conn, obsolete.webhook);
-    }
-  } catch (err) {
-    console.error(`[integrations] could not check Zendesk connection ${conn.id}'s webhooks:`, errorText(err));
-  }
+      ),
+    hasChanged: (before, after) => after.webhook?.id !== before.webhook?.id,
+    removeObsolete: (obsolete) => removeZendeskWebhook(settings, obsolete.conn, obsolete.webhook),
+    connectionErrorMessage: `[integrations] could not check Zendesk connection ${conn.id}'s webhooks:`,
+  });
 }
 
 /** Removes the webhook and trigger of every destination a connection has,
  *  before it is disconnected, each on its own. Never throws. */
-export async function removeConnectionZendeskWebhooks(
+export function removeConnectionZendeskWebhooks(
   store: Store,
   settings: ZendeskSettings,
   conn: ConnectionRecord,
 ): Promise<void> {
-  try {
-    if (!store.integrations) return;
-    for (const d of await store.integrations.listDestinationsByConnection(conn.id)) {
-      if (d.provider === "zendesk" && d.config.webhook) await removeZendeskWebhook(settings, conn, d.config.webhook);
-    }
-  } catch (err) {
-    console.error(`[integrations] could not remove Zendesk connection ${conn.id}'s webhooks:`, errorText(err));
-  }
-}
-
-function errorText(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
+  return removeStoredConnectionWebhooks({
+    provider: "zendesk",
+    store: store.integrations,
+    connectionId: conn.id,
+    extract: (d) => (d.config.webhook ? [d.config.webhook] : []),
+    remove: (webhook) => removeZendeskWebhook(settings, conn, webhook),
+    connectionErrorMessage: `[integrations] could not remove Zendesk connection ${conn.id}'s webhooks:`,
+  });
 }

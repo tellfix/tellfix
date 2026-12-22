@@ -39,6 +39,14 @@ export {
   type SessionRecordingOptions,
 } from "./session.ts";
 export {
+  DEFAULT_REPLAY_WINDOW_MS,
+  MAX_REPLAY_WINDOW_MS,
+  startReplayBuffer,
+  type ReplayBuffer,
+  type ReplayBufferOptions,
+  type StartReplayBufferOptions,
+} from "./replay-buffer.ts";
+export {
   bakeMarks,
   captureFullPage,
   captureViewport,
