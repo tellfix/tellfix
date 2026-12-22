@@ -6,6 +6,7 @@ on:
       - mobile/ios/**
       - packages/server/**
       - backend/test/ios.int.test.ts
+      - backend/test/mobile-upload.ts
       - backend/src/routes/ingest.ts
   push:
     branches: [main]

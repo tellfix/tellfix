@@ -386,6 +386,25 @@ const INSTALL_TABS: readonly InstallTab[] = [
         "// In a button action, call Tellfix.open()",
       ].join("\n"),
   },
+  {
+    platform: "android",
+    label: "Android",
+    file: "Application.kt",
+    shipped: true,
+    code: (projectKey, endpoint) =>
+      [
+        "// Add the Tellfix Android source build first. See /install/android.",
+        "import app.tellfix.*",
+        "",
+        "// In Application.onCreate(), after super.onCreate()",
+        `Tellfix.start(this, projectKey = "${projectKey}", options = TellfixOptions(`,
+        "    trigger = Trigger.SHAKE,",
+        `    endpoint = "${endpoint}"`,
+        "))",
+        "",
+        "// In a button action, call Tellfix.open()",
+      ].join("\n"),
+  },
 ];
 
 /** The tabs to offer: those whose channel or SDK has shipped, HTML first,

@@ -403,9 +403,9 @@ ingest.post("/", ingestBodyLimit, async (c) => {
   // --- a retry of an upload already stored (Idempotency-Key) ---
   const idempotency = idempotencyKey(c.req.header("idempotency-key"));
   if (idempotency instanceof Response) return idempotency;
-  // An iOS upload may have committed just before the connection dropped.
+  // A mobile upload may have committed just before the connection dropped.
   // Remember it for the whole lifetime of the device's offline queue.
-  const windowMs = platform === "ios" ? 7 * 24 * 60 * 60 * 1000 : IDEMPOTENCY_WINDOW_MS;
+  const windowMs = platform === "ios" || platform === "android" ? 7 * 24 * 60 * 60 * 1000 : IDEMPOTENCY_WINDOW_MS;
   const once = idempotency === null ? undefined : { key: idempotency, since: new Date(Date.now() - windowMs) };
   if (once) {
     const earlier = await store.issues.findByIdempotencyKey(project.id, once);
