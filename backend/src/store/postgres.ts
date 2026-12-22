@@ -936,10 +936,6 @@ export function createPostgresStore(db: DB): FullStore {
           .where(eq(projectTags.projectId, projectId))
           .orderBy(asc(projectTags.name), asc(projectTags.id));
       },
-      async getTag(id) {
-        const [row] = await db.select().from(projectTags).where(eq(projectTags.id, id)).limit(1);
-        return row ?? null;
-      },
       async createTag(input) {
         try {
           const [row] = await db.insert(projectTags).values(input).returning();

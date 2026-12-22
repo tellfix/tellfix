@@ -400,9 +400,6 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       async listTags(projectId) {
         return (await convex.query(api.collaboration.listTags, { projectId })).map(toProjectTag);
       },
-      async getTag(id) {
-        return maybe(await convex.query(api.collaboration.getTag, { id }), toProjectTag);
-      },
       async createTag(input) {
         const result = await convex.mutation(api.collaboration.createTag, input);
         if (result.conflict) throw new TagConflictError(input.slug);
