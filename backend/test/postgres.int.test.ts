@@ -37,6 +37,27 @@ describe.skipIf(TEST_STORE !== "postgres")("Postgres store", () => {
     expect(seen).toEqual(ids);
   });
 
+  it("has a valid index for each lookup across projects and teams", async () => {
+    const expected = {
+      deliveries_destination_id_idx: "deliveries USING btree (destination_id)",
+      deliveries_provider_external_url_idx: "deliveries USING btree (provider, external_url)",
+      integration_connections_provider_idx: "integration_connections USING btree (provider)",
+      project_destinations_connection_id_idx: "project_destinations USING btree (connection_id)",
+      projects_team_id_idx: "projects USING btree (team_id)",
+      webhook_events_received_at_idx: "webhook_events USING btree (received_at)",
+    };
+    const rows = await getDb().execute<{ name: string; definition: string }>(sql`
+      SELECT c.relname AS name, pg_get_indexdef(c.oid) AS definition
+      FROM pg_index i
+      JOIN pg_class c ON c.oid = i.indexrelid
+      WHERE i.indisvalid AND c.relnamespace = 'public'::regnamespace
+    `);
+    const found = new Map(Array.from(rows, (r) => [r.name, r.definition]));
+    for (const [name, on] of Object.entries(expected)) {
+      expect(found.get(name)).toBe(`CREATE INDEX ${name} ON public.${on}`);
+    }
+  });
+
   it("runs a constant number of queries for bulk tag replacement and removal across 100 issues and 50 tags", async () => {
     const user = await makeUser("bulk-tags@pg.test");
     const project = await makeProject(user.id);
