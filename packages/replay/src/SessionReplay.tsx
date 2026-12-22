@@ -53,14 +53,11 @@ function syncVoice(a: HTMLAudioElement | null, replayMs: number, offsetMs: numbe
   }
 }
 
-/** Gzipped logs are named `.gz`; the check reads the path so a presigned URL's
- *  query string does not hide the extension. */
-function isGzipUrl(url: string): boolean {
-  try {
-    return new URL(url, "http://localhost").pathname.endsWith(".gz");
-  } catch {
-    return url.endsWith(".gz");
-  }
+/** Whether the log is gzipped, by how it starts: a shared report's URL doesn't
+ *  end in `.gz`, and a server may have unzipped one that does. */
+function isGzip(buf: ArrayBuffer): boolean {
+  const head = new Uint8Array(buf, 0, Math.min(2, buf.byteLength));
+  return head[0] === 0x1f && head[1] === 0x8b;
 }
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -268,8 +265,8 @@ export function SessionReplay({
         if (!res.ok) throw new Error(`Session fetch failed (${res.status})`);
         const buf = await res.arrayBuffer();
         let text: string;
-        if (isGzipUrl(url) && typeof DecompressionStream !== "undefined") {
-          const ds = new Blob([buf]).stream().pipeThrough(new DecompressionStream("gzip"));
+        if (isGzip(buf) && typeof DecompressionStream !== "undefined") {
+          const ds = new Response(buf).body?.pipeThrough(new DecompressionStream("gzip"));
           text = await new Response(ds).text();
         } else {
           text = new TextDecoder().decode(buf);

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useEffectEvent, useState } from "react";
+import { useCallback, useState } from "react";
 import type { DestinationInputs, IntegrationConnection, ProjectDestination } from "@tellfix/shared";
 
 import { api } from "../lib/api";
@@ -13,16 +13,14 @@ import {
 } from "../lib/integrations";
 import { useDestinationAction, type DestinationAction } from "../lib/use-destination-action";
 import { useInstallCard } from "../lib/use-install-card";
-import { usePick } from "../lib/use-pick";
+import { usePick, usePickRejection } from "../lib/use-pick";
 import {
   Checkbox,
   DESTINATION_SELECT_CLASS,
+  DestinationSettingsFooter,
   DestinationStatusBadge,
   InlineConfirm,
   OAuthConnectionHeader,
-  SendTest,
-  StopSending,
-  TestReportLink,
 } from "./DestinationControls";
 import { TeamworkMark } from "./ProviderMark";
 import { Button } from "./ui/button";
@@ -268,11 +266,7 @@ function TaskSettings({
 
   // Teamwork turned the token down just now: the card has more to say about
   // that than these lists do.
-  const onRejected = useEffectEvent(onChanged);
-  const rejected = [projects, tasklists].some((l) => l.rejected);
-  useEffect(() => {
-    if (rejected) onRejected();
-  }, [rejected]);
+  usePickRejection([projects, tasklists], onChanged);
 
   const options = tasklists.data ?? [];
   const tasklist = options.some((l) => l.id === tasklistId) ? tasklistId : "";
@@ -388,53 +382,36 @@ function TaskSettings({
         )}
       </div>
 
-      <div className="flex flex-wrap items-center justify-end gap-2 pt-3">
-        {destination && (
-          <>
-            <StopSending disabled={busy} onStop={onRequestStop} />
-            <SendTest
-              disabled={busy}
-              pending={pending === "test"}
-              onTest={() =>
-                void run("test", async () => {
-                  setSent(null);
-                  const task = await api.testDestination(projectId, "teamwork");
-                  setSent({ url: task.url, draft: draftKey });
-                })
-              }
-            />
-          </>
-        )}
-        <Button type="submit" variant="outline" size="sm" disabled={busy || !ready}>
-          {pending === "save" ? "Saving…" : destination ? "Save" : "Send reports to Teamwork"}
-        </Button>
-      </div>
-      {confirmingStop && destination && (
-        <div className="pt-2">
-          <InlineConfirm
-            message={stopSendingConfirmationText({ projectName, teamName, provider: "teamwork" })}
-            confirmLabel="Stop sending"
-            busyLabel="Stopping…"
-            busy={pending === "stop"}
-            onConfirm={() =>
-              void run("stop", async () => {
-                setSent(null);
-                await api.deleteDestination(projectId, "teamwork");
-                onCancelStop();
-                onChanged();
-              })
-            }
-            onCancel={onCancelStop}
-          />
-        </div>
-      )}
-      {(error ?? loadError) && <p className="text-xs text-error">{error ?? loadError}</p>}
-      <TestReportLink
+      <DestinationSettingsFooter
+        saved={Boolean(destination)}
+        ready={ready}
+        busy={busy}
+        pending={pending}
+        createLabel="Send reports to Teamwork"
+        onTest={() =>
+          void run("test", async () => {
+            setSent(null);
+            const task = await api.testDestination(projectId, "teamwork");
+            setSent({ url: task.url, draft: draftKey });
+          })
+        }
+        confirmingStop={confirmingStop}
+        stopMessage={stopSendingConfirmationText({ projectName, teamName, provider: "teamwork" })}
+        onRequestStop={onRequestStop}
+        onConfirmStop={() =>
+          void run("stop", async () => {
+            setSent(null);
+            await api.deleteDestination(projectId, "teamwork");
+            onCancelStop();
+            onChanged();
+          })
+        }
+        onCancelStop={onCancelStop}
+        error={error ?? loadError}
         sent={sent}
         draftKey={draftKey}
-        prefix="Test report created:"
-        linkText="see the task in Teamwork"
-        suffix=". It's safe to delete."
+        testLinkText="see the task in Teamwork"
+        testLinkSuffix=". It's safe to delete."
       />
     </form>
   );
