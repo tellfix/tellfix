@@ -773,7 +773,13 @@ To set it up:
 1. Create an app in the Teamwork Developer Portal with the redirect URI
    `<PUBLIC_API_URL>/api/integrations/teamwork/callback`.
 2. Copy its client id and client secret into `TEAMWORK_CLIENT_ID` and
-   `TEAMWORK_CLIENT_SECRET` on the backend, and deploy.
+   `TEAMWORK_CLIENT_SECRET` on the backend, and deploy. Until Teamwork
+   verifies the app, only your own Teamwork site can approve it: set
+   `TEAMWORK_REVIEW_TEAM_ID` to your Tellfix test team's ID in the same
+   deployment, and only that team can start or finish a new connection.
+3. Ask for [verification](https://apidocs.teamwork.com/guides/teamwork/app-verification).
+   Once the app is published, remove `TEAMWORK_REVIEW_TEAM_ID` to let other
+   teams connect.
 
 Status syncs both ways while "Mark tasks and reports done, and not done, on
 both sides" is on. Resolving or closing a report completes its task

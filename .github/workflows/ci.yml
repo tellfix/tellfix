@@ -501,6 +501,48 @@ jobs:
             e2e/logs/
           retention-days: 7
 
+  # Pull request gate: wait for every PR verification job and always report a
+  # single check on pull requests, so branch rules can require `pr-gate`
+  # without stalling docs-only PRs when path-filtered jobs skip.
+  pr-gate:
+    needs: [scope, checks, test, build, docker, wordpress, e2e, frameworks]
+    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify pull request checks
+        env:
+          SCOPE: ${{ needs.scope.result }}
+          CHECKS: ${{ needs.checks.result }}
+          TEST: ${{ needs.test.result }}
+          BUILD: ${{ needs.build.result }}
+          DOCKER: ${{ needs.docker.result }}
+          WORDPRESS: ${{ needs.wordpress.result }}
+          E2E: ${{ needs.e2e.result }}
+          FRAMEWORKS: ${{ needs.frameworks.result }}
+        run: |
+          failed=0
+          for entry in "scope:$SCOPE" "checks:$CHECKS"; do
+            job="${entry%%:*}"
+            result="${entry#*:}"
+            if [ "$result" != "success" ]; then
+              echo "::error::Required job '$job' did not succeed (result: ${result:-unknown})"
+              failed=1
+            fi
+          done
+          for entry in "test:$TEST" "build:$BUILD" "docker:$DOCKER" "wordpress:$WORDPRESS" "e2e:$E2E" "frameworks:$FRAMEWORKS"; do
+            job="${entry%%:*}"
+            result="${entry#*:}"
+            if [ "$result" != "success" ] && [ "$result" != "skipped" ]; then
+              echo "::error::Job '$job' must succeed or be skipped (result: ${result:-unknown})"
+              failed=1
+            fi
+          done
+          if [ "$failed" -ne 0 ]; then
+            exit 1
+          fi
+          echo "All PR gate checks passed (scope=$SCOPE, checks=$CHECKS, test=$TEST, build=$BUILD, docker=$DOCKER, wordpress=$WORDPRESS, e2e=$E2E, frameworks=$FRAMEWORKS)."
+
   # What a push to main changed, so the app deploys and the CLI releases only
   # when they have to. A manual run on main does both.
   changes:
@@ -640,6 +682,10 @@ jobs:
           if [ "$status" = 404 ]; then echo "new=true" >> "$GITHUB_OUTPUT"; else echo "new=false" >> "$GITHUB_OUTPUT"; fi
       - uses: ./.github/actions/setup
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cache/tellfix-bun
+          key: tellfix-bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/cli/scripts/binaries.ts') }}
       - id: build
         name: Build standalone binaries if version is new
         run: pnpm -F @tellfix/cli release:binaries --build
@@ -724,13 +770,10 @@ jobs:
   # so there is no npm token. It takes only GitHub-hosted runners. Only this
   # repository publishes: a fork's main skips the job.
   publish-npm:
-    # After the install test of the web package, when it ran.
-    needs: [checks, test, build, e2e, frameworks, npm-pending]
+    needs: [deploy-gate, npm-pending]
     if: >-
-      ${{ !cancelled() && github.repository == 'tellfix/tellfix' && needs.npm-pending.outputs.pending == 'true'
-      && needs.checks.result == 'success' && needs.test.result == 'success'
-      && needs.build.result == 'success' && needs.e2e.result == 'success'
-      && needs.frameworks.result != 'failure' }}
+      ${{ !cancelled() && needs.deploy-gate.result == 'success' && needs.npm-pending.result == 'success'
+      && needs.npm-pending.outputs.pending == 'true' && github.repository == 'tellfix/tellfix' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment:
