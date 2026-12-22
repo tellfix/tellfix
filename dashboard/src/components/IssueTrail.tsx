@@ -126,9 +126,9 @@ function RequestDetails({ row }: { row: RequestRow }) {
                 aria-selected={active}
                 onClick={() => setTab(key)}
                 className={cn(
-                  "border-b-2 pb-1 text-xs",
+                  "border-b-2 pb-1 text-xs font-normal",
                   active
-                    ? "border-current font-bold text-emphasis"
+                    ? "border-current bg-interactive-hover text-emphasis"
                     : "border-transparent text-muted hover:text-emphasis",
                 )}
               >
@@ -310,8 +310,10 @@ export function IssueTrail({ metadata, reportedAt, replayStart, replayTime, onSe
               aria-selected={active}
               onClick={() => setFilter(tab.key)}
               className={cn(
-                "border-b-2 pb-1.5 text-xs",
-                active ? "border-current font-bold text-emphasis" : "border-transparent text-muted hover:text-emphasis",
+                "border-b-2 pb-1.5 text-xs font-normal",
+                active
+                  ? "border-current bg-interactive-hover text-emphasis"
+                  : "border-transparent text-muted hover:text-emphasis",
               )}
             >
               {tab.label}

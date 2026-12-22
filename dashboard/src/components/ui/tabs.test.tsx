@@ -41,3 +41,32 @@ it("fires a single change for a new tab and none for the selected tab", () => {
     host.remove();
   }
 });
+
+it("keeps regular font weight across active and inactive tab states", () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  try {
+    act(() =>
+      root.render(
+        <Tabs defaultValue="one">
+          <TabsList aria-label="Demo">
+            <TabsTrigger value="one">First</TabsTrigger>
+            <TabsTrigger value="two">Second</TabsTrigger>
+          </TabsList>
+        </Tabs>,
+      ),
+    );
+    const tabs = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+    expect(tabs).toHaveLength(2);
+    for (const tab of tabs) {
+      expect(tab.className).toContain("font-normal");
+      expect(tab.className).not.toContain("font-bold");
+      expect(tab.className).toContain("data-[state=active]:bg-interactive-hover");
+      expect(tab.className).toContain("data-[state=active]:text-emphasis");
+      expect(tab.className).toContain("focus-ring");
+    }
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});
