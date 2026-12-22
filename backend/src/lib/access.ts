@@ -150,11 +150,14 @@ export async function isProjectMember(c: Context<AppEnv>, project: ProjectRecord
  * response to send. Access is the issue's project's, through its Team: every
  * member may read and triage (404 outside the Team, the same as no issue;
  * 402 when the Team's plan has lapsed). The one place issue access is decided.
+ * `anyAge` also reaches reports past the plan's history: for taking things
+ * away (deleting, revoking a link), which must not need an upgrade.
  */
 export async function issueAccess(
   c: Context<AppEnv>,
   id: string,
   min: TeamRole = "member",
+  { anyAge = false } = {},
 ): Promise<
   { uid: string; role: TeamRole; issue: IssueRecord; project: ProjectRecord; benefits: TeamBenefits } | Response
 > {
@@ -162,7 +165,7 @@ export async function issueAccess(
   if (!issue) return c.json({ error: "Not found" }, 404);
   const access = await projectAccess(c, issue.projectId, min);
   if (access instanceof Response) return access;
-  if (!inHistory(issue, access.benefits.since)) return c.json({ error: "Not found" }, 404);
+  if (!anyAge && !inHistory(issue, access.benefits.since)) return c.json({ error: "Not found" }, 404);
   return { ...access, issue };
 }
 
@@ -175,6 +178,7 @@ export async function issuesAccess(
   c: Context<AppEnv>,
   ids: readonly string[],
   min: TeamRole = "member",
+  { anyAge = false } = {},
 ): Promise<{ uid: string; issues: Map<string, IssueRecord>; projects: Map<string, ProjectRecord> } | Response> {
   const uid = c.get("authUser").token?.sub;
   if (!uid) return c.json({ error: "Unauthorized" }, 401);
@@ -200,7 +204,7 @@ export async function issuesAccess(
       access = teamResult;
       teams.set(project.teamId, access);
     }
-    if (!inHistory(issue, access.benefits.since)) return c.json({ error: "Not found" }, 404);
+    if (!anyAge && !inHistory(issue, access.benefits.since)) return c.json({ error: "Not found" }, 404);
   }
   return { uid, issues: byId, projects };
 }

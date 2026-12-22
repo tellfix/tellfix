@@ -174,7 +174,10 @@ async function mergeTarget(
   const merged = new Set(issues.map((i) => i.id));
   let target = await issueAccess(c, patch.duplicateOf);
   for (let hop = 0; hop < MAX_MERGE_HOPS && !(target instanceof Response) && target.issue.duplicateOf; hop++) {
-    target = await issueAccess(c, target.issue.duplicateOf);
+    target = await issueAccess(c, target.issue.duplicateOf, "member", { anyAge: true });
+    if (!(target instanceof Response) && !inHistory(target.issue, target.benefits.since)) {
+      return c.json({ error: "That report was merged into one older than your plan's report history" }, 400);
+    }
   }
   if (target instanceof Response) return c.json({ error: "The report to merge into was not found" }, 404);
   const into = target.issue;
@@ -447,7 +450,7 @@ export const triageRoute = new Hono<AppEnv>()
     );
   })
   .delete("/:id", async (c) => {
-    const access = await issueAccess(c, c.req.param("id"), "admin");
+    const access = await issueAccess(c, c.req.param("id"), "admin", { anyAge: true });
     if (access instanceof Response) return access;
     return deleteReports(c, [access.issue]);
   })
@@ -458,7 +461,7 @@ export const triageRoute = new Hono<AppEnv>()
     const parsed = bulkDeleteSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: "Invalid body", issues: parsed.error.issues }, 400);
     const unique = [...new Set(parsed.data.ids)];
-    const access = await issuesAccess(c, unique, "admin");
+    const access = await issuesAccess(c, unique, "admin", { anyAge: true });
     if (access instanceof Response) return access;
     const found: IssueRecord[] = [];
     for (const id of unique) {

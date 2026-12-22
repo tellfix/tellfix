@@ -654,6 +654,14 @@ function removeFromPages(
   return touched ? next : pages;
 }
 
+/** Whether a project is old enough to have reports its plan's history hides.
+ *  A newer one with none is simply waiting for its first. */
+function olderThanMonths(createdAt: string, months: number): boolean {
+  const edge = new Date();
+  edge.setUTCMonth(edge.getUTCMonth() - months);
+  return new Date(createdAt) < edge;
+}
+
 export function Reports() {
   const { project, projects, setProject } = useProject();
   usePageTitle(project ? `Reports · ${project.name}` : "All reports");
@@ -1546,7 +1554,7 @@ export function Reports() {
         <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-4 py-10 sm:px-6 sm:py-14">
           <header className="space-y-1.5">
             <h1 className="text-2xl font-bold tracking-tight text-emphasis">
-              {project.historyMonths
+              {project.historyMonths && olderThanMonths(project.createdAt, project.historyMonths)
                 ? `No reports in the last ${project.historyMonths} months`
                 : "Waiting for the first report"}
             </h1>

@@ -106,6 +106,62 @@ describe("report history", () => {
     expect(await getStore().issues.get(expired.id)).not.toBeNull();
   });
 
+  it("keeps ticket images and unread fixed notices through a billing lapse", async () => {
+    const { project, owner } = await setup("team");
+    const store = getStore();
+    await store.projects.update(project.id, { showFixedNotice: true });
+    const id = crypto.randomUUID();
+    const key = `${project.id}/${id}/screenshot.png`;
+    await getStorage().put(key, new Uint8Array([1, 2, 3]), "image/png");
+    await makeIssue(project.id, { id, screenshotKey: key });
+    const old = await makeIssue(project.id, { createdAt: subtractMonths(new Date(), 18) });
+    await store.triage.apply([id, old.id], { status: "resolved" }, null);
+    const image = new URL(publicFileUrl(testDeps.options, key)).pathname;
+    const fixed = async () =>
+      (
+        await app.request("/ingest/fixed", {
+          method: "POST",
+          body: JSON.stringify({ projectKey: project.key, ids: [id, old.id] }),
+        })
+      ).json();
+
+    await subscribeUser(owner.id, "on_hold", { plan: "team" });
+    const embedded = await app.request(image);
+    expect(embedded.status).toBe(200);
+    expect(embedded.headers.get("cache-control")).toContain("no-store");
+    expect(await fixed()).toMatchObject({ fixed: [], forget: [] });
+
+    await subscribeUser(owner.id, "active", { plan: "starter" });
+    expect(await fixed()).toMatchObject({ fixed: [id], forget: [] });
+    await subscribeUser(owner.id, "active", { plan: "team" });
+    expect(await fixed()).toMatchObject({ fixed: [id, old.id], forget: [] });
+  });
+
+  it("still deletes hidden reports and revokes their links, and explains a merge that ends in one", async () => {
+    const { project, owner, headers } = await setup("agency");
+    const createdAt = subtractMonths(new Date(), 18);
+    const [first, second, root] = [
+      await makeIssue(project.id, { createdAt }),
+      await makeIssue(project.id, { createdAt }),
+      await makeIssue(project.id, { createdAt }),
+    ];
+    const middle = await makeIssue(project.id);
+    const fresh = await makeIssue(project.id);
+    const send = (method: string, path: string, body?: unknown) =>
+      app.request(path, { method, headers, ...(body !== undefined && { body: JSON.stringify(body) }) });
+    expect((await send("PATCH", `/api/issues/${middle.id}`, { duplicateOf: root.id })).status).toBe(200);
+    expect((await send("POST", `/api/issues/${root.id}/share`, {})).status).toBeLessThan(300);
+
+    await subscribeUser(owner.id, "active", { plan: "starter" });
+    const merge = await send("PATCH", `/api/issues/${fresh.id}`, { duplicateOf: middle.id });
+    expect(merge.status).toBe(400);
+    expect(await merge.json()).toMatchObject({ error: expect.stringContaining("report history") });
+    expect((await send("DELETE", `/api/issues/${root.id}/share`)).status).toBe(200);
+    expect((await send("DELETE", `/api/issues/${first.id}`)).ok).toBe(true);
+    expect((await send("DELETE", "/api/issues", { ids: [second.id] })).ok).toBe(true);
+    expect(await getStore().issues.getMany([first.id, second.id])).toEqual([]);
+  });
+
   it("checks URL-only storage again on every access without leaking its permanent URL", async () => {
     const { project, owner, headers } = await setup("team");
     const id = crypto.randomUUID();

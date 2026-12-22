@@ -15,7 +15,11 @@ export const publicFiles = new Hono<AppEnv>().get("/:token", async (c) => {
     const [projectId] = key.split("/");
     const project = projectId && (await store.projects.get(projectId));
     const benefits = project && (await teamBenefits(c, project.teamId));
-    if (!benefits) return c.json({ error: "Not found" }, 404);
+    if (!project) return c.json({ error: "Not found" }, 404);
+    // Tickets in the customer's own tracker show these. A late payment locks
+    // the dashboard, it does not break images already filed. Not cached, as
+    // the plan that comes back may have a history window.
+    if (!benefits) return protectedFile(storage, key, c.req.header("range"));
     if (benefits.since !== undefined) {
       if (!(await fileInHistory(c, key, benefits.since))) return c.json({ error: "Not found" }, 404);
       return protectedFile(storage, key, c.req.header("range"));

@@ -274,15 +274,12 @@ ingest.post(
     for (const id of ids) {
       const issue = found.get(id);
       // Feature requests are answered by their Feature, not one by one.
-      if (
-        !issue ||
-        !benefits ||
-        !inHistory(issue, benefits.since) ||
-        issue.projectId !== project.id ||
-        issue.kind === "feature" ||
-        issue.status === "closed"
-      ) {
+      if (!issue || issue.projectId !== project.id || issue.kind === "feature" || issue.status === "closed") {
         answer.forget.push(id);
+      } else if (!benefits || !inHistory(issue, benefits.since)) {
+        // Out of the plan's reach for now. Paying or upgrading brings it back,
+        // so say nothing and let the browser keep asking.
+        continue;
       } else if (issue.status === "resolved") {
         answer.fixed.push(id);
       }

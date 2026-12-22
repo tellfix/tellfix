@@ -112,7 +112,7 @@ export const issueShareRoute = new Hono<AppEnv>()
     return c.json<{ share: IssueShare }>({ share: toIssueShare(updated) });
   })
   .delete("/:id/share", async (c) => {
-    const access = await issueAccess(c, c.req.param("id"));
+    const access = await issueAccess(c, c.req.param("id"), "member", { anyAge: true });
     if (access instanceof Response) return access;
     const revoked = await requireModule(c.get("store"), "shares").revokeForIssue(access.issue.id, new Date());
     if (!revoked) return c.json({ error: "Not found" }, 404);
