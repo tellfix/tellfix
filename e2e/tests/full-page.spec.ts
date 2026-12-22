@@ -5,7 +5,7 @@ import { WIDGET_URL } from "../env.ts";
 // A full-page screenshot and a cropped one, on a page that is hard to stitch
 // (widget/tall.html), read back pixel by pixel from the report that is sent.
 
-// For the scrollbar the first test styles: Playwright hides them all.
+// For the scrollbars the first test styles: Playwright hides them all.
 test.use({ launchOptions: { ignoreDefaultArgs: ["--hide-scrollbars"] } });
 
 interface Sent {
@@ -64,6 +64,10 @@ const snapshot = (page: Page) => page.getByText("This is a snapshot of the page"
 
 test("a full page is stitched in order, and a blur lands on what it covers", async ({ page }) => {
   await page.goto(`${WIDGET_URL}/tall.html`);
+  // Scrollbars that take room, wherever this runs: the page's here, and the
+  // markup canvas's below. Neither may move what is drawn.
+  await page.addStyleTag({ content: "html::-webkit-scrollbar { width: 15px; }" });
+  expect(await page.evaluate(() => document.documentElement.clientWidth)).toBe(1265);
   await page.evaluate(() => window.scrollTo({ top: 900, behavior: "instant" }));
   await choose(page, "Full page");
   await expect(page.getByText("Freezing the page…")).toBeVisible();
@@ -81,14 +85,12 @@ test("a full page is stitched in order, and a blur lands on what it covers", asy
   const canvas = page.locator("[data-tellfix-markup-scroll]");
   await expect.poll(() => canvas.evaluate((el) => el.scrollTop)).toBe(3000);
   expect(await page.evaluate(() => window.scrollY)).toBe(900);
-  // A classic scrollbar takes room from the canvas, wherever this runs. That
-  // must not move what is drawn.
   await canvas.evaluate((el) => {
     const style = document.createElement("style");
     style.textContent = "[data-tellfix-markup-scroll]::-webkit-scrollbar { width: 15px; }";
     el.getRootNode().appendChild(style);
   });
-  expect(await canvas.evaluate((el) => el.clientWidth)).toBe(1265);
+  expect(await canvas.evaluate((el) => el.clientWidth)).toBe(1250);
   await page.keyboard.press("b");
   await drag(page, [700, 195], [1240, 305]);
   await send(page);
