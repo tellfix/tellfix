@@ -30,6 +30,7 @@ vi.mock("../lib/api", () => ({
 }));
 
 import { cachedShareUrl, rememberShare } from "../lib/ai-handoff";
+import { ConfirmProvider } from "./ConfirmProvider";
 import { ShareLinkPopover } from "./ShareLinkPopover";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -61,7 +62,7 @@ function render(issueId: string) {
   const root = createRoot(host);
   roots.push(root);
   act(() => {
-    root.render(createElement(ShareLinkPopover, { issueId }));
+    root.render(createElement(ConfirmProvider, null, createElement(ShareLinkPopover, { issueId })));
   });
   return host;
 }
@@ -128,10 +129,35 @@ describe("ShareLinkPopover", () => {
     expect(updateIssueShareMock).toHaveBeenCalledWith("iss_1", { includeReporter: true });
     expect(toggle.getAttribute("aria-checked")).toBe("true");
 
-    // Revoke link
+    // Revoke link opens confirmation modal; Escape closes only the modal and keeps popover open
     const revokeBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.includes("Revoke link"))!;
-    await act(async () => {
+    act(() => {
       revokeBtn.click();
+    });
+    expect(revokeIssueShareMock).not.toHaveBeenCalled();
+    const modal = host.querySelector<HTMLElement>('[role="dialog"][aria-modal="true"]');
+    expect(modal).not.toBeNull();
+    expect(modal?.textContent).toContain("Revoke guest share link?");
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      await Promise.resolve();
+    });
+    expect(host.querySelector('[role="dialog"][aria-modal="true"]')).toBeNull();
+    expect(host.textContent).toContain("Guest share link");
+    expect(revokeIssueShareMock).not.toHaveBeenCalled();
+
+    // Confirming revokes the link
+    act(() => {
+      revokeBtn.click();
+    });
+    const confirmRevokeBtn = Array.from(
+      host.querySelectorAll<HTMLButtonElement>('[role="dialog"][aria-modal="true"] button'),
+    ).find((b) => b.textContent === "Revoke link")!;
+    await act(async () => {
+      confirmRevokeBtn.click();
+      await Promise.resolve();
+      await Promise.resolve();
     });
     expect(revokeIssueShareMock).toHaveBeenCalledWith("iss_1");
     expect(cachedShareUrl("iss_1")).toBeNull();

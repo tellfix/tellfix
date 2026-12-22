@@ -4,17 +4,16 @@ import type { CreatedReviewLink, ReviewLinks as ReviewLinksState } from "@tellfi
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { api } from "../lib/api";
+import { ConfirmProvider } from "./ConfirmProvider";
 import { ReviewLinks } from "./ReviewLinks";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const roots: Root[] = [];
-const originalConfirm = window.confirm;
 
 afterEach(() => {
   act(() => roots.splice(0).forEach((r) => r.unmount()));
   document.body.innerHTML = "";
-  window.confirm = originalConfirm;
   vi.restoreAllMocks();
 });
 
@@ -22,7 +21,7 @@ function render(node: ReturnType<typeof createElement>) {
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
   roots.push(root);
-  act(() => root.render(node));
+  act(() => root.render(createElement(ConfirmProvider, null, node)));
   return host;
 }
 
@@ -130,9 +129,6 @@ describe("ReviewLinks", () => {
     vi.spyOn(api, "listReviewLinks").mockResolvedValue({ required: false, links: [] });
     const setRequiredSpy = vi.spyOn(api, "setReviewLinksRequired").mockResolvedValue({ required: true });
 
-    const confirmSpy = vi.fn<(message?: string) => boolean>(() => false);
-    window.confirm = confirmSpy;
-
     const host = render(createElement(ReviewLinks, { projectId: "p1", allowedOrigins: [], admin: true }));
     await flush();
 
@@ -141,16 +137,24 @@ describe("ReviewLinks", () => {
 
     // Canceling leaves the checkbox unchecked and skips the API call
     act(() => checkbox.click());
-    expect(confirmSpy).toHaveBeenCalledTimes(1);
-    expect(confirmSpy.mock.calls[0]?.[0]).toMatch(/No active review links exist/i);
+    const modal = host.querySelector<HTMLElement>('[role="dialog"]');
+    expect(modal).not.toBeNull();
+    expect(modal?.textContent).toMatch(/No active review links exist/i);
+    const cancelBtn = Array.from(modal!.querySelectorAll<HTMLButtonElement>("button")).find(
+      (b) => b.textContent === "Cancel",
+    )!;
+    act(() => cancelBtn.click());
     expect(checkbox.checked).toBe(false);
     expect(setRequiredSpy).not.toHaveBeenCalled();
 
     // Confirming enables link-only mode and renders the inline lockout warning
-    confirmSpy.mockReturnValue(true);
     vi.spyOn(api, "listReviewLinks").mockResolvedValue({ required: true, links: [] });
+    act(() => checkbox.click());
+    const confirmBtn = Array.from(host.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find(
+      (b) => b.textContent === "Enable link-only mode",
+    )!;
     await act(async () => {
-      checkbox.click();
+      confirmBtn.click();
       await Promise.resolve();
       await Promise.resolve();
     });
@@ -198,9 +202,6 @@ describe("ReviewLinks", () => {
       createdAt: "2026-05-01T00:00:00Z",
       revokedAt: "2026-06-01T00:00:00Z",
     });
-    const confirmSpy = vi.fn<(message?: string) => boolean>(() => false);
-    window.confirm = confirmSpy;
-
     const host = render(createElement(ReviewLinks, { projectId: "p1", allowedOrigins: [], admin: true }));
     await flush();
 
@@ -210,12 +211,20 @@ describe("ReviewLinks", () => {
     // Revoking the expired link uses the normal prompt
     const revokeExpired = host.querySelector<HTMLButtonElement>('button[aria-label="Revoke Sam Patel"]')!;
     act(() => revokeExpired.click());
-    expect(confirmSpy).toHaveBeenCalledWith("Revoke Sam Patel's link? It stops working at once.");
+    let modal = host.querySelector<HTMLElement>('[role="dialog"]');
+    expect(modal?.textContent).toContain("Revoke Sam Patel's link?");
+    expect(modal?.textContent).toContain("It stops working at once.");
+    act(() => {
+      Array.from(modal!.querySelectorAll<HTMLButtonElement>("button"))
+        .find((b) => b.textContent === "Cancel")!
+        .click();
+    });
 
     // Revoking the last active link warns about lockout
     const revokeActive = host.querySelector<HTMLButtonElement>('button[aria-label="Revoke Alex Rivera"]')!;
     act(() => revokeActive.click());
-    expect(confirmSpy.mock.calls[1]?.[0]).toMatch(/No active review links will remain/i);
+    modal = host.querySelector<HTMLElement>('[role="dialog"]');
+    expect(modal?.textContent).toMatch(/No active review links will remain/i);
     expect(revokeSpy).not.toHaveBeenCalled();
   });
 });

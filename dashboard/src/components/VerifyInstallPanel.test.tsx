@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Issue, Project } from "@tellfix/shared";
 
 import { api } from "../lib/api";
+import { ConfirmProvider } from "./ConfirmProvider";
 import { VerifyInstallPanel } from "./VerifyInstallPanel";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -47,7 +48,9 @@ async function renderPanel(project: Project, onProjectChange = vi.fn()) {
   await act(async () => {
     root.render(
       <MemoryRouter>
-        <VerifyInstallPanel project={project} onProjectChange={onProjectChange} showSettingsLink pollIntervalMs={0} />
+        <ConfirmProvider>
+          <VerifyInstallPanel project={project} onProjectChange={onProjectChange} showSettingsLink pollIntervalMs={0} />
+        </ConfirmProvider>
       </MemoryRouter>,
     );
   });
@@ -102,7 +105,6 @@ describe("VerifyInstallPanel", () => {
       ...project,
       allowedOrigins: [...project.allowedOrigins, "http://localhost:3000"],
     });
-    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
 
     const { host, onProjectChange } = await renderPanel(project);
     const alert = host.querySelector('[role="alert"]');
@@ -111,16 +113,24 @@ describe("VerifyInstallPanel", () => {
     const addBtn = [...host.querySelectorAll("button")].find((b) => b.textContent === "Add origin");
     expect(addBtn).toBeTruthy();
 
-    // Anyone can send any Origin: nothing is added until the admin says so.
-    await act(async () => {
-      addBtn?.click();
-      await Promise.resolve();
-    });
-    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("http://localhost:3000"));
+    // Anyone can send any Origin: nothing is added until the admin confirms in the dialog.
+    act(() => addBtn?.click());
+    const dialog = host.querySelector<HTMLElement>('[role="dialog"]');
+    expect(dialog?.textContent).toContain("http://localhost:3000");
+    const cancelBtn = [...dialog!.querySelectorAll<HTMLButtonElement>("button")].find(
+      (b) => b.textContent === "Cancel",
+    )!;
+    act(() => cancelBtn.click());
     expect(updateSpy).not.toHaveBeenCalled();
 
+    act(() => addBtn?.click());
+    const confirmBtn = [...host.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(
+      (b) => b.textContent === "Add origin",
+    )!;
+    expect(confirmBtn.className).toContain("bg-brand");
     await act(async () => {
-      addBtn?.click();
+      confirmBtn.click();
+      await Promise.resolve();
       await Promise.resolve();
     });
     expect(updateSpy).toHaveBeenCalledWith("p1", {
