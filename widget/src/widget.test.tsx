@@ -1449,7 +1449,69 @@ describe("TellfixWidget keyboard focus and Escape layering", () => {
     expect(shadow()?.activeElement).toBe(findButton("Send feedback"));
   });
 
-  it("restores focus to a manual host trigger (even inside a host shadow root) after Result 3000ms auto-dismiss", async () => {
+  it("leaves the page usable while the success panel waits, and starts the next report from it", async () => {
+    const field = document.createElement("input");
+    document.body.appendChild(field);
+    let ui: ReturnType<typeof useTellfixWidget> | undefined;
+    function Grab() {
+      const widget = useTellfixWidget();
+      useEffect(() => {
+        ui = widget;
+      });
+      return null;
+    }
+    try {
+      act(() => {
+        root.render(
+          <TellfixProvider transport={transport}>
+            <Grab />
+            <TellfixWidget trigger="manual" />
+          </TellfixProvider>,
+        );
+      });
+      const box = () => shadow()?.querySelector<HTMLTextAreaElement>("textarea") ?? null;
+      const send = async (text: string) => {
+        await uiReady();
+        act(() => typeInto(must(box(), "textarea"), text));
+        await act(async () => findButton("Send idea")?.click());
+        await settle();
+        expect(shadow()?.textContent).toContain("Thanks! Your idea was sent.");
+      };
+      const host = must(document.getElementById("tellfix-widget"), "host");
+
+      act(() => ui?.start("feature"));
+      await uiReady();
+      expect(host.getAttribute("aria-modal")).toBe("true");
+      await send("First");
+
+      // Still named for a screen reader, but no longer in the way.
+      expect(host.getAttribute("role")).toBe("dialog");
+      expect(host.getAttribute("aria-modal")).toBeNull();
+      act(() => field.focus());
+      expect(document.activeElement).toBe(field);
+
+      // The host's own button starts afresh, with nothing left of the last one.
+      act(() => ui?.start("feature"));
+      expect(shadow()?.textContent).not.toContain("Thanks!");
+      expect(box()?.value).toBe("");
+      await send("Second");
+      act(() => ui?.open());
+      expect(shadow()?.textContent).not.toContain("Thanks!");
+      expect(findButton("Suggest a feature")).toBeDefined();
+
+      // Closed after going back to the page, it leaves focus there.
+      act(() => ui?.start("feature"));
+      await send("Third");
+      act(() => field.focus());
+      act(() => ui?.close());
+      expect(ui?.isOpen).toBe(false);
+      expect(document.activeElement).toBe(field);
+    } finally {
+      field.remove();
+    }
+  });
+
+  it("keeps the success dialog open past 3000ms and restores focus to a manual host trigger (even inside a host shadow root) on Close or Escape", async () => {
     const hostShadowEl = document.createElement("div");
     const hostShadow = hostShadowEl.attachShadow({ mode: "open" });
     const nestedTrigger = document.createElement("button");
@@ -1492,7 +1554,7 @@ describe("TellfixWidget keyboard focus and Escape layering", () => {
 
       const textarea = must(shadow()?.querySelector<HTMLTextAreaElement>("textarea"), "textarea");
       expect(shadow()?.activeElement).toBe(textarea);
-      act(() => typeInto(textarea, "Auto dismiss check"));
+      act(() => typeInto(textarea, "Manual dismiss check"));
 
       await act(async () => {
         findButton("Send idea")?.click();
@@ -1502,10 +1564,39 @@ describe("TellfixWidget keyboard focus and Escape layering", () => {
       expect(shadow()?.textContent).toContain("Thanks! Your idea was sent.");
       expect(shadow()?.activeElement).toBe(findButton("Close"));
 
-      // Advance past SUCCESS_DISMISS_MS (3000ms): focus returns to the host shadow trigger.
+      // Advancing past 3000ms leaves the success dialog open with focus on Close.
       act(() => {
-        vi.advanceTimersByTime(3000);
+        vi.advanceTimersByTime(10000);
       });
+      expect(shadow()?.textContent).toContain("Thanks! Your idea was sent.");
+      expect(shadow()?.activeElement).toBe(findButton("Close"));
+
+      // Clicking Close dismisses the dialog and restores focus to the host shadow trigger.
+      act(() => findButton("Close")?.click());
+      expect(shadow()?.textContent).not.toContain("Thanks! Your idea was sent.");
+      expect(hostShadow.activeElement).toBe(nestedTrigger);
+
+      // Re-open, submit again, and confirm Escape also dismisses and restores focus.
+      act(() => nestedTrigger.click());
+      await act(async () => {
+        vi.advanceTimersByTime(0);
+      });
+      const textarea2 = must(shadow()?.querySelector<HTMLTextAreaElement>("textarea"), "textarea");
+      act(() => typeInto(textarea2, "Escape dismiss check"));
+      await act(async () => {
+        findButton("Send idea")?.click();
+        await Promise.resolve();
+      });
+      expect(shadow()?.textContent).toContain("Thanks! Your idea was sent.");
+      expect(shadow()?.activeElement).toBe(findButton("Close"));
+
+      act(() => {
+        vi.advanceTimersByTime(10000);
+      });
+      expect(shadow()?.textContent).toContain("Thanks! Your idea was sent.");
+
+      pressKey(shadow()?.activeElement, "Escape");
+      expect(shadow()?.textContent).not.toContain("Thanks! Your idea was sent.");
       expect(hostShadow.activeElement).toBe(nestedTrigger);
     } finally {
       vi.useRealTimers();
