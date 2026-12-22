@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { componentPath, cssPath, elementAt, elementIn } from "./selector.ts";
 
 describe("cssPath", () => {
@@ -145,6 +145,30 @@ describe("elementIn", () => {
     document.elementFromPoint = () => (host.style.visibility === "hidden" ? document.body : host);
 
     expect(elementIn({ x: 0, y: 0, width: 100, height: 100 }, host)).toBe(document.body);
+  });
+
+  it("names a small button alone in a much larger box, wherever it sits", () => {
+    document.body.innerHTML = `<main id="main"><button id="icon">x</button></main>`;
+    for (let x = 105; x < 380; x += 7) {
+      layout({ main: [0, 0, 1000, 700], icon: [x, 160, 16, 16] });
+      expect(elementIn({ x: 100, y: 100, width: 300, height: 200 })?.id).toBe("icon");
+    }
+  });
+
+  it("doesn't look inside what it already has, and still finds what comes after", () => {
+    document.body.innerHTML = `
+      <section id="s">
+        <ul id="list">${"<li><i></i></li>".repeat(500)}</ul>
+        <p id="p">Text</p>
+      </section>
+      <footer id="f">x</footer>`;
+    layout({ s: [0, 0, 1000, 600], list: [100, 100, 300, 100], p: [100, 220, 300, 40], f: [0, 650, 1000, 50] });
+    const measure = vi.fn(() => ({ left: 100, top: 100, width: 300, height: 10 }) as DOMRect);
+    for (const el of document.querySelectorAll("li, i")) el.getBoundingClientRect = measure;
+
+    expect(elementIn({ x: 90, y: 90, width: 320, height: 120 })?.id).toBe("list");
+    expect(elementIn({ x: 90, y: 90, width: 320, height: 180 })?.id).toBe("s");
+    expect(measure).not.toHaveBeenCalled();
   });
 });
 
