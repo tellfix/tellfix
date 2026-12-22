@@ -60,6 +60,9 @@ function makeProject(overrides: Partial<Project> = {}): Project {
     showFixedNotice: false,
     resolutionMessage: null,
     teamAlertEmails: [],
+    portalEnabled: false,
+    portalSlug: null,
+    portalShowDeclined: false,
     team: { id: "t1", name: "Acme Team", role: "owner" },
     createdAt: "2026-07-01T00:00:00.000Z",
     ...overrides,
@@ -265,9 +268,13 @@ describe("dashboard form accessibility", () => {
 
   it("labels new feature input and links creation errors in Features.tsx", async () => {
     vi.spyOn(api, "listFeatures").mockResolvedValue([]);
-    vi.spyOn(api, "listIssues").mockResolvedValue([
-      { id: "r1", kind: "feature", text: "Dark mode", metadata: {}, createdAt: "2026-07-01T00:00:00.000Z" } as Issue,
-    ]);
+    vi.spyOn(api, "listIssuesPage").mockResolvedValue({
+      issues: [
+        { id: "r1", kind: "feature", text: "Dark mode", metadata: {}, createdAt: "2026-07-01T00:00:00.000Z" } as Issue,
+      ],
+      next: null,
+      total: 1,
+    });
     vi.spyOn(api, "createFeature").mockRejectedValue(new Error("Could not create feature"));
 
     const project = makeProject();
@@ -330,7 +337,9 @@ describe("dashboard form accessibility", () => {
       title: "Dark mode",
       description: "Add dark theme",
       status: "planned",
+      isPublic: false,
       requestCount: 1,
+      voteCount: 0,
       createdAt: "2026-07-01T00:00:00.000Z",
       updatedAt: "2026-07-01T00:00:00.000Z",
       requests: [],
