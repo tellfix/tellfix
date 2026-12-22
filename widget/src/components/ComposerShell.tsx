@@ -1,10 +1,11 @@
-import type { ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import type { EmailCaptureMode } from "@tellfix/shared";
 import { DiscardStrip } from "./DiscardStrip.tsx";
 import { EmailField, NameField } from "./EmailField.tsx";
 import { Send } from "./icons.tsx";
 import { PanelHeader } from "./PanelHeader.tsx";
-import { isEmailReady } from "../lib/email.ts";
+import { focusInvalidEmail, isEmailReady } from "../lib/email.ts";
 import { panelClass, type Position } from "../lib/position.ts";
 import { useReporterContact } from "../lib/reporter-contact.ts";
 import type { ComposerDraftState } from "../lib/use-composer-draft.ts";
@@ -81,10 +82,21 @@ export function ComposerShell({
   children,
 }: ComposerShellProps) {
   const { email, setEmail, name, setName } = useReporterContact(defaultEmail, defaultName);
-  const canSubmit = !draft.voiceBusy && canSend && isEmailReady(emailMode, email);
+  const [emailSubmitAttempted, setEmailSubmitAttempted] = useState(false);
+  const emailInputRef = useRef<HTMLInputElement>(null);
+  const canSubmit = !draft.voiceBusy && canSend;
 
   const submit = () => {
     if (!canSubmit) return;
+    if (!isEmailReady(emailMode, email)) {
+      // Rendered now, so the message is there to scroll to.
+      flushSync(() => {
+        if (draft.showConfirm) draft.keepEditing();
+        setEmailSubmitAttempted(true);
+      });
+      focusInvalidEmail(emailInputRef.current);
+      return;
+    }
     if (draft.showConfirm) draft.keepEditing();
     draft.dropMicRequest();
     const trimmedEmail = emailMode !== "off" ? email.trim() || undefined : undefined;
@@ -110,10 +122,21 @@ export function ComposerShell({
 
       {children}
 
-      {emailMode !== "off" && <EmailField mode={emailMode} value={email} onChange={setEmail} />}
+      {emailMode !== "off" && (
+        <EmailField
+          ref={emailInputRef}
+          mode={emailMode}
+          value={email}
+          onChange={setEmail}
+          showError={emailSubmitAttempted}
+        />
+      )}
       {showName && <NameField value={name} onChange={setName} />}
 
       <button
+        onMouseDown={(e) => {
+          if (!isEmailReady(emailMode, email)) e.preventDefault();
+        }}
         onClick={submit}
         disabled={!canSubmit}
         className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-brand py-2 text-sm font-bold text-on-brand shadow-button focus-ring hover:bg-brand-hover disabled:opacity-40"

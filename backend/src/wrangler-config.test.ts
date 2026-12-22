@@ -172,6 +172,7 @@ describe("the production Worker config", () => {
   it("runs retention daily, keeping the 24 months of history Team and Agency promise", () => {
     // src/worker.ts `scheduled` runs on this cron.
     expect(config.triggers?.crons).toContain("30 3 * * *");
-    expect(config.vars?.RETENTION_DAYS).toBe("730");
+    expect(config.vars?.RETENTION_DAYS).toBe("731");
+    expect(config.vars?.RETENTION_DRY_RUN).toBe("true");
   });
 });
