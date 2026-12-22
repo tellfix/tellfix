@@ -285,8 +285,15 @@
     {
       "idx": 40,
       "version": "7",
-      "when": 1797940026590,
-      "tag": "0040_missing_btree_indexes",
+      "when": 1797940022813,
+      "tag": "0040_team_invite_links",
+      "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1797952159749,
+      "tag": "0041_missing_btree_indexes",
       "breakpoints": true
     }
   ]

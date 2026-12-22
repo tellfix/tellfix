@@ -41,12 +41,21 @@ export function isScrollKey(key: string, target: EventTarget | null): boolean {
  * root, which would drop the scrollbar and widen the viewport out from under
  * the shot. A snap-back on `scroll` covers what can't be cancelled, like
  * dragging a classic scrollbar. Returns the unlock.
+ *
+ * `except` is a scroller of our own that keeps the wheel (its CSS stops it
+ * from passing a scroll on to the page). Without `hold` the page is only kept
+ * from the user, not from our own `scrollTo`: a full-page capture scrolls it.
  */
-export function lockScroll(win: Window = window): () => void {
+export function lockScroll(
+  win: Window = window,
+  { except, hold = true }: { except?: () => Element | null; hold?: boolean } = {},
+): () => void {
   const x = win.scrollX;
   const y = win.scrollY;
 
   const block = (e: Event) => {
+    const own = e.type === "wheel" ? except?.() : null;
+    if (own && e.composedPath().includes(own)) return;
     if (e.cancelable) e.preventDefault();
   };
   const onKey = (e: KeyboardEvent) => {
@@ -62,7 +71,7 @@ export function lockScroll(win: Window = window): () => void {
   win.addEventListener("wheel", block, active);
   win.addEventListener("touchmove", block, active);
   win.addEventListener("keydown", onKey, true);
-  win.addEventListener("scroll", onScroll);
+  if (hold) win.addEventListener("scroll", onScroll);
   return () => {
     win.removeEventListener("wheel", block, active);
     win.removeEventListener("touchmove", block, active);
