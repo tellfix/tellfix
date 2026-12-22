@@ -3395,6 +3395,93 @@ function shareTests(get: () => StoreWith<"shares">) {
     await store.projects.delete(project.id);
     expect(await store.shares.findByTokenHash(made.tokenHash)).toBeNull();
   });
+
+  it("resolves a share with its issue, project, and team owners' billing rows", async () => {
+    const store = get();
+    if (!store.shares.resolveByTokenHash) return;
+
+    expect(await store.shares.resolveByTokenHash(`share-hash-${unique()}`)).toBeNull();
+
+    if (!store.auth || !store.teams || !store.billing) {
+      const project = await newProject(store);
+      const issue = await newIssue(store, project.id);
+      const input = shareInput(issue.id);
+      const made = await store.shares.create(input, new Date());
+      const resolved = await store.shares.resolveByTokenHash(input.tokenHash);
+      expect(resolved).toEqual({ share: made, issue, project, owners: [] });
+      return;
+    }
+
+    const authStore = { ...store, auth: store.auth };
+    const ownerOne = await newUser(authStore, `OwnerOne-${unique()}@Conformance.Test`);
+    const ownerTwo = await newUser(authStore, `owner-two-${unique()}@conformance.test`);
+    const member = await newUser(authStore, `member-${unique()}@conformance.test`);
+    const team = await store.teams.create({ name: "Share Owners", ownerId: ownerOne.id });
+    const inviteTwo = await store.teams.createInvite({
+      teamId: team.id,
+      email: ownerTwo.email.toLowerCase(),
+      role: "admin",
+      invitedBy: ownerOne.id,
+      expiresAt: new Date(Date.now() + 86_400_000),
+    });
+    expect(await store.teams.acceptInvite(inviteTwo.id, ownerTwo.id, new Date())).toEqual({
+      status: "accepted",
+      teamId: team.id,
+    });
+    expect(await store.teams.setRole(team.id, ownerTwo.id, "owner", ownerOne.id)).toBe("done");
+    const inviteMember = await store.teams.createInvite({
+      teamId: team.id,
+      email: member.email.toLowerCase(),
+      role: "member",
+      invitedBy: ownerOne.id,
+      expiresAt: new Date(Date.now() + 86_400_000),
+    });
+    expect(await store.teams.acceptInvite(inviteMember.id, member.id, new Date())).toEqual({
+      status: "accepted",
+      teamId: team.id,
+    });
+
+    const startedAt = new Date("2026-12-01T00:00:00.000Z");
+    const endsAt = new Date("2026-12-15T00:00:00.000Z");
+    const trial = await store.billing.ensureTrial(ownerOne.id, ownerOne.email, startedAt, endsAt);
+    const periodEnd = new Date("2027-01-15T00:00:00.000Z");
+    const sentAt = new Date("2026-12-10T12:00:00.000Z");
+    await store.billing.applySubscriptionEvent({
+      eventId: `evt-${unique()}`,
+      eventType: "subscription.active",
+      change: {
+        dodoSubscriptionId: `sub-${unique()}`,
+        status: "active",
+        currentPeriodEnd: periodEnd,
+        sentAt,
+        create: {
+          userId: ownerTwo.id,
+          dodoCustomerId: "cus_share",
+          dodoProductId: "pdt_share",
+          plan: "pro",
+          period: "monthly",
+        },
+      },
+    });
+    const sub = must(await store.billing.subscriptionFor(ownerTwo.id));
+
+    const project = await newProject(store, team.id);
+    const issue = await newIssue(store, project.id);
+    const input = shareInput(issue.id);
+    const made = await store.shares.create(input, new Date());
+
+    const resolved = must(await store.shares.resolveByTokenHash(input.tokenHash));
+    expect(resolved.share).toEqual(made);
+    expect(resolved.issue).toEqual(issue);
+    expect(resolved.project).toEqual(project);
+    expect(resolved.owners).toHaveLength(2);
+    expect(resolved.owners).toEqual(
+      expect.arrayContaining([
+        { userId: ownerOne.id, email: ownerOne.email, subscription: null, trial },
+        { userId: ownerTwo.id, email: ownerTwo.email, subscription: sub, trial: null },
+      ]),
+    );
+  });
 }
 
 // --- retention ---
