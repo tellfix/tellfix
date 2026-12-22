@@ -155,7 +155,7 @@ export type InstallPlatform =
   | "react-native"
   | "flutter";
 
-const NATIVE_PLATFORMS: ReadonlySet<InstallPlatform> = new Set(["ios", "android", "react-native", "flutter"]);
+export const NATIVE_PLATFORMS: ReadonlySet<InstallPlatform> = new Set(["ios", "android", "react-native", "flutter"]);
 
 /** The hosted service's ingest endpoint. Channels that only know this one
  *  (the WordPress plugin hard-codes it) are offered only when the dashboard
@@ -254,19 +254,26 @@ function segmentSteps(projectKey: string, endpoint: string, options?: Partial<Wi
 }
 
 function extensionSteps(_projectKey: string, endpoint: string): string {
+  const build = `TELLFIX_API_URL="${endpoint.replace(/\/ingest$/, "")}" pnpm -F @tellfix/extension build`;
   const install =
     endpoint === CLOUD_ENDPOINT
-      ? ["Install the Tellfix browser extension for Chrome or Firefox."]
+      ? [
+          "Install the Tellfix browser extension for Chrome or Firefox.",
+          "Safari is in testing. If you have a test build, open the Tellfix app for setup instructions.",
+        ]
       : [
           "Build the browser extension for your server from the Tellfix repository root.",
           "pnpm install --frozen-lockfile",
-          `TELLFIX_API_URL="${endpoint.replace(/\/ingest$/, "")}" pnpm -F @tellfix/extension build`,
+          build,
           "In Chrome, enable Developer mode at chrome://extensions and load extension/dist/chrome unpacked.",
           "In Firefox, open about:debugging > This Firefox > Load Temporary Add-on and select extension/dist/firefox/manifest.json.",
+          "For Safari on Mac, iPhone or iPad, build the test apps on a Mac with Xcode.",
+          `${build}:safari`,
+          "See extension/safari/README.md for signing and setup.",
         ];
   return [
     ...install,
-    "Click the Tellfix toolbar button and sign in.",
+    "Open Tellfix from the browser toolbar or Safari page menu and sign in.",
     "Select your project by name and report a bug on the current page.",
   ].join("\n");
 }
@@ -354,10 +361,90 @@ const INSTALL_TABS: readonly InstallTab[] = [
   {
     platform: "extension",
     label: "Browser Extension",
-    file: "Chrome & Firefox",
+    file: "Chrome, Firefox & Safari (testing)",
     shipped: true,
     copyLabel: "Copy steps",
     code: extensionSteps,
+  },
+  {
+    platform: "ios",
+    label: "iOS",
+    file: "App.swift or AppDelegate.swift",
+    shipped: true,
+    code: (projectKey, endpoint) =>
+      [
+        "// In Xcode, add mobile/ios from the Tellfix source as a local package.",
+        "import Foundation",
+        "import Tellfix",
+        "",
+        "// Inside App.init() or application(_:didFinishLaunchingWithOptions:)",
+        `Tellfix.start(projectKey: "${projectKey}", options: .init(`,
+        "    trigger: .shake,",
+        `    endpoint: URL(string: "${endpoint}")!`,
+        "))",
+        "",
+        "// In a button action, call Tellfix.open()",
+      ].join("\n"),
+  },
+  {
+    platform: "android",
+    label: "Android",
+    file: "Application.kt",
+    shipped: true,
+    code: (projectKey, endpoint) =>
+      [
+        "// Add the Tellfix Android source build first. See /install/android.",
+        "import app.tellfix.*",
+        "",
+        "// In Application.onCreate(), after super.onCreate()",
+        `Tellfix.start(this, projectKey = "${projectKey}", options = TellfixOptions(`,
+        "    trigger = Trigger.SHAKE,",
+        `    endpoint = "${endpoint}"`,
+        "))",
+        "",
+        "// In a button action, call Tellfix.open()",
+      ].join("\n"),
+  },
+  {
+    platform: "react-native",
+    label: "React Native & Expo",
+    file: "App.tsx",
+    shipped: true,
+    code: (projectKey, endpoint) =>
+      [
+        'import { Tellfix } from "@tellfix/react-native";',
+        "",
+        "Tellfix.start({",
+        `  projectKey: ${JSON.stringify(projectKey)},`,
+        `  endpoint: ${JSON.stringify(endpoint)},`,
+        '  trigger: "shake",',
+        "});",
+        "",
+        "// In a button handler, call Tellfix.open()",
+      ].join("\n"),
+  },
+  {
+    platform: "flutter",
+    label: "Flutter",
+    file: "lib/main.dart",
+    shipped: true,
+    code: (projectKey, endpoint) =>
+      [
+        "import 'package:flutter/widgets.dart';",
+        "import 'package:tellfix/tellfix.dart';",
+        "",
+        "Future<void> main() async {",
+        "  WidgetsFlutterBinding.ensureInitialized();",
+        "  await Tellfix.start(",
+        `    projectKey: ${JSON.stringify(projectKey).replaceAll("$", "\\$")},`,
+        `    endpoint: ${JSON.stringify(endpoint).replaceAll("$", "\\$")},`,
+        "    trigger: TellfixTrigger.shake,",
+        "  );",
+        "  runApp(TellfixScope(child: MyApp()));",
+        "}",
+        "",
+        "// In a button handler, call Tellfix.open()",
+      ].join("\n"),
   },
 ];
 

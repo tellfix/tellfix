@@ -33,9 +33,9 @@ if (retentionEnabled(retentionFromEnv())) {
   });
 }
 
-// Integration upkeep no request starts (refreshing Jira's webhooks), daily at
-// 03:00 UTC. Only registered when Jira is configured, for the same reason.
-if (env.JIRA_CLIENT_ID) {
+// Daily integration upkeep at 03:00 UTC. Register only when needed, for
+// the same reason as retention.
+if (env.JIRA_CLIENT_ID || deps.integrations?.teamwork || deps.integrations?.trello?.privacy) {
   functions.timer("daily", { schedule: "0 0 3 * * *", handler: dailyJobs });
 }
 

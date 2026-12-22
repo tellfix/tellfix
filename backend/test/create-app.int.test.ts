@@ -182,6 +182,9 @@ function projectsInMemory(): Store["projects"] {
         showFixedNotice: input.showFixedNotice ?? false,
         resolutionMessage: input.resolutionMessage ?? null,
         teamAlertEmails: input.teamAlertEmails ?? [],
+        portalEnabled: input.portalEnabled ?? false,
+        portalSlug: input.portalSlug ?? null,
+        portalShowDeclined: input.portalShowDeclined ?? false,
         id: crypto.randomUUID(),
         createdAt: new Date(),
       };
@@ -190,6 +193,7 @@ function projectsInMemory(): Store["projects"] {
     },
     get: async (id) => rows.find((p) => p.id === id) ?? null,
     getByKey: async (key) => rows.find((p) => p.key === key) ?? null,
+    getByPortalSlug: async (slug) => rows.find((p) => p.portalSlug === slug) ?? null,
     update: async () => null,
     recordInstallSignal: async () => {},
     delete: async () => {},
@@ -295,7 +299,7 @@ describe("createApp", () => {
       put: async () => {},
       presignGet: async (key) => `https://${host}/${key}`,
     });
-    const base = fromEnv();
+    const base = { ...fromEnv(), billing: undefined };
     const one = createApp({ ...base, storage: storage("one.example"), options: { ...base.options, secret: "one" } });
     const two = createApp({ ...base, storage: storage("two.example"), options: { ...base.options, secret: "two" } });
 
@@ -367,7 +371,7 @@ function urlOnlyStorage(): Storage & { puts: string[] } {
 
 describe("custom storage", () => {
   it("sends /f/ links to the store's own URL when it cannot read()", async () => {
-    const app = build({ storage: urlOnlyStorage() });
+    const app = build({ billing: undefined, storage: urlOnlyStorage() });
     const url = new URL(publicFileUrl(testDeps.options, "p/i/screenshot.png"));
 
     const res = await app.request(url.pathname);
@@ -388,7 +392,7 @@ describe("custom storage", () => {
 
   it("streams through any store that can read()", async () => {
     const bytes = new Uint8Array([1, 2, 3]);
-    const app = build({ storage: { ...urlOnlyStorage(), read: async () => bytes } });
+    const app = build({ billing: undefined, storage: { ...urlOnlyStorage(), read: async () => bytes } });
 
     const res = await app.request(new URL(publicFileUrl(testDeps.options, "p/i/screenshot.png")).pathname);
     expect(res.status).toBe(200);

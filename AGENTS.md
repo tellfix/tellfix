@@ -28,7 +28,9 @@ A change to the self-hosted images (`Dockerfile`, `compose*.yaml`,
 `docker` job (scoped by the `docker` filter in `.github/workflows/ci.yml`)
 builds and smoke-tests them.
 
-CI checks only what a pull request touched. A test that reads another
+CI runs on a pull request only once it has the `ci` label, which a maintainer
+adds when it is about to merge, so run `pnpm verify` yourself. It checks only
+what the pull request touched. A test that reads another
 package's files without depending on it needs those paths in the `scope`
 job's filters in `.github/workflows/ci.yml`, or a change to them won't run it.
 `pnpm test:repo` catches the paths a TypeScript test (or a file it imports)

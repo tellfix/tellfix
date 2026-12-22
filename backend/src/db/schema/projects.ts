@@ -30,6 +30,7 @@ export const projects = pgTable("projects", {
   reviewLinksOnly: boolean("review_links_only").notNull().default(false),
   // Whether the widget asks unauthenticated visitors for an email address.
   emailCapture: text("email_capture").$type<EmailCaptureMode>().notNull().default("off"),
+  widgetBrand: text("widget_brand"),
   // Whether the widget asks unauthenticated visitors for an optional name.
   nameCapture: boolean("name_capture").notNull().default(false),
   // Automated confirmation email sent to reporters who supply an email.
@@ -44,6 +45,10 @@ export const projects = pgTable("projects", {
   resolutionMessage: text("resolution_message"),
   // Team alert email recipients notified when a new report arrives (max 20).
   teamAlertEmails: jsonb("team_alert_emails").$type<string[]>().notNull().default([]),
+  // Opt-in public voting portal and roadmap at /p/:slug/features.
+  portalEnabled: boolean("portal_enabled").notNull().default(false),
+  portalSlug: text("portal_slug").unique(),
+  portalShowDeclined: boolean("portal_show_declined").notNull().default(false),
   // The latest widget access pings (POST /ingest/access) let in and turned
   // away by allowedOrigins, at most one write a minute each
   // (lib/install-status.ts). Overwritten in place: never more than one each.

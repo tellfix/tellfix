@@ -1,5 +1,30 @@
 import type { ComponentInfo } from "@tellfix/shared";
 
+/** Tellfix's own UI, and the host's buttons that open it. */
+const OWN_UI = "[data-tellfix],[data-tellfix-host],[data-tellfix-root],[data-tellfix-highlight]";
+
+/** Whether `el` is in Tellfix's own UI. The widget renders in a shadow root,
+ *  which `closest()` doesn't leave, so the walk goes on from each root's
+ *  host. */
+export function ownUi(el: Element): boolean {
+  return closestAcross(el, OWN_UI) !== null;
+}
+
+/** The element whose shadow root `el` is in, if it is in one. */
+export function shadowHost(el: Element): Element | null {
+  const root = el.getRootNode();
+  return typeof ShadowRoot !== "undefined" && root instanceof ShadowRoot ? root.host : null;
+}
+
+/** `el.closest(selector)`, going on from each shadow root's host. */
+export function closestAcross(el: Element, selector: string): Element | null {
+  for (let node: Element | null = el; node; node = shadowHost(node)) {
+    const found = node.closest(selector);
+    if (found) return found;
+  }
+  return null;
+}
+
 /** The host-page element under a viewport point. `exclude` (the UI's own host
  *  element) and everything in it are skipped, so the answer is never the
  *  widget itself. The widget pins its host's `visibility` against the page's
@@ -67,12 +92,10 @@ function onTop(el: Element, exclude?: HTMLElement): boolean {
   return hit !== null && (hit === el || el.contains(hit));
 }
 
-/** The deepest element that contains every one of `els`. */
-function commonAncestor(els: Element[]): Element | null {
-  let common: Element | null = els[0] ?? null;
-  for (const el of els.slice(1)) {
-    while (common && !common.contains(el)) common = common.parentElement;
-  }
+/** The deepest element that contains both `a` and `b`. */
+function commonAncestor(a: Element, b: Element): Element | null {
+  let common: Element | null = a;
+  while (common && !common.contains(b)) common = common.parentElement;
   return common;
 }
 
@@ -92,20 +115,37 @@ function commonAncestor(els: Element[]): Element | null {
  * usually has its middle a few pixels off the link's glyphs, on whatever
  * holds it - on a sparse page, `<body>`. `exclude` (the UI's own host
  * element) is never an answer.
+ *
+ * Every element outside the answer so far is looked at, however small: hit
+ * testing a grid of points instead misses what falls between them.
  */
 export function elementIn(box: Rect, exclude?: HTMLElement): Element | null {
   const root = document.body ?? document.documentElement;
-  const enclosed: Element[] = [];
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT, {
     acceptNode: (node) => (node === exclude ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
   });
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+  /** The first element after `el` and everything inside it. */
+  const after = (el: Element): Node | null => {
+    walker.currentNode = el;
+    let next = walker.nextSibling();
+    while (!next && walker.parentNode()) next = walker.nextSibling();
+    return next;
+  };
+  let common: Element | null = null;
+  let node = walker.nextNode();
+  while (node) {
     const el = node as Element;
     if (insideShare(rectOf(el), box) >= ENCLOSED && shown(el) && onTop(el, exclude)) {
-      enclosed.push(el);
+      common = common ? commonAncestor(common, el) : el;
+      // Nothing inside the answer so far can change it, and nothing at all
+      // can once it is the root.
+      if (!common || common === root) return common;
+      node = after(common);
+    } else {
+      node = walker.nextNode();
     }
   }
-  if (enclosed.length > 0) return commonAncestor(enclosed);
+  if (common) return common;
 
   let el = elementAt(box.x + box.width / 2, box.y + box.height / 2, exclude);
   const top = document.body;

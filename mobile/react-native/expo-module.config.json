@@ -1,0 +1,5 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": { "modules": ["TellfixModule"] },
+  "android": { "modules": ["app.tellfix.expo.TellfixModule"] }
+}

@@ -26,6 +26,9 @@ function project(id: string, name: string, over: Partial<Project> = {}): Project
     showFixedNotice: false,
     resolutionMessage: null,
     teamAlertEmails: [],
+    portalEnabled: false,
+    portalSlug: null,
+    portalShowDeclined: false,
     team: { id: "t1", name: "Acme", role: "owner" },
     createdAt: "2026-11-01T09:00:00.000Z",
     issueCount: 3,
@@ -809,7 +812,7 @@ describe("issue view", () => {
     expect(await run(["issue", "view", "i9"], io)).toBe(EXIT.ok);
     expect(io.stdout.join("\n")).toContain(
       [
-        "Requests and console (oldest first, times from the first):",
+        "Requests, console and user actions (oldest first, times from the first):",
         "  0:00  GET https://api.other.test/stock → failed: network (5 ms)",
         "  0:08  console.warn: stock is low (x2)",
       ].join("\n"),
