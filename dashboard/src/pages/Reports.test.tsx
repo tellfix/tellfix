@@ -1965,6 +1965,7 @@ describe("Reports", () => {
     expect(host.textContent).not.toContain("Loading");
     expect(document.activeElement).toBe(replays);
     expect([pill(host, "All")?.textContent, replays.textContent]).toEqual(["All 2", "Replays 1"]);
+    expect(pill(host, "Recordings")).toBeUndefined();
 
     await act(async () => answer({ issues: [issues[1]!], next: null, total: 1 }));
     expect([pill(host, "All")?.textContent, pill(host, "Replays")?.textContent]).toEqual(["All 2", "Replays 1"]);
@@ -1978,6 +1979,8 @@ describe("Reports", () => {
     const { host, listPageSpy } = await mountReports(issues, makeProject(), "/projects/p1?tab=inbox");
     expect(pill(host, "All")?.textContent).toBe("All 130");
     expect(pill(host, "Recordings")?.textContent.trim()).toBe("Recordings");
+    // nothing read so far failed to deliver, which says nothing of the rest
+    expect(pill(host, "Failed delivery")).toBeDefined();
     await act(async () => pill(host, "Recordings")?.click());
     expect(pill(host, "Recordings")?.textContent).toBe("Recordings 2");
 

@@ -1268,14 +1268,17 @@ export function Reports() {
     [project, projects],
   );
   const issueIndex: ReadonlyMap<string, IndexedIssue> = current?.issueIndex ?? EMPTY_INDEX;
-  // The last list read stands in while another loads, so a pill just clicked
-  // stays under the pointer, and keeps focus.
-  const pillIssues = issues ?? (result?.scope === scope ? result.issues : null);
+  // A pill goes only when nothing can match it: the unfiltered list, read to
+  // its end, says so. Before a list arrives the last one's stay, so the pill
+  // just clicked keeps its place and focus.
+  const pillList = everything ?? current ?? (result?.scope === scope ? result : null);
   const visibleFilters = useMemo(() => {
-    if (!pillIssues) return [];
-    const shown = shownFilters(everything ? [...everything.issues, ...pillIssues] : pillIssues);
+    if (!pillList) return [];
+    const whole = isUnfiltered(pillList) && Object.values(pillList.pages).every((page) => page.next === null);
+    if (!whole) return REPORT_FILTERS;
+    const shown = shownFilters(pillList.issues);
     return REPORT_FILTERS.filter((f) => f.key === filter || shown.includes(f));
-  }, [pillIssues, everything, filter]);
+  }, [pillList, filter]);
   const active = useMemo(() => REPORT_FILTERS.find((f) => f.key === filter) ?? REPORT_FILTERS[0], [filter]);
   // all view: apply the project tick/untick before anything else, so the
   // filter buttons and counts reflect what's actually on screen
@@ -2049,8 +2052,8 @@ export function Reports() {
           {hasReports && (
             // Reset and Projects sit in the group too, so the row wraps as one.
             <FilterToggleGroup aria-label="Filter reports" value={filter} onValueChange={setFilter} className="ml-auto">
-              {/* presence keyed to everything fetched (stable while ticking
-                  projects); the count is what this tab holds, where it is known */}
+              {/* stable while ticking projects; the count is what this tab
+                  holds, where it is known */}
               {visibleFilters.map((f) => (
                 <FilterToggleItem key={f.key} value={f.key}>
                   {f.label} <span className="tabular-nums">{filterCounts[f.key]}</span>
