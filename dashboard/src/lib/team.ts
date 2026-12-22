@@ -1,7 +1,56 @@
-import type { Project, ProjectTeam, Team, TeamRole } from "@tellfix/shared";
+import type { Project, ProjectTeam, Team, TeamInviteLink, TeamRole } from "@tellfix/shared";
 
 // What the dashboard shows each role. The API enforces the same rules
 // (backend/src/lib/teams.ts); these only decide which controls to offer.
+
+export const MAX_BATCH_INVITES = 25;
+
+export const INVITE_LINK_EXPIRY_OPTIONS = [
+  { value: "1", label: "1 day" },
+  { value: "7", label: "7 days" },
+  { value: "30", label: "30 days" },
+  { value: "never", label: "Never expires" },
+] as const;
+
+export const DEFAULT_INVITE_LINK_EXPIRY = "7";
+
+export type InviteLinkStatus = "active" | "revoked" | "expired" | "exhausted";
+
+export const INVITE_LINK_STATUS_LABELS: Record<InviteLinkStatus, string> = {
+  active: "Active",
+  revoked: "Revoked",
+  expired: "Expired",
+  exhausted: "Limit reached",
+};
+
+/** Parses addresses separated by commas, semicolons, spaces or new lines, also
+ *  as mail apps copy them ("Pat Lee <pat@acme.io>"). Drops repeats, ignoring
+ *  case, and keeps the order. */
+export function parseInviteEmails(raw: string): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const parts = raw.split(/[,;\n\r]+/).flatMap((part) => {
+    const named = [...part.matchAll(/<([^<>]+)>/g)].map((m) => m[1] ?? "");
+    return named.length > 0 ? named : part.split(/\s+/);
+  });
+  for (const part of parts) {
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(trimmed);
+  }
+  return out;
+}
+
+/** Current status of a shareable team invite link. */
+export function inviteLinkStatus(link: TeamInviteLink, now = Date.now()): InviteLinkStatus {
+  if (link.revokedAt !== null) return "revoked";
+  if (link.expiresAt !== null && Date.parse(link.expiresAt) <= now) return "expired";
+  if (link.maxUses !== null && link.useCount >= link.maxUses) return "exhausted";
+  return "active";
+}
 
 export const ROLE_LABELS: Record<TeamRole, string> = {
   owner: "Owner",

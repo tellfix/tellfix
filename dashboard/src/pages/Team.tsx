@@ -2,11 +2,13 @@ import { useEffect, useState } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router";
 import { useSession } from "@hono/auth-js/react";
 import type {
-  CreatedInvite,
+  BatchInviteResult,
+  CreatedTeamInviteLink,
   InviteRole,
   Project,
   ProjectTeam,
   TeamInvite,
+  TeamInviteLink,
   TeamMember,
   TeamRole,
 } from "@tellfix/shared";
@@ -24,13 +26,37 @@ import { Loading } from "../components/ui/loading";
 import { track } from "../lib/analytics";
 import { api, isAuthRedirect } from "../lib/api";
 import { forgetProjects, setCachedProjects } from "../lib/boot-cache";
-import { assignableRoles, canAdmin, inviteExpired, mayManage, ROLE_HINTS, ROLE_LABELS } from "../lib/team";
+import {
+  assignableRoles,
+  canAdmin,
+  DEFAULT_INVITE_LINK_EXPIRY,
+  INVITE_LINK_EXPIRY_OPTIONS,
+  INVITE_LINK_STATUS_LABELS,
+  inviteExpired,
+  inviteLinkStatus,
+  MAX_BATCH_INVITES,
+  mayManage,
+  parseInviteEmails,
+  ROLE_HINTS,
+  ROLE_LABELS,
+} from "../lib/team";
+import { expiresInDays } from "../lib/tokens";
 import { LAST_PROJECT_KEY, useProject } from "../lib/useProject";
 import { usePageTitle } from "../lib/page-title";
 import { LOCALHOST_ORIGIN, normalizeOrigin, timeAgo, userInitial } from "../lib/utils";
 
 const selectClass =
   "h-8 rounded-md border border-interactive px-2 text-xs text-emphasis focus-ring disabled:opacity-50 data-[state=open]:ring-[3px] data-[state=open]:ring-focus";
+
+const formSelectClass =
+  "h-10 rounded-lg border border-interactive px-3 text-sm text-emphasis focus-ring data-[state=open]:ring-[3px] data-[state=open]:ring-focus";
+
+const LINK_BADGE_VARIANTS = {
+  active: "default",
+  expired: "error",
+  revoked: "strong",
+  exhausted: "strong",
+} as const;
 
 function Avatar({ member }: { member: TeamMember }) {
   if (member.image) {
@@ -103,24 +129,97 @@ function TeamName({
   );
 }
 
-function InviteForm({ teamId, onInvited }: { teamId: string; onInvited: (created: CreatedInvite) => void }) {
-  const [email, setEmail] = useState("");
+type FailedInvite = Exclude<BatchInviteResult, { status: "invited" | "already_member" }>;
+
+function notInvited(result: BatchInviteResult): result is FailedInvite {
+  return result.status !== "invited" && result.status !== "already_member";
+}
+
+function BatchInviteSummary({ results }: { results: BatchInviteResult[] }) {
+  const invited = results.filter((r) => r.status === "invited");
+  const emailedCount = invited.filter((r) => r.emailed).length;
+  const manualLinks = invited.filter((r) => !r.emailed);
+  const skipped = results.filter((r) => r.status === "already_member");
+  const failed = results.filter(notInvited);
+
+  const parts: string[] = [];
+  if (emailedCount > 0) parts.push(`${emailedCount} ${emailedCount === 1 ? "invite" : "invites"} emailed`);
+  if (manualLinks.length > 0) {
+    parts.push(`${manualLinks.length} ${manualLinks.length === 1 ? "invite" : "invites"} created, not emailed`);
+  }
+  if (skipped.length > 0) parts.push(`${skipped.length} already in team`);
+  if (failed.length > 0) parts.push(`${failed.length} failed`);
+
+  const variant = invited.length === 0 && failed.length > 0 ? "error" : "status";
+
+  return (
+    <div className="mt-3 space-y-2">
+      <StatusBanner variant={variant} className="text-sm">
+        {parts.join(" · ")}.
+      </StatusBanner>
+      {skipped.length > 0 && (
+        <p className="text-xs text-muted">Already in team: {skipped.map((r) => r.email).join(", ")}</p>
+      )}
+      {failed.length > 0 && (
+        <ul className="space-y-1 text-xs text-error">
+          {failed.map((r) => (
+            <li key={`${r.status}:${r.email}`}>
+              {r.email || "(blank)"}: {r.error}
+            </li>
+          ))}
+        </ul>
+      )}
+      {manualLinks.length > 0 && (
+        <div className="space-y-1.5">
+          <p className="text-xs text-muted">Share each link directly. Only the invited address can use it.</p>
+          {manualLinks.map((r) => (
+            <div
+              key={r.invite.id}
+              className="flex items-center justify-between gap-3 rounded-lg bg-interactive-hover px-3 py-2"
+            >
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-xs font-bold text-emphasis">{r.invite.email}</span>
+                <code className="block truncate text-xs text-default">{r.invite.url}</code>
+              </span>
+              <CopyButton text={r.invite.url} label="Copy link" />
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function InviteForm({ teamId, onInvited }: { teamId: string; onInvited: () => void }) {
+  const [rawEmails, setRawEmails] = useState("");
   const [role, setRole] = useState<InviteRole>("member");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [sent, setSent] = useState<CreatedInvite | null>(null);
+  const [results, setResults] = useState<BatchInviteResult[] | null>(null);
+
+  const parsed = parseInviteEmails(rawEmails);
 
   async function invite(e: React.SubmitEvent) {
     e.preventDefault();
-    if (!email.trim()) return;
+    if (parsed.length === 0) return;
+    if (parsed.length > MAX_BATCH_INVITES) {
+      setError(`You can invite up to ${MAX_BATCH_INVITES} addresses at a time.`);
+      return;
+    }
     setBusy(true);
     setError(null);
-    setSent(null);
+    setResults(null);
     try {
-      const created = await api.createInvite(teamId, email.trim(), role);
-      setSent(created);
-      setEmail("");
-      onInvited(created);
+      const response = await api.createInvitesBatch(teamId, parsed, role);
+      setResults(response.results);
+      // What failed stays, to correct or try again.
+      setRawEmails(
+        response.results
+          .filter(notInvited)
+          .map((r) => r.email)
+          .join("\n"),
+      );
+      if (response.results.some((r) => r.status === "invited")) onInvited();
     } catch (err) {
       if (!isAuthRedirect(err)) setError((err as Error).message);
     } finally {
@@ -130,57 +229,198 @@ function InviteForm({ teamId, onInvited }: { teamId: string; onInvited: (created
 
   return (
     <div className="rounded-xl bg-elevated px-4 py-3.5">
-      <form onSubmit={invite}>
-        <FormField label="Email address" hideLabel error={error}>
+      <form onSubmit={invite} className="space-y-2.5">
+        <FormField label="Email addresses" hideLabel error={error}>
           {(control) => (
-            <div className="flex flex-col gap-2 sm:flex-row">
-              <Input
-                {...control}
-                type="email"
-                value={email}
-                onChange={(e) => {
-                  setEmail(e.target.value);
-                  // "Invite emailed to …" was about the last address
-                  setSent(null);
-                }}
-                placeholder="teammate@company.com"
-                disabled={busy}
-              />
-              <Select
-                value={role}
-                onValueChange={(v) => setRole(v === "admin" ? "admin" : "member")}
-                disabled={busy}
-                aria-label="Role"
-                align="end"
-                className="h-10 rounded-lg border border-interactive px-3 text-sm text-emphasis focus-ring data-[state=open]:ring-[3px] data-[state=open]:ring-focus"
-                options={[
-                  { value: "member", label: "Member" },
-                  { value: "admin", label: "Admin" },
-                ]}
-              />
-              <Button type="submit" disabled={busy || !email.trim()}>
-                {busy ? "Inviting…" : "Invite"}
-              </Button>
-            </div>
+            <textarea
+              {...control}
+              rows={3}
+              value={rawEmails}
+              onChange={(e) => {
+                setRawEmails(e.target.value);
+                setError(null);
+                setResults(null);
+              }}
+              placeholder="teammate@company.com, alex@company.com&#10;Separate multiple addresses with commas, semicolons, or new lines"
+              disabled={busy}
+              className="w-full min-w-0 rounded-lg border border-interactive bg-transparent px-3 py-2 text-sm text-emphasis placeholder:text-muted focus-ring aria-invalid:border-error disabled:pointer-events-none disabled:opacity-50"
+            />
           )}
         </FormField>
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <span className="text-xs text-muted">
+            {parsed.length > 0
+              ? `${parsed.length} ${parsed.length === 1 ? "address" : "addresses"} ready (up to ${MAX_BATCH_INVITES})`
+              : `Up to ${MAX_BATCH_INVITES} addresses at once`}
+          </span>
+          <div className="flex items-center gap-2">
+            <Select
+              value={role}
+              onValueChange={(v) => setRole(v === "admin" ? "admin" : "member")}
+              disabled={busy}
+              aria-label="Role"
+              align="end"
+              className={formSelectClass}
+              options={[
+                { value: "member", label: "Member" },
+                { value: "admin", label: "Admin" },
+              ]}
+            />
+            <Button type="submit" disabled={busy || parsed.length === 0}>
+              {busy ? "Inviting…" : parsed.length > 1 ? `Invite (${parsed.length})` : "Invite"}
+            </Button>
+          </div>
+        </div>
       </form>
-      {sent &&
-        (sent.emailed ? (
-          <StatusBanner variant="status" className="mt-3 text-sm">
-            Invite emailed to {sent.invite.email}.
-          </StatusBanner>
-        ) : (
+      {results && <BatchInviteSummary results={results} />}
+    </div>
+  );
+}
+
+function inviteLinkDetail(link: TeamInviteLink): string {
+  const uses =
+    link.maxUses === null
+      ? `${link.useCount} ${link.useCount === 1 ? "use" : "uses"}`
+      : `${link.useCount} / ${link.maxUses} uses`;
+  const parts = [`created ${timeAgo(link.createdAt)}`, uses];
+  if (link.expiresAt) {
+    const date = new Date(link.expiresAt).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+    parts.push(inviteExpired(link.expiresAt) ? `expired ${date}` : `expires ${date}`);
+  } else {
+    parts.push("no expiry");
+  }
+  return parts.join(" · ");
+}
+
+function ShareableInviteLinks({
+  teamId,
+  links,
+  loadError,
+  busy,
+  onRetry,
+  onCreated,
+  onRevoke,
+}: {
+  teamId: string;
+  links: TeamInviteLink[];
+  loadError: string | null;
+  busy: string | null;
+  onRetry: () => void;
+  onCreated: () => void;
+  onRevoke: (linkId: string) => void;
+}) {
+  const [expiry, setExpiry] = useState<string>(DEFAULT_INVITE_LINK_EXPIRY);
+  const [maxUsesInput, setMaxUsesInput] = useState("");
+  const [creating, setCreating] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [created, setCreated] = useState<CreatedTeamInviteLink | null>(null);
+  // Revoked since, or stopped by a removal: no longer worth copying.
+  const shown = links.some((l) => l.id === created?.id && inviteLinkStatus(l) !== "active") ? null : created;
+
+  async function create(e: React.SubmitEvent) {
+    e.preventDefault();
+    const trimmedMax = maxUsesInput.trim();
+    let maxUses: number | null = null;
+    if (trimmedMax !== "") {
+      const n = Number(trimmedMax);
+      if (!Number.isInteger(n) || n < 1 || n > 1000) {
+        setError("Max uses must be a whole number between 1 and 1000.");
+        return;
+      }
+      maxUses = n;
+    }
+    setCreating(true);
+    setError(null);
+    try {
+      const next = await api.createTeamInviteLink(teamId, {
+        expiresInDays: expiresInDays(expiry),
+        maxUses,
+      });
+      setCreated(next);
+      setMaxUsesInput("");
+      onCreated();
+    } catch (err) {
+      if (!isAuthRedirect(err)) setError((err as Error).message);
+    } finally {
+      setCreating(false);
+    }
+  }
+
+  return (
+    <div className="space-y-2.5">
+      <div className="rounded-xl bg-elevated px-4 py-3.5">
+        <form onSubmit={create} className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          <Select
+            value={expiry}
+            onValueChange={setExpiry}
+            disabled={creating}
+            aria-label="Link expiry"
+            align="start"
+            className={formSelectClass}
+            options={[...INVITE_LINK_EXPIRY_OPTIONS]}
+          />
+          <Input
+            type="number"
+            min={1}
+            max={1000}
+            value={maxUsesInput}
+            onChange={(e) => {
+              setMaxUsesInput(e.target.value);
+              setError(null);
+            }}
+            placeholder="Max uses (optional)"
+            aria-label="Max uses"
+            disabled={creating}
+            className="sm:w-44"
+          />
+          <Button type="submit" disabled={creating} className="sm:ml-auto">
+            {creating ? "Creating…" : "Create link"}
+          </Button>
+        </form>
+        {error && <StatusBanner className="mt-2.5 text-xs">{error}</StatusBanner>}
+        {shown && (
           <div className="mt-3 space-y-2">
             <StatusBanner variant="status" className="text-sm">
-              This deployment doesn't send email. Send {sent.invite.email} this link. Only that address can use it.
+              Copy this link now. It is not shown again. Anyone signed in with it can join as{" "}
+              {ROLE_LABELS[shown.role].toLowerCase()}.
             </StatusBanner>
             <div className="flex items-center justify-between gap-3 rounded-lg bg-interactive-hover px-3 py-2">
-              <code className="truncate text-xs text-default">{sent.invite.url}</code>
-              <CopyButton text={sent.invite.url} label="Copy link" />
+              <code className="truncate text-xs text-default" aria-label="New shareable invite link">
+                {shown.url}
+              </code>
+              <CopyButton text={shown.url} label="Copy link" />
             </div>
           </div>
-        ))}
+        )}
+      </div>
+
+      {(links.length > 0 || loadError) && (
+        <SettingsListCard error={loadError} onRetry={onRetry}>
+          {links.map((link) => {
+            const status = inviteLinkStatus(link);
+            return (
+              <li key={link.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm text-emphasis">{ROLE_LABELS[link.role]} link</span>
+                  <span className="block truncate text-xs text-muted">{inviteLinkDetail(link)}</span>
+                </span>
+                <Badge variant={LINK_BADGE_VARIANTS[status]}>{INVITE_LINK_STATUS_LABELS[status]}</Badge>
+                {status !== "revoked" && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={busy !== null}
+                    className="text-error hover:text-error"
+                    onClick={() => onRevoke(link.id)}
+                  >
+                    Revoke
+                  </Button>
+                )}
+              </li>
+            );
+          })}
+        </SettingsListCard>
+      )}
     </div>
   );
 }
@@ -300,6 +540,8 @@ function TeamSettings({
   const { data: session } = useSession();
   const [members, setMembers] = useState<TeamMember[] | null>(null);
   const [invites, setInvites] = useState<TeamInvite[]>([]);
+  const [inviteLinks, setInviteLinks] = useState<TeamInviteLink[]>([]);
+  const [linksError, setLinksError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -321,6 +563,19 @@ function TeamSettings({
       .catch((e: Error) => {
         if (!cancelled && !isAuthRedirect(e)) setError(e.message);
       });
+    // On its own, so a failure here leaves the members on the page.
+    if (admin) {
+      api
+        .listTeamInviteLinks(teamId)
+        .then((next) => {
+          if (cancelled) return;
+          setInviteLinks(next);
+          setLinksError(null);
+        })
+        .catch((e: Error) => {
+          if (!cancelled && !isAuthRedirect(e)) setLinksError(e.message);
+        });
+    }
     return () => {
       cancelled = true;
     };
@@ -400,9 +655,29 @@ function TeamSettings({
       {admin && (
         <SettingsSection
           label="Invite"
-          hint={`They join when they sign in with the address you invite. ${ROLE_LABELS.member}: ${ROLE_HINTS.member.toLowerCase()}. ${ROLE_LABELS.admin}: ${ROLE_HINTS.admin.toLowerCase()}.`}
+          hint={`Paste one or more addresses. They join when they sign in with the address you invite. ${ROLE_LABELS.member}: ${ROLE_HINTS.member.toLowerCase()}. ${ROLE_LABELS.admin}: ${ROLE_HINTS.admin.toLowerCase()}.`}
         >
           <InviteForm teamId={teamId} onInvited={() => setReload((n) => n + 1)} />
+        </SettingsSection>
+      )}
+
+      {admin && (
+        <SettingsSection
+          label="Shareable invite links"
+          hint="Anyone signed in with an active link can join as a member. Revoke a link at any time. Removing someone from the team revokes every link."
+        >
+          <ShareableInviteLinks
+            teamId={teamId}
+            links={inviteLinks}
+            loadError={linksError}
+            busy={busy}
+            onRetry={() => {
+              setLinksError(null);
+              setReload((n) => n + 1);
+            }}
+            onCreated={() => setReload((n) => n + 1)}
+            onRevoke={(linkId) => void run(`revoke-link:${linkId}`, () => api.revokeTeamInviteLink(teamId, linkId))}
+          />
         </SettingsSection>
       )}
 

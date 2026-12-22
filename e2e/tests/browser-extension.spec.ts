@@ -15,7 +15,8 @@ import { signIn, type Person } from "./people.ts";
 // Playwright can't click a toolbar button, which is what grants activeTab.
 // So this build adds <all_urls> to its host permissions (the build's
 // TELLFIX_EXTENSION_EXTRA_HOSTS, never set for the stores), and the popup is
-// opened as a tab of its own, told which tab to report on with ?tab=.
+// opened as a tab of its own, told which tab to report on with ?tab=. It also
+// means the browser never asks for access to a site.
 
 const SITE = `http://localhost:${EXTENSION_SITE_PORT}`;
 
@@ -44,7 +45,7 @@ let site: Server;
 
 test.beforeAll(async () => {
   site = createServer((req, res) => {
-    const page = PAGES[req.url ?? ""];
+    const page = PAGES[(req.url ?? "").split("?")[0] ?? ""];
     res.writeHead(page ? 200 : 404, { "content-type": page?.type ?? "text/plain", "content-security-policy": CSP });
     res.end(page?.body ?? "not found");
   });
@@ -95,6 +96,15 @@ async function tabId(popup: Page, url: string): Promise<number> {
     if (!tab) throw new Error(`no tab at ${wanted}`);
     return tab.id;
   }, url);
+}
+
+/** Types `text` as the report under way on `page`, and sends it. */
+async function send(page: Page, text: string): Promise<void> {
+  await page.getByRole("button", { name: "Next" }).click();
+  await page.getByRole("button", { name: "Prefer to type?" }).click();
+  await page.getByPlaceholder("Describe what went wrong").fill(text);
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(page.getByText("Thanks! Feedback sent.")).toBeVisible();
 }
 
 // Both builds use an MV3 worker. Chromium exercises the Safari bundle and
@@ -203,11 +213,7 @@ async function reportBug(browser: "Chrome" | "Safari") {
       const refusals = () => (globalThis as unknown as { refusedCaptures: number }).refusedCaptures;
       expect(await context.serviceWorkers()[0]!.evaluate(refusals)).toBeGreaterThan(0);
     }
-    await shop.getByRole("button", { name: "Next" }).click();
-    await shop.getByRole("button", { name: "Prefer to type?" }).click();
-    await shop.getByPlaceholder("Describe what went wrong").fill("Pay now does nothing");
-    await shop.getByRole("button", { name: "Send", exact: true }).click();
-    await expect(shop.getByText("Thanks! Feedback sent.")).toBeVisible();
+    await send(shop, "Pay now does nothing");
   });
 
   await test.step("the report is in the project, from the extension, signed by Lee", async () => {
@@ -228,7 +234,72 @@ async function reportBug(browser: "Chrome" | "Safari") {
     const png = await shot.body();
     expect(png.subarray(1, 4).toString()).toBe("PNG");
     expect(png.readUInt32BE(16)).toBe(shop.viewportSize()?.width);
+    // Lee's error came before the click, and nobody asked to keep those
+    expect(issue?.metadata.console).toEqual([]);
   });
 
+  // The Safari build isn't offered it here: its match patterns can't name a port.
+  if (browser === "Chrome") await autoCapture(context, id, projectId);
+
   await context.close();
+}
+
+/** Lee switches "Auto-capture logs" on: an error from before the click is in
+ *  the report, until Lee switches it off. */
+async function autoCapture(context: BrowserContext, id: string, projectId: string) {
+  const error = "Payment failed: card declined";
+
+  /** The checkout in a new tab, and the popup over it. */
+  const visit = async (query: string) => {
+    const shop = await context.newPage();
+    await shop.goto(`${SITE}/?${query}`);
+    const popup = await context.newPage();
+    await popup.goto(`chrome-extension://${id}/popup.html`);
+    await popup.goto(`chrome-extension://${id}/popup.html?tab=${await tabId(popup, shop.url())}`);
+    return { shop, popup, logs: popup.getByRole("checkbox", { name: "Auto-capture logs on this site" }) };
+  };
+  const report = async ({ shop, popup }: { shop: Page; popup: Page }, text: string) => {
+    await popup.getByRole("button", { name: "Screenshot", exact: true }).click();
+    await shop.bringToFront();
+    await send(shop, text);
+    const res = await context.request.get(`${API_URL}/api/projects/${projectId}/issues`);
+    const issues = (await res.json()) as {
+      text: string;
+      metadata: { console?: { text: string }[]; requests?: { method: string; url: string }[] };
+    }[];
+    const { metadata } = issues.find((issue) => issue.text === text)!;
+    return {
+      console: metadata.console?.map((m) => m.text),
+      requests: metadata.requests?.map((r) => `${r.method} ${r.url}`),
+    };
+  };
+
+  await test.step("an error from before the click is in the report once logs are on", async () => {
+    const open = await visit("open");
+    await open.logs.check();
+    await expect(open.popup.getByText("Log capture on")).toBeVisible();
+    // the page that was open already
+    await open.shop.getByRole("button", { name: "Pay now" }).click();
+    expect(await report(open, "From the open page")).toEqual({ console: [error], requests: [`POST ${SITE}/api/pay`] });
+
+    // and one that loads after
+    const later = await visit("later");
+    await expect(later.logs).toBeChecked();
+    await later.shop.getByRole("button", { name: "Pay now" }).click();
+    expect((await report(later, "From a new page")).console).toEqual([error]);
+  });
+
+  await test.step("switched off, an open page's log is dropped and no page keeps another", async () => {
+    const open = await visit("off");
+    await open.shop.getByRole("button", { name: "Pay now" }).click();
+    await open.logs.uncheck();
+    await expect(open.popup.getByText("Log capture off")).toBeVisible();
+    await open.shop.getByRole("button", { name: "Pay now" }).click();
+    expect(await report(open, "After switching off")).toEqual({ console: [], requests: [] });
+
+    const later = await visit("later-off");
+    await expect(later.logs).not.toBeChecked();
+    await later.shop.getByRole("button", { name: "Pay now" }).click();
+    expect((await report(later, "A page after that")).console).toEqual([]);
+  });
 }
