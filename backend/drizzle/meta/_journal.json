@@ -285,8 +285,15 @@
     {
       "idx": 40,
       "version": "7",
-      "when": 1797765000000,
-      "tag": "0040_public_portal",
+      "when": 1797940022813,
+      "tag": "0040_team_invite_links",
+      "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1797940100000,
+      "tag": "0041_public_portal",
       "breakpoints": true
     }
   ]

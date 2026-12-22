@@ -24,17 +24,6 @@ export const listTags = serverQuery({
   },
 });
 
-export const getTag = serverQuery({
-  args: { id: v.string() },
-  handler: async (ctx, { id }) => {
-    const row = await ctx.db
-      .query("projectTags")
-      .withIndex("with_id", (q) => q.eq("id", id))
-      .unique();
-    return row && strip(row);
-  },
-});
-
 export const createTag = serverMutation({
   args: {
     projectId: v.string(),

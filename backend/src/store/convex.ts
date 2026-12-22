@@ -31,6 +31,7 @@ import type {
   ShopifyShopRecord,
   SimilarityCandidate,
   SubscriptionRecord,
+  TeamInviteLinkRecord,
   TeamInviteRecord,
   TeamMemberRecord,
   TeamRecord,
@@ -147,6 +148,23 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       },
       async acceptInvite(id, userId, now) {
         return convex.mutation(api.teams.acceptInvite, { id, userId, now: now.getTime() });
+      },
+      async createInviteLink({ expiresAt, ...input }) {
+        return toInviteLink(
+          await convex.mutation(api.teams.createInviteLink, { ...input, expiresAt: millis(expiresAt) }),
+        );
+      },
+      async findInviteLink(tokenHash) {
+        return maybe(await convex.query(api.teams.findInviteLink, { tokenHash }), toInviteLink);
+      },
+      async listInviteLinks(teamId) {
+        return (await convex.query(api.teams.listInviteLinks, { teamId })).map(toInviteLink);
+      },
+      async revokeInviteLink(teamId, id, at) {
+        return maybe(await convex.mutation(api.teams.revokeInviteLink, { teamId, id, at: at.getTime() }), toInviteLink);
+      },
+      async acceptInviteLink(tokenHash, userId, now) {
+        return convex.mutation(api.teams.acceptInviteLink, { tokenHash, userId, now: now.getTime() });
       },
     },
 
@@ -265,8 +283,12 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
             text: i.text,
             audioTranscript: i.audioTranscript,
             videoTranscript: i.videoTranscript,
-            region: i.region,
-            metadata: i.metadata,
+            region: i.region?.selector !== undefined ? { selector: i.region.selector } : null,
+            metadata: {
+              url: i.metadata.url,
+              ...(i.metadata.selector !== undefined && { selector: i.metadata.selector }),
+              consoleErrors: i.metadata.consoleErrors,
+            },
             embedding: i.embedding,
           }),
         );
@@ -396,9 +418,6 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
     collaboration: {
       async listTags(projectId) {
         return (await convex.query(api.collaboration.listTags, { projectId })).map(toProjectTag);
-      },
-      async getTag(id) {
-        return maybe(await convex.query(api.collaboration.getTag, { id }), toProjectTag);
       },
       async createTag(input) {
         const result = await convex.mutation(api.collaboration.createTag, input);
@@ -840,6 +859,21 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       async findByTokenHash(tokenHash) {
         return maybe(await convex.query(api.shares.findByTokenHash, { tokenHash }), toIssueShare);
       },
+      async resolveByTokenHash(tokenHash) {
+        const row = await convex.query(api.shares.resolveByTokenHash, { tokenHash });
+        if (!row) return null;
+        return {
+          share: toIssueShare(row.share),
+          issue: toIssue(row.issue),
+          project: toProject(row.project),
+          owners: row.owners.map((owner) => ({
+            userId: owner.userId,
+            email: owner.email,
+            subscription: maybe(owner.subscription, toSubscription),
+            trial: maybe(owner.trial, toTrial),
+          })),
+        };
+      },
       async updateForIssue(issueId, patch) {
         const hasExpiresAt = patch.expiresAt !== undefined;
         return maybe(
@@ -953,6 +987,17 @@ function toTeamMember(row: Stamped<TeamMemberRecord, "createdAt">): TeamMemberRe
 
 function toInvite(row: Stamped<TeamInviteRecord, "createdAt" | "expiresAt">): TeamInviteRecord {
   return { ...row, expiresAt: new Date(row.expiresAt), createdAt: new Date(row.createdAt) };
+}
+
+function toInviteLink(
+  row: Stamped<TeamInviteLinkRecord, "createdAt" | "expiresAt" | "revokedAt">,
+): TeamInviteLinkRecord {
+  return {
+    ...row,
+    expiresAt: row.expiresAt == null ? null : new Date(row.expiresAt),
+    revokedAt: row.revokedAt == null ? null : new Date(row.revokedAt),
+    createdAt: new Date(row.createdAt),
+  };
 }
 
 function toProject(

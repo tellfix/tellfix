@@ -18,6 +18,7 @@ import type {
   SharedIssue,
   Team,
   TeamInvite,
+  TeamInviteLink,
   TeamMember,
   TeamRole,
 } from "@tellfix/shared";
@@ -42,6 +43,7 @@ import type {
   IssueSummaryRecord as IssueSummaryRow,
   ProjectRecord as ProjectRow,
   ReviewLinkRecord as ReviewLinkRow,
+  TeamInviteLinkRecord as TeamInviteLinkRow,
   TeamInviteRecord as TeamInviteRow,
   TeamMemberProfile,
   TeamRecord as TeamRow,
@@ -360,6 +362,19 @@ export function toTeamInvite(row: TeamInviteRow, dashboardOrigin: string): TeamI
     role: row.role,
     url: inviteUrl(dashboardOrigin, row.id),
     expiresAt: row.expiresAt.toISOString(),
+    createdAt: row.createdAt.toISOString(),
+  };
+}
+
+/** A shareable team invite link as admins see it listed: never its token hash. */
+export function toTeamInviteLink(row: TeamInviteLinkRow): TeamInviteLink {
+  return {
+    id: row.id,
+    role: row.role,
+    expiresAt: row.expiresAt ? row.expiresAt.toISOString() : null,
+    maxUses: row.maxUses,
+    useCount: row.useCount,
+    revokedAt: row.revokedAt ? row.revokedAt.toISOString() : null,
     createdAt: row.createdAt.toISOString(),
   };
 }
