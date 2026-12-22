@@ -15,10 +15,28 @@ class Host extends Fake implements TellfixHost {
     bool optIn,
     bool voiceNotes,
     String runtime,
+    bool trail,
+    bool crashContext,
+    bool crashPrompt,
+    int replaySeconds,
   ) async {
-    calls.add([projectKey, endpoint, trigger, optIn, voiceNotes, runtime]);
+    calls.add([
+      projectKey,
+      endpoint,
+      trigger,
+      optIn,
+      voiceNotes,
+      runtime,
+      trail,
+      crashContext,
+      crashPrompt,
+      replaySeconds,
+    ]);
   }
 
+  @override
+  Future<void> interaction(double x, double y, String? direction) async =>
+      calls.add([x, y, direction]);
   @override
   Future<void> stop() async {}
   @override
@@ -65,6 +83,9 @@ void main() {
         trigger: TellfixTrigger.button,
         optIn: true,
         voiceNotes: false,
+        trail: true,
+        crashContext: true,
+        replaySeconds: 45,
         captureErrors: false,
       );
       await Tellfix.identify(TellfixIdentity(id: '42'));
@@ -92,6 +113,10 @@ void main() {
           true,
           false,
           matches(r'Flutter/\S+ Dart/\d+\.'),
+          true,
+          true,
+          false,
+          45,
         ],
         '42',
         null,

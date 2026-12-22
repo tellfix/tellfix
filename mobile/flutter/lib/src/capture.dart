@@ -10,13 +10,71 @@ import 'messages.g.dart';
 final _boundary = GlobalKey();
 
 /// Wrap the entire app once, above the navigator and its overlays.
-class TellfixScope extends StatelessWidget {
+class TellfixScope extends StatefulWidget {
   const TellfixScope({super.key, required this.child});
   final Widget child;
 
   @override
-  Widget build(BuildContext context) =>
-      RepaintBoundary(key: _boundary, child: child);
+  State<TellfixScope> createState() => _ScopeState();
+}
+
+class _ScopeState extends State<TellfixScope> {
+  Offset? start;
+
+  // Check both ends against the transformed masks. Native hit testing only
+  // sees one surface, so it cannot make this decision on Flutter's behalf.
+  bool safe(Offset point) {
+    final root = _boundary.currentContext?.findRenderObject();
+    if (root == null || !root.attached) return false;
+    var allowed = true;
+    void check(RenderObject object) {
+      if (!allowed) return;
+      if (object is RenderBox &&
+          object.hasSize &&
+          !object.size.isEmpty &&
+          (object is _Mask ||
+              object is RenderEditable ||
+              object is PlatformViewRenderBox ||
+              object is RenderUiKitView)) {
+        final bounds = MatrixUtils.transformRect(
+          object.getTransformTo(null),
+          Offset.zero & object.size,
+        );
+        allowed = bounds.isFinite && !bounds.inflate(2).contains(point);
+      }
+      // Pages underneath stay mounted. Their fields are not under this tap.
+      _visitPainted(object, check);
+    }
+
+    check(root);
+    return allowed;
+  }
+
+  @override
+  Widget build(BuildContext context) => Listener(
+    onPointerDown: (event) {
+      start = Frames.interaction != null && safe(event.position)
+          ? event.position
+          : null;
+    },
+    onPointerCancel: (_) => start = null,
+    onPointerUp: (event) {
+      final from = start;
+      start = null;
+      final to = event.position;
+      if (from == null || !safe(from) || !safe(to)) return;
+      final delta = to - from;
+      String? direction;
+      if (delta.distance > 12) {
+        direction = delta.dx.abs() > delta.dy.abs()
+            ? (delta.dx < 0 ? 'right' : 'left')
+            : (delta.dy < 0 ? 'down' : 'up');
+      }
+      // The app must not fail because a step could not be recorded.
+      Frames.interaction?.call(to.dx, to.dy, direction).ignore();
+    },
+    child: RepaintBoundary(key: _boundary, child: widget.child),
+  );
 }
 
 /// Covers this widget's bounds in screenshots taken by [TellfixScope].
@@ -51,6 +109,7 @@ void _visitPainted(RenderObject parent, RenderObjectVisitor visit) {
 }
 
 class Frames implements TellfixFrames {
+  static Future<void> Function(double, double, String?)? interaction;
   @override
   Future<Uint8List?> capture() async {
     // Only an absent scope authorizes the native SDK to capture the screen.
