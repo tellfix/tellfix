@@ -741,6 +741,64 @@ function findFloatingMacosRunners(source: string): string[] {
   return offences;
 }
 
+const EXACT_NPM_SPEC = /^(?:@[a-z0-9._-]+\/)?[a-z0-9._-]+@\d+\.\d+\.\d+$/i;
+
+function findWorkflowNpmInstallOffences(file: string, content: string): { checked: number; offences: string[] } {
+  let checked = 0;
+  const offences: string[] = [];
+
+  for (const [index, rawLine] of content.split("\n").entries()) {
+    const trimmed = rawLine.trim();
+    if (trimmed === "" || trimmed.startsWith("#")) continue;
+    const withoutComment = rawLine.replace(/\s+#.*$/, "");
+
+    for (const segment of withoutComment.split(/&&|\|\||[;|]/)) {
+      const match = /\bnpm\s+(?:install|i)\b(.*)$/.exec(segment);
+      if (!match) continue;
+      checked += 1;
+      const lineNo = index + 1;
+      const tokens = (match[1] ?? "")
+        .trim()
+        .split(/\s+/)
+        .filter((token) => token !== "");
+      const flags: string[] = [];
+      const specs: string[] = [];
+      let endOfFlags = false;
+
+      for (const token of tokens) {
+        if (!endOfFlags && token === "--") {
+          endOfFlags = true;
+          continue;
+        }
+        if (!endOfFlags && token.startsWith("-")) {
+          flags.push(token);
+        } else {
+          specs.push(token.replace(/^["']|["']$/g, ""));
+        }
+      }
+
+      const isGlobal = flags.some(
+        (flag) => flag === "--global" || flag === "--location=global" || /^-[A-Za-z]*g[A-Za-z]*$/.test(flag),
+      );
+      const hasIgnoreScripts = flags.some((flag) => flag === "--ignore-scripts" || flag === "--ignore-scripts=true");
+
+      if (isGlobal && !hasIgnoreScripts) {
+        offences.push(`${file}:${lineNo}: global npm install must pass --ignore-scripts`);
+      }
+      if (isGlobal && specs.length === 0) {
+        offences.push(`${file}:${lineNo}: global npm install is missing a pinned package specifier`);
+      }
+      for (const spec of specs) {
+        if (!EXACT_NPM_SPEC.test(spec)) {
+          offences.push(`${file}:${lineNo}: unpinned npm install specifier "${spec}"`);
+        }
+      }
+    }
+  }
+
+  return { checked, offences };
+}
+
 describe("GitHub Actions", () => {
   it("pins every external action to a 40-character commit SHA", () => {
     const files = execFileSync("git", ["ls-files", ".github/*.yml", ".github/*.yaml"], {
@@ -768,6 +826,51 @@ describe("GitHub Actions", () => {
     );
     expect(external).toBeGreaterThan(0);
     expect(offences).toEqual([]);
+  });
+
+  it("pins every workflow npm install to an exact X.Y.Z version and disables scripts on global installs", () => {
+    const files = execFileSync("git", ["ls-files", ".github/*.yml", ".github/*.yaml"], {
+      cwd: fileURLToPath(ROOT),
+      encoding: "utf8",
+    })
+      .split("\n")
+      .filter((file) => file !== "");
+    expect(files.length).toBeGreaterThanOrEqual(3);
+
+    let checked = 0;
+    const offences: string[] = [];
+    for (const file of files) {
+      const result = findWorkflowNpmInstallOffences(file, read(file));
+      checked += result.checked;
+      offences.push(...result.offences);
+    }
+    expect(checked).toBeGreaterThan(0);
+    expect(offences).toEqual([]);
+
+    // Prove the guardrail catches floating ranges, missing pins, and global installs without --ignore-scripts.
+    expect(findWorkflowNpmInstallOffences("test.yml", "npm install --global npm@^11.5.1").offences).toEqual([
+      "test.yml:1: global npm install must pass --ignore-scripts",
+      'test.yml:1: unpinned npm install specifier "npm@^11.5.1"',
+    ]);
+    expect(findWorkflowNpmInstallOffences("test.yml", "npm i -g --ignore-scripts npm@~11.5.1").offences).toEqual([
+      'test.yml:1: unpinned npm install specifier "npm@~11.5.1"',
+    ]);
+    expect(findWorkflowNpmInstallOffences("test.yml", "npm install --global --ignore-scripts npm@*").offences).toEqual([
+      'test.yml:1: unpinned npm install specifier "npm@*"',
+    ]);
+    expect(
+      findWorkflowNpmInstallOffences("test.yml", "npm install --global --ignore-scripts npm@latest").offences,
+    ).toEqual(['test.yml:1: unpinned npm install specifier "npm@latest"']);
+    expect(findWorkflowNpmInstallOffences("test.yml", "npm install --global --ignore-scripts npm").offences).toEqual([
+      'test.yml:1: unpinned npm install specifier "npm"',
+    ]);
+    expect(findWorkflowNpmInstallOffences("test.yml", "npm install --global npm@11.5.1").offences).toEqual([
+      "test.yml:1: global npm install must pass --ignore-scripts",
+    ]);
+    expect(
+      findWorkflowNpmInstallOffences("test.yml", "npm install --global --ignore-scripts @tellfix/cli@1.2.3").offences,
+    ).toEqual([]);
+    expect(findWorkflowNpmInstallOffences("test.yml", "# npm install --global npm@^11.5.1").offences).toEqual([]);
   });
 
   it("sets a positive integer timeout-minutes on every runnable workflow job", () => {
