@@ -20,6 +20,21 @@ export function Install() {
           </Link>
         </li>
         <li>
+          <Link className="text-emphasis underline" to="/install/react-native">
+            React Native
+          </Link>
+        </li>
+        <li>
+          <Link className="text-emphasis underline" to="/install/expo">
+            Expo development builds
+          </Link>
+        </li>
+        <li>
+          <Link className="text-emphasis underline" to="/install/flutter">
+            Flutter for Android and iOS
+          </Link>
+        </li>
+        <li>
           <a className="text-emphasis underline" href="https://tellfix.app/install">
             Web widget and integrations
           </a>
@@ -139,6 +154,149 @@ export function InstallAndroid() {
       <p>
         Choose Screenshot on a test screen. Check the masks, mark a box and send the report. In your project, verify
         that the crop matches the box.
+      </p>
+    </main>
+  );
+}
+
+export function InstallExpo() {
+  return <ReactNativeGuide expo />;
+}
+
+export function InstallReactNative() {
+  return <ReactNativeGuide expo={false} />;
+}
+
+const voicePlugin = `["@tellfix/react-native", {
+  "voiceNotes": true,
+  "microphonePermission": "Record a voice note with your bug report."
+}]`;
+
+function ReactNativeGuide({ expo }: { expo: boolean }) {
+  const snippet = installTabs()
+    .find((tab) => tab.platform === "react-native")
+    ?.code("pk_YOUR_KEY", `${API_URL}/ingest`);
+  return (
+    <main className="mx-auto max-w-2xl space-y-5 px-6 py-12 text-default">
+      <Link className="text-sm underline" to="/install">
+        Install guides
+      </Link>
+      <h1 className="text-2xl font-bold text-emphasis">Tellfix for {expo ? "Expo" : "React Native"}</h1>
+      <p>
+        Use a development build. Expo Go cannot load the native SDKs. You need React Native 0.76 or later with Expo
+        modules.
+      </p>
+      <h2 className="text-lg font-bold text-emphasis">Install from source</h2>
+      <p>
+        Download the{" "}
+        <a className="underline" href="https://github.com/tellfix/tellfix">
+          Tellfix source
+        </a>
+        . At its root run <code>pnpm install</code>, then <code>cd mobile/react-native</code> and <code>pnpm pack</code>
+        . Copy the resulting tarball to your app folder.
+      </p>
+      {!expo && (
+        <p>
+          In a bare app without Expo modules, run <code>npx install-expo-modules@latest</code> first. For SDK 52, run{" "}
+          <code>npx expo install expo-asset expo-constants expo-file-system expo-font expo-keep-awake</code> so the
+          native build can find the Expo dependencies.
+        </p>
+      )}
+      <p>
+        In your app run <code>npm install ./tellfix-react-native-0.1.0.tgz</code>. Both native SDKs are included.
+      </p>
+      <h2 className="text-lg font-bold text-emphasis">Choose whether to offer voice notes</h2>
+      {expo ? (
+        <>
+          <p>
+            For voice notes, add this entry to <code>expo.plugins</code> in app.json. Leave it out to skip microphone
+            permissions.
+          </p>
+          <pre className="overflow-x-auto rounded-xl bg-elevated p-4 text-sm">
+            <code>{voicePlugin}</code>
+          </pre>
+          <p>
+            Run <code>npx expo install expo-dev-client</code>, <code>npx expo prebuild</code>, then{" "}
+            <code>npx expo run:ios</code> or <code>npx expo run:android</code>.
+          </p>
+        </>
+      ) : (
+        <>
+          <p>
+            For voice notes, add <code>NSMicrophoneUsageDescription</code> with a purpose string to Info.plist and
+            declare <code>android.permission.RECORD_AUDIO</code> in AndroidManifest.xml.
+          </p>
+          <p>
+            Run <code>npx pod-install</code> for iOS and rebuild your native apps.
+          </p>
+        </>
+      )}
+      <h2 className="text-lg font-bold text-emphasis">Start reporting</h2>
+      <p>
+        Start once in your app entry point with the public key from Settings → Install. Check that your device can reach
+        the endpoint. If you restrict apps, include your iOS bundle ID and Android package name.
+      </p>
+      <pre className="overflow-x-auto rounded-xl bg-elevated p-4 text-sm">
+        <code>{snippet}</code>
+      </pre>
+      <p>
+        Wrap private views in <code>TellfixMask</code>. JavaScript errors share the last 20 log entries. Pass{" "}
+        <code>captureErrors: false</code> to disable automatic collection and <code>voiceNotes: false</code> to hide
+        recording even if your app already uses the microphone.
+      </p>
+      <p>
+        <code>beforeSend</code> can edit or drop a report. If it takes more than three seconds, the original report is
+        sent, so keep secrets out of logs and fields rather than relying on it to remove them.
+      </p>
+      <p>
+        Call <code>useTellfixScreenTracking(navigationRef)</code> with your React Navigation or Expo Router container
+        ref. Open feedback, mark a screenshot and check the screen name and masks in the report.
+      </p>
+    </main>
+  );
+}
+
+export function InstallFlutter() {
+  const snippet = installTabs()
+    .find((tab) => tab.platform === "flutter")
+    ?.code("pk_YOUR_KEY", `${API_URL}/ingest`);
+  return (
+    <main className="mx-auto max-w-2xl space-y-5 px-6 py-12 text-default">
+      <Link className="text-sm underline" to="/install">
+        Install guides
+      </Link>
+      <h1 className="text-2xl font-bold text-emphasis">Tellfix for Flutter</h1>
+      <p>Collect feedback on Android (API 24+) and iOS (15+). Use Flutter 3.50, JDK 21 and Xcode 16 or later.</p>
+      <h2 className="text-lg font-bold text-emphasis">Install from source</h2>
+      <p>
+        Put the{" "}
+        <a className="underline" href="https://github.com/tellfix/tellfix">
+          Tellfix checkout
+        </a>{" "}
+        beside your app. From <code>mobile/flutter</code> run <code>sh tool/prepare.sh</code> to include both native
+        SDKs. From your app run <code>flutter pub add tellfix --path ../tellfix/mobile/flutter</code>. Adjust the path
+        for your checkout. Rebuild the app.
+      </p>
+      <h2 className="text-lg font-bold text-emphasis">Start reporting</h2>
+      <p>
+        Use the public key from Settings → Install and your own root widget in place of MyApp. If you restrict apps,
+        allow the package name and bundle ID in Settings → Apps.
+      </p>
+      <pre className="overflow-x-auto rounded-xl bg-elevated p-4 text-sm">
+        <code>{snippet}</code>
+      </pre>
+      <p>
+        Add <code>TellfixNavigatorObserver()</code> to your navigator or go_router observers for named routes. For
+        optional voice notes add <code>NSMicrophoneUsageDescription</code> to Info.plist and declare{" "}
+        <code>android.permission.RECORD_AUDIO</code> in AndroidManifest.xml.
+      </p>
+      <h2 className="text-lg font-bold text-emphasis">Check a test report</h2>
+      <p>
+        Wrap private content in <code>TellfixMask(child: ...)</code> inside the scope. Without the scope the native SDK
+        captures the screen and cannot see Flutter masks. Embedded maps, video and web views may appear blank. Shake or
+        call <code>Tellfix.open()</code>, check the masked screenshot, mark a region and send it. Check the route,
+        recent logs and screenshot in your project. Use <code>captureErrors: false</code> to skip automatic Flutter and
+        Dart error collection.
       </p>
     </main>
   );

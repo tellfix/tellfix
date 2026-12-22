@@ -1,6 +1,24 @@
 import type { AppInfo, DeviceInfo, Identity, ReportField, ReportPlatform } from "@tellfix/shared";
 import { DrizzleAdapter } from "@auth/drizzle-adapter";
-import { and, asc, count, desc, eq, gt, gte, inArray, isNull, lt, lte, ne, or, sql, type SQL } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  gt,
+  exists,
+  gte,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  lte,
+  ne,
+  or,
+  sql,
+  type SQL,
+} from "drizzle-orm";
 
 import type { DB } from "../db/connect.ts";
 import { transcriptTitleFrom } from "../lib/serialize.ts";
@@ -12,6 +30,7 @@ import {
   deviceGrants,
   emailUnsubscribes,
   features,
+  featureVotes,
   ingestKeys,
   integrationConnections,
   issueComments,
@@ -27,6 +46,7 @@ import {
   shopifyShops,
   signInAttempts,
   subscriptions,
+  teamInviteLinks,
   teamInvites,
   teamMembers,
   teams,
@@ -42,6 +62,7 @@ import {
 import { noStatusCounts, searchTerms } from "../lib/issue-search.ts";
 import { leaseCutoff, SCHEDULED_RETRIES } from "./delivery-rules.ts";
 import { InvalidAssigneeError, planTriageWrite } from "./issue-triage.ts";
+import { PortalSlugConflictError } from "./portal-slug.ts";
 import { planSubscriptionWrite } from "./subscription-write.ts";
 import { isUniqueViolation, TagConflictError } from "./tag-conflict.ts";
 import { leavesNoOwner, mayManage } from "./team-rules.ts";
@@ -55,10 +76,15 @@ import type {
   DestinationRecord,
   FullStore,
   InviteAcceptance,
+  InviteLinkAcceptance,
   IssueFilter,
   IssueSummaryRecord,
   MembershipChange,
+  ResolvedShareOwner,
   ShopifyCustomerRef,
+  SimilarityCandidate,
+  SubscriptionRecord,
+  TrialRecord,
 } from "./types.ts";
 
 // What a search reads of an issue, as `issueMatches` reads it
@@ -176,7 +202,43 @@ export const fromPostgres = { destination: toDestination };
  *  without a scheduled job. */
 const PRUNE_RATE_LIMITS_EVERY = 100;
 
+/** Locks the issues a tag write is about to read and rewrite: two people
+ *  replacing the tags on the same issues would otherwise leave both sets. In
+ *  id order, as `triage.apply` does, so two bulk edits can't deadlock. */
+async function lockIssues(tx: Tx, ids: string[]): Promise<void> {
+  await tx.select({ id: issues.id }).from(issues).where(inArray(issues.id, ids)).orderBy(asc(issues.id)).for("update");
+}
+
 export function createPostgresStore(db: DB): FullStore {
+  /** A project's requests and votes for each feature, each counted by itself:
+   *  joining both to the features at once would read requests times votes. */
+  function featureCounts(projectId: string, since?: number) {
+    const requests = db
+      .select({ featureId: issues.featureId, n: count().as("requests_n") })
+      .from(issues)
+      .where(
+        and(
+          eq(issues.projectId, projectId),
+          isNotNull(issues.featureId),
+          since === undefined ? undefined : gte(issues.createdAt, new Date(since)),
+        ),
+      )
+      .groupBy(issues.featureId)
+      .as("feature_requests");
+    const votes = db
+      .select({ featureId: featureVotes.featureId, n: count().as("votes_n") })
+      .from(featureVotes)
+      .where(eq(featureVotes.projectId, projectId))
+      .groupBy(featureVotes.featureId)
+      .as("votes_by_feature");
+    return {
+      requests,
+      votes,
+      requestCount: sql<number>`coalesce(${requests.n}, 0)`.mapWith(Number),
+      voteCount: sql<number>`coalesce(${votes.n}, 0)`.mapWith(Number),
+    };
+  }
+
   // Locks this email's sign-in row for the rest of the transaction, creating
   // it first. Code requests and attempts for one email take turns on it.
   async function lockSignIn(tx: Tx, identifier: string): Promise<Date[]> {
@@ -200,11 +262,27 @@ export function createPostgresStore(db: DB): FullStore {
   }
 
   // Locks the Team's row for the rest of the transaction, so changes to its
-  // members take turns, and returns the member being changed, the member
+  // members take turns. Always taken before a row of its invites or links:
+  // the other order can deadlock with a removal.
+  async function lockTeam(tx: Tx, teamId: string): Promise<void> {
+    await tx.select({ id: teams.id }).from(teams).where(eq(teams.id, teamId)).for("update");
+  }
+
+  // Deletes the invite this person's address still has to the Team. Left
+  // behind, it would let them back in after a removal, in its role.
+  async function dropInvite(tx: Tx, teamId: string, userId: string): Promise<void> {
+    const [user] = await tx.select({ email: users.email }).from(users).where(eq(users.id, userId));
+    if (!user) return;
+    await tx
+      .delete(teamInvites)
+      .where(and(eq(teamInvites.teamId, teamId), eq(teamInvites.email, user.email.trim().toLowerCase())));
+  }
+
+  // Locks the Team, and returns the member being changed, the member
   // making the change ("gone" when no longer in the Team; null when none was
   // named) and how many Owners there are.
   async function lockMembership(tx: Tx, teamId: string, userId: string, actorId: string | undefined) {
-    await tx.select({ id: teams.id }).from(teams).where(eq(teams.id, teamId)).for("update");
+    await lockTeam(tx, teamId);
     const rows = await tx.select().from(teamMembers).where(eq(teamMembers.teamId, teamId));
     return {
       member: rows.find((r) => r.userId === userId) ?? null,
@@ -286,6 +364,14 @@ export function createPostgresStore(db: DB): FullStore {
           if (actor === "gone" || (actor && !mayManage(actor.role, member.role))) return "forbidden";
           if (leavesNoOwner(owners, member.role, null)) return "last_owner";
           await tx.delete(teamMembers).where(and(eq(teamMembers.teamId, teamId), eq(teamMembers.userId, userId)));
+          await dropInvite(tx, teamId, userId);
+          // Someone put out must not walk back in with a link they saw.
+          if (actorId !== undefined) {
+            await tx
+              .update(teamInviteLinks)
+              .set({ revokedAt: new Date() })
+              .where(and(eq(teamInviteLinks.teamId, teamId), isNull(teamInviteLinks.revokedAt)));
+          }
           const teamProjectIds = tx.select({ id: projects.id }).from(projects).where(eq(projects.teamId, teamId));
           await tx
             .update(issues)
@@ -329,6 +415,12 @@ export function createPostgresStore(db: DB): FullStore {
       },
       async acceptInvite(id, userId, now) {
         return db.transaction(async (tx): Promise<InviteAcceptance> => {
+          const [found] = await tx
+            .select({ teamId: teamInvites.teamId })
+            .from(teamInvites)
+            .where(eq(teamInvites.id, id));
+          if (!found) return { status: "not_found" };
+          await lockTeam(tx, found.teamId);
           // Of two accepts at once, the second waits here and then finds the
           // invite gone.
           const [invite] = await tx.select().from(teamInvites).where(eq(teamInvites.id, id)).for("update");
@@ -340,6 +432,65 @@ export function createPostgresStore(db: DB): FullStore {
             .values({ teamId: invite.teamId, userId, role: invite.role })
             .onConflictDoNothing();
           return { status: "accepted", teamId: invite.teamId };
+        });
+      },
+      async createInviteLink(input) {
+        const [row] = await db.insert(teamInviteLinks).values(input).returning();
+        if (!row) throw new Error("team invite link insert returned no row");
+        return row;
+      },
+      async findInviteLink(tokenHash) {
+        const [row] = await db.select().from(teamInviteLinks).where(eq(teamInviteLinks.tokenHash, tokenHash)).limit(1);
+        return row ?? null;
+      },
+      async listInviteLinks(teamId) {
+        return db
+          .select()
+          .from(teamInviteLinks)
+          .where(eq(teamInviteLinks.teamId, teamId))
+          .orderBy(desc(teamInviteLinks.createdAt), desc(teamInviteLinks.id));
+      },
+      async revokeInviteLink(teamId, id, at) {
+        const mine = and(eq(teamInviteLinks.id, id), eq(teamInviteLinks.teamId, teamId));
+        const [revoked] = await db
+          .update(teamInviteLinks)
+          .set({ revokedAt: at })
+          .where(and(mine, isNull(teamInviteLinks.revokedAt)))
+          .returning();
+        if (revoked) return revoked;
+        const [row] = await db.select().from(teamInviteLinks).where(mine).limit(1);
+        return row ?? null;
+      },
+      async acceptInviteLink(tokenHash, userId, now) {
+        return db.transaction(async (tx): Promise<InviteLinkAcceptance> => {
+          const [found] = await tx
+            .select({ teamId: teamInviteLinks.teamId })
+            .from(teamInviteLinks)
+            .where(eq(teamInviteLinks.tokenHash, tokenHash));
+          if (!found) return { status: "not_found" };
+          await lockTeam(tx, found.teamId);
+          const [link] = await tx
+            .select()
+            .from(teamInviteLinks)
+            .where(eq(teamInviteLinks.tokenHash, tokenHash))
+            .for("update");
+          if (!link) return { status: "not_found" };
+          if (link.revokedAt !== null) return { status: "revoked" };
+          if (link.expiresAt !== null && link.expiresAt <= now) return { status: "expired" };
+          const [existing] = await tx
+            .select({ userId: teamMembers.userId })
+            .from(teamMembers)
+            .where(and(eq(teamMembers.teamId, link.teamId), eq(teamMembers.userId, userId)))
+            .limit(1);
+          if (existing) return { status: "accepted", teamId: link.teamId, alreadyMember: true };
+          if (link.maxUses !== null && link.useCount >= link.maxUses) return { status: "exhausted" };
+          await tx
+            .update(teamInviteLinks)
+            .set({ useCount: sql`${teamInviteLinks.useCount} + 1` })
+            .where(eq(teamInviteLinks.id, link.id));
+          await tx.insert(teamMembers).values({ teamId: link.teamId, userId, role: link.role }).onConflictDoNothing();
+          await dropInvite(tx, link.teamId, userId);
+          return { status: "accepted", teamId: link.teamId, alreadyMember: false };
         });
       },
     },
@@ -383,9 +534,23 @@ export function createPostgresStore(db: DB): FullStore {
         }));
       },
       async create(input) {
-        const [row] = await db.insert(projects).values(input).returning();
-        if (!row) throw new Error("project insert returned no row");
-        return row;
+        const normalizedSlug = input.portalSlug ? input.portalSlug.trim().toLowerCase() : null;
+        try {
+          const [row] = await db
+            .insert(projects)
+            .values({
+              ...input,
+              ...(input.portalSlug !== undefined && { portalSlug: normalizedSlug }),
+            })
+            .returning();
+          if (!row) throw new Error("project insert returned no row");
+          return row;
+        } catch (err) {
+          if (normalizedSlug && isUniqueViolation(err)) {
+            throw new PortalSlugConflictError(normalizedSlug, { cause: err });
+          }
+          throw err;
+        }
       },
       async get(id) {
         const [row] = await db.select().from(projects).where(eq(projects.id, id)).limit(1);
@@ -395,28 +560,46 @@ export function createPostgresStore(db: DB): FullStore {
         const [row] = await db.select().from(projects).where(eq(projects.key, key)).limit(1);
         return row ?? null;
       },
-      async update(id, patch) {
-        const [row] = await db
-          .update(projects)
-          .set({
-            ...(patch.name !== undefined && { name: patch.name }),
-            ...(patch.allowedOrigins !== undefined && { allowedOrigins: patch.allowedOrigins }),
-            ...(patch.allowedApps !== undefined && { allowedApps: patch.allowedApps }),
-            ...(patch.sentryOrg !== undefined && { sentryOrg: patch.sentryOrg }),
-            ...(patch.aiKey !== undefined && { aiKey: patch.aiKey }),
-            ...(patch.emailCapture !== undefined && { emailCapture: patch.emailCapture }),
-            ...(patch.widgetBrand !== undefined && { widgetBrand: patch.widgetBrand }),
-            ...(patch.nameCapture !== undefined && { nameCapture: patch.nameCapture }),
-            ...(patch.sendReceiptEmail !== undefined && { sendReceiptEmail: patch.sendReceiptEmail }),
-            ...(patch.sendResolutionEmail !== undefined && { sendResolutionEmail: patch.sendResolutionEmail }),
-            ...(patch.replyToEmail !== undefined && { replyToEmail: patch.replyToEmail }),
-            ...(patch.showFixedNotice !== undefined && { showFixedNotice: patch.showFixedNotice }),
-            ...(patch.resolutionMessage !== undefined && { resolutionMessage: patch.resolutionMessage }),
-            ...(patch.teamAlertEmails !== undefined && { teamAlertEmails: patch.teamAlertEmails }),
-          })
-          .where(eq(projects.id, id))
-          .returning();
+      async getByPortalSlug(slug) {
+        const normalized = slug.trim().toLowerCase();
+        if (!normalized) return null;
+        const [row] = await db.select().from(projects).where(eq(projects.portalSlug, normalized)).limit(1);
         return row ?? null;
+      },
+      async update(id, patch) {
+        const normalizedSlug =
+          patch.portalSlug === undefined ? undefined : patch.portalSlug ? patch.portalSlug.trim().toLowerCase() : null;
+        try {
+          const [row] = await db
+            .update(projects)
+            .set({
+              ...(patch.name !== undefined && { name: patch.name }),
+              ...(patch.allowedOrigins !== undefined && { allowedOrigins: patch.allowedOrigins }),
+              ...(patch.allowedApps !== undefined && { allowedApps: patch.allowedApps }),
+              ...(patch.sentryOrg !== undefined && { sentryOrg: patch.sentryOrg }),
+              ...(patch.aiKey !== undefined && { aiKey: patch.aiKey }),
+              ...(patch.emailCapture !== undefined && { emailCapture: patch.emailCapture }),
+              ...(patch.widgetBrand !== undefined && { widgetBrand: patch.widgetBrand }),
+              ...(patch.nameCapture !== undefined && { nameCapture: patch.nameCapture }),
+              ...(patch.sendReceiptEmail !== undefined && { sendReceiptEmail: patch.sendReceiptEmail }),
+              ...(patch.sendResolutionEmail !== undefined && { sendResolutionEmail: patch.sendResolutionEmail }),
+              ...(patch.replyToEmail !== undefined && { replyToEmail: patch.replyToEmail }),
+              ...(patch.showFixedNotice !== undefined && { showFixedNotice: patch.showFixedNotice }),
+              ...(patch.resolutionMessage !== undefined && { resolutionMessage: patch.resolutionMessage }),
+              ...(patch.teamAlertEmails !== undefined && { teamAlertEmails: patch.teamAlertEmails }),
+              ...(patch.portalEnabled !== undefined && { portalEnabled: patch.portalEnabled }),
+              ...(normalizedSlug !== undefined && { portalSlug: normalizedSlug }),
+              ...(patch.portalShowDeclined !== undefined && { portalShowDeclined: patch.portalShowDeclined }),
+            })
+            .where(eq(projects.id, id))
+            .returning();
+          return row ?? null;
+        } catch (err) {
+          if (normalizedSlug && isUniqueViolation(err)) {
+            throw new PortalSlugConflictError(normalizedSlug, { cause: err });
+          }
+          throw err;
+        }
       },
       async isEmailUnsubscribed(projectId, email) {
         const [row] = await db
@@ -556,14 +739,34 @@ export function createPostgresStore(db: DB): FullStore {
             text: issues.text,
             audioTranscript: issues.audioTranscript,
             videoTranscript: issues.videoTranscript,
-            region: issues.region,
-            metadata: issues.metadata,
             embedding: issues.embedding,
+            regionSelector: sql<string | null>`${issues.region}->>'selector'`,
+            metaUrl: sql<string>`coalesce(${issues.metadata}->>'url', '')`,
+            metaSelector: sql<string | null>`${issues.metadata}->>'selector'`,
+            metaConsoleErrors: sql<
+              string[]
+            >`case when jsonb_typeof(${issues.metadata}->'consoleErrors') = 'array' then ${issues.metadata}->'consoleErrors' else '[]'::jsonb end`,
           })
           .from(issues)
           .where(and(issuesWhere(projectId, { status, kind, since }), isNull(issues.duplicateOf)))
           .orderBy(desc(issues.createdAt), desc(issues.id));
-        return limit === undefined ? query : query.limit(limit);
+        const rows = await (limit === undefined ? query : query.limit(limit));
+        return rows.map(
+          (r): SimilarityCandidate => ({
+            id: r.id,
+            kind: r.kind,
+            text: r.text,
+            audioTranscript: r.audioTranscript,
+            videoTranscript: r.videoTranscript,
+            region: r.regionSelector !== null ? { selector: r.regionSelector } : null,
+            metadata: {
+              url: r.metaUrl,
+              ...(r.metaSelector !== null && { selector: r.metaSelector }),
+              consoleErrors: r.metaConsoleErrors,
+            },
+            embedding: r.embedding,
+          }),
+        );
       },
       async countForProject(projectId, filter) {
         const [row] = await db.select({ n: count() }).from(issues).where(issuesWhere(projectId, filter));
@@ -854,10 +1057,6 @@ export function createPostgresStore(db: DB): FullStore {
           .where(eq(projectTags.projectId, projectId))
           .orderBy(asc(projectTags.name), asc(projectTags.id));
       },
-      async getTag(id) {
-        const [row] = await db.select().from(projectTags).where(eq(projectTags.id, id)).limit(1);
-        return row ?? null;
-      },
       async createTag(input) {
         try {
           const [row] = await db.insert(projectTags).values(input).returning();
@@ -908,6 +1107,7 @@ export function createPostgresStore(db: DB): FullStore {
       async setIssueTags(issueId, tagIds, actorId) {
         return db.transaction(async (tx) => {
           const unique = [...new Set(tagIds)];
+          await lockIssues(tx, [issueId]);
           const beforeRows = await tx
             .select({ tag: projectTags })
             .from(issueTags)
@@ -940,12 +1140,79 @@ export function createPostgresStore(db: DB): FullStore {
           return afterRows;
         });
       },
+      async bulkSetIssueTags(issueIds, tagIds, actorId) {
+        const uniqueIssues = [...new Set(issueIds)];
+        if (uniqueIssues.length === 0) return;
+        const uniqueTags = [...new Set(tagIds)];
+        await db.transaction(async (tx) => {
+          await lockIssues(tx, uniqueIssues);
+          const existing = await tx
+            .select({ issueId: issueTags.issueId, tag: projectTags })
+            .from(issueTags)
+            .innerJoin(projectTags, eq(projectTags.id, issueTags.tagId))
+            .where(inArray(issueTags.issueId, uniqueIssues))
+            .orderBy(asc(projectTags.name), asc(projectTags.id));
+          const byIssue = new Map<string, Array<typeof projectTags.$inferSelect>>();
+          for (const row of existing) {
+            const list = byIssue.get(row.issueId);
+            if (list) list.push(row.tag);
+            else byIssue.set(row.issueId, [row.tag]);
+          }
+          const targetTags =
+            uniqueTags.length > 0
+              ? await tx
+                  .select()
+                  .from(projectTags)
+                  .where(inArray(projectTags.id, uniqueTags))
+                  .orderBy(asc(projectTags.name), asc(projectTags.id))
+              : [];
+          const afterIds = targetTags.map((t) => t.id).sort();
+          const toVal = targetTags.length > 0 ? targetTags.map((t) => t.name).join(", ") : null;
+
+          const changedIssueIds: string[] = [];
+          const inserts: Array<{ issueId: string; tagId: string }> = [];
+          const events: Array<{
+            issueId: string;
+            actorId: string | null;
+            kind: "tags";
+            from: string | null;
+            to: string | null;
+          }> = [];
+
+          for (const issueId of uniqueIssues) {
+            const before = byIssue.get(issueId) ?? [];
+            const beforeIds = before.map((t) => t.id).sort();
+            if (beforeIds.length === afterIds.length && beforeIds.every((id, i) => id === afterIds[i])) {
+              continue;
+            }
+            changedIssueIds.push(issueId);
+            for (const tag of targetTags) {
+              inserts.push({ issueId, tagId: tag.id });
+            }
+            events.push({
+              issueId,
+              actorId,
+              kind: "tags",
+              from: before.length > 0 ? before.map((t) => t.name).join(", ") : null,
+              to: toVal,
+            });
+          }
+
+          if (changedIssueIds.length === 0) return;
+          await tx.delete(issueTags).where(inArray(issueTags.issueId, changedIssueIds));
+          if (inserts.length > 0) {
+            await tx.insert(issueTags).values(inserts).onConflictDoNothing();
+          }
+          await tx.insert(issueEvents).values(events);
+        });
+      },
       async bulkUpdateIssueTags(issueIds, { addTagIds = [], removeTagIds = [] }, actorId) {
         const uniqueIssues = [...new Set(issueIds)];
         const toAdd = [...new Set(addTagIds)];
         const toRemove = new Set(removeTagIds);
         if (uniqueIssues.length === 0 || (toAdd.length === 0 && toRemove.size === 0)) return;
         await db.transaction(async (tx) => {
+          await lockIssues(tx, uniqueIssues);
           const existing = await tx
             .select({ issueId: issueTags.issueId, tag: projectTags })
             .from(issueTags)
@@ -1002,8 +1269,12 @@ export function createPostgresStore(db: DB): FullStore {
               });
             }
           }
-          for (const pair of removes) {
-            await tx.delete(issueTags).where(and(eq(issueTags.issueId, pair.issueId), eq(issueTags.tagId, pair.tagId)));
+          if (removes.length > 0) {
+            const removeIssueIds = [...new Set(removes.map((r) => r.issueId))];
+            const removeTagIds = [...new Set(removes.map((r) => r.tagId))];
+            await tx
+              .delete(issueTags)
+              .where(and(inArray(issueTags.issueId, removeIssueIds), inArray(issueTags.tagId, removeTagIds)));
           }
           if (inserts.length > 0) {
             await tx.insert(issueTags).values(inserts).onConflictDoNothing();
@@ -1013,11 +1284,14 @@ export function createPostgresStore(db: DB): FullStore {
           }
         });
       },
-      async listComments(issueId) {
+      async listComments(issueId, opts) {
+        const where = opts?.visibility
+          ? and(eq(issueComments.issueId, issueId), eq(issueComments.visibility, opts.visibility))
+          : eq(issueComments.issueId, issueId);
         const rows = await db
           .select()
           .from(issueComments)
-          .where(eq(issueComments.issueId, issueId))
+          .where(where)
           .orderBy(asc(issueComments.createdAt), asc(issueComments.id));
         if (rows.length === 0) return [];
         const mentions = await db
@@ -1046,8 +1320,18 @@ export function createPostgresStore(db: DB): FullStore {
           .where(eq(commentMentions.commentId, id));
         return { ...row, mentionedUserIds: mentions.map((m) => m.mentionedUserId) };
       },
-      async createComment({ issueId, authorId, parentCommentId, body, mentionedUserIds }) {
+      async createComment({
+        issueId,
+        authorId,
+        guestName = null,
+        guestEmail = null,
+        parentCommentId,
+        visibility = "internal",
+        body,
+        mentionedUserIds,
+      }) {
         return db.transaction(async (tx) => {
+          let effectiveVisibility = visibility;
           if (parentCommentId !== null) {
             const [parent] = await tx
               .select()
@@ -1060,11 +1344,22 @@ export function createPostgresStore(db: DB): FullStore {
             if (parent.parentCommentId !== null) {
               throw new Error("Replies cannot be nested more than one level");
             }
+            effectiveVisibility = parent.visibility;
           }
           const now = new Date();
           const [row] = await tx
             .insert(issueComments)
-            .values({ issueId, authorId, parentCommentId, body, createdAt: now, updatedAt: now })
+            .values({
+              issueId,
+              authorId,
+              guestName,
+              guestEmail,
+              parentCommentId,
+              visibility: effectiveVisibility,
+              body,
+              createdAt: now,
+              updatedAt: now,
+            })
             .returning();
           if (!row) throw new Error("comment insert returned no row");
           const uniqueMentions = [...new Set(mentionedUserIds)];
@@ -1150,24 +1445,119 @@ export function createPostgresStore(db: DB): FullStore {
 
     features: {
       async listForProject(projectId, since) {
+        const { requests, votes, requestCount, voteCount } = featureCounts(projectId, since);
         const rows = await db
-          .select({ feature: features, requestCount: count(issues.id) })
+          .select({ feature: features, requestCount, voteCount })
           .from(features)
-          .leftJoin(
-            issues,
-            and(
-              eq(issues.featureId, features.id),
-              since === undefined ? undefined : gte(issues.createdAt, new Date(since)),
-            ),
-          )
+          .leftJoin(requests, eq(requests.featureId, features.id))
+          .leftJoin(votes, eq(votes.featureId, features.id))
           .where(eq(features.projectId, projectId))
-          .groupBy(features.id)
           .orderBy(desc(features.createdAt));
-        return rows.map((r) => ({ ...r.feature, requestCount: r.requestCount }));
+        return rows.map((r) => ({ ...r.feature, requestCount: r.requestCount, voteCount: r.voteCount }));
+      },
+      async listPublicForProject(projectId, voterHash, since) {
+        const { requests, votes, requestCount, voteCount } = featureCounts(projectId, since);
+        const mine = db
+          .select({ id: featureVotes.id })
+          .from(featureVotes)
+          .where(and(eq(featureVotes.featureId, features.id), eq(featureVotes.voterHash, voterHash ?? "")));
+        const rows = await db
+          .select({ feature: features, requestCount, voteCount, voted: sql<boolean>`${exists(mine)}` })
+          .from(features)
+          .leftJoin(requests, eq(requests.featureId, features.id))
+          .leftJoin(votes, eq(votes.featureId, features.id))
+          .where(and(eq(features.projectId, projectId), eq(features.isPublic, true)))
+          .orderBy(desc(features.createdAt));
+        return rows.map((r) => ({
+          ...r.feature,
+          requestCount: r.requestCount,
+          voteCount: r.voteCount,
+          voted: r.voted,
+        }));
       },
       async get(id) {
         const [row] = await db.select().from(features).where(eq(features.id, id)).limit(1);
         return row ?? null;
+      },
+      async countVotes(featureId) {
+        const [row] = await db
+          .select({ count: count(featureVotes.id) })
+          .from(featureVotes)
+          .where(eq(featureVotes.featureId, featureId));
+        return row?.count ?? 0;
+      },
+      async hasVoted(featureId, voterHash) {
+        const [row] = await db
+          .select({ id: featureVotes.id })
+          .from(featureVotes)
+          .where(and(eq(featureVotes.featureId, featureId), eq(featureVotes.voterHash, voterHash)))
+          .limit(1);
+        return row !== undefined;
+      },
+      async toggleVote({ featureId, projectId, voterHash, voterEmail, action = "toggle" }) {
+        return db.transaction(async (tx) => {
+          // Held until the vote is in, so the feature can't be deleted or merged
+          // away meanwhile (merge locks it before it moves the votes).
+          const [feature] = await tx
+            .select({ id: features.id })
+            .from(features)
+            .where(eq(features.id, featureId))
+            .for("key share");
+          if (!feature) return null;
+          const removed =
+            action === "vote"
+              ? []
+              : await tx
+                  .delete(featureVotes)
+                  .where(and(eq(featureVotes.featureId, featureId), eq(featureVotes.voterHash, voterHash)))
+                  .returning({ id: featureVotes.id });
+          const voted = action === "vote" || (action === "toggle" && removed.length === 0);
+          if (voted) {
+            await tx
+              .insert(featureVotes)
+              .values({ featureId, projectId, voterHash, voterEmail: voterEmail?.trim().toLowerCase() || null })
+              .onConflictDoUpdate({
+                target: [featureVotes.featureId, featureVotes.voterHash],
+                set: { voterEmail: sql`coalesce(${featureVotes.voterEmail}, excluded.voter_email)` },
+              });
+          }
+          const [counted] = await tx
+            .select({ count: count(featureVotes.id) })
+            .from(featureVotes)
+            .where(eq(featureVotes.featureId, featureId));
+          return { voted, voteCount: counted?.count ?? 0 };
+        });
+      },
+      async listEmailVotes(featureId) {
+        return db
+          .select()
+          .from(featureVotes)
+          .where(and(eq(featureVotes.featureId, featureId), isNotNull(featureVotes.voterEmail)))
+          .orderBy(asc(featureVotes.createdAt), asc(featureVotes.id));
+      },
+      async claimVoteShippedEmail(ids, at) {
+        const uniqueIds = [...new Set(ids)];
+        if (uniqueIds.length === 0) return false;
+        return db.transaction(async (tx) => {
+          // Locked in one order, as claimResolutionEmail locks its reports.
+          const rows = await tx
+            .select({ sent: featureVotes.shippedEmailSentAt })
+            .from(featureVotes)
+            .where(inArray(featureVotes.id, uniqueIds))
+            .orderBy(asc(featureVotes.id))
+            .for("update");
+          if (rows.length !== uniqueIds.length || rows.some((row) => row.sent)) return false;
+          await tx.update(featureVotes).set({ shippedEmailSentAt: at }).where(inArray(featureVotes.id, uniqueIds));
+          return true;
+        });
+      },
+      async releaseVoteShippedEmail(ids, at) {
+        const uniqueIds = [...new Set(ids)];
+        if (uniqueIds.length === 0) return;
+        await db
+          .update(featureVotes)
+          .set({ shippedEmailSentAt: null })
+          .where(and(inArray(featureVotes.id, uniqueIds), eq(featureVotes.shippedEmailSentAt, at)));
       },
       async create(input) {
         const [row] = await db.insert(features).values(input).returning();
@@ -1183,12 +1573,28 @@ export function createPostgresStore(db: DB): FullStore {
         return row ?? null;
       },
       async delete(id) {
-        // The foreign key sends its requests back to waiting.
+        // The foreign key sends its requests back to waiting and cascades votes.
         await db.delete(features).where(eq(features.id, id));
       },
       async merge(fromId, intoId) {
         await db.transaction(async (tx) => {
           await tx.update(issues).set({ featureId: intoId }).where(eq(issues.featureId, fromId));
+          // Votes arriving on either feature from here on wait for the merge, so
+          // none lands on the one about to go.
+          const both = await tx
+            .select({ id: features.id })
+            .from(features)
+            .where(inArray(features.id, [fromId, intoId]))
+            .orderBy(asc(features.id))
+            .for("update");
+          if (both.length < 2) return;
+          // Whoever voted for both keeps their vote on the target. What stays
+          // behind goes with the feature.
+          await tx.execute(sql`
+            insert into ${featureVotes} (id, feature_id, project_id, voter_hash, voter_email, shipped_email_sent_at, created_at)
+            select gen_random_uuid()::text, ${intoId}, project_id, voter_hash, voter_email, shipped_email_sent_at, created_at
+            from ${featureVotes} where feature_id = ${fromId}
+            on conflict (feature_id, voter_hash) do nothing`);
           await tx.delete(features).where(eq(features.id, fromId));
           await tx.update(features).set({ updatedAt: new Date() }).where(eq(features.id, intoId));
         });
@@ -1953,7 +2359,7 @@ export function createPostgresStore(db: DB): FullStore {
             .where(and(eq(issueShares.issueId, input.issueId), isNull(issueShares.revokedAt)));
           const [row] = await tx
             .insert(issueShares)
-            .values({ ...input, createdAt: now })
+            .values({ ...input, allowGuestComments: input.allowGuestComments ?? false, createdAt: now })
             .returning();
           if (!row) throw new Error("issue share insert returned no row");
           return row;
@@ -1972,9 +2378,107 @@ export function createPostgresStore(db: DB): FullStore {
         const [row] = await db.select().from(issueShares).where(eq(issueShares.tokenHash, tokenHash)).limit(1);
         return row ?? null;
       },
+      async resolveByTokenHash(tokenHash) {
+        type JsonSubscription = Omit<
+          SubscriptionRecord,
+          "currentPeriodEnd" | "lastEventAt" | "createdAt" | "updatedAt"
+        > & {
+          currentPeriodEnd: string | null;
+          lastEventAt: string | null;
+          createdAt: string;
+          updatedAt: string;
+        };
+        type JsonTrial = Omit<TrialRecord, "startedAt" | "endsAt"> & {
+          startedAt: string;
+          endsAt: string;
+        };
+        type JsonOwner = {
+          userId: string;
+          email: string;
+          subscription: JsonSubscription | null;
+          trial: JsonTrial | null;
+        };
+
+        const [row] = await db
+          .select({
+            share: issueShares,
+            issue: issues,
+            project: projects,
+            owners: sql<JsonOwner[]>`coalesce((
+              select json_agg(json_build_object(
+                'userId', ${teamMembers.userId},
+                'email', ${users.email},
+                'subscription', case when ${subscriptions.id} is null then null else json_build_object(
+                  'id', ${subscriptions.id},
+                  'userId', ${subscriptions.userId},
+                  'dodoSubscriptionId', ${subscriptions.dodoSubscriptionId},
+                  'dodoCustomerId', ${subscriptions.dodoCustomerId},
+                  'dodoProductId', ${subscriptions.dodoProductId},
+                  'plan', ${subscriptions.plan},
+                  'period', ${subscriptions.period},
+                  'status', ${subscriptions.status},
+                  'currentPeriodEnd', ${subscriptions.currentPeriodEnd},
+                  'lastEventAt', ${subscriptions.lastEventAt},
+                  'createdAt', ${subscriptions.createdAt},
+                  'updatedAt', ${subscriptions.updatedAt}
+                ) end,
+                'trial', case when ${trials.id} is null then null else json_build_object(
+                  'id', ${trials.id},
+                  'email', ${trials.email},
+                  'userId', ${trials.userId},
+                  'startedAt', ${trials.startedAt},
+                  'endsAt', ${trials.endsAt},
+                  'transcriptionsUsed', ${trials.transcriptionsUsed}
+                ) end
+              ))
+              from ${teamMembers}
+              inner join ${users} on ${users.id} = ${teamMembers.userId}
+              left join ${subscriptions} on ${subscriptions.userId} = ${teamMembers.userId}
+              left join ${trials} on ${trials.email} = lower(${users.email})
+              where ${teamMembers.teamId} = ${projects.teamId}
+                and ${teamMembers.role} = 'owner'
+            ), '[]'::json)`,
+          })
+          .from(issueShares)
+          .innerJoin(issues, eq(issues.id, issueShares.issueId))
+          .innerJoin(projects, eq(projects.id, issues.projectId))
+          .where(eq(issueShares.tokenHash, tokenHash))
+          .limit(1);
+
+        if (!row) return null;
+        const rawOwners = typeof row.owners === "string" ? (JSON.parse(row.owners) as JsonOwner[]) : row.owners;
+        const owners: ResolvedShareOwner[] = rawOwners.map((owner) => ({
+          userId: owner.userId,
+          email: owner.email,
+          subscription: owner.subscription
+            ? {
+                ...owner.subscription,
+                currentPeriodEnd:
+                  owner.subscription.currentPeriodEnd === null ? null : new Date(owner.subscription.currentPeriodEnd),
+                lastEventAt: owner.subscription.lastEventAt === null ? null : new Date(owner.subscription.lastEventAt),
+                createdAt: new Date(owner.subscription.createdAt),
+                updatedAt: new Date(owner.subscription.updatedAt),
+              }
+            : null,
+          trial: owner.trial
+            ? {
+                ...owner.trial,
+                startedAt: new Date(owner.trial.startedAt),
+                endsAt: new Date(owner.trial.endsAt),
+              }
+            : null,
+        }));
+        return {
+          share: row.share,
+          issue: row.issue,
+          project: row.project,
+          owners,
+        };
+      },
       async updateForIssue(issueId, patch) {
-        const set: { includeReporter?: boolean; expiresAt?: Date | null } = {};
+        const set: { includeReporter?: boolean; allowGuestComments?: boolean; expiresAt?: Date | null } = {};
         if (patch.includeReporter !== undefined) set.includeReporter = patch.includeReporter;
+        if (patch.allowGuestComments !== undefined) set.allowGuestComments = patch.allowGuestComments;
         if (patch.expiresAt !== undefined) set.expiresAt = patch.expiresAt;
         if (Object.keys(set).length === 0) {
           const [row] = await db

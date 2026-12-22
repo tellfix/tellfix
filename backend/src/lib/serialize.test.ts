@@ -59,6 +59,9 @@ describe("toProject", () => {
       showFixedNotice: false,
       resolutionMessage: null,
       teamAlertEmails: [],
+      portalEnabled: false,
+      portalSlug: null,
+      portalShowDeclined: false,
       createdAt: new Date("2024-01-01T00:00:00Z"),
     };
     const team = { id: "t1", name: "Acme", role: "member" as const };
@@ -77,6 +80,9 @@ describe("toProject", () => {
       showFixedNotice: false,
       resolutionMessage: null,
       teamAlertEmails: [],
+      portalEnabled: false,
+      portalSlug: null,
+      portalShowDeclined: false,
       team,
       createdAt: "2024-01-01T00:00:00.000Z",
     });
