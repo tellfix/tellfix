@@ -1,7 +1,8 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
+import { setAnalyticsClientForTest } from "../lib/analytics";
 import { EARLY_SNIPPET_HASH, EARLY_TAG } from "../lib/snippet";
 import { InstallSnippet, type InstallSnippetProps } from "./InstallSnippet";
 
@@ -15,6 +16,7 @@ const roots: Root[] = [];
 afterEach(() => {
   act(() => roots.splice(0).forEach((r) => r.unmount()));
   document.body.innerHTML = "";
+  setAnalyticsClientForTest(null);
 });
 
 function mount(props: Partial<InstallSnippetProps> = {}) {
@@ -49,7 +51,9 @@ describe("InstallSnippet", () => {
     expect(tabs).toEqual([
       "HTML Script",
       "React & Next.js",
-      "Vue, Svelte & Vite",
+      "Vue & Nuxt",
+      "Svelte & SvelteKit",
+      "Angular",
       "CLI",
       "CMS & Tag Managers",
       "Browser Extension",
@@ -63,7 +67,7 @@ describe("InstallSnippet", () => {
     expect(first?.closest("details")).toBeNull();
   });
 
-  it("updates HTML data-* attributes and React/framework SDK props when widget options change", () => {
+  it("updates HTML data-* attributes and React, Vue, Svelte, and Angular SDK snippets when widget options change", () => {
     const host = mount({ projectId: "p-1" });
 
     chooseOption(host, "Position", "Top left");
@@ -100,13 +104,71 @@ describe("InstallSnippet", () => {
     expect(reactCode).toContain("featureRequests={false}");
     expect(reactCode).toContain('trail={{ network: false, console: "all" }}');
 
-    selectTab(tab("Vue, Svelte & Vite"));
-    const frameworkCode = host.querySelector("code")?.textContent ?? "";
-    expect(frameworkCode).toContain('position: "top-left"');
-    expect(frameworkCode).toContain('theme: "light"');
-    expect(frameworkCode).toContain('trigger: "manual"');
-    expect(frameworkCode).toContain("featureRequests: false");
-    expect(frameworkCode).toContain('trail: { network: false, console: "all" }');
+    selectTab(tab("Vue & Nuxt"));
+    expect(host.querySelector('[aria-label="Widget options"]')).not.toBeNull();
+    const vueCode = host.querySelector("code")?.textContent ?? "";
+    expect(vueCode).toContain('import { Tellfix, useTellfix } from "@tellfix/web/vue";');
+    expect(vueCode).toContain('position="top-left"');
+    expect(vueCode).toContain('theme="light"');
+    expect(vueCode).toContain('trigger="manual"');
+    expect(vueCode).toContain(':feature-requests="false"');
+    expect(vueCode).toContain(":trail=\"{ network: false, console: 'all' }\"");
+
+    selectTab(tab("Svelte & SvelteKit"));
+    expect(host.querySelector('[aria-label="Widget options"]')).not.toBeNull();
+    const svelteCode = host.querySelector("code")?.textContent ?? "";
+    expect(svelteCode).toContain('import { initTellfix, useTellfix } from "@tellfix/web/svelte";');
+    expect(svelteCode).toContain('position: "top-left"');
+    expect(svelteCode).toContain('theme: "light"');
+    expect(svelteCode).toContain('trigger: "manual"');
+    expect(svelteCode).toContain("featureRequests: false");
+    expect(svelteCode).toContain('trail: { network: false, console: "all" }');
+
+    selectTab(tab("Angular"));
+    expect(host.querySelector('[aria-label="Widget options"]')).not.toBeNull();
+    const angularCode = host.querySelector("code")?.textContent ?? "";
+    expect(angularCode).toContain('import { provideTellfix } from "@tellfix/web/angular";');
+    expect(angularCode).toContain('import { injectTellfix } from "@tellfix/web/angular";');
+    expect(angularCode).toContain('position: "top-left"');
+    expect(angularCode).toContain('theme: "light"');
+    expect(angularCode).toContain('trigger: "manual"');
+    expect(angularCode).toContain("featureRequests: false");
+    expect(angularCode).toContain('trail: { network: false, console: "all" }');
+  });
+
+  it("tracks install_snippet_copied with vue, svelte, and angular platform IDs", async () => {
+    const capture = vi.fn();
+    setAnalyticsClientForTest({
+      capture,
+      identify: vi.fn(),
+      reset: vi.fn(),
+      get_distinct_id: vi.fn(() => "anon"),
+    });
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+
+    const host = mount({ projectId: "p-1" });
+    const tab = (label: string) =>
+      [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((b) => b.textContent === label);
+
+    for (const [label, platform] of [
+      ["Vue & Nuxt", "vue"],
+      ["Svelte & SvelteKit", "svelte"],
+      ["Angular", "angular"],
+    ] as const) {
+      selectTab(tab(label));
+      const copyButton = host.querySelector<HTMLButtonElement>('button[aria-label="Copy snippet"]');
+      expect(copyButton).not.toBeNull();
+      await act(async () => {
+        copyButton?.click();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(capture).toHaveBeenCalledWith("install_snippet_copied", { platform }, undefined);
+    }
   });
 
   it("switches to CLI, CMS sub-providers, and Browser Extension tabs and hides early-errors outside HTML", () => {

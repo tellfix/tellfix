@@ -10,6 +10,7 @@ import {
   TEXT_SIZE,
   type Mark,
 } from "@tellfix/core";
+import { NOTE_INPUT } from "../lib/note-placement.ts";
 import { useDismissLayer } from "../lib/use-dismiss-layer.ts";
 
 export interface MarkShapeProps {
@@ -148,10 +149,13 @@ export function MarkTextInput({ ref, at, color, onChange, onCommit, onCancel }: 
         }
       }}
       placeholder="Type a note"
-      className="absolute bg-transparent font-bold focus-ring-none placeholder:font-normal placeholder:opacity-60"
+      className="absolute rounded-md bg-elevated font-bold shadow-3xl focus-ring placeholder:font-normal placeholder:text-muted"
       style={{
-        left: at.x,
-        top: at.y - TEXT_SIZE,
+        left: at.x - NOTE_INPUT.padding,
+        top: at.y - NOTE_INPUT.baseline,
+        width: NOTE_INPUT.width,
+        height: NOTE_INPUT.height,
+        padding: `0 ${NOTE_INPUT.padding}px`,
         color,
         // same stack the mark and the bake use, so the glyphs don't reflow the
         // moment the input is swapped for the committed text
@@ -159,7 +163,6 @@ export function MarkTextInput({ ref, at, color, onChange, onCommit, onCancel }: 
         fontSize: TEXT_SIZE,
         // mirrors the halo the mark gets once rendered
         textShadow: `0 0 3px ${TEXT_HALO}, 0 0 3px ${TEXT_HALO}`,
-        minWidth: 160,
       }}
     />
   );

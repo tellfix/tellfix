@@ -12,14 +12,15 @@ struct EditsTest {
       device: .init(model: "test", manufacturer: "Apple", osName: "iOS", osVersion: "18",
                     orientation: "portrait", network: "wifi"),
       sdk: .init(name: "tellfix-react-native"))
-    let report = Report(kind: .bug, text: "private", metadata: meta, screenshot: Data([1]), audio: Data([2]))
+    let report = Report(kind: .bug, text: "private", metadata: meta, screenshot: Data([1]), audio: Data([2]), events: Data([3]), crash: Data([4]), video: Data([5]))
     let json = """
       {"text":"clean","title":"Cart","url":"","identity":null,"consoleErrors":[],
-       "fields":[{"label":"Plan","value":"Pro","highlight":true}],"keepAudio":false}
+       "fields":[{"label":"Plan","value":"Pro","highlight":true}],"keepAudio":false,"keepEvents":false,"keepCrash":false,"keepVideo":false}
       """
     let edits = try JSONDecoder().decode(Edits.self, from: Data(json.utf8))
     let result = edits.apply(to: report)
     precondition(result.text == "clean" && result.metadata.title == "Cart")
+    precondition(result.events == nil && result.crash == nil && result.video == nil)
     precondition(result.audio == nil && result.screenshot == report.screenshot)
     precondition(result.metadata.identity == nil && result.metadata.consoleErrors.isEmpty)
     precondition(result.metadata.url.isEmpty && result.fields.first?.highlight == true)

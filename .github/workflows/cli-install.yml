@@ -13,9 +13,12 @@
 name: CLI install
 
 on:
+  # Only with the `ci` label (see ci.yml), so putting it on starts a run.
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
     paths:
       - packages/cli/**
+      - packages/import/**
       - .github/workflows/cli-install.yml
   workflow_dispatch:
     inputs:
@@ -41,7 +44,7 @@ permissions:
 jobs:
   # A release, as release-cli builds it, laid out as tellfix.app serves it.
   build:
-    if: inputs.site == ''
+    if: ${{ inputs.site == '' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -67,7 +70,7 @@ jobs:
 
   install:
     needs: build
-    if: ${{ !cancelled() && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
+    if: ${{ !cancelled() && (needs.build.result == 'success' || needs.build.result == 'skipped') && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci')) }}
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
