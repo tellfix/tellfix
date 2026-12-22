@@ -117,12 +117,40 @@ export function packProblems(manifest, files, { built = true } = {}) {
   return problems;
 }
 
+/** Check the actual archive, including any notices required by the bundled widget.
+ *  @param {string} dir
+ *  @param {Record<string, unknown>} manifest
+ *  @param {(file: string) => string | undefined} readPacked */
+export function checkLicences(dir, manifest, readPacked) {
+  if (manifest.license !== "MIT") throw new Error("The packed manifest must declare MIT");
+  const licence = readPacked("LICENSE");
+  if (!licence?.startsWith("MIT License\n") || licence !== readFileSync(join(dir, "LICENSE"), "utf8")) {
+    throw new Error("The packed LICENSE must match the package's MIT licence");
+  }
+  if (manifest.name === "@tellfix/web") {
+    const notices = readPacked("THIRD_PARTY_NOTICES");
+    if (!notices?.trim() || notices !== readFileSync(join(dir, "THIRD_PARTY_NOTICES"), "utf8")) {
+      throw new Error("The packed web SDK must include its THIRD_PARTY_NOTICES");
+    }
+  }
+}
+
 /** Packs a package with pnpm into a new folder, and reads the tarball back.
  *  The folder is the caller's to remove (`out`).
  *  @param {string} dir the package's folder
  *  @returns {{ out: string, tarball: string, manifest: Record<string, unknown>, files: string[] }} */
 export function pack(dir) {
   const out = mkdtempSync(join(tmpdir(), "tellfix-pack-"));
+  try {
+    return packInto(dir, out);
+  } catch (error) {
+    rmSync(out, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+/** @param {string} dir @param {string} out */
+function packInto(dir, out) {
   execFileSync("pnpm", ["pack", "--pack-destination", out], { cwd: dir, stdio: ["ignore", "ignore", "inherit"] });
   const name = readdirSync(out).find((file) => file.endsWith(".tgz"));
   if (!name) throw new Error(`pnpm pack left no tarball in ${out}`);
@@ -132,6 +160,9 @@ export function pack(dir) {
     .filter((line) => line !== "" && !line.endsWith("/"))
     .map((line) => line.replace(/^package\//, ""));
   const manifest = JSON.parse(execFileSync("tar", ["-xzOf", tarball, "package/package.json"], { encoding: "utf8" }));
+  checkLicences(dir, manifest, (file) =>
+    files.includes(file) ? execFileSync("tar", ["-xzOf", tarball, `package/${file}`], { encoding: "utf8" }) : undefined,
+  );
   return { out, tarball, manifest, files };
 }
 

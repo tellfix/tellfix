@@ -2,6 +2,7 @@ import type { CapturedMetadata } from "@tellfix/shared";
 import { describe, expect, it } from "vitest";
 
 import {
+  actionRows,
   buildCurl,
   consoleRows,
   formatPayload,
@@ -205,8 +206,53 @@ describe("slowInteractionRows", () => {
       metadata({
         console: [{ at: T0 + 3_000, level: "error", text: "boom" }],
         slowInteractions: [{ at: T0 + 1_000, type: "click", ms: 300 }],
+        actions: [{ at: T0 + 2_000, type: "click", target: "button#pay", label: "Pay" }],
       }),
     );
-    expect(times).toEqual([T0 + 1_000, T0 + 3_000]);
+    expect(times).toEqual([T0 + 1_000, T0 + 2_000, T0 + 3_000]);
+  });
+});
+
+describe("actionRows", () => {
+  it("formats clicks, inputs, and navigations oldest first with relative before labels", () => {
+    const rows = actionRows(
+      metadata({
+        actions: [
+          { at: T0, type: "navigate", url: "https://shop.test/cart?step=1" },
+          { at: T0 + 2_000, type: "input", target: "input#email", repeats: 3 },
+          { at: T0 + 4_000, type: "click", target: "button#pay", label: "Pay now" },
+        ],
+      }),
+      new Date(T0 + 10_000).toISOString(),
+    );
+    expect(rows).toEqual([
+      {
+        at: T0,
+        type: "navigate",
+        kind: "Navigate",
+        address: "/cart?step=1",
+        url: "https://shop.test/cart?step=1",
+        repeats: 1,
+        before: "10 s before",
+      },
+      {
+        at: T0 + 2_000,
+        type: "input",
+        kind: "Input",
+        target: "input#email",
+        repeats: 3,
+        before: "8 s before",
+      },
+      {
+        at: T0 + 4_000,
+        type: "click",
+        kind: "Click",
+        target: "button#pay",
+        label: "Pay now",
+        repeats: 1,
+        before: "6 s before",
+      },
+    ]);
+    expect(actionRows(metadata())).toEqual([]);
   });
 });

@@ -9,6 +9,7 @@ import { CsvImportWizard } from "../components/CsvImportWizard";
 import { DestinationsList } from "../components/DestinationsList";
 import { DomainsEditor } from "../components/DomainsEditor";
 import { InstallSnippet } from "../components/InstallSnippet";
+import { WidgetBrandingEditor } from "../components/WidgetBrandingEditor";
 import { NotificationsEditor } from "../components/NotificationsEditor";
 import { ProjectTagsSettings } from "../components/ProjectTagsSettings";
 import { ReviewLinks } from "../components/ReviewLinks";
@@ -369,6 +370,12 @@ export function Settings() {
                   )}
                 </div>
               )}
+            </SettingsSection>
+          )}
+
+          {project.widgetBranding && (
+            <SettingsSection label="Widget branding" hint="Choose what visitors see below the feedback options.">
+              <WidgetBrandingEditor key={project.id} project={project} admin={admin} onChange={setProject} />
             </SettingsSection>
           )}
 

@@ -4,8 +4,7 @@ import type { IssueStatus } from "@tellfix/shared";
 import { app } from "../src/app.ts";
 import { deliverIssue } from "../src/integrations/dispatch.ts";
 import { openShortcut } from "../src/integrations/shortcut.ts";
-import { shortcutSync } from "../src/integrations/shortcut-sync.ts";
-import { pushStatus } from "../src/integrations/status-sync.ts";
+import { pushStatusEverywhere } from "../src/integrations/syncs.ts";
 import { asSealedCredentials } from "../src/store/credentials.ts";
 import { getStore } from "../src/store/index.ts";
 import { testEnv } from "./env.ts";
@@ -426,8 +425,8 @@ describe("Tellfix to Shortcut", () => {
     expect(sc.moves()[1]?.state).toBe(READY);
   });
 
-  const pushToShortcut = (before: IssueStatus, issue: Parameters<typeof pushStatus>[3]) =>
-    pushStatus(testDeps, shortcutSync, before, issue);
+  const pushToShortcut = (before: IssueStatus, issue: Parameters<typeof pushStatusEverywhere>[2]) =>
+    pushStatusEverywhere(testDeps, before, issue);
 
   it("leaves a story already on that side where it is", async () => {
     const { sc, issue, storyId } = await filed();

@@ -614,7 +614,7 @@ describe("Settings page", () => {
       "Tools",
     ]);
     expect(button("General").getAttribute("aria-current")).toBe("page");
-    expect(headings()).toEqual(["Name", "Project key", "Tags", "Domains", "Notifications", "Danger zone"]);
+    expect(headings()).toEqual(["Name", "Project key", "Tags", "Domains", "Apps", "Notifications", "Danger zone"]);
 
     await click("Install");
     await flush();
@@ -734,9 +734,11 @@ describe("Settings page", () => {
     expect(listDestinations).toHaveBeenCalledTimes(1);
     expect(host.textContent).toContain("Repository");
     expect(host.textContent).toContain("Add destination");
-    // Unconfigured providers that are unavailable on this deployment (8 of 20 in makeIntegrationsState)
-    // stay out of the card stack and picker, summarized in the quiet footer note.
-    expect(host.textContent).toContain("8 other providers are not set up on this deployment.");
+    const setup = host.querySelector("details:has(summary)");
+    expect(setup?.querySelector("summary")?.textContent).toBe("8 destinations need setup");
+    expect(setup?.textContent).toContain("Asana, Zendesk, Intercom, Notion, Monday.com, Basecamp, Wrike, Teamwork");
+    expect(setup?.textContent).toContain("server administrator");
+    expect([...host.querySelectorAll("button")].some((b) => b.textContent?.trim() === "Asana")).toBe(false);
     // GitHub is already active, so it is not listed in the Add destination picker.
     expect([...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "GitHub")).toBeUndefined();
 

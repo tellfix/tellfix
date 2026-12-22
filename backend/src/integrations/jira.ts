@@ -153,11 +153,6 @@ export function jiraAccess(
   });
 }
 
-/** A token source for one connection: called at send time, so it is fresh. */
-export function jiraToken(settings: JiraSettings, store: JiraStore, conn: ConnectionRecord): TokenSource {
-  return async () => (await jiraAccess(settings, store, conn)).token;
-}
-
 export function jiraCatalogFor(settings: JiraSettings, conn: ConnectionRecord, token: TokenSource): JiraCatalog {
   return jira({ cloudId: conn.externalId, token, ...(settings.apiUrl && { apiUrl: settings.apiUrl }) });
 }

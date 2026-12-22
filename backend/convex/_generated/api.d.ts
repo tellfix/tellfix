@@ -15,6 +15,7 @@ import type * as features from "../features.js";
 import type * as files from "../files.js";
 import type * as integrations from "../integrations.js";
 import type * as issues from "../issues.js";
+import type * as lib_issueIndex from "../lib/issueIndex.js";
 import type * as lib_server from "../lib/server.js";
 import type * as migrations from "../migrations.js";
 import type * as projects from "../projects.js";
@@ -44,6 +45,7 @@ declare const fullApi: ApiFromModules<{
   files: typeof files;
   integrations: typeof integrations;
   issues: typeof issues;
+  "lib/issueIndex": typeof lib_issueIndex;
   "lib/server": typeof lib_server;
   migrations: typeof migrations;
   projects: typeof projects;
