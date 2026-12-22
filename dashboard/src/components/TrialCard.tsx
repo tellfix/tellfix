@@ -1,6 +1,7 @@
 import type { Trial } from "@tellfix/shared";
 import { Link } from "react-router";
 
+import { preloadPage } from "../lib/route-preload";
 import { Button } from "./ui/button";
 
 /** Compact monochrome trial countdown card anchored above the sidebar account menu. */
@@ -26,7 +27,13 @@ export function TrialCard({ trial }: { trial: Trial }) {
         <div className="h-full rounded-full bg-brand" style={{ width: `${pct}%` }} />
       </div>
       <Button asChild size="sm" className="mt-3 w-full">
-        <Link to="/billing">Choose a plan</Link>
+        <Link
+          to="/billing"
+          onPointerEnter={() => void preloadPage("Billing")}
+          onFocus={() => void preloadPage("Billing")}
+        >
+          Choose a plan
+        </Link>
       </Button>
     </div>
   );

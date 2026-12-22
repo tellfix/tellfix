@@ -1,5 +1,5 @@
 import { CompactActionButton } from "./Buttons.tsx";
-import { Camera, Lightbulb, Maximize2, MessageSquarePlus, Video } from "./icons.tsx";
+import { Camera, Lightbulb, Maximize2, MessageSquarePlus, RotateCcw, Video } from "./icons.tsx";
 import { PanelHeader } from "./PanelHeader.tsx";
 import { useLiveAnnouncer } from "../lib/live-announcer-context.ts";
 import { panelClass, POSITION_LABELS, type Position } from "../lib/position.ts";
@@ -20,6 +20,11 @@ export interface ChooserProps {
   onFullPageScreenshot?: () => void;
   /** Start a session recording. */
   onRecord: () => void;
+  /** Attach recent browser activity from the opt-in rolling replay buffer.
+   *  Unset when the buffer is disabled or has not captured any events yet. */
+  onAttachReplay?: () => void;
+  /** Duration of the rolling replay window in seconds (e.g. 60). */
+  replayWindowSeconds?: number;
   /** Open the feature-request form. Unset when the host turned feature
    *  requests off, and the option should not be offered. */
   onFeature?: () => void;
@@ -46,6 +51,8 @@ export function Chooser({
   onScreenshot,
   onFullPageScreenshot,
   onRecord,
+  onAttachReplay,
+  replayWindowSeconds,
   onFeature,
   onComment,
   onCancel,
@@ -96,6 +103,19 @@ export function Chooser({
           <span>
             <span className="block text-sm font-bold text-emphasis">Record</span>
             <span className="block text-sm text-default">Capture your actions · voice optional</span>
+          </span>
+        </button>
+      )}
+
+      {onAttachReplay && (
+        <button
+          onClick={onAttachReplay}
+          className="mb-2 flex w-full items-center gap-3 rounded-xl border border-default p-3 text-left focus-ring hover:bg-interactive-hover"
+        >
+          <RotateCcw className="h-5 w-5 shrink-0 text-emphasis" />
+          <span>
+            <span className="block text-sm font-bold text-emphasis">Attach last {replayWindowSeconds ?? 60}s</span>
+            <span className="block text-sm text-default">Include what just happened on screen</span>
           </span>
         </button>
       )}
