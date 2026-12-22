@@ -59,8 +59,8 @@ export interface TellfixWidgetProps {
    *  `@tellfix/web` pass the project key. It also names the draft kept for
    *  this tab, so a reload doesn't lose what the user was typing. */
   optInScope?: string;
-  /** Let the end user drag the launcher to another corner (default `true`).
-   *  Where they drop it is remembered on this site, over `position`; `false`
+  /** Let the end user move the launcher to another corner, by dragging it or
+   *  from the chooser (default `true`). Where they put it is remembered on this site, over `position`; `false`
    *  keeps it at `position`. */
   draggable?: boolean;
   /** Keyboard shortcuts: Alt+Shift+F, S and R on the page to open the widget

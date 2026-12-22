@@ -27,7 +27,7 @@ For a page with no build step. Paste before `</body>`:
 | `data-mode` | `float` (our button) or `mount` (your own trigger) | `float` |
 | `data-mount` | CSS selector of your trigger, with `data-mode="mount"` | |
 | `data-position` | `bottom-right`, `bottom-left`, `top-right`, `top-left` | `bottom-right` |
-| `data-draggable` | `off` keeps our button where `data-position` puts it. On, the visitor can drag it to another corner, and that corner is remembered on your site | on |
+| `data-draggable` | `off` keeps our button where `data-position` puts it. On, the visitor can move it to another corner, and that corner is remembered on your site | on |
 | `data-theme` | `dark`, `light`, or `system` to follow the visitor's OS | `dark` |
 | `data-feature-requests` | `off` hides "Suggest a feature" in the chooser | on |
 | `data-comments-for-agent` | `off` leaves comments unmarked for coding agents | on |
@@ -207,10 +207,14 @@ can drag it away: on release it snaps to the nearest corner, clear of the notch
 and the home indicator, and the widget's panels open from there. The corner is
 kept in the visitor's `localStorage` for your site, so it stays where they put
 it on the next visit. A press that moves less than a few pixels is still a
-click. Dropped back on `data-position`'s corner, the choice is forgotten. Turn
-dragging off with `data-draggable="off"`, `draggable={false}` on
-`<TellfixWidget />`, or `draggable: false` in `mount()`'s options. A launcher of your own (see
-[Replace one step](#replace-one-step)) is passed `onMove` when dragging is on.
+click. Dropped back on `data-position`'s corner, the choice is forgotten. Someone who
+can't drag picks a corner under "Move feedback button" in the chooser.
+
+Turn all of this off with `data-draggable="off"`, `draggable={false}` on
+`<TellfixWidget />`, or `draggable: false` in `mount()`'s options. A launcher of
+your own (see [Replace one step](#replace-one-step)) is passed `onMove` when it
+is on. The chooser then leaves the corners out, so offer a way to move yours
+without dragging too (WCAG 2.5.7).
 
 ## Feature requests
 
@@ -356,7 +360,7 @@ instance, so it works outside our flow.
 | Screen | What it is | Moves on with |
 |---|---|---|
 | `Launcher` | the floating button | `onClick` |
-| `Chooser` | screenshot, record, or suggest a feature | `onScreenshot`, `onRecord`, `onFeature?`, `onCancel` |
+| `Chooser` | screenshot, record, or suggest a feature | `onScreenshot`, `onRecord`, `onFeature?`, `onMove?`, `onCancel` |
 | `MarkupOverlay` | drawing on the frozen page | `onDone(marks)`, `onCancel` |
 | `RecordOverlay` | the bar while a session records | `onStop` |
 | `Composer` | a bug report's words and voice | `onSubmit(text, audio)`, `onCancel` |

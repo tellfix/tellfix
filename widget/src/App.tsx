@@ -76,7 +76,7 @@ export function App({
    *  so `--for-agent` and MCP `for_agent` list them. The site decides this,
    *  not the visitor: there is no checkbox for it. Default `true`. */
   commentsForAgent?: boolean;
-  /** Whether the end user may drag the launcher to another corner. */
+  /** Whether the end user may move the launcher to another corner. */
   draggable?: boolean;
   /** Whether Alt+Shift+F, S and R may open the widget or start a capture
    *  from the page: false for a user who hasn't opted in. The mode they are
@@ -662,6 +662,7 @@ export function App({
           onFeature={featureRequests ? startFeature : undefined}
           onComment={startComment}
           onCancel={reset}
+          onMove={movable && !components.Launcher ? moveLauncher : undefined}
           shortcuts={captureMode !== "off"}
           caption={caption}
         />
