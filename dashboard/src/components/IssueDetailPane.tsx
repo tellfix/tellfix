@@ -46,6 +46,7 @@ import { SimilarReports } from "./SimilarReports";
 import { Lightbox } from "./Lightbox";
 import { StatusDot } from "./TriageControls";
 import { Button } from "./ui/button";
+import { useLiveAnnouncer } from "./ui/live-announcer-context";
 import { StatusBanner } from "./ui/status-banner";
 import { LoadError } from "./ui/load-error";
 import { Loading } from "./ui/loading";
@@ -208,6 +209,7 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
   const notifyReporter = muteReporterFor !== issueId;
   const setNotifyReporter = (next: boolean) => setMuteReporterFor(next ? null : issueId);
   const [copiedForAi, flashCopiedForAi] = useFlash(1500);
+  const { announce } = useLiveAnnouncer();
   // Orders the answers that write `issue` and `events`: a poll that left before
   // a local change must not land after it and put the old values back.
   const [issueGate] = useState(requestGate);
@@ -880,6 +882,7 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
                 try {
                   await navigator.clipboard.writeText(formatAiHandoff(issue, url));
                   flashCopiedForAi();
+                  announce("Copied for AI to clipboard", "polite");
                 } catch {
                   toast.error("Couldn't copy to the clipboard");
                 }

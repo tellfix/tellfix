@@ -172,6 +172,23 @@ describe("the exported screens", () => {
     expect(Object.keys(sessionStorage).filter((k) => k.startsWith("tellfix:draft"))).toEqual([]);
   });
 
+  it("Composer doesn't send on Cmd+Enter while the user is on its discard question", () => {
+    const onSubmit = vi.fn();
+    render(<Composer position="bottom-right" onCancel={() => {}} onSubmit={onSubmit} />);
+    act(() => button("Prefer to type?")?.click());
+    const box = container.querySelector("textarea")!;
+    act(() => typeInto(box, "The total is wrong"));
+    act(() => button("Close")?.click());
+    const cmdEnter = (target: Element) =>
+      act(() => {
+        target.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true }));
+      });
+    cmdEnter(button("Discard")!);
+    expect(onSubmit).not.toHaveBeenCalled();
+    cmdEnter(box);
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+  });
+
   it("Composer given a draftScope keeps the words for that scope until told to forget them", () => {
     render(
       <Composer
