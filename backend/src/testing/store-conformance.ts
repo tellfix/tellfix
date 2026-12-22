@@ -807,6 +807,7 @@ function issueTests(get: () => Store) {
     });
     const lowCrash = await newIssue(store, project.id, {
       priority: "low",
+      crashKey: `${project.id}/c/crash.json`,
       crash: {
         kind: "anr",
         at: 1000,

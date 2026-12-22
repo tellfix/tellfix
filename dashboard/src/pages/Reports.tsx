@@ -106,6 +106,7 @@ import {
   applyChanges,
   firstPage,
   mergePages,
+  newerFirst,
   type ProjectPage,
   readBoundary,
   restoreRows,
@@ -166,6 +167,18 @@ function sameResultQuery(a: ReportsQueryKey, b: ReportsQueryKey, ignoreQ = false
   );
 }
 
+/** Whether a list was read with no filter on, so any filter can be tried on it
+ *  here. */
+function isUnfiltered(list: ReportsQueryKey): boolean {
+  return (
+    list.priority === "" &&
+    list.filter === "all" &&
+    list.assigneeId === "all" &&
+    list.tagId === "all" &&
+    !list.unresolved
+  );
+}
+
 interface ReportsResult extends ReportsQueryKey {
   pages: Readonly<Record<string, ProjectPage>>;
   issues: IssueListItem[];
@@ -209,11 +222,26 @@ function withPages(
   return { ...prev, pages, issues, issueIndex: updateIssueIndex(prev.issues, prev.issueIndex, issues) };
 }
 
-/** What a list holds: its tab's statuses, of the reports read at all (only
- *  bugs when Features has the requests). */
-function listHolds(tab: TriageTabKey, featuresOn: boolean): (issue: IssueListItem) => boolean {
-  const { match } = TRIAGE_TABS.find((t) => t.key === tab) ?? TRIAGE_TABS[0];
-  return (issue) => match(issue) && (!featuresOn || issue.kind === "bug");
+/** What a list holds, the search aside: its tab's statuses and its filters, of
+ *  the reports read at all (only bugs when Features has the requests). */
+function listHolds(list: ReportsQueryKey, featuresOn: boolean): (issue: IssueListItem) => boolean {
+  const { match: inTab } = TRIAGE_TABS.find((t) => t.key === list.tab) ?? TRIAGE_TABS[0];
+  const { match: inFilter } = REPORT_FILTERS.find((f) => f.key === list.filter) ?? REPORT_FILTERS[0];
+  const priorities = parsePriorities(list.priority);
+  return (issue) => {
+    if (!inTab(issue) || (featuresOn && issue.kind !== "bug")) return false;
+    if (priorities.size > 0 && !priorities.has(issue.priority)) return false;
+    if (!inFilter(issue)) return false;
+    if (
+      list.assigneeId === "unassigned"
+        ? issue.assigneeId
+        : list.assigneeId !== "all" && issue.assigneeId !== list.assigneeId
+    ) {
+      return false;
+    }
+    if (list.tagId !== "all" && !issue.tags?.some((t) => t.id === list.tagId)) return false;
+    return !list.unresolved || (issue.unresolvedThreadCount ?? 0) > 0;
+  };
 }
 
 function splitByToday(issues: readonly IssueListItem[]): { today: IssueListItem[]; earlier: IssueListItem[] } {
@@ -711,7 +739,7 @@ export function Reports() {
   } | null>(null);
   const [searchParams, setSearchParams] = useSearchParams();
   const params = useMemo(() => parseReportsParams(searchParams), [searchParams]);
-  const pickedFilter = params.filter;
+  const filter = params.filter;
   // the sort control sits in the triage row: without it, a shared ?sort= can't be undone
   const sort = triageOn ? params.sort : "newest";
   // Sets keyed on their raw text, so a change to ?q= doesn't refilter by project and priority
@@ -738,6 +766,10 @@ export function Reports() {
   // keyed by (scope, tab, q) so switching projects, tabs, or searches reads as
   // loading rather than stale data
   const [result, setResult] = useState<ReportsResult | null>(null);
+  // The last list read with no filter on: what the filters are tried on here,
+  // for their counts and for the rows shown until the API answers.
+  const [unfiltered, setUnfiltered] = useState<ReportsResult | null>(null);
+  if (result && result !== unfiltered && !result.error && isUnfiltered(result)) setUnfiltered(result);
   const [attempt, setAttempt] = useState(0);
   // Each project's reports in each status, read apart from the pages: the
   // tabs' and the header's counts
@@ -766,7 +798,7 @@ export function Reports() {
     return PRIORITIES.map((p) => p.value).filter((p) => activePriorities.has(p));
   }, [activePriorities]);
   const apiPriorityKey = apiPriority ? apiPriority.join(",") : "";
-  const apiFilter: IssueContentFilter | undefined = pickedFilter === "all" ? undefined : pickedFilter;
+  const apiFilter: IssueContentFilter | undefined = filter === "all" ? undefined : filter;
   const apiAssigneeId = assigneeFilter !== "all" ? assigneeFilter : undefined;
   const apiTagId = tagFilter !== "all" ? tagFilter : undefined;
   const apiUnresolved = unresolvedOnly ? true : undefined;
@@ -777,13 +809,13 @@ export function Reports() {
       tab: activeTab,
       q: debouncedQuery,
       priority: apiPriorityKey,
-      filter: pickedFilter,
+      filter,
       sort,
       assigneeId: assigneeFilter,
       tagId: tagFilter,
       unresolved: unresolvedOnly,
     }),
-    [scope, activeTab, debouncedQuery, apiPriorityKey, pickedFilter, sort, assigneeFilter, tagFilter, unresolvedOnly],
+    [scope, activeTab, debouncedQuery, apiPriorityKey, filter, sort, assigneeFilter, tagFilter, unresolvedOnly],
   );
   const anchorRef = useRef<string | null>(null);
   const visibleIdsRef = useRef<string[]>([]);
@@ -848,6 +880,7 @@ export function Reports() {
   const lists = useRef<HTMLDivElement>(null);
   const loadMoreController = useRef<AbortController | null>(null);
   const retryController = useRef<AbortController | null>(null);
+  const countsRead = useRef<Promise<Record<string, StatusCounts>> | null>(null);
   // "/" goes to search, as in most tools that have one; Escape leaves it
   const search = useRef<HTMLInputElement>(null);
   const toSearch = useCallback(() => search.current?.focus(), []);
@@ -934,9 +967,6 @@ export function Reports() {
     const kind = featuresOn ? "bug" : undefined;
     const shown = project ? [project] : projects;
     const q = debouncedQuery || undefined;
-    const hasServerFilters = Boolean(
-      debouncedQuery || apiPriority || apiFilter || apiAssigneeId || apiTagId || apiUnresolved,
-    );
     void Promise.allSettled(
       shown.map((p) =>
         consumeIssuesPage(p.id, {
@@ -952,7 +982,7 @@ export function Reports() {
           signal: controller.signal,
         }).then((page) => [p.id, page] as const),
       ),
-    ).then((outcomes) => {
+    ).then(async (outcomes) => {
       if (cancelled) return;
       const pages: Record<string, ProjectPage> = {};
       const failed: FailedProject[] = [];
@@ -990,8 +1020,14 @@ export function Reports() {
       );
       // With no tab picked, the list opens on the Inbox, or on Open when
       // nothing is new (a picked tab doesn't read this).
-      if (activeTab === "inbox" && !hasServerFilters && failed.length === 0) {
-        const anyNew = shown.some((p) => (pages[p.id]?.total ?? pages[p.id]?.issues.length ?? 0) > 0);
+      if (activeTab === "inbox" && !debouncedQuery && failed.length === 0) {
+        let anyNew = shown.some((p) => (pages[p.id]?.total ?? pages[p.id]?.issues.length ?? 0) > 0);
+        if (!anyNew && !isUnfiltered(queryKey)) {
+          // nothing new that the filters match: the counts know of the rest
+          const byProject = await countsRead.current;
+          if (cancelled) return;
+          anyNew = shown.some((p) => byProject?.[p.id]?.new !== 0);
+        }
         if (!anyNew) setFallbackTab({ scope, tab: "open" });
       }
       setResult({
@@ -1034,8 +1070,7 @@ export function Reports() {
     let cancelled = false;
     const kind = featuresOn ? "bug" : undefined;
     const shown = project ? [project] : projects;
-    void Promise.allSettled(shown.map((p) => api.issueCounts(p.id, { kind }))).then((outcomes) => {
-      if (cancelled) return;
+    countsRead.current = Promise.allSettled(shown.map((p) => api.issueCounts(p.id, { kind }))).then((outcomes) => {
       const byProject: Record<string, StatusCounts> = {};
       outcomes.forEach((outcome, i) => {
         const p = shown[i];
@@ -1053,7 +1088,10 @@ export function Reports() {
           };
         }
       });
-      setCounts({ scope, byProject, failed: shown.length > 0 && Object.keys(byProject).length === 0 });
+      if (!cancelled) {
+        setCounts({ scope, byProject, failed: shown.length > 0 && Object.keys(byProject).length === 0 });
+      }
+      return byProject;
     });
     return () => {
       cancelled = true;
@@ -1062,6 +1100,7 @@ export function Reports() {
 
   const retryAll = useCallback(() => {
     setResult(null);
+    setUnfiltered(null);
     setAttempt((n) => n + 1);
   }, []);
 
@@ -1205,6 +1244,9 @@ export function Reports() {
   // the list read for this project, tab, filters, sort, and search
   const fresh = result && sameResultQuery(result, queryKey) ? result : null;
   const typedQuery = query.trim();
+  // The same list with no filter on, when it was read.
+  const everything =
+    unfiltered?.scope === scope && unfiltered.tab === activeTab && unfiltered.q === debouncedQuery ? unfiltered : null;
   // While a narrower search is on its way, the last one's list stays, searched
   // again here, rather than a spinner on every pause in typing.
   const current =
@@ -1215,7 +1257,8 @@ export function Reports() {
     narrowsSearch(result.q, debouncedQuery) &&
     narrowsSearch(result.q, typedQuery)
       ? result
-      : null);
+      : // and while a filter is, the unfiltered one's, filtered here
+        everything);
   const issues = current && !current.error ? current.issues : null;
   const bulk = bulkState?.scope === scope ? bulkState : { busy: false, error: null };
   const error = current?.error ?? null;
@@ -1225,16 +1268,14 @@ export function Reports() {
     [project, projects],
   );
   const issueIndex: ReadonlyMap<string, IndexedIssue> = current?.issueIndex ?? EMPTY_INDEX;
+  // The last list read stands in while another loads, so a pill just clicked
+  // stays under the pointer, and keeps focus.
+  const pillIssues = issues ?? (result?.scope === scope ? result.issues : null);
   const visibleFilters = useMemo(() => {
-    if (!issues) return [];
-    const shown = shownFilters(issues);
-    if (pickedFilter === "all" || shown.some((f) => f.key === pickedFilter)) return shown;
-    return REPORT_FILTERS.filter((f) => f.key === pickedFilter || shown.some((s) => s.key === f.key));
-  }, [issues, pickedFilter]);
-  const filter = useMemo<ReportFilterKey>(() => {
-    if (!issues) return pickedFilter;
-    return visibleFilters.some((f) => f.key === pickedFilter) ? pickedFilter : "all";
-  }, [issues, pickedFilter, visibleFilters]);
+    if (!pillIssues) return [];
+    const shown = shownFilters(everything ? [...everything.issues, ...pillIssues] : pillIssues);
+    return REPORT_FILTERS.filter((f) => f.key === filter || shown.includes(f));
+  }, [pillIssues, everything, filter]);
   const active = useMemo(() => REPORT_FILTERS.find((f) => f.key === filter) ?? REPORT_FILTERS[0], [filter]);
   // all view: apply the project tick/untick before anything else, so the
   // filter buttons and counts reflect what's actually on screen
@@ -1297,63 +1338,51 @@ export function Reports() {
     if (counts.failed) return true;
     return Object.values(counts.byProject).some((byStatus) => Object.values(byStatus).some((n) => n > 0));
   }, [counts, scope]);
-  const tabIssues = useMemo(() => (scoped ? scoped.filter(tabDef.match) : null), [scoped, tabDef]);
+  // What each filter would list, known only once the unfiltered list has been
+  // read to its end: a count of the first pages would be too low.
+  const countable = useMemo(() => {
+    if (!everything || visibleProjects.some((p) => everything.pages[p.id]?.next !== null)) return null;
+    const holds = listHolds({ ...queryKey, filter: "all", priority: "" }, featuresOn);
+    return everything.issues.filter((i) => !hidden?.has(i.projectId) && holds(i));
+  }, [everything, visibleProjects, hidden, queryKey, featuresOn]);
   const priorityCounts = useMemo(() => {
+    if (!countable) return null;
     const counts: Record<IssuePriority, number> = { urgent: 0, high: 0, medium: 0, low: 0, none: 0 };
-    if (!tabIssues) return counts;
-    for (const issue of tabIssues) {
-      counts[issue.priority] += 1;
-    }
+    for (const issue of countable) counts[issue.priority] += 1;
     return counts;
-  }, [tabIssues]);
-  const priorityIssues = useMemo(
-    () =>
-      !tabIssues || activePriorities.size === 0
-        ? tabIssues
-        : tabIssues.filter((issue) => activePriorities.has(issue.priority)),
-    [tabIssues, activePriorities],
-  );
+  }, [countable]);
   const filterCounts = useMemo(() => {
-    const counts: Record<ReportFilterKey, number> = {
-      all: 0,
-      replay: 0,
-      video: 0,
-      errors: 0,
-      crash: 0,
-      failed_delivery: 0,
-    };
-    if (!priorityIssues) return counts;
-    for (const issue of priorityIssues) {
-      for (const { key, match } of REPORT_FILTERS) {
-        if (match(issue)) counts[key] += 1;
-      }
+    const counts: Partial<Record<ReportFilterKey, number>> = {};
+    if (countable) {
+      const inPriority = countable.filter((i) => activePriorities.size === 0 || activePriorities.has(i.priority));
+      for (const { key, match } of REPORT_FILTERS) counts[key] = inPriority.filter(match).length;
+    } else if (totalCount !== null) {
+      counts[filter] = totalCount;
     }
     return counts;
-  }, [priorityIssues]);
+  }, [countable, activePriorities, totalCount, filter]);
+  // The API has filtered what it sent; rows changed here since, or shown from
+  // the unfiltered list, are filtered here.
+  const held = useMemo(() => scoped?.filter(listHolds(queryKey, featuresOn)) ?? null, [scoped, queryKey, featuresOn]);
   const listedFor = current?.q ?? "";
   const filtered = useMemo(() => {
-    if (!priorityIssues) return null;
+    if (!held) return null;
     // The API has searched for what the list was read with (in console
     // errors and transcripts too); what was typed since is searched here,
     // among those, until its own list arrives.
-    const clientSearch = typedQuery !== "" && searchWords(typedQuery).join(" ") !== searchWords(listedFor).join(" ");
-    const hasCollabFilter = assigneeFilter !== "all" || tagFilter !== "all" || unresolvedOnly;
-    if (!clientSearch && active.key === "all" && !hasCollabFilter) return priorityIssues;
-    const { match: matchesFilter } = active;
-    return priorityIssues.filter((issue) => {
-      if (!matchesFilter(issue)) return false;
-      if (assigneeFilter === "unassigned" && issue.assigneeId) return false;
-      if (assigneeFilter !== "all" && assigneeFilter !== "unassigned" && issue.assigneeId !== assigneeFilter) {
-        return false;
-      }
-      if (tagFilter !== "all" && !(issue.tags ?? []).some((t) => t.id === tagFilter)) return false;
-      if (unresolvedOnly && !(issue.unresolvedThreadCount && issue.unresolvedThreadCount > 0)) return false;
-      if (!clientSearch) return true;
+    if (typedQuery === "" || searchWords(typedQuery).join(" ") === searchWords(listedFor).join(" ")) return held;
+    return held.filter((issue) => {
       const indexed = issueIndex.get(issue.id);
       return indexed ? matchesSearch(indexed.searchHaystack, typedQuery) : matchesIssue(issue, typedQuery);
     });
-  }, [priorityIssues, active, typedQuery, listedFor, issueIndex, assigneeFilter, tagFilter, unresolvedOnly]);
-  const visible = useMemo(() => (filtered && sort === "priority" ? byPriority(filtered) : filtered), [filtered, sort]);
+  }, [held, typedQuery, listedFor, issueIndex]);
+  const readSort = current?.sort;
+  const visible = useMemo(() => {
+    if (!filtered || (sort === "newest" && readSort === "newest")) return filtered;
+    return sort === "priority" ? byPriority(filtered) : [...filtered].sort(newerFirst);
+  }, [filtered, sort, readSort]);
+  // no match in part of the unfiltered list says nothing yet
+  const undecided = !fresh && current === everything && !countable && visible?.length === 0;
   const visibleIds = useMemo(() => visible?.map((i) => i.id) ?? [], [visible]);
   const { today, earlier } = useMemo(() => {
     if (!visible || sort === "priority") {
@@ -1392,17 +1421,19 @@ export function Reports() {
             }
           : prev,
       );
-      setResult((prev) => {
+      const restore = (prev: ReportsResult | null) => {
         if (!prev || prev.error) return prev;
         const pages = restoreRows(
           prev.pages,
           restored,
-          listHolds(prev.tab, featuresOn),
+          listHolds(prev, featuresOn),
           (issue) => matchesIssue(issue, prev.q),
           prev.sort,
         );
         return withPages(prev, shownIds, pages);
-      });
+      };
+      setResult(restore);
+      setUnfiltered(restore);
     };
     restoredListeners.add(onRestored);
     return () => {
@@ -1551,9 +1582,9 @@ export function Reports() {
     apiUnresolved,
   ]);
 
-  // Every report read so far has left the tab (e.g. triaged away): read one
-  // more page rather than saying the tab is empty while older matches exist.
-  const ranOut = tabIssues !== null && tabIssues.length === 0;
+  // Every report read so far has left the list (e.g. triaged away): read one
+  // more page rather than saying it is empty while older matches exist.
+  const ranOut = held !== null && held.length === 0;
   useEffect(() => {
     if (!hasMore || !fresh || fresh.loadingMore || fresh.moreError || !ranOut) return undefined;
     // after this render, once: a StrictMode remount doesn't ask twice
@@ -1837,11 +1868,12 @@ export function Reports() {
       );
       // on whatever tab is on screen by then: one switched to meanwhile keeps
       // its own reports
-      setResult((prev) =>
+      const change = (prev: ReportsResult | null) =>
         prev && prev.scope === applyScope && !prev.error
-          ? withPages(prev, shownIds, applyChanges(prev.pages, updated, listHolds(prev.tab, featuresOn)))
-          : prev,
-      );
+          ? withPages(prev, shownIds, applyChanges(prev.pages, updated, listHolds(prev, featuresOn)))
+          : prev;
+      setResult(change);
+      setUnfiltered(change);
     };
     try {
       for (const chunk of chunkIds(targetIds)) {
@@ -1927,11 +1959,12 @@ export function Reports() {
             }
           : prev,
       );
-      setResult((prev) =>
+      const drop = (prev: ReportsResult | null) =>
         prev && prev.scope === applyScope && !prev.error
           ? withPages(prev, shownIds, removeFromPages(prev.pages, deleted))
-          : prev,
-      );
+          : prev;
+      setResult(drop);
+      setUnfiltered(drop);
     };
     try {
       for (const chunk of chunkIds(targetIds)) {
@@ -2017,17 +2050,9 @@ export function Reports() {
             // Reset and Projects sit in the group too, so the row wraps as one.
             <FilterToggleGroup aria-label="Filter reports" value={filter} onValueChange={setFilter} className="ml-auto">
               {/* presence keyed to everything fetched (stable while ticking
-                  projects and switching tabs); the count is what this tab holds */}
+                  projects); the count is what this tab holds, where it is known */}
               {visibleFilters.map((f) => (
-                <FilterToggleItem
-                  key={f.key}
-                  value={f.key}
-                  // The pressed one reports no change, but All also stands in for
-                  // a filter this list has nothing for: clicking it drops that.
-                  onClick={() => {
-                    if (f.key === filter) setFilter(f.key);
-                  }}
-                >
+                <FilterToggleItem key={f.key} value={f.key}>
                   {f.label} <span className="tabular-nums">{filterCounts[f.key]}</span>
                 </FilterToggleItem>
               ))}
@@ -2167,7 +2192,7 @@ export function Reports() {
                     >
                       <PriorityIcon priority={p.value} />
                       <span>{p.label}</span>
-                      <span className="ml-auto pl-3 text-xs tabular-nums text-muted">{priorityCounts[p.value]}</span>
+                      <span className="ml-auto pl-3 text-xs tabular-nums text-muted">{priorityCounts?.[p.value]}</span>
                     </DropdownMenuCheckboxItem>
                   ))}
                   {activePriorities.size > 0 && (
@@ -2202,7 +2227,7 @@ export function Reports() {
           ref={lists}
           className={cn("mt-6", triageOn ? "pb-[calc(9rem+env(safe-area-inset-bottom))] sm:pb-24" : "pb-6")}
         >
-          {!visible && <Loading className="block pt-10 text-center" />}
+          {(!visible || undecided) && <Loading className="block pt-10 text-center" />}
           {visible && visible.length > 0 && !grouped && (
             <ReportList
               issues={visible}
@@ -2241,7 +2266,7 @@ export function Reports() {
               />
             </>
           )}
-          {visible && visible.length === 0 && !hasMore && failedProjects.length === 0 && (
+          {visible && visible.length === 0 && !undecided && !hasMore && failedProjects.length === 0 && (
             <div className="flex flex-col items-center gap-3 pb-4 pt-10 text-center">
               <p className="text-sm text-muted">
                 {!project && scoped && scoped.length === 0 && hiddenProjects.size > 0

@@ -2,7 +2,8 @@ import type { BackendModule, Issue, IssueListItem, IssueStatus, Me, Project, Rec
 
 import { ApiError, api, handleAuthStatus, type IssuePage, type ListIssuesPageOptions } from "./api";
 import { modulesFrom } from "./modules";
-import { TRIAGE_TABS, type TriageTabKey } from "./triage";
+import type { ReportsQueryState } from "./reports-params";
+import { PRIORITIES, TRIAGE_TABS, type TriageTabKey } from "./triage";
 
 /**
  * Short-lived in-memory boot prefetch and project cache, modeled on
@@ -74,6 +75,23 @@ export function defaultIssueStatuses(tab?: TriageTabKey | null): readonly IssueS
   if (knownModules !== null && !knownModules.has("triage")) return undefined;
   const activeTab: TriageTabKey = tab ?? "inbox";
   return (TRIAGE_TABS.find((t) => t.key === activeTab) ?? TRIAGE_TABS[0]).statuses;
+}
+
+/** The page `Reports` reads first for these URL params: its query exactly, or
+ *  the prefetch is wasted. Priority and sort are triage's. */
+export function firstIssuesPage(
+  params: Pick<ReportsQueryState, "tab" | "filter" | "priorities" | "sort" | "q">,
+): Omit<ListIssuesPageOptions, "redirects" | "signal"> {
+  const triage = knownModules === null || knownModules.has("triage");
+  const priority = PRIORITIES.map((p) => p.value).filter((p) => params.priorities.has(p));
+  return {
+    kind: defaultIssueKind(),
+    status: defaultIssueStatuses(params.tab),
+    priority: triage && priority.length > 0 ? priority : undefined,
+    filter: params.filter === "all" ? undefined : params.filter,
+    sort: triage && params.sort === "priority" ? "priority" : undefined,
+    q: params.q.trim() || undefined,
+  };
 }
 
 /** Starts a non-redirecting `/api/me` prefetch unless one is already fresh. */

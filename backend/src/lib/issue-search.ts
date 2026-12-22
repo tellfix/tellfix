@@ -95,7 +95,15 @@ export function issueFilter(
   row: Searchable &
     Pick<
       IssueRecord,
-      "status" | "priority" | "kind" | "duplicateOf" | "featureId" | "assigneeId" | "sessionKey" | "videoKey"
+      | "status"
+      | "priority"
+      | "kind"
+      | "duplicateOf"
+      | "featureId"
+      | "assigneeId"
+      | "sessionKey"
+      | "videoKey"
+      | "crashKey"
     >,
 ) => boolean {
   const { status, priority, filter: contentFilter, kind, forAgent, q, duplicateOf, featureId, assigneeId } = filter;
@@ -107,7 +115,7 @@ export function issueFilter(
     if (contentFilter === "replay" && row.sessionKey === null) return false;
     if (contentFilter === "video" && row.videoKey === null) return false;
     if (contentFilter === "errors" && row.metadata.consoleErrors.length === 0) return false;
-    if (contentFilter === "crash" && (row.crash === null || row.crash === undefined)) return false;
+    if (contentFilter === "crash" && (!row.crash || !row.crashKey)) return false;
     if (kind && row.kind !== kind) return false;
     if (forAgent && row.metadata.forAgent !== true) return false;
     if (duplicateOf !== undefined && row.duplicateOf !== duplicateOf) return false;

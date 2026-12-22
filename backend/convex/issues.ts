@@ -188,6 +188,7 @@ export const issuePage = serverQuery({
           sessionKey: row.sessionKey ?? null,
           videoKey: row.videoKey ?? null,
           crash: row.crash ?? null,
+          crashKey: row.crashKey ?? null,
         });
       if (match && tagId !== undefined) {
         const tag = await ctx.db

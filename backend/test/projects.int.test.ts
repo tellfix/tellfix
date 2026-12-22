@@ -238,6 +238,7 @@ describe("/api/projects", () => {
     const crash = await makeIssue(project.id, {
       text: "crash report",
       priority: "low",
+      crashKey: `${project.id}/c/crash.json`,
       crash: {
         kind: "anr",
         at: 1000,

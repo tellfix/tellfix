@@ -59,7 +59,7 @@ import {
   webhookEvents,
   rateLimits,
 } from "../db/schema/index.ts";
-import { cursorPriorityRank, noStatusCounts, searchTerms } from "../lib/issue-search.ts";
+import { cursorPriorityRank, noStatusCounts, priorityRank, searchTerms } from "../lib/issue-search.ts";
 import { leaseCutoff, SCHEDULED_RETRIES } from "./delivery-rules.ts";
 import { InvalidAssigneeError, planTriageWrite } from "./issue-triage.ts";
 import { PortalSlugConflictError } from "./portal-slug.ts";
@@ -118,9 +118,10 @@ function contentFilterWhere(filter?: IssueContentFilter): SQL | undefined {
     case "video":
       return isNotNull(issues.videoKey);
     case "errors":
-      return sql`jsonb_typeof(${issues.metadata}->'consoleErrors') = 'array' and jsonb_array_length(${issues.metadata}->'consoleErrors') > 0`;
+      // a case, as `and` may take the length of what isn't an array
+      return sql`case when jsonb_typeof(${issues.metadata}->'consoleErrors') = 'array' then jsonb_array_length(${issues.metadata}->'consoleErrors') > 0 else false end`;
     case "crash":
-      return isNotNull(issues.crash);
+      return and(isNotNull(issues.crash), isNotNull(issues.crashKey));
     case "failed_delivery":
       return sql`exists (select 1 from ${deliveries} where ${deliveries.issueId} = ${issues.id} and ${deliveries.status} = 'failed' and ${deliveries.destinationId} is not null)`;
     default:
@@ -166,7 +167,13 @@ function issuesWhere(
     eq(issues.projectId, projectId),
     since === undefined ? undefined : gte(issues.createdAt, new Date(since)),
     status?.length ? inArray(issues.status, [...status]) : undefined,
-    priorities.length > 0 ? inArray(issues.priority, priorities) : undefined,
+    // by weight, which the index holds
+    priorities.length > 0
+      ? inArray(
+          issuePriorityWeight,
+          priorities.map((p) => 4 - priorityRank(p)),
+        )
+      : undefined,
     contentFilterWhere(contentFilter),
     kind ? eq(issues.kind, kind) : undefined,
     forAgent ? sql`${issues.metadata} @> '{"forAgent":true}'::jsonb` : undefined,
