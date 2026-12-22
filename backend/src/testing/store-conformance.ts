@@ -3360,14 +3360,21 @@ function shareTests(get: () => StoreWith<"shares">) {
     expect(await store.shares.updateForIssue(issue.id, { includeReporter: true })).toBeNull();
 
     const made = await store.shares.create(shareInput(issue.id, { includeReporter: false }), new Date());
-    const updated = await store.shares.updateForIssue(issue.id, { includeReporter: true, expiresAt: null });
+    expect(made.allowGuestComments).toBe(false);
+    const updated = await store.shares.updateForIssue(issue.id, {
+      includeReporter: true,
+      allowGuestComments: true,
+      expiresAt: null,
+    });
     expect(updated?.id).toBe(made.id);
     expect(updated?.includeReporter).toBe(true);
+    expect(updated?.allowGuestComments).toBe(true);
     expect(updated?.expiresAt).toBeNull();
 
     const newExpiry = new Date(Date.now() + 30 * 86_400_000);
     const updatedExpiry = await store.shares.updateForIssue(issue.id, { expiresAt: newExpiry });
     expect(updatedExpiry?.includeReporter).toBe(true);
+    expect(updatedExpiry?.allowGuestComments).toBe(true);
     expect(updatedExpiry?.expiresAt?.getTime()).toBe(newExpiry.getTime());
   });
 
@@ -3769,6 +3776,8 @@ function collaborationTests(get: () => StoreWith<"collaboration">) {
         "authorId",
         "body",
         "createdAt",
+        "guestEmail",
+        "guestName",
         "id",
         "issueId",
         "mentionedUserIds",
@@ -3776,8 +3785,49 @@ function collaborationTests(get: () => StoreWith<"collaboration">) {
         "resolvedAt",
         "resolvedBy",
         "updatedAt",
+        "visibility",
       ].sort(),
     );
+
+    // Public comments, guest author fields, visibility filtering, and reply inheritance
+    const publicRoot = await store.collaboration.createComment({
+      issueId: otherIssue.id,
+      authorId: null,
+      guestName: "Dana Guest",
+      guestEmail: "dana@client.test",
+      parentCommentId: null,
+      visibility: "public",
+      body: "Visible to guests",
+      mentionedUserIds: [],
+    });
+    expect(publicRoot.visibility).toBe("public");
+    expect(publicRoot.guestName).toBe("Dana Guest");
+    expect(publicRoot.guestEmail).toBe("dana@client.test");
+
+    const publicReply = await store.collaboration.createComment({
+      issueId: otherIssue.id,
+      authorId: null,
+      parentCommentId: publicRoot.id,
+      visibility: "internal",
+      body: "Inherits public from parent",
+      mentionedUserIds: [],
+    });
+    expect(publicReply.visibility).toBe("public");
+
+    const internalReply = await store.collaboration.createComment({
+      issueId: otherIssue.id,
+      authorId: null,
+      parentCommentId: otherRoot.id,
+      visibility: "public",
+      body: "Inherits internal from parent",
+      mentionedUserIds: [],
+    });
+    expect(internalReply.visibility).toBe("internal");
+
+    const publicOnly = await store.collaboration.listComments(otherIssue.id, { visibility: "public" });
+    expect(publicOnly.map((c) => c.id).sort()).toEqual([publicRoot.id, publicReply.id].sort());
+    const internalOnly = await store.collaboration.listComments(otherIssue.id, { visibility: "internal" });
+    expect(internalOnly.map((c) => c.id).sort()).toEqual([otherRoot.id, internalReply.id].sort());
 
     const unresolvedOnly = await store.issues.listForProject(project.id, { unresolved: true });
     expect(unresolvedOnly.map((i) => i.id)).toEqual([i1.id]);

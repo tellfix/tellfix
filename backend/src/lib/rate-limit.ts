@@ -124,6 +124,25 @@ function normalizeIp(ip: string): string {
   return trimmed;
 }
 
+/** What a per-address limit on writes counts by: an IPv4 address as it is, an
+ *  IPv6 one by its /64, since one connection is handed at least that many
+ *  addresses and could send each request from a new one. */
+export function ipNetwork(ip: string): string {
+  if (!ip.includes(":")) return ip;
+  const [head = "", tail] = (ip.split("%")[0] ?? "").toLowerCase().split("::");
+  const groups = (part: string) => (part ? part.split(":") : []);
+  const start = groups(head);
+  const end = groups(tail ?? "");
+  // an IPv4 address written at the end stands for two groups
+  const endLength = end.length + (end.at(-1)?.includes(".") ? 1 : 0);
+  const zeros = tail === undefined ? 0 : Math.max(0, 8 - start.length - endLength);
+  const all = [...start, ...Array.from({ length: zeros }, () => "0"), ...end];
+  return `${all
+    .slice(0, 4)
+    .map((group) => group.replace(/^0+(?=.)/, ""))
+    .join(":")}::/64`;
+}
+
 /** Socket peer address from `@hono/node-server`'s `c.env`, if present. */
 function socketRemoteAddress(env: unknown): string | undefined {
   if (typeof env !== "object" || env === null) return undefined;
