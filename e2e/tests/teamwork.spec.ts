@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 import { FAKE_TEAMWORK_URL } from "../env.ts";
 import { person, signIn } from "./people.ts";
 import { sendReport } from "./report.ts";
-import { seed } from "./seed.ts";
+import { runBackendScript, seed } from "./seed.ts";
 
 // Teamwork end to end, against the local fake (backend/scripts/fake-teamwork.ts):
 // a Customer signs in to Teamwork and approves the app, then picks the
@@ -12,9 +12,9 @@ import { seed } from "./seed.ts";
 // report sent the way a host app sends it lands as a task in Bugs, its
 // screenshot uploaded through a presigned URL and attached; completing the
 // task in Teamwork resolves the report, and reopening the report in Tellfix
-// reopens the task. Revoking the app marks the connection; Teamwork turning
-// the webhooks off (as it does after dropped events) leaves sync one-way;
-// connecting again brings both back.
+// reopens the task. The daily check recovers a missed completion after
+// Teamwork disables the webhooks. Reconnecting restores a revoked token
+// and resumes both webhooks.
 
 const TASK_URL = new RegExp(`^${FAKE_TEAMWORK_URL}/app/tasks/\\d+$`);
 
@@ -138,13 +138,26 @@ test("a report becomes a Teamwork task, and its status syncs both ways", async (
     }).toPass({ timeout: 15_000 });
   });
 
+  await test.step("the daily check recovers a completion Teamwork never sent", async () => {
+    await page.goto(`${FAKE_TEAMWORK_URL}/apps`);
+    await page.getByRole("button", { name: "Turn off webhooks" }).click();
+    await expect(page.getByText("Webhooks: 0 active, 2 inactive")).toBeVisible();
+    await page.goto(taskUrl);
+    await page.getByRole("button", { name: "Complete task" }).click();
+    await expect(page.getByTestId("status")).toHaveText("completed");
+    await page.goto(`/projects/${projectId}/issues/${issueId}`);
+    await expect(page.getByRole("button", { name: /^Resolve\b/ })).toBeVisible();
+
+    runBackendScript("e2e-teamwork-recheck.ts");
+    await page.reload();
+    await expect(page.getByRole("button", { name: "Reopen", exact: true })).toBeVisible();
+  });
+
   await test.step("revoking the app asks for a reconnect", async () => {
     await page.goto(`${FAKE_TEAMWORK_URL}/apps`);
     await grace.say("revokes Tellfix's access to Teamwork");
     await page.getByRole("button", { name: "Revoke access" }).click();
     await expect(page.getByText("Not connected.")).toBeVisible();
-    await grace.say("Teamwork turns the project's webhooks off too, as after dropped events");
-    await page.getByRole("button", { name: "Turn off webhooks" }).click();
     await expect(page.getByText("Webhooks: 0 active, 2 inactive")).toBeVisible();
 
     await grace.say("the next report can't be sent, and Settings asks to reconnect");

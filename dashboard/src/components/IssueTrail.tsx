@@ -6,12 +6,14 @@ import { hasTrail } from "@tellfix/cli/src/timeline.ts";
 
 import { useFlash } from "../lib/flash";
 import {
+  actionRows,
   buildCurl,
   consoleRows,
   formatPayload,
   relativeClock,
   requestRows,
   slowInteractionRows,
+  type ActionRow,
   type ConsoleRow,
   type RequestRow,
   type SlowInteractionRow,
@@ -19,12 +21,13 @@ import {
 import { cn } from "../lib/utils";
 import { Eyebrow } from "./Eyebrow";
 
-type FilterTab = "all" | "errors" | "failed" | "slow";
+type FilterTab = "all" | "errors" | "failed" | "actions" | "slow";
 type InspectTab = "headers" | "request" | "response";
 
 type TrailItem =
   | { kind: "console"; key: string; at?: number; row: ConsoleRow }
   | { kind: "request"; key: string; at: number; row: RequestRow }
+  | { kind: "action"; key: string; at: number; row: ActionRow }
   | { kind: "slow"; key: string; at: number; row: SlowInteractionRow };
 
 export interface IssueTrailProps {
@@ -63,6 +66,16 @@ function matchesQuery(item: TrailItem, needle: string): boolean {
       "slow".includes(needle) ||
       item.row.kind.toLowerCase().includes(needle) ||
       Boolean(item.row.target?.toLowerCase().includes(needle))
+    );
+  }
+  if (item.kind === "action") {
+    return (
+      item.row.type.toLowerCase().includes(needle) ||
+      item.row.kind.toLowerCase().includes(needle) ||
+      Boolean(item.row.target?.toLowerCase().includes(needle)) ||
+      Boolean(item.row.label?.toLowerCase().includes(needle)) ||
+      Boolean(item.row.address?.toLowerCase().includes(needle)) ||
+      Boolean(item.row.url?.toLowerCase().includes(needle))
     );
   }
   const { row } = item;
@@ -200,6 +213,7 @@ function RequestDetails({ row }: { row: RequestRow }) {
 export function IssueTrail({ metadata, reportedAt, replayStart, replayTime, onSeek }: IssueTrailProps) {
   const { errors, others } = useMemo(() => consoleRows(metadata), [metadata]);
   const requests = useMemo(() => requestRows(metadata), [metadata]);
+  const actions = useMemo(() => actionRows(metadata, reportedAt), [metadata, reportedAt]);
   const slow = useMemo(() => slowInteractionRows(metadata, reportedAt), [metadata, reportedAt]);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<FilterTab>("all");
@@ -220,16 +234,22 @@ export function IssueTrail({ metadata, reportedAt, replayStart, replayTime, onSe
       at: row.at,
       row,
     }));
+    const allActions: TrailItem[] = actions.map((row, i) => ({
+      kind: "action",
+      key: `a-${i}-${row.at}`,
+      at: row.at,
+      row,
+    }));
     const allSlow: TrailItem[] = slow.map((row, i) => ({
       kind: "slow",
       key: `s-${i}-${row.at}`,
       at: row.at,
       row,
     }));
-    return [...allConsole, ...allRequests, ...allSlow].sort(
+    return [...allConsole, ...allRequests, ...allActions, ...allSlow].sort(
       (a, b) => (a.at ?? Number.NEGATIVE_INFINITY) - (b.at ?? Number.NEGATIVE_INFINITY),
     );
-  }, [errors, others, requests, slow]);
+  }, [errors, others, requests, actions, slow]);
 
   const needle = query.trim().toLowerCase();
   const visible = useMemo(
@@ -237,6 +257,7 @@ export function IssueTrail({ metadata, reportedAt, replayStart, replayTime, onSe
       items.filter((item) => {
         if (filter === "errors" && !(item.kind === "console" && item.row.level === "error")) return false;
         if (filter === "failed" && !(item.kind === "request" && item.row.failed)) return false;
+        if (filter === "actions" && item.kind !== "action") return false;
         if (filter === "slow" && item.kind !== "slow") return false;
         return matchesQuery(item, needle);
       }),
@@ -297,6 +318,7 @@ export function IssueTrail({ metadata, reportedAt, replayStart, replayTime, onSe
             { key: "all", label: "All" },
             { key: "errors", label: `Errors · ${errors.length}` },
             { key: "failed", label: `Failed · ${failedCount}` },
+            ...(actions.length > 0 ? [{ key: "actions", label: `Actions · ${actions.length}` } as const] : []),
             // Only reports that carry them; most pages have none.
             ...(slow.length > 0 ? [{ key: "slow", label: `Slow · ${slow.length}` } as const] : []),
           ] as const
@@ -368,6 +390,53 @@ export function IssueTrail({ metadata, reportedAt, replayStart, replayTime, onSe
                     >
                       {content}
                     </div>
+                  )}
+                </li>
+              );
+            }
+
+            if (item.kind === "action") {
+              const { row } = item;
+              const tooltip = row.url ?? row.target ?? row.label;
+              const content = (
+                <>
+                  {clock !== undefined && <span className="shrink-0 tabular-nums text-muted">{clock}</span>}
+                  <span className="shrink-0 font-bold text-muted">{row.type}</span>
+                  <span className="min-w-0 flex-1 truncate text-default" title={tooltip}>
+                    {row.type === "navigate" ? (
+                      (row.address ?? row.url)
+                    ) : row.type === "click" ? (
+                      <>
+                        {row.label && `"${row.label}"`}
+                        {row.label && row.target && <span className="text-muted"> {row.target}</span>}
+                        {!row.label && row.target}
+                      </>
+                    ) : (
+                      row.target
+                    )}
+                    {row.repeats > 1 && <span className="text-muted"> ×{row.repeats}</span>}
+                  </span>
+                  {clock === undefined && row.before && (
+                    <span className="shrink-0 tabular-nums text-muted">{row.before}</span>
+                  )}
+                </>
+              );
+              const rowClass = cn(
+                "flex w-full items-baseline gap-2 rounded-lg px-2.5 py-2 text-left text-xs leading-relaxed",
+                isActive && "bg-interactive-hover",
+              );
+              return (
+                <li key={item.key} data-active={isActive ? "true" : undefined}>
+                  {onSeek ? (
+                    <button
+                      type="button"
+                      onClick={() => onSeek(row.at)}
+                      className={cn(rowClass, "hover:bg-interactive-hover")}
+                    >
+                      {content}
+                    </button>
+                  ) : (
+                    <div className={rowClass}>{content}</div>
                   )}
                 </li>
               );

@@ -659,6 +659,14 @@ function removeFromPages(
   return touched ? next : pages;
 }
 
+/** Whether a project is old enough to have reports its plan's history hides.
+ *  A newer one with none is simply waiting for its first. */
+function olderThanMonths(createdAt: string, months: number): boolean {
+  const edge = new Date();
+  edge.setUTCMonth(edge.getUTCMonth() - months);
+  return new Date(createdAt) < edge;
+}
+
 export function Reports() {
   const { project, projects, setProject } = useProject();
   usePageTitle(project ? `Reports · ${project.name}` : "All reports");
@@ -1550,7 +1558,11 @@ export function Reports() {
       <div className="min-h-0 flex-1 lg:overflow-y-auto">
         <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-4 py-10 sm:px-6 sm:py-14">
           <header className="space-y-1.5">
-            <h1 className="text-2xl font-bold tracking-tight text-emphasis">Waiting for the first report</h1>
+            <h1 className="text-2xl font-bold tracking-tight text-emphasis">
+              {project.historyMonths && olderThanMonths(project.createdAt, project.historyMonths)
+                ? `No reports in the last ${project.historyMonths} months`
+                : "Waiting for the first report"}
+            </h1>
             <p className="text-sm text-muted">
               Install the widget on your app, verify the connection, or preview capture right here.
             </p>
@@ -1578,12 +1590,27 @@ export function Reports() {
                 showSettingsLink
               />
             </div>
-            <div className="lg:col-span-5">
+            <div className="flex flex-col gap-6 lg:col-span-5">
               <PreviewCapturePanel
                 projectId={project.id}
                 projectName={project.name}
                 onSampleCreated={handleSampleCreated}
               />
+              {teamsOn && canAdmin(project.team.role) && (
+                <div className="rounded-xl bg-elevated p-5">
+                  <h2 className="text-sm font-bold text-emphasis">Invite teammates</h2>
+                  <p className="mt-1 text-xs text-muted">
+                    Add engineers or QA teammates to {project.team.name} so they can help install and test the widget.
+                    Every plan includes unlimited teammates.
+                  </p>
+                  <Link
+                    to={`/projects/${project.id}/team`}
+                    className="mt-3 inline-flex items-center text-xs font-bold text-emphasis underline underline-offset-4 focus-ring"
+                  >
+                    Invite teammates
+                  </Link>
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -1771,6 +1798,7 @@ export function Reports() {
             <h1 className="text-lg font-bold tracking-tight text-emphasis">Reports</h1>
             <span className="text-xs text-muted">
               {tabCounts ? tabCounts.all : countsFailed && totalCount !== null ? totalCount : "…"}
+              {project?.historyMonths && ` · Last ${project.historyMonths} months`}
             </span>
           </div>
           {hasReports && (
