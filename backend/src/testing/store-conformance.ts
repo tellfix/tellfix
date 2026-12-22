@@ -3956,6 +3956,59 @@ function collaborationTests(get: () => StoreWith<"collaboration">) {
         .sort(),
     ).toEqual([t1.id, t2.id].sort());
 
+    // Overlapping addTagIds and removeTagIds keeps delete-before-insert ordering
+    const t3 = await store.collaboration.createTag({
+      projectId: project.id,
+      name: "Billing",
+      slug: "billing",
+      description: null,
+    });
+    await store.collaboration.bulkUpdateIssueTags(
+      [i1.id, i2.id],
+      { addTagIds: [t2.id, t3.id], removeTagIds: [t1.id, t2.id] },
+      null,
+    );
+    tags = await store.collaboration.tagsForIssues([i1.id, i2.id]);
+    expect(tags.get(i1.id)?.map((t) => t.name)).toEqual(["Auth", "Billing"]);
+    expect(tags.get(i2.id)?.map((t) => t.name)).toEqual(["Auth", "Billing"]);
+
+    // bulkSetIssueTags replaces tags across issues, deduplicates inputs, and skips unchanged issues
+    const i3 = await newIssue(store, project.id);
+    await store.collaboration.bulkSetIssueTags([], [t1.id], null);
+    const eventsBeforeSet = store.triage
+      ? {
+          i1: (await store.triage.listEvents(i1.id)).filter((e) => e.kind === "tags").length,
+          i3: (await store.triage.listEvents(i3.id)).filter((e) => e.kind === "tags").length,
+        }
+      : null;
+
+    await store.collaboration.bulkSetIssueTags([i1.id, i1.id, i3.id], [t3.id, t2.id, t2.id], null);
+    tags = await store.collaboration.tagsForIssues([i1.id, i3.id]);
+    expect(tags.get(i1.id)?.map((t) => t.name)).toEqual(["Auth", "Billing"]);
+    expect(tags.get(i3.id)?.map((t) => t.name)).toEqual(["Auth", "Billing"]);
+
+    if (store.triage && eventsBeforeSet) {
+      // i1 was unchanged so no new event was written; i3 gained Auth, Billing
+      const i1Events = (await store.triage.listEvents(i1.id)).filter((e) => e.kind === "tags");
+      const i3Events = (await store.triage.listEvents(i3.id)).filter((e) => e.kind === "tags");
+      expect(i1Events.length).toBe(eventsBeforeSet.i1);
+      expect(i3Events.length).toBe(eventsBeforeSet.i3 + 1);
+      expect(i3Events.at(-1)).toMatchObject({ kind: "tags", from: null, to: "Auth, Billing" });
+    }
+
+    // bulkSetIssueTags with [] clears tags and logs null `to` only for issues that had tags
+    const i4 = await newIssue(store, project.id);
+    await store.collaboration.bulkSetIssueTags([i3.id, i4.id], [], null);
+    tags = await store.collaboration.tagsForIssues([i3.id, i4.id]);
+    expect(tags.get(i3.id) ?? []).toEqual([]);
+    expect(tags.get(i4.id) ?? []).toEqual([]);
+    if (store.triage) {
+      const i3Events = (await store.triage.listEvents(i3.id)).filter((e) => e.kind === "tags");
+      const i4Events = (await store.triage.listEvents(i4.id)).filter((e) => e.kind === "tags");
+      expect(i3Events.at(-1)).toMatchObject({ kind: "tags", from: "Auth, Billing", to: null });
+      expect(i4Events).toEqual([]);
+    }
+
     // Unresolved thread counts & filtering
     const root = await store.collaboration.createComment({
       issueId: i1.id,

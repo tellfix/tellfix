@@ -441,6 +441,13 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
           toProjectTag,
         );
       },
+      async bulkSetIssueTags(issueIds, tagIds, actorId) {
+        await convex.mutation(api.collaboration.bulkSetIssueTags, {
+          issueIds: [...issueIds],
+          tagIds: [...tagIds],
+          actorId,
+        });
+      },
       async bulkUpdateIssueTags(issueIds, { addTagIds, removeTagIds }, actorId) {
         await convex.mutation(api.collaboration.bulkUpdateIssueTags, {
           issueIds: [...issueIds],
