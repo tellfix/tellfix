@@ -33,6 +33,31 @@ export const FEATURE_FILTERS = [
 
 export type FeatureFilterKey = (typeof FEATURE_FILTERS)[number]["key"];
 
+const VALID_FEATURE_FILTERS = new Set<string>(FEATURE_FILTERS.map((f) => f.key));
+
+/** Parses the Features status filter from URL search params, defaulting to `"open"`. */
+export function parseFeatureFilter(params: URLSearchParams): FeatureFilterKey {
+  const raw = params.get("status");
+  return raw && VALID_FEATURE_FILTERS.has(raw) ? (raw as FeatureFilterKey) : "open";
+}
+
+/** Updates the `status` query parameter in `prev`, omitting `"open"` so the default URL stays clean. */
+export function updateFeatureFilter(prev: URLSearchParams, nextFilter: FeatureFilterKey): URLSearchParams {
+  const next = new URLSearchParams(prev);
+  if (nextFilter !== "open") next.set("status", nextFilter);
+  else next.delete("status");
+  return next;
+}
+
+/** Reads the Features board return URL from router state, falling back if missing or outside this project's board. */
+export function readFeaturesBack(state: unknown, projectId: string): string {
+  const fallback = `/projects/${projectId}/features`;
+  if (typeof state !== "object" || state === null || !("back" in state)) return fallback;
+  const back = (state as { back: unknown }).back;
+  if (typeof back !== "string") return fallback;
+  return back === fallback || back.startsWith(`${fallback}?`) ? back : fallback;
+}
+
 /** Default roadmap columns in workflow order (declined is opt-in). */
 export const ROADMAP_STATUSES: ReadonlyArray<{ value: FeatureStatus; label: string }> = [
   { value: "under_review", label: "Under review" },

@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Check, CheckCircle2, MessageSquare, Pencil, RotateCcw, Send, Trash2 } from "lucide-react";
 import type {
   CommentVisibility,
@@ -50,6 +50,153 @@ function CommentBody({ body }: { body: string }) {
 function activeMentionQuery(text: string): string | null {
   const match = /(?:^|\s)@([a-zA-Z0-9._-]*)$/.exec(text);
   return match ? (match[1] ?? "") : null;
+}
+
+type MentionMenuState = {
+  query: string | null;
+  activeIndex: number;
+  dismissed: boolean;
+};
+
+const INITIAL_MENTION_STATE: MentionMenuState = {
+  query: null,
+  activeIndex: 0,
+  dismissed: false,
+};
+
+function filterMentionCandidates(query: string | null, members: readonly TeamMember[]): TeamMember[] {
+  if (query === null) return [];
+  const q = query.toLowerCase();
+  return members
+    .map((member) => ({ member, rank: mentionRank(member, q) }))
+    .filter(({ rank }) => rank < NO_MATCH)
+    .sort((a, b) => a.rank - b.rank)
+    .slice(0, 5)
+    .map(({ member }) => member);
+}
+
+const NO_MATCH = 3;
+
+/** How well a teammate fits what was typed, best first: a handle typed in full
+ *  must be the one Enter picks. The email's domain is most teammates' own, so
+ *  it is left out. */
+function mentionRank(member: TeamMember, q: string): number {
+  const handle = mentionHandle(member).toLowerCase();
+  const name = member.name?.toLowerCase() ?? "";
+  if (handle === q) return 0;
+  if (handle.startsWith(q) || name.split(/\s+/).some((word) => word.startsWith(q))) return 1;
+  return handle.includes(q) || name.includes(q) ? 2 : NO_MATCH;
+}
+
+/** Whether an IME is still composing: Safari says so by key code only. */
+function isComposing(e: React.KeyboardEvent): boolean {
+  return e.nativeEvent.isComposing || e.keyCode === 229;
+}
+
+/** The text box of a comment being edited: focused as it opens, to type on
+ *  from the end, and read-only while it saves so nothing typed then is lost. */
+function CommentEditBox({
+  label,
+  value,
+  busy,
+  onChange,
+  onKeyDown,
+  className,
+}: {
+  label: string;
+  value: string;
+  busy: boolean;
+  onChange: (next: string) => void;
+  onKeyDown: (e: React.KeyboardEvent<HTMLTextAreaElement>) => void;
+  className: string;
+}) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    const box = ref.current;
+    box?.focus();
+    box?.setSelectionRange(box.value.length, box.value.length);
+  }, []);
+  return (
+    <textarea
+      ref={ref}
+      aria-label={label}
+      value={value}
+      readOnly={busy}
+      onChange={(e) => onChange(e.target.value)}
+      onKeyDown={onKeyDown}
+      rows={2}
+      className={cn("w-full rounded-lg border border-interactive p-2 text-xs text-emphasis focus-ring", className)}
+    />
+  );
+}
+
+function resolveMentionMenu(
+  text: string,
+  members: readonly TeamMember[],
+  state: MentionMenuState,
+  busy: boolean,
+  enabled = true,
+) {
+  // Internal only: a handle is part of a teammate's email, not for outsiders.
+  const query = enabled ? activeMentionQuery(text) : null;
+  const candidates = filterMentionCandidates(query, members);
+  const sameQuery = state.query === query;
+  const dismissed = sameQuery ? state.dismissed : false;
+  const open = !busy && !dismissed && candidates.length > 0;
+  const rawIndex = sameQuery ? state.activeIndex : 0;
+  const activeIndex = candidates.length > 0 ? Math.min(rawIndex, candidates.length - 1) : 0;
+  const activeCandidate = open ? candidates[activeIndex] : undefined;
+  return { query, candidates, open, activeIndex, activeCandidate };
+}
+
+function mentionOptionId(listboxId: string, userId: string): string {
+  return `${listboxId}-option-${userId}`;
+}
+
+function MentionListbox({
+  id,
+  candidates,
+  activeIndex,
+  onHover,
+  onSelect,
+}: {
+  id: string;
+  candidates: readonly TeamMember[];
+  activeIndex: number;
+  onHover: (index: number) => void;
+  onSelect: (member: TeamMember) => void;
+}) {
+  return (
+    <ul
+      id={id}
+      role="listbox"
+      aria-label="Mention teammate"
+      className="rounded-lg border border-default bg-background p-1"
+    >
+      {candidates.map((m, index) => {
+        const active = index === activeIndex;
+        return (
+          <li
+            key={m.userId}
+            id={mentionOptionId(id, m.userId)}
+            role="option"
+            tabIndex={-1}
+            aria-selected={active}
+            onMouseDown={(e) => e.preventDefault()}
+            onMouseMove={() => onHover(index)}
+            onClick={() => onSelect(m)}
+            className={cn(
+              "flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-xs text-emphasis hover:bg-interactive-hover focus-ring",
+              active && "bg-interactive-hover",
+            )}
+          >
+            <span className="truncate font-bold">{m.name ?? m.email}</span>
+            <span className="truncate text-muted">{m.email}</span>
+          </li>
+        );
+      })}
+    </ul>
+  );
 }
 
 function commentAuthorLabel(comment: IssueComment): string {
@@ -119,13 +266,22 @@ export function IssueDiscussionPanel({
   onCommentsChange: (next: IssueComment[]) => void;
 }) {
   const confirm = useConfirm();
+  const baseId = useId();
+  const composerRef = useRef<HTMLTextAreaElement>(null);
+  const replyInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const [manualTab, setManualTab] = useState<"discussion" | "activity" | null>(null);
   const defaultTab = collaborationOn && comments.length > 0 ? "discussion" : "activity";
   const effectiveTab = collaborationOn ? (manualTab ?? defaultTab) : "activity";
   const [draft, setDraft] = useState("");
   const [visibility, setVisibility] = useState<CommentVisibility>("internal");
   const [mentionedIds, setMentionedIds] = useState<string[]>([]);
+  const [composerMentionState, setComposerMentionState] = useState<MentionMenuState>(INITIAL_MENTION_STATE);
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
+  const [replyMentionedIds, setReplyMentionedIds] = useState<Record<string, string[]>>({});
+  const [replyMentionState, setReplyMentionState] = useState<Record<string, MentionMenuState>>({});
+  const editButtonRef = useRef<HTMLButtonElement>(null);
+  const editorRef = useRef<HTMLDivElement>(null);
+  const returnToEditButton = useRef(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editBody, setEditBody] = useState("");
   const [busy, setBusy] = useState(false);
@@ -177,33 +333,153 @@ export function IssueDiscussionPanel({
     return entries.sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
   }, [events, comments, collaborationOn]);
 
-  const mentionListId = useId();
-  const [mentionIndex, setMentionIndex] = useState(0);
-  const [mentionDismissed, setMentionDismissed] = useState(false);
+  const composerMention = useMemo(
+    () => resolveMentionMenu(draft, members, composerMentionState, busy, visibility === "internal"),
+    [draft, members, composerMentionState, busy, visibility],
+  );
+  const composerListboxId = `${baseId}-composer-mentions`;
 
-  // Internal only: a handle is part of a teammate's email, not for outsiders.
-  const mentionQuery = visibility === "internal" ? activeMentionQuery(draft) : null;
-  const mentionCandidates = useMemo(() => {
-    if (mentionQuery === null) return [];
-    const q = mentionQuery.toLowerCase();
-    return members
-      .filter((m) => (m.name?.toLowerCase().includes(q) ?? false) || m.email.toLowerCase().includes(q))
-      .slice(0, 5);
-  }, [mentionQuery, members]);
-
-  const mentionOpen = !mentionDismissed && mentionCandidates.length > 0;
-  const activeMentionIndex = mentionCandidates.length > 0 ? Math.min(mentionIndex, mentionCandidates.length - 1) : 0;
-  const activeMentionCandidate = mentionOpen ? mentionCandidates[activeMentionIndex] : undefined;
-  const activeMentionId = activeMentionCandidate
-    ? `${mentionListId}-option-${activeMentionCandidate.userId}`
-    : undefined;
+  function handleDraftChange(next: string) {
+    setDraft(next);
+    const nextQuery = visibility === "internal" ? activeMentionQuery(next) : null;
+    if (nextQuery !== composerMention.query) {
+      setComposerMentionState({ query: nextQuery, activeIndex: 0, dismissed: false });
+    }
+  }
 
   function insertMention(member: TeamMember) {
     const handle = mentionHandle(member);
     setDraft((prev) => prev.replace(/@([a-zA-Z0-9._-]*)$/, `@${handle} `));
     setMentionedIds((prev) => (prev.includes(member.userId) ? prev : [...prev, member.userId]));
-    setMentionIndex(0);
-    setMentionDismissed(false);
+    setComposerMentionState(INITIAL_MENTION_STATE);
+    composerRef.current?.focus();
+  }
+
+  function handleReplyDraftChange(parentId: string, next: string, isPublic: boolean) {
+    const prevQuery = isPublic ? null : activeMentionQuery(replyDrafts[parentId] ?? "");
+    setReplyDrafts((prev) => ({ ...prev, [parentId]: next }));
+    const nextQuery = isPublic ? null : activeMentionQuery(next);
+    if (nextQuery !== prevQuery) {
+      setReplyMentionState((prev) => ({
+        ...prev,
+        [parentId]: { query: nextQuery, activeIndex: 0, dismissed: false },
+      }));
+    }
+  }
+
+  function insertReplyMention(parentId: string, member: TeamMember) {
+    const handle = mentionHandle(member);
+    setReplyDrafts((prev) => ({
+      ...prev,
+      [parentId]: (prev[parentId] ?? "").replace(/@([a-zA-Z0-9._-]*)$/, `@${handle} `),
+    }));
+    setReplyMentionedIds((prev) => {
+      const current = prev[parentId] ?? [];
+      if (current.includes(member.userId)) return prev;
+      return { ...prev, [parentId]: [...current, member.userId] };
+    });
+    setReplyMentionState((prev) => ({ ...prev, [parentId]: INITIAL_MENTION_STATE }));
+    replyInputRefs.current[parentId]?.focus();
+  }
+
+  function handleMentionKeyDown(
+    e: React.KeyboardEvent<HTMLTextAreaElement | HTMLInputElement>,
+    draftValue: string,
+    menu: ReturnType<typeof resolveMentionMenu>,
+    setMenuState: (next: MentionMenuState) => void,
+    onSelect: (member: TeamMember) => void,
+  ): boolean {
+    // The picker completes the end of the draft, so its keys are the
+    // text's own while the caret is elsewhere, with a modifier, or
+    // while an IME is composing.
+    if (
+      !menu.open ||
+      e.currentTarget.selectionStart !== draftValue.length ||
+      e.currentTarget.selectionEnd !== draftValue.length ||
+      e.shiftKey ||
+      e.altKey ||
+      e.ctrlKey ||
+      e.metaKey ||
+      isComposing(e)
+    ) {
+      return false;
+    }
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setMenuState({
+        query: menu.query,
+        activeIndex: (menu.activeIndex + 1) % menu.candidates.length,
+        dismissed: false,
+      });
+      return true;
+    }
+    if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setMenuState({
+        query: menu.query,
+        activeIndex: (menu.activeIndex - 1 + menu.candidates.length) % menu.candidates.length,
+        dismissed: false,
+      });
+      return true;
+    }
+    if (e.key === "Enter" || e.key === "Tab") {
+      if (!menu.activeCandidate) return false;
+      e.preventDefault();
+      onSelect(menu.activeCandidate);
+      return true;
+    }
+    if (e.key === "Escape") {
+      e.preventDefault();
+      setMenuState({ query: menu.query, activeIndex: 0, dismissed: true });
+      return true;
+    }
+    return false;
+  }
+
+  // The Edit button is disabled until the save is through.
+  useEffect(() => {
+    if (editingId !== null || busy || !returnToEditButton.current) return;
+    returnToEditButton.current = false;
+    editButtonRef.current?.focus();
+  }, [editingId, busy]);
+
+  function startEdit(comment: IssueComment, button: HTMLButtonElement) {
+    editButtonRef.current = button;
+    setEditingId(comment.id);
+    setEditBody(comment.body);
+  }
+
+  function closeEdit() {
+    returnToEditButton.current = true;
+    setEditingId(null);
+    setEditBody("");
+  }
+
+  async function escapeEdit(commentId: string) {
+    const saved = comments.find((c) => c.id === commentId)?.body ?? "";
+    const discard =
+      editBody.trim() === saved.trim() ||
+      (await confirm({
+        title: "Discard your changes?",
+        description: "This edit hasn't been saved.",
+        confirmLabel: "Discard",
+        cancelLabel: "Keep editing",
+        tone: "destructive",
+      }));
+    if (discard) closeEdit();
+  }
+
+  function handleEditKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>, commentId: string) {
+    if (isComposing(e)) return;
+    if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+      e.preventDefault();
+      if (editBody.trim() && !busy) void saveEdit(commentId);
+      return;
+    }
+    if (e.key === "Escape") {
+      e.preventDefault();
+      if (!busy) void escapeEdit(commentId);
+    }
   }
 
   async function postRootComment() {
@@ -214,7 +490,7 @@ export function IssueDiscussionPanel({
     setBusy(true);
     setError(null);
     try {
-      const mentioned = mentionsInBody(body, mentionedIds, members);
+      const mentioned = visibility === "internal" ? mentionsInBody(body, mentionedIds, members) : [];
       const created = await api.createIssueComment(issue.id, {
         body,
         visibility,
@@ -223,6 +499,7 @@ export function IssueDiscussionPanel({
       onCommentsChange([...comments, created]);
       setDraft("");
       setMentionedIds([]);
+      setComposerMentionState(INITIAL_MENTION_STATE);
       setVisibility("internal");
     } catch (err) {
       if (!isAuthRedirect(err)) setError((err as Error).message);
@@ -237,12 +514,16 @@ export function IssueDiscussionPanel({
     setBusy(true);
     setError(null);
     try {
+      const mentioned = mentionsInBody(body, replyMentionedIds[parentId] ?? [], members);
       const created = await api.createIssueComment(issue.id, {
         body,
         parentCommentId: parentId,
+        mentionedUserIds: mentioned.length > 0 ? mentioned : undefined,
       });
       onCommentsChange([...comments, created]);
       setReplyDrafts((prev) => ({ ...prev, [parentId]: "" }));
+      setReplyMentionedIds((prev) => ({ ...prev, [parentId]: [] }));
+      setReplyMentionState((prev) => ({ ...prev, [parentId]: INITIAL_MENTION_STATE }));
     } catch (err) {
       if (!isAuthRedirect(err)) setError((err as Error).message);
     } finally {
@@ -272,8 +553,10 @@ export function IssueDiscussionPanel({
     try {
       const updated = await api.updateIssueComment(issue.id, commentId, { body });
       onCommentsChange(comments.map((c) => (c.id === updated.id ? updated : c)));
-      setEditingId(null);
-      setEditBody("");
+      // Unless they have gone on to something else while it saved.
+      const stayed = document.activeElement === document.body || editorRef.current?.contains(document.activeElement);
+      closeEdit();
+      returnToEditButton.current = Boolean(stayed);
     } catch (err) {
       if (!isAuthRedirect(err)) setError((err as Error).message);
     } finally {
@@ -349,6 +632,15 @@ export function IssueDiscussionPanel({
                   const isGuest = Boolean(root.guestName);
                   const isPublic = root.visibility === "public";
                   const isAuthor = currentUserId !== undefined && root.authorId === currentUserId;
+                  const replyDraft = replyDrafts[root.id] ?? "";
+                  const replyMention = resolveMentionMenu(
+                    replyDraft,
+                    members,
+                    replyMentionState[root.id] ?? INITIAL_MENTION_STATE,
+                    busy,
+                    !isPublic,
+                  );
+                  const replyListboxId = `${baseId}-reply-mentions-${root.id}`;
                   return (
                     <div
                       key={root.id}
@@ -419,10 +711,7 @@ export function IssueDiscussionPanel({
                               variant="ghost"
                               size="icon-sm"
                               disabled={busy}
-                              onClick={() => {
-                                setEditingId(root.id);
-                                setEditBody(root.body);
-                              }}
+                              onClick={(e) => startEdit(root, e.currentTarget)}
                               aria-label="Edit comment"
                               className="rounded-md text-muted"
                             >
@@ -446,13 +735,14 @@ export function IssueDiscussionPanel({
                       </div>
 
                       {editingId === root.id ? (
-                        <div className="space-y-2">
-                          <textarea
+                        <div ref={editorRef} className="space-y-2">
+                          <CommentEditBox
+                            label="Edit comment"
                             value={editBody}
-                            onChange={(e) => setEditBody(e.target.value)}
-                            rows={2}
-                            aria-label="Edit comment"
-                            className="w-full rounded-lg border border-interactive bg-background p-2 text-xs text-emphasis focus-ring"
+                            busy={busy}
+                            onChange={setEditBody}
+                            onKeyDown={(e) => handleEditKeyDown(e, root.id)}
+                            className="bg-background"
                           />
                           <div className="flex items-center gap-1.5">
                             <Button
@@ -462,7 +752,7 @@ export function IssueDiscussionPanel({
                             >
                               <Check className="size-3" /> Save
                             </Button>
-                            <Button size="sm" variant="ghost" onClick={() => setEditingId(null)}>
+                            <Button size="sm" variant="ghost" disabled={busy} onClick={closeEdit}>
                               Cancel
                             </Button>
                           </div>
@@ -506,10 +796,7 @@ export function IssueDiscussionPanel({
                                         variant="ghost"
                                         size="icon-sm"
                                         disabled={busy}
-                                        onClick={() => {
-                                          setEditingId(reply.id);
-                                          setEditBody(reply.body);
-                                        }}
+                                        onClick={(e) => startEdit(reply, e.currentTarget)}
                                         aria-label="Edit reply"
                                         className="rounded-md text-muted"
                                       >
@@ -532,13 +819,14 @@ export function IssueDiscussionPanel({
                                   </div>
                                 </div>
                                 {editingId === reply.id ? (
-                                  <div className="space-y-2">
-                                    <textarea
+                                  <div ref={editorRef} className="space-y-2">
+                                    <CommentEditBox
+                                      label="Edit reply"
                                       value={editBody}
-                                      onChange={(e) => setEditBody(e.target.value)}
-                                      rows={2}
-                                      aria-label="Edit reply"
-                                      className="w-full rounded-lg border border-interactive bg-elevated p-2 text-xs text-emphasis focus-ring"
+                                      busy={busy}
+                                      onChange={setEditBody}
+                                      onKeyDown={(e) => handleEditKeyDown(e, reply.id)}
+                                      className="bg-elevated"
                                     />
                                     <div className="flex items-center gap-1.5">
                                       <Button
@@ -548,7 +836,7 @@ export function IssueDiscussionPanel({
                                       >
                                         Save
                                       </Button>
-                                      <Button size="sm" variant="ghost" onClick={() => setEditingId(null)}>
+                                      <Button size="sm" variant="ghost" disabled={busy} onClick={closeEdit}>
                                         Cancel
                                       </Button>
                                     </div>
@@ -567,36 +855,90 @@ export function IssueDiscussionPanel({
                           e.preventDefault();
                           void postReply(root.id);
                         }}
-                        className={isPublic ? "space-y-2 pl-3" : "flex items-center gap-1.5 pl-3"}
+                        className={isPublic ? "space-y-2 pl-3" : "space-y-1.5 pl-3"}
                       >
-                        <input
-                          value={replyDrafts[root.id] ?? ""}
-                          onChange={(e) => setReplyDrafts((prev) => ({ ...prev, [root.id]: e.target.value }))}
-                          placeholder={isPublic ? "Reply publicly…" : "Reply to thread…"}
-                          aria-label={isPublic ? "Reply publicly to thread" : "Reply to thread"}
-                          aria-describedby={isPublic ? `${hintId}-${root.id}` : undefined}
-                          onFocus={isPublic ? loadAudience : undefined}
-                          disabled={busy}
-                          className="w-full min-w-0 flex-1 rounded-md border border-interactive bg-background px-2.5 py-1 text-xs text-emphasis focus-ring placeholder:text-muted"
-                        />
                         {isPublic ? (
-                          <div className="flex items-center justify-between gap-2">
-                            <span id={`${hintId}-${root.id}`} className="min-w-0 wrap-anywhere text-xs text-muted">
-                              {publicReplyHint(audience, isGuest, commentSyncProviders)}
-                            </span>
-                            <Button type="submit" size="sm" disabled={busy || !(replyDrafts[root.id] ?? "").trim()}>
-                              Send reply
-                            </Button>
-                          </div>
+                          <>
+                            <input
+                              ref={(el) => {
+                                replyInputRefs.current[root.id] = el;
+                              }}
+                              value={replyDraft}
+                              onChange={(e) => handleReplyDraftChange(root.id, e.target.value, true)}
+                              placeholder="Reply publicly…"
+                              aria-label="Reply publicly to thread"
+                              aria-describedby={`${hintId}-${root.id}`}
+                              onFocus={loadAudience}
+                              disabled={busy}
+                              className="w-full min-w-0 flex-1 rounded-md border border-interactive bg-background px-2.5 py-1 text-xs text-emphasis focus-ring placeholder:text-muted"
+                            />
+                            <div className="flex items-center justify-between gap-2">
+                              <span id={`${hintId}-${root.id}`} className="min-w-0 wrap-anywhere text-xs text-muted">
+                                {publicReplyHint(audience, isGuest, commentSyncProviders)}
+                              </span>
+                              <Button type="submit" size="sm" disabled={busy || !replyDraft.trim()}>
+                                Send reply
+                              </Button>
+                            </div>
+                          </>
                         ) : (
-                          <button
-                            type="submit"
-                            disabled={busy || !(replyDrafts[root.id] ?? "").trim()}
-                            aria-label="Send reply"
-                            className="grid size-7 shrink-0 place-items-center rounded-md border border-interactive text-muted hover:bg-interactive-hover hover:text-emphasis disabled:opacity-40"
-                          >
-                            <Send className="size-3" />
-                          </button>
+                          <>
+                            <div className="flex items-center gap-1.5">
+                              <input
+                                ref={(el) => {
+                                  replyInputRefs.current[root.id] = el;
+                                }}
+                                value={replyDraft}
+                                onChange={(e) => handleReplyDraftChange(root.id, e.target.value, false)}
+                                onKeyDown={(e) => {
+                                  const picked = handleMentionKeyDown(
+                                    e,
+                                    replyDraft,
+                                    replyMention,
+                                    (next) => setReplyMentionState((prev) => ({ ...prev, [root.id]: next })),
+                                    (member) => insertReplyMention(root.id, member),
+                                  );
+                                  // Enter would send the half-typed mention.
+                                  if (!picked && e.key === "Enter" && replyMention.open && !isComposing(e)) {
+                                    e.preventDefault();
+                                  }
+                                }}
+                                placeholder="Reply to thread…"
+                                aria-label="Reply to thread"
+                                aria-autocomplete="list"
+                                aria-controls={replyMention.open ? replyListboxId : undefined}
+                                aria-activedescendant={
+                                  replyMention.activeCandidate
+                                    ? mentionOptionId(replyListboxId, replyMention.activeCandidate.userId)
+                                    : undefined
+                                }
+                                disabled={busy}
+                                className="min-w-0 flex-1 rounded-md border border-interactive bg-background px-2.5 py-1 text-xs text-emphasis focus-ring placeholder:text-muted"
+                              />
+                              <button
+                                type="submit"
+                                disabled={busy || !replyDraft.trim()}
+                                aria-label="Send reply"
+                                className="grid size-7 shrink-0 place-items-center rounded-md border border-interactive text-muted hover:bg-interactive-hover hover:text-emphasis disabled:opacity-40"
+                              >
+                                <Send className="size-3" />
+                              </button>
+                            </div>
+                            {replyMention.open && (
+                              <MentionListbox
+                                id={replyListboxId}
+                                candidates={replyMention.candidates}
+                                activeIndex={replyMention.activeIndex}
+                                onHover={(index) =>
+                                  setReplyMentionState((prev) => ({
+                                    ...prev,
+                                    [root.id]: { query: replyMention.query, activeIndex: index, dismissed: false },
+                                  }))
+                                }
+                                onSelect={(member) => insertReplyMention(root.id, member)}
+                              />
+                            )}
+                          </>
                         )}
                       </form>
                     </div>
@@ -686,55 +1028,29 @@ export function IssueDiscussionPanel({
               ))}
             </RadioGroup>
             <textarea
+              ref={composerRef}
               value={draft}
-              onChange={(e) => {
-                setDraft(e.target.value);
-                setMentionIndex(0);
-                setMentionDismissed(false);
-              }}
+              onChange={(e) => handleDraftChange(e.target.value)}
               onFocus={visibility === "public" ? loadAudience : undefined}
               aria-describedby={hintId}
               onKeyDown={(e) => {
-                if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && draft.trim()) {
-                  e.preventDefault();
-                  void postRootComment();
-                  return;
-                }
-                // The picker completes the end of the draft, so its keys are the
-                // text's own while the caret is elsewhere, with a modifier, or
-                // while an IME is composing.
-                if (
-                  !mentionOpen ||
-                  e.currentTarget.selectionStart !== draft.length ||
-                  e.shiftKey ||
-                  e.altKey ||
-                  e.ctrlKey ||
-                  e.metaKey ||
-                  e.nativeEvent.isComposing ||
-                  e.keyCode === 229
-                ) {
-                  return;
-                }
-                if (e.key === "ArrowDown") {
-                  e.preventDefault();
-                  setMentionIndex((prev) => (prev + 1) % mentionCandidates.length);
-                } else if (e.key === "ArrowUp") {
-                  e.preventDefault();
-                  setMentionIndex((prev) => (prev - 1 + mentionCandidates.length) % mentionCandidates.length);
-                } else if (e.key === "Enter" || e.key === "Tab") {
-                  if (activeMentionCandidate) {
+                if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                  if (draft.trim() && !busy) {
                     e.preventDefault();
-                    insertMention(activeMentionCandidate);
+                    void postRootComment();
                   }
-                } else if (e.key === "Escape") {
-                  e.preventDefault();
-                  setMentionDismissed(true);
+                  return;
                 }
+                handleMentionKeyDown(e, draft, composerMention, setComposerMentionState, insertMention);
               }}
               // no role="combobox" or aria-expanded: a textarea may not take them
               aria-autocomplete="list"
-              aria-controls={mentionOpen ? mentionListId : undefined}
-              aria-activedescendant={activeMentionId}
+              aria-controls={composerMention.open ? composerListboxId : undefined}
+              aria-activedescendant={
+                composerMention.activeCandidate
+                  ? mentionOptionId(composerListboxId, composerMention.activeCandidate.userId)
+                  : undefined
+              }
               rows={2}
               disabled={busy}
               placeholder={
@@ -743,36 +1059,16 @@ export function IssueDiscussionPanel({
               aria-label={visibility === "public" ? "Public reply" : "New comment"}
               className="w-full resize-none rounded-lg border border-interactive bg-background p-2 text-xs text-emphasis focus-ring placeholder:text-muted"
             />
-            {mentionOpen && (
-              <ul
-                id={mentionListId}
-                role="listbox"
-                aria-label="Mention teammate"
-                className="rounded-lg border border-default bg-background p-1"
-              >
-                {mentionCandidates.map((m, idx) => {
-                  const active = idx === activeMentionIndex;
-                  return (
-                    <li
-                      key={m.userId}
-                      id={`${mentionListId}-option-${m.userId}`}
-                      role="option"
-                      tabIndex={-1}
-                      aria-selected={active}
-                      onMouseDown={(e) => e.preventDefault()}
-                      onMouseMove={() => setMentionIndex(idx)}
-                      onClick={() => insertMention(m)}
-                      className={cn(
-                        "flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-xs text-emphasis hover:bg-interactive-hover",
-                        active && "bg-interactive-hover",
-                      )}
-                    >
-                      <span className="truncate font-bold">{m.name ?? m.email}</span>
-                      <span className="truncate text-muted">{m.email}</span>
-                    </li>
-                  );
-                })}
-              </ul>
+            {composerMention.open && (
+              <MentionListbox
+                id={composerListboxId}
+                candidates={composerMention.candidates}
+                activeIndex={composerMention.activeIndex}
+                onHover={(index) =>
+                  setComposerMentionState({ query: composerMention.query, activeIndex: index, dismissed: false })
+                }
+                onSelect={insertMention}
+              />
             )}
             <div className="flex items-center justify-between gap-2">
               <span id={hintId} className="min-w-0 wrap-anywhere text-xs text-muted">

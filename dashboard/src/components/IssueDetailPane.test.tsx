@@ -11,6 +11,7 @@ import { pageLabel } from "../lib/issue";
 import { ALL_MODULES, EVERY_MODULE, ModulesContext } from "../lib/modules";
 import type { ProjectOutletContext } from "../lib/useProject";
 import { ConfirmProvider } from "./ConfirmProvider";
+import { LiveAnnouncerProvider } from "./ui/live-announcer";
 import { TooltipProvider } from "./ui/tooltip";
 import { IssueDetailPane } from "./IssueDetailPane";
 
@@ -547,7 +548,7 @@ describe("IssueDetailPane permanent delete and triage gating", () => {
 
   function renderWithRole(
     issueId: string,
-    opts: { role?: "owner" | "admin" | "member"; modules?: typeof ALL_TEST_MODULES } = {},
+    opts: { role?: "owner" | "admin" | "member"; modules?: typeof ALL_TEST_MODULES; state?: unknown } = {},
   ) {
     const project: Project = {
       ...PROJECT,
@@ -561,7 +562,9 @@ describe("IssueDetailPane permanent delete and triage gating", () => {
       root.render(
         <ModulesContext value={opts.modules ?? ALL_TEST_MODULES}>
           <TooltipProvider>
-            <MemoryRouter initialEntries={["/previous", `/projects/p1/issues/${issueId}`]}>
+            <MemoryRouter
+              initialEntries={["/previous", { pathname: `/projects/p1/issues/${issueId}`, state: opts.state ?? null }]}
+            >
               <Back />
               <Routes>
                 <Route path="/previous" element={<div>Previous page</div>} />
@@ -625,6 +628,23 @@ describe("IssueDetailPane permanent delete and triage gating", () => {
 
     expect(del).toHaveBeenCalledWith(id);
     expect(host.querySelector('[data-testid="project-inbox"]')).not.toBeNull();
+  });
+
+  it("goes back to the filtered Features board a request was opened from", async () => {
+    vi.spyOn(api, "getIssue").mockImplementation(async (id) => ({ ...makeIssue(id), kind: "feature" }));
+    vi.spyOn(api, "getIssueActivity").mockResolvedValue([]);
+    vi.spyOn(api, "getSimilarIssues").mockResolvedValue([]);
+    vi.spyOn(api, "listIssueComments").mockResolvedValue([]);
+    for (const [id, back, href] of [
+      ["iss_req_a", "/projects/p1/features?status=shipped", "/projects/p1/features?status=shipped"],
+      ["iss_req_b", "https://elsewhere.test/", "/projects/p1/features"],
+    ] as const) {
+      linkIds.push(id);
+      const host = renderWithRole(id, { state: { back } });
+      await flush();
+      const link = [...host.querySelectorAll("a")].find((a) => a.textContent?.trim() === "Features");
+      expect(link?.getAttribute("href")).toBe(href);
+    }
   });
 
   it("invalidates the deleted report without navigating away after Back", async () => {
@@ -906,18 +926,20 @@ describe("IssueDetailPane Copy for AI", () => {
       root.render(
         <ModulesContext value={ALL_TEST_MODULES}>
           <ConfirmProvider>
-            <TooltipProvider>
-              <MemoryRouter initialEntries={[`/projects/p1/issues/${issue.id}`]}>
-                <Routes>
-                  <Route element={<Outlet context={OUTLET} />}>
-                    <Route
-                      path="/projects/:projectId/issues/:issueId"
-                      element={<IssueDetailPane issueId={issue.id} projectId="p1" />}
-                    />
-                  </Route>
-                </Routes>
-              </MemoryRouter>
-            </TooltipProvider>
+            <LiveAnnouncerProvider>
+              <TooltipProvider>
+                <MemoryRouter initialEntries={[`/projects/p1/issues/${issue.id}`]}>
+                  <Routes>
+                    <Route element={<Outlet context={OUTLET} />}>
+                      <Route
+                        path="/projects/:projectId/issues/:issueId"
+                        element={<IssueDetailPane issueId={issue.id} projectId="p1" />}
+                      />
+                    </Route>
+                  </Routes>
+                </MemoryRouter>
+              </TooltipProvider>
+            </LiveAnnouncerProvider>
           </ConfirmProvider>
         </ModulesContext>,
       );
@@ -934,12 +956,18 @@ describe("IssueDetailPane Copy for AI", () => {
     expect(copyAiBtn()).toBeDefined();
 
     // Before sharing: copies prompt with issue ID and get_issue, no share link.
+    const aiBtn = copyAiBtn();
     await act(async () => {
-      copyAiBtn().click();
+      aiBtn.focus();
+      aiBtn.click();
     });
     expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining("iss_ai_handoff"));
     expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining("get_issue"));
     expect(writeText).toHaveBeenLastCalledWith(expect.not.stringContaining("Share link:"));
+    expect(host.querySelector('[data-live-announcer="polite"]')?.textContent?.trim()).toBe(
+      "Copied for AI to clipboard",
+    );
+    expect(document.activeElement).toBe(aiBtn);
 
     // Enable share link through the Share popover.
     const shareBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Share")!;

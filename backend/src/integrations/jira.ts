@@ -34,7 +34,7 @@ import {
   type FreshAccess,
   type OAuthTokenSet,
 } from "./oauth-tokens.ts";
-import { reportUnreadableToken, unreadableToken } from "./tokens.ts";
+import { markConnectionRejected, reportUnreadableToken, unreadableToken } from "./tokens.ts";
 
 // The backend's side of Jira Cloud: our Atlassian OAuth 2.0 (3LO) app's
 // settings, a connection's tokens (sealed at rest, refreshed as they expire,
@@ -336,16 +336,6 @@ async function usable(
   return { settings, conn };
 }
 
-/** Marks the connection as needing a new sign-in, for the credentials that
- *  were refused only. */
-async function markRejected(deps: Deps, conn: ConnectionRecord, credentials: ConnectionRecord["credentials"]) {
-  try {
-    await deps.store.integrations?.setConnectionStatus(conn.id, "needs_reauth", { credentials });
-  } catch (err) {
-    console.error(`[integrations] could not mark connection ${conn.id} as needing a new sign-in:`, err);
-  }
-}
-
 type WebhookSync = "unchanged" | "registered" | "removed" | "skipped" | "failed";
 
 /**
@@ -371,7 +361,8 @@ export async function syncJiraWebhook(deps: Deps, connectionId: string): Promise
     try {
       access = await jiraAccess(settings, store, conn);
     } catch (err) {
-      if (err instanceof JiraApiError && err.status === 401) await markRejected(deps, conn, conn.credentials);
+      if (err instanceof JiraApiError && err.status === 401)
+        await markConnectionRejected(deps.store.integrations, conn);
       throw err;
     }
     const current = access.stored.webhook;
@@ -462,7 +453,8 @@ export async function refreshJiraWebhooks(deps: Deps): Promise<WebhookUpkeep> {
       if (result === "failed") out.failed++;
     } catch (err) {
       out.failed++;
-      if (err instanceof JiraApiError && err.status === 401) await markRejected(deps, conn, conn.credentials);
+      if (err instanceof JiraApiError && err.status === 401)
+        await markConnectionRejected(deps.store.integrations, conn);
       console.error(`[integrations] could not refresh the Jira webhook of connection ${conn.id}:`, err);
     }
   }

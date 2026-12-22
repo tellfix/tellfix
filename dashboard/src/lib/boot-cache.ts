@@ -70,11 +70,13 @@ export function defaultIssueStatuses(tab?: TriageTabKey | null): readonly IssueS
 }
 
 /** The page `Reports` reads first for these URL params: its query exactly, or
- *  the prefetch is wasted. Priority and sort are triage's. */
+ *  the prefetch is wasted. Priority and sort are triage's; assignee, tag and
+ *  unresolved comments are collaboration's too. */
 export function firstIssuesPage(
-  params: Pick<ReportsQueryState, "tab" | "filter" | "priorities" | "sort" | "q">,
+  params: Pick<ReportsQueryState, "tab" | "filter" | "priorities" | "sort" | "q" | "assignee" | "tag" | "unresolved">,
 ): Omit<ListIssuesPageOptions, "redirects" | "signal"> {
   const triage = knownModules === null || knownModules.has("triage");
+  const collaboration = triage && (knownModules === null || knownModules.has("collaboration"));
   const priority = PRIORITIES.map((p) => p.value).filter((p) => params.priorities.has(p));
   return {
     kind: defaultIssueKind(),
@@ -83,6 +85,9 @@ export function firstIssuesPage(
     filter: params.filter === "all" ? undefined : params.filter,
     sort: triage && params.sort === "priority" ? "priority" : undefined,
     q: params.q.trim() || undefined,
+    assigneeId: collaboration && params.assignee !== "all" ? params.assignee : undefined,
+    tagId: collaboration && params.tag !== "all" ? params.tag : undefined,
+    unresolved: collaboration && params.unresolved ? true : undefined,
   };
 }
 
