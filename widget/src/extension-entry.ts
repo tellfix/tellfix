@@ -12,6 +12,7 @@ import {
   type BridgeResults,
   type ExtensionOpenConfig,
 } from "./lib/extension-bridge.ts";
+import { widgetLogs } from "./lib/extension-log.ts";
 import { createShadowHost } from "./lib/shadow-host.ts";
 import { mount, type WidgetHandle } from "./mount.tsx";
 
@@ -87,13 +88,27 @@ function painted(): Promise<void> {
 /** The visible tab, as the browser draws it: pixel for pixel what the person
  *  sees, cross-origin images, canvases and video included. The widget is
  *  hidden for the moment the photo takes, as a DOM render leaves it out. */
-export const tabScreenshot: ScreenshotSource = async ({ exclude }) => {
+export const tabScreenshot: ScreenshotSource = (context) => {
+  // One at a time: a second photo begun while the first has the widget hidden
+  // would take hidden for how it was, and leave it so.
+  const shot = lastShot.then(() => takeTabScreenshot(context));
+  lastShot = shot.catch(() => {});
+  return shot;
+};
+
+let lastShot: Promise<unknown> = Promise.resolve();
+
+const takeTabScreenshot: ScreenshotSource = async ({ exclude, captureId, tileIndex }) => {
   const before = exclude?.style.getPropertyValue("visibility") ?? "";
   const priority = exclude?.style.getPropertyPriority("visibility") ?? "";
   exclude?.style.setProperty("visibility", "hidden", "important");
   try {
     await painted();
-    const { dataUrl } = await ask({ type: "capture" });
+    const { dataUrl } = await ask({
+      type: "capture",
+      ...(captureId !== undefined && { captureId }),
+      ...(tileIndex !== undefined && { tileIndex }),
+    });
     return dataUrlToBlob(dataUrl);
   } finally {
     if (before) exclude?.style.setProperty("visibility", before, priority);
@@ -127,6 +142,7 @@ export function open(config: ExtensionOpenConfig): void {
       transport: extensionTransport,
       loader: bundledLoader,
       screenshot: { source: tabScreenshot },
+      ...widgetLogs(),
       // Opened from the toolbar button: no button of ours on someone's page.
       trigger: "manual",
       theme: "system",
@@ -134,7 +150,8 @@ export function open(config: ExtensionOpenConfig): void {
     },
     { host: createShadowHost({ id: TELLFIX_EXTENSION_HOST_ID }) },
   );
-  widget.open();
+  if (config.mode) widget.start(config.mode);
+  else widget.open();
 }
 
 /** Close the extension widget panel if mounted, preserving any in-progress draft. */
