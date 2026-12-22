@@ -5,6 +5,7 @@ import type { Report, Transport } from "@tellfix/core";
 import { TellfixProvider } from "@tellfix/react";
 import { loadStoredDraft, saveStoredDraft } from "./lib/draft-storage.ts";
 import { saveReporterEmail, saveReporterName } from "./lib/email.ts";
+import { BUSY_ATTRIBUTE, TELLFIX_HOST_ID } from "./lib/shadow-host.ts";
 import { TellfixWidget } from "./widget.tsx";
 import { useTellfixWidget } from "./use-tellfix-widget.ts";
 import { CommentPins } from "./components/CommentPins.tsx";
@@ -247,8 +248,11 @@ describe("comment mode", () => {
     expect(container.querySelector("output")?.textContent).toBe("open");
 
     // the next one is said, not typed
+    const busy = () => document.getElementById(TELLFIX_HOST_ID)?.hasAttribute(BUSY_ATTRIBUTE);
+    expect(busy()).toBe(false);
     act(() => page.querySelector<HTMLElement>("#total")?.click());
     await settle();
+    expect(busy()).toBe(true);
     expect(inWidget('[role="dialog"]')?.textContent).toContain("On “The total is today”");
     expect((inWidget("textarea") as HTMLTextAreaElement).value).toBe("");
     expect(findButton("Send comment")?.disabled).toBe(false);
