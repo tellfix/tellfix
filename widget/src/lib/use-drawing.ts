@@ -25,6 +25,8 @@ export interface DrawingOptions {
   onCommit: (m: Mark) => void;
   /** Called when two-point placement anchors its first point. */
   onAnchor?: (point: Point, tool: TwoPointTool) => void;
+  /** Convert pointer client coordinates to surface coordinates. Defaults to `{ x: e.clientX, y: e.clientY }`. */
+  toPoint?: (e: { clientX: number; clientY: number }) => Point;
 }
 
 /** Wire `begin` to the surface's pointerdown (with the armed tool), `extend`
@@ -93,7 +95,9 @@ function updateTwoPointDraft(draft: Mark, from: Point, to: Point): void {
  * to commit the shape. A drag while a point is anchored still draws on its
  * own and drops the anchor, so a stray click can't hijack the next stroke.
  */
-export function useDrawing({ color, onCommit, onAnchor }: DrawingOptions): Drawing {
+const defaultToPoint = (e: { clientX: number; clientY: number }): Point => ({ x: e.clientX, y: e.clientY });
+
+export function useDrawing({ color, onCommit, onAnchor, toPoint = defaultToPoint }: DrawingOptions): Drawing {
   const [draft, setDraft] = useState<Mark | null>(null);
   const [anchor, setAnchor] = useState<Point | null>(null);
   const live = useRef<Mark | null>(null);
@@ -139,7 +143,7 @@ export function useDrawing({ color, onCommit, onAnchor }: DrawingOptions): Drawi
 
   const begin = useCallback(
     (tool: DragTool, e: React.PointerEvent) => {
-      const p = { x: e.clientX, y: e.clientY };
+      const p = toPoint(e);
 
       // A press while a point is anchored: held as pending until it's known
       // whether this is the click that finishes the shape or a new drag.
@@ -186,7 +190,7 @@ export function useDrawing({ color, onCommit, onAnchor }: DrawingOptions): Drawi
       live.current = createDraft(tool, color, p);
       schedule();
     },
-    [clear, color, schedule],
+    [clear, color, schedule, toPoint],
   );
 
   const extend = useCallback(
@@ -196,7 +200,7 @@ export function useDrawing({ color, onCommit, onAnchor }: DrawingOptions): Drawi
       if (!from || !d) return;
 
       if (anchored.current) {
-        updateTwoPointDraft(d, from, { x: e.clientX, y: e.clientY });
+        updateTwoPointDraft(d, from, toPoint(e));
         schedule();
         return;
       }
@@ -209,16 +213,16 @@ export function useDrawing({ color, onCommit, onAnchor }: DrawingOptions): Drawi
         // fast drag - they cost nothing extra, we just have to ask.
         const samples = e.nativeEvent.getCoalescedEvents?.() ?? [e.nativeEvent];
         for (const s of samples) {
-          const p = { x: s.clientX, y: s.clientY };
+          const p = toPoint(s);
           if (shouldKeepPoint(d.points[d.points.length - 1], p)) d.points.push(p);
         }
       } else {
-        updateTwoPointDraft(d, from, { x: e.clientX, y: e.clientY });
+        updateTwoPointDraft(d, from, toPoint(e));
       }
       const p = pending.current;
       if (p) {
         if (isDegenerate(d)) {
-          updateTwoPointDraft(p.mark, p.from, { x: e.clientX, y: e.clientY });
+          updateTwoPointDraft(p.mark, p.from, toPoint(e));
         } else {
           // It's a drag: it draws on its own, and the anchor goes.
           pending.current = null;
@@ -227,7 +231,7 @@ export function useDrawing({ color, onCommit, onAnchor }: DrawingOptions): Drawi
       }
       schedule();
     },
-    [schedule],
+    [schedule, toPoint],
   );
 
   const finish = useCallback(

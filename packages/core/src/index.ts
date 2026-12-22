@@ -8,7 +8,15 @@
 // assembles its own.
 
 export { createTellfix, type Tellfix, type TellfixOptions } from "./tellfix.ts";
-export type { BeforeSend, Draft, DraftOptions, DraftState, Recording, SubmitInput } from "./draft.ts";
+export type {
+  BeforeSend,
+  CaptureScreenshotOptions,
+  Draft,
+  DraftOptions,
+  DraftState,
+  Recording,
+  SubmitInput,
+} from "./draft.ts";
 export type { PrivacyOptions } from "./privacy.ts";
 export {
   RateLimitedError,
@@ -31,9 +39,24 @@ export {
   type SessionRecordingOptions,
 } from "./session.ts";
 export {
+  DEFAULT_REPLAY_WINDOW_MS,
+  MAX_REPLAY_WINDOW_MS,
+  startReplayBuffer,
+  type ReplayBuffer,
+  type ReplayBufferOptions,
+  type StartReplayBufferOptions,
+} from "./replay-buffer.ts";
+export {
   bakeMarks,
+  captureFullPage,
   captureViewport,
+  fullPageScale,
+  MAX_CANVAS_PIXELS,
+  MAX_FULL_PAGE_HEIGHT,
+  MAX_FULL_PAGE_TILES,
   type BakeOptions,
+  type CaptureFullPageOptions,
+  type Landmark,
   type CaptureViewportOptions,
   type ScreenshotOptions,
   type ScreenshotSource,

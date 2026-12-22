@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import {
   canSessionRecord,
   captureShortcut,
+  type Box,
   type CommentTarget,
   type FixedReports,
   type Tellfix,
@@ -180,8 +181,9 @@ export function App({
   const pinned = useSyncExternalStore(pins.subscribe, pins.list);
   /** What the comment in progress points at, for its pin once it is sent. */
   const pointed = useRef<Pointed | null>(null);
-  /** The latest screenshot marks, kept so re-editing from Composer restores them. */
+  /** The latest screenshot marks and crop, kept so re-editing from Composer restores them. */
   const [marks, setMarks] = useState<Mark[]>([]);
+  const [crop, setCrop] = useState<Box | null>(null);
   const [recordingPaused, setRecordingPaused] = useState(false);
   const [commentPicked, setCommentPicked] = useState(false);
 
@@ -196,6 +198,7 @@ export function App({
       draft.cancel();
       pointed.current = null;
       setMarks([]);
+      setCrop(null);
       setRecordingPaused(false);
       setCommentPicked(false);
       formDirty.current = false;
@@ -244,7 +247,17 @@ export function App({
     if (dispatch({ type: "mark" })) {
       setConfirmingDiscard(false);
       setMarks([]);
+      setCrop(null);
       draft.captureScreenshot();
+    }
+  }, [draft, dispatch]);
+
+  const startFullPageMarkup = useCallback(() => {
+    if (dispatch({ type: "mark" })) {
+      setConfirmingDiscard(false);
+      setMarks([]);
+      setCrop(null);
+      draft.captureScreenshot({ fullPage: true });
     }
   }, [draft, dispatch]);
 
@@ -259,15 +272,18 @@ export function App({
   const clearVoice = useCallback(() => draft.clearVoice(), [draft]);
 
   const retryCapture = useCallback(() => {
-    draft.captureScreenshot();
-  }, [draft]);
+    draft.captureScreenshot(report.pageWidth === null ? undefined : { fullPage: true });
+  }, [draft, report.pageWidth]);
 
   const onMarksDone = useCallback(
-    (nextMarks: Mark[]) => {
+    (nextMarks: Mark[], nextCrop?: Box | null) => {
       if (!dispatch({ type: "marked" })) return;
-      marked.current = nextMarks.length > 0;
+      const resolvedCrop = nextCrop ?? null;
+      marked.current = nextMarks.length > 0 || resolvedCrop !== null;
       setMarks(nextMarks);
-      draft.markUp(nextMarks);
+      setCrop(resolvedCrop);
+      if (resolvedCrop) draft.markUp(nextMarks, resolvedCrop);
+      else draft.markUp(nextMarks);
     },
     [draft, dispatch],
   );
@@ -306,6 +322,7 @@ export function App({
     if (!dispatch({ type: "dropScreenshot" })) return;
     marked.current = false;
     setMarks([]);
+    setCrop(null);
     draft.cancel();
   }, [draft, dispatch]);
 
@@ -346,6 +363,23 @@ export function App({
       dispatch({ type: "failed", run, message: reason(e, "Couldn't start recording"), retry: false });
     });
   }, [draft, dispatch, finishRecording]);
+
+  const subscribeReplay = useCallback((cb: () => void) => tellfix.subscribeReplay?.(cb) ?? noopUnsubscribe, [tellfix]);
+  const getHasReplay = useCallback(() => tellfix.hasReplay?.() ?? false, [tellfix]);
+  const replayReady = useSyncExternalStore(subscribeReplay, getHasReplay, getFalseOnServer);
+  const replayWindowMs = replayReady ? tellfix.replayWindowMs?.() : undefined;
+  const replayWindowSeconds = replayWindowMs && Math.max(1, Math.round(replayWindowMs / 1_000));
+
+  const attachReplay = useCallback(async () => {
+    if (!dispatch({ type: "attachReplay" })) return;
+    const { run } = flowRef.current;
+    try {
+      await draft.attachReplay();
+      dispatch({ type: "attached", run });
+    } catch (e) {
+      dispatch({ type: "failed", run, message: reason(e, "Couldn't attach replay"), retry: false });
+    }
+  }, [draft, dispatch]);
 
   // Page-wide capture shortcuts: Alt+Shift+F (chooser), Alt+Shift+S
   // (screenshot), Alt+Shift+R (record), in any mode but off (the host's or
@@ -608,7 +642,10 @@ export function App({
           position={corner}
           canRecord={canSessionRecord()}
           onScreenshot={startMarkup}
+          onFullPageScreenshot={startFullPageMarkup}
           onRecord={startRecord}
+          onAttachReplay={replayReady ? () => void attachReplay() : undefined}
+          replayWindowSeconds={replayWindowSeconds}
           onFeature={featureRequests ? startFeature : undefined}
           onComment={startComment}
           onCancel={reset}
@@ -622,6 +659,8 @@ export function App({
           capturePending={report.screenshotPending}
           captureFailed={report.screenshotFailed}
           initialMarks={step.fromComposing ? marks : undefined}
+          initialCrop={step.fromComposing ? crop : undefined}
+          pageWidth={report.pageWidth}
           onRetryCapture={retryCapture}
           onDone={onMarksDone}
           onCancel={kind === "feature" ? dropScreenshot : step.fromComposing ? cancelEditMarkup : reset}
@@ -735,6 +774,8 @@ export function App({
           the corner the first just left. */}
       {parked ? null : step.name === "stopping" ? (
         <Result kind="loading" message="Finishing the recording…" position={corner} />
+      ) : step.name === "attaching" ? (
+        <Result kind="loading" message="Attaching replay…" position={corner} />
       ) : step.name === "submitting" ? (
         <Result kind="loading" position={corner} />
       ) : step.name === "done" ? (
@@ -812,6 +853,7 @@ function ModalDismissLayer({ active, onDismiss }: { active: boolean; onDismiss: 
 
 const noopUnsubscribe = () => {};
 const getNoIdentityOnServer = () => undefined;
+const getFalseOnServer = () => false;
 
 /**
  * While a panel is up the widget is a dialog over the page, and says so on the
@@ -837,6 +879,8 @@ function dialogLabelFor(step: StepName, kind: Flow["kind"]): string {
       return "Suggest a feature";
     case "stopping":
       return "Finishing recording";
+    case "attaching":
+      return "Attaching replay";
     case "submitting":
       return kind === "feature" ? "Sending idea" : "Sending feedback";
     case "done":

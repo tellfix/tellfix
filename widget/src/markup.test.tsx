@@ -47,6 +47,7 @@ function fakeDraft() {
     baseScreenshotUrl: null,
     screenshotPending: false,
     screenshotFailed: false,
+    pageWidth: null,
     hasSession: false,
     hasVoice: false,
     voice: null,
@@ -67,6 +68,9 @@ function fakeDraft() {
     clearVoice: vi.fn(),
     pointAt: () => null,
     startRecording: () => {
+      throw new Error("not part of the markup step");
+    },
+    attachReplay: async () => {
       throw new Error("not part of the markup step");
     },
     submit: async () => ({ id: "x" }),
