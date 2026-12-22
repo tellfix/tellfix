@@ -182,6 +182,9 @@ function projectsInMemory(): Store["projects"] {
         showFixedNotice: input.showFixedNotice ?? false,
         resolutionMessage: input.resolutionMessage ?? null,
         teamAlertEmails: input.teamAlertEmails ?? [],
+        portalEnabled: input.portalEnabled ?? false,
+        portalSlug: input.portalSlug ?? null,
+        portalShowDeclined: input.portalShowDeclined ?? false,
         id: crypto.randomUUID(),
         createdAt: new Date(),
       };
@@ -190,6 +193,7 @@ function projectsInMemory(): Store["projects"] {
     },
     get: async (id) => rows.find((p) => p.id === id) ?? null,
     getByKey: async (key) => rows.find((p) => p.key === key) ?? null,
+    getByPortalSlug: async (slug) => rows.find((p) => p.portalSlug === slug) ?? null,
     update: async () => null,
     recordInstallSignal: async () => {},
     delete: async () => {},
