@@ -5,7 +5,7 @@ import { generateProjectKey } from "../lib/projectKey.ts";
 import { asSealedCredentials } from "../store/credentials.ts";
 import { DELIVERY_LEASE_MS } from "../store/delivery-rules.ts";
 import { TagConflictError } from "../store/tag-conflict.ts";
-import type { NewIssue, Store, StoreModule, StoreWith } from "../store/types.ts";
+import type { FeatureVoteAction, NewIssue, Store, StoreModule, StoreWith } from "../store/types.ts";
 
 // What every Store must do, checked against the store itself rather than
 // through HTTP: the core, and each optional module the store has. Postgres,
@@ -828,6 +828,40 @@ function issueTests(get: () => Store) {
     expect("audioTranscript" in (summary as object)).toBe(false);
     expect("videoTranscript" in (summary as object)).toBe(false);
     expect("region" in (summary as object)).toBe(false);
+    expect(summary?.transcriptTitle).toBeNull();
+
+    // When text is absent, summary projects a short single-line transcriptTitle from audio or video.
+    const voiceOnly = await newIssue(store, project.id, {
+      kind: "feature",
+      text: null,
+      screenshotKey: null,
+      audioKey: "p/i/audio2.webm",
+      audioMime: "audio/webm",
+    });
+    await store.issues.setTranscript(voiceOnly.id, "audio", {
+      status: "done",
+      text: "\n  Export   invoices to CSV\nSecond paragraph should not appear",
+    });
+    const videoOnly = await newIssue(store, project.id, {
+      kind: "feature",
+      text: null,
+      screenshotKey: null,
+      videoKey: "p/i/video.webm",
+      videoMime: "video/webm",
+    });
+    await store.issues.setTranscript(videoOnly.id, "video", {
+      status: "done",
+      text: "x".repeat(120),
+    });
+
+    const featureSummaries = await store.issues.listSummariesForProject(project.id, {
+      kind: "feature",
+      featureId: null,
+      limit: 10,
+    });
+    const byId = new Map(featureSummaries.map((s) => [s.id, s]));
+    expect(byId.get(voiceOnly.id)?.transcriptTitle).toBe("Export invoices to CSV");
+    expect(byId.get(videoOnly.id)?.transcriptTitle).toBe(`${"x".repeat(79)}…`);
   });
 
   it("projects only the Comparable columns and JSONB subfields for similarity candidates and excludes merged duplicates", async () => {
@@ -1786,6 +1820,23 @@ function featureTests(get: () => StoreWith<"features">) {
     expect((await store.issues.get(request.id))?.featureId).toBe(into.id);
   });
 
+  it("keeps the target's words and whether it is public when merging", async () => {
+    const store = get();
+    const project = await newProject(store);
+    for (const isPublic of [true, false]) {
+      const from = await store.features.create({
+        projectId: project.id,
+        title: "Internal name",
+        description: "Not for the public",
+        isPublic: !isPublic,
+      });
+      const target = { title: "Dark mode", description: isPublic ? null : "Ours", isPublic };
+      const into = await store.features.create({ projectId: project.id, ...target });
+      await store.features.merge(from.id, into.id);
+      expect(await store.features.get(into.id)).toMatchObject(target);
+    }
+  });
+
   it("refuses to attach a request to a feature that is gone", async () => {
     const store = get();
     const project = await newProject(store);
@@ -1845,6 +1896,26 @@ function featureTests(get: () => StoreWith<"features">) {
 
     expect(await store.issues.listForProject(project.id, { featureId: crypto.randomUUID() })).toEqual([]);
     expect(await store.issues.countForProject(project.id, { featureId: crypto.randomUUID() })).toBe(0);
+
+    // Unattached filtering (featureId: null) across list, summaries, count, and countByStatus
+    const unattachedList = await store.issues.listForProject(project.id, { kind: "feature", featureId: null });
+    expect(unattachedList).toHaveLength(1);
+    expect(unattachedList[0]?.featureId).toBeNull();
+    const unattachedSummaries = await store.issues.listSummariesForProject(project.id, {
+      kind: "feature",
+      featureId: null,
+    });
+    expect(unattachedSummaries.map((r) => r.id)).toEqual(unattachedList.map((r) => r.id));
+    expect(await store.issues.countForProject(project.id, { kind: "feature", featureId: null })).toBe(1);
+    const unattachedCounts = await store.issues.countByStatus(project.id, { kind: "feature", featureId: null });
+    expect(unattachedCounts.new).toBe(1);
+
+    // Detaching a request returns it to the unattached pool
+    await store.features.attach(older.id, null);
+    expect(await store.issues.countForProject(project.id, { kind: "feature", featureId: null })).toBe(2);
+    expect(
+      (await store.issues.listSummariesForProject(project.id, { kind: "feature", featureId: null })).map((r) => r.id),
+    ).toContain(older.id);
   });
 
   it("attaches and detaches many requests in one call, skipping an empty list", async () => {
@@ -1870,6 +1941,216 @@ function featureTests(get: () => StoreWith<"features">) {
     expect(await store.issues.countForProject(project.id, { featureId: feature.id })).toBe(0);
 
     await store.features.attachMany([], null);
+  });
+
+  it("manages project portal settings and enforces unique portal slugs", async () => {
+    const store = get();
+    const first = await newProject(store);
+    const second = await newProject(store);
+    const slug = `acme-${unique()}`;
+
+    expect(first).toMatchObject({ portalEnabled: false, portalSlug: null, portalShowDeclined: false });
+    expect(await store.projects.getByPortalSlug(slug)).toBeNull();
+
+    const updated = await store.projects.update(first.id, {
+      portalEnabled: true,
+      portalSlug: slug,
+      portalShowDeclined: true,
+    });
+    expect(updated).toMatchObject({ portalEnabled: true, portalSlug: slug, portalShowDeclined: true });
+    expect((await store.projects.getByPortalSlug(slug))?.id).toBe(first.id);
+
+    // Updating the same project with its own slug succeeds
+    expect((await store.projects.update(first.id, { portalSlug: slug }))?.portalSlug).toBe(slug);
+
+    // Claiming the same slug on another project throws PortalSlugConflictError
+    await expect(store.projects.update(second.id, { portalSlug: slug })).rejects.toMatchObject({
+      name: "PortalSlugConflictError",
+    });
+  });
+
+  it("lists only published features to the public, and starts every feature private", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const shown = await store.features.create({ projectId: project.id, title: "A", description: null, isPublic: true });
+    const hidden = await store.features.create({ projectId: project.id, title: "B", description: null });
+    expect([shown.isPublic, hidden.isPublic]).toEqual([true, false]);
+    expect((await store.features.listPublicForProject(project.id)).map((f) => f.id)).toEqual([shown.id]);
+    await store.features.update(shown.id, { isPublic: false });
+    expect(await store.features.listPublicForProject(project.id)).toEqual([]);
+  });
+
+  it("counts requests and votes apart, in the Team's list and the public one", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const add = (title: string) =>
+      store.features.create({ projectId: project.id, title, description: null, isPublic: true });
+    const both = await add("requests and votes");
+    const votesOnly = await add("votes only");
+    const neither = await add("neither");
+    const requests = [];
+    for (const day of [1, 2, 3]) {
+      requests.push(
+        await newIssue(store, project.id, { kind: "feature", createdAt: new Date(`2026-01-0${day}T00:00:00Z`) }),
+      );
+    }
+    await store.features.attachMany(
+      requests.map((r) => r.id),
+      both.id,
+    );
+    const vote = (featureId: string, voterHash: string) =>
+      store.features.toggleVote({ projectId: project.id, featureId, voterHash, voterEmail: null, action: "vote" });
+    for (const voter of ["a", "b", "c", "d"]) await vote(both.id, voter);
+    for (const voter of ["a", "b"]) await vote(votesOnly.id, voter);
+
+    const counts = (rows: Array<{ id: string; requestCount: number; voteCount: number }>) =>
+      Object.fromEntries(rows.map((r) => [r.id, [r.requestCount, r.voteCount]]));
+    const all = { [both.id]: [3, 4], [votesOnly.id]: [0, 2], [neither.id]: [0, 0] };
+    expect(counts(await store.features.listForProject(project.id))).toEqual(all);
+    expect(counts(await store.features.listPublicForProject(project.id))).toEqual(all);
+
+    // only requests have an age limit
+    const since = new Date("2026-01-02T00:00:00Z").getTime();
+    const recent = { ...all, [both.id]: [2, 4] };
+    expect(counts(await store.features.listForProject(project.id, since))).toEqual(recent);
+    expect(counts(await store.features.listPublicForProject(project.id, null, since))).toEqual(recent);
+
+    const voted = async (voter: string | null) =>
+      (await store.features.listPublicForProject(project.id, voter)).filter((f) => f.voted).map((f) => f.id);
+    expect((await voted("a")).sort()).toEqual([both.id, votesOnly.id].sort());
+    expect(await voted("d")).toEqual([both.id]);
+    expect(await voted(null)).toEqual([]);
+  });
+
+  it("counts one vote per voter, whatever email comes with it", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const feature = await store.features.create({ projectId: project.id, title: "Dark mode", description: null });
+    const vote = (voterHash: string, action: FeatureVoteAction, voterEmail: string | null = null) =>
+      store.features.toggleVote({ projectId: project.id, featureId: feature.id, voterHash, voterEmail, action });
+
+    expect(await store.features.hasVoted(feature.id, "a")).toBe(false);
+    expect(await vote("a", "toggle", "alice@example.com")).toEqual({ voted: true, voteCount: 1 });
+    expect(await store.features.hasVoted(feature.id, "a")).toBe(true);
+    expect(await vote("a", "vote", "alice@example.com")).toEqual({ voted: true, voteCount: 1 });
+    // the same address from another browser is another voter, and tells nobody about the first
+    expect(await vote("b", "vote", "Alice@Example.com ")).toEqual({ voted: true, voteCount: 2 });
+    expect(await vote("c", "unvote")).toEqual({ voted: false, voteCount: 2 });
+    expect(await vote("b", "toggle", "alice@example.com")).toEqual({ voted: false, voteCount: 1 });
+    expect(await vote("a", "unvote")).toEqual({ voted: false, voteCount: 0 });
+    expect(await store.features.countVotes(feature.id)).toBe(0);
+
+    // the same vote arriving many times at once is one
+    await Promise.all(Array.from({ length: 5 }, () => vote("d", "vote")));
+    expect(await store.features.countVotes(feature.id)).toBe(1);
+
+    // a feature gone since it was read
+    await store.features.delete(feature.id);
+    expect(await vote("a", "vote")).toBeNull();
+  });
+
+  it("keeps the emails voters leave, oldest vote first", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const feature = await store.features.create({ projectId: project.id, title: "Dark mode", description: null });
+    const vote = async (voterHash: string, voterEmail: string | null) => {
+      await store.features.toggleVote({
+        projectId: project.id,
+        featureId: feature.id,
+        voterHash,
+        voterEmail,
+        action: "vote",
+      });
+      // so no two votes share a createdAt
+      await new Promise((r) => setTimeout(r, 3));
+    };
+    await vote("a", null);
+    await vote("b", "bob@example.com");
+    await vote("c", null);
+    await vote("d", "Bob@Example.com");
+    // added to a vote that had none, and not over one that did
+    await vote("a", "Ann@Example.com");
+    await vote("b", "other@example.com");
+    expect((await store.features.listEmailVotes(feature.id)).map((v) => [v.voterHash, v.voterEmail])).toEqual([
+      ["a", "ann@example.com"],
+      ["b", "bob@example.com"],
+      ["d", "bob@example.com"],
+    ]);
+  });
+
+  it("moves a merged feature's votes over once each, with their emails and marks", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const [from, into] = [
+      await store.features.create({ projectId: project.id, title: "Dark", description: null }),
+      await store.features.create({ projectId: project.id, title: "Dark mode", description: null }),
+    ];
+    const vote = (featureId: string, voterHash: string, voterEmail: string | null = null) =>
+      store.features.toggleVote({ projectId: project.id, featureId, voterHash, voterEmail, action: "vote" });
+    await vote(into.id, "both");
+    await vote(from.id, "both");
+    await vote(from.id, "bob", "bob@example.com");
+    const [bob] = await store.features.listEmailVotes(from.id);
+    const sentAt = new Date("2026-01-01T00:00:00Z");
+    expect(await store.features.claimVoteShippedEmail([bob?.id ?? ""], sentAt)).toBe(true);
+
+    await store.features.merge(from.id, into.id);
+    expect(await store.features.countVotes(into.id)).toBe(2);
+    expect(await store.features.countVotes(from.id)).toBe(0);
+    expect(await store.features.listEmailVotes(into.id)).toMatchObject([
+      { featureId: into.id, voterHash: "bob", voterEmail: "bob@example.com", shippedEmailSentAt: sentAt },
+    ]);
+  });
+
+  it("merges while people vote on both features, losing no vote it counted", async () => {
+    const store = get();
+    const project = await newProject(store);
+    for (let round = 0; round < 5; round++) {
+      const [from, into] = [
+        await store.features.create({ projectId: project.id, title: "Dark", description: null }),
+        await store.features.create({ projectId: project.id, title: "Dark mode", description: null }),
+      ];
+      const vote = (featureId: string, voterHash: string) =>
+        store.features.toggleVote({ projectId: project.id, featureId, voterHash, voterEmail: null, action: "vote" });
+      const voters = Array.from({ length: 8 }, (_, i) => `v${i}`);
+      for (const voter of voters) await vote(from.id, voter);
+      const late = ["x", "y"];
+      const [, ...cast] = await Promise.all([
+        store.features.merge(from.id, into.id),
+        ...late.map((voter) => vote(from.id, voter)),
+        ...voters.slice(5).map((voter) => vote(into.id, voter)),
+      ]);
+      // a vote on the merged feature either counted, and moved, or was refused
+      const counted = cast.slice(0, late.length).filter((r) => r !== null).length;
+      expect(await store.features.countVotes(into.id)).toBe(voters.length + counted);
+    }
+  });
+
+  it("claims a voter's shipped email once, all of their votes or none", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const feature = await store.features.create({ projectId: project.id, title: "Dark mode", description: null });
+    for (const voterHash of ["a", "b"]) {
+      await store.features.toggleVote({
+        projectId: project.id,
+        featureId: feature.id,
+        voterHash,
+        voterEmail: "bob@example.com",
+        action: "vote",
+      });
+    }
+    const [a, b] = (await store.features.listEmailVotes(feature.id)).map((v) => v.id);
+    if (!a || !b) throw new Error("expected two votes");
+    const at = new Date("2026-01-01T00:00:00Z");
+    expect(await store.features.claimVoteShippedEmail([], at)).toBe(false);
+    expect(await store.features.claimVoteShippedEmail([a, crypto.randomUUID()], at)).toBe(false);
+    expect(await store.features.claimVoteShippedEmail([a], at)).toBe(true);
+    expect(await store.features.claimVoteShippedEmail([a, b], new Date())).toBe(false);
+    // only the attempt that made a mark takes it back
+    await store.features.releaseVoteShippedEmail([a], new Date());
+    expect(await store.features.claimVoteShippedEmail([a], new Date())).toBe(false);
+    await store.features.releaseVoteShippedEmail([a, b], at);
+    expect(await store.features.claimVoteShippedEmail([a, b], at)).toBe(true);
   });
 
   it("counts a feature's requests by featureId as its listing does", async () => {
@@ -3728,6 +4009,59 @@ function collaborationTests(get: () => StoreWith<"collaboration">) {
         ?.map((t) => t.id)
         .sort(),
     ).toEqual([t1.id, t2.id].sort());
+
+    // Overlapping addTagIds and removeTagIds keeps delete-before-insert ordering
+    const t3 = await store.collaboration.createTag({
+      projectId: project.id,
+      name: "Billing",
+      slug: "billing",
+      description: null,
+    });
+    await store.collaboration.bulkUpdateIssueTags(
+      [i1.id, i2.id],
+      { addTagIds: [t2.id, t3.id], removeTagIds: [t1.id, t2.id] },
+      null,
+    );
+    tags = await store.collaboration.tagsForIssues([i1.id, i2.id]);
+    expect(tags.get(i1.id)?.map((t) => t.name)).toEqual(["Auth", "Billing"]);
+    expect(tags.get(i2.id)?.map((t) => t.name)).toEqual(["Auth", "Billing"]);
+
+    // bulkSetIssueTags replaces tags across issues, deduplicates inputs, and skips unchanged issues
+    const i3 = await newIssue(store, project.id);
+    await store.collaboration.bulkSetIssueTags([], [t1.id], null);
+    const eventsBeforeSet = store.triage
+      ? {
+          i1: (await store.triage.listEvents(i1.id)).filter((e) => e.kind === "tags").length,
+          i3: (await store.triage.listEvents(i3.id)).filter((e) => e.kind === "tags").length,
+        }
+      : null;
+
+    await store.collaboration.bulkSetIssueTags([i1.id, i1.id, i3.id], [t3.id, t2.id, t2.id], null);
+    tags = await store.collaboration.tagsForIssues([i1.id, i3.id]);
+    expect(tags.get(i1.id)?.map((t) => t.name)).toEqual(["Auth", "Billing"]);
+    expect(tags.get(i3.id)?.map((t) => t.name)).toEqual(["Auth", "Billing"]);
+
+    if (store.triage && eventsBeforeSet) {
+      // i1 was unchanged so no new event was written; i3 gained Auth, Billing
+      const i1Events = (await store.triage.listEvents(i1.id)).filter((e) => e.kind === "tags");
+      const i3Events = (await store.triage.listEvents(i3.id)).filter((e) => e.kind === "tags");
+      expect(i1Events.length).toBe(eventsBeforeSet.i1);
+      expect(i3Events.length).toBe(eventsBeforeSet.i3 + 1);
+      expect(i3Events.at(-1)).toMatchObject({ kind: "tags", from: null, to: "Auth, Billing" });
+    }
+
+    // bulkSetIssueTags with [] clears tags and logs null `to` only for issues that had tags
+    const i4 = await newIssue(store, project.id);
+    await store.collaboration.bulkSetIssueTags([i3.id, i4.id], [], null);
+    tags = await store.collaboration.tagsForIssues([i3.id, i4.id]);
+    expect(tags.get(i3.id) ?? []).toEqual([]);
+    expect(tags.get(i4.id) ?? []).toEqual([]);
+    if (store.triage) {
+      const i3Events = (await store.triage.listEvents(i3.id)).filter((e) => e.kind === "tags");
+      const i4Events = (await store.triage.listEvents(i4.id)).filter((e) => e.kind === "tags");
+      expect(i3Events.at(-1)).toMatchObject({ kind: "tags", from: "Auth, Billing", to: null });
+      expect(i4Events).toEqual([]);
+    }
 
     // Unresolved thread counts & filtering
     const root = await store.collaboration.createComment({
