@@ -1730,6 +1730,121 @@ describe("TellfixWidget keyboard focus and Escape layering", () => {
     }
   });
 
+  it("re-edits markup from FeatureComposer preserving text and importance, with clean cancel and discard-changes prompt", async () => {
+    const origCreateUrl = URL.createObjectURL;
+    const origRevokeUrl = URL.revokeObjectURL;
+    const origGetContext = HTMLCanvasElement.prototype.getContext;
+    const origToBlob = HTMLCanvasElement.prototype.toBlob;
+    let urlCount = 0;
+    URL.createObjectURL = () => `blob:feat-shot-${++urlCount}`;
+    URL.revokeObjectURL = () => {};
+    HTMLCanvasElement.prototype.getContext = (() => ({
+      save: () => {},
+      restore: () => {},
+      fillRect: () => {},
+      drawImage: () => {},
+      beginPath: () => {},
+      moveTo: () => {},
+      lineTo: () => {},
+      stroke: () => {},
+      strokeRect: () => {},
+      fill: () => {},
+    })) as unknown as typeof HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.toBlob = function (cb) {
+      cb(new Blob(["png"], { type: "image/png" }));
+    };
+    const drawBox = (surface: Element, x1: number, y1: number, x2: number, y2: number) => {
+      const dispatch = (type: string, x: number, y: number) => {
+        const e = new MouseEvent(type, { bubbles: true, clientX: x, clientY: y });
+        Object.defineProperty(e, "pointerId", { value: 1 });
+        Object.defineProperty(e, "isPrimary", { value: true });
+        Object.defineProperty(e, "pointerType", { value: "mouse" });
+        surface.dispatchEvent(e);
+      };
+      act(() => {
+        dispatch("pointerdown", x1, y1);
+        dispatch("pointermove", x2, y2);
+        dispatch("pointerup", x2, y2);
+      });
+    };
+    try {
+      act(() => {
+        root.render(
+          <TellfixProvider
+            transport={transport}
+            loader={{
+              rasteriser: async () => ({
+                domToCanvas: (async (node: Node, opts?: { onCloneEachNode?: (c: Node) => void }) => {
+                  opts?.onCloneEachNode?.(node.cloneNode(false));
+                  return document.createElement("canvas");
+                }) as never,
+              }),
+              recorder: () => Promise.reject(new Error("unused")),
+            }}
+          >
+            <TellfixWidget />
+          </TellfixProvider>,
+        );
+      });
+      await uiReady();
+
+      act(() => findButton("Send feedback")?.click());
+      await uiReady();
+      act(() => findButton("Suggest a feature")?.click());
+
+      // Type feature idea and pick importance
+      const textarea = shadow()?.querySelector<HTMLTextAreaElement>("textarea");
+      expect(textarea).not.toBeNull();
+      act(() => typeInto(textarea!, "Add keyboard shortcut sheet"));
+      act(() => findButton("Important")?.click());
+      expect(findButton("Important")?.getAttribute("aria-pressed")).toBe("true");
+
+      // Attach a screenshot and draw one box
+      act(() => findButton("Add a screenshot")?.click());
+      await act(async () => {
+        await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 20)));
+      });
+      const surface1 = shadow()?.querySelector('[role="application"]');
+      if (!surface1) throw new Error("markup surface missing");
+      drawBox(surface1, 20, 20, 120, 80);
+      act(() => findButton("Next")?.click());
+
+      // FeatureComposer shows attached screenshot with Edit markup and preserves text + importance
+      expect(shadow()?.querySelector<HTMLTextAreaElement>("textarea")?.value).toBe("Add keyboard shortcut sheet");
+      expect(findButton("Important")?.getAttribute("aria-pressed")).toBe("true");
+      expect(findButton("Edit markup")).toBeTruthy();
+
+      // Re-open markup with no edits -> Cancel returns immediately without DiscardStrip and keeps screenshot
+      act(() => findButton("Edit markup")?.click());
+      expect(shadow()?.querySelectorAll('[role="application"] > svg rect')).toHaveLength(1);
+      act(() => findButton("Cancel")?.click());
+      expect(shadow()?.querySelector('[role="alertdialog"]')).toBeNull();
+      expect(findButton("Edit markup")).toBeTruthy();
+      expect(shadow()?.querySelector<HTMLTextAreaElement>("textarea")?.value).toBe("Add keyboard shortcut sheet");
+      expect(findButton("Important")?.getAttribute("aria-pressed")).toBe("true");
+
+      // Re-open markup, draw a second box, cancel -> asks "Discard your changes?", confirming restores 1 box
+      act(() => findButton("Edit markup")?.click());
+      const surface2 = shadow()?.querySelector('[role="application"]');
+      if (!surface2) throw new Error("markup surface missing");
+      drawBox(surface2, 160, 20, 240, 80);
+      expect(shadow()?.querySelectorAll('[role="application"] > svg rect')).toHaveLength(2);
+      act(() => findButton("Cancel")?.click());
+      expect(shadow()?.querySelector('[role="alertdialog"]')?.textContent).toContain("Discard your changes?");
+      act(() => findButton("Discard changes")?.click());
+
+      // Screenshot still attached and previous 1 mark preserved when re-opened again
+      expect(findButton("Edit markup")).toBeTruthy();
+      act(() => findButton("Edit markup")?.click());
+      expect(shadow()?.querySelectorAll('[role="application"] > svg rect')).toHaveLength(1);
+    } finally {
+      URL.createObjectURL = origCreateUrl;
+      URL.revokeObjectURL = origRevokeUrl;
+      HTMLCanvasElement.prototype.getContext = origGetContext;
+      HTMLCanvasElement.prototype.toBlob = origToBlob;
+    }
+  });
+
   it("shows the 60s cap, pauses/resumes the clock, and cancels recording cleanly", async () => {
     vi.useFakeTimers();
     try {

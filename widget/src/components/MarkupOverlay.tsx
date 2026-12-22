@@ -16,6 +16,7 @@ import {
   type Tool,
 } from "@tellfix/core";
 import { EnsureDismissLayerProvider } from "../lib/dismiss-stack.tsx";
+import { placeNote } from "../lib/note-placement.ts";
 import { useDismissLayer } from "../lib/use-dismiss-layer.ts";
 import { lockScroll } from "../lib/scroll-lock.ts";
 import { useShortcutMode } from "../lib/shortcut-mode.ts";
@@ -94,6 +95,21 @@ function anchorStatusMessage(tool: TwoPointTool): string {
   }
   const name = tool === "blur" ? "Blur" : "Box";
   return `${name} start point set. Move to opposite corner and click or press Enter to finish, or Escape to cancel.`;
+}
+
+function marksEqual(a: readonly Mark[], b: readonly Mark[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function cropsEqual(a: Box | null, b: Box | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
 }
 
 export interface MarkupOverlayProps {
@@ -269,23 +285,6 @@ export function MarkupOverlay({
     setStatusMessage(next.marks !== marks ? "Mark redone." : "Crop redone.");
   }, [crop, future, marks, restore, setStatusMessage]);
 
-  const removeSelected = useCallback(() => {
-    if (selected) {
-      const removed = labeledMarks.find((entry) => entry.mark.id === selected);
-      const wasFocused = focusedMarkId === selected;
-      commit(marks.filter((m) => m.id !== selected));
-      setSelected(null);
-      setFocusedMarkId(null);
-      setStatusMessage(removed ? `${removed.label} deleted.` : "Mark deleted.");
-      if (wasFocused) surfaceRef.current?.focus();
-      return;
-    }
-    if (tool === "crop" && crop) {
-      commitCrop(null);
-      setStatusMessage("Crop cleared.");
-    }
-  }, [commit, commitCrop, crop, focusedMarkId, labeledMarks, marks, selected, setStatusMessage, tool]);
-
   /** The note still open in the text box, as a mark - null if there's nothing
    *  in it worth keeping. */
   const typedMark = useCallback((): Mark | null => {
@@ -380,6 +379,26 @@ export function MarkupOverlay({
     return { x: scroller.scrollLeft, y: scroller.scrollTop, width: scroller.clientWidth, height };
   }, []);
 
+  /** Where a note asked for at `point` can be typed: on the part of the page
+   *  that is on screen, clear of the toolbar and what is above it. */
+  const noteAt = useCallback((point: Point): Point => {
+    const stage = stageRef.current?.getBoundingClientRect();
+    const scroller = scrollRef.current;
+    const width = scroller?.clientWidth || window.innerWidth;
+    const height = scroller?.clientHeight || window.innerHeight;
+    const dx = stage?.left ?? 0;
+    const dy = stage?.top ?? 0;
+    const bottom = stage && stage.height > 0 ? Math.min(height, stage.bottom) : height;
+    const right = stage && stage.width > 0 ? Math.min(width, stage.right) : width;
+    const dock = surfaceRef.current?.querySelector("[data-tellfix-dock]");
+    const placed = placeNote(
+      { x: point.x + dx, y: point.y + dy },
+      { x: Math.max(0, dx), y: Math.max(0, dy), width: right - Math.max(0, dx), height: bottom - Math.max(0, dy) },
+      [...(dock?.children ?? [])].map((el) => el.getBoundingClientRect()).reverse(),
+    );
+    return { x: placed.x - dx, y: placed.y - dy };
+  }, []);
+
   const handleReticleMove = useCallback(
     (point: Point) => {
       const scroller = scrollRef.current;
@@ -406,7 +425,7 @@ export function MarkupOverlay({
       if (typing) return;
       if (tool === "text") {
         typedByKeyboard.current = true;
-        setTyping({ x: point.x, y: point.y, value: "" });
+        setTyping({ ...noteAt(point), value: "" });
         setStatusMessage("Text input opened.");
         return;
       }
@@ -434,7 +453,7 @@ export function MarkupOverlay({
         placePoint(tool, point);
       }
     },
-    [commitCrop, cropAnchor, placePoint, setStatusMessage, stageSize, tool, typing],
+    [commitCrop, cropAnchor, noteAt, placePoint, setStatusMessage, stageSize, tool, typing],
   );
 
   const reticleBounds = useMemo(
@@ -472,6 +491,37 @@ export function MarkupOverlay({
     surfaceRef.current?.focus();
     clearPointerInteraction();
   }, [clearPointerInteraction, markPointerInteraction]);
+
+  const removeSelected = useCallback(() => {
+    if (selected) {
+      const removed = labeledMarks.find((entry) => entry.mark.id === selected);
+      commit(marks.filter((m) => m.id !== selected));
+      setSelected(null);
+      setFocusedMarkId(null);
+      setStatusMessage(removed ? `${removed.label} deleted.` : "Mark deleted.");
+      // The mark or the button that deleted it had focus, and can't keep it.
+      if (focusedMarkId !== selected) markPointerInteraction();
+      surfaceRef.current?.focus();
+      clearPointerInteraction();
+      return;
+    }
+    if (tool === "crop" && crop) {
+      commitCrop(null);
+      setStatusMessage("Crop cleared.");
+    }
+  }, [
+    clearPointerInteraction,
+    commit,
+    commitCrop,
+    crop,
+    focusedMarkId,
+    labeledMarks,
+    markPointerInteraction,
+    marks,
+    selected,
+    setStatusMessage,
+    tool,
+  ]);
 
   // The page under the frozen shot must not move while the user draws on it.
   // While a full-page capture scrolls it, it is only kept from the user.
@@ -624,7 +674,7 @@ export function MarkupOverlay({
     }
     if (tool === "text") {
       typedByKeyboard.current = false;
-      setTyping({ x: p.x, y: p.y, value: "" });
+      setTyping({ ...noteAt(p), value: "" });
       setStatusMessage("Text input opened.");
       return;
     }
@@ -775,20 +825,15 @@ export function MarkupOverlay({
     else onDone(finalMarks);
   };
 
-  // Cancel, or Escape on the canvas, with unsaved edits asks first: one stray
-  // key shouldn't cost the user what they changed. When unchanged it closes at
-  // once.
-  const marksChanged =
-    marks.length !== baselineMarks.length || marks.some((mark, index) => mark !== baselineMarks[index]);
-  const cropChanged =
-    crop === null
-      ? baselineCrop !== null
-      : baselineCrop === null ||
-        crop.x !== baselineCrop.x ||
-        crop.y !== baselineCrop.y ||
-        crop.width !== baselineCrop.width ||
-        crop.height !== baselineCrop.height;
-  const dirty = marksChanged || cropChanged || !!typing?.value.trim();
+  const selectedEntry = useMemo(
+    () => labeledMarks.find((entry) => entry.mark.id === selected) ?? null,
+    [labeledMarks, selected],
+  );
+
+  // Cancel, or Escape on the canvas, with unsaved edits (marks, crop, or open
+  // note) asks first: one stray key shouldn't cost the user everything they
+  // drew. With no changes since opening it closes at once.
+  const dirty = !marksEqual(marks, baselineMarks) || !cropsEqual(crop, baselineCrop) || !!typing?.value.trim();
   const confirming = confirmDiscard && dirty;
   const requestCancel = useCallback(() => {
     if (dirty) setConfirmDiscard(true);
@@ -987,66 +1032,7 @@ export function MarkupOverlay({
           stageContent
         )}
 
-        {/* Stacked just above the toolbar, not at the top of the viewport (#62):
-          the top of the page is the header, nav and hero - very often the exact
-          thing the user opened the widget to report - and a label sitting over it
-          hides what they came to mark up. `bottom-24` clears the toolbar, whose
-          height is fixed by its `h-9` controls. Under 32rem the toolbar wraps
-          into two rows (see MarkupToolbar), so the label climbs by one row and its gap: 8.875rem.
-          Squared off, not a pill, and at body size: it is the one sentence on
-          this screen. */}
-        <div className="pointer-events-none absolute inset-x-0 bottom-[calc(6rem+env(safe-area-inset-bottom,0px))] flex justify-center max-[32rem]:bottom-[calc(8.875rem+env(safe-area-inset-bottom,0px))]">
-          {confirming ? (
-            <DiscardStrip
-              message={isReEditing ? "Discard your changes?" : "Discard your marks?"}
-              discardLabel={isReEditing ? "Discard changes" : "Discard"}
-              onKeep={keepEditing}
-              onDiscard={() => {
-                setConfirmDiscard(false);
-                setTyping(null);
-                onCancel();
-              }}
-              dismissPriority={35}
-              className="pointer-events-auto shadow-3xl max-[32rem]:max-w-[calc(100%-1rem)]"
-            />
-          ) : capturePending ? (
-            // Static words, not a spinner: nothing in the widget moves.
-            <span className="rounded-md bg-elevated px-3 py-1 text-sm text-default">Freezing the page…</span>
-          ) : captureFailed ? (
-            <div
-              role={hasProvider ? undefined : "alert"}
-              aria-live={hasProvider ? undefined : "assertive"}
-              onPointerDown={(e) => e.stopPropagation()}
-              className="pointer-events-auto flex flex-wrap items-center justify-center gap-2 rounded-md border border-default bg-elevated px-3 py-2 text-xs text-default shadow-3xl max-[32rem]:max-w-[calc(100%-1rem)]"
-            >
-              <ImageOff className="h-4 w-4 shrink-0 text-muted" />
-              <span className="text-xs text-default">Couldn&apos;t grab the screenshot</span>
-              {onRetryCapture && (
-                <button
-                  type="button"
-                  onClick={onRetryCapture}
-                  className="rounded-md bg-brand px-3 py-1.5 text-xs font-bold text-on-brand focus-ring hover:bg-brand-hover"
-                >
-                  Retry capture
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={done}
-                className="rounded-md border border-default bg-interactive px-3 py-1.5 text-xs text-default focus-ring hover:bg-interactive-hover hover:text-emphasis"
-              >
-                Continue without screenshot
-              </button>
-            </div>
-          ) : (
-            // Say plainly that this is a picture: people otherwise try to click
-            // the page, which Record is for.
-            <span className="rounded-md bg-elevated px-3 py-1 text-sm text-default">{hint}</span>
-          )}
-        </div>
-
-        {/* What just happened, for screen readers. The hint above stays as it is
-          for everyone else: the anchor square and the marks show it. */}
+        {/* What just happened, for screen readers. */}
         <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">
           {statusMessage}
         </span>
@@ -1061,6 +1047,62 @@ export function MarkupOverlay({
           onShortcutMode={setShortcutMode}
           disabled={blocked}
           doneDisabled={waiting}
+          onPopoverOpen={() => setConfirmDiscard(false)}
+          statusSlot={
+            confirming ? (
+              <DiscardStrip
+                message={isReEditing ? "Discard your changes?" : "Discard your marks?"}
+                discardLabel={isReEditing ? "Discard changes" : "Discard"}
+                onKeep={keepEditing}
+                onDiscard={() => {
+                  setConfirmDiscard(false);
+                  setTyping(null);
+                  onCancel();
+                }}
+                dismissPriority={35}
+                className="pointer-events-auto max-w-full shadow-3xl"
+              />
+            ) : capturePending ? (
+              // Static words, not a spinner: nothing in the widget moves.
+              <span className="rounded-md bg-elevated px-3 py-1 text-sm text-default">Freezing the page…</span>
+            ) : captureFailed ? (
+              <div
+                role={hasProvider ? undefined : "alert"}
+                aria-live={hasProvider ? undefined : "assertive"}
+                onPointerDown={(e) => e.stopPropagation()}
+                className="pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-2 rounded-md border border-default bg-elevated px-3 py-2 text-xs text-default shadow-3xl"
+              >
+                <ImageOff className="h-4 w-4 shrink-0 text-muted" />
+                <span className="text-xs text-default">Couldn&apos;t grab the screenshot</span>
+                {onRetryCapture && (
+                  <button
+                    type="button"
+                    onClick={onRetryCapture}
+                    className="rounded-md bg-brand px-3 py-1.5 text-xs font-bold text-on-brand focus-ring hover:bg-brand-hover"
+                  >
+                    Retry capture
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={done}
+                  className="rounded-md border border-default bg-interactive px-3 py-1.5 text-xs text-default focus-ring hover:bg-interactive-hover hover:text-emphasis"
+                >
+                  Continue without screenshot
+                </button>
+              </div>
+            ) : selectedEntry ? (
+              // Words only: a button here would cover marks that were in reach
+              // a moment ago, and Delete is in the toolbar.
+              <span className="rounded-md bg-elevated px-3 py-1 text-center text-sm text-default">
+                {selectedEntry.label} selected. Press Delete or Backspace to remove.
+              </span>
+            ) : (
+              // Say plainly that this is a picture: people otherwise try to click
+              // the page, which Record is for.
+              <span className="rounded-md bg-elevated px-3 py-1 text-sm text-default">{hint}</span>
+            )
+          }
           onTool={(t) => {
             commitTyping();
             selectTool(t);
