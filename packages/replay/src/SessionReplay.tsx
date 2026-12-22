@@ -71,81 +71,64 @@ function isEditableTarget(target: EventTarget | null): boolean {
   return target instanceof HTMLInputElement && target.type !== "range";
 }
 
-interface MarkerCluster {
+interface MarkerTick {
   at: number;
   pct: number;
   tone: "error" | "default";
-  label: string;
-  title: string | undefined;
+  label: string | undefined;
+}
+
+interface MarkerTarget {
+  /** Where the button starts and how wide it is, in px along the rail. */
+  left: number;
+  width: number;
+  ticks: MarkerTick[];
+}
+
+/** Names listed for a target before "+N more". */
+const MARKER_NAMES = 5;
+
+/** Every marker's tick, in time order. */
+function markerTicks(markers: readonly SessionReplayMarker[] | undefined, total: number): MarkerTick[] {
+  if (!markers || total <= 0) return [];
+  return markers
+    .map((marker) => {
+      const at = Math.max(0, Math.min(marker.at, total));
+      return { at, pct: (at / total) * 100, tone: marker.tone ?? "error", label: marker.label };
+    })
+    .sort((a, b) => a.at - b.at);
 }
 
 /**
- * Groups timeline markers whose horizontal centers fall within `minGapPx` of
- * the active cluster's center so rendered 24x24px marker targets never overlap.
+ * The buttons over the ticks. The rail is cut into cells of at least 24px, and
+ * the ticks in one cell share a button. A button reaches into an empty cell
+ * beside it, so a lone tick near an edge can be hit from both sides; two never
+ * meet there, as each takes at most half.
  */
-function clusterMarkers(
-  markers: readonly SessionReplayMarker[] | undefined,
-  total: number,
-  railWidthPx: number,
-  minGapPx = MARKER_TARGET_PX,
-): MarkerCluster[] {
-  if (!markers || markers.length === 0 || total <= 0) return [];
+function markerTargets(ticks: readonly MarkerTick[], railWidthPx: number): MarkerTarget[] {
   const width = railWidthPx > 0 ? railWidthPx : DEFAULT_SCRUBBER_WIDTH;
-  const normalized = markers
-    .map((marker, index) => {
-      const clampedAt = Math.max(0, Math.min(marker.at, total));
-      const pct = (clampedAt / total) * 100;
-      const px = (clampedAt / total) * width;
-      const tone: "error" | "default" = marker.tone ?? "error";
-      return { marker, index, clampedAt, pct, px, tone };
-    })
-    .sort((a, b) => a.clampedAt - b.clampedAt || a.index - b.index);
-
-  const groups: Array<{
-    at: number;
-    pct: number;
-    px: number;
-    tone: "error" | "default";
-    items: SessionReplayMarker[];
-  }> = [];
-
-  for (const entry of normalized) {
-    const prev = groups[groups.length - 1];
-    if (prev && entry.px - prev.px < minGapPx) {
-      prev.items.push(entry.marker);
-      if (entry.tone === "error") prev.tone = "error";
-    } else {
-      groups.push({
-        at: entry.marker.at,
-        pct: entry.pct,
-        px: entry.px,
-        tone: entry.tone,
-        items: [entry.marker],
-      });
-    }
+  const count = Math.max(1, Math.floor(width / MARKER_TARGET_PX));
+  const cell = width / count;
+  const cells = new Map<number, MarkerTick[]>();
+  for (const tick of ticks) {
+    const i = Math.min(count - 1, Math.floor((tick.pct / 100) * count));
+    const inCell = cells.get(i);
+    if (inCell) inCell.push(tick);
+    else cells.set(i, [tick]);
   }
-
-  return groups.map((group) => {
-    const first = group.items[0];
-    if (group.items.length === 1) {
-      return {
-        at: group.at,
-        pct: group.pct,
-        tone: group.tone,
-        label: first?.label ?? `Jump to ${formatClock(group.at)}`,
-        title: first?.label,
-      };
-    }
-    const count = group.items.length;
-    const label = first?.label ? `${first.label} (+${count - 1} more)` : `${count} markers at ${formatClock(group.at)}`;
-    return {
-      at: group.at,
-      pct: group.pct,
-      tone: group.tone,
-      label,
-      title: label,
-    };
+  return [...cells].map(([i, inCell]) => {
+    const px = (tick: MarkerTick | undefined) => ((tick?.pct ?? 0) / 100) * width;
+    const reach = MARKER_TARGET_PX / 2;
+    const left = cells.has(i - 1) ? i * cell : Math.min(i * cell, px(inCell[0]) - reach);
+    const right = cells.has(i + 1) ? (i + 1) * cell : Math.max((i + 1) * cell, px(inCell.at(-1)) + reach);
+    return { left, width: right - left, ticks: inCell };
   });
+}
+
+/** What a target's button is called: every marker it reaches, in time order. */
+function targetNames(ticks: readonly MarkerTick[]): string[] {
+  const names = ticks.slice(0, MARKER_NAMES).map((t) => t.label ?? `Jump to ${formatClock(t.at)}`);
+  return ticks.length > MARKER_NAMES ? [...names, `+${ticks.length - MARKER_NAMES} more`] : names;
 }
 
 export interface SessionReplayMeta {
@@ -187,7 +170,8 @@ export interface SessionReplayProps {
   onMeta?: (meta: SessionReplayMeta) => void;
   /** Called as the playback clock advances or seeks. */
   onTimeChange?: (ms: number) => void;
-  /** Clickable ticks drawn along the scrubber track (e.g. failed requests, console errors). */
+  /** Clickable ticks drawn above the scrubber (e.g. failed requests, console errors).
+   *  An empty list keeps their row, for ticks still to come; leave it out for none. */
   markers?: readonly SessionReplayMarker[];
   /** Playback speed to start at: 1, 1.5 or 2 (default 1). Read once, on
    *  mount; after that the viewer's choice holds, across recordings too. */
@@ -276,10 +260,8 @@ export function SessionReplay({
     return () => window.removeEventListener("resize", syncWidth);
   }, []);
 
-  const clusteredMarkers = useMemo(
-    () => clusterMarkers(markers, total, scrubberWidth),
-    [markers, total, scrubberWidth],
-  );
+  const ticks = useMemo(() => markerTicks(markers, total), [markers, total]);
+  const targets = useMemo(() => markerTargets(ticks, scrubberWidth), [ticks, scrubberWidth]);
   const totalRef = useRef(0);
   const rangeRef = useRef<HTMLInputElement>(null);
   const clockRef = useRef<HTMLSpanElement>(null);
@@ -490,6 +472,12 @@ export function SessionReplay({
 
   useImperativeHandle(ref, () => ({ seek }), [seek]);
 
+  /** Goes to the first of these, and pressed again to the next one along. */
+  function seekToNext(among: readonly MarkerTick[]) {
+    const next = among.find((tick) => tick.at > timeRef.current) ?? among[0];
+    if (next) seek(next.at);
+  }
+
   const applySpeed = useCallback((next: ReplaySpeed) => {
     setSpeed(next);
     speedRef.current = next;
@@ -643,7 +631,7 @@ export function SessionReplay({
             </span>
           )}
         </div>
-        <div className="bb-replay__bar">
+        <div className={markers ? "bb-replay__bar bb-replay__bar--markers" : "bb-replay__bar"}>
           {/* Nothing to play until the replayer is up: a Play that flips to
               Pause over a frame still loading would say it is playing. */}
           <button
@@ -656,21 +644,29 @@ export function SessionReplay({
             {playing ? <Pause size={14} /> : <Play size={14} />}
           </button>
           <div ref={scrubberRef} className="bb-replay__scrubber">
-            {ready && clusteredMarkers.length > 0 && (
-              <div className="bb-replay__markers" aria-label="Timeline markers">
-                {clusteredMarkers.map((marker, i) => (
-                  <button
-                    key={`${marker.at}-${i}`}
-                    type="button"
-                    onClick={() => seek(marker.at)}
-                    title={marker.title}
-                    aria-label={marker.label}
-                    style={{ left: `${marker.pct}%` }}
-                    className={
-                      marker.tone === "error" ? "bb-replay__marker bb-replay__marker--error" : "bb-replay__marker"
-                    }
-                  />
-                ))}
+            {markers && (
+              <div className="bb-replay__markers" role="group" aria-label="Timeline markers">
+                {ready &&
+                  ticks.map((tick, i) => (
+                    <span
+                      key={i}
+                      aria-hidden
+                      style={{ left: `${tick.pct}%` }}
+                      className={tick.tone === "error" ? "bb-replay__tick bb-replay__tick--error" : "bb-replay__tick"}
+                    />
+                  ))}
+                {ready &&
+                  targets.map((target) => (
+                    <button
+                      key={target.ticks[0]?.at}
+                      type="button"
+                      onClick={() => seekToNext(target.ticks)}
+                      title={targetNames(target.ticks).join("\n")}
+                      aria-label={targetNames(target.ticks).join(", ")}
+                      style={{ left: target.left, width: target.width }}
+                      className="bb-replay__marker"
+                    />
+                  ))}
               </div>
             )}
             <input
