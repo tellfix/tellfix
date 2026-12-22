@@ -84,7 +84,9 @@ export function IssuePropertiesCard({
     addRef.current?.focus();
   }
 
-  async function createAndAttach() {
+  /** `from` is the Create button when it was pressed by key: it goes away once
+   *  the tag is made, so the search box takes its focus then. */
+  async function createAndAttach(from?: HTMLElement) {
     const name = search.trim();
     if (!name || creating) return;
     setCreating(true);
@@ -92,6 +94,7 @@ export function IssuePropertiesCard({
     try {
       const created = await api.createProjectTag(projectId, { name });
       onProjectTagCreated(created);
+      if (from && document.activeElement === from) inputRef.current?.focus();
       onTriage({ tagIds: [...attached.map((t) => t.id), created.id] });
       setSearch("");
     } catch (e) {
@@ -234,12 +237,11 @@ export function IssuePropertiesCard({
                 {canManageTags && !exactMatch && search.trim() && (
                   <button
                     type="button"
-                    disabled={creating || busy}
-                    onClick={(e) => {
-                      void createAndAttach();
-                      if (e.detail === 0) inputRef.current?.focus();
-                    }}
-                    className="mt-1.5 flex w-full items-center gap-1.5 rounded-md bg-elevated px-2 py-1.5 text-left text-xs text-emphasis hover:bg-interactive-hover disabled:opacity-50"
+                    disabled={busy}
+                    // Not `disabled`, which would lose the focus if creating fails.
+                    aria-disabled={creating}
+                    onClick={(e) => void createAndAttach(e.detail === 0 ? e.currentTarget : undefined)}
+                    className="mt-1.5 flex w-full items-center gap-1.5 rounded-md bg-elevated px-2 py-1.5 text-left text-xs text-emphasis hover:bg-interactive-hover disabled:opacity-50 aria-disabled:opacity-50"
                   >
                     <Plus className="size-3.5 shrink-0" aria-hidden />
                     {creating ? "Creating…" : `Create "${search.trim()}"`}

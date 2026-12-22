@@ -4,6 +4,7 @@ import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Issue, ProjectTag } from "@tellfix/shared";
 
+import { api } from "../lib/api";
 import { IssuePropertiesCard } from "./IssuePropertiesCard";
 import { TooltipProvider } from "./ui/tooltip";
 
@@ -12,6 +13,7 @@ import { TooltipProvider } from "./ui/tooltip";
 const roots: Root[] = [];
 
 afterEach(() => {
+  vi.restoreAllMocks();
   act(() => roots.splice(0).forEach((r) => r.unmount()));
   document.body.innerHTML = "";
 });
@@ -133,6 +135,32 @@ describe("IssuePropertiesCard tag picker focus restoration", () => {
     });
     expect(getTagPicker()).toBeNull();
     expect(document.activeElement).toBe(trigger);
+  });
+
+  it("moves focus to the search input once a tag is created by key", async () => {
+    let finish!: (tag: ProjectTag) => void;
+    vi.spyOn(api, "createProjectTag").mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    const { host } = renderCard();
+    await act(async () => getTrigger(host).click());
+    const input = getTagPicker()?.querySelector<HTMLInputElement>("input");
+    if (!input) throw new Error("Tag search input not found");
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, "Billing");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const create = Array.from(getTagPicker()?.querySelectorAll("button") ?? []).find((b) =>
+      b.textContent?.includes('Create "Billing"'),
+    );
+    if (!create) throw new Error("Create button not found");
+
+    act(() => create.focus());
+    await act(async () => create.click());
+    expect(create.disabled).toBe(false);
+    expect(document.activeElement).toBe(create);
+
+    await act(async () => finish({ ...TAGS[0]!, id: "tag_3", name: "Billing", slug: "billing" }));
+    expect(create.isConnected).toBe(false);
+    expect(document.activeElement).toBe(input);
   });
 
   it("returns focus to Add tags when closed via the Done button", async () => {
