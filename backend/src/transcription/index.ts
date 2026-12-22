@@ -21,12 +21,30 @@ export interface ProviderOptions {
   model?: string;
 }
 
+/** An MP4 (or M4A) says so four bytes in: a box size, then `ftyp`. */
+function isMp4(media: Uint8Array): boolean {
+  return new TextDecoder("latin1").decode(media.subarray(4, 8)) === "ftyp";
+}
+
+/** `model`, told its audio is MP4. The SDK looks for `ftyp` at the first byte,
+ *  so it misses these and would label Safari's voice notes as WAV. */
+function asMp4(model: TranscriptionModel): TranscriptionModel {
+  if (typeof model === "string") return model;
+  const doGenerate = (options: object) =>
+    (model.doGenerate as (options: object) => unknown)({ ...options, mediaType: "audio/mp4" });
+  return Object.create(model, { doGenerate: { value: doGenerate } }) as TranscriptionModel;
+}
+
 /** Any Vercel AI SDK transcription model. The SDK detects the audio format
- *  from the file signature, so raw bytes are enough. */
+ *  from the file signature, except MP4's. */
 export function aiSdkTranscriber(model: TranscriptionModel): Transcriber {
   return {
     async transcribe(media, opts) {
-      const { text } = await transcribe({ model, audio: media, ...(opts?.signal && { abortSignal: opts.signal }) });
+      const { text } = await transcribe({
+        model: isMp4(media) ? asMp4(model) : model,
+        audio: media,
+        ...(opts?.signal && { abortSignal: opts.signal }),
+      });
       return text;
     },
   };
