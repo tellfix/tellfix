@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createTellfix } from "./tellfix.ts";
 import { RateLimitedError, tellfixTransport, type Report } from "./transport.ts";
 
 const report: Report = {
@@ -233,12 +234,53 @@ describe("tellfixTransport", () => {
         .mockResolvedValueOnce(new Response(JSON.stringify({ id: "after-net" }), { status: 201 }));
       vi.stubGlobal("fetch", fetchMock);
 
-      const pending = transport.send(report);
+      const { signal } = new AbortController();
+      const pending = transport.send(report, signal);
       await vi.advanceTimersByTimeAsync(300);
 
       await expect(pending).resolves.toEqual({ id: "after-net" });
       expect(fetchMock).toHaveBeenCalledTimes(2);
+      for (const [, init] of fetchMock.mock.calls) expect((init as RequestInit).signal).toBe(signal);
     } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("skips the first request if the signal is already aborted", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const controller = new AbortController();
+    controller.abort();
+    await expect(transport.send(report, controller.signal)).rejects.toMatchObject({ name: "AbortError" });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("cancels a draft during network backoff and lets the next report use the same draft", async () => {
+    vi.useFakeTimers();
+    const onSubmitted = vi.fn();
+    const tellfix = createTellfix({ transport, onSubmitted, trail: false });
+    try {
+      const fetchMock = vi
+        .fn()
+        .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+        .mockResolvedValueOnce(Response.json({ id: "next" }));
+      vi.stubGlobal("fetch", fetchMock);
+      const draft = tellfix.draft();
+      const pending = draft.submit({ text: "discard" }).catch((e: unknown) => e);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      draft.cancel();
+      // Cancellation settles the submit without waiting for the retry timer.
+      expect(await pending).toMatchObject({ name: "AbortError" });
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(onSubmitted).not.toHaveBeenCalled();
+
+      await expect(draft.submit({ text: "keep" })).resolves.toEqual({ id: "next" });
+      expect(onSubmitted).toHaveBeenCalledTimes(1);
+    } finally {
+      tellfix.destroy();
       vi.useRealTimers();
     }
   });

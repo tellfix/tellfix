@@ -216,6 +216,10 @@ function integrationsFromEnv(): IntegrationsOptions {
         trello: {
           clientId: env.TRELLO_CLIENT_ID,
           clientSecret: env.TRELLO_CLIENT_SECRET,
+          ...(env.TRELLO_PLUGIN_ID &&
+            env.TRELLO_PRIVACY_SECRET && {
+              privacy: { pluginId: env.TRELLO_PLUGIN_ID, secret: env.TRELLO_PRIVACY_SECRET },
+            }),
           encryptionKey: env.INTEGRATIONS_ENCRYPTION_KEY,
           ...(env.TRELLO_URL && { url: env.TRELLO_URL }),
         },
@@ -249,6 +253,7 @@ function integrationsFromEnv(): IntegrationsOptions {
         intercom: {
           clientId: env.INTERCOM_CLIENT_ID,
           clientSecret: env.INTERCOM_CLIENT_SECRET,
+          ...(env.INTERCOM_REVIEW_TEAM_ID && { reviewTeamId: env.INTERCOM_REVIEW_TEAM_ID }),
           encryptionKey: env.INTEGRATIONS_ENCRYPTION_KEY,
           ...(env.INTERCOM_URL && { url: env.INTERCOM_URL }),
         },
