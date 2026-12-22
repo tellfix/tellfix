@@ -1,4 +1,4 @@
-import { Camera, Lightbulb, MessageSquarePlus, Video } from "./icons.tsx";
+import { Camera, Lightbulb, Maximize2, MessageSquarePlus, RotateCcw, Video } from "./icons.tsx";
 import { PanelHeader } from "./PanelHeader.tsx";
 import { panelClass, type Position } from "../lib/position.ts";
 import { shortcutHint } from "../lib/shortcuts.ts";
@@ -12,8 +12,15 @@ export interface ChooserProps {
   canRecord: boolean;
   /** Freeze the page and mark it up. */
   onScreenshot: () => void;
+  /** Scroll and stitch the full page, then mark it up. */
+  onFullPageScreenshot?: () => void;
   /** Start a session recording. */
   onRecord: () => void;
+  /** Attach recent browser activity from the opt-in rolling replay buffer.
+   *  Unset when the buffer is disabled or has not captured any events yet. */
+  onAttachReplay?: () => void;
+  /** Duration of the rolling replay window in seconds (e.g. 60). */
+  replayWindowSeconds?: number;
   /** Open the feature-request form. Unset when the host turned feature
    *  requests off, and the option should not be offered. */
   onFeature?: () => void;
@@ -35,7 +42,10 @@ export function Chooser({
   position,
   canRecord,
   onScreenshot,
+  onFullPageScreenshot,
   onRecord,
+  onAttachReplay,
+  replayWindowSeconds,
   onFeature,
   onComment,
   onCancel,
@@ -48,17 +58,30 @@ export function Chooser({
       <PanelHeader title="Send feedback" onClose={onCancel} />
       {caption && <p className="-mt-2 mb-3 truncate text-xs text-muted">{caption}</p>}
 
-      <button
-        onClick={onScreenshot}
-        title={shortcuts ? `Screenshot (${shortcutHint("screenshot")})` : undefined}
-        className="mb-2 flex w-full items-center gap-3 rounded-xl border border-default p-3 text-left focus-ring hover:bg-interactive-hover"
-      >
-        <Camera className="h-5 w-5 shrink-0 text-emphasis" />
-        <span>
-          <span className="block text-sm font-bold text-emphasis">Screenshot</span>
-          <span className="block text-sm text-default">Mark up the page, then talk it through</span>
-        </span>
-      </button>
+      <div className="mb-2 flex flex-col gap-1.5">
+        <button
+          onClick={onScreenshot}
+          title={shortcuts ? `Screenshot (${shortcutHint("screenshot")})` : undefined}
+          className="flex w-full items-center gap-3 rounded-xl border border-default p-3 text-left focus-ring hover:bg-interactive-hover"
+        >
+          <Camera className="h-5 w-5 shrink-0 text-emphasis" />
+          <span>
+            <span className="block text-sm font-bold text-emphasis">Screenshot</span>
+            <span className="block text-sm text-default">Mark up the page, then talk it through</span>
+          </span>
+        </button>
+
+        {onFullPageScreenshot && (
+          <button
+            type="button"
+            onClick={onFullPageScreenshot}
+            className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-default px-3 py-1.5 text-xs text-default focus-ring hover:bg-interactive-hover hover:text-emphasis"
+          >
+            <Maximize2 className="h-3.5 w-3.5 shrink-0" />
+            <span>Full page</span>
+          </button>
+        )}
+      </div>
 
       {canRecord && (
         <button
@@ -70,6 +93,19 @@ export function Chooser({
           <span>
             <span className="block text-sm font-bold text-emphasis">Record</span>
             <span className="block text-sm text-default">Capture your actions · voice optional</span>
+          </span>
+        </button>
+      )}
+
+      {onAttachReplay && (
+        <button
+          onClick={onAttachReplay}
+          className="mb-2 flex w-full items-center gap-3 rounded-xl border border-default p-3 text-left focus-ring hover:bg-interactive-hover"
+        >
+          <RotateCcw className="h-5 w-5 shrink-0 text-emphasis" />
+          <span>
+            <span className="block text-sm font-bold text-emphasis">Attach last {replayWindowSeconds ?? 60}s</span>
+            <span className="block text-sm text-default">Include what just happened on screen</span>
           </span>
         </button>
       )}

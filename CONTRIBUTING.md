@@ -23,7 +23,9 @@ The README's "Work on it" section gets you a running API and dashboard. Then:
 ## What a change needs
 
 - A change in behaviour comes with its test.
-- CI checks only what a pull request touched. A test that reads another
+- CI runs on a pull request only once it has the `ci` label, which a maintainer
+  adds when it is about to merge, so run `pnpm verify` yourself. It checks only
+  what the pull request touched. A test that reads another
   package's files without depending on that package needs those paths in the
   `scope` job's filters in `.github/workflows/ci.yml`, or a change to them
   won't run it.
@@ -34,9 +36,16 @@ The README's "Work on it" section gets you a running API and dashboard. Then:
 
 ## Licence of contributions
 
-By contributing you agree that your contribution is licensed under the
-licence of the folder it is in: AGPL-3.0 for the app, MIT for the widget, the
-packages, the CLI and the extension (see the README).
+By contributing you agree to license your work under the [licence of the
+folder you change](LICENSING.md). You keep your copyright. Please check that
+you have permission to contribute the work, including from your employer
+where relevant. Identify any third-party code and include its notices.
+
+We don't require a separate contributor licence agreement. A contribution
+to the backend or dashboard under AGPL-3.0-only doesn't give Tellfix
+permission to offer that work under proprietary terms. Before offering a
+commercial exception, maintainers should check the rights to the affected
+code and obtain any additional permission needed from its copyright holders.
 
 ## Security
 

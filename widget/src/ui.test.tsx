@@ -146,10 +146,18 @@ describe("the exported screens", () => {
 
     render(<Chooser {...props} canRecord onFeature={onFeature} />);
     expect(button("Record")).toBeDefined();
+    expect(button("Full page")).toBeUndefined();
     act(() => button("Screenshot")?.click());
     act(() => button("Suggest a feature")?.click());
     expect(onScreenshot).toHaveBeenCalledTimes(1);
     expect(onFeature).toHaveBeenCalledTimes(1);
+
+    const onFullPageScreenshot = vi.fn();
+    render(<Chooser {...props} canRecord onFeature={onFeature} onFullPageScreenshot={onFullPageScreenshot} />);
+    expect(button("Full page")).toBeDefined();
+    act(() => button("Full page")?.click());
+    expect(onFullPageScreenshot).toHaveBeenCalledTimes(1);
+    expect(onScreenshot).toHaveBeenCalledTimes(1);
   });
 
   it("Composer hands back what the user typed", () => {

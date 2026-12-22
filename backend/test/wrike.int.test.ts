@@ -8,9 +8,8 @@ import { createApp } from "../src/create-app.ts";
 import { fromEnv } from "../src/from-env.ts";
 import { deliverIssue } from "../src/integrations/dispatch.ts";
 import { openStoredTokens } from "../src/integrations/oauth-tokens.ts";
-import { pushStatus } from "../src/integrations/status-sync.ts";
+import { pushStatusEverywhere } from "../src/integrations/syncs.ts";
 import { newWebhookKey, wrikeWebhookSecret, type StoredWrikeTokens } from "../src/integrations/wrike.ts";
-import { wrikeSync } from "../src/integrations/wrike-sync.ts";
 import { verify } from "../src/lib/signed.ts";
 import { getStore } from "../src/store/index.ts";
 import { testEnv } from "./env.ts";
@@ -223,6 +222,30 @@ describe("connecting Wrike", () => {
         [...wr.hooks.keys()].sort(),
       );
     });
+  });
+
+  it("still makes the other destinations' webhooks again on reconnect when one can't be saved", async () => {
+    const wr = fakeWrike();
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { me, project, cookie, headers } = await setup();
+    const conn = await makeWrikeConnection(me.id);
+    const other = await makeProject(me.id);
+    for (const id of [project.id, other.id]) await put(headers, id, conn.id, { ...input, featureFolderId: undefined });
+    const { integrations } = getStore();
+    const [first, second] = await integrations.listDestinationsByConnection(conn.id);
+    wr.hooks.clear();
+    const save = integrations.saveDestination.bind(integrations);
+    vi.spyOn(integrations, "saveDestination").mockImplementation((dest) =>
+      dest.projectId === first!.projectId ? Promise.reject(new Error("database down")) : save(dest),
+    );
+
+    await callback(cookie, { code: "good-code", state: await stateFor(cookie, project.id) });
+    await vi.waitFor(async () => {
+      const dest = (await stored.destinations()).find((d) => d.id === second!.id);
+      const [hook] = (dest?.provider === "wrike" && dest.config.webhook?.hooks) || [];
+      expect(hook && wr.hooks.has(hook.id)).toBe(true);
+    });
+    expect(error).toHaveBeenCalledWith(expect.stringContaining(`destination ${first!.id}`), "database down");
   });
 
   it("goes back to Settings saying how it ended", async () => {
@@ -498,6 +521,39 @@ describe("saving a Wrike destination", () => {
     await put(headers, project.id, conn.id, input);
     expect((await app.request(`/api/projects/${project.id}`, { method: "DELETE", headers })).status).toBe(200);
     expect(wr.hooks.size).toBe(0);
+  });
+
+  it("removes the webhooks only once the destination or project is gone", async () => {
+    const wr = fakeWrike();
+    const { me, project, headers } = await setup();
+    const conn = await makeWrikeConnection(me.id);
+    const { integrations, projects } = getStore();
+    // A delete that fails keeps the row, so its webhooks have to be there still.
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await put(headers, project.id, conn.id, input);
+    vi.spyOn(integrations, "deleteDestination").mockRejectedValueOnce(new Error("database down"));
+    expect(
+      (await app.request(`/api/projects/${project.id}/destinations/wrike`, { method: "DELETE", headers })).status,
+    ).toBe(500);
+    expect(wr.hooks.size).toBe(2);
+
+    vi.spyOn(projects, "delete").mockRejectedValueOnce(new Error("database down"));
+    expect((await app.request(`/api/projects/${project.id}`, { method: "DELETE", headers })).status).toBe(500);
+    expect(wr.hooks.size).toBe(2);
+  });
+
+  it("disconnects a connection that needs reconnecting without calling Wrike", async () => {
+    const wr = fakeWrike();
+    const { me, project, headers } = await setup();
+    const conn = await makeWrikeConnection(me.id);
+    await put(headers, project.id, conn.id, input);
+    await getStore().integrations.setConnectionStatus(conn.id, "needs_reauth");
+    const calls = wr.calls.length;
+    expect((await app.request(`/api/integrations/connections/${conn.id}`, { method: "DELETE", headers })).status).toBe(
+      200,
+    );
+    expect(wr.calls.length).toBe(calls);
+    expect(await stored.destinations()).toEqual([]);
   });
 
   it("removes the connection's webhooks when it is disconnected", async () => {
@@ -794,8 +850,8 @@ function triage(issueId: string, cookie: string, body: unknown) {
   });
 }
 
-const pushToWrike = (before: IssueStatus, issue: Parameters<typeof pushStatus>[3]) =>
-  pushStatus(testDeps, wrikeSync, before, issue);
+const pushToWrike = (before: IssueStatus, issue: Parameters<typeof pushStatusEverywhere>[2]) =>
+  pushStatusEverywhere(testDeps, before, issue);
 
 describe("Tellfix to Wrike", () => {
   it("moves the task to its workflow's Completed status when the report is resolved, and to its Active one when reopened", async () => {

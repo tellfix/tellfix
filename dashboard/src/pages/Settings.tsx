@@ -1,15 +1,16 @@
-import { useState } from "react";
+import { Suspense, useState, type ComponentProps } from "react";
 import { Navigate, useNavigate, useSearchParams } from "react-router";
 import type { Project } from "@tellfix/shared";
 
 import { AiKeyEditor } from "../components/AiKeyEditor";
 import { AppsEditor } from "../components/AppsEditor";
 import { CopyButton } from "../components/CopyButton";
-import { DestinationsList } from "../components/DestinationsList";
 import { DomainsEditor } from "../components/DomainsEditor";
+import { ErrorBoundary } from "../components/ErrorBoundary";
 import { InstallSnippet } from "../components/InstallSnippet";
 import { WidgetBrandingEditor } from "../components/WidgetBrandingEditor";
 import { NotificationsEditor } from "../components/NotificationsEditor";
+import { PortalSettingsEditor } from "../components/PortalSettingsEditor";
 import { ProjectTagsSettings } from "../components/ProjectTagsSettings";
 import { ReviewLinks } from "../components/ReviewLinks";
 import { SentryOrgEditor } from "../components/SentryOrgEditor";
@@ -18,9 +19,11 @@ import { VerifyInstallPanel } from "../components/VerifyInstallPanel";
 import { Button } from "../components/ui/button";
 import { FormField } from "../components/ui/form-field";
 import { Input } from "../components/ui/input";
+import { Loading } from "../components/ui/loading";
 import { StatusBanner } from "../components/ui/status-banner";
 import { api, isAuthRedirect } from "../lib/api";
 import { oauthCallbackProvider, withoutOauthParams } from "../lib/destinations";
+import { destinationsTab } from "../lib/destinations-tab-loader";
 import { useModules } from "../lib/modules";
 import { FEATURE_BUTTON_SNIPPET, nativeSdkShipped } from "../lib/snippet";
 import { canAdmin } from "../lib/team";
@@ -209,6 +212,11 @@ function ReviewLinksSection({ project, admin }: { project: Project; admin: boole
   );
 }
 
+function LazyDestinationsList(props: ComponentProps<typeof destinationsTab.Component>) {
+  const Component = destinationsTab.Component;
+  return <Component {...props} />;
+}
+
 export function Settings() {
   const { project, projects, setProject, removeProject } = useProject();
   usePageTitle(project ? `Settings · ${project.name}` : null);
@@ -394,6 +402,24 @@ export function Settings() {
             />
           </SettingsSection>
 
+          {has("features") && (
+            <SettingsSection
+              label="Public portal"
+              hint={
+                admin
+                  ? "Share a public roadmap and voting board for features you choose to publish. Private reports and customer identities never leave your dashboard."
+                  : "Share a public roadmap and voting board for features you choose to publish. Team admins change settings."
+              }
+            >
+              <PortalSettingsEditor
+                key={`portal:${project.id}:${project.portalSlug ?? ""}`}
+                project={project}
+                admin={admin}
+                onChange={setProject}
+              />
+            </SettingsSection>
+          )}
+
           {admin && (
             <SettingsSection label="Danger zone" hint="This can't be undone.">
               <DangerZone
@@ -470,12 +496,22 @@ export function Settings() {
             }
           >
             <DestinationDataProvider key={`destinations:${project.id}`} teamId={project.team.id} projectId={project.id}>
-              <DestinationsList
-                key={`destinations:${project.id}`}
-                project={project}
-                admin={admin}
-                initialExpanded={oauthFromUrl}
-              />
+              <ErrorBoundary variant="inline" resetKey={`destinations:${project.id}`}>
+                <Suspense
+                  fallback={
+                    <div className="rounded-xl bg-elevated px-4 py-3.5">
+                      <Loading />
+                    </div>
+                  }
+                >
+                  <LazyDestinationsList
+                    key={`destinations:${project.id}`}
+                    project={project}
+                    admin={admin}
+                    initialExpanded={oauthFromUrl}
+                  />
+                </Suspense>
+              </ErrorBoundary>
             </DestinationDataProvider>
           </SettingsSection>
         </div>

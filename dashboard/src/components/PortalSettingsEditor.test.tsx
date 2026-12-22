@@ -1,0 +1,61 @@
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Project } from "@tellfix/shared";
+
+import { api } from "../lib/api";
+import { PortalSettingsEditor } from "./PortalSettingsEditor";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let root: Root | null = null;
+
+afterEach(() => {
+  act(() => root?.unmount());
+  root = null;
+  vi.restoreAllMocks();
+  document.body.innerHTML = "";
+});
+
+function mount(name: string) {
+  const project = { id: "p1", name, portalEnabled: false, portalSlug: null, portalShowDeclined: false } as Project;
+  const save = vi.spyOn(api, "updateProject").mockResolvedValue({ ...project, portalEnabled: true });
+  const host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  act(() => root?.render(<PortalSettingsEditor project={project} admin onChange={() => {}} />));
+  const enable = () =>
+    act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Enable public voting portal"]')?.click());
+  const type = (value: string) =>
+    act(() => {
+      const input = host.querySelector("input");
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, value);
+      input?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  return { host, save, enable, type };
+}
+
+// The same bounds as the backend's (backend/test/portal.int.test.ts).
+describe("PortalSettingsEditor slugs", () => {
+  it("suggests one the backend takes, from a name longer than a slug may be", async () => {
+    const { save, enable } = mount(`Acme ${"long name ".repeat(10)}`);
+    await enable();
+    const slug = save.mock.calls[0]?.[1].portalSlug ?? "";
+    expect(slug.length).toBeLessThanOrEqual(50);
+    expect(slug).toMatch(/^acme-[a-z-]*[a-z]$/);
+  });
+
+  it("takes 2 to 50 characters and says so for anything else", async () => {
+    const { host, save, enable, type } = mount("");
+    for (const bad of ["a", "a".repeat(51), "-acme", "acme-"]) {
+      type(bad);
+      await enable();
+      expect(host.querySelector('[role="alert"]')?.textContent).toContain("2 to 50");
+    }
+    expect(save).not.toHaveBeenCalled();
+    for (const good of ["ab", "a".repeat(50)]) {
+      type(good);
+      await enable();
+      expect(save).toHaveBeenLastCalledWith("p1", { portalEnabled: true, portalSlug: good });
+    }
+  });
+});

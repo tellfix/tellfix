@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, Navigate, useNavigate } from "react-router";
-import { Lightbulb, Plus } from "lucide-react";
-import type { Feature, IssueListItem } from "@tellfix/shared";
+import { ExternalLink, Globe, Lightbulb, Lock, Plus } from "lucide-react";
+import type { Feature, IssueListItem, Project } from "@tellfix/shared";
 
 import { EmptyState } from "../components/EmptyState";
 import { FeatureStatusBadge } from "../components/FeatureStatusBadge";
@@ -19,10 +19,18 @@ import { LoadError } from "../components/ui/load-error";
 import { Loading } from "../components/ui/loading";
 import { StatusBanner } from "../components/ui/status-banner";
 import { api, isAuthRedirect } from "../lib/api";
-import { byDemand, FEATURE_FILTERS, type FeatureFilterKey, titleFromRequest, waitingRequests } from "../lib/feature";
+import {
+  byDemand,
+  FEATURE_FILTERS,
+  type FeatureFilterKey,
+  titleFromRequest,
+  totalDemand,
+  waitingRequests,
+} from "../lib/feature";
 import { importanceLabel } from "../lib/issue";
 import { usePageTitle } from "../lib/page-title";
 import { cleanIdentity } from "../lib/reporter";
+import { canAdmin } from "../lib/team";
 import { useProject } from "../lib/useProject";
 import { timeAgo } from "../lib/utils";
 
@@ -31,11 +39,13 @@ function GroupLabel({ children }: { children: React.ReactNode }) {
 }
 
 /** How many asked, as the number a voting board would show. */
-function Demand({ count }: { count: number }) {
+function Demand({ requestCount, voteCount }: { requestCount: number; voteCount: number }) {
+  const count = requestCount + voteCount;
+  const label = voteCount > 0 ? "demand" : count === 1 ? "request" : "requests";
   return (
     <span className="flex w-14 shrink-0 flex-col items-center py-1">
       <span className="text-sm font-bold leading-tight text-emphasis">{count}</span>
-      <span className="text-xs text-muted">{count === 1 ? "request" : "requests"}</span>
+      <span className="text-xs text-muted">{label}</span>
     </span>
   );
 }
@@ -44,9 +54,9 @@ function FeatureRow({ feature, projectId }: { feature: Feature; projectId: strin
   return (
     <Link
       to={`/projects/${projectId}/features/${feature.id}`}
-      className="flex items-center gap-4 px-4 py-3 hover:bg-interactive-hover"
+      className="flex min-w-0 flex-1 items-center gap-4 px-4 py-3 hover:bg-interactive-hover"
     >
-      <Demand count={feature.requestCount} />
+      <Demand requestCount={feature.requestCount} voteCount={feature.voteCount} />
       <span className="min-w-0 flex-1">
         <span className="block truncate text-sm text-emphasis">{feature.title}</span>
         {feature.description && <span className="block truncate text-xs text-muted">{feature.description}</span>}
@@ -54,6 +64,25 @@ function FeatureRow({ feature, projectId }: { feature: Feature; projectId: strin
       <FeatureStatusBadge status={feature.status} />
       <span className="hidden w-14 shrink-0 text-right text-xs text-muted sm:block">{timeAgo(feature.updatedAt)}</span>
     </Link>
+  );
+}
+
+/** Whether a feature is on the project's public portal, and the way to change
+ *  it: for admins, whom alone the API lets. */
+function PublishToggle({ feature, busy, onToggle }: { feature: Feature; busy: boolean; onToggle: () => void }) {
+  return (
+    <Button
+      type="button"
+      size="sm"
+      variant="ghost"
+      disabled={busy}
+      aria-pressed={feature.isPublic}
+      aria-label={feature.isPublic ? `Hide ${feature.title} from portal` : `Publish ${feature.title} on portal`}
+      onClick={onToggle}
+    >
+      {feature.isPublic ? <Globe /> : <Lock />}
+      {feature.isPublic ? "Public" : "Private"}
+    </Button>
   );
 }
 
@@ -97,7 +126,7 @@ function WaitingRow({
               {features.map((feature) => (
                 <DropdownMenuItem key={feature.id} onSelect={() => onAdd(request, feature)}>
                   <span className="truncate">{feature.title}</span>
-                  <span className="ml-auto pl-3 text-xs text-muted">{feature.requestCount}</span>
+                  <span className="ml-auto pl-3 text-xs text-muted">{totalDemand(feature)}</span>
                 </DropdownMenuItem>
               ))}
             </DropdownMenuContent>
@@ -116,12 +145,20 @@ export function Features() {
   usePageTitle(project ? `Features · ${project.name}` : null);
   // Features belong to one project; there is no all-projects board.
   if (!project) return <Navigate to="/projects/all" replace />;
-  return <FeaturesBoard key={project.id} projectId={project.id} />;
+  return <FeaturesBoard key={project.id} project={project} />;
 }
 
-function FeaturesBoard({ projectId }: { projectId: string }) {
+interface BoardData {
+  features: Feature[];
+  waiting: IssueListItem[];
+  waitingNext: string | null;
+  waitingTotal: number | null;
+}
+
+function FeaturesBoard({ project }: { project: Project }) {
+  const projectId = project.id;
   const navigate = useNavigate();
-  const [data, setData] = useState<{ features: Feature[]; waiting: IssueListItem[] } | null>(null);
+  const [data, setData] = useState<BoardData | null>(null);
   // A failed read of the board, which Try again repeats; a failed change
   // goes to `error` instead, since reading the board again wouldn't redo it.
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -130,13 +167,19 @@ function FeaturesBoard({ projectId }: { projectId: string }) {
   const [titleError, setTitleError] = useState<string | null>(null);
   const [newTitle, setNewTitle] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
 
   const load = useCallback(
     () =>
-      Promise.all([api.listFeatures(projectId), api.listIssues(projectId, { kind: "feature" })]).then(
-        ([features, issues]) => ({
+      Promise.all([
+        api.listFeatures(projectId),
+        api.listIssuesPage(projectId, { kind: "feature", unattached: true, view: "summary" }),
+      ]).then(
+        ([features, page]): BoardData => ({
           features: byDemand(features),
-          waiting: waitingRequests(issues),
+          waiting: waitingRequests(page.issues),
+          waitingNext: page.next,
+          waitingTotal: page.total,
         }),
       ),
     [projectId],
@@ -163,17 +206,83 @@ function FeaturesBoard({ projectId }: { projectId: string }) {
     setAttempt((n) => n + 1);
   };
 
-  /** Run a change, then refresh; errors show above the list. */
-  async function act(change: () => Promise<unknown>) {
+  /** Attach a waiting request to a feature and update local board state without re-fetching issues. */
+  async function assignToFeature(request: IssueListItem, target: Feature) {
     setBusy(true);
     setError(null);
     try {
-      await change();
-      setData(await load());
+      await api.setIssueFeature(request.id, target.id);
+      setData((prev) => {
+        if (!prev) return prev;
+        const nextWaiting = prev.waiting.filter((i) => i.id !== request.id);
+        const removed = nextWaiting.length !== prev.waiting.length;
+        const nextTotal =
+          prev.waitingTotal !== null && removed
+            ? Math.max(nextWaiting.length, prev.waitingTotal - 1)
+            : prev.waitingTotal;
+        // Its updatedAt stays: the server doesn't touch a feature a request joins.
+        const nextFeatures = byDemand(
+          prev.features.map((f) => (f.id === target.id ? { ...f, requestCount: f.requestCount + 1 } : f)),
+        );
+        return {
+          ...prev,
+          features: nextFeatures,
+          waiting: nextWaiting,
+          waitingTotal: nextTotal,
+        };
+      });
     } catch (e) {
       if (!isAuthRedirect(e)) setError((e as Error).message);
     } finally {
       setBusy(false);
+    }
+  }
+
+  /** Put a feature on the public portal or take it off, and update its row. */
+  async function setPublic(feature: Feature, isPublic: boolean) {
+    setBusy(true);
+    setError(null);
+    try {
+      const updated = await api.updateFeature(feature.id, { isPublic });
+      setData(
+        (prev) =>
+          prev && { ...prev, features: byDemand(prev.features.map((f) => (f.id === updated.id ? updated : f))) },
+      );
+    } catch (e) {
+      if (!isAuthRedirect(e)) setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function loadMore() {
+    if (!data?.waitingNext || loadingMore) return;
+    setLoadingMore(true);
+    setError(null);
+    try {
+      const page = await api.listIssuesPage(projectId, {
+        kind: "feature",
+        unattached: true,
+        view: "summary",
+        cursor: data.waitingNext,
+      });
+      setData((prev) => {
+        if (!prev) return prev;
+        const seen = new Set(prev.waiting.map((i) => i.id));
+        const added = waitingRequests(page.issues).filter((i) => !seen.has(i.id));
+        const nextWaiting = [...prev.waiting, ...added];
+        return {
+          ...prev,
+          waiting: nextWaiting,
+          waitingNext: page.next,
+          waitingTotal:
+            prev.waitingTotal !== null ? Math.max(prev.waitingTotal, nextWaiting.length) : prev.waitingTotal,
+        };
+      });
+    } catch (e) {
+      if (!isAuthRedirect(e)) setError((e as Error).message);
+    } finally {
+      setLoadingMore(false);
     }
   }
 
@@ -192,6 +301,7 @@ function FeaturesBoard({ projectId }: { projectId: string }) {
 
   const active = FEATURE_FILTERS.find((f) => f.key === filter) ?? FEATURE_FILTERS[0];
   const shown = data?.features.filter(active.match) ?? [];
+  const publishes = project.portalEnabled && canAdmin(project.team.role);
 
   return (
     <div className="min-h-0 flex-1 lg:overflow-y-auto">
@@ -201,19 +311,27 @@ function FeaturesBoard({ projectId }: { projectId: string }) {
             <h1 className="text-lg font-bold tracking-tight text-emphasis">Features</h1>
             <span className="text-xs text-muted">{data ? data.features.length : "…"}</span>
           </div>
-          <Button
-            className="ml-auto"
-            size="sm"
-            variant="secondary"
-            // closing mid-create would hide the form the error belongs to
-            disabled={busy}
-            onClick={() => {
-              setTitleError(null);
-              setNewTitle((t) => (t === null ? "" : null));
-            }}
-          >
-            <Plus /> New feature
-          </Button>
+          <div className="ml-auto flex items-center gap-2">
+            {project.portalEnabled && project.portalSlug && (
+              <Button asChild size="sm" variant="ghost">
+                <a href={`/p/${encodeURIComponent(project.portalSlug)}/features`} target="_blank" rel="noreferrer">
+                  Public portal <ExternalLink />
+                </a>
+              </Button>
+            )}
+            <Button
+              size="sm"
+              variant="secondary"
+              // closing mid-create would hide the form the error belongs to
+              disabled={busy}
+              onClick={() => {
+                setTitleError(null);
+                setNewTitle((t) => (t === null ? "" : null));
+              }}
+            >
+              <Plus /> New feature
+            </Button>
+          </div>
         </div>
         <p className="mt-1 text-sm text-muted">
           What your users want built. Sort each new request into a feature; the most asked for rise to the top.
@@ -257,27 +375,46 @@ function FeaturesBoard({ projectId }: { projectId: string }) {
 
         {!data && !loadError && <Loading className="mt-6 block" />}
 
-        {data && data.waiting.length > 0 && (
+        {data && (data.waiting.length > 0 || data.waitingNext !== null) && (
           <section className="mt-6">
-            <GroupLabel>Waiting to be sorted · {data.waiting.length}</GroupLabel>
-            <ul className="overflow-hidden rounded-xl bg-elevated">
-              {data.waiting.map((request) => (
-                <li key={request.id}>
-                  <WaitingRow
-                    request={request}
-                    projectId={projectId}
-                    features={data.features}
-                    busy={busy}
-                    onStart={(r) => void start(titleFromRequest(r), [r.id])}
-                    onAdd={(r, feature) => void act(() => api.setIssueFeature(r.id, feature.id))}
-                  />
-                </li>
-              ))}
-            </ul>
+            <GroupLabel>Waiting to be sorted · {data.waitingTotal ?? data.waiting.length}</GroupLabel>
+            {data.waiting.length > 0 && (
+              <ul className="overflow-hidden rounded-xl bg-elevated">
+                {data.waiting.map((request) => (
+                  <li key={request.id}>
+                    <WaitingRow
+                      request={request}
+                      projectId={projectId}
+                      features={data.features}
+                      busy={busy}
+                      onStart={(r) => void start(titleFromRequest(r), [r.id])}
+                      onAdd={(r, feature) => void assignToFeature(r, feature)}
+                    />
+                  </li>
+                ))}
+              </ul>
+            )}
+            {data.waitingNext && (
+              <div className="mt-3 flex items-center justify-between px-0.5">
+                <p className="text-xs text-muted" role="status">
+                  Showing {data.waiting.length}
+                  {data.waitingTotal !== null ? ` of ${data.waitingTotal}` : ""} waiting requests
+                </p>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  disabled={busy || loadingMore}
+                  onClick={() => void loadMore()}
+                >
+                  {loadingMore ? "Loading…" : "Load more"}
+                </Button>
+              </div>
+            )}
           </section>
         )}
 
-        {data && data.features.length === 0 && data.waiting.length === 0 && (
+        {data && data.features.length === 0 && data.waiting.length === 0 && data.waitingNext === null && (
           <div className="py-16">
             <EmptyState icon={<Lightbulb />} title="No feature requests yet">
               <p className="mt-1 max-w-sm text-sm text-muted">
@@ -312,8 +449,15 @@ function FeaturesBoard({ projectId }: { projectId: string }) {
             {shown.length > 0 ? (
               <ul className="overflow-hidden rounded-xl bg-elevated">
                 {shown.map((feature) => (
-                  <li key={feature.id}>
+                  <li key={feature.id} className={publishes ? "flex items-center gap-2 pr-3" : undefined}>
                     <FeatureRow feature={feature} projectId={projectId} />
+                    {publishes && (
+                      <PublishToggle
+                        feature={feature}
+                        busy={busy}
+                        onToggle={() => void setPublic(feature, !feature.isPublic)}
+                      />
+                    )}
                   </li>
                 ))}
               </ul>

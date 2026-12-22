@@ -111,6 +111,9 @@ export const issues = pgTable(
     // A project's issues, newest first (the id settles a tie): the list
     // reads a page of them
     index("issues_project_created_idx").on(t.projectId, t.createdAt, t.id),
+    // No index on created_at alone, though the daily retention job would use
+    // it: Postgres then reads a quiet project's list by walking every newer
+    // report of the other projects.
     // Importing the same export twice adds each issue once. Rows that were
     // not imported have nulls here, which never collide.
     uniqueIndex("issues_project_import_idx").on(t.projectId, t.importSource, t.importId),
@@ -168,6 +171,7 @@ export const issueShares = pgTable(
       .references(() => issues.id, { onDelete: "cascade" }),
     tokenHash: text("token_hash").notNull().unique(),
     includeReporter: boolean("include_reporter").notNull().default(false),
+    allowGuestComments: boolean("allow_guest_comments").notNull().default(false),
     createdBy: text("created_by").references(() => users.id, { onDelete: "set null" }),
     createdAt: timestamp("created_at", { mode: "date", withTimezone: true }).notNull().defaultNow(),
     expiresAt: timestamp("expires_at", { mode: "date", withTimezone: true }),
