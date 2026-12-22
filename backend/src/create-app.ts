@@ -26,6 +26,7 @@ import { me } from "./routes/me.ts";
 import { createMcpRoute, wellKnownRoute } from "./routes/mcp.ts";
 import { connectRoute } from "./routes/mcp-oauth.ts";
 import { createOauthRoute } from "./routes/oauth.ts";
+import { portalRoute } from "./routes/portal.ts";
 import { projectsRoute } from "./routes/projects.ts";
 import { publicFiles } from "./routes/public-files.ts";
 import { createShopifyRoute, SHOPIFY_PATH } from "./routes/shopify.ts";
@@ -148,6 +149,8 @@ export function createApp(input: AppDeps): Hono<AppEnv> {
     // Public guest report share links: token-gated, no session. Read-only,
     // except for guest comments on a link that allows them.
     if (store.shares) app.route("/api/shared", sharedRoute);
+    // Public opt-in per-project voting portal and roadmap: slug-gated, no session.
+    if (store.features) app.route("/api/portal", portalRoute);
     // Public: where a failed sign-in lands before it is sent on to the dashboard.
     app.route(AUTH_ERROR_PATH, authError);
 
