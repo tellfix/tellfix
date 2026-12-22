@@ -64,14 +64,12 @@ import {
   basecampAuthorizationFor,
   basecampCatalogFor,
   isBasecampId,
-  removeConnectionWebhooks as removeBasecampWebhooks,
   resyncConnectionWebhooks as resyncBasecampWebhooks,
   sealBasecampTokens,
 } from "../integrations/basecamp.ts";
 import {
   apiBaseOf as wrikeApiBaseOf,
   isWrikeId,
-  removeConnectionWebhooks as removeWrikeWebhooks,
   resyncConnectionWebhooks as resyncWrikeWebhooks,
   sealWrikeTokens,
   wrikeAppFor,
@@ -82,7 +80,6 @@ import {
 } from "../integrations/wrike.ts";
 import {
   isTeamworkId,
-  removeConnectionWebhooks as removeTeamworkWebhooks,
   resyncConnectionWebhooks as resyncTeamworkWebhooks,
   sealTeamworkGrant,
   teamworkAppFor,
@@ -97,7 +94,6 @@ import {
   mondayAppFor,
   mondayCatalogFor,
   mondayPkce,
-  removeConnectionWebhooks as removeMondayWebhooks,
   resyncConnectionWebhooks as resyncMondayWebhooks,
   sealMondayTokens,
 } from "../integrations/monday.ts";
@@ -108,11 +104,10 @@ import {
   asanaCatalogFor,
   asanaPkce,
   isAsanaId,
-  removeConnectionWebhooks as removeAsanaWebhooks,
   resyncConnectionWebhooks as resyncAsanaWebhooks,
   sealAsanaTokens,
 } from "../integrations/asana.ts";
-import { clickupAppFor, clickupCatalogFor, removeConnectionWebhooks } from "../integrations/clickup.ts";
+import { clickupAppFor, clickupCatalogFor } from "../integrations/clickup.ts";
 import {
   newShortcutSecret,
   openShortcut,
@@ -142,13 +137,13 @@ import { intercomAppFor, intercomCatalogFor } from "../integrations/intercom.ts"
 import { canInstall } from "../integrations/review.ts";
 import {
   baseUrlOf as zendeskBaseUrlOf,
-  removeConnectionZendeskWebhooks,
   resyncConnectionZendeskWebhooks,
   zendeskAppFor,
   zendeskCatalogFor,
   zendeskPkce,
   zendeskSubdomainOf,
 } from "../integrations/zendesk.ts";
+import { removeRegistryConnectionWebhooks } from "../integrations/webhook-cleanup-registry.ts";
 import { newChatConnection, type ChatProvider } from "../integrations/chat.ts";
 import { newEndpoint, openEndpoint, rolledEndpoint } from "../integrations/webhook.ts";
 import { projectAccess, teamAccess } from "../lib/access.ts";
@@ -2128,34 +2123,11 @@ export const integrationsRoute = new Hono<AppEnv>()
         await removeAzureDevopsHook(c.get("deps").integrations.azureDevops, integrations, dest);
       }
     }
-    // ClickUp's webhooks for this connection's destinations go with it.
+    // Webhook-backed connections clean up their remote webhooks before
+    // disconnecting (Intercom's webhook is the app's own).
     const deps = c.get("deps");
-    if (conn.provider === "clickup" && deps.integrations.clickup && conn.status === "active") {
-      await removeConnectionWebhooks(deps.integrations.clickup, deps.options.publicUrl, conn);
-    }
-    // So do Asana's.
-    if (conn.provider === "asana" && deps.integrations.asana && conn.status === "active") {
-      await removeAsanaWebhooks(deps.integrations.asana, integrations, deps.options.publicUrl, conn);
-    }
-    // And Zendesk's webhooks and triggers. Intercom's webhook is the app's own.
-    if (conn.provider === "zendesk" && deps.integrations.zendesk && conn.status === "active") {
-      await removeConnectionZendeskWebhooks(deps.store, deps.integrations.zendesk, conn);
-    }
-    // And monday's, one per destination.
-    if (conn.provider === "monday" && deps.integrations.monday && conn.status === "active") {
-      await removeMondayWebhooks(deps.integrations.monday, integrations, deps.options.publicUrl, conn);
-    }
-    // And Basecamp's, one per destination.
-    if (conn.provider === "basecamp" && deps.integrations.basecamp && conn.status === "active") {
-      await removeBasecampWebhooks(deps.integrations.basecamp, integrations, deps.options.publicUrl, conn);
-    }
-    // And Wrike's, one per folder each destination files into.
-    if (conn.provider === "wrike" && deps.integrations.wrike && conn.status === "active") {
-      await removeWrikeWebhooks(deps.integrations.wrike, integrations, deps.options.publicUrl, conn);
-    }
-    // And Teamwork's, two on each destination's project.
-    if (conn.provider === "teamwork" && deps.integrations.teamwork && conn.status === "active") {
-      await removeTeamworkWebhooks(deps.integrations.teamwork, integrations, conn);
+    if (conn.status === "active") {
+      await removeRegistryConnectionWebhooks(deps, integrations, conn);
     }
     await integrations.deleteConnection(conn.id);
     return c.json({ ok: true });
