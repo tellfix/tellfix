@@ -616,6 +616,112 @@ function parseWorkflowJobs(source: string): WorkflowJob[] {
   return jobs;
 }
 
+type WorkflowConcurrency = {
+  triggers: string[];
+  concurrencyGroup: string | undefined;
+  cancelInProgress: string | undefined;
+};
+
+function stripYamlScalar(raw: string): string {
+  return raw
+    .replace(/\s+#.*$/, "")
+    .trim()
+    .replace(/^(["'])(.*)\1$/, "$2")
+    .trim();
+}
+
+function parseInlineTriggers(rest: string): string[] {
+  const items = rest.startsWith("[") && rest.endsWith("]") ? rest.slice(1, -1).split(",") : [rest];
+  return items.map(stripYamlScalar).filter((trigger) => trigger !== "");
+}
+
+function parseTriggerLine(trimmed: string): string | undefined {
+  const listItem = /^-\s+(.+)$/.exec(trimmed);
+  if (listItem) {
+    const trigger = stripYamlScalar(listItem[1] ?? "");
+    return trigger === "" ? undefined : trigger;
+  }
+  return /^(["']?)([A-Za-z0-9_-]+)\1:(?:\s|$)/.exec(trimmed)?.[2];
+}
+
+function parseWorkflowConcurrency(source: string): WorkflowConcurrency {
+  const triggers: string[] = [];
+  let concurrencyGroup: string | undefined;
+  let cancelInProgress: string | undefined;
+  let section: "on" | "concurrency" | undefined;
+  let sectionIndent: number | undefined;
+  let blockIndent: number | undefined;
+
+  for (const rawLine of source.split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    if (trimmed === "" || trimmed.startsWith("#")) continue;
+
+    const indent = rawLine.length - rawLine.trimStart().length;
+    if (blockIndent !== undefined) {
+      if (indent > blockIndent) continue;
+      blockIndent = undefined;
+    }
+
+    if (indent === 0) {
+      section = undefined;
+      sectionIndent = undefined;
+
+      const onMatch = /^(?:["']?on["']?):\s*(.*)$/.exec(trimmed);
+      if (onMatch) {
+        const rest = (onMatch[1] ?? "").replace(/\s+#.*$/, "").trim();
+        if (rest === "") section = "on";
+        else triggers.push(...parseInlineTriggers(rest));
+        continue;
+      }
+
+      const concurrencyMatch = /^concurrency:\s*(.*)$/.exec(trimmed);
+      if (concurrencyMatch) {
+        const rest = (concurrencyMatch[1] ?? "").replace(/\s+#.*$/, "").trim();
+        if (rest === "") section = "concurrency";
+        else concurrencyGroup = stripYamlScalar(rest) || undefined;
+        continue;
+      }
+
+      if (/:\s*[|>][+-]?\d*(?:\s+#.*)?$/.test(trimmed)) blockIndent = indent;
+      continue;
+    }
+
+    if (section === "on") {
+      if (sectionIndent === undefined) sectionIndent = indent;
+      const trigger = indent === sectionIndent ? parseTriggerLine(trimmed) : undefined;
+      if (trigger !== undefined) triggers.push(trigger);
+    } else if (section === "concurrency") {
+      if (sectionIndent === undefined) sectionIndent = indent;
+      if (indent === sectionIndent) {
+        const groupMatch = /^group:\s*(.*)$/.exec(trimmed);
+        if (groupMatch) concurrencyGroup = stripYamlScalar(groupMatch[1] ?? "") || undefined;
+        const cancelMatch = /^cancel-in-progress:\s*(.*)$/.exec(trimmed);
+        if (cancelMatch) cancelInProgress = stripYamlScalar(cancelMatch[1] ?? "") || undefined;
+      }
+    }
+
+    if (/:\s*[|>][+-]?\d*(?:\s+#.*)?$/.test(trimmed)) blockIndent = indent;
+  }
+
+  return { triggers, concurrencyGroup, cancelInProgress };
+}
+
+function workflowConcurrencyOffences(file: string, source: string): string[] {
+  const { triggers, concurrencyGroup, cancelInProgress } = parseWorkflowConcurrency(source);
+  const offences: string[] = [];
+  if (concurrencyGroup === undefined || concurrencyGroup === "") {
+    offences.push(`${file}: missing top-level concurrency group`);
+  }
+  if (
+    triggers.includes("pull_request") &&
+    cancelInProgress !== "true" &&
+    cancelInProgress !== "${{ github.event_name == 'pull_request' }}"
+  ) {
+    offences.push(`${file}: pull_request workflow must cancel-in-progress (got: ${cancelInProgress ?? "missing"})`);
+  }
+  return offences;
+}
+
 describe("GitHub Actions", () => {
   it("pins every external action to a 40-character commit SHA", () => {
     const files = execFileSync("git", ["ls-files", ".github/*.yml", ".github/*.yaml"], {
@@ -703,6 +809,100 @@ describe("GitHub Actions", () => {
       ]),
     );
     expect(offences).toEqual([]);
+  });
+
+  it("sets top-level concurrency on every workflow and cancels superseded pull request runs", () => {
+    const files = execFileSync("git", ["ls-files", ".github/workflows/*.yml", ".github/workflows/*.yaml"], {
+      cwd: fileURLToPath(ROOT),
+      encoding: "utf8",
+    })
+      .split("\n")
+      .filter((file) => file !== "");
+    expect(files.length).toBeGreaterThanOrEqual(3);
+    const checked: string[] = [];
+    const offences = files.flatMap((file) => {
+      checked.push(file);
+      return workflowConcurrencyOffences(file, read(file));
+    });
+    expect(checked).toEqual(
+      expect.arrayContaining([
+        ".github/workflows/android.yml",
+        ".github/workflows/ci.yml",
+        ".github/workflows/cli-install.yml",
+        ".github/workflows/ios.yml",
+        ".github/workflows/jetbrains.yml",
+        ".github/workflows/safari.yml",
+        ".github/workflows/wordpress.yml",
+      ]),
+    );
+    expect(offences).toEqual([]);
+  });
+
+  it("enforces top-level concurrency while allowing tag-only workflows and ignoring job-level concurrency", () => {
+    const tagOnly = `
+name: Release
+on:
+  push:
+    tags: ["v*"]
+concurrency:
+  group: release
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+`;
+    expect(parseWorkflowConcurrency(tagOnly)).toEqual({
+      triggers: ["push"],
+      concurrencyGroup: "release",
+      cancelInProgress: "false",
+    });
+    expect(workflowConcurrencyOffences("release.yml", tagOnly)).toEqual([]);
+
+    const missingTopLevel = `
+name: Missing
+on:
+  pull_request:
+    paths: [src/**]
+  push:
+    branches: [main]
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    concurrency:
+      group: check-\${{ github.ref }}
+      cancel-in-progress: true
+  publish:
+    runs-on: ubuntu-latest
+    concurrency: my-release
+`;
+    expect(parseWorkflowConcurrency(missingTopLevel)).toEqual({
+      triggers: ["pull_request", "push"],
+      concurrencyGroup: undefined,
+      cancelInProgress: undefined,
+    });
+    expect(workflowConcurrencyOffences("missing.yml", missingTopLevel)).toEqual([
+      "missing.yml: missing top-level concurrency group",
+      "missing.yml: pull_request workflow must cancel-in-progress (got: missing)",
+    ]);
+
+    const prNoCancel = `
+name: PR without cancel
+on: [pull_request, workflow_dispatch]
+concurrency:
+  group: pr-\${{ github.ref }} # keep inline comment stripped
+  cancel-in-progress: false
+jobs:
+  check:
+    runs-on: ubuntu-latest
+`;
+    expect(parseWorkflowConcurrency(prNoCancel)).toEqual({
+      triggers: ["pull_request", "workflow_dispatch"],
+      concurrencyGroup: "pr-${{ github.ref }}",
+      cancelInProgress: "false",
+    });
+    expect(workflowConcurrencyOffences("pr-no-cancel.yml", prNoCancel)).toEqual([
+      "pr-no-cancel.yml: pull_request workflow must cancel-in-progress (got: false)",
+    ]);
   });
 
   it("enables Cosign signature verification on Alpine live install legs", () => {

@@ -17,6 +17,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: jetbrains-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 defaults:
   run:
     working-directory: integrations/jetbrains
@@ -50,7 +54,9 @@ jobs:
     runs-on: ubuntu-latest
     environment: jetbrains
     timeout-minutes: 30
-    concurrency: jetbrains-release
+    concurrency:
+      group: jetbrains-release
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
