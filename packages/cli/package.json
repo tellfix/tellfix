@@ -1,6 +1,6 @@
 {
   "name": "@tellfix/cli",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "The Tellfix CLI: read your projects and the feedback they receive from a terminal, a script or a coding agent.",
   "license": "MIT",
   "repository": {

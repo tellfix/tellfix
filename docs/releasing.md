@@ -8,8 +8,9 @@ CI publishes both packages. There is no npm token: npm trusts the
 
 1. In a pull request, bump `version` in `packages/web/package.json`,
    `packages/cli/package.json`, or both.
-2. Merge it. On main, once `checks`, `test`, `build`, `e2e` (and `frameworks`
-   when it ran) pass, `publish-npm` runs `node scripts/publish-npm.mjs`. Every
+2. Merge it. On main, once `deploy-gate` passes (`checks`, `test`, `build`,
+   `e2e`, and `frameworks` when it ran), `publish-npm` runs
+   `node scripts/publish-npm.mjs`. Every
    push to main asks npm whether a version is new (`npm-pending`), so if the
    bump's own run fails, the next green run on main publishes it; to publish
    sooner, rerun the failed jobs.
@@ -19,7 +20,14 @@ CI publishes both packages. There is no npm token: npm trusts the
    tarball and runs `npm publish` with a provenance attestation. A version
    npm already has is skipped, so reruns and merges that don't bump a version
    publish nothing. A package that fails doesn't stop the other one.
-4. Check: `npm view @tellfix/web version`, `npx @tellfix/cli --version`.
+4. Check `npm view @tellfix/web version license` and
+   `npm view @tellfix/cli version license`. Both should report the intended
+   version and MIT. Run `npx @tellfix/cli --version` to check the installed CLI.
+
+The pack step checks the MIT declaration and compares each archive's
+`LICENSE` with the package's file. It also checks the web SDK's
+`THIRD_PARTY_NOTICES`. When adding bundled code or assets, review their
+licences and update the notices before publishing.
 
 A bump to `packages/cli` also releases the standalone CLI at tellfix.app/cli
 (the `release-cli` job).

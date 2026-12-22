@@ -12,6 +12,7 @@ import type { DestinationInputs, IntercomDestinationConfig } from "@tellfix/shar
 
 import { UnreadableCredentialsError } from "../store/credentials.ts";
 import type { ConnectionRecord, ProjectRecord } from "../store/types.ts";
+import type { ReviewableSettings } from "./review.ts";
 import { openToken, unreadableDestination, type PreparedDestination } from "./tokens.ts";
 
 // The backend's side of Intercom: our public app's settings, a connection's
@@ -32,9 +33,7 @@ import { openToken, unreadableDestination, type PreparedDestination } from "./to
 // when the install is checked, so it never connects).
 
 /** An Intercom app of your own. */
-export interface IntercomSettings {
-  /** While Intercom reviews the app, only this Tellfix team can install it. */
-  reviewTeamId?: string;
+export interface IntercomSettings extends ReviewableSettings {
   clientId: string;
   /** Also what Intercom signs webhook notifications with. */
   clientSecret: string;
@@ -44,10 +43,6 @@ export interface IntercomSettings {
    *  fake, which serves the sign-in page, the API and the conversation pages
    *  from one address. */
   url?: string;
-}
-
-export function canInstallIntercom(settings: IntercomSettings | null, teamId: string): boolean {
-  return settings !== null && (settings.reviewTeamId === undefined || settings.reviewTeamId === teamId);
 }
 
 export function apiUrlOf(settings: IntercomSettings): string {
@@ -60,7 +55,7 @@ export function appUrlOf(settings: IntercomSettings): string {
 
 /** Where Intercom sends the browser back after someone installs the app:
  *  the app's redirect URL has to be this. */
-export function intercomRedirectUri(publicUrl: string): string {
+function intercomRedirectUri(publicUrl: string): string {
   return `${publicUrl}/api/integrations/intercom/callback`;
 }
 
@@ -103,7 +98,7 @@ export function conversationsOptions(
   };
 }
 
-export type PreparedIntercomDestination = PreparedDestination<IntercomDestinationConfig>;
+type PreparedIntercomDestination = PreparedDestination<IntercomDestinationConfig>;
 
 /**
  * What the dashboard picked, by id, as a destination to save: who the token

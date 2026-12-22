@@ -5,12 +5,13 @@ import { app } from "../src/app.ts";
 import { hashToken } from "../src/auth/tokens.ts";
 import { createApp } from "../src/create-app.ts";
 import { fromEnv } from "../src/from-env.ts";
+import { generateProjectKey } from "../src/lib/projectKey.ts";
 import { newShareToken } from "../src/lib/shares.ts";
 import { SHARED_RATE_LIMIT } from "../src/routes/shares.ts";
 import { getStorage } from "../src/storage/index.ts";
 import { getStore } from "../src/store/index.ts";
 import { requireModule } from "../src/store/modules.ts";
-import { authCookie, makeIssue, makeProject, makeUser, REPORT_METADATA, subscribeUser } from "./helpers.ts";
+import { authCookie, makeIssue, makeProject, makeUser, REPORT_METADATA, seedTrial, subscribeUser } from "./helpers.ts";
 
 const DAY = 24 * 60 * 60_000;
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
@@ -454,5 +455,193 @@ describe("guest report share links", () => {
     // Revoking immediately blocks the Markdown endpoint as well.
     await app.request(`/api/issues/${issueId}/share`, { method: "DELETE", headers: { cookie } });
     expect((await app.request(`/api/shared/${share.token}?format=markdown`)).status).toBe(404);
+  });
+
+  it("resolves guest file range requests in one store call and enforces live revocation, expiry, and billing", async () => {
+    const { cookie, issueId, project } = await seedReport();
+    const videoKey = `${project.id}/${issueId}/recording.webm`;
+    const videoBytes = new Uint8Array([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    await getStorage().put(videoKey, videoBytes, "video/webm");
+
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const start = new Date("2026-12-17T12:00:00Z");
+    vi.setSystemTime(start);
+
+    const share = await createShare(cookie, issueId, { expiresInDays: 7 });
+
+    const deps = fromEnv();
+    const baseStore = deps.store;
+    const baseShares = requireModule(baseStore, "shares");
+    const baseBilling = requireModule(baseStore, "billing");
+    const baseTeams = requireModule(baseStore, "teams");
+    const resolveSpy = vi.fn((tokenHash: string) => baseShares.resolveByTokenHash!(tokenHash));
+    const findSpy = vi.fn((tokenHash: string) => baseShares.findByTokenHash(tokenHash));
+    const issueGetSpy = vi.fn((id: string) => baseStore.issues.get(id));
+    const projectGetSpy = vi.fn((id: string) => baseStore.projects.get(id));
+    const ownersSpy = vi.fn((teamIds: readonly string[]) => baseTeams.ownersForTeams(teamIds));
+    const subsSpy = vi.fn((userIds: readonly string[]) => baseBilling.subscriptionsForUsers(userIds));
+    const trialsSpy = vi.fn((emails: readonly string[]) => baseBilling.trialsForEmails(emails));
+
+    const instrumentedStore = new Proxy(baseStore, {
+      get(target, prop, receiver) {
+        if (prop === "issues")
+          return new Proxy(target.issues, { get: (t, p, r) => (p === "get" ? issueGetSpy : Reflect.get(t, p, r)) });
+        if (prop === "projects")
+          return new Proxy(target.projects, { get: (t, p, r) => (p === "get" ? projectGetSpy : Reflect.get(t, p, r)) });
+        if (prop === "teams")
+          return new Proxy(baseTeams, {
+            get: (t, p, r) => (p === "ownersForTeams" ? ownersSpy : Reflect.get(t, p, r)),
+          });
+        if (prop === "billing") {
+          return new Proxy(baseBilling, {
+            get: (t, p, r) => {
+              if (p === "subscriptionsForUsers") return subsSpy;
+              if (p === "trialsForEmails") return trialsSpy;
+              return Reflect.get(t, p, r);
+            },
+          });
+        }
+        if (prop === "shares") {
+          return new Proxy(baseShares, {
+            get: (t, p, r) => {
+              if (p === "findByTokenHash") return findSpy;
+              if (p === "resolveByTokenHash") return resolveSpy;
+              return Reflect.get(t, p, r);
+            },
+          });
+        }
+        return Reflect.get(target, prop, receiver);
+      },
+    });
+    const instrumented = createApp({ ...deps, store: instrumentedStore });
+
+    const firstRange = await instrumented.request(`/api/shared/${share.token}/files/video`, {
+      headers: { range: "bytes=0-3" },
+    });
+    expect(firstRange.status).toBe(206);
+    expect(firstRange.headers.get("content-range")).toBe("bytes 0-3/10");
+    expect(firstRange.headers.get("cache-control")).toBe("no-store");
+    expect(firstRange.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+    expect(firstRange.headers.get("referrer-policy")).toBe("no-referrer");
+    expect(new Uint8Array(await firstRange.arrayBuffer())).toEqual(new Uint8Array([0, 1, 2, 3]));
+
+    const secondRange = await instrumented.request(`/api/shared/${share.token}/files/video`, {
+      headers: { range: "bytes=4-9" },
+    });
+    expect(secondRange.status).toBe(206);
+    expect(new Uint8Array(await secondRange.arrayBuffer())).toEqual(new Uint8Array([4, 5, 6, 7, 8, 9]));
+
+    const invalidRange = await instrumented.request(`/api/shared/${share.token}/files/video`, {
+      headers: { range: "bytes=50-60" },
+    });
+    expect(invalidRange.status).toBe(416);
+
+    const full = await instrumented.request(`/api/shared/${share.token}/files/video`);
+    expect(full.status).toBe(200);
+    expect(new Uint8Array(await full.arrayBuffer())).toEqual(videoBytes);
+
+    // Every request resolved the share, issue, project, and team billing in one call.
+    expect(resolveSpy).toHaveBeenCalledTimes(4);
+    expect(findSpy).not.toHaveBeenCalled();
+    expect(issueGetSpy).not.toHaveBeenCalled();
+    expect(projectGetSpy).not.toHaveBeenCalled();
+    expect(ownersSpy).not.toHaveBeenCalled();
+    expect(subsSpy).not.toHaveBeenCalled();
+    expect(trialsSpy).not.toHaveBeenCalled();
+
+    // Expiry stops range requests immediately.
+    vi.setSystemTime(new Date(start.getTime() + 7 * DAY + 1000));
+    expect(
+      (await instrumented.request(`/api/shared/${share.token}/files/video`, { headers: { range: "bytes=0-3" } }))
+        .status,
+    ).toBe(404);
+    vi.setSystemTime(start);
+
+    // Replacement and revocation stop range requests immediately.
+    const replaced = await createShare(cookie, issueId, { expiresInDays: 7 });
+    expect(
+      (await instrumented.request(`/api/shared/${share.token}/files/video`, { headers: { range: "bytes=0-3" } }))
+        .status,
+    ).toBe(404);
+    expect(
+      (await instrumented.request(`/api/shared/${replaced.token}/files/video`, { headers: { range: "bytes=0-3" } }))
+        .status,
+    ).toBe(206);
+
+    await app.request(`/api/issues/${issueId}/share`, { method: "DELETE", headers: { cookie } });
+    expect(
+      (await instrumented.request(`/api/shared/${replaced.token}/files/video`, { headers: { range: "bytes=0-3" } }))
+        .status,
+    ).toBe(404);
+  });
+
+  it("matches case-insensitive trials and multi-owner billing in consolidated share lookup", async () => {
+    const lapsedOwner = await makeUser(`Lapsed-${crypto.randomUUID()}@Example.COM`, { subscribed: false });
+    const trialOwner = await makeUser(`Trial-${crypto.randomUUID()}@Example.COM`, { subscribed: false });
+    const store = getStore();
+    const team = await store.teams!.create({ name: "Multi Owner", ownerId: lapsedOwner.id });
+    const invite = await store.teams!.createInvite({
+      teamId: team.id,
+      email: trialOwner.email.toLowerCase(),
+      role: "admin",
+      invitedBy: lapsedOwner.id,
+      expiresAt: new Date(Date.now() + DAY),
+    });
+    expect(await store.teams!.acceptInvite(invite.id, trialOwner.id, new Date())).toEqual({
+      status: "accepted",
+      teamId: team.id,
+    });
+    expect(await store.teams!.setRole(team.id, trialOwner.id, "owner", lapsedOwner.id)).toBe("done");
+
+    const project = await store.projects.create({
+      teamId: team.id,
+      name: "Multi Owner Project",
+      key: generateProjectKey(),
+      allowedOrigins: [],
+    });
+    const issue = await makeIssue(project.id);
+    const token = newShareToken();
+    await requireModule(store, "shares").create(
+      {
+        issueId: issue.id,
+        tokenHash: await hashToken(token),
+        includeReporter: false,
+        createdBy: lapsedOwner.id,
+        expiresAt: null,
+      },
+      new Date(),
+    );
+
+    // Neither owner has a plan or trial yet.
+    expect((await app.request(`/api/shared/${token}`)).status).toBe(404);
+
+    // A live trial on the second owner (with mixed-case email) grants access.
+    await seedTrial(trialOwner, { startedAt: new Date(Date.now() - DAY), endsAt: new Date(Date.now() + DAY) });
+    expect((await app.request(`/api/shared/${token}`)).status).toBe(200);
+  });
+
+  it("falls back to sequential lookup when a custom store omits resolveByTokenHash", async () => {
+    const { cookie, issueId } = await seedReport();
+    const share = await createShare(cookie, issueId);
+
+    const deps = fromEnv();
+    const baseShares = requireModule(deps.store, "shares");
+    const legacyShares = {
+      create: baseShares.create.bind(baseShares),
+      getForIssue: baseShares.getForIssue.bind(baseShares),
+      findByTokenHash: baseShares.findByTokenHash.bind(baseShares),
+      updateForIssue: baseShares.updateForIssue.bind(baseShares),
+      revokeForIssue: baseShares.revokeForIssue.bind(baseShares),
+    };
+    const legacyStore = new Proxy(deps.store, {
+      get: (target, prop, receiver) => (prop === "shares" ? legacyShares : Reflect.get(target, prop, receiver)),
+    });
+    const legacyApp = createApp({ ...deps, store: legacyStore });
+
+    expect((await legacyApp.request(`/api/shared/${share.token}`)).status).toBe(200);
+    expect((await legacyApp.request(`/api/shared/${share.token}/files/screenshot`)).status).toBe(200);
+
+    await app.request(`/api/issues/${issueId}/share`, { method: "DELETE", headers: { cookie } });
+    expect((await legacyApp.request(`/api/shared/${share.token}/files/screenshot`)).status).toBe(404);
   });
 });
