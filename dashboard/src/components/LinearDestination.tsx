@@ -14,15 +14,7 @@ import {
   syncsComments,
 } from "../lib/integrations";
 import { useDestinationAction, type DestinationAction } from "../lib/use-destination-action";
-import {
-  Checkbox,
-  DESTINATION_SELECT_CLASS,
-  InlineConfirm,
-  SendTest,
-  SendToggle,
-  StopSending,
-  TestReportLink,
-} from "./DestinationControls";
+import { Checkbox, DESTINATION_SELECT_CLASS, DestinationSettingsFooter, SendToggle } from "./DestinationControls";
 import { OAuthDestinationCard } from "./OAuthDestinationCard";
 import { LinearMark } from "./ProviderMark";
 import { Button } from "./ui/button";
@@ -312,73 +304,54 @@ function TeamSettings({
         </div>
       ) : null}
 
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="space-y-2">
-          <SendToggle enabled={enabled} onChange={setEnabled} disabled={busy} />
-          <Checkbox checked={syncStatus} onChange={setSyncStatus} disabled={busy}>
-            Complete and reopen issues on both sides
-          </Checkbox>
-          <div>
-            <Checkbox checked={syncComments} onChange={setSyncComments} disabled={busy}>
-              Sync comments both ways
+      <DestinationSettingsFooter
+        flush
+        leading={
+          <div className="space-y-2">
+            <SendToggle enabled={enabled} onChange={setEnabled} disabled={busy} />
+            <Checkbox checked={syncStatus} onChange={setSyncStatus} disabled={busy}>
+              Complete and reopen issues on both sides
             </Checkbox>
-            <p className="mt-0.5 pl-6 text-xs text-muted">
-              Public replies sync to Linear and Linear comments appear here; internal comments, edits, and deletions
-              stay on the side where they were made. Existing Linear connections must reconnect to grant comment
-              permission.
-            </p>
+            <div>
+              <Checkbox checked={syncComments} onChange={setSyncComments} disabled={busy}>
+                Sync comments both ways
+              </Checkbox>
+              <p className="mt-0.5 pl-6 text-xs text-muted">
+                Public replies sync to Linear and Linear comments appear here; internal comments, edits, and deletions
+                stay on the side where they were made. Existing Linear connections must reconnect to grant comment
+                permission.
+              </p>
+            </div>
           </div>
-        </div>
-        <div className="flex items-center gap-2">
-          {destination && (
-            <>
-              <StopSending disabled={busy} onStop={onRequestStop} />
-              <SendTest
-                disabled={busy}
-                pending={pending === "test"}
-                onTest={() =>
-                  void run("test", async () => {
-                    const issue = await api.testDestination(projectId, "linear");
-                    setSent({ url: issue.url, draft: draftKey });
-                  })
-                }
-              />
-            </>
-          )}
-          <Button type="submit" variant="outline" size="sm" disabled={busy || !team}>
-            {pending === "save"
-              ? "Saving…"
-              : destination
-                ? "Save"
-                : team
-                  ? `File reports in ${team.name}`
-                  : "Choose a team"}
-          </Button>
-        </div>
-      </div>
-      {confirmingStop && destination && (
-        <InlineConfirm
-          message={stopSendingConfirmationText({ projectName, teamName, provider: "linear" })}
-          confirmLabel="Stop sending"
-          busyLabel="Stopping…"
-          busy={pending === "stop"}
-          onConfirm={() =>
-            void run("stop", async () => {
-              await api.deleteDestination(projectId, "linear");
-              onCancelStop();
-              onChanged();
-            })
-          }
-          onCancel={onCancelStop}
-        />
-      )}
-      {error && <p className="text-xs text-error">{error}</p>}
-      <TestReportLink
+        }
+        saved={Boolean(destination)}
+        ready={Boolean(team)}
+        busy={busy}
+        pending={pending}
+        createLabel={team ? `File reports in ${team.name}` : "Choose a team"}
+        onTest={() =>
+          void run("test", async () => {
+            const issue = await api.testDestination(projectId, "linear");
+            setSent({ url: issue.url, draft: draftKey });
+          })
+        }
+        confirmingStop={confirmingStop}
+        stopMessage={stopSendingConfirmationText({ projectName, teamName, provider: "linear" })}
+        onRequestStop={onRequestStop}
+        onConfirmStop={() =>
+          void run("stop", async () => {
+            await api.deleteDestination(projectId, "linear");
+            onCancelStop();
+            onChanged();
+          })
+        }
+        onCancelStop={onCancelStop}
+        error={error}
         sent={sent}
         draftKey={draftKey}
-        prefix="Test report filed:"
-        linkText="see it in Linear"
-        suffix=". It's safe to delete."
+        testLinkPrefix="Test report filed:"
+        testLinkText="see it in Linear"
+        testLinkSuffix=". It's safe to delete."
       />
     </form>
   );
