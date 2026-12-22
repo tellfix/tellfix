@@ -3,13 +3,17 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Issue, IssueComment, TeamMember } from "@tellfix/shared";
 
+import { api } from "../lib/api";
+import { ConfirmProvider } from "./ConfirmProvider";
 import { IssueDiscussionPanel } from "./IssueDiscussionPanel";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const roots: Root[] = [];
 afterEach(() => {
-  act(() => roots.splice(0).forEach((r) => r.unmount()));
+  act(() => {
+    for (const r of roots.splice(0)) r.unmount();
+  });
   document.body.innerHTML = "";
   vi.restoreAllMocks();
 });
@@ -79,27 +83,122 @@ const COMMENTS: IssueComment[] = [
   },
 ];
 
+const TWO_REPLY_COMMENTS: IssueComment[] = [
+  ...COMMENTS,
+  {
+    id: "c_reply_2",
+    issueId: "iss_1",
+    parentCommentId: "c_root",
+    authorId: "u_alice",
+    author: { id: "u_alice", name: "Alice Chen", email: "alice@acme.test" },
+    visibility: "internal",
+    body: "Second reply",
+    mentionedUserIds: [],
+    createdAt: "2026-07-01T11:10:00.000Z",
+    updatedAt: "2026-07-01T11:10:00.000Z",
+  },
+];
+
 function mount(over: Partial<React.ComponentProps<typeof IssueDiscussionPanel>> = {}) {
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
   roots.push(root);
   act(() => {
     root.render(
-      <IssueDiscussionPanel
-        issue={ISSUE}
-        comments={COMMENTS}
-        events={[]}
-        members={MEMBERS}
-        currentUserId="u_alice"
-        teamAdmin
-        collaborationOn
-        onCommentsChange={vi.fn()}
-        {...over}
-      />,
+      <ConfirmProvider>
+        <IssueDiscussionPanel
+          issue={ISSUE}
+          comments={COMMENTS}
+          events={[]}
+          members={MEMBERS}
+          currentUserId="u_alice"
+          teamAdmin
+          collaborationOn
+          onCommentsChange={vi.fn()}
+          {...over}
+        />
+      </ConfirmProvider>,
     );
   });
   return host;
 }
+
+describe("IssueDiscussionPanel confirmations", () => {
+  it("confirms before deleting a root thread and includes the reply count", async () => {
+    const deleteSpy = vi.spyOn(api, "deleteIssueComment").mockResolvedValue({ ok: true });
+    const onCommentsChange = vi.fn();
+    const host = mount({ comments: TWO_REPLY_COMMENTS, onCommentsChange });
+
+    const deleteThreadBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Delete thread"]')!;
+    act(() => deleteThreadBtn.click());
+
+    const dialog = host.querySelector<HTMLElement>('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog?.textContent).toContain("Delete this thread?");
+    expect(dialog?.textContent).toContain("2 replies");
+    expect(deleteSpy).not.toHaveBeenCalled();
+
+    // Cancelling keeps the thread
+    const cancelBtn = Array.from(dialog!.querySelectorAll<HTMLButtonElement>("button")).find(
+      (b) => b.textContent === "Cancel",
+    )!;
+    act(() => cancelBtn.click());
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+    expect(deleteSpy).not.toHaveBeenCalled();
+
+    // Confirming deletes the root comment and its replies
+    act(() => deleteThreadBtn.click());
+    const confirmBtn = Array.from(host.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find(
+      (b) => b.textContent === "Delete thread",
+    )!;
+    await act(async () => {
+      confirmBtn.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(deleteSpy).toHaveBeenCalledWith("iss_1", "c_root");
+    expect(onCommentsChange).toHaveBeenCalledWith([]);
+  });
+
+  it("clears an earlier error once a delete works", async () => {
+    vi.spyOn(api, "deleteIssueComment").mockResolvedValue({ ok: true });
+    vi.spyOn(api, "resolveIssueComment").mockRejectedValue(new Error("Couldn't resolve"));
+    const host = mount({ comments: TWO_REPLY_COMMENTS });
+    const resolve = host.querySelector<HTMLButtonElement>('button[aria-label="Resolve thread"]')!;
+    await act(async () => resolve.click());
+    expect(host.textContent).toContain("Couldn't resolve");
+    act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Delete thread"]')!.click());
+    const confirmBtn = [...host.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(
+      (b) => b.textContent === "Delete thread",
+    )!;
+    await act(async () => confirmBtn.click());
+    expect(host.textContent).not.toContain("Couldn't resolve");
+  });
+
+  it("confirms before deleting a reply", async () => {
+    const deleteSpy = vi.spyOn(api, "deleteIssueComment").mockResolvedValue({ ok: true });
+    const onCommentsChange = vi.fn();
+    const host = mount({ comments: TWO_REPLY_COMMENTS, onCommentsChange });
+
+    const deleteReplyBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Delete reply"]')!;
+    act(() => deleteReplyBtn.click());
+
+    const dialog = host.querySelector<HTMLElement>('[role="dialog"]');
+    expect(dialog?.textContent).toContain("Delete this reply?");
+    expect(deleteSpy).not.toHaveBeenCalled();
+
+    const confirmBtn = Array.from(dialog!.querySelectorAll<HTMLButtonElement>("button")).find(
+      (b) => b.textContent === "Delete reply",
+    )!;
+    await act(async () => {
+      confirmBtn.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(deleteSpy).toHaveBeenCalledWith("iss_1", "c_reply");
+    expect(onCommentsChange).toHaveBeenCalledWith([TWO_REPLY_COMMENTS[0], TWO_REPLY_COMMENTS[2]]);
+  });
+});
 
 function setTextareaValue(el: HTMLTextAreaElement, value: string) {
   const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
@@ -110,6 +209,56 @@ function setTextareaValue(el: HTMLTextAreaElement, value: string) {
 }
 
 describe("IssueDiscussionPanel accessibility", () => {
+  it("renders comment and reply Edit/Delete buttons with 24x24px minimum targets and gap-1 spacing", () => {
+    const host = mount();
+
+    const resolveBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Resolve thread"]');
+    const editCommentBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Edit comment"]');
+    const deleteThreadBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Delete thread"]');
+    const editReplyBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Edit reply"]');
+    const deleteReplyBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Delete reply"]');
+
+    expect(resolveBtn).not.toBeNull();
+    expect(resolveBtn?.className).toContain("min-h-6");
+
+    for (const btn of [editCommentBtn, deleteThreadBtn, editReplyBtn, deleteReplyBtn]) {
+      expect(btn).not.toBeNull();
+      expect(btn?.getAttribute("data-slot")).toBe("button");
+      expect(btn?.className).toContain("min-h-[24px]");
+      expect(btn?.className).toContain("min-w-[24px]");
+      expect(btn?.className).toContain("size-6");
+      expect(btn?.className).toContain("focus-ring");
+    }
+
+    expect(editCommentBtn?.parentElement?.className).toContain("gap-1");
+    expect(editReplyBtn?.parentElement?.className).toContain("gap-1");
+    expect(editReplyBtn?.parentElement?.className).not.toContain("gap-0.5");
+  });
+
+  it("preserves edit and delete actions on comments and replies", async () => {
+    const deleteSpy = vi.spyOn(api, "deleteIssueComment").mockResolvedValue({ ok: true });
+    const onCommentsChange = vi.fn();
+    const host = mount({ onCommentsChange });
+
+    const editReplyBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Edit reply"]');
+    act(() => editReplyBtn?.click());
+    const editArea = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Edit reply"]');
+    expect(editArea?.value).toBe("Reply text");
+
+    const deleteReplyBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Delete reply"]');
+    await act(async () => {
+      deleteReplyBtn?.click();
+      await Promise.resolve();
+    });
+
+    const confirmBtn = [...host.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(
+      (b) => b.textContent === "Delete reply",
+    )!;
+    await act(async () => confirmBtn.click());
+    expect(deleteSpy).toHaveBeenCalledWith("iss_1", "c_reply");
+    expect(onCommentsChange).toHaveBeenCalledWith([COMMENTS[0]]);
+  });
+
   it("renders Discussion/Activity tabs with ARIA linkage, roving tabIndex, Arrow-key nav, and open count outside tablist", async () => {
     const host = mount();
 
