@@ -283,7 +283,7 @@ const POSTGRES_ONLY: Record<string, string> = {
 const CONVEX_ONLY: Record<string, string[]> = {
   // ownerId: rows from before Teams, which migrations:teams moves over.
   // The counts: Convex keeps them up to date rather than counting issues.
-  projects: ["ownerId", "issueCount", "featureRequestCount"],
+  projects: ["ownerId", "issueCount", "featureRequestCount", "issueIndex"],
   connections: ["ownerId"],
   // The issue's project, for an index of a project's open threads (the
   // unresolved filter in convex/issues.ts); Postgres joins issues instead.
@@ -297,8 +297,8 @@ const CONVEX_GROUPED: Record<string, Record<string, string[]>> = {
   destinations: { autoPaused: ["autoPausedAt", "autoPausedFailures", "autoPausedError"] },
 };
 
-/** Convex tables with no Postgres table: Convex file storage's key map. */
-const CONVEX_ONLY_TABLES = ["files"];
+/** Convex tables with no Postgres table: file storage's key map and the substring index. */
+const CONVEX_ONLY_TABLES = ["files", "issueSearch"];
 
 const convexTables = (schema as unknown as { tables: Record<string, { validator: GenericValidator }> }).tables;
 
