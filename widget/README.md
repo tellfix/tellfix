@@ -320,7 +320,8 @@ document.addEventListener("keydown", (e) => {
 }, true);
 ```
 
-`TELLFIX_HOST_ID` is the element's id, if you'd rather match on that. With the
+To match on the element instead, use `[data-tellfix-host]`. It covers the browser
+extension's widget too, which has another id than ours (`TELLFIX_HOST_ID`). With the
 script tag, the same check is `window.Tellfix.isTellfixEvent(e)`.
 
 ## Without React, from a bundler

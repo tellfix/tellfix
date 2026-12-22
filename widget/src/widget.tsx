@@ -12,7 +12,7 @@ import { loadCorner, saveCorner } from "./lib/launcher-corner.ts";
 import { launcherCss } from "./lib/launcher-css.ts";
 import { preloadable } from "./lib/preload.ts";
 import type { Position } from "./lib/position.ts";
-import { TELLFIX_HOST_ID } from "./lib/shadow-host.ts";
+import { OPEN_ATTRIBUTE, TELLFIX_HOST_ID } from "./lib/shadow-host.ts";
 import { SHORTCUTS_OFF, ShortcutModeContext } from "./lib/shortcut-mode.ts";
 import { useShadowHost } from "./lib/use-shadow-host.ts";
 import { returnFocus } from "./lib/vanilla-status.ts";
@@ -136,6 +136,11 @@ export function TellfixWidget({
   // promised the widget's stylesheet (its reset and utility classes), which
   // only the UI brings, so with one the UI loads straight away as before.
   const { isOpen, open, close } = useTellfixWidget();
+  useEffect(() => {
+    if (!host) return;
+    host.element.toggleAttribute(OPEN_ATTRIBUTE, isOpen);
+    return () => host.element.removeAttribute(OPEN_ATTRIBUTE);
+  }, [host, isOpen]);
   const ownLauncher = launcher && !!components?.Launcher;
   const [wanted, setWanted] = useState(false);
   const [dismissed, setDismissed] = useState(false);
