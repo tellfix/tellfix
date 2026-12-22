@@ -2,12 +2,22 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { app } from "../src/app.ts";
 import { deliverIssue } from "../src/integrations/dispatch.ts";
-import { pushStatusBatch } from "../src/integrations/syncs.ts";
+import { pushStatusBatch, pushStatusEverywhere } from "../src/integrations/syncs.ts";
 import { getStore } from "../src/store/index.ts";
 import type { IssueRecord } from "../src/store/types.ts";
 import { fakeGithub } from "./github-fake.ts";
 import { testDeps } from "./harness.ts";
-import { authCookie, makeConnection, makeDestination, makeIssue, makeProject, makeUser } from "./helpers.ts";
+import {
+  authCookie,
+  makeConnection,
+  makeDestination,
+  makeIssue,
+  makeLinearConnection,
+  makeLinearDestination,
+  makeProject,
+  makeUser,
+} from "./helpers.ts";
+import { fakeLinear } from "./linear-fake.ts";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -296,5 +306,179 @@ describe("bulk status sync worker pool and batch reads", () => {
       { state: "closed", state_reason: "completed" },
     ]);
     expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining("could not sync issue"));
+  });
+});
+
+function singleTriage(cookie: string, id: string, patch: Record<string, unknown>) {
+  return app.request(`/api/issues/${id}`, {
+    method: "PATCH",
+    headers: { cookie, "content-type": "application/json" },
+    body: JSON.stringify(patch),
+  });
+}
+
+async function setupMultiProviderIssue() {
+  const github = fakeGithub({
+    createIssue: () => {
+      const number = ++lastNumber;
+      return { status: 201, body: { number, html_url: `https://github.com/acme/web/issues/${number}` } };
+    },
+  });
+  const linear = fakeLinear();
+
+  const me = await makeUser();
+  const project = await makeProject(me.id);
+  const ghConn = await makeConnection(me.id, "4242");
+  await makeDestination(project.id, ghConn.id, {
+    config: { owner: "acme", repo: "web", labels: [] },
+  });
+  const linearConn = await makeLinearConnection(me.id);
+  await makeLinearDestination(project.id, linearConn.id);
+
+  const issue = await makeIssue(project.id, { screenshotKey: null });
+  const deliveries = await deliverIssue(testDeps, issue.id);
+  expect(deliveries).toHaveLength(2);
+  expect(deliveries.every((d) => d.status === "sent")).toBe(true);
+
+  return { me, project, issue, github, linear, cookie: await authCookie(me.id) };
+}
+
+describe("single-issue pushStatusEverywhere deduplication", () => {
+  it("reads deliveries once and targets once when multiple providers are configured", async () => {
+    const { project, issue, github, linear } = await setupMultiProviderIssue();
+    const [updated] = await getStore().triage.apply([issue.id], { status: "resolved" }, null);
+    if (!updated) throw new Error("Missing updated issue");
+
+    const integrations = getStore().integrations;
+    const listDeliveriesSpy = vi.spyOn(integrations, "listDeliveries");
+    const listDeliveriesForIssuesSpy = vi.spyOn(integrations, "listDeliveriesForIssues");
+    const deliveryTargetsSpy = vi.spyOn(integrations, "deliveryTargets");
+
+    await pushStatusEverywhere(testDeps, "new", updated);
+
+    expect(listDeliveriesSpy).toHaveBeenCalledTimes(1);
+    expect(listDeliveriesSpy).toHaveBeenCalledWith(issue.id);
+    expect(listDeliveriesForIssuesSpy).not.toHaveBeenCalled();
+    expect(deliveryTargetsSpy).toHaveBeenCalledTimes(1);
+    expect(deliveryTargetsSpy).toHaveBeenCalledWith(project.id, { includePaused: true });
+    expect(github.stateCalls()).toHaveLength(1);
+    expect(github.stateCalls()[0]?.body).toEqual({ state: "closed", state_reason: "completed" });
+    expect(linear.moves()).toEqual(["st-done"]);
+  });
+
+  it("shares the route's single delivery lookup in PATCH /api/issues/:id", async () => {
+    const { project, issue, github, linear, cookie } = await setupMultiProviderIssue();
+
+    const integrations = getStore().integrations;
+    const listDeliveriesSpy = vi.spyOn(integrations, "listDeliveries");
+    const listDeliveriesForIssuesSpy = vi.spyOn(integrations, "listDeliveriesForIssues");
+    const deliveryTargetsSpy = vi.spyOn(integrations, "deliveryTargets");
+
+    const res = await singleTriage(cookie, issue.id, { status: "resolved" });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { deliveries?: unknown[] };
+    expect(body.deliveries).toHaveLength(2);
+
+    await vi.waitFor(() => {
+      expect(github.stateCalls()).toHaveLength(1);
+      expect(linear.moves()).toEqual(["st-done"]);
+    });
+
+    expect(listDeliveriesSpy).not.toHaveBeenCalled();
+    expect(listDeliveriesForIssuesSpy).toHaveBeenCalledTimes(1);
+    expect(listDeliveriesForIssuesSpy).toHaveBeenCalledWith([issue.id]);
+    const statusSyncTargetCalls = deliveryTargetsSpy.mock.calls.filter(([, opts]) => opts.includePaused === true);
+    expect(statusSyncTargetCalls).toHaveLength(1);
+    expect(statusSyncTargetCalls[0]?.[0]).toBe(project.id);
+  });
+
+  it("skips deliveryTargets when an issue has no sent deliveries or only excluded-provider deliveries", async () => {
+    const { me, project, github } = await setupProjectWithFiledIssues(1);
+    const unsentIssue = await makeIssue(project.id, { screenshotKey: null });
+    const [resolvedUnsent] = await getStore().triage.apply([unsentIssue.id], { status: "resolved" }, null);
+    if (!resolvedUnsent) throw new Error("Missing updated unsent issue");
+
+    const integrations = getStore().integrations;
+    const listDeliveriesSpy = vi.spyOn(integrations, "listDeliveries");
+    const deliveryTargetsSpy = vi.spyOn(integrations, "deliveryTargets");
+
+    // 1. Issue with no sent deliveries -> 1 delivery read, 0 target reads
+    await pushStatusEverywhere(testDeps, "new", resolvedUnsent);
+    expect(listDeliveriesSpy).toHaveBeenCalledTimes(1);
+    expect(deliveryTargetsSpy).not.toHaveBeenCalled();
+    expect(github.stateCalls()).toEqual([]);
+
+    // 2. Issue with sent delivery only for excluded provider -> 1 delivery read, 0 target reads
+    const onlyGithub = await makeIssue(project.id, { screenshotKey: null });
+    await deliverIssue(testDeps, onlyGithub.id);
+    const [resolvedGithub] = await getStore().triage.apply([onlyGithub.id], { status: "resolved" }, null);
+    if (!resolvedGithub) throw new Error("Missing updated github issue");
+
+    listDeliveriesSpy.mockClear();
+    deliveryTargetsSpy.mockClear();
+
+    await pushStatusEverywhere(testDeps, "new", resolvedGithub, "github");
+    expect(listDeliveriesSpy).toHaveBeenCalledTimes(1);
+    expect(deliveryTargetsSpy).not.toHaveBeenCalled();
+    expect(github.stateCalls()).toEqual([]);
+
+    listDeliveriesSpy.mockClear();
+    deliveryTargetsSpy.mockClear();
+
+    // 3. Status does not cross done boundary -> 0 delivery reads, 0 target reads
+    const openProject = await makeProject(me.id);
+    const openIssue = await makeIssue(openProject.id, { screenshotKey: null });
+    await pushStatusEverywhere(testDeps, "new", { ...openIssue, status: "in_progress" });
+    expect(listDeliveriesSpy).not.toHaveBeenCalled();
+    expect(deliveryTargetsSpy).not.toHaveBeenCalled();
+  });
+
+  it("handles undefined or rejected deliveriesByIssue without throwing and keeps same-provider deliveries sequential", async () => {
+    const { issues, github, peakInFlight } = await setupProjectWithFiledIssues(1, { setDelayMs: 20 });
+    const [issue] = issues;
+    if (!issue) throw new Error("Missing issue");
+    const [resolved] = await getStore().triage.apply([issue.id], { status: "resolved" }, null);
+    if (!resolved) throw new Error("Missing updated issue");
+
+    const integrations = getStore().integrations;
+    const [firstDelivery] = await integrations.listDeliveries(resolved.id);
+    if (!firstDelivery) throw new Error("Missing delivery");
+    const secondDelivery = {
+      ...firstDelivery,
+      id: `${firstDelivery.id}-2`,
+      externalId: "999",
+      externalUrl: "https://github.com/acme/web/issues/999",
+    };
+
+    const listDeliveriesSpy = vi.spyOn(integrations, "listDeliveries");
+    const deliveryTargetsSpy = vi.spyOn(integrations, "deliveryTargets");
+
+    // Undefined deliveriesByIssue returns cleanly without calling listDeliveries or deliveryTargets
+    await pushStatusEverywhere(testDeps, "new", resolved, undefined, {
+      deliveriesByIssue: Promise.resolve(undefined),
+    });
+    expect(listDeliveriesSpy).not.toHaveBeenCalled();
+    expect(deliveryTargetsSpy).not.toHaveBeenCalled();
+
+    // Rejected deliveriesByIssue is caught and logged without throwing
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const boom = new Error("deliveries lookup failed");
+    await expect(
+      pushStatusEverywhere(testDeps, "new", resolved, undefined, {
+        deliveriesByIssue: Promise.reject(boom),
+      }),
+    ).resolves.toBeUndefined();
+    expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining(resolved.id), boom);
+    expect(deliveryTargetsSpy).not.toHaveBeenCalled();
+    errorSpy.mockRestore();
+
+    // Two deliveries for the same provider run sequentially (peakInFlight === 1) with 0 listDeliveries + 1 target query
+    await pushStatusEverywhere(testDeps, "new", resolved, undefined, {
+      deliveriesByIssue: Promise.resolve(new Map([[resolved.id, [firstDelivery, secondDelivery]]])),
+    });
+    expect(listDeliveriesSpy).not.toHaveBeenCalled();
+    expect(deliveryTargetsSpy).toHaveBeenCalledTimes(1);
+    expect(github.stateCalls()).toHaveLength(2);
+    expect(peakInFlight()).toBe(1);
   });
 });
