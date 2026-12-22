@@ -54,6 +54,16 @@ export function createPopupController({
           () => send({ type: "sign-in" }),
           () => "Sign-in started",
         ),
+      reopenLogin: () => {
+        const url = current.login?.verificationUrl;
+        if (!url) return;
+        void run(
+          "reopen-login",
+          () => openTab(url),
+          () => "Approval tab opened",
+          { reload: false },
+        );
+      },
       cancelSignIn: () =>
         void run(
           "cancel-sign-in",

@@ -315,7 +315,64 @@ describe("the project for a site", () => {
     const status = (await t.popup({ type: "status", tabId: 1 })) as Status;
     expect(status.account).toEqual({ email: "ana@acme.test", name: "Ana" });
     expect(status.projectId).toBe("p-shop");
+    expect(status.projectsLoaded).toBe(true);
     expect(status.loginError).toBeNull();
+    expect(status.projectsError).toBeNull();
+  });
+
+  it("reports projectsLoaded: false and projectsError when api.projects() fails after api.account() succeeds, and retries on reopen", async () => {
+    const t = setup({
+      signedIn: false,
+      tabs: [tab(1, "https://shop.acme.test/")],
+      polls: [{ ok: true, token: "tfx_new" }],
+    });
+    t.api.projects.mockRejectedValueOnce(new Error("Could not reach Tellfix."));
+    await t.popup({ type: "sign-in" });
+    await settle();
+    expect(t.local.data.get("account")).toEqual({ email: "ana@acme.test", name: "Ana" });
+    expect(t.local.data.has("projects")).toBe(false);
+    expect(t.session.data.get("projectsError")).toBe("Could not reach Tellfix.");
+    expect(t.session.data.has("loginError")).toBe(false);
+
+    // Reopening while the API still fails retries and reports projectsLoaded: false with projectsError
+    t.api.projects.mockRejectedValueOnce(new Error("Could not reach Tellfix."));
+    const failed = (await t.popup({ type: "status", tabId: 1 })) as Status;
+    expect(failed.account).toEqual({ email: "ana@acme.test", name: "Ana" });
+    expect(failed.projects).toEqual([]);
+    expect(failed.projectsLoaded).toBe(false);
+    expect(failed.projectsError).toBe("Could not reach Tellfix.");
+    expect(failed.loginError).toBeNull();
+
+    // Reopening once the API recovers loads projects and clears projectsError
+    const recovered = (await t.popup({ type: "status", tabId: 1 })) as Status;
+    expect(recovered.projects).toEqual([SHOP, STAGING]);
+    expect(recovered.projectsLoaded).toBe(true);
+    expect(recovered.projectsError).toBeNull();
+    expect(recovered.projectId).toBe("p-shop");
+  });
+
+  it("distinguishes a verified empty project list from a failed load and clears projectsError on sign-out", async () => {
+    const t = setup({
+      signedIn: false,
+      tabs: [tab(1, "https://a.test/")],
+      polls: [{ ok: true, token: "tfx_new" }],
+    });
+    t.api.projects.mockRejectedValueOnce(new Error("Temporary outage"));
+    await t.popup({ type: "sign-in" });
+    await settle();
+    expect(t.session.data.get("projectsError")).toBe("Temporary outage");
+
+    // Reopening when the API returns [] sets projectsLoaded: true and clears projectsError
+    t.api.projects.mockResolvedValueOnce([]);
+    const empty = (await t.popup({ type: "status", tabId: 1 })) as Status;
+    expect(empty.projects).toEqual([]);
+    expect(empty.projectsLoaded).toBe(true);
+    expect(empty.projectsError).toBeNull();
+
+    // Signing out clears any stored projectsError
+    await t.session.set({ projectsError: "Stale error" });
+    await t.popup({ type: "sign-out" });
+    expect(t.session.data.has("projectsError")).toBe(false);
   });
 
   it("signs out here when Tellfix no longer takes the token", async () => {

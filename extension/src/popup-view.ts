@@ -8,6 +8,7 @@ import type { OpenTarget, Status } from "./messages.ts";
 
 export type PendingAction =
   | "sign-in"
+  | "reopen-login"
   | "cancel-sign-in"
   | "sign-out"
   | "refresh-projects"
@@ -17,6 +18,7 @@ export type PendingAction =
 
 export interface PopupActions {
   signIn(): void;
+  reopenLogin?(): void;
   cancelSignIn(): void;
   signOut(): void;
   refreshProjects(): void;
@@ -36,7 +38,7 @@ export interface PopupViewState {
   errorSeq?: number;
 }
 
-type ViewMode = "pending-login" | "signed-out" | "no-projects" | "ready";
+type ViewMode = "pending-login" | "signed-out" | "projects-error" | "no-projects" | "ready";
 type Child = Node | string | null | false | undefined;
 
 interface RadioRefs {
@@ -47,6 +49,7 @@ interface RadioRefs {
 interface PendingLoginRefs {
   mode: "pending-login";
   code: HTMLParagraphElement;
+  reopenBtn: HTMLButtonElement;
   cancelBtn: HTMLButtonElement;
 }
 
@@ -55,6 +58,13 @@ interface SignedOutRefs {
   notice: HTMLParagraphElement;
   openSiteBtn: HTMLButtonElement;
   signInBtn: HTMLButtonElement;
+}
+
+interface ProjectsErrorRefs {
+  mode: "projects-error";
+  retryBtn: HTMLButtonElement;
+  openSiteBtn: HTMLButtonElement;
+  signOutBtn: HTMLButtonElement;
 }
 
 interface NoProjectsRefs {
@@ -79,7 +89,7 @@ interface ReadyRefs {
   signOutBtn: HTMLButtonElement;
 }
 
-type ModeRefs = PendingLoginRefs | SignedOutRefs | NoProjectsRefs | ReadyRefs;
+type ModeRefs = PendingLoginRefs | SignedOutRefs | ProjectsErrorRefs | NoProjectsRefs | ReadyRefs;
 
 interface PopupInstance {
   root: HTMLElement;
@@ -138,6 +148,8 @@ function pendingStatusText(pending: PendingAction | null | undefined): string | 
   switch (pending) {
     case "sign-in":
       return "Opening sign-in...";
+    case "reopen-login":
+      return "Opening approval tab...";
     case "cancel-sign-in":
       return "Cancelling...";
     case "sign-out":
@@ -165,6 +177,7 @@ function defaultDestination(status: Status): OpenTarget {
 function viewModeFor(status: Status): ViewMode {
   if (!status.account && status.login) return "pending-login";
   if (!status.account) return "signed-out";
+  if (!status.projectsLoaded) return "projects-error";
   if (status.projects.length === 0) return "no-projects";
   return "ready";
 }
@@ -318,11 +331,12 @@ function mountPendingLogin(inst: PopupInstance): PendingLoginRefs {
   );
   const code = el(doc, "p", { className: "code" });
   const muted = el(doc, "p", { className: "muted" }, "Never approve a code you didn't ask for.");
+  const reopenBtn = button(doc, "Reopen approval tab", "link", () => inst.actions.reopenLogin?.());
   const cancelBtn = button(doc, "Cancel", "link", () => inst.actions.cancelSignIn());
 
   inst.view.replaceChildren(notice, code, muted);
-  inst.footerActions.replaceChildren(cancelBtn);
-  return { mode: "pending-login", code, cancelBtn };
+  inst.footerActions.replaceChildren(reopenBtn, cancelBtn);
+  return { mode: "pending-login", code, reopenBtn, cancelBtn };
 }
 
 function mountSignedOut(inst: PopupInstance): SignedOutRefs {
@@ -334,6 +348,23 @@ function mountSignedOut(inst: PopupInstance): SignedOutRefs {
   inst.view.replaceChildren(notice, signInBtn);
   inst.footerActions.replaceChildren();
   return { mode: "signed-out", notice, openSiteBtn, signInBtn };
+}
+
+function mountProjectsError(inst: PopupInstance): ProjectsErrorRefs {
+  const doc = inst.root.ownerDocument;
+  const notice = el(
+    doc,
+    "p",
+    { className: "notice" },
+    "We couldn't load your Tellfix projects. Retry to reconnect your account.",
+  );
+  const retryBtn = button(doc, "Retry", "primary", () => inst.actions.refreshProjects());
+  const openSiteBtn = button(doc, "Open this site's widget", "secondary", () => inst.actions.open("page"));
+  const signOutBtn = button(doc, "Sign out", "link", () => inst.actions.signOut());
+
+  inst.view.replaceChildren(notice, retryBtn);
+  inst.footerActions.replaceChildren(signOutBtn);
+  return { mode: "projects-error", retryBtn, openSiteBtn, signOutBtn };
 }
 
 function mountNoProjects(inst: PopupInstance): NoProjectsRefs {
@@ -513,6 +544,9 @@ export function drawPopup(
       case "signed-out":
         inst.refs = mountSignedOut(inst);
         break;
+      case "projects-error":
+        inst.refs = mountProjectsError(inst);
+        break;
       case "no-projects":
         inst.refs = mountNoProjects(inst);
         break;
@@ -525,6 +559,8 @@ export function drawPopup(
   const refs = inst.refs;
   if (refs.mode === "pending-login") {
     setText(refs.code, status.login?.userCode ?? "");
+    setText(refs.reopenBtn, pending === "reopen-login" ? "Opening..." : "Reopen approval tab");
+    refs.reopenBtn.disabled = busy || !status.login?.verificationUrl;
     setText(refs.cancelBtn, pending === "cancel-sign-in" ? "Cancelling..." : "Cancel");
     refs.cancelBtn.disabled = busy;
   } else if (refs.mode === "signed-out") {
@@ -547,6 +583,18 @@ export function drawPopup(
     }
     setText(refs.signInBtn, pending === "sign-in" ? "Signing in..." : "Sign in to Tellfix");
     refs.signInBtn.disabled = busy;
+  } else if (refs.mode === "projects-error") {
+    setText(refs.retryBtn, pending === "refresh-projects" ? "Retrying..." : "Retry");
+    refs.retryBtn.disabled = busy;
+    if (canUsePageWidget) {
+      if (!refs.openSiteBtn.isConnected) inst.view.append(refs.openSiteBtn);
+      setText(refs.openSiteBtn, pending === "open" ? "Opening..." : "Open this site's widget");
+      refs.openSiteBtn.disabled = busy;
+    } else if (refs.openSiteBtn.isConnected) {
+      refs.openSiteBtn.remove();
+    }
+    setText(refs.signOutBtn, pending === "sign-out" ? "Signing out..." : "Sign out");
+    refs.signOutBtn.disabled = busy;
   } else if (refs.mode === "no-projects") {
     setText(refs.dashboardBtn, pending === "open-dashboard" ? "Opening dashboard..." : "Open Tellfix dashboard");
     refs.dashboardBtn.disabled = busy;
@@ -606,8 +654,12 @@ export function drawPopup(
     refs.signOutBtn.disabled = busy;
   }
 
-  // Persistent alert region for loginError and action errors
-  const alertText = [status.loginError, error].filter(Boolean).join(" ");
+  // Persistent alert region for loginError, projectsError, and action errors
+  const alertMessages: string[] = [];
+  for (const msg of [status.loginError, status.projectsError, error]) {
+    if (msg && !alertMessages.includes(msg)) alertMessages.push(msg);
+  }
+  const alertText = alertMessages.join(" ");
   const isNewErrorSeq = view.errorSeq !== undefined && view.errorSeq !== inst.lastErrorSeq;
   inst.lastErrorSeq = view.errorSeq;
   setAlert(inst, alertText, isNewErrorSeq);

@@ -20,6 +20,8 @@ const baseStatus: Status = {
     { id: "p1", name: "Acme Staging", key: "pk_1", allowedOrigins: [] },
     { id: "p2", name: "Acme Production", key: "pk_2", allowedOrigins: [] },
   ],
+  projectsLoaded: true,
+  projectsError: null,
   projectId: "p1",
   page: { ok: true, origin: "https://acme.test" },
   hasPageWidget: true,
@@ -366,6 +368,89 @@ describe("popup controller", () => {
     await controller.refresh();
     expect(root.querySelector('[role="alert"]')?.textContent).toBe("");
     expect(root.textContent).toContain("ana@acme.test");
+    controller.dispose();
+  });
+
+  it("deduplicates persistent projectsError on Retry and transitions to ready once retry succeeds", async () => {
+    const root = document.createElement("main");
+    let failing = true;
+    const failedStatus: Status = {
+      ...baseStatus,
+      projects: [],
+      projectsLoaded: false,
+      projectsError: "Could not reach Tellfix.",
+      projectId: null,
+      hasPageWidget: false,
+    };
+    const send = vi.fn(async (message: PopupMessage) => {
+      if (message.type === "status") return failing ? failedStatus : baseStatus;
+      if (message.type === "refresh-projects") {
+        if (failing) throw new Error("Could not reach Tellfix.");
+        return baseStatus.projects;
+      }
+      return null;
+    });
+    const controller = createPopupController({
+      root,
+      tabId: 1,
+      send: send as <T>(m: PopupMessage) => Promise<T>,
+      openTab: vi.fn(async () => undefined),
+      close: vi.fn(),
+    });
+
+    await controller.refresh();
+    const retryBtn = [...root.querySelectorAll("button")].find((b) => b.textContent === "Retry")!;
+    expect(retryBtn.className).toBe("primary");
+    expect(root.querySelector('[role="alert"]')?.textContent).toBe("Could not reach Tellfix.");
+
+    // First Retry still fails -> error text appears once, not duplicated
+    retryBtn.click();
+    await vi.waitFor(() => {
+      expect(send.mock.calls.filter(([m]) => m.type === "refresh-projects")).toHaveLength(1);
+      expect(retryBtn.disabled).toBe(false);
+    });
+    await Promise.resolve();
+    expect(root.querySelector('[role="alert"]')?.textContent).toBe("Could not reach Tellfix.");
+
+    // Second Retry succeeds -> moves to ready view and clears alert
+    failing = false;
+    retryBtn.click();
+    await vi.waitFor(() => {
+      expect(root.querySelector("select")).not.toBeNull();
+      expect(root.querySelector('[role="alert"]')?.textContent).toBe("");
+    });
+    controller.dispose();
+  });
+
+  it("opens status.login.verificationUrl when clicking Reopen approval tab in pending-login", async () => {
+    const root = document.createElement("main");
+    const openTab = vi.fn(async () => undefined);
+    const waiting: Status = {
+      ...baseStatus,
+      account: null,
+      projects: [],
+      projectsLoaded: false,
+      hasPageWidget: false,
+      login: { userCode: "BCDF-GHJK", verificationUrl: "https://app.tellfix.test/cli?code=BCDF-GHJK" },
+    };
+    const send = vi.fn(async (message: PopupMessage) => (message.type === "status" ? waiting : null));
+    const controller = createPopupController({
+      root,
+      tabId: 1,
+      send: send as <T>(m: PopupMessage) => Promise<T>,
+      openTab,
+      close: vi.fn(),
+      pollIntervalMs: 5000,
+    });
+
+    await controller.refresh();
+    const reopenBtn = [...root.querySelectorAll("button")].find((b) => b.textContent === "Reopen approval tab")!;
+    reopenBtn.click();
+
+    await vi.waitFor(() => {
+      expect(openTab).toHaveBeenCalledWith("https://app.tellfix.test/cli?code=BCDF-GHJK");
+      expect(root.querySelector(".status-note")?.textContent).toBe("Approval tab opened");
+    });
     controller.dispose();
   });
 });
