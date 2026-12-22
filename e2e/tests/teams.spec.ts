@@ -58,7 +58,6 @@ function memberRow(page: Page, email: string) {
 test("an Owner invites a teammate, who joins, works in the project, and is removed", async ({ browser }, testInfo) => {
   const owner = await person(browser, testInfo, "Owner", "owner@acme.test");
   const mate = await person(browser, testInfo, "Teammate", "sam@acme.test");
-  owner.page.on("dialog", (dialog) => void dialog.accept());
 
   await mate.page.goto("/login");
   await mate.say("waits for an invite");
@@ -112,6 +111,7 @@ test("an Owner invites a teammate, who joins, works in the project, and is remov
   await test.step("the Owner removes them, and they lose the project at once", async () => {
     await owner.say(`removes ${mate.email}`);
     await memberRow(owner.page, mate.email).getByRole("button", { name: "Remove" }).click();
+    await owner.page.getByRole("dialog").getByRole("button", { name: "Remove member" }).click();
     await expect(memberRow(owner.page, mate.email)).toHaveCount(0);
 
     await mate.page.reload();
@@ -214,7 +214,6 @@ test("a Team with no projects left stays reachable, and an Admin restocks it", a
 test("joining a Team that has no projects lands on the Team", async ({ browser }, testInfo) => {
   const owner = await person(browser, testInfo, "Owner", "founder@acme.test");
   const mate = await person(browser, testInfo, "Teammate", "lee@acme.test");
-  owner.page.on("dialog", (dialog) => void dialog.accept());
 
   await ownerWithProject(owner, "Temp", "Labs");
   const link = await invite(owner, mate.email);
