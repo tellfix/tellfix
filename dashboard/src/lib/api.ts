@@ -34,6 +34,7 @@ import type {
   IssueEvent,
   IssueCounts,
   IssueListItem,
+  IssuePriority,
   IssueShare,
   IssueSharePatch,
   IssueShareState,
@@ -211,9 +212,16 @@ export interface IssuePage {
   total: number | null;
 }
 
+export type IssueContentFilter = "replay" | "video" | "errors" | "crash" | "failed_delivery";
+
+export type IssueSort = "newest" | "priority";
+
 export interface ListIssuesPageOptions {
   kind?: Issue["kind"];
   status?: readonly IssueStatus[];
+  priority?: readonly IssuePriority[];
+  filter?: IssueContentFilter;
+  sort?: IssueSort;
   q?: string;
   cursor?: string;
   limit?: number;
@@ -226,14 +234,17 @@ export interface ListIssuesPageOptions {
   redirects?: boolean;
 }
 
-/** One page of a project's reports, newest first, and the cursor of the next
- *  page when there is one. Defaults to `summary` (and `full` for feature
- *  requests unless `view` is explicitly provided). */
+/** One page of a project's reports, newest first (or priority-sorted), and
+ *  the cursor of the next page when there is one. Defaults to `summary` (and
+ *  `full` for feature requests unless `view` is explicitly provided). */
 async function listIssuesPage(
   id: string,
   {
     kind,
     status,
+    priority,
+    filter,
+    sort,
     q,
     cursor,
     limit,
@@ -252,6 +263,9 @@ async function listIssuesPage(
   });
   if (kind) query.set("kind", kind);
   if (status?.length) query.set("status", status.join(","));
+  if (priority?.length) query.set("priority", priority.join(","));
+  if (filter) query.set("filter", filter);
+  if (sort === "priority") query.set("sort", "priority");
   const trimmed = q?.trim();
   if (trimmed) query.set("q", trimmed);
   if (cursor) query.set("cursor", cursor);

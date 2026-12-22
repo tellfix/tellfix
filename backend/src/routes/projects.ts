@@ -19,6 +19,7 @@ import { deliveriesForIssues, enrichIssues, enrichIssueSummaries } from "../lib/
 import { sealAiKey } from "../lib/embeddings.ts";
 import { isValidEmail, MAX_TEAM_ALERT_EMAILS } from "../lib/email-validation.ts";
 import { toInstallStatus } from "../lib/install-status.ts";
+import { priorityRank } from "../lib/issue-search.ts";
 import { isValidAllowedOrigin } from "../lib/origins.ts";
 import { generateProjectKey } from "../lib/projectKey.ts";
 import { SENTRY_ORG_SLUG } from "@tellfix/cli/src/sentry.ts";
@@ -153,12 +154,19 @@ const updateSchema = z
  *  Postgres's bind-parameter caps. */
 const MERGED_COUNT_CHUNK = 200;
 
-const issueQuerySchema = z.object({
+const issueBaseQuerySchema = z.object({
   status: z
     .string()
     .transform((s) => s.split(",").filter(Boolean))
     .pipe(z.array(z.enum(["new", "open", "in_progress", "resolved", "closed"])))
     .optional(),
+  priority: z
+    .string()
+    .transform((s) => s.split(",").filter(Boolean))
+    .pipe(z.array(z.enum(["urgent", "high", "medium", "low", "none"])))
+    .optional(),
+  filter: z.enum(["replay", "video", "errors", "crash", "failed_delivery"]).optional(),
+  sort: z.enum(["newest", "priority"]).optional(),
   kind: z.enum(["bug", "feature"]).optional(),
   /** `forAgent=true`: only the reports sent to a coding agent. */
   forAgent: z
@@ -200,6 +208,18 @@ const issueQuerySchema = z.object({
       return cursor ?? z.NEVER;
     })
     .optional(),
+});
+
+const issueCountsQuerySchema = issueBaseQuerySchema.omit({ limit: true, cursor: true, view: true, sort: true });
+
+const issueQuerySchema = issueBaseQuerySchema.superRefine((data, ctx) => {
+  if (!data.cursor) return;
+  const sort = data.sort ?? "newest";
+  if (sort === "priority" && data.cursor.priorityRank === undefined) {
+    ctx.addIssue({ code: "custom", path: ["cursor"], message: "cursor does not match sort=priority" });
+  } else if (sort === "newest" && data.cursor.priorityRank !== undefined) {
+    ctx.addIssue({ code: "custom", path: ["cursor"], message: "cursor does not match sort=newest" });
+  }
 });
 
 function presentProject(row: ProjectRecord, team: ProjectTeam, benefits: TeamBenefits | null) {
@@ -287,11 +307,19 @@ export async function createProject(
 }
 
 /** Where the next page starts: after the last issue of this one. */
-function writeCursor({ createdAt, id }: IssueCursor): string {
-  return `${createdAt.getTime().toString(36)}.${id}`;
+function writeCursor({ createdAt, id, priorityRank: rank }: IssueCursor): string {
+  const base = `${createdAt.getTime().toString(36)}.${id}`;
+  return rank !== undefined ? `p${rank}:${base}` : base;
 }
 
 function readCursor(s: string): IssueCursor | null {
+  const priorityMatch = /^p([0-4]):([0-9a-z]+)\.(.+)$/.exec(s);
+  if (priorityMatch) {
+    const [, rankStr, msStr, id] = priorityMatch;
+    if (!rankStr || !msStr || !id) return null;
+    const createdAt = new Date(Number.parseInt(msStr, 36));
+    return Number.isNaN(createdAt.getTime()) ? null : { createdAt, id, priorityRank: Number(rankStr) };
+  }
   const dot = s.indexOf(".");
   const ms = Number.parseInt(s.slice(0, dot), 36);
   const id = s.slice(dot + 1);
@@ -451,7 +479,7 @@ export const projectsRoute = new Hono<AppEnv>()
   .get("/:id/issues/counts", async (c) => {
     const access = await projectAccess(c, c.req.param("id"), "member");
     if (access instanceof Response) return access;
-    const query = issueQuerySchema.omit({ limit: true, cursor: true, view: true }).safeParse(c.req.query());
+    const query = issueCountsQuerySchema.safeParse(c.req.query());
     if (!query.success) return c.json({ error: "Invalid query", issues: query.error.issues }, 400);
     const { unattached, ...rest } = query.data;
     const filter = { ...rest, ...(unattached ? { featureId: null } : {}), since: access.benefits.since };
@@ -464,8 +492,8 @@ export const projectsRoute = new Hono<AppEnv>()
     if (access instanceof Response) return access;
     const query = issueQuerySchema.safeParse(c.req.query());
     if (!query.success) return c.json({ error: "Invalid query", issues: query.error.issues }, 400);
-    const { limit, cursor, view, unattached, ...rest } = query.data;
-    const filter = { ...rest, ...(unattached ? { featureId: null } : {}), since: access.benefits.since };
+    const { limit, cursor, view, sort, unattached, ...criteria } = query.data;
+    const filter = { ...criteria, ...(unattached ? { featureId: null } : {}), since: access.benefits.since };
     const { store } = c.get("deps");
     // The store filters and stops at the limit, so a page of a long history
     // never reads the rest of it; counting is a second, narrower read. One
@@ -475,6 +503,7 @@ export const projectsRoute = new Hono<AppEnv>()
     const projectId = access.project.id;
     const pageOpts = {
       ...filter,
+      ...(sort && { sort }),
       ...(limit !== undefined && { limit: limit + 1 }),
       ...(cursor && { after: cursor }),
     };
@@ -503,7 +532,16 @@ export const projectsRoute = new Hono<AppEnv>()
     const fullRows = fullRead ? (more ? fullRead.slice(0, limit) : fullRead) : null;
     const rows = summaryRows ?? fullRows ?? [];
     const last = rows.at(-1);
-    if (more && last) c.header("X-Next-Cursor", writeCursor(last));
+    if (more && last) {
+      c.header(
+        "X-Next-Cursor",
+        writeCursor(
+          sort === "priority"
+            ? { createdAt: last.createdAt, id: last.id, priorityRank: priorityRank(last.priority) }
+            : last,
+        ),
+      );
+    }
     if (!cursor) {
       // The count is a read of its own, so a report written in between could
       // put it below the page; never claim fewer than were returned.
