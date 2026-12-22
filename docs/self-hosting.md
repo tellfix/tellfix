@@ -1,5 +1,9 @@
 # Self-hosting Tellfix
 
+You can self-host for your team or clients without a Tellfix subscription.
+See [licensing](../LICENSING.md) for the npm versions to use and how to
+offer source to users when you modify the app.
+
 Tellfix runs on the database, file storage and host you already have. Pick
 one of each; the backend reads the choice from its environment at boot and
 refuses to start if a chosen option is missing its settings.
