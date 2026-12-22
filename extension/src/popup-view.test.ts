@@ -150,6 +150,15 @@ describe("the popup", () => {
     expect(gone.buttonNamed("Report a bug on this page")!.disabled).toBe(false);
   });
 
+  it("starts on the widget that is open, when nothing is remembered for the site", () => {
+    const embedded: Status = { ...signedIn, projectId: "p1", hasPageWidget: true, openTarget: "extension" };
+    const checked = (status: Status) =>
+      draw(status).root.querySelector<HTMLInputElement>('input[name="destination"]:checked')?.value;
+    expect(checked(embedded)).toBe("extension");
+    expect(checked({ ...embedded, openTarget: "page" })).toBe("page");
+    expect(checked({ ...embedded, destination: "page" })).toBe("page");
+  });
+
   it("says why a page can't be reported on", () => {
     const { root, buttonNamed } = draw({ ...signedIn, projectId: "p1", page: { ok: false, reason: "Not here." } });
     expect(root.textContent).toContain("Not here.");

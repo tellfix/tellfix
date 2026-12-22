@@ -57,7 +57,7 @@ const tellfix = init({
   theme: "system",                             // dark (default), light, system
   featureRequests: true,                       // "Suggest a feature" in the chooser
   optIn: false,                                // true: our button waits until the user opts in
-  draggable: true,                             // false: visitors can't drag the button to another corner
+  draggable: true,                             // false: visitors can't move the button to another corner
 });
 
 tellfix.open();                                // the chooser
