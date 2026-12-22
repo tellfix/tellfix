@@ -13,6 +13,7 @@ import { api, isAuthRedirect } from "../lib/api";
 import { mentionHandle, mentionsInBody } from "../lib/mentions";
 import { describeEvent } from "../lib/triage";
 import { cn, timeAgo } from "../lib/utils";
+import { useConfirm } from "./confirm-context";
 import { Button } from "./ui/button";
 import { RadioGroup, RadioGroupItem } from "./ui/radio-group";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
@@ -102,6 +103,7 @@ export function IssueDiscussionPanel({
   collaborationOn: boolean;
   onCommentsChange: (next: IssueComment[]) => void;
 }) {
+  const confirm = useConfirm();
   const [manualTab, setManualTab] = useState<"discussion" | "activity" | null>(null);
   const defaultTab = collaborationOn && comments.length > 0 ? "discussion" : "activity";
   const effectiveTab = collaborationOn ? (manualTab ?? defaultTab) : "activity";
@@ -264,18 +266,32 @@ export function IssueDiscussionPanel({
     }
   }
 
-  async function removeComment(comment: IssueComment) {
+  function requestDeleteComment(comment: IssueComment, replyCount = 0) {
     if (busy) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await api.deleteIssueComment(issue.id, comment.id);
-      onCommentsChange(comments.filter((c) => c.id !== comment.id && c.parentCommentId !== comment.id));
-    } catch (err) {
-      if (!isAuthRedirect(err)) setError((err as Error).message);
-    } finally {
-      setBusy(false);
-    }
+    const isReply = Boolean(comment.parentCommentId);
+    const title = isReply ? "Delete this reply?" : replyCount > 0 ? "Delete this thread?" : "Delete this comment?";
+    const description = isReply
+      ? "This permanently deletes this reply. This cannot be undone."
+      : replyCount > 0
+        ? `This permanently deletes this comment and its ${replyCount === 1 ? "1 reply" : `${replyCount} replies`}. This cannot be undone.`
+        : "This permanently deletes this comment. This cannot be undone.";
+    const confirmLabel = isReply ? "Delete reply" : replyCount > 0 ? "Delete thread" : "Delete comment";
+    void confirm({
+      title,
+      description,
+      confirmLabel,
+      busyLabel: "Deleting…",
+      tone: "destructive",
+      onConfirm: async () => {
+        setError(null);
+        await api.deleteIssueComment(issue.id, comment.id);
+        onCommentsChange(comments.filter((c) => c.id !== comment.id && c.parentCommentId !== comment.id));
+        if (editingId === comment.id || comments.some((c) => c.id === editingId && c.parentCommentId === comment.id)) {
+          setEditingId(null);
+          setEditBody("");
+        }
+      },
+    });
   }
 
   return (
@@ -392,7 +408,7 @@ export function IssueDiscussionPanel({
                               variant="ghost"
                               size="icon-sm"
                               disabled={busy}
-                              onClick={() => void removeComment(root)}
+                              onClick={() => requestDeleteComment(root, replies.length)}
                               aria-label="Delete thread"
                               className="rounded-md text-muted hover:text-error"
                             >
@@ -479,7 +495,7 @@ export function IssueDiscussionPanel({
                                         variant="ghost"
                                         size="icon-sm"
                                         disabled={busy}
-                                        onClick={() => void removeComment(reply)}
+                                        onClick={() => requestDeleteComment(reply)}
                                         aria-label="Delete reply"
                                         className="rounded-md text-muted hover:text-error"
                                       >
