@@ -32,7 +32,7 @@ import { usePageTitle } from "../lib/page-title";
 import { cn } from "../lib/utils";
 import { useModules } from "../lib/modules";
 import { useAppEvents } from "../lib/use-app-events";
-import { ConfirmDeleteDialog } from "./ConfirmDeleteDialog";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { IssueDeliveries } from "./IssueDeliveries";
 import { IssueDiscussionPanel } from "./IssueDiscussionPanel";
 import { IssueFeature } from "./IssueFeature";
@@ -1042,10 +1042,13 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
       </div>
 
       {zoomUrl && <Lightbox src={zoomUrl} onClose={() => setZoomUrl(null)} />}
-      <ConfirmDeleteDialog
+      <ConfirmDialog
         open={confirmDelete}
         title="Delete this report?"
         description="This permanently removes the report, its comments and activity, and all attached media (screenshots, recordings, replays, voice notes, and logs). This cannot be undone."
+        confirmLabel="Delete permanently"
+        busyLabel="Deleting…"
+        tone="destructive"
         busy={deleting}
         error={deleteError}
         onCancel={() => {

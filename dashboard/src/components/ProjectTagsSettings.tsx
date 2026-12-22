@@ -3,13 +3,16 @@ import { Check, Pencil, Plus, Tag, Trash2, X } from "lucide-react";
 import type { ProjectTag } from "@tellfix/shared";
 
 import { api, isAuthRedirect } from "../lib/api";
+import { useConfirm } from "./confirm-context";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
+import { LoadError } from "./ui/load-error";
 
 /** Project-level governed tags catalog editor for Settings. Only team owners
  *  and admins may change it (the backend refuses anyone else); members see
  *  the list. */
 export function ProjectTagsSettings({ projectId, canManage }: { projectId: string; canManage: boolean }) {
+  const confirm = useConfirm();
   const [tags, setTags] = useState<ProjectTag[] | null>(null);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
@@ -17,22 +20,27 @@ export function ProjectTagsSettings({ projectId, canManage }: { projectId: strin
   const [editName, setEditName] = useState("");
   const [editDescription, setEditDescription] = useState("");
   const [busy, setBusy] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [reload, setReload] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
     api
       .listProjectTags(projectId)
       .then((list) => {
-        if (!cancelled) setTags(list);
+        if (!cancelled) {
+          setTags(list);
+          setLoadError(null);
+        }
       })
       .catch((e: Error) => {
-        if (!cancelled && !isAuthRedirect(e)) setError(e.message);
+        if (!cancelled && !isAuthRedirect(e)) setLoadError(e.message);
       });
     return () => {
       cancelled = true;
     };
-  }, [projectId]);
+  }, [projectId, reload]);
 
   async function addTag(e: React.SubmitEvent) {
     e.preventDefault();
@@ -45,7 +53,9 @@ export function ProjectTagsSettings({ projectId, canManage }: { projectId: strin
         name: trimmed,
         description: description.trim() || null,
       });
-      setTags((prev) => [...(prev ?? []), created].sort((a, b) => a.name.localeCompare(b.name)));
+      // A list that never loaded isn't empty: ask for it again.
+      if (tags) setTags([...tags, created].sort((a, b) => a.name.localeCompare(b.name)));
+      else setReload((n) => n + 1);
       setName("");
       setDescription("");
     } catch (err) {
@@ -76,18 +86,21 @@ export function ProjectTagsSettings({ projectId, canManage }: { projectId: strin
     }
   }
 
-  async function deleteTag(tagId: string) {
+  function requestDeleteTag(tag: ProjectTag) {
     if (busy) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await api.deleteProjectTag(projectId, tagId);
-      setTags((prev) => (prev ?? []).filter((t) => t.id !== tagId));
-    } catch (err) {
-      if (!isAuthRedirect(err)) setError((err as Error).message);
-    } finally {
-      setBusy(false);
-    }
+    void confirm({
+      title: `Delete tag ${tag.name}?`,
+      description: `This removes ${tag.name} from every report in this project immediately. This cannot be undone.`,
+      confirmLabel: "Delete tag",
+      busyLabel: "Deleting…",
+      tone: "destructive",
+      onConfirm: async () => {
+        setError(null);
+        await api.deleteProjectTag(projectId, tag.id);
+        setTags((prev) => (prev ?? []).filter((t) => t.id !== tag.id));
+        if (editingId === tag.id) setEditingId(null);
+      },
+    });
   }
 
   return (
@@ -116,10 +129,26 @@ export function ProjectTagsSettings({ projectId, canManage }: { projectId: strin
         </form>
       )}
 
-      {error && <p className="text-xs text-error">{error}</p>}
+      {error && (
+        <p role="alert" className="text-xs text-error">
+          {error}
+        </p>
+      )}
 
       {tags === null ? (
-        <p className="text-xs text-muted">Loading tags…</p>
+        loadError ? (
+          <LoadError
+            variant="inline"
+            compact
+            message={loadError}
+            onRetry={() => {
+              setLoadError(null);
+              setReload((n) => n + 1);
+            }}
+          />
+        ) : (
+          <p className="text-xs text-muted">Loading tags…</p>
+        )
       ) : tags.length === 0 ? (
         <p className="text-xs text-muted">
           {canManage
@@ -193,7 +222,7 @@ export function ProjectTagsSettings({ projectId, canManage }: { projectId: strin
                       <button
                         type="button"
                         disabled={busy}
-                        onClick={() => void deleteTag(tag.id)}
+                        onClick={() => requestDeleteTag(tag)}
                         aria-label={`Delete tag ${tag.name}`}
                         className="rounded-md p-1.5 text-muted hover:bg-interactive-hover hover:text-error disabled:opacity-50"
                       >
