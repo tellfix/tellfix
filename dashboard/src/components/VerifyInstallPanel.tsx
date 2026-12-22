@@ -47,7 +47,7 @@ function ProjectInstallPanel({
   const [sampleError, setSampleError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const { announce } = useLiveAnnouncer();
-  const lastVerifiedKeyRef = useRef<string | null>(null);
+  const waitedRef = useRef(false);
 
   const admin = canAdmin(project.team.role);
 
@@ -114,17 +114,18 @@ function ProjectInstallPanel({
   const blockedOrigin = blocked?.origin ?? null;
   const nowAllowed =
     blockedOrigin !== null && (project.allowedOrigins.length === 0 || listed(project.allowedOrigins, blockedOrigin));
-  const verifiedKey = !error && lastOk ? `verified:${lastOk.origin ?? ""}` : null;
+  const waiting = status !== null && !lastOk;
+  const verified = lastOk !== null;
+  const verifiedOrigin = lastOk?.origin ?? null;
 
+  // Said once, when the wait ends: not on a page opened after the install
+  // worked, nor again when a second site of the project loads the widget.
   useEffect(() => {
-    if (!verifiedKey) {
-      lastVerifiedKeyRef.current = null;
-      return;
-    }
-    if (lastVerifiedKeyRef.current === verifiedKey) return;
-    lastVerifiedKeyRef.current = verifiedKey;
-    announce(lastOk?.origin ? `Verified on ${lastOk.origin}.` : "Install verified.", "polite");
-  }, [verifiedKey, lastOk?.origin, announce]);
+    if (waiting) waitedRef.current = true;
+    if (!verified || !waitedRef.current) return;
+    waitedRef.current = false;
+    announce(verifiedOrigin ? `Verified on ${verifiedOrigin}.` : "Install verified.", "polite");
+  }, [waiting, verified, verifiedOrigin, announce]);
 
   async function handleAddOrigin() {
     if (!blockedOrigin || addingOrigin) return;

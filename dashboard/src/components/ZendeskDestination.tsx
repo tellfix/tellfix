@@ -73,10 +73,10 @@ export function ZendeskDestination({
       showStatusBadge
       renderReauth={({ connection, busy, connecting, onConnect }) => (
         <div className="space-y-3">
-          <StatusBanner className="text-sm">
+          <p className="text-sm text-error">
             Zendesk no longer accepts Tellfix for {connection.label}: its access was revoked. Reports aren't being sent.
             Connect Zendesk again; the group and tags you picked stay as they are.
-          </StatusBanner>
+          </p>
           <div className="flex justify-end">
             <Button
               type="button"
@@ -154,7 +154,7 @@ function ConnectAccount({ connecting, onConnect }: { connecting: boolean; onConn
         </Button>
       </div>
       {typed.trim() && !subdomain && (
-        <StatusBanner className="text-xs">That isn't a Zendesk address. It looks like acme.zendesk.com.</StatusBanner>
+        <p className="text-xs text-error">That isn't a Zendesk address. It looks like acme.zendesk.com.</p>
       )}
     </form>
   );
@@ -266,10 +266,10 @@ function TicketSettings({
           Solve tickets and resolve reports together, and reopen them together
         </Checkbox>
         {syncStatus && webhookMissing ? (
-          <StatusBanner className="mt-2 text-xs">
+          <p className="mt-2 text-xs text-error">
             Zendesk didn't let Tellfix add the webhook and trigger that tell it when a ticket's status changes, so that
             side doesn't sync yet. It takes a Zendesk admin's sign-in. Save again to retry.
-          </StatusBanner>
+          </p>
         ) : (
           <p className="mt-2 text-xs text-muted">
             {syncStatus

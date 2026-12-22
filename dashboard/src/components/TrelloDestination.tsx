@@ -63,10 +63,10 @@ export function TrelloDestination({
       showStatusBadge
       renderReauth={({ connection, busy, connecting, onConnect }) => (
         <div className="space-y-3">
-          <StatusBanner className="text-sm">
+          <p className="text-sm text-error">
             Trello no longer accepts Tellfix for {connection.label}: its access was revoked or has lapsed. Reports
             aren't being sent. Connect Trello again; the board and lists you picked stay as they are.
-          </StatusBanner>
+          </p>
           <div className="flex justify-end">
             <Button type="button" variant="outline" size="sm" disabled={busy || connecting} onClick={onConnect}>
               <TrelloMark className="size-4" /> {connecting ? "Connecting…" : "Reconnect Trello"}

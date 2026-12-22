@@ -221,6 +221,41 @@ describe("VerifyInstallPanel", () => {
     expect(host.textContent).not.toContain("Sample report created.");
   });
 
+  it("says nothing about an install verified before, whichever of its sites loads next", async () => {
+    vi.useFakeTimers();
+    try {
+      const ok = (origin: string) => ({
+        allowedOrigins: [],
+        lastOk: { origin, seenAt: "2026-07-01T00:00:00.000Z" },
+        lastBlocked: null,
+      });
+      const getStatus = vi
+        .spyOn(api, "getInstallStatus")
+        .mockResolvedValueOnce(ok("https://www.acmestore.com"))
+        .mockResolvedValue(ok("https://app.acmestore.com"));
+      const host = document.body.appendChild(document.createElement("div"));
+      const root = createRoot(host);
+      roots.push(root);
+      await act(async () => {
+        root.render(
+          <MemoryRouter>
+            <LiveAnnouncerProvider>
+              <VerifyInstallPanel project={makeProject()} pollIntervalMs={5000} />
+            </LiveAnnouncerProvider>
+          </MemoryRouter>,
+        );
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5000);
+      });
+      expect(getStatus).toHaveBeenCalledTimes(2);
+      expect(host.textContent).toContain("Verified on https://app.acmestore.com");
+      expect(host.querySelector('[data-live-announcer="polite"]')?.textContent?.trim()).toBe("");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("announces waiting, verified transition once across polling ticks, added origin, and sample report via polite live regions", async () => {
     vi.useFakeTimers();
     try {

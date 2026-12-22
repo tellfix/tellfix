@@ -342,33 +342,86 @@ describe("dashboard live regions", () => {
       expect(notice?.getAttribute("aria-live")).toBe("polite");
       expect(notice?.textContent).toContain("Slack");
 
-      const reauth = host.querySelector('p[role="alert"]');
-      expect(reauth?.getAttribute("aria-live")).toBe("assertive");
-      expect(reauth?.textContent).toContain("Slack no longer accepts Tellfix");
+      // A lasting state, not something that just happened: it doesn't interrupt.
+      expect(host.textContent).toContain("Slack no longer accepts Tellfix");
+      expect(host.querySelector('[role="alert"]')).toBeNull();
 
-      // Verify Zendesk, Wrike, Intercom, Trello, and Azure DevOps render load/connect errors as role=alert.
-      vi.spyOn(api, "getIntegrations").mockRejectedValue(new Error("Integration API unreachable"));
-      for (const node of [
-        <ZendeskDestination key="z" projectId="p1" projectName="Acme" teamId="t1" teamName="Acme" />,
-        <WrikeDestination key="w" projectId="p1" projectName="Acme" teamId="t1" teamName="Acme" />,
-        <IntercomDestination key="i" projectId="p1" projectName="Acme" teamId="t1" teamName="Acme" />,
-        <TrelloDestination key="t" projectId="p1" projectName="Acme" teamId="t1" teamName="Acme" />,
-        <AzureDevopsDestination key="a" projectId="p1" projectName="Acme" teamId="t1" teamName="Acme" />,
-      ]) {
+      // Connected, but the list its settings choose from can't be read.
+      const failing = async () => {
+        throw new Error("List unreachable");
+      };
+      vi.spyOn(api, "zendeskGroups").mockImplementation(failing);
+      vi.spyOn(api, "wrikeSpaces").mockImplementation(failing);
+      vi.spyOn(api, "intercomTeams").mockImplementation(failing);
+      vi.spyOn(api, "trelloBoards").mockImplementation(failing);
+      vi.spyOn(api, "adoProjects").mockImplementation(failing);
+      for (const [provider, Card] of [
+        ["zendesk", ZendeskDestination],
+        ["wrike", WrikeDestination],
+        ["intercom", IntercomDestination],
+        ["trello", TrelloDestination],
+        ["azure-devops", AzureDevopsDestination],
+      ] as const) {
+        vi.spyOn(api, "getIntegrations").mockResolvedValue({
+          connections: [
+            {
+              id: `conn_${provider}`,
+              provider,
+              label: "Acme",
+              externalId: "acme",
+              status: "active",
+              usedByProjects: 1,
+              createdAt: "2026-07-01T00:00:00.000Z",
+            },
+          ],
+          trello: { available: true },
+          zendesk: { available: true },
+          wrike: { available: true },
+          intercom: { available: true },
+          azureDevops: { available: true },
+        } as unknown as Awaited<ReturnType<typeof api.getIntegrations>>);
         const cardHost = document.body.appendChild(document.createElement("div"));
         const cardRoot = createRoot(cardHost);
         roots.push(cardRoot);
         await act(async () => {
-          cardRoot.render(<MemoryRouter>{node}</MemoryRouter>);
-          await Promise.resolve();
-          await Promise.resolve();
+          cardRoot.render(
+            <MemoryRouter>
+              <Card projectId="p1" projectName="Acme" teamId="t1" teamName="Acme" />
+            </MemoryRouter>,
+          );
         });
-        const cardAlert = cardHost.querySelector('[role="alert"]');
-        expect(cardAlert?.textContent).toContain("Integration API unreachable");
+        await act(async () => {
+          await new Promise((done) => setTimeout(done, 0));
+        });
+        expect([provider, cardHost.querySelector('[role="alert"]')?.textContent]).toEqual([
+          provider,
+          "List unreachable",
+        ]);
       }
     } finally {
       window.history.replaceState({}, "", originalSearch || "/");
     }
+  });
+
+  it("doesn't interrupt someone typing their Zendesk address", async () => {
+    vi.spyOn(api, "getIntegrations").mockResolvedValue({
+      connections: [],
+      zendesk: { available: true },
+    } as unknown as Awaited<ReturnType<typeof api.getIntegrations>>);
+    vi.spyOn(api, "listDestinations").mockResolvedValue([]);
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <ZendeskDestination projectId="p1" projectName="Acme" teamId="t1" teamName="Acme" />
+        </MemoryRouter>,
+      );
+    });
+    act(() => setInputValue(host.querySelector("input")!, "acme."));
+    expect(host.textContent).toContain("That isn't a Zendesk address.");
+    expect(host.querySelector('[role="alert"]')).toBeNull();
   });
 
   it("announces clipboard copies politely without changing focus for ShareLinkPopover, IssueTrail, and ReporterCard", async () => {

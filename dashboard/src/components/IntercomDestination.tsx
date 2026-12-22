@@ -61,10 +61,10 @@ export function IntercomDestination({
       showStatusBadge
       renderReauth={({ connection, busy, connecting, onConnect }) => (
         <div className="space-y-3">
-          <StatusBanner className="text-sm">
+          <p className="text-sm text-error">
             Intercom no longer accepts Tellfix for {connection.label}: the app was uninstalled. Reports aren't being
             sent. Connect Intercom again; the team you picked stays as it is.
-          </StatusBanner>
+          </p>
           <div className="flex justify-end">
             <Button type="button" variant="outline" size="sm" disabled={busy || connecting} onClick={onConnect}>
               <IntercomMark className="size-4" /> {connecting ? "Connecting…" : "Reconnect Intercom"}

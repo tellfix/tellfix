@@ -53,10 +53,10 @@ export function SlackDestination({
       showStatusBadge
       renderReauth={({ connection, busy, connecting, onConnect }) => (
         <div className="space-y-3">
-          <StatusBanner className="text-sm">
+          <p className="text-sm text-error">
             Slack no longer accepts Tellfix in {connection.label}: the app was removed, or its access was revoked.
             Reports aren't being posted. Connect Slack again; the channels you picked stay as they are.
-          </StatusBanner>
+          </p>
           <div className="flex justify-end">
             <Button type="button" variant="outline" size="sm" disabled={busy || connecting} onClick={onConnect}>
               <SlackMark className="size-4" /> {connecting ? "Connecting…" : "Reconnect Slack"}

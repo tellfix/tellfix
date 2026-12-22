@@ -64,10 +64,10 @@ export function WrikeDestination({
       showStatusBadge
       renderReauth={({ connection, busy, connecting, onConnect }) => (
         <div className="space-y-3">
-          <StatusBanner className="text-sm">
+          <p className="text-sm text-error">
             Wrike no longer accepts Tellfix for {connection.label}: its access was revoked or has lapsed. Reports aren't
             being sent. Connect Wrike again; the space and folders you picked stay as they are.
-          </StatusBanner>
+          </p>
           <div className="flex justify-end">
             <Button type="button" variant="outline" size="sm" disabled={busy || connecting} onClick={onConnect}>
               <WrikeMark className="size-4" /> {connecting ? "Connecting…" : "Reconnect Wrike"}
@@ -257,10 +257,10 @@ function TaskSettings({
           Mark tasks and reports done, and not done, on both sides
         </Checkbox>
         {syncStatus && webhookMissing ? (
-          <StatusBanner className="mt-2 text-xs">
+          <p className="mt-2 text-xs text-error">
             Wrike didn't let Tellfix add the webhook that tells it when a task moves to a Completed or Cancelled status,
             or back, so that side doesn't sync yet. Save again to retry.
-          </StatusBanner>
+          </p>
         ) : (
           <p className="mt-2 text-xs text-muted">
             {syncStatus
