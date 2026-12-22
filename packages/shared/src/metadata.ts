@@ -71,8 +71,8 @@ export interface RequestEntry {
 /** A kind of user action the trail records. */
 export type ActionType = "click" | "input" | "navigate";
 
-/** One user action the page saw: a click, a form input/change, or an SPA route
- *  navigation. Never carries typed input values. */
+/** One user action the page saw: a click, typing in a field, or a move to
+ *  another page of the app. Never carries what was typed. */
 export interface ActionEntry {
   /** Epoch milliseconds, the clock rrweb's events and the rest of the trail use. */
   at: number;
@@ -83,8 +83,8 @@ export interface ActionEntry {
   label?: string;
   /** Redacted destination URL (`navigate`). */
   url?: string;
-  /** How many times the same input repeated in a row within a short window,
-   *  when more than once. */
+  /** How many times the same control was clicked in quick succession, when
+   *  more than once. */
   repeats?: number;
 }
 

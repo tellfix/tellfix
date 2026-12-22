@@ -766,6 +766,25 @@ describe("Draft trail", () => {
     expect(sent[0]?.metadata.requests?.map((r) => new URL(r.url).pathname)).toEqual(["/api/pay"]);
   });
 
+  it("names no clicked control the engine's privacy hides", async () => {
+    const button = document.createElement("button");
+    button.id = "patient";
+    button.textContent = "Ana Lima";
+    document.body.append(button);
+    bb.destroy();
+    for (const maskAllText of [false, true]) {
+      bb = createTellfix({ transport, privacy: { maskAllText } });
+      button.click();
+      await bb.draft().submit({ text: "x" });
+      bb.destroy();
+    }
+    button.remove();
+    expect(sent.map((r) => r.metadata.actions)).toEqual([
+      [{ at: 1_000, type: "click", target: "button#patient", label: "Ana Lima" }],
+      [{ at: 1_000, type: "click", target: "button#patient" }],
+    ]);
+  });
+
   it("for a recording, carries what happened until Stop", async () => {
     recorder.stop.mockResolvedValue({ session: blob("session"), audio: null });
     capture.captureViewport.mockResolvedValue(blob("last frame"));

@@ -10,7 +10,7 @@ import type {
 import { oneLine } from "./format.ts";
 import type { Step } from "./steps.ts";
 
-// The page's trail (its requests and console messages, each with its time)
+// The page's trail (requests, console messages and user actions, each timed)
 // as lines a person or an agent reads: on the replay's clock, merged into the
 // steps the user took, or on their own for a report without a replay. Like
 // steps.ts this needs no Node: the backend's MCP server reads reports with it.
@@ -96,23 +96,18 @@ export function interactionName(type: SlowInteraction["type"]): string {
   return type === "keypress" ? "key press" : "click";
 }
 
-/** `clicked "Pay" (button#pay)`, `input on input#email (x3)`, or
+/** `clicked "Pay" (button#pay) (x3)`, `input on input#email`, or
  *  `navigated to /checkout`, on one line. */
 export function actionLine(entry: ActionEntry, pageUrl: string): string {
   if (entry.type === "navigate") {
-    return entry.url ? `navigated to ${requestAddress(entry.url, pageUrl)}` : "navigated";
+    return entry.url ? `navigated to ${oneLine(requestAddress(entry.url, pageUrl), CONSOLE_LINE_MAX)}` : "navigated";
   }
-  if (entry.type === "input") {
-    const repeats = entry.repeats && entry.repeats > 1 ? ` (x${entry.repeats})` : "";
-    const on = entry.target ? ` on ${oneLine(entry.target, CONSOLE_LINE_MAX)}` : "";
-    return `input${on}${repeats}`;
-  }
+  const repeats = entry.repeats && entry.repeats > 1 ? ` (x${entry.repeats})` : "";
   const label = entry.label ? `"${oneLine(entry.label, CONSOLE_LINE_MAX)}"` : undefined;
   const target = entry.target ? oneLine(entry.target, CONSOLE_LINE_MAX) : undefined;
-  if (label && target) return `clicked ${label} (${target})`;
-  if (label) return `clicked ${label}`;
-  if (target) return `clicked ${target}`;
-  return "clicked";
+  if (entry.type === "input") return `input${target ? ` on ${target}` : ""}${repeats}`;
+  const what = label && target ? `${label} (${target})` : (label ?? target);
+  return `clicked${what ? ` ${what}` : ""}${repeats}`;
 }
 
 /** `12 s`, `3 min`, `2 h`; undefined for a time after the report, which only
@@ -167,12 +162,16 @@ function trailSteps(metadata: CapturedMetadata): Step[] {
 /**
  * The replay's steps with the trail merged in, on the replay's clock: `start`
  * is when the recording began (its first event's timestamp). What happened
- * before Record comes first, at negative times. At the same moment a step
+ * before Record comes first, at negative times. The trail's own clicks and
+ * typing during the recording are left out: the steps already tell them, and
+ * name them better. At the same moment a step
  * comes before what it set off, and the recording's end (the last step
  * `sessionSteps` gives) after everything.
  */
 export function mergeTimeline(steps: readonly Step[], metadata: CapturedMetadata, start: number): Step[] {
-  const trail = trailSteps(metadata).map((line) => ({ at: line.at - start, text: line.text }));
+  const end = start + (steps.at(-1)?.at ?? -1);
+  const actions = metadata.actions?.filter((a) => a.type === "navigate" || a.at < start || a.at > end);
+  const trail = trailSteps({ ...metadata, actions }).map((line) => ({ at: line.at - start, text: line.text }));
   const last = steps.length - 1;
   const merged = [
     ...steps.map((step, order) => ({ step, order, rank: order === last ? 2 : 0 })),
@@ -197,8 +196,8 @@ export function trailTimeline(metadata: CapturedMetadata): Step[] {
 }
 
 /**
- * The part of a merged timeline to show in `max` lines. The page's requests
- * and messages from before Record go first, oldest first, so what the user
+ * The part of a merged timeline to show in `max` lines. What the page
+ * and the user did before Record go first, oldest first, so what the user
  * did on the recording isn't crowded out; then the tail. `earlier` and
  * `later` count what was left out at each end.
  */

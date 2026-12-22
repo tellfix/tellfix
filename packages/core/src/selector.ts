@@ -7,12 +7,22 @@ const OWN_UI = "[data-tellfix],[data-tellfix-host],[data-tellfix-root],[data-tel
  *  which `closest()` doesn't leave, so the walk goes on from each root's
  *  host. */
 export function ownUi(el: Element): boolean {
-  for (let node: Element | null = el; node; ) {
-    if (node.closest(OWN_UI)) return true;
-    const root = node.getRootNode();
-    node = typeof ShadowRoot !== "undefined" && root instanceof ShadowRoot ? root.host : null;
+  return closestAcross(el, OWN_UI) !== null;
+}
+
+/** The element whose shadow root `el` is in, if it is in one. */
+export function shadowHost(el: Element): Element | null {
+  const root = el.getRootNode();
+  return typeof ShadowRoot !== "undefined" && root instanceof ShadowRoot ? root.host : null;
+}
+
+/** `el.closest(selector)`, going on from each shadow root's host. */
+export function closestAcross(el: Element, selector: string): Element | null {
+  for (let node: Element | null = el; node; node = shadowHost(node)) {
+    const found = node.closest(selector);
+    if (found) return found;
   }
-  return false;
+  return null;
 }
 
 /** The host-page element under a viewport point. `exclude` (the UI's own host

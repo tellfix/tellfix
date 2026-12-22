@@ -132,7 +132,7 @@ export interface ActionRow {
   address?: string;
   /** The full redacted URL (`navigate`), for tooltip and search. */
   url?: string;
-  /** How many times the same input repeated in a row; 1 for once. */
+  /** How many times the same control was clicked in a row; 1 for once. */
   repeats: number;
   /** `12 s before`, said against `reportedAt`; absent without it. */
   before?: string;

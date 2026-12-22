@@ -658,87 +658,120 @@ describe("actions", () => {
     expect(JSON.stringify(acted(trail))).not.toContain("Private user note");
   });
 
-  it("captures form input and change events without ever recording typed values, and coalesces rapid repeats", () => {
+  const field = (id: string, type = "text", value = "") => {
+    const el = document.createElement("input");
+    Object.assign(el, { id, type, value });
+    document.body.append(el);
+    return el;
+  };
+  const type = (el: Element, times = 1) => {
+    for (let i = 0; i < times; i++) el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+  };
+
+  it("keeps one entry for typing in a field, with neither what was typed nor how much", () => {
     const trail = start({ console: false, network: false });
     const now = vi.spyOn(Date, "now");
+    const email = field("email", "email", "alice@example.com");
+    const password = field("pwd", "password", "hunter2-secret");
 
-    const email = document.createElement("input");
-    email.id = "email";
-    email.type = "email";
-    email.value = "alice@example.com";
-
-    const password = document.createElement("input");
-    password.id = "pwd";
-    password.type = "password";
-    password.value = "hunter2-secret";
-
-    const notes = document.createElement("textarea");
-    notes.id = "notes";
-    notes.value = "Confidential medical details";
-
-    document.body.append(email, password, notes);
-
-    // Rapid typing + blur change on the same input within 1s collapses into one entry
-    for (const at of [1_000, 1_200, 1_500]) {
-      now.mockReturnValue(at);
-      email.dispatchEvent(new Event("input", { bubbles: true }));
+    // Slow typing doesn't push everything else out.
+    for (let i = 0; i < TRAIL_MAX + 5; i++) {
+      now.mockReturnValue(1_000 + i * 2_000);
+      type(email);
     }
-    now.mockReturnValue(1_700);
-    email.dispatchEvent(new Event("change", { bubbles: true }));
-
-    // Typing again after > 1s creates a new entry
-    now.mockReturnValue(3_500);
-    email.dispatchEvent(new Event("input", { bubbles: true }));
-
-    now.mockReturnValue(4_000);
-    password.dispatchEvent(new Event("input", { bubbles: true }));
-
-    now.mockReturnValue(5_000);
-    notes.dispatchEvent(new Event("input", { bubbles: true }));
+    now.mockReturnValue(500_000);
+    type(password, 14);
+    now.mockReturnValue(600_000);
+    type(email);
 
     expect(acted(trail)).toEqual([
-      { at: 1_000, type: "input", target: "input#email", repeats: 4 },
-      { at: 3_500, type: "input", target: "input#email" },
-      { at: 4_000, type: "input", target: "input#pwd" },
-      { at: 5_000, type: "input", target: "textarea#notes" },
+      { at: 1_000, type: "input", target: "input#email" },
+      { at: 500_000, type: "input", target: "input#pwd" },
+      { at: 600_000, type: "input", target: "input#email" },
     ]);
-    const serialized = JSON.stringify(acted(trail));
-    expect(serialized).not.toContain("alice@example.com");
-    expect(serialized).not.toContain("hunter2-secret");
-    expect(serialized).not.toContain("Confidential");
   });
 
-  it("captures SPA navigations via pushState, replaceState, popstate, and hashchange with redacted URLs", () => {
-    const trail = start({ console: false, network: false });
+  it("counts quick clicks on one control, the same for every trail", () => {
+    const trails = [start({ console: false, network: false }), start({ console: false, network: false })];
     const now = vi.spyOn(Date, "now");
+    const btn = document.createElement("button");
+    btn.id = "pay";
+    btn.innerHTML = "<style>.a{color:red}</style>Pay";
+    document.body.append(btn);
+    for (const at of [1_000, 1_300, 1_600, 5_000]) {
+      now.mockReturnValue(at);
+      btn.click();
+    }
+    for (const trail of trails) {
+      expect(acted(trail)).toEqual([
+        { at: 1_000, type: "click", target: "button#pay", label: "Pay", repeats: 3 },
+        { at: 5_000, type: "click", target: "button#pay", label: "Pay" },
+      ]);
+    }
+  });
 
-    now.mockReturnValue(1_000);
-    history.pushState({ step: 1 }, "", "/checkout?token=secret123&step=1");
+  it("names a click by each trail's own masking rules", () => {
+    const labels = (options: Parameters<typeof captureTrail>[0] = {}) => {
+      const trail = start({ console: false, network: false, ...options });
+      return () => acted(trail).map((a) => a.label);
+    };
+    const open = labels();
+    const all = labels({ privacy: { maskAllText: true } });
+    const some = labels({ privacy: { maskTextSelector: ".phi" } });
+    const typo = labels({ privacy: { maskTextSelector: "[" } });
+    document.body.innerHTML = `<button>Save</button><div class="phi"><button>Ana Lima</button></div>`;
+    for (const btn of document.querySelectorAll("button")) btn.click();
+    expect(open()).toEqual(["Save", "Ana Lima"]);
+    expect(all()).toEqual([undefined, undefined]);
+    expect(some()).toEqual(["Save", undefined]);
+    expect(typo()).toEqual([undefined, undefined]);
+  });
 
-    // State-only replaceState (no URL) is not a navigation
-    now.mockReturnValue(1_500);
-    history.replaceState({ step: 1, dirty: true }, "");
-
-    now.mockReturnValue(2_000);
-    history.replaceState({ step: 2 }, "", "/checkout?api_key=abc&step=2");
-
-    now.mockReturnValue(3_000);
-    window.dispatchEvent(new PopStateEvent("popstate"));
-
-    // Hash click firing both popstate and hashchange within 100ms deduplicates
-    now.mockReturnValue(4_000);
-    history.pushState(null, "", "/checkout#summary");
-    now.mockReturnValue(4_010);
-    window.dispatchEvent(new HashChangeEvent("hashchange"));
-
-    expect(acted(trail)).toEqual([
-      { at: 1_000, type: "navigate", url: `${location.origin}/checkout?token=redacted&step=1` },
-      { at: 2_000, type: "navigate", url: `${location.origin}/checkout?api_key=redacted&step=2` },
-      { at: 3_000, type: "navigate", url: `${location.origin}/checkout?api_key=redacted&step=2` },
-      { at: 4_000, type: "navigate", url: `${location.origin}/checkout#summary` },
+  it("sees into web components, and keeps to a mask on their host", () => {
+    const trail = start({ console: false, network: false });
+    for (const [id, mask] of [
+      ["plain", ""],
+      ["masked", "rr-mask"],
+    ] as const) {
+      const host = document.createElement("x-card");
+      host.id = id;
+      host.className = mask;
+      host.attachShadow({ mode: "open" }).innerHTML = `<button id="go">Go</button><input id="note">`;
+      document.body.append(host);
+      host.shadowRoot?.querySelector("button")?.dispatchEvent(new Event("click", { bubbles: true, composed: true }));
+      host.shadowRoot?.querySelector("input")?.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+    }
+    expect(acted(trail).map(({ target, label }) => ({ target, label }))).toEqual([
+      { target: "x-card#plain >> button#go", label: "Go" },
+      { target: "x-card#plain >> input#note", label: undefined },
+      { target: "x-card#masked >> button#go", label: undefined },
+      { target: "x-card#masked >> input#note", label: undefined },
     ]);
-    expect(JSON.stringify(acted(trail))).not.toContain("secret123");
-    expect(JSON.stringify(acted(trail))).not.toContain("abc");
+  });
+
+  it("captures moves between an app's pages, with redacted addresses", () => {
+    const trail = start({ console: false, network: false });
+    const urls = () => acted(trail).map((a) => a.url?.replace(location.origin, ""));
+
+    history.pushState(null, "", "/checkout?token=secret123&step=1");
+    // The same page: its state, its address again, and a search kept in it.
+    history.replaceState({ dirty: true }, "");
+    history.replaceState(null, "", location.href);
+    for (const q of ["a", "an", "ana"]) history.replaceState(null, "", `/checkout?q=${q}`);
+    history.replaceState(null, "", "/checkout#pricing");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    expect(urls()).toEqual(["/checkout?token=redacted&step=1"]);
+
+    // A redirect, and a router that keeps its pages in the hash.
+    history.replaceState(null, "", "/thanks");
+    history.replaceState(null, "", "/thanks#/orders");
+    history.replaceState(null, "", "/thanks#/orders?q=ana");
+    // A hash link fires both events for one move.
+    history.pushState(null, "", "/thanks#summary");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+    expect(urls().slice(1)).toEqual(["/thanks", "/thanks#/orders", "/thanks#summary"]);
   });
 
   it("excludes clicks and inputs inside Tellfix shadow DOM and own UI controls", () => {

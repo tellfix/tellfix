@@ -412,11 +412,9 @@ export function IssueTrail({ metadata, reportedAt, replayStart, replayTime, onSe
                         {!row.label && row.target}
                       </>
                     ) : (
-                      <>
-                        {row.target}
-                        {row.repeats > 1 && <span className="text-muted"> ×{row.repeats}</span>}
-                      </>
+                      row.target
                     )}
+                    {row.repeats > 1 && <span className="text-muted"> ×{row.repeats}</span>}
                   </span>
                   {clock === undefined && row.before && (
                     <span className="shrink-0 tabular-nums text-muted">{row.before}</span>
