@@ -4,7 +4,7 @@ import { agoText, crashFields, crashHeadline, crashKindLabel, stackNote } from "
 import { appSteps, crashStepText } from "@tellfix/cli/src/steps.ts";
 import { signedClock } from "@tellfix/cli/src/timeline.ts";
 
-import { tapMarks, tapsIn } from "../lib/app-events";
+import { screenAt, tapMarks, tapsIn } from "../lib/app-events";
 import type { AppEventsLoad } from "../lib/use-app-events";
 import { CopyButton } from "./CopyButton";
 import { Eyebrow } from "./Eyebrow";
@@ -121,7 +121,7 @@ export function VideoWithTaps({
 
   useEffect(() => {
     const el = video.current;
-    if (!el || taps.length === 0) return;
+    if (!el) return;
     let frame = 0;
     const tick = () => {
       setClock({ time: el.currentTime, duration: el.duration });
@@ -131,21 +131,28 @@ export function VideoWithTaps({
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(tick);
     };
+    tick();
     el.addEventListener("play", start);
-    el.addEventListener("seeked", tick);
-    el.addEventListener("loadedmetadata", tick);
+    el.addEventListener("seeked", start);
+    el.addEventListener("loadedmetadata", start);
     return () => {
       cancelAnimationFrame(frame);
       el.removeEventListener("play", start);
-      el.removeEventListener("seeked", tick);
-      el.removeEventListener("loadedmetadata", tick);
+      el.removeEventListener("seeked", start);
+      el.removeEventListener("loadedmetadata", start);
     };
-  }, [taps]);
+  }, [url]);
 
+  const screen = screenAt(events, clock.duration, clock.time);
   const marks = tapMarks(taps, clock.duration, clock.time, viewport);
   return (
     <div className="relative">
       <video ref={video} controls src={url} className="w-full rounded-xl" />
+      {screen && (
+        <span className="pointer-events-none absolute top-2 left-2 max-w-[90%] truncate rounded bg-elevated px-2 py-1 text-sm text-emphasis shadow">
+          {screen}
+        </span>
+      )}
       {marks.map((mark) => (
         <span
           key={mark.key}

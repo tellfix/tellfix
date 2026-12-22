@@ -1,13 +1,14 @@
-import { useState } from "react";
+import { Suspense, useState, type ComponentProps } from "react";
 import { Navigate, useNavigate, useSearchParams } from "react-router";
 import type { Project } from "@tellfix/shared";
 
 import { AiKeyEditor } from "../components/AiKeyEditor";
 import { AppsEditor } from "../components/AppsEditor";
 import { CopyButton } from "../components/CopyButton";
-import { DestinationsList } from "../components/DestinationsList";
 import { DomainsEditor } from "../components/DomainsEditor";
+import { ErrorBoundary } from "../components/ErrorBoundary";
 import { InstallSnippet } from "../components/InstallSnippet";
+import { LazyCsvImportWizard } from "../components/LazyCsvImportWizard";
 import { WidgetBrandingEditor } from "../components/WidgetBrandingEditor";
 import { NotificationsEditor } from "../components/NotificationsEditor";
 import { PortalSettingsEditor } from "../components/PortalSettingsEditor";
@@ -19,14 +20,17 @@ import { VerifyInstallPanel } from "../components/VerifyInstallPanel";
 import { Button } from "../components/ui/button";
 import { FormField } from "../components/ui/form-field";
 import { Input } from "../components/ui/input";
+import { Loading } from "../components/ui/loading";
 import { StatusBanner } from "../components/ui/status-banner";
 import { api, isAuthRedirect } from "../lib/api";
+import { forgetIssueLists } from "../lib/boot-cache";
 import { oauthCallbackProvider, withoutOauthParams } from "../lib/destinations";
+import { destinationsTab } from "../lib/destinations-tab-loader";
 import { useModules } from "../lib/modules";
 import { FEATURE_BUTTON_SNIPPET, nativeSdkShipped } from "../lib/snippet";
 import { canAdmin } from "../lib/team";
 import { DestinationDataProvider } from "../lib/use-destination-data";
-import { LAST_PROJECT_KEY, useProject } from "../lib/useProject";
+import { LAST_PROJECT_KEY, useProject, withImported } from "../lib/useProject";
 import { usePageTitle } from "../lib/page-title";
 import { cn } from "../lib/utils";
 
@@ -208,6 +212,11 @@ function ReviewLinksSection({ project, admin }: { project: Project; admin: boole
       />
     </SettingsSection>
   );
+}
+
+function LazyDestinationsList(props: ComponentProps<typeof destinationsTab.Component>) {
+  const Component = destinationsTab.Component;
+  return <Component {...props} />;
 }
 
 export function Settings() {
@@ -489,12 +498,22 @@ export function Settings() {
             }
           >
             <DestinationDataProvider key={`destinations:${project.id}`} teamId={project.team.id} projectId={project.id}>
-              <DestinationsList
-                key={`destinations:${project.id}`}
-                project={project}
-                admin={admin}
-                initialExpanded={oauthFromUrl}
-              />
+              <ErrorBoundary variant="inline" resetKey={`destinations:${project.id}`}>
+                <Suspense
+                  fallback={
+                    <div className="rounded-xl bg-elevated px-4 py-3.5">
+                      <Loading />
+                    </div>
+                  }
+                >
+                  <LazyDestinationsList
+                    key={`destinations:${project.id}`}
+                    project={project}
+                    admin={admin}
+                    initialExpanded={oauthFromUrl}
+                  />
+                </Suspense>
+              </ErrorBoundary>
             </DestinationDataProvider>
           </SettingsSection>
         </div>
@@ -553,6 +572,25 @@ export function Settings() {
               )}
             </SettingsSection>
           )}
+
+          <SettingsSection
+            label="Import from CSV"
+            hint={
+              admin
+                ? "Bring existing reports from BugHerd, Marker.io, or another issue tracker into this project. Re-uploading the same file skips reports already imported."
+                : "Bring existing reports from BugHerd, Marker.io, or another issue tracker into this project. Team admins run bulk imports."
+            }
+          >
+            <LazyCsvImportWizard
+              key={`import:${project.id}`}
+              projectId={project.id}
+              admin={admin}
+              onImported={(added) => {
+                forgetIssueLists();
+                setProject(withImported(project, added));
+              }}
+            />
+          </SettingsSection>
         </div>
       )}
     </SettingsPage>

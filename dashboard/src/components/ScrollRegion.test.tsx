@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AppSteps, CrashBlock } from "./IssueAppEvents";
 import { IssueTrail } from "./IssueTrail";
+import { ReportTranscript } from "./ReportContent";
 import { ScrollRegion } from "./ScrollRegion";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -203,6 +204,17 @@ describe("ScrollRegion", () => {
           <IssueTrail metadata={metadata} />
           <AppSteps loaded={{ state: "ready", events: [{ at: 5000, type: "tap", label: "Pay" }] }} crash={undefined} />
           <CrashBlock crash={crash} />
+          <ReportTranscript
+            issue={{
+              audio: {
+                key: "audio.webm",
+                url: "https://shop.test/audio.webm",
+                mime: "audio/webm",
+                transcriptStatus: "done",
+                transcript: "Long voice note transcript",
+              },
+            }}
+          />
         </>,
       );
     });
@@ -210,16 +222,22 @@ describe("ScrollRegion", () => {
     const ul = host.querySelector("ul")!;
     const ol = host.querySelector("ol")!;
     const pre = host.querySelector("pre")!;
+    const transcriptP = Array.from(host.querySelectorAll("p")).find((p) =>
+      p.textContent?.includes("Long voice note transcript"),
+    )!;
     const trailWrapper = ul.parentElement as HTMLElement;
     const stepsWrapper = ol.parentElement as HTMLElement;
+    const transcriptWrapper = transcriptP.parentElement as HTMLElement;
 
-    // Neither <ul> nor <ol> gets role="region" directly
+    // Neither <ul>, <ol>, nor <p> gets role="region" directly
     expect(ul.getAttribute("role")).toBeNull();
     expect(ol.getAttribute("role")).toBeNull();
+    expect(transcriptP.getAttribute("role")).toBeNull();
 
     setDimensions(trailWrapper, { clientHeight: 100, scrollHeight: 300 });
     setDimensions(stepsWrapper, { clientHeight: 100, scrollHeight: 300 });
     setDimensions(pre, { clientHeight: 100, scrollHeight: 300 });
+    setDimensions(transcriptWrapper, { clientHeight: 100, scrollHeight: 300 });
     act(() => {
       for (const cb of callbacks) cb([], {} as ResizeObserver);
     });
@@ -235,5 +253,9 @@ describe("ScrollRegion", () => {
     expect(pre.getAttribute("tabindex")).toBe("0");
     expect(pre.getAttribute("role")).toBe("region");
     expect(pre.getAttribute("aria-label")).toBe("Crash stack trace");
+
+    expect(transcriptWrapper.getAttribute("tabindex")).toBe("0");
+    expect(transcriptWrapper.getAttribute("role")).toBe("region");
+    expect(transcriptWrapper.getAttribute("aria-label")).toBe("Voice transcript");
   });
 });
