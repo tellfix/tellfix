@@ -125,7 +125,7 @@ async function commentOnBuy(text: string) {
   act(() => typeInto(inWidget("textarea") as HTMLTextAreaElement, text));
   act(() => findButton("Send comment")?.click());
   await settle();
-  act(() => findButton("Stop commenting")?.click());
+  act(() => findButton("Done commenting")?.click());
 }
 
 /** Scroll, and wait the frame the pins re-render on. */
@@ -262,7 +262,7 @@ describe("comment mode", () => {
     expect(shadow()?.textContent).toContain("2 comments sent.");
     expect(findButton("Comment 2: Voice note")).toBeDefined();
 
-    act(() => findButton("Stop commenting")?.click());
+    act(() => findButton("Done commenting")?.click());
     expect(container.querySelector("output")?.textContent).toBe("closed");
 
     // the pin stays once the widget is closed, at the element's top-right corner
@@ -492,7 +492,7 @@ describe("comment mode", () => {
     act(() => typeInto(inWidget("textarea") as HTMLTextAreaElement, "Pinned"));
     act(() => findButton("Send comment")?.click());
     await settle();
-    act(() => findButton("Stop commenting")?.click());
+    act(() => findButton("Done commenting")?.click());
     await settle();
     act(() => findButton("Comment 1:")?.click());
     await settle();
@@ -575,7 +575,7 @@ describe("comment mode", () => {
       });
       expect(stop).toHaveBeenCalledTimes(1);
 
-      act(() => findButton("Stop commenting")?.click());
+      act(() => findButton("Done commenting")?.click());
       await settle();
     };
 
@@ -622,7 +622,7 @@ describe("comment mode", () => {
       act(() => findButton("Send comment")?.click());
       await settle();
 
-      act(() => findButton("Stop commenting")?.click());
+      act(() => findButton("Done commenting")?.click());
       await settle();
 
       const pin = findButton("Comment 1:")!;
@@ -665,7 +665,9 @@ describe("comment mode", () => {
     };
 
     await startCommenting();
-    assertFocusRing(findButton("Stop commenting"), "PickBar X");
+    const stopBtn = findButton("Stop commenting");
+    assertFocusRing(stopBtn, "PickBar X");
+    expect(stopBtn?.getAttribute("aria-label")).toBe("Stop commenting");
 
     act(() => page.querySelector<HTMLButtonElement>("#buy")?.click());
     await settle();
@@ -675,9 +677,13 @@ describe("comment mode", () => {
     act(() => typeInto(inWidget("textarea") as HTMLTextAreaElement, "Ring check"));
     act(() => findButton("Send comment")?.click());
     await settle();
-    assertFocusRing(findButton("Stop commenting"), "PickBar Done");
+    const doneBtn = findButton("Done commenting");
+    assertFocusRing(doneBtn, "PickBar Done");
+    expect(doneBtn?.textContent?.trim()).toBe("Done");
+    expect(doneBtn?.getAttribute("aria-label")).toBe("Done commenting");
+    expect(doneBtn?.getAttribute("aria-label")?.startsWith(doneBtn.textContent?.trim() ?? "")).toBe(true);
 
-    act(() => findButton("Stop commenting")?.click());
+    act(() => doneBtn?.click());
     await settle();
     const pin = findButton("Comment 1: Ring check");
     assertFocusRing(pin, "Pin button");
