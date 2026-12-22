@@ -1,4 +1,5 @@
 import type { CapturedMetadata, Importance, IssueKind, Region } from "@tellfix/shared";
+export { TELLFIX_EXTENSION_HOST_ID, TELLFIX_HOST_ID } from "./shadow-host.ts";
 
 // How the widget the browser extension puts on a page talks to the extension.
 //

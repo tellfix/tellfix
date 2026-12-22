@@ -42,6 +42,7 @@ type Child = Node | string | null | false | undefined;
 interface RadioRefs {
   label: HTMLLabelElement;
   input: HTMLInputElement;
+  caption: HTMLSpanElement;
 }
 
 interface PendingLoginRefs {
@@ -185,24 +186,26 @@ function createRadioOption(
   const circle = el(doc, "span", { className: "radio-circle" }, dot);
   circle.setAttribute("aria-hidden", "true");
 
+  const captionEl = el(doc, "span", { className: "radio-caption" }, caption);
   const copy = el(
     doc,
     "span",
     { className: "radio-copy" },
     el(doc, "span", { className: "radio-title" }, title),
-    el(doc, "span", { className: "radio-caption" }, caption),
+    captionEl,
   );
 
   const label = el(doc, "label", { className: "radio-option" }, input, circle, copy);
   label.dataset.destination = value;
-  return { label, input };
+  return { label, input, caption: captionEl };
 }
 
-function patchRadioOption(refs: RadioRefs, selected: boolean, disabled: boolean): void {
+function patchRadioOption(refs: RadioRefs, selected: boolean, disabled: boolean, caption: string): void {
   if (refs.input.checked !== selected) refs.input.checked = selected;
   if (refs.input.disabled !== disabled) refs.input.disabled = disabled;
   const nextClass = `radio-option${selected ? " is-selected" : ""}${disabled ? " is-disabled" : ""}`;
   if (refs.label.className !== nextClass) refs.label.className = nextClass;
+  setText(refs.caption, caption);
 }
 
 function setText(node: Node, text: string): void {
@@ -565,8 +568,16 @@ export function drawPopup(
     if (canUsePageWidget) {
       if (!refs.destNotice.isConnected) inst.view.insertBefore(refs.destNotice, refs.field);
       if (!refs.destGroup.isConnected) inst.view.insertBefore(refs.destGroup, refs.field);
-      patchRadioOption(refs.pageRadio, destination === "page", busy);
-      patchRadioOption(refs.extRadio, destination === "extension", busy);
+      const pageCaption =
+        status.openTarget === "page"
+          ? "Send to this page's Tellfix project · Currently open on tab"
+          : "Send to this page's Tellfix project";
+      const extCaption =
+        status.openTarget === "extension"
+          ? "Use your own Tellfix project · Currently open on tab"
+          : "Use your own Tellfix project";
+      patchRadioOption(refs.pageRadio, destination === "page", busy, pageCaption);
+      patchRadioOption(refs.extRadio, destination === "extension", busy, extCaption);
     } else {
       if (refs.destNotice.isConnected) refs.destNotice.remove();
       if (refs.destGroup.isConnected) refs.destGroup.remove();

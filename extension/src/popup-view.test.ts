@@ -140,6 +140,27 @@ describe("the popup", () => {
     expect(gone.buttonNamed("Report a bug on this page")!.disabled).toBe(false);
   });
 
+  it("shows a subtle 'Currently open on tab' note on whichever destination widget is open", () => {
+    const embedded: Status = { ...signedIn, projectId: "p1", hasPageWidget: true, openTarget: "extension" };
+    const { root, actions } = draw(embedded, { destination: "page" });
+    const pageCaption = root.querySelector('[data-destination="page"] .radio-caption')!;
+    const extCaption = root.querySelector('[data-destination="extension"] .radio-caption')!;
+    expect(pageCaption.textContent).toBe("Send to this page's Tellfix project");
+    expect(extCaption.textContent).toBe("Use your own Tellfix project · Currently open on tab");
+
+    // Switching the open widget updates captions in place without replacing nodes
+    drawPopup(root, { ...embedded, openTarget: "page" }, actions, { destination: "extension" });
+    expect(root.querySelector('[data-destination="page"] .radio-caption')).toBe(pageCaption);
+    expect(root.querySelector('[data-destination="extension"] .radio-caption')).toBe(extCaption);
+    expect(pageCaption.textContent).toBe("Send to this page's Tellfix project · Currently open on tab");
+    expect(extCaption.textContent).toBe("Use your own Tellfix project");
+
+    // Neither open clears the suffix from both
+    drawPopup(root, { ...embedded, openTarget: null }, actions, { destination: "page" });
+    expect(pageCaption.textContent).toBe("Send to this page's Tellfix project");
+    expect(extCaption.textContent).toBe("Use your own Tellfix project");
+  });
+
   it("says why a page can't be reported on", () => {
     const { root, buttonNamed } = draw({ ...signedIn, projectId: "p1", page: { ok: false, reason: "Not here." } });
     expect(root.textContent).toContain("Not here.");

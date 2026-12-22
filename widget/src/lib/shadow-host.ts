@@ -16,6 +16,11 @@ export interface ShadowHost {
  *  of `<TellfixShadow>`s, and ids must be unique. */
 export const TELLFIX_HOST_ID = "tellfix-widget";
 
+/** The `id` of the browser extension's widget host, kept distinct from
+ *  `TELLFIX_HOST_ID` so the extension and a site's embedded widget coexist on
+ *  the same page without colliding. */
+export const TELLFIX_EXTENSION_HOST_ID = "tellfix-extension-widget";
+
 /** On every Tellfix shadow host, the widget's and each standalone one: what
  *  `isTellfixEvent` and page theming (`[data-tellfix-host]::part(root)`)
  *  match. */

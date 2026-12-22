@@ -1,6 +1,15 @@
-import { describe, expect, it, vi } from "vitest";
+import { EXTENSION_GLOBAL, TELLFIX_EXTENSION_HOST_ID, TELLFIX_HOST_ID } from "@tellfix/widget/extension-bridge";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, type Api, type PollResult, type ProjectSummary } from "./api.ts";
-import { CAPTURES_PER_MINUTE, createBackground, reportForm, SIGNED_OUT_MESSAGE } from "./background-core.ts";
+import {
+  CAPTURES_PER_MINUTE,
+  createBackground,
+  hasPageWidget,
+  openWidgetTarget,
+  pageWidgetOpened,
+  reportForm,
+  SIGNED_OUT_MESSAGE,
+} from "./background-core.ts";
 import type { ExtensionApi, InjectionTarget, MessageSender, StorageArea, Tab } from "./browser-api.ts";
 import type { Status, WireReport } from "./messages.ts";
 
@@ -554,5 +563,147 @@ describe("reportForm", () => {
     expect((form.get("session") as File).name).toBe("session.json.gz");
     expect((form.get("audio") as File).type).toBe("audio/webm");
     expect(form.get("screenshot")).toBeNull();
+  });
+});
+
+describe("page probes against a real DOM", () => {
+  const clearPage = () => {
+    document.getElementById(TELLFIX_HOST_ID)?.remove();
+    document.getElementById(TELLFIX_EXTENSION_HOST_ID)?.remove();
+    Reflect.deleteProperty(window, "Tellfix");
+    Reflect.deleteProperty(window, Symbol.for(EXTENSION_GLOBAL));
+  };
+
+  afterEach(clearPage);
+
+  function mountEmbeddedHost(): HTMLElement {
+    const el = document.createElement("div");
+    el.id = TELLFIX_HOST_ID;
+    el.setAttribute("data-tellfix-host", "");
+    document.body.appendChild(el);
+    return el;
+  }
+
+  function mountExtensionHost(): HTMLElement {
+    const el = document.createElement("div");
+    el.id = TELLFIX_EXTENSION_HOST_ID;
+    el.setAttribute("data-tellfix-host", "");
+    document.body.appendChild(el);
+    return el;
+  }
+
+  it("keeps detecting the embedded widget even after Symbol.for(EXTENSION_GLOBAL) is set", () => {
+    const pageOpen = vi.fn();
+    Reflect.set(window, "Tellfix", { open: pageOpen });
+    mountEmbeddedHost();
+    expect(hasPageWidget(TELLFIX_HOST_ID)).toBe(true);
+
+    // Extension widget is injected and sets its permanent window symbol + own host
+    Reflect.set(window, Symbol.for(EXTENSION_GLOBAL), { open: vi.fn(), close: vi.fn() });
+    mountExtensionHost();
+    expect(hasPageWidget(TELLFIX_HOST_ID)).toBe(true);
+  });
+
+  it("returns false when only the extension host exists or window.Tellfix.open is missing", () => {
+    mountExtensionHost();
+    Reflect.set(window, Symbol.for(EXTENSION_GLOBAL), { open: vi.fn(), close: vi.fn() });
+    expect(hasPageWidget(TELLFIX_HOST_ID)).toBe(false);
+
+    // Embedded host without window.Tellfix.open
+    mountEmbeddedHost();
+    expect(hasPageWidget(TELLFIX_HOST_ID)).toBe(false);
+
+    // window.Tellfix.open without embedded host
+    document.getElementById(TELLFIX_HOST_ID)?.remove();
+    Reflect.set(window, "Tellfix", { open: vi.fn() });
+    expect(hasPageWidget(TELLFIX_HOST_ID)).toBe(false);
+  });
+
+  it("closes an open extension widget before opening the embedded site widget", () => {
+    const order: string[] = [];
+    const extClose = vi.fn(() => order.push("ext.close"));
+    const pageOpen = vi.fn(() => order.push("page.open"));
+    mountEmbeddedHost();
+    mountExtensionHost();
+    Reflect.set(window, "Tellfix", { open: pageOpen });
+    Reflect.set(window, Symbol.for(EXTENSION_GLOBAL), { open: vi.fn(), close: extClose });
+
+    expect(pageWidgetOpened(EXTENSION_GLOBAL, TELLFIX_HOST_ID)).toBe(true);
+    expect(order).toEqual(["ext.close", "page.open"]);
+  });
+
+  it("does not close the extension widget when the embedded widget is absent", () => {
+    const extClose = vi.fn();
+    mountExtensionHost();
+    Reflect.set(window, Symbol.for(EXTENSION_GLOBAL), { open: vi.fn(), close: extClose });
+
+    expect(pageWidgetOpened(EXTENSION_GLOBAL, TELLFIX_HOST_ID)).toBe(false);
+    expect(extClose).not.toHaveBeenCalled();
+  });
+
+  it("reports which widget is currently open on the tab", () => {
+    const pageHost = mountEmbeddedHost();
+    const extHost = mountExtensionHost();
+    expect(openWidgetTarget(TELLFIX_HOST_ID, TELLFIX_EXTENSION_HOST_ID)).toBeNull();
+
+    extHost.setAttribute("data-tellfix-open", "true");
+    expect(openWidgetTarget(TELLFIX_HOST_ID, TELLFIX_EXTENSION_HOST_ID)).toBe("extension");
+
+    extHost.removeAttribute("data-tellfix-open");
+    pageHost.setAttribute("aria-modal", "true");
+    expect(openWidgetTarget(TELLFIX_HOST_ID, TELLFIX_EXTENSION_HOST_ID)).toBe("page");
+
+    pageHost.removeAttribute("aria-modal");
+    expect(openWidgetTarget(TELLFIX_HOST_ID, TELLFIX_EXTENSION_HOST_ID)).toBeNull();
+  });
+
+  it("keeps destination probing and switching working through createBackground against a real DOM", async () => {
+    const pageHost = mountEmbeddedHost();
+    let extHost: HTMLElement | null = null;
+    const pageOpen = vi.fn(() => pageHost.setAttribute("data-tellfix-open", "true"));
+    const pageClose = vi.fn(() => pageHost.removeAttribute("data-tellfix-open"));
+    Reflect.set(window, "Tellfix", { open: pageOpen, close: pageClose });
+
+    const t = setup({ tabs: [tab(1, "https://shop.acme.test/")] });
+    // Execute MAIN-world probe/open functions against the real jsdom window
+    t.ext.scripting.executeScript = async (injection) => {
+      t.injected.push(injection);
+      if ("files" in injection) {
+        if (injection.files[0] === "widget-ext.js") {
+          extHost = mountExtensionHost();
+          Reflect.set(window, Symbol.for(EXTENSION_GLOBAL), {
+            open: () => {
+              pageClose();
+              extHost?.setAttribute("data-tellfix-open", "true");
+            },
+            close: () => {
+              extHost?.removeAttribute("data-tellfix-open");
+            },
+          });
+        }
+        return [{ result: undefined }];
+      }
+      const result = (injection.func as (...args: unknown[]) => unknown)(...(injection.args ?? []));
+      return [{ result }];
+    };
+
+    // 1. Open extension widget on a page with an embedded widget
+    expect(await t.popup({ type: "open", tabId: 1, target: "extension" })).toEqual({ opened: "extension" });
+    expect(pageClose).toHaveBeenCalledTimes(1);
+
+    // 2. Reopen popup: embedded widget is still detected, and extension is reported as currently open
+    const afterExt = (await t.popup({ type: "status", tabId: 1 })) as Status;
+    expect(afterExt.hasPageWidget).toBe(true);
+    expect(afterExt.openTarget).toBe("extension");
+
+    // 3. Switch to this site's widget: closes extension widget and opens embedded site widget
+    expect(await t.popup({ type: "open", tabId: 1, target: "page" })).toEqual({ opened: "page" });
+    expect(pageOpen).toHaveBeenCalledTimes(1);
+    expect(extHost!.getAttribute("data-tellfix-open")).toBeNull();
+
+    // 4. Reopen popup: embedded widget is still detected and reported as currently open
+    const afterPage = (await t.popup({ type: "status", tabId: 1 })) as Status;
+    expect(afterPage.hasPageWidget).toBe(true);
+    expect(afterPage.openTarget).toBe("page");
   });
 });

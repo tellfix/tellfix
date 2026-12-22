@@ -4,6 +4,7 @@ import { record } from "rrweb";
 import {
   BRIDGE_CHANNEL,
   EXTENSION_GLOBAL,
+  TELLFIX_EXTENSION_HOST_ID,
   dataUrlToBlob,
   isBridgeAnswer,
   type BridgeAsk,
@@ -11,6 +12,7 @@ import {
   type BridgeResults,
   type ExtensionOpenConfig,
 } from "./lib/extension-bridge.ts";
+import { createShadowHost } from "./lib/shadow-host.ts";
 import { mount, type WidgetHandle } from "./mount.tsx";
 
 // `widget-ext.js`: the widget as the Tellfix browser extension ships it
@@ -106,25 +108,41 @@ let projectId: string | null = null;
  *  different project than last time mounts it afresh, so the header never
  *  names one project while reports go to another. */
 export function open(config: ExtensionOpenConfig): void {
+  const own = (window as unknown as { Tellfix?: { close?: () => void } }).Tellfix;
+  if (typeof own?.close === "function") {
+    try {
+      own.close();
+    } catch {
+      // A misbehaving host-page API must not prevent opening the extension widget.
+    }
+  }
   if (widget && projectId !== config.projectId) {
     widget.destroy();
     widget = null;
   }
   projectId = config.projectId;
   key = config.key;
-  widget ??= mount({
-    transport: extensionTransport,
-    loader: bundledLoader,
-    screenshot: { source: tabScreenshot },
-    // Opened from the toolbar button: no button of ours on someone's page.
-    trigger: "manual",
-    theme: "system",
-    caption: `Reporting to ${config.projectName}`,
-  });
+  widget ??= mount(
+    {
+      transport: extensionTransport,
+      loader: bundledLoader,
+      screenshot: { source: tabScreenshot },
+      // Opened from the toolbar button: no button of ours on someone's page.
+      trigger: "manual",
+      theme: "system",
+      caption: `Reporting to ${config.projectName}`,
+    },
+    { host: createShadowHost({ id: TELLFIX_EXTENSION_HOST_ID }) },
+  );
   widget.open();
+}
+
+/** Close the extension widget panel if mounted, preserving any in-progress draft. */
+export function close(): void {
+  widget?.close();
 }
 
 // Injected again on every click of the toolbar button: the first copy keeps
 // its widget and the later ones only find it.
 const KEY = Symbol.for(EXTENSION_GLOBAL);
-if (!Reflect.has(window, KEY)) Reflect.set(window, KEY, { open });
+if (!Reflect.has(window, KEY)) Reflect.set(window, KEY, { open, close });

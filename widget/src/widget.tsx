@@ -127,6 +127,14 @@ export function TellfixWidget({
   // promised the widget's stylesheet (its reset and utility classes), which
   // only the UI brings, so with one the UI loads straight away as before.
   const { isOpen, open } = useTellfixWidget();
+  useEffect(() => {
+    if (!host) return;
+    if (isOpen) host.element.setAttribute("data-tellfix-open", "true");
+    else host.element.removeAttribute("data-tellfix-open");
+    return () => {
+      host.element.removeAttribute("data-tellfix-open");
+    };
+  }, [host, isOpen]);
   const ownLauncher = launcher && !!components?.Launcher;
   const [wanted, setWanted] = useState(false);
   const [moved, setMoved] = useState<Position | null>(loadCorner);
