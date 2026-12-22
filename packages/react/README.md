@@ -82,6 +82,7 @@ optional and all off-by-default changes:
   consoleErrors={false}                       // never patch console.error
   trail={{ console: "all", network: false }}  // every console level, no requests
   recording={{ audio: false }}                // record without the mic
+  replayBuffer                                // let the user attach the last 60 s (core README)
   screenshot={{ maxScale: 1 }}                // 1x screenshots
   loader={loader}                             // your own way of loading rrweb / modern-screenshot
 >
@@ -123,8 +124,8 @@ annotations, console errors, metadata and element helpers.
   identity set with `useTellfix()?.identify()` alone. `sentry` changes call
   `setSentry()`; dropping it goes back to reading `window.Sentry`.
   `onSubmitted` and `beforeSend` may change
-  freely. `privacy`, `consoleErrors`, `sentryFeedback`, `recording`, `screenshot` and `loader`
-  (see the core README) are read when the instance is created.
+  freely. `privacy`, `consoleErrors`, `sentryFeedback`, `recording`, `replayBuffer`,
+  `screenshot` and `loader` (see the core README) are read when the instance is created.
   Only a new `transport` rebuilds the instance.
 - `<TellfixProvider tellfix={instance}>` provides an instance you created
   and own. Shells outside React (the script-tag bundle) use this.

@@ -1,12 +1,20 @@
-import { useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Check, CheckCircle2, MessageSquare, Pencil, RotateCcw, Send, Trash2 } from "lucide-react";
-import type { Issue, IssueComment, IssueEvent, TeamMember } from "@tellfix/shared";
+import type {
+  CommentVisibility,
+  Issue,
+  IssueComment,
+  IssueEvent,
+  PublicReplyAudience,
+  TeamMember,
+} from "@tellfix/shared";
 
 import { api, isAuthRedirect } from "../lib/api";
 import { mentionHandle, mentionsInBody } from "../lib/mentions";
 import { describeEvent } from "../lib/triage";
 import { cn, timeAgo } from "../lib/utils";
 import { Button } from "./ui/button";
+import { RadioGroup, RadioGroupItem } from "./ui/radio-group";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
 
 function initials(name?: string, email?: string): string {
@@ -60,8 +68,15 @@ function filterMentionCandidates(query: string | null, members: readonly TeamMem
     .slice(0, 5);
 }
 
-function resolveMentionMenu(text: string, members: readonly TeamMember[], state: MentionMenuState, busy: boolean) {
-  const query = activeMentionQuery(text);
+function resolveMentionMenu(
+  text: string,
+  members: readonly TeamMember[],
+  state: MentionMenuState,
+  busy: boolean,
+  enabled = true,
+) {
+  // Internal only: a handle is part of a teammate's email, not for outsiders.
+  const query = enabled ? activeMentionQuery(text) : null;
   const candidates = filterMentionCandidates(query, members);
   const sameQuery = state.query === query;
   const dismissed = sameQuery ? state.dismissed : false;
@@ -122,10 +137,39 @@ function MentionListbox({
   );
 }
 
+function commentAuthorLabel(comment: IssueComment): string {
+  if (comment.guestName) return comment.guestName;
+  return comment.author?.name ?? comment.author?.email ?? "Teammate";
+}
+
+function commentTagLabel(comment: IssueComment): string {
+  if (comment.guestName) return "Guest";
+  return comment.visibility === "public" ? "Public reply" : "Internal only";
+}
+
+/** Who a public reply reaches, as the backend last answered: undefined until it
+ *  has, null when it could not be asked. */
+type Audience = PublicReplyAudience | null | undefined;
+
+/** What sending a public reply will do. It says only what is known: a reply in
+ *  a guest's thread emails nobody, and a share link shows it only when that
+ *  link allows guest comments. */
+function publicReplyHint(audience: Audience, guestThread: boolean): string {
+  if (audience === undefined) return "Public. Checking who it reaches…";
+  if (audience === null) return "Public. Could not check who it reaches.";
+  const email = guestThread
+    ? "Emails neither the guest nor the reporter."
+    : audience.reporterEmail
+      ? `Emails ${audience.reporterEmail}.`
+      : "Does not email the reporter.";
+  const link = audience.onShareLink ? "Shown on the share link." : "Not shown on a share link yet.";
+  return `Public. ${email} ${link}`;
+}
+
 /**
  * Lower right-rail tabbed panel for IssueDetailPane:
- * - Discussion tab: 1-level threaded comments, @mention autocomplete, resolve/reopen, edit/delete.
- * - Activity tab: triage events and internal comments in chronological order.
+ * - Discussion tab: 1-level threaded comments, internal/public visibility, @mention autocomplete, resolve/reopen, edit/delete.
+ * - Activity tab: triage events and discussion comments in chronological order.
  */
 export function IssueDiscussionPanel({
   issue,
@@ -154,6 +198,7 @@ export function IssueDiscussionPanel({
   const defaultTab = collaborationOn && comments.length > 0 ? "discussion" : "activity";
   const effectiveTab = collaborationOn ? (manualTab ?? defaultTab) : "activity";
   const [draft, setDraft] = useState("");
+  const [visibility, setVisibility] = useState<CommentVisibility>("internal");
   const [mentionedIds, setMentionedIds] = useState<string[]>([]);
   const [composerMentionState, setComposerMentionState] = useState<MentionMenuState>(INITIAL_MENTION_STATE);
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
@@ -163,6 +208,29 @@ export function IssueDiscussionPanel({
   const [editBody, setEditBody] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const [audience, setAudience] = useState<Audience>(undefined);
+  const hintId = useId();
+
+  const composesPublic = visibility === "public" || comments.some((c) => c.visibility === "public");
+
+  /** Asked again as a public box is opened: the share link's settings change
+   *  beside this panel, and the reporter may unsubscribe. */
+  function loadAudience() {
+    api.getPublicReplyAudience(issue.id).then(setAudience, () => setAudience(null));
+  }
+
+  useEffect(() => {
+    if (!collaborationOn || !composesPublic) return;
+    let current = true;
+    api.getPublicReplyAudience(issue.id).then(
+      (next) => current && setAudience(next),
+      () => current && setAudience(null),
+    );
+    return () => {
+      current = false;
+    };
+  }, [issue.id, collaborationOn, composesPublic]);
 
   const threads = useMemo(() => {
     const roots = comments.filter((c) => !c.parentCommentId);
@@ -188,14 +256,14 @@ export function IssueDiscussionPanel({
   }, [events, comments, collaborationOn]);
 
   const composerMention = useMemo(
-    () => resolveMentionMenu(draft, members, composerMentionState, busy),
-    [draft, members, composerMentionState, busy],
+    () => resolveMentionMenu(draft, members, composerMentionState, busy, visibility === "internal"),
+    [draft, members, composerMentionState, busy, visibility],
   );
   const composerListboxId = `${baseId}-composer-mentions`;
 
   function handleDraftChange(next: string) {
     setDraft(next);
-    const nextQuery = activeMentionQuery(next);
+    const nextQuery = visibility === "internal" ? activeMentionQuery(next) : null;
     if (nextQuery !== composerMention.query) {
       setComposerMentionState({ query: nextQuery, activeIndex: 0, dismissed: false });
     }
@@ -209,10 +277,10 @@ export function IssueDiscussionPanel({
     composerRef.current?.focus();
   }
 
-  function handleReplyDraftChange(parentId: string, next: string) {
-    const prevQuery = activeMentionQuery(replyDrafts[parentId] ?? "");
+  function handleReplyDraftChange(parentId: string, next: string, isPublic: boolean) {
+    const prevQuery = isPublic ? null : activeMentionQuery(replyDrafts[parentId] ?? "");
     setReplyDrafts((prev) => ({ ...prev, [parentId]: next }));
-    const nextQuery = activeMentionQuery(next);
+    const nextQuery = isPublic ? null : activeMentionQuery(next);
     if (nextQuery !== prevQuery) {
       setReplyMentionState((prev) => ({
         ...prev,
@@ -318,15 +386,17 @@ export function IssueDiscussionPanel({
     setBusy(true);
     setError(null);
     try {
-      const mentioned = mentionsInBody(body, mentionedIds, members);
+      const mentioned = visibility === "internal" ? mentionsInBody(body, mentionedIds, members) : [];
       const created = await api.createIssueComment(issue.id, {
         body,
+        visibility,
         mentionedUserIds: mentioned.length > 0 ? mentioned : undefined,
       });
       onCommentsChange([...comments, created]);
       setDraft("");
       setMentionedIds([]);
       setComposerMentionState(INITIAL_MENTION_STATE);
+      setVisibility("internal");
     } catch (err) {
       if (!isAuthRedirect(err)) setError((err as Error).message);
     } finally {
@@ -438,7 +508,9 @@ export function IssueDiscussionPanel({
               <div className="space-y-3">
                 {threads.map(({ root, replies }) => {
                   const resolved = Boolean(root.resolvedAt);
-                  const authorLabel = root.author?.name ?? root.author?.email ?? "Teammate";
+                  const authorLabel = commentAuthorLabel(root);
+                  const isGuest = Boolean(root.guestName);
+                  const isPublic = root.visibility === "public";
                   const isAuthor = currentUserId !== undefined && root.authorId === currentUserId;
                   const replyDraft = replyDrafts[root.id] ?? "";
                   const replyMention = resolveMentionMenu(
@@ -446,6 +518,7 @@ export function IssueDiscussionPanel({
                     members,
                     replyMentionState[root.id] ?? INITIAL_MENTION_STATE,
                     busy,
+                    !isPublic,
                   );
                   const replyListboxId = `${baseId}-reply-mentions-${root.id}`;
                   return (
@@ -459,11 +532,25 @@ export function IssueDiscussionPanel({
                             aria-hidden
                             className="grid size-6 shrink-0 place-items-center rounded-md bg-background text-xs font-bold text-emphasis"
                           >
-                            {initials(root.author?.name, root.author?.email)}
+                            {initials(root.guestName ?? root.author?.name, root.guestEmail ?? root.author?.email)}
                           </span>
                           <div className="min-w-0">
-                            <span className="block truncate text-xs font-bold text-emphasis">{authorLabel}</span>
-                            <span className="block text-xs text-muted">{timeAgo(root.createdAt)}</span>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="truncate text-xs font-bold text-emphasis">{authorLabel}</span>
+                              {isGuest ? (
+                                <span className="rounded-sm bg-background px-1.5 py-0.5 text-xs text-emphasis">
+                                  Guest
+                                </span>
+                              ) : isPublic ? (
+                                <span className="rounded-sm bg-background px-1.5 py-0.5 text-xs text-emphasis">
+                                  Public reply
+                                </span>
+                              ) : null}
+                            </div>
+                            <span className="block text-xs text-muted">
+                              {isGuest && root.guestEmail ? `${root.guestEmail} · ` : ""}
+                              {timeAgo(root.createdAt)}
+                            </span>
                           </div>
                         </div>
                         <div className="flex shrink-0 items-center gap-1">
@@ -551,13 +638,23 @@ export function IssueDiscussionPanel({
                       {replies.length > 0 && (
                         <div className="space-y-2 pl-3">
                           {replies.map((reply) => {
-                            const replyAuthor = reply.author?.name ?? reply.author?.email ?? "Teammate";
+                            const replyAuthor = commentAuthorLabel(reply);
+                            const isReplyGuest = Boolean(reply.guestName);
                             const isReplyAuthor = currentUserId !== undefined && reply.authorId === currentUserId;
                             return (
                               <div key={reply.id} className="rounded-lg bg-background p-2.5 space-y-1.5">
                                 <div className="flex items-center justify-between gap-2">
-                                  <span className="truncate text-xs font-bold text-emphasis">
-                                    {replyAuthor}{" "}
+                                  <span className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs font-bold text-emphasis">
+                                    <span className="truncate">{replyAuthor}</span>
+                                    {isReplyGuest ? (
+                                      <span className="rounded-sm bg-elevated px-1.5 py-0.5 text-xs font-normal text-emphasis">
+                                        Guest
+                                      </span>
+                                    ) : reply.visibility === "public" ? (
+                                      <span className="rounded-sm bg-elevated px-1.5 py-0.5 text-xs font-normal text-emphasis">
+                                        Public reply
+                                      </span>
+                                    ) : null}
                                     <span className="font-normal text-muted">{timeAgo(reply.createdAt)}</span>
                                   </span>
                                   <div className="flex shrink-0 items-center gap-0.5">
@@ -626,58 +723,86 @@ export function IssueDiscussionPanel({
                           e.preventDefault();
                           void postReply(root.id);
                         }}
-                        className="space-y-1.5 pl-3"
+                        className={isPublic ? "space-y-2 pl-3" : "space-y-1.5 pl-3"}
                       >
-                        <div className="flex items-center gap-1.5">
-                          <input
-                            ref={(el) => {
-                              replyInputRefs.current[root.id] = el;
-                            }}
-                            value={replyDraft}
-                            onChange={(e) => handleReplyDraftChange(root.id, e.target.value)}
-                            onKeyDown={(e) => {
-                              handleMentionKeyDown(
-                                e,
-                                replyDraft,
-                                replyMention,
-                                (next) => setReplyMentionState((prev) => ({ ...prev, [root.id]: next })),
-                                (member) => insertReplyMention(root.id, member),
-                              );
-                            }}
-                            placeholder="Reply to thread…"
-                            aria-label="Reply to thread"
-                            aria-autocomplete="list"
-                            aria-controls={replyMention.open ? replyListboxId : undefined}
-                            aria-activedescendant={
-                              replyMention.activeCandidate
-                                ? mentionOptionId(replyListboxId, replyMention.activeCandidate.userId)
-                                : undefined
-                            }
-                            disabled={busy}
-                            className="min-w-0 flex-1 rounded-md border border-interactive bg-background px-2.5 py-1 text-xs text-emphasis focus-ring placeholder:text-muted"
-                          />
-                          <button
-                            type="submit"
-                            disabled={busy || !replyDraft.trim()}
-                            aria-label="Send reply"
-                            className="grid size-7 shrink-0 place-items-center rounded-md border border-interactive text-muted hover:bg-interactive-hover hover:text-emphasis disabled:opacity-40"
-                          >
-                            <Send className="size-3" />
-                          </button>
-                        </div>
-                        {replyMention.open && (
-                          <MentionListbox
-                            id={replyListboxId}
-                            candidates={replyMention.candidates}
-                            activeIndex={replyMention.activeIndex}
-                            onHover={(index) =>
-                              setReplyMentionState((prev) => ({
-                                ...prev,
-                                [root.id]: { query: replyMention.query, activeIndex: index, dismissed: false },
-                              }))
-                            }
-                            onSelect={(member) => insertReplyMention(root.id, member)}
-                          />
+                        {isPublic ? (
+                          <>
+                            <input
+                              ref={(el) => {
+                                replyInputRefs.current[root.id] = el;
+                              }}
+                              value={replyDraft}
+                              onChange={(e) => handleReplyDraftChange(root.id, e.target.value, true)}
+                              placeholder="Reply publicly…"
+                              aria-label="Reply publicly to thread"
+                              aria-describedby={`${hintId}-${root.id}`}
+                              onFocus={loadAudience}
+                              disabled={busy}
+                              className="w-full min-w-0 flex-1 rounded-md border border-interactive bg-background px-2.5 py-1 text-xs text-emphasis focus-ring placeholder:text-muted"
+                            />
+                            <div className="flex items-center justify-between gap-2">
+                              <span id={`${hintId}-${root.id}`} className="min-w-0 wrap-anywhere text-xs text-muted">
+                                {publicReplyHint(audience, isGuest)}
+                              </span>
+                              <Button type="submit" size="sm" disabled={busy || !replyDraft.trim()}>
+                                Send reply
+                              </Button>
+                            </div>
+                          </>
+                        ) : (
+                          <>
+                            <div className="flex items-center gap-1.5">
+                              <input
+                                ref={(el) => {
+                                  replyInputRefs.current[root.id] = el;
+                                }}
+                                value={replyDraft}
+                                onChange={(e) => handleReplyDraftChange(root.id, e.target.value, false)}
+                                onKeyDown={(e) => {
+                                  handleMentionKeyDown(
+                                    e,
+                                    replyDraft,
+                                    replyMention,
+                                    (next) => setReplyMentionState((prev) => ({ ...prev, [root.id]: next })),
+                                    (member) => insertReplyMention(root.id, member),
+                                  );
+                                }}
+                                placeholder="Reply to thread…"
+                                aria-label="Reply to thread"
+                                aria-autocomplete="list"
+                                aria-controls={replyMention.open ? replyListboxId : undefined}
+                                aria-activedescendant={
+                                  replyMention.activeCandidate
+                                    ? mentionOptionId(replyListboxId, replyMention.activeCandidate.userId)
+                                    : undefined
+                                }
+                                disabled={busy}
+                                className="min-w-0 flex-1 rounded-md border border-interactive bg-background px-2.5 py-1 text-xs text-emphasis focus-ring placeholder:text-muted"
+                              />
+                              <button
+                                type="submit"
+                                disabled={busy || !replyDraft.trim()}
+                                aria-label="Send reply"
+                                className="grid size-7 shrink-0 place-items-center rounded-md border border-interactive text-muted hover:bg-interactive-hover hover:text-emphasis disabled:opacity-40"
+                              >
+                                <Send className="size-3" />
+                              </button>
+                            </div>
+                            {replyMention.open && (
+                              <MentionListbox
+                                id={replyListboxId}
+                                candidates={replyMention.candidates}
+                                activeIndex={replyMention.activeIndex}
+                                onHover={(index) =>
+                                  setReplyMentionState((prev) => ({
+                                    ...prev,
+                                    [root.id]: { query: replyMention.query, activeIndex: index, dismissed: false },
+                                  }))
+                                }
+                                onSelect={(member) => insertReplyMention(root.id, member)}
+                              />
+                            )}
+                          </>
                         )}
                       </form>
                     </div>
@@ -706,7 +831,7 @@ export function IssueDiscussionPanel({
                 <li key={`comment-${entry.id}`} className="space-y-1 rounded-lg bg-elevated p-2.5">
                   <div className="flex items-baseline justify-between gap-3 text-muted">
                     <span className="wrap-anywhere">
-                      Internal only · {entry.author?.name ?? entry.author?.email ?? "Teammate"}
+                      {commentTagLabel(entry)} · {commentAuthorLabel(entry)}
                     </span>
                     <time dateTime={entry.createdAt} className="shrink-0">
                       {timeAgo(entry.createdAt)}
@@ -728,10 +853,33 @@ export function IssueDiscussionPanel({
             </p>
           )}
           <form onSubmit={(e) => void postRootComment(e)} className="rounded-xl bg-elevated p-3 space-y-2">
+            <RadioGroup
+              aria-label="Comment visibility"
+              value={visibility}
+              busy={busy}
+              onValueChange={(next) => {
+                setVisibility(next);
+                // the first time, the effect above asks
+                if (next === "public" && audience !== undefined) loadAudience();
+              }}
+              className="flex gap-1"
+            >
+              {(["internal", "public"] as const).map((option) => (
+                <RadioGroupItem
+                  key={option}
+                  value={option}
+                  className="rounded-md px-2 py-1 text-xs text-muted hover:bg-interactive-hover hover:text-emphasis data-[state=checked]:bg-background data-[state=checked]:font-bold data-[state=checked]:text-emphasis"
+                >
+                  {option === "internal" ? "Internal" : "Public reply"}
+                </RadioGroupItem>
+              ))}
+            </RadioGroup>
             <textarea
               ref={composerRef}
               value={draft}
               onChange={(e) => handleDraftChange(e.target.value)}
+              onFocus={visibility === "public" ? loadAudience : undefined}
+              aria-describedby={hintId}
               onKeyDown={(e) => {
                 if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
                   if (draft.trim() && !busy) {
@@ -752,8 +900,10 @@ export function IssueDiscussionPanel({
               }
               rows={2}
               disabled={busy}
-              placeholder="New comment… Use @ to mention teammates"
-              aria-label="New comment"
+              placeholder={
+                visibility === "public" ? "Write a public reply…" : "New comment… Use @ to mention teammates"
+              }
+              aria-label={visibility === "public" ? "Public reply" : "New comment"}
               className="w-full resize-none rounded-lg border border-interactive bg-background p-2 text-xs text-emphasis focus-ring placeholder:text-muted"
             />
             {composerMention.open && (
@@ -768,9 +918,13 @@ export function IssueDiscussionPanel({
               />
             )}
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs text-muted">Internal only · Cmd/Ctrl + Enter to post</span>
+              <span id={hintId} className="min-w-0 wrap-anywhere text-xs text-muted">
+                {visibility === "public"
+                  ? publicReplyHint(audience, false)
+                  : "Internal only · Cmd/Ctrl + Enter to post"}
+              </span>
               <Button type="submit" size="sm" disabled={busy || !draft.trim()}>
-                Post
+                {visibility === "public" ? "Send reply" : "Post"}
               </Button>
             </div>
           </form>
