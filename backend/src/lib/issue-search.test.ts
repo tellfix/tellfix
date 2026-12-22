@@ -121,12 +121,15 @@ describe("issueFilter", () => {
     expect(issueFilter({ forAgent: false })(plain)).toBe(true);
   });
 
-  it("with featureId, takes only requests attached to that feature", () => {
+  it("with featureId, takes only requests attached to that feature, or unattached when null", () => {
     const attached = row({ status: "new", kind: "feature", featureId: "feat_1" });
     const other = row({ status: "new", kind: "feature", featureId: "feat_2" });
     const waiting = row({ status: "new", kind: "feature", featureId: null });
     expect(issueFilter({ featureId: "feat_1" })(attached)).toBe(true);
     expect(issueFilter({ featureId: "feat_1" })(other)).toBe(false);
     expect(issueFilter({ featureId: "feat_1" })(waiting)).toBe(false);
+    expect(issueFilter({ featureId: null })(waiting)).toBe(true);
+    expect(issueFilter({ featureId: null })(attached)).toBe(false);
+    expect(issueFilter({ featureId: null })(other)).toBe(false);
   });
 });

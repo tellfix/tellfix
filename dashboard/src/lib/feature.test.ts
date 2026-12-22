@@ -15,7 +15,9 @@ const feature = (over: Partial<Feature> & { id: string }): Feature => ({
   projectId: "p1",
   title: "T",
   status: "under_review",
+  isPublic: false,
   requestCount: 0,
+  voteCount: 0,
   createdAt: "2026-10-01T00:00:00.000Z",
   updatedAt: "2026-10-01T00:00:00.000Z",
   ...over,
@@ -88,6 +90,19 @@ describe("titleFromRequest", () => {
     const title = titleFromRequest({ text: "a".repeat(120) });
     expect(title).toHaveLength(80);
     expect(title.endsWith("…")).toBe(true);
+  });
+
+  it("never cuts an emoji in half", () => {
+    expect(titleFromRequest({ text: `${"a".repeat(78)}🎉🎉🎉` })).toBe(`${"a".repeat(78)}🎉…`);
+    expect(titleFromRequest({ text: "🎉".repeat(80) })).toBe("🎉".repeat(80));
+  });
+
+  it("reads transcriptTitle from lean summary rows when text is absent", () => {
+    expect(titleFromRequest({ audio: true, transcriptTitle: "Voice request title" })).toBe("Voice request title");
+    expect(titleFromRequest({ video: {}, transcriptTitle: "Video request title" })).toBe("Video request title");
+    expect(titleFromRequest({ text: "Typed title", audio: true, transcriptTitle: "Voice request title" })).toBe(
+      "Typed title",
+    );
   });
 });
 

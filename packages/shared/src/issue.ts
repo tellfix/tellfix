@@ -212,6 +212,8 @@ export interface IssueSummary {
   importance?: Importance;
   featureId?: string;
   text?: string;
+  /** Short single-line title from the audio or video transcript when `text` is absent. */
+  transcriptTitle?: string;
   /** Presigned thumbnail when the report has a crop. */
   crop?: StoredFile;
   /** Presigned screenshot when the report has a screenshot (and no crop). */
