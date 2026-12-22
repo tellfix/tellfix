@@ -26,10 +26,10 @@ export function typedUserCode(input: string): string {
 }
 
 /** Whether a login was asked for by the Tellfix browser extension, which
- *  names itself "Tellfix for Chrome" (or Firefox) where the CLI gives the
+ *  names itself "Tellfix for Chrome" (or Firefox, Edge or Safari) where the CLI gives the
  *  machine's name. The approval page then speaks of the extension. */
 export function fromBrowserExtension(clientName: string): boolean {
-  return /^Tellfix for (Chrome|Firefox|Edge)$/.test(clientName);
+  return /^Tellfix for (Chrome|Firefox|Edge|Safari)$/.test(clientName);
 }
 
 /** The name the Shopify app's connect step gives its login

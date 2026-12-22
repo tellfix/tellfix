@@ -30,17 +30,19 @@ const MARGIN = 8;
  * Where a popover of `size` goes beside `anchor`: below it, or above when
  * only that fits, left-aligned with it, and always inside the viewport, so
  * an anchor at an edge, or scrolled half out of view, never takes the form
- * off screen.
+ * off screen. `openedHeight`, when the popover has grown since it opened,
+ * keeps it on the side it opened on.
  */
 export function placePopover(
   anchor: Rect,
   size: { width: number; height: number },
   viewport: { width: number; height: number },
+  openedHeight = size.height,
 ): { left: number; top: number } {
   const below = anchor.y + anchor.height + GAP;
   const above = anchor.y - GAP - size.height;
-  const fitsBelow = below + size.height <= viewport.height - MARGIN;
-  const fitsAbove = above >= MARGIN;
+  const fitsBelow = below + openedHeight <= viewport.height - MARGIN;
+  const fitsAbove = anchor.y - GAP - openedHeight >= MARGIN;
   const top = fitsBelow || !fitsAbove ? below : above;
   const clamp = (v: number, max: number) => Math.max(MARGIN, Math.min(v, max));
   return {

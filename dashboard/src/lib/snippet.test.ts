@@ -180,11 +180,14 @@ describe("installTabs", () => {
 
   it("targets self-hosted extension builds at the server root", () => {
     const extension = installTabs().find((tab) => tab.platform === "extension");
-    expect(extension?.code("pk_abc", CLOUD_ENDPOINT)).not.toContain("TELLFIX_API_URL");
+    const cloud = extension?.code("pk_abc", CLOUD_ENDPOINT);
+    expect(cloud).not.toContain("TELLFIX_API_URL");
+    expect(cloud).toContain("Safari is in testing");
     const code = extension?.code("pk_abc", "https://feedback.acme.dev/ingest");
     expect(code).toContain('TELLFIX_API_URL="https://feedback.acme.dev" pnpm -F @tellfix/extension build');
     expect(code).toContain("extension/dist/chrome");
     expect(code).toContain("extension/dist/firefox/manifest.json");
+    expect(code).toContain('TELLFIX_API_URL="https://feedback.acme.dev" pnpm -F @tellfix/extension build:safari');
   });
 
   it("keeps a platform hidden until its SDK has shipped", () => {
