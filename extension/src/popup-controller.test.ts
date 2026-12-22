@@ -26,6 +26,7 @@ const baseStatus: Status = {
   page: { ok: true, origin: "https://acme.test" },
   hasPageWidget: true,
   destination: null,
+  autoCapture: false,
   dashboardUrl: "https://app.tellfix.test",
 };
 
@@ -68,6 +69,36 @@ describe("popup controller", () => {
       expect(root.querySelector(".status-note")?.textContent).toBe("Projects updated");
     });
     expect([...root.querySelectorAll("button")].some((b) => !b.disabled)).toBe(true);
+    controller.dispose();
+  });
+
+  it("asks for access to the server in the sign-in click, and only signs in when it is given", async () => {
+    const root = document.createElement("main");
+    const send = vi.fn(async (message: PopupMessage) =>
+      message.type === "status" ? { ...baseStatus, account: null, hasPageWidget: false } : null,
+    );
+    const requestAccess = vi.fn(async () => false);
+    const controller = createPopupController({
+      root,
+      tabId: 1,
+      send: send as <T>(m: PopupMessage) => Promise<T>,
+      openTab: vi.fn(async () => undefined),
+      close: vi.fn(),
+      requestAccess,
+    });
+    await controller.refresh();
+    const signIn = () => [...root.querySelectorAll("button")].find((b) => b.textContent?.startsWith("Sign in"))!;
+    signIn().click();
+    // Before the click returns, or Safari refuses to ask.
+    expect(requestAccess).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() =>
+      expect(root.textContent).toContain("Allow Tellfix to reach app.tellfix.test, then sign in again."),
+    );
+    expect(send).not.toHaveBeenCalledWith({ type: "sign-in" });
+
+    requestAccess.mockResolvedValue(true);
+    signIn().click();
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ type: "sign-in" }));
     controller.dispose();
   });
 
@@ -202,7 +233,8 @@ describe("popup controller", () => {
     });
     await controller.refresh();
     expect(root.querySelector<HTMLInputElement>('input[value="extension"]')!.checked).toBe(true);
-    expect(root.querySelector("button.primary")?.textContent).toBe("Report to Acme Staging");
+    expect([...root.querySelectorAll("button")].some((b) => b.textContent === "Report to Acme Staging")).toBe(true);
+    expect(root.querySelector("button.primary")?.textContent).toBe("Screenshot");
     controller.dispose();
   });
 
@@ -445,6 +477,92 @@ describe("popup controller", () => {
       expect(root.querySelector("select")).not.toBeNull();
       expect(root.querySelector('[role="alert"]')?.textContent).toBe("");
       expect(root.querySelector('[role="status"]')?.textContent).toBe("Projects loaded");
+    });
+    controller.dispose();
+  });
+
+  it("starts screenshot and recording modes directly from popup buttons", async () => {
+    const root = document.createElement("main");
+    const close = vi.fn();
+    const send = vi.fn(async (message: PopupMessage) => {
+      if (message.type === "status") return { ...baseStatus, hasPageWidget: false };
+      if (message.type === "open") return { opened: "extension" };
+      return null;
+    });
+    const controller = createPopupController({
+      root,
+      tabId: 4,
+      send: send as <T>(m: PopupMessage) => Promise<T>,
+      openTab: vi.fn(async () => undefined),
+      close,
+      closeDelayMs: 0,
+    });
+
+    await controller.refresh();
+    const screenshotBtn = [...root.querySelectorAll("button")].find((b) => b.textContent === "Screenshot")!;
+    screenshotBtn.click();
+    await vi.waitFor(() => {
+      expect(send).toHaveBeenCalledWith({ type: "open", tabId: 4, target: "extension", mode: "screenshot" });
+      expect(root.querySelector(".status-note")?.textContent).toBe("Screenshot started");
+      expect(close).toHaveBeenCalledTimes(1);
+    });
+
+    const recordBtn = [...root.querySelectorAll("button")].find((b) => b.textContent === "Record")!;
+    recordBtn.click();
+    await vi.waitFor(() => {
+      expect(send).toHaveBeenCalledWith({ type: "open", tabId: 4, target: "extension", mode: "record" });
+      expect(root.querySelector(".status-note")?.textContent).toBe("Recording started");
+    });
+    controller.dispose();
+  });
+
+  it("requests origin permission before enabling auto-capture and handles denial", async () => {
+    const root = document.createElement("main");
+    let autoCapture = false;
+    const requestPermission = vi.fn(async () => true);
+    const send = vi.fn(async (message: PopupMessage) => {
+      if (message.type === "status") return { ...baseStatus, hasPageWidget: false, autoCapture };
+      if (message.type === "set-log-capture") {
+        autoCapture = message.enabled;
+        return { enabled: message.enabled };
+      }
+      return null;
+    });
+    const controller = createPopupController({
+      root,
+      tabId: 9,
+      send: send as <T>(m: PopupMessage) => Promise<T>,
+      openTab: vi.fn(async () => undefined),
+      requestPermission,
+      close: vi.fn(),
+    });
+
+    await controller.refresh();
+    const toggle = root.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    toggle.checked = true;
+    toggle.dispatchEvent(new Event("change"));
+
+    await vi.waitFor(() => {
+      expect(requestPermission).toHaveBeenCalledWith("https://acme.test");
+      expect(send).toHaveBeenCalledWith({ type: "set-log-capture", tabId: 9, enabled: true });
+      expect(root.querySelector(".status-note")?.textContent).toBe("Log capture on");
+    });
+
+    // Disabling does not call requestPermission again
+    toggle.checked = false;
+    toggle.dispatchEvent(new Event("change"));
+    await vi.waitFor(() => {
+      expect(send).toHaveBeenCalledWith({ type: "set-log-capture", tabId: 9, enabled: false });
+      expect(root.querySelector(".status-note")?.textContent).toBe("Log capture off");
+    });
+    expect(requestPermission).toHaveBeenCalledTimes(1);
+
+    // Denying permission shows error and skips set-log-capture
+    requestPermission.mockResolvedValueOnce(false);
+    toggle.checked = true;
+    toggle.dispatchEvent(new Event("change"));
+    await vi.waitFor(() => {
+      expect(root.querySelector('[role="alert"]')?.textContent).toContain("not granted");
     });
     controller.dispose();
   });
