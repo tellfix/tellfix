@@ -29,7 +29,7 @@ import type { IssueStatusMove } from "./webhook-events.ts";
 // Proposed / InProgress are open; Resolved / Completed / Removed are done.
 
 /** Extracts the numeric work item id from a delivery's externalId or URL. */
-export function parseAzureDevopsWorkItemId(item: SentItem): number | null {
+function parseAzureDevopsWorkItemId(item: SentItem): number | null {
   if (item.externalId && /^\d+$/.test(item.externalId)) return Number(item.externalId);
   if (item.externalUrl) {
     const match = /\/_workitems\/edit\/(\d+)(?:[/?#]|$)/.exec(item.externalUrl);
@@ -39,7 +39,7 @@ export function parseAzureDevopsWorkItemId(item: SentItem): number | null {
 }
 
 /** Converts an Azure DevOps state category into a Tellfix sync side. */
-export function azureDevopsSide(category: AzureDevopsStateCategory): TrackerSide {
+function azureDevopsSide(category: AzureDevopsStateCategory): TrackerSide {
   if (!isAzureDevopsDoneCategory(category)) return { done: false };
   if (category === "Removed") return { done: true, patch: { status: "closed", closeReason: "wont_fix" } };
   return { done: true };

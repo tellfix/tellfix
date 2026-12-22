@@ -122,6 +122,9 @@ The `json` part:
       { "at": 1765600001000, "method": "POST", "url": "https://app.example/api/pay",
         "status": 500, "ms": 120 }
     ],
+    "actions": [                        // optional, what the user did on the page
+      { "at": 1765600000500, "type": "click", "target": "button#pay", "label": "Pay" }
+    ],
     "identity": {                       // optional, every field optional
       "id": "u_1", "email": "a@b.c",
       "name": "Ana Lima",               // up to 200 chars
@@ -153,6 +156,13 @@ line logged again in a row within a second; later, it is an entry of its own. A 
 (up to 2,000), then `status` and `ms` once it ended, or `failed` (`network`,
 `aborted` or `timeout`) when no response came; with neither, it was still
 running. There are never headers or bodies.
+
+`actions` is what the user did, oldest first; the last 100 are kept. `type` is
+`click`, `input` or `navigate`. A click and an input have the element's CSS
+path in `target` (up to 1,000 chars), a click also what the control says in
+`label` (up to 200) and in `repeats` how many times it was clicked in a row.
+A `navigate` has the address in `url` (up to 2,000). What was typed is never
+sent. Longer values are cut.
 
 `fields` is whatever the host app wants on every report, in its own words:
 up to 30 entries, `label` 1-60 chars, `value` up to 500. `type` is optional,
@@ -289,7 +299,7 @@ The Tellfix backend adds, after parsing:
 
 | Status | Body | When |
 |---|---|---|
-| `200` | `{ "id": "<issue id>" }` | a retry: the project already has a report from an upload with this `Idempotency-Key`, sent in the last 24 hours. Nothing more is stored |
+| `200` | `{ "id": "<issue id>" }` | a retry: the project already has a report from an upload with this `Idempotency-Key`, sent in the last 24 hours (7 days for iOS and Android). Nothing more is stored |
 | `400` | `{ "error": "Idempotency-Key must be ..." }` | the key is blank, over 255 characters, or not printable ASCII |
 | `401` | `{ "error": "Unknown project key" }` | |
 | `403` | `{ "error": "Origin not allowed" }` | the request's `Origin` is not one of the project's domains |
