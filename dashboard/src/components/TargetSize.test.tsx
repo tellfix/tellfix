@@ -139,7 +139,8 @@ describe("control target sizes (WCAG 2.2 SC 2.5.8)", () => {
       const btn = host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
       expect(btn, `missing button ${label}`).not.toBeNull();
       expect(btn?.className).toContain("size-6");
-      expect(btn?.className).toContain("p-1.5");
+      expect(btn?.className).toContain("min-h-[24px]");
+      expect(btn?.className).toContain("min-w-[24px]");
       expect(btn?.className).toContain("focus-ring");
       expect(btn?.className).toContain("disabled:opacity-50");
     }

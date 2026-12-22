@@ -64,16 +64,16 @@ describe("replay styles", () => {
 
   it("size timeline markers and text controls to at least 24x24px hit areas", () => {
     const markerRule = css.match(/\.bb-replay__marker\s*\{[^}]*\}/)?.[0] ?? "";
-    expect(markerRule).toMatch(/width:\s*24px;/);
+    expect(markerRule).toMatch(/min-width:\s*24px;/);
     expect(markerRule).toMatch(/height:\s*24px;/);
     expect(markerRule).toMatch(/background:\s*transparent;/);
 
-    const markerAfterRule = css.match(/\.bb-replay__marker::after\s*\{[^}]*\}/)?.[0] ?? "";
-    expect(markerAfterRule).toMatch(/width:\s*2px;/);
-    expect(markerAfterRule).toMatch(/height:\s*14px;/);
+    const tickRule = css.match(/\.bb-replay__tick\s*\{[^}]*\}/)?.[0] ?? "";
+    expect(tickRule).toMatch(/width:\s*2px;/);
+    expect(tickRule).toMatch(/height:\s*14px;/);
 
-    const errorAfterRule = css.match(/\.bb-replay__marker--error::after\s*\{[^}]*\}/)?.[0] ?? "";
-    expect(errorAfterRule).toMatch(/background:\s*var\(--bb-replay-error-fg\);/);
+    const errorTickRule = css.match(/\.bb-replay__tick--error\s*\{[^}]*\}/)?.[0] ?? "";
+    expect(errorTickRule).toMatch(/background:\s*var\(--bb-replay-error-fg\);/);
 
     const textBtnRule = css.match(/\.bb-replay__text-btn\s*\{[^}]*\}/)?.[0] ?? "";
     expect(textBtnRule).toMatch(/min-width:\s*24px;/);

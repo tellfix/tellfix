@@ -306,6 +306,10 @@ class TellfixHost {
     bool optIn,
     bool voiceNotes,
     String runtime,
+    bool trail,
+    bool crashContext,
+    bool crashPrompt,
+    int replaySeconds,
   ) async {
     final pigeonVar_channelName =
         'dev.flutter.pigeon.tellfix.TellfixHost.start$pigeonVar_messageChannelSuffix';
@@ -315,7 +319,37 @@ class TellfixHost {
       binaryMessenger: pigeonVar_binaryMessenger,
     );
     final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
-      <Object?>[projectKey, endpoint, trigger, optIn, voiceNotes, runtime],
+      <Object?>[
+        projectKey,
+        endpoint,
+        trigger,
+        optIn,
+        voiceNotes,
+        runtime,
+        trail,
+        crashContext,
+        crashPrompt,
+        replaySeconds,
+      ],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
+  }
+
+  Future<void> interaction(double x, double y, String? direction) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.tellfix.TellfixHost.interaction$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[x, y, direction],
     );
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
     _extractReplyValueOrThrow(
