@@ -112,6 +112,10 @@ export interface MarkTextInputProps {
   onCancel: () => void;
 }
 
+const TEXT_INPUT_MARGIN = 8;
+const TEXT_INPUT_WIDTH = 220;
+const TEXT_INPUT_HEIGHT = 40;
+
 export function MarkTextInput({ at, color, onChange, onCommit, onCancel }: MarkTextInputProps) {
   const ref = useRef<HTMLInputElement>(null);
   useDismissLayer(true, onCancel, 30);
@@ -123,6 +127,12 @@ export function MarkTextInput({ at, color, onChange, onCommit, onCancel }: MarkT
     const frame = requestAnimationFrame(() => ref.current?.focus());
     return () => cancelAnimationFrame(frame);
   }, []);
+
+  const vw = typeof window !== "undefined" && window.innerWidth > 0 ? window.innerWidth : 1024;
+  const vh = typeof window !== "undefined" && window.innerHeight > 0 ? window.innerHeight : 768;
+  const width = Math.max(120, Math.min(TEXT_INPUT_WIDTH, vw - TEXT_INPUT_MARGIN * 2));
+  const left = Math.max(TEXT_INPUT_MARGIN, Math.min(at.x, vw - width - TEXT_INPUT_MARGIN));
+  const top = Math.max(TEXT_INPUT_MARGIN, Math.min(at.y - TEXT_SIZE - 6, vh - TEXT_INPUT_HEIGHT - TEXT_INPUT_MARGIN));
 
   return (
     <input
@@ -139,10 +149,11 @@ export function MarkTextInput({ at, color, onChange, onCommit, onCancel }: MarkT
         }
       }}
       placeholder="Type a note"
-      className="absolute bg-transparent font-bold focus-ring-none placeholder:font-normal placeholder:opacity-60"
+      className="absolute rounded-md border border-default bg-elevated px-2.5 py-1.5 font-bold shadow-3xl focus-ring placeholder:font-normal placeholder:text-muted"
       style={{
-        left: at.x,
-        top: at.y - TEXT_SIZE,
+        left,
+        top,
+        width,
         color,
         // same stack the mark and the bake use, so the glyphs don't reflow the
         // moment the input is swapped for the committed text
@@ -150,7 +161,6 @@ export function MarkTextInput({ at, color, onChange, onCommit, onCancel }: MarkT
         fontSize: TEXT_SIZE,
         // mirrors the halo the mark gets once rendered
         textShadow: `0 0 3px ${TEXT_HALO}, 0 0 3px ${TEXT_HALO}`,
-        minWidth: 160,
       }}
     />
   );

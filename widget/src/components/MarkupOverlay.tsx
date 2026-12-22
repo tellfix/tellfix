@@ -60,6 +60,15 @@ function anchorStatusMessage(tool: TwoPointTool): string {
   return `${name} start point set. Move to opposite corner and click or press Enter to finish, or Escape to cancel.`;
 }
 
+function marksEqual(a: readonly Mark[], b: readonly Mark[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
 export interface MarkupOverlayProps {
   /** The frozen page, once rasterised, shown full-viewport. Until then the
    *  live page shows through, dimmed. Any image works; marks are in viewport
@@ -102,6 +111,7 @@ export function MarkupOverlay({
   const [tool, setTool] = useState<Tool>("box");
   const [color, setColor] = useState(DEFAULT_COLOR);
   const [shortcutMode, setShortcutMode] = useShortcutMode();
+  const [baselineMarks] = useState<readonly Mark[]>(() => initialMarks ?? []);
   const [marks, setMarks] = useState<Mark[]>(() => initialMarks ?? []);
   const [past, setPast] = useState<Mark[][]>([]);
   const [future, setFuture] = useState<Mark[][]>([]);
@@ -462,10 +472,16 @@ export function MarkupOverlay({
     onDone(mark ? [...marks, mark] : marks);
   };
 
-  // Cancel, or Escape on the canvas, with marks drawn asks first: one stray
-  // key shouldn't cost the user everything they drew. With nothing drawn it
-  // closes at once, as before.
-  const dirty = marks.length > 0 || !!typing?.value.trim();
+  const selectedEntry = useMemo(
+    () => labeledMarks.find((entry) => entry.mark.id === selected) ?? null,
+    [labeledMarks, selected],
+  );
+
+  // Cancel, or Escape on the canvas, with unsaved edits asks first: one stray
+  // key shouldn't cost the user everything they drew. With no changes since
+  // opening it closes at once.
+  const isReEditing = initialMarks !== undefined;
+  const dirty = !marksEqual(marks, baselineMarks) || !!typing?.value.trim();
   const confirming = confirmDiscard && dirty;
   const requestCancel = useCallback(() => {
     if (dirty) setConfirmDiscard(true);
@@ -642,65 +658,7 @@ export function MarkupOverlay({
           />
         )}
 
-        {/* Stacked just above the toolbar, not at the top of the viewport (#62):
-          the top of the page is the header, nav and hero - very often the exact
-          thing the user opened the widget to report - and a label sitting over it
-          hides what they came to mark up. `bottom-24` clears the toolbar, whose
-          height is fixed by its `h-9` controls. Under 32rem the toolbar wraps
-          into two rows (see MarkupToolbar), so the label climbs by one row and its gap: 8.875rem.
-          Squared off, not a pill, and at body size: it is the one sentence on
-          this screen. */}
-        <div className="pointer-events-none absolute inset-x-0 bottom-[calc(6rem+env(safe-area-inset-bottom,0px))] flex justify-center max-[32rem]:bottom-[calc(8.875rem+env(safe-area-inset-bottom,0px))]">
-          {confirming ? (
-            <DiscardStrip
-              message="Discard your marks?"
-              onKeep={keepEditing}
-              onDiscard={() => {
-                setConfirmDiscard(false);
-                setTyping(null);
-                onCancel();
-              }}
-              dismissPriority={35}
-              className="pointer-events-auto shadow-3xl max-[32rem]:max-w-[calc(100%-1rem)]"
-            />
-          ) : capturePending ? (
-            // Static words, not a spinner: nothing in the widget moves.
-            <span className="rounded-md bg-elevated px-3 py-1 text-sm text-default">Freezing the page…</span>
-          ) : captureFailed ? (
-            <div
-              role={hasProvider ? undefined : "alert"}
-              aria-live={hasProvider ? undefined : "assertive"}
-              onPointerDown={(e) => e.stopPropagation()}
-              className="pointer-events-auto flex flex-wrap items-center justify-center gap-2 rounded-md border border-default bg-elevated px-3 py-2 text-xs text-default shadow-3xl max-[32rem]:max-w-[calc(100%-1rem)]"
-            >
-              <ImageOff className="h-4 w-4 shrink-0 text-muted" />
-              <span className="text-xs text-default">Couldn&apos;t grab the screenshot</span>
-              {onRetryCapture && (
-                <button
-                  type="button"
-                  onClick={onRetryCapture}
-                  className="rounded-md bg-brand px-3 py-1.5 text-xs font-bold text-on-brand focus-ring hover:bg-brand-hover"
-                >
-                  Retry capture
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={done}
-                className="rounded-md border border-default bg-interactive px-3 py-1.5 text-xs text-default focus-ring hover:bg-interactive-hover hover:text-emphasis"
-              >
-                Continue without screenshot
-              </button>
-            </div>
-          ) : (
-            // Say plainly that this is a picture: people otherwise try to click
-            // the page, which Record is for.
-            <span className="rounded-md bg-elevated px-3 py-1 text-sm text-default">{hint}</span>
-          )}
-        </div>
-
-        {/* What just happened, for screen readers. The hint above stays as it is
-          for everyone else: the anchor square and the marks show it. */}
+        {/* What just happened, for screen readers. */}
         <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">
           {statusMessage}
         </span>
@@ -714,6 +672,75 @@ export function MarkupOverlay({
           shortcutMode={shortcutMode}
           onShortcutMode={setShortcutMode}
           disabled={captureFailed}
+          onPopoverOpen={() => setConfirmDiscard(false)}
+          statusSlot={
+            confirming ? (
+              <DiscardStrip
+                message={isReEditing ? "Discard your changes?" : "Discard your marks?"}
+                onKeep={keepEditing}
+                onDiscard={() => {
+                  setConfirmDiscard(false);
+                  setTyping(null);
+                  onCancel();
+                }}
+                dismissPriority={35}
+                className="pointer-events-auto max-w-full shadow-3xl"
+              />
+            ) : capturePending ? (
+              // Static words, not a spinner: nothing in the widget moves.
+              <span className="rounded-md border border-default bg-elevated px-3 py-1 text-sm text-default shadow-3xl">
+                Freezing the page…
+              </span>
+            ) : captureFailed ? (
+              <div
+                role={hasProvider ? undefined : "alert"}
+                aria-live={hasProvider ? undefined : "assertive"}
+                onPointerDown={(e) => e.stopPropagation()}
+                className="pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-2 rounded-md border border-default bg-elevated px-3 py-2 text-xs text-default shadow-3xl"
+              >
+                <ImageOff className="h-4 w-4 shrink-0 text-muted" />
+                <span className="text-xs text-default">Couldn&apos;t grab the screenshot</span>
+                {onRetryCapture && (
+                  <button
+                    type="button"
+                    onClick={onRetryCapture}
+                    className="rounded-md bg-brand px-3 py-1.5 text-xs font-bold text-on-brand focus-ring hover:bg-brand-hover"
+                  >
+                    Retry capture
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={done}
+                  className="rounded-md border border-default bg-interactive px-3 py-1.5 text-xs text-default focus-ring hover:bg-interactive-hover hover:text-emphasis"
+                >
+                  Continue without screenshot
+                </button>
+              </div>
+            ) : selectedEntry ? (
+              <div
+                onPointerDown={(e) => e.stopPropagation()}
+                className="pointer-events-auto flex max-w-full flex-wrap items-center justify-between gap-3 rounded-xl border border-default bg-elevated px-3.5 py-2 shadow-3xl"
+              >
+                <span className="text-xs text-default">
+                  {selectedEntry.label} selected. Press Delete or Backspace to remove.
+                </span>
+                <button
+                  type="button"
+                  onClick={removeSelected}
+                  className="inline-flex min-h-[24px] min-w-[24px] shrink-0 items-center justify-center rounded-md border border-default bg-interactive px-2.5 py-1 text-xs font-bold text-emphasis focus-ring hover:bg-interactive-hover"
+                >
+                  Delete
+                </button>
+              </div>
+            ) : (
+              // Say plainly that this is a picture: people otherwise try to click
+              // the page, which Record is for.
+              <span className="rounded-md border border-default bg-elevated px-3 py-1 text-sm text-default shadow-3xl">
+                {hint}
+              </span>
+            )
+          }
           onTool={(t) => {
             commitTyping();
             selectTool(t);

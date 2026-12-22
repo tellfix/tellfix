@@ -53,6 +53,12 @@ export interface MarkupToolbarProps {
   onShortcutMode?: (mode: ShortcutMode) => void;
   /** Disable drawing, colour, and history controls (e.g. when capture failed). */
   disabled?: boolean;
+  /** Optional status, discard, or error strip rendered in the dock slot
+   *  directly above the toolbar whenever no popover is open. */
+  statusSlot?: React.ReactNode;
+  /** Called when a toolbar popover opens, so the overlay can clear transient
+   *  prompts like discard confirmation. */
+  onPopoverOpen?: () => void;
   onTool: (t: Tool) => void;
   onColor: (c: string) => void;
   onUndo: () => void;
@@ -72,6 +78,8 @@ export function MarkupToolbar({
   shortcutMode: controlledShortcutMode,
   onShortcutMode: controlledOnShortcutMode,
   disabled = false,
+  statusSlot,
+  onPopoverOpen,
   onTool,
   onColor,
   onUndo,
@@ -87,9 +95,8 @@ export function MarkupToolbar({
 
   const [pickerOpen, setPickerOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
-  const picker = useRef<HTMLDivElement>(null);
+  const pickerPanelRef = useRef<HTMLDivElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
-  const shortcutsRef = useRef<HTMLDivElement>(null);
   const shortcutsToggleRef = useRef<HTMLButtonElement>(null);
   const showPicker = pickerOpen && !disabled;
 
@@ -136,10 +143,11 @@ export function MarkupToolbar({
     if (!showPicker && !shortcutsOpen) return;
     const close = (e: Event) => {
       const path = typeof e.composedPath === "function" ? e.composedPath() : [];
-      const isInside = (el: HTMLDivElement | null) =>
+      const isInside = (el: HTMLElement | null) =>
         el ? (path.length > 0 ? path.includes(el) : el.contains(e.target as Node)) : false;
-      if (showPicker && !isInside(picker.current)) setPickerOpen(false);
-      if (shortcutsOpen && !isInside(shortcutsRef.current)) setShortcutsOpen(false);
+      if (showPicker && !isInside(toggleRef.current) && !isInside(pickerPanelRef.current)) setPickerOpen(false);
+      if (shortcutsOpen && !isInside(shortcutsToggleRef.current) && !isInside(shortcutsMenuRef.current))
+        setShortcutsOpen(false);
     };
     window.addEventListener("pointerdown", close, true);
     return () => window.removeEventListener("pointerdown", close, true);
@@ -152,26 +160,98 @@ export function MarkupToolbar({
     // Centred with flex rather than `left-1/2 -translate-x-1/2`: transforms are
     // the thing that breaks first inside a shadow root (see `shadowCss`), and a
     // centring rule that can silently no-op isn't worth the risk.
-    // On a phone the bar is wider than the screen, so under 32rem it breaks
-    // into two rows (drawing, then undo, delete, shortcuts and Next) instead of
-    // pushing Cancel and Next off either edge, and drops the gaps between its
-    // groups, which would otherwise start or end a row. Always two rows there,
-    // never one or three: the hint above it (MarkupOverlay) climbs by exactly
-    // one row. Lifted by the safe area, so it clears the home indicator where
-    // the page draws under it.
-    <div className="pointer-events-none absolute inset-x-0 bottom-[calc(1.5rem+env(safe-area-inset-bottom,0px))] flex justify-center">
+    // A single flex-column dock holds the active secondary slot (popover,
+    // discard strip, capture error, selection guidance, or hint) directly above
+    // the toolbar so panels never overlap on desktop or wrapped mobile rows.
+    // Lifted by the safe area, so it clears the home indicator where the page
+    // draws under it.
+    <div
+      data-tellfix-dock="true"
+      className="pointer-events-none absolute inset-x-0 bottom-[calc(1.5rem+env(safe-area-inset-bottom,0px))] flex flex-col items-center gap-2 px-2"
+    >
+      {showPicker ? (
+        <div
+          ref={pickerPanelRef}
+          onPointerDown={(e) => e.stopPropagation()}
+          className="pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-1 rounded-xl border border-default bg-elevated p-1.5 shadow-3xl"
+        >
+          {MARK_COLORS.map((c) => {
+            const name = colorName(c);
+            return (
+              <button
+                key={c}
+                type="button"
+                title={name}
+                aria-label={name}
+                aria-pressed={c === color}
+                onClick={() => {
+                  onColor(c);
+                  setPickerOpen(false);
+                }}
+                className={`flex h-7 w-7 items-center justify-center rounded-lg focus-ring hover:bg-interactive-hover ${
+                  c === color ? "bg-interactive-hover" : ""
+                }`}
+              >
+                <span className="h-5 w-5 rounded-full border border-default" style={{ background: c }} />
+              </button>
+            );
+          })}
+        </div>
+      ) : shortcutsOpen && !hostOff ? (
+        <div
+          ref={shortcutsMenuRef}
+          role="menu"
+          tabIndex={-1}
+          aria-label="Keyboard shortcuts"
+          onPointerDown={(e) => e.stopPropagation()}
+          onKeyDown={moveInShortcutsMenu}
+          className="pointer-events-auto flex min-w-36 max-w-full flex-col gap-0.5 rounded-xl border border-default bg-elevated p-1.5 shadow-3xl"
+        >
+          {SHORTCUT_MODES.map((m) => (
+            <button
+              key={m}
+              type="button"
+              role="menuitemradio"
+              aria-checked={m === shortcutMode}
+              tabIndex={m === shortcutMode ? 0 : -1}
+              onClick={() => {
+                onShortcutMode(m);
+                setShortcutsOpen(false);
+                shortcutsToggleRef.current?.focus();
+              }}
+              className={`flex items-center justify-between gap-2 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-left text-xs focus-ring hover:bg-interactive-hover ${
+                m === shortcutMode ? "bg-interactive-hover text-emphasis" : "text-default"
+              }`}
+            >
+              <span>{SHORTCUT_MODE_LABELS[m]}</span>
+              {m === shortcutMode && <Check className="h-3.5 w-3.5 shrink-0" />}
+            </button>
+          ))}
+        </div>
+      ) : (
+        (statusSlot ?? null)
+      )}
+
       {/* The toolbar sits inside the drawing surface, so without this a press on
           any button is also a press on the canvas - with Text armed that plants
           a caret over the toolbar itself. The popovers' own dismiss listener is
           capture-phase on `window`, so it still fires. */}
       <div
         onPointerDown={(e) => e.stopPropagation()}
-        className="pointer-events-auto flex items-center gap-1 rounded-2xl bg-elevated p-1.5 shadow-3xl max-[32rem]:max-w-[calc(100%-1rem)] max-[32rem]:flex-wrap max-[32rem]:justify-center"
+        className="pointer-events-auto flex max-w-full items-center gap-1 rounded-2xl border border-default bg-elevated p-1.5 shadow-3xl max-[32rem]:flex-wrap max-[32rem]:justify-center"
       >
         {/* Leaving is a corner action, not something competing with the tools -
             so it's an icon on the far left, opposite the one button that moves
             the flow forward. */}
-        <IconButton label="Cancel (Esc)" autoFocusTarget onClick={onCancel}>
+        <IconButton
+          label="Cancel (Esc)"
+          autoFocusTarget
+          onClick={() => {
+            setPickerOpen(false);
+            setShortcutsOpen(false);
+            onCancel();
+          }}
+        >
           <X className="h-4 w-4" />
         </IconButton>
 
@@ -202,53 +282,27 @@ export function MarkupToolbar({
 
         <Gap />
 
-        {/* One swatch showing the current colour; the palette is a popover, so
-            there's no second bar parked on screen for the whole session. */}
-        <div ref={picker} className="relative">
-          <button
-            ref={toggleRef}
-            type="button"
-            title={colorHint ? `Colour: ${colorName(color)} (${colorHint})` : `Colour: ${colorName(color)}`}
-            aria-label={`Colour: ${colorName(color)}`}
-            aria-keyshortcuts={formatAriaKeyShortcuts("c", shortcutMode)}
-            aria-expanded={showPicker}
-            disabled={disabled}
-            onClick={() => {
-              setShortcutsOpen(false);
-              setPickerOpen((o) => !o);
-            }}
-            className="flex h-9 w-9 items-center justify-center rounded-xl focus-ring hover:bg-interactive-hover disabled:opacity-30 disabled:hover:bg-transparent"
-          >
-            <span className="h-5 w-5 rounded-full border border-default" style={{ background: color }} />
-          </button>
-
-          {showPicker && (
-            // Above the swatch that opened it, right-aligned.
-            <div className="absolute bottom-11 right-0 flex items-center gap-1 rounded-xl bg-elevated p-1.5 shadow-3xl">
-              {MARK_COLORS.map((c) => {
-                const name = colorName(c);
-                return (
-                  <button
-                    key={c}
-                    type="button"
-                    title={name}
-                    aria-label={name}
-                    aria-pressed={c === color}
-                    onClick={() => {
-                      onColor(c);
-                      setPickerOpen(false);
-                    }}
-                    className={`flex h-7 w-7 items-center justify-center rounded-lg focus-ring hover:bg-interactive-hover ${
-                      c === color ? "bg-interactive-hover" : ""
-                    }`}
-                  >
-                    <span className="h-5 w-5 rounded-full border border-default" style={{ background: c }} />
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
+        {/* One swatch showing the current colour; the palette opens in the dock's
+            secondary slot above the toolbar. */}
+        <button
+          ref={toggleRef}
+          type="button"
+          title={colorHint ? `Colour: ${colorName(color)} (${colorHint})` : `Colour: ${colorName(color)}`}
+          aria-label={`Colour: ${colorName(color)}`}
+          aria-keyshortcuts={formatAriaKeyShortcuts("c", shortcutMode)}
+          aria-expanded={showPicker}
+          disabled={disabled}
+          onClick={() => {
+            setShortcutsOpen(false);
+            setPickerOpen((o) => {
+              if (!o) onPopoverOpen?.();
+              return !o;
+            });
+          }}
+          className="flex h-9 w-9 items-center justify-center rounded-xl focus-ring hover:bg-interactive-hover disabled:opacity-30 disabled:hover:bg-transparent"
+        >
+          <span className="h-5 w-5 rounded-full border border-default" style={{ background: color }} />
+        </button>
 
         {/* The row break under 32rem: a full-width, zero-height flex item. */}
         <span aria-hidden="true" className="hidden basis-full max-[32rem]:block" />
@@ -264,61 +318,30 @@ export function MarkupToolbar({
         </IconButton>
 
         {!hostOff && (
-          <div ref={shortcutsRef} className="relative">
-            <button
-              ref={shortcutsToggleRef}
-              type="button"
-              title={shortcutsLabel}
-              aria-label={shortcutsLabel}
-              aria-expanded={shortcutsOpen}
-              aria-haspopup="menu"
-              onClick={() => {
-                setPickerOpen(false);
-                setShortcutsOpen((o) => !o);
-              }}
-              className={`flex h-9 w-9 items-center justify-center rounded-xl focus-ring hover:bg-interactive-hover hover:text-emphasis ${
-                shortcutsOpen
-                  ? "bg-interactive-hover text-emphasis"
-                  : shortcutMode === "off"
-                    ? "text-muted"
-                    : "text-default"
-              }`}
-            >
-              {shortcutMode === "off" ? <KeyboardOff className="h-4 w-4" /> : <Keyboard className="h-4 w-4" />}
-            </button>
-
-            {shortcutsOpen && (
-              <div
-                ref={shortcutsMenuRef}
-                role="menu"
-                tabIndex={-1}
-                aria-label="Keyboard shortcuts"
-                onKeyDown={moveInShortcutsMenu}
-                className="absolute bottom-11 right-0 flex min-w-36 flex-col gap-0.5 rounded-xl bg-elevated p-1.5 shadow-3xl"
-              >
-                {SHORTCUT_MODES.map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={m === shortcutMode}
-                    tabIndex={m === shortcutMode ? 0 : -1}
-                    onClick={() => {
-                      onShortcutMode(m);
-                      setShortcutsOpen(false);
-                      shortcutsToggleRef.current?.focus();
-                    }}
-                    className={`flex items-center justify-between gap-2 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-left text-xs focus-ring hover:bg-interactive-hover ${
-                      m === shortcutMode ? "bg-interactive-hover text-emphasis" : "text-default"
-                    }`}
-                  >
-                    <span>{SHORTCUT_MODE_LABELS[m]}</span>
-                    {m === shortcutMode && <Check className="h-3.5 w-3.5 shrink-0" />}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
+          <button
+            ref={shortcutsToggleRef}
+            type="button"
+            title={shortcutsLabel}
+            aria-label={shortcutsLabel}
+            aria-expanded={shortcutsOpen}
+            aria-haspopup="menu"
+            onClick={() => {
+              setPickerOpen(false);
+              setShortcutsOpen((o) => {
+                if (!o) onPopoverOpen?.();
+                return !o;
+              });
+            }}
+            className={`flex h-9 w-9 items-center justify-center rounded-xl focus-ring hover:bg-interactive-hover hover:text-emphasis ${
+              shortcutsOpen
+                ? "bg-interactive-hover text-emphasis"
+                : shortcutMode === "off"
+                  ? "text-muted"
+                  : "text-default"
+            }`}
+          >
+            {shortcutMode === "off" ? <KeyboardOff className="h-4 w-4" /> : <Keyboard className="h-4 w-4" />}
+          </button>
         )}
 
         <Gap />
