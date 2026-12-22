@@ -22,7 +22,9 @@ import {
   type Flow,
   type FlowAction,
   type StepName,
+  losesOnClose,
 } from "./lib/flow.ts";
+import { BUSY_ATTRIBUTE } from "./lib/shadow-host.ts";
 import { pageOf, pinStore } from "./lib/comment-pins.ts";
 import { clearStoredDraft } from "./lib/draft-storage.ts";
 import { panelClass, type Position } from "./lib/position.ts";
@@ -76,7 +78,7 @@ export function App({
    *  so `--for-agent` and MCP `for_agent` list them. The site decides this,
    *  not the visitor: there is no checkbox for it. Default `true`. */
   commentsForAgent?: boolean;
-  /** Whether the end user may drag the launcher to another corner. */
+  /** Whether the end user may move the launcher to another corner. */
   draggable?: boolean;
   /** Whether Alt+Shift+F, S and R may open the widget or start a capture
    *  from the page: false for a user who hasn't opted in. The mode they are
@@ -232,6 +234,14 @@ export function App({
       (f.kind === "feature" && (!!s.screenshotUrl || s.screenshotPending))
     );
   }, [draft]);
+
+  // Says on the host element that this is no time to close the widget, for the
+  // browser extension. Before paint: it may ask right after the step changes.
+  const busy = !parked && (losesOnClose(flow) || (step.name === "commenting" && commentPicked));
+  useLayoutEffect(() => {
+    hostEl.toggleAttribute(BUSY_ATTRIBUTE, busy);
+    return () => hostEl.removeAttribute(BUSY_ATTRIBUTE);
+  }, [hostEl, busy]);
 
   // Fetch the capture libraries while the user is still choosing, so the
   // screenshot or recording they pick isn't waiting on the network.
@@ -629,14 +639,16 @@ export function App({
         commitKey={`${open}:${modal}:${step.name}:${formHidden}:${confirmingDiscard}`}
       />
       <ModalDismissLayer active={modalDismissible} onDismiss={onModalDismiss} />
-      {/* Under every panel, and gone while the page is a frozen screenshot.
-          Keyed by step, so a card left open closes when a panel opens and
-          never takes that panel's Escape. */}
-      {step.name !== "marking" && pinned.length > 0 && (
-        <CommentPins key={step.name} pins={pinned} onRemove={pins.remove} />
-      )}
       {trigger === "floating" && (step.name === "idle" || parked) && (
         <Launcher position={corner} onClick={ui.open} onMove={movable ? moveLauncher : undefined} />
+      )}
+      {/* Under every panel, and gone while the page is a frozen screenshot.
+          After the launcher, so an open card lies over it: the launcher would
+          cover the card's Remove button otherwise. Keyed by step, so a card
+          left open closes when a panel opens and never takes that panel's
+          Escape. */}
+      {step.name !== "marking" && pinned.length > 0 && (
+        <CommentPins key={step.name} pins={pinned} onRemove={pins.remove} />
       )}
       {fixed && step.name === "idle" && (
         <FixedNotice
@@ -660,6 +672,7 @@ export function App({
           onFeature={featureRequests ? startFeature : undefined}
           onComment={startComment}
           onCancel={reset}
+          onMove={movable && !components.Launcher ? moveLauncher : undefined}
           shortcuts={captureMode !== "off"}
           caption={caption}
         />

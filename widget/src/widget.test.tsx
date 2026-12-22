@@ -7,7 +7,7 @@ import { loadStoredDraft, saveStoredDraft } from "./lib/draft-storage.ts";
 import { loadReporterEmail, loadReporterName, saveReporterEmail, saveReporterName } from "./lib/email.ts";
 import { TellfixWidget } from "./widget.tsx";
 import { useTellfixWidget } from "./use-tellfix-widget.ts";
-import { TELLFIX_HOST_ID, isTellfixEvent } from "./lib/shadow-host.ts";
+import { BUSY_ATTRIBUTE, OPEN_ATTRIBUTE, TELLFIX_HOST_ID, isTellfixEvent } from "./lib/shadow-host.ts";
 
 // jsdom has no mic. A recording that caught voice opens the composer with
 // its textarea already up (and autofocused), the case a focus trap catches.
@@ -47,6 +47,9 @@ const uiReady = () =>
     await import("./widget-ui.tsx");
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
+/** Let the widget work until `check` stops throwing. For work that takes as long
+ *  as the machine takes, where a fixed sleep fails on a slow one. */
+const eventually = (check: () => void) => act(() => vi.waitFor(check, { timeout: 4_000, interval: 5 }));
 /** A button inside the widget, by the start of its label. */
 const findButton = (label: string) =>
   Array.from(shadow()?.querySelectorAll("button") ?? []).find((b) =>
@@ -1869,6 +1872,9 @@ describe("TellfixWidget keyboard focus and Escape layering", () => {
       expect(shadow()?.textContent).toContain("/ 1:00");
       expect(findButton("Pause recording")).toBeTruthy();
       expect(findButton("Discard recording")).toBeTruthy();
+      // Tells the browser extension not to close it for its own widget.
+      const host = document.getElementById(TELLFIX_HOST_ID);
+      expect(host?.hasAttribute(BUSY_ATTRIBUTE)).toBe(true);
 
       act(() => {
         vi.advanceTimersByTime(2_000);
@@ -1893,9 +1899,46 @@ describe("TellfixWidget keyboard focus and Escape layering", () => {
       // Discard within 3s discards recording immediately and returns to idle Launcher
       act(() => findButton("Discard recording")?.click());
       expect(findButton("Send feedback")).toBeTruthy();
+      expect(host?.hasAttribute(BUSY_ATTRIBUTE)).toBe(false);
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("says on its host when it is open, and when closing it would lose something", async () => {
+    let sent: (result: { id: string }) => void = () => {};
+    const slow: Transport = { send: () => new Promise((resolve) => (sent = resolve)) };
+    const offline = () => Promise.reject(new Error("unused"));
+    act(() => {
+      root.render(
+        <TellfixProvider transport={slow} loader={{ rasteriser: offline, recorder: offline }}>
+          <TellfixWidget />
+        </TellfixProvider>,
+      );
+    });
+    await uiReady();
+    const says = () => {
+      const host = document.getElementById(TELLFIX_HOST_ID);
+      return [OPEN_ATTRIBUTE, BUSY_ATTRIBUTE].filter((name) => host?.hasAttribute(name));
+    };
+    expect(says()).toEqual([]);
+
+    act(() => findButton("Send feedback")?.click());
+    await uiReady();
+    expect(says()).toEqual([OPEN_ATTRIBUTE]);
+
+    // Marks not finished yet would go; the form after them is kept on a close.
+    act(() => findButton("Screenshot")?.click());
+    expect(says()).toEqual([OPEN_ATTRIBUTE, BUSY_ATTRIBUTE]);
+    act(() => findButton("Next")?.click());
+    expect(says()).toEqual([OPEN_ATTRIBUTE]);
+
+    act(() => findButton("Send")?.click());
+    await eventually(() => expect(says()).toEqual([OPEN_ATTRIBUTE, BUSY_ATTRIBUTE]));
+    await eventually(() => {
+      sent({ id: "r1" });
+      expect(says()).toEqual([OPEN_ATTRIBUTE]);
+    });
   });
 
   it("submits Composer and FeatureComposer on Cmd/Ctrl+Enter unless IME composing", async () => {
@@ -2544,20 +2587,14 @@ describe("TellfixWidget discard confirmation and local draft recovery", () => {
       const replayBtn = findButton("Attach last 90s");
       expect(replayBtn).toBeDefined();
 
-      await act(async () => {
-        replayBtn?.click();
-        await new Promise((r) => setTimeout(r, 30));
-      });
+      act(() => replayBtn?.click());
 
       // Composer is open with sessionReady preview.
-      expect(shadow()?.textContent).toContain("Session recorded");
+      await eventually(() => expect(shadow()?.textContent).toContain("Session recorded"));
 
       // Submit the report and verify session.json.gz payload was sent.
-      await act(async () => {
-        findButton("Send")?.click();
-        await new Promise((r) => setTimeout(r, 30));
-      });
-      expect(reports).toHaveLength(1);
+      act(() => findButton("Send")?.click());
+      await eventually(() => expect(reports).toHaveLength(1));
       expect(reports[0]?.session).toBeInstanceOf(Blob);
       expect(stopObserver).not.toHaveBeenCalled();
     } finally {

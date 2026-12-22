@@ -31,7 +31,7 @@ const GLOBAL: Options = {
 };
 
 const GLOBAL_HELP = [
-  "Flags for every command:",
+  "Flags for every command, before or after it:",
   "  --json        Print the result as JSON, as the API gives it",
   "  --url <url>   Talk to this Tellfix server (default: TELLFIX_URL, then",
   "                the one you logged in to, then https://app.tellfix.app)",
@@ -100,47 +100,206 @@ function groupHelp(group: string, commands: readonly Command[]): string[] {
   return [`Usage: tellfix ${group} <command> [flags]`, "", "Commands:", ...listing(commands)];
 }
 
-/** The command the leading words name, and what is left after them. */
-function find(argv: readonly string[]): { command: Command; rest: string[] } | { group: string } | null {
-  const firstFlag = argv.findIndex((arg) => arg.startsWith("-"));
-  const words = firstFlag === -1 ? argv : argv.slice(0, firstFlag);
-  const longestFirst = COMMANDS.toSorted((a, b) => b.path.length - a.path.length);
-  const command = longestFirst.find((candidate) => candidate.path.every((word, index) => words[index] === word));
-  if (command) return { command, rest: argv.slice(command.path.length) };
+const LONGEST_FIRST = COMMANDS.toSorted((a, b) => b.path.length - a.path.length);
+
+type Found =
+  | { kind: "command"; command: Command; rest: string[] }
+  | { kind: "group"; group: string; hoisted: string[]; rest: string[]; unexpectedFlag?: string }
+  | { kind: "none"; hoisted: string[]; rest: string[]; unexpectedFlag?: string };
+
+/** Reads one known global flag starting at `argv[index]`, returning how many
+ *  tokens it takes (1 for booleans or `--url=…`, 2 for `--url <value>`), or 0
+ *  when `argv[index]` is not a global flag. */
+function globalFlagSpan(argv: readonly string[], index: number): number {
+  const arg = argv[index];
+  if (arg === undefined || !arg.startsWith("-") || arg === "-" || arg === "--") return 0;
+  if (arg.startsWith("--")) {
+    const eq = arg.indexOf("=");
+    const key = eq === -1 ? arg.slice(2) : arg.slice(2, eq);
+    const spec = GLOBAL[key];
+    if (!spec) return 0;
+    // `--json=true` too: parseArgs says what is wrong with it.
+    if (eq !== -1) return 1;
+    if (spec.type === "string") {
+      const next = argv[index + 1];
+      return next !== undefined && !next.startsWith("-") ? 2 : 1;
+    }
+    return 1;
+  }
+  if (arg.length === 2) {
+    const short = arg[1];
+    const spec = Object.values(GLOBAL).find((option) => option.short === short);
+    if (!spec) return 0;
+    if (spec.type === "string") {
+      const next = argv[index + 1];
+      return next !== undefined && !next.startsWith("-") ? 2 : 1;
+    }
+    return 1;
+  }
+  return 0;
+}
+
+const ROOT_HINT = "Run `tellfix --help` for the commands.";
+
+/** Whether one of `commands` takes `arg` as a flag of its own. */
+function takesFlag(commands: readonly Command[], arg: string): boolean {
+  const [flag = ""] = arg.replace(/^--?/, "").split("=");
+  return commands.some(({ options = {} }) =>
+    arg.startsWith("--")
+      ? Object.hasOwn(options, flag)
+      : Object.values(options).some((option) => option.short === flag),
+  );
+}
+
+function matchesPrefix(words: readonly string[]): boolean {
+  return COMMANDS.some(
+    (candidate) =>
+      candidate.path.length >= words.length && words.every((word, index) => candidate.path[index] === word),
+  );
+}
+
+function hasLongerCommand(words: readonly string[]): boolean {
+  return COMMANDS.some(
+    (candidate) => candidate.path.length > words.length && words.every((word, index) => candidate.path[index] === word),
+  );
+}
+
+function exactCommand(words: readonly string[]): Command | undefined {
+  return LONGEST_FIRST.find(
+    (candidate) =>
+      candidate.path.length === words.length && candidate.path.every((word, index) => words[index] === word),
+  );
+}
+
+/** Resolves the command or group named in `argv`, hoisting known global flags
+ *  that appear before or between command path words and stopping at `--`. */
+function find(argv: readonly string[]): Found {
+  const words: string[] = [];
+  const hoisted: string[] = [];
+  let i = 0;
+
+  while (i < argv.length) {
+    const arg = argv[i];
+    if (arg === undefined || arg === "--") break;
+
+    const span = globalFlagSpan(argv, i);
+    if (span > 0) {
+      const value = argv[i + 1];
+      if (words.length === 0 && span === 2 && value !== undefined && matchesPrefix([value]))
+        throw usageError(`${arg} needs a value, but the command "${value}" comes next`, ROOT_HINT);
+      hoisted.push(...argv.slice(i, i + span));
+      i += span;
+      continue;
+    }
+
+    if (arg.startsWith("-") && arg !== "-") break;
+
+    const nextWords = [...words, arg];
+    if (!matchesPrefix(nextWords)) break;
+
+    words.push(arg);
+    i += 1;
+    const exact = exactCommand(words);
+    if (exact && !hasLongerCommand(words)) {
+      return { kind: "command", command: exact, rest: [...hoisted, ...argv.slice(i)] };
+    }
+  }
+
+  const exact = exactCommand(words);
+  if (exact) {
+    return { kind: "command", command: exact, rest: [...hoisted, ...argv.slice(i)] };
+  }
+
+  const rest = argv.slice(i);
+  const next = rest[0];
+  const unexpectedFlag = next !== undefined && next.startsWith("-") && next !== "-" && next !== "--" ? next : undefined;
+
   const [group] = words;
-  if (group !== undefined && COMMANDS.some((candidate) => candidate.path[0] === group)) return { group };
-  return null;
+  if (group !== undefined && COMMANDS.some((candidate) => candidate.path[0] === group)) {
+    return { kind: "group", group, hoisted, rest, ...(unexpectedFlag !== undefined && { unexpectedFlag }) };
+  }
+
+  return { kind: "none", hoisted, rest, ...(unexpectedFlag !== undefined && { unexpectedFlag }) };
+}
+
+function validateGlobalFlags(args: readonly string[], hint: string): Record<string, string | boolean | undefined> {
+  if (args.length === 0) return {};
+  try {
+    const parsed = parseArgs({ args: [...args], options: GLOBAL, allowPositionals: false, strict: true });
+    const values: Record<string, string | boolean | undefined> = {};
+    for (const [flag, value] of Object.entries(parsed.values)) {
+      if (typeof value === "string" || typeof value === "boolean") values[flag] = value;
+    }
+    return values;
+  } catch (error) {
+    throw usageError(error instanceof Error ? error.message : String(error), hint);
+  }
 }
 
 async function dispatch(argv: readonly string[], io: Io): Promise<void> {
-  const [first] = argv;
-  if (first === undefined || first === "--help" || first === "-h" || (first === "help" && argv.length === 1)) {
+  if (argv.length === 0) {
     for (const line of rootHelp()) io.out(line);
     return;
   }
-  if (first === "--version" || first === "-v" || first === "version") {
-    io.out(io.version);
+
+  let found = find(argv);
+  if (found.kind === "none" && found.hoisted.some((arg) => arg === "--help" || arg === "-h")) {
+    for (const line of rootHelp()) io.out(line);
     return;
   }
-  // `tellfix help issue list` is `tellfix issue list --help`.
-  const asked = first === "help" ? [...argv.slice(1), "--help"] : argv;
-  const found = find(asked);
-  if (!found) {
-    throw usageError(
-      `Unknown command: ${asked.filter((arg) => !arg.startsWith("-")).join(" ") || first}`,
-      "Run `tellfix --help` for the commands.",
-    );
+
+  // `tellfix help` shows root help; `tellfix help issue list` is `tellfix issue list --help`.
+  if (found.kind === "none" && found.rest[0] === "help") {
+    const afterHelp = found.rest.slice(1);
+    if (afterHelp.length === 0) {
+      validateGlobalFlags(found.hoisted, ROOT_HINT);
+      for (const line of rootHelp()) io.out(line);
+      return;
+    }
+    // First, so that a `--` after the command can't turn it into plain text
+    // and run the command.
+    found = find(["--help", ...found.hoisted, ...afterHelp]);
   }
-  if ("group" in found) {
+
+  if (found.kind === "none") {
+    const [next] = found.rest;
+    if (next === "--version" || next === "-v" || next === "version") {
+      validateGlobalFlags(found.hoisted, ROOT_HINT);
+      io.out(io.version);
+      return;
+    }
+    if (found.rest.length === 0) {
+      validateGlobalFlags(found.hoisted, ROOT_HINT);
+      throw usageError("Missing command", ROOT_HINT);
+    }
+    if (found.unexpectedFlag) {
+      if (takesFlag(COMMANDS, found.unexpectedFlag))
+        throw usageError(`Place command flags like ${found.unexpectedFlag} after the command`, ROOT_HINT);
+      throw usageError(`Unknown option '${found.unexpectedFlag}'`, ROOT_HINT);
+    }
+    const typed = next === "--" ? "--" : found.rest.filter((arg) => !arg.startsWith("-")).join(" ") || next;
+    throw usageError(`Unknown command: ${typed}`, ROOT_HINT);
+  }
+
+  if (found.kind === "group") {
     const commands = COMMANDS.filter((candidate) => candidate.path[0] === found.group);
-    if (asked.includes("--help") || asked.includes("-h")) {
+    const hint = `One of: ${commands.map(name).join(", ")}`;
+    const parsed = validateGlobalFlags(found.hoisted, hint);
+    if (parsed.help || found.rest.includes("--help") || found.rest.includes("-h")) {
       for (const line of groupHelp(found.group, commands)) io.out(line);
       return;
     }
-    const typed = asked.slice(0, 2).join(" ");
+    if (found.unexpectedFlag) {
+      if (!takesFlag(commands, found.unexpectedFlag))
+        throw usageError(`Unknown option '${found.unexpectedFlag}'`, hint);
+      throw usageError(`Place command flags like ${found.unexpectedFlag} after the ${found.group} subcommand`, hint);
+    }
+    const [next] = found.rest;
     throw usageError(
-      asked.length > 1 && !asked[1]?.startsWith("-") ? `Unknown command: ${typed}` : `${found.group} needs a command`,
-      `One of: ${commands.map(name).join(", ")}`,
+      next !== undefined && !next.startsWith("-")
+        ? `Unknown command: ${found.group} ${next}`
+        : `${found.group} needs a command`,
+      hint,
     );
   }
 
