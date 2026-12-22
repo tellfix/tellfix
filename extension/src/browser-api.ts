@@ -27,10 +27,20 @@ export interface StorageArea {
   remove(keys: string | string[]): Promise<void>;
 }
 
-export type InjectionTarget = { target: { tabId: number }; world?: "ISOLATED" | "MAIN" } & (
-  | { files: string[] }
-  | { func: (...args: never[]) => unknown; args?: unknown[] }
-);
+export type InjectionTarget = {
+  target: { tabId: number };
+  world?: "ISOLATED" | "MAIN";
+  injectImmediately?: boolean;
+} & ({ files: string[] } | { func: (...args: never[]) => unknown; args?: unknown[] });
+
+export interface RegisteredContentScript {
+  id: string;
+  matches?: string[];
+  js?: string[];
+  runAt?: "document_start" | "document_end" | "document_idle";
+  world?: "ISOLATED" | "MAIN";
+  persistAcrossSessions?: boolean;
+}
 
 export interface ExtensionApi {
   runtime: {
@@ -38,6 +48,7 @@ export interface ExtensionApi {
     /** The address of a file in the extension: "" gives its base. */
     getURL(path: string): string;
     sendMessage(message: unknown): Promise<unknown>;
+    onInstalled: { addListener(listener: () => void): void };
     onMessage: {
       addListener(
         listener: (message: unknown, sender: MessageSender, respond: (answer: unknown) => void) => boolean | undefined,
@@ -51,17 +62,32 @@ export interface ExtensionApi {
   };
   tabs: {
     get(tabId: number): Promise<Tab>;
-    query(query: { active: boolean; currentWindow: boolean }): Promise<Tab[]>;
+    query(query: { active?: boolean; currentWindow?: boolean }): Promise<Tab[]>;
     create(properties: { url: string }): Promise<Tab>;
     captureVisibleTab?(windowId: number, options: { format: "png" }): Promise<string>;
   };
-  permissions?: {
+  scripting: {
+    executeScript(injection: InjectionTarget): Promise<Array<{ result?: unknown }>>;
+    registerContentScripts(scripts: RegisteredContentScript[]): Promise<void>;
+    /** Rejects, and unregisters nothing, when one of `ids` isn't registered. */
+    unregisterContentScripts(filter: { ids: string[] }): Promise<void>;
+    getRegisteredContentScripts(): Promise<RegisteredContentScript[]>;
+  };
+  action: {
+    /** The few letters on the toolbar button, for one tab; "" takes them off. */
+    setBadgeText(details: { tabId: number; text: string }): Promise<void>;
+  };
+  permissions: {
+    contains(permissions: { origins: string[] }): Promise<boolean>;
     /** Asks for access, or answers true straight away when it is already
      *  given. Only works directly in a click. */
     request(permissions: { origins: string[] }): Promise<boolean>;
+    remove(permissions: { origins: string[] }): Promise<boolean>;
   };
-  scripting: {
-    executeScript(injection: InjectionTarget): Promise<Array<{ result?: unknown }>>;
+  commands: {
+    onCommand: {
+      addListener(listener: (command: string, tab?: Tab) => void): void;
+    };
   };
 }
 

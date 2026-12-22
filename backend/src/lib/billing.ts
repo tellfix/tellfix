@@ -14,7 +14,7 @@ import type { Context } from "hono";
 
 import type { Deps, ResolvedBilling } from "../deps.ts";
 import { usageAlertEmail } from "../email/templates/usage-alert.ts";
-import type { SubscriptionRecord, TeamOwnerRecord, TrialRecord } from "../store/types.ts";
+import type { ResolvedShareOwner, SubscriptionRecord, TeamOwnerRecord, TrialRecord } from "../store/types.ts";
 import type { AppEnv } from "../types.ts";
 
 // Allowances, overage prices and project caps come from @tellfix/pricing, the
@@ -364,6 +364,26 @@ export interface TeamBenefits {
 
 const unrestricted: TeamBenefits = { branding: "white-label" };
 
+const BRANDING_RANK: Record<Branding, number> = { "powered-by": 0, removable: 1, "white-label": 2 };
+
+function foldOwnerBenefits(
+  billing: ResolvedBilling,
+  previous: TeamBenefits | undefined,
+  email: string,
+  sub: SubscriptionRecord | null,
+  trial: TrialRecord | null,
+  now: Date,
+): TeamBenefits | undefined {
+  if (!ownerHasAccess(billing, email, sub, trial, now)) return previous;
+  const plan = sub && grantsAccess(sub.status) ? planFor(sub.plan) : STARTER;
+  const branding =
+    previous && BRANDING_RANK[previous.branding] > BRANDING_RANK[plan.branding] ? previous.branding : plan.branding;
+  const months = Math.max(previous ? (previous.historyMonths ?? Infinity) : 0, plan.historyMonths ?? Infinity);
+  return Number.isFinite(months)
+    ? { branding, historyMonths: months, since: subtractMonths(now, months).getTime() }
+    : { branding };
+}
+
 /** Resolve access and plan features together, in the same three batched reads.
  * Any eligible owner covers the team. Combine their best benefits independently
  * so an additional owner can never reduce access. Trials use the entry tier. */
@@ -384,21 +404,16 @@ export async function benefitsForTeams(
   }
   const pending = owners.filter((owner) => !result.has(owner.teamId));
   const { subscriptions, trials } = await ownerBilling(billing, pending);
-  const rank: Record<Branding, number> = { "powered-by": 0, removable: 1, "white-label": 2 };
   for (const owner of pending) {
-    const sub = subscriptions.get(owner.userId) ?? null;
-    const trial = trials.get(owner.email.toLowerCase()) ?? null;
-    if (!ownerHasAccess(billing, owner.email, sub, trial, now)) continue;
-    const plan = sub && grantsAccess(sub.status) ? planFor(sub.plan) : STARTER;
-    const previous = result.get(owner.teamId);
-    const branding = previous && rank[previous.branding] > rank[plan.branding] ? previous.branding : plan.branding;
-    const months = Math.max(previous ? (previous.historyMonths ?? Infinity) : 0, plan.historyMonths ?? Infinity);
-    result.set(
-      owner.teamId,
-      Number.isFinite(months)
-        ? { branding, historyMonths: months, since: subtractMonths(now, months).getTime() }
-        : { branding },
+    const next = foldOwnerBenefits(
+      billing,
+      result.get(owner.teamId),
+      owner.email,
+      subscriptions.get(owner.userId) ?? null,
+      trials.get(owner.email.toLowerCase()) ?? null,
+      now,
     );
+    if (next) result.set(owner.teamId, next);
   }
   return result;
 }
@@ -414,6 +429,25 @@ export async function teamsWithAccess(deps: Deps, teamIds: readonly string[], no
  */
 export async function teamHasAccess(deps: Deps, teamId: string, now?: Date): Promise<boolean> {
   return (await teamsWithAccess(deps, [teamId], now)).has(teamId);
+}
+
+/**
+ * Resolve access and plan benefits from a Team's pre-fetched Owners at `now`,
+ * using the same guard and benefit-combining rules as `benefitsForTeams`.
+ */
+export function teamBenefitsFromOwners(
+  deps: Deps,
+  owners: readonly ResolvedShareOwner[],
+  now: Date = new Date(),
+): TeamBenefits | null {
+  const { billing, store } = deps;
+  if (!billing || billing.disabled || !store.teams) return unrestricted;
+  let benefits: TeamBenefits | undefined;
+  for (const owner of owners) {
+    if (isExempt(billing, owner.email)) return unrestricted;
+    benefits = foldOwnerBenefits(billing, benefits, owner.email, owner.subscription, owner.trial, now);
+  }
+  return benefits ?? null;
 }
 
 /** How `userCoveredByTeam` looks up a user's Teams and which of them have

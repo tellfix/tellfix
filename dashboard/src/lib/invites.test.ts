@@ -27,6 +27,9 @@ function project(id: string, teamId: string): Project {
     showFixedNotice: false,
     resolutionMessage: null,
     teamAlertEmails: [],
+    portalEnabled: false,
+    portalSlug: null,
+    portalShowDeclined: false,
     team: { id: teamId, name: "Team", role: "member" },
     createdAt: "2026-07-01T00:00:00Z",
   };

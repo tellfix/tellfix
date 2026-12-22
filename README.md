@@ -17,6 +17,8 @@ that runs it, and you can run it yourself.
 | `dashboard/` | The web app where a team reads, triages and sends reports on | AGPL-3.0 |
 | [`mobile/ios`](mobile/ios/README.md) | Swift package and sample apps for SwiftUI and UIKit | MIT |
 | [`mobile/android`](mobile/android/README.md) | Kotlin libraries and sample apps for Views and Jetpack Compose | MIT |
+| [`mobile/flutter`](mobile/flutter/README.md) | Flutter plugin and go_router example for Android and iOS | MIT |
+| [`mobile/react-native`](mobile/react-native/README.md) | React Native SDK, Expo plugin and development build example | MIT |
 | `widget/` | The capture UI users see: the button, markup, recorder and composer | MIT |
 | `packages/web` | `@tellfix/web`, the SDK on npm: `init()`, a React component and the capture engine | MIT |
 | `packages/cli` | `@tellfix/cli`, the `tellfix` command, for people, scripts and coding agents | MIT |
