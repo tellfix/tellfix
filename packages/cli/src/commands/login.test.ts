@@ -209,5 +209,20 @@ describe("tellfix login", () => {
       expect(await run(["login", "--with-token"], io)).toBe(EXIT.usage);
       expect(io.calls).toEqual([]);
     });
+
+    it("exits 2 with a piping hint instead of hanging when stdin is a TTY", async () => {
+      const io = fakeIo(server([]));
+      io.stdinIsTTY = true;
+      io.readStdin = async () => {
+        throw new Error("readStdin should not be called when stdin is a TTY");
+      };
+      expect(await run(["login", "--with-token"], io)).toBe(EXIT.usage);
+      expect(io.calls).toEqual([]);
+      expect(io.stdout).toEqual([]);
+      const stderr = io.stderr.join("\n");
+      expect(stderr).toContain("stdin is a terminal");
+      expect(stderr).toContain("tellfix login --with-token < token.txt");
+      expect(stderr).toContain("tellfix login");
+    });
   });
 });

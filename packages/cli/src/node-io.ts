@@ -151,6 +151,7 @@ export function nodeIo(version: string, skill: Skill): Io {
     out: lines(process.stdout),
     err: lines(process.stderr),
     readStdin: () => text(process.stdin),
+    stdinIsTTY: process.stdin.isTTY === true,
     interactive: process.stdout.isTTY && !process.env.CI,
     ask,
     fetch: (input, init) => fetch(input, init),

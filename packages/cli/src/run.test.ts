@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { EXIT } from "./errors.ts";
 import { COMMANDS, run } from "./run.ts";
-import { fakeIo } from "./test/fake-io.ts";
+import { fakeIo, loggedIn, ME } from "./test/fake-io.ts";
 
 describe("run", () => {
   it("prints help to stdout and exits 0 for no arguments, --help and help", async () => {
@@ -59,16 +59,132 @@ describe("run", () => {
     const cases: [string[], string][] = [
       [["frob"], "Unknown command: frob"],
       [["issue"], "issue needs a command"],
+      [["issue", "--json"], "issue needs a command"],
       [["issue", "frob"], "Unknown command: issue frob"],
+      [["--json", "issue", "frob"], "Unknown command: issue frob"],
       [["whoami", "--frob"], "Unknown option '--frob'"],
       [["issue", "list", "--status"], "--status"],
-      [["--json", "whoami"], "Unknown command"],
+      [["--url"], "--url"],
+      [["--unknown", "whoami"], "Unknown option '--unknown'"],
+      [["--json"], "Missing command"],
+      [["--", "whoami"], "Unknown command: --"],
+      [["issue", "--project", "Acme", "list"], "Place command flags like --project after the issue subcommand"],
     ];
     for (const [argv, message] of cases) {
       const io = fakeIo();
       expect(await run(argv, io)).toBe(EXIT.usage);
       expect(io.stderr.join("\n")).toContain(message);
       expect(io.stdout).toEqual([]);
+      expect(io.calls).toEqual([]);
+    }
+  });
+
+  it("shows valid subcommands when a command flag is placed between a group and subcommand", async () => {
+    const io = fakeIo();
+    expect(await run(["issue", "--project", "Acme", "list"], io)).toBe(EXIT.usage);
+    expect(io.stderr.join("\n")).toContain("after the issue subcommand");
+    expect(io.stderr.at(-1)).toContain("One of: issue list");
+  });
+
+  it("accepts global flags before a command or between a group and subcommand", async () => {
+    const whoamiJson = loggedIn(fakeIo(() => ({ status: 200, body: ME })));
+    expect(await run(["--json", "whoami"], whoamiJson)).toBe(EXIT.ok);
+    expect(JSON.parse(whoamiJson.stdout.join("\n"))).toMatchObject({ email: "dana@acme.test" });
+
+    const urlSpace = loggedIn(
+      fakeIo((call) =>
+        call.path === "/api/projects" ? { status: 200, body: [] } : { status: 404, body: { error: "Not found" } },
+      ),
+      "https://tellfix.example.com",
+    );
+    expect(await run(["--url", "https://tellfix.example.com", "project", "list", "--json"], urlSpace)).toBe(EXIT.ok);
+    expect(urlSpace.calls[0]?.url).toBe("https://tellfix.example.com/api/projects");
+    expect(urlSpace.stdout).toEqual(["[]"]);
+
+    const urlEquals = loggedIn(
+      fakeIo(() => ({ status: 200, body: ME })),
+      "https://tellfix.example.com",
+    );
+    expect(await run(["--url=https://tellfix.example.com", "whoami"], urlEquals)).toBe(EXIT.ok);
+    expect(urlEquals.calls[0]?.url).toBe("https://tellfix.example.com/api/me");
+
+    const midPath = loggedIn(
+      fakeIo((call) => {
+        if (call.path === "/api/projects")
+          return {
+            status: 200,
+            body: [
+              {
+                id: "p1",
+                name: "Acme",
+                team: { id: "t1", name: "Acme", role: "owner" },
+                key: "pk",
+                allowedOrigins: [],
+                allowedApps: [],
+                aiKey: false,
+                emailCapture: "off",
+                nameCapture: false,
+                sendReceiptEmail: false,
+                sendResolutionEmail: false,
+                replyToEmail: null,
+                showFixedNotice: false,
+                resolutionMessage: null,
+                teamAlertEmails: [],
+                createdAt: "2026-11-01T09:00:00.000Z",
+                issueCount: 0,
+              },
+            ],
+          };
+        if (call.path === "/api/projects/p1/issues") return { status: 200, body: [] };
+        return { status: 404, body: { error: "Not found" } };
+      }),
+    );
+    expect(await run(["issue", "--json", "list"], midPath)).toBe(EXIT.ok);
+    expect(midPath.stdout).toEqual(["[]"]);
+  });
+
+  it("preserves help and version behavior when combined with global flags", async () => {
+    for (const argv of [
+      ["--json", "--help"],
+      ["--url", "https://tellfix.example.com", "-h"],
+      ["--json", "help"],
+    ]) {
+      const io = fakeIo();
+      expect(await run(argv, io)).toBe(EXIT.ok);
+      expect(io.stdout.join("\n")).toContain("Usage: tellfix <command> [flags]");
+      expect(io.calls).toEqual([]);
+    }
+
+    for (const argv of [
+      ["--help", "issue", "list"],
+      ["issue", "--help", "list"],
+      ["--json", "help", "issue", "list"],
+    ]) {
+      const io = fakeIo();
+      expect(await run(argv, io)).toBe(EXIT.ok);
+      expect(io.stdout.join("\n")).toContain("Usage: tellfix issue list");
+      expect(io.calls).toEqual([]);
+    }
+
+    for (const argv of [
+      ["--help", "issue"],
+      ["--json", "issue", "--help"],
+      ["help", "issue"],
+    ]) {
+      const io = fakeIo();
+      expect(await run(argv, io)).toBe(EXIT.ok);
+      expect(io.stdout.join("\n")).toContain("Usage: tellfix issue <command> [flags]");
+      expect(io.calls).toEqual([]);
+    }
+
+    for (const argv of [
+      ["--json", "--version"],
+      ["--url", "https://tellfix.example.com", "-v"],
+      ["--json", "version"],
+    ]) {
+      const io = fakeIo();
+      expect(await run(argv, io)).toBe(EXIT.ok);
+      expect(io.stdout).toEqual(["9.9.9"]);
       expect(io.calls).toEqual([]);
     }
   });
