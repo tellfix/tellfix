@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { tapMarks, tapsIn, TAP_SHOWN_S } from "./app-events";
+import { screenAt, tapMarks, tapsIn, TAP_SHOWN_S } from "./app-events";
 
 const viewport = { width: 400, height: 800 };
 
@@ -38,4 +38,20 @@ describe("tapMarks", () => {
     expect(tapMarks(taps, 0, 0, viewport)).toEqual([]);
     expect(tapMarks(taps, 10, 8, { width: 0, height: 0 })).toEqual([]);
   });
+});
+
+it("aligns the active route and taps with a rolling clip ending at report time", () => {
+  const events = [
+    { type: "screen", name: "Home", at: 64000 },
+    { type: "tap", x: 10, y: 10, at: 31000 },
+    { type: "tap", x: 10, y: 20, at: 12500 },
+    { type: "screen", name: "Cart", at: 12000 },
+  ];
+  expect(screenAt(events, 30, 0)).toBe("Home");
+  expect(screenAt(events, 30, 17.5)).toBe("Home");
+  expect(screenAt(events, 30, 18)).toBe("Cart");
+  expect(screenAt([...events, { type: "launch", at: 1000 }], 30, 30)).toBeUndefined();
+  const view = { width: 100, height: 100 };
+  expect(tapMarks(tapsIn(events), 30, 0, view)).toEqual([]);
+  expect(tapMarks(tapsIn(events), 30, 17.5, view)).toMatchObject([{ left: 0.1, top: 0.2 }]);
 });
