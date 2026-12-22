@@ -1064,6 +1064,10 @@ shows the invite link to copy and pass on by chat. Pending invites keep a
 **Copy link** button too. People who sign in without the link see their
 pending invites on the dashboard's home page.
 
+An Owner or Admin can also create a shareable link. Anyone who can sign in may
+use it to join as a Member, until it expires, reaches its limit or is revoked.
+Removing someone from the Team revokes its links, so create a new one after.
+
 By default anyone who can reach the dashboard can sign in and start a Team of
 their own. To keep a company install to the company, set
 `AUTH_ALLOWED_EMAIL_DOMAINS` to your domains, such as `acme.com,acme.io`.
@@ -1412,7 +1416,7 @@ modules your store has:
 | `waitlist` | The marketing site's early-access list | No `/waitlist` |
 | `tokens` | API tokens, `tellfix login` and the MCP server at `/mcp` (needs `auth`) | No CLI or MCP server, and the API takes the dashboard's session only |
 | `reviewLinks` | Review links and link-only widgets ([review-links.md](review-links.md)) | No review links; every widget shows |
-| `shares` | Revocable guest links to one report, at `/share/:token`; the guest's files come through the link too, so they stop when it is revoked or expires | No Share button on a report |
+| `shares` | Revocable guest links to one report, at `/share/:token`; the guest's files come through the link too, so they stop when it is revoked or expires. Read-only unless the link allows guest comments (off by default, and needs `collaboration`): then anyone with it reads the report's public comments and can post, with limits per address, per link and per report | No Share button on a report |
 | `retention` | Finding and deleting reports older than `RETENTION_DAYS`, and webhook ids older than `WEBHOOK_EVENTS_RETENTION_DAYS` | Reports and webhook ids are kept forever, whatever those say |
 
 So a store can start with the core alone and grow. Without `teams`, everyone

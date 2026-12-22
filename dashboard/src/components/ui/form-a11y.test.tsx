@@ -60,6 +60,9 @@ function makeProject(overrides: Partial<Project> = {}): Project {
     showFixedNotice: false,
     resolutionMessage: null,
     teamAlertEmails: [],
+    portalEnabled: false,
+    portalSlug: null,
+    portalShowDeclined: false,
     team: { id: "t1", name: "Acme Team", role: "owner" },
     createdAt: "2026-07-01T00:00:00.000Z",
     ...overrides,
@@ -101,8 +104,9 @@ describe("dashboard form accessibility", () => {
   it("labels TeamName and InviteForm inputs and links validation errors in Team.tsx", async () => {
     vi.spyOn(api, "listMembers").mockResolvedValue([]);
     vi.spyOn(api, "listInvites").mockResolvedValue([]);
+    vi.spyOn(api, "listTeamInviteLinks").mockResolvedValue([]);
     vi.spyOn(api, "renameTeam").mockRejectedValue(new Error("Team name already taken"));
-    vi.spyOn(api, "createInvite").mockRejectedValue(new Error("Invite failed"));
+    vi.spyOn(api, "createInvitesBatch").mockRejectedValue(new Error("Invite failed"));
 
     const project = makeProject();
     const context: ProjectOutletContext = {
@@ -145,9 +149,9 @@ describe("dashboard form accessibility", () => {
     expect(teamAlert?.getAttribute("role")).toBe("alert");
     expect(teamAlert?.textContent).toBe("Team name already taken");
 
-    const inviteInput = host.querySelector<HTMLInputElement>('input[type="email"]');
+    const inviteInput = host.querySelector<HTMLTextAreaElement>("textarea");
     expect(inviteInput).not.toBeNull();
-    expect(labelForControl(host, inviteInput!)?.textContent).toBe("Email address");
+    expect(labelForControl(host, inviteInput!)?.textContent).toBe("Email addresses");
 
     await act(async () => {
       setInputValue(inviteInput!, "new@company.com");
@@ -329,7 +333,9 @@ describe("dashboard form accessibility", () => {
       title: "Dark mode",
       description: "Add dark theme",
       status: "planned",
+      isPublic: false,
       requestCount: 1,
+      voteCount: 0,
       createdAt: "2026-07-01T00:00:00.000Z",
       updatedAt: "2026-07-01T00:00:00.000Z",
       requests: [],
