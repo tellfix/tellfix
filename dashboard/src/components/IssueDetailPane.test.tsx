@@ -10,6 +10,7 @@ import { cachedIssue, forgetIssue, prefetchIssue } from "../lib/issue-cache";
 import { pageLabel } from "../lib/issue";
 import { ALL_MODULES, EVERY_MODULE, ModulesContext } from "../lib/modules";
 import type { ProjectOutletContext } from "../lib/useProject";
+import { ConfirmProvider } from "./ConfirmProvider";
 import { TooltipProvider } from "./ui/tooltip";
 import { IssueDetailPane } from "./IssueDetailPane";
 
@@ -138,18 +139,20 @@ const OUTLET: ProjectOutletContext = {
 function paneTree(issueId: string) {
   return (
     <ModulesContext value={TEST_MODULES}>
-      <TooltipProvider>
-        <MemoryRouter initialEntries={[`/projects/p1/issues/${issueId}`]}>
-          <Routes>
-            <Route element={<Outlet context={OUTLET} />}>
-              <Route
-                path="/projects/:projectId/issues/:issueId"
-                element={<IssueDetailPane issueId={issueId} projectId="p1" />}
-              />
-            </Route>
-          </Routes>
-        </MemoryRouter>
-      </TooltipProvider>
+      <ConfirmProvider>
+        <TooltipProvider>
+          <MemoryRouter initialEntries={[`/projects/p1/issues/${issueId}`]}>
+            <Routes>
+              <Route element={<Outlet context={OUTLET} />}>
+                <Route
+                  path="/projects/:projectId/issues/:issueId"
+                  element={<IssueDetailPane issueId={issueId} projectId="p1" />}
+                />
+              </Route>
+            </Routes>
+          </MemoryRouter>
+        </TooltipProvider>
+      </ConfirmProvider>
     </ModulesContext>
   );
 }
@@ -349,6 +352,17 @@ describe("IssueDetailPane Notify reporter", () => {
 });
 
 describe("IssueDetailPane replay and trail", () => {
+  it("asks the player for no marker row when nothing failed", async () => {
+    const issue = makeIssue("iss_calm", { session: { key: "s1", url: "/session.json" } });
+    vi.spyOn(api, "getIssueActivity").mockResolvedValue([]);
+    vi.spyOn(api, "getSimilarIssues").mockResolvedValue([]);
+    vi.spyOn(api, "getIssue").mockResolvedValue(issue);
+    renderPane("iss_calm");
+    await flush();
+    expect(replayControl.props?.onMeta).toBeDefined();
+    expect(replayControl.props?.markers).toBeUndefined();
+  });
+
   it("marks failed requests and console errors on the replay, and seeks it from a trail row", async () => {
     const T0 = 1_765_000_000_000;
     const issue = makeIssue("iss_sync", {
@@ -893,18 +907,20 @@ describe("IssueDetailPane Copy for AI", () => {
     act(() => {
       root.render(
         <ModulesContext value={ALL_TEST_MODULES}>
-          <TooltipProvider>
-            <MemoryRouter initialEntries={[`/projects/p1/issues/${issue.id}`]}>
-              <Routes>
-                <Route element={<Outlet context={OUTLET} />}>
-                  <Route
-                    path="/projects/:projectId/issues/:issueId"
-                    element={<IssueDetailPane issueId={issue.id} projectId="p1" />}
-                  />
-                </Route>
-              </Routes>
-            </MemoryRouter>
-          </TooltipProvider>
+          <ConfirmProvider>
+            <TooltipProvider>
+              <MemoryRouter initialEntries={[`/projects/p1/issues/${issue.id}`]}>
+                <Routes>
+                  <Route element={<Outlet context={OUTLET} />}>
+                    <Route
+                      path="/projects/:projectId/issues/:issueId"
+                      element={<IssueDetailPane issueId={issue.id} projectId="p1" />}
+                    />
+                  </Route>
+                </Routes>
+              </MemoryRouter>
+            </TooltipProvider>
+          </ConfirmProvider>
         </ModulesContext>,
       );
     });
@@ -966,8 +982,16 @@ describe("IssueDetailPane Copy for AI", () => {
 
     // After revoking: Copy for AI omits the revoked share link.
     const revokeBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.includes("Revoke link"))!;
-    await act(async () => {
+    act(() => {
       revokeBtn.click();
+    });
+    const confirmRevokeBtn = Array.from(
+      host.querySelectorAll<HTMLButtonElement>('[role="dialog"][aria-modal="true"] button'),
+    ).find((b) => b.textContent === "Revoke link")!;
+    await act(async () => {
+      confirmRevokeBtn.click();
+      await Promise.resolve();
+      await Promise.resolve();
     });
     await act(async () => {
       Array.from(host.querySelectorAll("button"))

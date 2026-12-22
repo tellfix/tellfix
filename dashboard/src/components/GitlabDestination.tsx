@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { ExternalLink } from "lucide-react";
 import type { GitlabProject, IntegrationConnection, ProjectDestination } from "@tellfix/shared";
 
 import { api, isAuthRedirect } from "../lib/api";
@@ -18,10 +17,9 @@ import { useInstallCard } from "../lib/use-install-card";
 import {
   Checkbox,
   DESTINATION_SELECT_CLASS,
+  DestinationSettingsFooter,
   InlineConfirm,
-  SendTest,
   SendToggle,
-  StopSending,
 } from "./DestinationControls";
 import { GitlabMark } from "./ProviderMark";
 import { Button } from "./ui/button";
@@ -524,69 +522,51 @@ function ProjectSettings({
       </div>
       {listError && <p className="text-xs text-error">{listError}</p>}
       <p className="text-xs text-muted">GitLab makes any label the project doesn't have yet.</p>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="space-y-2">
-          <SendToggle enabled={enabled} onChange={setEnabled} disabled={busy} />
-          <Checkbox checked={confidential} onChange={setConfidential} disabled={busy}>
-            File issues as confidential
-          </Checkbox>
-          <Checkbox checked={syncStatus && canSync} onChange={setSyncStatus} disabled={busy || !canSync}>
-            Close and reopen issues on both sides
-          </Checkbox>
-          {!canSync && (
-            <p className="text-xs text-muted">Sync adds a webhook to the project, which only a Maintainer can do.</p>
-          )}
-        </div>
-        <div className="flex items-center gap-2">
-          {destination && (
-            <>
-              <StopSending disabled={busy || confirmingStop} onStop={onRequestStop} />
-              <SendTest
-                disabled={busy}
-                onTest={() =>
-                  void run(async () => {
-                    setSent((await api.testDestination(projectId, "gitlab")).url);
-                  }, false)
-                }
-              />
-            </>
-          )}
-          <Button type="submit" variant="outline" size="sm" disabled={busy || !picked}>
-            {busy ? "Working…" : destination ? "Save" : name ? `File reports in ${name}` : "Choose a project"}
-          </Button>
-        </div>
-      </div>
-      {confirmingStop && (
-        <InlineConfirm
-          message={stopSendingConfirmationText({ projectName, teamName, provider: "gitlab" })}
-          confirmLabel="Stop sending"
-          busyLabel="Stopping…"
-          busy={busy}
-          onConfirm={() =>
-            void run(async () => {
-              setSaveNotice(null);
-              await api.deleteDestination(projectId, "gitlab");
-              onCancelStop();
-            })
-          }
-          onCancel={onCancelStop}
-        />
-      )}
-      {saveNotice && <p className="text-xs text-default">{saveNotice}</p>}
-      {sent && (
-        <p className="text-xs text-default">
-          Test report filed:{" "}
-          <a
-            href={sent}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-1 text-emphasis underline underline-offset-4"
-          >
-            see it in GitLab <ExternalLink className="h-3 w-3" />
-          </a>
-          . It's safe to close.
-        </p>
-      )}
+      <DestinationSettingsFooter
+        flush
+        leading={
+          <div className="space-y-2">
+            <SendToggle enabled={enabled} onChange={setEnabled} disabled={busy} />
+            <Checkbox checked={confidential} onChange={setConfidential} disabled={busy}>
+              File issues as confidential
+            </Checkbox>
+            <Checkbox checked={syncStatus && canSync} onChange={setSyncStatus} disabled={busy || !canSync}>
+              Close and reopen issues on both sides
+            </Checkbox>
+            {!canSync && (
+              <p className="text-xs text-muted">Sync adds a webhook to the project, which only a Maintainer can do.</p>
+            )}
+          </div>
+        }
+        saved={Boolean(destination)}
+        ready={Boolean(picked)}
+        busy={busy}
+        createLabel={name ? `File reports in ${name}` : "Choose a project"}
+        busyLabel="Working…"
+        stopDisabled={confirmingStop}
+        onTest={() =>
+          void run(async () => {
+            setSent((await api.testDestination(projectId, "gitlab")).url);
+          }, false)
+        }
+        confirmingStop={confirmingStop}
+        stopMessage={stopSendingConfirmationText({ projectName, teamName, provider: "gitlab" })}
+        onRequestStop={onRequestStop}
+        onConfirmStop={() =>
+          void run(async () => {
+            setSaveNotice(null);
+            await api.deleteDestination(projectId, "gitlab");
+            onCancelStop();
+          })
+        }
+        onCancelStop={onCancelStop}
+        error={null}
+        notice={saveNotice}
+        sent={sent ? { url: sent, draft: "" } : null}
+        draftKey=""
+        testLinkPrefix="Test report filed:"
+        testLinkText="see it in GitLab"
+      />
     </form>
   );
 }
