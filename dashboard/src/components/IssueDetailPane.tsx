@@ -59,6 +59,7 @@ import { usePageTitle } from "../lib/page-title";
 import { cn } from "../lib/utils";
 import { useModules } from "../lib/modules";
 import { useAppEvents } from "../lib/use-app-events";
+import { useLoaded } from "../lib/use-loaded";
 import { ConfirmDeleteDialog } from "./ConfirmDeleteDialog";
 import { CopyButton } from "./CopyButton";
 import { ErrorBoundary } from "./ErrorBoundary";
@@ -253,6 +254,11 @@ function Meta({ label, value }: { label: string; value: string }) {
   );
 }
 
+const EMPTY_EVENTS: readonly IssueEvent[] = [];
+const EMPTY_COMMENTS: readonly IssueComment[] = [];
+const EMPTY_TAGS: readonly ProjectTag[] = [];
+const EMPTY_MEMBERS: readonly TeamMember[] = [];
+
 export function IssueDetailPane({ issueId, projectId }: { issueId: string; projectId: string }) {
   // a report fetched ahead, as the one before or after, paints at once
   const [issue, setIssue] = useState<Issue | null>(() => cachedIssue(issueId) ?? null);
@@ -265,10 +271,6 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
     hasIssueRef.current = issue !== null;
   }, [issue]);
   const [zoomUrl, setZoomUrl] = useState<string | null>(null);
-  const [events, setEvents] = useState<IssueEvent[]>([]);
-  const [comments, setComments] = useState<IssueComment[]>([]);
-  const [projectTags, setProjectTags] = useState<ProjectTag[]>([]);
-  const [members, setMembers] = useState<TeamMember[]>([]);
   const { data: session } = useSession();
   const currentUserId = session?.user?.id;
   const [triage, setTriage] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null });
@@ -281,10 +283,9 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
   const notifyReporter = muteReporterFor !== issueId;
   const setNotifyReporter = (next: boolean) => setMuteReporterFor(next ? null : issueId);
   const [copiedForAi, flashCopiedForAi] = useFlash(1500);
-  // Orders the answers that write `issue` and `events`: a poll that left before
-  // a local change must not land after it and put the old values back.
+  // Orders the answers that write `issue`: a poll that left before a local
+  // change must not land after it and put the old values back.
   const [issueGate] = useState(requestGate);
-  const [activityGate] = useState(requestGate);
   const triageInFlight = useRef(false);
   // Set once this report has sent the screen on to another: keys pressed before
   // the next one is up still reach this one's listener, and must not act on it.
@@ -393,57 +394,29 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
     if (next) prefetchIssue(next.id);
   }, [prev, next]);
 
-  const loadActivity = useCallback(() => {
-    if (!triageOn) return;
-    const ticket = activityGate.next();
-    api
-      .getIssueActivity(issueId)
-      .then((next) => {
-        if (activityGate.isCurrent(ticket)) setEvents(next);
-      })
-      .catch(() => {
-        /* the log is secondary; the issue itself still renders */
-      });
-  }, [issueId, triageOn, activityGate]);
+  const loadEventsFn = useMemo(() => (triageOn ? () => api.getIssueActivity(issueId) : null), [issueId, triageOn]);
+  const activityResource = useLoaded(loadEventsFn);
+  const loadActivity = activityResource.reload;
 
-  useEffect(() => {
-    loadActivity();
-    return () => activityGate.invalidate();
-  }, [loadActivity, activityGate]);
+  const loadCommentsFn = useMemo(
+    () => (collaborationOn ? () => api.listIssueComments(issueId) : null),
+    [issueId, collaborationOn],
+  );
+  const commentsResource = useLoaded(loadCommentsFn);
 
-  useEffect(() => {
-    if (!collaborationOn) return;
-    let cancelled = false;
-    api
-      .listIssueComments(issueId)
-      .then((list) => {
-        if (!cancelled) setComments(list);
-      })
-      .catch(() => undefined);
-    api
-      .listProjectTags(projectId)
-      .then((list) => {
-        if (!cancelled) setProjectTags(list);
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, [issueId, projectId, collaborationOn]);
+  const loadTagsFn = useMemo(
+    () => (collaborationOn ? () => api.listProjectTags(projectId) : null),
+    [projectId, collaborationOn],
+  );
+  const projectTagsResource = useLoaded(loadTagsFn);
 
-  useEffect(() => {
-    if (!teamsOn || !teamId) return;
-    let cancelled = false;
-    api
-      .listMembers(teamId)
-      .then((list) => {
-        if (!cancelled) setMembers(list);
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, [teamsOn, teamId]);
+  const loadMembersFn = useMemo(() => (teamsOn && teamId ? () => api.listMembers(teamId) : null), [teamsOn, teamId]);
+  const membersResource = useLoaded(loadMembersFn);
+
+  const events = activityResource.data ?? EMPTY_EVENTS;
+  const comments = commentsResource.data ?? EMPTY_COMMENTS;
+  const projectTags = projectTagsResource.data ?? EMPTY_TAGS;
+  const members = membersResource.data ?? EMPTY_MEMBERS;
 
   /** A change made here, applied to the issue as it is now - not as it was
    *  when the action started - and outranking any poll already out. */
@@ -1155,13 +1128,21 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
               issue={issue}
               projectId={projectId}
               members={members}
+              membersLoading={membersResource.loading}
+              membersError={membersResource.error}
+              onRetryMembers={membersResource.reload}
               projectTags={projectTags}
+              projectTagsLoading={projectTagsResource.loading}
+              projectTagsError={projectTagsResource.error}
+              onRetryProjectTags={projectTagsResource.reload}
               busy={triage.busy}
               collaborationOn={collaborationOn}
               canManageTags={teamAdmin}
               onTriage={(patch) => void changeTriage(withNotify(issue, notifyReporter, patch))}
               onProjectTagCreated={(tag) =>
-                setProjectTags((prev) => [...prev, tag].sort((a, b) => a.name.localeCompare(b.name)))
+                projectTagsResource.setData((prev) =>
+                  [...(prev ?? []), tag].sort((a, b) => a.name.localeCompare(b.name)),
+                )
               }
             />
           )}
@@ -1182,13 +1163,22 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
             key={issue.id}
             issue={issue}
             comments={comments}
+            commentsLoading={commentsResource.loading}
+            commentsError={commentsResource.error}
+            onRetryComments={commentsResource.reload}
             events={events}
+            eventsLoading={activityResource.loading}
+            eventsError={activityResource.error}
+            onRetryEvents={activityResource.reload}
             members={members}
+            membersLoading={membersResource.loading}
+            membersError={membersResource.error}
+            onRetryMembers={membersResource.reload}
             currentUserId={currentUserId}
             teamAdmin={teamAdmin}
             collaborationOn={triageOn && collaborationOn}
             onCommentsChange={(next) => {
-              setComments(next);
+              commentsResource.setData(next);
               const unresolved = next.filter((c) => !c.parentCommentId && !c.resolvedAt).length;
               updateIssue((prev) => ({ ...prev, unresolvedThreadCount: unresolved }));
             }}

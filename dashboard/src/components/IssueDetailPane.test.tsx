@@ -53,6 +53,8 @@ const linkIds: string[] = [];
 
 beforeEach(() => {
   vi.spyOn(api, "listMergedIssues").mockResolvedValue([]);
+  vi.spyOn(api, "listDestinations").mockResolvedValue([]);
+  vi.spyOn(api, "listMembers").mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -844,5 +846,153 @@ describe("IssueDetailPane Copy for AI", () => {
         .click();
     });
     expect(writeText).toHaveBeenLastCalledWith(expect.not.stringContaining("tfs_ai_token"));
+  });
+});
+
+describe("IssueDetailPane secondary resource recovery and stale response protection", () => {
+  it("retries a failed secondary fetch without re-running unrelated secondary fetches", async () => {
+    const issue = makeIssue("iss_sec");
+    vi.spyOn(api, "getIssue").mockResolvedValue(issue);
+    vi.spyOn(api, "getSimilarIssues").mockResolvedValue([]);
+    const getActivity = vi
+      .spyOn(api, "getIssueActivity")
+      .mockRejectedValueOnce(new Error("Activity backend down"))
+      .mockResolvedValueOnce([
+        {
+          id: "ev_1",
+          issueId: "iss_sec",
+          kind: "status",
+          from: "new",
+          to: "open",
+          actor: { id: "u1", name: "Alex Rivera" },
+          createdAt: "2026-07-01T00:05:00.000Z",
+        },
+      ]);
+    const listComments = vi.spyOn(api, "listIssueComments").mockResolvedValue([]);
+    const listTags = vi.spyOn(api, "listProjectTags").mockResolvedValue([]);
+    const listMembers = vi.spyOn(api, "listMembers").mockResolvedValue([]);
+
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    act(() => {
+      root.render(
+        <ModulesContext value={ALL_TEST_MODULES}>
+          <TooltipProvider>
+            <MemoryRouter initialEntries={["/projects/p1/issues/iss_sec"]}>
+              <Routes>
+                <Route element={<Outlet context={OUTLET} />}>
+                  <Route
+                    path="/projects/:projectId/issues/:issueId"
+                    element={<IssueDetailPane issueId="iss_sec" projectId="p1" />}
+                  />
+                </Route>
+              </Routes>
+            </MemoryRouter>
+          </TooltipProvider>
+        </ModulesContext>,
+      );
+    });
+    await flush();
+
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Activity backend down");
+    const retry = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Retry");
+    expect(retry).toBeDefined();
+
+    await act(async () => {
+      retry?.click();
+    });
+    await flush();
+
+    expect(getActivity).toHaveBeenCalledTimes(2);
+    expect(listComments).toHaveBeenCalledTimes(1);
+    expect(listTags).toHaveBeenCalledTimes(1);
+    expect(listMembers).toHaveBeenCalledTimes(1);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.textContent).toContain("Alex Rivera");
+  });
+
+  it("discards stale comments from an earlier report when navigating rapidly between reports", async () => {
+    const issueA = makeIssue("iss_a", { text: "Report A" });
+    const issueB = makeIssue("iss_b", { text: "Report B" });
+    let resolveCommentsA!: (list: Awaited<ReturnType<typeof api.listIssueComments>>) => void;
+    const commentsAPromise = new Promise<Awaited<ReturnType<typeof api.listIssueComments>>>((res) => {
+      resolveCommentsA = res;
+    });
+
+    vi.spyOn(api, "getIssue").mockImplementation(async (id) => (id === "iss_a" ? issueA : issueB));
+    vi.spyOn(api, "getSimilarIssues").mockResolvedValue([]);
+    vi.spyOn(api, "getIssueActivity").mockResolvedValue([]);
+    vi.spyOn(api, "listProjectTags").mockResolvedValue([]);
+    vi.spyOn(api, "listIssueComments").mockImplementation((id) =>
+      id === "iss_a"
+        ? commentsAPromise
+        : Promise.resolve([
+            {
+              id: "c_b",
+              issueId: "iss_b",
+              authorId: "u1",
+              body: "Comment belonging to Report B",
+              mentionedUserIds: [],
+              createdAt: "2026-07-01T01:00:00.000Z",
+              updatedAt: "2026-07-01T01:00:00.000Z",
+              author: { id: "u1", name: "Alex Rivera", email: "alex@acme.io" },
+            },
+          ]),
+    );
+
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    const renderFor = (id: string) => {
+      act(() => {
+        root.render(
+          <ModulesContext value={ALL_TEST_MODULES}>
+            <TooltipProvider>
+              <MemoryRouter initialEntries={[`/projects/p1/issues/${id}`]}>
+                <Routes>
+                  <Route element={<Outlet context={OUTLET} />}>
+                    <Route
+                      path="/projects/:projectId/issues/:issueId"
+                      element={<IssueDetailPane issueId={id} projectId="p1" />}
+                    />
+                  </Route>
+                </Routes>
+              </MemoryRouter>
+            </TooltipProvider>
+          </ModulesContext>,
+        );
+      });
+    };
+
+    renderFor("iss_a");
+    await flush();
+    expect(host.textContent).toContain("Report A");
+
+    // Rapidly navigate to Report B while Report A's comments are still in flight.
+    renderFor("iss_b");
+    await flush();
+    expect(host.textContent).toContain("Report B");
+    expect(host.textContent).toContain("Comment belonging to Report B");
+
+    // Late resolution of Report A's comments must not overwrite Report B.
+    await act(async () => {
+      resolveCommentsA([
+        {
+          id: "c_a",
+          issueId: "iss_a",
+          authorId: "u1",
+          body: "Stale comment from Report A",
+          mentionedUserIds: [],
+          createdAt: "2026-07-01T01:00:00.000Z",
+          updatedAt: "2026-07-01T01:00:00.000Z",
+          author: { id: "u1", name: "Alex Rivera", email: "alex@acme.io" },
+        },
+      ]);
+    });
+    await flush();
+
+    expect(host.textContent).toContain("Comment belonging to Report B");
+    expect(host.textContent).not.toContain("Stale comment from Report A");
   });
 });

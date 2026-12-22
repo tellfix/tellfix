@@ -30,6 +30,7 @@ import {
   DropdownMenuLabel,
   DropdownMenuTrigger,
 } from "./ui/dropdown-menu";
+import { InlineRetryError } from "./ui/inline-retry-error";
 import { Kbd, Tip } from "./ui/tooltip";
 
 export function StatusDot({
@@ -255,6 +256,9 @@ export function PriorityMenu({
 export function AssigneeMenu({
   assigneeId,
   members,
+  membersLoading = false,
+  membersError = null,
+  onRetryMembers,
   onChange,
   disabled,
   label = "Unassigned",
@@ -262,6 +266,9 @@ export function AssigneeMenu({
 }: {
   assigneeId?: string | null;
   members: readonly TeamMember[];
+  membersLoading?: boolean;
+  membersError?: string | null;
+  onRetryMembers?: () => void;
   onChange: (patch: IssueTriagePatch) => void;
   disabled?: boolean;
   label?: string;
@@ -288,13 +295,28 @@ export function AssigneeMenu({
         {/* undefined, as in the bulk bar, is "no one value": nothing is current */}
         {assigneeId === null && <Check aria-label="Current" className="ml-auto size-3.5 text-emphasis" />}
       </DropdownMenuItem>
-      {members.map((m) => (
-        <DropdownMenuItem key={m.userId} onSelect={() => onChange({ assigneeId: m.userId })}>
-          <User aria-hidden className="size-3.5 shrink-0 text-muted" />
-          <span className="truncate">{m.name ?? m.email}</span>
-          {assigneeId === m.userId && <Check aria-label="Current" className="ml-auto size-3.5 text-emphasis" />}
-        </DropdownMenuItem>
-      ))}
+      {membersLoading && members.length === 0 ? (
+        <div className="px-2.5 py-1.5 text-xs text-muted">Loading teammates...</div>
+      ) : membersError && members.length === 0 ? (
+        <div className="px-2.5 py-1.5">
+          <InlineRetryError message={`Couldn't load teammates: ${membersError}`} onRetry={onRetryMembers} />
+        </div>
+      ) : (
+        <>
+          {members.map((m) => (
+            <DropdownMenuItem key={m.userId} onSelect={() => onChange({ assigneeId: m.userId })}>
+              <User aria-hidden className="size-3.5 shrink-0 text-muted" />
+              <span className="truncate">{m.name ?? m.email}</span>
+              {assigneeId === m.userId && <Check aria-label="Current" className="ml-auto size-3.5 text-emphasis" />}
+            </DropdownMenuItem>
+          ))}
+          {membersError && (
+            <div className="px-2.5 py-1.5">
+              <InlineRetryError message={`Couldn't load teammates: ${membersError}`} onRetry={onRetryMembers} />
+            </div>
+          )}
+        </>
+      )}
     </TriageMenu>
   );
 }

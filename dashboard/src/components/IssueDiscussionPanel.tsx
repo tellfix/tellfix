@@ -7,6 +7,8 @@ import { mentionHandle, mentionsInBody } from "../lib/mentions";
 import { describeEvent } from "../lib/triage";
 import { cn, timeAgo } from "../lib/utils";
 import { Button } from "./ui/button";
+import { InlineRetryError } from "./ui/inline-retry-error";
+import { StatusBanner } from "./ui/status-banner";
 
 function initials(name?: string, email?: string): string {
   const source = (name?.trim() || email?.trim() || "?").toUpperCase();
@@ -47,8 +49,17 @@ function activeMentionQuery(text: string): string | null {
 export function IssueDiscussionPanel({
   issue,
   comments,
+  commentsLoading = false,
+  commentsError = null,
+  onRetryComments,
   events,
+  eventsLoading = false,
+  eventsError = null,
+  onRetryEvents,
   members,
+  membersLoading = false,
+  membersError = null,
+  onRetryMembers,
   currentUserId,
   teamAdmin,
   collaborationOn,
@@ -56,8 +67,17 @@ export function IssueDiscussionPanel({
 }: {
   issue: Issue;
   comments: readonly IssueComment[];
+  commentsLoading?: boolean;
+  commentsError?: string | null;
+  onRetryComments?: () => void;
   events: readonly IssueEvent[];
+  eventsLoading?: boolean;
+  eventsError?: string | null;
+  onRetryEvents?: () => void;
   members: readonly TeamMember[];
+  membersLoading?: boolean;
+  membersError?: string | null;
+  onRetryMembers?: () => void;
   currentUserId?: string;
   /** Owners and admins may delete anyone's comment; others only their own. */
   teamAdmin: boolean;
@@ -65,7 +85,9 @@ export function IssueDiscussionPanel({
   onCommentsChange: (next: IssueComment[]) => void;
 }) {
   const [manualTab, setManualTab] = useState<"discussion" | "activity" | null>(null);
-  const defaultTab = collaborationOn && comments.length > 0 ? "discussion" : "activity";
+  const commentsReady = !commentsLoading && !commentsError;
+  const activityCountReady = !eventsLoading && !eventsError && (!collaborationOn || commentsReady);
+  const defaultTab = collaborationOn && commentsReady && comments.length > 0 ? "discussion" : "activity";
   const effectiveTab = collaborationOn ? (manualTab ?? defaultTab) : "activity";
   const [draft, setDraft] = useState("");
   const [mentionedIds, setMentionedIds] = useState<string[]>([]);
@@ -217,7 +239,7 @@ export function IssueDiscussionPanel({
                 : "border-transparent text-muted hover:text-emphasis",
             )}
           >
-            Discussion <span className="text-xs tabular-nums">{comments.length}</span>
+            Discussion {commentsReady && <span className="text-xs tabular-nums">{comments.length}</span>}
           </button>
         )}
         <button
@@ -232,16 +254,22 @@ export function IssueDiscussionPanel({
               : "border-transparent text-muted hover:text-emphasis",
           )}
         >
-          Activity <span className="text-xs tabular-nums">{timeline.length + 1}</span>
+          Activity {activityCountReady && <span className="text-xs tabular-nums">{timeline.length + 1}</span>}
         </button>
-        {collaborationOn && effectiveTab === "discussion" && unresolvedCount > 0 && (
+        {collaborationOn && effectiveTab === "discussion" && commentsReady && unresolvedCount > 0 && (
           <span className="ml-auto text-xs text-muted tabular-nums">{unresolvedCount} open</span>
         )}
       </div>
 
       {effectiveTab === "discussion" ? (
         <div className="space-y-3">
-          {threads.length === 0 ? (
+          {commentsLoading && comments.length === 0 ? (
+            <p className="px-1 py-2 text-xs text-muted">Loading discussion...</p>
+          ) : commentsError && comments.length === 0 ? (
+            <div className="rounded-xl bg-elevated px-4 py-3">
+              <InlineRetryError message={`Couldn't load discussion: ${commentsError}`} onRetry={onRetryComments} />
+            </div>
+          ) : threads.length === 0 ? (
             <div className="rounded-xl bg-elevated px-4 py-5 text-center">
               <MessageSquare className="mx-auto mb-1.5 size-4 text-muted" aria-hidden />
               <p className="text-xs text-muted">No discussion yet. Mention a teammate with @ to loop them in.</p>
@@ -444,45 +472,64 @@ export function IssueDiscussionPanel({
               })}
             </div>
           )}
+          {commentsError && comments.length > 0 && (
+            <InlineRetryError message={`Couldn't load discussion: ${commentsError}`} onRetry={onRetryComments} />
+          )}
         </div>
       ) : (
-        <ol aria-label="Report activity" className="space-y-2 px-1 text-xs">
-          <li className="flex items-baseline justify-between gap-3">
-            <span className="text-default">Reported</span>
-            <span className="shrink-0 text-xs text-muted">{timeAgo(issue.createdAt)}</span>
-          </li>
-          {timeline.map((entry) =>
-            "kind" in entry ? (
-              <li key={`event-${entry.id}`} className="flex items-baseline justify-between gap-3">
-                <span className="text-default">{describeEvent(entry)}</span>
-                <time dateTime={entry.createdAt} className="shrink-0 text-xs text-muted">
-                  {timeAgo(entry.createdAt)}
-                </time>
-              </li>
-            ) : (
-              <li key={`comment-${entry.id}`} className="space-y-1 rounded-lg bg-elevated p-2.5">
-                <div className="flex items-baseline justify-between gap-3 text-muted">
-                  <span className="wrap-anywhere">
-                    Internal only · {entry.author?.name ?? entry.author?.email ?? "Teammate"}
-                  </span>
-                  <time dateTime={entry.createdAt} className="shrink-0">
+        <div className="space-y-2">
+          <ol aria-label="Report activity" className="space-y-2 px-1 text-xs">
+            <li className="flex items-baseline justify-between gap-3">
+              <span className="text-default">Reported</span>
+              <span className="shrink-0 text-xs text-muted">{timeAgo(issue.createdAt)}</span>
+            </li>
+            {timeline.map((entry) =>
+              "kind" in entry ? (
+                <li key={`event-${entry.id}`} className="flex items-baseline justify-between gap-3">
+                  <span className="text-default">{describeEvent(entry)}</span>
+                  <time dateTime={entry.createdAt} className="shrink-0 text-xs text-muted">
                     {timeAgo(entry.createdAt)}
                   </time>
-                </div>
-                <CommentBody body={entry.body} />
-              </li>
-            ),
+                </li>
+              ) : (
+                <li key={`comment-${entry.id}`} className="space-y-1 rounded-lg bg-elevated p-2.5">
+                  <div className="flex items-baseline justify-between gap-3 text-muted">
+                    <span className="wrap-anywhere">
+                      Internal only · {entry.author?.name ?? entry.author?.email ?? "Teammate"}
+                    </span>
+                    <time dateTime={entry.createdAt} className="shrink-0">
+                      {timeAgo(entry.createdAt)}
+                    </time>
+                  </div>
+                  <CommentBody body={entry.body} />
+                </li>
+              ),
+            )}
+          </ol>
+          {eventsLoading && events.length === 0 && <p className="px-1 text-xs text-muted">Loading activity...</p>}
+          {eventsError && (
+            <InlineRetryError
+              message={`Couldn't load activity: ${eventsError}`}
+              onRetry={onRetryEvents}
+              className="px-1"
+            />
           )}
-        </ol>
+          {collaborationOn && commentsLoading && comments.length === 0 && (
+            <p className="px-1 text-xs text-muted">Loading discussion...</p>
+          )}
+          {collaborationOn && commentsError && (
+            <InlineRetryError
+              message={`Couldn't load discussion: ${commentsError}`}
+              onRetry={onRetryComments}
+              className="px-1"
+            />
+          )}
+        </div>
       )}
 
       {collaborationOn && (
         <div className="mt-3 space-y-2">
-          {error && (
-            <p role="alert" className="text-xs text-error">
-              {error}
-            </p>
-          )}
+          {error && <StatusBanner className="text-xs">{error}</StatusBanner>}
           <form onSubmit={(e) => void postRootComment(e)} className="rounded-xl bg-elevated p-3 space-y-2">
             <textarea
               value={draft}
@@ -499,26 +546,37 @@ export function IssueDiscussionPanel({
               aria-label="New comment"
               className="w-full resize-none rounded-lg border border-interactive bg-background p-2 text-xs text-emphasis focus-ring placeholder:text-muted"
             />
-            {mentionCandidates.length > 0 && (
-              <ul
-                role="listbox"
-                aria-label="Mention teammate"
-                className="rounded-lg border border-default bg-background p-1"
-              >
-                {mentionCandidates.map((m) => (
-                  <li key={m.userId}>
-                    <button
-                      type="button"
-                      onClick={() => insertMention(m)}
-                      className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-xs text-emphasis hover:bg-interactive-hover"
-                    >
-                      <span className="truncate font-bold">{m.name ?? m.email}</span>
-                      <span className="truncate text-muted">{m.email}</span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
+            {mentionQuery !== null &&
+              (membersLoading && members.length === 0 ? (
+                <div className="rounded-lg border border-default bg-background px-2.5 py-2 text-xs text-muted">
+                  Loading teammates...
+                </div>
+              ) : membersError && members.length === 0 ? (
+                <div className="rounded-lg border border-default bg-background px-2.5 py-2">
+                  <InlineRetryError message={`Couldn't load teammates: ${membersError}`} onRetry={onRetryMembers} />
+                </div>
+              ) : (
+                mentionCandidates.length > 0 && (
+                  <ul
+                    role="listbox"
+                    aria-label="Mention teammate"
+                    className="rounded-lg border border-default bg-background p-1"
+                  >
+                    {mentionCandidates.map((m) => (
+                      <li key={m.userId}>
+                        <button
+                          type="button"
+                          onClick={() => insertMention(m)}
+                          className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-xs text-emphasis hover:bg-interactive-hover"
+                        >
+                          <span className="truncate font-bold">{m.name ?? m.email}</span>
+                          <span className="truncate text-muted">{m.email}</span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )
+              ))}
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs text-muted">Internal only · Cmd/Ctrl + Enter to post</span>
               <Button type="submit" size="sm" disabled={busy || !draft.trim()}>

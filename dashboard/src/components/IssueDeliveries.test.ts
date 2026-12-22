@@ -213,4 +213,67 @@ describe("IssueDeliveries", () => {
     });
     expect(sendIssue).toHaveBeenCalledWith("i1", "webhook", "wb");
   });
+
+  it("shows a muted loading label while destinations load and hides once resolved empty", async () => {
+    const gate = deferred<ProjectDestination[]>();
+    vi.spyOn(api, "listDestinations").mockReturnValue(gate.promise);
+
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    act(() =>
+      root.render(
+        createElement(IssueDeliveries, { issueId: "i1", projectId: "p1", deliveries: [], onChange: vi.fn() }),
+      ),
+    );
+
+    expect(host.textContent).toContain("Loading destinations...");
+
+    await act(async () => {
+      gate.resolve([]);
+    });
+    await flush();
+
+    expect(host.textContent).toBe("");
+  });
+
+  it("renders an inline StatusBanner with Retry on destination load failure and recovers on click", async () => {
+    const dest: ProjectDestination = {
+      id: "dest-gh",
+      projectId: "p1",
+      connectionId: "c-gh",
+      provider: "github",
+      config: { owner: "acme", repo: "web", labels: [] },
+      enabled: true,
+      createdAt: "2026-01-01T00:00:00.000Z",
+    };
+    const listDestinations = vi
+      .spyOn(api, "listDestinations")
+      .mockRejectedValueOnce(new Error("Gateway timeout"))
+      .mockResolvedValueOnce([dest]);
+
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    act(() =>
+      root.render(
+        createElement(IssueDeliveries, { issueId: "i1", projectId: "p1", deliveries: [], onChange: vi.fn() }),
+      ),
+    );
+    await flush();
+
+    const alert = host.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain("Gateway timeout");
+
+    const retry = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Retry");
+    expect(retry).toBeDefined();
+    await act(async () => {
+      retry?.click();
+    });
+    await flush();
+
+    expect(listDestinations).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.textContent).toContain("Send to GitHub");
+  });
 });
