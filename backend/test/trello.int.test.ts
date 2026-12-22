@@ -7,10 +7,9 @@ import { createApp } from "../src/create-app.ts";
 import { fromEnv } from "../src/from-env.ts";
 import { deliverIssue } from "../src/integrations/dispatch.ts";
 import { openStoredTokens, type OAuthTokenSet } from "../src/integrations/oauth-tokens.ts";
-import { pushStatus } from "../src/integrations/status-sync.ts";
+import { pushStatusEverywhere } from "../src/integrations/syncs.ts";
 import { trelloAccess, trelloPkce } from "../src/integrations/trello.ts";
 import { pollTrelloPrivacy } from "../src/integrations/trello-privacy.ts";
-import { trelloSync } from "../src/integrations/trello-sync.ts";
 import { verify } from "../src/lib/signed.ts";
 import { getStore } from "../src/store/index.ts";
 import { testEnv } from "./env.ts";
@@ -641,8 +640,8 @@ function triage(issueId: string, cookie: string, body: unknown) {
   });
 }
 
-const pushToTrello = (before: IssueStatus, issue: Parameters<typeof pushStatus>[3]) =>
-  pushStatus(testDeps, trelloSync, before, issue);
+const pushToTrello = (before: IssueStatus, issue: Parameters<typeof pushStatusEverywhere>[2]) =>
+  pushStatusEverywhere(testDeps, before, issue);
 
 describe("Tellfix to Trello", () => {
   it("moves the card to the done list when the report is resolved, and back when it is reopened", async () => {

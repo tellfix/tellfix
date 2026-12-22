@@ -169,11 +169,11 @@ describe("dashboard form accessibility", () => {
     const { host, root } = mountHost();
     act(() => {
       root.render(
-        <ModulesContext.Provider value={EMPTY_MODULES}>
+        <ModulesContext value={EMPTY_MODULES}>
           <MemoryRouter initialEntries={["/"]}>
             <Home />
           </MemoryRouter>
-        </ModulesContext.Provider>,
+        </ModulesContext>,
       );
     });
     await flush();
@@ -224,7 +224,7 @@ describe("dashboard form accessibility", () => {
     const { host, root } = mountHost();
     act(() => {
       root.render(
-        <ModulesContext.Provider value={FULL_MODULES}>
+        <ModulesContext value={FULL_MODULES}>
           <MemoryRouter initialEntries={["/projects/p1/settings"]}>
             <Routes>
               <Route path="/projects/:projectId" element={<Outlet context={context} />}>
@@ -232,7 +232,7 @@ describe("dashboard form accessibility", () => {
               </Route>
             </Routes>
           </MemoryRouter>
-        </ModulesContext.Provider>,
+        </ModulesContext>,
       );
     });
     await flush();
