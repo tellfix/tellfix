@@ -132,6 +132,25 @@ describe("SessionReplay", () => {
     expect(play()?.disabled).toBe(false);
   });
 
+  it("unzips a gzipped log by its bytes, whatever its url", async () => {
+    const zipped = await new Response(new Response(log).body!.pipeThrough(new CompressionStream("gzip"))).arrayBuffer();
+    const answer = vi.fn<() => Promise<Response>>();
+    vi.stubGlobal("fetch", answer);
+    const load = async (url: string, body: BodyInit) => {
+      answer.mockResolvedValueOnce(new Response(body));
+      const before = replayers.created;
+      act(() => root.render(<SessionReplay url={url} vw={800} vh={600} />));
+      await vi.waitFor(async () => {
+        await settle();
+        expect(replayers.created).toBe(before + 1);
+      });
+      expect(error()).toBeNull();
+    };
+    // A shared report's url has no extension; a server may have unzipped a `.gz`.
+    await load("/api/shared/tfs_1/files/session", zipped);
+    await load("/session.json.gz", log);
+  });
+
   it("plays a url whose earlier load failed, once it loads", async () => {
     let aFails = true;
     vi.stubGlobal(

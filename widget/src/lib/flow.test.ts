@@ -149,6 +149,24 @@ describe("reduceFlow", () => {
     expect(reduceFlow(reEditing, { type: "marked" }).step.name).toBe("composing");
   });
 
+  it("allows re-editing markup from requesting while keeping FeatureComposer mounted, and cancelling back", () => {
+    const requesting = run([{ type: "feature" }]);
+    const freshMark = reduceFlow(requesting, { type: "mark" });
+    expect(freshMark.step).toEqual({ name: "marking" });
+    // cancelMark is a no-op during a fresh feature screenshot (uses dropScreenshot instead)
+    expect(reduceFlow(freshMark, { type: "cancelMark" })).toBe(freshMark);
+
+    const backToFeature = reduceFlow(freshMark, { type: "marked" });
+    expect(backToFeature.step.name).toBe("requesting");
+
+    const reEditing = reduceFlow(backToFeature, { type: "mark", reEdit: true });
+    expect(reEditing.step).toEqual({ name: "marking", reEdit: true });
+    expect(formMounted(reEditing)).toBe(true);
+
+    expect(reduceFlow(reEditing, { type: "cancelMark" }).step.name).toBe("requesting");
+    expect(reduceFlow(reEditing, { type: "marked" }).step.name).toBe("requesting");
+  });
+
   it("attaches a retroactive replay through attaching onto composing, and handles errors and stale runs", () => {
     const attaching = run([{ type: "attachReplay" }]);
     expect(attaching).toMatchObject({ step: { name: "attaching" }, kind: "bug" });
