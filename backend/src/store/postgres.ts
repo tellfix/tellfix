@@ -59,8 +59,11 @@ import type {
   IssueFilter,
   IssueSummaryRecord,
   MembershipChange,
+  ResolvedShareOwner,
   ShopifyCustomerRef,
   SimilarityCandidate,
+  SubscriptionRecord,
+  TrialRecord,
 } from "./types.ts";
 
 // What a search reads of an issue, as `issueMatches` reads it
@@ -2094,6 +2097,103 @@ export function createPostgresStore(db: DB): FullStore {
       async findByTokenHash(tokenHash) {
         const [row] = await db.select().from(issueShares).where(eq(issueShares.tokenHash, tokenHash)).limit(1);
         return row ?? null;
+      },
+      async resolveByTokenHash(tokenHash) {
+        type JsonSubscription = Omit<
+          SubscriptionRecord,
+          "currentPeriodEnd" | "lastEventAt" | "createdAt" | "updatedAt"
+        > & {
+          currentPeriodEnd: string | null;
+          lastEventAt: string | null;
+          createdAt: string;
+          updatedAt: string;
+        };
+        type JsonTrial = Omit<TrialRecord, "startedAt" | "endsAt"> & {
+          startedAt: string;
+          endsAt: string;
+        };
+        type JsonOwner = {
+          userId: string;
+          email: string;
+          subscription: JsonSubscription | null;
+          trial: JsonTrial | null;
+        };
+
+        const [row] = await db
+          .select({
+            share: issueShares,
+            issue: issues,
+            project: projects,
+            owners: sql<JsonOwner[]>`coalesce((
+              select json_agg(json_build_object(
+                'userId', ${teamMembers.userId},
+                'email', ${users.email},
+                'subscription', case when ${subscriptions.id} is null then null else json_build_object(
+                  'id', ${subscriptions.id},
+                  'userId', ${subscriptions.userId},
+                  'dodoSubscriptionId', ${subscriptions.dodoSubscriptionId},
+                  'dodoCustomerId', ${subscriptions.dodoCustomerId},
+                  'dodoProductId', ${subscriptions.dodoProductId},
+                  'plan', ${subscriptions.plan},
+                  'period', ${subscriptions.period},
+                  'status', ${subscriptions.status},
+                  'currentPeriodEnd', ${subscriptions.currentPeriodEnd},
+                  'lastEventAt', ${subscriptions.lastEventAt},
+                  'createdAt', ${subscriptions.createdAt},
+                  'updatedAt', ${subscriptions.updatedAt}
+                ) end,
+                'trial', case when ${trials.id} is null then null else json_build_object(
+                  'id', ${trials.id},
+                  'email', ${trials.email},
+                  'userId', ${trials.userId},
+                  'startedAt', ${trials.startedAt},
+                  'endsAt', ${trials.endsAt},
+                  'transcriptionsUsed', ${trials.transcriptionsUsed}
+                ) end
+              ))
+              from ${teamMembers}
+              inner join ${users} on ${users.id} = ${teamMembers.userId}
+              left join ${subscriptions} on ${subscriptions.userId} = ${teamMembers.userId}
+              left join ${trials} on ${trials.email} = lower(${users.email})
+              where ${teamMembers.teamId} = ${projects.teamId}
+                and ${teamMembers.role} = 'owner'
+            ), '[]'::json)`,
+          })
+          .from(issueShares)
+          .innerJoin(issues, eq(issues.id, issueShares.issueId))
+          .innerJoin(projects, eq(projects.id, issues.projectId))
+          .where(eq(issueShares.tokenHash, tokenHash))
+          .limit(1);
+
+        if (!row) return null;
+        const rawOwners = typeof row.owners === "string" ? (JSON.parse(row.owners) as JsonOwner[]) : row.owners;
+        const owners: ResolvedShareOwner[] = rawOwners.map((owner) => ({
+          userId: owner.userId,
+          email: owner.email,
+          subscription: owner.subscription
+            ? {
+                ...owner.subscription,
+                currentPeriodEnd:
+                  owner.subscription.currentPeriodEnd === null ? null : new Date(owner.subscription.currentPeriodEnd),
+                lastEventAt: owner.subscription.lastEventAt === null ? null : new Date(owner.subscription.lastEventAt),
+                createdAt: new Date(owner.subscription.createdAt),
+                updatedAt: new Date(owner.subscription.updatedAt),
+              }
+            : null,
+          trial: owner.trial
+            ? {
+                ...owner.trial,
+                startedAt: new Date(owner.trial.startedAt),
+                endsAt: new Date(owner.trial.endsAt),
+              }
+            : null,
+        }));
+        return {
+          share: row.share,
+          issue: row.issue,
+          project: row.project,
+          owners,
+        };
       },
       async updateForIssue(issueId, patch) {
         const set: { includeReporter?: boolean; allowGuestComments?: boolean; expiresAt?: Date | null } = {};

@@ -422,6 +422,20 @@ export function createMemoryStore(): Store {
           copyShare,
         );
       },
+      async resolveByTokenHash(tokenHash) {
+        const share = shares.find((s) => s.tokenHash === tokenHash);
+        if (!share) return null;
+        const issue = issues.find((i) => i.id === share.issueId);
+        if (!issue) return null;
+        const project = projects.find((p) => p.id === issue.projectId);
+        if (!project) return null;
+        return {
+          share: copyShare(share),
+          issue: copyIssue(issue),
+          project: copyProject(project),
+          owners: [],
+        };
+      },
       async updateForIssue(issueId, patch) {
         const row = shares.find((s) => s.issueId === issueId && s.revokedAt === null);
         if (!row) return null;
