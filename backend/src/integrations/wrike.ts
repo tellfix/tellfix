@@ -497,16 +497,10 @@ export function projectWebhookRemover(
     connectionId,
     remove: ({ settings: s, integrations, connection, destination }) => {
       const webhook = destination.config.webhook;
-      return webhook
-        ? () =>
-            removeWebhooks(
-              s,
-              integrations,
-              publicUrl,
-              connection,
-              webhook.hooks.map((h) => h.id),
-            )
-        : null;
+      if (!webhook) return null;
+      // read before the row goes, so nothing is deleted if they can't be
+      const ids = webhook.hooks.map((h) => h.id);
+      return () => removeWebhooks(s, integrations, publicUrl, connection, ids);
     },
   });
 }
