@@ -48,6 +48,9 @@ describe("checkReview", () => {
     showFixedNotice: false,
     resolutionMessage: null,
     teamAlertEmails: [],
+    portalEnabled: false,
+    portalSlug: null,
+    portalShowDeclined: false,
     createdAt: new Date(),
   };
 

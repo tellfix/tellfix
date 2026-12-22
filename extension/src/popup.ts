@@ -32,12 +32,12 @@ void targetTab()
       tabId,
       send,
       openTab: (url) => ext.tabs.create({ url }),
+      requestPermission: (origin) => ext.permissions.request({ origins: [`${origin}/*`] }),
       close: () => window.close(),
       // Safari gives no host access on install, not even to the Tellfix server.
-      ...(BROWSER === "safari" &&
-        ext.permissions && {
-          requestAccess: () => ext.permissions!.request({ origins: [`${new URL(API_URL).origin}/*`] }),
-        }),
+      ...(BROWSER === "safari" && {
+        requestAccess: () => ext.permissions.request({ origins: [`${new URL(API_URL).origin}/*`] }),
+      }),
     });
     void controller.refresh();
   })
