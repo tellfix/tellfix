@@ -735,10 +735,11 @@ export function Reports() {
   const featuresOn = has("features");
   const collaborationOn = has("collaboration");
   const teamsOn = has("teams");
+  // null for a list that couldn't be read: a filter naming one of its ids stays.
   const [collabData, setCollabData] = useState<{
     scope: string;
-    members: TeamMember[];
-    tags: ProjectTag[];
+    members: TeamMember[] | null;
+    tags: ProjectTag[] | null;
   } | null>(null);
   const [searchParams, setSearchParams] = useSearchParams();
   const params = useMemo(() => parseReportsParams(searchParams), [searchParams]);
@@ -794,29 +795,31 @@ export function Reports() {
     : (pickedTab ?? (fallbackTab?.scope === scope ? fallbackTab.tab : "inbox"));
   const tabDef = useMemo(() => TRIAGE_TABS.find((t) => t.key === activeTab) ?? TRIAGE_TABS[0], [activeTab]);
   const members = useMemo(
-    () => (project && collabData?.scope === project.id ? collabData.members : []),
+    () => (project && collabData?.scope === project.id ? (collabData.members ?? []) : []),
     [project, collabData],
   );
   const projectTags = useMemo(
-    () => (project && collabData?.scope === project.id ? collabData.tags : []),
+    () => (project && collabData?.scope === project.id ? (collabData.tags ?? []) : []),
     [project, collabData],
   );
-  const collabLoaded = Boolean(project && collabData?.scope === project.id);
+  const collabRead = project && collabData?.scope === project.id ? collabData : null;
+  const membersKnown = Boolean(collabRead?.members);
+  const tagsKnown = Boolean(collabRead?.tags);
   const assigneeFilter = useMemo(() => {
     if (!triageOn || !collaborationOn || !project) return "all";
     if (params.assignee === "all") return "all";
     if (params.assignee === "unassigned") {
-      return !collabLoaded || members.length > 0 ? "unassigned" : "all";
+      return !membersKnown || members.length > 0 ? "unassigned" : "all";
     }
-    if (collabLoaded && !members.some((m) => m.userId === params.assignee)) return "all";
+    if (membersKnown && !members.some((m) => m.userId === params.assignee)) return "all";
     return params.assignee;
-  }, [triageOn, collaborationOn, project, params.assignee, collabLoaded, members]);
+  }, [triageOn, collaborationOn, project, params.assignee, membersKnown, members]);
   const tagFilter = useMemo(() => {
     if (!triageOn || !collaborationOn || !project) return "all";
     if (params.tag === "all") return "all";
-    if (collabLoaded && !projectTags.some((t) => t.id === params.tag)) return "all";
+    if (tagsKnown && !projectTags.some((t) => t.id === params.tag)) return "all";
     return params.tag;
-  }, [triageOn, collaborationOn, project, params.tag, collabLoaded, projectTags]);
+  }, [triageOn, collaborationOn, project, params.tag, tagsKnown, projectTags]);
   const unresolvedOnly = triageOn && collaborationOn ? params.unresolved : false;
   const hasCollabFilter = assigneeFilter !== "all" || tagFilter !== "all" || unresolvedOnly;
   const apiPriority = useMemo(() => {
@@ -1218,10 +1221,8 @@ export function Reports() {
     if (!project) return;
     let cancelled = false;
     Promise.all([
-      teamsOn ? api.listMembers(project.team.id).catch(() => [] as TeamMember[]) : Promise.resolve([] as TeamMember[]),
-      collaborationOn
-        ? api.listProjectTags(project.id).catch(() => [] as ProjectTag[])
-        : Promise.resolve([] as ProjectTag[]),
+      teamsOn ? api.listMembers(project.team.id).catch(() => null) : [],
+      collaborationOn ? api.listProjectTags(project.id).catch(() => null) : [],
     ]).then(([membersList, tagsList]) => {
       if (!cancelled) setCollabData({ scope: project.id, members: membersList, tags: tagsList });
     });

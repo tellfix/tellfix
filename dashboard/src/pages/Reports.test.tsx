@@ -2349,6 +2349,42 @@ describe("Reports", () => {
     expect(listPageSpy).toHaveBeenCalledTimes(1);
   });
 
+  it("uses the page asked for ahead with assignee, tag and unresolved filters too", async () => {
+    clearBootCache();
+    vi.spyOn(api, "listMembers").mockResolvedValue([
+      {
+        userId: "u1",
+        email: "maya@example.com",
+        name: "Maya Lin",
+        image: null,
+        role: "member",
+        joinedAt: "2026-07-01T00:00:00.000Z",
+      },
+    ]);
+    vi.spyOn(api, "listProjectTags").mockResolvedValue([
+      { id: "t1", projectId: "p1", name: "Checkout", slug: "checkout", createdAt: "2026-07-01T00:00:00Z" },
+    ]);
+    const search = "?tab=open&assignee=u1&tag=t1&unresolved=1";
+    const listPageSpy = mockPagedIssues([]);
+    prefetchIssuesPage("p1", firstIssuesPage(parseReportsParams(new URLSearchParams(search))));
+    await mountReports([], makeProject(), `/projects/p1${search}`, COLLAB_MODULES);
+    await settle();
+    expect(listPageSpy).toHaveBeenCalledTimes(1);
+    expect(listPageSpy.mock.calls[0]?.[1]).toMatchObject({ assigneeId: "u1", tagId: "t1", unresolved: true });
+  });
+
+  it("keeps an assignee or tag filter when the members or tags can't be read", async () => {
+    clearBootCache();
+    vi.spyOn(api, "listMembers").mockRejectedValue(new Error("offline"));
+    vi.spyOn(api, "listProjectTags").mockRejectedValue(new Error("offline"));
+    const listPageSpy = mockPagedIssues([]);
+    const { host } = await mountReports([], makeProject(), "/projects/p1?tab=open&assignee=u1&tag=t1", COLLAB_MODULES);
+    await settle();
+    for (const [, opts] of listPageSpy.mock.calls) expect(opts).toMatchObject({ assigneeId: "u1", tagId: "t1" });
+    expect(listPageSpy).toHaveBeenCalled();
+    expect([...host.querySelectorAll("button")].map((b) => b.textContent?.trim())).toContain("Clear filters");
+  });
+
   it("shows an Invite teammates action on the empty-project view for team admins only", async () => {
     vi.spyOn(api, "getInstallStatus").mockResolvedValue({ allowedOrigins: [], lastOk: null, lastBlocked: null });
 
