@@ -284,6 +284,55 @@ describe("SessionReplay", () => {
     expect(times.at(-1)).toBe(400);
   });
 
+  it("places markers in a dedicated rail above the scrubber and clusters nearby markers to avoid overlapping 24px targets", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(log)),
+    );
+    replayers.totalTime = 1000;
+
+    act(() =>
+      root.render(
+        <SessionReplay
+          url="/a.json"
+          vw={800}
+          vh={600}
+          markers={[
+            { at: 100, label: "Console error", tone: "default" },
+            { at: 120, label: "POST /api/pay (500)", tone: "error" },
+            { at: 140, label: "Uncaught TypeError", tone: "error" },
+            { at: 700, label: "GET /api/cart (502)", tone: "error" },
+          ]}
+        />,
+      ),
+    );
+    await settle();
+
+    const scrubber = container.querySelector<HTMLDivElement>(".bb-replay__scrubber");
+    const markersRail = container.querySelector<HTMLDivElement>(".bb-replay__markers");
+    const rangeInput = container.querySelector<HTMLInputElement>(".bb-replay__range");
+    expect(scrubber?.firstElementChild).toBe(markersRail);
+    expect(markersRail?.nextElementSibling).toBe(rangeInput);
+
+    // On the default 400px rail, 24px is 6% (60ms out of 1000ms).
+    // Markers at 100ms, 120ms, and 140ms are within 24px of 100ms and collapse into one cluster;
+    // the marker at 700ms stays separate.
+    const buttons = Array.from(container.querySelectorAll<HTMLButtonElement>(".bb-replay__marker"));
+    expect(buttons).toHaveLength(2);
+    expect(buttons[0]?.getAttribute("type")).toBe("button");
+    expect(buttons[0]?.style.left).toBe("10%");
+    expect(buttons[0]?.className).toContain("bb-replay__marker--error");
+    expect(buttons[0]?.getAttribute("aria-label")).toBe("Console error (+2 more)");
+
+    expect(buttons[1]?.style.left).toBe("70%");
+    expect(buttons[1]?.getAttribute("aria-label")).toBe("GET /api/cart (502)");
+
+    act(() => buttons[0]?.click());
+    expect(replayers.calls.at(-1)).toBe("pause 100");
+    act(() => buttons[1]?.click());
+    expect(replayers.calls.at(-1)).toBe("pause 700");
+  });
+
   it("cycles playback speed and keeps voice playbackRate synchronized", async () => {
     vi.stubGlobal(
       "fetch",

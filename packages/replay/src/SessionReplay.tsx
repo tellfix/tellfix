@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -26,6 +27,10 @@ const SCRUB_STEP_MS = 1000;
  *  (set in styles.css as min/max-height, mirrored here for the scale). */
 const MIN_FRAME_H = 240;
 const MAX_FRAME_H = 560;
+/** Minimum pointer target width/spacing for timeline marker buttons (WCAG 2.2 SC 2.5.8). */
+const MARKER_TARGET_PX = 24;
+/** Fallback scrubber width when layout has not measured yet (e.g. jsdom). */
+const DEFAULT_SCRUBBER_WIDTH = 400;
 
 /** A speed from outside the list (plain JS, a stale value) plays at 1x. */
 const toSpeed = (value: number | undefined): ReplaySpeed => SPEEDS.find((s) => s === value) ?? 1;
@@ -66,6 +71,83 @@ function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   if (target.isContentEditable || target.tagName === "TEXTAREA" || target.tagName === "SELECT") return true;
   return target instanceof HTMLInputElement && target.type !== "range";
+}
+
+interface MarkerCluster {
+  at: number;
+  pct: number;
+  tone: "error" | "default";
+  label: string;
+  title: string | undefined;
+}
+
+/**
+ * Groups timeline markers whose horizontal centers fall within `minGapPx` of
+ * the active cluster's center so rendered 24x24px marker targets never overlap.
+ */
+function clusterMarkers(
+  markers: readonly SessionReplayMarker[] | undefined,
+  total: number,
+  railWidthPx: number,
+  minGapPx = MARKER_TARGET_PX,
+): MarkerCluster[] {
+  if (!markers || markers.length === 0 || total <= 0) return [];
+  const width = railWidthPx > 0 ? railWidthPx : DEFAULT_SCRUBBER_WIDTH;
+  const normalized = markers
+    .map((marker, index) => {
+      const clampedAt = Math.max(0, Math.min(marker.at, total));
+      const pct = (clampedAt / total) * 100;
+      const px = (clampedAt / total) * width;
+      const tone: "error" | "default" = marker.tone ?? "error";
+      return { marker, index, clampedAt, pct, px, tone };
+    })
+    .sort((a, b) => a.clampedAt - b.clampedAt || a.index - b.index);
+
+  const groups: Array<{
+    at: number;
+    pct: number;
+    px: number;
+    tone: "error" | "default";
+    items: SessionReplayMarker[];
+  }> = [];
+
+  for (const entry of normalized) {
+    const prev = groups[groups.length - 1];
+    if (prev && entry.px - prev.px < minGapPx) {
+      prev.items.push(entry.marker);
+      if (entry.tone === "error") prev.tone = "error";
+    } else {
+      groups.push({
+        at: entry.marker.at,
+        pct: entry.pct,
+        px: entry.px,
+        tone: entry.tone,
+        items: [entry.marker],
+      });
+    }
+  }
+
+  return groups.map((group) => {
+    const first = group.items[0];
+    if (group.items.length === 1) {
+      return {
+        at: group.at,
+        pct: group.pct,
+        tone: group.tone,
+        label: first?.label ?? `Jump to ${formatClock(group.at)}`,
+        title: first?.label,
+      };
+    }
+    const count = group.items.length;
+    const label = first?.label ? `${first.label} (+${count - 1} more)` : `${count} markers at ${formatClock(group.at)}`;
+    return {
+      at: group.at,
+      pct: group.pct,
+      tone: group.tone,
+      label,
+      title: label,
+    };
+  });
 }
 
 export interface SessionReplayMeta {
@@ -131,6 +213,7 @@ export function SessionReplay({
 }: SessionReplayProps) {
   const frameRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
+  const scrubberRef = useRef<HTMLDivElement>(null);
   const replayerRef = useRef<Replayer | null>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
   const audioOffsetRef = useRef(0);
@@ -177,6 +260,28 @@ export function SessionReplay({
   const [muted, setMuted] = useState(false);
   const [time, setTime] = useState(0);
   const [total, setTotal] = useState(0);
+  const [scrubberWidth, setScrubberWidth] = useState(0);
+
+  useEffect(() => {
+    const el = scrubberRef.current;
+    if (!el) return;
+    const syncWidth = () => {
+      setScrubberWidth(el.clientWidth);
+    };
+    syncWidth();
+    if (typeof ResizeObserver !== "undefined") {
+      const observer = new ResizeObserver(syncWidth);
+      observer.observe(el);
+      return () => observer.disconnect();
+    }
+    window.addEventListener("resize", syncWidth);
+    return () => window.removeEventListener("resize", syncWidth);
+  }, []);
+
+  const clusteredMarkers = useMemo(
+    () => clusterMarkers(markers, total, scrubberWidth),
+    [markers, total, scrubberWidth],
+  );
 
   useEffect(() => {
     speedRef.current = speed;
@@ -518,7 +623,24 @@ export function SessionReplay({
           >
             {playing ? <Pause size={14} /> : <Play size={14} />}
           </button>
-          <div className="bb-replay__scrubber">
+          <div ref={scrubberRef} className="bb-replay__scrubber">
+            {ready && clusteredMarkers.length > 0 && (
+              <div className="bb-replay__markers" aria-label="Timeline markers">
+                {clusteredMarkers.map((marker, i) => (
+                  <button
+                    key={`${marker.at}-${i}`}
+                    type="button"
+                    onClick={() => seek(marker.at)}
+                    title={marker.title}
+                    aria-label={marker.label}
+                    style={{ left: `${marker.pct}%` }}
+                    className={
+                      marker.tone === "error" ? "bb-replay__marker bb-replay__marker--error" : "bb-replay__marker"
+                    }
+                  />
+                ))}
+              </div>
+            )}
             <input
               type="range"
               min={0}
@@ -532,25 +654,6 @@ export function SessionReplay({
               onPointerDown={startScrub}
               className="bb-replay__range"
             />
-            {ready && total > 0 && markers && markers.length > 0 && (
-              <div className="bb-replay__markers" aria-label="Timeline markers">
-                {markers.map((marker, i) => {
-                  const pct = (Math.max(0, Math.min(marker.at, total)) / total) * 100;
-                  const tone = marker.tone ?? "error";
-                  return (
-                    <button
-                      key={`${marker.at}-${i}`}
-                      type="button"
-                      onClick={() => seek(marker.at)}
-                      title={marker.label}
-                      aria-label={marker.label ?? `Jump to ${formatClock(marker.at)}`}
-                      style={{ left: `${pct}%` }}
-                      className={tone === "error" ? "bb-replay__marker bb-replay__marker--error" : "bb-replay__marker"}
-                    />
-                  );
-                })}
-              </div>
-            )}
           </div>
           <span className="bb-replay__clock">
             {formatClock(time)} / {formatClock(total)}
