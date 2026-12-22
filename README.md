@@ -71,12 +71,12 @@ and the build. It must pass before a change is done.
 
 ## Licence
 
-The app (`backend/`, `dashboard/`, and everything not listed below) is under
-the [GNU Affero General Public License v3.0](LICENSE). What goes into other
-people's sites and tools (`widget/`, `packages/`, `extension/`,
-`integrations/segment`, `integrations/shopify`, `docs/examples`) is MIT. The
-WordPress plugin is GPL-2.0-or-later and the Tag Manager template is
-Apache-2.0, as their platforms expect. A folder's own `LICENSE` file is the
-one that applies to it.
+You can embed the [MIT-licensed web SDK](packages/web/LICENSE) in a
+closed-source product and [self-host the app](docs/self-hosting.md) under
+[AGPL-3.0-only](LICENSE). A folder's own `LICENSE` takes precedence.
+
+See the [licensing guide](LICENSING.md) for commercial use, npm versions,
+source obligations and the full list of exceptions. The
+[trademark policy](TRADEMARKS.md) covers the Tellfix name and logo.
 
 Security reports: see [SECURITY.md](SECURITY.md).
