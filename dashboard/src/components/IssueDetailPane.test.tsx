@@ -11,6 +11,7 @@ import { pageLabel } from "../lib/issue";
 import { ALL_MODULES, EVERY_MODULE, ModulesContext } from "../lib/modules";
 import type { ProjectOutletContext } from "../lib/useProject";
 import { ConfirmProvider } from "./ConfirmProvider";
+import { LiveAnnouncerProvider } from "./ui/live-announcer";
 import { TooltipProvider } from "./ui/tooltip";
 import { IssueDetailPane } from "./IssueDetailPane";
 
@@ -908,18 +909,20 @@ describe("IssueDetailPane Copy for AI", () => {
       root.render(
         <ModulesContext value={ALL_TEST_MODULES}>
           <ConfirmProvider>
-            <TooltipProvider>
-              <MemoryRouter initialEntries={[`/projects/p1/issues/${issue.id}`]}>
-                <Routes>
-                  <Route element={<Outlet context={OUTLET} />}>
-                    <Route
-                      path="/projects/:projectId/issues/:issueId"
-                      element={<IssueDetailPane issueId={issue.id} projectId="p1" />}
-                    />
-                  </Route>
-                </Routes>
-              </MemoryRouter>
-            </TooltipProvider>
+            <LiveAnnouncerProvider>
+              <TooltipProvider>
+                <MemoryRouter initialEntries={[`/projects/p1/issues/${issue.id}`]}>
+                  <Routes>
+                    <Route element={<Outlet context={OUTLET} />}>
+                      <Route
+                        path="/projects/:projectId/issues/:issueId"
+                        element={<IssueDetailPane issueId={issue.id} projectId="p1" />}
+                      />
+                    </Route>
+                  </Routes>
+                </MemoryRouter>
+              </TooltipProvider>
+            </LiveAnnouncerProvider>
           </ConfirmProvider>
         </ModulesContext>,
       );
@@ -936,12 +939,18 @@ describe("IssueDetailPane Copy for AI", () => {
     expect(copyAiBtn()).toBeDefined();
 
     // Before sharing: copies prompt with issue ID and get_issue, no share link.
+    const aiBtn = copyAiBtn();
     await act(async () => {
-      copyAiBtn().click();
+      aiBtn.focus();
+      aiBtn.click();
     });
     expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining("iss_ai_handoff"));
     expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining("get_issue"));
     expect(writeText).toHaveBeenLastCalledWith(expect.not.stringContaining("Share link:"));
+    expect(host.querySelector('[data-live-announcer="polite"]')?.textContent?.trim()).toBe(
+      "Copied for AI to clipboard",
+    );
+    expect(document.activeElement).toBe(aiBtn);
 
     // Enable share link through the Share popover.
     const shareBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Share")!;
