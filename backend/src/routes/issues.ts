@@ -363,9 +363,7 @@ export const triageRoute = new Hono<AppEnv>()
     if (updated instanceof InvalidAssigneeError) return c.json({ error: updated.message }, 400);
     if (hasTagField(patch) && store.collaboration) {
       if (patch.tagIds !== undefined) {
-        for (const id of unique) {
-          await store.collaboration.setIssueTags(id, patch.tagIds, access.uid);
-        }
+        await store.collaboration.bulkSetIssueTags(unique, patch.tagIds, access.uid);
       } else {
         await store.collaboration.bulkUpdateIssueTags(
           unique,

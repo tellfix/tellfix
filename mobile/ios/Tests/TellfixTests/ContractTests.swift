@@ -218,6 +218,19 @@ private final class StubServer: URLProtocol {
     try #require(CGImageDestinationFinalize(output))
     var report = try fixture()
     report.screenshot = png as Data
+    var previous = Trail(build: "45", now: 1000)
+    previous.add(.init("screen", name: "Checkout"), now: 1100)
+    var trail = Trail(build: "46", now: 3000, saved: previous)
+    trail.receive(
+      Diagnostic(
+        kind: "crash", at: 2000, reason: "App crash", stack: "frame", appVersion: "2.3.0",
+        build: "45"), since: 1000, now: 3000)
+    let snapshot = trail.snapshot(trail: true, now: 3000)
+    report.events = snapshot.events
+    report.crash = snapshot.crash
+    report.video = try await ReplayBuffer.encode([
+      .init(time: 0, png: png as Data), .init(time: 1000, png: png as Data),
+    ])
     let upload = try Upload(report, projectKey: key, endpoint: local)
     let id = try await Upload.send(upload)
     let retry = try await Upload.send(upload)

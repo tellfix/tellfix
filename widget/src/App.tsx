@@ -262,7 +262,7 @@ export function App({
   }, [draft, dispatch]);
 
   const editMarkup = useCallback(() => {
-    if (dispatch({ type: "mark" })) setConfirmingDiscard(false);
+    if (dispatch({ type: "mark", reEdit: true })) setConfirmingDiscard(false);
   }, [dispatch]);
 
   const cancelEditMarkup = useCallback(() => {
@@ -363,6 +363,23 @@ export function App({
       dispatch({ type: "failed", run, message: reason(e, "Couldn't start recording"), retry: false });
     });
   }, [draft, dispatch, finishRecording]);
+
+  const subscribeReplay = useCallback((cb: () => void) => tellfix.subscribeReplay?.(cb) ?? noopUnsubscribe, [tellfix]);
+  const getHasReplay = useCallback(() => tellfix.hasReplay?.() ?? false, [tellfix]);
+  const replayReady = useSyncExternalStore(subscribeReplay, getHasReplay, getFalseOnServer);
+  const replayWindowMs = replayReady ? tellfix.replayWindowMs?.() : undefined;
+  const replayWindowSeconds = replayWindowMs && Math.max(1, Math.round(replayWindowMs / 1_000));
+
+  const attachReplay = useCallback(async () => {
+    if (!dispatch({ type: "attachReplay" })) return;
+    const { run } = flowRef.current;
+    try {
+      await draft.attachReplay();
+      dispatch({ type: "attached", run });
+    } catch (e) {
+      dispatch({ type: "failed", run, message: reason(e, "Couldn't attach replay"), retry: false });
+    }
+  }, [draft, dispatch]);
 
   // Page-wide capture shortcuts: Alt+Shift+F (chooser), Alt+Shift+S
   // (screenshot), Alt+Shift+R (record), in any mode but off (the host's or
@@ -579,14 +596,14 @@ export function App({
       step.name === "done" ||
       step.name === "error" ||
       step.name === "marking");
-  const onModalDismiss =
-    step.name === "marking" && kind === "feature"
+  const reEditingMarkup = step.name === "marking" && Boolean(step.fromComposing || step.reEdit);
+  const onModalDismiss = reEditingMarkup
+    ? cancelEditMarkup
+    : step.name === "marking" && kind === "feature"
       ? dropScreenshot
-      : step.name === "marking" && step.fromComposing
-        ? cancelEditMarkup
-        : step.name === "error" && step.retry
-          ? retry
-          : requestDismiss;
+      : step.name === "error" && step.retry
+        ? retry
+        : requestDismiss;
 
   const dialogLabel = dialogLabelFor(step.name, kind);
 
@@ -627,6 +644,8 @@ export function App({
           onScreenshot={startMarkup}
           onFullPageScreenshot={startFullPageMarkup}
           onRecord={startRecord}
+          onAttachReplay={replayReady ? () => void attachReplay() : undefined}
+          replayWindowSeconds={replayWindowSeconds}
           onFeature={featureRequests ? startFeature : undefined}
           onComment={startComment}
           onCancel={reset}
@@ -639,12 +658,12 @@ export function App({
           screenshotUrl={report.baseScreenshotUrl ?? report.screenshotUrl ?? undefined}
           capturePending={report.screenshotPending}
           captureFailed={report.screenshotFailed}
-          initialMarks={step.fromComposing ? marks : undefined}
-          initialCrop={step.fromComposing ? crop : undefined}
+          initialMarks={reEditingMarkup ? marks : undefined}
+          initialCrop={reEditingMarkup ? crop : undefined}
           pageWidth={report.pageWidth}
           onRetryCapture={retryCapture}
           onDone={onMarksDone}
-          onCancel={kind === "feature" ? dropScreenshot : step.fromComposing ? cancelEditMarkup : reset}
+          onCancel={reEditingMarkup ? cancelEditMarkup : kind === "feature" ? dropScreenshot : reset}
         />
       )}
       {step.name === "recording" && (
@@ -726,6 +745,7 @@ export function App({
                 captureFailed={report.screenshotFailed}
                 position={corner}
                 onScreenshot={startMarkup}
+                onEditMarkup={editMarkup}
                 onRemoveScreenshot={dropScreenshot}
                 onCancel={requestDismiss}
                 onSubmit={(text, audio, importance, email, name) =>
@@ -755,6 +775,8 @@ export function App({
           the corner the first just left. */}
       {parked ? null : step.name === "stopping" ? (
         <Result kind="loading" message="Finishing the recording…" position={corner} />
+      ) : step.name === "attaching" ? (
+        <Result kind="loading" message="Attaching replay…" position={corner} />
       ) : step.name === "submitting" ? (
         <Result kind="loading" position={corner} />
       ) : step.name === "done" ? (
@@ -832,6 +854,7 @@ function ModalDismissLayer({ active, onDismiss }: { active: boolean; onDismiss: 
 
 const noopUnsubscribe = () => {};
 const getNoIdentityOnServer = () => undefined;
+const getFalseOnServer = () => false;
 
 /**
  * While a panel is up the widget is a dialog over the page, and says so on the
@@ -857,6 +880,8 @@ function dialogLabelFor(step: StepName, kind: Flow["kind"]): string {
       return "Suggest a feature";
     case "stopping":
       return "Finishing recording";
+    case "attaching":
+      return "Attaching replay";
     case "submitting":
       return kind === "feature" ? "Sending idea" : "Sending feedback";
     case "done":
