@@ -173,6 +173,9 @@ function seedMultiTeamFixture(opts: {
       showFixedNotice: false,
       resolutionMessage: null,
       teamAlertEmails: [],
+      portalEnabled: false,
+      portalSlug: null,
+      portalShowDeclined: false,
       createdAt: new Date(2000 + t),
     });
 

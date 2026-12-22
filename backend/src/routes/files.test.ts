@@ -29,6 +29,9 @@ const PROJECT_A: ProjectRecord = {
   showFixedNotice: false,
   resolutionMessage: null,
   teamAlertEmails: [],
+  portalEnabled: false,
+  portalSlug: null,
+  portalShowDeclined: false,
   createdAt: new Date(0),
 };
 const PROJECT_B: ProjectRecord = {
@@ -48,6 +51,9 @@ const PROJECT_B: ProjectRecord = {
   showFixedNotice: false,
   resolutionMessage: null,
   teamAlertEmails: [],
+  portalEnabled: false,
+  portalSlug: null,
+  portalShowDeclined: false,
   createdAt: new Date(0),
 };
 
