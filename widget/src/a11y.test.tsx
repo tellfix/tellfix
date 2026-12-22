@@ -973,4 +973,67 @@ describe("widget keyboard accessibility and live regions", () => {
       pageEl.remove();
     }
   });
+
+  it("exposes accessible single-pointer corner buttons in Chooser with aria-pressed, live announcements, 24x24 targets, and focus retention", async () => {
+    const transport: Transport = { send: async () => ({ id: "r1" }) };
+    act(() => {
+      root.render(
+        <TellfixProvider transport={transport}>
+          <TellfixWidget />
+        </TellfixProvider>,
+      );
+    });
+    await uiReady();
+
+    act(() => {
+      findButton("Send feedback")!.click();
+    });
+    await uiReady();
+
+    const group = shadow()?.querySelector('[role="group"][aria-label="Widget position"]');
+    expect(group).not.toBeNull();
+
+    const buttons = Array.from(group!.querySelectorAll<HTMLButtonElement>("button"));
+    expect(buttons.map((b) => b.textContent?.trim())).toEqual(["Top left", "Top right", "Bottom left", "Bottom right"]);
+
+    for (const btn of buttons) {
+      const classes = btn.className.split(/\s+/);
+      expect(btn.type).toBe("button");
+      expect(classes).toContain("focus-ring");
+      expect(classes).toContain("min-h-[24px]");
+      expect(classes).toContain("min-w-[24px]");
+    }
+
+    const [topLeft, topRight, bottomLeft, bottomRight] = buttons;
+    expect(bottomRight!.getAttribute("aria-pressed")).toBe("true");
+    expect(topLeft!.getAttribute("aria-pressed")).toBe("false");
+    expect(topRight!.getAttribute("aria-pressed")).toBe("false");
+    expect(bottomLeft!.getAttribute("aria-pressed")).toBe("false");
+
+    // Focus and activate Top left; focus must stay on the clicked button inside the Shadow DOM
+    act(() => {
+      topLeft!.focus();
+      topLeft!.click();
+    });
+
+    expect(topLeft!.getAttribute("aria-pressed")).toBe("true");
+    expect(bottomRight!.getAttribute("aria-pressed")).toBe("false");
+    expect(shadow()?.activeElement).toBe(topLeft);
+    expect(shadow()?.querySelector('[data-tellfix-live="polite"]')?.textContent?.trim()).toBe(
+      "Feedback widget moved to Top left",
+    );
+
+    // Move again to Bottom left and verify announcement updates and focus stays
+    act(() => {
+      bottomLeft!.focus();
+      bottomLeft!.click();
+    });
+
+    expect(bottomLeft!.getAttribute("aria-pressed")).toBe("true");
+    expect(topLeft!.getAttribute("aria-pressed")).toBe("false");
+    expect(shadow()?.activeElement).toBe(bottomLeft);
+    expect(shadow()?.querySelector('[data-tellfix-live="polite"]')?.textContent?.trim()).toBe(
+      "Feedback widget moved to Bottom left",
+    );
+  });
 });

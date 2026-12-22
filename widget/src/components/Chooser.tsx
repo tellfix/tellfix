@@ -1,7 +1,11 @@
+import { CompactActionButton } from "./Buttons.tsx";
 import { Camera, Lightbulb, MessageSquarePlus, Video } from "./icons.tsx";
 import { PanelHeader } from "./PanelHeader.tsx";
-import { panelClass, type Position } from "../lib/position.ts";
+import { useLiveAnnouncer } from "../lib/live-announcer-context.ts";
+import { panelClass, POSITION_LABELS, type Position } from "../lib/position.ts";
 import { shortcutHint } from "../lib/shortcuts.ts";
+
+const CORNERS: readonly Position[] = ["top-left", "top-right", "bottom-left", "bottom-right"];
 
 /** The first panel after opening: what kind of report this is. */
 export interface ChooserProps {
@@ -22,6 +26,9 @@ export interface ChooserProps {
   onComment?: () => void;
   /** Close the widget. */
   onCancel: () => void;
+  /** Set when the end user may move the floating widget to another corner.
+   *  Unset when dragging is off or the trigger is manual. */
+  onMove?: (corner: Position) => void;
   /** Whether global capture shortcuts are enabled, to show hints in tooltips. */
   shortcuts?: boolean;
   /** A line under the panel's title, such as which project reports go to.
@@ -37,9 +44,12 @@ export function Chooser({
   onFeature,
   onComment,
   onCancel,
+  onMove,
   shortcuts = false,
   caption,
 }: ChooserProps) {
+  const { announce } = useLiveAnnouncer();
+
   return (
     <div className={`${panelClass(position)} w-72 rounded-2xl bg-elevated p-4 shadow-3xl`}>
       <PanelHeader title="Send feedback" onClose={onCancel} />
@@ -95,6 +105,34 @@ export function Chooser({
             <span className="block text-sm text-default">Tell us what you wish it did</span>
           </span>
         </button>
+      )}
+
+      {onMove && (
+        <div className="mt-3">
+          <p className="mb-1.5 text-xs text-muted">Widget position</p>
+          <div role="group" aria-label="Widget position" className="grid grid-cols-2 gap-1.5">
+            {CORNERS.map((corner) => {
+              const active = position === corner;
+              return (
+                <CompactActionButton
+                  key={corner}
+                  aria-pressed={active}
+                  onClick={() => {
+                    onMove(corner);
+                    announce(`Feedback widget moved to ${POSITION_LABELS[corner]}`);
+                  }}
+                  className={`w-full rounded-lg border px-2 py-1.5 ${
+                    active
+                      ? "border-interactive bg-interactive-hover font-bold text-emphasis"
+                      : "border-default text-default hover:text-emphasis"
+                  }`}
+                >
+                  {POSITION_LABELS[corner]}
+                </CompactActionButton>
+              );
+            })}
+          </div>
+        </div>
       )}
 
       <a

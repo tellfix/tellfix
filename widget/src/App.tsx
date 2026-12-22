@@ -609,6 +609,7 @@ export function App({
           onFeature={featureRequests ? startFeature : undefined}
           onComment={startComment}
           onCancel={reset}
+          onMove={movable ? moveLauncher : undefined}
           shortcuts={captureMode !== "off"}
           caption={caption}
         />
