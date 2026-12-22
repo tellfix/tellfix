@@ -629,14 +629,16 @@ export function App({
         commitKey={`${open}:${modal}:${step.name}:${formHidden}:${confirmingDiscard}`}
       />
       <ModalDismissLayer active={modalDismissible} onDismiss={onModalDismiss} />
-      {/* Under every panel, and gone while the page is a frozen screenshot.
-          Keyed by step, so a card left open closes when a panel opens and
-          never takes that panel's Escape. */}
-      {step.name !== "marking" && pinned.length > 0 && (
-        <CommentPins key={step.name} pins={pinned} onRemove={pins.remove} />
-      )}
       {trigger === "floating" && (step.name === "idle" || parked) && (
         <Launcher position={corner} onClick={ui.open} onMove={movable ? moveLauncher : undefined} />
+      )}
+      {/* Under every panel, and gone while the page is a frozen screenshot.
+          After the launcher, so an open card lies over it: the launcher would
+          cover the card's Remove button otherwise. Keyed by step, so a card
+          left open closes when a panel opens and never takes that panel's
+          Escape. */}
+      {step.name !== "marking" && pinned.length > 0 && (
+        <CommentPins key={step.name} pins={pinned} onRemove={pins.remove} />
       )}
       {fixed && step.name === "idle" && (
         <FixedNotice
