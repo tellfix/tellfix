@@ -134,6 +134,18 @@ export const importIssues: Command = {
         preview(io, parsed);
       }
       if (parsed.unmapped.length > 0) io.err(`Kept as details: ${parsed.unmapped.join(", ")}`);
+      if (parsed.unrecognized.status > 0) {
+        const n = parsed.unrecognized.status;
+        io.err(
+          `${n} ${n === 1 ? "row has" : "rows have"} an unrecognized status (imported as new, original kept as a detail).`,
+        );
+      }
+      if (parsed.unrecognized.date > 0) {
+        const n = parsed.unrecognized.date;
+        io.err(
+          `${n} ${n === 1 ? "row has" : "rows have"} an unreadable date (use YYYY-MM-DD; original kept as a detail).`,
+        );
+      }
       if (parsed.problems.length > 0) {
         io.err(`${parsed.problems.length} ${what}${parsed.problems.length === 1 ? "" : "s"} can't be imported:`);
         for (const line of problemLines(parsed.problems, what)) io.err(line);
