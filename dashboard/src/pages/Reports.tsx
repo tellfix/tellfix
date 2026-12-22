@@ -30,7 +30,7 @@ import type {
 } from "@tellfix/shared";
 
 import { BulkBar } from "../components/BulkBar";
-import { ConfirmDeleteDialog } from "../components/ConfirmDeleteDialog";
+import { ConfirmDialog } from "../components/ConfirmDialog";
 import { EmptyState } from "../components/EmptyState";
 import { InstallSnippet } from "../components/InstallSnippet";
 import { LazyCsvImportWizard } from "../components/LazyCsvImportWizard";
@@ -2410,10 +2410,13 @@ export function Reports() {
           returnFocus={firstTick}
         />
       )}
-      <ConfirmDeleteDialog
+      <ConfirmDialog
         open={confirmDelete}
         title={ticked.length === 1 ? "Delete 1 report?" : `Delete ${ticked.length} reports?`}
         description="This permanently removes the selected reports, their comments and activity, and all attached media (screenshots, recordings, replays, voice notes, and logs). This cannot be undone."
+        confirmLabel="Delete permanently"
+        busyLabel="Deleting…"
+        tone="destructive"
         busy={bulk.busy}
         error={bulkDeleteError}
         onCancel={() => {
