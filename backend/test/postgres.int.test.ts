@@ -9,7 +9,7 @@ import { issues } from "../src/db/schema/index.ts";
 import { getStore } from "../src/store/index.ts";
 import { createPostgresStore } from "../src/store/postgres.ts";
 import { TEST_STORE, workerDatabaseUrl } from "./env.ts";
-import { makeIssue, makeProject, makeUser } from "./helpers.ts";
+import { makeIssue, makeProject, makeUser, REPORT_METADATA } from "./helpers.ts";
 
 // Postgres-only behaviour; the shared suite covers the store itself.
 
@@ -35,6 +35,41 @@ describe.skipIf(TEST_STORE !== "postgres")("Postgres store", () => {
       page = await getStore().issues.listForProject(project.id, { limit: 1, after: page.at(-1) });
     }
     expect(seen).toEqual(ids);
+  });
+
+  it("has a valid index for each lookup across projects and teams", async () => {
+    const expected = {
+      deliveries_destination_id_idx: "deliveries USING btree (destination_id)",
+      deliveries_provider_external_url_idx: "deliveries USING btree (provider, external_url)",
+      integration_connections_provider_idx: "integration_connections USING btree (provider)",
+      project_destinations_connection_id_idx: "project_destinations USING btree (connection_id)",
+      projects_team_id_idx: "projects USING btree (team_id)",
+      webhook_events_received_at_idx: "webhook_events USING btree (received_at)",
+    };
+    const rows = await getDb().execute<{ name: string; definition: string }>(sql`
+      SELECT c.relname AS name, pg_get_indexdef(c.oid) AS definition
+      FROM pg_index i
+      JOIN pg_class c ON c.oid = i.indexrelid
+      WHERE i.indisvalid AND c.relnamespace = 'public'::regnamespace
+    `);
+    const found = new Map(Array.from(rows, (r) => [r.name, r.definition]));
+    for (const [name, on] of Object.entries(expected)) {
+      expect(found.get(name)).toBe(`CREATE INDEX ${name} ON public.${on}`);
+    }
+  });
+
+  it("lists reports with errors past one whose console errors aren't a list", async () => {
+    const project = await makeProject((await makeUser()).id);
+    const broken = await makeIssue(project.id);
+    await getDb()
+      .update(issues)
+      .set({ metadata: sql`jsonb_set(${issues.metadata}, '{consoleErrors}', 'null')` })
+      .where(eq(issues.id, broken.id));
+    const { id } = await makeIssue(project.id, {
+      metadata: { ...REPORT_METADATA, consoleErrors: ["TypeError: boom"] },
+    });
+    const found = await getStore().issues.listSummariesForProject(project.id, { filter: "errors" });
+    expect(found.map((r) => r.id)).toEqual([id]);
   });
 
   it("runs a constant number of queries for bulk tag replacement and removal across 100 issues and 50 tags", async () => {

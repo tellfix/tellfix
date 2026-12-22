@@ -189,6 +189,9 @@ importers:
       '@tellfix/core':
         specifier: workspace:*
         version: link:../packages/core
+      '@tellfix/import':
+        specifier: workspace:*
+        version: link:../packages/import
       '@tellfix/pricing':
         specifier: workspace:*
         version: link:../packages/pricing
@@ -366,6 +369,9 @@ importers:
 
   packages/cli:
     devDependencies:
+      '@tellfix/import':
+        specifier: workspace:*
+        version: link:../import
       '@tellfix/shared':
         specifier: workspace:*
         version: link:../shared
@@ -400,6 +406,22 @@ importers:
       jsdom:
         specifier: 'catalog:'
         version: 26.1.0
+      typescript:
+        specifier: 'catalog:'
+        version: 7.0.2
+
+  packages/import:
+    dependencies:
+      '@tellfix/shared':
+        specifier: workspace:*
+        version: link:../shared
+    devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 24.13.2
+      bun-types:
+        specifier: 'catalog:'
+        version: 1.4.5-canary.20261130T141318
       typescript:
         specifier: 'catalog:'
         version: 7.0.2

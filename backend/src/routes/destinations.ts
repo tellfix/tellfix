@@ -12,59 +12,45 @@ import {
 import {
   isAsanaId,
   prepareAsanaDestination,
-  projectWebhookRemover as asanaWebhookRemover,
   removeWebhook as removeAsanaWebhook,
   syncWebhook as syncAsanaWebhook,
 } from "../integrations/asana.ts";
 import {
   isBasecampId,
   prepareBasecampDestination,
-  projectWebhookRemover as basecampWebhookRemover,
   removeWebhook as removeBasecampWebhook,
   syncWebhook as syncBasecampWebhook,
 } from "../integrations/basecamp.ts";
 import {
   isWrikeId,
   prepareWrikeDestination,
-  projectWebhookRemover as wrikeWebhookRemover,
   removeWebhooks as removeWrikeWebhooks,
   syncWebhook as syncWrikeWebhook,
 } from "../integrations/wrike.ts";
 import {
   isTeamworkId,
   prepareTeamworkDestination,
-  projectWebhookRemover as teamworkWebhookRemover,
   removeWebhooks as removeTeamworkWebhooks,
   syncWebhook as syncTeamworkWebhook,
 } from "../integrations/teamwork.ts";
 import {
   isMondayId,
   prepareMondayDestination,
-  projectWebhookRemover as mondayWebhookRemover,
   removeWebhook as removeMondayWebhook,
   syncWebhook as syncMondayWebhook,
 } from "../integrations/monday.ts";
 import { isNotionId, prepareNotionDestination } from "../integrations/notion.ts";
 import { isTrelloId, prepareTrelloDestination } from "../integrations/trello.ts";
-import {
-  prepareClickupDestination,
-  projectWebhookRemover,
-  removeWebhook,
-  syncWebhook,
-} from "../integrations/clickup.ts";
+import { prepareClickupDestination, removeWebhook, syncWebhook } from "../integrations/clickup.ts";
 import { prepareGitlabDestination, removeGitlabHook } from "../integrations/gitlab.ts";
 import { isJiraId, prepareJiraDestination, syncJiraWebhook } from "../integrations/jira.ts";
 import { prepareLinearDestination } from "../integrations/linear.ts";
 import { prepareShortcutDestination } from "../integrations/shortcut.ts";
 import { prepareSlackDestination } from "../integrations/slack.ts";
 import { prepareIntercomDestination } from "../integrations/intercom.ts";
-import {
-  prepareZendeskDestination,
-  removeZendeskWebhook,
-  syncZendeskWebhook,
-  zendeskWebhookRemover,
-} from "../integrations/zendesk.ts";
+import { prepareZendeskDestination, removeZendeskWebhook, syncZendeskWebhook } from "../integrations/zendesk.ts";
 import { sendTicket, sendWebhookMessage, testTicket } from "../integrations/dispatch.ts";
+import { prepareDestinationWebhookRemover } from "../integrations/webhook-cleanup-registry.ts";
 import { testWebhookMessage } from "../integrations/webhook-events.ts";
 import { PROVIDER_NAME } from "../integrations/registry.ts";
 import { reportUnreadableToken, unreadableToken, type PreparedDestination } from "../integrations/tokens.ts";
@@ -1195,76 +1181,18 @@ export const destinationsRoute = new Hono<AppEnv>()
       );
       await removeAzureDevopsHook(deps.integrations.azureDevops, integrations, dest);
     }
-    // A ClickUp destination's webhook goes with it: read now, while the row
-    // that names it is there, and only for the destination that goes.
-    const removeClickupWebhook =
-      prov.data === "clickup"
-        ? await projectWebhookRemover(deps.store, deps.integrations.clickup, access.project.id, connectionId)
-        : null;
-    // So does an Asana destination's.
-    const removeAsanaHook =
-      prov.data === "asana"
-        ? await asanaWebhookRemover(
-            deps.store,
-            deps.integrations.asana,
-            deps.options.publicUrl,
-            access.project.id,
-            connectionId,
-          )
-        : null;
-    // And a Zendesk destination's, with its trigger.
-    const removeZendeskHook =
-      prov.data === "zendesk"
-        ? await zendeskWebhookRemover(deps.store, deps.integrations.zendesk, access.project.id, connectionId)
-        : null;
-    // And a monday destination's.
-    const removeMondayHook =
-      prov.data === "monday"
-        ? await mondayWebhookRemover(
-            deps.store,
-            deps.integrations.monday,
-            deps.options.publicUrl,
-            access.project.id,
-            connectionId,
-          )
-        : null;
-    // And a Basecamp destination's.
-    const removeBasecampHook =
-      prov.data === "basecamp"
-        ? await basecampWebhookRemover(
-            deps.store,
-            deps.integrations.basecamp,
-            deps.options.publicUrl,
-            access.project.id,
-            connectionId,
-          )
-        : null;
-    // And a Wrike destination's, one per folder.
-    const removeWrikeHooks =
-      prov.data === "wrike"
-        ? await wrikeWebhookRemover(
-            deps.store,
-            deps.integrations.wrike,
-            deps.options.publicUrl,
-            access.project.id,
-            connectionId,
-          )
-        : null;
-    // And a Teamwork destination's, one per event.
-    const removeTeamworkHooks =
-      prov.data === "teamwork"
-        ? await teamworkWebhookRemover(deps.store, deps.integrations.teamwork, access.project.id, connectionId)
-        : null;
+    // A webhook-backed destination's remote webhook goes with it: read now,
+    // while the row that names it is there, and only for the destination that goes.
+    const removeDestinationWebhook = await prepareDestinationWebhookRemover(
+      deps,
+      prov.data,
+      access.project.id,
+      connectionId,
+    );
     if (connectionId === undefined) {
       const before = (await integrations.listDestinations(access.project.id)).find((d) => d.provider === prov.data);
       await integrations.deleteDestination(access.project.id, prov.data);
-      await removeClickupWebhook?.();
-      await removeAsanaHook?.();
-      await removeZendeskHook?.();
-      await removeMondayHook?.();
-      await removeBasecampHook?.();
-      await removeWrikeHooks?.();
-      await removeTeamworkHooks?.();
+      await removeDestinationWebhook();
       // Its project leaves the site's webhook.
       if (before?.provider === "jira") await syncJiraWebhook(c.get("deps"), before.connectionId);
       return c.json({ ok: true });
@@ -1273,13 +1201,7 @@ export const destinationsRoute = new Hono<AppEnv>()
       (d) => d.provider === prov.data && d.connectionId === connectionId,
     );
     if (dest) await integrations.deleteDestination(access.project.id, prov.data, dest.id);
-    if (dest) await removeClickupWebhook?.();
-    if (dest) await removeAsanaHook?.();
-    if (dest) await removeZendeskHook?.();
-    if (dest) await removeMondayHook?.();
-    if (dest) await removeBasecampHook?.();
-    if (dest) await removeWrikeHooks?.();
-    if (dest) await removeTeamworkHooks?.();
+    if (dest) await removeDestinationWebhook();
     if (dest?.provider === "jira") await syncJiraWebhook(c.get("deps"), dest.connectionId);
     return c.json({ ok: true });
   });

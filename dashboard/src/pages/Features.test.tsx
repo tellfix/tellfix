@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Feature, Project } from "@tellfix/shared";
 
 import { api } from "../lib/api";
+import * as csvDownload from "../lib/csv-download";
 import type { ProjectOutletContext } from "../lib/useProject";
 import { FeaturePage } from "./Feature";
 import { Features } from "./Features";
@@ -61,7 +62,7 @@ afterEach(() => {
 async function board(project: Project, { feature = FEATURE, path = "/projects/p1/features" } = {}) {
   vi.spyOn(api, "listFeatures").mockResolvedValue([feature]);
   vi.spyOn(api, "getFeature").mockResolvedValue({ ...feature, requests: [] });
-  vi.spyOn(api, "listIssues").mockResolvedValue([]);
+  vi.spyOn(api, "listIssuesPage").mockResolvedValue({ issues: [], next: null, total: 0 });
   const context: ProjectOutletContext = {
     project,
     projects: [project],
@@ -102,6 +103,10 @@ describe("Features and the public portal", () => {
     expect(toggle?.textContent).toBe("Private");
     await act(async () => toggle?.click());
     expect(update).toHaveBeenCalledWith("f1", { isPublic: true });
+    // the row says so from the answer, without reading the board again
+    expect(host.querySelector('button[aria-label="Hide Dark mode from portal"]')?.textContent).toBe("Public");
+    expect(api.listFeatures).toHaveBeenCalledTimes(1);
+    expect(api.listIssuesPage).toHaveBeenCalledTimes(1);
   });
 
   it("offers publishing to admins and owners only, on the list and on the feature", async () => {
@@ -123,5 +128,43 @@ describe("Features and the public portal", () => {
         }
       }
     }
+  });
+});
+
+describe("Features CSV export", () => {
+  it("downloads feature requests CSV when Export requests is clicked", async () => {
+    const blob = new Blob(["\uFEFFid,title\r\nf1,Dark mode\r\n"], { type: "text/csv" });
+    const exportSpy = vi.spyOn(api, "exportIssuesCsv").mockResolvedValue({
+      blob,
+      filename: "web-app-issues-2026-07-04.csv",
+    });
+    const downloadSpy = vi.spyOn(csvDownload, "triggerCsvDownload").mockImplementation(() => {});
+
+    const host = await board(PROJECT);
+
+    const btn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Export requests"));
+    expect(btn).toBeTruthy();
+
+    await act(async () => {
+      btn?.click();
+      await Promise.resolve();
+    });
+
+    expect(exportSpy).toHaveBeenCalledWith(PROJECT.id, { kind: "feature" });
+    expect(downloadSpy).toHaveBeenCalledWith(blob, "web-app-issues-2026-07-04.csv");
+  });
+
+  it("shows an inline error banner without navigating away when export fails", async () => {
+    vi.spyOn(api, "exportIssuesCsv").mockRejectedValue(new Error("Export timed out"));
+
+    const host = await board(PROJECT);
+
+    const btn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Export requests"));
+    await act(async () => {
+      btn?.click();
+      await Promise.resolve();
+    });
+
+    expect(host.textContent).toContain("Export timed out");
   });
 });

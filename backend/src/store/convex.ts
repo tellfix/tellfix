@@ -1,9 +1,10 @@
-import type { ProjectKey } from "@tellfix/shared";
+import type { IssuePriority, ProjectKey } from "@tellfix/shared";
 import type { FunctionReturnType } from "convex/server";
 
 import { api } from "../../convex/_generated/api.js";
 import type { ConvexCaller } from "../convex-caller.ts";
-import { noStatusCounts } from "../lib/issue-search.ts";
+import { cursorPriorityRank, noStatusCounts } from "../lib/issue-search.ts";
+import { transcriptTitleFrom } from "../lib/serialize.ts";
 import { createConvexAuthAdapter } from "./convex-auth.ts";
 import { asSealedCredentials } from "./credentials.ts";
 import { InvalidAssigneeError } from "./issue-triage.ts";
@@ -39,37 +40,64 @@ import type {
   WaitlistSignupRecord,
 } from "./types.ts";
 
+const PRIORITIES_BY_RANK: readonly IssuePriority[] = ["urgent", "high", "medium", "low", "none"];
+
 /** The functions in convex/*.ts also do the cascades Postgres gets
  *  from foreign keys. Convex stores epoch milliseconds. Records leave
  *  here with Dates like every other store. */
 export function createConvexStore(convex: ConvexCaller): FullStore {
   async function readIssues(
     projectId: string,
-    { limit, after, ...filter }: IssueFilter & IssuePage = {},
+    { limit, sort, after, ...filter }: IssueFilter & IssuePage = {},
     { countOnly = false, unmergedOnly = false } = {},
   ) {
     type Page = FunctionReturnType<typeof api.issues.issuePage>;
     const counts = noStatusCounts();
     let featureCount = 0;
     const rows: IssueRecord[] = [];
-    let position: Page["next"] = after
+    if (limit !== undefined && limit <= 0) return { counts, featureCount, rows };
+
+    async function scan(passFilter: IssueFilter, start: Page["next"]) {
+      let position = start;
+      do {
+        const page: Page = await convex.query(api.issues.issuePage, {
+          projectId,
+          ...issueFilterArgs(passFilter),
+          countOnly,
+          unmergedOnly,
+          ...position,
+          ...(limit !== undefined && { limit: limit - rows.length }),
+        });
+        for (const status of Object.keys(counts) as (keyof typeof counts)[]) counts[status] += page.counts[status];
+        featureCount += page.featureCount;
+        rows.push(...page.rows.map(toIssue));
+        position = page.next;
+        if (limit !== undefined && rows.length >= limit) break;
+      } while (position);
+    }
+
+    if (!countOnly && sort === "priority") {
+      const allowed = filter.priority
+        ? new Set(Array.isArray(filter.priority) ? filter.priority : [filter.priority])
+        : null;
+      const startRank = after ? cursorPriorityRank(after) : 0;
+      for (let rank = startRank; rank < PRIORITIES_BY_RANK.length; rank++) {
+        const priority = PRIORITIES_BY_RANK[rank];
+        if (!priority || (allowed && allowed.size > 0 && !allowed.has(priority))) continue;
+        const start: Page["next"] =
+          rank === startRank && after
+            ? { after: { createdAt: after.createdAt.getTime(), id: after.id }, scan: false }
+            : null;
+        await scan({ ...filter, priority: [priority] }, start);
+        if (limit !== undefined && rows.length >= limit) break;
+      }
+      return { counts, featureCount, rows };
+    }
+
+    const start: Page["next"] = after
       ? { after: { createdAt: after.createdAt.getTime(), id: after.id }, scan: false }
       : null;
-    if (limit !== undefined && limit <= 0) return { counts, featureCount, rows };
-    do {
-      const page: Page = await convex.query(api.issues.issuePage, {
-        projectId,
-        ...issueFilterArgs(filter),
-        countOnly,
-        unmergedOnly,
-        ...position,
-        ...(limit !== undefined && { limit: limit - rows.length }),
-      });
-      for (const status of Object.keys(counts) as (keyof typeof counts)[]) counts[status] += page.counts[status];
-      featureCount += page.featureCount;
-      rows.push(...page.rows.map(toIssue));
-      position = page.next;
-    } while (position);
+    await scan(filter, start);
     return { counts, featureCount, rows };
   }
 
@@ -253,6 +281,7 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
             importance: i.importance,
             featureId: i.featureId,
             text: i.text,
+            transcriptTitle: transcriptTitleFrom(i.text, i.audioTranscript, i.videoTranscript),
             screenshotKey: i.screenshotKey,
             cropKey: i.cropKey,
             videoKey: i.videoKey,
@@ -949,6 +978,8 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
 function issueFilterArgs({
   since,
   status,
+  priority,
+  filter,
   kind,
   forAgent,
   q,
@@ -961,6 +992,8 @@ function issueFilterArgs({
   return {
     ...(since !== undefined && { since }),
     ...(status && { status: [...status] }),
+    ...(priority && { priority: Array.isArray(priority) ? [...priority] : [priority] }),
+    ...(filter && { filter }),
     ...(kind && { kind }),
     ...(forAgent && { forAgent }),
     ...(q !== undefined && { q }),

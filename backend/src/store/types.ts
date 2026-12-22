@@ -291,6 +291,8 @@ export interface IssueSummaryRecord {
   importance: Importance | null;
   featureId: string | null;
   text: string | null;
+  /** Short single-line title from the audio or video transcript when `text` is absent. */
+  transcriptTitle: string | null;
   screenshotKey: string | null;
   cropKey: string | null;
   videoKey: string | null;
@@ -622,6 +624,12 @@ interface ProjectStore {
   delete(id: string): Promise<void>;
 }
 
+/** Content/signal filter keys supported on `GET /api/projects/:id/issues`. */
+export type IssueContentFilter = "replay" | "video" | "errors" | "crash" | "failed_delivery";
+
+/** Sort orders supported on `GET /api/projects/:id/issues`. */
+export type IssueSort = "newest" | "priority";
+
 /** Which of a project's issues to read. Every part given must match; an
  *  empty filter matches every issue. */
 export interface IssueFilter {
@@ -629,6 +637,10 @@ export interface IssueFilter {
   since?: number;
   /** One of these statuses. Empty means any. */
   status?: readonly IssueStatus[];
+  /** One of these priorities. Empty means any. */
+  priority?: readonly IssuePriority[];
+  /** Only issues carrying this content/signal. */
+  filter?: IssueContentFilter;
   kind?: IssueKind;
   /** Only the reports the end-user sent to a coding agent
    *  (`metadata.forAgent`). Absent or false means any. */
@@ -642,8 +654,8 @@ export interface IssueFilter {
   q?: string;
   /** Only the issues merged into this one. */
   duplicateOf?: string;
-  /** Only the requests attached to this feature. */
-  featureId?: string;
+  /** Only the requests attached to this feature, or null for unattached requests. */
+  featureId?: string | null;
   /** Only issues assigned to this user id, or null for unassigned. */
   assigneeId?: string | null;
   /** Only issues carrying this normalized project tag id. */
@@ -655,6 +667,8 @@ export interface IssueFilter {
 /** Where a page of a project's issues starts and how long it is. */
 export interface IssuePage {
   limit?: number;
+  /** Sort order: "newest" (default) or "priority". */
+  sort?: IssueSort;
   /** The last issue of the page before, as it was listed. Its `createdAt`
    *  places the page when that issue has since been deleted; a store that
    *  keeps times finer than a millisecond reads the issue's own. */
@@ -665,6 +679,10 @@ export interface IssuePage {
 export interface IssueCursor {
   createdAt: Date;
   id: string;
+  /** Present when paging with `sort: "priority"` (0=urgent .. 4=none). */
+  priorityRank?: number;
+  /** Optional priority fallback when callers pass an IssueRecord directly. */
+  priority?: IssuePriority;
 }
 
 /** Issues: the core of every store. Triage and features change an issue
