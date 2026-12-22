@@ -159,6 +159,12 @@ export interface ProjectRecord {
   resolutionMessage: string | null;
   /** Team email addresses alerted when a new report arrives (max 20). */
   teamAlertEmails: string[];
+  /** Whether the opt-in public feature-voting portal and roadmap is enabled. */
+  portalEnabled: boolean;
+  /** Unique URL slug for `/p/:slug/features`; null when unset. */
+  portalSlug: string | null;
+  /** Whether declined features appear on the public roadmap. */
+  portalShowDeclined: boolean;
   createdAt: Date;
   /** Whether the widget is only for visitors with a working review link, when
    *  the store reads it with the project (`reviewLinks.required` otherwise). */
@@ -197,6 +203,9 @@ type NewProject = Omit<
   | "showFixedNotice"
   | "resolutionMessage"
   | "teamAlertEmails"
+  | "portalEnabled"
+  | "portalSlug"
+  | "portalShowDeclined"
   | "installOkOrigin"
   | "installOkAt"
   | "installBlockedOrigin"
@@ -211,6 +220,9 @@ type NewProject = Omit<
   showFixedNotice?: boolean;
   resolutionMessage?: string | null;
   teamAlertEmails?: string[];
+  portalEnabled?: boolean;
+  portalSlug?: string | null;
+  portalShowDeclined?: boolean;
 };
 
 export interface IssueRecord {
@@ -372,9 +384,22 @@ export interface FeatureRecord {
   title: string;
   description: string | null;
   status: FeatureStatus;
+  isPublic: boolean;
   createdAt: Date;
   updatedAt: Date;
 }
+
+export interface FeatureVoteRecord {
+  id: string;
+  featureId: string;
+  projectId: string;
+  voterHash: string;
+  voterEmail: string | null;
+  shippedEmailSentAt: Date | null;
+  createdAt: Date;
+}
+
+export type FeatureVoteAction = "toggle" | "vote" | "unvote";
 
 export interface ConnectionRecord {
   id: string;
@@ -556,7 +581,9 @@ interface ProjectStore {
   create(input: NewProject): Promise<ProjectRecord>;
   get(id: string): Promise<ProjectRecord | null>;
   getByKey(key: ProjectKey): Promise<ProjectRecord | null>;
-  /** `sentryOrg: null` clears it. */
+  getByPortalSlug(slug: string): Promise<ProjectRecord | null>;
+  /** `sentryOrg: null` clears it. Throws `PortalSlugConflictError` when
+   *  `portalSlug` is already used by another project. */
   update(
     id: string,
     patch: {
@@ -576,6 +603,10 @@ interface ProjectStore {
       /** null clears it. */
       resolutionMessage?: string | null;
       teamAlertEmails?: string[];
+      portalEnabled?: boolean;
+      /** null clears it. */
+      portalSlug?: string | null;
+      portalShowDeclined?: boolean;
     },
   ): Promise<ProjectRecord | null>;
   /** Whether `email` (matched case-insensitively) unsubscribed from automated
@@ -799,20 +830,52 @@ interface TriageStore {
 }
 
 /** Features and the feature requests attached to them. */
-interface FeatureStore {
-  /** Newest first, each with how many requests are attached. */
-  listForProject(projectId: string, since?: number): Promise<Array<FeatureRecord & { requestCount: number }>>;
+export interface FeatureStore {
+  /** Newest first, each with how many requests and public votes it has. */
+  listForProject(
+    projectId: string,
+    since?: number,
+  ): Promise<Array<FeatureRecord & { requestCount: number; voteCount: number }>>;
+  /** Public features for a project, newest first, with requestCount (of the
+   *  requests since `since`, as in `listForProject`), voteCount, and whether
+   *  `voterHash` currently has an active vote. */
+  listPublicForProject(
+    projectId: string,
+    voterHash?: string | null,
+    since?: number,
+  ): Promise<Array<FeatureRecord & { requestCount: number; voteCount: number; voted: boolean }>>;
   get(id: string): Promise<FeatureRecord | null>;
-  /** Starts `under_review` unless a status is given. */
+  /** Number of public votes currently recorded for a feature. */
+  countVotes(featureId: string): Promise<number>;
+  hasVoted(featureId: string, voterHash: string): Promise<boolean>;
+  /** Toggle, add, or remove a public vote: one per (feature, voterHash). The
+   *  email is only kept, on a new vote or on one that has none yet; it never
+   *  changes the outcome. Null when the feature is gone. */
+  toggleVote(input: {
+    featureId: string;
+    projectId: string;
+    voterHash: string;
+    voterEmail: string | null;
+    action?: FeatureVoteAction;
+  }): Promise<{ voted: boolean; voteCount: number } | null>;
+  /** The votes on a feature that left an email, oldest first. */
+  listEmailVotes(featureId: string): Promise<FeatureVoteRecord[]>;
+  /** Reserve a shipped notification for a voter's vote rows atomically.
+   *  Fails if any id is missing or already claimed/sent. */
+  claimVoteShippedEmail(ids: string[], at: Date): Promise<boolean>;
+  /** Release only this attempt's marks on a mailer error. */
+  releaseVoteShippedEmail(ids: string[], at: Date): Promise<void>;
+  /** Starts `under_review` and private unless specified. */
   create(input: {
     projectId: string;
     title: string;
     description: string | null;
     status?: FeatureStatus;
+    isPublic?: boolean;
   }): Promise<FeatureRecord>;
   update(
     id: string,
-    patch: { title?: string; description?: string | null; status?: FeatureStatus },
+    patch: { title?: string; description?: string | null; status?: FeatureStatus; isPublic?: boolean },
   ): Promise<FeatureRecord | null>;
   /** Its requests go back to waiting. */
   delete(id: string): Promise<void>;

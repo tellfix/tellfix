@@ -514,6 +514,7 @@ export const featureFields = {
   title: v.string(),
   description: nullable(v.string()),
   status: featureStatus,
+  isPublic: v.optional(v.boolean()),
   createdAt: v.number(),
   updatedAt: v.number(),
 };
