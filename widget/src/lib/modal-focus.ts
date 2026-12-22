@@ -166,6 +166,11 @@ function trapFocus({ root, boundary, focusInside }: TrapFocusOptions): () => voi
     }
 
     if (index === -1) {
+      // A box that scrolls: Chrome lets Tab stop on it, though it isn't a
+      // control. The browser goes on from there, unless that leads out.
+      const beyond = e.shiftKey ? Node.DOCUMENT_POSITION_PRECEDING : Node.DOCUMENT_POSITION_FOLLOWING;
+      if (active && root.contains(active) && tabbables.some((el) => active.compareDocumentPosition(el) & beyond))
+        return;
       e.preventDefault();
       focusElement(e.shiftKey ? last : first);
       return;
@@ -216,6 +221,9 @@ interface UseModalDialogOptions {
   hostEl: HTMLElement;
   open: boolean;
   modal: boolean;
+  /** Whether focus is kept inside while `modal`: not once a report is sent,
+   *  when the panel only says so and the page is the user's again. */
+  trap: boolean;
   stepName: StepName;
   formHidden: boolean;
   confirming?: boolean;
@@ -233,6 +241,7 @@ export function useModalDialog({
   hostEl,
   open,
   modal,
+  trap,
   stepName,
   formHidden,
   confirming = false,
@@ -280,11 +289,11 @@ export function useModalDialog({
   // Registered in useLayoutEffect ahead of focus restoration so cleanup detaches
   // the focusin guard before focus returns to a host element on close.
   useLayoutEffect(() => {
-    if (!modal) return;
+    if (!modal || !trap) return;
     const shadow = hostEl.shadowRoot;
     if (!shadow) return;
     return trapFocus({ root: shadow, boundary: hostEl, focusInside: focusPanel });
-  }, [hostEl, modal, focusPanel]);
+  }, [hostEl, modal, trap, focusPanel]);
 
   // Runs after panel children commit (including Launcher remount and autoFocus).
   useLayoutEffect(() => {
@@ -304,7 +313,10 @@ export function useModalDialog({
     } else if (stepName === "idle" && wasOpenRef.current) {
       const saved = previousFocusRef.current;
       previousFocusRef.current = null;
-      if (trigger === "floating") {
+      const active = deepActiveElement();
+      if (prev.stepName === "done" && active && active !== document.body && !isInsideHost(active, hostEl)) {
+        // The user went back to the page before closing "sent": stay there.
+      } else if (trigger === "floating") {
         const shadow = hostEl.shadowRoot;
         const launcher = shadow ? (getTabbableElements(shadow)[0] ?? null) : null;
         if (!focusElement(launcher)) focusElement(saved);
