@@ -15,44 +15,13 @@ import {
   prefetchProjects,
 } from "./lib/boot-cache";
 import { parseReportsParams } from "./lib/reports-params";
+import { pages } from "./lib/route-preload";
 import type { RouteHandle } from "./lib/page-title";
 import { ALL_PROJECTS } from "./lib/useProject";
 
+export { preloadPages } from "./lib/route-preload";
+
 const title = (t: string): RouteHandle => ({ title: t });
-
-/** Each page is its own chunk, fetched when a route first needs it. Only the
- *  page component is lazy: the loaders below stay on the routes themselves,
- *  so the router starts their requests at the same moment it starts fetching
- *  the page's code, not after. (The function form of `lazy`, not the object
- *  form: the router clears an object's entries once loaded, and those objects
- *  are shared by every router made from these routes.) */
-const pages = {
-  Billing: () => import("./pages/Billing"),
-  BillingReturn: () => import("./pages/BillingReturn"),
-  CliLogin: () => import("./pages/CliLogin"),
-  Connect: () => import("./pages/Connect"),
-  Feature: () => import("./pages/Feature"),
-  Features: () => import("./pages/Features"),
-  Home: () => import("./pages/Home"),
-  Install: () => import("./pages/Install"),
-  Invite: () => import("./pages/Invite"),
-  LegacyIssue: () => import("./pages/LegacyIssue"),
-  Login: () => import("./pages/Login"),
-  PublicPortal: () => import("./pages/PublicPortal"),
-  Report: () => import("./pages/Report"),
-  Reports: () => import("./pages/Reports"),
-  Settings: () => import("./pages/Settings"),
-  SharedReport: () => import("./pages/SharedReport"),
-  Team: () => import("./pages/Team"),
-  Tokens: () => import("./pages/Tokens"),
-};
-
-/** Fetches every page's code ahead of need, so moving between pages later
- *  doesn't wait on the network. A failure here is left for the route that
- *  needs the page to report. */
-export async function preloadPages(): Promise<void> {
-  await Promise.all(Object.values(pages).map((load) => load().catch(() => {})));
-}
 
 /** Only re-run a boot prefetch loader when the pathname changes so same-path
  *  state replacements (like Reports noting the opened row before Link clicks)
