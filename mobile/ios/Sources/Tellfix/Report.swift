@@ -36,6 +36,8 @@ extension String {
     return String(decoding: units, as: UTF16.self)
   }
   var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
+  /// The server refuses a blank or overlong app version or build.
+  var version: String { trimmed.isEmpty ? "0" : trimmed.clipped(50) }
 }
 
 public struct Region: Codable, Sendable {
@@ -80,7 +82,7 @@ public struct Report: Sendable {
   public var text: String
   public var region: Region?
   public var metadata: Metadata
-  public var screenshot, audio: Data?
+  public var screenshot, audio, events, crash, video: Data?
   public var fields: [ReportField] {
     get { metadata.fields }
     set { metadata.fields = newValue }
@@ -96,10 +98,17 @@ public struct Report: Sendable {
   }
 
   func encoded(projectKey: String) throws -> Data {
-    guard kind == .bug ? screenshot != nil : (!text.trimmed.isEmpty || audio != nil) else {
-      throw UploadError("Include a screenshot for a bug, or text or a voice note for a feature.")
+    guard
+      kind == .bug
+        ? (screenshot != nil || crash != nil || video != nil)
+        : (!text.trimmed.isEmpty || audio != nil)
+    else {
+      throw UploadError(
+        "Include a screenshot, replay or crash for a bug, or text or a voice note for a feature.")
     }
-    guard (screenshot?.count ?? 0) <= 5 * 1024 * 1024, (audio?.count ?? 0) <= 10 * 1024 * 1024
+    guard (events?.count ?? 0) <= 1024 * 1024, (crash?.count ?? 0) <= 1024 * 1024,
+      (video?.count ?? 0) <= 50 * 1024 * 1024,
+      (screenshot?.count ?? 0) <= 5 * 1024 * 1024, (audio?.count ?? 0) <= 10 * 1024 * 1024
     else {
       throw UploadError("The attachment is too large.")
     }
