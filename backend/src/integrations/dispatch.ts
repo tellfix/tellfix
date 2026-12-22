@@ -2,6 +2,7 @@ import {
   AsanaApiError,
   type DeliveryResult,
   GitlabApiError,
+  JiraApiError,
   LinearApiError,
   BasecampApiError,
   TeamworkApiError,
@@ -203,10 +204,10 @@ export function sendTicket(
   project: ReporterEmails | null,
 ): Promise<DeliveryResult> {
   return sendThrough(deps, dest, conn, async () => {
-    // Linear's and Jira's tokens are refreshed on the way, and the new pair kept here.
     const store = deps.store.integrations;
-    if (!store) return { ok: false, error: "Integrations are not available on this deployment" };
-    return (await deps.integrations.destinationFor(dest, conn, store, project)).deliver(ticket);
+    if (!store) throw new Error("Integrations are not available on this deployment");
+    const { destination, credentials } = await deps.integrations.destinationFor(dest, conn, store, project);
+    return { credentials, send: () => destination.deliver(ticket) };
   });
 }
 
@@ -219,16 +220,17 @@ export function sendWebhookMessage(
   messageId: string,
   message: WebhookMessage,
 ): Promise<DeliveryResult> {
-  return sendThrough(deps, dest, conn, async () =>
-    (await deps.integrations.webhookFor(dest, conn)).send(messageId, message),
-  );
+  return sendThrough(deps, dest, conn, async () => {
+    const webhook = await deps.integrations.webhookFor(dest, conn);
+    return { credentials: conn.credentials, send: () => webhook.send(messageId, message) };
+  });
 }
 
 async function sendThrough(
   deps: Deps,
   dest: DestinationRecord,
   conn: ConnectionRecord,
-  send: () => Promise<DeliveryResult>,
+  prepare: () => Promise<{ credentials: ConnectionRecord["credentials"]; send: () => Promise<DeliveryResult> }>,
 ): Promise<DeliveryResult> {
   const name = PROVIDER_NAME[dest.provider];
   const gone = GONE[dest.provider];
@@ -236,19 +238,25 @@ async function sendThrough(
   const stopStatuses = gone?.statuses ?? [401];
   if (conn.status === "needs_reauth") return { ok: false, status: stopStatuses[0], error: reconnect };
 
+  // A refused refresh rejects the original credentials. After preparation,
+  // a rejection applies to the token actually sent.
+  let credentials = conn.credentials;
   let result: DeliveryResult;
   try {
-    result = await send();
+    const prepared = await prepare();
+    credentials = prepared.credentials;
+    result = await prepared.send();
   } catch (err) {
     if (err instanceof UnreadableCredentialsError) {
       reportUnreadableToken(conn, err);
       return { ok: false, error: unreadableToken(conn.provider) };
     }
-    // A refresh token Linear, GitLab, Trello, Asana, Notion, Monday.com, Basecamp or Wrike won't take is a rejected token like any other,
-    // and so is a Teamwork site this server won't send a token to.
+    // A refused refresh token or a Teamwork site this server won't send
+    // a token to counts as a rejected token too.
     const status =
       err instanceof LinearApiError ||
       err instanceof GitlabApiError ||
+      err instanceof JiraApiError ||
       err instanceof TrelloApiError ||
       err instanceof AsanaApiError ||
       err instanceof NotionApiError ||
@@ -268,7 +276,7 @@ async function sendThrough(
     return result;
   }
   try {
-    await deps.store.integrations?.setConnectionStatus(conn.id, "needs_reauth", { credentials: conn.credentials });
+    await deps.store.integrations?.setConnectionStatus(conn.id, "needs_reauth", { credentials });
   } catch (err) {
     console.error(`[integrations] could not mark connection ${conn.id} as needing a new token:`, err);
   }

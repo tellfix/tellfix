@@ -23,6 +23,7 @@ import {
 } from "../store/credentials.ts";
 import type { ConnectionRecord, DestinationRecord, IntegrationStore, Store } from "../store/types.ts";
 import { newWebhookKey, staleWebhookKey } from "./asana.ts";
+import type { ReviewableSettings } from "./review.ts";
 import { unreadableDestination, type PreparedDestination } from "./tokens.ts";
 import { webhookKeyHash, webhookKeyMatches } from "./wrike.ts";
 
@@ -51,7 +52,7 @@ export { newWebhookKey, staleWebhookKey, webhookKeyHash, webhookKeyMatches };
 // from Teamwork, by the id it was filed with, before a report changes.
 
 /** A Teamwork Developer Portal app of your own. */
-export interface TeamworkSettings {
+export interface TeamworkSettings extends ReviewableSettings {
   clientId: string;
   clientSecret: string;
   /** Seals stored tokens and makes webhook tokens: INTEGRATIONS_ENCRYPTION_KEY. */
