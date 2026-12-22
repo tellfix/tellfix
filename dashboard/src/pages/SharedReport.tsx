@@ -1,98 +1,26 @@
 import { useEffect, useMemo, useState } from "react";
 import { useParams } from "react-router";
-import { ExternalLink, Lightbulb, MessageSquare, ZoomIn } from "lucide-react";
+import { MessageSquare } from "lucide-react";
 import type { SharedComment, SharedIssue } from "@tellfix/shared";
-import { SessionReplay } from "@tellfix/replay";
-
-import { CopyButton } from "../components/CopyButton";
 import { Eyebrow } from "../components/Eyebrow";
-import { AppSteps, CrashBlock, VideoWithTaps } from "../components/IssueAppEvents";
 import { ReporterCard } from "../components/IssueReporter";
 import { IssueSentry } from "../components/IssueSentry";
 import { IssueTrail } from "../components/IssueTrail";
 import { Lightbox } from "../components/Lightbox";
+import { ReportEnvironment, ReportHeaderMeta, ReportMediaColumn, ReportTranscript } from "../components/ReportContent";
 import { Button } from "../components/ui/button";
+import { LoadError } from "../components/ui/load-error";
 import { Loading } from "../components/ui/loading";
-import { api } from "../lib/api";
-import {
-  environmentMeta,
-  importanceLabel,
-  importSourceName,
-  isAppReport,
-  issueTitle,
-  openableUrl,
-  pageLabel,
-} from "../lib/issue";
+import { api, ApiError } from "../lib/api";
+import { getReportNoteDisplay, issueTitle } from "../lib/issue";
 import { useAppEvents } from "../lib/use-app-events";
 import { usePageTitle } from "../lib/page-title";
-import { timeAgo } from "../lib/utils";
+import { cn, timeAgo } from "../lib/utils";
 
-function Figure({ label, aside, children }: { label: string; aside?: string; children: React.ReactNode }) {
-  return (
-    <figure>
-      <div className="flex items-baseline justify-between px-1 pb-2">
-        <Eyebrow as="h2">{label}</Eyebrow>
-        {aside && <span className="text-xs text-muted">{aside}</span>}
-      </div>
-      {children}
-    </figure>
-  );
-}
-
-function Shot({
-  label,
-  url,
-  width,
-  height,
-  onZoom,
-}: {
-  label: string;
-  url: string;
-  width?: number;
-  height?: number;
-  onZoom: (u: string) => void;
-}) {
-  const hasSize =
-    typeof width === "number" &&
-    typeof height === "number" &&
-    Number.isFinite(width) &&
-    Number.isFinite(height) &&
-    width > 0 &&
-    height > 0;
-  return (
-    <button
-      type="button"
-      onClick={() => onZoom(url)}
-      aria-label={`Enlarge ${label.toLowerCase()}`}
-      className="group relative block w-full overflow-hidden rounded-xl bg-elevated"
-      style={hasSize ? { aspectRatio: `${width} / ${height}` } : undefined}
-    >
-      <img
-        src={url}
-        alt={label}
-        width={hasSize ? width : undefined}
-        height={hasSize ? height : undefined}
-        className={
-          hasSize
-            ? "block h-full w-full cursor-zoom-in object-contain group-hover:opacity-95"
-            : "w-full cursor-zoom-in group-hover:opacity-95"
-        }
-      />
-      <span className="pointer-events-none absolute right-3 top-3 flex items-center gap-1 rounded-md bg-elevated px-2 py-1 text-xs text-emphasis opacity-0 group-hover:opacity-100">
-        <ZoomIn className="h-3.5 w-3.5" /> Enlarge
-      </span>
-    </button>
-  );
-}
-
-function Meta({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="px-1 py-2 text-xs">
-      <dt className="text-muted">{label}</dt>
-      <dd className="mt-0.5 break-all text-emphasis">{value}</dd>
-    </div>
-  );
-}
+type LoadResult =
+  | { token: string; attempt: number; status: "ready"; issue: SharedIssue }
+  | { token: string; attempt: number; status: "unavailable" }
+  | { token: string; attempt: number; status: "error"; message: string };
 
 function GuestBrand({ projectName }: { projectName?: string }) {
   return (
@@ -160,7 +88,7 @@ function GuestCommentsSection({ token }: { token: string }) {
     return roots.map((root) => ({ root, replies: repliesByParent.get(root.id) ?? [] }));
   }, [comments]);
 
-  async function handleSubmit(e: React.FormEvent) {
+  async function handleSubmit(e: React.SubmitEvent) {
     e.preventDefault();
     const trimmedName = guestName.trim();
     const trimmedBody = body.trim();
@@ -321,12 +249,14 @@ function GuestCommentsSection({ token }: { token: string }) {
  */
 export function SharedReport() {
   const { token } = useParams<{ token: string }>();
-  const [result, setResult] = useState<{ token: string; issue: SharedIssue | null; unavailable: boolean } | null>(null);
+  const [result, setResult] = useState<LoadResult | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [zoomUrl, setZoomUrl] = useState<string | null>(null);
 
-  const current = token && result?.token === token ? result : null;
-  const issue = current?.issue ?? null;
-  const unavailable = !token || (current?.unavailable ?? false);
+  const current = token && result?.token === token && result.attempt === attempt ? result : null;
+  const issue = current?.status === "ready" ? current.issue : null;
+  const unavailable = !token || current?.status === "unavailable";
+  const loadError = current?.status === "error" ? current.message : null;
 
   usePageTitle(issue ? issueTitle(issue) : unavailable ? "Report unavailable" : null);
 
@@ -338,15 +268,32 @@ export function SharedReport() {
     api
       .getSharedIssue(token)
       .then((loaded) => {
-        if (!cancelled) setResult({ token, issue: loaded, unavailable: false });
+        // Something between here and Tellfix can answer 200 with no report in it.
+        if (!loaded?.metadata) throw new Error("No report in the answer");
+        if (!cancelled) setResult({ token, attempt, status: "ready", issue: loaded });
       })
-      .catch(() => {
-        if (!cancelled) setResult({ token, issue: null, unavailable: true });
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        if (err instanceof ApiError && (err.status === 404 || err.status === 410)) {
+          setResult({ token, attempt, status: "unavailable" });
+          return;
+        }
+        const message =
+          err instanceof ApiError && err.status === 429
+            ? "Too many requests. Wait a moment and try again."
+            : "Couldn't load this shared report. Check your connection and try again.";
+        setResult({ token, attempt, status: "error", message });
       });
     return () => {
       cancelled = true;
     };
-  }, [token]);
+  }, [token, attempt]);
+
+  /** The button goes away with the error: focus moves to the page, not nowhere. */
+  const retry = () => {
+    document.querySelector<HTMLElement>("#main-content")?.focus();
+    setAttempt((n) => n + 1);
+  };
 
   if (unavailable) {
     return (
@@ -358,6 +305,18 @@ export function SharedReport() {
           <p className="mt-2 text-sm text-default">
             This share link is invalid, expired, or has been revoked by the team.
           </p>
+        </div>
+      </main>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <main id="main-content" tabIndex={-1} className="min-h-screen bg-background px-4 py-12 sm:px-6 focus-ring-none">
+        <GuestHead />
+        <div className="mx-auto max-w-lg rounded-xl bg-elevated p-6">
+          <GuestBrand />
+          <LoadError variant="section" message={loadError} onRetry={retry} />
         </div>
       </main>
     );
@@ -376,29 +335,7 @@ export function SharedReport() {
   }
 
   const m = issue.metadata;
-  const transcript = issue.audio?.transcriptStatus
-    ? { label: "Voice transcript", text: issue.audio.transcript, status: issue.audio.transcriptStatus }
-    : issue.video?.transcriptStatus
-      ? { label: "Recording transcript", text: issue.video.transcript, status: issue.video.transcriptStatus }
-      : null;
-
-  // Link the page or screen only when its URL is a valid http(s) address:
-  // deep links, custom schemes, relative paths, and unparseable values stay plain text.
-  const pageHref = openableUrl(m);
-  const pageText = isAppReport(m) ? m.title.trim() || m.url : pageLabel(m.url);
-  const pageLink = pageHref ? (
-    <a
-      href={pageHref}
-      target="_blank"
-      rel="noreferrer"
-      className="flex min-w-0 max-w-full items-center gap-1 text-emphasis underline underline-offset-4"
-    >
-      <span className="truncate">{pageText}</span>
-      <ExternalLink className="h-3 w-3 shrink-0" />
-    </a>
-  ) : (
-    pageText && <span className="min-w-0 max-w-full truncate text-emphasis">{pageText}</span>
-  );
+  const { noteIsTitle } = getReportNoteDisplay(issue.text);
 
   return (
     <main id="main-content" tabIndex={-1} className="min-h-screen bg-background focus-ring-none">
@@ -406,129 +343,30 @@ export function SharedReport() {
       <article className="mx-auto w-full max-w-6xl">
         <header className="px-4 pt-6 sm:px-6">
           <GuestBrand projectName={issue.projectName} />
-          <h1 className="line-clamp-2 text-lg font-bold tracking-tight text-emphasis wrap-anywhere">
+          <h1
+            className={cn(
+              "text-lg font-bold tracking-tight text-emphasis wrap-anywhere",
+              !noteIsTitle && "line-clamp-2",
+            )}
+          >
             {issueTitle(issue)}
           </h1>
-          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
-            {issue.kind === "feature" && (
-              <span className="flex items-center gap-1 text-emphasis">
-                <Lightbulb className="h-3.5 w-3.5" aria-hidden />
-                Feature request
-                {issue.importance && ` · ${importanceLabel(issue.importance)}`}
-              </span>
-            )}
-            <span>{new Date(issue.createdAt).toLocaleString()}</span>
-            {pageLink}
-          </div>
+          <ReportHeaderMeta issue={issue} />
         </header>
 
         <div className="mt-6 grid gap-8 p-4 pt-6 sm:p-6 lg:grid-cols-[minmax(0,1.75fr)_minmax(260px,1fr)]">
-          <div className="min-w-0 space-y-6">
-            {issue.session?.url && (
-              <Figure label="Session replay" aside={issue.audio ? "with voice" : undefined}>
-                <SessionReplay
-                  url={issue.session.url}
-                  audioUrl={issue.audio?.url}
-                  vw={m.viewport.width}
-                  vh={m.viewport.height}
-                  credentials="omit"
-                />
-              </Figure>
-            )}
-            {issue.crash && <CrashBlock crash={issue.crash} />}
-            {issue.video?.url && (
-              <Figure label="Screen recording" aside={appEvents?.state === "ready" ? "taps marked" : undefined}>
-                {appEvents?.state === "ready" ? (
-                  <VideoWithTaps url={issue.video.url} events={appEvents.events} viewport={m.viewport} />
-                ) : (
-                  <video controls src={issue.video.url} className="w-full rounded-xl" />
-                )}
-              </Figure>
-            )}
-            {issue.crop?.url && (
-              <Figure
-                label="Highlighted region"
-                aside={
-                  issue.region
-                    ? `${issue.region.width}×${issue.region.height} · (${issue.region.x}, ${issue.region.y})`
-                    : undefined
-                }
-              >
-                <Shot
-                  label="Highlighted region"
-                  url={issue.crop.url}
-                  width={issue.region?.width}
-                  height={issue.region?.height}
-                  onZoom={setZoomUrl}
-                />
-              </Figure>
-            )}
-            {issue.screenshot?.url && (
-              <Figure label={issue.session ? "Last frame" : "Full screenshot"}>
-                <Shot
-                  label={issue.session ? "Last frame" : "Full screenshot"}
-                  url={issue.screenshot.url}
-                  width={m.viewport.width}
-                  height={m.viewport.height}
-                  onZoom={setZoomUrl}
-                />
-              </Figure>
-            )}
-            {issue.text && issue.text.trim().length > 140 && (
-              <Figure label="Note">
-                <p className="rounded-xl bg-elevated p-4 text-sm leading-relaxed text-default wrap-anywhere">
-                  {issue.text}
-                </p>
-              </Figure>
-            )}
-            {appEvents && <AppSteps loaded={appEvents} crash={issue.crash} />}
-            {issue.audio && !issue.session && (
-              <Figure label="Voice note">
-                <audio controls src={issue.audio.url} className="w-full">
-                  <track kind="captions" />
-                </audio>
-              </Figure>
-            )}
+          <ReportMediaColumn issue={issue} appEvents={appEvents} onZoom={setZoomUrl} replayCredentials="omit">
             {issue.allowGuestComments && token && <GuestCommentsSection token={token} />}
-          </div>
+          </ReportMediaColumn>
 
           <aside className="min-w-0">
             <ReporterCard identity={m.identity} fields={m.fields} reviewLink={m.reviewLink} />
 
-            {transcript && (
-              <div className="mb-6">
-                <div className="flex items-center justify-between px-1 pb-2">
-                  <Eyebrow as="h2">{transcript.label}</Eyebrow>
-                  {transcript.text && <CopyButton text={transcript.text} />}
-                </div>
-                {transcript.text ? (
-                  <p className="max-h-80 overflow-y-auto overscroll-contain whitespace-pre-wrap wrap-anywhere rounded-xl bg-elevated p-4 text-sm leading-relaxed text-default">
-                    {transcript.text}
-                  </p>
-                ) : (
-                  <p className="px-1 text-xs text-muted">
-                    {transcript.status === "pending" ? "Transcribing…" : "Transcription failed."}
-                  </p>
-                )}
-              </div>
-            )}
+            <ReportTranscript issue={issue} />
 
             <IssueSentry issue={issue} />
 
-            <Eyebrow as="h2" className="block px-1 pb-1">
-              Environment
-            </Eyebrow>
-            <dl>
-              {issue.imported && (
-                <Meta
-                  label="Imported from"
-                  value={`${importSourceName(issue.imported.source)} · ${issue.imported.originalId}`}
-                />
-              )}
-              {environmentMeta(m).map((row) => (
-                <Meta key={row.label} label={row.label} value={row.value} />
-              ))}
-            </dl>
+            <ReportEnvironment issue={issue} wrap />
 
             <IssueTrail metadata={m} />
           </aside>

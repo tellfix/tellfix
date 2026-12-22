@@ -7,6 +7,8 @@
     let capture: Capture?
     let metadata: Metadata
     let initial: IssueKind?
+    let events, crash, video: Data?
+    let replayFailed: Bool
 
     private enum Step {
       case chooser, markup, compose
@@ -53,8 +55,20 @@
       case .chooser:
         ScrollView {
           VStack(spacing: 12) {
-            choice("Screenshot", "Mark up the screen, then talk it through", "camera") {
-              choose(.bug)
+            if replayFailed { Text("Replay unavailable. No recording was attached.") }
+            if client.consent.enabled, case .rolling(let seconds) = client.options.replay {
+              choice(
+                "Start masked replay",
+                "Keep the last \(min(60, max(30, seconds))) seconds on this device. Tap Stop replay to review the report. No microphone.",
+                "record.circle"
+              ) {
+                client.record(in: scene)
+              }
+            }
+            if capture != nil {
+              choice("Screenshot", "Mark up the screen, then talk it through", "camera") {
+                choose(.bug)
+              }
             }
             choice("Suggest a feature", "Tell us what you wish it did", "lightbulb") {
               choose(.feature)
@@ -92,14 +106,17 @@
 
     private func choose(_ kind: IssueKind) {
       self.kind = kind
-      step = kind == .bug ? .markup : .compose
+      step = kind == .bug && capture != nil ? .markup : .compose
     }
 
     @ViewBuilder private var composer: some View {
       ScrollView {
         VStack(alignment: .leading, spacing: 16) {
+          if events != nil { Text("Includes recent app steps.") }
+          if crash != nil { Text("Includes system crash or hang details.") }
+          if video != nil { Text("Masked replay attached. Close to discard.") }
           if kind == .bug {
-            Button("Edit screenshot") { step = .markup }.disabled(voice.busy)
+            if capture != nil { Button("Edit screenshot") { step = .markup }.disabled(voice.busy) }
           } else {
             Picker("Importance", selection: $importance) {
               Text("Nice to have").tag(Importance.nice)
@@ -155,7 +172,7 @@
         do {
           var report = Report(
             kind: kind, importance: kind == .feature ? importance : nil, text: text,
-            metadata: metadata, audio: voice.audio)
+            metadata: metadata, audio: voice.audio, events: events, crash: crash, video: video)
           if kind == .bug, let capture {
             let (png, scale) = try capture.bake(marks)
             report.screenshot = png

@@ -37,7 +37,15 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
       type: .system, primaryAction: UIAction(title: "Send feedback") { _ in Tellfix.open() })
     let bug = UIButton(
       type: .system, primaryAction: UIAction(title: "Report a bug") { _ in Tellfix.open(.bug) })
-    let stack = UIStackView(arrangedSubviews: [secret, feedback, bug])
+    let title = UILabel()
+    title.text = "Checkout"
+    let navigate = UIButton(
+      type: .system,
+      primaryAction: UIAction(title: "Switch screen") { _ in
+        title.text = title.text == "Cart" ? "Checkout" : "Cart"
+        Tellfix.setScreen(title.text)
+      })
+    let stack = UIStackView(arrangedSubviews: [title, navigate, secret, feedback, bug])
     if ProcessInfo.processInfo.environment["TRIGGER"] == "shake" {
       stack.addArrangedSubview(
         UIButton(type: .system, primaryAction: UIAction(title: "Test shake") { _ in testShake() }))
