@@ -295,6 +295,8 @@ export interface IssueSummaryRecord {
   importance: Importance | null;
   featureId: string | null;
   text: string | null;
+  /** Short single-line title from the audio or video transcript when `text` is absent. */
+  transcriptTitle: string | null;
   screenshotKey: string | null;
   cropKey: string | null;
   videoKey: string | null;
@@ -647,8 +649,8 @@ export interface IssueFilter {
   q?: string;
   /** Only the issues merged into this one. */
   duplicateOf?: string;
-  /** Only the requests attached to this feature. */
-  featureId?: string;
+  /** Only the requests attached to this feature, or null for unattached requests. */
+  featureId?: string | null;
   /** Only issues assigned to this user id, or null for unassigned. */
   assigneeId?: string | null;
   /** Only issues carrying this normalized project tag id. */
@@ -1426,6 +1428,8 @@ interface CollaborationStore {
   tagsForIssues(issueIds: readonly string[]): Promise<Map<string, ProjectTagRecord[]>>;
   /** Atomically replaces an issue's tags and logs a `tags` activity event if changed. */
   setIssueTags(issueId: string, tagIds: readonly string[], actorId: string | null): Promise<ProjectTagRecord[]>;
+  /** Atomically replaces tags across multiple issues and logs `tags` events for each issue that changed. */
+  bulkSetIssueTags(issueIds: readonly string[], tagIds: readonly string[], actorId: string | null): Promise<void>;
   /** Atomically adds/removes tags across issues and logs `tags` events for each issue that changed. */
   bulkUpdateIssueTags(
     issueIds: readonly string[],

@@ -1,4 +1,5 @@
 import { issueFilter, noStatusCounts } from "../lib/issue-search.ts";
+import { transcriptTitleFrom } from "../lib/serialize.ts";
 import { PortalSlugConflictError } from "./portal-slug.ts";
 import { TagConflictError } from "./tag-conflict.ts";
 import type {
@@ -251,6 +252,7 @@ export function createMemoryStore(): Store {
               importance: i.importance,
               featureId: i.featureId,
               text: i.text,
+              transcriptTitle: transcriptTitleFrom(i.text, i.audioTranscript, i.videoTranscript),
               screenshotKey: i.screenshotKey,
               cropKey: i.cropKey,
               videoKey: i.videoKey,
@@ -551,6 +553,19 @@ export function createMemoryStore(): Store {
           .filter((t): t is ProjectTagRecord => t !== undefined)
           .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
           .map(copyTag);
+      },
+      async bulkSetIssueTags(issueIds, tagIds) {
+        const uniqueIssues = [...new Set(issueIds)];
+        if (uniqueIssues.length === 0) return;
+        const uniqueTags = [...new Set(tagIds)].filter((tagId) => projectTags.some((t) => t.id === tagId));
+        const issueSet = new Set(uniqueIssues);
+        remove(issueTagLinks, (l) => issueSet.has(l.issueId));
+        const now = new Date();
+        for (const issueId of uniqueIssues) {
+          for (const tagId of uniqueTags) {
+            issueTagLinks.push({ issueId, tagId, createdAt: now });
+          }
+        }
       },
       async bulkUpdateIssueTags(issueIds, { addTagIds = [], removeTagIds = [] }) {
         const toRemove = new Set(removeTagIds);
