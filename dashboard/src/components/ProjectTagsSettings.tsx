@@ -7,6 +7,7 @@ import { useConfirm } from "./confirm-context";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { LoadError } from "./ui/load-error";
+import { StatusBanner } from "./ui/status-banner";
 
 /** Project-level governed tags catalog editor for Settings. Only team owners
  *  and admins may change it (the backend refuses anyone else); members see
@@ -129,11 +130,7 @@ export function ProjectTagsSettings({ projectId, canManage }: { projectId: strin
         </form>
       )}
 
-      {error && (
-        <p role="alert" className="text-xs text-error">
-          {error}
-        </p>
-      )}
+      {error && <StatusBanner className="text-xs">{error}</StatusBanner>}
 
       {tags === null ? (
         loadError ? (

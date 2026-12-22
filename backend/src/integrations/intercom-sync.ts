@@ -8,11 +8,17 @@ import {
 import type { IntercomDestinationConfig, IssueStatus } from "@tellfix/shared";
 
 import type { Deps } from "../deps.ts";
-import { UnreadableCredentialsError } from "../store/credentials.ts";
-import type { ConnectionRecord } from "../store/types.ts";
 import { apiUrlOf, appUrlOf } from "./intercom.ts";
-import { isDone, pullStatus, type SentItem, type StatusSync, type SyncTarget } from "./status-sync.ts";
-import { openToken, reportUnreadableToken } from "./tokens.ts";
+import {
+  handleReadFailure,
+  isDone,
+  openSyncCredentials,
+  pullStatus,
+  type SentItem,
+  type StatusSync,
+  type SyncTarget,
+} from "./status-sync.ts";
+import { markConnectionRejected, openToken } from "./tokens.ts";
 import type { IssueStatusMove } from "./webhook-events.ts";
 
 // Two-way status sync with Intercom, on the rules in status-sync.ts. A
@@ -35,28 +41,12 @@ async function opened(deps: Deps, target: SyncTarget, { externalUrl }: SentItem)
   if (!settings || destination.provider !== "intercom" || connection.status === "needs_reauth") return null;
   const parsed = externalUrl === null ? null : parseIntercomConversationUrl(externalUrl);
   if (!parsed || parsed.workspaceId !== connection.externalId) return null;
-  let token: string;
-  try {
-    token = await openToken(settings.encryptionKey, connection);
-  } catch (err) {
-    if (!(err instanceof UnreadableCredentialsError)) throw err;
-    reportUnreadableToken(connection, err);
-    return null;
-  }
+  const token = await openSyncCredentials(deps, connection, () => openToken(settings.encryptionKey, connection));
+  if (token === null) return null;
   return {
     ref: { conversationId: parsed.conversationId, token, apiUrl: apiUrlOf(settings) },
     config: destination.config,
   };
-}
-
-/** A 401: the app was uninstalled. Marks the connection, unless it has been
- *  given a new token since. */
-async function rejected(deps: Deps, conn: ConnectionRecord): Promise<void> {
-  try {
-    await deps.store.integrations?.setConnectionStatus(conn.id, "needs_reauth", { credentials: conn.credentials });
-  } catch (err) {
-    console.error(`[integrations] could not mark connection ${conn.id} as needing a new token:`, err);
-  }
 }
 
 export const intercomSync: StatusSync = {
@@ -68,13 +58,13 @@ export const intercomSync: StatusSync = {
     return async (status: IssueStatus) => {
       const now = await getIntercomConversation(o.ref);
       if (!now.ok) {
-        if (now.status === 401) await rejected(deps, target.connection);
+        if (now.status === 401) await markConnectionRejected(deps.store.integrations, target.connection);
         return { ok: false, error: now.error };
       }
       const done = isDone(status);
       if ((now.conversation.state === "closed") === done) return { ok: true };
       const moved = await setIntercomConversationOpen(o.ref, { open: !done, adminId: o.config.admin.id });
-      if (!moved.ok && moved.status === 401) await rejected(deps, target.connection);
+      if (!moved.ok && moved.status === 401) await markConnectionRejected(deps.store.integrations, target.connection);
       return moved.ok ? { ok: true } : { ok: false, error: moved.error };
     };
   },
@@ -84,12 +74,10 @@ export const intercomSync: StatusSync = {
     const now = await getIntercomConversation(o.ref);
     if (now.ok) return { done: now.conversation.state === "closed" };
     // Sending the event again won't bring back a token or a deleted conversation.
-    if (now.status === 401) {
-      await rejected(deps, target.connection);
-      return null;
-    }
-    if (now.status === 404) return null;
-    throw new Error(`could not read conversation ${o.ref.conversationId}: ${now.error}`);
+    return handleReadFailure(deps, target.connection, now, {
+      permanent: "404",
+      toError: () => new Error(`could not read conversation ${o.ref.conversationId}: ${now.error}`),
+    });
   },
 };
 

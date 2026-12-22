@@ -1,8 +1,9 @@
 import type { IntegrationProvider, IssueStatus, IssueTriagePatch, StatusSyncProvider } from "@tellfix/shared";
 
 import type { Deps } from "../deps.ts";
+import { UnreadableCredentialsError, type SealedCredentials } from "../store/credentials.ts";
 import type { ConnectionRecord, DeliveryRecord, DestinationRecord, IntegrationStore } from "../store/types.ts";
-import { PROVIDER_NAME } from "./tokens.ts";
+import { markConnectionRejected, PROVIDER_NAME, reportUnreadableToken } from "./tokens.ts";
 import type { IssueStatusMove } from "./webhook-events.ts";
 
 // Two-way status sync with a tracker, the same rules for every tool. A
@@ -80,6 +81,93 @@ export interface StatusSync {
 
 /** How many times one push sends, chasing changes made while it sends. */
 const MAX_PUSHES = 3;
+
+/**
+ * Runs `open` to decrypt (and, for OAuth, refresh) a connection's credentials
+ * for sync. Logs and returns `null` on `UnreadableCredentialsError`; when
+ * `isRejected` matches, logs the error, marks the connection `needs_reauth`,
+ * and returns `null`. Transient errors are rethrown.
+ */
+export async function openSyncCredentials<T>(
+  deps: Deps,
+  conn: ConnectionRecord,
+  open: () => Promise<T | null>,
+  isRejected?: (err: unknown) => boolean,
+): Promise<T | null> {
+  try {
+    return await open();
+  } catch (err) {
+    if (err instanceof UnreadableCredentialsError) {
+      reportUnreadableToken(conn, err);
+      return null;
+    }
+    if (isRejected?.(err)) {
+      console.error(`[integrations] ${err instanceof Error ? err.message : String(err)}`);
+      await markConnectionRejected(deps.store.integrations, conn);
+      return null;
+    }
+    throw err;
+  }
+}
+
+/**
+ * Runs an OAuth sync module's `open` inside `setter()`, catching transient
+ * token-fetch errors so one failing destination doesn't abort the others.
+ */
+export async function openForSetter<T>(
+  provider: IntegrationProvider,
+  item: SentItem,
+  open: () => Promise<T | null>,
+): Promise<T | null> {
+  try {
+    return await open();
+  } catch (err) {
+    const name = PROVIDER_NAME[provider];
+    console.error(
+      `[integrations] could not get ${/^[aeiou]/i.test(name) ? "an" : "a"} ${name} token to sync ${item.externalUrl}:`,
+      err instanceof Error ? err.message : err,
+    );
+    return null;
+  }
+}
+
+/** Which HTTP statuses a sync `read()` treats as permanent (retrying won't help). */
+export type PermanentReadStatus = "404" | "403-404" | "4xx";
+
+function isPermanentReadStatus(status: number | undefined, mode: PermanentReadStatus): boolean {
+  if (status === undefined) return false;
+  if (mode === "404") return status === 404;
+  if (mode === "403-404") return status === 404 || status === 403;
+  return status >= 400 && status < 500 && status !== 429;
+}
+
+/**
+ * Handles a failed sync `read()` response: marks `needs_reauth` and returns
+ * `null` on 401, returns `null` on provider-defined permanent 4xx errors
+ * (optionally logging via `onPermanent`), and throws `toError()` on transient
+ * failures.
+ */
+export async function handleReadFailure(
+  deps: Deps,
+  conn: ConnectionRecord,
+  failure: { status?: number; error: string },
+  opts: {
+    credentials?: SealedCredentials | null;
+    permanent: PermanentReadStatus;
+    onPermanent?: () => void;
+    toError: () => Error;
+  },
+): Promise<null> {
+  if (failure.status === 401) {
+    await markConnectionRejected(deps.store.integrations, conn, opts.credentials);
+    return null;
+  }
+  if (isPermanentReadStatus(failure.status, opts.permanent)) {
+    opts.onPermanent?.();
+    return null;
+  }
+  throw opts.toError();
+}
 
 /** The destination a delivery went through, while it is the tool's and still syncs. */
 export function syncing(

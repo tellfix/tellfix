@@ -11,10 +11,18 @@ import {
 import type { IssueStatus } from "@tellfix/shared";
 
 import type { Deps } from "../deps.ts";
-import { UnreadableCredentialsError, type SealedCredentials } from "../store/credentials.ts";
-import type { ConnectionRecord } from "../store/types.ts";
-import { isDone, pullStatus, type SentItem, type StatusSync, type SyncTarget } from "./status-sync.ts";
-import { reportUnreadableToken } from "./tokens.ts";
+import type { SealedCredentials } from "../store/credentials.ts";
+import {
+  handleReadFailure,
+  isDone,
+  openForSetter,
+  openSyncCredentials,
+  pullStatus,
+  type SentItem,
+  type StatusSync,
+  type SyncTarget,
+} from "./status-sync.ts";
+import { markConnectionRejected } from "./tokens.ts";
 import type { IssueStatusMove } from "./webhook-events.ts";
 import { isWrikeId, wrikeGrant } from "./wrike.ts";
 
@@ -50,64 +58,40 @@ async function opened(deps: Deps, target: SyncTarget, { externalId, externalUrl 
   // By the task's id, whatever address its permalink was made with.
   const taskId = externalId && isWrikeId(externalId) ? externalId : null;
   if (!taskId && externalUrl === null) return null;
-  try {
-    const grant = await wrikeGrant(settings, integrations, deps.options.publicUrl, connection);
-    const ref: WrikeTaskRef = { token: grant.token, apiBase: grant.apiBase };
-    return {
-      ref,
-      spaceId: destination.config.space.id,
-      task: () => (taskId ? getWrikeTask(ref, taskId) : getWrikeTaskByPermalink(ref, externalUrl ?? "")),
-      where: taskId ?? externalUrl ?? "",
-      credentials: grant.credentials ?? connection.credentials,
-    };
-  } catch (err) {
-    if (err instanceof UnreadableCredentialsError) {
-      reportUnreadableToken(connection, err);
-      return null;
-    }
-    if (err instanceof WrikeApiError && err.status === 401) {
-      console.error(`[integrations] ${err.message}`);
-      await rejected(deps, connection, connection.credentials);
-      return null;
-    }
-    throw err;
-  }
-}
-
-/** A 401: the token was revoked. Marks the connection, unless it has been
- *  given a new token since `credentials`. */
-async function rejected(deps: Deps, conn: ConnectionRecord, credentials: SealedCredentials | null): Promise<void> {
-  try {
-    await deps.store.integrations?.setConnectionStatus(conn.id, "needs_reauth", { credentials });
-  } catch (err) {
-    console.error(`[integrations] could not mark connection ${conn.id} as needing a new token:`, err);
-  }
+  return openSyncCredentials(
+    deps,
+    connection,
+    async () => {
+      const grant = await wrikeGrant(settings, integrations, deps.options.publicUrl, connection);
+      const ref: WrikeTaskRef = { token: grant.token, apiBase: grant.apiBase };
+      return {
+        ref,
+        spaceId: destination.config.space.id,
+        task: () => (taskId ? getWrikeTask(ref, taskId) : getWrikeTaskByPermalink(ref, externalUrl ?? "")),
+        where: taskId ?? externalUrl ?? "",
+        credentials: grant.credentials ?? connection.credentials,
+      };
+    },
+    (err) => err instanceof WrikeApiError && err.status === 401,
+  );
 }
 
 export const wrikeSync: StatusSync = {
   provider: "wrike",
   available: (deps) => deps.integrations.configured("wrike"),
   async setter(deps, target, item) {
-    let found: Opened | null;
-    try {
-      found = await opened(deps, target, item);
-    } catch (err) {
-      console.error(
-        `[integrations] could not get a Wrike token to sync ${item.externalUrl}:`,
-        err instanceof Error ? err.message : err,
-      );
-      return null;
-    }
+    const found = await openForSetter("wrike", item, () => opened(deps, target, item));
     if (!found) return null;
     const { ref, spaceId, task, credentials } = found;
     return async (status: IssueStatus) => {
       const now = await task();
       if (!now.ok) {
-        if (now.status === 401) await rejected(deps, target.connection, credentials);
+        if (now.status === 401) await markConnectionRejected(deps.store.integrations, target.connection, credentials);
         return { ok: false, error: now.error };
       }
       const set = await setWrikeTaskDone(ref, now.task, isDone(status), spaceId);
-      if (!set.ok && set.status === 401) await rejected(deps, target.connection, credentials);
+      if (!set.ok && set.status === 401)
+        await markConnectionRejected(deps.store.integrations, target.connection, credentials);
       return set.ok ? { ok: true } : { ok: false, error: set.error };
     };
   },
@@ -116,15 +100,13 @@ export const wrikeSync: StatusSync = {
     if (!found) return null;
     const now = await found.task();
     if (now.ok) return { done: wrikeDone(now.task.status) };
-    // Sending the event again won't bring back a token or a deleted task.
-    if (now.status === 401) {
-      await rejected(deps, target.connection, found.credentials);
-      return null;
-    }
-    // A task deleted or out of reach stays so: a 500 would only have Wrike
-    // retry, and then suspend the webhook.
-    if (now.status !== undefined && now.status >= 400 && now.status < 500 && now.status !== 429) return null;
-    throw new Error(`could not read Wrike task ${found.where}: ${now.error}`);
+    // Sending the event again won't bring back a token or a deleted task, and a
+    // 500 on a permanent 4xx would only have Wrike retry and suspend the webhook.
+    return handleReadFailure(deps, target.connection, now, {
+      credentials: found.credentials,
+      permanent: "4xx",
+      toError: () => new Error(`could not read Wrike task ${found.where}: ${now.error}`),
+    });
   },
 };
 
