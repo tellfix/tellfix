@@ -22,7 +22,7 @@ export async function checkMobileUpload(platform: "ios" | "android", command: st
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("Missing local port");
     const { stdout } = await promisify(execFile)(command, args, {
-      cwd: join(import.meta.dirname, `../../mobile/${platform}`),
+      cwd: join(import.meta.dirname, platform === "ios" ? "../../mobile/ios" : "../../mobile/android"),
       env: { ...process.env, TELLFIX_LOCAL_PORT: String(address.port), TELLFIX_LOCAL_KEY: project.key },
     });
     const id = stdout.match(/Tellfix local issue (\S+)/)?.[1];
@@ -38,6 +38,9 @@ export async function checkMobileUpload(platform: "ios" | "android", command: st
           metadata: { platform, app: { id: "com.acme.app" }, device: { network: "wifi" } },
           region: { x: 24, y: 640, width: 342, height: 56 },
           audio: { mime: "audio/mp4", transcript: "Checkout is broken" },
+          events: { key: expect.stringContaining("events.json") },
+          crash: { kind: "crash", at: 1000, build: "45", key: expect.stringContaining("crash.json") },
+          video: { mime: "video/mp4", key: expect.stringContaining("recording.mp4") },
           crop: { key: expect.stringContaining("crop.png") },
         });
       },

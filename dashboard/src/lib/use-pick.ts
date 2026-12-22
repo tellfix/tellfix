@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 
 import { ApiError, isAuthRedirect } from "./api";
 
@@ -34,4 +34,13 @@ export function usePick<T>(load: () => Promise<T>, when = true): Picked<T> {
     };
   }, [load, when]);
   return when && result && result.load === load ? result : { data: null, error: null, rejected: false };
+}
+
+/** Notify the card once when any picker reports the connection's token was rejected. */
+export function usePickRejection(picks: readonly Picked<unknown>[], onRejected: () => void): void {
+  const notify = useEffectEvent(onRejected);
+  const rejected = picks.some((pick) => pick.rejected);
+  useEffect(() => {
+    if (rejected) notify();
+  }, [rejected]);
 }

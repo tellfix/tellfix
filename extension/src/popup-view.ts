@@ -9,10 +9,10 @@ import type { OpenTarget, Status } from "./messages.ts";
 
 export type PendingAction =
   | "sign-in"
+  | "reopen-login"
   | "cancel-sign-in"
   | "sign-out"
   | "refresh-projects"
-  | "retry-load"
   | "choose-project"
   | "toggle-auto-capture"
   | "open"
@@ -20,10 +20,10 @@ export type PendingAction =
 
 export interface PopupActions {
   signIn(): void;
+  reopenLogin?(): void;
   cancelSignIn(): void;
   signOut(): void;
   refreshProjects(): void;
-  retryLoad?(): void;
   chooseProject(projectId: string): void;
   open(target: OpenTarget, mode?: StartMode): void;
   chooseDestination?(target: OpenTarget): void;
@@ -41,7 +41,7 @@ export interface PopupViewState {
   errorSeq?: number;
 }
 
-type ViewMode = "loading" | "pending-login" | "signed-out" | "load-error" | "no-projects" | "ready";
+type ViewMode = "loading" | "pending-login" | "signed-out" | "projects-error" | "no-projects" | "ready";
 type Child = Node | string | null | false | undefined;
 
 interface LoadingRefs {
@@ -57,6 +57,7 @@ interface RadioRefs {
 interface PendingLoginRefs {
   mode: "pending-login";
   code: HTMLParagraphElement;
+  reopenBtn: HTMLButtonElement;
   cancelBtn: HTMLButtonElement;
 }
 
@@ -67,9 +68,8 @@ interface SignedOutRefs {
   signInBtn: HTMLButtonElement;
 }
 
-interface LoadErrorRefs {
-  mode: "load-error";
-  notice: HTMLParagraphElement;
+interface ProjectsErrorRefs {
+  mode: "projects-error";
   retryBtn: HTMLButtonElement;
   openSiteBtn: HTMLButtonElement;
   signOutBtn: HTMLButtonElement;
@@ -103,7 +103,7 @@ interface ReadyRefs {
   signOutBtn: HTMLButtonElement;
 }
 
-type ModeRefs = LoadingRefs | PendingLoginRefs | SignedOutRefs | LoadErrorRefs | NoProjectsRefs | ReadyRefs;
+type ModeRefs = LoadingRefs | PendingLoginRefs | SignedOutRefs | ProjectsErrorRefs | NoProjectsRefs | ReadyRefs;
 
 interface PopupInstance {
   root: HTMLElement;
@@ -162,14 +162,14 @@ function pendingStatusText(pending: PendingAction | null | undefined): string | 
   switch (pending) {
     case "sign-in":
       return "Opening sign-in...";
+    case "reopen-login":
+      return "Opening approval tab...";
     case "cancel-sign-in":
       return "Cancelling...";
     case "sign-out":
       return "Signing out...";
     case "refresh-projects":
       return "Refreshing...";
-    case "retry-load":
-      return "Retrying...";
     case "choose-project":
     case "toggle-auto-capture":
       return "Saving...";
@@ -193,7 +193,7 @@ function viewModeFor(status: Status | null): ViewMode {
   if (!status) return "loading";
   if (!status.account && status.login) return "pending-login";
   if (!status.account) return "signed-out";
-  if (status.projectsState !== "loaded") return status.loadError ? "load-error" : "loading";
+  if (!status.projectsLoaded) return "projects-error";
   if (status.projects.length === 0) return "no-projects";
   return "ready";
 }
@@ -363,11 +363,12 @@ function mountPendingLogin(inst: PopupInstance): PendingLoginRefs {
   );
   const code = el(doc, "p", { className: "code" });
   const muted = el(doc, "p", { className: "muted" }, "Never approve a code you didn't ask for.");
+  const reopenBtn = button(doc, "Reopen approval tab", "link", () => inst.actions.reopenLogin?.());
   const cancelBtn = button(doc, "Cancel", "link", () => inst.actions.cancelSignIn());
 
   inst.view.replaceChildren(notice, code, muted);
-  inst.footerActions.replaceChildren(cancelBtn);
-  return { mode: "pending-login", code, cancelBtn };
+  inst.footerActions.replaceChildren(reopenBtn, cancelBtn);
+  return { mode: "pending-login", code, reopenBtn, cancelBtn };
 }
 
 function mountSignedOut(inst: PopupInstance): SignedOutRefs {
@@ -381,21 +382,21 @@ function mountSignedOut(inst: PopupInstance): SignedOutRefs {
   return { mode: "signed-out", notice, openSiteBtn, signInBtn };
 }
 
-function mountLoadError(inst: PopupInstance): LoadErrorRefs {
+function mountProjectsError(inst: PopupInstance): ProjectsErrorRefs {
   const doc = inst.root.ownerDocument;
   const notice = el(
     doc,
     "p",
     { className: "notice" },
-    "Couldn't load your Tellfix projects. Check your connection and try again.",
+    "We couldn't load your Tellfix projects. You're still signed in.",
   );
-  const retryBtn = button(doc, "Try again", "primary", () => inst.actions.retryLoad?.());
+  const retryBtn = button(doc, "Try again", "primary", () => inst.actions.refreshProjects());
   const openSiteBtn = button(doc, "Open this site's widget", "secondary", () => inst.actions.open("page"));
   const signOutBtn = button(doc, "Sign out", "link", () => inst.actions.signOut());
 
   inst.view.replaceChildren(notice, retryBtn);
   inst.footerActions.replaceChildren(signOutBtn);
-  return { mode: "load-error", notice, retryBtn, openSiteBtn, signOutBtn };
+  return { mode: "projects-error", retryBtn, openSiteBtn, signOutBtn };
 }
 
 function mountNoProjects(inst: PopupInstance): NoProjectsRefs {
@@ -601,8 +602,8 @@ export function drawPopup(
       case "signed-out":
         inst.refs = mountSignedOut(inst);
         break;
-      case "load-error":
-        inst.refs = mountLoadError(inst);
+      case "projects-error":
+        inst.refs = mountProjectsError(inst);
         break;
       case "no-projects":
         inst.refs = mountNoProjects(inst);
@@ -618,6 +619,8 @@ export function drawPopup(
     setText(refs.label, "Loading...");
   } else if (refs.mode === "pending-login") {
     setText(refs.code, status?.login?.userCode ?? "");
+    setText(refs.reopenBtn, pending === "reopen-login" ? "Opening..." : "Reopen approval tab");
+    refs.reopenBtn.disabled = busy || !status?.login?.verificationUrl;
     setText(refs.cancelBtn, pending === "cancel-sign-in" ? "Cancelling..." : "Cancel");
     refs.cancelBtn.disabled = busy;
   } else if (refs.mode === "signed-out") {
@@ -640,8 +643,8 @@ export function drawPopup(
     }
     setText(refs.signInBtn, pending === "sign-in" ? "Signing in..." : "Sign in to Tellfix");
     refs.signInBtn.disabled = busy;
-  } else if (refs.mode === "load-error") {
-    setText(refs.retryBtn, pending === "retry-load" ? "Retrying..." : "Try again");
+  } else if (refs.mode === "projects-error") {
+    setText(refs.retryBtn, pending === "refresh-projects" ? "Trying again..." : "Try again");
     refs.retryBtn.disabled = busy;
     if (canUsePageWidget) {
       if (!refs.openSiteBtn.isConnected) inst.view.append(refs.openSiteBtn);
@@ -739,10 +742,12 @@ export function drawPopup(
     refs.signOutBtn.disabled = busy;
   }
 
-  // Persistent alert region for loginError, loadError (in load-error mode), and action errors
-  const loadError = mode === "load-error" ? (status?.loadError ?? null) : null;
-  const alertParts = [status?.loginError ?? null, loadError, error].filter((part): part is string => Boolean(part));
-  const alertText = [...new Set(alertParts)].join(" ");
+  // Persistent alert region for loginError, projectsError, and action errors
+  const alertMessages: string[] = [];
+  for (const msg of [status?.loginError ?? null, status?.projectsError ?? null, error]) {
+    if (msg && !alertMessages.includes(msg)) alertMessages.push(msg);
+  }
+  const alertText = alertMessages.join(" ");
   const isNewErrorSeq = view.errorSeq !== undefined && view.errorSeq !== inst.lastErrorSeq;
   inst.lastErrorSeq = view.errorSeq;
   setAlert(inst, alertText, isNewErrorSeq);

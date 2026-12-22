@@ -56,7 +56,13 @@ describe("formatAiHandoff", () => {
   });
 
   it("applies expiry edits to the remembered share and stops returning expired links", () => {
-    const share = { id: "s", issueId: "expiry", includeReporter: false, createdAt: new Date().toISOString() };
+    const share = {
+      id: "s",
+      issueId: "expiry",
+      includeReporter: false,
+      allowGuestComments: false,
+      createdAt: new Date().toISOString(),
+    };
     const url = "https://example.test/share/tfs_live";
     rememberShare(share.issueId, { ...share, token: "tfs_live", url });
     expect(cachedShareUrl(share.issueId)).toBe(url);

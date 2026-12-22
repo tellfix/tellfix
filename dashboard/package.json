@@ -24,6 +24,7 @@
     "@tailwindcss/vite": "^4.3.0",
     "@tellfix/cli": "workspace:*",
     "@tellfix/core": "workspace:*",
+    "@tellfix/import": "workspace:*",
     "@tellfix/pricing": "workspace:*",
     "@tellfix/replay": "workspace:*",
     "@tellfix/shared": "workspace:*",
