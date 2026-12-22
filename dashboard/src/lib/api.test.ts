@@ -148,7 +148,7 @@ describe("ordinary failures", () => {
       "fetch",
       vi.fn(
         async () =>
-          new Response(JSON.stringify({ error: "Project not found" }), {
+          new Response(JSON.stringify({ error: "Issue not found" }), {
             status: 404,
             headers: { "Content-Type": "application/json" },
           }),
@@ -156,9 +156,9 @@ describe("ordinary failures", () => {
     );
     const { api, isAuthRedirect } = await freshApi();
 
-    const err = await api.getProject("nope").catch((e: unknown) => e);
+    const err = await api.getIssue("nope").catch((e: unknown) => e);
 
-    expect((err as Error).message).toBe("Project not found");
+    expect((err as Error).message).toBe("Issue not found");
     expect(isAuthRedirect(err)).toBe(false);
   });
 });
@@ -233,7 +233,7 @@ describe("listIssues", () => {
     });
   }
 
-  it("reads every page, a page at a time, showing each but the last as it arrives", async () => {
+  it("reads every page, a page at a time, until there is no next cursor", async () => {
     const fetch = pagedFetch({
       "": { ids: ["a", "b"], next: "c1" },
       c1: { ids: ["c", "d"], next: "c2" },
@@ -241,15 +241,10 @@ describe("listIssues", () => {
     });
     vi.stubGlobal("fetch", fetch);
     const { api, ISSUE_PAGE_SIZE } = await freshApi();
-    const shown: string[][] = [];
 
-    const issues = await api.listIssues("p1", { kind: "bug", onPage: (sofar) => shown.push(sofar.map((i) => i.id)) });
+    const issues = await api.listIssues("p1", { kind: "bug" });
 
     expect(issues.map((i) => i.id)).toEqual(["a", "b", "c", "d", "e"]);
-    expect(shown).toEqual([
-      ["a", "b"],
-      ["a", "b", "c", "d"],
-    ]);
     const urls = fetch.mock.calls.map(([url]) => new URL(url));
     expect(urls.map((u) => u.pathname)).toEqual(Array.from({ length: 3 }, () => "/api/projects/p1/issues"));
     expect(urls.map((u) => u.searchParams.get("cursor"))).toEqual([null, "c1", "c2"]);
@@ -275,18 +270,6 @@ describe("listIssues", () => {
     const { titleFromRequest } = await import("./feature");
     const issues = await api.listIssues("p1", { kind: "feature" });
     expect(issues.map(titleFromRequest)).toEqual(["Export to CSV", "Add dark mode"]);
-  });
-
-  it("reads no further once stopped", async () => {
-    const fetch = pagedFetch({ "": { ids: ["a"], next: "c1" }, c1: { ids: ["b"], next: "c2" } });
-    vi.stubGlobal("fetch", fetch);
-    const { api } = await freshApi();
-
-    const issues = await api.listIssues("p1", { stopped: () => true });
-
-    expect(issues.map((i) => i.id)).toEqual(["a"]);
-    expect(fetch).toHaveBeenCalledOnce();
-    expect(new URL(fetch.mock.calls[0]![0]).searchParams.has("kind")).toBe(false);
   });
 });
 

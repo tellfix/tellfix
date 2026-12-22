@@ -244,9 +244,7 @@ async function listIssuesPage(
 
 /** Every report of a project (or only its bugs, or only its feature requests),
  *  newest first, read a page at a time so no one request reads the project's
- *  whole history. `onPage` gets what has been read so far after each page but
- *  the last, so a list can show it while the rest arrive; once `stopped()`
- *  says so, it reads no further page. */
+ *  whole history. */
 async function listIssues(
   id: string,
   {
@@ -254,16 +252,12 @@ async function listIssues(
     assigneeId,
     tagId,
     unresolved,
-    onPage,
-    stopped,
     redirects,
   }: {
     kind?: Issue["kind"];
     assigneeId?: string;
     tagId?: string;
     unresolved?: boolean;
-    onPage?: (sofar: IssueListItem[]) => void;
-    stopped?: () => boolean;
     redirects?: boolean;
   } = {},
 ): Promise<IssueListItem[]> {
@@ -272,8 +266,7 @@ async function listIssues(
   for (;;) {
     const page = await listIssuesPage(id, { kind, cursor, assigneeId, tagId, unresolved, redirects });
     issues.push(...page.issues);
-    if (!page.next || stopped?.()) return issues;
-    onPage?.([...issues]);
+    if (!page.next) return issues;
     cursor = page.next;
   }
 }
@@ -305,7 +298,6 @@ export const api = {
    *  for them when they own none. */
   createProject: (body: { name: string; allowedOrigins?: string[]; teamId?: string }) =>
     req<Project>("/api/projects", { method: "POST", body: JSON.stringify(body) }),
-  getProject: (id: string) => req<Project>(`/api/projects/${id}`),
   getInstallStatus: (id: string) => req<ProjectInstallStatus>(`/api/projects/${id}/install-status`),
   createSampleReport: (id: string) => req<Issue>(`/api/projects/${id}/sample-report`, { method: "POST" }),
   /** `aiKey`: the project's own OpenAI key for duplicate detection; null removes it. */
