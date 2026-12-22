@@ -51,6 +51,7 @@ export type {
   Identity,
   PrivacyOptions,
   ProjectKey,
+  ReplayBufferOptions,
   ReportField,
   ReportFieldType,
   SubmitResult,
