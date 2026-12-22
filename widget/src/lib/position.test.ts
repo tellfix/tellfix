@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { clampOffset, isPosition, nearestCorner, panelClass, POSITIONS, posClass, type Position } from "./position.ts";
+import {
+  clampOffset,
+  isPosition,
+  nearestCorner,
+  panelClass,
+  popoverFitClass,
+  POSITIONS,
+  posClass,
+  type Position,
+} from "./position.ts";
 
 const corners: Position[] = ["bottom-right", "bottom-left", "top-right", "top-left"];
 
@@ -30,6 +39,17 @@ describe("panelClass", () => {
     expect(cls).toContain("max-w-[calc(100%-2.5rem-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px))]");
     expect(cls).toContain("max-h-[calc(100dvh-2.5rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))]");
     expect(cls).toContain("overflow-y-auto");
+  });
+});
+
+describe("popoverFitClass", () => {
+  it("caps anchored dialogs to the viewport minus 1rem margins and safe areas with contained scroll", () => {
+    const cls = popoverFitClass().split(" ");
+    expect(cls.filter((c) => /^(origin-|pop-in|transition|animate-)/.test(c))).toEqual([]);
+    expect(cls).toContain("max-w-[calc(100%-1rem-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px))]");
+    expect(cls).toContain("max-h-[calc(100dvh-1rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))]");
+    expect(cls).toContain("overflow-y-auto");
+    expect(cls).toContain("overscroll-contain");
   });
 });
 

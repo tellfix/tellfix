@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { boxOf, onScreen, placePopover, useViewportTick, type Rect } from "../lib/anchor.ts";
+import { popoverFitClass } from "../lib/position.ts";
 import { pageOf, pinElement, visibleName, type CommentPin } from "../lib/comment-pins.ts";
 import { getTabbableElements, useFocusTrap } from "../lib/modal-focus.ts";
 import { useDismissLayer } from "../lib/use-dismiss-layer.ts";
@@ -166,7 +167,7 @@ function PinCard({
       role="dialog"
       aria-modal="true"
       aria-labelledby={title}
-      className="fixed z-[2147483646] w-72 max-w-[calc(100%-1rem)] rounded-2xl bg-elevated p-4 shadow-3xl"
+      className={`fixed z-[2147483647] w-72 ${popoverFitClass()} rounded-2xl bg-elevated p-4 shadow-3xl`}
       style={at}
     >
       <PanelHeader
