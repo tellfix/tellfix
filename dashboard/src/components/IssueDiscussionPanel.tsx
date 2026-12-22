@@ -1,12 +1,21 @@
-import { useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { Check, CheckCircle2, MessageSquare, Pencil, RotateCcw, Send, Trash2 } from "lucide-react";
-import type { Issue, IssueComment, IssueEvent, TeamMember } from "@tellfix/shared";
+import type {
+  CommentVisibility,
+  Issue,
+  IssueComment,
+  IssueEvent,
+  PublicReplyAudience,
+  TeamMember,
+} from "@tellfix/shared";
 
 import { api, isAuthRedirect } from "../lib/api";
 import { mentionHandle, mentionsInBody } from "../lib/mentions";
 import { describeEvent } from "../lib/triage";
 import { cn, timeAgo } from "../lib/utils";
 import { Button } from "./ui/button";
+import { RadioGroup, RadioGroupItem } from "./ui/radio-group";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
 
 function initials(name?: string, email?: string): string {
   const source = (name?.trim() || email?.trim() || "?").toUpperCase();
@@ -39,10 +48,39 @@ function activeMentionQuery(text: string): string | null {
   return match ? (match[1] ?? "") : null;
 }
 
+function commentAuthorLabel(comment: IssueComment): string {
+  if (comment.guestName) return comment.guestName;
+  return comment.author?.name ?? comment.author?.email ?? "Teammate";
+}
+
+function commentTagLabel(comment: IssueComment): string {
+  if (comment.guestName) return "Guest";
+  return comment.visibility === "public" ? "Public reply" : "Internal only";
+}
+
+/** Who a public reply reaches, as the backend last answered: undefined until it
+ *  has, null when it could not be asked. */
+type Audience = PublicReplyAudience | null | undefined;
+
+/** What sending a public reply will do. It says only what is known: a reply in
+ *  a guest's thread emails nobody, and a share link shows it only when that
+ *  link allows guest comments. */
+function publicReplyHint(audience: Audience, guestThread: boolean): string {
+  if (audience === undefined) return "Public. Checking who it reaches…";
+  if (audience === null) return "Public. Could not check who it reaches.";
+  const email = guestThread
+    ? "Emails neither the guest nor the reporter."
+    : audience.reporterEmail
+      ? `Emails ${audience.reporterEmail}.`
+      : "Does not email the reporter.";
+  const link = audience.onShareLink ? "Shown on the share link." : "Not shown on a share link yet.";
+  return `Public. ${email} ${link}`;
+}
+
 /**
  * Lower right-rail tabbed panel for IssueDetailPane:
- * - Discussion tab: 1-level threaded comments, @mention autocomplete, resolve/reopen, edit/delete.
- * - Activity tab: triage events and internal comments in chronological order.
+ * - Discussion tab: 1-level threaded comments, internal/public visibility, @mention autocomplete, resolve/reopen, edit/delete.
+ * - Activity tab: triage events and discussion comments in chronological order.
  */
 export function IssueDiscussionPanel({
   issue,
@@ -68,12 +106,36 @@ export function IssueDiscussionPanel({
   const defaultTab = collaborationOn && comments.length > 0 ? "discussion" : "activity";
   const effectiveTab = collaborationOn ? (manualTab ?? defaultTab) : "activity";
   const [draft, setDraft] = useState("");
+  const [visibility, setVisibility] = useState<CommentVisibility>("internal");
   const [mentionedIds, setMentionedIds] = useState<string[]>([]);
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editBody, setEditBody] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const [audience, setAudience] = useState<Audience>(undefined);
+  const hintId = useId();
+
+  const composesPublic = visibility === "public" || comments.some((c) => c.visibility === "public");
+
+  /** Asked again as a public box is opened: the share link's settings change
+   *  beside this panel, and the reporter may unsubscribe. */
+  function loadAudience() {
+    api.getPublicReplyAudience(issue.id).then(setAudience, () => setAudience(null));
+  }
+
+  useEffect(() => {
+    if (!collaborationOn || !composesPublic) return;
+    let current = true;
+    api.getPublicReplyAudience(issue.id).then(
+      (next) => current && setAudience(next),
+      () => current && setAudience(null),
+    );
+    return () => {
+      current = false;
+    };
+  }, [issue.id, collaborationOn, composesPublic]);
 
   const threads = useMemo(() => {
     const roots = comments.filter((c) => !c.parentCommentId);
@@ -98,7 +160,12 @@ export function IssueDiscussionPanel({
     return entries.sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
   }, [events, comments, collaborationOn]);
 
-  const mentionQuery = activeMentionQuery(draft);
+  const mentionListId = useId();
+  const [mentionIndex, setMentionIndex] = useState(0);
+  const [mentionDismissed, setMentionDismissed] = useState(false);
+
+  // Internal only: a handle is part of a teammate's email, not for outsiders.
+  const mentionQuery = visibility === "internal" ? activeMentionQuery(draft) : null;
   const mentionCandidates = useMemo(() => {
     if (mentionQuery === null) return [];
     const q = mentionQuery.toLowerCase();
@@ -107,14 +174,22 @@ export function IssueDiscussionPanel({
       .slice(0, 5);
   }, [mentionQuery, members]);
 
+  const mentionOpen = !mentionDismissed && mentionCandidates.length > 0;
+  const activeMentionIndex = mentionCandidates.length > 0 ? Math.min(mentionIndex, mentionCandidates.length - 1) : 0;
+  const activeMentionCandidate = mentionOpen ? mentionCandidates[activeMentionIndex] : undefined;
+  const activeMentionId = activeMentionCandidate
+    ? `${mentionListId}-option-${activeMentionCandidate.userId}`
+    : undefined;
+
   function insertMention(member: TeamMember) {
     const handle = mentionHandle(member);
     setDraft((prev) => prev.replace(/@([a-zA-Z0-9._-]*)$/, `@${handle} `));
     setMentionedIds((prev) => (prev.includes(member.userId) ? prev : [...prev, member.userId]));
+    setMentionIndex(0);
+    setMentionDismissed(false);
   }
 
-  async function postRootComment(e: React.FormEvent) {
-    e.preventDefault();
+  async function postRootComment() {
     const body = draft.trim();
     if (!body || busy) return;
     // The first comment changes the default tab. Keep the tab we posted from.
@@ -125,11 +200,13 @@ export function IssueDiscussionPanel({
       const mentioned = mentionsInBody(body, mentionedIds, members);
       const created = await api.createIssueComment(issue.id, {
         body,
+        visibility,
         mentionedUserIds: mentioned.length > 0 ? mentioned : undefined,
       });
       onCommentsChange([...comments, created]);
       setDraft("");
       setMentionedIds([]);
+      setVisibility("internal");
     } catch (err) {
       if (!isAuthRedirect(err)) setError((err as Error).message);
     } finally {
@@ -203,278 +280,313 @@ export function IssueDiscussionPanel({
 
   return (
     <section aria-label="Discussion and activity" className="mb-6">
-      <div role="tablist" className="mb-3 flex items-center gap-1">
-        {collaborationOn && (
-          <button
-            type="button"
-            role="tab"
-            aria-selected={effectiveTab === "discussion"}
-            onClick={() => setManualTab("discussion")}
-            className={cn(
-              "border-b-2 px-2.5 py-1.5 text-sm",
-              effectiveTab === "discussion"
-                ? "border-current text-emphasis"
-                : "border-transparent text-muted hover:text-emphasis",
+      <Tabs value={effectiveTab} onValueChange={(next) => setManualTab(next as "discussion" | "activity")}>
+        <div className="mb-3 flex items-center gap-1">
+          <TabsList aria-label="Discussion and activity" className="flex-nowrap gap-1">
+            {collaborationOn && (
+              <TabsTrigger
+                value="discussion"
+                className="h-auto rounded-none border-b-2 border-transparent px-2.5 py-1.5 text-sm text-muted hover:bg-transparent hover:text-emphasis data-[state=active]:border-current data-[state=active]:bg-transparent data-[state=active]:font-normal data-[state=active]:text-emphasis"
+              >
+                Discussion <span className="text-xs tabular-nums">{comments.length}</span>
+              </TabsTrigger>
             )}
-          >
-            Discussion <span className="text-xs tabular-nums">{comments.length}</span>
-          </button>
-        )}
-        <button
-          type="button"
-          role="tab"
-          aria-selected={effectiveTab === "activity"}
-          onClick={() => setManualTab("activity")}
-          className={cn(
-            "border-b-2 px-2.5 py-1.5 text-sm",
-            effectiveTab === "activity"
-              ? "border-current text-emphasis"
-              : "border-transparent text-muted hover:text-emphasis",
-          )}
-        >
-          Activity <span className="text-xs tabular-nums">{timeline.length + 1}</span>
-        </button>
-        {collaborationOn && effectiveTab === "discussion" && unresolvedCount > 0 && (
-          <span className="ml-auto text-xs text-muted tabular-nums">{unresolvedCount} open</span>
-        )}
-      </div>
-
-      {effectiveTab === "discussion" ? (
-        <div className="space-y-3">
-          {threads.length === 0 ? (
-            <div className="rounded-xl bg-elevated px-4 py-5 text-center">
-              <MessageSquare className="mx-auto mb-1.5 size-4 text-muted" aria-hidden />
-              <p className="text-xs text-muted">No discussion yet. Mention a teammate with @ to loop them in.</p>
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {threads.map(({ root, replies }) => {
-                const resolved = Boolean(root.resolvedAt);
-                const authorLabel = root.author?.name ?? root.author?.email ?? "Teammate";
-                const isAuthor = currentUserId !== undefined && root.authorId === currentUserId;
-                return (
-                  <div
-                    key={root.id}
-                    className={cn("rounded-xl bg-elevated p-3.5 space-y-2.5", resolved && "opacity-75")}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex min-w-0 items-center gap-2">
-                        <span
-                          aria-hidden
-                          className="grid size-6 shrink-0 place-items-center rounded-md bg-background text-xs font-bold text-emphasis"
-                        >
-                          {initials(root.author?.name, root.author?.email)}
-                        </span>
-                        <div className="min-w-0">
-                          <span className="block truncate text-xs font-bold text-emphasis">{authorLabel}</span>
-                          <span className="block text-xs text-muted">{timeAgo(root.createdAt)}</span>
-                        </div>
-                      </div>
-                      <div className="flex shrink-0 items-center gap-1">
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void toggleResolve(root)}
-                          aria-label={resolved ? "Reopen thread" : "Resolve thread"}
-                          className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted hover:bg-interactive-hover hover:text-emphasis disabled:opacity-50"
-                        >
-                          {resolved ? (
-                            <>
-                              <RotateCcw className="size-3" aria-hidden />
-                              Reopen
-                            </>
-                          ) : (
-                            <>
-                              <CheckCircle2 className="size-3" aria-hidden />
-                              Resolve
-                            </>
-                          )}
-                        </button>
-                        {isAuthor && (
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => {
-                              setEditingId(root.id);
-                              setEditBody(root.body);
-                            }}
-                            aria-label="Edit comment"
-                            className="rounded-md p-1 text-muted hover:bg-interactive-hover hover:text-emphasis disabled:opacity-50"
-                          >
-                            <Pencil className="size-3" />
-                          </button>
-                        )}
-                        {(isAuthor || teamAdmin) && (
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => void removeComment(root)}
-                            aria-label="Delete thread"
-                            className="rounded-md p-1 text-muted hover:bg-interactive-hover hover:text-error disabled:opacity-50"
-                          >
-                            <Trash2 className="size-3" />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-
-                    {editingId === root.id ? (
-                      <div className="space-y-2">
-                        <textarea
-                          value={editBody}
-                          onChange={(e) => setEditBody(e.target.value)}
-                          rows={2}
-                          className="w-full rounded-lg border border-interactive bg-background p-2 text-xs text-emphasis focus-ring"
-                        />
-                        <div className="flex items-center gap-1.5">
-                          <Button size="sm" disabled={busy || !editBody.trim()} onClick={() => void saveEdit(root.id)}>
-                            <Check className="size-3" /> Save
-                          </Button>
-                          <Button size="sm" variant="ghost" onClick={() => setEditingId(null)}>
-                            Cancel
-                          </Button>
-                        </div>
-                      </div>
-                    ) : (
-                      <CommentBody body={root.body} />
-                    )}
-
-                    {resolved && (
-                      <p className="text-xs text-muted">
-                        Resolved{root.resolvedByUser?.name ? ` by ${root.resolvedByUser.name}` : ""}
-                      </p>
-                    )}
-
-                    {replies.length > 0 && (
-                      <div className="space-y-2 pl-3">
-                        {replies.map((reply) => {
-                          const replyAuthor = reply.author?.name ?? reply.author?.email ?? "Teammate";
-                          const isReplyAuthor = currentUserId !== undefined && reply.authorId === currentUserId;
-                          return (
-                            <div key={reply.id} className="rounded-lg bg-background p-2.5 space-y-1.5">
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="truncate text-xs font-bold text-emphasis">
-                                  {replyAuthor}{" "}
-                                  <span className="font-normal text-muted">{timeAgo(reply.createdAt)}</span>
-                                </span>
-                                <div className="flex shrink-0 items-center gap-0.5">
-                                  {isReplyAuthor && (
-                                    <button
-                                      type="button"
-                                      disabled={busy}
-                                      onClick={() => {
-                                        setEditingId(reply.id);
-                                        setEditBody(reply.body);
-                                      }}
-                                      aria-label="Edit reply"
-                                      className="rounded-md p-1 text-muted hover:bg-interactive-hover hover:text-emphasis"
-                                    >
-                                      <Pencil className="size-3" />
-                                    </button>
-                                  )}
-                                  {(isReplyAuthor || teamAdmin) && (
-                                    <button
-                                      type="button"
-                                      disabled={busy}
-                                      onClick={() => void removeComment(reply)}
-                                      aria-label="Delete reply"
-                                      className="rounded-md p-1 text-muted hover:bg-interactive-hover hover:text-error"
-                                    >
-                                      <Trash2 className="size-3" />
-                                    </button>
-                                  )}
-                                </div>
-                              </div>
-                              {editingId === reply.id ? (
-                                <div className="space-y-2">
-                                  <textarea
-                                    value={editBody}
-                                    onChange={(e) => setEditBody(e.target.value)}
-                                    rows={2}
-                                    className="w-full rounded-lg border border-interactive bg-elevated p-2 text-xs text-emphasis focus-ring"
-                                  />
-                                  <div className="flex items-center gap-1.5">
-                                    <Button
-                                      size="sm"
-                                      disabled={busy || !editBody.trim()}
-                                      onClick={() => void saveEdit(reply.id)}
-                                    >
-                                      Save
-                                    </Button>
-                                    <Button size="sm" variant="ghost" onClick={() => setEditingId(null)}>
-                                      Cancel
-                                    </Button>
-                                  </div>
-                                </div>
-                              ) : (
-                                <CommentBody body={reply.body} />
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-
-                    <form
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        void postReply(root.id);
-                      }}
-                      className="flex items-center gap-1.5 pl-3"
-                    >
-                      <input
-                        value={replyDrafts[root.id] ?? ""}
-                        onChange={(e) => setReplyDrafts((prev) => ({ ...prev, [root.id]: e.target.value }))}
-                        placeholder="Reply to thread…"
-                        aria-label="Reply to thread"
-                        disabled={busy}
-                        className="min-w-0 flex-1 rounded-md border border-interactive bg-background px-2.5 py-1 text-xs text-emphasis focus-ring placeholder:text-muted"
-                      />
-                      <button
-                        type="submit"
-                        disabled={busy || !(replyDrafts[root.id] ?? "").trim()}
-                        aria-label="Send reply"
-                        className="grid size-7 shrink-0 place-items-center rounded-md border border-interactive text-muted hover:bg-interactive-hover hover:text-emphasis disabled:opacity-40"
-                      >
-                        <Send className="size-3" />
-                      </button>
-                    </form>
-                  </div>
-                );
-              })}
-            </div>
+            <TabsTrigger
+              value="activity"
+              className="h-auto rounded-none border-b-2 border-transparent px-2.5 py-1.5 text-sm text-muted hover:bg-transparent hover:text-emphasis data-[state=active]:border-current data-[state=active]:bg-transparent data-[state=active]:font-normal data-[state=active]:text-emphasis"
+            >
+              Activity <span className="text-xs tabular-nums">{timeline.length + 1}</span>
+            </TabsTrigger>
+          </TabsList>
+          {collaborationOn && effectiveTab === "discussion" && unresolvedCount > 0 && (
+            <span className="ml-auto text-xs text-muted tabular-nums">{unresolvedCount} open</span>
           )}
         </div>
-      ) : (
-        <ol aria-label="Report activity" className="space-y-2 px-1 text-xs">
-          <li className="flex items-baseline justify-between gap-3">
-            <span className="text-default">Reported</span>
-            <span className="shrink-0 text-xs text-muted">{timeAgo(issue.createdAt)}</span>
-          </li>
-          {timeline.map((entry) =>
-            "kind" in entry ? (
-              <li key={`event-${entry.id}`} className="flex items-baseline justify-between gap-3">
-                <span className="text-default">{describeEvent(entry)}</span>
-                <time dateTime={entry.createdAt} className="shrink-0 text-xs text-muted">
-                  {timeAgo(entry.createdAt)}
-                </time>
-              </li>
+
+        {collaborationOn && (
+          <TabsContent value="discussion" className="space-y-3">
+            {threads.length === 0 ? (
+              <div className="rounded-xl bg-elevated px-4 py-5 text-center">
+                <MessageSquare className="mx-auto mb-1.5 size-4 text-muted" aria-hidden />
+                <p className="text-xs text-muted">No discussion yet. Mention a teammate with @ to loop them in.</p>
+              </div>
             ) : (
-              <li key={`comment-${entry.id}`} className="space-y-1 rounded-lg bg-elevated p-2.5">
-                <div className="flex items-baseline justify-between gap-3 text-muted">
-                  <span className="wrap-anywhere">
-                    Internal only · {entry.author?.name ?? entry.author?.email ?? "Teammate"}
-                  </span>
-                  <time dateTime={entry.createdAt} className="shrink-0">
+              <div className="space-y-3">
+                {threads.map(({ root, replies }) => {
+                  const resolved = Boolean(root.resolvedAt);
+                  const authorLabel = commentAuthorLabel(root);
+                  const isGuest = Boolean(root.guestName);
+                  const isPublic = root.visibility === "public";
+                  const isAuthor = currentUserId !== undefined && root.authorId === currentUserId;
+                  return (
+                    <div
+                      key={root.id}
+                      className={cn("rounded-xl bg-elevated p-3.5 space-y-2.5", resolved && "opacity-75")}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span
+                            aria-hidden
+                            className="grid size-6 shrink-0 place-items-center rounded-md bg-background text-xs font-bold text-emphasis"
+                          >
+                            {initials(root.guestName ?? root.author?.name, root.guestEmail ?? root.author?.email)}
+                          </span>
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="truncate text-xs font-bold text-emphasis">{authorLabel}</span>
+                              {isGuest ? (
+                                <span className="rounded-sm bg-background px-1.5 py-0.5 text-xs text-emphasis">
+                                  Guest
+                                </span>
+                              ) : isPublic ? (
+                                <span className="rounded-sm bg-background px-1.5 py-0.5 text-xs text-emphasis">
+                                  Public reply
+                                </span>
+                              ) : null}
+                            </div>
+                            <span className="block text-xs text-muted">
+                              {isGuest && root.guestEmail ? `${root.guestEmail} · ` : ""}
+                              {timeAgo(root.createdAt)}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void toggleResolve(root)}
+                            aria-label={resolved ? "Reopen thread" : "Resolve thread"}
+                            className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted hover:bg-interactive-hover hover:text-emphasis disabled:opacity-50"
+                          >
+                            {resolved ? (
+                              <>
+                                <RotateCcw className="size-3" aria-hidden />
+                                Reopen
+                              </>
+                            ) : (
+                              <>
+                                <CheckCircle2 className="size-3" aria-hidden />
+                                Resolve
+                              </>
+                            )}
+                          </button>
+                          {isAuthor && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => {
+                                setEditingId(root.id);
+                                setEditBody(root.body);
+                              }}
+                              aria-label="Edit comment"
+                              className="rounded-md p-1 text-muted hover:bg-interactive-hover hover:text-emphasis disabled:opacity-50"
+                            >
+                              <Pencil className="size-3" />
+                            </button>
+                          )}
+                          {(isAuthor || teamAdmin) && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void removeComment(root)}
+                              aria-label="Delete thread"
+                              className="rounded-md p-1 text-muted hover:bg-interactive-hover hover:text-error disabled:opacity-50"
+                            >
+                              <Trash2 className="size-3" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {editingId === root.id ? (
+                        <div className="space-y-2">
+                          <textarea
+                            value={editBody}
+                            onChange={(e) => setEditBody(e.target.value)}
+                            rows={2}
+                            aria-label="Edit comment"
+                            className="w-full rounded-lg border border-interactive bg-background p-2 text-xs text-emphasis focus-ring"
+                          />
+                          <div className="flex items-center gap-1.5">
+                            <Button
+                              size="sm"
+                              disabled={busy || !editBody.trim()}
+                              onClick={() => void saveEdit(root.id)}
+                            >
+                              <Check className="size-3" /> Save
+                            </Button>
+                            <Button size="sm" variant="ghost" onClick={() => setEditingId(null)}>
+                              Cancel
+                            </Button>
+                          </div>
+                        </div>
+                      ) : (
+                        <CommentBody body={root.body} />
+                      )}
+
+                      {resolved && (
+                        <p className="text-xs text-muted">
+                          Resolved{root.resolvedByUser?.name ? ` by ${root.resolvedByUser.name}` : ""}
+                        </p>
+                      )}
+
+                      {replies.length > 0 && (
+                        <div className="space-y-2 pl-3">
+                          {replies.map((reply) => {
+                            const replyAuthor = commentAuthorLabel(reply);
+                            const isReplyGuest = Boolean(reply.guestName);
+                            const isReplyAuthor = currentUserId !== undefined && reply.authorId === currentUserId;
+                            return (
+                              <div key={reply.id} className="rounded-lg bg-background p-2.5 space-y-1.5">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs font-bold text-emphasis">
+                                    <span className="truncate">{replyAuthor}</span>
+                                    {isReplyGuest ? (
+                                      <span className="rounded-sm bg-elevated px-1.5 py-0.5 text-xs font-normal text-emphasis">
+                                        Guest
+                                      </span>
+                                    ) : reply.visibility === "public" ? (
+                                      <span className="rounded-sm bg-elevated px-1.5 py-0.5 text-xs font-normal text-emphasis">
+                                        Public reply
+                                      </span>
+                                    ) : null}
+                                    <span className="font-normal text-muted">{timeAgo(reply.createdAt)}</span>
+                                  </span>
+                                  <div className="flex shrink-0 items-center gap-0.5">
+                                    {isReplyAuthor && (
+                                      <button
+                                        type="button"
+                                        disabled={busy}
+                                        onClick={() => {
+                                          setEditingId(reply.id);
+                                          setEditBody(reply.body);
+                                        }}
+                                        aria-label="Edit reply"
+                                        className="rounded-md p-1 text-muted hover:bg-interactive-hover hover:text-emphasis"
+                                      >
+                                        <Pencil className="size-3" />
+                                      </button>
+                                    )}
+                                    {(isReplyAuthor || teamAdmin) && (
+                                      <button
+                                        type="button"
+                                        disabled={busy}
+                                        onClick={() => void removeComment(reply)}
+                                        aria-label="Delete reply"
+                                        className="rounded-md p-1 text-muted hover:bg-interactive-hover hover:text-error"
+                                      >
+                                        <Trash2 className="size-3" />
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                                {editingId === reply.id ? (
+                                  <div className="space-y-2">
+                                    <textarea
+                                      value={editBody}
+                                      onChange={(e) => setEditBody(e.target.value)}
+                                      rows={2}
+                                      aria-label="Edit reply"
+                                      className="w-full rounded-lg border border-interactive bg-elevated p-2 text-xs text-emphasis focus-ring"
+                                    />
+                                    <div className="flex items-center gap-1.5">
+                                      <Button
+                                        size="sm"
+                                        disabled={busy || !editBody.trim()}
+                                        onClick={() => void saveEdit(reply.id)}
+                                      >
+                                        Save
+                                      </Button>
+                                      <Button size="sm" variant="ghost" onClick={() => setEditingId(null)}>
+                                        Cancel
+                                      </Button>
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <CommentBody body={reply.body} />
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          void postReply(root.id);
+                        }}
+                        className={isPublic ? "space-y-2 pl-3" : "flex items-center gap-1.5 pl-3"}
+                      >
+                        <input
+                          value={replyDrafts[root.id] ?? ""}
+                          onChange={(e) => setReplyDrafts((prev) => ({ ...prev, [root.id]: e.target.value }))}
+                          placeholder={isPublic ? "Reply publicly…" : "Reply to thread…"}
+                          aria-label={isPublic ? "Reply publicly to thread" : "Reply to thread"}
+                          aria-describedby={isPublic ? `${hintId}-${root.id}` : undefined}
+                          onFocus={isPublic ? loadAudience : undefined}
+                          disabled={busy}
+                          className="w-full min-w-0 flex-1 rounded-md border border-interactive bg-background px-2.5 py-1 text-xs text-emphasis focus-ring placeholder:text-muted"
+                        />
+                        {isPublic ? (
+                          <div className="flex items-center justify-between gap-2">
+                            <span id={`${hintId}-${root.id}`} className="min-w-0 wrap-anywhere text-xs text-muted">
+                              {publicReplyHint(audience, isGuest)}
+                            </span>
+                            <Button type="submit" size="sm" disabled={busy || !(replyDrafts[root.id] ?? "").trim()}>
+                              Send reply
+                            </Button>
+                          </div>
+                        ) : (
+                          <button
+                            type="submit"
+                            disabled={busy || !(replyDrafts[root.id] ?? "").trim()}
+                            aria-label="Send reply"
+                            className="grid size-7 shrink-0 place-items-center rounded-md border border-interactive text-muted hover:bg-interactive-hover hover:text-emphasis disabled:opacity-40"
+                          >
+                            <Send className="size-3" />
+                          </button>
+                        )}
+                      </form>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </TabsContent>
+        )}
+
+        <TabsContent value="activity">
+          <ol aria-label="Report activity" className="space-y-2 px-1 text-xs">
+            <li className="flex items-baseline justify-between gap-3">
+              <span className="text-default">Reported</span>
+              <span className="shrink-0 text-xs text-muted">{timeAgo(issue.createdAt)}</span>
+            </li>
+            {timeline.map((entry) =>
+              "kind" in entry ? (
+                <li key={`event-${entry.id}`} className="flex items-baseline justify-between gap-3">
+                  <span className="text-default">{describeEvent(entry)}</span>
+                  <time dateTime={entry.createdAt} className="shrink-0 text-xs text-muted">
                     {timeAgo(entry.createdAt)}
                   </time>
-                </div>
-                <CommentBody body={entry.body} />
-              </li>
-            ),
-          )}
-        </ol>
-      )}
+                </li>
+              ) : (
+                <li key={`comment-${entry.id}`} className="space-y-1 rounded-lg bg-elevated p-2.5">
+                  <div className="flex items-baseline justify-between gap-3 text-muted">
+                    <span className="wrap-anywhere">
+                      {commentTagLabel(entry)} · {commentAuthorLabel(entry)}
+                    </span>
+                    <time dateTime={entry.createdAt} className="shrink-0">
+                      {timeAgo(entry.createdAt)}
+                    </time>
+                  </div>
+                  <CommentBody body={entry.body} />
+                </li>
+              ),
+            )}
+          </ol>
+        </TabsContent>
+      </Tabs>
 
       {collaborationOn && (
         <div className="mt-3 space-y-2">
@@ -483,46 +595,131 @@ export function IssueDiscussionPanel({
               {error}
             </p>
           )}
-          <form onSubmit={(e) => void postRootComment(e)} className="rounded-xl bg-elevated p-3 space-y-2">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void postRootComment();
+            }}
+            className="rounded-xl bg-elevated p-3 space-y-2"
+          >
+            <RadioGroup
+              aria-label="Comment visibility"
+              value={visibility}
+              busy={busy}
+              onValueChange={(next) => {
+                setVisibility(next);
+                // the first time, the effect above asks
+                if (next === "public" && audience !== undefined) loadAudience();
+              }}
+              className="flex gap-1"
+            >
+              {(["internal", "public"] as const).map((option) => (
+                <RadioGroupItem
+                  key={option}
+                  value={option}
+                  className="rounded-md px-2 py-1 text-xs text-muted hover:bg-interactive-hover hover:text-emphasis data-[state=checked]:bg-background data-[state=checked]:font-bold data-[state=checked]:text-emphasis"
+                >
+                  {option === "internal" ? "Internal" : "Public reply"}
+                </RadioGroupItem>
+              ))}
+            </RadioGroup>
             <textarea
               value={draft}
-              onChange={(e) => setDraft(e.target.value)}
+              onChange={(e) => {
+                setDraft(e.target.value);
+                setMentionIndex(0);
+                setMentionDismissed(false);
+              }}
+              onFocus={visibility === "public" ? loadAudience : undefined}
+              aria-describedby={hintId}
               onKeyDown={(e) => {
                 if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && draft.trim()) {
                   e.preventDefault();
-                  void postRootComment(e);
+                  void postRootComment();
+                  return;
+                }
+                // The picker completes the end of the draft, so its keys are the
+                // text's own while the caret is elsewhere, with a modifier, or
+                // while an IME is composing.
+                if (
+                  !mentionOpen ||
+                  e.currentTarget.selectionStart !== draft.length ||
+                  e.shiftKey ||
+                  e.altKey ||
+                  e.ctrlKey ||
+                  e.metaKey ||
+                  e.nativeEvent.isComposing ||
+                  e.keyCode === 229
+                ) {
+                  return;
+                }
+                if (e.key === "ArrowDown") {
+                  e.preventDefault();
+                  setMentionIndex((prev) => (prev + 1) % mentionCandidates.length);
+                } else if (e.key === "ArrowUp") {
+                  e.preventDefault();
+                  setMentionIndex((prev) => (prev - 1 + mentionCandidates.length) % mentionCandidates.length);
+                } else if (e.key === "Enter" || e.key === "Tab") {
+                  if (activeMentionCandidate) {
+                    e.preventDefault();
+                    insertMention(activeMentionCandidate);
+                  }
+                } else if (e.key === "Escape") {
+                  e.preventDefault();
+                  setMentionDismissed(true);
                 }
               }}
+              // no role="combobox" or aria-expanded: a textarea may not take them
+              aria-autocomplete="list"
+              aria-controls={mentionOpen ? mentionListId : undefined}
+              aria-activedescendant={activeMentionId}
               rows={2}
               disabled={busy}
-              placeholder="New comment… Use @ to mention teammates"
-              aria-label="New comment"
+              placeholder={
+                visibility === "public" ? "Write a public reply…" : "New comment… Use @ to mention teammates"
+              }
+              aria-label={visibility === "public" ? "Public reply" : "New comment"}
               className="w-full resize-none rounded-lg border border-interactive bg-background p-2 text-xs text-emphasis focus-ring placeholder:text-muted"
             />
-            {mentionCandidates.length > 0 && (
+            {mentionOpen && (
               <ul
+                id={mentionListId}
                 role="listbox"
                 aria-label="Mention teammate"
                 className="rounded-lg border border-default bg-background p-1"
               >
-                {mentionCandidates.map((m) => (
-                  <li key={m.userId}>
-                    <button
-                      type="button"
+                {mentionCandidates.map((m, idx) => {
+                  const active = idx === activeMentionIndex;
+                  return (
+                    <li
+                      key={m.userId}
+                      id={`${mentionListId}-option-${m.userId}`}
+                      role="option"
+                      tabIndex={-1}
+                      aria-selected={active}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onMouseMove={() => setMentionIndex(idx)}
                       onClick={() => insertMention(m)}
-                      className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-xs text-emphasis hover:bg-interactive-hover"
+                      className={cn(
+                        "flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-xs text-emphasis hover:bg-interactive-hover",
+                        active && "bg-interactive-hover",
+                      )}
                     >
                       <span className="truncate font-bold">{m.name ?? m.email}</span>
                       <span className="truncate text-muted">{m.email}</span>
-                    </button>
-                  </li>
-                ))}
+                    </li>
+                  );
+                })}
               </ul>
             )}
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs text-muted">Internal only · Cmd/Ctrl + Enter to post</span>
+              <span id={hintId} className="min-w-0 wrap-anywhere text-xs text-muted">
+                {visibility === "public"
+                  ? publicReplyHint(audience, false)
+                  : "Internal only · Cmd/Ctrl + Enter to post"}
+              </span>
               <Button type="submit" size="sm" disabled={busy || !draft.trim()}>
-                Post
+                {visibility === "public" ? "Send reply" : "Post"}
               </Button>
             </div>
           </form>

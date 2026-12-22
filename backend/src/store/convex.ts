@@ -1,12 +1,14 @@
-import type { ProjectKey } from "@tellfix/shared";
+import type { IssuePriority, ProjectKey } from "@tellfix/shared";
 import type { FunctionReturnType } from "convex/server";
 
 import { api } from "../../convex/_generated/api.js";
 import type { ConvexCaller } from "../convex-caller.ts";
-import { noStatusCounts } from "../lib/issue-search.ts";
+import { cursorPriorityRank, noStatusCounts } from "../lib/issue-search.ts";
+import { transcriptTitleFrom } from "../lib/serialize.ts";
 import { createConvexAuthAdapter } from "./convex-auth.ts";
 import { asSealedCredentials } from "./credentials.ts";
 import { InvalidAssigneeError } from "./issue-triage.ts";
+import { PortalSlugConflictError } from "./portal-slug.ts";
 import { TagConflictError } from "./tag-conflict.ts";
 import type {
   ApiTokenRecord,
@@ -17,6 +19,7 @@ import type {
   IssueCommentRecord,
   IssueEventRecord,
   FeatureRecord,
+  FeatureVoteRecord,
   IssueFilter,
   IssuePage,
   IssueRecord,
@@ -29,6 +32,7 @@ import type {
   ShopifyShopRecord,
   SimilarityCandidate,
   SubscriptionRecord,
+  TeamInviteLinkRecord,
   TeamInviteRecord,
   TeamMemberRecord,
   TeamRecord,
@@ -36,37 +40,64 @@ import type {
   WaitlistSignupRecord,
 } from "./types.ts";
 
+const PRIORITIES_BY_RANK: readonly IssuePriority[] = ["urgent", "high", "medium", "low", "none"];
+
 /** The functions in convex/*.ts also do the cascades Postgres gets
  *  from foreign keys. Convex stores epoch milliseconds. Records leave
  *  here with Dates like every other store. */
 export function createConvexStore(convex: ConvexCaller): FullStore {
   async function readIssues(
     projectId: string,
-    { limit, after, ...filter }: IssueFilter & IssuePage = {},
+    { limit, sort, after, ...filter }: IssueFilter & IssuePage = {},
     { countOnly = false, unmergedOnly = false } = {},
   ) {
     type Page = FunctionReturnType<typeof api.issues.issuePage>;
     const counts = noStatusCounts();
     let featureCount = 0;
     const rows: IssueRecord[] = [];
-    let position: Page["next"] = after
+    if (limit !== undefined && limit <= 0) return { counts, featureCount, rows };
+
+    async function scan(passFilter: IssueFilter, start: Page["next"]) {
+      let position = start;
+      do {
+        const page: Page = await convex.query(api.issues.issuePage, {
+          projectId,
+          ...issueFilterArgs(passFilter),
+          countOnly,
+          unmergedOnly,
+          ...position,
+          ...(limit !== undefined && { limit: limit - rows.length }),
+        });
+        for (const status of Object.keys(counts) as (keyof typeof counts)[]) counts[status] += page.counts[status];
+        featureCount += page.featureCount;
+        rows.push(...page.rows.map(toIssue));
+        position = page.next;
+        if (limit !== undefined && rows.length >= limit) break;
+      } while (position);
+    }
+
+    if (!countOnly && sort === "priority") {
+      const allowed = filter.priority
+        ? new Set(Array.isArray(filter.priority) ? filter.priority : [filter.priority])
+        : null;
+      const startRank = after ? cursorPriorityRank(after) : 0;
+      for (let rank = startRank; rank < PRIORITIES_BY_RANK.length; rank++) {
+        const priority = PRIORITIES_BY_RANK[rank];
+        if (!priority || (allowed && allowed.size > 0 && !allowed.has(priority))) continue;
+        const start: Page["next"] =
+          rank === startRank && after
+            ? { after: { createdAt: after.createdAt.getTime(), id: after.id }, scan: false }
+            : null;
+        await scan({ ...filter, priority: [priority] }, start);
+        if (limit !== undefined && rows.length >= limit) break;
+      }
+      return { counts, featureCount, rows };
+    }
+
+    const start: Page["next"] = after
       ? { after: { createdAt: after.createdAt.getTime(), id: after.id }, scan: false }
       : null;
-    if (limit !== undefined && limit <= 0) return { counts, featureCount, rows };
-    do {
-      const page: Page = await convex.query(api.issues.issuePage, {
-        projectId,
-        ...issueFilterArgs(filter),
-        countOnly,
-        unmergedOnly,
-        ...position,
-        ...(limit !== undefined && { limit: limit - rows.length }),
-      });
-      for (const status of Object.keys(counts) as (keyof typeof counts)[]) counts[status] += page.counts[status];
-      featureCount += page.featureCount;
-      rows.push(...page.rows.map(toIssue));
-      position = page.next;
-    } while (position);
+    await scan(filter, start);
     return { counts, featureCount, rows };
   }
 
@@ -146,6 +177,23 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       async acceptInvite(id, userId, now) {
         return convex.mutation(api.teams.acceptInvite, { id, userId, now: now.getTime() });
       },
+      async createInviteLink({ expiresAt, ...input }) {
+        return toInviteLink(
+          await convex.mutation(api.teams.createInviteLink, { ...input, expiresAt: millis(expiresAt) }),
+        );
+      },
+      async findInviteLink(tokenHash) {
+        return maybe(await convex.query(api.teams.findInviteLink, { tokenHash }), toInviteLink);
+      },
+      async listInviteLinks(teamId) {
+        return (await convex.query(api.teams.listInviteLinks, { teamId })).map(toInviteLink);
+      },
+      async revokeInviteLink(teamId, id, at) {
+        return maybe(await convex.mutation(api.teams.revokeInviteLink, { teamId, id, at: at.getTime() }), toInviteLink);
+      },
+      async acceptInviteLink(tokenHash, userId, now) {
+        return convex.mutation(api.teams.acceptInviteLink, { tokenHash, userId, now: now.getTime() });
+      },
     },
 
     projects: {
@@ -170,7 +218,12 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
         );
       },
       async create(input) {
-        return toProject(await convex.mutation(api.projects.create, input));
+        try {
+          return toProject(await convex.mutation(api.projects.create, input));
+        } catch (err) {
+          rethrowPortalSlugConflict(err);
+          throw err;
+        }
       },
       async get(id) {
         return maybe(await convex.query(api.projects.get, { id }), toProject);
@@ -178,8 +231,16 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       async getByKey(key) {
         return maybe(await convex.query(api.projects.getByKey, { key }), toProject);
       },
+      async getByPortalSlug(slug) {
+        return maybe(await convex.query(api.projects.getByPortalSlug, { slug }), toProject);
+      },
       async update(id, patch) {
-        return maybe(await convex.mutation(api.projects.update, { id, ...patch }), toProject);
+        try {
+          return maybe(await convex.mutation(api.projects.update, { id, ...patch }), toProject);
+        } catch (err) {
+          rethrowPortalSlugConflict(err);
+          throw err;
+        }
       },
       async isEmailUnsubscribed(projectId, email) {
         return convex.query(api.projects.isEmailUnsubscribed, { projectId, email });
@@ -220,6 +281,7 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
             importance: i.importance,
             featureId: i.featureId,
             text: i.text,
+            transcriptTitle: transcriptTitleFrom(i.text, i.audioTranscript, i.videoTranscript),
             screenshotKey: i.screenshotKey,
             cropKey: i.cropKey,
             videoKey: i.videoKey,
@@ -250,8 +312,12 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
             text: i.text,
             audioTranscript: i.audioTranscript,
             videoTranscript: i.videoTranscript,
-            region: i.region,
-            metadata: i.metadata,
+            region: i.region?.selector !== undefined ? { selector: i.region.selector } : null,
+            metadata: {
+              url: i.metadata.url,
+              ...(i.metadata.selector !== undefined && { selector: i.metadata.selector }),
+              consoleErrors: i.metadata.consoleErrors,
+            },
             embedding: i.embedding,
           }),
         );
@@ -382,9 +448,6 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       async listTags(projectId) {
         return (await convex.query(api.collaboration.listTags, { projectId })).map(toProjectTag);
       },
-      async getTag(id) {
-        return maybe(await convex.query(api.collaboration.getTag, { id }), toProjectTag);
-      },
       async createTag(input) {
         const result = await convex.mutation(api.collaboration.createTag, input);
         if (result.conflict) throw new TagConflictError(input.slug);
@@ -407,6 +470,13 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
           toProjectTag,
         );
       },
+      async bulkSetIssueTags(issueIds, tagIds, actorId) {
+        await convex.mutation(api.collaboration.bulkSetIssueTags, {
+          issueIds: [...issueIds],
+          tagIds: [...tagIds],
+          actorId,
+        });
+      },
       async bulkUpdateIssueTags(issueIds, { addTagIds, removeTagIds }, actorId) {
         await convex.mutation(api.collaboration.bulkUpdateIssueTags, {
           issueIds: [...issueIds],
@@ -415,8 +485,13 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
           actorId,
         });
       },
-      async listComments(issueId) {
-        return (await convex.query(api.collaboration.listComments, { issueId })).map(toIssueComment);
+      async listComments(issueId, opts) {
+        return (
+          await convex.query(api.collaboration.listComments, {
+            issueId,
+            ...(opts?.visibility && { visibility: opts.visibility }),
+          })
+        ).map(toIssueComment);
       },
       async getComment(id) {
         return maybe(await convex.query(api.collaboration.getComment, { id }), toIssueComment);
@@ -424,7 +499,13 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       async createComment(input) {
         return toIssueComment(
           await convex.mutation(api.collaboration.createComment, {
-            ...input,
+            issueId: input.issueId,
+            authorId: input.authorId,
+            guestName: input.guestName ?? null,
+            guestEmail: input.guestEmail ?? null,
+            parentCommentId: input.parentCommentId,
+            visibility: input.visibility ?? "internal",
+            body: input.body,
             mentionedUserIds: [...input.mentionedUserIds],
           }),
         );
@@ -459,10 +540,47 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
           "featureId",
           since,
         );
-        return rows.map((row) => ({ ...toFeature(row), requestCount: counts.get(row.id) ?? 0 }));
+        return rows.map((row) => ({
+          ...toFeature(row),
+          requestCount: counts.get(row.id) ?? 0,
+          voteCount: row.voteCount,
+        }));
+      },
+      async listPublicForProject(projectId, voterHash, since) {
+        const rows = await convex.query(api.features.listPublicForProject, { projectId, voterHash: voterHash ?? null });
+        const counts = await relatedCounts(
+          projectId,
+          rows.map((row) => row.id),
+          "featureId",
+          since,
+        );
+        return rows.map((row) => ({
+          ...toFeature(row),
+          requestCount: counts.get(row.id) ?? 0,
+          voteCount: row.voteCount,
+          voted: row.voted,
+        }));
       },
       async get(id) {
         return maybe(await convex.query(api.features.get, { id }), toFeature);
+      },
+      async countVotes(featureId) {
+        return convex.query(api.features.countVotes, { featureId });
+      },
+      async toggleVote(input) {
+        return convex.mutation(api.features.toggleVote, input);
+      },
+      async hasVoted(featureId, voterHash) {
+        return convex.query(api.features.hasVoted, { featureId, voterHash });
+      },
+      async listEmailVotes(featureId) {
+        return (await convex.query(api.features.listEmailVotes, { featureId })).map(toFeatureVote);
+      },
+      async claimVoteShippedEmail(ids, at) {
+        return convex.mutation(api.features.claimVoteShippedEmail, { ids, at: at.getTime() });
+      },
+      async releaseVoteShippedEmail(ids, at) {
+        await convex.mutation(api.features.releaseVoteShippedEmail, { ids, at: at.getTime() });
       },
       async create(input) {
         return toFeature(await convex.mutation(api.features.create, input));
@@ -783,7 +901,12 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
     shares: {
       async create({ expiresAt, ...input }, now) {
         return toIssueShare(
-          await convex.mutation(api.shares.create, { ...input, expiresAt: millis(expiresAt), now: now.getTime() }),
+          await convex.mutation(api.shares.create, {
+            ...input,
+            allowGuestComments: input.allowGuestComments ?? false,
+            expiresAt: millis(expiresAt),
+            now: now.getTime(),
+          }),
         );
       },
       async getForIssue(issueId) {
@@ -792,12 +915,28 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       async findByTokenHash(tokenHash) {
         return maybe(await convex.query(api.shares.findByTokenHash, { tokenHash }), toIssueShare);
       },
+      async resolveByTokenHash(tokenHash) {
+        const row = await convex.query(api.shares.resolveByTokenHash, { tokenHash });
+        if (!row) return null;
+        return {
+          share: toIssueShare(row.share),
+          issue: toIssue(row.issue),
+          project: toProject(row.project),
+          owners: row.owners.map((owner) => ({
+            userId: owner.userId,
+            email: owner.email,
+            subscription: maybe(owner.subscription, toSubscription),
+            trial: maybe(owner.trial, toTrial),
+          })),
+        };
+      },
       async updateForIssue(issueId, patch) {
         const hasExpiresAt = patch.expiresAt !== undefined;
         return maybe(
           await convex.mutation(api.shares.updateForIssue, {
             issueId,
             ...(patch.includeReporter !== undefined && { includeReporter: patch.includeReporter }),
+            ...(patch.allowGuestComments !== undefined && { allowGuestComments: patch.allowGuestComments }),
             hasExpiresAt,
             expiresAt: hasExpiresAt ? millis(patch.expiresAt ?? null) : null,
           }),
@@ -839,6 +978,8 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
 function issueFilterArgs({
   since,
   status,
+  priority,
+  filter,
   kind,
   forAgent,
   q,
@@ -851,6 +992,8 @@ function issueFilterArgs({
   return {
     ...(since !== undefined && { since }),
     ...(status && { status: [...status] }),
+    ...(priority && { priority: Array.isArray(priority) ? [...priority] : [priority] }),
+    ...(filter && { filter }),
     ...(kind && { kind }),
     ...(forAgent && { forAgent }),
     ...(q !== undefined && { q }),
@@ -907,6 +1050,17 @@ function toInvite(row: Stamped<TeamInviteRecord, "createdAt" | "expiresAt">): Te
   return { ...row, expiresAt: new Date(row.expiresAt), createdAt: new Date(row.createdAt) };
 }
 
+function toInviteLink(
+  row: Stamped<TeamInviteLinkRecord, "createdAt" | "expiresAt" | "revokedAt">,
+): TeamInviteLinkRecord {
+  return {
+    ...row,
+    expiresAt: row.expiresAt == null ? null : new Date(row.expiresAt),
+    revokedAt: row.revokedAt == null ? null : new Date(row.revokedAt),
+    createdAt: new Date(row.createdAt),
+  };
+}
+
 function toProject(
   row: Stamped<
     Omit<
@@ -924,6 +1078,9 @@ function toProject(
       | "showFixedNotice"
       | "resolutionMessage"
       | "teamAlertEmails"
+      | "portalEnabled"
+      | "portalSlug"
+      | "portalShowDeclined"
       | "installOkAt"
       | "installBlockedAt"
     >,
@@ -942,6 +1099,9 @@ function toProject(
     showFixedNotice?: boolean;
     resolutionMessage?: string | null;
     teamAlertEmails?: string[];
+    portalEnabled?: boolean;
+    portalSlug?: string | null;
+    portalShowDeclined?: boolean;
     installOkAt?: number | null;
     installBlockedAt?: number | null;
   },
@@ -964,6 +1124,9 @@ function toProject(
     showFixedNotice: row.showFixedNotice ?? false,
     resolutionMessage: row.resolutionMessage ?? null,
     teamAlertEmails: row.teamAlertEmails ?? [],
+    portalEnabled: row.portalEnabled ?? false,
+    portalSlug: row.portalSlug ?? null,
+    portalShowDeclined: row.portalShowDeclined ?? false,
     installOkOrigin: row.installOkOrigin ?? null,
     installOkAt: row.installOkAt == null ? null : new Date(row.installOkAt),
     installBlockedOrigin: row.installBlockedOrigin ?? null,
@@ -1052,10 +1215,20 @@ function toProjectTag(row: Stamped<ProjectTagRecord, "createdAt">): ProjectTagRe
 }
 
 function toIssueComment(
-  row: Stamped<IssueCommentRecord, "createdAt" | "updatedAt" | "resolvedAt">,
+  row: Stamped<
+    Omit<IssueCommentRecord, "visibility" | "guestName" | "guestEmail">,
+    "createdAt" | "updatedAt" | "resolvedAt"
+  > & {
+    visibility?: IssueCommentRecord["visibility"];
+    guestName?: string | null;
+    guestEmail?: string | null;
+  },
 ): IssueCommentRecord {
   return {
     ...row,
+    visibility: row.visibility ?? "internal",
+    guestName: row.guestName ?? null,
+    guestEmail: row.guestEmail ?? null,
     createdAt: new Date(row.createdAt),
     updatedAt: new Date(row.updatedAt),
     resolvedAt: row.resolvedAt == null ? null : new Date(row.resolvedAt),
@@ -1066,8 +1239,34 @@ function toIssueEvent(row: Stamped<IssueEventRecord, "createdAt">): IssueEventRe
   return { ...row, createdAt: new Date(row.createdAt) };
 }
 
-function toFeature(row: Stamped<FeatureRecord, "createdAt" | "updatedAt">): FeatureRecord {
-  return { ...row, createdAt: new Date(row.createdAt), updatedAt: new Date(row.updatedAt) };
+function toFeature(
+  row: Omit<Stamped<FeatureRecord, "createdAt" | "updatedAt">, "isPublic"> & { isPublic?: boolean },
+): FeatureRecord {
+  return {
+    ...row,
+    isPublic: row.isPublic ?? false,
+    createdAt: new Date(row.createdAt),
+    updatedAt: new Date(row.updatedAt),
+  };
+}
+
+function toFeatureVote(
+  row: Omit<Stamped<FeatureVoteRecord, "createdAt" | "shippedEmailSentAt">, "shippedEmailSentAt"> & {
+    shippedEmailSentAt?: number | null;
+  },
+): FeatureVoteRecord {
+  return {
+    ...row,
+    shippedEmailSentAt: row.shippedEmailSentAt == null ? null : new Date(row.shippedEmailSentAt),
+    createdAt: new Date(row.createdAt),
+  };
+}
+
+function rethrowPortalSlugConflict(err: unknown): void {
+  const data = (err as { data?: { code?: unknown; slug?: unknown } } | null)?.data;
+  if (data?.code === "portal_slug_taken" && typeof data.slug === "string") {
+    throw new PortalSlugConflictError(data.slug, { cause: err });
+  }
 }
 
 // Connections from before Azure DevOps have no auth, status or credentials:
@@ -1170,9 +1369,14 @@ function toReviewLink(
   };
 }
 
-function toIssueShare(row: Stamped<IssueShareRecord, "createdAt" | "expiresAt" | "revokedAt">): IssueShareRecord {
+function toIssueShare(
+  row: Stamped<Omit<IssueShareRecord, "allowGuestComments">, "createdAt" | "expiresAt" | "revokedAt"> & {
+    allowGuestComments?: boolean;
+  },
+): IssueShareRecord {
   return {
     ...row,
+    allowGuestComments: row.allowGuestComments ?? false,
     createdAt: new Date(row.createdAt),
     expiresAt: date(row.expiresAt),
     revokedAt: date(row.revokedAt),

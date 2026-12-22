@@ -1,10 +1,15 @@
-import { issueFilter, noStatusCounts } from "../lib/issue-search.ts";
+import { cursorPriorityRank, issueFilter, noStatusCounts, priorityRank } from "../lib/issue-search.ts";
+import { transcriptTitleFrom } from "../lib/serialize.ts";
+import { PortalSlugConflictError } from "./portal-slug.ts";
 import { TagConflictError } from "./tag-conflict.ts";
 import type {
+  FeatureRecord,
+  FeatureVoteRecord,
   IdempotencyKey,
   IssueCommentRecord,
   IssueCursor,
   IssueFilter,
+  IssuePage,
   IssueRecord,
   IssueShareRecord,
   IssueSummaryRecord,
@@ -28,6 +33,8 @@ export function createMemoryStore(): Store {
   const projectTags: ProjectTagRecord[] = [];
   const issueTagLinks: Array<{ issueId: string; tagId: string; createdAt: Date }> = [];
   const issueComments: IssueCommentRecord[] = [];
+  const features: FeatureRecord[] = [];
+  const featureVotes: FeatureVoteRecord[] = [];
   // Idempotency keys: "<projectId> <key>" to the issue and when it was used.
   const keys = new Map<string, { issueId: string; at: Date }>();
   // Unsubscribed reporter emails: "<projectId> <lowercased-email>".
@@ -45,6 +52,7 @@ export function createMemoryStore(): Store {
   }
   // the project's issues that match the filter, as counted
   const matchingIssues = (projectId: string, filter?: IssueFilter) => {
+    if (filter?.filter === "failed_delivery") return [];
     const matches = memoryFilter(filter);
     return issues.filter((i) => {
       if (i.projectId !== projectId || !matches(i)) return false;
@@ -59,6 +67,14 @@ export function createMemoryStore(): Store {
       }
       return true;
     });
+  };
+  const pageIssues = (projectId: string, { limit, sort, after, ...filter }: IssueFilter & IssuePage = {}) => {
+    const matched = matchingIssues(projectId, filter);
+    const ordered = sort === "priority" ? [...matched].sort(priorityFirst) : matched;
+    const paged = after
+      ? ordered.filter((i) => (sort === "priority" ? priorityFirst(after, i) < 0 : newerFirst(after, i) < 0))
+      : ordered;
+    return paged.slice(0, limit);
   };
 
   return {
@@ -78,6 +94,10 @@ export function createMemoryStore(): Store {
       async create(input) {
         // The key is how ingest finds the project, so it names one only.
         if (projects.some((p) => p.key === input.key)) throw new Error("project key already in use");
+        const normalizedSlug = input.portalSlug ? input.portalSlug.trim().toLowerCase() : null;
+        if (normalizedSlug && projects.some((p) => p.portalSlug === normalizedSlug)) {
+          throw new PortalSlugConflictError(normalizedSlug);
+        }
         const row: ProjectRecord = {
           ...input,
           allowedOrigins: [...input.allowedOrigins],
@@ -92,6 +112,9 @@ export function createMemoryStore(): Store {
           showFixedNotice: input.showFixedNotice ?? false,
           resolutionMessage: input.resolutionMessage ?? null,
           teamAlertEmails: [...(input.teamAlertEmails ?? [])],
+          portalEnabled: input.portalEnabled ?? false,
+          portalSlug: normalizedSlug,
+          portalShowDeclined: input.portalShowDeclined ?? false,
           id: crypto.randomUUID(),
           createdAt: new Date(),
         };
@@ -110,9 +133,22 @@ export function createMemoryStore(): Store {
           copyProject,
         );
       },
+      async getByPortalSlug(slug) {
+        const normalized = slug.trim().toLowerCase();
+        if (!normalized) return null;
+        return maybe(
+          projects.find((p) => p.portalSlug === normalized),
+          copyProject,
+        );
+      },
       async update(id, patch) {
         const row = projects.find((p) => p.id === id);
         if (!row) return null;
+        const normalizedSlug =
+          patch.portalSlug === undefined ? undefined : patch.portalSlug ? patch.portalSlug.trim().toLowerCase() : null;
+        if (normalizedSlug && projects.some((p) => p.id !== id && p.portalSlug === normalizedSlug)) {
+          throw new PortalSlugConflictError(normalizedSlug);
+        }
         if (patch.name !== undefined) row.name = patch.name;
         if (patch.allowedOrigins !== undefined) row.allowedOrigins = [...patch.allowedOrigins];
         if (patch.allowedApps !== undefined) row.allowedApps = [...patch.allowedApps];
@@ -127,6 +163,9 @@ export function createMemoryStore(): Store {
         if (patch.showFixedNotice !== undefined) row.showFixedNotice = patch.showFixedNotice;
         if (patch.resolutionMessage !== undefined) row.resolutionMessage = patch.resolutionMessage;
         if (patch.teamAlertEmails !== undefined) row.teamAlertEmails = [...patch.teamAlertEmails];
+        if (patch.portalEnabled !== undefined) row.portalEnabled = patch.portalEnabled;
+        if (normalizedSlug !== undefined) row.portalSlug = normalizedSlug;
+        if (patch.portalShowDeclined !== undefined) row.portalShowDeclined = patch.portalShowDeclined;
         return copyProject(row);
       },
       async isEmailUnsubscribed(projectId, email) {
@@ -155,90 +194,53 @@ export function createMemoryStore(): Store {
         remove(issueTagLinks, (l) => deletedIssueIds.has(l.issueId) || deletedTagIds.has(l.tagId));
         remove(issueComments, (c) => deletedIssueIds.has(c.issueId));
         remove(shares, (s) => deletedIssueIds.has(s.issueId));
+        remove(featureVotes, (v) => v.projectId === id);
+        remove(features, (f) => f.projectId === id);
         for (const k of keys.keys()) if (k.startsWith(`${id} `)) keys.delete(k);
         for (const k of unsubscribes) if (k.startsWith(`${id} `)) unsubscribes.delete(k);
       },
     },
 
     issues: {
-      async listForProject(projectId, { limit, after, ...filter } = {}) {
-        const matches = memoryFilter(filter);
-        return issues
-          .filter((i) => {
-            if (i.projectId !== projectId || !matches(i)) return false;
-            if (after && newerFirst(after, i) >= 0) return false;
-            if (
-              filter.tagId !== undefined &&
-              !issueTagLinks.some((l) => l.issueId === i.id && l.tagId === filter.tagId)
-            ) {
-              return false;
-            }
-            if (
-              filter.unresolved &&
-              !issueComments.some((c) => c.issueId === i.id && c.parentCommentId === null && c.resolvedAt === null)
-            ) {
-              return false;
-            }
-            return true;
-          })
-          .slice(0, limit)
-          .map(copyIssue);
+      async listForProject(projectId, opts = {}) {
+        return pageIssues(projectId, opts).map(copyIssue);
       },
-      async listSummariesForProject(projectId, { limit, after, ...filter } = {}) {
-        const matches = memoryFilter(filter);
-        return issues
-          .filter((i) => {
-            if (i.projectId !== projectId || !matches(i)) return false;
-            if (after && newerFirst(after, i) >= 0) return false;
-            if (
-              filter.tagId !== undefined &&
-              !issueTagLinks.some((l) => l.issueId === i.id && l.tagId === filter.tagId)
-            ) {
-              return false;
-            }
-            if (
-              filter.unresolved &&
-              !issueComments.some((c) => c.issueId === i.id && c.parentCommentId === null && c.resolvedAt === null)
-            ) {
-              return false;
-            }
-            return true;
-          })
-          .slice(0, limit)
-          .map(
-            (i): IssueSummaryRecord => ({
-              id: i.id,
-              projectId: i.projectId,
-              createdAt: new Date(i.createdAt),
-              status: i.status,
-              priority: i.priority,
-              closeReason: i.closeReason,
-              duplicateOf: i.duplicateOf,
-              assigneeId: i.assigneeId,
-              kind: i.kind,
-              importance: i.importance,
-              featureId: i.featureId,
-              text: i.text,
-              screenshotKey: i.screenshotKey,
-              cropKey: i.cropKey,
-              videoKey: i.videoKey,
-              hasSession: i.sessionKey !== null,
-              hasAudio: i.audioKey !== null,
-              hasCrashFile: i.crashKey !== null,
-              crash: i.crash ? structuredClone(i.crash) : null,
-              consoleErrorCount: i.metadata.consoleErrors.length,
-              metadata: {
-                url: i.metadata.url,
-                title: i.metadata.title,
-                ...(i.metadata.platform !== undefined && { platform: i.metadata.platform }),
-                ...(i.metadata.identity !== undefined && { identity: structuredClone(i.metadata.identity) }),
-                ...(i.metadata.fields !== undefined && { fields: structuredClone(i.metadata.fields) }),
-                ...(i.metadata.app !== undefined && { app: structuredClone(i.metadata.app) }),
-                ...(i.metadata.device !== undefined && { device: structuredClone(i.metadata.device) }),
-                ...(i.metadata.forAgent === true && { forAgent: true }),
-              },
-            }),
-          );
+      async listSummariesForProject(projectId, opts = {}) {
+        return pageIssues(projectId, opts).map(
+          (i): IssueSummaryRecord => ({
+            id: i.id,
+            projectId: i.projectId,
+            createdAt: new Date(i.createdAt),
+            status: i.status,
+            priority: i.priority,
+            closeReason: i.closeReason,
+            duplicateOf: i.duplicateOf,
+            assigneeId: i.assigneeId,
+            kind: i.kind,
+            importance: i.importance,
+            featureId: i.featureId,
+            text: i.text,
+            transcriptTitle: transcriptTitleFrom(i.text, i.audioTranscript, i.videoTranscript),
+            screenshotKey: i.screenshotKey,
+            cropKey: i.cropKey,
+            videoKey: i.videoKey,
+            hasSession: i.sessionKey !== null,
+            hasAudio: i.audioKey !== null,
+            hasCrashFile: i.crashKey !== null,
+            crash: i.crash ? structuredClone(i.crash) : null,
+            consoleErrorCount: i.metadata.consoleErrors.length,
+            metadata: {
+              url: i.metadata.url,
+              title: i.metadata.title,
+              ...(i.metadata.platform !== undefined && { platform: i.metadata.platform }),
+              ...(i.metadata.identity !== undefined && { identity: structuredClone(i.metadata.identity) }),
+              ...(i.metadata.fields !== undefined && { fields: structuredClone(i.metadata.fields) }),
+              ...(i.metadata.app !== undefined && { app: structuredClone(i.metadata.app) }),
+              ...(i.metadata.device !== undefined && { device: structuredClone(i.metadata.device) }),
+              ...(i.metadata.forAgent === true && { forAgent: true }),
+            },
+          }),
+        );
       },
       async listSimilarityCandidates(projectId, { status, kind, limit, since } = {}) {
         const matches = memoryFilter({ status, kind, since });
@@ -252,8 +254,12 @@ export function createMemoryStore(): Store {
               text: i.text,
               audioTranscript: i.audioTranscript,
               videoTranscript: i.videoTranscript,
-              region: i.region ? structuredClone(i.region) : null,
-              metadata: structuredClone(i.metadata),
+              region: i.region?.selector !== undefined ? { selector: i.region.selector } : null,
+              metadata: {
+                url: i.metadata.url,
+                ...(i.metadata.selector !== undefined && { selector: i.metadata.selector }),
+                consoleErrors: [...i.metadata.consoleErrors],
+              },
               embedding: i.embedding ? [...i.embedding] : null,
             }),
           );
@@ -397,6 +403,7 @@ export function createMemoryStore(): Store {
         }
         const row: IssueShareRecord = {
           ...input,
+          allowGuestComments: input.allowGuestComments ?? false,
           id: crypto.randomUUID(),
           createdAt: new Date(now),
           expiresAt: input.expiresAt ? new Date(input.expiresAt) : null,
@@ -417,10 +424,25 @@ export function createMemoryStore(): Store {
           copyShare,
         );
       },
+      async resolveByTokenHash(tokenHash) {
+        const share = shares.find((s) => s.tokenHash === tokenHash);
+        if (!share) return null;
+        const issue = issues.find((i) => i.id === share.issueId);
+        if (!issue) return null;
+        const project = projects.find((p) => p.id === issue.projectId);
+        if (!project) return null;
+        return {
+          share: copyShare(share),
+          issue: copyIssue(issue),
+          project: copyProject(project),
+          owners: [],
+        };
+      },
       async updateForIssue(issueId, patch) {
         const row = shares.find((s) => s.issueId === issueId && s.revokedAt === null);
         if (!row) return null;
         if (patch.includeReporter !== undefined) row.includeReporter = patch.includeReporter;
+        if (patch.allowGuestComments !== undefined) row.allowGuestComments = patch.allowGuestComments;
         if (patch.expiresAt !== undefined) row.expiresAt = patch.expiresAt ? new Date(patch.expiresAt) : null;
         return copyShare(row);
       },
@@ -438,12 +460,6 @@ export function createMemoryStore(): Store {
           .filter((t) => t.projectId === projectId)
           .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
           .map(copyTag);
-      },
-      async getTag(id) {
-        return maybe(
-          projectTags.find((t) => t.id === id),
-          copyTag,
-        );
       },
       async createTag(input) {
         if (projectTags.some((t) => t.projectId === input.projectId && t.slug === input.slug)) {
@@ -506,6 +522,19 @@ export function createMemoryStore(): Store {
           .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
           .map(copyTag);
       },
+      async bulkSetIssueTags(issueIds, tagIds) {
+        const uniqueIssues = [...new Set(issueIds)];
+        if (uniqueIssues.length === 0) return;
+        const uniqueTags = [...new Set(tagIds)].filter((tagId) => projectTags.some((t) => t.id === tagId));
+        const issueSet = new Set(uniqueIssues);
+        remove(issueTagLinks, (l) => issueSet.has(l.issueId));
+        const now = new Date();
+        for (const issueId of uniqueIssues) {
+          for (const tagId of uniqueTags) {
+            issueTagLinks.push({ issueId, tagId, createdAt: now });
+          }
+        }
+      },
       async bulkUpdateIssueTags(issueIds, { addTagIds = [], removeTagIds = [] }) {
         const toRemove = new Set(removeTagIds);
         const now = new Date();
@@ -523,9 +552,9 @@ export function createMemoryStore(): Store {
           }
         }
       },
-      async listComments(issueId) {
+      async listComments(issueId, opts) {
         return issueComments
-          .filter((c) => c.issueId === issueId)
+          .filter((c) => c.issueId === issueId && (!opts?.visibility || c.visibility === opts.visibility))
           .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id))
           .map(copyComment);
       },
@@ -535,18 +564,32 @@ export function createMemoryStore(): Store {
           copyComment,
         );
       },
-      async createComment({ issueId, authorId, parentCommentId, body, mentionedUserIds }) {
+      async createComment({
+        issueId,
+        authorId,
+        guestName = null,
+        guestEmail = null,
+        parentCommentId,
+        visibility = "internal",
+        body,
+        mentionedUserIds,
+      }) {
+        let effectiveVisibility = visibility;
         if (parentCommentId !== null) {
           const parent = issueComments.find((c) => c.id === parentCommentId);
           if (!parent || parent.issueId !== issueId) throw new Error("Parent comment not found");
           if (parent.parentCommentId !== null) throw new Error("Replies cannot be nested more than one level");
+          effectiveVisibility = parent.visibility;
         }
         const now = new Date();
         const row: IssueCommentRecord = {
           id: crypto.randomUUID(),
           issueId,
           authorId,
+          guestName,
+          guestEmail,
           parentCommentId,
+          visibility: effectiveVisibility,
           body,
           mentionedUserIds: [...new Set(mentionedUserIds)],
           resolvedAt: null,
@@ -591,6 +634,150 @@ export function createMemoryStore(): Store {
         return map;
       },
     },
+
+    features: {
+      async listForProject(projectId, since) {
+        return features
+          .filter((f) => f.projectId === projectId)
+          .map((f) => ({
+            ...copyFeature(f),
+            requestCount: matchingIssues(projectId, { featureId: f.id, since }).length,
+            voteCount: featureVotes.filter((v) => v.featureId === f.id).length,
+          }));
+      },
+      async listPublicForProject(projectId, voterHash, since) {
+        return features
+          .filter((f) => f.projectId === projectId && f.isPublic)
+          .map((f) => {
+            const votes = featureVotes.filter((v) => v.featureId === f.id);
+            return {
+              ...copyFeature(f),
+              requestCount: matchingIssues(projectId, { featureId: f.id, since }).length,
+              voteCount: votes.length,
+              voted: Boolean(voterHash && votes.some((v) => v.voterHash === voterHash)),
+            };
+          });
+      },
+      async get(id) {
+        return maybe(
+          features.find((f) => f.id === id),
+          copyFeature,
+        );
+      },
+      async countVotes(featureId) {
+        return featureVotes.filter((v) => v.featureId === featureId).length;
+      },
+      async hasVoted(featureId, voterHash) {
+        return featureVotes.some((v) => v.featureId === featureId && v.voterHash === voterHash);
+      },
+      async toggleVote({ featureId, projectId, voterHash, voterEmail, action = "toggle" }) {
+        if (!features.some((f) => f.id === featureId)) return null;
+        const email = voterEmail?.trim().toLowerCase() || null;
+        const mine = featureVotes.find((v) => v.featureId === featureId && v.voterHash === voterHash);
+        const voted = action === "vote" || (action === "toggle" && !mine);
+        if (mine && !voted) {
+          remove(featureVotes, (v) => v === mine);
+        } else if (mine) {
+          mine.voterEmail ??= email;
+        } else if (voted) {
+          featureVotes.push({
+            id: crypto.randomUUID(),
+            featureId,
+            projectId,
+            voterHash,
+            voterEmail: email,
+            shippedEmailSentAt: null,
+            createdAt: new Date(),
+          });
+        }
+        return { voted, voteCount: featureVotes.filter((v) => v.featureId === featureId).length };
+      },
+      async listEmailVotes(featureId) {
+        // pushed as they come, so already oldest first
+        return featureVotes.filter((v) => v.featureId === featureId && v.voterEmail !== null).map(copyFeatureVote);
+      },
+      async claimVoteShippedEmail(ids, at) {
+        const uniqueIds = [...new Set(ids)];
+        if (uniqueIds.length === 0) return false;
+        const rows: FeatureVoteRecord[] = [];
+        for (const id of uniqueIds) {
+          const row = featureVotes.find((v) => v.id === id);
+          if (!row || row.shippedEmailSentAt !== null) return false;
+          rows.push(row);
+        }
+        for (const row of rows) row.shippedEmailSentAt = new Date(at);
+        return true;
+      },
+      async releaseVoteShippedEmail(ids, at) {
+        for (const id of new Set(ids)) {
+          const row = featureVotes.find((v) => v.id === id);
+          if (row && row.shippedEmailSentAt?.getTime() === at.getTime()) {
+            row.shippedEmailSentAt = null;
+          }
+        }
+      },
+      async create(input) {
+        const now = new Date();
+        const row: FeatureRecord = {
+          id: crypto.randomUUID(),
+          projectId: input.projectId,
+          title: input.title,
+          description: input.description,
+          status: input.status ?? "under_review",
+          isPublic: input.isPublic ?? false,
+          createdAt: now,
+          updatedAt: now,
+        };
+        features.unshift(row);
+        return copyFeature(row);
+      },
+      async update(id, patch) {
+        const row = features.find((f) => f.id === id);
+        if (!row) return null;
+        if (patch.title !== undefined) row.title = patch.title;
+        if (patch.description !== undefined) row.description = patch.description;
+        if (patch.status !== undefined) row.status = patch.status;
+        if (patch.isPublic !== undefined) row.isPublic = patch.isPublic;
+        row.updatedAt = new Date();
+        return copyFeature(row);
+      },
+      async delete(id) {
+        remove(features, (f) => f.id === id);
+        remove(featureVotes, (v) => v.featureId === id);
+        for (const issue of issues) {
+          if (issue.featureId === id) issue.featureId = null;
+        }
+      },
+      async merge(fromId, intoId) {
+        const into = features.find((f) => f.id === intoId);
+        if (!into || !features.some((f) => f.id === fromId)) return;
+        for (const issue of issues) {
+          if (issue.featureId === fromId) issue.featureId = intoId;
+        }
+        const voters = new Set(featureVotes.filter((v) => v.featureId === intoId).map((v) => v.voterHash));
+        remove(featureVotes, (v) => v.featureId === fromId && voters.has(v.voterHash));
+        for (const vote of featureVotes) if (vote.featureId === fromId) vote.featureId = intoId;
+        remove(features, (f) => f.id === fromId);
+        into.updatedAt = new Date();
+      },
+      async attach(issueId, featureId) {
+        if (featureId !== null && !features.some((f) => f.id === featureId)) {
+          throw new Error("feature not found");
+        }
+        const issue = issues.find((i) => i.id === issueId);
+        if (issue) issue.featureId = featureId;
+      },
+      async attachMany(issueIds, featureId) {
+        if (issueIds.length === 0) return;
+        if (featureId !== null && !features.some((f) => f.id === featureId)) {
+          throw new Error("feature not found");
+        }
+        const wanted = new Set(issueIds);
+        for (const issue of issues) {
+          if (wanted.has(issue.id)) issue.featureId = featureId;
+        }
+      },
+    },
   };
 }
 
@@ -598,6 +785,13 @@ export function createMemoryStore(): Store {
  *  then the higher id. */
 function newerFirst(a: IssueCursor, b: IssueCursor): number {
   return b.createdAt.getTime() - a.createdAt.getTime() || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0);
+}
+
+/** Negative when `a` comes before `b` in priority order: urgent..none, then newest, then higher id. */
+function priorityFirst(a: IssueCursor, b: IssueCursor): number {
+  const rankA = a.priority !== undefined ? priorityRank(a.priority) : cursorPriorityRank(a);
+  const rankB = b.priority !== undefined ? priorityRank(b.priority) : cursorPriorityRank(b);
+  return rankA - rankB || newerFirst(a, b);
 }
 
 function maybe<T>(row: T | undefined, copy: (row: T) => T): T | null {
@@ -637,6 +831,22 @@ function copyComment(row: IssueCommentRecord): IssueCommentRecord {
     resolvedAt: row.resolvedAt ? new Date(row.resolvedAt) : null,
     createdAt: new Date(row.createdAt),
     updatedAt: new Date(row.updatedAt),
+  };
+}
+
+function copyFeature(row: FeatureRecord): FeatureRecord {
+  return {
+    ...row,
+    createdAt: new Date(row.createdAt),
+    updatedAt: new Date(row.updatedAt),
+  };
+}
+
+function copyFeatureVote(row: FeatureVoteRecord): FeatureVoteRecord {
+  return {
+    ...row,
+    shippedEmailSentAt: row.shippedEmailSentAt ? new Date(row.shippedEmailSentAt) : null,
+    createdAt: new Date(row.createdAt),
   };
 }
 
