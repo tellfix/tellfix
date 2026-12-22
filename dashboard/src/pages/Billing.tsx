@@ -272,7 +272,7 @@ function SpendCapSection({ subscription }: { subscription: Subscription }) {
     kind: "idle",
   });
 
-  async function save(e: React.FormEvent) {
+  async function save(e: React.SubmitEvent) {
     e.preventDefault();
     const cents = parseSpendCap(value);
     if (cents === "invalid") {
