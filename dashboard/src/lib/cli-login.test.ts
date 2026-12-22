@@ -6,6 +6,7 @@ describe("fromBrowserExtension", () => {
   it("knows the names the browser extension signs in under", () => {
     expect(fromBrowserExtension("Tellfix for Chrome")).toBe(true);
     expect(fromBrowserExtension("Tellfix for Firefox")).toBe(true);
+    expect(fromBrowserExtension("Tellfix for Safari")).toBe(true);
   });
 
   it("takes anything else for the CLI, whatever it says", () => {

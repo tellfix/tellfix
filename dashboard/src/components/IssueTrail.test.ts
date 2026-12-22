@@ -249,4 +249,57 @@ describe("IssueTrail", () => {
   it("shows nothing for a report with no errors and no trail", () => {
     expect(render({}).textContent).toBe("");
   });
+
+  it("interleaves user actions by timestamp, filters under Actions tab, matches search, and syncs with replay", () => {
+    const sought: number[] = [];
+    const host = render(
+      {
+        actions: [
+          { at: T0 + 1_000, type: "navigate", url: "https://shop.test/checkout" },
+          { at: T0 + 2_000, type: "input", target: "input#promo" },
+          { at: T0 + 3_000, type: "click", target: "button#apply", label: "Apply", repeats: 2 },
+        ],
+        requests: [{ at: T0 + 4_000, method: "POST", url: "https://shop.test/api/promo", status: 500, ms: 120 }],
+        console: [{ at: T0 + 5_000, level: "error", text: "Promo failed" }],
+      },
+      { replayStart: T0, replayTime: 3_000, onSeek: (at) => sought.push(at) },
+    );
+
+    const rows = () => [...host.querySelectorAll("li")].map((row) => row.textContent);
+    expect(rows()).toEqual([
+      "0:01navigate/checkout",
+      "0:02inputinput#promo",
+      '0:03click"Apply" button#apply ×2',
+      "0:04POST /api/promo500 · 120 ms",
+      "0:05errorPromo failed",
+    ]);
+
+    // Active row highlights the latest event at or before replayStart + 3_000
+    const active = host.querySelectorAll('li[data-active="true"]');
+    expect(active).toHaveLength(1);
+    expect(active[0]?.textContent).toContain("button#apply");
+
+    // Clicking an action row seeks to its timestamp
+    act(() => host.querySelector<HTMLButtonElement>("li button")?.click());
+    expect(sought).toEqual([T0 + 1_000]);
+
+    // Actions tab filters to action rows only
+    const tabs = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+    act(() => tabs.find((t) => t.textContent === "Actions · 3")?.click());
+    expect(rows()).toEqual(["0:01navigate/checkout", "0:02inputinput#promo", '0:03click"Apply" button#apply ×2']);
+
+    // Search matches by selector or route path
+    const search = host.querySelector<HTMLInputElement>('input[type="search"]');
+    act(() => {
+      if (!search) return;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(search, "promo");
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(rows()).toEqual(["0:02inputinput#promo"]);
+  });
+
+  it("shows no Actions tab for a report without actions", () => {
+    const host = render({ console: [{ at: T0, level: "warn", text: "low" }] });
+    expect(host.textContent).not.toContain("Actions");
+  });
 });

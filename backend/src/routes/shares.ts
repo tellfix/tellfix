@@ -5,8 +5,8 @@ import { z } from "zod";
 import type { Context } from "hono";
 
 import { hashToken } from "../auth/tokens.ts";
-import { cachedTeamHasAccess, issueAccess } from "../lib/access.ts";
-import { fileResponse } from "../lib/file-response.ts";
+import { teamBenefits, inHistory, issueAccess } from "../lib/access.ts";
+import { protectedFile } from "../lib/file-response.ts";
 import { checkRateLimit, clientIp, type RateRule } from "../lib/rate-limit.ts";
 import { toIssueShare, toSharedIssue } from "../lib/serialize.ts";
 import {
@@ -19,8 +19,7 @@ import {
   shareWorks,
   wantsMarkdown,
 } from "../lib/shares.ts";
-import { mimeForKey } from "../storage/mime.ts";
-import { isValidStorageKey, type Storage } from "../storage/types.ts";
+import { isValidStorageKey } from "../storage/types.ts";
 import { requireModule } from "../store/modules.ts";
 import type { IssueRecord } from "../store/types.ts";
 import type { AppEnv } from "../types.ts";
@@ -113,7 +112,7 @@ export const issueShareRoute = new Hono<AppEnv>()
     return c.json<{ share: IssueShare }>({ share: toIssueShare(updated) });
   })
   .delete("/:id/share", async (c) => {
-    const access = await issueAccess(c, c.req.param("id"));
+    const access = await issueAccess(c, c.req.param("id"), "member", { anyAge: true });
     if (access instanceof Response) return access;
     const revoked = await requireModule(c.get("store"), "shares").revokeForIssue(access.issue.id, new Date());
     if (!revoked) return c.json({ error: "Not found" }, 404);
@@ -151,7 +150,8 @@ async function liveShare(c: Context<AppEnv>, token: string) {
   const project = await store.projects.get(issue.projectId);
   if (!project) return null;
   // A lapsed plan locks the report for the Team, and so for its guests.
-  if (!(await cachedTeamHasAccess(c, project.teamId))) return null;
+  const benefits = await teamBenefits(c, project.teamId);
+  if (!benefits || !inHistory(issue, benefits.since)) return null;
   return { share, issue, project };
 }
 
@@ -184,32 +184,6 @@ function sharedFileKey(issue: IssueRecord, kind: string): string | null {
   return keys[kind];
 }
 
-/** A stored file's bytes, streamed through this API whatever the driver, so
- *  the guest never holds a storage URL that outlives the share. */
-async function guestFile(storage: Storage, key: string, rangeHeader: string | undefined): Promise<Response> {
-  if (storage.readStream || storage.read) {
-    return fileResponse(storage, key, { rangeHeader, headers: GUEST_HEADERS });
-  }
-  const upstream = await fetch(await storage.presignGet(key), {
-    headers: rangeHeader ? { range: rangeHeader } : {},
-  });
-  if (!upstream.ok) {
-    await upstream.body?.cancel().catch(() => undefined);
-    if (upstream.status === 416) return new Response(null, { status: 416, headers: { "Accept-Ranges": "bytes" } });
-    return new Response(JSON.stringify({ error: "Not found" }), {
-      status: 404,
-      headers: { "Content-Type": "application/json", ...GUEST_HEADERS },
-    });
-  }
-  const headers = new Headers({ ...GUEST_HEADERS, "Accept-Ranges": "bytes", "X-Content-Type-Options": "nosniff" });
-  headers.set("Content-Type", mimeForKey(key));
-  for (const name of ["content-length", "content-range"]) {
-    const value = upstream.headers.get(name);
-    if (value) headers.set(name, value);
-  }
-  return new Response(upstream.body, { status: upstream.status, headers });
-}
-
 export const sharedRoute = new Hono<AppEnv>()
   .use("*", async (c, next) => {
     await next();
@@ -234,5 +208,5 @@ export const sharedRoute = new Hono<AppEnv>()
     const live = await liveShare(c, c.req.param("token"));
     const key = live && sharedFileKey(live.issue, c.req.param("kind"));
     if (!key || !isValidStorageKey(key)) return c.json({ error: "Not found" }, 404);
-    return guestFile(c.get("deps").storage, key, c.req.header("range"));
+    return protectedFile(c.get("deps").storage, key, c.req.header("range"), GUEST_HEADERS);
   });

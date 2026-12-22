@@ -270,6 +270,28 @@ describe("init", () => {
     ]);
   });
 
+  it("keeps clicks from init(), without the text its privacy hides", async () => {
+    const sent: Report[] = [];
+    const transport: Transport = {
+      send: async (report) => {
+        sent.push(report);
+        return { id: "r6" };
+      },
+    };
+    const button = document.createElement("button");
+    button.id = "patient";
+    button.textContent = "Ana Lima";
+    document.body.append(button);
+    tellfix = init({ transport, trigger: "manual", privacy: { maskAllText: true } });
+    button.click();
+    button.remove();
+    await widgetLoaded();
+    await act(async () => {
+      await created.at(-1)?.draft().submit({ text: "broken" });
+    });
+    expect(sent[0]?.metadata.actions).toEqual([{ at: expect.any(Number), type: "click", target: "button#patient" }]);
+  });
+
   it("leaves fetch alone with the trail off, and lets go of it when destroyed before the widget arrives", async () => {
     const pageFetch = vi.fn(async () => new Response(null));
     vi.stubGlobal("fetch", pageFetch);
