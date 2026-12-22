@@ -48,6 +48,13 @@ export const Check = (props: IconProps) => (
   </Svg>
 );
 
+export const Crop = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M6 2v14a2 2 0 0 0 2 2h14" />
+    <path d="M18 22V8a2 2 0 0 0-2-2H2" />
+  </Svg>
+);
+
 export const Grid3x3 = (props: IconProps) => (
   <Svg {...props}>
     <rect width="18" height="18" x="3" y="3" rx="2" />
@@ -103,6 +110,15 @@ export const Lightbulb = (props: IconProps) => (
     <path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5" />
     <path d="M9 18h6" />
     <path d="M10 22h4" />
+  </Svg>
+);
+
+export const Maximize2 = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M15 3h6v6" />
+    <path d="m21 3-7 7" />
+    <path d="m3 21 7-7" />
+    <path d="M9 21H3v-6" />
   </Svg>
 );
 

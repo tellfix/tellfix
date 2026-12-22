@@ -89,6 +89,14 @@ describe("tabScreenshot", () => {
     expect(await text(shot)).toBe("shot");
   });
 
+  it("takes one photo at a time, so the widget is not left hidden", async () => {
+    vi.stubGlobal("requestAnimationFrame", (fn: FrameRequestCallback) => setTimeout(() => fn(0), 0));
+    const host = document.createElement("div");
+    stop = relay(() => ({ ok: true, result: { dataUrl: `data:image/png;base64,${btoa("shot")}` } })).stop;
+    await Promise.all([tabScreenshot({ exclude: host }), tabScreenshot({ exclude: host })]);
+    expect(host.style.getPropertyValue("visibility")).toBe("");
+  });
+
   it("puts the widget back when the photo fails", async () => {
     vi.stubGlobal("requestAnimationFrame", (fn: FrameRequestCallback) => setTimeout(() => fn(0), 0));
     const host = document.createElement("div");
