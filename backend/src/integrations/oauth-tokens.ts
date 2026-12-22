@@ -145,19 +145,17 @@ async function openOrRefresh<T extends OAuthTokenSet>(
   };
   if (next.expiresAt === undefined) delete next.expiresAt;
   const sealed = await sealStoredTokens(opts.key, conn, next);
-  if (await opts.store.replaceCredentials(conn.id, conn.credentials, sealed)) {
-    if (opts.onRefreshed) {
-      try {
-        await opts.onRefreshed(conn, stored, next);
-      } catch (err) {
-        console.error(`[integrations] could not share connection ${conn.id}'s refreshed tokens:`, err);
-      }
+  const saved = await opts.store.replaceCredentials(conn.id, conn.credentials, sealed);
+  if (saved && opts.onRefreshed) {
+    try {
+      await opts.onRefreshed(conn, stored, next);
+    } catch (err) {
+      console.error(`[integrations] could not share connection ${conn.id}'s refreshed tokens:`, err);
     }
-    return { token: next.accessToken, stored: next, credentials: sealed };
   }
-  // Another refresh was saved first. This access token works all the same
-  // until it expires; theirs is the pair kept for next time.
-  return { token: next.accessToken, stored: next, credentials: conn.credentials };
+  // Even if another writer won, we send this token. Its sealed credentials
+  // won't match the winner's, so a rejection leaves that connection alone.
+  return { token: next.accessToken, stored: next, credentials: sealed };
 }
 
 /**
