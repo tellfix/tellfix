@@ -40,6 +40,9 @@ const PROJECT_1: Project = {
   nameCapture: false,
   sendReceiptEmail: false,
   sendResolutionEmail: false,
+  portalEnabled: false,
+  portalSlug: null,
+  portalShowDeclined: false,
   replyToEmail: null,
   showFixedNotice: false,
   resolutionMessage: null,
@@ -229,6 +232,7 @@ describe("route idle and intent preloading", () => {
     const routes: Array<{ path: string; page: PageKey; authed: boolean }> = [
       { path: "/login", page: "Login", authed: false },
       { path: "/share/tok1", page: "SharedReport", authed: false },
+      { path: "/p/acme/features", page: "PublicPortal", authed: false },
       { path: "/invite/inv1", page: "Invite", authed: true },
       { path: "/cli", page: "CliLogin", authed: true },
       { path: "/connect", page: "Connect", authed: true },
@@ -263,7 +267,7 @@ describe("route idle and intent preloading", () => {
     }
   });
 
-  it("idle-preloads only Reports, Report, and module-enabled Features inside ProjectLayout", async () => {
+  it("idle-preloads only the Reports pages and, with the module on, the Features pages inside ProjectLayout", async () => {
     const idle = stubIdleCallbacks();
     const spies = spyAllPages();
     stubApi(["teams", "triage", "features", "billing", "tokens"]);
@@ -282,6 +286,7 @@ describe("route idle and intent preloading", () => {
     expect(spies.Reports).toHaveBeenCalledTimes(2);
     expect(spies.Report).toHaveBeenCalledTimes(1);
     expect(spies.Features).toHaveBeenCalledTimes(1);
+    expect(spies.Feature).toHaveBeenCalledTimes(1);
 
     // Secondary and public routes remain unloaded during idle.
     for (const excluded of [
@@ -295,7 +300,7 @@ describe("route idle and intent preloading", () => {
       "CliLogin",
       "Connect",
       "BillingReturn",
-      "Feature",
+      "PublicPortal",
       "Home",
       "LegacyIssue",
     ] as PageKey[]) {
@@ -314,6 +319,7 @@ describe("route idle and intent preloading", () => {
 
     expect(spies.Report).toHaveBeenCalledTimes(1);
     expect(spies.Features).not.toHaveBeenCalled();
+    expect(spies.Feature).not.toHaveBeenCalled();
     expect(spies.Settings).not.toHaveBeenCalled();
   });
 

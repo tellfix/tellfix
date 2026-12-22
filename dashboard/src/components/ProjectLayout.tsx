@@ -85,7 +85,7 @@ export function ProjectLayout() {
   const featuresOn = has("features");
 
   useEffect(() => {
-    const coreRoutes: PageKey[] = featuresOn ? ["Reports", "Report", "Features"] : ["Reports", "Report"];
+    const coreRoutes: PageKey[] = featuresOn ? ["Reports", "Report", "Features", "Feature"] : ["Reports", "Report"];
     return scheduleIdlePreload(coreRoutes);
   }, [featuresOn]);
 

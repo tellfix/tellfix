@@ -15,12 +15,11 @@ import {
   prefetchProjects,
 } from "./lib/boot-cache";
 import { parseReportsParams } from "./lib/reports-params";
-import { pages, preloadPage, preloadPages } from "./lib/route-preload";
+import { pages } from "./lib/route-preload";
 import type { RouteHandle } from "./lib/page-title";
 import { ALL_PROJECTS } from "./lib/useProject";
 
-export type { PageKey } from "./lib/route-preload";
-export { preloadPage, preloadPages };
+export { preloadPages } from "./lib/route-preload";
 
 const title = (t: string): RouteHandle => ({ title: t });
 
@@ -70,6 +69,24 @@ export const appRoutes: RouteObject[] = [
         HydrateFallback: PageLoading,
         lazy: () => pages.Install().then((m) => ({ Component: m.InstallAndroid })),
       },
+      {
+        path: "/install/react-native",
+        handle: title("Install Tellfix for React Native"),
+        HydrateFallback: PageLoading,
+        lazy: () => pages.Install().then((m) => ({ Component: m.InstallReactNative })),
+      },
+      {
+        path: "/install/expo",
+        handle: title("Install Tellfix for Expo"),
+        HydrateFallback: PageLoading,
+        lazy: () => pages.Install().then((m) => ({ Component: m.InstallExpo })),
+      },
+      {
+        path: "/install/flutter",
+        handle: title("Install Tellfix for Flutter"),
+        HydrateFallback: PageLoading,
+        lazy: () => pages.Install().then((m) => ({ Component: m.InstallFlutter })),
+      },
       // A guest's view of one shared report: no session, so outside ProtectedRoute.
       {
         path: "/share/:token",
@@ -77,6 +94,14 @@ export const appRoutes: RouteObject[] = [
         errorElement: <RouteErrorFallback />,
         HydrateFallback: PageLoading,
         lazy: () => pages.SharedReport().then((m) => ({ Component: m.SharedReport })),
+      },
+      // Public voting portal and roadmap for a project: no session, so outside ProtectedRoute.
+      {
+        path: "/p/:slug/features",
+        handle: title("Roadmap"),
+        errorElement: <RouteErrorFallback />,
+        HydrateFallback: PageLoading,
+        lazy: () => pages.PublicPortal().then((m) => ({ Component: m.PublicPortal })),
       },
       {
         element: <ProtectedRoute />,

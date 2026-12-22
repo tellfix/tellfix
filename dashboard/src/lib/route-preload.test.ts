@@ -1,6 +1,8 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { preloadPage as appPreloadPage } from "../App";
 import { clearPreloadCache, pages, preloadPage, scheduleIdlePreload, shouldPreload } from "./route-preload";
 
 interface ConnectionMock {
@@ -51,8 +53,12 @@ afterEach(() => {
 });
 
 describe("route-preload", () => {
-  it("exports the same keyed preloadPage helper from App.tsx", () => {
-    expect(appPreloadPage).toBe(preloadPage);
+  // main.tsx runs on every page, signed out and public ones too, and the
+  // tests that mount the routes never load it.
+  it("leaves preloading to the project layout, not the entry", () => {
+    const entry = readFileSync(fileURLToPath(new URL("../main.tsx", import.meta.url)), "utf8");
+    expect(entry).toContain("createAppRouter");
+    expect(entry).not.toMatch(/preload/i);
   });
 
   it("loads a page key once and caches the promise across repeated calls", async () => {

@@ -25,6 +25,7 @@ export const pages = {
   Invite: () => import("../pages/Invite"),
   LegacyIssue: () => import("../pages/LegacyIssue"),
   Login: () => import("../pages/Login"),
+  PublicPortal: () => import("../pages/PublicPortal"),
   Report: () => import("../pages/Report"),
   Reports: () => import("../pages/Reports"),
   Settings: () => import("../pages/Settings"),
