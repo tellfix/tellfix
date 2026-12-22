@@ -19,7 +19,9 @@ export type { StartMode };
 export const BRIDGE_CHANNEL = "tellfix-extension";
 
 /** What the page's widget asks the extension for. */
-export type BridgeRequest = { type: "capture" } | { type: "report"; report: BridgeReport };
+export type BridgeRequest =
+  | { type: "capture"; captureId?: string; tileIndex?: number }
+  | { type: "report"; report: BridgeReport };
 
 /** A finished report on its way out of the page: core's `Report`, files as
  *  they are. postMessage copies Blobs from the page to the content script. */
@@ -60,17 +62,28 @@ export type BridgeAnswer = { channel: typeof BRIDGE_CHANNEL; dir: "answer"; id: 
 
 export function isBridgeAsk(data: unknown): data is BridgeAsk {
   const d = data as Partial<BridgeAsk> | null;
-  return (
-    typeof d === "object" &&
-    d !== null &&
-    d.channel === BRIDGE_CHANNEL &&
-    d.dir === "ask" &&
-    typeof d.id === "string" &&
-    typeof d.key === "string" &&
-    typeof d.request === "object" &&
-    d.request !== null &&
-    (d.request.type === "capture" || d.request.type === "report")
-  );
+  if (
+    typeof d !== "object" ||
+    d === null ||
+    d.channel !== BRIDGE_CHANNEL ||
+    d.dir !== "ask" ||
+    typeof d.id !== "string" ||
+    typeof d.key !== "string" ||
+    typeof d.request !== "object" ||
+    d.request === null
+  ) {
+    return false;
+  }
+  if (d.request.type === "report") return true;
+  if (d.request.type !== "capture") return false;
+  if (d.request.captureId !== undefined && typeof d.request.captureId !== "string") return false;
+  if (
+    d.request.tileIndex !== undefined &&
+    (typeof d.request.tileIndex !== "number" || !Number.isInteger(d.request.tileIndex) || d.request.tileIndex < 0)
+  ) {
+    return false;
+  }
+  return true;
 }
 
 export function isBridgeAnswer(data: unknown): data is BridgeAnswer {

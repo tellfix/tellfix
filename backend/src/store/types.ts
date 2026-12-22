@@ -83,6 +83,28 @@ export interface TeamInviteRecord {
   createdAt: Date;
 }
 
+export interface TeamInviteLinkRecord {
+  id: string;
+  teamId: string;
+  /** SHA-256 hex digest of the link token. */
+  tokenHash: string;
+  role: InviteRole;
+  /** Null once the creator's Account is gone. */
+  createdBy: string | null;
+  /** Null never expires. */
+  expiresAt: Date | null;
+  /** Null allows unlimited uses. */
+  maxUses: number | null;
+  useCount: number;
+  revokedAt: Date | null;
+  createdAt: Date;
+}
+
+export type NewTeamInviteLink = Pick<
+  TeamInviteLinkRecord,
+  "teamId" | "tokenHash" | "role" | "createdBy" | "expiresAt" | "maxUses"
+>;
+
 /** How a change to a membership went. A Team always keeps an Owner, so the
  *  change that would leave it with none is refused as `last_owner`. A change
  *  made by an `actorId` whose role, at that moment, doesn't allow it
@@ -90,6 +112,13 @@ export interface TeamInviteRecord {
 export type MembershipChange = "done" | "not_found" | "last_owner" | "forbidden";
 
 export type InviteAcceptance = { status: "accepted"; teamId: string } | { status: "not_found" } | { status: "expired" };
+
+export type InviteLinkAcceptance =
+  | { status: "accepted"; teamId: string; alreadyMember: boolean }
+  | { status: "not_found" }
+  | { status: "revoked" }
+  | { status: "expired" }
+  | { status: "exhausted" };
 
 export interface ProjectRecord {
   id: string;
@@ -143,7 +172,7 @@ export interface ProjectRecord {
 }
 
 /** A widget access ping, kept for live install verification. */
-export interface InstallSignalWrite {
+interface InstallSignalWrite {
   origin: string | null;
   outcome: InstallSignalOutcome;
   seenAt: Date;
@@ -151,7 +180,7 @@ export interface InstallSignalWrite {
 
 /** A new project starts with no `sentryOrg`, no AI key, email capture off,
  *  and with any app unless `allowedApps` says otherwise. */
-export type NewProject = Omit<
+type NewProject = Omit<
   ProjectRecord,
   | "id"
   | "createdAt"
@@ -260,12 +289,22 @@ export interface IssueSummaryRecord {
   metadata: IssueSummaryMetadata;
 }
 
+/** Lean metadata projected for similarity matching (`IssueStore.listSimilarityCandidates`).
+ *  Omits heavy log arrays (`console`, `requests`, `slowInteractions`) and environment fields. */
+export type SimilarityMetadata = Pick<CapturedMetadata, "url" | "selector" | "consoleErrors">;
+
+/** Lean region projected for similarity matching (`IssueStore.listSimilarityCandidates`). */
+export type SimilarityRegion = Pick<Region, "selector">;
+
 /** Projected row returned by `IssueStore.listSimilarityCandidates`: only the
- *  8 columns `Comparable` reads in `lib/similarity.ts`. */
+ *  columns and JSONB subfields `Comparable` reads in `lib/similarity.ts`. */
 export type SimilarityCandidate = Pick<
   IssueRecord,
-  "id" | "kind" | "text" | "audioTranscript" | "videoTranscript" | "region" | "metadata" | "embedding"
->;
+  "id" | "kind" | "text" | "audioTranscript" | "videoTranscript" | "embedding"
+> & {
+  region: SimilarityRegion | null;
+  metadata: SimilarityMetadata;
+};
 
 /** A new issue. Transcripts arrive later through `issues.setTranscript`, and
  *  every new issue starts in triage as `new` with no priority. What an
@@ -425,7 +464,7 @@ export interface SubscriptionRecord {
   updatedAt: Date;
 }
 
-export type WaitlistEmailStatus = "pending" | "sent" | "failed";
+type WaitlistEmailStatus = "pending" | "sent" | "failed";
 
 export interface WaitlistSignupRecord {
   id: string;
@@ -437,10 +476,10 @@ export interface WaitlistSignupRecord {
 }
 
 /** Which attempt at a delivery is finishing: the row `claimDelivery` returned. */
-export type DeliveryClaim = Pick<DeliveryRecord, "id" | "attempts">;
+type DeliveryClaim = Pick<DeliveryRecord, "id" | "attempts">;
 
 /** What a destination reported back, recorded by `integrations.finishDelivery`. */
-export type DeliveryOutcome =
+type DeliveryOutcome =
   | { ok: true; externalId: string; url?: string }
   | { ok: false; error: string; retryAt?: Date | null };
 
@@ -450,12 +489,12 @@ export interface DueDelivery {
   destinationId: string;
 }
 
-export type TranscriptOutcome = { status: "done"; text: string } | { status: "failed" };
+type TranscriptOutcome = { status: "done"; text: string } | { status: "failed" };
 
 /** A Dodo subscription webhook, already validated and mapped by the route.
  *  `change` is null for events that only need recording (not about a
  *  subscription, or a status we do not map). */
-export interface SubscriptionEvent {
+interface SubscriptionEvent {
   eventId: string;
   eventType: string;
   change: SubscriptionChange | null;
@@ -493,7 +532,7 @@ export interface NewSubscription {
  * id), or our Linear app's access to a workspace was revoked (its
  * organization id). Every Team's connection to it goes, since the tool has ended them all.
  */
-export interface ConnectionEvent {
+interface ConnectionEvent {
   eventId: string;
   eventType: string;
   provider: IntegrationProvider;
@@ -501,12 +540,12 @@ export interface ConnectionEvent {
 }
 
 /** "duplicate" means the event id was already recorded and nothing changed. */
-export type WebhookResult = "applied" | "duplicate";
+type WebhookResult = "applied" | "duplicate";
 
 /** Projects: the core of every store. `listForTeams` is how the dashboard
  *  finds them, so a store without the teams module still keeps each
  *  project's `teamId` as given. */
-export interface ProjectStore {
+interface ProjectStore {
   /** Newest first, each with its issue count and how many of those are
    *  feature requests. */
   listForTeams(
@@ -610,7 +649,7 @@ export interface IssueStore {
    *  projects only the lean summary fields needed by the dashboard list. */
   listSummariesForProject(projectId: string, filter?: IssueFilter & IssuePage): Promise<IssueSummaryRecord[]>;
   /** Newest unmerged issues matching `status`/`kind` up to `limit`, projecting
-   *  only the 8 `Comparable` columns used for duplicate detection. */
+   *  only the `Comparable` columns and JSONB subfields used for duplicate detection. */
   listSimilarityCandidates(
     projectId: string,
     filter?: Pick<IssueFilter, "status" | "kind" | "since"> & Pick<IssuePage, "limit">,
@@ -707,10 +746,23 @@ export interface TeamStore {
    *  invite, in one step, unless it is past `now`. Someone already a member
    *  keeps the role they have. */
   acceptInvite(id: string, userId: string, now: Date): Promise<InviteAcceptance>;
+
+  /** Creates a shareable team invite link storing only its SHA-256 token hash. */
+  createInviteLink(input: NewTeamInviteLink): Promise<TeamInviteLinkRecord>;
+  /** Finds a shareable team invite link by its SHA-256 token hash, expired or revoked included. */
+  findInviteLink(tokenHash: string): Promise<TeamInviteLinkRecord | null>;
+  /** Newest first, revoked and expired included. */
+  listInviteLinks(teamId: string): Promise<TeamInviteLinkRecord[]>;
+  /** Stamps `revokedAt` unless already revoked. Null when the link does not exist for this team. */
+  revokeInviteLink(teamId: string, id: string, at: Date): Promise<TeamInviteLinkRecord | null>;
+  /** Atomically validates revoked/expired/maxUses, joins the user to the team if not already
+   *  a member, and increments `useCount` (only for new joins). Existing members keep their role.
+   *  Joining also deletes the email invite their address had to this Team. */
+  acceptInviteLink(tokenHash: string, userId: string, now: Date): Promise<InviteLinkAcceptance>;
 }
 
 /** An issue's status, priority and close reason, and its activity log. */
-export interface TriageStore {
+interface TriageStore {
   /** Applies one triage patch to every listed issue as `planTriageWrite`
    *  decides, atomically: the issues and their activity events are all
    *  written, or (when the patch is rejected for any of them) none are.
@@ -730,7 +782,7 @@ export interface TriageStore {
 }
 
 /** Features and the feature requests attached to them. */
-export interface FeatureStore {
+interface FeatureStore {
   /** Newest first, each with how many requests are attached. */
   listForProject(projectId: string, since?: number): Promise<Array<FeatureRecord & { requestCount: number }>>;
   get(id: string): Promise<FeatureRecord | null>;
@@ -762,7 +814,7 @@ export interface FeatureStore {
   attachMany(issueIds: readonly string[], featureId: string | null): Promise<void>;
 }
 
-export interface ConnectionProjectRef {
+interface ConnectionProjectRef {
   id: string;
   name: string;
 }
@@ -961,7 +1013,7 @@ export interface BillingStore {
 }
 
 /** The marketing site's early-access list. */
-export interface WaitlistStore {
+interface WaitlistStore {
   /** Null when the email is already on the list. */
   add(email: string, source: string): Promise<WaitlistSignupRecord | null>;
   setEmailStatus(id: string, outcome: { status: "sent" } | { status: "failed"; error: string }): Promise<void>;
@@ -982,9 +1034,9 @@ export interface ApiTokenRecord {
 }
 
 /** A token with whose it is, as the bearer gate needs it on every request. */
-export type ApiTokenOwner = ApiTokenRecord & { email: string; userName: string | null };
+type ApiTokenOwner = ApiTokenRecord & { email: string; userName: string | null };
 
-export type NewApiToken = Pick<ApiTokenRecord, "userId" | "kind" | "name" | "tokenHash" | "expiresAt">;
+type NewApiToken = Pick<ApiTokenRecord, "userId" | "kind" | "name" | "tokenHash" | "expiresAt">;
 
 /** One `tellfix login` in progress (RFC 8628). The CLI holds the device code
  *  and polls with it; its owner types or opens the user code in the
@@ -1004,9 +1056,9 @@ export interface DeviceGrantRecord {
   lastPolledAt: Date | null;
 }
 
-export type NewDeviceGrant = Pick<DeviceGrantRecord, "deviceCodeHash" | "userCode" | "clientName" | "ip" | "expiresAt">;
+type NewDeviceGrant = Pick<DeviceGrantRecord, "deviceCodeHash" | "userCode" | "clientName" | "ip" | "expiresAt">;
 
-export type GrantDecision = { status: "approved"; userId: string } | { status: "denied" };
+type GrantDecision = { status: "approved"; userId: string } | { status: "denied" };
 
 /** API tokens and the CLI logins that mint them. Tokens belong to Auth.js
  *  users, so a store with tokens also has auth. When a token has expired,
@@ -1124,10 +1176,7 @@ export interface ReviewLinkRecord {
   lastUsedAt: Date | null;
 }
 
-export type NewReviewLink = Pick<
-  ReviewLinkRecord,
-  "projectId" | "name" | "email" | "tokenHash" | "createdBy" | "expiresAt"
->;
+type NewReviewLink = Pick<ReviewLinkRecord, "projectId" | "name" | "email" | "tokenHash" | "createdBy" | "expiresAt">;
 
 /** Review links and the project setting that shows the widget only to
  *  visitors who came through one. Whether a link still works is decided
@@ -1187,7 +1236,7 @@ export interface RetentionStore {
 
 /** What every store implements: enough to receive reports and read them
  *  back. Files are not here; they go to `Storage`. */
-export interface CoreStore {
+interface CoreStore {
   readonly projects: ProjectStore;
   readonly issues: IssueStore;
 }
@@ -1209,15 +1258,12 @@ export interface IssueShareRecord {
   revokedAt: Date | null;
 }
 
-export type NewIssueShare = Pick<
-  IssueShareRecord,
-  "issueId" | "tokenHash" | "includeReporter" | "createdBy" | "expiresAt"
->;
+type NewIssueShare = Pick<IssueShareRecord, "issueId" | "tokenHash" | "includeReporter" | "createdBy" | "expiresAt">;
 
 /** Per-report guest share links. Whether a link still works is decided beside
  *  the stores (`lib/shares.ts`): a store only keeps the rows. Deleting an
  *  issue deletes its share links. */
-export interface ShareStore {
+interface ShareStore {
   /** Creates a share link for `input.issueId`, revoking any earlier unrevoked
    *  share for that issue at `now` so each report has at most one active link. */
   create(input: NewIssueShare, now: Date): Promise<IssueShareRecord>;
@@ -1262,10 +1308,9 @@ export interface IssueCommentRecord {
 
 /** Normalized project tags, issue tag links, and one-level threaded comments
  *  with @mentions. */
-export interface CollaborationStore {
+interface CollaborationStore {
   /** Alphabetical by name. */
   listTags(projectId: string): Promise<ProjectTagRecord[]>;
-  getTag(id: string): Promise<ProjectTagRecord | null>;
   /** Throws when (projectId, slug) already exists. */
   createTag(input: {
     projectId: string;
