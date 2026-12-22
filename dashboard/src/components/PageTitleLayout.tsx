@@ -13,7 +13,7 @@ export function PageTitleProvider({ children }: { children: ReactNode }) {
 
   const controller = useMemo<PageTitleController>(() => {
     const sync = () => {
-      document.title = formatPageTitle(overrideRef.current ?? routeTitleRef.current);
+      document.title = overrideRef.current ?? formatPageTitle(routeTitleRef.current);
     };
     return {
       setOverride(title: string) {
@@ -31,7 +31,7 @@ export function PageTitleProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     routeTitleRef.current = routeTitle;
-    document.title = formatPageTitle(overrideRef.current ?? routeTitle);
+    document.title = overrideRef.current ?? formatPageTitle(routeTitle);
   }, [routeTitle]);
 
   return <PageTitleContext value={controller}>{children}</PageTitleContext>;
