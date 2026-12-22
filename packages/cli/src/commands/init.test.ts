@@ -28,6 +28,9 @@ function project(id: string, name: string, key: Project["key"]): Project {
     showFixedNotice: false,
     resolutionMessage: null,
     teamAlertEmails: [],
+    portalEnabled: false,
+    portalSlug: null,
+    portalShowDeclined: false,
   };
 }
 

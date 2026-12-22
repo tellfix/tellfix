@@ -7,6 +7,7 @@ import { noStatusCounts } from "../lib/issue-search.ts";
 import { createConvexAuthAdapter } from "./convex-auth.ts";
 import { asSealedCredentials } from "./credentials.ts";
 import { InvalidAssigneeError } from "./issue-triage.ts";
+import { PortalSlugConflictError } from "./portal-slug.ts";
 import { TagConflictError } from "./tag-conflict.ts";
 import type {
   ApiTokenRecord,
@@ -17,6 +18,7 @@ import type {
   IssueCommentRecord,
   IssueEventRecord,
   FeatureRecord,
+  FeatureVoteRecord,
   IssueFilter,
   IssuePage,
   IssueRecord,
@@ -188,7 +190,12 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
         );
       },
       async create(input) {
-        return toProject(await convex.mutation(api.projects.create, input));
+        try {
+          return toProject(await convex.mutation(api.projects.create, input));
+        } catch (err) {
+          rethrowPortalSlugConflict(err);
+          throw err;
+        }
       },
       async get(id) {
         return maybe(await convex.query(api.projects.get, { id }), toProject);
@@ -196,8 +203,16 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       async getByKey(key) {
         return maybe(await convex.query(api.projects.getByKey, { key }), toProject);
       },
+      async getByPortalSlug(slug) {
+        return maybe(await convex.query(api.projects.getByPortalSlug, { slug }), toProject);
+      },
       async update(id, patch) {
-        return maybe(await convex.mutation(api.projects.update, { id, ...patch }), toProject);
+        try {
+          return maybe(await convex.mutation(api.projects.update, { id, ...patch }), toProject);
+        } catch (err) {
+          rethrowPortalSlugConflict(err);
+          throw err;
+        }
       },
       async isEmailUnsubscribed(projectId, email) {
         return convex.query(api.projects.isEmailUnsubscribed, { projectId, email });
@@ -434,8 +449,13 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
           actorId,
         });
       },
-      async listComments(issueId) {
-        return (await convex.query(api.collaboration.listComments, { issueId })).map(toIssueComment);
+      async listComments(issueId, opts) {
+        return (
+          await convex.query(api.collaboration.listComments, {
+            issueId,
+            ...(opts?.visibility && { visibility: opts.visibility }),
+          })
+        ).map(toIssueComment);
       },
       async getComment(id) {
         return maybe(await convex.query(api.collaboration.getComment, { id }), toIssueComment);
@@ -443,7 +463,13 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       async createComment(input) {
         return toIssueComment(
           await convex.mutation(api.collaboration.createComment, {
-            ...input,
+            issueId: input.issueId,
+            authorId: input.authorId,
+            guestName: input.guestName ?? null,
+            guestEmail: input.guestEmail ?? null,
+            parentCommentId: input.parentCommentId,
+            visibility: input.visibility ?? "internal",
+            body: input.body,
             mentionedUserIds: [...input.mentionedUserIds],
           }),
         );
@@ -478,10 +504,47 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
           "featureId",
           since,
         );
-        return rows.map((row) => ({ ...toFeature(row), requestCount: counts.get(row.id) ?? 0 }));
+        return rows.map((row) => ({
+          ...toFeature(row),
+          requestCount: counts.get(row.id) ?? 0,
+          voteCount: row.voteCount,
+        }));
+      },
+      async listPublicForProject(projectId, voterHash, since) {
+        const rows = await convex.query(api.features.listPublicForProject, { projectId, voterHash: voterHash ?? null });
+        const counts = await relatedCounts(
+          projectId,
+          rows.map((row) => row.id),
+          "featureId",
+          since,
+        );
+        return rows.map((row) => ({
+          ...toFeature(row),
+          requestCount: counts.get(row.id) ?? 0,
+          voteCount: row.voteCount,
+          voted: row.voted,
+        }));
       },
       async get(id) {
         return maybe(await convex.query(api.features.get, { id }), toFeature);
+      },
+      async countVotes(featureId) {
+        return convex.query(api.features.countVotes, { featureId });
+      },
+      async toggleVote(input) {
+        return convex.mutation(api.features.toggleVote, input);
+      },
+      async hasVoted(featureId, voterHash) {
+        return convex.query(api.features.hasVoted, { featureId, voterHash });
+      },
+      async listEmailVotes(featureId) {
+        return (await convex.query(api.features.listEmailVotes, { featureId })).map(toFeatureVote);
+      },
+      async claimVoteShippedEmail(ids, at) {
+        return convex.mutation(api.features.claimVoteShippedEmail, { ids, at: at.getTime() });
+      },
+      async releaseVoteShippedEmail(ids, at) {
+        await convex.mutation(api.features.releaseVoteShippedEmail, { ids, at: at.getTime() });
       },
       async create(input) {
         return toFeature(await convex.mutation(api.features.create, input));
@@ -802,7 +865,12 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
     shares: {
       async create({ expiresAt, ...input }, now) {
         return toIssueShare(
-          await convex.mutation(api.shares.create, { ...input, expiresAt: millis(expiresAt), now: now.getTime() }),
+          await convex.mutation(api.shares.create, {
+            ...input,
+            allowGuestComments: input.allowGuestComments ?? false,
+            expiresAt: millis(expiresAt),
+            now: now.getTime(),
+          }),
         );
       },
       async getForIssue(issueId) {
@@ -832,6 +900,7 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
           await convex.mutation(api.shares.updateForIssue, {
             issueId,
             ...(patch.includeReporter !== undefined && { includeReporter: patch.includeReporter }),
+            ...(patch.allowGuestComments !== undefined && { allowGuestComments: patch.allowGuestComments }),
             hasExpiresAt,
             expiresAt: hasExpiresAt ? millis(patch.expiresAt ?? null) : null,
           }),
@@ -969,6 +1038,9 @@ function toProject(
       | "showFixedNotice"
       | "resolutionMessage"
       | "teamAlertEmails"
+      | "portalEnabled"
+      | "portalSlug"
+      | "portalShowDeclined"
       | "installOkAt"
       | "installBlockedAt"
     >,
@@ -987,6 +1059,9 @@ function toProject(
     showFixedNotice?: boolean;
     resolutionMessage?: string | null;
     teamAlertEmails?: string[];
+    portalEnabled?: boolean;
+    portalSlug?: string | null;
+    portalShowDeclined?: boolean;
     installOkAt?: number | null;
     installBlockedAt?: number | null;
   },
@@ -1009,6 +1084,9 @@ function toProject(
     showFixedNotice: row.showFixedNotice ?? false,
     resolutionMessage: row.resolutionMessage ?? null,
     teamAlertEmails: row.teamAlertEmails ?? [],
+    portalEnabled: row.portalEnabled ?? false,
+    portalSlug: row.portalSlug ?? null,
+    portalShowDeclined: row.portalShowDeclined ?? false,
     installOkOrigin: row.installOkOrigin ?? null,
     installOkAt: row.installOkAt == null ? null : new Date(row.installOkAt),
     installBlockedOrigin: row.installBlockedOrigin ?? null,
@@ -1097,10 +1175,20 @@ function toProjectTag(row: Stamped<ProjectTagRecord, "createdAt">): ProjectTagRe
 }
 
 function toIssueComment(
-  row: Stamped<IssueCommentRecord, "createdAt" | "updatedAt" | "resolvedAt">,
+  row: Stamped<
+    Omit<IssueCommentRecord, "visibility" | "guestName" | "guestEmail">,
+    "createdAt" | "updatedAt" | "resolvedAt"
+  > & {
+    visibility?: IssueCommentRecord["visibility"];
+    guestName?: string | null;
+    guestEmail?: string | null;
+  },
 ): IssueCommentRecord {
   return {
     ...row,
+    visibility: row.visibility ?? "internal",
+    guestName: row.guestName ?? null,
+    guestEmail: row.guestEmail ?? null,
     createdAt: new Date(row.createdAt),
     updatedAt: new Date(row.updatedAt),
     resolvedAt: row.resolvedAt == null ? null : new Date(row.resolvedAt),
@@ -1111,8 +1199,34 @@ function toIssueEvent(row: Stamped<IssueEventRecord, "createdAt">): IssueEventRe
   return { ...row, createdAt: new Date(row.createdAt) };
 }
 
-function toFeature(row: Stamped<FeatureRecord, "createdAt" | "updatedAt">): FeatureRecord {
-  return { ...row, createdAt: new Date(row.createdAt), updatedAt: new Date(row.updatedAt) };
+function toFeature(
+  row: Omit<Stamped<FeatureRecord, "createdAt" | "updatedAt">, "isPublic"> & { isPublic?: boolean },
+): FeatureRecord {
+  return {
+    ...row,
+    isPublic: row.isPublic ?? false,
+    createdAt: new Date(row.createdAt),
+    updatedAt: new Date(row.updatedAt),
+  };
+}
+
+function toFeatureVote(
+  row: Omit<Stamped<FeatureVoteRecord, "createdAt" | "shippedEmailSentAt">, "shippedEmailSentAt"> & {
+    shippedEmailSentAt?: number | null;
+  },
+): FeatureVoteRecord {
+  return {
+    ...row,
+    shippedEmailSentAt: row.shippedEmailSentAt == null ? null : new Date(row.shippedEmailSentAt),
+    createdAt: new Date(row.createdAt),
+  };
+}
+
+function rethrowPortalSlugConflict(err: unknown): void {
+  const data = (err as { data?: { code?: unknown; slug?: unknown } } | null)?.data;
+  if (data?.code === "portal_slug_taken" && typeof data.slug === "string") {
+    throw new PortalSlugConflictError(data.slug, { cause: err });
+  }
 }
 
 // Connections from before Azure DevOps have no auth, status or credentials:
@@ -1215,9 +1329,14 @@ function toReviewLink(
   };
 }
 
-function toIssueShare(row: Stamped<IssueShareRecord, "createdAt" | "expiresAt" | "revokedAt">): IssueShareRecord {
+function toIssueShare(
+  row: Stamped<Omit<IssueShareRecord, "allowGuestComments">, "createdAt" | "expiresAt" | "revokedAt"> & {
+    allowGuestComments?: boolean;
+  },
+): IssueShareRecord {
   return {
     ...row,
+    allowGuestComments: row.allowGuestComments ?? false,
     createdAt: new Date(row.createdAt),
     expiresAt: date(row.expiresAt),
     revokedAt: date(row.revokedAt),
