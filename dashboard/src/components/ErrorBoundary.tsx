@@ -71,7 +71,10 @@ class ErrorBoundaryInner extends PureComponent<BoundaryInnerProps, BoundaryInner
     if (this.props.fallback) return this.props.fallback(error, this.props.onReset);
 
     if (this.props.variant === "inline") {
-      const message = isChunkLoadError(error)
+      // The browser keeps a failed import, so only a reload can fetch the code.
+      // It is left to a click: the rest of the page may hold unsaved text.
+      const chunkError = isChunkLoadError(error);
+      const message = chunkError
         ? "Couldn't load this section. A new version of Tellfix may be available."
         : error.message;
       return (
@@ -79,10 +82,17 @@ class ErrorBoundaryInner extends PureComponent<BoundaryInnerProps, BoundaryInner
           <div role="alert" className="flex flex-wrap items-center justify-between gap-3">
             <p className="text-xs text-error">{message}</p>
             <div className="flex shrink-0 items-center gap-2">
-              <Button type="button" variant="secondary" size="sm" onClick={this.props.onReset}>
-                Try again
-              </Button>
-              <Button type="button" variant="ghost" size="sm" onClick={() => window.location.reload()}>
+              {!chunkError && (
+                <Button type="button" variant="secondary" size="sm" onClick={this.props.onReset}>
+                  Try again
+                </Button>
+              )}
+              <Button
+                type="button"
+                variant={chunkError ? "secondary" : "ghost"}
+                size="sm"
+                onClick={() => window.location.reload()}
+              >
                 Reload page
               </Button>
             </div>

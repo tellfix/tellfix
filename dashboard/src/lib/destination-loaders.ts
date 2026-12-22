@@ -64,11 +64,6 @@ export const destinationEditors: Record<IntegrationProvider, LazyExoticComponent
   webhook: makeLazyEditor("webhook"),
 };
 
-/** Replaces a provider's cached lazy wrapper after a failed import so Try again re-fetches it. */
-export function resetDestinationEditor(provider: IntegrationProvider): void {
-  destinationEditors[provider] = makeLazyEditor(provider);
-}
-
 /** Replaces every provider's cached lazy wrapper (for test isolation). */
 export function resetAllDestinationEditors(): void {
   for (const provider of Object.keys(destinationEditors) as IntegrationProvider[]) {

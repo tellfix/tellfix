@@ -1148,10 +1148,7 @@ describe("Settings lazy loading and chunk error recovery", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     destinationsTab.reset();
 
-    const realLoad = destinationsTabLoader.load;
-    vi.spyOn(destinationsTabLoader, "load")
-      .mockRejectedValueOnce(new Error("Failed to fetch dynamically imported module"))
-      .mockImplementation(() => realLoad());
+    vi.spyOn(destinationsTabLoader, "load").mockRejectedValue(new Error("Failed to fetch dynamically imported module"));
     vi.spyOn(api, "getIntegrations").mockResolvedValue(makeIntegrationsState());
     vi.spyOn(api, "listDestinations").mockResolvedValue([]);
 
@@ -1161,8 +1158,10 @@ describe("Settings lazy loading and chunk error recovery", () => {
     const alert = host.querySelector('[role="alert"]');
     expect(alert).not.toBeNull();
     expect(alert?.textContent).toContain("Couldn't load this section. A new version of Tellfix may be available.");
-    expect([...host.querySelectorAll("button")].some((b) => b.textContent?.trim() === "Try again")).toBe(true);
-    expect([...host.querySelectorAll("button")].some((b) => b.textContent?.trim() === "Reload page")).toBe(true);
+    // Trying again can't work: the browser keeps the failed import.
+    expect([...host.querySelectorAll('[role="alert"] button')].map((b) => b.textContent?.trim())).toEqual([
+      "Reload page",
+    ]);
 
     // Other Settings tabs remain functional while the Destinations tab has errored.
     await click("General");
@@ -1171,12 +1170,6 @@ describe("Settings lazy loading and chunk error recovery", () => {
     await click("Destinations");
     await flush();
     expect(host.querySelector('[role="alert"]')).not.toBeNull();
-
-    // Clicking Try again resets the failed lazy import and recovers.
-    await click("Try again");
-    await flush();
-    expect(host.querySelector('[role="alert"]')).toBeNull();
-    expect(host.textContent).toContain("Add destination");
   });
 
   it("renders an inline recovery fallback for a failed provider card without affecting other cards", async () => {
@@ -1184,10 +1177,9 @@ describe("Settings lazy loading and chunk error recovery", () => {
     destinationsTab.reset();
     resetAllDestinationEditors();
 
-    const realSlackLoad = destinationEditorLoaders.slack;
-    vi.spyOn(destinationEditorLoaders, "slack")
-      .mockRejectedValueOnce(new Error("Failed to fetch dynamically imported module"))
-      .mockImplementation(() => realSlackLoad());
+    vi.spyOn(destinationEditorLoaders, "slack").mockRejectedValue(
+      new Error("Failed to fetch dynamically imported module"),
+    );
 
     const connections: IntegrationConnection[] = [
       {
@@ -1230,10 +1222,38 @@ describe("Settings lazy loading and chunk error recovery", () => {
     expect(alert?.textContent).toContain("Couldn't load this section. A new version of Tellfix may be available.");
     expect(host.textContent).toContain("Repository");
     expect(host.textContent).toContain("Add destination");
+    expect([...host.querySelectorAll('[role="alert"] button')].map((b) => b.textContent?.trim())).toEqual([
+      "Reload page",
+    ]);
+  });
 
-    await click("Try again");
+  it.each([
+    ["takes focus when the user waited for it", false],
+    ["leaves focus where the user has moved on to", true],
+  ])("an editor whose code is slow %s", async (_, movedOn) => {
+    resetAllDestinationEditors();
+    const realSlackLoad = destinationEditorLoaders.slack;
+    let arrive = () => {};
+    const arrived = new Promise<void>((resolve) => {
+      arrive = resolve;
+    });
+    vi.spyOn(destinationEditorLoaders, "slack").mockImplementation(() => arrived.then(() => realSlackLoad()));
+    vi.spyOn(api, "getIntegrations").mockResolvedValue(makeIntegrationsState());
+    vi.spyOn(api, "listDestinations").mockResolvedValue([]);
+
+    const { host, click } = mountSettings({ initialEntry: "/projects/p1/settings?tab=destinations" });
     await flush();
-    expect(host.querySelector('[role="alert"]')).toBeNull();
+    await click("Slack");
+    const panel = host.querySelector<HTMLElement>('[role="group"][aria-label="Slack"]');
+    expect(panel).not.toBeNull();
+    expect(document.activeElement).toBe(panel);
+
+    const elsewhere = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Webhook");
+    if (movedOn) elsewhere?.focus();
+    arrive();
+    await flush();
     expect(host.textContent).toContain("Connect Slack");
+    if (movedOn) expect(document.activeElement).toBe(elsewhere ?? null);
+    else expect(document.activeElement?.textContent).toContain("Connect Slack");
   });
 });

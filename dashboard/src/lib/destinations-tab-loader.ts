@@ -11,6 +11,7 @@ function makeLazyDestinationsList() {
 
 export const destinationsTab = {
   Component: makeLazyDestinationsList(),
+  /** For test isolation. */
   reset() {
     this.Component = makeLazyDestinationsList();
   },

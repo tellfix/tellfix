@@ -1,7 +1,7 @@
 import { Suspense, useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import type { IntegrationProvider, Project } from "@tellfix/shared";
 
-import { destinationEditors, resetDestinationEditor } from "../lib/destination-loaders";
+import { destinationEditors } from "../lib/destination-loaders";
 import { DESTINATION_PROVIDERS, destinationSummary, isProviderAvailable } from "../lib/destinations";
 import { SUPPORT_URL } from "../lib/support";
 import { DestinationDataProvider, useDestinationData } from "../lib/use-destination-data";
@@ -11,6 +11,8 @@ import { Button } from "./ui/button";
 import { LoadError } from "./ui/load-error";
 import { Loading } from "./ui/loading";
 
+/** Moves focus to a just-opened editor's first control once its code is in,
+ *  unless the user has gone on to something else while it loaded. */
 function PanelFocusEffect({
   provider,
   panelRef,
@@ -23,6 +25,8 @@ function PanelFocusEffect({
   useEffect(() => {
     const panel = panelRef.current;
     if (!panel || !consumeFocusTarget(provider)) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== panel) return;
     const control = panel.querySelector<HTMLElement>(
       "input:not(:disabled, [type=hidden]), select:not(:disabled), button:not(:disabled), a[href]",
     );
@@ -56,11 +60,7 @@ function DestinationFormPanel({
   consumeFocusTarget: (provider: IntegrationProvider) => boolean;
 }) {
   return (
-    <ErrorBoundary
-      variant="inline"
-      resetKey={`${provider}:${project.id}`}
-      onReset={() => resetDestinationEditor(provider)}
-    >
+    <ErrorBoundary variant="inline" resetKey={`${provider}:${project.id}`}>
       <Suspense
         fallback={
           <div className="rounded-xl bg-elevated px-4 py-3.5">
@@ -78,13 +78,20 @@ function DestinationFormPanel({
 function DestinationPanel({
   provider,
   project,
+  isFocusTarget,
   consumeFocusTarget,
 }: {
   provider: IntegrationProvider;
   project: Project;
+  isFocusTarget: (provider: IntegrationProvider) => boolean;
   consumeFocusTarget: (provider: IntegrationProvider) => boolean;
 }) {
   const panelRef = useRef<HTMLDivElement | null>(null);
+  // The button that opened this is gone: hold focus here until the editor's
+  // code is in. An editor already loaded took it in its own effect, before this.
+  useEffect(() => {
+    if (isFocusTarget(provider)) panelRef.current?.focus();
+  }, [provider, isFocusTarget]);
   return (
     <div
       role="group"
@@ -117,6 +124,7 @@ export function DestinationsList({
   );
 
   const focusOnOpen = useRef<IntegrationProvider | null>(null);
+  const isFocusTarget = useCallback((provider: IntegrationProvider) => focusOnOpen.current === provider, []);
   const consumeFocusTarget = useCallback((provider: IntegrationProvider) => {
     if (focusOnOpen.current !== provider) return false;
     focusOnOpen.current = null;
@@ -211,6 +219,7 @@ export function DestinationsList({
             key={provider}
             provider={provider}
             project={project}
+            isFocusTarget={isFocusTarget}
             consumeFocusTarget={consumeFocusTarget}
           />
         ))}

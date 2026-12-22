@@ -496,11 +496,7 @@ export function Settings() {
             }
           >
             <DestinationDataProvider key={`destinations:${project.id}`} teamId={project.team.id} projectId={project.id}>
-              <ErrorBoundary
-                variant="inline"
-                resetKey={`destinations:${project.id}`}
-                onReset={() => destinationsTab.reset()}
-              >
+              <ErrorBoundary variant="inline" resetKey={`destinations:${project.id}`}>
                 <Suspense
                   fallback={
                     <div className="rounded-xl bg-elevated px-4 py-3.5">
