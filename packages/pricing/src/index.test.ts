@@ -68,8 +68,8 @@ describe("the tiers (issue #422)", () => {
     for (const plan of TIERS) expect(annualMonthsFree(plan)).toBe(2);
   });
 
-  it("keeps Agency off the public list and describes available widget branding", () => {
-    expect(PUBLIC_PLANS.map((p) => p.id)).toEqual(["starter", "team"]);
+  it("lists all three tiers publicly with Team featured and describes widget branding", () => {
+    expect(PUBLIC_PLANS.map((p) => p.id)).toEqual(["starter", "team", "agency"]);
     expect(planHighlights(STARTER)).toContain("“Powered by Tellfix” on the widget");
     expect(planHighlights(TEAM)).toContain("Remove “Powered by Tellfix”");
     expect(planHighlights(AGENCY)).toContain("Custom widget branding");
@@ -78,7 +78,7 @@ describe("the tiers (issue #422)", () => {
       expect(planHighlights(plan).join(" ")).not.toMatch(/white-label|coming soon/i);
     }
     expect(entryPlan()).toBe(STARTER);
-    expect(TEAM.featured).toBe(true);
+    expect(PUBLIC_PLANS.filter((plan) => plan.featured)).toEqual([TEAM]);
   });
 
   it("keeps Founding subscribers at $19/$190 with unlimited projects, off sale", () => {
