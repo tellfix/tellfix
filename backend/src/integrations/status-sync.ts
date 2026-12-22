@@ -1,13 +1,7 @@
 import type { IntegrationProvider, IssueStatus, IssueTriagePatch, StatusSyncProvider } from "@tellfix/shared";
 
 import type { Deps } from "../deps.ts";
-import type {
-  ConnectionRecord,
-  DeliveryRecord,
-  DestinationRecord,
-  IntegrationStore,
-  IssueRecord,
-} from "../store/types.ts";
+import type { ConnectionRecord, DeliveryRecord, DestinationRecord, IntegrationStore } from "../store/types.ts";
 import { PROVIDER_NAME } from "./tokens.ts";
 import type { IssueStatusMove } from "./webhook-events.ts";
 
@@ -36,7 +30,14 @@ export function isDone(status: IssueStatus): boolean {
 /** Where a tracker's item is, as far as sync cares. A done item can say how
  *  a report that isn't should close (GitHub's "not planned" is a won't-fix);
  *  without that, it is resolved. */
-export type TrackerSide = { done: false } | { done: true; patch?: IssueTriagePatch };
+export type TrackerSide =
+  | { done: false }
+  | {
+      done: true;
+      patch?: IssueTriagePatch;
+      /** When it was done (epoch ms), for a tool a scheduled check reads. */
+      at?: number;
+    };
 
 /** What the tracker's item being where it is asks of the report; null when
  *  the report is already on that side, which is also what keeps a change
@@ -131,36 +132,6 @@ export async function pushDeliveryStatus(
 }
 
 /**
- * After a triage change: move each item of this tool that `issue` was sent
- * as, when its status crossed between to do and done. Skips a delivery whose
- * destination is gone or has sync off. What it sends is the issue's status
- * when it sends, read again then and once more after the tool has taken it,
- * so two changes made in quick succession leave the item where the last one
- * left the report, whichever request lands first. Never throws: a failure
- * is logged.
- */
-export async function pushStatus(deps: Deps, sync: StatusSync, before: IssueStatus, issue: IssueRecord): Promise<void> {
-  const integrations = deps.store.integrations;
-  if (!integrations || !sync.available(deps)) return;
-  if (isDone(before) === isDone(issue.status)) return;
-  try {
-    const sent = (await integrations.listDeliveries(issue.id)).filter(
-      (d): d is DeliveryRecord & { destinationId: string } =>
-        d.provider === sync.provider && d.status === "sent" && d.destinationId !== null,
-    );
-    if (sent.length === 0) return;
-    const targets = await integrations.deliveryTargets(issue.projectId, { includePaused: true });
-    for (const delivery of sent) {
-      const target = syncing(sync.provider, targets, delivery.destinationId);
-      if (!target) continue;
-      await pushDeliveryStatus(deps, sync, target, delivery, issue.id);
-    }
-  } catch (err) {
-    console.error(`[integrations] could not sync issue ${issue.id}'s status to ${PROVIDER_NAME[sync.provider]}:`, err);
-  }
-}
-
-/**
  * An item Tellfix filed moved in its tracker: move the report to the side
  * the item is on now, when its destination still syncs and the event came
  * through the connection (`from`, which also sees the destination) the item
@@ -180,6 +151,8 @@ export async function pullStatus(
   sync: StatusSync,
   event: ({ externalId: string; destinationId?: string } | { externalUrls: readonly string[] }) & {
     from: (conn: ConnectionRecord, destination: DestinationRecord) => boolean;
+    /** A scheduled check must not undo a newer report change or a sync opt-out. */
+    recheck?: { done: boolean; updatedAt: number };
   },
 ): Promise<IssueStatusMove | null> {
   const { store } = deps;
@@ -201,13 +174,30 @@ export async function pullStatus(
   if (!delivery || !destinationId) return null;
   const issue = await store.issues.get(delivery.issueId);
   if (!issue) return null;
+  const { recheck } = event;
+  if (recheck) {
+    if (isDone(issue.status) === recheck.done) return null;
+    if (issue.statusChangedAt && issue.statusChangedAt.getTime() >= recheck.updatedAt) return null;
+  }
   const targets = await store.integrations.deliveryTargets(issue.projectId, { includePaused: true });
   const target = syncing(sync.provider, targets, destinationId);
   if (!target || !event.from(target.connection, target.destination)) return null;
   const now = await sync.read(deps, target, delivery);
   if (!now) return null;
+  if (recheck) {
+    const latest = await store.integrations.deliveryTargets(issue.projectId, { includePaused: true });
+    const kept = syncing(sync.provider, latest, destinationId);
+    if (!kept || !event.from(kept.connection, kept.destination)) return null;
+  }
   // Read again: someone may have changed the report while the tool answered.
   const current = await store.issues.get(issue.id);
+  if (recheck) {
+    const changedAt = current?.statusChangedAt?.getTime();
+    if (changedAt !== issue.statusChangedAt?.getTime()) return null;
+    // `updatedAt` moves with any edit to the item, so an item done before the
+    // report was reopened stays put. A reopened item doesn't say when it was.
+    if (now.done && now.at !== undefined && changedAt !== undefined && changedAt >= now.at) return null;
+  }
   const patch = current && triageFor(current.status, now);
   if (!current || !patch) return null;
   const [moved] = await store.triage.apply([issue.id], patch, null);

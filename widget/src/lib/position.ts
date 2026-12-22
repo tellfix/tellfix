@@ -19,12 +19,14 @@ export function posClass(p: Position): string {
   return `${EDGE[v]} ${EDGE[h]}`;
 }
 
+/** At most the viewport height less both 1.25rem margins and both safe areas. */
+export const PANEL_MAX_HEIGHT =
+  "max-h-[calc(100dvh-2.5rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))]";
+
 /** At most the viewport less both 1.25rem margins and both safe areas. Width
  *  is a percentage of the fixed containing block, which unlike `100vw` leaves
  *  out a classic scrollbar; height is `dvh`, which tracks a phone's URL bar. */
-const FIT =
-  "max-h-[calc(100dvh-2.5rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] " +
-  "max-w-[calc(100%-2.5rem-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px))]";
+const FIT = `${PANEL_MAX_HEIGHT} max-w-[calc(100%-2.5rem-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px))]`;
 
 /**
  * The frame every corner panel shares (chooser, composers, result): pinned at
