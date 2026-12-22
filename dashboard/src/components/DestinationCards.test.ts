@@ -6,18 +6,26 @@ import type { IntegrationConnection, IntegrationsState, ProjectDestination } fro
 
 import { ApiError, api } from "../lib/api";
 import { DestinationDataProvider } from "../lib/use-destination-data";
+import { AsanaDestination } from "./AsanaDestination";
 import { AzureDevopsDestination } from "./AzureDevopsDestination";
+import { BasecampDestination } from "./BasecampDestination";
 import { DiscordDestination, TeamsDestination } from "./ChatDestination";
 import { ClickupDestination } from "./ClickupDestination";
 import { GithubDestination } from "./GithubDestination";
 import { GitlabDestination } from "./GitlabDestination";
+import { IntercomDestination } from "./IntercomDestination";
 import { JiraDestination } from "./JiraDestination";
 import { LinearDestination } from "./LinearDestination";
+import { MondayDestination } from "./MondayDestination";
+import { NotionDestination } from "./NotionDestination";
 import { ReviewLinks } from "./ReviewLinks";
 import { ShortcutDestination } from "./ShortcutDestination";
 import { SlackDestination } from "./SlackDestination";
+import { TeamworkDestination } from "./TeamworkDestination";
 import { TrelloDestination } from "./TrelloDestination";
 import { WebhookDestination } from "./WebhookDestination";
+import { WrikeDestination } from "./WrikeDestination";
+import { ZendeskDestination } from "./ZendeskDestination";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -1530,5 +1538,373 @@ describe("destination card inline confirmations and per-action busy state", () =
     expect(host.textContent).toContain("Microsoft Teams");
     expect(host.textContent).toContain("Discord");
     expect(host.textContent).toContain("Connect GitHub");
+  });
+});
+
+describe("migrated OAuth destination cards", () => {
+  type MigratedCardSpec = {
+    name: string;
+    provider: "asana" | "basecamp" | "intercom" | "monday" | "notion" | "teamwork" | "wrike" | "zendesk";
+    component: React.ComponentType<{ projectId: string; projectName: string; teamId: string; teamName: string }>;
+    connectButtonLabel: string;
+    reconnectButtonLabel: string;
+    reauthSnippet: string;
+    externalId: string;
+    label: string;
+    startInstall: () => ReturnType<typeof vi.spyOn>;
+    expectedStartArgs: unknown[];
+    stubSettingsLoad: () => ReturnType<typeof vi.spyOn>;
+  };
+
+  const migratedCards: MigratedCardSpec[] = [
+    {
+      name: "AsanaDestination",
+      provider: "asana",
+      component: AsanaDestination,
+      connectButtonLabel: "Connect Asana",
+      reconnectButtonLabel: "Reconnect Asana",
+      reauthSnippet: "Asana no longer accepts Tellfix for Acme Asana",
+      externalId: "asana-user-1",
+      label: "Acme Asana",
+      startInstall: () => vi.spyOn(api, "startAsanaInstall").mockReturnValue(deferred<{ url: string }>().promise),
+      expectedStartArgs: ["p1"],
+      stubSettingsLoad: () => vi.spyOn(api, "asanaWorkspaces").mockResolvedValue([]),
+    },
+    {
+      name: "BasecampDestination",
+      provider: "basecamp",
+      component: BasecampDestination,
+      connectButtonLabel: "Connect Basecamp",
+      reconnectButtonLabel: "Reconnect Basecamp",
+      reauthSnippet: "Basecamp no longer accepts Tellfix for Acme Basecamp",
+      externalId: "bc-user-1",
+      label: "Acme Basecamp",
+      startInstall: () => vi.spyOn(api, "startBasecampInstall").mockReturnValue(deferred<{ url: string }>().promise),
+      expectedStartArgs: ["p1"],
+      stubSettingsLoad: () => vi.spyOn(api, "basecampAccounts").mockResolvedValue([]),
+    },
+    {
+      name: "IntercomDestination",
+      provider: "intercom",
+      component: IntercomDestination,
+      connectButtonLabel: "Connect Intercom",
+      reconnectButtonLabel: "Reconnect Intercom",
+      reauthSnippet: "Intercom no longer accepts Tellfix for Acme Intercom",
+      externalId: "ic-ws-1",
+      label: "Acme Intercom",
+      startInstall: () => vi.spyOn(api, "startIntercomInstall").mockReturnValue(deferred<{ url: string }>().promise),
+      expectedStartArgs: ["p1"],
+      stubSettingsLoad: () => vi.spyOn(api, "intercomTeams").mockResolvedValue([]),
+    },
+    {
+      name: "MondayDestination",
+      provider: "monday",
+      component: MondayDestination,
+      connectButtonLabel: "Connect Monday.com",
+      reconnectButtonLabel: "Reconnect Monday.com",
+      reauthSnippet: "Monday.com no longer accepts Tellfix for Acme Monday",
+      externalId: "mon-acct-1",
+      label: "Acme Monday",
+      startInstall: () => vi.spyOn(api, "startMondayInstall").mockReturnValue(deferred<{ url: string }>().promise),
+      expectedStartArgs: ["p1"],
+      stubSettingsLoad: () => vi.spyOn(api, "mondayBoards").mockResolvedValue([]),
+    },
+    {
+      name: "NotionDestination",
+      provider: "notion",
+      component: NotionDestination,
+      connectButtonLabel: "Connect Notion",
+      reconnectButtonLabel: "Reconnect Notion",
+      reauthSnippet: "Notion no longer accepts Tellfix for Acme Notion",
+      externalId: "not-ws-1",
+      label: "Acme Notion",
+      startInstall: () => vi.spyOn(api, "startNotionInstall").mockReturnValue(deferred<{ url: string }>().promise),
+      expectedStartArgs: ["p1"],
+      stubSettingsLoad: () => vi.spyOn(api, "notionDataSources").mockResolvedValue([]),
+    },
+    {
+      name: "TeamworkDestination",
+      provider: "teamwork",
+      component: TeamworkDestination,
+      connectButtonLabel: "Connect Teamwork",
+      reconnectButtonLabel: "Reconnect Teamwork",
+      reauthSnippet: "Teamwork no longer accepts Tellfix for Acme Teamwork",
+      externalId: "tw-user-1",
+      label: "Acme Teamwork",
+      startInstall: () => vi.spyOn(api, "startTeamworkInstall").mockReturnValue(deferred<{ url: string }>().promise),
+      expectedStartArgs: ["p1"],
+      stubSettingsLoad: () => vi.spyOn(api, "teamworkProjects").mockResolvedValue([]),
+    },
+    {
+      name: "WrikeDestination",
+      provider: "wrike",
+      component: WrikeDestination,
+      connectButtonLabel: "Connect Wrike",
+      reconnectButtonLabel: "Reconnect Wrike",
+      reauthSnippet: "Wrike no longer accepts Tellfix for Acme Wrike",
+      externalId: "wr-user-1",
+      label: "Acme Wrike",
+      startInstall: () => vi.spyOn(api, "startWrikeInstall").mockReturnValue(deferred<{ url: string }>().promise),
+      expectedStartArgs: ["p1"],
+      stubSettingsLoad: () => vi.spyOn(api, "wrikeSpaces").mockResolvedValue([]),
+    },
+    {
+      name: "ZendeskDestination",
+      provider: "zendesk",
+      component: ZendeskDestination,
+      connectButtonLabel: "Connect Zendesk",
+      reconnectButtonLabel: "Reconnect Zendesk",
+      reauthSnippet: "Zendesk no longer accepts Tellfix for acme-support.zendesk.com",
+      externalId: "acme-support",
+      label: "acme-support.zendesk.com",
+      startInstall: () => vi.spyOn(api, "startZendeskInstall").mockReturnValue(deferred<{ url: string }>().promise),
+      expectedStartArgs: ["p1", "acme-support"],
+      stubSettingsLoad: () => vi.spyOn(api, "zendeskGroups").mockResolvedValue([]),
+    },
+  ];
+
+  it.each(migratedCards)(
+    "$name renders retryable LoadError on initial load failure and recovers on Try again",
+    async (spec) => {
+      const getIntegrations = vi
+        .spyOn(api, "getIntegrations")
+        .mockRejectedValueOnce(new Error("Temporary network failure"))
+        .mockResolvedValueOnce({
+          ...makeState([]),
+          [spec.provider]: { available: true },
+        });
+      vi.spyOn(api, "listDestinations").mockResolvedValue([]);
+
+      const { host, findButton, click } = mount(
+        createElement(spec.component, {
+          projectId: "p1",
+          projectName: "Web App",
+          teamId: "t1",
+          teamName: "Acme Team",
+        }),
+      );
+      await flush();
+
+      expect(host.querySelector('[role="alert"]')?.textContent).toContain("Temporary network failure");
+      expect(findButton("Try again")).not.toBeNull();
+
+      await click("Try again");
+      await flush();
+
+      expect(getIntegrations).toHaveBeenCalledTimes(2);
+      expect(host.querySelector('[role="alert"]')).toBeNull();
+      expect(findButton(spec.connectButtonLabel)).not.toBeNull();
+    },
+  );
+
+  it.each(migratedCards)("$name hides Add account and requires inline confirmation for Disconnect", async (spec) => {
+    const conn: IntegrationConnection = {
+      id: `${spec.provider}-1`,
+      provider: spec.provider,
+      externalId: spec.externalId,
+      label: spec.label,
+      auth: "oauth",
+      status: "active",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      usedByProjects: [
+        { id: "p1", name: "Web App" },
+        { id: "p2", name: "Mobile" },
+      ],
+    };
+
+    vi.spyOn(api, "getIntegrations").mockResolvedValue({
+      ...makeState([conn]),
+      [spec.provider]: { available: true },
+    });
+    vi.spyOn(api, "listDestinations").mockResolvedValue([]);
+    spec.stubSettingsLoad();
+    const disconnectGate = deferred<{ ok: true }>();
+    const deleteConn = vi.spyOn(api, "deleteConnection").mockReturnValue(disconnectGate.promise);
+
+    const { host, findButton, click } = mount(
+      createElement(spec.component, {
+        projectId: "p1",
+        projectName: "Web App",
+        teamId: "t1",
+        teamName: "Acme Team",
+      }),
+    );
+    await flush();
+    await flush();
+
+    expect(findButton("Add account")).toBeNull();
+
+    await click("Disconnect");
+    expect(deleteConn).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("2 projects (Web App, Mobile)");
+    expect(host.querySelector('[aria-hidden="true"]')).not.toBeNull();
+
+    await click("Cancel");
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+
+    await click("Disconnect");
+    await click("Disconnect from team");
+    expect(deleteConn).toHaveBeenCalledWith(conn.id);
+    expect(findButton("Disconnecting…")).not.toBeNull();
+
+    await act(async () => {
+      disconnectGate.resolve({ ok: true });
+    });
+    await flush();
+  });
+
+  it.each(migratedCards)("$name renders needs_reauth reconnect UI and triggers reconnect", async (spec) => {
+    const conn: IntegrationConnection = {
+      id: `${spec.provider}-expired`,
+      provider: spec.provider,
+      externalId: spec.externalId,
+      label: spec.label,
+      auth: "oauth",
+      status: "needs_reauth",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      usedByProjects: [{ id: "p1", name: "Web App" }],
+    };
+
+    vi.spyOn(api, "getIntegrations").mockResolvedValue({
+      ...makeState([conn]),
+      [spec.provider]: { available: true },
+    });
+    vi.spyOn(api, "listDestinations").mockResolvedValue([]);
+    const settingsSpy = spec.stubSettingsLoad();
+    const startSpy = spec.startInstall();
+
+    const { host, findButton, click } = mount(
+      createElement(spec.component, {
+        projectId: "p1",
+        projectName: "Web App",
+        teamId: "t1",
+        teamName: "Acme Team",
+      }),
+    );
+    await flush();
+
+    expect(host.textContent).toContain("Needs reconnecting");
+    expect(host.textContent).toContain(spec.reauthSnippet);
+    expect(findButton("Add account")).toBeNull();
+    expect(settingsSpy).not.toHaveBeenCalled();
+
+    await click(spec.reconnectButtonLabel);
+    expect(startSpy).toHaveBeenCalledWith(...spec.expectedStartArgs);
+    expect(findButton("Connecting…")).not.toBeNull();
+  });
+
+  it("NotionDestination forwards state.notion.webhooks to PageSettings", async () => {
+    const conn: IntegrationConnection = {
+      id: "not-1",
+      provider: "notion",
+      externalId: "not-ws-1",
+      label: "Acme Notion",
+      auth: "oauth",
+      status: "active",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      usedByProjects: [{ id: "p1", name: "Web App" }],
+    };
+    const schema = {
+      id: "ds-1",
+      name: "Bug Tracker",
+      properties: [
+        { id: "title", name: "Name", type: "title" as const },
+        {
+          id: "status-1",
+          name: "Status",
+          type: "status" as const,
+          options: [
+            { id: "opt-open", name: "To do", group: "to_do" as const },
+            { id: "opt-done", name: "Done", group: "complete" as const },
+          ],
+        },
+      ],
+    };
+
+    const getIntegrations = vi.spyOn(api, "getIntegrations").mockResolvedValue({
+      ...makeState([conn]),
+      notion: { available: true, webhooks: false },
+    });
+    vi.spyOn(api, "listDestinations").mockResolvedValue([]);
+    vi.spyOn(api, "notionDataSources").mockResolvedValue([{ id: "ds-1", name: "Bug Tracker" }]);
+    vi.spyOn(api, "notionSchema").mockResolvedValue(schema);
+
+    const noWebhooks = mount(
+      createElement(NotionDestination, {
+        projectId: "p1",
+        projectName: "Web App",
+        teamId: "t1",
+        teamName: "Acme Team",
+      }),
+    );
+    await flush();
+    await flush();
+
+    expect(noWebhooks.host.textContent).toContain(
+      "This deployment has no Notion webhook set up (NOTION_WEBHOOK_TOKEN)",
+    );
+
+    getIntegrations.mockResolvedValue({
+      ...makeState([conn]),
+      notion: { available: true, webhooks: true },
+    });
+    const withWebhooks = mount(
+      createElement(NotionDestination, {
+        projectId: "p1",
+        projectName: "Web App",
+        teamId: "t1",
+        teamName: "Acme Team",
+      }),
+    );
+    await flush();
+    await flush();
+
+    expect(withWebhooks.host.textContent).not.toContain("NOTION_WEBHOOK_TOKEN");
+    expect(withWebhooks.host.textContent).toContain("When the page's status changes in Notion");
+  });
+
+  it("ZendeskDestination renders ConnectAccount subdomain form in empty state and submits parsed subdomain", async () => {
+    vi.spyOn(api, "getIntegrations").mockResolvedValue({
+      ...makeState([]),
+      zendesk: { available: true },
+    });
+    vi.spyOn(api, "listDestinations").mockResolvedValue([]);
+    const startGate = deferred<{ url: string }>();
+    const startZendesk = vi.spyOn(api, "startZendeskInstall").mockReturnValue(startGate.promise);
+
+    const { host, button, findButton } = mount(
+      createElement(ZendeskDestination, {
+        projectId: "p1",
+        projectName: "Web App",
+        teamId: "t1",
+        teamName: "Acme Team",
+      }),
+    );
+    await flush();
+
+    const input = host.querySelector('input[aria-label="Zendesk address"]') as HTMLInputElement | null;
+    expect(input).not.toBeNull();
+    expect(button("Connect Zendesk").disabled).toBe(true);
+
+    const setInputValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+
+    await act(async () => {
+      setInputValue?.call(input, "not valid!");
+      input?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(host.textContent).toContain("That isn't a Zendesk address. It looks like acme.zendesk.com.");
+    expect(button("Connect Zendesk").disabled).toBe(true);
+
+    await act(async () => {
+      setInputValue?.call(input, "acme.zendesk.com");
+      input?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(button("Connect Zendesk").disabled).toBe(false);
+
+    await act(async () => {
+      button("Connect Zendesk").click();
+    });
+    expect(startZendesk).toHaveBeenCalledWith("p1", "acme");
+    expect(findButton("Connecting…")).not.toBeNull();
   });
 });

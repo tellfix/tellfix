@@ -1,10 +1,8 @@
 import { useCallback, useEffect, useEffectEvent, useState } from "react";
-import type { DestinationInputs, IntegrationConnection, ProjectDestination } from "@tellfix/shared";
+import type { DestinationInputs, ProjectDestination } from "@tellfix/shared";
 
 import { api } from "../lib/api";
 import {
-  disconnectConfirmationText,
-  pickConnectionId,
   stopSendingConfirmationText,
   syncsStatus,
   TEAMWORK_INSTALL_NOTICE,
@@ -12,18 +10,16 @@ import {
   teamworkInstallResult,
 } from "../lib/integrations";
 import { useDestinationAction, type DestinationAction } from "../lib/use-destination-action";
-import { useInstallCard } from "../lib/use-install-card";
 import { usePick } from "../lib/use-pick";
 import {
   Checkbox,
   DESTINATION_SELECT_CLASS,
-  DestinationStatusBadge,
   InlineConfirm,
-  OAuthConnectionHeader,
   SendTest,
   StopSending,
   TestReportLink,
 } from "./DestinationControls";
+import { OAuthDestinationCard } from "./OAuthDestinationCard";
 import { TeamworkMark } from "./ProviderMark";
 import { Button } from "./ui/button";
 import { Loading } from "./ui/loading";
@@ -51,166 +47,65 @@ export function TeamworkDestination({
   teamId: string;
   teamName: string;
 }) {
-  const { notice, loaded, error, connecting, connectError, connect, changed } = useInstallCard({
-    provider: "teamwork",
-    projectId,
-    teamId,
-    result: teamworkInstallResult,
-    start: api.startTeamworkInstall,
-  });
-  const said = notice && TEAMWORK_INSTALL_NOTICE[notice];
-
   return (
-    <div className="rounded-xl bg-elevated px-4 py-3.5">
-      {said && <p className={`mb-3 text-xs ${said.error ? "text-error" : "text-default"}`}>{said.text}</p>}
-      {error ? (
-        <p className="text-xs text-error">{error}</p>
-      ) : !loaded ? (
-        <Loading />
-      ) : !loaded.state.teamwork?.available ? (
-        <p className="text-sm text-muted">Teamwork isn't set up on this deployment.</p>
-      ) : loaded.connections.length === 0 ? (
-        <div className="flex items-center justify-between gap-3">
-          <p className="flex items-center gap-2 text-sm text-default">
-            <TeamworkMark className="size-4 shrink-0" /> Teamwork: file every report as a task in a task list.
+    <OAuthDestinationCard
+      provider="teamwork"
+      projectId={projectId}
+      teamId={teamId}
+      teamName={teamName}
+      result={teamworkInstallResult}
+      start={api.startTeamworkInstall}
+      resolveNotice={(notice) => TEAMWORK_INSTALL_NOTICE[notice]}
+      isAvailable={(state) => Boolean(state.teamwork?.available)}
+      unavailableText="Teamwork isn't set up on this deployment."
+      emptyIcon={<TeamworkMark className="size-4 shrink-0" />}
+      emptyText="Teamwork: file every report as a task in a task list."
+      buttonIcon={<TeamworkMark className="size-4" />}
+      connectLabel="Connect Teamwork"
+      headerIcon={<TeamworkMark className="size-4 shrink-0" />}
+      selectLabel="Teamwork sign-in"
+      addLabel="Add account"
+      showAdd={false}
+      showStatusBadge
+      renderReauth={({ connection, busy, connecting, onConnect }) => (
+        <div className="space-y-3">
+          <p className="text-sm text-error">
+            Teamwork no longer accepts Tellfix for {connection.label}: its access was revoked or has lapsed. Reports
+            aren't being sent. Connect Teamwork again; the project and task lists you picked stay as they are.
           </p>
-          <Button type="button" variant="outline" size="sm" disabled={connecting} onClick={connect}>
-            <TeamworkMark className="size-4" /> {connecting ? "Connecting…" : "Connect Teamwork"}
-          </Button>
+          <div className="flex justify-end">
+            <Button type="button" variant="outline" size="sm" disabled={busy || connecting} onClick={onConnect}>
+              <TeamworkMark className="size-4" /> {connecting ? "Connecting…" : "Reconnect Teamwork"}
+            </Button>
+          </div>
         </div>
-      ) : (
-        <ConnectionForm
-          key={loaded.destination?.id ?? "new"}
+      )}
+      renderSettings={({
+        connectionId,
+        destination,
+        pending,
+        setPending,
+        confirmingStop,
+        onRequestStop,
+        onCancelStop,
+        onChanged,
+      }) => (
+        <TaskSettings
+          key={connectionId}
           projectId={projectId}
           projectName={projectName}
           teamName={teamName}
-          connections={loaded.connections}
-          destination={loaded.destination}
-          connecting={connecting}
-          onConnect={connect}
-          onChanged={changed}
+          connectionId={connectionId}
+          destination={destination}
+          pending={pending}
+          setPending={setPending}
+          confirmingStop={confirmingStop}
+          onRequestStop={onRequestStop}
+          onCancelStop={onCancelStop}
+          onChanged={onChanged}
         />
       )}
-      {connectError && <p className="mt-3 text-xs text-error">{connectError}</p>}
-    </div>
-  );
-}
-
-function ConnectionForm({
-  projectId,
-  projectName,
-  teamName,
-  connections,
-  destination,
-  connecting,
-  onConnect,
-  onChanged,
-}: {
-  projectId: string;
-  projectName: string;
-  teamName: string;
-  connections: IntegrationConnection[];
-  destination: TeamworkDestinationRecord | null;
-  connecting: boolean;
-  onConnect: () => void;
-  onChanged: () => void;
-}) {
-  const [chosen, setConnectionId] = useState(destination?.connectionId ?? connections[0]?.id ?? "");
-  // after a disconnect the picked id can be gone from the list
-  const connectionId = pickConnectionId(chosen, connections, destination?.connectionId);
-  const connection = connections.find((c) => c.id === connectionId);
-  // One action for the whole card: a disconnect and a save or test below must
-  // not run at once.
-  const { busy, pending, setPending, error, run } = useDestinationAction();
-  const [confirmAction, setConfirmAction] = useState<"disconnect" | "stop" | null>(null);
-
-  const rejected = connection?.status === "needs_reauth";
-  const saved = destination?.connectionId === connectionId ? destination : null;
-
-  return (
-    <div className="space-y-3">
-      <OAuthConnectionHeader
-        icon={<TeamworkMark className="size-4 shrink-0" />}
-        connections={connections}
-        connectionId={connectionId}
-        onSelectConnection={(id) => {
-          setConnectionId(id);
-          setConfirmAction(null);
-        }}
-        selectLabel="Teamwork sign-in"
-        status={
-          <DestinationStatusBadge
-            errorLabel={rejected ? "Needs reconnecting" : null}
-            active={Boolean(saved)}
-            enabled={saved?.enabled}
-          />
-        }
-        addLabel="Add account"
-        showAdd={false}
-        busy={busy}
-        connecting={connecting}
-        onConnect={onConnect}
-        onDisconnect={() => setConfirmAction("disconnect")}
-        disconnectArmed={confirmAction === "disconnect"}
-      />
-
-      {confirmAction === "disconnect" && connection && (
-        <InlineConfirm
-          message={disconnectConfirmationText({
-            label: connection.label,
-            teamName,
-            provider: "teamwork",
-            usedByProjects: connection.usedByProjects,
-          })}
-          confirmLabel="Disconnect from team"
-          busyLabel="Disconnecting…"
-          busy={pending === "disconnect"}
-          onConfirm={() =>
-            void run("disconnect", async () => {
-              await api.deleteConnection(connectionId);
-              setConfirmAction(null);
-              onChanged();
-            })
-          }
-          onCancel={() => setConfirmAction(null)}
-        />
-      )}
-
-      <div
-        className={confirmAction === "disconnect" ? "pointer-events-none select-none opacity-40" : undefined}
-        aria-hidden={confirmAction === "disconnect" || undefined}
-      >
-        {rejected ? (
-          <div className="space-y-3">
-            <p className="text-sm text-error">
-              Teamwork no longer accepts Tellfix for {connection.label}: its access was revoked or has lapsed. Reports
-              aren't being sent. Connect Teamwork again; the project and task lists you picked stay as they are.
-            </p>
-            <div className="flex justify-end">
-              <Button type="button" variant="outline" size="sm" disabled={busy || connecting} onClick={onConnect}>
-                <TeamworkMark className="size-4" /> {connecting ? "Connecting…" : "Reconnect Teamwork"}
-              </Button>
-            </div>
-          </div>
-        ) : (
-          <TaskSettings
-            key={connectionId}
-            projectId={projectId}
-            projectName={projectName}
-            teamName={teamName}
-            connectionId={connectionId}
-            destination={saved}
-            pending={pending}
-            setPending={setPending}
-            confirmingStop={confirmAction === "stop"}
-            onRequestStop={() => setConfirmAction("stop")}
-            onCancelStop={() => setConfirmAction(null)}
-            onChanged={onChanged}
-          />
-        )}
-      </div>
-      {error && <p className="text-xs text-error">{error}</p>}
-    </div>
+    />
   );
 }
 
