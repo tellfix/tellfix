@@ -960,7 +960,7 @@ describe("MarkupOverlay", () => {
     expect(onCancel).toHaveBeenCalledTimes(4);
   });
 
-  it("shows visible Select-tool removal guidance and a working inline Delete button above the toolbar", () => {
+  it("says how to remove the selected mark, in words that a click goes through", () => {
     const savedMarks: Mark[] = [{ kind: "box", id: "m1", color: "#dc2626", x: 20, y: 20, width: 100, height: 60 }];
     act(() => {
       root.render(<MarkupOverlay initialMarks={savedMarks} onDone={() => {}} onCancel={() => {}} />);
@@ -981,14 +981,34 @@ describe("MarkupOverlay", () => {
     // Still announced in sr-only status region
     expect(container.querySelector('[role="status"]')?.textContent?.trim()).toBe(expectedText);
 
-    // Inline Delete button removes the selected mark and restores the default hint.
-    const inlineDelete = Array.from(dock?.querySelectorAll("button") ?? []).find(
-      (b) => b.textContent?.trim() === "Delete",
-    );
-    expect(inlineDelete).toBeTruthy();
-    act(() => inlineDelete?.click());
+    // Only words: a button here would lie over marks that were in reach before.
+    const said = [...dock!.querySelectorAll("span")].find((el) => el.textContent === expectedText)!;
+    expect(said.closest(".pointer-events-auto")).toBeNull();
+    expect(said.querySelector("button")).toBeNull();
+
+    // The toolbar's Delete goes disabled once it has worked: focus goes to the canvas.
+    const remove = [...dock!.querySelectorAll("button")].find((b) =>
+      b.getAttribute("aria-label")?.startsWith("Delete"),
+    )!;
+    act(() => {
+      remove.focus();
+      remove.click();
+    });
     expect(surface.querySelectorAll(":scope > svg rect")).toHaveLength(0);
     expect(dock?.textContent).not.toContain(expectedText);
+    expect(document.activeElement).toBe(surface);
+  });
+
+  it("moves focus into the colour picker, and back once a colour is picked", () => {
+    act(() => {
+      root.render(<MarkupOverlay onDone={() => {}} onCancel={() => {}} />);
+    });
+    const colour = container.querySelector<HTMLButtonElement>('button[aria-label^="Colour"]')!;
+    act(() => colour.click());
+    expect(document.activeElement?.getAttribute("aria-pressed")).toBe("true");
+    act(() => container.querySelector<HTMLButtonElement>('button[aria-label="Yellow"]')!.click());
+    expect(document.activeElement).toBe(colour);
+    expect(colour.getAttribute("aria-label")).toContain("Yellow");
   });
 
   it("replaces the dock secondary slot with open popovers so popovers never overlap hints or banners", () => {

@@ -118,6 +118,13 @@ export function MarkupToolbar({
   useDismissLayer(showPicker, dismissPicker, 20);
   useDismissLayer(shortcutsOpen, dismissShortcuts, 20);
 
+  // The swatches come before the toolbar, so Tab from the colour button would
+  // go past them: focus moves to the colour in use instead.
+  useEffect(() => {
+    if (!showPicker) return;
+    pickerPanelRef.current?.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus();
+  }, [showPicker]);
+
   // A menu: focus goes to the mode in use when it opens, and the arrow keys,
   // Home and End move between modes; Enter, Space or a click picks one.
   const shortcutsMenuRef = useRef<HTMLDivElement>(null);
@@ -180,7 +187,7 @@ export function MarkupToolbar({
         <div
           ref={pickerPanelRef}
           onPointerDown={(e) => e.stopPropagation()}
-          className="pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-1 rounded-xl border border-default bg-elevated p-1.5 shadow-3xl"
+          className="pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-1 rounded-xl bg-elevated p-1.5 shadow-3xl"
         >
           {MARK_COLORS.map((c) => {
             const name = colorName(c);
@@ -193,7 +200,7 @@ export function MarkupToolbar({
                 aria-pressed={c === color}
                 onClick={() => {
                   onColor(c);
-                  setPickerOpen(false);
+                  dismissPicker();
                 }}
                 className={`flex h-7 w-7 items-center justify-center rounded-lg focus-ring hover:bg-interactive-hover ${
                   c === color ? "bg-interactive-hover" : ""
@@ -212,7 +219,7 @@ export function MarkupToolbar({
           aria-label="Keyboard shortcuts"
           onPointerDown={(e) => e.stopPropagation()}
           onKeyDown={moveInShortcutsMenu}
-          className="pointer-events-auto flex min-w-36 max-w-full flex-col gap-0.5 rounded-xl border border-default bg-elevated p-1.5 shadow-3xl"
+          className="pointer-events-auto flex min-w-36 max-w-full flex-col gap-0.5 rounded-xl bg-elevated p-1.5 shadow-3xl"
         >
           {SHORTCUT_MODES.map((m) => (
             <button
@@ -244,7 +251,7 @@ export function MarkupToolbar({
           capture-phase on `window`, so it still fires. */}
       <div
         onPointerDown={(e) => e.stopPropagation()}
-        className="pointer-events-auto flex max-w-full items-center gap-1 rounded-2xl border border-default bg-elevated p-1.5 shadow-3xl max-[32rem]:flex-wrap max-[32rem]:justify-center max-[24rem]:gap-x-0 max-[24rem]:[&>button]:min-w-8 max-[24rem]:[&>button[aria-label]]:w-8"
+        className="pointer-events-auto flex max-w-full items-center gap-1 rounded-2xl bg-elevated p-1.5 shadow-3xl max-[32rem]:flex-wrap max-[32rem]:justify-center max-[24rem]:gap-x-0 max-[24rem]:[&>button]:min-w-8 max-[24rem]:[&>button[aria-label]]:w-8"
       >
         {/* Leaving is a corner action, not something competing with the tools -
             so it's an icon on the far left, opposite the one button that moves
@@ -300,10 +307,8 @@ export function MarkupToolbar({
           disabled={disabled}
           onClick={() => {
             setShortcutsOpen(false);
-            setPickerOpen((o) => {
-              if (!o) onPopoverOpen?.();
-              return !o;
-            });
+            if (!showPicker) onPopoverOpen?.();
+            setPickerOpen(!showPicker);
           }}
           className="flex h-9 w-9 items-center justify-center rounded-xl focus-ring hover:bg-interactive-hover disabled:opacity-30 disabled:hover:bg-transparent"
         >
@@ -333,10 +338,8 @@ export function MarkupToolbar({
             aria-haspopup="menu"
             onClick={() => {
               setPickerOpen(false);
-              setShortcutsOpen((o) => {
-                if (!o) onPopoverOpen?.();
-                return !o;
-              });
+              if (!shortcutsOpen) onPopoverOpen?.();
+              setShortcutsOpen(!shortcutsOpen);
             }}
             className={`flex h-9 w-9 items-center justify-center rounded-xl focus-ring hover:bg-interactive-hover hover:text-emphasis ${
               shortcutsOpen
