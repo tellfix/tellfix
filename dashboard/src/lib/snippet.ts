@@ -136,6 +136,7 @@ export function vueSnippetFor(projectKey: string, endpoint: string, options?: Pa
   if (resolved.trigger === "manual") {
     return [
       "<!-- npm install @tellfix/web -->",
+      "<!-- Add to your root component and keep what it renders, such as <NuxtPage /> in Nuxt. -->",
       '<script setup lang="ts">',
       'import { Tellfix, useTellfix } from "@tellfix/web/vue";',
       "",
@@ -151,6 +152,7 @@ export function vueSnippetFor(projectKey: string, endpoint: string, options?: Pa
 
   return [
     "<!-- npm install @tellfix/web -->",
+    "<!-- Add to your root component and keep what it renders, such as <NuxtPage /> in Nuxt. -->",
     '<script setup lang="ts">',
     'import { Tellfix } from "@tellfix/web/vue";',
     "</script>",
@@ -177,6 +179,7 @@ export function svelteSnippetFor(
   if (resolved.trigger === "manual") {
     return [
       "<!-- npm install @tellfix/web -->",
+      "<!-- Add to your root component and keep what it renders: {@render children()} in SvelteKit. -->",
       '<script lang="ts">',
       '  import { initTellfix, useTellfix } from "@tellfix/web/svelte";',
       "",
@@ -190,6 +193,7 @@ export function svelteSnippetFor(
 
   return [
     "<!-- npm install @tellfix/web -->",
+    "<!-- Add to your root component and keep what it renders: {@render children()} in SvelteKit. -->",
     '<script lang="ts">',
     '  import { initTellfix } from "@tellfix/web/svelte";',
     "",
@@ -213,6 +217,7 @@ export function angularSnippetFor(
 
   const config = [
     "// npm install @tellfix/web",
+    "// Add provideTellfix() to your app config, next to the providers it has.",
     'import type { ApplicationConfig } from "@angular/core";',
     'import { provideTellfix } from "@tellfix/web/angular";',
     "",

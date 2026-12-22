@@ -148,6 +148,20 @@ describe("FEATURE_BUTTON_SNIPPET", () => {
   });
 });
 
+describe("snippets for a file the app already has", () => {
+  it("say to keep what the root component or app config holds", () => {
+    for (const trigger of ["floating", "manual"] as const) {
+      expect(vueSnippetFor("pk_abc", CLOUD_ENDPOINT, { trigger })).toContain(
+        "keep what it renders, such as <NuxtPage />",
+      );
+      expect(svelteSnippetFor("pk_abc", CLOUD_ENDPOINT, { trigger })).toContain(
+        "keep what it renders: {@render children()}",
+      );
+      expect(angularSnippetFor("pk_abc", CLOUD_ENDPOINT, { trigger })).toContain("next to the providers it has");
+    }
+  });
+});
+
 describe("installTabs", () => {
   it("offers all shipped channels on both cloud and self-hosted servers", () => {
     const expectedLabels = [
