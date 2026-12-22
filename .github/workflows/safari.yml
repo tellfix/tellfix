@@ -2,7 +2,9 @@
 # check the manifest and build the two containing apps.
 name: Safari
 on:
+  # Only with the `ci` label (see ci.yml), so putting it on starts a run.
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
     paths:
       - extension/**
       - widget/**
@@ -40,6 +42,7 @@ concurrency:
 
 jobs:
   safari:
+    if: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci') }}
     runs-on: macos-latest
     timeout-minutes: 15
     steps:
