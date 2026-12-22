@@ -46,6 +46,12 @@ describe("readConfig", () => {
     expect(readConfig(script({ ...base, "data-shortcuts": "off" }))?.shortcuts).toBe(false);
   });
 
+  it("keeps user actions unless data-actions is off", () => {
+    const base = { "data-project": "pk_1", "data-endpoint": "https://t.test/ingest" };
+    expect(readConfig(script(base))?.actions).toBe(true);
+    expect(readConfig(script({ ...base, "data-actions": "off" }))?.actions).toBe(false);
+  });
+
   it("keeps requests unless data-network is off, and every console level only with data-console=all", () => {
     const base = { "data-project": "pk_a", "data-endpoint": "e" };
     expect(readConfig(script(base))).toMatchObject({ network: true, console: "warn" });
@@ -135,6 +141,7 @@ describe("readConfig from the script's URL", () => {
       optIn: false,
       optInLink: true,
       commentsForAgent: true,
+      actions: true,
       sentry: true,
     });
   });
@@ -155,6 +162,7 @@ describe("readConfig from the script's URL", () => {
       optIn: false,
       optInLink: true,
       commentsForAgent: true,
+      actions: true,
       sentry: true,
     });
   });

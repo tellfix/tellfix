@@ -12,6 +12,7 @@ import type { DestinationInputs, IntercomDestinationConfig } from "@tellfix/shar
 
 import { UnreadableCredentialsError } from "../store/credentials.ts";
 import type { ConnectionRecord, ProjectRecord } from "../store/types.ts";
+import type { ReviewableSettings } from "./review.ts";
 import { openToken, unreadableDestination, type PreparedDestination } from "./tokens.ts";
 
 // The backend's side of Intercom: our public app's settings, a connection's
@@ -32,7 +33,7 @@ import { openToken, unreadableDestination, type PreparedDestination } from "./to
 // when the install is checked, so it never connects).
 
 /** An Intercom app of your own. */
-export interface IntercomSettings {
+export interface IntercomSettings extends ReviewableSettings {
   clientId: string;
   /** Also what Intercom signs webhook notifications with. */
   clientSecret: string;

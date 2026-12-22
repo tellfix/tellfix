@@ -1,6 +1,6 @@
 {
   "name": "@tellfix/web",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "The Tellfix web SDK in one package: init() for any page, components for React, Vue, Svelte and Angular, and the capture engine and screens for a UI of your own.",
   "license": "MIT",
   "repository": {
@@ -77,7 +77,8 @@
   "files": [
     "dist",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "THIRD_PARTY_NOTICES"
   ],
   "publishConfig": {
     "access": "public",

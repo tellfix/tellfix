@@ -62,4 +62,6 @@ export interface WidgetAccess {
   emailCapture?: EmailCaptureMode;
   /** Whether the widget asks unauthenticated visitors for an optional name. */
   nameCapture?: boolean;
+  /** Omitted for Tellfix attribution, empty for no footer, otherwise plain text. */
+  widgetBrand?: string;
 }
