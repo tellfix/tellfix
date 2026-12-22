@@ -6,6 +6,7 @@ import type { DestinationAction } from "../lib/use-destination-action";
 import { cn } from "../lib/utils";
 import { Button } from "./ui/button";
 import { Select } from "./ui/select";
+import { StatusBanner } from "./ui/status-banner";
 
 // Shared destination card primitives (GitHub, Azure DevOps, Linear, Shortcut, Slack, Webhook).
 
@@ -341,8 +342,12 @@ export function DestinationSettingsFooter({
           />
         </div>
       )}
-      {error && <p className="text-xs text-error">{error}</p>}
-      {notice && <p className="text-xs text-default">{notice}</p>}
+      {error && <StatusBanner className="text-xs">{error}</StatusBanner>}
+      {notice && (
+        <StatusBanner variant="status" className="text-xs">
+          {notice}
+        </StatusBanner>
+      )}
       <TestReportLink
         sent={sent}
         draftKey={draftKey}
