@@ -357,4 +357,33 @@ describe("listIssuesPage", () => {
     expect(url.searchParams.has("q")).toBe(false);
     expect(url.searchParams.has("status")).toBe(false);
   });
+
+  it("sends unattached=true and allows view=summary for feature requests", async () => {
+    const fetch = vi.fn<(url: string) => Promise<Response>>(
+      async () =>
+        new Response(JSON.stringify([{ id: "f1", kind: "feature", transcriptTitle: "Spoken idea" }]), {
+          status: 200,
+          headers: { "Content-Type": "application/json", "X-Total-Count": "12" },
+        }),
+    );
+    vi.stubGlobal("fetch", fetch);
+    const { api } = await freshApi();
+
+    const page = await api.listIssuesPage("p1", {
+      kind: "feature",
+      unattached: true,
+      view: "summary",
+    });
+
+    expect(page).toEqual({
+      issues: [{ id: "f1", kind: "feature", transcriptTitle: "Spoken idea" }],
+      next: null,
+      total: 12,
+    });
+    const url = new URL(fetch.mock.calls[0]![0]);
+    expect(url.searchParams.get("kind")).toBe("feature");
+    expect(url.searchParams.get("unattached")).toBe("true");
+    expect(url.searchParams.get("view")).toBe("summary");
+    expect(url.searchParams.get("limit")).toBe("100");
+  });
 });
