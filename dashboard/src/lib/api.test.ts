@@ -358,6 +358,41 @@ describe("listIssuesPage", () => {
     expect(url.searchParams.has("status")).toBe(false);
   });
 
+  it("serializes priority, filter, sort=priority, and collaboration params when provided", async () => {
+    const fetch = vi.fn<(url: string) => Promise<Response>>(
+      async () =>
+        new Response(JSON.stringify([]), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+    );
+    vi.stubGlobal("fetch", fetch);
+    const { api } = await freshApi();
+
+    await api.listIssuesPage("p1", {
+      priority: ["urgent", "high"],
+      filter: "failed_delivery",
+      sort: "priority",
+      assigneeId: "unassigned",
+      tagId: "tag-1",
+      unresolved: true,
+    });
+
+    const firstUrl = fetch.mock.calls[0]?.[0];
+    expect(firstUrl).toBeDefined();
+    const url = new URL(firstUrl ?? "");
+    expect(url.searchParams.get("priority")).toBe("urgent,high");
+    expect(url.searchParams.get("filter")).toBe("failed_delivery");
+    expect(url.searchParams.get("sort")).toBe("priority");
+    expect(url.searchParams.get("assigneeId")).toBe("unassigned");
+    expect(url.searchParams.get("tagId")).toBe("tag-1");
+    expect(url.searchParams.get("unresolved")).toBe("true");
+
+    await api.listIssuesPage("p1", { sort: "newest" });
+    const secondUrl = new URL(fetch.mock.calls[1]?.[0] ?? "");
+    expect(secondUrl.searchParams.has("sort")).toBe(false);
+  });
+
   it("sends unattached=true and allows view=summary for feature requests", async () => {
     const fetch = vi.fn<(url: string) => Promise<Response>>(
       async () =>
@@ -413,7 +448,6 @@ describe("exportIssuesCsv", () => {
       priority: ["urgent", "high"],
       filter: "errors",
       sort: "priority",
-      ids: ["i1", "i2"],
     });
 
     expect(result.filename).toBe("acme-issues-2026-07-04.csv");
@@ -432,8 +466,33 @@ describe("exportIssuesCsv", () => {
     expect(url.searchParams.get("priority")).toBe("urgent,high");
     expect(url.searchParams.get("filter")).toBe("errors");
     expect(url.searchParams.get("sort")).toBe("priority");
-    expect(url.searchParams.get("ids")).toBe("i1,i2");
     expect(call?.[1]?.credentials).toBe("include");
+  });
+
+  it("sends picked ids in the body, where thousands fit", async () => {
+    const fetch = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async () => new Response("id\r\n"));
+    vi.stubGlobal("fetch", fetch);
+    const { api } = await freshApi();
+    const ids = Array.from({ length: 3000 }, () => crypto.randomUUID());
+    await api.exportIssuesCsv("p1", { ids });
+    const [url, init] = fetch.mock.calls[0]!;
+    expect(new URL(url).search).toBe("");
+    expect(init?.method).toBe("POST");
+    expect(JSON.parse(init?.body as string)).toEqual({ ids });
+  });
+
+  it("says so when the file breaks off, rather than saving half of it", async () => {
+    const broken = new ReadableStream({
+      pull(controller) {
+        controller.error(new TypeError("network error"));
+      },
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(broken)),
+    );
+    const { api } = await freshApi();
+    await expect(api.exportIssuesCsv("p1")).rejects.toThrow("The export stopped before the end. Try again.");
   });
 
   it("redirects to /login on 401 and throws ApiError on 500", async () => {

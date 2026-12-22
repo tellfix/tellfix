@@ -213,9 +213,16 @@ export interface IssuePage {
   total: number | null;
 }
 
+export type IssueContentFilter = "replay" | "video" | "errors" | "crash" | "failed_delivery";
+
+export type IssueSort = "newest" | "priority";
+
 export interface ListIssuesPageOptions {
   kind?: Issue["kind"];
   status?: readonly IssueStatus[];
+  priority?: readonly IssuePriority[];
+  filter?: IssueContentFilter;
+  sort?: IssueSort;
   q?: string;
   cursor?: string;
   limit?: number;
@@ -228,14 +235,17 @@ export interface ListIssuesPageOptions {
   redirects?: boolean;
 }
 
-/** One page of a project's reports, newest first, and the cursor of the next
- *  page when there is one. Defaults to `summary` (and `full` for feature
- *  requests unless `view` is explicitly provided). */
+/** One page of a project's reports, newest first (or priority-sorted), and
+ *  the cursor of the next page when there is one. Defaults to `summary` (and
+ *  `full` for feature requests unless `view` is explicitly provided). */
 async function listIssuesPage(
   id: string,
   {
     kind,
     status,
+    priority,
+    filter,
+    sort,
     q,
     cursor,
     limit,
@@ -254,6 +264,9 @@ async function listIssuesPage(
   });
   if (kind) query.set("kind", kind);
   if (status?.length) query.set("status", status.join(","));
+  if (priority?.length) query.set("priority", priority.join(","));
+  if (filter) query.set("filter", filter);
+  if (sort === "priority") query.set("sort", "priority");
   const trimmed = q?.trim();
   if (trimmed) query.set("q", trimmed);
   if (cursor) query.set("cursor", cursor);
@@ -307,65 +320,49 @@ async function listIssues(
   }
 }
 
-export interface ExportIssuesCsvOptions {
-  kind?: Issue["kind"];
-  status?: readonly IssueStatus[];
-  q?: string;
-  assigneeId?: string;
-  tagId?: string;
-  unresolved?: boolean;
-  priority?: readonly IssuePriority[];
-  filter?: "all" | "replay" | "video" | "errors" | "crash" | "failed_delivery";
-  sort?: "newest" | "priority";
-  ids?: readonly string[];
-  signal?: AbortSignal;
-  redirects?: boolean;
-}
+/** Which reports to export: all that the list's filters match, in its order, or
+ *  the ones picked, in the order given. */
+export type ExportIssuesCsvOptions =
+  | Omit<ListIssuesPageOptions, "cursor" | "limit" | "view" | "unattached" | "signal" | "redirects">
+  | { ids: readonly string[] };
 
 export interface CsvExportResult {
   blob: Blob;
   filename: string;
 }
 
-/** Downloads a streaming CSV export of a project's issues matching the active filters. */
-async function exportIssuesCsv(
-  id: string,
-  {
-    kind,
-    status,
-    q,
-    assigneeId,
-    tagId,
-    unresolved,
-    priority,
-    filter,
-    sort,
-    ids,
-    signal,
-    redirects,
-  }: ExportIssuesCsvOptions = {},
-): Promise<CsvExportResult> {
-  const query = new URLSearchParams();
-  if (kind) query.set("kind", kind);
-  if (status?.length) query.set("status", status.join(","));
-  const trimmed = q?.trim();
-  if (trimmed) query.set("q", trimmed);
-  if (assigneeId) query.set("assigneeId", assigneeId);
-  if (tagId) query.set("tagId", tagId);
-  if (unresolved !== undefined) query.set("unresolved", String(unresolved));
-  if (priority?.length) query.set("priority", priority.join(","));
-  if (filter && filter !== "all") query.set("filter", filter);
-  if (sort) query.set("sort", sort);
-  if (ids?.length) query.set("ids", ids.join(","));
-  const qs = query.toString();
-  const res = await send(
-    `/api/projects/${id}/issues/export.csv${qs ? `?${qs}` : ""}`,
-    { headers: { Accept: "text/csv" }, ...(signal && { signal }) },
-    { redirects },
-  );
+/** A project's reports as a CSV file. */
+async function exportIssuesCsv(id: string, opts: ExportIssuesCsvOptions = {}): Promise<CsvExportResult> {
+  const path = `/api/projects/${id}/issues/export.csv`;
+  const headers = { Accept: "text/csv" };
+  let res: Response;
+  if ("ids" in opts) {
+    // in the body: a URL has room for only a few hundred
+    res = await send(path, {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify({ ids: opts.ids }),
+    });
+  } else {
+    const query = new URLSearchParams();
+    if (opts.kind) query.set("kind", opts.kind);
+    if (opts.status?.length) query.set("status", opts.status.join(","));
+    if (opts.q?.trim()) query.set("q", opts.q.trim());
+    if (opts.assigneeId) query.set("assigneeId", opts.assigneeId);
+    if (opts.tagId) query.set("tagId", opts.tagId);
+    if (opts.unresolved !== undefined) query.set("unresolved", String(opts.unresolved));
+    if (opts.priority?.length) query.set("priority", opts.priority.join(","));
+    if (opts.filter) query.set("filter", opts.filter);
+    if (opts.sort) query.set("sort", opts.sort);
+    res = await send(`${path}${query.size > 0 ? `?${query.toString()}` : ""}`, { headers });
+  }
   const fallback = `issues-${new Date().toISOString().slice(0, 10)}.csv`;
   const filename = parseFilenameFromDisposition(res.headers.get("Content-Disposition"), fallback);
-  return { blob: await res.blob(), filename };
+  // The file is read from the database as it downloads, so it can break off.
+  const blob = await res.blob().catch(() => {
+    throw new Error("The export stopped before the end. Try again.");
+  });
+  return { blob, filename };
 }
 
 /** A report's stored file, as text, by the link the report gave. Not an API

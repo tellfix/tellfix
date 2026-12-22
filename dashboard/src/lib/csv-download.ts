@@ -8,11 +8,21 @@ const PRIORITY_RANK: Record<string, number> = {
   none: 4,
 };
 
+function decoded(value: string): string | undefined {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return undefined;
+  }
+}
+
 /** Extracts a safe download filename from a Content-Disposition header. */
 export function parseFilenameFromDisposition(header: string | null, fallback: string): string {
   if (!header) return fallback;
+  // the name in full, for one that isn't plain ASCII
+  const encoded = /filename\*=UTF-8''([^;\s]+)/i.exec(header)?.[1];
   const quoted = /filename="([^"]+)"/i.exec(header);
-  const raw = quoted?.[1] ?? /filename=([^;\s]+)/i.exec(header)?.[1];
+  const raw = (encoded && decoded(encoded)) ?? quoted?.[1] ?? /filename=([^;\s]+)/i.exec(header)?.[1];
   if (!raw) return fallback;
   const cleaned = raw.replace(/[/\\]/g, "").trim();
   return cleaned || fallback;
@@ -41,7 +51,8 @@ export function triggerCsvDownload(blob: Blob, filename: string): void {
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();
-  URL.revokeObjectURL(url);
+  // Safari starts reading it only after this returns
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
 interface ParsedCsvRecord {

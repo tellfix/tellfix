@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { IssueRecord } from "../store/types.ts";
-import { CSV_BOM, CSV_HEADERS, escapeCsvCell, formatCsvRow, issueToCsvRow, sanitizeCsvFilename } from "./csv.ts";
+import { CSV_BOM, CSV_HEADERS, csvDisposition, escapeCsvCell, formatCsvRow, issueToCsvRow } from "./csv.ts";
 
 function sampleIssue(overrides: Partial<IssueRecord> = {}): IssueRecord {
   return {
@@ -62,6 +62,10 @@ describe("escapeCsvCell", () => {
     expect(escapeCsvCell("@cmd")).toBe("'@cmd");
     expect(escapeCsvCell("\t=1+1")).toBe("'\t=1+1");
     expect(escapeCsvCell("\r=1+1")).toBe(`"'\r=1+1"`);
+    expect(escapeCsvCell("\n=1+1")).toBe(`"'\n=1+1"`);
+    expect(escapeCsvCell("  =1+1")).toBe("'  =1+1");
+    expect(escapeCsvCell("＝1+1")).toBe("'＝1+1");
+    expect(escapeCsvCell("a=1")).toBe("a=1");
   });
 
   it("escapes quotes, commas, and newlines per RFC 4180", () => {
@@ -80,22 +84,34 @@ describe("escapeCsvCell", () => {
   });
 });
 
-describe("sanitizeCsvFilename", () => {
-  it("produces a sanitized ASCII filename with project slug and date", () => {
-    const fixedDate = new Date("2026-07-04T10:00:00.000Z");
-    expect(sanitizeCsvFilename("Acme / Web App (Prod)!", fixedDate)).toBe("acme-web-app-prod-issues-2026-07-04.csv");
-    expect(sanitizeCsvFilename('evil"\r\nname', fixedDate)).toBe("evil-name-issues-2026-07-04.csv");
-    expect(sanitizeCsvFilename("!!!", fixedDate)).toBe("project-issues-2026-07-04.csv");
+describe("csvDisposition", () => {
+  const day = new Date("2026-07-04T10:00:00.000Z");
+
+  it("names the file after the project and the day, with nothing that could break the header", () => {
+    expect(csvDisposition("Acme / Web App (Prod)!", day)).toBe(
+      'attachment; filename="acme-web-app-prod-issues-2026-07-04.csv"',
+    );
+    expect(csvDisposition('evil"\r\nname', day)).toBe('attachment; filename="evil-name-issues-2026-07-04.csv"');
+    expect(csvDisposition("!!!", day)).toBe('attachment; filename="project-issues-2026-07-04.csv"');
+  });
+
+  it("keeps a name in any script, beside one in ASCII", () => {
+    expect(csvDisposition("日本語 アプリ", day)).toBe(
+      `attachment; filename="project-issues-2026-07-04.csv"; filename*=UTF-8''${encodeURIComponent("日本語-アプリ-issues-2026-07-04.csv")}`,
+    );
+    // half of an emoji can't be encoded
+    expect(csvDisposition("app\ud83d", day)).toBe('attachment; filename="app-issues-2026-07-04.csv"');
   });
 });
 
 describe("issueToCsvRow", () => {
-  it("formats all 18 columns in header order", () => {
+  it("formats every column in header order", () => {
     expect(CSV_BOM).toBe("\uFEFF");
-    expect(CSV_HEADERS).toHaveLength(18);
     expect(formatCsvRow(CSV_HEADERS)).toBe(`${CSV_HEADERS.join(",")}\r\n`);
 
     const line = issueToCsvRow(sampleIssue(), {
+      projectName: "Acme",
+      reportUrl: "https://app.example.com/projects/proj_1/issues/iss_1",
       assignee: { id: "user_1", name: "Grace Hopper", email: "grace@example.com" },
       tags: [
         {
@@ -115,12 +131,12 @@ describe("issueToCsvRow", () => {
           createdAt: new Date("2026-01-01T00:00:00Z"),
         },
       ],
-      screenshotUrl: "https://files.example.com/shots/1.png",
     });
 
     expect(line).toBe(
       [
         "iss_1",
+        "Acme",
         "Checkout button fails when promo code is empty",
         "Checkout button fails when promo code is empty",
         "open",
@@ -135,7 +151,7 @@ describe("issueToCsvRow", () => {
         "Mozilla/5.0 Chrome/131",
         "1440x900",
         "2",
-        "https://files.example.com/shots/1.png",
+        "https://app.example.com/projects/proj_1/issues/iss_1",
         "2026-06-15T12:00:00.000Z",
         "2026-06-15T13:30:00.000Z",
       ].join(",") + "\r\n",

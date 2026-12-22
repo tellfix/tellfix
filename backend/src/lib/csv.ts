@@ -9,6 +9,7 @@ export const CSV_BOM = "\uFEFF";
 /** Column headers for `GET /api/projects/:id/issues/export.csv`. */
 export const CSV_HEADERS = [
   "id",
+  "project",
   "title",
   "text",
   "status",
@@ -23,20 +24,21 @@ export const CSV_HEADERS = [
   "user_agent",
   "viewport",
   "console_error_count",
-  "screenshot_url",
+  "report_url",
   "created_at",
   "status_changed_at",
 ] as const;
 
-/** Leading characters that spreadsheet apps interpret as formulas or commands. */
-const FORMULA_PREFIX = /^[=+\-@\t\r]/;
+/** How a cell a spreadsheet app may run as a formula starts: full-width signs
+ *  count as the plain ones, and leading spaces may be trimmed. */
+const FORMULA_PREFIX = /^(?:[\t\r\n]|\s*[=+\-@＝＋－＠])/;
 
 /** Characters that require RFC 4180 double-quote wrapping. */
 const NEEDS_QUOTING = /[,"\r\n]/;
 
 /**
- * Neutralizes spreadsheet formula prefixes (`=`, `+`, `-`, `@`, tab, CR) by
- * prefixing with a single quote, then escapes per RFC 4180.
+ * Neutralizes what a spreadsheet would run as a formula by prefixing it with
+ * a single quote, then escapes per RFC 4180.
  */
 export function escapeCsvCell(value: string | number | null | undefined): string {
   if (value === null || value === undefined) return "";
@@ -51,25 +53,29 @@ export function formatCsvRow(cells: readonly (string | number | null | undefined
   return `${cells.map(escapeCsvCell).join(",")}\r\n`;
 }
 
-/** Sanitizes a project name and date into a safe ASCII filename for Content-Disposition. */
-export function sanitizeCsvFilename(projectName: string, now: Date = new Date()): string {
-  const slug = projectName
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 60);
+/** The download's name, from the project's and the day: in full for a browser
+ *  that reads `filename*`, and in ASCII for one that doesn't. */
+export function csvDisposition(projectName: string, now: Date = new Date()): string {
+  const name = (notAllowed: RegExp) =>
+    projectName.normalize("NFC").toLowerCase().split(notAllowed).filter(Boolean).join("-");
   const date = now.toISOString().slice(0, 10);
-  return `${slug || "project"}-issues-${date}.csv`;
+  const file = (slug: string) => `${[...slug].slice(0, 60).join("") || "project"}-issues-${date}.csv`;
+  const ascii = file(name(/[^a-z0-9]+/));
+  const full = file(name(/[^\p{L}\p{M}\p{N}]+/u));
+  return `attachment; filename="${ascii}"${full === ascii ? "" : `; filename*=UTF-8''${encodeURIComponent(full)}`}`;
 }
 
 export interface CsvRowContext {
+  projectName: string;
+  /** The report's page in the dashboard: unlike a file's own link it doesn't
+   *  expire, and it asks who is opening it. */
+  reportUrl: string;
   assignee?: IssueAssignee;
   tags?: readonly ProjectTagRecord[];
-  screenshotUrl?: string;
 }
 
-/** Maps a full `IssueRecord` and its resolved relations into the 18 CSV columns. */
-export function issueToCsvRow(row: IssueRecord, ctx: CsvRowContext = {}): string {
+/** Maps a full `IssueRecord` and its resolved relations into the CSV columns. */
+export function issueToCsvRow(row: IssueRecord, ctx: CsvRowContext): string {
   const { metadata } = row;
   const assignee = ctx.assignee ? (ctx.assignee.name ?? ctx.assignee.email) : "";
   const tags = ctx.tags?.map((t) => t.name).join(", ") ?? "";
@@ -78,6 +84,7 @@ export function issueToCsvRow(row: IssueRecord, ctx: CsvRowContext = {}): string
 
   return formatCsvRow([
     row.id,
+    ctx.projectName,
     issueTitle(row),
     row.text ?? "",
     row.status,
@@ -92,7 +99,7 @@ export function issueToCsvRow(row: IssueRecord, ctx: CsvRowContext = {}): string
     metadata.userAgent ?? "",
     viewport,
     consoleErrorCount,
-    ctx.screenshotUrl ?? "",
+    ctx.reportUrl,
     row.createdAt.toISOString(),
     row.statusChangedAt?.toISOString() ?? "",
   ]);

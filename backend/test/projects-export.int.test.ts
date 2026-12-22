@@ -1,7 +1,9 @@
-import { describe, expect, it } from "vitest";
+import type { ExecutionContext } from "hono";
+import { describe, expect, it, vi } from "vitest";
 
 import { app } from "../src/app.ts";
 import { CSV_BOM, CSV_HEADERS } from "../src/lib/csv.ts";
+import { serveThenCleanUp } from "../src/runtime/workers.ts";
 import { getStore } from "../src/store/index.ts";
 import { authCookie, makeIssue, makeProject, makeUser, REPORT_METADATA } from "./helpers.ts";
 
@@ -103,15 +105,13 @@ describe("GET /api/projects/:id/issues/export.csv", () => {
     expect(rows[0]).toEqual([...CSV_HEADERS]);
     expect(rows).toHaveLength(126); // 1 header + 125 rows
     // Newest first
-    expect(rows[1]?.[2]).toBe("Issue #124");
-    expect(rows[125]?.[2]).toBe("Issue #0");
+    expect(rows[1]?.[3]).toBe("Issue #124");
+    expect(rows[125]?.[3]).toBe("Issue #0");
   });
 
-  it("supports filtering, sorting, bulk ids, and formula injection neutralization", async () => {
+  it("supports filtering, sorting, and formula injection neutralization", async () => {
     const me = await makeUser("alice@example.com");
-    const other = await makeUser();
     const project = await makeProject(me.id);
-    const otherProject = await makeProject(other.id);
     const cookie = await authCookie(me.id);
 
     const low = await makeIssue(project.id, {
@@ -143,7 +143,6 @@ describe("GET /api/projects/:id/issues/export.csv", () => {
       status: "new",
       createdAt: new Date("2026-02-05T00:00:00Z"),
     });
-    const foreign = await makeIssue(otherProject.id, { text: "Foreign issue" });
 
     // Assign and tag `urgent`
     const store = getStore();
@@ -169,14 +168,14 @@ describe("GET /api/projects/:id/issues/export.csv", () => {
     const prioRows = parseCsv(await byPrio.text());
     expect(prioRows).toHaveLength(3);
     expect(prioRows[1]?.[0]).toBe(urgent.id);
-    expect(prioRows[1]?.[2]).toBe("'-2+3 critical bug");
-    expect(prioRows[1]?.[6]).toBe("Test");
-    expect(prioRows[1]?.[7]).toBe("payments");
-    expect(prioRows[1]?.[8]).toBe("'@carol");
+    expect(prioRows[1]?.[3]).toBe("'-2+3 critical bug");
+    expect(prioRows[1]?.[7]).toBe("Test");
+    expect(prioRows[1]?.[8]).toBe("payments");
+    expect(prioRows[1]?.[9]).toBe("'@carol");
     expect(prioRows[2]?.[0]).toBe(low.id);
-    expect(prioRows[2]?.[2]).toBe(`'=HYPERLINK("https://evil.test","click")`);
-    expect(prioRows[2]?.[8]).toBe("'+Bob");
-    expect(prioRows[2]?.[14]).toBe("1");
+    expect(prioRows[2]?.[3]).toBe(`'=HYPERLINK("https://evil.test","click")`);
+    expect(prioRows[2]?.[9]).toBe("'+Bob");
+    expect(prioRows[2]?.[15]).toBe("1");
 
     // 2. Quick filter (replay)
     const replays = await app.request(`/api/projects/${project.id}/issues/export.csv?filter=replay`, {
@@ -193,14 +192,62 @@ describe("GET /api/projects/:id/issues/export.csv", () => {
     const featureRows = parseCsv(await features.text());
     expect(featureRows).toHaveLength(2);
     expect(featureRows[1]?.[0]).toBe(feature.id);
+  });
 
-    // 4. Bulk IDs filter ignores IDs from other projects
-    const bulk = await app.request(
-      `/api/projects/${project.id}/issues/export.csv?ids=${encodeURIComponent(`${low.id},${foreign.id}`)}`,
-      { headers: { cookie } },
+  it("exports the reports picked, in the order given, and none that isn't the project's", async () => {
+    const me = await makeUser();
+    const project = await makeProject(me.id);
+    const elsewhere = await makeIssue((await makeProject(me.id)).id);
+    const ids: string[] = [];
+    for (let i = 0; i < 3; i += 1) ids.push((await makeIssue(project.id, { text: `Issue ${i}` })).id);
+    const post = async (body: unknown) =>
+      app.request(`/api/projects/${project.id}/issues/export.csv`, {
+        method: "POST",
+        headers: { cookie: await authCookie(me.id), "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+
+    const picked = [ids[1], elsewhere.id, "gone", ids[2], ids[1]];
+    const res = await post({ ids: picked });
+    expect(res.status).toBe(200);
+    const rows = parseCsv(await res.text());
+    expect(rows.slice(1).map((row) => row[0])).toEqual([ids[1], ids[2]]);
+    expect(rows[1]?.[1]).toBe(project.name);
+    expect(rows[1]?.[16]).toMatch(new RegExp(`/projects/${project.id}/issues/${ids[1]}$`));
+
+    expect((await post({ ids: [] })).status).toBe(400);
+    expect((await post({ ids: Array.from({ length: 2000 }, () => crypto.randomUUID()) })).status).toBe(200);
+  });
+
+  it("still has the database while the file is being read, on a host that closes it after the response", async () => {
+    const me = await makeUser();
+    const project = await makeProject(me.id);
+    for (let i = 0; i < 250; i += 1) await makeIssue(project.id, { text: `Issue ${i}` });
+    const store = getStore();
+    let open = true;
+    const read = store.issues.listForProject.bind(store.issues);
+    vi.spyOn(store.issues, "listForProject").mockImplementation(async (...args) => {
+      if (!open) throw new Error("the connection is closed");
+      return read(...args);
+    });
+    const cookie = await authCookie(me.id);
+    const kept: Promise<unknown>[] = [];
+    const res = await serveThenCleanUp(
+      { waitUntil: (task) => void kept.push(task), passThroughOnException: () => {} },
+      async (ctx) =>
+        app.fetch(
+          new Request(`http://localhost/api/projects/${project.id}/issues/export.csv`, { headers: { cookie } }),
+          undefined,
+          ctx as ExecutionContext,
+        ),
+      async () => {
+        open = false;
+      },
     );
-    const bulkRows = parseCsv(await bulk.text());
-    expect(bulkRows).toHaveLength(2);
-    expect(bulkRows[1]?.[0]).toBe(low.id);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(parseCsv(await res.text())).toHaveLength(251);
+    await Promise.all(kept);
+    expect(open).toBe(false);
+    vi.restoreAllMocks();
   });
 });

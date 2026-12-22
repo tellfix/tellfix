@@ -25,6 +25,7 @@ export function BulkBar({
   tags,
   onApply,
   onExport,
+  exporting = false,
   onDelete,
   onSelectAll,
   onClear,
@@ -41,6 +42,7 @@ export function BulkBar({
   onApply: (patch: IssueTriagePatch) => void;
   /** Export only the selected reports as CSV. */
   onExport?: () => void;
+  exporting?: boolean;
   /** Permanent bulk deletion for team admins and owners. */
   onDelete?: () => void;
   onSelectAll?: () => void;
@@ -111,10 +113,12 @@ export function BulkBar({
               type="button"
               onClick={onExport}
               disabled={busy || !open}
-              className="flex h-7 items-center gap-1.5 rounded-md px-2 text-xs text-emphasis focus-ring hover:bg-interactive-hover disabled:opacity-50"
+              // not `disabled`, which would drop the focus of whoever pressed it
+              aria-disabled={exporting}
+              className="flex h-7 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-xs text-emphasis focus-ring hover:bg-interactive-hover disabled:opacity-50 aria-disabled:opacity-50"
             >
               <Download aria-hidden className="size-3.5 shrink-0" />
-              Export CSV
+              {exporting ? "Exporting…" : "Export CSV"}
             </button>
           )}
           {onDelete && (

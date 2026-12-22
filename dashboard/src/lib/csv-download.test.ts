@@ -15,6 +15,11 @@ describe("parseFilenameFromDisposition", () => {
       "..badname.csv",
     );
     expect(parseFilenameFromDisposition(null, "fallback.csv")).toBe("fallback.csv");
+    const full = `filename*=UTF-8''${encodeURIComponent("日本語-issues.csv")}`;
+    expect(parseFilenameFromDisposition(`attachment; filename="project-issues.csv"; ${full}`, "f.csv")).toBe(
+      "日本語-issues.csv",
+    );
+    expect(parseFilenameFromDisposition(`attachment; filename="a.csv"; filename*=UTF-8''%E6%`, "f.csv")).toBe("a.csv");
   });
 });
 

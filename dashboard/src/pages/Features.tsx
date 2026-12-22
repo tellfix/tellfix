@@ -301,7 +301,8 @@ function FeaturesBoard({ project }: { project: Project }) {
     }
   }
 
-  async function exportFeatures() {
+  /** The requests themselves, not the features they are grouped into. */
+  async function exportRequests() {
     if (exporting) return;
     setExporting(true);
     setError(null);
@@ -335,8 +336,8 @@ function FeaturesBoard({ project }: { project: Project }) {
                 </a>
               </Button>
             )}
-            <Button size="sm" variant="ghost" disabled={exporting} onClick={() => void exportFeatures()}>
-              <Download /> {exporting ? "Exporting…" : "Export CSV"}
+            <Button size="sm" variant="ghost" aria-disabled={exporting} onClick={() => void exportRequests()}>
+              <Download /> {exporting ? "Exporting…" : "Export requests"}
             </Button>
             <Button
               size="sm"

@@ -1,4 +1,4 @@
-import type { CapturedMetadata, IssueAssignee, IssueCounts, IssuePriority, ProjectTeam } from "@tellfix/shared";
+import type { CapturedMetadata, IssueCounts, ProjectTeam } from "@tellfix/shared";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 
@@ -16,20 +16,21 @@ import {
 } from "../lib/access.ts";
 import { userHasAccess, type TeamBenefits } from "../lib/billing.ts";
 import { deliveriesForIssues, enrichIssues, enrichIssueSummaries } from "../lib/collaboration.ts";
-import { CSV_BOM, CSV_HEADERS, formatCsvRow, issueToCsvRow, sanitizeCsvFilename } from "../lib/csv.ts";
+import { csvDisposition } from "../lib/csv.ts";
 import { sealAiKey } from "../lib/embeddings.ts";
 import { isValidEmail, MAX_TEAM_ALERT_EMAILS } from "../lib/email-validation.ts";
 import { toInstallStatus } from "../lib/install-status.ts";
-import { issueFilter } from "../lib/issue-search.ts";
+import { exportById, exportMatching, streamExport } from "../lib/issue-export.ts";
+import { priorityRank } from "../lib/issue-search.ts";
 import { isValidAllowedOrigin } from "../lib/origins.ts";
 import { generateProjectKey } from "../lib/projectKey.ts";
 import { SENTRY_ORG_SLUG } from "@tellfix/cli/src/sentry.ts";
 import { toIssue, toProject } from "../lib/serialize.ts";
 import { CANDIDATE_LIMIT, OPEN_STATUSES, similarCounts } from "../lib/similarity.ts";
 import { defaultTeamName } from "../lib/teams.ts";
-import { presignGetMany } from "../storage/types.ts";
+import { untilBodyEnds } from "../runtime/background.ts";
 import { PORTAL_SLUG_PATTERN, PortalSlugConflictError } from "../store/portal-slug.ts";
-import type { IssueCursor, IssueRecord, ProjectRecord, ProjectTagRecord } from "../store/types.ts";
+import type { IssueCursor, ProjectRecord } from "../store/types.ts";
 import type { AppEnv } from "../types.ts";
 
 // An origin as browsers send it (exact, leftmost subdomain wildcard, or localhost port wildcard).
@@ -156,12 +157,19 @@ const updateSchema = z
  *  Postgres's bind-parameter caps. */
 const MERGED_COUNT_CHUNK = 200;
 
-const issueQuerySchema = z.object({
+const issueBaseQuerySchema = z.object({
   status: z
     .string()
     .transform((s) => s.split(",").filter(Boolean))
     .pipe(z.array(z.enum(["new", "open", "in_progress", "resolved", "closed"])))
     .optional(),
+  priority: z
+    .string()
+    .transform((s) => s.split(",").filter(Boolean))
+    .pipe(z.array(z.enum(["urgent", "high", "medium", "low", "none"])))
+    .optional(),
+  filter: z.enum(["replay", "video", "errors", "crash", "failed_delivery"]).optional(),
+  sort: z.enum(["newest", "priority"]).optional(),
   kind: z.enum(["bug", "feature"]).optional(),
   /** `forAgent=true`: only the reports sent to a coding agent. */
   forAgent: z
@@ -205,67 +213,24 @@ const issueQuerySchema = z.object({
     .optional(),
 });
 
-const EXPORT_BATCH_SIZE = 100;
-const PRIORITY_ORDER: readonly IssuePriority[] = ["urgent", "high", "medium", "low", "none"];
-const PRIORITY_RANK: Record<IssuePriority, number> = { urgent: 0, high: 1, medium: 2, low: 3, none: 4 };
+const issueCountsQuerySchema = issueBaseQuerySchema.omit({ limit: true, cursor: true, view: true, sort: true });
 
-const exportQuerySchema = issueQuerySchema.omit({ limit: true, cursor: true, view: true }).extend({
-  priority: z
-    .string()
-    .transform((s) => s.split(",").filter(Boolean))
-    .pipe(z.array(z.enum(["urgent", "high", "medium", "low", "none"])))
-    .optional(),
-  filter: z.enum(["all", "replay", "video", "errors", "crash", "failed_delivery"]).optional(),
-  sort: z.enum(["newest", "priority"]).optional(),
-  ids: z
-    .string()
-    .transform((s) => [
-      ...new Set(
-        s
-          .split(",")
-          .map((id) => id.trim())
-          .filter(Boolean),
-      ),
-    ])
-    .pipe(z.array(z.string().min(1)).min(1).max(1000))
-    .optional(),
+const exportQuerySchema = issueBaseQuerySchema.omit({ limit: true, cursor: true, view: true });
+
+/** Most reports one export takes by id. */
+const EXPORT_IDS_MAX = 10_000;
+
+const exportByIdSchema = z.object({ ids: z.array(z.string().min(1).max(200)).min(1).max(EXPORT_IDS_MAX) });
+
+const issueQuerySchema = issueBaseQuerySchema.superRefine((data, ctx) => {
+  if (!data.cursor) return;
+  const sort = data.sort ?? "newest";
+  if (sort === "priority" && data.cursor.priorityRank === undefined) {
+    ctx.addIssue({ code: "custom", path: ["cursor"], message: "cursor does not match sort=priority" });
+  } else if (sort === "newest" && data.cursor.priorityRank !== undefined) {
+    ctx.addIssue({ code: "custom", path: ["cursor"], message: "cursor does not match sort=newest" });
+  }
 });
-
-type ExportQuickFilter = NonNullable<z.infer<typeof exportQuerySchema>["filter"]>;
-
-function matchesQuickFilter(
-  row: IssueRecord,
-  quickFilter: ExportQuickFilter | undefined,
-  deliveriesByIssue: ReadonlyMap<string, { status: string; destinationId: string | null }[]> | undefined,
-): boolean {
-  switch (quickFilter) {
-    case undefined:
-    case "all":
-      return true;
-    case "replay":
-      return Boolean(row.sessionKey);
-    case "video":
-      return Boolean(row.videoKey);
-    case "errors":
-      return (row.metadata.consoleErrors?.length ?? 0) > 0;
-    case "crash":
-      return Boolean(row.crash && row.crashKey);
-    case "failed_delivery": {
-      const deliveries = deliveriesByIssue?.get(row.id) ?? [];
-      return deliveries.some((d) => d.status === "failed" && d.destinationId !== null);
-    }
-  }
-}
-
-function compareExportRows(a: IssueRecord, b: IssueRecord, sort: "newest" | "priority"): number {
-  if (sort === "priority") {
-    const diff = PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority];
-    if (diff !== 0) return diff;
-  }
-  const timeDiff = b.createdAt.getTime() - a.createdAt.getTime();
-  if (timeDiff !== 0) return timeDiff;
-  return b.id.localeCompare(a.id);
-}
 
 function presentProject(row: ProjectRecord, team: ProjectTeam, benefits: TeamBenefits | null) {
   const widgetBranding = benefits?.branding ?? "powered-by";
@@ -352,11 +317,19 @@ export async function createProject(
 }
 
 /** Where the next page starts: after the last issue of this one. */
-function writeCursor({ createdAt, id }: IssueCursor): string {
-  return `${createdAt.getTime().toString(36)}.${id}`;
+function writeCursor({ createdAt, id, priorityRank: rank }: IssueCursor): string {
+  const base = `${createdAt.getTime().toString(36)}.${id}`;
+  return rank !== undefined ? `p${rank}:${base}` : base;
 }
 
 function readCursor(s: string): IssueCursor | null {
+  const priorityMatch = /^p([0-4]):([0-9a-z]+)\.(.+)$/.exec(s);
+  if (priorityMatch) {
+    const [, rankStr, msStr, id] = priorityMatch;
+    if (!rankStr || !msStr || !id) return null;
+    const createdAt = new Date(Number.parseInt(msStr, 36));
+    return Number.isNaN(createdAt.getTime()) ? null : { createdAt, id, priorityRank: Number(rankStr) };
+  }
   const dot = s.indexOf(".");
   const ms = Number.parseInt(s.slice(0, dot), 36);
   const id = s.slice(dot + 1);
@@ -516,7 +489,7 @@ export const projectsRoute = new Hono<AppEnv>()
   .get("/:id/issues/counts", async (c) => {
     const access = await projectAccess(c, c.req.param("id"), "member");
     if (access instanceof Response) return access;
-    const query = issueQuerySchema.omit({ limit: true, cursor: true, view: true }).safeParse(c.req.query());
+    const query = issueCountsQuerySchema.safeParse(c.req.query());
     if (!query.success) return c.json({ error: "Invalid query", issues: query.error.issues }, 400);
     const { unattached, ...rest } = query.data;
     const filter = { ...rest, ...(unattached ? { featureId: null } : {}), since: access.benefits.since };
@@ -524,190 +497,34 @@ export const projectsRoute = new Hono<AppEnv>()
     const total = Object.values(byStatus).reduce((sum, n) => sum + n, 0);
     return c.json({ byStatus, total } satisfies IssueCounts);
   })
+  // Every report the list's filters match, in its order, as a CSV file.
   .get("/:id/issues/export.csv", async (c) => {
     const access = await projectAccess(c, c.req.param("id"), "member");
     if (access instanceof Response) return access;
-    const parsed = exportQuerySchema.safeParse(c.req.query());
-    if (!parsed.success) return c.json({ error: "Invalid query", issues: parsed.error.issues }, 400);
-
-    const { priority, filter: quickFilter, sort = "newest", ids, unattached, ...criteria } = parsed.data;
-    const storeFilter = { ...criteria, ...(unattached ? { featureId: null } : {}), since: access.benefits.since };
-    const deps = c.get("deps");
-    const { store, storage } = deps;
-    const projectId = access.project.id;
-    const filename = sanitizeCsvFilename(access.project.name);
-
-    // Preload team member profiles once so every streamed batch resolves
-    // assignees in O(1) without repeating team reads.
-    const assigneeCache = new Map<string, IssueAssignee>();
-    const lookedUpMissing = new Set<string>();
-    if (store.teams) {
-      const members = await store.teams.members(access.project.teamId);
-      for (const m of members) {
-        assigneeCache.set(m.userId, {
-          id: m.userId,
-          email: m.email,
-          ...(m.name && { name: m.name }),
-          ...(m.image && { image: m.image }),
-        });
-      }
-    }
-
-    const formatBatch = async (rows: readonly IssueRecord[]): Promise<string> => {
-      if (rows.length === 0) return "";
-      const rowIds = rows.map((r) => r.id);
-      const unknownAssignees = [
-        ...new Set(
-          rows
-            .map((r) => r.assigneeId)
-            .filter((id): id is string => id !== null && !assigneeCache.has(id) && !lookedUpMissing.has(id)),
-        ),
-      ];
-      const screenshotKeys = rows.flatMap((r) => {
-        const key = r.screenshotKey ?? r.cropKey;
-        return key ? [key] : [];
-      });
-
-      const [tagsMap, urls] = await Promise.all([
-        store.collaboration ? store.collaboration.tagsForIssues(rowIds) : new Map<string, ProjectTagRecord[]>(),
-        presignGetMany(storage, screenshotKeys),
-        (async () => {
-          if (unknownAssignees.length === 0 || !store.auth) return;
-          const adapter = store.auth.adapter();
-          await Promise.all(
-            unknownAssignees.map(async (id) => {
-              lookedUpMissing.add(id);
-              const user = await adapter.getUser?.(id);
-              if (user) {
-                assigneeCache.set(id, {
-                  id: user.id,
-                  email: user.email,
-                  ...(user.name && { name: user.name }),
-                  ...(user.image && { image: user.image }),
-                });
-              }
-            }),
-          );
-        })(),
-      ]);
-
-      return rows
-        .map((row) => {
-          const key = row.screenshotKey ?? row.cropKey;
-          return issueToCsvRow(row, {
-            assignee: row.assigneeId ? assigneeCache.get(row.assigneeId) : undefined,
-            tags: tagsMap.get(row.id),
-            screenshotUrl: key ? urls.get(key) : undefined,
-          });
-        })
-        .join("");
-    };
-
-    const filterBatchQuick = async (rows: readonly IssueRecord[]): Promise<IssueRecord[]> => {
-      if (!quickFilter || quickFilter === "all" || rows.length === 0) return [...rows];
-      const deliveries =
-        quickFilter === "failed_delivery"
-          ? await deliveriesForIssues(
-              store,
-              rows.map((r) => r.id),
-            )
-          : undefined;
-      return rows.filter((row) => matchesQuickFilter(row, quickFilter, deliveries));
-    };
-
-    const encoder = new TextEncoder();
-    const stream = new ReadableStream<Uint8Array>({
-      async start(controller) {
-        try {
-          controller.enqueue(encoder.encode(`${CSV_BOM}${formatCsvRow(CSV_HEADERS)}`));
-
-          if (ids) {
-            const matchesBase = issueFilter(storeFilter);
-            const prioritySet = priority?.length ? new Set(priority) : null;
-            const collected: IssueRecord[] = [];
-            for (let i = 0; i < ids.length; i += EXPORT_BATCH_SIZE) {
-              const fetched = await store.issues.getMany(ids.slice(i, i + EXPORT_BATCH_SIZE));
-              const inProject = fetched.filter(
-                (r) =>
-                  r.projectId === projectId &&
-                  (storeFilter.since === undefined || r.createdAt.getTime() >= storeFilter.since) &&
-                  matchesBase(r) &&
-                  (!prioritySet || prioritySet.has(r.priority)),
-              );
-              if (inProject.length === 0) continue;
-              let candidate = inProject;
-              if (storeFilter.tagId && store.collaboration) {
-                const tagsMap = await store.collaboration.tagsForIssues(candidate.map((r) => r.id));
-                candidate = candidate.filter((r) => (tagsMap.get(r.id) ?? []).some((t) => t.id === storeFilter.tagId));
-              }
-              if (storeFilter.unresolved && store.collaboration) {
-                const counts = await store.collaboration.unresolvedThreadCounts(candidate.map((r) => r.id));
-                candidate = candidate.filter((r) => (counts.get(r.id) ?? 0) > 0);
-              }
-              collected.push(...(await filterBatchQuick(candidate)));
-            }
-            collected.sort((a, b) => compareExportRows(a, b, sort));
-            for (let i = 0; i < collected.length; i += EXPORT_BATCH_SIZE) {
-              const chunk = await formatBatch(collected.slice(i, i + EXPORT_BATCH_SIZE));
-              if (chunk) controller.enqueue(encoder.encode(chunk));
-            }
-            controller.close();
-            return;
-          }
-
-          const streamCursorScan = async (prioritySet: ReadonlySet<IssuePriority> | null) => {
-            let after: IssueCursor | undefined;
-            for (;;) {
-              const batch = await store.issues.listForProject(projectId, {
-                ...storeFilter,
-                limit: EXPORT_BATCH_SIZE,
-                ...(after && { after }),
-              });
-              if (batch.length === 0) break;
-              const last = batch.at(-1);
-              const priorityMatched = prioritySet ? batch.filter((r) => prioritySet.has(r.priority)) : batch;
-              const matched = await filterBatchQuick(priorityMatched);
-              if (matched.length > 0) {
-                const chunk = await formatBatch(matched);
-                if (chunk) controller.enqueue(encoder.encode(chunk));
-              }
-              if (batch.length < EXPORT_BATCH_SIZE || !last) break;
-              after = { createdAt: last.createdAt, id: last.id };
-            }
-          };
-
-          if (sort === "priority") {
-            const buckets = priority?.length ? PRIORITY_ORDER.filter((p) => priority.includes(p)) : PRIORITY_ORDER;
-            for (const bucket of buckets) {
-              await streamCursorScan(new Set([bucket]));
-            }
-          } else {
-            await streamCursorScan(priority?.length ? new Set(priority) : null);
-          }
-
-          controller.close();
-        } catch (err) {
-          controller.error(err);
-        }
-      },
-    });
-
-    return new Response(stream, {
-      status: 200,
-      headers: {
-        "Content-Type": "text/csv; charset=utf-8",
-        "Content-Disposition": `attachment; filename="${filename}"`,
-        "Cache-Control": "no-store",
-      },
-    });
+    const query = exportQuerySchema.safeParse(c.req.query());
+    if (!query.success) return c.json({ error: "Invalid query", issues: query.error.issues }, 400);
+    const { unattached, ...rest } = query.data;
+    const filter = { ...rest, ...(unattached ? { featureId: null } : {}), since: access.benefits.since };
+    const rows = exportMatching(c.get("deps").store, access.project.id, filter);
+    return csvResponse(c, access.project, rows);
+  })
+  // The reports picked, in the order given: in a body, as a URL holds only a
+  // few hundred ids.
+  .post("/:id/issues/export.csv", async (c) => {
+    const access = await projectAccess(c, c.req.param("id"), "member");
+    if (access instanceof Response) return access;
+    const body = exportByIdSchema.safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return c.json({ error: "Invalid body", issues: body.error.issues }, 400);
+    const rows = exportById(c.get("deps").store, access.project.id, body.data.ids, access.benefits.since);
+    return csvResponse(c, access.project, rows);
   })
   .get("/:id/issues", async (c) => {
     const access = await projectAccess(c, c.req.param("id"), "member");
     if (access instanceof Response) return access;
     const query = issueQuerySchema.safeParse(c.req.query());
     if (!query.success) return c.json({ error: "Invalid query", issues: query.error.issues }, 400);
-    const { limit, cursor, view, unattached, ...rest } = query.data;
-    const filter = { ...rest, ...(unattached ? { featureId: null } : {}), since: access.benefits.since };
+    const { limit, cursor, view, sort, unattached, ...criteria } = query.data;
+    const filter = { ...criteria, ...(unattached ? { featureId: null } : {}), since: access.benefits.since };
     const { store } = c.get("deps");
     // The store filters and stops at the limit, so a page of a long history
     // never reads the rest of it; counting is a second, narrower read. One
@@ -717,6 +534,7 @@ export const projectsRoute = new Hono<AppEnv>()
     const projectId = access.project.id;
     const pageOpts = {
       ...filter,
+      ...(sort && { sort }),
       ...(limit !== undefined && { limit: limit + 1 }),
       ...(cursor && { after: cursor }),
     };
@@ -745,7 +563,16 @@ export const projectsRoute = new Hono<AppEnv>()
     const fullRows = fullRead ? (more ? fullRead.slice(0, limit) : fullRead) : null;
     const rows = summaryRows ?? fullRows ?? [];
     const last = rows.at(-1);
-    if (more && last) c.header("X-Next-Cursor", writeCursor(last));
+    if (more && last) {
+      c.header(
+        "X-Next-Cursor",
+        writeCursor(
+          sort === "priority"
+            ? { createdAt: last.createdAt, id: last.id, priorityRank: priorityRank(last.priority) }
+            : last,
+        ),
+      );
+    }
     if (!cursor) {
       // The count is a read of its own, so a report written in between could
       // put it below the page; never claim fewer than were returned.
@@ -809,4 +636,13 @@ export const projectsRoute = new Hono<AppEnv>()
 
 function teamOf({ team, role }: TeamAccess): ProjectTeam {
   return { id: team.id, name: team.name, role };
+}
+
+async function csvResponse(c: Context<AppEnv>, project: ProjectRecord, rows: ReturnType<typeof exportMatching>) {
+  const headers = {
+    "Content-Type": "text/csv; charset=utf-8",
+    "Content-Disposition": csvDisposition(project.name),
+    "Cache-Control": "no-store",
+  };
+  return untilBodyEnds(c, new Response(await streamExport(c, project, rows), { headers }));
 }
