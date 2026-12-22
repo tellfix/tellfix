@@ -262,7 +262,7 @@ export function App({
   }, [draft, dispatch]);
 
   const editMarkup = useCallback(() => {
-    if (dispatch({ type: "mark" })) setConfirmingDiscard(false);
+    if (dispatch({ type: "mark", reEdit: true })) setConfirmingDiscard(false);
   }, [dispatch]);
 
   const cancelEditMarkup = useCallback(() => {
@@ -596,14 +596,14 @@ export function App({
       step.name === "done" ||
       step.name === "error" ||
       step.name === "marking");
-  const onModalDismiss =
-    step.name === "marking" && kind === "feature"
+  const reEditingMarkup = step.name === "marking" && Boolean(step.fromComposing || step.reEdit);
+  const onModalDismiss = reEditingMarkup
+    ? cancelEditMarkup
+    : step.name === "marking" && kind === "feature"
       ? dropScreenshot
-      : step.name === "marking" && step.fromComposing
-        ? cancelEditMarkup
-        : step.name === "error" && step.retry
-          ? retry
-          : requestDismiss;
+      : step.name === "error" && step.retry
+        ? retry
+        : requestDismiss;
 
   const dialogLabel = dialogLabelFor(step.name, kind);
 
@@ -659,12 +659,12 @@ export function App({
           screenshotUrl={report.baseScreenshotUrl ?? report.screenshotUrl ?? undefined}
           capturePending={report.screenshotPending}
           captureFailed={report.screenshotFailed}
-          initialMarks={step.fromComposing ? marks : undefined}
-          initialCrop={step.fromComposing ? crop : undefined}
+          initialMarks={reEditingMarkup ? marks : undefined}
+          initialCrop={reEditingMarkup ? crop : undefined}
           pageWidth={report.pageWidth}
           onRetryCapture={retryCapture}
           onDone={onMarksDone}
-          onCancel={kind === "feature" ? dropScreenshot : step.fromComposing ? cancelEditMarkup : reset}
+          onCancel={reEditingMarkup ? cancelEditMarkup : kind === "feature" ? dropScreenshot : reset}
         />
       )}
       {step.name === "recording" && (
@@ -746,6 +746,7 @@ export function App({
                 captureFailed={report.screenshotFailed}
                 position={corner}
                 onScreenshot={startMarkup}
+                onEditMarkup={editMarkup}
                 onRemoveScreenshot={dropScreenshot}
                 onCancel={requestDismiss}
                 onSubmit={(text, audio, importance, email, name) =>
