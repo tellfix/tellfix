@@ -1,0 +1,52 @@
+# The regular build produces safari.zip on every platform. Only Xcode can
+# check the manifest and build the two containing apps.
+name: Safari
+on:
+  pull_request:
+    paths:
+      - extension/**
+      - widget/**
+      - packages/core/**
+      - packages/react/**
+      - packages/shared/**
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - tsconfig.base.json
+      - .github/actions/setup/**
+      - .github/workflows/safari.yml
+  push:
+    branches: [main]
+    paths:
+      - extension/**
+      - widget/**
+      - packages/core/**
+      - packages/react/**
+      - packages/shared/**
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - tsconfig.base.json
+      - .github/actions/setup/**
+      - .github/workflows/safari.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: safari-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  safari:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          filter: blob:none
+      - uses: ./.github/actions/setup
+      - run: pnpm -F @tellfix/extension test
+      - name: Check Safari compatibility and build unsigned macOS and iOS apps
+        run: pnpm -F @tellfix/extension build:safari

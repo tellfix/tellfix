@@ -25,6 +25,9 @@ export interface WidgetConfig {
   /** Which console messages bug reports keep: errors and warnings, or every
    *  level with `data-console="all"`. */
   console: "warn" | "all";
+  /** Keep what the user clicked, typed in and went to for bug reports, never
+   *  what they typed. `data-actions="off"` turns it off. */
+  actions: boolean;
   /** `data-opt-in="on"`: our launcher stays hidden until the user opts in,
    *  through `window.Tellfix.enable()` or a `?tellfix=on` link. */
   optIn: boolean;
@@ -118,6 +121,7 @@ export function readConfig(script: HTMLScriptElement | null): WidgetConfig | nul
     console: get("console") === "all" ? "all" : "warn",
     // only as attributes for now: not in SETTINGS, so no GTM fields
     commentsForAgent: script.dataset.commentsForAgent !== "off",
+    actions: script.dataset.actions !== "off",
     sentry: script.dataset.sentry !== "off",
     optIn: script.dataset.optIn === "on",
     optInLink: script.dataset.optInLink !== "off",

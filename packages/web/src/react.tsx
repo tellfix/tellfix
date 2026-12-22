@@ -22,8 +22,8 @@ export type TellfixProps = Destination &
   Omit<TellfixOptions, "transport" | "consoleErrors" | "trail" | "slowInteractions"> & {
     /** Collect console errors for bug reports. Default true. */
     consoleErrors?: boolean;
-    /** Keep the page's recent console messages and requests, timed, for bug
-     *  reports. Default true. */
+    /** Keep the page's recent console messages, requests and user actions
+     *  (never what was typed), timed, for bug reports. Default true. */
     trail?: boolean | TrailOptions;
     /** Keep the last 10 clicks and key presses the page took 200 ms or more
      *  to answer, for bug reports. Default true. */
