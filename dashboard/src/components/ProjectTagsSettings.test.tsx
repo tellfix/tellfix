@@ -54,4 +54,17 @@ describe("ProjectTagsSettings", () => {
     expect(host.querySelector('[aria-label="Rename tag Checkout"]')).toBeNull();
     expect(host.querySelector('[aria-label="Delete tag Checkout"]')).toBeNull();
   });
+
+  it("exposes an accessible name on the cancel editing tag button and hides its icon", async () => {
+    const host = await render(true);
+    const renameBtn = host.querySelector<HTMLButtonElement>('[aria-label="Rename tag Checkout"]')!;
+    act(() => renameBtn.click());
+
+    const cancelBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Cancel editing tag"]');
+    expect(cancelBtn).not.toBeNull();
+    expect(cancelBtn?.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
+
+    act(() => cancelBtn?.click());
+    expect(host.querySelector('button[aria-label="Cancel editing tag"]')).toBeNull();
+  });
 });
