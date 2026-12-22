@@ -11,7 +11,8 @@ final class TellfixMaskView: ExpoView {
 
 private struct Command: Decodable {
   var projectKey, endpoint, trigger, version, screen, kind, message, level, url: String?
-  var optIn, voiceNotes, filter: Bool?
+  var optIn, voiceNotes, filter, trail, crashContext, crashPrompt: Bool?
+  var replaySeconds: Int?
   var identity: Identity?
   var fields: [ReportField]?
   var id, result: String?
@@ -58,6 +59,10 @@ public final class TellfixModule: Module {
       var options = Tellfix.Options(
         optIn: command.optIn ?? false, voiceNotes: command.voiceNotes ?? true,
         sdk: .init(name: "tellfix-react-native", version: "0.1.0"))
+      options.trail = command.trail ?? false
+      options.crashContext = command.crashContext ?? false
+      options.crashPrompt = command.crashPrompt ?? false
+      if let seconds = command.replaySeconds, seconds > 0 { options.replay = .rolling(seconds: seconds) }
       if let endpoint { options.endpoint = endpoint }
       if command.trigger == "button" { options.trigger = .button }
       if command.trigger == "manual" { options.trigger = .manual }
@@ -100,6 +105,7 @@ public final class TellfixModule: Module {
       }
       sendEvent("beforeSend", [
         "id": id, "json": String(decoding: data, as: UTF8.self), "hasAudio": report.audio != nil,
+        "hasEvents": report.events != nil, "hasCrash": report.crash != nil, "hasVideo": report.video != nil,
       ])
       DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
         if self?.waiting.removeValue(forKey: id) != nil {

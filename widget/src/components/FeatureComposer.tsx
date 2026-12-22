@@ -3,7 +3,7 @@ import { flushSync } from "react-dom";
 import type { Importance } from "@tellfix/core";
 import type { EmailCaptureMode } from "@tellfix/shared";
 import { CompactActionButton } from "./Buttons.tsx";
-import { Camera, ImageOff, Send } from "./icons.tsx";
+import { Camera, ImageOff, Pencil, Send } from "./icons.tsx";
 import { DiscardStrip } from "./DiscardStrip.tsx";
 import { EmailField, NameField } from "./EmailField.tsx";
 import { useReporterContact } from "../lib/reporter-contact.ts";
@@ -31,6 +31,8 @@ export interface FeatureComposerProps {
   /** Take a screenshot to mark up. The built-in flow keeps this form mounted,
    *  hidden, until the markup is done, so what was typed survives. */
   onScreenshot: () => void;
+  /** Return to the markup overlay to adjust screenshot annotations. */
+  onEditMarkup?: () => void;
   /** Drop the attached screenshot and stay on the form. */
   onRemoveScreenshot: () => void;
   /** Throw the request away and close. */
@@ -82,6 +84,7 @@ export function FeatureComposer({
   captureFailed,
   position,
   onScreenshot,
+  onEditMarkup,
   onRemoveScreenshot,
   onCancel,
   onSubmit,
@@ -251,23 +254,32 @@ export function FeatureComposer({
           through.
         </p>
       ) : hasShot ? (
-        <div className="mt-3 flex items-center gap-3">
+        <div className="mt-3 flex items-center gap-2.5">
           {screenshotUrl ? (
             <img
               src={screenshotUrl}
               alt="Attached screenshot"
-              className="h-12 w-20 rounded-md bg-background object-cover object-top"
+              className="h-12 w-20 shrink-0 rounded-md bg-background object-cover object-top"
             />
           ) : (
             // Still baking: a static ellipsis, not a spinner.
-            <span className="flex h-12 w-20 items-center justify-center rounded-md bg-background text-xs text-muted">
+            <span className="flex h-12 w-20 shrink-0 items-center justify-center rounded-md bg-background text-xs text-muted">
               …
             </span>
           )}
-          <span className="flex-1 text-xs text-default">Screenshot attached</span>
-          <CompactActionButton onClick={onRemoveScreenshot} className="text-muted hover:text-emphasis">
-            Remove
-          </CompactActionButton>
+          <div className="flex min-w-0 flex-1 flex-col items-start gap-1">
+            <span className="text-xs text-default">Screenshot attached</span>
+            <div className="flex items-center gap-3">
+              {onEditMarkup && screenshotUrl && (
+                <CompactActionButton onClick={onEditMarkup} className="text-default hover:text-emphasis">
+                  <Pencil className="h-3 w-3" /> Edit markup
+                </CompactActionButton>
+              )}
+              <CompactActionButton onClick={onRemoveScreenshot} className="text-muted hover:text-emphasis">
+                Remove
+              </CompactActionButton>
+            </div>
+          </div>
         </div>
       ) : (
         <CompactActionButton onClick={onScreenshot} className="mt-3 text-default hover:text-emphasis">

@@ -190,26 +190,30 @@ export function App({
   // Closing the store notifies the listener below, which resets: the guard
   // keeps a reset from running itself a second time on the way.
   const resetting = useRef(false);
+  /** Drop this report and be ready for the next one. */
+  const clear = useCallback(() => {
+    setConfirmingDiscard(false);
+    draft.cancel();
+    pointed.current = null;
+    setMarks([]);
+    setCrop(null);
+    setRecordingPaused(false);
+    setCommentPicked(false);
+    formDirty.current = false;
+    marked.current = false;
+    park(false);
+    dispatch({ type: "reset" });
+  }, [draft, dispatch, park]);
   const reset = useCallback(() => {
     if (resetting.current) return;
     resetting.current = true;
     try {
-      setConfirmingDiscard(false);
-      draft.cancel();
-      pointed.current = null;
-      setMarks([]);
-      setCrop(null);
-      setRecordingPaused(false);
-      setCommentPicked(false);
-      formDirty.current = false;
-      marked.current = false;
-      park(false);
-      dispatch({ type: "reset" });
+      clear();
       ui.close();
     } finally {
       resetting.current = false;
     }
-  }, [draft, dispatch, park, ui]);
+  }, [clear, ui]);
 
   /** Whether the report holds work of the user's that a close would lose:
    *  words or a voice note in the form, marks, a recording, a screenshot
@@ -242,6 +246,8 @@ export function App({
   // the page usable after a pick, as it always has.
   const modal =
     open && step.name !== "recording" && (step.name !== "commenting" || (commentPicked && !components.CommentOverlay));
+  // "Sent" waits to be closed, so it leaves the page usable meanwhile.
+  const trap = modal && step.name !== "done";
 
   const startMarkup = useCallback(() => {
     if (dispatch({ type: "mark" })) {
@@ -262,7 +268,7 @@ export function App({
   }, [draft, dispatch]);
 
   const editMarkup = useCallback(() => {
-    if (dispatch({ type: "mark" })) setConfirmingDiscard(false);
+    if (dispatch({ type: "mark", reEdit: true })) setConfirmingDiscard(false);
   }, [dispatch]);
 
   const cancelEditMarkup = useCallback(() => {
@@ -397,9 +403,10 @@ export function App({
         ui.open();
         return;
       }
-      if (!canStart(flowRef.current)) return;
+      const { name } = flowRef.current.step;
+      if (!canStart(flowRef.current) && name !== "done") return;
       if (action === "open") {
-        if (flowRef.current.step.name !== "idle") return;
+        if (name === "choosing") return;
         e.preventDefault();
         ui.open();
       } else {
@@ -442,6 +449,8 @@ export function App({
         return park(false);
       }
       const mode = ui.takeStart();
+      // The last report is sent, and only its thanks are still up.
+      if (flowRef.current.step.name === "done") clear();
       if (!mode) return void dispatch({ type: "open" });
       if (!canStart(flowRef.current)) return;
       if (mode === "screenshot") startMarkup();
@@ -456,13 +465,13 @@ export function App({
     // would: deferred, and skipped if this effect was torn down meanwhile.
     let live = true;
     queueMicrotask(() => {
-      if (live && ui.isOpen()) sync();
+      if (live && ui.isOpen() && flowRef.current.step.name !== "done") sync();
     });
     return () => {
       live = false;
       unsubscribe();
     };
-  }, [ui, reset, holdsWork, park, dispatch, startMarkup, startRecord, startFeature, startComment]);
+  }, [ui, clear, reset, holdsWork, park, dispatch, startMarkup, startRecord, startFeature, startComment]);
 
   // Only anonymous visitors share the project's saved guest contact. An
   // ID-only account or named reviewer may still enter a fresh email.
@@ -581,6 +590,7 @@ export function App({
     hostEl,
     open,
     modal,
+    trap,
     // Put away reads as closed: focus goes back where it came from.
     stepName: parked ? "idle" : step.name,
     formHidden,
@@ -596,14 +606,14 @@ export function App({
       step.name === "done" ||
       step.name === "error" ||
       step.name === "marking");
-  const onModalDismiss =
-    step.name === "marking" && kind === "feature"
+  const reEditingMarkup = step.name === "marking" && Boolean(step.fromComposing || step.reEdit);
+  const onModalDismiss = reEditingMarkup
+    ? cancelEditMarkup
+    : step.name === "marking" && kind === "feature"
       ? dropScreenshot
-      : step.name === "marking" && step.fromComposing
-        ? cancelEditMarkup
-        : step.name === "error" && step.retry
-          ? retry
-          : requestDismiss;
+      : step.name === "error" && step.retry
+        ? retry
+        : requestDismiss;
 
   const dialogLabel = dialogLabelFor(step.name, kind);
 
@@ -613,19 +623,22 @@ export function App({
       <DialogMark
         hostEl={hostEl}
         active={modal}
+        modal={trap}
         label={dialogLabel}
         onBeforeCommit={onBeforeCommit}
         commitKey={`${open}:${modal}:${step.name}:${formHidden}:${confirmingDiscard}`}
       />
       <ModalDismissLayer active={modalDismissible} onDismiss={onModalDismiss} />
-      {/* Under every panel, and gone while the page is a frozen screenshot.
-          Keyed by step, so a card left open closes when a panel opens and
-          never takes that panel's Escape. */}
-      {step.name !== "marking" && pinned.length > 0 && (
-        <CommentPins key={step.name} pins={pinned} onRemove={pins.remove} />
-      )}
       {trigger === "floating" && (step.name === "idle" || parked) && (
         <Launcher position={corner} onClick={ui.open} onMove={movable ? moveLauncher : undefined} />
+      )}
+      {/* Under every panel, and gone while the page is a frozen screenshot.
+          After the launcher, so an open card lies over it: the launcher would
+          cover the card's Remove button otherwise. Keyed by step, so a card
+          left open closes when a panel opens and never takes that panel's
+          Escape. */}
+      {step.name !== "marking" && pinned.length > 0 && (
+        <CommentPins key={step.name} pins={pinned} onRemove={pins.remove} />
       )}
       {fixed && step.name === "idle" && (
         <FixedNotice
@@ -658,12 +671,12 @@ export function App({
           screenshotUrl={report.baseScreenshotUrl ?? report.screenshotUrl ?? undefined}
           capturePending={report.screenshotPending}
           captureFailed={report.screenshotFailed}
-          initialMarks={step.fromComposing ? marks : undefined}
-          initialCrop={step.fromComposing ? crop : undefined}
+          initialMarks={reEditingMarkup ? marks : undefined}
+          initialCrop={reEditingMarkup ? crop : undefined}
           pageWidth={report.pageWidth}
           onRetryCapture={retryCapture}
           onDone={onMarksDone}
-          onCancel={kind === "feature" ? dropScreenshot : step.fromComposing ? cancelEditMarkup : reset}
+          onCancel={reEditingMarkup ? cancelEditMarkup : kind === "feature" ? dropScreenshot : reset}
         />
       )}
       {step.name === "recording" && (
@@ -745,6 +758,7 @@ export function App({
                 captureFailed={report.screenshotFailed}
                 position={corner}
                 onScreenshot={startMarkup}
+                onEditMarkup={editMarkup}
                 onRemoveScreenshot={dropScreenshot}
                 onCancel={requestDismiss}
                 onSubmit={(text, audio, importance, email, name) =>
@@ -895,12 +909,14 @@ function dialogLabelFor(step: StepName, kind: Flow["kind"]): string {
 function DialogMark({
   hostEl,
   active,
+  modal,
   label,
   onBeforeCommit,
   commitKey,
 }: {
   hostEl: HTMLElement;
   active: boolean;
+  modal: boolean;
   label: string;
   onBeforeCommit: () => void;
   commitKey: string;
@@ -912,13 +928,13 @@ function DialogMark({
   useLayoutEffect(() => {
     if (!active) return;
     hostEl.setAttribute("role", "dialog");
-    hostEl.setAttribute("aria-modal", "true");
+    if (modal) hostEl.setAttribute("aria-modal", "true");
     hostEl.setAttribute("aria-label", label);
     return () => {
       hostEl.removeAttribute("role");
       hostEl.removeAttribute("aria-modal");
       hostEl.removeAttribute("aria-label");
     };
-  }, [hostEl, active, label]);
+  }, [hostEl, active, modal, label]);
   return null;
 }

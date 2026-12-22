@@ -25,6 +25,17 @@ export interface ProjectOutletContext {
   setTeamName: (teamId: string, name: string) => void;
 }
 
+/** The project with an import's new reports in its counts, which the sidebar shows. */
+export function withImported(project: Project, added: { created: number; features: number }): Project {
+  return {
+    ...project,
+    ...(project.issueCount !== undefined && { issueCount: project.issueCount + added.created }),
+    ...(project.featureRequestCount !== undefined && {
+      featureRequestCount: project.featureRequestCount + added.features,
+    }),
+  };
+}
+
 export function useProject(): ProjectOutletContext {
   return useOutletContext<ProjectOutletContext>();
 }
