@@ -197,6 +197,13 @@ export const fromPostgres = { destination: toDestination };
  *  without a scheduled job. */
 const PRUNE_RATE_LIMITS_EVERY = 100;
 
+/** Locks the issues a tag write is about to read and rewrite: two people
+ *  replacing the tags on the same issues would otherwise leave both sets. In
+ *  id order, as `triage.apply` does, so two bulk edits can't deadlock. */
+async function lockIssues(tx: Tx, ids: string[]): Promise<void> {
+  await tx.select({ id: issues.id }).from(issues).where(inArray(issues.id, ids)).orderBy(asc(issues.id)).for("update");
+}
+
 export function createPostgresStore(db: DB): FullStore {
   /** A project's requests and votes for each feature, each counted by itself:
    *  joining both to the features at once would read requests times votes. */
@@ -1091,6 +1098,7 @@ export function createPostgresStore(db: DB): FullStore {
       async setIssueTags(issueId, tagIds, actorId) {
         return db.transaction(async (tx) => {
           const unique = [...new Set(tagIds)];
+          await lockIssues(tx, [issueId]);
           const beforeRows = await tx
             .select({ tag: projectTags })
             .from(issueTags)
@@ -1128,6 +1136,7 @@ export function createPostgresStore(db: DB): FullStore {
         if (uniqueIssues.length === 0) return;
         const uniqueTags = [...new Set(tagIds)];
         await db.transaction(async (tx) => {
+          await lockIssues(tx, uniqueIssues);
           const existing = await tx
             .select({ issueId: issueTags.issueId, tag: projectTags })
             .from(issueTags)
@@ -1194,6 +1203,7 @@ export function createPostgresStore(db: DB): FullStore {
         const toRemove = new Set(removeTagIds);
         if (uniqueIssues.length === 0 || (toAdd.length === 0 && toRemove.size === 0)) return;
         await db.transaction(async (tx) => {
+          await lockIssues(tx, uniqueIssues);
           const existing = await tx
             .select({ issueId: issueTags.issueId, tag: projectTags })
             .from(issueTags)

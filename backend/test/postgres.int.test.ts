@@ -37,7 +37,7 @@ describe.skipIf(TEST_STORE !== "postgres")("Postgres store", () => {
     expect(seen).toEqual(ids);
   });
 
-  it("executes constant SQL queries (<= 5) for bulk tag replacement and removal across 100 issues and 50 tags", async () => {
+  it("runs a constant number of queries for bulk tag replacement and removal across 100 issues and 50 tags", async () => {
     const user = await makeUser("bulk-tags@pg.test");
     const project = await makeProject(user.id);
     const issueIds: string[] = [];
@@ -71,17 +71,17 @@ describe.skipIf(TEST_STORE !== "postgres")("Postgres store", () => {
       // 1. Bulk tagIds replacement across 100 issues x 50 tags
       queries = [];
       await store.collaboration.bulkSetIssueTags(issueIds, tagIds, user.id);
-      expect(queries.length).toBeLessThanOrEqual(5);
+      expect(queries.length).toBeLessThanOrEqual(6);
 
-      // 2. Repeating the exact same tagIds skips writes (only reads)
+      // 2. Repeating the exact same tagIds skips writes (the lock and the reads)
       queries = [];
       await store.collaboration.bulkSetIssueTags(issueIds, tagIds, user.id);
-      expect(queries.length).toBeLessThanOrEqual(2);
+      expect(queries.length).toBeLessThanOrEqual(3);
 
       // 3. Bulk removal of 50 tags across 100 issues (was 5,002 statements)
       queries = [];
       await store.collaboration.bulkUpdateIssueTags(issueIds, { removeTagIds: tagIds }, user.id);
-      expect(queries.length).toBeLessThanOrEqual(5);
+      expect(queries.length).toBeLessThanOrEqual(6);
 
       // Verify all tags were removed
       const afterRemove = await store.collaboration.tagsForIssues(issueIds);
@@ -97,15 +97,50 @@ describe.skipIf(TEST_STORE !== "postgres")("Postgres store", () => {
         { addTagIds: secondHalf, removeTagIds: firstHalf },
         user.id,
       );
-      expect(queries.length).toBeLessThanOrEqual(5);
+      expect(queries.length).toBeLessThanOrEqual(6);
 
       // 5. Bulk clear with [] across 100 issues
       queries = [];
       await store.collaboration.bulkSetIssueTags(issueIds, [], user.id);
-      expect(queries.length).toBeLessThanOrEqual(5);
+      expect(queries.length).toBeLessThanOrEqual(6);
       expect((await store.collaboration.tagsForIssues(issueIds)).size).toBe(0);
     } finally {
       await client.end();
     }
   });
+
+  it("keeps bulk tag edits of the same issues apart, whatever order their ids come in", async () => {
+    const { collaboration } = getStore();
+    const user = await makeUser("tag-race@pg.test");
+    const project = await makeProject(user.id);
+    const ids: string[] = [];
+    for (let i = 0; i < 60; i++) ids.push((await makeIssue(project.id)).id);
+    const reversed = [...ids].reverse();
+    const tags: string[] = [];
+    for (const name of ["a", "b", "c", "d", "e", "f"]) {
+      tags.push((await collaboration.createTag({ projectId: project.id, name, slug: name, description: null })).id);
+    }
+    const [first, second] = [tags.slice(0, 3), tags.slice(3)];
+    const tagSets = async () => {
+      const byIssue = await collaboration.tagsForIssues(ids);
+      return new Set(ids.map((id) => (byIssue.get(id) ?? []).map((t) => t.name).join("")));
+    };
+
+    for (let round = 0; round < 8; round++) {
+      await collaboration.bulkSetIssueTags(ids, [], user.id);
+      await Promise.all([
+        collaboration.bulkSetIssueTags(ids, first, user.id),
+        collaboration.bulkSetIssueTags(reversed, second, user.id),
+      ]);
+      // One of the two replacements won, on every issue alike.
+      expect(["abc", "def"]).toContain([...(await tagSets())].join("|"));
+
+      await collaboration.bulkSetIssueTags(ids, [], user.id);
+      await Promise.all([
+        collaboration.bulkUpdateIssueTags(ids, { addTagIds: tags }, user.id),
+        collaboration.bulkUpdateIssueTags(reversed, { addTagIds: tags }, user.id),
+      ]);
+      expect([...(await tagSets())]).toEqual(["abcdef"]);
+    }
+  }, 20_000);
 });
