@@ -5,7 +5,7 @@ export interface EmailFieldProps {
   mode: "optional" | "required";
   value: string;
   onChange: (value: string) => void;
-  /** Reveal validation errors immediately after a parent submit attempt. */
+  /** Reveal validation state after a submit attempt, even before blur. */
   showError?: boolean;
   /** Optional id for the inline error message so a parent submit button can reference it. */
   errorId?: string;
