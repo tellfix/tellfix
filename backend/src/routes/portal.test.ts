@@ -34,7 +34,7 @@ const authOptions = {
 };
 
 describe("public voting portal routes", () => {
-  async function seed() {
+  async function seed(over: Partial<Parameters<Store["projects"]["create"]>[0]> = {}) {
     const base = createMemoryStore();
     if (!base.features) throw new Error("Expected memory store to include features");
     const store: Store & { features: NonNullable<Store["features"]> } = {
@@ -50,6 +50,8 @@ describe("public voting portal routes", () => {
       portalEnabled: true,
       portalSlug: "acme-app",
       portalShowDeclined: false,
+      sendResolutionEmail: true,
+      ...over,
     });
     const publicFeature = await store.features.create({
       projectId: project.id,
@@ -108,7 +110,18 @@ describe("public voting portal routes", () => {
     await store.features.attach(issueId, publicFeature.id);
 
     const app = createApp({ store, storage, auth: authOptions, options: baseOptions });
-    return { store, app, project, publicFeature, privateFeature, declinedFeature };
+    /** A vote on the public feature, from `ip`. */
+    const vote = (body: Record<string, unknown> | string, ip = "203.0.113.10") =>
+      app.request(`/api/portal/acme-app/features/${publicFeature.id}/vote`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-forwarded-for": ip },
+        body: typeof body === "string" ? body : JSON.stringify(body),
+      });
+    const read = (ip = "203.0.113.10", voterId?: string) =>
+      app.request("/api/portal/acme-app/features", {
+        headers: { "x-forwarded-for": ip, ...(voterId && { "x-portal-voter": voterId }) },
+      });
+    return { store, app, project, publicFeature, privateFeature, declinedFeature, vote, read };
   }
 
   it("returns 404 when slug is unknown or portalEnabled is false", async () => {
@@ -199,86 +212,135 @@ describe("public voting portal routes", () => {
     expect(offRes.status).toBe(404);
   });
 
-  it("supports one-click upvote toggle and deduplicates by fingerprint and normalized email", async () => {
-    const { app, publicFeature } = await seed();
+  it("toggles one vote per voter", async () => {
+    const { publicFeature, vote, read } = await seed();
+    const answer = async (res: Response | Promise<Response>) => (await (await res).json()) as PublicVoteResult;
 
-    // Upvote with voterId + email
-    const first = (await (
-      await app.request(`/api/portal/acme-app/features/${publicFeature.id}/vote`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ voterId: "device-1", email: "Voter@Example.com", action: "vote" }),
-      })
-    ).json()) as PublicVoteResult;
-    expect(first).toEqual({
+    expect(await answer(vote({ voterId: "device-1" }))).toEqual({
       featureId: publicFeature.id,
       voted: true,
       requestCount: 1,
       voteCount: 1,
       demandCount: 2,
     });
-
-    // GET reflects voted: true for this voterId
-    const listed = (await (
-      await app.request("/api/portal/acme-app/features", {
-        headers: { "x-portal-voter": "device-1" },
-      })
-    ).json()) as PublicPortal;
-    expect(listed.features[0]?.voted).toBe(true);
-    expect(listed.features[0]?.voteCount).toBe(1);
-    expect(listed.features[0]?.demandCount).toBe(2);
-
-    // Different device with same normalized email cannot double-vote
-    const dupEmail = (await (
-      await app.request(`/api/portal/acme-app/features/${publicFeature.id}/vote`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ voterId: "device-2", email: "voter@example.com", action: "vote" }),
-      })
-    ).json()) as PublicVoteResult;
-    expect(dupEmail).toEqual({
-      featureId: publicFeature.id,
-      voted: true,
-      requestCount: 1,
-      voteCount: 1,
-      demandCount: 2,
-    });
-
-    // Toggle off removes vote
-    const unvoted = (await (
-      await app.request(`/api/portal/acme-app/features/${publicFeature.id}/vote`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ voterId: "device-1", action: "toggle" }),
-      })
-    ).json()) as PublicVoteResult;
-    expect(unvoted).toEqual({
-      featureId: publicFeature.id,
-      voted: false,
-      requestCount: 1,
-      voteCount: 0,
-      demandCount: 1,
-    });
+    const listed = async (voterId: string) =>
+      ((await (await read(undefined, voterId)).json()) as PublicPortal).features[0];
+    expect(await listed("device-1")).toMatchObject({ voted: true, voteCount: 1, demandCount: 2 });
+    expect(await listed("device-2")).toMatchObject({ voted: false, voteCount: 1 });
+    expect(await answer(vote({ voterId: "device-1" }))).toMatchObject({ voted: false, voteCount: 0, demandCount: 1 });
   });
 
-  it("rate limits votes per IP and per project", async () => {
-    const { app, publicFeature } = await seed();
+  it("answers the same whether or not an email is already on a vote", async () => {
+    const { store, publicFeature, vote } = await seed();
+    await vote({ voterId: "device-1", email: "boss@example.com", action: "vote" });
+    const known = (await (await vote({ voterId: "device-2", email: "Boss@Example.com" })).json()) as PublicVoteResult;
+    await vote({ voterId: "device-2", action: "unvote" });
+    const fresh = (await (await vote({ voterId: "device-3", email: "new@example.com" })).json()) as PublicVoteResult;
+    expect(known).toEqual(fresh);
+    expect(known).toMatchObject({ voted: true, voteCount: 2 });
+    expect((await store.features.listEmailVotes(publicFeature.id)).map((v) => v.voterEmail)).toEqual([
+      "boss@example.com",
+      "new@example.com",
+    ]);
+  });
 
-    for (let i = 0; i < PORTAL_RATE_LIMIT.voteIp.max; i++) {
-      const res = await app.request(`/api/portal/acme-app/features/${publicFeature.id}/vote`, {
-        method: "POST",
-        headers: { "content-type": "application/json", "x-forwarded-for": "203.0.113.10" },
-        body: JSON.stringify({ voterId: `voter-${String(i).padStart(4, "0")}`, action: "vote" }),
-      });
-      expect(res.status).toBe(200);
+  it("needs a voter id, and a small body", async () => {
+    const { vote } = await seed();
+    expect((await vote({ email: "a@example.com" })).status).toBe(400);
+    expect((await vote({ voterId: "short" })).status).toBe(400);
+    expect((await vote({ voterId: "device-1", email: "not an email" })).status).toBe(400);
+    expect((await vote({ voterId: "device-1", junk: "x".repeat(4096) })).status).toBe(413);
+  });
+
+  it("says whether voters are emailed, and keeps no address when they aren't", async () => {
+    const on = await seed();
+    expect(((await (await on.read()).json()) as PublicPortal).notifies).toBe(true);
+
+    const off = await seed({ sendResolutionEmail: false });
+    expect(((await (await off.read()).json()) as PublicPortal).notifies).toBe(false);
+    expect((await off.vote({ voterId: "device-1", email: "a@example.com" })).status).toBe(200);
+    expect(await off.store.features.countVotes(off.publicFeature.id)).toBe(1);
+    expect(await off.store.features.listEmailVotes(off.publicFeature.id)).toEqual([]);
+  });
+
+  it("is never cached or indexed, whatever it answers", async () => {
+    const { app, vote, read } = await seed();
+    const answers = [
+      await read(),
+      await vote({ voterId: "device-1" }),
+      await vote({}),
+      await vote("x".repeat(5000)),
+      await app.request("/api/portal/no-such-slug/features"),
+    ];
+    expect(answers.map((r) => r.status)).toEqual([200, 200, 400, 413, 404]);
+    for (const res of answers) {
+      expect(res.headers.get("cache-control")).toBe("no-store");
+      expect(res.headers.get("x-robots-tag")).toBe("noindex, nofollow");
     }
+  });
 
-    const blocked = await app.request(`/api/portal/acme-app/features/${publicFeature.id}/vote`, {
-      method: "POST",
-      headers: { "content-type": "application/json", "x-forwarded-for": "203.0.113.10" },
-      body: JSON.stringify({ voterId: "voter-over-limit", action: "vote" }),
-    });
+  it("limits votes per network a minute, an IPv6 one by its /64", async () => {
+    const { vote } = await seed();
+    // voting and taking it back: one new vote each time, or the day's cap answers first
+    const send = (i: number) =>
+      vote({ voterId: "device-1", action: i === 0 ? "vote" : "unvote" }, `2001:db8:0:1::${i.toString(16)}`);
+    for (let i = 0; i < PORTAL_RATE_LIMIT.voteIp.max; i++) expect((await send(i)).status).toBe(200);
+    const blocked = await send(999);
     expect(blocked.status).toBe(429);
-    expect(blocked.headers.get("retry-after")).toBeTruthy();
+    expect(Number(blocked.headers.get("retry-after"))).toBeGreaterThan(0);
+    expect((await vote({ voterId: "device-2" }, "2001:db8:0:2::1")).status).toBe(200);
+  });
+
+  it("caps a network's new votes on one feature a day, and nobody else's", async () => {
+    const { store, project, app, publicFeature, vote } = await seed();
+    const ip = "2001:db8:0:1::";
+    for (let i = 0; i < PORTAL_RATE_LIMIT.newVotes.max; i++) {
+      expect((await vote({ voterId: `voter-${i}000`, action: "vote" }, ip + i)).status).toBe(200);
+    }
+    const capped = await vote({ voterId: "voter-over", action: "vote" }, `${ip}ffff`);
+    expect(capped.status).toBe(429);
+    expect(await capped.json()).toMatchObject({ code: "vote_cap" });
+    expect(Number(capped.headers.get("retry-after"))).toBeGreaterThan(60 * 60);
+    expect(await store.features.countVotes(publicFeature.id)).toBe(PORTAL_RATE_LIMIT.newVotes.max);
+
+    // a vote already cast can still be sent again or taken back
+    expect((await vote({ voterId: "voter-0000", action: "vote" }, ip)).status).toBe(200);
+    expect((await vote({ voterId: "voter-0000", action: "unvote" }, ip)).status).toBe(200);
+    // another feature, and another network
+    const other = await store.features.create({
+      projectId: project.id,
+      title: "CSV export",
+      description: null,
+      isPublic: true,
+    });
+    const elsewhere = await app.request(`/api/portal/acme-app/features/${other.id}/vote`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-forwarded-for": ip },
+      body: JSON.stringify({ voterId: "voter-over" }),
+    });
+    expect(elsewhere.status).toBe(200);
+    expect((await vote({ voterId: "voter-over" }, "198.51.100.7")).status).toBe(200);
+  });
+
+  it("limits each project across networks, which no one network can use up", async () => {
+    const { vote, read } = await seed();
+    const at = (i: number) => `10.0.${Math.floor(i / 250)}.${(i % 250) + 1}`;
+    // one network sends far more than the whole project's budget, and is let through for a tenth of it
+    let passed = 0;
+    for (let i = 0; i < PORTAL_RATE_LIMIT.voteProject.max + 50; i++) {
+      if ((await vote({ voterId: `flood-${i}000`, action: "vote" }, "192.0.2.1")).status === 200) passed++;
+    }
+    expect(passed).toBe(PORTAL_RATE_LIMIT.newVotes.max);
+    for (let i = passed; i < PORTAL_RATE_LIMIT.voteProject.max; i++) {
+      expect((await vote({ voterId: `voter-${i}000`, action: "vote" }, at(i))).status).toBe(200);
+    }
+    expect((await vote({ voterId: "voter-last", action: "vote" }, "198.51.100.7")).status).toBe(429);
+
+    for (let i = 0; i < PORTAL_RATE_LIMIT.readIp.max; i++) expect((await read("192.0.2.1")).status).toBe(200);
+    for (let i = 0; i < PORTAL_RATE_LIMIT.readProject.max; i++) expect((await read("192.0.2.1")).status).toBe(429);
+    for (let i = PORTAL_RATE_LIMIT.readIp.max; i < PORTAL_RATE_LIMIT.readProject.max; i++) {
+      expect((await read(at(i))).status).toBe(200);
+    }
+    expect((await read("198.51.100.7")).status).toBe(429);
   });
 });

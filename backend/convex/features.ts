@@ -82,45 +82,31 @@ export const toggleVote = serverMutation({
     action: v.optional(voteAction),
   },
   handler: async (ctx, { featureId, projectId, voterHash, voterEmail, action = "toggle" }) => {
-    const normalizedEmail = voterEmail ? voterEmail.trim().toLowerCase() : null;
-    const byHash = await ctx.db
+    const feature = await ctx.db
+      .query("features")
+      .withIndex("with_id", (q) => q.eq("id", featureId))
+      .unique();
+    if (!feature) return null;
+    const email = voterEmail?.trim().toLowerCase() || null;
+    const mine = await ctx.db
       .query("featureVotes")
       .withIndex("by_feature_voter", (q) => q.eq("featureId", featureId).eq("voterHash", voterHash))
       .unique();
-    const byEmail = normalizedEmail
-      ? await ctx.db
-          .query("featureVotes")
-          .withIndex("by_feature_email", (q) => q.eq("featureId", featureId).eq("voterEmail", normalizedEmail))
-          .unique()
-      : null;
-
-    let voted: boolean;
-    if (byHash) {
-      if (action === "vote") {
-        if (normalizedEmail && !byHash.voterEmail && !byEmail) {
-          await ctx.db.patch(byHash._id, { voterEmail: normalizedEmail });
-        }
-        voted = true;
-      } else {
-        await ctx.db.delete(byHash._id);
-        voted = false;
-      }
-    } else if (action === "unvote") {
-      voted = false;
-    } else if (byEmail) {
-      // Another browser already voted with this normalized email; never double-count.
-      voted = true;
-    } else {
+    const voted = action === "vote" || (action === "toggle" && !mine);
+    if (mine && !voted) {
+      await ctx.db.delete(mine._id);
+    } else if (mine && email && !mine.voterEmail) {
+      await ctx.db.patch(mine._id, { voterEmail: email });
+    } else if (!mine && voted) {
       await ctx.db.insert("featureVotes", {
         id: crypto.randomUUID(),
         featureId,
         projectId,
         voterHash,
-        voterEmail: normalizedEmail,
+        voterEmail: email,
         shippedEmailSentAt: null,
         createdAt: Date.now(),
       });
-      voted = true;
     }
 
     const votes = await ctx.db
@@ -131,14 +117,25 @@ export const toggleVote = serverMutation({
   },
 });
 
-export const listVotesForFeature = serverQuery({
+export const hasVoted = serverQuery({
+  args: { featureId: v.string(), voterHash: v.string() },
+  handler: async (ctx, { featureId, voterHash }) => {
+    const mine = await ctx.db
+      .query("featureVotes")
+      .withIndex("by_feature_voter", (q) => q.eq("featureId", featureId).eq("voterHash", voterHash))
+      .unique();
+    return mine !== null;
+  },
+});
+
+export const listEmailVotes = serverQuery({
   args: { featureId: v.string() },
   handler: async (ctx, { featureId }) => {
     const rows = await ctx.db
       .query("featureVotes")
-      .withIndex("by_feature", (q) => q.eq("featureId", featureId))
+      .withIndex("by_feature_email", (q) => q.eq("featureId", featureId).gt("voterEmail", null))
       .collect();
-    return rows.map(strip);
+    return rows.sort((a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : 1)).map(strip);
   },
 });
 
@@ -269,16 +266,10 @@ export const merge = serverMutation({
         .withIndex("by_feature", (q) => q.eq("featureId", intoId))
         .collect(),
     ]);
-    const existingHashes = new Set(intoVotes.map((vote) => vote.voterHash));
-    const existingEmails = new Set(intoVotes.map((vote) => vote.voterEmail).filter((e): e is string => e !== null));
+    const voters = new Set(intoVotes.map((vote) => vote.voterHash));
     for (const vote of fromVotes) {
-      if (existingHashes.has(vote.voterHash) || (vote.voterEmail !== null && existingEmails.has(vote.voterEmail))) {
-        await ctx.db.delete(vote._id);
-      } else {
-        await ctx.db.patch(vote._id, { featureId: intoId });
-        existingHashes.add(vote.voterHash);
-        if (vote.voterEmail !== null) existingEmails.add(vote.voterEmail);
-      }
+      if (voters.has(vote.voterHash)) await ctx.db.delete(vote._id);
+      else await ctx.db.patch(vote._id, { featureId: intoId });
     }
     await ctx.db.delete(from._id);
     await ctx.db.patch(into._id, { updatedAt: Date.now() });

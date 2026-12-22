@@ -155,6 +155,11 @@ export const appRoutes: RouteObject[] = [
                 lazy: () => pages.Invite().then((m) => ({ Component: m.Invite })),
               },
               {
+                path: "/join/:token",
+                handle: title("Join team"),
+                lazy: () => pages.Invite().then((m) => ({ Component: m.JoinTeam })),
+              },
+              {
                 path: "/teams/:teamId",
                 handle: title("Team"),
                 lazy: () => pages.Team().then((m) => ({ Component: m.StandaloneTeam })),

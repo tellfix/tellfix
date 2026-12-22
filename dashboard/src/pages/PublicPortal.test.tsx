@@ -15,6 +15,8 @@ const SAMPLE_PORTAL: PublicPortalData = {
   projectName: "Acme Web",
   slug: "acme-web",
   showDeclined: false,
+  notifies: true,
+  whiteLabel: false,
   features: [
     {
       id: "f1",
@@ -146,6 +148,32 @@ describe("PublicPortal", () => {
     expect(host.textContent).toContain("Slack alerts");
   });
 
+  it("puts the project's name in place of Tellfix's on a white-label plan, on the page and the tab", async () => {
+    const load = vi.spyOn(api, "getPublicPortal").mockResolvedValue({ ...SAMPLE_PORTAL, whiteLabel: true });
+    const host = mountPortal();
+    // not even while the plan is still unknown
+    expect(host.innerHTML + document.title).not.toMatch(/tellfix/i);
+    await flush();
+    expect(host.innerHTML + document.title).not.toMatch(/tellfix/i);
+    expect(host.querySelector("main span")?.textContent).toBe("Acme Web");
+    expect(document.title).toBe("Acme Web · Roadmap");
+
+    load.mockRejectedValue(new ApiError("no", 500, {}));
+    const failed = mountPortal();
+    await flush();
+    expect(failed.querySelector('[role="alert"]')).not.toBeNull();
+    expect(failed.innerHTML).not.toMatch(/tellfix/i);
+  });
+
+  it("keeps Tellfix's logo and name on the other plans", async () => {
+    vi.spyOn(api, "getPublicPortal").mockResolvedValue(SAMPLE_PORTAL);
+    const host = mountPortal();
+    await flush();
+    expect(host.querySelector('img[src="/assets/tellfix-logo.png"]')).not.toBeNull();
+    expect(host.querySelector("main span")?.textContent).toBe("tellfix");
+    expect(document.title).toBe("Acme Web · Roadmap · Tellfix");
+  });
+
   it("renders unavailable state on 404 without redirecting", async () => {
     vi.spyOn(api, "getPublicPortal").mockRejectedValue(new ApiError("Not found", 404, { error: "Not found" }));
 
@@ -153,5 +181,59 @@ describe("PublicPortal", () => {
     await flush();
 
     expect(host.textContent).toContain("Portal unavailable");
+  });
+
+  it("shows line breaks in a description, and keeps search engines out", async () => {
+    const [first] = SAMPLE_PORTAL.features;
+    vi.spyOn(api, "getPublicPortal").mockResolvedValue({
+      ...SAMPLE_PORTAL,
+      features: [{ ...first!, description: "Night theme\n- follows the system" }],
+    });
+    const host = mountPortal();
+    await flush();
+    const description = [...host.querySelectorAll("p")].find((p) => p.textContent?.startsWith("Night theme"));
+    expect(description?.className).toContain("whitespace-pre-wrap");
+    expect(document.head.querySelector('meta[name="robots"]')?.getAttribute("content")).toBe("noindex, nofollow");
+  });
+
+  it("neither asks for an email nor sends a remembered one when voters aren't emailed", async () => {
+    localStorage.setItem("tellfix:portal-email", "guest@example.com");
+    vi.spyOn(api, "getPublicPortal").mockResolvedValue({ ...SAMPLE_PORTAL, notifies: false });
+    const vote = vi.spyOn(api, "votePublicFeature").mockRejectedValue(new ApiError("no", 500, {}));
+    const host = mountPortal();
+    await flush();
+    expect(host.querySelector("#portal-voter-email")).toBeNull();
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Upvote Dark mode"]')?.click());
+    expect(vote.mock.calls[0]?.[2]).not.toHaveProperty("email");
+  });
+
+  it("gives each visitor an id of their own when storage is blocked, the same one while the page is open", async () => {
+    const blocked = () => {
+      throw new DOMException("blocked", "SecurityError");
+    };
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(blocked);
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(blocked);
+    const load = vi.spyOn(api, "getPublicPortal").mockResolvedValue(SAMPLE_PORTAL);
+    const vote = vi.spyOn(api, "votePublicFeature").mockRejectedValue(new ApiError("no", 500, {}));
+    const host = mountPortal();
+    mountPortal();
+    await flush();
+    const [first, second] = load.mock.calls.map((call) => call[1]);
+    expect(first).toMatch(/^.{8,}$/);
+    expect(second).not.toBe(first);
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Upvote Dark mode"]')?.click());
+    expect(vote.mock.calls[0]?.[2].voterId).toBe(first);
+  });
+
+  it("tells a capped network to come back tomorrow, not in a moment", async () => {
+    vi.spyOn(api, "getPublicPortal").mockResolvedValue(SAMPLE_PORTAL);
+    vi.spyOn(api, "votePublicFeature").mockRejectedValue(
+      new ApiError("Try again tomorrow.", 429, { error: "Try again tomorrow.", code: "vote_cap" }),
+    );
+    const host = mountPortal();
+    await flush();
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Upvote Dark mode"]')?.click());
+    await flush();
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Try again tomorrow.");
   });
 });

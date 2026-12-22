@@ -22,6 +22,15 @@ export const RECEIPT_EMAIL_LIMITS: { perProject: RateRule; perRecipient: RateRul
   perRecipient: { max: 3, windowMs: 24 * 60 * 60_000 },
 };
 
+/** How many people who only voted on the public portal hear that a feature
+ *  shipped. Anyone can type any address there, so this keeps a feature from
+ *  becoming a mailing list; whoever voted first is told. */
+export const MAX_VOTER_EMAILS_PER_FEATURE = 500;
+
+/** Shipped emails sent at once. Each is claimed as its batch starts, so a host
+ *  that stops the work part way leaves the rest unclaimed. */
+export const SHIPPED_EMAIL_BATCH = 10;
+
 const UNSUB_PREFIX = "unsub:";
 
 /** Signed one-click unsubscribe URL for automated reporter emails on a project. */
@@ -220,85 +229,106 @@ export async function sendResolutionEmail(
   }
 }
 
-/** Sends a shipped email to attached feature-request reporters and opted-in
- *  public portal voters when a feature moves to `shipped` and resolution emails
- *  are enabled. Deduplicates by recipient email per feature and marks each
- *  attached issue and vote so rapid status toggles never spam recipients. Runs
- *  in the background and never throws. */
+/** Sends a shipped email to attached feature-request reporters, and to public
+ *  portal voters who left an email, when a feature moves to `shipped` and
+ *  resolution emails are enabled. One email per address per feature: each
+ *  attached issue and vote is marked, so rapid status toggles never spam
+ *  anyone. Runs in the background and never throws. */
 export async function sendFeatureShippedEmails(
   deps: Deps,
   project: ProjectRecord,
-  feature: Pick<FeatureRecord, "id">,
+  feature: Pick<FeatureRecord, "id"> & Partial<Pick<FeatureRecord, "title" | "isPublic">>,
 ): Promise<void> {
   if (!project.sendResolutionEmail) return;
   try {
     const [attached, votes] = await Promise.all([
       deps.store.issues.listForProject(project.id, { featureId: feature.id }),
-      deps.store.features ? deps.store.features.listVotesForFeature(feature.id) : Promise.resolve([]),
+      deps.store.features?.listEmailVotes(feature.id) ?? [],
     ]);
-    const byEmail = new Map<string, { issueIds: string[]; voteIds: string[] }>();
-    const entryFor = (email: string) => {
-      let entry = byEmail.get(email);
-      if (!entry) {
-        entry = { issueIds: [], voteIds: [] };
-        byEmail.set(email, entry);
-      }
-      return entry;
+    const byEmail = new Map<string, ShippedRecipient>();
+    const recipient = (raw: string | null | undefined) => {
+      const address = raw?.trim();
+      if (!address || !isValidEmail(address)) return null;
+      const email = normalizeEmail(address);
+      const known = byEmail.get(email);
+      if (known) return known;
+      const added: ShippedRecipient = { email, issueIds: [], voteIds: [], told: false };
+      byEmail.set(email, added);
+      return added;
     };
-    for (const issue of attached) {
-      const raw = issue.metadata.identity?.email?.trim();
-      if (!raw || !isValidEmail(raw)) continue;
-      entryFor(normalizeEmail(raw)).issueIds.push(issue.id);
-    }
+    for (const issue of attached) recipient(issue.metadata.identity?.email)?.issueIds.push(issue.id);
     for (const vote of votes) {
-      const raw = vote.voterEmail?.trim();
-      if (!raw || !isValidEmail(raw)) continue;
-      entryFor(normalizeEmail(raw)).voteIds.push(vote.id);
+      const voter = recipient(vote.voterEmail);
+      if (!voter) continue;
+      voter.voteIds.push(vote.id);
+      if (vote.shippedEmailSentAt) voter.told = true;
     }
-    if (byEmail.size === 0) return;
+
+    const all = [...byEmail.values()];
+    const votersOnly = all.filter((r) => r.issueIds.length === 0);
+    const waiting = votersOnly.filter((r) => !r.told);
+    const room = Math.max(0, MAX_VOTER_EMAILS_PER_FEATURE - (votersOnly.length - waiting.length));
+    if (waiting.length > room) {
+      console.warn(
+        `[email] feature ${feature.id}: ${waiting.length - room} portal voters past the cap were not emailed`,
+      );
+    }
+    const recipients = [...all.filter((r) => r.issueIds.length > 0), ...waiting.slice(0, room)];
 
     const replyTo = replyToFor(deps, project);
-    await Promise.allSettled(
-      [...byEmail.entries()].map(async ([email, { issueIds, voteIds }]) => {
-        try {
-          if (await deps.store.projects.isEmailUnsubscribed(project.id, email)) return;
-          const rendered = reporterShippedEmail({
-            projectName: project.name,
-            message: project.resolutionMessage,
-            unsubscribeUrl: unsubscribeUrl(deps.options, project.id, email),
-          });
-          await sendShippedOnce(deps, issueIds, voteIds, {
-            to: email,
-            ...rendered,
-            ...(replyTo && { replyTo }),
-          });
-        } catch (err) {
-          console.error(`[email] shipped email failed for feature ${feature.id}:`, err);
-        }
-      }),
-    );
+    // The title can be a reporter's own words, so it is named only once the
+    // team has published it.
+    const title = project.portalEnabled && feature.isPublic ? feature.title : undefined;
+    for (let i = 0; i < recipients.length; i += SHIPPED_EMAIL_BATCH) {
+      await Promise.all(
+        recipients.slice(i, i + SHIPPED_EMAIL_BATCH).map(async (to) => {
+          try {
+            if (await deps.store.projects.isEmailUnsubscribed(project.id, to.email)) return;
+            const rendered = reporterShippedEmail({
+              projectName: project.name,
+              featureTitle: title,
+              message: project.resolutionMessage,
+              unsubscribeUrl: unsubscribeUrl(deps.options, project.id, to.email),
+            });
+            await sendShippedOnce(deps, to, { to: to.email, ...rendered, ...(replyTo && { replyTo }) });
+          } catch (err) {
+            console.error(`[email] shipped email failed for feature ${feature.id}:`, err);
+          }
+        }),
+      );
+    }
   } catch (err) {
     console.error(`[email] shipped emails failed for feature ${feature.id}:`, err);
   }
 }
 
-async function sendShippedOnce(
-  deps: Deps,
-  issueIds: string[],
-  voteIds: string[],
-  message: EmailMessage,
-): Promise<void> {
+interface ShippedRecipient {
+  email: string;
+  issueIds: string[];
+  voteIds: string[];
+  /** Already told about this feature, through a vote. */
+  told: boolean;
+}
+
+/** One shipped email to one address. A vote asked for this very email, so for
+ *  a voter the vote decides: a report of theirs that was resolved, and mailed
+ *  about, earlier doesn't stand in for it. Without a vote the reports decide. */
+async function sendShippedOnce(deps: Deps, to: ShippedRecipient, message: EmailMessage): Promise<void> {
+  const { issues, features } = deps.store;
+  const { issueIds, voteIds } = to;
   const at = new Date();
-  if (issueIds.length > 0 && !(await deps.store.issues.claimResolutionEmail(issueIds, at))) return;
-  if (voteIds.length > 0 && deps.store.features && !(await deps.store.features.claimVoteShippedEmail(voteIds, at))) {
-    if (issueIds.length > 0) await deps.store.issues.releaseResolutionEmail(issueIds, at);
+  if (features && voteIds.length > 0) {
+    if (!(await features.claimVoteShippedEmail(voteIds, at))) return;
+    if (issueIds.length > 0) await issues.claimResolutionEmail(issueIds, at);
+  } else if (!(await issues.claimResolutionEmail(issueIds, at))) {
     return;
   }
   try {
     await deps.emailer.send(message);
   } catch (err) {
-    if (issueIds.length > 0) await deps.store.issues.releaseResolutionEmail(issueIds, at);
-    if (voteIds.length > 0 && deps.store.features) await deps.store.features.releaseVoteShippedEmail(voteIds, at);
+    // each gives back only what this attempt marked
+    await issues.releaseResolutionEmail(issueIds, at);
+    await features?.releaseVoteShippedEmail(voteIds, at);
     throw err;
   }
 }

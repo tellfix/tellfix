@@ -67,6 +67,10 @@ export interface PublicPortal {
   projectName: string;
   slug: string;
   showDeclined: boolean;
+  /** Whether a voter who leaves an email will get one when the feature ships. */
+  notifies: boolean;
+  /** The Team's plan has white-label branding: the page names the project, not Tellfix. */
+  whiteLabel: boolean;
   features: PublicFeature[];
 }
 

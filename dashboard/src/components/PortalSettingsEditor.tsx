@@ -7,7 +7,11 @@ import { CopyButton } from "./CopyButton";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 
-const SLUG_PATTERN = /^[a-z0-9](?:[a-z0-9-]{1,61}[a-z0-9])$/;
+// The backend's rule (backend/src/store/portal-slug.ts).
+const SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{0,48}[a-z0-9]$/;
+const SLUG_MAX = 50;
+const SLUG_RULE =
+  "A slug is 2 to 50 lowercase letters, numbers or hyphens, starting and ending with a letter or number.";
 
 function suggestSlug(name: string): string {
   const cleaned = name
@@ -15,9 +19,9 @@ function suggestSlug(name: string): string {
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
-    .slice(0, 63)
+    .slice(0, SLUG_MAX)
     .replace(/-+$/g, "");
-  return cleaned.length >= 3 ? cleaned : "";
+  return cleaned.length >= 2 ? cleaned : "";
 }
 
 function portalUrlFor(slug: string): string {
@@ -111,11 +115,11 @@ export function PortalSettingsEditor({
     }
     const candidate = normalizedDraft || project.portalSlug || "";
     if (!candidate) {
-      setError("Enter a portal slug (3 to 63 lowercase letters, numbers, or hyphens) first.");
+      setError("Choose a portal slug before enabling the public portal.");
       return;
     }
     if (!SLUG_PATTERN.test(candidate)) {
-      setError("Slug must be 3 to 63 characters of lowercase letters, numbers, and hyphens.");
+      setError(SLUG_RULE);
       return;
     }
     void patch({ portalEnabled: true, portalSlug: candidate });
@@ -132,7 +136,7 @@ export function PortalSettingsEditor({
       return;
     }
     if (!SLUG_PATTERN.test(normalizedDraft)) {
-      setError("Slug must be 3 to 63 characters of lowercase letters, numbers, and hyphens.");
+      setError(SLUG_RULE);
       return;
     }
     void patch({ portalSlug: normalizedDraft });
@@ -160,7 +164,7 @@ export function PortalSettingsEditor({
             id={`portal-slug-${project.id}`}
             value={slug}
             disabled={!admin || saving}
-            maxLength={63}
+            maxLength={SLUG_MAX}
             onChange={(e) => {
               setSlug(e.target.value.toLowerCase());
               setError(null);

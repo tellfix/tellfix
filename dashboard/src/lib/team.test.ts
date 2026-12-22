@@ -1,14 +1,16 @@
 import { describe, expect, it } from "vitest";
-import type { Project, Team, TeamRole } from "@tellfix/shared";
+import type { Project, Team, TeamInviteLink, TeamRole } from "@tellfix/shared";
 
 import {
   assignableRoles,
   canAdmin,
   groupByTeam,
   inviteExpired,
+  inviteLinkStatus,
   mayManage,
   newProjectTeam,
   onboardingTeam,
+  parseInviteEmails,
 } from "./team.ts";
 
 function project(id: string, teamId: string, role: TeamRole): Project {
@@ -109,5 +111,43 @@ describe("onboardingTeam", () => {
   it("leaves it to the API when the caller administers none", () => {
     expect(onboardingTeam([team("theirs", "member")])).toBeUndefined();
     expect(onboardingTeam([])).toBeUndefined();
+  });
+});
+
+describe("parseInviteEmails", () => {
+  it("splits on commas, semicolons, and newlines, trims, and deduplicates case-insensitively", () => {
+    expect(parseInviteEmails("  Alice@Acme.io, bob@acme.io;\nalice@acme.io\r\n  , carol@acme.io ; ")).toEqual([
+      "Alice@Acme.io",
+      "bob@acme.io",
+      "carol@acme.io",
+    ]);
+    expect(parseInviteEmails("   , ; \n ")).toEqual([]);
+    expect(parseInviteEmails('"Lee, Pat" <pat@acme.io>, Sam <sam@acme.io>')).toEqual([
+      '"Lee',
+      "pat@acme.io",
+      "sam@acme.io",
+    ]);
+    expect(parseInviteEmails("a@acme.io b@acme.io\tc@acme.io")).toEqual(["a@acme.io", "b@acme.io", "c@acme.io"]);
+  });
+});
+
+describe("inviteLinkStatus", () => {
+  const now = Date.parse("2026-10-13T12:00:00Z");
+  const base: TeamInviteLink = {
+    id: "l1",
+    role: "member",
+    expiresAt: "2026-10-20T12:00:00Z",
+    maxUses: 5,
+    useCount: 1,
+    revokedAt: null,
+    createdAt: "2026-10-10T12:00:00Z",
+  };
+
+  it("distinguishes active, revoked, expired, and exhausted links", () => {
+    expect(inviteLinkStatus(base, now)).toBe("active");
+    expect(inviteLinkStatus({ ...base, revokedAt: "2026-10-12T00:00:00Z" }, now)).toBe("revoked");
+    expect(inviteLinkStatus({ ...base, expiresAt: "2026-10-13T12:00:00Z" }, now)).toBe("expired");
+    expect(inviteLinkStatus({ ...base, useCount: 5 }, now)).toBe("exhausted");
+    expect(inviteLinkStatus({ ...base, expiresAt: null, maxUses: null }, now)).toBe("active");
   });
 });

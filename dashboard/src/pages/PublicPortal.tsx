@@ -21,19 +21,21 @@ const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 type PortalView = "voting" | "roadmap";
 type SortMode = "demand" | "recent";
 
+/** This browser's voter id. Where storage is blocked it is a new one, kept
+ *  for as long as the page is open: never one other visitors share. */
 function getOrCreateVoterId(): string {
+  const created =
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID()
+      : `v-${Math.random().toString(36).slice(2)}-${Date.now().toString(36)}`;
   try {
     const existing = localStorage.getItem(VOTER_STORAGE_KEY);
     if (existing && existing.length >= 8) return existing;
-    const created =
-      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-        ? crypto.randomUUID()
-        : `v-${Math.random().toString(36).slice(2)}-${Date.now().toString(36)}`;
     localStorage.setItem(VOTER_STORAGE_KEY, created);
-    return created;
   } catch {
-    return "guest-session";
+    // Storage is blocked: this page keeps the id in memory.
   }
+  return created;
 }
 
 function readStoredEmail(): string {
@@ -44,13 +46,26 @@ function readStoredEmail(): string {
   }
 }
 
-function PortalBrand({ projectName }: { projectName?: string }) {
+/** Keeps search engines out, as on a shared report. React hoists it into
+ *  <head> while the page is shown. */
+function PortalHead() {
+  return <meta name="robots" content="noindex, nofollow" />;
+}
+
+/** Without `branded` the project's name stands where Tellfix's would. */
+function PortalBrand({ projectName, branded }: { projectName?: string; branded: boolean }) {
   return (
     <div className="mb-6 flex items-center justify-between gap-3">
-      <div className="flex items-center gap-2">
-        <img src="/assets/tellfix-logo.png" alt="" className="h-5 w-5 object-contain" width={20} height={20} />
-        <span className="text-sm font-bold tracking-tight text-emphasis">tellfix</span>
-        {projectName && <span className="text-xs text-muted">· {projectName}</span>}
+      <div className="flex min-h-5 items-center gap-2">
+        {branded ? (
+          <>
+            <img src="/assets/tellfix-logo.png" alt="" className="h-5 w-5 object-contain" width={20} height={20} />
+            <span className="text-sm font-bold tracking-tight text-emphasis">tellfix</span>
+            {projectName && <span className="text-xs text-muted">· {projectName}</span>}
+          </>
+        ) : (
+          projectName && <span className="text-sm font-bold tracking-tight text-emphasis">{projectName}</span>
+        )}
       </div>
       <span className="text-xs text-muted">Public roadmap</span>
     </div>
@@ -74,10 +89,8 @@ function UpvoteButton({
       aria-label={feature.voted ? `Remove vote for ${feature.title}` : `Upvote ${feature.title}`}
       onClick={() => onVote(feature)}
       className={cn(
-        "flex w-14 shrink-0 flex-col items-center justify-center rounded-lg border py-1.5 text-xs focus-ring disabled:opacity-50",
-        feature.voted
-          ? "border-transparent bg-brand font-bold text-on-brand"
-          : "border-interactive bg-background text-emphasis hover:bg-interactive-hover",
+        "flex w-14 shrink-0 flex-col items-center justify-center rounded-lg py-1.5 text-xs focus-ring disabled:opacity-50",
+        feature.voted ? "bg-brand font-bold text-on-brand" : "bg-background text-emphasis hover:bg-interactive-hover",
       )}
     >
       <ChevronUp className="h-3.5 w-3.5" aria-hidden />
@@ -103,7 +116,11 @@ function VotingRow({
           <h3 className="text-sm font-bold text-emphasis">{feature.title}</h3>
           <FeatureStatusBadge status={feature.status} />
         </div>
-        {feature.description && <p className="mt-1 text-sm leading-relaxed text-default">{feature.description}</p>}
+        {feature.description && (
+          <p className="mt-1 whitespace-pre-wrap wrap-anywhere text-sm leading-relaxed text-default">
+            {feature.description}
+          </p>
+        )}
         <p className="mt-1.5 text-xs text-muted">Updated {timeAgo(feature.updatedAt)}</p>
       </div>
     </div>
@@ -125,7 +142,7 @@ function RoadmapCard({
       <div className="min-w-0 flex-1">
         <h3 className="text-sm font-bold text-emphasis">{feature.title}</h3>
         {feature.description && (
-          <p className="mt-1 line-clamp-3 text-xs leading-relaxed text-default">{feature.description}</p>
+          <p className="mt-1 line-clamp-3 wrap-anywhere text-xs leading-relaxed text-default">{feature.description}</p>
         )}
       </div>
     </div>
@@ -159,7 +176,13 @@ export function PublicPortal() {
   const unavailable = !slug || (current?.unavailable ?? false);
   const loadError = current?.error ?? null;
 
-  usePageTitle(portal ? `${portal.projectName} · Roadmap` : unavailable ? "Portal unavailable" : "Roadmap");
+  // Until the portal answers, nothing says whether it may carry Tellfix's
+  // name, so it doesn't. A link that leads nowhere belongs to no plan.
+  const branded = portal ? !portal.whiteLabel : unavailable;
+
+  usePageTitle(portal ? `${portal.projectName} · Roadmap` : unavailable ? "Portal unavailable" : "Roadmap", {
+    branded,
+  });
 
   useEffect(() => {
     if (!slug) return;
@@ -188,7 +211,7 @@ export function PublicPortal() {
 
   async function handleVote(feature: PublicFeature) {
     if (!slug || !portal) return;
-    const trimmedEmail = email.trim().toLowerCase();
+    const trimmedEmail = portal.notifies ? email.trim().toLowerCase() : "";
     if (trimmedEmail && !EMAIL_PATTERN.test(trimmedEmail)) {
       setVoteError("Enter a valid email address or leave it blank to vote anonymously.");
       return;
@@ -221,7 +244,7 @@ export function PublicPortal() {
         };
       });
     } catch (err) {
-      if (err instanceof ApiError && err.status === 429) {
+      if (err instanceof ApiError && err.status === 429 && err.body.code !== "vote_cap") {
         setVoteError("You are voting too quickly. Please wait a moment and try again.");
       } else {
         setVoteError((err as Error).message);
@@ -234,8 +257,9 @@ export function PublicPortal() {
   if (unavailable) {
     return (
       <main id="main-content" tabIndex={-1} className="min-h-screen bg-background px-4 py-12 sm:px-6 focus-ring-none">
+        <PortalHead />
         <div className="mx-auto max-w-lg rounded-xl bg-elevated p-6">
-          <PortalBrand />
+          <PortalBrand branded={branded} />
           <h1 className="text-lg font-bold tracking-tight text-emphasis">Portal unavailable</h1>
           <p className="mt-2 text-sm text-default">
             This public roadmap is either disabled or does not exist. Check the link and try again.
@@ -248,8 +272,9 @@ export function PublicPortal() {
   if (!portal) {
     return (
       <main id="main-content" tabIndex={-1} className="min-h-screen bg-background px-4 py-8 sm:px-6 focus-ring-none">
+        <PortalHead />
         <div className="mx-auto max-w-5xl">
-          <PortalBrand />
+          <PortalBrand branded={branded} />
           {loadError ? <StatusBanner className="text-sm">{loadError}</StatusBanner> : <Loading />}
         </div>
       </main>
@@ -271,8 +296,9 @@ export function PublicPortal() {
 
   return (
     <main id="main-content" tabIndex={-1} className="min-h-screen bg-background px-4 py-8 sm:px-6 focus-ring-none">
+      <PortalHead />
       <div className="mx-auto max-w-5xl">
-        <PortalBrand projectName={portal.projectName} />
+        <PortalBrand projectName={portal.projectName} branded={branded} />
 
         <header className="flex flex-wrap items-end justify-between gap-4">
           <div>
@@ -306,36 +332,38 @@ export function PublicPortal() {
           </nav>
         </header>
 
-        <section className="mt-6 rounded-xl bg-elevated px-4 py-3.5">
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-            <div className="min-w-0">
-              <label htmlFor="portal-voter-email" className="block text-sm font-bold text-emphasis">
-                Get notified when features ship
-              </label>
-              <p className="text-xs text-muted">
-                Optional. Add your email before upvoting to receive a one-time update when that feature ships.
-              </p>
+        {portal.notifies && (
+          <section className="mt-6 rounded-xl bg-elevated px-4 py-3.5">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0">
+                <label htmlFor="portal-voter-email" className="block text-sm font-bold text-emphasis">
+                  Get notified when features ship
+                </label>
+                <p className="text-xs text-muted">
+                  Optional. Add your email before upvoting to receive a one-time update when that feature ships.
+                </p>
+              </div>
+              <Input
+                id="portal-voter-email"
+                type="email"
+                value={email}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setEmail(next);
+                  setVoteError(null);
+                  try {
+                    if (next.trim()) localStorage.setItem(EMAIL_STORAGE_KEY, next);
+                    else localStorage.removeItem(EMAIL_STORAGE_KEY);
+                  } catch {
+                    // Ignore storage errors in private browsing modes.
+                  }
+                }}
+                placeholder="you@example.com"
+                className="w-full sm:w-64"
+              />
             </div>
-            <Input
-              id="portal-voter-email"
-              type="email"
-              value={email}
-              onChange={(e) => {
-                const next = e.target.value;
-                setEmail(next);
-                setVoteError(null);
-                try {
-                  if (next.trim()) localStorage.setItem(EMAIL_STORAGE_KEY, next);
-                  else localStorage.removeItem(EMAIL_STORAGE_KEY);
-                } catch {
-                  // Ignore storage errors in private browsing modes.
-                }
-              }}
-              placeholder="you@example.com"
-              className="w-full sm:w-64"
-            />
-          </div>
-        </section>
+          </section>
+        )}
 
         {voteError && <StatusBanner className="mt-4 text-sm">{voteError}</StatusBanner>}
 

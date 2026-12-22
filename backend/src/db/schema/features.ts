@@ -1,4 +1,3 @@
-import { sql } from "drizzle-orm";
 import { boolean, index, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
 import type { FeatureStatus } from "@tellfix/shared";
 
@@ -25,9 +24,10 @@ export const features = pgTable(
   (t) => [index("features_project_id_idx").on(t.projectId)],
 );
 
-// Public portal upvotes: one vote per feature per voter identifier (hashed
-// browser fingerprint or email) plus an optional normalized email for shipped
-// notifications.
+// Public portal upvotes: one per feature per voter (the hash of a random id the
+// browser keeps), with the email they left for news of it shipping, if any. An
+// email may be on several votes: it decides who is mailed, never who counts,
+// so nothing the portal answers tells whether an address has voted.
 export const featureVotes = pgTable(
   "feature_votes",
   {
@@ -47,9 +47,6 @@ export const featureVotes = pgTable(
   },
   (t) => [
     uniqueIndex("feature_votes_feature_voter_uidx").on(t.featureId, t.voterHash),
-    uniqueIndex("feature_votes_feature_email_uidx")
-      .on(t.featureId, t.voterEmail)
-      .where(sql`${t.voterEmail} is not null`),
     index("feature_votes_project_id_idx").on(t.projectId),
   ],
 );

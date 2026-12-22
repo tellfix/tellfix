@@ -1635,4 +1635,25 @@ describe("Reports", () => {
     expect([...host.querySelectorAll("button")].find((b) => b.textContent.trim() === "Reset")).toBeUndefined();
     expect([...host.querySelectorAll("button")].find((b) => b.textContent.trim() === "Clear filters")).toBeUndefined();
   });
+
+  it("shows an Invite teammates action on the empty-project view for team admins only", async () => {
+    vi.spyOn(api, "getInstallStatus").mockResolvedValue({ allowedOrigins: [], lastOk: null, lastBlocked: null });
+
+    const adminProject = { ...makeProject(), issueCount: 0, team: { id: "t1", name: "Acme", role: "admin" as const } };
+    const { host: adminHost } = await mountReports([], adminProject);
+    const inviteLink = [...adminHost.querySelectorAll("a")].find((a) => a.textContent?.trim() === "Invite teammates");
+    expect(inviteLink).toBeDefined();
+    expect(inviteLink?.getAttribute("href")).toBe("/projects/p1/team");
+
+    const memberProject = {
+      ...makeProject(),
+      issueCount: 0,
+      team: { id: "t1", name: "Acme", role: "member" as const },
+    };
+    const { host: memberHost } = await mountReports([], memberProject);
+    const memberInviteLink = [...memberHost.querySelectorAll("a")].find(
+      (a) => a.textContent?.trim() === "Invite teammates",
+    );
+    expect(memberInviteLink).toBeUndefined();
+  });
 });

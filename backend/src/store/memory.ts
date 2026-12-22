@@ -282,8 +282,12 @@ export function createMemoryStore(): Store {
               text: i.text,
               audioTranscript: i.audioTranscript,
               videoTranscript: i.videoTranscript,
-              region: i.region ? structuredClone(i.region) : null,
-              metadata: structuredClone(i.metadata),
+              region: i.region?.selector !== undefined ? { selector: i.region.selector } : null,
+              metadata: {
+                url: i.metadata.url,
+                ...(i.metadata.selector !== undefined && { selector: i.metadata.selector }),
+                consoleErrors: [...i.metadata.consoleErrors],
+              },
               embedding: i.embedding ? [...i.embedding] : null,
             }),
           );
@@ -469,12 +473,6 @@ export function createMemoryStore(): Store {
           .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
           .map(copyTag);
       },
-      async getTag(id) {
-        return maybe(
-          projectTags.find((t) => t.id === id),
-          copyTag,
-        );
-      },
       async createTag(input) {
         if (projectTags.some((t) => t.projectId === input.projectId && t.slug === input.slug)) {
           throw new TagConflictError(input.slug);
@@ -632,14 +630,14 @@ export function createMemoryStore(): Store {
             voteCount: featureVotes.filter((v) => v.featureId === f.id).length,
           }));
       },
-      async listPublicForProject(projectId, voterHash) {
+      async listPublicForProject(projectId, voterHash, since) {
         return features
           .filter((f) => f.projectId === projectId && f.isPublic)
           .map((f) => {
             const votes = featureVotes.filter((v) => v.featureId === f.id);
             return {
               ...copyFeature(f),
-              requestCount: issues.filter((i) => i.featureId === f.id).length,
+              requestCount: matchingIssues(projectId, { featureId: f.id, since }).length,
               voteCount: votes.length,
               voted: Boolean(voterHash && votes.some((v) => v.voterHash === voterHash)),
             };
@@ -654,44 +652,34 @@ export function createMemoryStore(): Store {
       async countVotes(featureId) {
         return featureVotes.filter((v) => v.featureId === featureId).length;
       },
+      async hasVoted(featureId, voterHash) {
+        return featureVotes.some((v) => v.featureId === featureId && v.voterHash === voterHash);
+      },
       async toggleVote({ featureId, projectId, voterHash, voterEmail, action = "toggle" }) {
-        const normalizedEmail = voterEmail ? voterEmail.trim().toLowerCase() : null;
-        const byHashIdx = featureVotes.findIndex((v) => v.featureId === featureId && v.voterHash === voterHash);
-        const byEmail = normalizedEmail
-          ? featureVotes.find((v) => v.featureId === featureId && v.voterEmail === normalizedEmail)
-          : undefined;
-        let voted: boolean;
-        if (byHashIdx !== -1) {
-          const existing = featureVotes[byHashIdx];
-          if (action === "vote") {
-            if (existing && normalizedEmail && !existing.voterEmail && !byEmail) {
-              existing.voterEmail = normalizedEmail;
-            }
-            voted = true;
-          } else {
-            featureVotes.splice(byHashIdx, 1);
-            voted = false;
-          }
-        } else if (action === "unvote") {
-          voted = false;
-        } else if (byEmail) {
-          voted = true;
-        } else {
-          featureVotes.unshift({
+        if (!features.some((f) => f.id === featureId)) return null;
+        const email = voterEmail?.trim().toLowerCase() || null;
+        const mine = featureVotes.find((v) => v.featureId === featureId && v.voterHash === voterHash);
+        const voted = action === "vote" || (action === "toggle" && !mine);
+        if (mine && !voted) {
+          remove(featureVotes, (v) => v === mine);
+        } else if (mine) {
+          mine.voterEmail ??= email;
+        } else if (voted) {
+          featureVotes.push({
             id: crypto.randomUUID(),
             featureId,
             projectId,
             voterHash,
-            voterEmail: normalizedEmail,
+            voterEmail: email,
             shippedEmailSentAt: null,
             createdAt: new Date(),
           });
-          voted = true;
         }
         return { voted, voteCount: featureVotes.filter((v) => v.featureId === featureId).length };
       },
-      async listVotesForFeature(featureId) {
-        return featureVotes.filter((v) => v.featureId === featureId).map(copyFeatureVote);
+      async listEmailVotes(featureId) {
+        // pushed as they come, so already oldest first
+        return featureVotes.filter((v) => v.featureId === featureId && v.voterEmail !== null).map(copyFeatureVote);
       },
       async claimVoteShippedEmail(ids, at) {
         const uniqueIds = [...new Set(ids)];
@@ -747,24 +735,13 @@ export function createMemoryStore(): Store {
       },
       async merge(fromId, intoId) {
         const into = features.find((f) => f.id === intoId);
-        if (!into) return;
+        if (!into || !features.some((f) => f.id === fromId)) return;
         for (const issue of issues) {
           if (issue.featureId === fromId) issue.featureId = intoId;
         }
-        const intoVotes = featureVotes.filter((v) => v.featureId === intoId);
-        const existingHashes = new Set(intoVotes.map((v) => v.voterHash));
-        const existingEmails = new Set(intoVotes.map((v) => v.voterEmail).filter((e): e is string => e !== null));
-        for (let i = featureVotes.length - 1; i >= 0; i--) {
-          const vote = featureVotes[i];
-          if (!vote || vote.featureId !== fromId) continue;
-          if (existingHashes.has(vote.voterHash) || (vote.voterEmail !== null && existingEmails.has(vote.voterEmail))) {
-            featureVotes.splice(i, 1);
-          } else {
-            vote.featureId = intoId;
-            existingHashes.add(vote.voterHash);
-            if (vote.voterEmail !== null) existingEmails.add(vote.voterEmail);
-          }
-        }
+        const voters = new Set(featureVotes.filter((v) => v.featureId === intoId).map((v) => v.voterHash));
+        remove(featureVotes, (v) => v.featureId === fromId && voters.has(v.voterHash));
+        for (const vote of featureVotes) if (vote.featureId === fromId) vote.featureId = intoId;
         remove(features, (f) => f.id === fromId);
         into.updatedAt = new Date();
       },

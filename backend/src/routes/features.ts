@@ -1,11 +1,12 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { z } from "zod";
-import type { Feature, FeatureDetail } from "@tellfix/shared";
+import type { Feature, FeatureDetail, TeamRole } from "@tellfix/shared";
 
 import { sendFeatureStatusEvent } from "../integrations/webhook-events.ts";
 import { projectAccess, inHistory } from "../lib/access.ts";
 import { sendFeatureShippedEmails } from "../lib/lifecycle-emails.ts";
+import { atLeast } from "../lib/teams.ts";
 import { reportLinks, toFeature, toIssues } from "../lib/serialize.ts";
 import { runInBackground } from "../runtime/background.ts";
 import { requireModule } from "../store/modules.ts";
@@ -54,11 +55,22 @@ const mergeSchema = z.object({ into: z.string().min(1) });
 async function featureAccess(
   c: Context<AppEnv>,
   id: string,
-): Promise<{ feature: FeatureRecord; project: ProjectRecord; since?: number } | Response> {
+): Promise<{ feature: FeatureRecord; project: ProjectRecord; role: TeamRole; since?: number } | Response> {
   const feature = await requireModule(c.get("store"), "features").get(id);
   if (!feature) return c.json({ error: "Not found" }, 404);
   const access = await projectAccess(c, feature.projectId, "member");
-  return access instanceof Response ? access : { feature, project: access.project, since: access.benefits.since };
+  return access instanceof Response
+    ? access
+    : { feature, project: access.project, role: access.role, since: access.benefits.since };
+}
+
+/** What a feature shows the public is an admin's to decide, as the portal
+ *  itself is: the response to send someone else who tries, or null. Anyone in
+ *  the Team may still reword a public feature or merge into it; a merge keeps
+ *  the target's words and whether it is public, so it publishes nothing. */
+function refusePublishing(c: Context<AppEnv>, role: TeamRole): Response | null {
+  if (atLeast(role, "admin")) return null;
+  return c.json({ error: "Only team admins can change whether a feature is public" }, 403);
 }
 
 /** The feature as the API shows it, with its current request and vote counts. */
@@ -90,6 +102,8 @@ export const featuresRoute = new Hono<AppEnv>()
     if (!parsed.success) return c.json({ error: "Invalid body", issues: parsed.error.issues }, 400);
     const access = await projectAccess(c, c.req.param("projectId"), "member");
     if (access instanceof Response) return access;
+    const refused = parsed.data.isPublic ? refusePublishing(c, access.role) : null;
+    if (refused) return refused;
     const { project } = access;
     const store = c.get("store");
     const features = requireModule(store, "features");
@@ -146,6 +160,8 @@ export const featuresRoute = new Hono<AppEnv>()
     const features = requireModule(store, "features");
     const access = await featureAccess(c, c.req.param("id"));
     if (access instanceof Response) return access;
+    const refused = parsed.data.isPublic !== undefined ? refusePublishing(c, access.role) : null;
+    if (refused) return refused;
     const { feature, project } = access;
     const updated = await features.update(feature.id, parsed.data);
     if (!updated) return c.json({ error: "Not found" }, 404);

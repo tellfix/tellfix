@@ -14,6 +14,7 @@ import { api, isAuthRedirect } from "../lib/api";
 import { byDemand, FEATURE_STATUSES, syncDraft, totalDemand } from "../lib/feature";
 import { importanceLabel } from "../lib/issue";
 import { cleanIdentity, highlightLine } from "../lib/reporter";
+import { canAdmin } from "../lib/team";
 import { useProject } from "../lib/useProject";
 import { usePageTitle } from "../lib/page-title";
 import { timeAgo } from "../lib/utils";
@@ -200,17 +201,21 @@ function FeatureView({ featureId, project }: { featureId: string; project: Proje
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3">
-            <Button
-              type="button"
-              size="sm"
-              variant={feature.isPublic ? "secondary" : "outline"}
-              disabled={busy}
-              aria-pressed={feature.isPublic}
-              onClick={() => void act(() => api.updateFeature(feature.id, { isPublic: !feature.isPublic }))}
-            >
-              {feature.isPublic ? <Globe className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
-              <span>{feature.isPublic ? "Public on portal" : "Private"}</span>
-            </Button>
+            {/* for admins, whom alone the API lets; still there for a published
+                feature, to take it back while the portal is off */}
+            {canAdmin(project.team.role) && (project.portalEnabled || feature.isPublic) && (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={busy}
+                aria-pressed={feature.isPublic}
+                onClick={() => void act(() => api.updateFeature(feature.id, { isPublic: !feature.isPublic }))}
+              >
+                {feature.isPublic ? <Globe /> : <Lock />}
+                {feature.isPublic ? "Public on portal" : "Private"}
+              </Button>
+            )}
             <label className="flex items-center gap-2 text-xs text-muted">
               Status
               <Select

@@ -116,14 +116,7 @@ const updateSchema = z
     /** Unique URL slug for `/p/:slug/features`; blank or null clears it. */
     portalSlug: z
       .union([
-        z
-          .string()
-          .trim()
-          .toLowerCase()
-          .regex(
-            PORTAL_SLUG_PATTERN,
-            "must be 2-50 lowercase letters, numbers, or hyphens, starting and ending with a letter or number",
-          ),
+        z.string().trim().toLowerCase().regex(PORTAL_SLUG_PATTERN),
         z
           .string()
           .trim()
@@ -325,6 +318,16 @@ export const projectsRoute = new Hono<AppEnv>()
   .patch("/:id", async (c) => {
     const parsed = updateSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) {
+      if (parsed.error.issues.some((issue) => issue.path[0] === "portalSlug")) {
+        return c.json(
+          {
+            error:
+              "A portal slug is 2 to 50 lowercase letters, numbers or hyphens, starting and ending with a letter or number",
+            code: "portal_slug_invalid",
+          },
+          400,
+        );
+      }
       return c.json({ error: "Invalid body", issues: parsed.error.issues }, 400);
     }
     const access = await projectAccess(c, c.req.param("id"), "admin");

@@ -31,6 +31,7 @@ import type {
   ShopifyShopRecord,
   SimilarityCandidate,
   SubscriptionRecord,
+  TeamInviteLinkRecord,
   TeamInviteRecord,
   TeamMemberRecord,
   TeamRecord,
@@ -147,6 +148,23 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       },
       async acceptInvite(id, userId, now) {
         return convex.mutation(api.teams.acceptInvite, { id, userId, now: now.getTime() });
+      },
+      async createInviteLink({ expiresAt, ...input }) {
+        return toInviteLink(
+          await convex.mutation(api.teams.createInviteLink, { ...input, expiresAt: millis(expiresAt) }),
+        );
+      },
+      async findInviteLink(tokenHash) {
+        return maybe(await convex.query(api.teams.findInviteLink, { tokenHash }), toInviteLink);
+      },
+      async listInviteLinks(teamId) {
+        return (await convex.query(api.teams.listInviteLinks, { teamId })).map(toInviteLink);
+      },
+      async revokeInviteLink(teamId, id, at) {
+        return maybe(await convex.mutation(api.teams.revokeInviteLink, { teamId, id, at: at.getTime() }), toInviteLink);
+      },
+      async acceptInviteLink(tokenHash, userId, now) {
+        return convex.mutation(api.teams.acceptInviteLink, { tokenHash, userId, now: now.getTime() });
       },
     },
 
@@ -265,8 +283,12 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
             text: i.text,
             audioTranscript: i.audioTranscript,
             videoTranscript: i.videoTranscript,
-            region: i.region,
-            metadata: i.metadata,
+            region: i.region?.selector !== undefined ? { selector: i.region.selector } : null,
+            metadata: {
+              url: i.metadata.url,
+              ...(i.metadata.selector !== undefined && { selector: i.metadata.selector }),
+              consoleErrors: i.metadata.consoleErrors,
+            },
             embedding: i.embedding,
           }),
         );
@@ -397,9 +419,6 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       async listTags(projectId) {
         return (await convex.query(api.collaboration.listTags, { projectId })).map(toProjectTag);
       },
-      async getTag(id) {
-        return maybe(await convex.query(api.collaboration.getTag, { id }), toProjectTag);
-      },
       async createTag(input) {
         const result = await convex.mutation(api.collaboration.createTag, input);
         if (result.conflict) throw new TagConflictError(input.slug);
@@ -480,12 +499,13 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
           voteCount: row.voteCount,
         }));
       },
-      async listPublicForProject(projectId, voterHash) {
+      async listPublicForProject(projectId, voterHash, since) {
         const rows = await convex.query(api.features.listPublicForProject, { projectId, voterHash: voterHash ?? null });
         const counts = await relatedCounts(
           projectId,
           rows.map((row) => row.id),
           "featureId",
+          since,
         );
         return rows.map((row) => ({
           ...toFeature(row),
@@ -503,8 +523,11 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       async toggleVote(input) {
         return convex.mutation(api.features.toggleVote, input);
       },
-      async listVotesForFeature(featureId) {
-        return (await convex.query(api.features.listVotesForFeature, { featureId })).map(toFeatureVote);
+      async hasVoted(featureId, voterHash) {
+        return convex.query(api.features.hasVoted, { featureId, voterHash });
+      },
+      async listEmailVotes(featureId) {
+        return (await convex.query(api.features.listEmailVotes, { featureId })).map(toFeatureVote);
       },
       async claimVoteShippedEmail(ids, at) {
         return convex.mutation(api.features.claimVoteShippedEmail, { ids, at: at.getTime() });
@@ -953,6 +976,17 @@ function toTeamMember(row: Stamped<TeamMemberRecord, "createdAt">): TeamMemberRe
 
 function toInvite(row: Stamped<TeamInviteRecord, "createdAt" | "expiresAt">): TeamInviteRecord {
   return { ...row, expiresAt: new Date(row.expiresAt), createdAt: new Date(row.createdAt) };
+}
+
+function toInviteLink(
+  row: Stamped<TeamInviteLinkRecord, "createdAt" | "expiresAt" | "revokedAt">,
+): TeamInviteLinkRecord {
+  return {
+    ...row,
+    expiresAt: row.expiresAt == null ? null : new Date(row.expiresAt),
+    revokedAt: row.revokedAt == null ? null : new Date(row.revokedAt),
+    createdAt: new Date(row.createdAt),
+  };
 }
 
 function toProject(

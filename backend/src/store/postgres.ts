@@ -1,6 +1,24 @@
 import type { AppInfo, DeviceInfo, Identity, ReportField, ReportPlatform } from "@tellfix/shared";
 import { DrizzleAdapter } from "@auth/drizzle-adapter";
-import { and, asc, count, desc, eq, gt, gte, inArray, isNull, lt, lte, ne, or, sql, type SQL } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  gt,
+  exists,
+  gte,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  lte,
+  ne,
+  or,
+  sql,
+  type SQL,
+} from "drizzle-orm";
 
 import type { DB } from "../db/connect.ts";
 import {
@@ -27,6 +45,7 @@ import {
   shopifyShops,
   signInAttempts,
   subscriptions,
+  teamInviteLinks,
   teamInvites,
   teamMembers,
   teams,
@@ -56,10 +75,12 @@ import type {
   DestinationRecord,
   FullStore,
   InviteAcceptance,
+  InviteLinkAcceptance,
   IssueFilter,
   IssueSummaryRecord,
   MembershipChange,
   ShopifyCustomerRef,
+  SimilarityCandidate,
 } from "./types.ts";
 
 // What a search reads of an issue, as `issueMatches` reads it
@@ -174,6 +195,35 @@ export const fromPostgres = { destination: toDestination };
 const PRUNE_RATE_LIMITS_EVERY = 100;
 
 export function createPostgresStore(db: DB): FullStore {
+  /** A project's requests and votes for each feature, each counted by itself:
+   *  joining both to the features at once would read requests times votes. */
+  function featureCounts(projectId: string, since?: number) {
+    const requests = db
+      .select({ featureId: issues.featureId, n: count().as("requests_n") })
+      .from(issues)
+      .where(
+        and(
+          eq(issues.projectId, projectId),
+          isNotNull(issues.featureId),
+          since === undefined ? undefined : gte(issues.createdAt, new Date(since)),
+        ),
+      )
+      .groupBy(issues.featureId)
+      .as("feature_requests");
+    const votes = db
+      .select({ featureId: featureVotes.featureId, n: count().as("votes_n") })
+      .from(featureVotes)
+      .where(eq(featureVotes.projectId, projectId))
+      .groupBy(featureVotes.featureId)
+      .as("votes_by_feature");
+    return {
+      requests,
+      votes,
+      requestCount: sql<number>`coalesce(${requests.n}, 0)`.mapWith(Number),
+      voteCount: sql<number>`coalesce(${votes.n}, 0)`.mapWith(Number),
+    };
+  }
+
   // Locks this email's sign-in row for the rest of the transaction, creating
   // it first. Code requests and attempts for one email take turns on it.
   async function lockSignIn(tx: Tx, identifier: string): Promise<Date[]> {
@@ -197,11 +247,27 @@ export function createPostgresStore(db: DB): FullStore {
   }
 
   // Locks the Team's row for the rest of the transaction, so changes to its
-  // members take turns, and returns the member being changed, the member
+  // members take turns. Always taken before a row of its invites or links:
+  // the other order can deadlock with a removal.
+  async function lockTeam(tx: Tx, teamId: string): Promise<void> {
+    await tx.select({ id: teams.id }).from(teams).where(eq(teams.id, teamId)).for("update");
+  }
+
+  // Deletes the invite this person's address still has to the Team. Left
+  // behind, it would let them back in after a removal, in its role.
+  async function dropInvite(tx: Tx, teamId: string, userId: string): Promise<void> {
+    const [user] = await tx.select({ email: users.email }).from(users).where(eq(users.id, userId));
+    if (!user) return;
+    await tx
+      .delete(teamInvites)
+      .where(and(eq(teamInvites.teamId, teamId), eq(teamInvites.email, user.email.trim().toLowerCase())));
+  }
+
+  // Locks the Team, and returns the member being changed, the member
   // making the change ("gone" when no longer in the Team; null when none was
   // named) and how many Owners there are.
   async function lockMembership(tx: Tx, teamId: string, userId: string, actorId: string | undefined) {
-    await tx.select({ id: teams.id }).from(teams).where(eq(teams.id, teamId)).for("update");
+    await lockTeam(tx, teamId);
     const rows = await tx.select().from(teamMembers).where(eq(teamMembers.teamId, teamId));
     return {
       member: rows.find((r) => r.userId === userId) ?? null,
@@ -283,6 +349,14 @@ export function createPostgresStore(db: DB): FullStore {
           if (actor === "gone" || (actor && !mayManage(actor.role, member.role))) return "forbidden";
           if (leavesNoOwner(owners, member.role, null)) return "last_owner";
           await tx.delete(teamMembers).where(and(eq(teamMembers.teamId, teamId), eq(teamMembers.userId, userId)));
+          await dropInvite(tx, teamId, userId);
+          // Someone put out must not walk back in with a link they saw.
+          if (actorId !== undefined) {
+            await tx
+              .update(teamInviteLinks)
+              .set({ revokedAt: new Date() })
+              .where(and(eq(teamInviteLinks.teamId, teamId), isNull(teamInviteLinks.revokedAt)));
+          }
           const teamProjectIds = tx.select({ id: projects.id }).from(projects).where(eq(projects.teamId, teamId));
           await tx
             .update(issues)
@@ -326,6 +400,12 @@ export function createPostgresStore(db: DB): FullStore {
       },
       async acceptInvite(id, userId, now) {
         return db.transaction(async (tx): Promise<InviteAcceptance> => {
+          const [found] = await tx
+            .select({ teamId: teamInvites.teamId })
+            .from(teamInvites)
+            .where(eq(teamInvites.id, id));
+          if (!found) return { status: "not_found" };
+          await lockTeam(tx, found.teamId);
           // Of two accepts at once, the second waits here and then finds the
           // invite gone.
           const [invite] = await tx.select().from(teamInvites).where(eq(teamInvites.id, id)).for("update");
@@ -337,6 +417,65 @@ export function createPostgresStore(db: DB): FullStore {
             .values({ teamId: invite.teamId, userId, role: invite.role })
             .onConflictDoNothing();
           return { status: "accepted", teamId: invite.teamId };
+        });
+      },
+      async createInviteLink(input) {
+        const [row] = await db.insert(teamInviteLinks).values(input).returning();
+        if (!row) throw new Error("team invite link insert returned no row");
+        return row;
+      },
+      async findInviteLink(tokenHash) {
+        const [row] = await db.select().from(teamInviteLinks).where(eq(teamInviteLinks.tokenHash, tokenHash)).limit(1);
+        return row ?? null;
+      },
+      async listInviteLinks(teamId) {
+        return db
+          .select()
+          .from(teamInviteLinks)
+          .where(eq(teamInviteLinks.teamId, teamId))
+          .orderBy(desc(teamInviteLinks.createdAt), desc(teamInviteLinks.id));
+      },
+      async revokeInviteLink(teamId, id, at) {
+        const mine = and(eq(teamInviteLinks.id, id), eq(teamInviteLinks.teamId, teamId));
+        const [revoked] = await db
+          .update(teamInviteLinks)
+          .set({ revokedAt: at })
+          .where(and(mine, isNull(teamInviteLinks.revokedAt)))
+          .returning();
+        if (revoked) return revoked;
+        const [row] = await db.select().from(teamInviteLinks).where(mine).limit(1);
+        return row ?? null;
+      },
+      async acceptInviteLink(tokenHash, userId, now) {
+        return db.transaction(async (tx): Promise<InviteLinkAcceptance> => {
+          const [found] = await tx
+            .select({ teamId: teamInviteLinks.teamId })
+            .from(teamInviteLinks)
+            .where(eq(teamInviteLinks.tokenHash, tokenHash));
+          if (!found) return { status: "not_found" };
+          await lockTeam(tx, found.teamId);
+          const [link] = await tx
+            .select()
+            .from(teamInviteLinks)
+            .where(eq(teamInviteLinks.tokenHash, tokenHash))
+            .for("update");
+          if (!link) return { status: "not_found" };
+          if (link.revokedAt !== null) return { status: "revoked" };
+          if (link.expiresAt !== null && link.expiresAt <= now) return { status: "expired" };
+          const [existing] = await tx
+            .select({ userId: teamMembers.userId })
+            .from(teamMembers)
+            .where(and(eq(teamMembers.teamId, link.teamId), eq(teamMembers.userId, userId)))
+            .limit(1);
+          if (existing) return { status: "accepted", teamId: link.teamId, alreadyMember: true };
+          if (link.maxUses !== null && link.useCount >= link.maxUses) return { status: "exhausted" };
+          await tx
+            .update(teamInviteLinks)
+            .set({ useCount: sql`${teamInviteLinks.useCount} + 1` })
+            .where(eq(teamInviteLinks.id, link.id));
+          await tx.insert(teamMembers).values({ teamId: link.teamId, userId, role: link.role }).onConflictDoNothing();
+          await dropInvite(tx, link.teamId, userId);
+          return { status: "accepted", teamId: link.teamId, alreadyMember: false };
         });
       },
     },
@@ -581,14 +720,34 @@ export function createPostgresStore(db: DB): FullStore {
             text: issues.text,
             audioTranscript: issues.audioTranscript,
             videoTranscript: issues.videoTranscript,
-            region: issues.region,
-            metadata: issues.metadata,
             embedding: issues.embedding,
+            regionSelector: sql<string | null>`${issues.region}->>'selector'`,
+            metaUrl: sql<string>`coalesce(${issues.metadata}->>'url', '')`,
+            metaSelector: sql<string | null>`${issues.metadata}->>'selector'`,
+            metaConsoleErrors: sql<
+              string[]
+            >`case when jsonb_typeof(${issues.metadata}->'consoleErrors') = 'array' then ${issues.metadata}->'consoleErrors' else '[]'::jsonb end`,
           })
           .from(issues)
           .where(and(issuesWhere(projectId, { status, kind, since }), isNull(issues.duplicateOf)))
           .orderBy(desc(issues.createdAt), desc(issues.id));
-        return limit === undefined ? query : query.limit(limit);
+        const rows = await (limit === undefined ? query : query.limit(limit));
+        return rows.map(
+          (r): SimilarityCandidate => ({
+            id: r.id,
+            kind: r.kind,
+            text: r.text,
+            audioTranscript: r.audioTranscript,
+            videoTranscript: r.videoTranscript,
+            region: r.regionSelector !== null ? { selector: r.regionSelector } : null,
+            metadata: {
+              url: r.metaUrl,
+              ...(r.metaSelector !== null && { selector: r.metaSelector }),
+              consoleErrors: r.metaConsoleErrors,
+            },
+            embedding: r.embedding,
+          }),
+        );
       },
       async countForProject(projectId, filter) {
         const [row] = await db.select({ n: count() }).from(issues).where(issuesWhere(projectId, filter));
@@ -878,10 +1037,6 @@ export function createPostgresStore(db: DB): FullStore {
           .from(projectTags)
           .where(eq(projectTags.projectId, projectId))
           .orderBy(asc(projectTags.name), asc(projectTags.id));
-      },
-      async getTag(id) {
-        const [row] = await db.select().from(projectTags).where(eq(projectTags.id, id)).limit(1);
-        return row ?? null;
       },
       async createTag(input) {
         try {
@@ -1175,41 +1330,28 @@ export function createPostgresStore(db: DB): FullStore {
 
     features: {
       async listForProject(projectId, since) {
+        const { requests, votes, requestCount, voteCount } = featureCounts(projectId, since);
         const rows = await db
-          .select({
-            feature: features,
-            requestCount: sql<number>`count(distinct ${issues.id})`.mapWith(Number),
-            voteCount: sql<number>`count(distinct ${featureVotes.id})`.mapWith(Number),
-          })
+          .select({ feature: features, requestCount, voteCount })
           .from(features)
-          .leftJoin(
-            issues,
-            and(
-              eq(issues.featureId, features.id),
-              since === undefined ? undefined : gte(issues.createdAt, new Date(since)),
-            ),
-          )
-          .leftJoin(featureVotes, eq(featureVotes.featureId, features.id))
+          .leftJoin(requests, eq(requests.featureId, features.id))
+          .leftJoin(votes, eq(votes.featureId, features.id))
           .where(eq(features.projectId, projectId))
-          .groupBy(features.id)
           .orderBy(desc(features.createdAt));
         return rows.map((r) => ({ ...r.feature, requestCount: r.requestCount, voteCount: r.voteCount }));
       },
-      async listPublicForProject(projectId, voterHash) {
+      async listPublicForProject(projectId, voterHash, since) {
+        const { requests, votes, requestCount, voteCount } = featureCounts(projectId, since);
+        const mine = db
+          .select({ id: featureVotes.id })
+          .from(featureVotes)
+          .where(and(eq(featureVotes.featureId, features.id), eq(featureVotes.voterHash, voterHash ?? "")));
         const rows = await db
-          .select({
-            feature: features,
-            requestCount: sql<number>`count(distinct ${issues.id})`.mapWith(Number),
-            voteCount: sql<number>`count(distinct ${featureVotes.id})`.mapWith(Number),
-            voted: voterHash
-              ? sql<boolean>`coalesce(bool_or(${featureVotes.voterHash} = ${voterHash}), false)`.mapWith(Boolean)
-              : sql<boolean>`false`.mapWith(Boolean),
-          })
+          .select({ feature: features, requestCount, voteCount, voted: sql<boolean>`${exists(mine)}` })
           .from(features)
-          .leftJoin(issues, eq(issues.featureId, features.id))
-          .leftJoin(featureVotes, eq(featureVotes.featureId, features.id))
+          .leftJoin(requests, eq(requests.featureId, features.id))
+          .leftJoin(votes, eq(votes.featureId, features.id))
           .where(and(eq(features.projectId, projectId), eq(features.isPublic, true)))
-          .groupBy(features.id)
           .orderBy(desc(features.createdAt));
         return rows.map((r) => ({
           ...r.feature,
@@ -1229,53 +1371,41 @@ export function createPostgresStore(db: DB): FullStore {
           .where(eq(featureVotes.featureId, featureId));
         return row?.count ?? 0;
       },
+      async hasVoted(featureId, voterHash) {
+        const [row] = await db
+          .select({ id: featureVotes.id })
+          .from(featureVotes)
+          .where(and(eq(featureVotes.featureId, featureId), eq(featureVotes.voterHash, voterHash)))
+          .limit(1);
+        return row !== undefined;
+      },
       async toggleVote({ featureId, projectId, voterHash, voterEmail, action = "toggle" }) {
-        const normalizedEmail = voterEmail ? voterEmail.trim().toLowerCase() : null;
         return db.transaction(async (tx) => {
-          const [byHash] = await tx
-            .select()
-            .from(featureVotes)
-            .where(and(eq(featureVotes.featureId, featureId), eq(featureVotes.voterHash, voterHash)))
-            .limit(1);
-          const [byEmail] = normalizedEmail
-            ? await tx
-                .select()
-                .from(featureVotes)
-                .where(and(eq(featureVotes.featureId, featureId), eq(featureVotes.voterEmail, normalizedEmail)))
-                .limit(1)
-            : [undefined];
-
-          let voted: boolean;
-          if (byHash) {
-            if (action === "vote") {
-              if (normalizedEmail && !byHash.voterEmail && !byEmail) {
-                await tx
-                  .update(featureVotes)
-                  .set({ voterEmail: normalizedEmail })
-                  .where(eq(featureVotes.id, byHash.id));
-              }
-              voted = true;
-            } else {
-              await tx.delete(featureVotes).where(eq(featureVotes.id, byHash.id));
-              voted = false;
-            }
-          } else if (action === "unvote") {
-            voted = false;
-          } else if (byEmail) {
-            voted = true;
-          } else {
+          // Held until the vote is in, so the feature can't be deleted or merged
+          // away meanwhile (merge locks it before it moves the votes).
+          const [feature] = await tx
+            .select({ id: features.id })
+            .from(features)
+            .where(eq(features.id, featureId))
+            .for("key share");
+          if (!feature) return null;
+          const removed =
+            action === "vote"
+              ? []
+              : await tx
+                  .delete(featureVotes)
+                  .where(and(eq(featureVotes.featureId, featureId), eq(featureVotes.voterHash, voterHash)))
+                  .returning({ id: featureVotes.id });
+          const voted = action === "vote" || (action === "toggle" && removed.length === 0);
+          if (voted) {
             await tx
               .insert(featureVotes)
-              .values({
-                featureId,
-                projectId,
-                voterHash,
-                voterEmail: normalizedEmail,
-              })
-              .onConflictDoNothing();
-            voted = true;
+              .values({ featureId, projectId, voterHash, voterEmail: voterEmail?.trim().toLowerCase() || null })
+              .onConflictDoUpdate({
+                target: [featureVotes.featureId, featureVotes.voterHash],
+                set: { voterEmail: sql`coalesce(${featureVotes.voterEmail}, excluded.voter_email)` },
+              });
           }
-
           const [counted] = await tx
             .select({ count: count(featureVotes.id) })
             .from(featureVotes)
@@ -1283,25 +1413,26 @@ export function createPostgresStore(db: DB): FullStore {
           return { voted, voteCount: counted?.count ?? 0 };
         });
       },
-      async listVotesForFeature(featureId) {
-        return db.select().from(featureVotes).where(eq(featureVotes.featureId, featureId));
+      async listEmailVotes(featureId) {
+        return db
+          .select()
+          .from(featureVotes)
+          .where(and(eq(featureVotes.featureId, featureId), isNotNull(featureVotes.voterEmail)))
+          .orderBy(asc(featureVotes.createdAt), asc(featureVotes.id));
       },
       async claimVoteShippedEmail(ids, at) {
         const uniqueIds = [...new Set(ids)];
         if (uniqueIds.length === 0) return false;
         return db.transaction(async (tx) => {
-          const updated = await tx
-            .update(featureVotes)
-            .set({ shippedEmailSentAt: at })
-            .where(and(inArray(featureVotes.id, uniqueIds), isNull(featureVotes.shippedEmailSentAt)))
-            .returning({ id: featureVotes.id });
-          if (updated.length !== uniqueIds.length) {
-            await tx
-              .update(featureVotes)
-              .set({ shippedEmailSentAt: null })
-              .where(and(inArray(featureVotes.id, uniqueIds), eq(featureVotes.shippedEmailSentAt, at)));
-            return false;
-          }
+          // Locked in one order, as claimResolutionEmail locks its reports.
+          const rows = await tx
+            .select({ sent: featureVotes.shippedEmailSentAt })
+            .from(featureVotes)
+            .where(inArray(featureVotes.id, uniqueIds))
+            .orderBy(asc(featureVotes.id))
+            .for("update");
+          if (rows.length !== uniqueIds.length || rows.some((row) => row.sent)) return false;
+          await tx.update(featureVotes).set({ shippedEmailSentAt: at }).where(inArray(featureVotes.id, uniqueIds));
           return true;
         });
       },
@@ -1333,24 +1464,22 @@ export function createPostgresStore(db: DB): FullStore {
       async merge(fromId, intoId) {
         await db.transaction(async (tx) => {
           await tx.update(issues).set({ featureId: intoId }).where(eq(issues.featureId, fromId));
-          const [fromVotes, intoVotes] = await Promise.all([
-            tx.select().from(featureVotes).where(eq(featureVotes.featureId, fromId)),
-            tx.select().from(featureVotes).where(eq(featureVotes.featureId, intoId)),
-          ]);
-          const existingHashes = new Set(intoVotes.map((v) => v.voterHash));
-          const existingEmails = new Set(intoVotes.map((v) => v.voterEmail).filter((e): e is string => e !== null));
-          for (const vote of fromVotes) {
-            if (
-              existingHashes.has(vote.voterHash) ||
-              (vote.voterEmail !== null && existingEmails.has(vote.voterEmail))
-            ) {
-              await tx.delete(featureVotes).where(eq(featureVotes.id, vote.id));
-            } else {
-              await tx.update(featureVotes).set({ featureId: intoId }).where(eq(featureVotes.id, vote.id));
-              existingHashes.add(vote.voterHash);
-              if (vote.voterEmail !== null) existingEmails.add(vote.voterEmail);
-            }
-          }
+          // Votes arriving on either feature from here on wait for the merge, so
+          // none lands on the one about to go.
+          const both = await tx
+            .select({ id: features.id })
+            .from(features)
+            .where(inArray(features.id, [fromId, intoId]))
+            .orderBy(asc(features.id))
+            .for("update");
+          if (both.length < 2) return;
+          // Whoever voted for both keeps their vote on the target. What stays
+          // behind goes with the feature.
+          await tx.execute(sql`
+            insert into ${featureVotes} (id, feature_id, project_id, voter_hash, voter_email, shipped_email_sent_at, created_at)
+            select gen_random_uuid()::text, ${intoId}, project_id, voter_hash, voter_email, shipped_email_sent_at, created_at
+            from ${featureVotes} where feature_id = ${fromId}
+            on conflict (feature_id, voter_hash) do nothing`);
           await tx.delete(features).where(eq(features.id, fromId));
           await tx.update(features).set({ updatedAt: new Date() }).where(eq(features.id, intoId));
         });
