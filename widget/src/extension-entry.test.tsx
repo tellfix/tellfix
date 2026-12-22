@@ -3,7 +3,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ask, close, extensionTransport, open, tabScreenshot } from "./extension-entry.ts";
 import {
   BRIDGE_CHANNEL,
+  BUSY_ATTRIBUTE,
   EXTENSION_GLOBAL,
+  OPEN_ATTRIBUTE,
   TELLFIX_EXTENSION_HOST_ID,
   TELLFIX_HOST_ID,
   dataUrlToBlob,
@@ -162,7 +164,8 @@ describe("open", () => {
     vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
     const embedded = createShadowHost({ id: TELLFIX_HOST_ID });
     document.body.appendChild(embedded.element);
-    const embeddedClose = vi.fn();
+    const embeddedClose = vi.fn(() => embedded.element.removeAttribute(OPEN_ATTRIBUTE));
+    embedded.element.setAttribute(OPEN_ATTRIBUTE, "");
     Reflect.set(window, "Tellfix", { open: vi.fn(), close: embeddedClose });
 
     try {
@@ -186,7 +189,7 @@ describe("open", () => {
 
       // Opening the extension widget closes any open embedded widget
       expect(embeddedClose).toHaveBeenCalledTimes(1);
-      expect(extHost.getAttribute("data-tellfix-open")).toBe("true");
+      expect(extHost.hasAttribute(OPEN_ATTRIBUTE)).toBe(true);
 
       // Start a feature request draft in the extension widget
       const featureBtn = [...(shadow()?.querySelectorAll("button") ?? [])].find((b) =>
@@ -206,20 +209,43 @@ describe("open", () => {
       // Closing via the extension symbol hides the panel without destroying the draft
       act(() => close());
       await ready();
-      expect(extHost.getAttribute("data-tellfix-open")).toBeNull();
+      expect(extHost.hasAttribute(OPEN_ATTRIBUTE)).toBe(false);
       expect(extHost.getAttribute("aria-modal")).toBeNull();
       expect(shadow()?.querySelector("textarea")?.closest("[hidden]")).not.toBeNull();
 
+      embedded.element.setAttribute(OPEN_ATTRIBUTE, "");
       // Reopening for the same project closes the embedded widget again and restores the draft
       act(() => open({ projectId: "p-coexist", projectName: "Internal QA", key: "k-coexist-2" }));
       await ready();
       expect(embeddedClose).toHaveBeenCalledTimes(2);
-      expect(extHost.getAttribute("data-tellfix-open")).toBe("true");
+      expect(extHost.hasAttribute(OPEN_ATTRIBUTE)).toBe(true);
       expect(shadow()?.querySelector("textarea")?.closest("[hidden]")).toBeNull();
       expect(shadow()?.querySelector("textarea")?.value).toBe("Keep draft across widget switches");
     } finally {
       act(() => close());
       embedded.element.remove();
+      Reflect.deleteProperty(window, "Tellfix");
+    }
+  });
+
+  it.each([
+    ["is recording", [OPEN_ATTRIBUTE, BUSY_ATTRIBUTE]],
+    ["is an older one that doesn't say whether it is", []],
+  ])("leaves the page's own widget open when it %s", async (_, attributes) => {
+    vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    const embedded = createShadowHost({ id: TELLFIX_HOST_ID }).element;
+    for (const name of attributes) embedded.setAttribute(name, "");
+    document.body.appendChild(embedded);
+    const embeddedClose = vi.fn();
+    Reflect.set(window, "Tellfix", { close: embeddedClose });
+    try {
+      act(() => open({ projectId: "p-own", projectName: "Own", key: "k-own" }));
+      await ready();
+      expect(shadow()?.textContent).toContain("Reporting to Own");
+      expect(embeddedClose).not.toHaveBeenCalled();
+    } finally {
+      act(() => close());
+      embedded.remove();
       Reflect.deleteProperty(window, "Tellfix");
     }
   });

@@ -1,6 +1,8 @@
 import {
+  BUSY_ATTRIBUTE,
   dataUrlToBlob,
   EXTENSION_GLOBAL,
+  OPEN_ATTRIBUTE,
   TELLFIX_EXTENSION_HOST_ID,
   TELLFIX_HOST_ID,
   type ExtensionOpenConfig,
@@ -83,6 +85,8 @@ export const CAPTURES_PER_MINUTE = 10;
 
 /** Maximum tiles grouped under one full-page capture rate-limit event. */
 export const MAX_FULL_PAGE_TILES = 12;
+
+export const BUSY_MESSAGE = "A report is already in progress on this page. Finish or discard it first.";
 
 export const SIGNED_OUT_MESSAGE = "You're signed out of Tellfix. Click the Tellfix button to sign in again.";
 
@@ -359,7 +363,7 @@ export function createBackground({
             target: { tabId },
             world: "MAIN",
             func: openWidgetTarget,
-            args: [TELLFIX_HOST_ID, TELLFIX_EXTENSION_HOST_ID],
+            args: [TELLFIX_HOST_ID, TELLFIX_EXTENSION_HOST_ID, OPEN_ATTRIBUTE],
           })
           .then(([result]) => (result?.result === "page" || result?.result === "extension" ? result.result : null))
           .catch(() => null),
@@ -447,9 +451,10 @@ export function createBackground({
           target,
           world: "MAIN",
           func: pageWidgetOpened,
-          args: mode ? [EXTENSION_GLOBAL, TELLFIX_HOST_ID, mode] : [EXTENSION_GLOBAL, TELLFIX_HOST_ID],
+          args: [EXTENSION_GLOBAL, TELLFIX_HOST_ID, TELLFIX_EXTENSION_HOST_ID, BUSY_ATTRIBUTE, ...(mode ? [mode] : [])],
         }),
       );
+      if (own?.result === "busy") throw new Error(BUSY_MESSAGE);
       if (own?.result === true) return { opened: "page" };
       if (destination === "page") {
         const { token: t } = await saved();
@@ -464,9 +469,21 @@ export function createBackground({
     await token();
     const project = await projectFor(origin);
     if (!project) throw new Error("Choose a project to report to first.");
+    const { opened = {} } = await current();
+    // Before anything changes: a recording on the page ends when its widget
+    // closes, and so does ours when it is mounted afresh for another project.
+    const sameProject = opened[String(tabId)]?.projectId === project.id;
+    const [busy] = await inject(() =>
+      ext.scripting.executeScript({
+        target,
+        world: "MAIN",
+        func: anyWidgetBusy,
+        args: [BUSY_ATTRIBUTE, TELLFIX_HOST_ID, ...(sameProject ? [] : [TELLFIX_EXTENSION_HOST_ID])],
+      }),
+    );
+    if (busy?.result === true) throw new Error(BUSY_MESSAGE);
     // Remembered before the widget arrives, so its first request finds it.
     const key = crypto.randomUUID();
-    const { opened = {} } = await current();
     await session.set({ opened: { ...opened, [String(tabId)]: { projectId: project.id, key } } });
     await inject(async () => {
       await ext.scripting.executeScript({ target, files: ["content.js"] });
@@ -506,9 +523,11 @@ export function createBackground({
     try {
       const { origin } = await tabOrigin(tabId);
       const { destinations = {} } = await saved();
-      // As the popup: the page's own widget, when it has one, unless the
-      // person chose their own project for this site.
-      const target = origin && destinations[origin] === "extension" ? "extension" : undefined;
+      // As the popup: where the person chose to report on this site, else the
+      // widget that is open, else the page's own when it has one.
+      const chosen = origin ? destinations[origin] : undefined;
+      const wanted = chosen ?? (await probePageWidget(tabId)).openTarget;
+      const target = wanted === "extension" ? "extension" : undefined;
       await open(tabId, target, mode);
       await badge(tabId, "");
     } catch {
@@ -706,7 +725,7 @@ export function reportForm(projectKey: string, wire: WireReport): FormData {
  *  opening it. The extension widget uses `#tellfix-extension-widget`, so
  *  checking `window.Tellfix.open` and `#tellfix-widget` stays accurate even
  *  after the extension widget has been injected on the same tab. */
-export function hasPageWidget(hostId = "tellfix-widget"): boolean {
+export function hasPageWidget(hostId: string): boolean {
   const own = (window as unknown as { Tellfix?: { open?: () => void } }).Tellfix;
   if (typeof own?.open !== "function") return false;
   return Boolean(document.getElementById(hostId));
@@ -714,11 +733,19 @@ export function hasPageWidget(hostId = "tellfix-widget"): boolean {
 
 /** Opens the page's own Tellfix widget when it is mounted on the page (a
  *  snippet missing its settings publishes window.Tellfix but mounts nothing),
- *  closing any open extension widget panel first so the two never overlap. */
-export function pageWidgetOpened(key: string, hostId = "tellfix-widget", mode?: StartMode): boolean {
+ *  closing the extension's first so the two never overlap. "busy" when that
+ *  would lose something, with both left as they are. */
+export function pageWidgetOpened(
+  key: string,
+  hostId: string,
+  extHostId: string,
+  busyAttribute: string,
+  mode?: StartMode,
+): boolean | "busy" {
   const own = (window as unknown as { Tellfix?: { open?: () => void; start?: (m: StartMode) => void } }).Tellfix;
   if (typeof own?.open !== "function") return false;
   if (!document.getElementById(hostId)) return false;
+  if (document.getElementById(extHostId)?.hasAttribute(busyAttribute)) return "busy";
   const ext = Reflect.get(window, Symbol.for(key)) as { close?: () => void } | undefined;
   if (typeof ext?.close === "function") {
     try {
@@ -732,23 +759,16 @@ export function pageWidgetOpened(key: string, hostId = "tellfix-widget", mode?: 
   return true;
 }
 
-/** Reports which widget (extension or embedded site widget) currently has an
- *  open panel on the tab, or null if neither is open. */
-export function openWidgetTarget(
-  pageHostId = "tellfix-widget",
-  extHostId = "tellfix-extension-widget",
-): OpenTarget | null {
-  const isOpen = (id: string): boolean => {
-    const el = document.getElementById(id);
-    if (!el) return false;
-    if (el.getAttribute("data-tellfix-open") === "true" || el.getAttribute("aria-modal") === "true") return true;
-    const dialogs = el.shadowRoot?.querySelectorAll('[role="dialog"], [role="alertdialog"]');
-    if (!dialogs) return false;
-    return Array.from(dialogs).some((node) => !node.closest("[hidden]"));
-  };
+/** Which widget has its panel open on the page: the extension's or its own. */
+export function openWidgetTarget(pageHostId: string, extHostId: string, openAttribute: string): OpenTarget | null {
+  const isOpen = (id: string) => document.getElementById(id)?.hasAttribute(openAttribute) === true;
   if (isOpen(extHostId)) return "extension";
-  if (isOpen(pageHostId)) return "page";
-  return null;
+  return isOpen(pageHostId) ? "page" : null;
+}
+
+/** Whether any of these widgets would lose something if it closed now. */
+export function anyWidgetBusy(busyAttribute: string, ...hostIds: string[]): boolean {
+  return hostIds.some((id) => document.getElementById(id)?.hasAttribute(busyAttribute) === true);
 }
 
 /** Stops the page's log (`startExtensionLog`) and drops what it kept. */

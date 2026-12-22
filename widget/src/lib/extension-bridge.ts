@@ -1,7 +1,7 @@
 import type { CapturedMetadata, Importance, IssueKind, Region } from "@tellfix/shared";
 import type { StartMode } from "./widget-store.ts";
 
-export { TELLFIX_EXTENSION_HOST_ID, TELLFIX_HOST_ID } from "./shadow-host.ts";
+export { BUSY_ATTRIBUTE, OPEN_ATTRIBUTE, TELLFIX_EXTENSION_HOST_ID, TELLFIX_HOST_ID } from "./shadow-host.ts";
 export type { StartMode };
 
 // How the widget the browser extension puts on a page talks to the extension.

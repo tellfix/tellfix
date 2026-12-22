@@ -3,8 +3,11 @@ import { domToCanvas } from "modern-screenshot";
 import { record } from "rrweb";
 import {
   BRIDGE_CHANNEL,
+  BUSY_ATTRIBUTE,
   EXTENSION_GLOBAL,
+  OPEN_ATTRIBUTE,
   TELLFIX_EXTENSION_HOST_ID,
+  TELLFIX_HOST_ID,
   dataUrlToBlob,
   isBridgeAnswer,
   type BridgeAsk,
@@ -123,14 +126,7 @@ let projectId: string | null = null;
  *  different project than last time mounts it afresh, so the header never
  *  names one project while reports go to another. */
 export function open(config: ExtensionOpenConfig): void {
-  const own = (window as unknown as { Tellfix?: { close?: () => void } }).Tellfix;
-  if (typeof own?.close === "function") {
-    try {
-      own.close();
-    } catch {
-      // A misbehaving host-page API must not prevent opening the extension widget.
-    }
-  }
+  closePageWidget();
   if (widget && projectId !== config.projectId) {
     widget.destroy();
     widget = null;
@@ -152,6 +148,18 @@ export function open(config: ExtensionOpenConfig): void {
   );
   if (config.mode) widget.start(config.mode);
   else widget.open();
+}
+
+/** Close the page's own widget when it is open, so the two don't overlap. Not
+ *  one that would lose something, nor an older one that doesn't say. */
+function closePageWidget(): void {
+  const host = document.getElementById(TELLFIX_HOST_ID);
+  if (!host?.hasAttribute(OPEN_ATTRIBUTE) || host.hasAttribute(BUSY_ATTRIBUTE)) return;
+  try {
+    (window as unknown as { Tellfix?: { close?: () => void } }).Tellfix?.close?.();
+  } catch {
+    // The page's own code: whatever it does, the extension's widget still opens.
+  }
 }
 
 /** Close the extension widget panel if mounted, preserving any in-progress draft. */

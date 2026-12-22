@@ -22,7 +22,9 @@ import {
   type Flow,
   type FlowAction,
   type StepName,
+  losesOnClose,
 } from "./lib/flow.ts";
+import { BUSY_ATTRIBUTE } from "./lib/shadow-host.ts";
 import { pageOf, pinStore } from "./lib/comment-pins.ts";
 import { clearStoredDraft } from "./lib/draft-storage.ts";
 import { panelClass, type Position } from "./lib/position.ts";
@@ -232,6 +234,14 @@ export function App({
       (f.kind === "feature" && (!!s.screenshotUrl || s.screenshotPending))
     );
   }, [draft]);
+
+  // Says on the host element that this is no time to close the widget, for the
+  // browser extension. Before paint: it may ask right after the step changes.
+  const busy = !parked && (losesOnClose(flow) || (step.name === "commenting" && commentPicked));
+  useLayoutEffect(() => {
+    hostEl.toggleAttribute(BUSY_ATTRIBUTE, busy);
+    return () => hostEl.removeAttribute(BUSY_ATTRIBUTE);
+  }, [hostEl, busy]);
 
   // Fetch the capture libraries while the user is still choosing, so the
   // screenshot or recording they pick isn't waiting on the network.
