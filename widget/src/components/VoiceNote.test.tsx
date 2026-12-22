@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Composer } from "./Composer.tsx";
 import { FeatureComposer } from "./FeatureComposer.tsx";
+import { LiveAnnouncerProvider } from "./LiveAnnouncer.tsx";
 import { VoiceNote } from "./VoiceNote.tsx";
 import { FormHiddenContext } from "../lib/use-dismiss-layer.ts";
 
@@ -598,5 +599,89 @@ describe("Composer with the recording's voice", () => {
 
     const promptSpan = container.querySelector<HTMLElement>("span.truncate");
     expect(promptSpan?.title).toBe("Say what went wrong");
+  });
+});
+
+describe("VoiceNote live announcements", () => {
+  it("announces requesting, recording started, and manual stop via LiveAnnouncerProvider without moving focus", async () => {
+    act(() =>
+      root.render(
+        <LiveAnnouncerProvider>
+          <VoiceNote onChange={() => {}} />
+        </LiveAnnouncerProvider>,
+      ),
+    );
+
+    const polite = () => container.querySelector('[data-tellfix-live="polite"]')?.textContent?.trim() ?? "";
+    expect(polite()).toBe("");
+
+    const recordBtn = button("Record a voice note")!;
+    act(() => {
+      recordBtn.focus();
+      recordBtn.click();
+    });
+    expect(polite()).toBe("Waiting for the microphone...");
+    expect(document.activeElement).toBe(recordBtn);
+
+    mic.grant();
+    await settle();
+    expect(polite()).toBe("Recording started");
+
+    const stopBtn = button("Stop recording")!;
+    await act(async () => {
+      stopBtn.focus();
+      stopBtn.click();
+    });
+    await settle();
+    expect(polite()).toBe("Recording stopped");
+    expect(document.activeElement).toBe(stopBtn);
+  });
+
+  it("announces max-duration auto-stop when recording reaches MAX_SECS", async () => {
+    vi.useFakeTimers();
+    try {
+      act(() =>
+        root.render(
+          <LiveAnnouncerProvider>
+            <VoiceNote onChange={() => {}} />
+          </LiveAnnouncerProvider>,
+        ),
+      );
+
+      act(() => button("Record a voice note")?.click());
+      mic.grant();
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      const polite = () => container.querySelector('[data-tellfix-live="polite"]')?.textContent?.trim() ?? "";
+      expect(polite()).toBe("Recording started");
+
+      await act(async () => {
+        vi.advanceTimersByTime(120_000);
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(mic.stop).toHaveBeenCalledOnce();
+      expect(polite()).toBe("Recording stopped: maximum duration reached");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stays silent on initial mount when handed a pre-recorded clip", () => {
+    act(() =>
+      root.render(
+        <LiveAnnouncerProvider>
+          <VoiceNote clip={new Blob(["voice"])} onChange={() => {}} />
+        </LiveAnnouncerProvider>,
+      ),
+    );
+
+    const polite = container.querySelector('[data-tellfix-live="polite"]');
+    expect(polite?.textContent).toBe("");
+    expect(button("Play voice note")).toBeDefined();
   });
 });

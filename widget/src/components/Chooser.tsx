@@ -1,7 +1,13 @@
+import { useEffect, useId, useRef, useState } from "react";
+import { CompactActionButton } from "./Buttons.tsx";
 import { Camera, Lightbulb, Maximize2, MessageSquarePlus, RotateCcw, Video } from "./icons.tsx";
 import { PanelHeader } from "./PanelHeader.tsx";
-import { panelClass, type Position } from "../lib/position.ts";
+import { useLiveAnnouncer } from "../lib/live-announcer-context.ts";
+import { panelClass, POSITION_LABELS, type Position } from "../lib/position.ts";
 import { shortcutHint } from "../lib/shortcuts.ts";
+
+/** As they sit on the screen, unlike `POSITIONS`. */
+const CORNERS: readonly Position[] = ["top-left", "top-right", "bottom-left", "bottom-right"];
 
 /** The first panel after opening: what kind of report this is. */
 export interface ChooserProps {
@@ -29,6 +35,9 @@ export interface ChooserProps {
   onComment?: () => void;
   /** Close the widget. */
   onCancel: () => void;
+  /** Set when the end user may move our button to another corner. Unset when
+   *  dragging is off, or the launcher is the host's own. */
+  onMove?: (corner: Position) => void;
   /** Whether global capture shortcuts are enabled, to show hints in tooltips. */
   shortcuts?: boolean;
   /** A line under the panel's title, such as which project reports go to.
@@ -49,6 +58,7 @@ export function Chooser({
   onFeature,
   onComment,
   onCancel,
+  onMove,
   shortcuts = false,
   caption,
   widgetBrand,
@@ -140,6 +150,8 @@ export function Chooser({
         </button>
       )}
 
+      {onMove && <CornerPicker position={position} onMove={onMove} />}
+
       {widgetBrand === undefined ? (
         <a
           href="https://tellfix.app?ref=widget"
@@ -152,6 +164,54 @@ export function Chooser({
       ) : widgetBrand ? (
         <p className="mt-3 break-words text-center text-xs text-muted">{widgetBrand}</p>
       ) : null}
+    </div>
+  );
+}
+
+/** Moving our button without dragging it. Closed at first: few need it, and
+ *  the chooser should fit a small screen. */
+function CornerPicker({ position, onMove }: { position: Position; onMove: (corner: Position) => void }) {
+  const [open, setOpen] = useState(false);
+  const toggle = useId();
+  const { announce } = useLiveAnnouncer();
+  const forget = useRef<(() => void) | undefined>(undefined);
+  useEffect(() => () => forget.current?.(), []);
+
+  return (
+    <div className="mt-3">
+      <CompactActionButton
+        id={toggle}
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+        className="text-muted hover:text-emphasis"
+      >
+        Move feedback button
+      </CompactActionButton>
+      {open && (
+        <div role="group" aria-labelledby={toggle} className="mt-1.5 grid grid-cols-2 gap-1.5">
+          {CORNERS.map((corner) => {
+            const active = position === corner;
+            return (
+              <CompactActionButton
+                key={corner}
+                aria-pressed={active}
+                onClick={() => {
+                  if (active) return;
+                  onMove(corner);
+                  forget.current = announce(`Feedback button moved to ${POSITION_LABELS[corner]}`);
+                }}
+                className={`w-full rounded-lg border px-2 py-1.5 ${
+                  active
+                    ? "border-interactive bg-interactive-hover font-bold text-emphasis"
+                    : "border-default text-default hover:text-emphasis"
+                }`}
+              >
+                {POSITION_LABELS[corner]}
+              </CompactActionButton>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

@@ -60,6 +60,8 @@ export interface Status {
   page: { ok: true; origin: string | null } | { ok: false; reason: string };
   /** Whether the tab already embeds its own Tellfix widget. */
   hasPageWidget: boolean;
+  /** Which widget is currently open on this tab, if any. */
+  openTarget?: OpenTarget | null;
   /** Where the person chose to report on this site, when it has its own
    *  widget; null when they haven't chosen (or are signed out). */
   destination: OpenTarget | null;

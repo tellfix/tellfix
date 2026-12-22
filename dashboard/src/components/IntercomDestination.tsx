@@ -15,6 +15,7 @@ import { OAuthDestinationCard } from "./OAuthDestinationCard";
 import { IntercomMark } from "./ProviderMark";
 import { Button } from "./ui/button";
 import { Loading } from "./ui/loading";
+import { StatusBanner } from "./ui/status-banner";
 import { Select } from "./ui/select";
 
 const selectClass = `${DESTINATION_SELECT_CLASS} mt-1`;
@@ -151,7 +152,7 @@ function ConversationSettings({
     });
   }
 
-  if (teams.error) return <p className="text-xs text-error">{teams.error}</p>;
+  if (teams.error) return <StatusBanner className="text-xs">{teams.error}</StatusBanner>;
   if (!teams.data) return <Loading />;
 
   return (

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { CreatedReviewLink, ReviewLink, ReviewLinks as ReviewLinksState } from "@tellfix/shared";
 
+import { useConfirm } from "./confirm-context";
 import { CopyButton } from "./CopyButton";
 import { Checkbox } from "./DestinationControls";
 import { Badge } from "./ui/badge";
@@ -159,6 +160,7 @@ export function ReviewLinks({
   allowedOrigins: string[];
   admin: boolean;
 }) {
+  const confirm = useConfirm();
   const [state, setState] = useState<ReviewLinksState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -201,24 +203,40 @@ export function ReviewLinks({
 
   function revoke(link: ReviewLink) {
     const isLastActive = Boolean(state?.required) && reviewLinkStatus(link) === "active" && countActive() === 1;
-    const message = isLastActive
-      ? `Revoke ${link.name}'s link? No active review links will remain, so the widget will be hidden for all visitors and all reports will be refused until you create a new link.`
-      : `Revoke ${link.name}'s link? It stops working at once.`;
-    if (!window.confirm(message)) return;
-    void act(link.id, async () => {
-      await api.revokeReviewLink(projectId, link.id);
+    const description = isLastActive
+      ? "No active review links will remain, so the widget will be hidden for all visitors and all reports will be refused until you create a new link."
+      : "It stops working at once.";
+    void confirm({
+      title: `Revoke ${link.name}'s link?`,
+      description,
+      confirmLabel: "Revoke link",
+      busyLabel: "Revoking…",
+      tone: "destructive",
+      onConfirm: async () => {
+        setActionError(null);
+        await api.revokeReviewLink(projectId, link.id);
+        setReload((n) => n + 1);
+      },
     });
   }
 
   /** Ticks at once, and goes back if the backend refuses. */
   function setRequired(required: boolean) {
-    if (
-      required &&
-      countActive() === 0 &&
-      !window.confirm(
-        "No active review links exist. Turning this on hides the widget for all visitors and refuses all reports until you create a link. Continue?",
-      )
-    ) {
+    if (required && countActive() === 0) {
+      void confirm({
+        title: "Enable link-only mode?",
+        description:
+          "No active review links exist. Turning this on hides the widget for all visitors and refuses all reports until you create a link.",
+        confirmLabel: "Enable link-only mode",
+        busyLabel: "Enabling…",
+        tone: "destructive",
+        onConfirm: async () => {
+          setActionError(null);
+          await api.setReviewLinksRequired(projectId, true);
+          setState((s) => s && { ...s, required: true });
+          setReload((n) => n + 1);
+        },
+      });
       return;
     }
     setState((s) => s && { ...s, required });

@@ -13,6 +13,7 @@ import type {
   TeamRole,
 } from "@tellfix/shared";
 
+import { useConfirm } from "../components/confirm-context";
 import { CopyButton } from "../components/CopyButton";
 import { SettingsListCard, SettingsPage, SettingsSection, StandaloneSettingsShell } from "../components/SettingsLayout";
 import { Badge } from "../components/ui/badge";
@@ -566,6 +567,7 @@ function TeamSettings({
   onProjectCreated: (project: Project) => void;
 }) {
   const { data: session } = useSession();
+  const confirm = useConfirm();
   const [members, setMembers] = useState<TeamMember[] | null>(null);
   const [invites, setInvites] = useState<TeamInvite[]>([]);
   const [inviteLinks, setInviteLinks] = useState<TeamInviteLink[]>([]);
@@ -624,21 +626,44 @@ function TeamSettings({
     }
   }
 
-  async function leave(userId: string) {
-    if (!window.confirm(`Leave ${team.name}? You'll lose access to its projects.`)) return;
-    setBusy(`remove:${userId}`);
-    setActionError(null);
-    try {
-      await api.removeMember(teamId, userId);
-      localStorage.removeItem(LAST_PROJECT_KEY);
-      // A full load, so the project list is fetched again without this Team.
-      // Stays busy: the buttons of a Team they've left mustn't come back
-      // while the page goes.
-      window.location.assign("/");
-    } catch (err) {
-      if (!isAuthRedirect(err)) setActionError((err as Error).message);
-      setBusy(null);
-    }
+  function leave(userId: string) {
+    void confirm({
+      title: `Leave ${team.name}?`,
+      description: "You'll lose access to its projects.",
+      confirmLabel: "Leave team",
+      busyLabel: "Leaving…",
+      tone: "destructive",
+      onConfirm: async () => {
+        setBusy(`remove:${userId}`);
+        setActionError(null);
+        try {
+          await api.removeMember(teamId, userId);
+          localStorage.removeItem(LAST_PROJECT_KEY);
+          // A full load, so the project list is fetched again without this Team.
+          // Stays busy: the buttons of a Team they've left mustn't come back
+          // while the page goes.
+          window.location.assign("/");
+        } catch (err) {
+          setBusy(null);
+          throw err;
+        }
+      },
+    });
+  }
+
+  function removeMember(member: TeamMember) {
+    void confirm({
+      title: `Remove ${member.email}?`,
+      description: `They'll lose access to ${team.name} and its projects. This also revokes every shareable invite link.`,
+      confirmLabel: "Remove member",
+      busyLabel: "Removing…",
+      tone: "destructive",
+      onConfirm: async () => {
+        setActionError(null);
+        await api.removeMember(teamId, member.userId);
+        setReload((n) => n + 1);
+      },
+    });
   }
 
   return (
@@ -730,7 +755,7 @@ function TeamSettings({
                 )}
                 {self
                   ? !lastOwner && (
-                      <Button variant="ghost" size="sm" disabled={busy !== null} onClick={() => void leave(m.userId)}>
+                      <Button variant="ghost" size="sm" disabled={busy !== null} onClick={() => leave(m.userId)}>
                         Leave
                       </Button>
                     )
@@ -740,11 +765,7 @@ function TeamSettings({
                         size="sm"
                         disabled={busy !== null}
                         className="text-error hover:text-error"
-                        onClick={() => {
-                          if (window.confirm(`Remove ${m.email} from ${team.name}?`)) {
-                            void run(`remove:${m.userId}`, () => api.removeMember(teamId, m.userId));
-                          }
-                        }}
+                        onClick={() => removeMember(m)}
                       >
                         Remove
                       </Button>

@@ -179,9 +179,9 @@ function pendingStatusText(pending: PendingAction | null | undefined): string | 
 
 function defaultDestination(status: Status): OpenTarget {
   if (!status.hasPageWidget || !status.page.ok) return "extension";
-  // The site's own widget, as before there was a choice, unless the person
-  // chose their own project for this site.
-  return status.destination ?? "page";
+  // Where the person chose to report on this site, else the widget that is
+  // open on it, else the site's own, as before there was a choice.
+  return status.destination ?? status.openTarget ?? "page";
 }
 
 function viewModeFor(status: Status): ViewMode {

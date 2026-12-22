@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { ApiToken, CreatedApiToken } from "@tellfix/shared";
 
+import { useConfirm } from "../components/confirm-context";
 import { CopyButton } from "../components/CopyButton";
 import { SettingsListCard, SettingsPage, SettingsSection, StandaloneSettingsShell } from "../components/SettingsLayout";
 import { Badge } from "../components/ui/badge";
@@ -90,10 +91,9 @@ function NewToken({ onCreated }: { onCreated: () => void }) {
  *  `tellfix login` has logged in, and tokens made here by hand for CI. They
  *  belong to the person, not to a project or Team, so the page stands alone. */
 export function Tokens() {
+  const confirm = useConfirm();
   const [tokens, setTokens] = useState<ApiToken[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
 
   useEffect(() => {
@@ -113,22 +113,21 @@ export function Tokens() {
     };
   }, [reload]);
 
-  async function revoke(token: ApiToken) {
-    const ask =
-      token.kind === "cli"
-        ? `Log out ${token.name}? The CLI there stops working until it logs in again.`
-        : `Revoke ${token.name}? Anything using it stops working.`;
-    if (!window.confirm(ask)) return;
-    setBusy(token.id);
-    setActionError(null);
-    try {
-      await api.revokeToken(token.id);
-      setReload((n) => n + 1);
-    } catch (err) {
-      if (!isAuthRedirect(err)) setActionError((err as Error).message);
-    } finally {
-      setBusy(null);
-    }
+  function revoke(token: ApiToken) {
+    const isCli = token.kind === "cli";
+    void confirm({
+      title: isCli ? `Log out ${token.name}?` : `Revoke ${token.name}?`,
+      description: isCli
+        ? "The CLI there stops working until it logs in again."
+        : "Anything using it stops working immediately.",
+      confirmLabel: isCli ? "Log out" : "Revoke token",
+      busyLabel: isCli ? "Logging out…" : "Revoking…",
+      tone: "destructive",
+      onConfirm: async () => {
+        await api.revokeToken(token.id);
+        setReload((n) => n + 1);
+      },
+    });
   }
 
   return (
@@ -161,7 +160,6 @@ export function Tokens() {
             }}
             empty={tokens?.length === 0}
             emptyText="No tokens yet."
-            actionError={actionError}
           >
             {tokens?.map((token) => (
               <li key={token.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
@@ -177,10 +175,9 @@ export function Tokens() {
                 <Button
                   variant="ghost"
                   size="sm"
-                  disabled={busy !== null}
                   className="text-error hover:text-error"
                   aria-label={`${token.kind === "cli" ? "Log out" : "Revoke"} ${token.name}`}
-                  onClick={() => void revoke(token)}
+                  onClick={() => revoke(token)}
                 >
                   {token.kind === "cli" ? "Log out" : "Revoke"}
                 </Button>
