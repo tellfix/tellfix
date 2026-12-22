@@ -10,7 +10,9 @@ export type OpenTarget = "page" | "extension";
 
 /** From the popup, about the tab it was opened over. */
 export type PopupMessage =
-  | { type: "status"; tabId: number }
+  /** `load: false` reads what is there, without asking Tellfix for an account
+   *  or projects that are missing: for right after a request that failed. */
+  | { type: "status"; tabId: number; load?: boolean }
   | { type: "sign-in" }
   | { type: "cancel-sign-in" }
   | { type: "sign-out" }
@@ -48,6 +50,11 @@ export interface Status {
   /** Why the last sign-in ended without one, until the next starts. */
   loginError: string | null;
   projects: ProjectSummary[];
+  /** Whether the projects list has been loaded from Tellfix, distinguishing an
+   *  unloaded or failed fetch from a verified empty project list. */
+  projectsLoaded: boolean;
+  /** Why the last project fetch failed while projects are unloaded. */
+  projectsError: string | null;
   /** The project this tab's reports go to, if there is one yet. */
   projectId: string | null;
   page: { ok: true; origin: string | null } | { ok: false; reason: string };

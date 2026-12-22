@@ -356,7 +356,7 @@ export function IssueDiscussionPanel({
                             disabled={busy}
                             onClick={() => void toggleResolve(root)}
                             aria-label={resolved ? "Reopen thread" : "Resolve thread"}
-                            className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted focus-ring hover:bg-interactive-hover hover:text-emphasis disabled:opacity-50"
+                            className="inline-flex min-h-6 items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted focus-ring hover:bg-interactive-hover hover:text-emphasis disabled:opacity-50"
                           >
                             {resolved ? (
                               <>
@@ -371,29 +371,33 @@ export function IssueDiscussionPanel({
                             )}
                           </button>
                           {isAuthor && (
-                            <button
+                            <Button
                               type="button"
+                              variant="ghost"
+                              size="icon-sm"
                               disabled={busy}
                               onClick={() => {
                                 setEditingId(root.id);
                                 setEditBody(root.body);
                               }}
                               aria-label="Edit comment"
-                              className="rounded-md p-1 text-muted focus-ring hover:bg-interactive-hover hover:text-emphasis disabled:opacity-50"
+                              className="rounded-md text-muted"
                             >
                               <Pencil className="size-3" />
-                            </button>
+                            </Button>
                           )}
                           {(isAuthor || teamAdmin) && (
-                            <button
+                            <Button
                               type="button"
+                              variant="ghost"
+                              size="icon-sm"
                               disabled={busy}
                               onClick={() => void removeComment(root)}
                               aria-label="Delete thread"
-                              className="rounded-md p-1 text-muted focus-ring hover:bg-interactive-hover hover:text-error disabled:opacity-50"
+                              className="rounded-md text-muted hover:text-error"
                             >
                               <Trash2 className="size-3" />
-                            </button>
+                            </Button>
                           )}
                         </div>
                       </div>
@@ -452,31 +456,35 @@ export function IssueDiscussionPanel({
                                     ) : null}
                                     <span className="font-normal text-muted">{timeAgo(reply.createdAt)}</span>
                                   </span>
-                                  <div className="flex shrink-0 items-center gap-0.5">
+                                  <div className="flex shrink-0 items-center gap-1">
                                     {isReplyAuthor && (
-                                      <button
+                                      <Button
                                         type="button"
+                                        variant="ghost"
+                                        size="icon-sm"
                                         disabled={busy}
                                         onClick={() => {
                                           setEditingId(reply.id);
                                           setEditBody(reply.body);
                                         }}
                                         aria-label="Edit reply"
-                                        className="rounded-md p-1 text-muted focus-ring hover:bg-interactive-hover hover:text-emphasis"
+                                        className="rounded-md text-muted"
                                       >
                                         <Pencil className="size-3" />
-                                      </button>
+                                      </Button>
                                     )}
                                     {(isReplyAuthor || teamAdmin) && (
-                                      <button
+                                      <Button
                                         type="button"
+                                        variant="ghost"
+                                        size="icon-sm"
                                         disabled={busy}
                                         onClick={() => void removeComment(reply)}
                                         aria-label="Delete reply"
-                                        className="rounded-md p-1 text-muted focus-ring hover:bg-interactive-hover hover:text-error"
+                                        className="rounded-md text-muted hover:text-error"
                                       >
                                         <Trash2 className="size-3" />
-                                      </button>
+                                      </Button>
                                     )}
                                   </div>
                                 </div>
