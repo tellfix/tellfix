@@ -53,7 +53,9 @@ export function ProjectTagsSettings({ projectId, canManage }: { projectId: strin
         name: trimmed,
         description: description.trim() || null,
       });
-      setTags((prev) => [...(prev ?? []), created].sort((a, b) => a.name.localeCompare(b.name)));
+      // A list that never loaded isn't empty: ask for it again.
+      if (tags) setTags([...tags, created].sort((a, b) => a.name.localeCompare(b.name)));
+      else setReload((n) => n + 1);
       setName("");
       setDescription("");
     } catch (err) {
@@ -93,6 +95,7 @@ export function ProjectTagsSettings({ projectId, canManage }: { projectId: strin
       busyLabel: "Deleting…",
       tone: "destructive",
       onConfirm: async () => {
+        setError(null);
         await api.deleteProjectTag(projectId, tag.id);
         setTags((prev) => (prev ?? []).filter((t) => t.id !== tag.id));
         if (editingId === tag.id) setEditingId(null);

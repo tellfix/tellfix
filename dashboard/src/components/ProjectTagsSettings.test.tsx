@@ -121,6 +121,30 @@ describe("ProjectTagsSettings", () => {
     expect(host.querySelector('[role="alert"]')).toBeNull();
   });
 
+  it("loads the whole list after adding a tag to one that failed to load", async () => {
+    const added: ProjectTag = { ...TAG, id: "tag2", name: "New", slug: "new" };
+    const list = vi
+      .spyOn(api, "listProjectTags")
+      .mockRejectedValueOnce(new Error("Network offline"))
+      .mockResolvedValueOnce([TAG, added]);
+    vi.spyOn(api, "createProjectTag").mockResolvedValue(added);
+    const host = await render(true);
+    expect(host.textContent).toContain("Network offline");
+
+    const input = host.querySelector<HTMLInputElement>('[aria-label="New tag name"]')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "New");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(host.textContent).not.toContain("Network offline");
+    expect(host.querySelector('[aria-label="Rename tag Checkout"]')).not.toBeNull();
+    expect(host.querySelector('[aria-label="Rename tag New"]')).not.toBeNull();
+  });
+
   it("exposes an accessible name on the cancel editing tag button and hides its icon", async () => {
     vi.spyOn(api, "listProjectTags").mockResolvedValue([TAG]);
     const host = await render(true);

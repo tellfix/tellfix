@@ -1,9 +1,11 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { useConfirm, type ConfirmOptions } from "./confirm-context";
 import { ConfirmProvider } from "./ConfirmProvider";
+import { RootLayout } from "./PageTitleLayout";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -193,5 +195,50 @@ describe("ConfirmDialog and ConfirmProvider", () => {
     expect(onConfirm).toHaveBeenCalledTimes(2);
     expect(host.querySelector('[role="dialog"]')).toBeNull();
     expect(onResult).toHaveBeenCalledWith(true);
+  });
+
+  it("closes with the page that asked, leaving a running action to finish and the next page free to ask", async () => {
+    let finish: (() => void) | undefined;
+    const onConfirm = vi.fn(() => new Promise<void>((done) => (finish = done)));
+    const onResult = vi.fn();
+    const page = (title: string) => (
+      <TriggerHarness
+        options={{ title, description: "Gone for good.", confirmLabel: "Delete", onConfirm }}
+        onResult={onResult}
+      />
+    );
+    const router = createMemoryRouter(
+      [{ element: <RootLayout />, children: ["a", "b"].map((path) => ({ path, element: page(`Delete ${path}?`) })) }],
+      { initialEntries: ["/b", "/a"] },
+    );
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    await act(async () => root.render(<RouterProvider router={router} />));
+    const dialog = () => host.querySelector('[role="dialog"]');
+    const confirmIt = () =>
+      [...host.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((b) => b.textContent === "Delete")!;
+
+    // Unanswered: Back closes it, and nothing is deleted.
+    act(() => host.querySelector("button")!.click());
+    expect(dialog()?.textContent).toContain("Delete a?");
+    await act(async () => router.navigate(-1));
+    expect(dialog()).toBeNull();
+    expect(document.body.style.overflow).toBe("");
+    expect(onConfirm).not.toHaveBeenCalled();
+    expect(onResult).toHaveBeenLastCalledWith(false);
+
+    // Running: the next page isn't held, and its own question outlives the first action.
+    await act(async () => router.navigate("/a"));
+    act(() => host.querySelector("button")!.click());
+    act(() => confirmIt().click());
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+    await act(async () => router.navigate("/b"));
+    expect(dialog()).toBeNull();
+    act(() => host.querySelector("button")!.click());
+    expect(dialog()?.textContent).toContain("Delete b?");
+    await act(async () => finish?.());
+    expect(dialog()?.textContent).toContain("Delete b?");
+    expect(confirmIt().disabled).toBe(false);
   });
 });

@@ -12,9 +12,10 @@ interface PendingConfirmation {
 /**
  * Mounts a single shared `ConfirmDialog` for the dashboard and exposes an
  * imperative `useConfirm()` hook with async execution, busy-state locking, and
- * inline error reporting.
+ * inline error reporting. A question belongs to the page that asked it: when
+ * `place` (the address) changes, it closes unanswered.
  */
-export function ConfirmProvider({ children }: { children: ReactNode }) {
+export function ConfirmProvider({ children, place }: { children: ReactNode; place?: string }) {
   const [pending, setPending] = useState<PendingConfirmation | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -31,10 +32,17 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
 
   useEffect(
     () => () => {
-      pendingRef.current?.resolve(false);
+      const current = pendingRef.current;
+      if (!current) return;
+      // An action already running finishes, but no longer holds the next page.
       pendingRef.current = null;
+      busyRef.current = false;
+      setPending(null);
+      setBusy(false);
+      setError(null);
+      current.resolve(false);
     },
-    [],
+    [place],
   );
 
   const confirm = useCallback<ConfirmFn>((options) => {
@@ -75,9 +83,9 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
     setBusy(true);
     setError(null);
     const onError = (err: unknown) => {
+      if (pendingRef.current !== current) return;
       busyRef.current = false;
       setBusy(false);
-      if (pendingRef.current !== current) return;
       if (isAuthRedirect(err)) {
         pendingRef.current = null;
         setPending(null);
@@ -95,14 +103,13 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
       return;
     }
     void Promise.resolve(result).then(() => {
+      if (pendingRef.current !== current) return;
       busyRef.current = false;
       setBusy(false);
-      if (pendingRef.current === current) {
-        pendingRef.current = null;
-        setPending(null);
-        setError(null);
-        current.resolve(true);
-      }
+      pendingRef.current = null;
+      setPending(null);
+      setError(null);
+      current.resolve(true);
     }, onError);
   }, []);
 

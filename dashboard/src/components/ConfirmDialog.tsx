@@ -138,10 +138,10 @@ export function ConfirmDialog({
             </span>
           )}
           <div className="min-w-0 space-y-1.5">
-            <h2 id={titleId} className="text-sm font-bold text-emphasis">
+            <h2 id={titleId} className="text-sm font-bold wrap-anywhere text-emphasis">
               {title}
             </h2>
-            <p id={descId} className="text-xs leading-relaxed text-default">
+            <p id={descId} className="text-xs leading-relaxed wrap-anywhere text-default">
               {description}
             </p>
             {error && (

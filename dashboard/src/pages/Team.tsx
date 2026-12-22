@@ -514,7 +514,7 @@ function TeamSettings({ team, onRenamed }: { team: ProjectTeam; onRenamed: (name
   function removeMember(member: TeamMember) {
     void confirm({
       title: `Remove ${member.email}?`,
-      description: `They'll lose access to ${team.name} and its projects.`,
+      description: `They'll lose access to ${team.name} and its projects. This also revokes every shareable invite link.`,
       confirmLabel: "Remove member",
       busyLabel: "Removing…",
       tone: "destructive",

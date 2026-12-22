@@ -283,6 +283,7 @@ export function IssueDiscussionPanel({
       busyLabel: "Deleting…",
       tone: "destructive",
       onConfirm: async () => {
+        setError(null);
         await api.deleteIssueComment(issue.id, comment.id);
         onCommentsChange(comments.filter((c) => c.id !== comment.id && c.parentCommentId !== comment.id));
         if (editingId === comment.id || comments.some((c) => c.id === editingId && c.parentCommentId === comment.id)) {

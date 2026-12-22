@@ -160,6 +160,21 @@ describe("IssueDiscussionPanel confirmations", () => {
     expect(onCommentsChange).toHaveBeenCalledWith([]);
   });
 
+  it("clears an earlier error once a delete works", async () => {
+    vi.spyOn(api, "deleteIssueComment").mockResolvedValue({ ok: true });
+    vi.spyOn(api, "resolveIssueComment").mockRejectedValue(new Error("Couldn't resolve"));
+    const host = mount({ comments: TWO_REPLY_COMMENTS });
+    const resolve = host.querySelector<HTMLButtonElement>('button[aria-label="Resolve thread"]')!;
+    await act(async () => resolve.click());
+    expect(host.textContent).toContain("Couldn't resolve");
+    act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Delete thread"]')!.click());
+    const confirmBtn = [...host.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(
+      (b) => b.textContent === "Delete thread",
+    )!;
+    await act(async () => confirmBtn.click());
+    expect(host.textContent).not.toContain("Couldn't resolve");
+  });
+
   it("confirms before deleting a reply", async () => {
     const deleteSpy = vi.spyOn(api, "deleteIssueComment").mockResolvedValue({ ok: true });
     const onCommentsChange = vi.fn();
