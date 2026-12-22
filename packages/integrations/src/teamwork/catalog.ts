@@ -30,6 +30,8 @@ export interface TeamworkCatalog {
   projects(): Promise<TeamworkRef[]>;
   /** A project's task lists that aren't completed, in Teamwork's order. A 404 for a project out of reach. */
   tasklists(projectId: string): Promise<TeamworkRef[]>;
+  /** Candidates for missed completion and reopening events, across the project. */
+  changedTasks(projectId: string, since: Date): Promise<Array<{ id: string; done: boolean; updatedAt: number }>>;
   /** Asks Teamwork to tell `url` about one event of the project's tasks
    *  (`POST /projects/<id>/webhooks`), as a version 2 JSON webhook signed
    *  with `token`. Refused on a plan without webhooks. */
@@ -86,6 +88,24 @@ export function teamwork(options: TeamworkCatalogOptions): TeamworkCatalog {
         const name = str(r.name);
         const status = str(r.status);
         return id && name !== undefined && status !== "completed" && status !== "deleted" ? [{ id, name }] : [];
+      });
+    },
+    async changedTasks(projectId, since) {
+      const query = new URLSearchParams({
+        updatedAfter: since.toISOString().replace(/\.\d{3}Z$/, "Z"),
+        includeCompletedTasks: "true",
+        // A list completed along with its last task still holds that task.
+        showCompletedLists: "true",
+        "fields[tasks]": "id,status,dateUpdated",
+      });
+      const rows = await pages(`/projects/api/v3/projects/${seg(projectId)}/tasks.json?${query.toString()}`, "tasks");
+      return rows.flatMap((row) => {
+        const id = idOf(row.id);
+        const updatedAt = Date.parse(str(row.dateUpdated) ?? str(row.updatedAt) ?? "");
+        // A newly filed task isn't a request to reopen a closed report.
+        if (!id || !(updatedAt >= since.getTime()) || (row.status !== "completed" && row.status !== "reopened"))
+          return [];
+        return [{ id, done: row.status === "completed", updatedAt }];
       });
     },
     async addWebhook(projectId, event, url, token) {

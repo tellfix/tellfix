@@ -68,10 +68,11 @@ Sentry.
 
 A draft is one report, sent once: `submit()` rejects while a recording is
 running or stopping, while an earlier `submit()` is still in flight, and after
-one has succeeded, until `cancel()` starts the next report. A `cancel()` that
-lands before the transport is reached means nothing is sent. A failed submit
-leaves the draft as it was, to try again. After `destroy()`, `draft()` throws
-and the instance's other methods do nothing.
+one has succeeded, until `cancel()` starts the next report. Cancelling before
+the upload starts sends nothing. During an upload, `tellfixTransport()` aborts
+the request and stops retries. It can't undo a report the server already
+received. A failed submit leaves the draft as it was, to try again. After
+`destroy()`, `draft()` throws and the instance's other methods do nothing.
 
 A recording instead of a screenshot:
 
@@ -209,11 +210,11 @@ else, implement the one-method interface:
 import type { Transport } from "@tellfix/core";
 
 const mine: Transport = {
-  async send(report) {
+  async send(report, signal) {
     const fd = new FormData();
     fd.append("json", JSON.stringify({ text: report.text, region: report.region, metadata: report.metadata }));
     if (report.screenshot) fd.append("screenshot", report.screenshot, "screenshot.png");
-    const res = await fetch("/api/feedback", { method: "POST", body: fd, headers: { Authorization: token } });
+    const res = await fetch("/api/feedback", { method: "POST", body: fd, signal, headers: { Authorization: token } });
     return { id: (await res.json()).id };
   },
 };
@@ -221,6 +222,8 @@ const mine: Transport = {
 
 `Report` carries `text`, `region`, `metadata` (`CapturedMetadata` from
 `@tellfix/shared`), and the `screenshot`, `session` and `audio` blobs.
+The optional second argument is an `AbortSignal`. Pass it to `fetch` and
+check it before retrying so `draft.cancel()` can stop the upload.
 
 ## Build your own
 

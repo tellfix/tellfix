@@ -273,6 +273,7 @@ export function TellfixWidget({
                 caption={caption}
                 emailCapture={emailCapture ?? access.emailCapture ?? "off"}
                 nameCapture={nameCapture ?? access.nameCapture ?? false}
+                widgetBrand={access.pending ? "" : access.widgetBrand}
                 accessPending={access.pending}
                 reviewerEmail={access.reviewerEmail}
                 reviewerName={access.reviewerName}
@@ -296,6 +297,7 @@ function useAccess(tellfix: Tellfix | null): {
   pending?: boolean;
   emailCapture?: EmailCaptureMode;
   nameCapture?: boolean;
+  widgetBrand?: string;
   reviewerEmail?: string;
   reviewerName?: string;
 } {
@@ -304,19 +306,21 @@ function useAccess(tellfix: Tellfix | null): {
     show: boolean;
     emailCapture?: EmailCaptureMode;
     nameCapture?: boolean;
+    widgetBrand?: string;
     reviewerEmail?: string;
     reviewerName?: string;
   } | null>(null);
   useEffect(() => {
     if (!tellfix) return;
     let current = true;
-    void tellfix.access().then(({ show, emailCapture, nameCapture, reviewer }) => {
+    void tellfix.access().then(({ show, emailCapture, nameCapture, widgetBrand, reviewer }) => {
       if (current) {
         setAnswer({
           for: tellfix,
           show,
           emailCapture,
           nameCapture,
+          widgetBrand,
           reviewerEmail: reviewer?.email,
           reviewerName: reviewer?.name,
         });
@@ -332,6 +336,7 @@ function useAccess(tellfix: Tellfix | null): {
       show: answer.show,
       emailCapture: answer.emailCapture,
       nameCapture: answer.nameCapture,
+      widgetBrand: answer.widgetBrand,
       reviewerEmail: answer.reviewerEmail,
       reviewerName: answer.reviewerName,
     };
