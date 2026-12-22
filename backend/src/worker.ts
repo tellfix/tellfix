@@ -97,12 +97,12 @@ export default {
   },
 
   /** The Cron Triggers in wrangler.jsonc, one event per cron (both fire at
-   *  03:30). RETENTION_CRON, daily: integration upkeep (src/jobs.ts: refreshing
-   *  Jira's webhooks, which never throws), then delete (or with
-   *  RETENTION_DRY_RUN, count) the reports past RETENTION_DAYS and the webhook
-   *  event ids past WEBHOOK_EVENTS_RETENTION_DAYS. Every other one, RETRY_CRON each minute:
-   *  try the deliveries that are due again (integrations/retry.ts). A failure
-   *  throws, so Cloudflare records the run as failed. */
+   *  03:30). RETENTION_CRON, daily: integration upkeep (src/jobs.ts),
+   *  then delete (or with RETENTION_DRY_RUN, count) the reports past
+   *  RETENTION_DAYS and webhook event ids past WEBHOOK_EVENTS_RETENTION_DAYS.
+   *  RETRY_CRON, each minute: try the deliveries that are due again
+   *  (integrations/retry.ts). A failure throws, so Cloudflare records the
+   *  run as failed. */
   async scheduled(controller: { cron: string }, bindings: Bindings): Promise<void> {
     if (controller.cron === RETENTION_CRON) {
       const db = connectPostgres(bindings.HYPERDRIVE.connectionString, { max: 2, fetch_types: false });

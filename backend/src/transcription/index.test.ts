@@ -42,6 +42,23 @@ describe("provider transcribers", () => {
     expect(modelId()).toBe("gpt-4o-mini-transcribe");
   });
 
+  it("label Safari's MP4 audio as MP4, whatever the SDK made of it", async () => {
+    // What the SDK does with bytes it can't place: calls the model with audio/wav.
+    transcribeMock.mockImplementation(async ({ model, audio: bytes }) => {
+      await (model as { doGenerate: (o: object) => Promise<unknown> }).doGenerate({
+        audio: bytes,
+        mediaType: "audio/wav",
+      });
+      return { text: "hi" };
+    });
+    const { aiSdkTranscriber } = await providers();
+    const doGenerate = vi.fn(async (_options: { mediaType: string }) => ({}));
+    const transcriber = aiSdkTranscriber({ modelId: "m", doGenerate } as never);
+    await transcriber.transcribe(new Uint8Array([0, 0, 0, 28, 0x66, 0x74, 0x79, 0x70, 0x4d, 0x34, 0x41, 0x20]));
+    await transcriber.transcribe(audio);
+    expect(doGenerate.mock.calls.map(([options]) => options.mediaType)).toEqual(["audio/mp4", "audio/wav"]);
+  });
+
   it("take another model", async () => {
     transcribeMock.mockResolvedValue({ text: "hi" });
     const { groqTranscriber } = await providers();
