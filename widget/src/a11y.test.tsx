@@ -185,19 +185,32 @@ describe("widget keyboard accessibility and live regions", () => {
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    await act(async () => {
-      resolveSend({ id: "feat-1" });
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
+    vi.useFakeTimers();
+    try {
+      await act(async () => {
+        resolveSend({ id: "feat-1" });
+        await Promise.resolve();
+      });
 
-    const closeBtn = findButton("Close");
-    expect(shadow()?.activeElement).toBe(closeBtn);
-    expect(shadow()?.querySelector('[role="status"]')?.getAttribute("aria-live")).toBe("polite");
+      const closeBtn = findButton("Close");
+      expect(shadow()?.activeElement).toBe(closeBtn);
+      expect(shadow()?.querySelector('[role="status"]')?.getAttribute("aria-live")).toBe("polite");
 
-    act(() => {
-      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
-    });
-    expect(findButton("Send feedback")).toBeTruthy();
+      // Done Result must stay mounted past 3000ms until explicit user dismissal.
+      act(() => {
+        vi.advanceTimersByTime(10000);
+      });
+      expect(findButton("Close")).toBe(closeBtn);
+      expect(shadow()?.activeElement).toBe(closeBtn);
+      expect(shadow()?.querySelector('[role="status"]')?.textContent).toContain("Thanks!");
+
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
+      });
+      expect(findButton("Send feedback")).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("exposes role=alert and aria-live=assertive on error messages across Result, Composer, FeatureComposer, and VoiceNote", async () => {
