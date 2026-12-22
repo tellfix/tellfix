@@ -175,4 +175,102 @@ describe("ShareLinkPopover", () => {
     expect(host.textContent).toContain("Create link");
     expect(host.textContent).not.toContain("Revoke link");
   });
+
+  it("confirms before replacing an active hidden share link, dismisses inline confirm on Escape before closing popover, and handles busy and error retry", async () => {
+    getIssueShareMock.mockResolvedValue({
+      share: { id: "sh_old", issueId: "iss_replace", includeReporter: false, createdAt: "2026-12-17T10:00:00Z" },
+    });
+
+    const host = render("iss_replace");
+    const shareBtn = host.querySelector("button");
+    expect(shareBtn).not.toBeNull();
+    await act(async () => {
+      shareBtn?.click();
+    });
+
+    const newLinkBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.trim() === "New link");
+    expect(newLinkBtn).toBeDefined();
+    newLinkBtn?.focus();
+    await act(async () => {
+      newLinkBtn?.click();
+    });
+
+    // InlineConfirm opens without calling createIssueShare
+    expect(createIssueShareMock).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("revokes the existing active share link");
+    const cancelBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Cancel");
+    expect(document.activeElement).toBe(cancelBtn);
+
+    // First Escape dismisses InlineConfirm without closing the popover and restores focus to New link
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.querySelector('[role="dialog"]')).not.toBeNull();
+    expect(document.activeElement).toBe(newLinkBtn);
+    expect(createIssueShareMock).not.toHaveBeenCalled();
+
+    // Second Escape closes the popover
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+
+    // Re-open, click New link, verify busy state and error retry
+    await act(async () => {
+      shareBtn?.click();
+    });
+    const newLinkBtn2 = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.trim() === "New link");
+    await act(async () => {
+      newLinkBtn2?.click();
+    });
+
+    let rejectFirst: ((err: Error) => void) | null = null;
+    createIssueShareMock.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectFirst = reject;
+        }),
+    );
+
+    const replaceBtn = Array.from(host.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "Replace link",
+    );
+    const cancelBtn2 = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Cancel");
+    expect(replaceBtn).toBeDefined();
+
+    await act(async () => {
+      replaceBtn?.click();
+    });
+    expect(replaceBtn?.textContent?.trim()).toBe("Replacing…");
+    expect(replaceBtn?.disabled).toBe(true);
+    expect(cancelBtn2?.disabled).toBe(true);
+
+    // Error keeps InlineConfirm open and re-enables buttons
+    await act(async () => {
+      rejectFirst?.(new Error("Could not replace link"));
+    });
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Could not replace link");
+    expect(replaceBtn?.disabled).toBe(false);
+    expect(cancelBtn2?.disabled).toBe(false);
+
+    // Retry succeeds and shows the new URL
+    createIssueShareMock.mockResolvedValueOnce({
+      share: {
+        id: "sh_new",
+        issueId: "iss_replace",
+        includeReporter: false,
+        createdAt: "2026-12-18T10:00:00Z",
+        token: "tfs_new123",
+        url: "https://app.tellfix.dev/share/tfs_new123",
+      },
+    });
+    await act(async () => {
+      replaceBtn?.click();
+    });
+    expect(createIssueShareMock).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    const urlInput = host.querySelector<HTMLInputElement>('input[aria-label="Guest share link URL"]');
+    expect(urlInput?.value).toBe("https://app.tellfix.dev/share/tfs_new123");
+  });
 });

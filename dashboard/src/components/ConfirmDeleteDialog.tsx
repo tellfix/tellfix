@@ -7,14 +7,16 @@ const FOCUSABLE =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 /**
- * Accessible confirmation dialog for permanently deleting one or more reports
- * and all attached media. Blocks background shortcuts via `role="dialog"` +
- * `aria-modal="true"`, traps focus, and restores focus on close.
+ * Accessible confirmation dialog for destructive actions. Blocks background
+ * shortcuts via `role="dialog"` + `aria-modal="true"`, traps focus, and
+ * restores focus on close.
  */
 export function ConfirmDeleteDialog({
   open,
   title,
   description,
+  confirmLabel = "Delete permanently",
+  busyLabel = "Deleting…",
   busy,
   error,
   onCancel,
@@ -23,6 +25,8 @@ export function ConfirmDeleteDialog({
   open: boolean;
   title: string;
   description: string;
+  confirmLabel?: string;
+  busyLabel?: string;
   busy: boolean;
   error?: string | null;
   onCancel: () => void;
@@ -113,7 +117,11 @@ export function ConfirmDeleteDialog({
             <p id="confirm-delete-desc" className="text-xs leading-relaxed text-default">
               {description}
             </p>
-            {error && <p className="pt-1 text-xs text-error">{error}</p>}
+            {error && (
+              <p role="alert" className="pt-1 text-xs text-error">
+                {error}
+              </p>
+            )}
           </div>
         </div>
         <div className="mt-5 flex items-center justify-end gap-2">
@@ -126,7 +134,7 @@ export function ConfirmDeleteDialog({
             onClick={onConfirm}
             className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-error bg-error px-3 text-sm text-error focus-ring hover:bg-error-hover disabled:pointer-events-none disabled:opacity-50"
           >
-            {busy ? "Deleting…" : "Delete permanently"}
+            {busy ? busyLabel : confirmLabel}
           </button>
         </div>
       </div>

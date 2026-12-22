@@ -2,6 +2,7 @@ import { useState } from "react";
 import { KeyRound } from "lucide-react";
 
 import { api, isAuthRedirect } from "../lib/api";
+import { ConfirmDeleteDialog } from "./ConfirmDeleteDialog";
 import { StatusBanner } from "./ui/status-banner";
 
 /** The project's own OpenAI key, which lets duplicate detection compare what
@@ -18,6 +19,8 @@ export function AiKeyEditor({
   const [input, setInput] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [confirmRemove, setConfirmRemove] = useState(false);
+  const [removeError, setRemoveError] = useState<string | null>(null);
 
   async function save(aiKey: string | null) {
     setSaving(true);
@@ -28,6 +31,21 @@ export function AiKeyEditor({
       onChange(updated.aiKey);
     } catch (e) {
       if (!isAuthRedirect(e)) setError((e as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleConfirmRemove() {
+    setSaving(true);
+    setRemoveError(null);
+    try {
+      const updated = await api.updateProject(projectId, { aiKey: null });
+      setConfirmRemove(false);
+      setInput("");
+      onChange(updated.aiKey);
+    } catch (e) {
+      if (!isAuthRedirect(e)) setRemoveError((e as Error).message);
     } finally {
       setSaving(false);
     }
@@ -48,8 +66,11 @@ export function AiKeyEditor({
           <button
             type="button"
             disabled={saving}
-            onClick={() => void save(null)}
-            className="flex h-8 items-center rounded-md border border-default px-3 text-sm text-default enabled:hover:bg-interactive-hover enabled:hover:text-error disabled:opacity-50"
+            onClick={() => {
+              setRemoveError(null);
+              setConfirmRemove(true);
+            }}
+            className="flex h-8 items-center rounded-md border border-default px-3 text-sm text-default focus-ring enabled:hover:bg-interactive-hover enabled:hover:text-error disabled:opacity-50"
           >
             Remove
           </button>
@@ -78,13 +99,27 @@ export function AiKeyEditor({
           <button
             type="submit"
             disabled={saving || !input.trim()}
-            className="flex h-8 items-center rounded-md border border-default px-3 text-sm text-default enabled:hover:bg-interactive-hover enabled:hover:text-emphasis disabled:opacity-50"
+            className="flex h-8 items-center rounded-md border border-default px-3 text-sm text-default focus-ring enabled:hover:bg-interactive-hover enabled:hover:text-emphasis disabled:opacity-50"
           >
             Save
           </button>
         </form>
       )}
       {error && <StatusBanner className="mt-2.5 text-xs">{error}</StatusBanner>}
+      <ConfirmDeleteDialog
+        open={confirmRemove}
+        title="Remove OpenAI key?"
+        description="This write-only key cannot be recovered from Tellfix. Semantic duplicate detection will stop immediately until you save a new key."
+        confirmLabel="Remove key"
+        busyLabel="Removing…"
+        busy={saving}
+        error={removeError}
+        onCancel={() => {
+          setConfirmRemove(false);
+          setRemoveError(null);
+        }}
+        onConfirm={() => void handleConfirmRemove()}
+      />
     </div>
   );
 }

@@ -5,6 +5,7 @@ import { FormField } from "./ui/form-field";
 import { api, isAuthRedirect } from "../lib/api";
 import { StatusBanner } from "./ui/status-banner";
 import { LOCALHOST_ORIGIN, normalizeOrigin } from "../lib/utils";
+import { InlineConfirm } from "./InlineConfirm";
 import { Button } from "./ui/button";
 
 /** Strip the scheme for display - the chip reads "app.example.com", the
@@ -26,8 +27,12 @@ export function DomainsEditor({
   const [saving, setSaving] = useState(false);
   const [domainError, setDomainError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [pendingRemove, setPendingRemove] = useState<string | null>(null);
+  const [removeError, setRemoveError] = useState<string | null>(null);
   const hasLocalhost = origins.includes(LOCALHOST_ORIGIN);
   const visibleOrigins = origins.filter((o) => o !== LOCALHOST_ORIGIN);
+  const activeRemove = pendingRemove && visibleOrigins.includes(pendingRemove) ? pendingRemove : null;
+  const removingLastDomain = activeRemove !== null && visibleOrigins.length === 1;
 
   async function save(next: string[]) {
     setSaving(true);
@@ -64,6 +69,21 @@ export function DomainsEditor({
     return next.some((x) => x !== LOCALHOST_ORIGIN) ? next : [];
   }
 
+  async function handleConfirmRemove() {
+    if (!activeRemove) return;
+    setSaving(true);
+    setRemoveError(null);
+    try {
+      const updated = await api.updateProject(projectId, { allowedOrigins: remove(activeRemove) });
+      setPendingRemove(null);
+      onChange(updated.allowedOrigins);
+    } catch (e) {
+      if (!isAuthRedirect(e)) setRemoveError((e as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
   function toggleLocalhost(checked: boolean) {
     const next = checked
       ? origins.includes(LOCALHOST_ORIGIN)
@@ -97,7 +117,10 @@ export function DomainsEditor({
                     size="icon-sm"
                     aria-label={`Remove ${display(o)}`}
                     disabled={saving}
-                    onClick={() => void save(remove(o))}
+                    onClick={() => {
+                      setRemoveError(null);
+                      setPendingRemove(o);
+                    }}
                     className="rounded-full text-muted hover:bg-interactive-hover hover:text-error"
                   >
                     <X className="size-3" />
@@ -131,6 +154,26 @@ export function DomainsEditor({
                 </button>
               </form>
             </div>
+            {activeRemove && (
+              <div className="mt-3">
+                <InlineConfirm
+                  message={
+                    removingLastDomain
+                      ? `Remove ${display(activeRemove)}? This is the last allowed domain, so Allow localhost will also clear and feedback will be accepted from any site.`
+                      : `Remove ${display(activeRemove)}? Widget reports from this origin will be blocked.`
+                  }
+                  confirmLabel="Remove domain"
+                  busyLabel="Removing…"
+                  busy={saving}
+                  error={removeError}
+                  onConfirm={() => void handleConfirmRemove()}
+                  onCancel={() => {
+                    setPendingRemove(null);
+                    setRemoveError(null);
+                  }}
+                />
+              </div>
+            )}
             {/* Only beside a domain: with no list every site, localhost too, can send. */}
             {(visibleOrigins.length > 0 || hasLocalhost) && (
               <label className="mt-4 flex cursor-pointer items-start gap-2.5 select-none">

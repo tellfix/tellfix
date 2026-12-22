@@ -3,6 +3,7 @@ import { Navigate, useParams } from "react-router";
 import { useSession } from "@hono/auth-js/react";
 import type { CreatedInvite, InviteRole, ProjectTeam, TeamInvite, TeamMember, TeamRole } from "@tellfix/shared";
 
+import { ConfirmDeleteDialog } from "../components/ConfirmDeleteDialog";
 import { CopyButton } from "../components/CopyButton";
 import { SettingsListCard, SettingsPage, SettingsSection, StandaloneSettingsShell } from "../components/SettingsLayout";
 import { Badge } from "../components/ui/badge";
@@ -185,6 +186,8 @@ function TeamSettings({ team, onRenamed }: { team: ProjectTeam; onRenamed: (name
   const [actionError, setActionError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
+  const [pendingRevoke, setPendingRevoke] = useState<TeamInvite | null>(null);
+  const [revokeError, setRevokeError] = useState<string | null>(null);
 
   const teamId = team.id;
   const actor = team.role;
@@ -235,6 +238,22 @@ function TeamSettings({ team, onRenamed }: { team: ProjectTeam; onRenamed: (name
       window.location.assign("/");
     } catch (err) {
       if (!isAuthRedirect(err)) setActionError((err as Error).message);
+      setBusy(null);
+    }
+  }
+
+  async function confirmRevokeInvite() {
+    if (!pendingRevoke) return;
+    const target = pendingRevoke;
+    setBusy(`revoke:${target.id}`);
+    setRevokeError(null);
+    try {
+      await api.revokeInvite(teamId, target.id);
+      setPendingRevoke(null);
+      setReload((n) => n + 1);
+    } catch (err) {
+      if (!isAuthRedirect(err)) setRevokeError((err as Error).message);
+    } finally {
       setBusy(null);
     }
   }
@@ -362,7 +381,10 @@ function TeamSettings({ team, onRenamed }: { team: ProjectTeam; onRenamed: (name
                     size="sm"
                     disabled={busy !== null}
                     className="text-error hover:text-error"
-                    onClick={() => void run(`revoke:${invite.id}`, () => api.revokeInvite(teamId, invite.id))}
+                    onClick={() => {
+                      setRevokeError(null);
+                      setPendingRevoke(invite);
+                    }}
                   >
                     Revoke
                   </Button>
@@ -372,6 +394,24 @@ function TeamSettings({ team, onRenamed }: { team: ProjectTeam; onRenamed: (name
           </SettingsListCard>
         </SettingsSection>
       )}
+      <ConfirmDeleteDialog
+        open={pendingRevoke !== null}
+        title={pendingRevoke ? `Revoke invite for ${pendingRevoke.email}?` : ""}
+        description={
+          pendingRevoke
+            ? `The invite link sent to ${pendingRevoke.email} will stop working immediately. You can send a new invite later if needed.`
+            : ""
+        }
+        confirmLabel="Revoke invite"
+        busyLabel="Revoking…"
+        busy={pendingRevoke !== null && busy === `revoke:${pendingRevoke.id}`}
+        error={revokeError}
+        onCancel={() => {
+          setPendingRevoke(null);
+          setRevokeError(null);
+        }}
+        onConfirm={() => void confirmRevokeInvite()}
+      />
     </SettingsPage>
   );
 }

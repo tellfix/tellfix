@@ -5,6 +5,7 @@ import type { IssueShare } from "@tellfix/shared";
 import { api, isAuthRedirect } from "../lib/api";
 import { cachedShareUrl, rememberShare } from "../lib/ai-handoff";
 import { useFlash } from "../lib/flash";
+import { InlineConfirm } from "./InlineConfirm";
 import { Button } from "./ui/button";
 import { Select } from "./ui/select";
 
@@ -46,6 +47,8 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
   const [expiry, setExpiry] = useState<string>(DEFAULT_EXPIRY);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [confirmReplace, setConfirmReplace] = useState(false);
+  const [replaceError, setReplaceError] = useState<string | null>(null);
   const [copied, flashCopied] = useFlash(1500);
 
   const containerRef = useRef<HTMLDivElement>(null);
@@ -80,7 +83,11 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
   useEffect(() => {
     if (!open) return;
     function onKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key === "Escape" && !confirmReplace) {
+        setOpen(false);
+        setConfirmReplace(false);
+        setReplaceError(null);
+      }
     }
     function onPointerDown(e: PointerEvent) {
       const target = e.target as HTMLElement | null;
@@ -88,6 +95,8 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
       if (containerRef.current?.contains(target)) return;
       if (target.closest("[data-radix-popper-content-wrapper]")) return;
       setOpen(false);
+      setConfirmReplace(false);
+      setReplaceError(null);
     }
     document.addEventListener("keydown", onKeyDown);
     document.addEventListener("pointerdown", onPointerDown);
@@ -95,7 +104,7 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
       document.removeEventListener("keydown", onKeyDown);
       document.removeEventListener("pointerdown", onPointerDown);
     };
-  }, [open]);
+  }, [open, confirmReplace]);
 
   async function copyUrl() {
     const link = cachedShareUrl(issueId);
@@ -127,6 +136,26 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
       void copyUrl();
     } catch (err) {
       if (!isAuthRedirect(err)) setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleReplace() {
+    setBusy(true);
+    setReplaceError(null);
+    try {
+      const { share: created } = await api.createIssueShare(issueId, {
+        includeReporter,
+        expiresInDays: expiryToDays(expiry),
+      });
+      setShare(created);
+      setUrl(rememberShare(issueId, created));
+      setLoaded(true);
+      setConfirmReplace(false);
+      void copyUrl();
+    } catch (err) {
+      if (!isAuthRedirect(err)) setReplaceError((err as Error).message);
     } finally {
       setBusy(false);
     }
@@ -176,6 +205,8 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
       await api.revokeIssueShare(issueId);
       setShare(null);
       setUrl(null);
+      setConfirmReplace(false);
+      setReplaceError(null);
       rememberShare(issueId, null);
       setIncludeReporter(false);
       setExpiry(DEFAULT_EXPIRY);
@@ -198,6 +229,8 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
             setLoaded(false);
             setError(null);
           }
+          setConfirmReplace(false);
+          setReplaceError(null);
           setOpen((v) => !v);
         }}
       >
@@ -245,11 +278,35 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
                     </Button>
                   </div>
                 ) : (
-                  <div className="flex items-center justify-between gap-2 rounded-md border border-default bg-background px-2.5 py-1.5">
-                    <span className="truncate text-xs text-muted">Active link (hidden after creation)</span>
-                    <Button size="sm" variant="secondary" disabled={busy} onClick={() => void handleCreate()}>
-                      New link
-                    </Button>
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2 rounded-md border border-default bg-background px-2.5 py-1.5">
+                      <span className="truncate text-xs text-muted">Active link (hidden after creation)</span>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        disabled={busy}
+                        onClick={() => {
+                          setReplaceError(null);
+                          setConfirmReplace(true);
+                        }}
+                      >
+                        New link
+                      </Button>
+                    </div>
+                    {confirmReplace && (
+                      <InlineConfirm
+                        message="Creating a new link revokes the existing active share link immediately. Anyone using the old URL will lose access."
+                        confirmLabel="Replace link"
+                        busyLabel="Replacing…"
+                        busy={busy}
+                        error={replaceError}
+                        onConfirm={() => void handleReplace()}
+                        onCancel={() => {
+                          setConfirmReplace(false);
+                          setReplaceError(null);
+                        }}
+                      />
+                    )}
                   </div>
                 )}
                 <div className="flex items-center justify-between gap-2">

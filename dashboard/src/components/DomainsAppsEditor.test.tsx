@@ -65,10 +65,136 @@ describe("DomainsEditor and AppsEditor target sizes", () => {
     assertChipRemoveButton(removeApp, "Remove app.example.com");
     assertChipRemoveButton(removeBeta, "Remove beta.example.com");
 
-    await act(async () => removeApp!.click());
+    await act(async () => removeApp?.click());
+    expect(updateProjectMock).not.toHaveBeenCalled();
+    expect(host.textContent).toContain("app.example.com");
+    const confirmBtn = Array.from(host.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "Remove domain",
+    );
+    expect(confirmBtn).toBeDefined();
+
+    await act(async () => confirmBtn?.click());
     expect(updateProjectMock).toHaveBeenCalledWith("proj_1", {
       allowedOrigins: ["https://beta.example.com"],
     });
+    expect(onChange).toHaveBeenCalledWith(["https://beta.example.com"]);
+  });
+
+  it("cancels domain removal on Cancel or Escape without calling updateProject and restores focus", async () => {
+    const onChange = vi.fn();
+    const host = mount(
+      <DomainsEditor
+        projectId="proj_1"
+        origins={["https://app.example.com", "https://beta.example.com"]}
+        onChange={onChange}
+      />,
+    );
+
+    const removeApp = host.querySelector<HTMLButtonElement>('button[aria-label="Remove app.example.com"]');
+    expect(removeApp).not.toBeNull();
+    removeApp?.focus();
+    await act(async () => removeApp?.click());
+
+    const cancelBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Cancel");
+    expect(document.activeElement).toBe(cancelBtn);
+
+    await act(async () => cancelBtn?.click());
+    expect(updateProjectMock).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(document.activeElement).toBe(removeApp);
+
+    // Re-open and dismiss with Escape
+    await act(async () => removeApp?.click());
+    expect(host.querySelector('[role="alert"]')).not.toBeNull();
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(updateProjectMock).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(document.activeElement).toBe(removeApp);
+  });
+
+  it("warns about Allow localhost and open ingestion when removing the last domain", async () => {
+    const onChange = vi.fn();
+    updateProjectMock.mockResolvedValueOnce({ allowedOrigins: [] } as Partial<Project>);
+
+    const host = mount(
+      <DomainsEditor
+        projectId="proj_1"
+        origins={["https://app.example.com", "http://localhost:*"]}
+        onChange={onChange}
+      />,
+    );
+
+    const removeApp = host.querySelector<HTMLButtonElement>('button[aria-label="Remove app.example.com"]');
+    await act(async () => removeApp?.click());
+
+    const alert = host.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain("app.example.com");
+    expect(alert?.textContent).toContain("Allow localhost");
+    expect(alert?.textContent).toContain("any site");
+
+    const confirmBtn = Array.from(host.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "Remove domain",
+    );
+    await act(async () => confirmBtn?.click());
+    expect(updateProjectMock).toHaveBeenCalledWith("proj_1", { allowedOrigins: [] });
+    expect(onChange).toHaveBeenCalledWith([]);
+  });
+
+  it("shows busy state while removing and keeps inline confirmation open on error for retry", async () => {
+    const onChange = vi.fn();
+    let rejectFirst: ((err: Error) => void) | null = null;
+    updateProjectMock.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectFirst = reject;
+        }),
+    );
+
+    const host = mount(
+      <DomainsEditor
+        projectId="proj_1"
+        origins={["https://app.example.com", "https://beta.example.com"]}
+        onChange={onChange}
+      />,
+    );
+
+    const removeApp = host.querySelector<HTMLButtonElement>('button[aria-label="Remove app.example.com"]');
+    await act(async () => removeApp?.click());
+
+    const confirmBtn = Array.from(host.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "Remove domain",
+    );
+    const cancelBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Cancel");
+
+    await act(async () => {
+      confirmBtn?.click();
+    });
+
+    // While in flight: busy label shown, both buttons disabled, Escape ignored
+    expect(confirmBtn?.textContent?.trim()).toBe("Removing…");
+    expect(confirmBtn?.disabled).toBe(true);
+    expect(cancelBtn?.disabled).toBe(true);
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(host.querySelector('[role="alert"]')).not.toBeNull();
+
+    // Reject -> error displayed inside confirmation, buttons re-enabled
+    await act(async () => {
+      rejectFirst?.(new Error("Server unavailable"));
+    });
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Server unavailable");
+    expect(confirmBtn?.disabled).toBe(false);
+    expect(cancelBtn?.disabled).toBe(false);
+
+    // Retry succeeds
+    updateProjectMock.mockResolvedValueOnce({
+      allowedOrigins: ["https://beta.example.com"],
+    } as Partial<Project>);
+    await act(async () => confirmBtn?.click());
+    expect(host.querySelector('[role="alert"]')).toBeNull();
     expect(onChange).toHaveBeenCalledWith(["https://beta.example.com"]);
   });
 
