@@ -11,6 +11,7 @@ import { ReporterCard } from "../components/IssueReporter";
 import { IssueSentry } from "../components/IssueSentry";
 import { IssueTrail } from "../components/IssueTrail";
 import { Lightbox } from "../components/Lightbox";
+import { ScrollRegion } from "../components/ScrollRegion";
 import { Loading } from "../components/ui/loading";
 import { api } from "../lib/api";
 import {
@@ -267,9 +268,15 @@ export function SharedReport() {
                   {transcript.text && <CopyButton text={transcript.text} />}
                 </div>
                 {transcript.text ? (
-                  <p className="max-h-80 overflow-y-auto overscroll-contain whitespace-pre-wrap wrap-anywhere rounded-xl bg-elevated p-4 text-sm leading-relaxed text-default">
-                    {transcript.text}
-                  </p>
+                  <ScrollRegion
+                    label={transcript.label}
+                    landmark
+                    className="max-h-80 overflow-y-auto overscroll-contain rounded-xl bg-elevated p-4"
+                  >
+                    <p className="whitespace-pre-wrap wrap-anywhere text-sm leading-relaxed text-default">
+                      {transcript.text}
+                    </p>
+                  </ScrollRegion>
                 ) : (
                   <p className="px-1 text-xs text-muted">
                     {transcript.status === "pending" ? "Transcribing…" : "Transcription failed."}
