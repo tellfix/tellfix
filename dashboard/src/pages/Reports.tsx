@@ -5,6 +5,7 @@ import {
   ChevronDown,
   CircleAlert,
   Copy,
+  Download,
   GitMerge,
   MessageSquare,
   Mic,
@@ -49,8 +50,16 @@ import { FilterToggleGroup, FilterToggleItem } from "../components/ui/toggle-gro
 import { LoadError } from "../components/ui/load-error";
 import { Loading } from "../components/ui/loading";
 import { Kbd, Tip } from "../components/ui/tooltip";
-import { api, isAuthRedirect, type IssueContentFilter, type IssuePage } from "../lib/api";
+import {
+  api,
+  type CsvExportResult,
+  type ExportIssuesCsvOptions,
+  isAuthRedirect,
+  type IssueContentFilter,
+  type IssuePage,
+} from "../lib/api";
 import { consumeIssuesPage, forgetIssueLists } from "../lib/boot-cache";
+import { mergeCsvExports, readBlobText, triggerCsvDownload } from "../lib/csv-download";
 import { providerList } from "../lib/integrations";
 import {
   failedDeliveries,
@@ -762,6 +771,7 @@ export function Reports() {
   const [bulkState, setBulk] = useState<{ scope: string; busy: boolean; error: string | null } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [bulkDeleteError, setBulkDeleteError] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
   const [debouncedQuery, setDebouncedQuery] = useState(() => params.q.trim());
   // keyed by (scope, tab, q) so switching projects, tabs, or searches reads as
   // loading rather than stale data
@@ -1990,6 +2000,52 @@ export function Reports() {
     toast(targetIds.length === 1 ? "Deleted 1 report" : `Deleted ${targetIds.length} reports`);
   }
 
+  /** Downloads what the list holds, loaded or not, or only the ticked reports. */
+  async function exportReports(what: "listed" | "ticked") {
+    if (exporting) return;
+    const jobs = new Map<string, ExportIssuesCsvOptions>();
+    if (what === "listed") {
+      for (const p of visibleProjects) {
+        jobs.set(p.id, {
+          kind: featuresOn ? "bug" : undefined,
+          status: tabDef.statuses,
+          priority: apiPriority,
+          filter: apiFilter,
+          sort: apiSort,
+          q: typedQuery || undefined,
+          assigneeId: apiAssigneeId,
+          tagId: apiTagId,
+          unresolved: apiUnresolved,
+        });
+      }
+    } else {
+      const ids = new Map<string, string[]>();
+      for (const issue of visible ?? []) {
+        if (selected.has(issue.id)) ids.set(issue.projectId, [...(ids.get(issue.projectId) ?? []), issue.id]);
+      }
+      for (const [id, picked] of ids) jobs.set(id, { ids: picked });
+    }
+    if (jobs.size === 0) return;
+    setExporting(true);
+    try {
+      const files: CsvExportResult[] = [];
+      // one project after another, each being a read of its whole history
+      for (const [id, opts] of jobs) files.push(await api.exportIssuesCsv(id, opts));
+      const [only] = files;
+      if (only && files.length === 1) {
+        triggerCsvDownload(only.blob, only.filename);
+        return;
+      }
+      const merged = mergeCsvExports(await Promise.all(files.map((f) => readBlobText(f.blob))), sort);
+      const date = new Date().toISOString().slice(0, 10);
+      triggerCsvDownload(new Blob([merged], { type: "text/csv;charset=utf-8" }), `all-projects-issues-${date}.csv`);
+    } catch (err) {
+      if (!isAuthRedirect(err)) toast.error("Couldn't export", { description: (err as Error).message });
+    } finally {
+      setExporting(false);
+    }
+  }
+
   const hasOtherFilters =
     filter !== "all" ||
     (!project && hiddenProjects.size > 0) ||
@@ -2094,6 +2150,18 @@ export function Reports() {
                 </DropdownMenu>
               )}
             </FilterToggleGroup>
+          )}
+          {hasReports && visibleProjects.length > 0 && (
+            <button
+              type="button"
+              // not `disabled`, which would drop the focus of whoever pressed it
+              aria-disabled={exporting}
+              onClick={() => void exportReports("listed")}
+              className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs text-muted hover:bg-interactive-hover hover:text-emphasis focus-ring aria-disabled:opacity-50"
+            >
+              <Download className="size-3.5 shrink-0" aria-hidden />
+              {exporting ? "Exporting…" : "Export CSV"}
+            </button>
           )}
         </div>
 
@@ -2327,6 +2395,8 @@ export function Reports() {
           members={project ? members : undefined}
           tags={project && collaborationOn ? projectTags : undefined}
           onApply={(patch) => void applyBulk(patch)}
+          onExport={() => void exportReports("ticked")}
+          exporting={exporting}
           onDelete={
             canDeleteTicked
               ? () => {

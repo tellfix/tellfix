@@ -16,9 +16,11 @@ import {
 } from "../lib/access.ts";
 import { userHasAccess, type TeamBenefits } from "../lib/billing.ts";
 import { deliveriesForIssues, enrichIssues, enrichIssueSummaries } from "../lib/collaboration.ts";
+import { csvDisposition } from "../lib/csv.ts";
 import { sealAiKey } from "../lib/embeddings.ts";
 import { isValidEmail, MAX_TEAM_ALERT_EMAILS } from "../lib/email-validation.ts";
 import { toInstallStatus } from "../lib/install-status.ts";
+import { exportById, exportMatching, streamExport } from "../lib/issue-export.ts";
 import { priorityRank } from "../lib/issue-search.ts";
 import { isValidAllowedOrigin } from "../lib/origins.ts";
 import { generateProjectKey } from "../lib/projectKey.ts";
@@ -26,6 +28,7 @@ import { SENTRY_ORG_SLUG } from "@tellfix/cli/src/sentry.ts";
 import { toIssue, toProject } from "../lib/serialize.ts";
 import { CANDIDATE_LIMIT, OPEN_STATUSES, similarCounts } from "../lib/similarity.ts";
 import { defaultTeamName } from "../lib/teams.ts";
+import { untilBodyEnds } from "../runtime/background.ts";
 import { PORTAL_SLUG_PATTERN, PortalSlugConflictError } from "../store/portal-slug.ts";
 import type { IssueCursor, ProjectRecord } from "../store/types.ts";
 import type { AppEnv } from "../types.ts";
@@ -211,6 +214,13 @@ const issueBaseQuerySchema = z.object({
 });
 
 const issueCountsQuerySchema = issueBaseQuerySchema.omit({ limit: true, cursor: true, view: true, sort: true });
+
+const exportQuerySchema = issueBaseQuerySchema.omit({ limit: true, cursor: true, view: true });
+
+/** Most reports one export takes by id. */
+const EXPORT_IDS_MAX = 10_000;
+
+const exportByIdSchema = z.object({ ids: z.array(z.string().min(1).max(200)).min(1).max(EXPORT_IDS_MAX) });
 
 const issueQuerySchema = issueBaseQuerySchema.superRefine((data, ctx) => {
   if (!data.cursor) return;
@@ -487,6 +497,27 @@ export const projectsRoute = new Hono<AppEnv>()
     const total = Object.values(byStatus).reduce((sum, n) => sum + n, 0);
     return c.json({ byStatus, total } satisfies IssueCounts);
   })
+  // Every report the list's filters match, in its order, as a CSV file.
+  .get("/:id/issues/export.csv", async (c) => {
+    const access = await projectAccess(c, c.req.param("id"), "member");
+    if (access instanceof Response) return access;
+    const query = exportQuerySchema.safeParse(c.req.query());
+    if (!query.success) return c.json({ error: "Invalid query", issues: query.error.issues }, 400);
+    const { unattached, ...rest } = query.data;
+    const filter = { ...rest, ...(unattached ? { featureId: null } : {}), since: access.benefits.since };
+    const rows = exportMatching(c.get("deps").store, access.project.id, filter);
+    return csvResponse(c, access.project, rows);
+  })
+  // The reports picked, in the order given: in a body, as a URL holds only a
+  // few hundred ids.
+  .post("/:id/issues/export.csv", async (c) => {
+    const access = await projectAccess(c, c.req.param("id"), "member");
+    if (access instanceof Response) return access;
+    const body = exportByIdSchema.safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return c.json({ error: "Invalid body", issues: body.error.issues }, 400);
+    const rows = exportById(c.get("deps").store, access.project.id, body.data.ids, access.benefits.since);
+    return csvResponse(c, access.project, rows);
+  })
   .get("/:id/issues", async (c) => {
     const access = await projectAccess(c, c.req.param("id"), "member");
     if (access instanceof Response) return access;
@@ -605,4 +636,13 @@ export const projectsRoute = new Hono<AppEnv>()
 
 function teamOf({ team, role }: TeamAccess): ProjectTeam {
   return { id: team.id, name: team.name, role };
+}
+
+async function csvResponse(c: Context<AppEnv>, project: ProjectRecord, rows: ReturnType<typeof exportMatching>) {
+  const headers = {
+    "Content-Type": "text/csv; charset=utf-8",
+    "Content-Disposition": csvDisposition(project.name),
+    "Cache-Control": "no-store",
+  };
+  return untilBodyEnds(c, new Response(await streamExport(c, project, rows), { headers }));
 }
