@@ -3,16 +3,19 @@ import { useParams } from "react-router";
 import { ExternalLink, Lightbulb, ZoomIn } from "lucide-react";
 import type { SharedIssue } from "@tellfix/shared";
 import { SessionReplay } from "@tellfix/replay";
+import "@tellfix/replay/styles.css";
 
 import { CopyButton } from "../components/CopyButton";
+import { ErrorBoundary } from "../components/ErrorBoundary";
 import { Eyebrow } from "../components/Eyebrow";
 import { AppSteps, CrashBlock, VideoWithTaps } from "../components/IssueAppEvents";
 import { ReporterCard } from "../components/IssueReporter";
 import { IssueSentry } from "../components/IssueSentry";
 import { IssueTrail } from "../components/IssueTrail";
 import { Lightbox } from "../components/Lightbox";
+import { LoadError } from "../components/ui/load-error";
 import { Loading } from "../components/ui/loading";
-import { api } from "../lib/api";
+import { api, ApiError } from "../lib/api";
 import {
   environmentMeta,
   importanceLabel,
@@ -24,6 +27,16 @@ import {
 } from "../lib/issue";
 import { useAppEvents } from "../lib/use-app-events";
 import { usePageTitle } from "../lib/page-title";
+import { cn } from "../lib/utils";
+
+type LoadResult =
+  | { token: string; attempt: number; status: "ready"; issue: SharedIssue }
+  | { token: string; attempt: number; status: "unavailable" }
+  | { token: string; attempt: number; status: "error"; message: string };
+
+function renderReplayFallback(error: Error, reset: () => void) {
+  return <LoadError variant="inline" message={`Session replay failed: ${error.message}`} onRetry={reset} />;
+}
 
 function Figure({ label, aside, children }: { label: string; aside?: string; children: React.ReactNode }) {
   return (
@@ -95,12 +108,14 @@ function GuestHead() {
  */
 export function SharedReport() {
   const { token } = useParams<{ token: string }>();
-  const [result, setResult] = useState<{ token: string; issue: SharedIssue | null; unavailable: boolean } | null>(null);
+  const [result, setResult] = useState<LoadResult | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [zoomUrl, setZoomUrl] = useState<string | null>(null);
 
-  const current = token && result?.token === token ? result : null;
-  const issue = current?.issue ?? null;
-  const unavailable = !token || (current?.unavailable ?? false);
+  const current = token && result?.token === token && result.attempt === attempt ? result : null;
+  const issue = current?.status === "ready" ? current.issue : null;
+  const unavailable = !token || current?.status === "unavailable";
+  const loadError = current?.status === "error" ? current.message : null;
 
   usePageTitle(issue ? issueTitle(issue) : unavailable ? "Report unavailable" : null);
 
@@ -112,15 +127,24 @@ export function SharedReport() {
     api
       .getSharedIssue(token)
       .then((loaded) => {
-        if (!cancelled) setResult({ token, issue: loaded, unavailable: false });
+        if (!cancelled) setResult({ token, attempt, status: "ready", issue: loaded });
       })
-      .catch(() => {
-        if (!cancelled) setResult({ token, issue: null, unavailable: true });
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        if (err instanceof ApiError && err.status === 404) {
+          setResult({ token, attempt, status: "unavailable" });
+          return;
+        }
+        const message =
+          err instanceof ApiError && err.status === 429
+            ? "Too many requests. Wait a moment and try again."
+            : "Couldn't load this shared report. Check your connection and try again.";
+        setResult({ token, attempt, status: "error", message });
       });
     return () => {
       cancelled = true;
     };
-  }, [token]);
+  }, [token, attempt]);
 
   if (unavailable) {
     return (
@@ -132,6 +156,18 @@ export function SharedReport() {
           <p className="mt-2 text-sm text-default">
             This share link is invalid, expired, or has been revoked by the team.
           </p>
+        </div>
+      </main>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <main id="main-content" tabIndex={-1} className="min-h-screen bg-background px-4 py-12 sm:px-6 focus-ring-none">
+        <GuestHead />
+        <div className="mx-auto max-w-lg rounded-xl bg-elevated p-6">
+          <GuestBrand />
+          <LoadError variant="section" message={loadError} onRetry={() => setAttempt((n) => n + 1)} />
         </div>
       </main>
     );
@@ -150,6 +186,9 @@ export function SharedReport() {
   }
 
   const m = issue.metadata;
+  const trimmedNote = issue.text?.trim() ?? "";
+  const showNoteFigure = trimmedNote.length > 140 || /[\r\n]/.test(trimmedNote);
+  const noteIsTitle = trimmedNote !== "" && !showNoteFigure;
   const transcript = issue.audio?.transcriptStatus
     ? { label: "Voice transcript", text: issue.audio.transcript, status: issue.audio.transcriptStatus }
     : issue.video?.transcriptStatus
@@ -180,7 +219,12 @@ export function SharedReport() {
       <article className="mx-auto w-full max-w-6xl">
         <header className="px-4 pt-6 sm:px-6">
           <GuestBrand projectName={issue.projectName} />
-          <h1 className="line-clamp-2 text-lg font-bold tracking-tight text-emphasis wrap-anywhere">
+          <h1
+            className={cn(
+              "text-lg font-bold tracking-tight text-emphasis wrap-anywhere",
+              !noteIsTitle && "line-clamp-2",
+            )}
+          >
             {issueTitle(issue)}
           </h1>
           <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
@@ -200,13 +244,15 @@ export function SharedReport() {
           <div className="min-w-0 space-y-6">
             {issue.session?.url && (
               <Figure label="Session replay" aside={issue.audio ? "with voice" : undefined}>
-                <SessionReplay
-                  url={issue.session.url}
-                  audioUrl={issue.audio?.url}
-                  vw={m.viewport.width}
-                  vh={m.viewport.height}
-                  credentials="omit"
-                />
+                <ErrorBoundary resetKey={issue.session.url} fallback={renderReplayFallback}>
+                  <SessionReplay
+                    url={issue.session.url}
+                    audioUrl={issue.audio?.url}
+                    vw={m.viewport.width}
+                    vh={m.viewport.height}
+                    credentials="omit"
+                  />
+                </ErrorBoundary>
               </Figure>
             )}
             {issue.crash && <CrashBlock crash={issue.crash} />}
@@ -240,9 +286,9 @@ export function SharedReport() {
                 />
               </Figure>
             )}
-            {issue.text && issue.text.trim().length > 140 && (
+            {showNoteFigure && (
               <Figure label="Note">
-                <p className="rounded-xl bg-elevated p-4 text-sm leading-relaxed text-default wrap-anywhere">
+                <p className="whitespace-pre-wrap rounded-xl bg-elevated p-4 text-sm leading-relaxed text-default wrap-anywhere">
                   {issue.text}
                 </p>
               </Figure>

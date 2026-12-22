@@ -6,15 +6,33 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const getSharedIssueMock = vi.fn<(token: string) => Promise<SharedIssue>>();
 let capturedReplayCredentials: RequestCredentials | undefined;
+let replayError: Error | null = null;
 
 vi.mock("@tellfix/replay", () => ({
   SessionReplay: (props: { url: string; credentials?: RequestCredentials }) => {
+    if (replayError) throw replayError;
     capturedReplayCredentials = props.credentials;
     return createElement("div", { "data-testid": "session-replay", "data-url": props.url });
   },
 }));
 
+const { ApiError: MockApiError } = vi.hoisted(() => {
+  class ApiError extends Error {
+    readonly status: number;
+    readonly body: Record<string, unknown>;
+
+    constructor(message: string, status: number, body: Record<string, unknown> = {}) {
+      super(message);
+      this.name = "ApiError";
+      this.status = status;
+      this.body = body;
+    }
+  }
+  return { ApiError };
+});
+
 vi.mock("../lib/api", () => ({
+  ApiError: MockApiError,
   api: {
     getSharedIssue: (token: string) => getSharedIssueMock(token),
   },
@@ -31,6 +49,7 @@ const roots: Root[] = [];
 beforeEach(() => {
   getSharedIssueMock.mockReset();
   capturedReplayCredentials = undefined;
+  replayError = null;
 });
 
 afterEach(() => {
@@ -105,7 +124,7 @@ describe("SharedReport", () => {
   });
 
   it("shows an unavailable state when the share link is invalid, expired, or revoked", async () => {
-    getSharedIssueMock.mockRejectedValue(new Error("HTTP 404"));
+    getSharedIssueMock.mockRejectedValue(new MockApiError("Not found", 404));
 
     const host = renderAt("/share/tfs_revoked");
     await act(async () => {
@@ -116,8 +135,184 @@ describe("SharedReport", () => {
     expect(host.textContent).toContain("invalid, expired, or has been revoked");
   });
 
+  it("recovers from HTTP 429 rate limits when the guest retries", async () => {
+    getSharedIssueMock.mockRejectedValueOnce(new MockApiError("Too many requests", 429)).mockResolvedValueOnce({
+      id: "iss_429",
+      projectName: "Acme Web",
+      createdAt: "2026-12-15T10:42:00Z",
+      status: "open",
+      priority: "medium",
+      kind: "bug",
+      text: "Checkout button freezes after applying promo code",
+      metadata: {
+        url: "https://app.acme.com/checkout",
+        title: "Checkout",
+        viewport: { width: 1440, height: 900 },
+        devicePixelRatio: 2,
+        userAgent: "Mozilla/5.0",
+        language: "en-US",
+        timezone: "UTC",
+        consoleErrors: [],
+      },
+    });
+
+    const host = renderAt("/share/tfs_rate_limited");
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(host.textContent).toContain("Too many requests. Wait a moment and try again.");
+    expect(host.textContent).not.toContain("Report unavailable");
+
+    const retry = [...host.querySelectorAll("button")].find((btn) => btn.textContent?.includes("Try again"));
+    expect(retry).toBeDefined();
+    await act(async () => {
+      retry?.click();
+      await Promise.resolve();
+    });
+
+    expect(getSharedIssueMock).toHaveBeenCalledTimes(2);
+    expect(host.textContent).toContain("Checkout button freezes after applying promo code");
+  });
+
+  it("recovers from offline network errors when the guest retries", async () => {
+    getSharedIssueMock.mockRejectedValueOnce(new TypeError("Failed to fetch")).mockResolvedValueOnce({
+      id: "iss_offline",
+      projectName: "Acme Web",
+      createdAt: "2026-12-15T10:42:00Z",
+      status: "open",
+      priority: "medium",
+      kind: "bug",
+      text: "Checkout recovered after reconnect",
+      metadata: {
+        url: "https://app.acme.com/checkout",
+        title: "Checkout",
+        viewport: { width: 1440, height: 900 },
+        devicePixelRatio: 2,
+        userAgent: "Mozilla/5.0",
+        language: "en-US",
+        timezone: "UTC",
+        consoleErrors: [],
+      },
+    });
+
+    const host = renderAt("/share/tfs_offline");
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(host.textContent).toContain("Couldn't load this shared report. Check your connection and try again.");
+    expect(host.textContent).not.toContain("Report unavailable");
+
+    const retry = [...host.querySelectorAll("button")].find((btn) => btn.textContent?.includes("Try again"));
+    expect(retry).toBeDefined();
+    await act(async () => {
+      retry?.click();
+      await Promise.resolve();
+    });
+
+    expect(getSharedIssueMock).toHaveBeenCalledTimes(2);
+    expect(host.textContent).toContain("Checkout recovered after reconnect");
+  });
+
+  it("isolates SessionReplay render crashes to the replay figure and recovers on retry", async () => {
+    const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      replayError = new Error("Malformed replay payload");
+      getSharedIssueMock.mockResolvedValue({
+        id: "iss_crash",
+        projectName: "Acme Web",
+        createdAt: "2026-12-15T10:42:00Z",
+        status: "open",
+        priority: "high",
+        kind: "bug",
+        text: "Checkout button freezes after applying promo code",
+        session: { key: "session", url: "http://localhost:8787/api/shared/tfs_crash/files/session" },
+        screenshot: { key: "screenshot", url: "http://localhost:8787/api/shared/tfs_crash/files/screenshot" },
+        audio: {
+          key: "audio",
+          url: "http://localhost:8787/api/shared/tfs_crash/files/audio",
+          mime: "audio/webm",
+          transcript: "Voice note stays readable.",
+          transcriptStatus: "done",
+        },
+        metadata: {
+          url: "https://app.acme.com/checkout",
+          title: "Checkout",
+          viewport: { width: 1440, height: 900 },
+          devicePixelRatio: 2,
+          userAgent: "Mozilla/5.0",
+          language: "en-US",
+          timezone: "UTC",
+          consoleErrors: ["TypeError: boom"],
+        },
+      });
+
+      const host = renderAt("/share/tfs_crash");
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      expect(host.textContent).toContain("Session replay failed: Malformed replay payload");
+      expect(host.querySelector('img[alt="Last frame"]')).not.toBeNull();
+      expect(host.textContent).toContain("Voice note stays readable.");
+      expect(host.textContent).toContain("TypeError: boom");
+
+      replayError = null;
+      const retry = [...host.querySelectorAll("button")].find((btn) => btn.textContent?.includes("Try again"));
+      expect(retry).toBeDefined();
+      act(() => {
+        retry?.click();
+      });
+
+      expect(host.querySelector('[data-testid="session-replay"]')).not.toBeNull();
+      expect(host.textContent).not.toContain("Session replay failed");
+    } finally {
+      consoleErrorSpy.mockRestore();
+    }
+  });
+
+  it("shows short multiline notes in the Note figure with preserved line breaks", async () => {
+    const multilineNote = "Applied promo code SAVE20 on checkout.\nPay button stayed unresponsive for 15 seconds.";
+    getSharedIssueMock.mockResolvedValue({
+      id: "iss_multiline",
+      projectName: "Acme Web",
+      createdAt: "2026-12-15T10:42:00Z",
+      status: "open",
+      priority: "medium",
+      kind: "bug",
+      text: multilineNote,
+      metadata: {
+        url: "https://app.acme.com/checkout",
+        title: "Checkout",
+        viewport: { width: 1440, height: 900 },
+        devicePixelRatio: 2,
+        userAgent: "Mozilla/5.0",
+        language: "en-US",
+        timezone: "UTC",
+        consoleErrors: [],
+      },
+    });
+
+    const host = renderAt("/share/tfs_multiline");
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const heading = host.querySelector("h1");
+    expect(heading?.className).toContain("line-clamp-2");
+
+    const noteFigure = [...host.querySelectorAll("figure")].find(
+      (fig) => fig.querySelector("h2")?.textContent === "Note",
+    );
+    expect(noteFigure).toBeDefined();
+    const noteParagraph = noteFigure?.querySelector("p");
+    expect(noteParagraph?.className).toContain("whitespace-pre-wrap");
+    expect(noteParagraph?.textContent).toBe(multilineNote);
+  });
+
   it("keeps the page out of search engines and the token out of the Referer", async () => {
-    getSharedIssueMock.mockRejectedValue(new Error("HTTP 404"));
+    getSharedIssueMock.mockRejectedValue(new MockApiError("Not found", 404));
 
     renderAt("/share/tfs_any");
     await act(async () => {
