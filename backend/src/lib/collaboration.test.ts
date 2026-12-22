@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { Deps } from "../deps.ts";
 import type { DeliveryRecord, TeamMemberProfile } from "../store/types.ts";
-import { deliveriesForIssues, resolveMentionedUserIds } from "./collaboration.ts";
+import { deliveriesForIssues, resolveMentionedUserIds, withoutMemberEmails } from "./collaboration.ts";
 
 function member(userId: string, email: string, name: string | null = null): TeamMemberProfile {
   return { teamId: "t", userId, role: "member", createdAt: new Date(0), email, name, image: null };
@@ -21,6 +21,10 @@ describe("resolveMentionedUserIds", () => {
   it("doesn't take a longer handle for a shorter one", () => {
     expect(resolveMentionedUserIds("@bob look", undefined, members)).toEqual(["u_bob"]);
     expect(resolveMentionedUserIds("@bo.b look", undefined, members)).toEqual([]);
+  });
+
+  it("still finds a teammate once their handle was rewritten for a public comment", () => {
+    expect(resolveMentionedUserIds(withoutMemberEmails("ping @bob", members), undefined, members)).toEqual(["u_bob"]);
   });
 
   it("keeps only explicit ids that are teammates", () => {
@@ -54,5 +58,28 @@ describe("deliveriesForIssues", () => {
 
   it("is undefined when the store keeps no deliveries", async () => {
     expect(await deliveriesForIssues({} as Deps["store"], ["i1"])).toBeUndefined();
+  });
+});
+
+describe("withoutMemberEmails", () => {
+  it("names a teammate in place of their email or its local part", () => {
+    expect(withoutMemberEmails("cc @bob, and @BOB@acme.test.", members)).toBe("cc @Bob Stone, and @Bob Stone.");
+  });
+
+  it("says teammate when there is no name to show, or the name is an email", () => {
+    const mail = member("u_kim", "kim.lee@acme.test", "kim.lee@acme.test");
+    expect(withoutMemberEmails("@bo and @kim.lee", [...members, mail])).toBe("@teammate and @teammate");
+  });
+
+  it("doesn't name one of two teammates who share a local part", () => {
+    const other = member("u_bob2", "bob@other.test", "Bob Marsh");
+    expect(withoutMemberEmails("@bob or @bob@other.test", [bob, other])).toBe("@teammate or @Bob Marsh");
+  });
+
+  it("leaves a name it put in alone, longer handles, and addresses typed out", () => {
+    const stone = member("u_stone", "stone@acme.test", "Al");
+    const text = "@bobby @bob.b @bob+x help@bob";
+    expect(withoutMemberEmails(text, members)).toBe(text);
+    expect(withoutMemberEmails("@bob stone", [bob, stone])).toBe("@Bob Stone stone");
   });
 });

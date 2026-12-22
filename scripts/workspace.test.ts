@@ -28,11 +28,9 @@ const read = (path: string) => readFileSync(new URL(path, ROOT), "utf8");
 const manifest = (dir: string): Manifest => JSON.parse(read(`${dir}/package.json`));
 const deps = (dir: string) => Object.keys(manifest(dir).dependencies ?? {});
 
-/** The packages on npm: the web SDK and the CLI. Everything else stays in the
- *  monorepo: the web package's build bundles core, the framework bindings
- *  (react, vue, svelte, angular), widget and shared into it, and the CLI uses
- *  shared for types only. */
-const PUBLISHED = ["packages/web", "packages/cli"];
+/** Public package manifests. React Native is installed from a local tarball
+ *  until its first release. Automatic publishing has a separate allowlist. */
+const PUBLISHED = ["packages/web", "packages/cli", "mobile/react-native"];
 const PRIVATE = [
   ...[
     "shared",
@@ -58,8 +56,12 @@ const PRIVATE = [
 const FRAMEWORK_APPS = "e2e/frameworks/apps/";
 
 describe("publishing", () => {
-  it("publishes only @tellfix/web and @tellfix/cli, and nothing they can't install", () => {
-    expect(PUBLISHED.map((dir) => manifest(dir).name)).toEqual(["@tellfix/web", "@tellfix/cli"]);
+  it("keeps the npm packages installable without private dependencies", () => {
+    expect(PUBLISHED.map((dir) => manifest(dir).name)).toEqual([
+      "@tellfix/web",
+      "@tellfix/cli",
+      "@tellfix/react-native",
+    ]);
     for (const dir of PUBLISHED) {
       const m = manifest(dir);
       expect(m.private, dir).toBeUndefined();
@@ -83,9 +85,9 @@ describe("publishing", () => {
       .split("\n")
       .filter((file) => file !== "" && file !== "package.json" && !file.includes("node_modules"))
       .map((file) => file.replace(/\/package\.json$/, ""));
-    // The frameworks test's apps (e2e/frameworks/apps) are not packages of
-    // this workspace: npm installs each on its own. They are private too.
-    const apps = all.filter((dir) => dir.startsWith(FRAMEWORK_APPS));
+    // The browser test apps and Expo example install their SDK tarballs
+    // with npm outside the workspace. They are private too.
+    const apps = all.filter((dir) => dir.startsWith(FRAMEWORK_APPS) || dir === "mobile/react-native/example");
     expect(apps.length).toBeGreaterThan(5);
     expect(all.filter((dir) => !apps.includes(dir)).toSorted()).toEqual([...PUBLISHED, ...PRIVATE].toSorted());
     for (const dir of [...PRIVATE, ...apps]) expect(manifest(dir).private, dir).toBe(true);
@@ -426,7 +428,7 @@ describe("steps that can't be taken back", () => {
     ]);
   });
 
-  it("runs pr-gate on every pull request and validates required and path-filtered job results", () => {
+  it("runs pr-gate on every labelled pull request and validates required and path-filtered job results", () => {
     const jobs = parseWorkflowWiring(read(".github/workflows/ci.yml"));
     const prGate = jobs.find((j) => j.id === "pr-gate");
     const requiredJobs = ["scope", "checks"] as const;
@@ -435,7 +437,11 @@ describe("steps that can't be taken back", () => {
 
     expect(prGate?.needs).toEqual(allJobs);
     const condition = prGate?.if?.match(/\$\{\{(.+)\}\}/s)?.[1]?.trim();
-    expect(condition?.split(/\s*&&\s*/)).toEqual(["!cancelled()", "github.event_name == 'pull_request'"]);
+    expect(condition?.split(/\s*&&\s*/)).toEqual([
+      "!cancelled()",
+      "github.event_name == 'pull_request'",
+      "contains(github.event.pull_request.labels.*.name, 'ci')",
+    ]);
 
     // Lightweight gate: one script step, no checkout or external actions.
     expect(prGate?.steps).toHaveLength(1);
@@ -480,6 +486,46 @@ describe("steps that can't be taken back", () => {
         expect(res.stdout).toContain(`'${job}'`);
       }
     }
+  });
+
+  it("runs nothing on a pull request without the ci label", () => {
+    const labelled = "contains(github.event.pull_request.labels.*.name, 'ci')";
+    const files = execFileSync("git", ["ls-files", ".github/workflows/*.yml", ".github/workflows/*.yaml"], {
+      cwd: fileURLToPath(ROOT),
+      encoding: "utf8",
+    })
+      .split("\n")
+      .filter((file) => file !== "" && /^ {2}pull_request:/m.test(read(file)));
+    expect(files).toContain(".github/workflows/ci.yml");
+    expect(files).toContain(".github/workflows/safari.yml");
+    const offences = files.flatMap((file) => {
+      const source = read(file);
+      const jobs = parseWorkflowWiring(source);
+      expect(jobs.length).toBeGreaterThan(0);
+      const waits = (job: WorkflowJobWiring): boolean => {
+        const condition = job.if ?? "";
+        if (condition.includes(labelled) || condition.includes("github.event_name != 'pull_request' &&")) return true;
+        const needed = job.needs.flatMap((id) => jobs.find((j) => j.id === id) ?? []);
+        // A job is skipped with the job it needs, unless its own condition has
+        // a status function. Then it has to ask for that job's success.
+        return /\b(?:always|cancelled|failure)\(\)/.test(condition)
+          ? needed.some(
+              (n) =>
+                waits(n) &&
+                condition.includes(`needs.${n.id}.result == 'success'`) &&
+                !condition.includes(`needs.${n.id}.result == 'skipped'`),
+            )
+          : needed.some(waits);
+      };
+      return [
+        // Without `labeled`, putting the label on would start nothing.
+        ...(/^ {2}pull_request:\n {4}types: \[opened, synchronize, reopened, labeled\]$/m.test(source)
+          ? []
+          : [`${file}: pull_request types`]),
+        ...jobs.filter((job) => !waits(job)).map((job) => `${file}: jobs.${job.id}`),
+      ];
+    });
+    expect(offences).toEqual([]);
   });
 
   it("deploys the app only after its migrations have run", () => {
@@ -722,6 +768,64 @@ function workflowConcurrencyOffences(file: string, source: string): string[] {
   return offences;
 }
 
+const EXACT_NPM_SPEC = /^(?:@[a-z0-9._-]+\/)?[a-z0-9._-]+@\d+\.\d+\.\d+$/i;
+
+function findWorkflowNpmInstallOffences(file: string, content: string): { checked: number; offences: string[] } {
+  let checked = 0;
+  const offences: string[] = [];
+
+  for (const [index, rawLine] of content.split("\n").entries()) {
+    const trimmed = rawLine.trim();
+    if (trimmed === "" || trimmed.startsWith("#")) continue;
+    const withoutComment = rawLine.replace(/\s+#.*$/, "");
+
+    for (const segment of withoutComment.split(/&&|\|\||[;|]/)) {
+      const match = /\bnpm\s+(?:install|i)\b(.*)$/.exec(segment);
+      if (!match) continue;
+      checked += 1;
+      const lineNo = index + 1;
+      const tokens = (match[1] ?? "")
+        .trim()
+        .split(/\s+/)
+        .filter((token) => token !== "");
+      const flags: string[] = [];
+      const specs: string[] = [];
+      let endOfFlags = false;
+
+      for (const token of tokens) {
+        if (!endOfFlags && token === "--") {
+          endOfFlags = true;
+          continue;
+        }
+        if (!endOfFlags && token.startsWith("-")) {
+          flags.push(token);
+        } else {
+          specs.push(token.replace(/^["']|["']$/g, ""));
+        }
+      }
+
+      const isGlobal = flags.some(
+        (flag) => flag === "--global" || flag === "--location=global" || /^-[A-Za-z]*g[A-Za-z]*$/.test(flag),
+      );
+      const hasIgnoreScripts = flags.some((flag) => flag === "--ignore-scripts" || flag === "--ignore-scripts=true");
+
+      if (isGlobal && !hasIgnoreScripts) {
+        offences.push(`${file}:${lineNo}: global npm install must pass --ignore-scripts`);
+      }
+      if (isGlobal && specs.length === 0) {
+        offences.push(`${file}:${lineNo}: global npm install is missing a pinned package specifier`);
+      }
+      for (const spec of specs) {
+        if (!EXACT_NPM_SPEC.test(spec)) {
+          offences.push(`${file}:${lineNo}: unpinned npm install specifier "${spec}"`);
+        }
+      }
+    }
+  }
+
+  return { checked, offences };
+}
+
 describe("GitHub Actions", () => {
   it("pins every external action to a 40-character commit SHA", () => {
     const files = execFileSync("git", ["ls-files", ".github/*.yml", ".github/*.yaml"], {
@@ -749,6 +853,51 @@ describe("GitHub Actions", () => {
     );
     expect(external).toBeGreaterThan(0);
     expect(offences).toEqual([]);
+  });
+
+  it("pins every workflow npm install to an exact X.Y.Z version and disables scripts on global installs", () => {
+    const files = execFileSync("git", ["ls-files", ".github/*.yml", ".github/*.yaml"], {
+      cwd: fileURLToPath(ROOT),
+      encoding: "utf8",
+    })
+      .split("\n")
+      .filter((file) => file !== "");
+    expect(files.length).toBeGreaterThanOrEqual(3);
+
+    let checked = 0;
+    const offences: string[] = [];
+    for (const file of files) {
+      const result = findWorkflowNpmInstallOffences(file, read(file));
+      checked += result.checked;
+      offences.push(...result.offences);
+    }
+    expect(checked).toBeGreaterThan(0);
+    expect(offences).toEqual([]);
+
+    // Prove the guardrail catches floating ranges, missing pins, and global installs without --ignore-scripts.
+    expect(findWorkflowNpmInstallOffences("test.yml", "npm install --global npm@^11.5.1").offences).toEqual([
+      "test.yml:1: global npm install must pass --ignore-scripts",
+      'test.yml:1: unpinned npm install specifier "npm@^11.5.1"',
+    ]);
+    expect(findWorkflowNpmInstallOffences("test.yml", "npm i -g --ignore-scripts npm@~11.5.1").offences).toEqual([
+      'test.yml:1: unpinned npm install specifier "npm@~11.5.1"',
+    ]);
+    expect(findWorkflowNpmInstallOffences("test.yml", "npm install --global --ignore-scripts npm@*").offences).toEqual([
+      'test.yml:1: unpinned npm install specifier "npm@*"',
+    ]);
+    expect(
+      findWorkflowNpmInstallOffences("test.yml", "npm install --global --ignore-scripts npm@latest").offences,
+    ).toEqual(['test.yml:1: unpinned npm install specifier "npm@latest"']);
+    expect(findWorkflowNpmInstallOffences("test.yml", "npm install --global --ignore-scripts npm").offences).toEqual([
+      'test.yml:1: unpinned npm install specifier "npm"',
+    ]);
+    expect(findWorkflowNpmInstallOffences("test.yml", "npm install --global npm@11.5.1").offences).toEqual([
+      "test.yml:1: global npm install must pass --ignore-scripts",
+    ]);
+    expect(
+      findWorkflowNpmInstallOffences("test.yml", "npm install --global --ignore-scripts @tellfix/cli@1.2.3").offences,
+    ).toEqual([]);
+    expect(findWorkflowNpmInstallOffences("test.yml", "# npm install --global npm@^11.5.1").offences).toEqual([]);
   });
 
   it("sets a positive integer timeout-minutes on every runnable workflow job", () => {
@@ -829,8 +978,10 @@ describe("GitHub Actions", () => {
         ".github/workflows/android.yml",
         ".github/workflows/ci.yml",
         ".github/workflows/cli-install.yml",
+        ".github/workflows/flutter.yml",
         ".github/workflows/ios.yml",
         ".github/workflows/jetbrains.yml",
+        ".github/workflows/react-native.yml",
         ".github/workflows/safari.yml",
         ".github/workflows/wordpress.yml",
       ]),

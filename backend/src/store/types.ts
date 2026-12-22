@@ -3,6 +3,7 @@ import type {
   ApiTokenKind,
   BillingPeriod,
   CapturedMetadata,
+  CommentVisibility,
   ConnectionAuth,
   ConnectionStatus,
   CrashSummary,
@@ -158,6 +159,12 @@ export interface ProjectRecord {
   resolutionMessage: string | null;
   /** Team email addresses alerted when a new report arrives (max 20). */
   teamAlertEmails: string[];
+  /** Whether the opt-in public feature-voting portal and roadmap is enabled. */
+  portalEnabled: boolean;
+  /** Unique URL slug for `/p/:slug/features`; null when unset. */
+  portalSlug: string | null;
+  /** Whether declined features appear on the public roadmap. */
+  portalShowDeclined: boolean;
   createdAt: Date;
   /** Whether the widget is only for visitors with a working review link, when
    *  the store reads it with the project (`reviewLinks.required` otherwise). */
@@ -196,6 +203,9 @@ type NewProject = Omit<
   | "showFixedNotice"
   | "resolutionMessage"
   | "teamAlertEmails"
+  | "portalEnabled"
+  | "portalSlug"
+  | "portalShowDeclined"
   | "installOkOrigin"
   | "installOkAt"
   | "installBlockedOrigin"
@@ -210,6 +220,9 @@ type NewProject = Omit<
   showFixedNotice?: boolean;
   resolutionMessage?: string | null;
   teamAlertEmails?: string[];
+  portalEnabled?: boolean;
+  portalSlug?: string | null;
+  portalShowDeclined?: boolean;
 };
 
 export interface IssueRecord {
@@ -278,6 +291,8 @@ export interface IssueSummaryRecord {
   importance: Importance | null;
   featureId: string | null;
   text: string | null;
+  /** Short single-line title from the audio or video transcript when `text` is absent. */
+  transcriptTitle: string | null;
   screenshotKey: string | null;
   cropKey: string | null;
   videoKey: string | null;
@@ -371,9 +386,22 @@ export interface FeatureRecord {
   title: string;
   description: string | null;
   status: FeatureStatus;
+  isPublic: boolean;
   createdAt: Date;
   updatedAt: Date;
 }
+
+export interface FeatureVoteRecord {
+  id: string;
+  featureId: string;
+  projectId: string;
+  voterHash: string;
+  voterEmail: string | null;
+  shippedEmailSentAt: Date | null;
+  createdAt: Date;
+}
+
+export type FeatureVoteAction = "toggle" | "vote" | "unvote";
 
 export interface ConnectionRecord {
   id: string;
@@ -555,7 +583,9 @@ interface ProjectStore {
   create(input: NewProject): Promise<ProjectRecord>;
   get(id: string): Promise<ProjectRecord | null>;
   getByKey(key: ProjectKey): Promise<ProjectRecord | null>;
-  /** `sentryOrg: null` clears it. */
+  getByPortalSlug(slug: string): Promise<ProjectRecord | null>;
+  /** `sentryOrg: null` clears it. Throws `PortalSlugConflictError` when
+   *  `portalSlug` is already used by another project. */
   update(
     id: string,
     patch: {
@@ -575,6 +605,10 @@ interface ProjectStore {
       /** null clears it. */
       resolutionMessage?: string | null;
       teamAlertEmails?: string[];
+      portalEnabled?: boolean;
+      /** null clears it. */
+      portalSlug?: string | null;
+      portalShowDeclined?: boolean;
     },
   ): Promise<ProjectRecord | null>;
   /** Whether `email` (matched case-insensitively) unsubscribed from automated
@@ -610,8 +644,8 @@ export interface IssueFilter {
   q?: string;
   /** Only the issues merged into this one. */
   duplicateOf?: string;
-  /** Only the requests attached to this feature. */
-  featureId?: string;
+  /** Only the requests attached to this feature, or null for unattached requests. */
+  featureId?: string | null;
   /** Only issues assigned to this user id, or null for unassigned. */
   assigneeId?: string | null;
   /** Only issues carrying this normalized project tag id. */
@@ -782,20 +816,52 @@ interface TriageStore {
 }
 
 /** Features and the feature requests attached to them. */
-interface FeatureStore {
-  /** Newest first, each with how many requests are attached. */
-  listForProject(projectId: string, since?: number): Promise<Array<FeatureRecord & { requestCount: number }>>;
+export interface FeatureStore {
+  /** Newest first, each with how many requests and public votes it has. */
+  listForProject(
+    projectId: string,
+    since?: number,
+  ): Promise<Array<FeatureRecord & { requestCount: number; voteCount: number }>>;
+  /** Public features for a project, newest first, with requestCount (of the
+   *  requests since `since`, as in `listForProject`), voteCount, and whether
+   *  `voterHash` currently has an active vote. */
+  listPublicForProject(
+    projectId: string,
+    voterHash?: string | null,
+    since?: number,
+  ): Promise<Array<FeatureRecord & { requestCount: number; voteCount: number; voted: boolean }>>;
   get(id: string): Promise<FeatureRecord | null>;
-  /** Starts `under_review` unless a status is given. */
+  /** Number of public votes currently recorded for a feature. */
+  countVotes(featureId: string): Promise<number>;
+  hasVoted(featureId: string, voterHash: string): Promise<boolean>;
+  /** Toggle, add, or remove a public vote: one per (feature, voterHash). The
+   *  email is only kept, on a new vote or on one that has none yet; it never
+   *  changes the outcome. Null when the feature is gone. */
+  toggleVote(input: {
+    featureId: string;
+    projectId: string;
+    voterHash: string;
+    voterEmail: string | null;
+    action?: FeatureVoteAction;
+  }): Promise<{ voted: boolean; voteCount: number } | null>;
+  /** The votes on a feature that left an email, oldest first. */
+  listEmailVotes(featureId: string): Promise<FeatureVoteRecord[]>;
+  /** Reserve a shipped notification for a voter's vote rows atomically.
+   *  Fails if any id is missing or already claimed/sent. */
+  claimVoteShippedEmail(ids: string[], at: Date): Promise<boolean>;
+  /** Release only this attempt's marks on a mailer error. */
+  releaseVoteShippedEmail(ids: string[], at: Date): Promise<void>;
+  /** Starts `under_review` and private unless specified. */
   create(input: {
     projectId: string;
     title: string;
     description: string | null;
     status?: FeatureStatus;
+    isPublic?: boolean;
   }): Promise<FeatureRecord>;
   update(
     id: string,
-    patch: { title?: string; description?: string | null; status?: FeatureStatus },
+    patch: { title?: string; description?: string | null; status?: FeatureStatus; isPublic?: boolean },
   ): Promise<FeatureRecord | null>;
   /** Its requests go back to waiting. */
   delete(id: string): Promise<void>;
@@ -1249,6 +1315,7 @@ export interface IssueShareRecord {
   issueId: string;
   tokenHash: string;
   includeReporter: boolean;
+  allowGuestComments: boolean;
   /** Who made it; null once their Account is gone. */
   createdBy: string | null;
   createdAt: Date;
@@ -1258,7 +1325,25 @@ export interface IssueShareRecord {
   revokedAt: Date | null;
 }
 
-type NewIssueShare = Pick<IssueShareRecord, "issueId" | "tokenHash" | "includeReporter" | "createdBy" | "expiresAt">;
+type NewIssueShare = Pick<IssueShareRecord, "issueId" | "tokenHash" | "includeReporter" | "createdBy" | "expiresAt"> & {
+  allowGuestComments?: boolean;
+};
+
+/** One Team Owner's billing state as read alongside a guest share lookup. */
+export interface ResolvedShareOwner {
+  userId: string;
+  email: string;
+  subscription: SubscriptionRecord | null;
+  trial: TrialRecord | null;
+}
+
+/** Everything needed to serve or deny a guest share request in one round-trip. */
+export interface ResolvedIssueShare {
+  share: IssueShareRecord;
+  issue: IssueRecord;
+  project: ProjectRecord;
+  owners: ResolvedShareOwner[];
+}
 
 /** Per-report guest share links. Whether a link still works is decided beside
  *  the stores (`lib/shares.ts`): a store only keeps the rows. Deleting an
@@ -1271,11 +1356,16 @@ interface ShareStore {
   getForIssue(issueId: string): Promise<IssueShareRecord | null>;
   /** The share with this token hash, revoked or expired or not. */
   findByTokenHash(tokenHash: string): Promise<IssueShareRecord | null>;
-  /** Updates `includeReporter` and/or `expiresAt` on the active (unrevoked)
-   *  share for `issueId`. Null when there is no active share. */
+  /** Resolves a share by token hash together with its issue, project, and Team
+   *  Owners' billing rows in one round-trip. Null when no share, issue, or
+   *  project exists. Optional so custom stores can omit it and fall back to
+   *  separate reads. */
+  resolveByTokenHash?(tokenHash: string): Promise<ResolvedIssueShare | null>;
+  /** Updates `includeReporter`, `allowGuestComments`, and/or `expiresAt` on
+   *  the active (unrevoked) share for `issueId`. Null when there is no active share. */
   updateForIssue(
     issueId: string,
-    patch: { includeReporter?: boolean; expiresAt?: Date | null },
+    patch: { includeReporter?: boolean; allowGuestComments?: boolean; expiresAt?: Date | null },
   ): Promise<IssueShareRecord | null>;
   /** Marks the active share for `issueId` revoked at `at`. Null when there is
    *  no active share. */
@@ -1292,12 +1382,15 @@ export interface ProjectTagRecord {
   createdAt: Date;
 }
 
-/** One internal discussion comment on an issue (root or 1-level reply). */
+/** One discussion comment on an issue (root or 1-level reply). */
 export interface IssueCommentRecord {
   id: string;
   issueId: string;
   authorId: string | null;
+  guestName: string | null;
+  guestEmail: string | null;
   parentCommentId: string | null;
+  visibility: CommentVisibility;
   body: string;
   mentionedUserIds: string[];
   resolvedAt: Date | null;
@@ -1330,6 +1423,8 @@ interface CollaborationStore {
   tagsForIssues(issueIds: readonly string[]): Promise<Map<string, ProjectTagRecord[]>>;
   /** Atomically replaces an issue's tags and logs a `tags` activity event if changed. */
   setIssueTags(issueId: string, tagIds: readonly string[], actorId: string | null): Promise<ProjectTagRecord[]>;
+  /** Atomically replaces tags across multiple issues and logs `tags` events for each issue that changed. */
+  bulkSetIssueTags(issueIds: readonly string[], tagIds: readonly string[], actorId: string | null): Promise<void>;
   /** Atomically adds/removes tags across issues and logs `tags` events for each issue that changed. */
   bulkUpdateIssueTags(
     issueIds: readonly string[],
@@ -1337,15 +1432,18 @@ interface CollaborationStore {
     actorId: string | null,
   ): Promise<void>;
 
-  /** Oldest first, with each comment's mentionedUserIds. */
-  listComments(issueId: string): Promise<IssueCommentRecord[]>;
+  /** Oldest first, with each comment's mentionedUserIds. Optionally filtered by visibility at the query layer. */
+  listComments(issueId: string, opts?: { visibility?: CommentVisibility }): Promise<IssueCommentRecord[]>;
   getComment(id: string): Promise<IssueCommentRecord | null>;
   /** Creates a root comment or 1-level reply. Throws if `parentCommentId` does
-   *  not reference a root comment on the same issue. */
+   *  not reference a root comment on the same issue. Replies inherit the parent's visibility. */
   createComment(input: {
     issueId: string;
     authorId: string | null;
+    guestName?: string | null;
+    guestEmail?: string | null;
     parentCommentId: string | null;
+    visibility?: CommentVisibility;
     body: string;
     mentionedUserIds: readonly string[];
   }): Promise<IssueCommentRecord>;

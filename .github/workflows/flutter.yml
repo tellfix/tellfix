@@ -1,0 +1,117 @@
+name: Flutter SDK
+on:
+  # Only with the `ci` label (see ci.yml), so putting it on starts a run.
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+    paths: &paths
+      - .github/workflows/flutter.yml
+      - mobile/flutter/**
+      - mobile/android/tellfix-android/**
+      - mobile/ios/Sources/**
+      - mobile/ios/LICENSE
+  push:
+    branches: [main]
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: flutter-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  example:
+    if: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: mobile/flutter
+    env:
+      FLUTTER_SUPPRESS_ANALYTICS: "true"
+      COCOAPODS_DISABLE_STATS: "true"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Install Flutter 3.50.3
+        working-directory: ${{ runner.temp }}
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            archive=linux/flutter_linux_3.50.3-stable.tar.xz
+            sha=2e33e549e2dc61593bad95296ca55da2bae072c2d84e9c010d80a982037364ce
+            echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          else
+            archive=macos/flutter_macos_arm64_3.50.3-stable.zip
+            sha=2a6c9fef5472d4edf8ca56ac32ba9b09220146c10e07ca219cd4b7d65cb981ae
+          fi
+          curl -fsSL --retry 3 "https://storage.googleapis.com/flutter_infra_release/releases/stable/$archive" -o sdk
+          echo "$sha  sdk" | shasum -a 256 -c -
+          if [ "$RUNNER_OS" = Linux ]; then tar -xJf sdk; else unzip -q sdk; fi
+          rm sdk
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Check bindings, Dart tests and package contents
+        run: |
+          sh tool/prepare.sh
+          flutter pub get
+          sh tool/generate.sh
+          git diff --exit-code -- lib android/src ios/tellfix/Sources
+          dart format --output=none --set-exit-if-changed lib test pigeons example/lib example/test example/integration_test
+          flutter analyze
+          flutter test
+          flutter pub publish --dry-run
+          cd example
+          flutter test
+      - name: Build Android and test the plugin
+        if: runner.os == 'Linux'
+        working-directory: mobile/flutter/example
+        run: |
+          flutter build apk --debug
+          cd android
+          ./gradlew :tellfix:testDebugUnitTest
+          sudo chmod 666 /dev/kvm
+      - name: Build with the Android Gradle Plugin's built-in Kotlin
+        if: runner.os == 'Linux'
+        working-directory: mobile/flutter/example
+        run: |
+          sed -i '/^android\.\(newDsl\|builtInKotlin\)=false$/d' android/gradle.properties
+          flutter build apk --debug
+          git checkout -- android/gradle.properties
+      - name: Check native consent and hybrid platform views
+        if: runner.os == 'Linux'
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 36
+          arch: x86_64
+          target: google_apis
+          working-directory: mobile/flutter/example
+          script: flutter test integration_test -d emulator-5554
+      - name: Build the Swift package and run the iOS plugin tests
+        if: runner.os == 'macOS'
+        working-directory: mobile/flutter/example
+        run: |
+          flutter build ios --simulator --no-codesign
+          cd ios
+          # A fresh runner can list no simulators until its simulator service is up.
+          for attempt in 1 2 3 4 5 6; do
+            xcodebuild -workspace Runner.xcworkspace -scheme Runner -showdestinations > "$RUNNER_TEMP/destinations"
+            id=$(sed -nE '/platform:iOS Simulator,.*name:iPhone/s/.* id:([A-F0-9-]{36}),.*/\1/p' "$RUNNER_TEMP/destinations" | head -1)
+            [ -z "$id" ] || break
+            sleep 10
+          done
+          test -n "$id"
+          xcodebuild -workspace Runner.xcworkspace -scheme Runner -destination "platform=iOS Simulator,id=$id" test
+      - name: Install in a fresh CocoaPods app
+        if: runner.os == 'macOS'
+        env:
+          FLUTTER_SWIFT_PACKAGE_MANAGER: "false"
+        run: |
+          plugin=$PWD
+          flutter create --no-pub --platforms=ios --org app.tellfix "$RUNNER_TEMP/pod_host"
+          cd "$RUNNER_TEMP/pod_host"
+          flutter pub add tellfix --path "$plugin"
+          flutter build ios --simulator --no-codesign
