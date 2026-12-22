@@ -167,7 +167,7 @@ function PinCard({
       role="dialog"
       aria-modal="true"
       aria-labelledby={title}
-      className={`fixed z-[2147483646] w-72 ${popoverFitClass()} rounded-2xl bg-elevated p-4 shadow-3xl`}
+      className={`fixed z-[2147483647] w-72 ${popoverFitClass()} rounded-2xl bg-elevated p-4 shadow-3xl`}
       style={at}
     >
       <PanelHeader

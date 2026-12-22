@@ -166,6 +166,11 @@ function trapFocus({ root, boundary, focusInside }: TrapFocusOptions): () => voi
     }
 
     if (index === -1) {
+      // A box that scrolls: Chrome lets Tab stop on it, though it isn't a
+      // control. The browser goes on from there, unless that leads out.
+      const beyond = e.shiftKey ? Node.DOCUMENT_POSITION_PRECEDING : Node.DOCUMENT_POSITION_FOLLOWING;
+      if (active && root.contains(active) && tabbables.some((el) => active.compareDocumentPosition(el) & beyond))
+        return;
       e.preventDefault();
       focusElement(e.shiftKey ? last : first);
       return;

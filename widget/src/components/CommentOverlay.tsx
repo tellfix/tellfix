@@ -13,7 +13,7 @@ import { DiscardStrip } from "./DiscardStrip.tsx";
 import { PanelHeader } from "./PanelHeader.tsx";
 import { visibleName } from "../lib/comment-pins.ts";
 import { EmailField, NameField } from "./EmailField.tsx";
-import { PANEL_MAX_HEIGHT, POPOVER_MAX_WIDTH } from "../lib/position.ts";
+import { popoverFitClass } from "../lib/position.ts";
 import { useReporterContact } from "../lib/reporter-contact.ts";
 import { VoiceNote, type VoiceNotePhase } from "./VoiceNote.tsx";
 
@@ -501,7 +501,7 @@ function Popover({
         ref={ref}
         role="dialog"
         aria-labelledby={title}
-        className={`fixed z-[2147483647] flex ${PANEL_MAX_HEIGHT} w-80 ${POPOVER_MAX_WIDTH} flex-col rounded-2xl bg-elevated p-4 shadow-3xl`}
+        className={`fixed z-[2147483647] flex ${popoverFitClass()} w-80 flex-col rounded-2xl bg-elevated p-4 shadow-3xl`}
         style={{ left, top }}
         onKeyDown={(e) => {
           if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
@@ -530,8 +530,10 @@ function Popover({
           />
         )}
 
-        {/* The margin and padding leave room for the fields' focus outlines. */}
-        <div className="-m-1 min-h-0 flex-1 overflow-y-auto overscroll-contain p-1">
+        {/* The margin and padding leave room for the fields' focus outlines.
+            Never squeezed to nothing: in a very short window the whole dialog
+            scrolls instead. */}
+        <div className="-m-1 min-h-20 flex-1 overflow-y-auto overscroll-contain p-1">
           {comment.quote ? (
             <blockquote className="mb-2 max-h-20 overflow-y-auto rounded-lg bg-background p-2 text-xs text-default [overflow-wrap:anywhere]">
               &ldquo;{comment.quote}&rdquo;

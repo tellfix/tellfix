@@ -9,7 +9,7 @@ import { TellfixWidget } from "./widget.tsx";
 import { useTellfixWidget } from "./use-tellfix-widget.ts";
 import { CommentPins } from "./components/CommentPins.tsx";
 import type { CommentOverlayProps } from "./components/CommentOverlay.tsx";
-import { PANEL_MAX_HEIGHT, POPOVER_MAX_WIDTH, popoverFitClass } from "./lib/position.ts";
+import { popoverFitClass } from "./lib/position.ts";
 
 // Comment mode end to end, through the widget as a host mounts it: pick
 // something on the live page, write about it, send it, find its pin.
@@ -717,8 +717,7 @@ describe("comment mode", () => {
     expect(popover).not.toBeNull();
     const popoverTokens = popover.className.split(/\s+/);
     expect(popoverTokens).toContain("flex-col");
-    expect(popoverTokens).toContain(PANEL_MAX_HEIGHT);
-    expect(popoverTokens).toContain(POPOVER_MAX_WIDTH);
+    for (const token of expectedTokens) expect(popoverTokens).toContain(token);
     const popoverScrollBody = popover.querySelector<HTMLElement>(".overflow-y-auto.overscroll-contain");
     expect(popoverScrollBody).not.toBeNull();
 
@@ -735,6 +734,21 @@ describe("comment mode", () => {
     expect(pinCard).not.toBeNull();
     const pinCardTokens = pinCard.className.split(/\s+/);
     for (const token of expectedTokens) expect(pinCardTokens).toContain(token);
+    expect(pinCardTokens).toContain("z-[2147483647]");
+
+    // Over the launcher too, which would cover the card's Remove button.
+    act(() =>
+      root.render(
+        <TellfixProvider transport={transport} loader={{ recorder: offline, rasteriser: offline }}>
+          <HostComment />
+          <TellfixWidget trigger="floating" />
+        </TellfixProvider>,
+      ),
+    );
+    await settle();
+    const launcher = findButton("Send feedback")!;
+    const card = inWidget('[role="dialog"]')!;
+    expect(launcher.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("re-measures Popover height when DiscardStrip toggles and when the viewport resizes", async () => {

@@ -42,7 +42,7 @@ export function panelClass(p: Position): string {
 /** At most the viewport width less both 0.5rem (8px) margins and both safe
  *  areas, matching `MARGIN = 8` in `anchor.ts`. Whole class name, for
  *  Tailwind's scanner. */
-export const POPOVER_MAX_WIDTH = "max-w-[calc(100%-1rem-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px))]";
+const POPOVER_MAX_WIDTH = "max-w-[calc(100%-1rem-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px))]";
 
 /** At most the viewport less both 0.5rem (8px) margins and both safe areas,
  *  matching `MARGIN = 8` in `anchor.ts`. Whole class names, for Tailwind's
@@ -55,7 +55,8 @@ const POPOVER_FIT = `max-h-[calc(100dvh-1rem-env(safe-area-inset-top,0px)-env(sa
  * their header or bottom action off screen.
  */
 export function popoverFitClass(): string {
-  return `${POPOVER_FIT} overflow-y-auto overscroll-contain`;
+  // The scroll padding is the dialogs' own: focus rings at the edge stay whole.
+  return `${POPOVER_FIT} scroll-py-4 overflow-y-auto overscroll-contain`;
 }
 
 export const POSITIONS: readonly Position[] = ["bottom-right", "bottom-left", "top-right", "top-left"];
