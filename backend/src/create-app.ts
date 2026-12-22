@@ -145,7 +145,8 @@ export function createApp(input: AppDeps): Hono<AppEnv> {
     app.use("/api/auth/*", authHandler());
     // How email sign-in works here (link, code or both), for the login page.
     app.route("/api/sign-in-options", signInOptions);
-    // Public guest report share links: read-only, token-gated, no session.
+    // Public guest report share links: token-gated, no session. Read-only,
+    // except for guest comments on a link that allows them.
     if (store.shares) app.route("/api/shared", sharedRoute);
     // Public: where a failed sign-in lands before it is sent on to the dashboard.
     app.route(AUTH_ERROR_PATH, authError);
