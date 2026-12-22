@@ -7,6 +7,7 @@ import { cachedShareUrl, rememberShare } from "../lib/ai-handoff";
 import { useFlash } from "../lib/flash";
 import { useConfirm } from "./confirm-context";
 import { Button } from "./ui/button";
+import { useLiveAnnouncer } from "./ui/live-announcer-context";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 import { Select } from "./ui/select";
 
@@ -51,6 +52,7 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, flashCopied] = useFlash(1500);
+  const { announce } = useLiveAnnouncer();
 
   // Load the share's state each time the popover opens: a teammate may have
   // revoked or replaced the link, or it may have expired, since last time.
@@ -99,6 +101,7 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
       await navigator.clipboard.writeText(link);
       setError(null);
       flashCopied();
+      announce("Link copied to clipboard", "polite");
     } catch {
       setError("Couldn't copy to the clipboard. Select and copy the link manually.");
     }

@@ -17,6 +17,7 @@ import { OAuthDestinationCard } from "./OAuthDestinationCard";
 import { WrikeMark } from "./ProviderMark";
 import { Button } from "./ui/button";
 import { Loading } from "./ui/loading";
+import { StatusBanner } from "./ui/status-banner";
 import { Select } from "./ui/select";
 
 const selectClass = `${DESTINATION_SELECT_CLASS} mt-1`;
@@ -189,7 +190,7 @@ function TaskSettings({
     });
   }
 
-  if (spaces.error) return <p className="text-xs text-error">{spaces.error}</p>;
+  if (spaces.error) return <StatusBanner className="text-xs">{spaces.error}</StatusBanner>;
   if (!spaces.data) return <Loading />;
   if (spaces.data.length === 0)
     return <p className="text-sm text-muted">This Wrike user can't reach any space. Join one in Wrike first.</p>;
