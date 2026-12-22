@@ -393,7 +393,8 @@ class MessagesPigeonCodec: FlutterStandardMessageCodec, @unchecked Sendable {
 
 /// Generated protocol from Pigeon that represents a handler of messages from Flutter.
 protocol TellfixHost {
-  func start(projectKey: String, endpoint: String?, trigger: TellfixTrigger, optIn: Bool, voiceNotes: Bool, runtime: String) throws
+  func start(projectKey: String, endpoint: String?, trigger: TellfixTrigger, optIn: Bool, voiceNotes: Bool, runtime: String, trail: Bool, crashContext: Bool, crashPrompt: Bool, replaySeconds: Int64) throws
+  func interaction(x: Double, y: Double, direction: String?) throws
   func stop() throws
   func identify(identity: TellfixIdentity?) throws
   func setFields(fields: [Field]) throws
@@ -424,8 +425,12 @@ class TellfixHostSetup {
         let optInArg = args[3] as! Bool
         let voiceNotesArg = args[4] as! Bool
         let runtimeArg = args[5] as! String
+        let trailArg = args[6] as! Bool
+        let crashContextArg = args[7] as! Bool
+        let crashPromptArg = args[8] as! Bool
+        let replaySecondsArg = args[9] as! Int64
         do {
-          try api.start(projectKey: projectKeyArg, endpoint: endpointArg, trigger: triggerArg, optIn: optInArg, voiceNotes: voiceNotesArg, runtime: runtimeArg)
+          try api.start(projectKey: projectKeyArg, endpoint: endpointArg, trigger: triggerArg, optIn: optInArg, voiceNotes: voiceNotesArg, runtime: runtimeArg, trail: trailArg, crashContext: crashContextArg, crashPrompt: crashPromptArg, replaySeconds: replaySecondsArg)
           reply(wrapResult(nil))
         } catch {
           reply(wrapError(error))
@@ -433,6 +438,23 @@ class TellfixHostSetup {
       }
     } else {
       startChannel.setMessageHandler(nil)
+    }
+    let interactionChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.tellfix.TellfixHost.interaction\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      interactionChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let xArg = args[0] as! Double
+        let yArg = args[1] as! Double
+        let directionArg: String? = nilOrValue(args[2])
+        do {
+          try api.interaction(x: xArg, y: yArg, direction: directionArg)
+          reply(wrapResult(nil))
+        } catch {
+          reply(wrapError(error))
+        }
+      }
+    } else {
+      interactionChannel.setMessageHandler(nil)
     }
     let stopChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.tellfix.TellfixHost.stop\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
     if let api = api {
