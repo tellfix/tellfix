@@ -4,18 +4,9 @@ import type { IntegrationRepo, ProjectDestination } from "@tellfix/shared";
 import { api, isAuthRedirect } from "../lib/api";
 import { installResult, parseLabels, stopSendingConfirmationText, syncsStatus } from "../lib/integrations";
 import type { DestinationAction } from "../lib/use-destination-action";
-import {
-  Checkbox,
-  DESTINATION_SELECT_CLASS,
-  InlineConfirm,
-  SendTest,
-  SendToggle,
-  StopSending,
-  TestReportLink,
-} from "./DestinationControls";
+import { Checkbox, DESTINATION_SELECT_CLASS, DestinationSettingsFooter, SendToggle } from "./DestinationControls";
 import { OAuthDestinationCard } from "./OAuthDestinationCard";
 import { GithubMark } from "./GithubMark";
-import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Select } from "./ui/select";
 import { Loading } from "./ui/loading";
@@ -214,60 +205,39 @@ function RepoSettings({
           />
         </label>
       </div>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="space-y-2">
-          <SendToggle enabled={enabled} onChange={setEnabled} disabled={busy} />
-          <Checkbox checked={syncStatus} onChange={setSyncStatus} disabled={busy}>
-            Close and reopen issues on both sides
-          </Checkbox>
-        </div>
-        <div className="flex items-center gap-2">
-          {destination && (
-            <>
-              <StopSending disabled={busy} onStop={onRequestStop} />
-              <SendTest
-                disabled={busy}
-                pending={pending === "test"}
-                onTest={() =>
-                  void run("test", async () => {
-                    setSent(null);
-                    const issue = await api.testDestination(projectId, "github");
-                    setSent({ ...issue, draft: draftKey });
-                  })
-                }
-              />
-            </>
-          )}
-          <Button type="submit" variant="outline" size="sm" disabled={busy || !picked}>
-            {pending === "save"
-              ? "Saving…"
-              : destination
-                ? "Save"
-                : picked
-                  ? `Send reports to ${picked.name}`
-                  : "Choose a repository"}
-          </Button>
-        </div>
-      </div>
-      {confirmingStop && destination && (
-        <InlineConfirm
-          message={stopSendingConfirmationText({ projectName, teamName, provider: "github" })}
-          confirmLabel="Stop sending"
-          busyLabel="Stopping…"
-          busy={pending === "stop"}
-          onConfirm={() => {
+      <DestinationSettingsFooter
+        leading={
+          <div className="space-y-2">
+            <SendToggle enabled={enabled} onChange={setEnabled} disabled={busy} />
+            <Checkbox checked={syncStatus} onChange={setSyncStatus} disabled={busy}>
+              Close and reopen issues on both sides
+            </Checkbox>
+          </div>
+        }
+        saved={Boolean(destination)}
+        ready={Boolean(picked)}
+        busy={busy}
+        pending={pending}
+        createLabel={picked ? `Send reports to ${picked.name}` : "Choose a repository"}
+        onTest={() =>
+          void run("test", async () => {
             setSent(null);
-            void run("stop", () => api.deleteDestination(projectId, "github"));
-          }}
-          onCancel={onCancelStop}
-        />
-      )}
-      <TestReportLink
+            const issue = await api.testDestination(projectId, "github");
+            setSent({ ...issue, draft: draftKey });
+          })
+        }
+        confirmingStop={confirmingStop}
+        stopMessage={stopSendingConfirmationText({ projectName, teamName, provider: "github" })}
+        onRequestStop={onRequestStop}
+        onConfirmStop={() => {
+          setSent(null);
+          void run("stop", () => api.deleteDestination(projectId, "github"));
+        }}
+        onCancelStop={onCancelStop}
+        error={null}
         sent={sent}
         draftKey={draftKey}
-        prefix="Test report created:"
-        linkText={sent?.externalId ? `issue #${sent.externalId}` : "see it on GitHub"}
-        suffix=". It's safe to close."
+        testLinkText={sent?.externalId ? `issue #${sent.externalId}` : "see it on GitHub"}
       />
     </form>
   );

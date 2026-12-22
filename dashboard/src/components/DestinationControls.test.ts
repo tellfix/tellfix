@@ -263,4 +263,67 @@ describe("DestinationControls primitives", () => {
     expect(stopping.querySelector('[role="alert"] button')?.textContent).toBe("Stopping…");
     expect(stopping.querySelector('button[type="submit"]')?.textContent).toBe("Save");
   });
+
+  it("renders DestinationSettingsFooter with leading controls, notice, busyLabel, and stopDisabled", () => {
+    const host = render(
+      createElement(DestinationSettingsFooter, {
+        leading: createElement("label", { "data-testid": "leading-toggle" }, "Send every new report"),
+        saved: true,
+        ready: true,
+        busy: false,
+        createLabel: "File reports in acme/app",
+        busyLabel: "Working…",
+        stopDisabled: true,
+        onTest: vi.fn(),
+        confirmingStop: false,
+        stopMessage: "Stop?",
+        onRequestStop: vi.fn(),
+        onConfirmStop: vi.fn(),
+        onCancelStop: vi.fn(),
+        error: null,
+        notice: "Webhook already configured.",
+        sent: { url: "https://gitlab.test/issues/1", draft: "" },
+        draftKey: "",
+        testLinkPrefix: "Test report filed:",
+        testLinkText: "see it in GitLab",
+      }),
+    );
+
+    const row = host.firstElementChild;
+    expect(row?.className).toContain("justify-between");
+    expect(host.querySelector('[data-testid="leading-toggle"]')?.textContent).toBe("Send every new report");
+
+    const buttons = [...host.querySelectorAll("button")];
+    const stopBtn = buttons.find((b) => b.textContent?.trim() === "Stop sending");
+    expect(stopBtn?.disabled).toBe(true);
+
+    const paragraphs = [...host.querySelectorAll("p")];
+    expect(paragraphs[0]?.textContent).toBe("Webhook already configured.");
+    expect(paragraphs[1]?.textContent).toContain("Test report filed:");
+    expect(paragraphs[1]?.querySelector('a[href="https://gitlab.test/issues/1"]')?.textContent).toContain(
+      "see it in GitLab",
+    );
+
+    const busyWithoutPending = render(
+      createElement(DestinationSettingsFooter, {
+        saved: true,
+        ready: true,
+        busy: true,
+        createLabel: "File reports in acme/app",
+        busyLabel: "Working…",
+        onTest: vi.fn(),
+        confirmingStop: true,
+        stopMessage: "Stop?",
+        onRequestStop: vi.fn(),
+        onConfirmStop: vi.fn(),
+        onCancelStop: vi.fn(),
+        error: null,
+        sent: null,
+        draftKey: "",
+        testLinkText: "",
+      }),
+    );
+    expect(busyWithoutPending.querySelector('button[type="submit"]')?.textContent).toBe("Working…");
+    expect(busyWithoutPending.querySelector('[role="alert"] button')?.textContent).toBe("Stopping…");
+  });
 });

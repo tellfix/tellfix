@@ -9,14 +9,7 @@ import {
   stopSendingConfirmationText,
 } from "../lib/integrations";
 import { useDestinationAction, type DestinationAction } from "../lib/use-destination-action";
-import {
-  DESTINATION_SELECT_CLASS,
-  InlineConfirm,
-  SendTest,
-  SendToggle,
-  StopSending,
-  TestReportLink,
-} from "./DestinationControls";
+import { DESTINATION_SELECT_CLASS, DestinationSettingsFooter, SendToggle } from "./DestinationControls";
 import { OAuthDestinationCard } from "./OAuthDestinationCard";
 import { SlackMark } from "./ProviderMark";
 import { Button } from "./ui/button";
@@ -230,58 +223,36 @@ function ChannelSettings({
         </button>
         .
       </p>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <SendToggle enabled={enabled} onChange={setEnabled} disabled={busy} />
-        <div className="flex items-center gap-2">
-          {destination && (
-            <>
-              <StopSending disabled={busy} onStop={onRequestStop} />
-              <SendTest
-                disabled={busy}
-                pending={pending === "test"}
-                onTest={() =>
-                  void run("test", async () => {
-                    const message = await api.testDestination(projectId, "slack");
-                    setSent({ url: message.url, draft: draftKey });
-                  })
-                }
-              />
-            </>
-          )}
-          <Button type="submit" variant="outline" size="sm" disabled={busy || !picked}>
-            {pending === "save"
-              ? "Saving…"
-              : destination
-                ? "Save"
-                : picked
-                  ? `Send reports to ${picked.label}`
-                  : "Choose a channel"}
-          </Button>
-        </div>
-      </div>
-      {confirmingStop && destination && (
-        <InlineConfirm
-          message={stopSendingConfirmationText({ projectName, teamName, provider: "slack" })}
-          confirmLabel="Stop sending"
-          busyLabel="Stopping…"
-          busy={pending === "stop"}
-          onConfirm={() =>
-            void run("stop", async () => {
-              await api.deleteDestination(projectId, "slack");
-              onCancelStop();
-              onChanged();
-            })
-          }
-          onCancel={onCancelStop}
-        />
-      )}
-      {error && <p className="text-xs text-error">{error}</p>}
-      <TestReportLink
+      <DestinationSettingsFooter
+        leading={<SendToggle enabled={enabled} onChange={setEnabled} disabled={busy} />}
+        saved={Boolean(destination)}
+        ready={Boolean(picked)}
+        busy={busy}
+        pending={pending}
+        createLabel={picked ? `Send reports to ${picked.label}` : "Choose a channel"}
+        onTest={() =>
+          void run("test", async () => {
+            const message = await api.testDestination(projectId, "slack");
+            setSent({ url: message.url, draft: draftKey });
+          })
+        }
+        confirmingStop={confirmingStop}
+        stopMessage={stopSendingConfirmationText({ projectName, teamName, provider: "slack" })}
+        onRequestStop={onRequestStop}
+        onConfirmStop={() =>
+          void run("stop", async () => {
+            await api.deleteDestination(projectId, "slack");
+            onCancelStop();
+            onChanged();
+          })
+        }
+        onCancelStop={onCancelStop}
+        error={error}
         sent={sent}
         draftKey={draftKey}
-        prefix="Test report posted:"
-        linkText="see it in Slack"
-        suffix=". It's safe to delete."
+        testLinkPrefix="Test report posted:"
+        testLinkText="see it in Slack"
+        testLinkSuffix=". It's safe to delete."
       />
     </form>
   );

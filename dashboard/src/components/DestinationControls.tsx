@@ -255,11 +255,14 @@ export function DestinationHeading({ children }: { children: ReactNode }) {
 
 /** Shared action row, stop confirmation, error display, and test report link for destination settings forms. */
 export function DestinationSettingsFooter({
+  leading,
   saved,
   ready,
   busy,
   pending,
   createLabel,
+  busyLabel = "Saving…",
+  stopDisabled,
   onTest,
   confirmingStop,
   stopMessage,
@@ -267,17 +270,21 @@ export function DestinationSettingsFooter({
   onConfirmStop,
   onCancelStop,
   error,
+  notice,
   sent,
   draftKey,
   testLinkPrefix = "Test report created:",
   testLinkText,
   testLinkSuffix = ". It's safe to close.",
 }: {
+  leading?: ReactNode;
   saved: boolean;
   ready: boolean;
   busy: boolean;
-  pending: DestinationAction | null;
+  pending?: DestinationAction | null;
   createLabel: string;
+  busyLabel?: string;
+  stopDisabled?: boolean;
   onTest: () => void;
   confirmingStop: boolean;
   stopMessage: ReactNode;
@@ -285,38 +292,53 @@ export function DestinationSettingsFooter({
   onConfirmStop: () => void;
   onCancelStop: () => void;
   error: string | null;
+  notice?: ReactNode;
   sent: { url: string; draft: string } | null;
   draftKey: string;
   testLinkPrefix?: string;
   testLinkText: string;
   testLinkSuffix?: string;
 }) {
+  const showBusyLabel = pending === undefined ? busy : pending === "save";
+  const stopBusy = pending === undefined ? busy : pending === "stop";
+  const actions = (
+    <>
+      {saved && (
+        <>
+          <StopSending disabled={stopDisabled ?? busy} onStop={onRequestStop} />
+          <SendTest disabled={busy} pending={pending === "test"} onTest={onTest} />
+        </>
+      )}
+      <Button type="submit" variant="outline" size="sm" disabled={busy || !ready}>
+        {showBusyLabel ? busyLabel : saved ? "Save" : createLabel}
+      </Button>
+    </>
+  );
+
   return (
     <>
-      <div className="flex flex-wrap items-center justify-end gap-2 pt-3">
-        {saved && (
-          <>
-            <StopSending disabled={busy} onStop={onRequestStop} />
-            <SendTest disabled={busy} pending={pending === "test"} onTest={onTest} />
-          </>
-        )}
-        <Button type="submit" variant="outline" size="sm" disabled={busy || !ready}>
-          {pending === "save" ? "Saving…" : saved ? "Save" : createLabel}
-        </Button>
-      </div>
+      {leading ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-3">
+          {leading}
+          <div className="flex items-center gap-2">{actions}</div>
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center justify-end gap-2 pt-3">{actions}</div>
+      )}
       {confirmingStop && saved && (
         <div className="pt-2">
           <InlineConfirm
             message={stopMessage}
             confirmLabel="Stop sending"
             busyLabel="Stopping…"
-            busy={pending === "stop"}
+            busy={stopBusy}
             onConfirm={onConfirmStop}
             onCancel={onCancelStop}
           />
         </div>
       )}
       {error && <p className="text-xs text-error">{error}</p>}
+      {notice && <p className="text-xs text-default">{notice}</p>}
       <TestReportLink
         sent={sent}
         draftKey={draftKey}
