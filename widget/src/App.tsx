@@ -786,7 +786,7 @@ function DiscardConfirmPanel({
           autoFocus
           data-autofocus=""
           onClick={onKeep}
-          className="rounded-lg border border-default px-3 py-1.5 text-xs text-emphasis focus-ring hover:bg-interactive-hover"
+          className="rounded-lg border border-interactive px-3 py-1.5 text-xs text-emphasis focus-ring hover:bg-interactive-hover"
         >
           Keep editing
         </button>

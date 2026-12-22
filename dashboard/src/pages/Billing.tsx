@@ -569,7 +569,7 @@ export function Billing() {
             <div
               role="radiogroup"
               aria-label="Billing period"
-              className="inline-flex rounded-lg border border-default p-1"
+              className="inline-flex rounded-lg border border-interactive p-1"
             >
               {PERIODS.map((p, i) => (
                 <button

@@ -188,7 +188,7 @@ export function FeatureComposer({
         <DiscardStrip message="Discard this draft?" onKeep={keepEditing} onDiscard={handleConfirmDiscard} />
       )}
 
-      <div className="overflow-hidden rounded-xl border border-default bg-background focus-within:border-interactive">
+      <div className="overflow-hidden rounded-xl border border-interactive bg-background">
         <textarea
           value={text}
           maxLength={10000}
@@ -218,10 +218,8 @@ export function FeatureComposer({
             onClick={() => toggleImportance(option.value)}
             // The chosen one is filled; the others only take a darker label on
             // hover, so a hovered option never looks chosen.
-            className={`flex-1 rounded-lg border px-2 py-1.5 text-xs focus-ring ${
-              importance === option.value
-                ? "border-interactive bg-interactive-hover text-emphasis"
-                : "border-default text-default hover:text-emphasis"
+            className={`flex-1 rounded-lg border border-interactive px-2 py-1.5 text-xs focus-ring ${
+              importance === option.value ? "bg-interactive-hover text-emphasis" : "text-default hover:text-emphasis"
             }`}
           >
             {option.label}

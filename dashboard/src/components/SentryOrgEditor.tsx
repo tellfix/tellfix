@@ -64,7 +64,7 @@ export function SentryOrgEditor({
             <button
               type="submit"
               disabled={saving || unchanged}
-              className="ml-auto flex h-8 items-center rounded-md border border-default px-3 text-sm text-default enabled:hover:bg-interactive-hover enabled:hover:text-emphasis disabled:opacity-50"
+              className="ml-auto flex h-8 items-center rounded-md border border-interactive px-3 text-sm text-default enabled:hover:bg-interactive-hover enabled:hover:text-emphasis disabled:opacity-50"
             >
               Save
             </button>

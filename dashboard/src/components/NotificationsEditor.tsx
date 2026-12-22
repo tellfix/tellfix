@@ -118,7 +118,7 @@ export function NotificationsEditor({
         <div
           role="radiogroup"
           aria-label="Widget reporter email"
-          className="inline-flex shrink-0 items-center self-start rounded-lg border border-default bg-background p-1 sm:self-auto"
+          className="inline-flex shrink-0 items-center self-start rounded-lg border border-interactive bg-background p-1 sm:self-auto"
         >
           {CAPTURE_OPTIONS.map((option) => {
             const active = project.emailCapture === option.value;

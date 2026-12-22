@@ -104,4 +104,11 @@ describe("design rules", () => {
     expect(FILES.some((f) => f.name === "index.css")).toBe(true);
     expect(FILES.some((f) => f.name.startsWith("pages/"))).toBe(true);
   });
+
+  it("maps interactive and error borders to Radix step 9 while keeping default hairline", () => {
+    const tokens = FILES.find((f) => f.name === "styles/tokens.css")?.text ?? "";
+    expect(tokens).toMatch(/--border-default:\s*var\(--gray-3\);/);
+    expect(tokens).toMatch(/--border-interactive:\s*var\(--gray-a9\);/);
+    expect(tokens).toMatch(/--border-error:\s*var\(--red-a9\);/);
+  });
 });

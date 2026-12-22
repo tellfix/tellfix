@@ -687,7 +687,7 @@ export function MarkupOverlay({
               <button
                 type="button"
                 onClick={done}
-                className="rounded-md border border-default bg-interactive px-3 py-1.5 text-xs text-default focus-ring hover:bg-interactive-hover hover:text-emphasis"
+                className="rounded-md border border-interactive bg-interactive px-3 py-1.5 text-xs text-default focus-ring hover:bg-interactive-hover hover:text-emphasis"
               >
                 Continue without screenshot
               </button>

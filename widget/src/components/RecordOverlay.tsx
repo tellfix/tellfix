@@ -412,7 +412,7 @@ export function RecordOverlay({
                 aria-label="Remove mark"
                 onPointerDown={(e) => e.stopPropagation()}
                 onClick={() => remove(m.id)}
-                className="pointer-events-auto absolute flex h-[24px] w-[24px] items-center justify-center rounded-full border border-default bg-elevated text-emphasis shadow-3xl focus-ring hover:bg-interactive-hover"
+                className="pointer-events-auto absolute flex h-[24px] w-[24px] items-center justify-center rounded-full border border-interactive bg-elevated text-emphasis shadow-3xl focus-ring hover:bg-interactive-hover"
                 style={{ left, top }}
               >
                 <X className="h-3 w-3" />
@@ -549,7 +549,7 @@ export function RecordOverlay({
               onClick={onPauseToggle}
               aria-label={paused ? "Resume recording" : "Pause recording"}
               title={paused ? "Resume recording" : "Pause recording"}
-              className="ml-1 flex items-center gap-1.5 rounded-md border border-default px-2.5 py-1 text-xs text-default focus-ring hover:bg-interactive-hover hover:text-emphasis"
+              className="ml-1 flex items-center gap-1.5 rounded-md border border-interactive px-2.5 py-1 text-xs text-default focus-ring hover:bg-interactive-hover hover:text-emphasis"
             >
               {paused ? <Play className="h-3 w-3" /> : <Pause className="h-3 w-3" />}
               {paused ? "Resume" : "Pause"}

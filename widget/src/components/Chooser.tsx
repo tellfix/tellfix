@@ -48,7 +48,7 @@ export function Chooser({
       <button
         onClick={onScreenshot}
         title={shortcuts ? `Screenshot (${shortcutHint("screenshot")})` : undefined}
-        className="mb-2 flex w-full items-center gap-3 rounded-xl border border-default p-3 text-left focus-ring hover:bg-interactive-hover"
+        className="mb-2 flex w-full items-center gap-3 rounded-xl border border-interactive p-3 text-left focus-ring hover:bg-interactive-hover"
       >
         <Camera className="h-5 w-5 shrink-0 text-emphasis" />
         <span>
@@ -61,7 +61,7 @@ export function Chooser({
         <button
           onClick={onRecord}
           title={shortcuts ? `Record (${shortcutHint("record")})` : undefined}
-          className="mb-2 flex w-full items-center gap-3 rounded-xl border border-default p-3 text-left focus-ring hover:bg-interactive-hover"
+          className="mb-2 flex w-full items-center gap-3 rounded-xl border border-interactive p-3 text-left focus-ring hover:bg-interactive-hover"
         >
           <Video className="h-5 w-5 shrink-0 text-emphasis" />
           <span>
@@ -74,7 +74,7 @@ export function Chooser({
       {onComment && (
         <button
           onClick={onComment}
-          className="mb-2 flex w-full items-center gap-3 rounded-xl border border-default p-3 text-left focus-ring hover:bg-interactive-hover"
+          className="mb-2 flex w-full items-center gap-3 rounded-xl border border-interactive p-3 text-left focus-ring hover:bg-interactive-hover"
         >
           <MessageSquarePlus className="h-5 w-5 shrink-0 text-emphasis" />
           <span>
@@ -87,7 +87,7 @@ export function Chooser({
       {onFeature && (
         <button
           onClick={onFeature}
-          className="flex w-full items-center gap-3 rounded-xl border border-default p-3 text-left focus-ring hover:bg-interactive-hover"
+          className="flex w-full items-center gap-3 rounded-xl border border-interactive p-3 text-left focus-ring hover:bg-interactive-hover"
         >
           <Lightbulb className="h-5 w-5 shrink-0 text-emphasis" />
           <span>

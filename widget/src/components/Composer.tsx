@@ -237,7 +237,7 @@ export function Composer({
             <button
               type="button"
               onClick={onEditMarkup}
-              className="absolute bottom-2 right-2 flex items-center gap-1 rounded-md border border-default bg-elevated px-2 py-1 text-xs text-emphasis shadow-3xl focus-ring hover:bg-interactive-hover"
+              className="absolute bottom-2 right-2 flex items-center gap-1 rounded-md border border-interactive bg-elevated px-2 py-1 text-xs text-emphasis shadow-3xl focus-ring hover:bg-interactive-hover"
             >
               <Pencil className="h-3 w-3" /> Edit markup
             </button>
@@ -250,7 +250,7 @@ export function Composer({
       {/* Voice leads and is the only thing on screen by default - an empty
           textarea sitting above it made the panel look inert and buried the mic.
           Typing is one click away for whoever wants it. */}
-      <div className="overflow-hidden rounded-xl border border-default bg-background focus-within:border-interactive">
+      <div className="overflow-hidden rounded-xl border border-interactive bg-background">
         {(!voiceDone || voiceClip) && (
           <VoiceNote
             key={voiceKey}
