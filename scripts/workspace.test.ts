@@ -534,6 +534,7 @@ describe("steps that can't be taken back", () => {
 type WorkflowJob = {
   id: string;
   hasRunsOn: boolean;
+  runsOn: string | undefined;
   timeoutMinutes: string | undefined;
   hasMatrix: boolean;
   failFast: string | undefined;
@@ -575,6 +576,7 @@ function parseWorkflowJobs(source: string): WorkflowJob[] {
       current = {
         id: match[2] ?? "",
         hasRunsOn: false,
+        runsOn: undefined,
         timeoutMinutes: undefined,
         hasMatrix: false,
         failFast: undefined,
@@ -592,7 +594,12 @@ function parseWorkflowJobs(source: string): WorkflowJob[] {
     if (indent === propIndent) {
       inStrategy = /^strategy:\s*(?:#.*)?$/.test(trimmed);
       strategyIndent = undefined;
-      if (/^runs-on:(?:\s|$)/.test(trimmed)) current.hasRunsOn = true;
+      const runsOn = /^runs-on:(?:\s+(.*))?$/.exec(trimmed);
+      if (runsOn) {
+        current.hasRunsOn = true;
+        const value = (runsOn[1] ?? "").replace(/\s+#.*$/, "").trim();
+        current.runsOn = value === "" ? undefined : value.replace(/^["']|["']$/g, "");
+      }
       const timeout = /^timeout-minutes:\s*(.*)$/.exec(trimmed);
       if (timeout) {
         current.timeoutMinutes = (timeout[1] ?? "").replace(/\s+#.*$/, "").trim();
@@ -614,6 +621,78 @@ function parseWorkflowJobs(source: string): WorkflowJob[] {
   }
 
   return jobs;
+}
+
+const FLOATING_MACOS_RUNNER = /\bmacos-latest\b/i;
+
+function findFloatingMacosRunners(source: string): string[] {
+  const offences: string[] = [];
+
+  for (const job of parseWorkflowJobs(source)) {
+    if (job.runsOn !== undefined && FLOATING_MACOS_RUNNER.test(job.runsOn)) {
+      offences.push(`jobs.${job.id} (runs-on: ${job.runsOn})`);
+    }
+  }
+
+  let inJobs = false;
+  let blockIndent: number | undefined;
+  let captureIndent: number | undefined;
+  let captureKind: "matrix" | "runs-on" | undefined;
+
+  const lines = source.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i += 1) {
+    const rawLine = lines[i] ?? "";
+    const trimmed = rawLine.trim();
+    if (trimmed === "" || trimmed.startsWith("#")) continue;
+
+    const indent = rawLine.length - rawLine.trimStart().length;
+    if (blockIndent !== undefined) {
+      if (indent > blockIndent) continue;
+      blockIndent = undefined;
+    }
+
+    if (!inJobs) {
+      if (indent === 0 && /^jobs:\s*(?:#.*)?$/.test(trimmed)) inJobs = true;
+      continue;
+    }
+
+    if (indent === 0) break;
+
+    if (captureIndent !== undefined) {
+      if (indent > captureIndent) {
+        const cleaned = trimmed.replace(/\s+#.*$/, "").trim();
+        if (FLOATING_MACOS_RUNNER.test(cleaned)) {
+          offences.push(`line ${i + 1} (${captureKind}: ${cleaned})`);
+        }
+        continue;
+      }
+      captureIndent = undefined;
+      captureKind = undefined;
+    }
+
+    const matrixMatch = /^matrix:(?:\s+(.*))?$/.exec(trimmed);
+    if (matrixMatch) {
+      const inline = (matrixMatch[1] ?? "").replace(/\s+#.*$/, "").trim();
+      if (FLOATING_MACOS_RUNNER.test(inline)) {
+        offences.push(`line ${i + 1} (matrix: ${inline})`);
+      }
+      captureIndent = indent;
+      captureKind = "matrix";
+      continue;
+    }
+
+    if (/^runs-on:\s*(?:#.*)?$/.test(trimmed)) {
+      captureIndent = indent;
+      captureKind = "runs-on";
+      continue;
+    }
+
+    if (/:\s*[|>][+-]?\d*(?:\s+#.*)?$/.test(trimmed)) {
+      blockIndent = indent;
+    }
+  }
+
+  return offences;
 }
 
 describe("GitHub Actions", () => {
@@ -700,6 +779,32 @@ describe("GitHub Actions", () => {
         ".github/workflows/ci.yml: jobs.wordpress",
         ".github/workflows/cli-install.yml: jobs.install",
         ".github/workflows/wordpress.yml: jobs.verify",
+      ]),
+    );
+    expect(offences).toEqual([]);
+  });
+
+  it("pins macOS workflow runners instead of using macos-latest", () => {
+    const files = execFileSync("git", ["ls-files", ".github/workflows/*.yml", ".github/workflows/*.yaml"], {
+      cwd: fileURLToPath(ROOT),
+      encoding: "utf8",
+    })
+      .split("\n")
+      .filter((file) => file !== "");
+    expect(files.length).toBeGreaterThanOrEqual(3);
+    const checked: string[] = [];
+    const offences = files.flatMap((file) => {
+      const source = read(file);
+      for (const job of parseWorkflowJobs(source)) {
+        if (job.hasRunsOn) checked.push(`${file}: jobs.${job.id}`);
+      }
+      return findFloatingMacosRunners(source).map((offence) => `${file}: ${offence}`);
+    });
+    expect(checked).toEqual(
+      expect.arrayContaining([
+        ".github/workflows/safari.yml: jobs.safari",
+        ".github/workflows/ios.yml: jobs.ios",
+        ".github/workflows/cli-install.yml: jobs.install",
       ]),
     );
     expect(offences).toEqual([]);
@@ -793,9 +898,30 @@ jobs:
     timeout-minutes: 5 # inline comment
 `);
     expect(jobs).toEqual([
-      { id: "step-only-timeout", hasRunsOn: true, timeoutMinutes: undefined, hasMatrix: false, failFast: undefined },
-      { id: "reusable-caller", hasRunsOn: false, timeoutMinutes: undefined, hasMatrix: false, failFast: undefined },
-      { id: "valid-job", hasRunsOn: true, timeoutMinutes: "5", hasMatrix: false, failFast: undefined },
+      {
+        id: "step-only-timeout",
+        hasRunsOn: true,
+        runsOn: "ubuntu-latest",
+        timeoutMinutes: undefined,
+        hasMatrix: false,
+        failFast: undefined,
+      },
+      {
+        id: "reusable-caller",
+        hasRunsOn: false,
+        runsOn: undefined,
+        timeoutMinutes: undefined,
+        hasMatrix: false,
+        failFast: undefined,
+      },
+      {
+        id: "valid-job",
+        hasRunsOn: true,
+        runsOn: "ubuntu-latest",
+        timeoutMinutes: "5",
+        hasMatrix: false,
+        failFast: undefined,
+      },
     ]);
   });
 
@@ -821,6 +947,7 @@ jobs:
       {
         id: "matrix-missing-fail-fast",
         hasRunsOn: true,
+        runsOn: "ubuntu-latest",
         timeoutMinutes: undefined,
         hasMatrix: true,
         failFast: undefined,
@@ -828,6 +955,7 @@ jobs:
       {
         id: "matrix-valid",
         hasRunsOn: true,
+        runsOn: "ubuntu-latest",
         timeoutMinutes: undefined,
         hasMatrix: true,
         failFast: "false",
@@ -846,8 +974,22 @@ jobs:
     timeout-minutes: 5
 `),
     ).toEqual([
-      { id: "a", hasRunsOn: true, timeoutMinutes: undefined, hasMatrix: false, failFast: undefined },
-      { id: "b", hasRunsOn: true, timeoutMinutes: "5", hasMatrix: false, failFast: undefined },
+      {
+        id: "a",
+        hasRunsOn: true,
+        runsOn: "ubuntu-latest",
+        timeoutMinutes: undefined,
+        hasMatrix: false,
+        failFast: undefined,
+      },
+      {
+        id: "b",
+        hasRunsOn: true,
+        runsOn: "ubuntu-latest",
+        timeoutMinutes: "5",
+        hasMatrix: false,
+        failFast: undefined,
+      },
     ]);
     expect(() =>
       parseWorkflowJobs(`
@@ -858,6 +1000,59 @@ jobs:
   : runs-on: ubuntu-latest
 `),
     ).toThrow("unrecognised workflow job key");
+  });
+
+  it("rejects macos-latest in direct runs-on and matrix legs while allowing pinned and expression runners", () => {
+    expect(
+      findFloatingMacosRunners(`
+jobs:
+  direct:
+    runs-on: macos-latest
+  quoted:
+    runs-on: "macos-latest" # floating
+  yaml-matrix:
+    runs-on: \${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+  json-matrix:
+    runs-on: \${{ matrix.os }}
+    strategy:
+      matrix:
+        include: >-
+          \${{ fromJSON('[
+            {"name": "macOS arm64", "os": "macos-latest", "arch": "arm64"}
+          ]') }}
+`),
+    ).toEqual([
+      "jobs.direct (runs-on: macos-latest)",
+      "jobs.quoted (runs-on: macos-latest)",
+      "line 11 (matrix: os: [ubuntu-latest, macos-latest])",
+      'line 18 (matrix: {"name": "macOS arm64", "os": "macos-latest", "arch": "arm64"})',
+    ]);
+
+    expect(
+      findFloatingMacosRunners(`
+jobs:
+  pinned-macos:
+    runs-on: macos-15 # previously macos-latest
+  ubuntu:
+    runs-on: ubuntu-latest
+  expression-matrix:
+    runs-on: \${{ matrix.os }}
+    strategy:
+      matrix:
+        # do not use macos-latest
+        include: >-
+          \${{ fromJSON('[
+            {"name": "macOS arm64", "os": "macos-15", "arch": "arm64"},
+            {"name": "Linux x64", "os": "ubuntu-24.04", "arch": "x64"}
+          ]') }}
+    steps:
+      - run: |
+          echo "macos-latest"
+`),
+    ).toEqual([]);
   });
 
   it("caches pinned Bun archives before building standalone CLI binaries", () => {
