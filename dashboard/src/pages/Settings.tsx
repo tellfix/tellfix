@@ -5,10 +5,10 @@ import type { Project } from "@tellfix/shared";
 import { AiKeyEditor } from "../components/AiKeyEditor";
 import { AppsEditor } from "../components/AppsEditor";
 import { CopyButton } from "../components/CopyButton";
-import { CsvImportWizard } from "../components/CsvImportWizard";
 import { DomainsEditor } from "../components/DomainsEditor";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { InstallSnippet } from "../components/InstallSnippet";
+import { LazyCsvImportWizard } from "../components/LazyCsvImportWizard";
 import { WidgetBrandingEditor } from "../components/WidgetBrandingEditor";
 import { NotificationsEditor } from "../components/NotificationsEditor";
 import { PortalSettingsEditor } from "../components/PortalSettingsEditor";
@@ -23,13 +23,14 @@ import { Input } from "../components/ui/input";
 import { Loading } from "../components/ui/loading";
 import { StatusBanner } from "../components/ui/status-banner";
 import { api, isAuthRedirect } from "../lib/api";
+import { forgetIssueLists } from "../lib/boot-cache";
 import { oauthCallbackProvider, withoutOauthParams } from "../lib/destinations";
 import { destinationsTab } from "../lib/destinations-tab-loader";
 import { useModules } from "../lib/modules";
 import { FEATURE_BUTTON_SNIPPET, nativeSdkShipped } from "../lib/snippet";
 import { canAdmin } from "../lib/team";
 import { DestinationDataProvider } from "../lib/use-destination-data";
-import { LAST_PROJECT_KEY, useProject } from "../lib/useProject";
+import { LAST_PROJECT_KEY, useProject, withImported } from "../lib/useProject";
 import { usePageTitle } from "../lib/page-title";
 import { cn } from "../lib/utils";
 
@@ -580,7 +581,15 @@ export function Settings() {
                 : "Bring existing reports from BugHerd, Marker.io, or another issue tracker into this project. Team admins run bulk imports."
             }
           >
-            <CsvImportWizard key={`import:${project.id}`} projectId={project.id} admin={admin} />
+            <LazyCsvImportWizard
+              key={`import:${project.id}`}
+              projectId={project.id}
+              admin={admin}
+              onImported={(added) => {
+                forgetIssueLists();
+                setProject(withImported(project, added));
+              }}
+            />
           </SettingsSection>
         </div>
       )}

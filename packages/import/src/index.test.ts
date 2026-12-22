@@ -75,6 +75,26 @@ describe("mapColumns and column overrides", () => {
   });
 });
 
+describe("rows the server would refuse", () => {
+  const read = (cells: Record<string, string>) =>
+    csvRowsToImport([Object.keys(cells), Object.values(cells)], { format: "csv", source: "sheet" });
+
+  it("reports values over the server's limits by row, and takes ones just at them", () => {
+    const atLimit = { ID: "1", Title: "t".repeat(500), Description: "d".repeat(20_000), Plan: "p".repeat(2000) };
+    expect(read(atLimit).problems).toEqual([]);
+    expect(read(atLimit).items).toHaveLength(1);
+
+    const over = read({ ID: "1", Title: "t".repeat(501), Description: "d".repeat(20_001), Plan: "p".repeat(2001) });
+    expect(over.items).toEqual([]);
+    expect(over.problems).toEqual([
+      {
+        row: 2,
+        error: "1: title exceeds 500 characters; description exceeds 20000 characters; Plan exceeds 2000 characters",
+      },
+    ]);
+  });
+});
+
 describe("chunkImportItems", () => {
   it("splits items into sequential batches of at most IMPORT_BATCH_MAX", () => {
     const items = Array.from({ length: 250 }, (_, i) => ({

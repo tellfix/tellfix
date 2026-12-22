@@ -1,6 +1,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MemoryRouter } from "react-router";
+import { createMemoryRouter } from "react-router";
+import { RouterProvider } from "react-router/dom";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { api } from "../lib/api";
@@ -27,23 +28,23 @@ async function renderWizard(props: Partial<CsvImportWizardProps> = {}) {
   const root = createRoot(host);
   roots.push(root);
   const onImported = props.onImported ?? vi.fn();
-  await act(async () => {
-    root.render(
-      <MemoryRouter>
-        <CsvImportWizard projectId="p1" admin {...props} onImported={onImported} />
-      </MemoryRouter>,
-    );
-  });
-  return { host, root, onImported };
+  // A data router, as in the app: leaving mid-import is held by a blocker.
+  const router = createMemoryRouter([
+    { path: "/", element: <CsvImportWizard projectId="p1" admin {...props} onImported={onImported} /> },
+    { path: "/elsewhere", element: <p>Elsewhere</p> },
+  ]);
+  await act(async () => root.render(<RouterProvider router={router} />));
+  return { host, root, onImported, router };
 }
 
-function makeCsvFile(name: string, content: string): File {
-  const file = new File([content], name, { type: "text/csv" });
-  Object.defineProperty(file, "text", { value: async () => content });
+function makeCsvFile(name: string, content: string | Uint8Array<ArrayBuffer>): File {
+  const bytes = typeof content === "string" ? new TextEncoder().encode(content) : content;
+  const file = new File([bytes], name, { type: "text/csv" });
+  Object.defineProperty(file, "arrayBuffer", { value: async () => bytes.buffer });
   return file;
 }
 
-async function uploadCsv(host: HTMLElement, name: string, content: string) {
+async function uploadCsv(host: HTMLElement, name: string, content: string | Uint8Array<ArrayBuffer>) {
   const input = host.querySelector<HTMLInputElement>('input[type="file"]');
   expect(input).toBeTruthy();
   const file = makeCsvFile(name, content);
@@ -145,7 +146,7 @@ describe("CsvImportWizard", () => {
       fields: [{ label: "Site", value: "Acme Shop" }],
     });
     expect(host.textContent).toContain("Import complete");
-    expect(onImported).toHaveBeenCalledWith({ created: 1, skipped: 1, failed: 2 });
+    expect(onImported).toHaveBeenCalledExactlyOnceWith({ created: 1, features: 0 });
   });
 
   it("supports custom CSV column mapping overrides, skipping columns, and deliver opt-in", async () => {
@@ -289,5 +290,106 @@ describe("CsvImportWizard", () => {
     expect(importSpy.mock.calls[2]?.[1].items[0]?.originalId).toBe("MK-101");
     expect(host.textContent).toContain("Import complete");
     expect(host.textContent).toContain("MK-125: title: too long");
+  });
+
+  const markerRows = (count: number) =>
+    ["Issue ID,Title", ...Array.from({ length: count }, (_, i) => `MK-${i + 1},Issue ${i + 1}`)].join("\n");
+  const allCreated = (items: ReadonlyArray<{ originalId: string }>) => ({
+    created: items.length,
+    skipped: 0,
+    failed: 0,
+    results: items.map(({ originalId }, index) => ({
+      index,
+      source: "markerio",
+      originalId,
+      status: "created" as const,
+      id: `id-${originalId}`,
+    })),
+  });
+  async function toPreview(host: HTMLElement) {
+    await act(async () => buttonByText(host, "Map columns")?.click());
+    await act(async () => buttonByText(host, "Preview import")?.click());
+  }
+
+  it("asks before leaving mid-import, and stops after the batch it is on when told to", async () => {
+    let answer = () => {};
+    const importSpy = vi.spyOn(api, "importIssues").mockImplementation(
+      (_id, body) =>
+        new Promise((resolve) => {
+          answer = () => resolve(allCreated(body.items));
+        }),
+    );
+    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+    const { host, router, onImported } = await renderWizard();
+    await uploadCsv(host, "marker-export.csv", markerRows(250));
+    await toPreview(host);
+    await act(async () => buttonByText(host, "Import 250 reports")?.click());
+    const unload = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(unload);
+    expect(unload.defaultPrevented).toBe(true);
+
+    await act(async () => router.navigate("/elsewhere"));
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(host.textContent).toContain("Importing batch 1 of 3");
+
+    await act(async () => router.navigate("/elsewhere"));
+    expect(host.textContent).toBe("Elsewhere");
+    await act(async () => answer());
+    expect(importSpy).toHaveBeenCalledTimes(1);
+    expect(onImported).toHaveBeenCalledExactlyOnceWith({ created: 100, features: 0 });
+  });
+
+  it("tells the page what a run added before it failed, then only what the retry adds", async () => {
+    vi.spyOn(api, "importIssues")
+      .mockImplementationOnce(async (_id, body) => allCreated(body.items))
+      .mockRejectedValueOnce(new Error("Connection reset"))
+      .mockImplementationOnce(async (_id, body) => allCreated(body.items));
+    const { host, router, onImported } = await renderWizard();
+    await uploadCsv(host, "marker-export.csv", markerRows(125));
+    await toPreview(host);
+    await act(async () => buttonByText(host, "Import 125 reports")?.click());
+    expect(onImported).toHaveBeenLastCalledWith({ created: 100, features: 0 });
+    await act(async () => buttonByText(host, "Retry remaining")?.click());
+    expect(onImported).toHaveBeenLastCalledWith({ created: 25, features: 0 });
+    expect(onImported).toHaveBeenCalledTimes(2);
+
+    // Nothing runs any more, so nothing asks.
+    const confirm = vi.spyOn(window, "confirm");
+    await act(async () => router.navigate("/elsewhere"));
+    expect(confirm).not.toHaveBeenCalled();
+    expect(host.textContent).toBe("Elsewhere");
+  });
+
+  it("moves focus to each new step", async () => {
+    const { host } = await renderWizard();
+    await uploadCsv(host, "marker-export.csv", markerRows(1));
+    await act(async () => buttonByText(host, "Map columns")?.click());
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Step 2 of 4: Map columns");
+    await act(async () => buttonByText(host, "Preview import")?.click());
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Step 3 of 4: Preview");
+  });
+
+  it("says in the preview how many rows repeat an ID", async () => {
+    const { host } = await renderWizard();
+    await uploadCsv(host, "marker-export.csv", "Issue ID,Title\nA,One\nA,Again\nB,Two\n");
+    await toPreview(host);
+    expect(host.textContent).toContain("1 row repeats an ID used earlier in the file and will be skipped.");
+  });
+
+  it("reads a CSV saved by Excel on Windows, and explains one without commas", async () => {
+    const { host } = await renderWizard();
+    // "Café" in Windows-1252, where é is one byte that UTF-8 doesn't allow there
+    await uploadCsv(
+      host,
+      "excel.csv",
+      Uint8Array.from([..."Issue ID,Title\nA,Caf\u00e9\n"].map((c) => c.charCodeAt(0))),
+    );
+    await toPreview(host);
+    expect(host.textContent).toContain("Café");
+
+    const other = await renderWizard();
+    await uploadCsv(other.host, "semicolons.csv", "Issue ID;Title\nA;One\n");
+    expect(other.host.querySelector('[role="alert"]')?.textContent).toContain("semicolons or tabs");
+    expect(buttonByText(other.host, "Map columns")?.disabled).toBe(true);
   });
 });

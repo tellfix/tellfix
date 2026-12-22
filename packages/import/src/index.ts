@@ -28,6 +28,12 @@ export const IMPORT_BODY_MAX = 15 * 1024 * 1024;
 /** Maximum extra detail fields (`fields`) accepted on a single imported item. */
 export const IMPORT_FIELDS_MAX = 50;
 
+/** The longest value the server takes for each, in characters. */
+const LENGTH_MAX = { title: 500, text: 20_000, reporterName: 200, reporterEmail: 320 } as const;
+const ATTACHMENTS_MAX = 20;
+const FIELD_LABEL_MAX = 100;
+const FIELD_VALUE_MAX = 2000;
+
 /** Valid format for an import `source` name (matches backend validation). */
 export const SOURCE_NAME_RE = /^[a-z0-9][a-z0-9._-]{0,39}$/;
 
@@ -461,6 +467,26 @@ export function csvRowsToImport(rows: readonly (readonly string[])[], opts: CsvI
         row,
         error: `${originalId}: ${fields.length} extra details exceeds the maximum of ${IMPORT_FIELDS_MAX} (skip unused columns)`,
       });
+      return;
+    }
+
+    // What the server would refuse, said before anything is sent.
+    const tooLong = [
+      title.length > LENGTH_MAX.title && `title exceeds ${LENGTH_MAX.title} characters`,
+      text.length > LENGTH_MAX.text && `description exceeds ${LENGTH_MAX.text} characters`,
+      cell("reporterName").length > LENGTH_MAX.reporterName &&
+        `reporter name exceeds ${LENGTH_MAX.reporterName} characters`,
+      reporterEmail.length > LENGTH_MAX.reporterEmail &&
+        `reporter email exceeds ${LENGTH_MAX.reporterEmail} characters`,
+      attachmentUrls.length > ATTACHMENTS_MAX && `more than ${ATTACHMENTS_MAX} attachments`,
+      ...fields.map(
+        ({ label, value }) =>
+          (label.length > FIELD_LABEL_MAX && `column name exceeds ${FIELD_LABEL_MAX} characters`) ||
+          (value.length > FIELD_VALUE_MAX && `${label} exceeds ${FIELD_VALUE_MAX} characters`),
+      ),
+    ].filter((problem) => problem !== false);
+    if (tooLong.length > 0) {
+      problems.push({ row, error: `${originalId}: ${tooLong.join("; ")}` });
       return;
     }
 

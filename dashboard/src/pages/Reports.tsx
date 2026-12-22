@@ -30,9 +30,9 @@ import type {
 
 import { BulkBar } from "../components/BulkBar";
 import { ConfirmDeleteDialog } from "../components/ConfirmDeleteDialog";
-import { CsvImportWizard } from "../components/CsvImportWizard";
 import { EmptyState } from "../components/EmptyState";
 import { InstallSnippet } from "../components/InstallSnippet";
+import { LazyCsvImportWizard } from "../components/LazyCsvImportWizard";
 import { PreviewCapturePanel } from "../components/PreviewCapturePanel";
 import { VerifyInstallPanel } from "../components/VerifyInstallPanel";
 import { PriorityIcon, StatusDot } from "../components/TriageControls";
@@ -85,7 +85,7 @@ import {
   type TriageTabKey,
 } from "../lib/triage";
 import { canAdmin } from "../lib/team";
-import { ALL_PROJECTS, useProject } from "../lib/useProject";
+import { ALL_PROJECTS, useProject, withImported } from "../lib/useProject";
 import { usePageTitle } from "../lib/page-title";
 import { cn, isToday, timeAgo } from "../lib/utils";
 import { useModules } from "../lib/modules";
@@ -818,7 +818,11 @@ export function Reports() {
   const returned = useRef(false);
   const seekPages = useRef(0);
   const [onboardingImportProjectId, setOnboardingImportProjectId] = useState<string | null>(null);
-  const onboardingImportOpen = project !== null && onboardingImportProjectId === project.id;
+  const [importing, setImporting] = useState(false);
+  // Closed by going to another project, so coming back shows its reports.
+  if (onboardingImportProjectId !== null && onboardingImportProjectId !== project?.id) {
+    setOnboardingImportProjectId(null);
+  }
 
   // Opening a row notes it, and the tab, on this list's own history entry, so
   // the browser's Back comes back to both, as the report's own link does.
@@ -1483,6 +1487,45 @@ export function Reports() {
     return undefined;
   }, [from, fresh, hasMore, loadMore]);
 
+  // Ahead of everything the list decides: once the first batch is in, the
+  // project isn't empty any more, and the import has to stay on screen.
+  if (project && onboardingImportProjectId === project.id && canAdmin(project.team.role)) {
+    const close = () => {
+      setOnboardingImportProjectId(null);
+      retryAll();
+    };
+    return (
+      <div className="min-h-0 flex-1 lg:overflow-y-auto">
+        <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 py-10 sm:px-6 sm:py-14">
+          <header className="flex flex-wrap items-start justify-between gap-4">
+            <div className="space-y-1.5">
+              <h1 className="text-2xl font-bold tracking-tight text-emphasis">Import reports from CSV</h1>
+              <p className="text-sm text-muted">
+                Bring your existing BugHerd, Marker.io, or spreadsheet backlog into {project.name}.
+              </p>
+            </div>
+            <Button type="button" variant="secondary" size="sm" disabled={importing} onClick={close}>
+              Back to setup
+            </Button>
+          </header>
+          <LazyCsvImportWizard
+            key={`onboarding-import:${project.id}`}
+            projectId={project.id}
+            admin
+            onRunningChange={setImporting}
+            onImported={(added) => {
+              forgetIssueLists();
+              setProject(withImported(project, added));
+              // Imported reports keep their status, so only All is sure to show them.
+              setFallbackTab({ scope: project.id, tab: "all" });
+            }}
+            onViewReports={close}
+          />
+        </div>
+      </div>
+    );
+  }
+
   if (error) {
     return <LoadError variant="page" message={error} onRetry={retryAll} className="min-h-0 flex-1" />;
   }
@@ -1553,45 +1596,6 @@ export function Reports() {
         return withPages(prev, [project.id], { ...prev.pages, [project.id]: page });
       });
     };
-
-    const handleCsvImported = (summary: { created: number }) => {
-      forgetIssueLists();
-      if (project.issueCount !== undefined) {
-        setProject({ ...project, issueCount: project.issueCount + summary.created });
-      }
-      setOnboardingImportProjectId(null);
-      retryAll();
-    };
-
-    if (onboardingImportOpen && isAdmin) {
-      return (
-        <div className="min-h-0 flex-1 lg:overflow-y-auto">
-          <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 py-10 sm:px-6 sm:py-14">
-            <header className="flex flex-wrap items-start justify-between gap-4">
-              <div className="space-y-1.5">
-                <h1 className="text-2xl font-bold tracking-tight text-emphasis">Import reports from CSV</h1>
-                <p className="text-sm text-muted">
-                  Bring your existing BugHerd, Marker.io, or spreadsheet backlog into {project.name}.
-                </p>
-              </div>
-              <Button type="button" variant="secondary" size="sm" onClick={() => setOnboardingImportProjectId(null)}>
-                Back to setup
-              </Button>
-            </header>
-            <CsvImportWizard
-              key={`onboarding-import:${project.id}`}
-              projectId={project.id}
-              admin={isAdmin}
-              onImported={handleCsvImported}
-              onViewReports={() => {
-                setOnboardingImportProjectId(null);
-                retryAll();
-              }}
-            />
-          </div>
-        </div>
-      );
-    }
 
     return (
       <div className="min-h-0 flex-1 lg:overflow-y-auto">
