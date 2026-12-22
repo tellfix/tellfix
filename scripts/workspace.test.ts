@@ -428,7 +428,7 @@ describe("steps that can't be taken back", () => {
     ]);
   });
 
-  it("runs pr-gate on every pull request and validates required and path-filtered job results", () => {
+  it("runs pr-gate on every labelled pull request and validates required and path-filtered job results", () => {
     const jobs = parseWorkflowWiring(read(".github/workflows/ci.yml"));
     const prGate = jobs.find((j) => j.id === "pr-gate");
     const requiredJobs = ["scope", "checks"] as const;
@@ -437,7 +437,11 @@ describe("steps that can't be taken back", () => {
 
     expect(prGate?.needs).toEqual(allJobs);
     const condition = prGate?.if?.match(/\$\{\{(.+)\}\}/s)?.[1]?.trim();
-    expect(condition?.split(/\s*&&\s*/)).toEqual(["!cancelled()", "github.event_name == 'pull_request'"]);
+    expect(condition?.split(/\s*&&\s*/)).toEqual([
+      "!cancelled()",
+      "github.event_name == 'pull_request'",
+      "contains(github.event.pull_request.labels.*.name, 'ci')",
+    ]);
 
     // Lightweight gate: one script step, no checkout or external actions.
     expect(prGate?.steps).toHaveLength(1);
@@ -482,6 +486,46 @@ describe("steps that can't be taken back", () => {
         expect(res.stdout).toContain(`'${job}'`);
       }
     }
+  });
+
+  it("runs nothing on a pull request without the ci label", () => {
+    const labelled = "contains(github.event.pull_request.labels.*.name, 'ci')";
+    const files = execFileSync("git", ["ls-files", ".github/workflows/*.yml", ".github/workflows/*.yaml"], {
+      cwd: fileURLToPath(ROOT),
+      encoding: "utf8",
+    })
+      .split("\n")
+      .filter((file) => file !== "" && /^ {2}pull_request:/m.test(read(file)));
+    expect(files).toContain(".github/workflows/ci.yml");
+    expect(files).toContain(".github/workflows/safari.yml");
+    const offences = files.flatMap((file) => {
+      const source = read(file);
+      const jobs = parseWorkflowWiring(source);
+      expect(jobs.length).toBeGreaterThan(0);
+      const waits = (job: WorkflowJobWiring): boolean => {
+        const condition = job.if ?? "";
+        if (condition.includes(labelled) || condition.includes("github.event_name != 'pull_request' &&")) return true;
+        const needed = job.needs.flatMap((id) => jobs.find((j) => j.id === id) ?? []);
+        // A job is skipped with the job it needs, unless its own condition has
+        // a status function. Then it has to ask for that job's success.
+        return /\b(?:always|cancelled|failure)\(\)/.test(condition)
+          ? needed.some(
+              (n) =>
+                waits(n) &&
+                condition.includes(`needs.${n.id}.result == 'success'`) &&
+                !condition.includes(`needs.${n.id}.result == 'skipped'`),
+            )
+          : needed.some(waits);
+      };
+      return [
+        // Without `labeled`, putting the label on would start nothing.
+        ...(/^ {2}pull_request:\n {4}types: \[opened, synchronize, reopened, labeled\]$/m.test(source)
+          ? []
+          : [`${file}: pull_request types`]),
+        ...jobs.filter((job) => !waits(job)).map((job) => `${file}: jobs.${job.id}`),
+      ];
+    });
+    expect(offences).toEqual([]);
   });
 
   it("deploys the app only after its migrations have run", () => {

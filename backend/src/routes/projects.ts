@@ -2,13 +2,7 @@ import type { CapturedMetadata, IssueCounts, ProjectTeam } from "@tellfix/shared
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 
-import { projectWebhookRemover as asanaWebhookRemover } from "../integrations/asana.ts";
-import { projectWebhookRemover } from "../integrations/clickup.ts";
-import { projectWebhookRemover as mondayWebhookRemover } from "../integrations/monday.ts";
-import { zendeskWebhookRemover } from "../integrations/zendesk.ts";
-import { projectWebhookRemover as basecampWebhookRemover } from "../integrations/basecamp.ts";
-import { projectWebhookRemover as wrikeWebhookRemover } from "../integrations/wrike.ts";
-import { projectWebhookRemover as teamworkWebhookRemover } from "../integrations/teamwork.ts";
+import { prepareProjectWebhookRemovers } from "../integrations/webhook-cleanup-registry.ts";
 import {
   cachedTeamsWithAccess,
   EVERYONE_TEAM,
@@ -31,6 +25,7 @@ import { SENTRY_ORG_SLUG } from "@tellfix/cli/src/sentry.ts";
 import { toIssue, toProject } from "../lib/serialize.ts";
 import { CANDIDATE_LIMIT, OPEN_STATUSES, similarCounts } from "../lib/similarity.ts";
 import { defaultTeamName } from "../lib/teams.ts";
+import { PORTAL_SLUG_PATTERN, PortalSlugConflictError } from "../store/portal-slug.ts";
 import type { IssueCursor, ProjectRecord } from "../store/types.ts";
 import type { AppEnv } from "../types.ts";
 
@@ -111,6 +106,20 @@ const updateSchema = z
       .max(MAX_TEAM_ALERT_EMAILS)
       .transform((list) => [...new Set(list)])
       .optional(),
+    portalEnabled: z.boolean().optional(),
+    /** Unique URL slug for `/p/:slug/features`; blank or null clears it. */
+    portalSlug: z
+      .union([
+        z.string().trim().toLowerCase().regex(PORTAL_SLUG_PATTERN),
+        z
+          .string()
+          .trim()
+          .length(0)
+          .transform(() => null),
+        z.null(),
+      ])
+      .optional(),
+    portalShowDeclined: z.boolean().optional(),
   })
   .refine(
     (b) =>
@@ -127,7 +136,10 @@ const updateSchema = z
       b.replyToEmail !== undefined ||
       b.showFixedNotice !== undefined ||
       b.resolutionMessage !== undefined ||
-      b.teamAlertEmails !== undefined,
+      b.teamAlertEmails !== undefined ||
+      b.portalEnabled !== undefined ||
+      b.portalSlug !== undefined ||
+      b.portalShowDeclined !== undefined,
     { message: "nothing to update" },
   );
 
@@ -168,6 +180,11 @@ const issueQuerySchema = z.object({
   tagId: z.string().min(1).optional(),
   /** `unresolved=true`: only reports with at least one unresolved discussion thread. */
   unresolved: z
+    .enum(["true", "false"])
+    .transform((v) => v === "true")
+    .optional(),
+  /** `unattached=true`: only requests not attached to any feature (`featureId === null`). */
+  unattached: z
     .enum(["true", "false"])
     .transform((v) => v === "true")
     .optional(),
@@ -300,6 +317,16 @@ export const projectsRoute = new Hono<AppEnv>()
   .patch("/:id", async (c) => {
     const parsed = updateSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) {
+      if (parsed.error.issues.some((issue) => issue.path[0] === "portalSlug")) {
+        return c.json(
+          {
+            error:
+              "A portal slug is 2 to 50 lowercase letters, numbers or hyphens, starting and ending with a letter or number",
+            code: "portal_slug_invalid",
+          },
+          400,
+        );
+      }
       return c.json({ error: "Invalid body", issues: parsed.error.issues }, 400);
     }
     const access = await projectAccess(c, c.req.param("id"), "admin");
@@ -319,13 +346,29 @@ export const projectsRoute = new Hono<AppEnv>()
         409,
       );
     }
+    const nextPortalEnabled = rest.portalEnabled ?? access.project.portalEnabled;
+    const nextPortalSlug = rest.portalSlug !== undefined ? rest.portalSlug : access.project.portalSlug;
+    if (nextPortalEnabled && !nextPortalSlug) {
+      return c.json(
+        { error: "Set a portal slug before enabling the public portal", code: "portal_slug_required" },
+        400,
+      );
+    }
     const patch = {
       ...rest,
       ...(aiKey !== undefined && {
         aiKey: aiKey && ai ? await sealAiKey(ai.encryptionKey, access.project.id, aiKey) : null,
       }),
     };
-    const row = await c.get("store").projects.update(access.project.id, patch);
+    let row;
+    try {
+      row = await c.get("store").projects.update(access.project.id, patch);
+    } catch (err) {
+      if (err instanceof PortalSlugConflictError) {
+        return c.json({ error: "That portal slug is already taken", code: "portal_slug_taken" }, 409);
+      }
+      throw err;
+    }
     if (!row) return c.json({ error: "Not found" }, 404);
     return c.json(presentProject(row, teamOf(access), access.benefits));
   })
@@ -397,45 +440,9 @@ export const projectsRoute = new Hono<AppEnv>()
     // interface has no delete yet). Its ClickUp, Asana, Zendesk, monday, Basecamp,
     // Wrike and Teamwork webhooks are removed in those tools (Zendesk's with its trigger).
     const deps = c.get("deps");
-    const removeClickupWebhook = await projectWebhookRemover(deps.store, deps.integrations.clickup, access.project.id);
-    const removeAsanaWebhook = await asanaWebhookRemover(
-      deps.store,
-      deps.integrations.asana,
-      deps.options.publicUrl,
-      access.project.id,
-    );
-    const removeZendeskWebhook = await zendeskWebhookRemover(deps.store, deps.integrations.zendesk, access.project.id);
-    const removeMondayWebhook = await mondayWebhookRemover(
-      deps.store,
-      deps.integrations.monday,
-      deps.options.publicUrl,
-      access.project.id,
-    );
-    const removeBasecampWebhook = await basecampWebhookRemover(
-      deps.store,
-      deps.integrations.basecamp,
-      deps.options.publicUrl,
-      access.project.id,
-    );
-    const removeWrikeWebhook = await wrikeWebhookRemover(
-      deps.store,
-      deps.integrations.wrike,
-      deps.options.publicUrl,
-      access.project.id,
-    );
-    const removeTeamworkWebhook = await teamworkWebhookRemover(
-      deps.store,
-      deps.integrations.teamwork,
-      access.project.id,
-    );
+    const removeWebhooks = await prepareProjectWebhookRemovers(deps, access.project.id);
     await deps.store.projects.delete(access.project.id);
-    await removeClickupWebhook();
-    await removeAsanaWebhook();
-    await removeZendeskWebhook();
-    await removeMondayWebhook();
-    await removeBasecampWebhook();
-    await removeWrikeWebhook();
-    await removeTeamworkWebhook();
+    await removeWebhooks();
     return c.json({ ok: true });
   })
   // How many of the project's issues match the list's filters, in each status
@@ -446,9 +453,9 @@ export const projectsRoute = new Hono<AppEnv>()
     if (access instanceof Response) return access;
     const query = issueQuerySchema.omit({ limit: true, cursor: true, view: true }).safeParse(c.req.query());
     if (!query.success) return c.json({ error: "Invalid query", issues: query.error.issues }, 400);
-    const byStatus = await c
-      .get("deps")
-      .store.issues.countByStatus(access.project.id, { ...query.data, since: access.benefits.since });
+    const { unattached, ...rest } = query.data;
+    const filter = { ...rest, ...(unattached ? { featureId: null } : {}), since: access.benefits.since };
+    const byStatus = await c.get("deps").store.issues.countByStatus(access.project.id, filter);
     const total = Object.values(byStatus).reduce((sum, n) => sum + n, 0);
     return c.json({ byStatus, total } satisfies IssueCounts);
   })
@@ -457,8 +464,8 @@ export const projectsRoute = new Hono<AppEnv>()
     if (access instanceof Response) return access;
     const query = issueQuerySchema.safeParse(c.req.query());
     if (!query.success) return c.json({ error: "Invalid query", issues: query.error.issues }, 400);
-    const { limit, cursor, view, ...criteria } = query.data;
-    const filter = { ...criteria, since: access.benefits.since };
+    const { limit, cursor, view, unattached, ...rest } = query.data;
+    const filter = { ...rest, ...(unattached ? { featureId: null } : {}), since: access.benefits.since };
     const { store } = c.get("deps");
     // The store filters and stops at the limit, so a page of a long history
     // never reads the rest of it; counting is a second, narrower read. One

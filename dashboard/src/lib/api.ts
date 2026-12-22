@@ -50,6 +50,8 @@ import type {
   Project,
   ProjectInstallStatus,
   ProjectTag,
+  PublicPortal,
+  PublicVoteResult,
   PublicReplyAudience,
   ReviewLink,
   ReviewLinks,
@@ -216,20 +218,35 @@ export interface ListIssuesPageOptions {
   assigneeId?: string;
   tagId?: string;
   unresolved?: boolean;
+  unattached?: boolean;
+  view?: "full" | "summary";
   signal?: AbortSignal;
   redirects?: boolean;
 }
 
 /** One page of a project's reports, newest first, and the cursor of the next
- *  page when there is one. The Features board needs the full voice or video
- *  transcript to title requests that have no typed text. */
+ *  page when there is one. Defaults to `summary` (and `full` for feature
+ *  requests unless `view` is explicitly provided). */
 async function listIssuesPage(
   id: string,
-  { kind, status, q, cursor, limit, assigneeId, tagId, unresolved, signal, redirects }: ListIssuesPageOptions = {},
+  {
+    kind,
+    status,
+    q,
+    cursor,
+    limit,
+    assigneeId,
+    tagId,
+    unresolved,
+    unattached,
+    view,
+    signal,
+    redirects,
+  }: ListIssuesPageOptions = {},
 ): Promise<IssuePage> {
   const query = new URLSearchParams({
     limit: String(limit ?? ISSUE_PAGE_SIZE),
-    view: kind === "feature" ? "full" : "summary",
+    view: view ?? (kind === "feature" ? "full" : "summary"),
   });
   if (kind) query.set("kind", kind);
   if (status?.length) query.set("status", status.join(","));
@@ -239,6 +256,7 @@ async function listIssuesPage(
   if (assigneeId) query.set("assigneeId", assigneeId);
   if (tagId) query.set("tagId", tagId);
   if (unresolved !== undefined) query.set("unresolved", String(unresolved));
+  if (unattached !== undefined) query.set("unattached", String(unattached));
   const res = await send(`/api/projects/${id}/issues?${query}`, signal ? { signal } : undefined, { redirects });
   const rawTotal = res.headers.get("X-Total-Count");
   const parsedTotal = rawTotal !== null && rawTotal.trim() !== "" ? Math.trunc(Number(rawTotal)) : Number.NaN;
@@ -305,6 +323,30 @@ export const api = {
   /** Public guest report view: no cookies and never redirects to /login or /billing. */
   getSharedIssue: (token: string) =>
     req<SharedIssue>(`/api/shared/${encodeURIComponent(token)}`, { credentials: "omit" }, { redirects: false }),
+  /** Public voting portal & roadmap: no cookies and never redirects to /login or /billing. */
+  getPublicPortal: (slug: string, voterId?: string) =>
+    req<PublicPortal>(
+      `/api/portal/${encodeURIComponent(slug)}/features`,
+      {
+        credentials: "omit",
+        ...(voterId ? { headers: { "x-portal-voter": voterId } } : {}),
+      },
+      { redirects: false },
+    ),
+  votePublicFeature: (
+    slug: string,
+    featureId: string,
+    body: { voterId?: string; email?: string; action?: "toggle" | "vote" | "unvote" },
+  ) =>
+    req<PublicVoteResult>(
+      `/api/portal/${encodeURIComponent(slug)}/features/${encodeURIComponent(featureId)}/vote`,
+      {
+        method: "POST",
+        credentials: "omit",
+        body: JSON.stringify(body),
+      },
+      { redirects: false },
+    ),
   /** Public comments on a shared report when guest comments are enabled. */
   getSharedComments: (token: string) =>
     req<SharedComment[]>(
@@ -350,6 +392,9 @@ export const api = {
       showFixedNotice?: boolean;
       resolutionMessage?: string | null;
       teamAlertEmails?: string[];
+      portalEnabled?: boolean;
+      portalSlug?: string | null;
+      portalShowDeclined?: boolean;
     },
   ) => req<Project>(`/api/projects/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   deleteProject: (id: string) => req<{ ok: boolean }>(`/api/projects/${id}`, { method: "DELETE" }),
@@ -421,11 +466,13 @@ export const api = {
   listFeatures: (projectId: string) => req<Feature[]>(`/api/projects/${projectId}/features`),
   createFeature: (
     projectId: string,
-    body: { title: string; description?: string; status?: FeatureStatus; requestIds?: string[] },
+    body: { title: string; description?: string; status?: FeatureStatus; isPublic?: boolean; requestIds?: string[] },
   ) => req<Feature>(`/api/projects/${projectId}/features`, { method: "POST", body: JSON.stringify(body) }),
   getFeature: (id: string) => req<FeatureDetail>(`/api/features/${id}`),
-  updateFeature: (id: string, body: { title?: string; description?: string | null; status?: FeatureStatus }) =>
-    req<Feature>(`/api/features/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  updateFeature: (
+    id: string,
+    body: { title?: string; description?: string | null; status?: FeatureStatus; isPublic?: boolean },
+  ) => req<Feature>(`/api/features/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   deleteFeature: (id: string) => req<{ ok: boolean }>(`/api/features/${id}`, { method: "DELETE" }),
   /** Fold a duplicate into `into`; its requests move over and it is gone. */
   mergeFeature: (id: string, into: string) =>

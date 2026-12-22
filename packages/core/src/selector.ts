@@ -92,12 +92,10 @@ function onTop(el: Element, exclude?: HTMLElement): boolean {
   return hit !== null && (hit === el || el.contains(hit));
 }
 
-/** The deepest element that contains every one of `els`. */
-function commonAncestor(els: Element[]): Element | null {
-  let common: Element | null = els[0] ?? null;
-  for (const el of els.slice(1)) {
-    while (common && !common.contains(el)) common = common.parentElement;
-  }
+/** The deepest element that contains both `a` and `b`. */
+function commonAncestor(a: Element, b: Element): Element | null {
+  let common: Element | null = a;
+  while (common && !common.contains(b)) common = common.parentElement;
   return common;
 }
 
@@ -117,20 +115,37 @@ function commonAncestor(els: Element[]): Element | null {
  * usually has its middle a few pixels off the link's glyphs, on whatever
  * holds it - on a sparse page, `<body>`. `exclude` (the UI's own host
  * element) is never an answer.
+ *
+ * Every element outside the answer so far is looked at, however small: hit
+ * testing a grid of points instead misses what falls between them.
  */
 export function elementIn(box: Rect, exclude?: HTMLElement): Element | null {
   const root = document.body ?? document.documentElement;
-  const enclosed: Element[] = [];
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT, {
     acceptNode: (node) => (node === exclude ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
   });
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+  /** The first element after `el` and everything inside it. */
+  const after = (el: Element): Node | null => {
+    walker.currentNode = el;
+    let next = walker.nextSibling();
+    while (!next && walker.parentNode()) next = walker.nextSibling();
+    return next;
+  };
+  let common: Element | null = null;
+  let node = walker.nextNode();
+  while (node) {
     const el = node as Element;
     if (insideShare(rectOf(el), box) >= ENCLOSED && shown(el) && onTop(el, exclude)) {
-      enclosed.push(el);
+      common = common ? commonAncestor(common, el) : el;
+      // Nothing inside the answer so far can change it, and nothing at all
+      // can once it is the root.
+      if (!common || common === root) return common;
+      node = after(common);
+    } else {
+      node = walker.nextNode();
     }
   }
-  if (enclosed.length > 0) return commonAncestor(enclosed);
+  if (common) return common;
 
   let el = elementAt(box.x + box.width / 2, box.y + box.height / 2, exclude);
   const top = document.body;
