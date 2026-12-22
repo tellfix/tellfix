@@ -31,6 +31,11 @@
       client?.start()
     }
 
+    public static func stop() {
+      client?.stop()
+      client = nil
+    }
+
     public static func identify(_ identity: Identity?) { client?.identity = identity }
     public static func setFields(_ fields: [ReportField]) { client?.fields = fields }
     public static func setScreen(_ title: String?, url: URL? = nil) {

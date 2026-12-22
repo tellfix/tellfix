@@ -1,0 +1,14 @@
+.dart_tool/
+.flutter-plugins*
+build/
+pubspec.lock
+*.iml
+.gradle/
+.kotlin/
+local.properties
+.swiftpm/
+.build/
+example/android/
+example/ios/
+example/integration_test/
+tool/

@@ -49,6 +49,9 @@ function makeProject(overrides: Partial<Project> = {}): Project {
     showFixedNotice: false,
     resolutionMessage: null,
     teamAlertEmails: [],
+    portalEnabled: false,
+    portalSlug: null,
+    portalShowDeclined: false,
     team: { id: "t1", name: "Acme Team", role: "owner" },
     createdAt: "2026-07-01T00:00:00.000Z",
     ...overrides,
@@ -618,7 +621,16 @@ describe("Settings page", () => {
       "Tools",
     ]);
     expect(button("General").getAttribute("aria-current")).toBe("page");
-    expect(headings()).toEqual(["Name", "Project key", "Tags", "Domains", "Apps", "Notifications", "Danger zone"]);
+    expect(headings()).toEqual([
+      "Name",
+      "Project key",
+      "Tags",
+      "Domains",
+      "Apps",
+      "Notifications",
+      "Public portal",
+      "Danger zone",
+    ]);
 
     await click("Install");
     await flush();
