@@ -47,6 +47,9 @@ function makeProject(overrides: Partial<Project> = {}): Project {
     showFixedNotice: false,
     resolutionMessage: null,
     teamAlertEmails: [],
+    portalEnabled: false,
+    portalSlug: null,
+    portalShowDeclined: false,
     team: { id: "t1", name: "Acme Team", role: "owner" },
     createdAt: "2026-07-01T00:00:00.000Z",
     ...overrides,
@@ -622,6 +625,7 @@ describe("Settings page", () => {
       "Apps",
       "Widget form fields",
       "Notifications",
+      "Public portal",
       "Danger zone",
     ]);
 

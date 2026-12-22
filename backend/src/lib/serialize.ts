@@ -13,6 +13,7 @@ import type {
   Project,
   ProjectDestination,
   ProjectTeam,
+  PublicFeature,
   ReviewLink,
   SharedIssue,
   Team,
@@ -277,14 +278,36 @@ export function toIssueEvent(
   };
 }
 
-export function toFeature(row: FeatureRow, requestCount: number): Feature {
+export function toFeature(row: FeatureRow, requestCount: number, voteCount = 0): Feature {
   return {
     id: row.id,
     projectId: row.projectId,
     title: row.title,
     description: row.description ?? undefined,
     status: row.status,
+    isPublic: row.isPublic,
     requestCount,
+    voteCount,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+/** Public portal projection: only customer-authored fields and aggregate counts,
+ *  never `projectId`, attached requests, or reporter metadata. */
+export function toPublicFeature(
+  row: FeatureRow,
+  counts: { requestCount: number; voteCount: number; voted: boolean },
+): PublicFeature {
+  return {
+    id: row.id,
+    title: row.title,
+    description: row.description ?? undefined,
+    status: row.status,
+    requestCount: counts.requestCount,
+    voteCount: counts.voteCount,
+    demandCount: counts.requestCount + counts.voteCount,
+    voted: counts.voted,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -309,6 +332,9 @@ export function toProject(row: ProjectRow, team: ProjectTeam): Project {
     showFixedNotice: row.showFixedNotice,
     resolutionMessage: row.resolutionMessage,
     teamAlertEmails: row.teamAlertEmails,
+    portalEnabled: row.portalEnabled,
+    portalSlug: row.portalSlug,
+    portalShowDeclined: row.portalShowDeclined,
     aiKey: row.aiKey !== null,
     team,
     createdAt: row.createdAt.toISOString(),
