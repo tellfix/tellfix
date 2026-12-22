@@ -1,14 +1,13 @@
 import type { Issue, Me, Project, ReceivedInvite } from "@tellfix/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ApiError, api, isAuthRedirect } from "./api";
+import { ApiError, api, isAuthRedirect, type IssuePage } from "./api";
 import {
   FRESH_MS,
   cachedProjects,
   clearBootCache,
   consumeBootIssue,
   consumeInvites,
-  consumeIssues,
   consumeIssuesPage,
   consumeMe,
   defaultIssueKind,
@@ -18,7 +17,6 @@ import {
   loadProjects,
   prefetchBootIssue,
   prefetchInvites,
-  prefetchIssues,
   prefetchIssuesPage,
   prefetchMe,
   prefetchProjects,
@@ -111,26 +109,6 @@ describe("boot-cache", () => {
     expect(listProjects).toHaveBeenCalledTimes(2);
   });
 
-  it("shares one-shot issue prefetches across synchronous StrictMode double-consume, then fetches fresh later", async () => {
-    const listIssues = vi
-      .spyOn(api, "listIssues")
-      .mockResolvedValueOnce([sampleIssue("i1")])
-      .mockResolvedValueOnce([sampleIssue("i2")]);
-
-    prefetchIssues("p1", "bug", 0);
-    // Synchronous double consume (StrictMode) shares the same promise
-    const first = consumeIssues("p1", { kind: "bug" }, 1);
-    const second = consumeIssues("p1", { kind: "bug" }, 1);
-    expect(await first).toEqual([sampleIssue("i1")]);
-    expect(await second).toEqual([sampleIssue("i1")]);
-    expect(listIssues).toHaveBeenCalledTimes(1);
-
-    // After microtask eviction, a later navigation fetches fresh
-    await settle();
-    expect(await consumeIssues("p1", { kind: "bug" }, 2)).toEqual([sampleIssue("i2")]);
-    expect(listIssues).toHaveBeenCalledTimes(2);
-  });
-
   it("shares one-shot boot issue detail prefetches across StrictMode double-consume, then fetches fresh later", async () => {
     const getIssue = vi
       .spyOn(api, "getIssue")
@@ -192,60 +170,18 @@ describe("boot-cache", () => {
       Object.defineProperty(window, "location", { value: realLocation, writable: true, configurable: true });
     }
   });
-  it("stops paging a prefetched list once every screen that took it over has gone", async () => {
-    let stopped: (() => boolean) | undefined;
-    vi.spyOn(api, "listIssues").mockImplementation((_id, opts) => {
-      stopped = opts?.stopped;
-      return new Promise<Issue[]>(() => undefined);
-    });
-
-    prefetchIssues("p1", "bug", Date.now());
-    let firstGone = false;
-    let secondGone = false;
-    void consumeIssues("p1", { kind: "bug", stopped: () => firstGone });
-    void consumeIssues("p1", { kind: "bug", stopped: () => secondGone });
-    expect(stopped?.()).toBe(false);
-
-    firstGone = true;
-    expect(stopped?.()).toBe(false);
-    secondGone = true;
-    expect(stopped?.()).toBe(true);
-  });
-
-  it("stops an untaken prefetch for a kind the backend turns out not to list", async () => {
-    let stopped: (() => boolean) | undefined;
-    vi.spyOn(api, "listIssues").mockImplementation((_id, opts) => {
-      stopped = opts?.stopped;
-      return new Promise<Issue[]>(() => undefined);
-    });
-    vi.spyOn(api, "getMe").mockResolvedValue({ id: "u1", modules: ["triage"] } as Partial<Me>);
-
-    prefetchIssues("p1", "bug", Date.now());
-    expect(stopped?.()).toBe(false);
-    prefetchMe();
-    await consumeMe();
-    expect(stopped?.()).toBe(true);
-  });
 
   it("replaces an answered prefetch nobody took instead of handing it out later", async () => {
     const getIssue = vi
       .spyOn(api, "getIssue")
       .mockResolvedValueOnce({ ...sampleIssue("i2"), status: "new" } as Issue)
       .mockResolvedValueOnce({ ...sampleIssue("i2"), status: "resolved" } as Issue);
-    const listIssues = vi
-      .spyOn(api, "listIssues")
-      .mockResolvedValueOnce([sampleIssue("old")])
-      .mockResolvedValueOnce([sampleIssue("new")]);
 
     prefetchBootIssue("i2", 0);
-    prefetchIssues("p1", "bug", 0);
     await settle();
     prefetchBootIssue("i2", 10);
-    prefetchIssues("p1", "bug", 10);
     expect(getIssue).toHaveBeenCalledTimes(2);
-    expect(listIssues).toHaveBeenCalledTimes(2);
     expect((await consumeBootIssue("i2", 20)).status).toBe("resolved");
-    expect(await consumeIssues("p1", { kind: "bug" }, 20)).toEqual([sampleIssue("new")]);
   });
 
   it("drops a prefetched report when it is changed here", async () => {
@@ -258,29 +194,20 @@ describe("boot-cache", () => {
   });
 
   it("forgetIssueLists makes the next list read fresh, even while a prefetch is still out", async () => {
-    let answer: (issues: Issue[]) => void = () => undefined;
-    const listIssues = vi
-      .spyOn(api, "listIssues")
+    let answer: (page: IssuePage) => void = () => undefined;
+    const listIssuesPage = vi
+      .spyOn(api, "listIssuesPage")
       .mockImplementationOnce(
         () =>
-          new Promise<Issue[]>((resolve) => {
+          new Promise<IssuePage>((resolve) => {
             answer = resolve;
           }),
       )
-      .mockResolvedValueOnce([sampleIssue("restored")]);
-
-    prefetchIssues("p1", "bug", 0);
-    forgetIssueLists();
-    answer([sampleIssue("merged")]);
-    expect(await consumeIssues("p1", { kind: "bug" }, 1)).toEqual([sampleIssue("restored")]);
-    expect(listIssues).toHaveBeenCalledTimes(2);
-
-    const listIssuesPage = vi
-      .spyOn(api, "listIssuesPage")
-      .mockResolvedValueOnce({ issues: [sampleIssue("merged")], next: null, total: 1 })
       .mockResolvedValueOnce({ issues: [sampleIssue("restored")], next: null, total: 1 });
+
     prefetchIssuesPage("p1", { kind: "bug", status: ["new"] }, 0);
     forgetIssueLists();
+    answer({ issues: [sampleIssue("merged")], next: null, total: 1 });
     expect(await consumeIssuesPage("p1", { kind: "bug", status: ["new"] }, 1)).toEqual({
       issues: [sampleIssue("restored")],
       next: null,
