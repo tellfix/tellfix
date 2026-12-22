@@ -1488,6 +1488,19 @@ describe("Reports", () => {
     expect(reportFilterButtons.slice(1).every((b) => b.getAttribute("aria-pressed") === "false")).toBe(true);
   });
 
+  it("drops a filter the list has nothing for when All, standing in for it, is clicked", async () => {
+    const issues = [
+      makeIssue(1, { status: "open", session: undefined }),
+      makeIssue(2, { status: "new", session: { key: "s2" } }),
+    ];
+    const { host, getLocation } = await mountReports(issues, makeProject(), "/projects/p1?tab=open&filter=replay");
+    const all = host.querySelector<HTMLButtonElement>('[role="group"][aria-label="Filter reports"] button')!;
+    expect(all.textContent).toBe("All 1");
+    expect(all.getAttribute("aria-pressed")).toBe("true");
+    await act(async () => all.click());
+    expect(getLocation().search).toBe("?tab=open");
+  });
+
   it("only blames the plan's history for an empty list when the project is older than it", async () => {
     vi.spyOn(api, "getInstallStatus").mockResolvedValue({ allowedOrigins: [], lastOk: null, lastBlocked: null });
     const empty = { ...makeProject(), issueCount: 0, historyMonths: 12 };

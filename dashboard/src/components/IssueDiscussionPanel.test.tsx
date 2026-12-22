@@ -148,20 +148,19 @@ describe("IssueDiscussionPanel accessibility", () => {
     expect(activityPanel?.textContent).toContain("Reported");
   });
 
-  it("operates the @mention combobox and listbox with ArrowDown, ArrowUp, Enter, Tab, and Escape", () => {
+  it("operates the @mention listbox with ArrowDown, ArrowUp, Enter, Tab, and Escape", () => {
     const host = mount();
     const textarea = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="New comment"]')!;
 
-    expect(textarea.getAttribute("role")).toBe("combobox");
+    // ARIA in HTML allows a textarea no role, so not aria-expanded either
+    expect(textarea.hasAttribute("role")).toBe(false);
+    expect(textarea.hasAttribute("aria-expanded")).toBe(false);
     expect(textarea.getAttribute("aria-autocomplete")).toBe("list");
-    expect(textarea.getAttribute("aria-expanded")).toBe("false");
     expect(textarea.getAttribute("aria-controls")).toBeNull();
     expect(textarea.getAttribute("aria-activedescendant")).toBeNull();
 
     // Typing @ opens listbox with direct role="option" children and no nested buttons
     setTextareaValue(textarea, "Hey @");
-    expect(textarea.getAttribute("aria-expanded")).toBe("true");
-
     const listbox = host.querySelector<HTMLElement>('[role="listbox"]');
     expect(listbox).not.toBeNull();
     expect(textarea.getAttribute("aria-controls")).toBe(listbox?.id);
@@ -186,26 +185,59 @@ describe("IssueDiscussionPanel accessibility", () => {
       textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
     });
     expect(textarea.value).toBe("Hey @bob ");
-    expect(textarea.getAttribute("aria-expanded")).toBe("false");
     expect(host.querySelector('[role="listbox"]')).toBeNull();
+    expect(textarea.getAttribute("aria-controls")).toBeNull();
 
     // Typing @ again and pressing Escape dismisses without clearing draft
     setTextareaValue(textarea, "Hey @bob and @");
-    expect(textarea.getAttribute("aria-expanded")).toBe("true");
+    expect(host.querySelector('[role="listbox"]')).not.toBeNull();
     act(() => {
       textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     });
-    expect(textarea.getAttribute("aria-expanded")).toBe("false");
     expect(host.querySelector('[role="listbox"]')).toBeNull();
     expect(textarea.value).toBe("Hey @bob and @");
 
-    // Editing again re-opens; ArrowUp wraps to last option, Tab inserts it
+    // Editing again re-opens; ArrowUp wraps to the last option, Tab inserts it
     setTextareaValue(textarea, "Hey @bob and @a");
-    expect(textarea.getAttribute("aria-expanded")).toBe("true");
+    expect(host.querySelectorAll('[role="option"]')).toHaveLength(2);
+    act(() => {
+      textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true }));
+    });
     act(() => {
       textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }));
     });
-    expect(textarea.value).toBe("Hey @bob and @alice ");
+    expect(textarea.value).toBe("Hey @bob and @bob ");
+  });
+
+  it("leaves the @mention picker's keys to the text away from the end, with a modifier, or while composing", () => {
+    const host = mount();
+    const textarea = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="New comment"]')!;
+    const press = (init: KeyboardEventInit) => {
+      const e = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+      act(() => {
+        textarea.dispatchEvent(e);
+      });
+      return e.defaultPrevented;
+    };
+    const draft = "first line\ncc @al";
+    setTextareaValue(textarea, draft);
+    expect(host.querySelector('[role="listbox"]')).not.toBeNull();
+
+    textarea.setSelectionRange(5, 5);
+    for (const key of ["Enter", "Tab", "ArrowUp", "ArrowDown"]) expect(press({ key })).toBe(false);
+    textarea.setSelectionRange(0, draft.length);
+    expect(press({ key: "Enter" })).toBe(false);
+
+    textarea.setSelectionRange(draft.length, draft.length);
+    expect(press({ key: "Tab", shiftKey: true })).toBe(false);
+    expect(press({ key: "Enter", shiftKey: true })).toBe(false);
+    expect(press({ key: "ArrowUp", altKey: true })).toBe(false);
+    expect(press({ key: "Enter", isComposing: true })).toBe(false);
+    expect(press({ key: "Enter", keyCode: 229 })).toBe(false);
+    expect(textarea.value).toBe(draft);
+
+    expect(press({ key: "Enter" })).toBe(true);
+    expect(textarea.value).toBe("first line\ncc @alice ");
   });
 
   it("exposes accessible labels on inline edit textareas for root comments and replies", () => {

@@ -1,4 +1,12 @@
-import { createContext, useContext, useMemo, type ComponentProps, type KeyboardEvent, type MouseEvent } from "react";
+import {
+  createContext,
+  useContext,
+  useMemo,
+  useState,
+  type ComponentProps,
+  type KeyboardEvent,
+  type MouseEvent,
+} from "react";
 
 import { cn } from "@/lib/utils";
 
@@ -6,6 +14,10 @@ interface RadioGroupContextValue {
   value: string;
   onValueChange: (value: string) => void;
   disabled: boolean;
+  busy: boolean;
+  manual: boolean;
+  /** The tab stop: the focused item, or the checked one when focus is elsewhere. */
+  tabStop: string;
 }
 
 const RadioGroupContext = createContext<RadioGroupContextValue | null>(null);
@@ -20,33 +32,63 @@ function isRtlElement(el: HTMLElement): boolean {
   return typeof getComputedStyle === "function" && getComputedStyle(el).direction === "rtl";
 }
 
+/**
+ * A radio group with one tab stop. Arrow keys select as they move, like native
+ * radios; pass `manual` where selecting has a cost (it saves), so they only move
+ * and Space, Enter or a click selects. `busy` refuses changes without disabling
+ * the items: a browser drops focus from a button that becomes disabled.
+ */
 function RadioGroup<T extends string>({
   value,
   onValueChange,
   disabled = false,
+  busy = false,
+  manual = false,
   className,
   children,
+  onFocus,
+  onBlur,
   ...props
 }: Omit<ComponentProps<"div">, "onChange"> & {
   value: T;
   onValueChange: (value: T) => void;
   disabled?: boolean;
+  busy?: boolean;
+  manual?: boolean;
 }) {
+  const [focused, setFocused] = useState<string | null>(null);
+  const tabStop = focused ?? value;
   const context = useMemo<RadioGroupContextValue>(
     () => ({
       value,
       onValueChange: (next) => onValueChange(next as T),
       disabled,
+      busy,
+      manual,
+      tabStop,
     }),
-    [value, onValueChange, disabled],
+    [value, onValueChange, disabled, busy, manual, tabStop],
   );
 
   return (
-    <RadioGroupContext.Provider value={context}>
-      <div role="radiogroup" data-slot="radio-group" className={cn("inline-flex items-center", className)} {...props}>
+    <RadioGroupContext value={context}>
+      <div
+        role="radiogroup"
+        data-slot="radio-group"
+        className={cn("inline-flex items-center", className)}
+        onFocus={(e) => {
+          onFocus?.(e);
+          setFocused(e.target.dataset.value ?? null);
+        }}
+        onBlur={(e) => {
+          onBlur?.(e);
+          setFocused(null);
+        }}
+        {...props}
+      >
         {children}
       </div>
-    </RadioGroupContext.Provider>
+    </RadioGroupContext>
   );
 }
 
@@ -70,20 +112,21 @@ function RadioGroupItem({
 
   function handleClick(e: MouseEvent<HTMLButtonElement>) {
     onClick?.(e);
-    if (e.defaultPrevented || isDisabled || checked) return;
+    if (e.defaultPrevented || isDisabled || group?.busy || checked) return;
     group?.onValueChange(value);
   }
 
   function handleKeyDown(e: KeyboardEvent<HTMLButtonElement>) {
     onKeyDown?.(e);
-    if (e.defaultPrevented) return;
+    // With a modifier it is the browser's: Alt+Left goes back.
+    if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
     if (e.key !== "ArrowRight" && e.key !== "ArrowDown" && e.key !== "ArrowLeft" && e.key !== "ArrowUp") return;
 
     const container = e.currentTarget.closest<HTMLElement>('[role="radiogroup"]');
     if (!container) return;
 
     const enabled = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="radio"]')).filter(
-      (el) => !el.disabled && el.getAttribute("aria-disabled") !== "true",
+      (el) => !el.disabled,
     );
     if (enabled.length === 0) return;
 
@@ -111,8 +154,8 @@ function RadioGroupItem({
     if (!nextEl) return;
 
     const nextValue = nextEl.dataset.value;
-    if (nextValue !== undefined && nextValue !== group?.value) {
-      group?.onValueChange(nextValue);
+    if (group && !group.manual && !group.busy && nextValue !== undefined && nextValue !== group.value) {
+      group.onValueChange(nextValue);
     }
     nextEl.focus();
   }
@@ -126,10 +169,11 @@ function RadioGroupItem({
       data-state={checked ? "checked" : "unchecked"}
       aria-checked={checked}
       disabled={isDisabled}
-      tabIndex={checked && !isDisabled ? 0 : -1}
+      aria-disabled={group.busy || undefined}
+      tabIndex={group.tabStop === value && !isDisabled ? 0 : -1}
       onClick={handleClick}
       onKeyDown={handleKeyDown}
-      className={cn("focus-ring disabled:opacity-50", className)}
+      className={cn("focus-ring disabled:opacity-50 aria-disabled:opacity-50", className)}
       {...props}
     />
   );

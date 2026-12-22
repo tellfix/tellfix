@@ -31,12 +31,16 @@ function DemoRadioGroup({
   disabledValue,
   groupDisabled = false,
   dir,
+  busy,
+  manual,
   onChange,
 }: {
   initial?: "a" | "b" | "c";
   disabledValue?: "a" | "b" | "c";
   groupDisabled?: boolean;
   dir?: "ltr" | "rtl";
+  busy?: boolean;
+  manual?: boolean;
   onChange?: (next: "a" | "b" | "c") => void;
 }) {
   const [value, setValue] = useState<"a" | "b" | "c">(initial);
@@ -45,6 +49,8 @@ function DemoRadioGroup({
       aria-label="Demo options"
       dir={dir}
       disabled={groupDisabled}
+      busy={busy}
+      manual={manual}
       value={value}
       onValueChange={(next) => {
         onChange?.(next);
@@ -141,6 +147,56 @@ describe("RadioGroup", () => {
     // ArrowDown still moves forward
     press(radios[0]!, "ArrowDown");
     expect(document.activeElement).toBe(radios[1]);
+  });
+
+  it("leaves arrow keys with a modifier to the browser", () => {
+    const onChange = vi.fn();
+    const host = mount(<DemoRadioGroup onChange={onChange} />);
+    const radio = host.querySelector<HTMLButtonElement>('[role="radio"]')!;
+    act(() => radio.focus());
+    for (const modifier of ["altKey", "ctrlKey", "metaKey", "shiftKey"]) {
+      const e = new KeyboardEvent("keydown", { key: "ArrowLeft", [modifier]: true, bubbles: true, cancelable: true });
+      act(() => {
+        radio.dispatchEvent(e);
+      });
+      expect(e.defaultPrevented).toBe(false);
+    }
+    expect(onChange).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(radio);
+  });
+
+  it("moves without selecting when manual, taking the tab stop along until focus leaves", () => {
+    const onChange = vi.fn();
+    const host = mount(<DemoRadioGroup manual onChange={onChange} />);
+    const radios = [...host.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
+    act(() => radios[0]?.focus());
+    press(radios[0]!, "ArrowRight");
+    press(radios[1]!, "ArrowRight");
+    expect(document.activeElement).toBe(radios[2]);
+    expect(onChange).not.toHaveBeenCalled();
+    expect(radios.map((r) => r.getAttribute("aria-checked"))).toEqual(["true", "false", "false"]);
+    expect(radios.map((r) => r.tabIndex)).toEqual([-1, -1, 0]);
+
+    act(() => radios[2]?.blur());
+    expect(radios.map((r) => r.tabIndex)).toEqual([0, -1, -1]);
+
+    act(() => radios[2]?.click());
+    expect(onChange.mock.calls).toEqual([["c"]]);
+  });
+
+  it("refuses changes while busy, and stays focusable", () => {
+    const onChange = vi.fn();
+    const host = mount(<DemoRadioGroup busy onChange={onChange} />);
+    const radios = [...host.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
+    expect(radios.map((r) => [r.disabled, r.getAttribute("aria-disabled")])).toEqual([
+      [false, "true"],
+      [false, "true"],
+      [false, "true"],
+    ]);
+    act(() => radios[1]?.click());
+    act(() => radios[0]?.focus());
+    press(radios[0]!, "ArrowRight");
+    expect(onChange).not.toHaveBeenCalled();
   });
 
   it("disables every item when the group is disabled", () => {

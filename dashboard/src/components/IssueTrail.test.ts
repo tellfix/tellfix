@@ -318,6 +318,34 @@ describe("IssueTrail", () => {
     expect(headersTab?.getAttribute("aria-controls")).toBe(activeDetailsPanel?.id);
   });
 
+  it("keeps the list and the open request's tab when the filter changes", () => {
+    const host = render({
+      requests: [
+        {
+          at: T0,
+          method: "POST",
+          url: "https://shop.test/api/pay",
+          status: 500,
+          requestBody: "{}",
+          responseBody: "{}",
+        },
+      ],
+    });
+    const tab = (list: string, name: string) =>
+      [...host.querySelectorAll<HTMLButtonElement>(`[aria-label="${list}"] [role="tab"]`)].find((t) =>
+        t.textContent.startsWith(name),
+      );
+    act(() => host.querySelector<HTMLButtonElement>("li[title] > button")?.click());
+    act(() => tab("Request details", "Headers")?.click());
+    const list = host.querySelector("ul");
+
+    act(() => tab("Trail filters", "Failed")?.click());
+    expect(tab("Trail filters", "Failed")?.getAttribute("aria-selected")).toBe("true");
+    // the same element, so its scroll stays too
+    expect(host.querySelector("ul")).toBe(list);
+    expect(tab("Request details", "Headers")?.getAttribute("aria-selected")).toBe("true");
+  });
+
   it("interleaves user actions by timestamp, filters under Actions tab, matches search, and syncs with replay", () => {
     const sought: number[] = [];
     const host = render(

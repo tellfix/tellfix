@@ -219,7 +219,7 @@ export function IssueDiscussionPanel({
     <section aria-label="Discussion and activity" className="mb-6">
       <Tabs value={effectiveTab} onValueChange={(next) => setManualTab(next as "discussion" | "activity")}>
         <div className="mb-3 flex items-center gap-1">
-          <TabsList aria-label="Discussion and activity" className="gap-1">
+          <TabsList aria-label="Discussion and activity" className="flex-nowrap gap-1">
             {collaborationOn && (
               <TabsTrigger
                 value="discussion"
@@ -507,7 +507,21 @@ export function IssueDiscussionPanel({
                   void postRootComment(e);
                   return;
                 }
-                if (!mentionOpen) return;
+                // The picker completes the end of the draft, so its keys are the
+                // text's own while the caret is elsewhere, with a modifier, or
+                // while an IME is composing.
+                if (
+                  !mentionOpen ||
+                  e.currentTarget.selectionStart !== draft.length ||
+                  e.shiftKey ||
+                  e.altKey ||
+                  e.ctrlKey ||
+                  e.metaKey ||
+                  e.nativeEvent.isComposing ||
+                  e.keyCode === 229
+                ) {
+                  return;
+                }
                 if (e.key === "ArrowDown") {
                   e.preventDefault();
                   setMentionIndex((prev) => (prev + 1) % mentionCandidates.length);
@@ -524,9 +538,8 @@ export function IssueDiscussionPanel({
                   setMentionDismissed(true);
                 }
               }}
-              role="combobox"
+              // no role="combobox" or aria-expanded: a textarea may not take them
               aria-autocomplete="list"
-              aria-expanded={mentionOpen}
               aria-controls={mentionOpen ? mentionListId : undefined}
               aria-activedescendant={activeMentionId}
               rows={2}

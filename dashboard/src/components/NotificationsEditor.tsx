@@ -119,7 +119,9 @@ export function NotificationsEditor({
         <RadioGroup
           aria-label="Widget reporter email"
           value={project.emailCapture}
-          disabled={!admin || saving}
+          disabled={!admin}
+          busy={saving}
+          manual
           onValueChange={(emailCapture) => void patch({ emailCapture })}
           className="shrink-0 self-start rounded-lg border border-default bg-background p-1 sm:self-auto"
         >

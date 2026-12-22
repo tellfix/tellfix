@@ -129,10 +129,11 @@ function RequestDetails({ row }: { row: RequestRow }) {
     <Tabs
       value={tab}
       onValueChange={(next) => setTab(next as InspectTab)}
-      className="mt-1 space-y-3 rounded-lg bg-background p-3"
+      className="mt-1 rounded-lg bg-background p-3"
     >
-      <div className="flex items-center justify-between gap-2">
-        <TabsList aria-label="Request details" className="gap-4">
+      {/* mb-3, not space-y-3: the hidden panels would give the shown one a bottom margin */}
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <TabsList aria-label="Request details" className="flex-nowrap gap-4">
           {(["headers", "request", "response"] as const).map((key) => {
             const label = key === "headers" ? "Headers" : key === "request" ? "Request" : "Response";
             return (
@@ -495,7 +496,7 @@ export function IssueTrail({ metadata, reportedAt, replayStart, replayTime, onSe
       />
 
       <Tabs value={filter} onValueChange={(next) => setFilter(next as FilterTab)} className="space-y-3">
-        <TabsList aria-label="Trail filters" className="gap-5">
+        <TabsList aria-label="Trail filters" className="flex-nowrap gap-5">
           {filterTabs.map((tab) => (
             <TabsTrigger
               key={tab.key}
@@ -507,11 +508,8 @@ export function IssueTrail({ metadata, reportedAt, replayStart, replayTime, onSe
           ))}
         </TabsList>
 
-        {filterTabs.map((tab) => (
-          <TabsContent key={tab.key} value={tab.key}>
-            {tab.key === filter && trailList}
-          </TabsContent>
-        ))}
+        {/* One panel for every filter, so the list keeps its scroll and its open request. */}
+        <TabsContent value={filter}>{trailList}</TabsContent>
       </Tabs>
     </section>
   );
