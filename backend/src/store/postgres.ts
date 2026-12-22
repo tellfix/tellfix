@@ -79,8 +79,11 @@ import type {
   IssueFilter,
   IssueSummaryRecord,
   MembershipChange,
+  ResolvedShareOwner,
   ShopifyCustomerRef,
   SimilarityCandidate,
+  SubscriptionRecord,
+  TrialRecord,
 } from "./types.ts";
 
 // What a search reads of an issue, as `issueMatches` reads it
@@ -1193,11 +1196,14 @@ export function createPostgresStore(db: DB): FullStore {
           }
         });
       },
-      async listComments(issueId) {
+      async listComments(issueId, opts) {
+        const where = opts?.visibility
+          ? and(eq(issueComments.issueId, issueId), eq(issueComments.visibility, opts.visibility))
+          : eq(issueComments.issueId, issueId);
         const rows = await db
           .select()
           .from(issueComments)
-          .where(eq(issueComments.issueId, issueId))
+          .where(where)
           .orderBy(asc(issueComments.createdAt), asc(issueComments.id));
         if (rows.length === 0) return [];
         const mentions = await db
@@ -1226,8 +1232,18 @@ export function createPostgresStore(db: DB): FullStore {
           .where(eq(commentMentions.commentId, id));
         return { ...row, mentionedUserIds: mentions.map((m) => m.mentionedUserId) };
       },
-      async createComment({ issueId, authorId, parentCommentId, body, mentionedUserIds }) {
+      async createComment({
+        issueId,
+        authorId,
+        guestName = null,
+        guestEmail = null,
+        parentCommentId,
+        visibility = "internal",
+        body,
+        mentionedUserIds,
+      }) {
         return db.transaction(async (tx) => {
+          let effectiveVisibility = visibility;
           if (parentCommentId !== null) {
             const [parent] = await tx
               .select()
@@ -1240,11 +1256,22 @@ export function createPostgresStore(db: DB): FullStore {
             if (parent.parentCommentId !== null) {
               throw new Error("Replies cannot be nested more than one level");
             }
+            effectiveVisibility = parent.visibility;
           }
           const now = new Date();
           const [row] = await tx
             .insert(issueComments)
-            .values({ issueId, authorId, parentCommentId, body, createdAt: now, updatedAt: now })
+            .values({
+              issueId,
+              authorId,
+              guestName,
+              guestEmail,
+              parentCommentId,
+              visibility: effectiveVisibility,
+              body,
+              createdAt: now,
+              updatedAt: now,
+            })
             .returning();
           if (!row) throw new Error("comment insert returned no row");
           const uniqueMentions = [...new Set(mentionedUserIds)];
@@ -2244,7 +2271,7 @@ export function createPostgresStore(db: DB): FullStore {
             .where(and(eq(issueShares.issueId, input.issueId), isNull(issueShares.revokedAt)));
           const [row] = await tx
             .insert(issueShares)
-            .values({ ...input, createdAt: now })
+            .values({ ...input, allowGuestComments: input.allowGuestComments ?? false, createdAt: now })
             .returning();
           if (!row) throw new Error("issue share insert returned no row");
           return row;
@@ -2263,9 +2290,107 @@ export function createPostgresStore(db: DB): FullStore {
         const [row] = await db.select().from(issueShares).where(eq(issueShares.tokenHash, tokenHash)).limit(1);
         return row ?? null;
       },
+      async resolveByTokenHash(tokenHash) {
+        type JsonSubscription = Omit<
+          SubscriptionRecord,
+          "currentPeriodEnd" | "lastEventAt" | "createdAt" | "updatedAt"
+        > & {
+          currentPeriodEnd: string | null;
+          lastEventAt: string | null;
+          createdAt: string;
+          updatedAt: string;
+        };
+        type JsonTrial = Omit<TrialRecord, "startedAt" | "endsAt"> & {
+          startedAt: string;
+          endsAt: string;
+        };
+        type JsonOwner = {
+          userId: string;
+          email: string;
+          subscription: JsonSubscription | null;
+          trial: JsonTrial | null;
+        };
+
+        const [row] = await db
+          .select({
+            share: issueShares,
+            issue: issues,
+            project: projects,
+            owners: sql<JsonOwner[]>`coalesce((
+              select json_agg(json_build_object(
+                'userId', ${teamMembers.userId},
+                'email', ${users.email},
+                'subscription', case when ${subscriptions.id} is null then null else json_build_object(
+                  'id', ${subscriptions.id},
+                  'userId', ${subscriptions.userId},
+                  'dodoSubscriptionId', ${subscriptions.dodoSubscriptionId},
+                  'dodoCustomerId', ${subscriptions.dodoCustomerId},
+                  'dodoProductId', ${subscriptions.dodoProductId},
+                  'plan', ${subscriptions.plan},
+                  'period', ${subscriptions.period},
+                  'status', ${subscriptions.status},
+                  'currentPeriodEnd', ${subscriptions.currentPeriodEnd},
+                  'lastEventAt', ${subscriptions.lastEventAt},
+                  'createdAt', ${subscriptions.createdAt},
+                  'updatedAt', ${subscriptions.updatedAt}
+                ) end,
+                'trial', case when ${trials.id} is null then null else json_build_object(
+                  'id', ${trials.id},
+                  'email', ${trials.email},
+                  'userId', ${trials.userId},
+                  'startedAt', ${trials.startedAt},
+                  'endsAt', ${trials.endsAt},
+                  'transcriptionsUsed', ${trials.transcriptionsUsed}
+                ) end
+              ))
+              from ${teamMembers}
+              inner join ${users} on ${users.id} = ${teamMembers.userId}
+              left join ${subscriptions} on ${subscriptions.userId} = ${teamMembers.userId}
+              left join ${trials} on ${trials.email} = lower(${users.email})
+              where ${teamMembers.teamId} = ${projects.teamId}
+                and ${teamMembers.role} = 'owner'
+            ), '[]'::json)`,
+          })
+          .from(issueShares)
+          .innerJoin(issues, eq(issues.id, issueShares.issueId))
+          .innerJoin(projects, eq(projects.id, issues.projectId))
+          .where(eq(issueShares.tokenHash, tokenHash))
+          .limit(1);
+
+        if (!row) return null;
+        const rawOwners = typeof row.owners === "string" ? (JSON.parse(row.owners) as JsonOwner[]) : row.owners;
+        const owners: ResolvedShareOwner[] = rawOwners.map((owner) => ({
+          userId: owner.userId,
+          email: owner.email,
+          subscription: owner.subscription
+            ? {
+                ...owner.subscription,
+                currentPeriodEnd:
+                  owner.subscription.currentPeriodEnd === null ? null : new Date(owner.subscription.currentPeriodEnd),
+                lastEventAt: owner.subscription.lastEventAt === null ? null : new Date(owner.subscription.lastEventAt),
+                createdAt: new Date(owner.subscription.createdAt),
+                updatedAt: new Date(owner.subscription.updatedAt),
+              }
+            : null,
+          trial: owner.trial
+            ? {
+                ...owner.trial,
+                startedAt: new Date(owner.trial.startedAt),
+                endsAt: new Date(owner.trial.endsAt),
+              }
+            : null,
+        }));
+        return {
+          share: row.share,
+          issue: row.issue,
+          project: row.project,
+          owners,
+        };
+      },
       async updateForIssue(issueId, patch) {
-        const set: { includeReporter?: boolean; expiresAt?: Date | null } = {};
+        const set: { includeReporter?: boolean; allowGuestComments?: boolean; expiresAt?: Date | null } = {};
         if (patch.includeReporter !== undefined) set.includeReporter = patch.includeReporter;
+        if (patch.allowGuestComments !== undefined) set.allowGuestComments = patch.allowGuestComments;
         if (patch.expiresAt !== undefined) set.expiresAt = patch.expiresAt;
         if (Object.keys(set).length === 0) {
           const [row] = await db

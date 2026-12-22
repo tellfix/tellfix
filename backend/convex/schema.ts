@@ -280,7 +280,10 @@ export default defineSchema({
     // Scopes the unresolved-thread lookup to the project.
     projectId: v.string(),
     authorId: nullable(v.string()),
+    guestName: v.optional(nullable(v.string())),
+    guestEmail: v.optional(nullable(v.string())),
     parentCommentId: nullable(v.string()),
+    visibility: v.optional(v.union(v.literal("internal"), v.literal("public"))),
     body: v.string(),
     resolvedAt: nullable(v.number()),
     resolvedBy: nullable(v.string()),
@@ -472,6 +475,7 @@ export default defineSchema({
     issueId: v.string(),
     tokenHash: v.string(),
     includeReporter: v.boolean(),
+    allowGuestComments: v.optional(v.boolean()),
     createdBy: nullable(v.string()),
     createdAt: v.number(),
     expiresAt: nullable(v.number()),

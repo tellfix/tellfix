@@ -9,6 +9,7 @@ import type {
   BatchInviteResponse,
   BillingPeriod,
   BillingState,
+  CommentVisibility,
   CreatedApiToken,
   CreatedInvite,
   CreatedIssueShare,
@@ -51,8 +52,10 @@ import type {
   ProjectTag,
   PublicPortal,
   PublicVoteResult,
+  PublicReplyAudience,
   ReviewLink,
   ReviewLinks,
+  SharedComment,
   SharedIssue,
   ProjectDestination,
   ClickupList,
@@ -328,6 +331,23 @@ export const api = {
       },
       { redirects: false },
     ),
+  /** Public comments on a shared report when guest comments are enabled. */
+  getSharedComments: (token: string) =>
+    req<SharedComment[]>(
+      `/api/shared/${encodeURIComponent(token)}/comments`,
+      { credentials: "omit" },
+      { redirects: false },
+    ),
+  /** Post a guest comment on a shared report when guest comments are enabled. */
+  createSharedComment: (
+    token: string,
+    body: { guestName: string; guestEmail?: string | null; body: string; parentCommentId?: string | null },
+  ) =>
+    req<SharedComment>(
+      `/api/shared/${encodeURIComponent(token)}/comments`,
+      { method: "POST", credentials: "omit", body: JSON.stringify(body) },
+      { redirects: false },
+    ),
   /** The signed-in Account, and which optional parts this backend has. */
   getMe: (opts?: RequestOpts) => req<Partial<Me>>("/api/me", undefined, opts),
   listProjects: (opts?: RequestOpts) => req<Project[]>("/api/projects", undefined, opts),
@@ -400,9 +420,16 @@ export const api = {
   deleteProjectTag: (projectId: string, tagId: string) =>
     req<{ ok: boolean }>(`/api/projects/${projectId}/tags/${tagId}`, { method: "DELETE" }),
   listIssueComments: (issueId: string) => req<IssueComment[]>(`/api/issues/${issueId}/comments`),
+  /** Who a public comment on this report would reach if it were sent now. */
+  getPublicReplyAudience: (issueId: string) => req<PublicReplyAudience>(`/api/issues/${issueId}/comments/audience`),
   createIssueComment: (
     issueId: string,
-    body: { body: string; parentCommentId?: string | null; mentionedUserIds?: string[] },
+    body: {
+      body: string;
+      parentCommentId?: string | null;
+      mentionedUserIds?: string[];
+      visibility?: CommentVisibility;
+    },
   ) => req<IssueComment>(`/api/issues/${issueId}/comments`, { method: "POST", body: JSON.stringify(body) }),
   updateIssueComment: (issueId: string, commentId: string, body: { body: string; mentionedUserIds?: string[] }) =>
     req<IssueComment>(`/api/issues/${issueId}/comments/${commentId}`, {
@@ -819,7 +846,10 @@ export const api = {
 
   // Per-report guest share links.
   getIssueShare: (issueId: string) => req<IssueShareState>(`/api/issues/${issueId}/share`),
-  createIssueShare: (issueId: string, input: { includeReporter?: boolean; expiresInDays?: number | null } = {}) =>
+  createIssueShare: (
+    issueId: string,
+    input: { includeReporter?: boolean; allowGuestComments?: boolean; expiresInDays?: number | null } = {},
+  ) =>
     req<{ share: CreatedIssueShare }>(`/api/issues/${issueId}/share`, {
       method: "POST",
       body: JSON.stringify(input),
