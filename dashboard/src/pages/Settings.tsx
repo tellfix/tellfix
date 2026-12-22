@@ -10,6 +10,7 @@ import { DomainsEditor } from "../components/DomainsEditor";
 import { InstallSnippet } from "../components/InstallSnippet";
 import { WidgetBrandingEditor } from "../components/WidgetBrandingEditor";
 import { NotificationsEditor } from "../components/NotificationsEditor";
+import { PortalSettingsEditor } from "../components/PortalSettingsEditor";
 import { ProjectTagsSettings } from "../components/ProjectTagsSettings";
 import { ReviewLinks } from "../components/ReviewLinks";
 import { SentryOrgEditor } from "../components/SentryOrgEditor";
@@ -395,6 +396,24 @@ export function Settings() {
               onChange={setProject}
             />
           </SettingsSection>
+
+          {has("features") && (
+            <SettingsSection
+              label="Public portal"
+              hint={
+                admin
+                  ? "Share a public roadmap and voting board for features you choose to publish. Private reports and customer identities never leave your dashboard."
+                  : "Share a public roadmap and voting board for features you choose to publish. Team admins change settings."
+              }
+            >
+              <PortalSettingsEditor
+                key={`portal:${project.id}:${project.portalSlug ?? ""}`}
+                project={project}
+                admin={admin}
+                onChange={setProject}
+              />
+            </SettingsSection>
+          )}
 
           {admin && (
             <SettingsSection label="Danger zone" hint="This can't be undone.">

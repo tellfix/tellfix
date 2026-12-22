@@ -43,6 +43,7 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
   const [share, setShare] = useState<IssueShare | null>(null);
   const [url, setUrl] = useState<string | null>(() => cachedShareUrl(issueId));
   const [includeReporter, setIncludeReporter] = useState(false);
+  const [allowGuestComments, setAllowGuestComments] = useState(false);
   const [expiry, setExpiry] = useState<string>(DEFAULT_EXPIRY);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -63,6 +64,7 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
         setLoaded(true);
         setUrl(rememberShare(issueId, current));
         setIncludeReporter(current?.includeReporter ?? false);
+        setAllowGuestComments(current?.allowGuestComments ?? false);
         setExpiry(current ? expiryOptionFor(current) : DEFAULT_EXPIRY);
       })
       .catch((err: Error) => {
@@ -119,6 +121,7 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
     try {
       const { share: created } = await api.createIssueShare(issueId, {
         includeReporter,
+        allowGuestComments,
         expiresInDays: expiryToDays(expiry),
       });
       setShare(created);
@@ -145,6 +148,25 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
       setIncludeReporter(updated.includeReporter);
     } catch (err) {
       setIncludeReporter(!next);
+      if (!isAuthRedirect(err)) setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleToggleGuestComments() {
+    const next = !allowGuestComments;
+    setAllowGuestComments(next);
+    if (!share) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const { share: updated } = await api.updateIssueShare(issueId, { allowGuestComments: next });
+      setShare(updated);
+      setUrl(rememberShare(issueId, updated));
+      setAllowGuestComments(updated.allowGuestComments);
+    } catch (err) {
+      setAllowGuestComments(!next);
       if (!isAuthRedirect(err)) setError((err as Error).message);
     } finally {
       setBusy(false);
@@ -178,6 +200,7 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
       setUrl(null);
       rememberShare(issueId, null);
       setIncludeReporter(false);
+      setAllowGuestComments(false);
       setExpiry(DEFAULT_EXPIRY);
     } catch (err) {
       if (!isAuthRedirect(err)) setError((err as Error).message);
@@ -296,6 +319,31 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
                 <span
                   aria-hidden
                   className={`size-3.5 rounded ${includeReporter ? "bg-background" : "bg-interactive-hover"}`}
+                />
+              </button>
+            </div>
+
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-xs text-emphasis">Allow guest comments</p>
+                <p className="text-xs text-muted">
+                  Let anyone with this link read public replies and post comments. Off by default.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-label="Allow guest comments"
+                aria-checked={allowGuestComments}
+                disabled={busy || !loaded}
+                onClick={() => void handleToggleGuestComments()}
+                className={`flex h-5 w-9 shrink-0 items-center rounded-md border border-default p-0.5 disabled:opacity-50 ${
+                  allowGuestComments ? "justify-end bg-brand" : "justify-start bg-background"
+                }`}
+              >
+                <span
+                  aria-hidden
+                  className={`size-3.5 rounded ${allowGuestComments ? "bg-background" : "bg-interactive-hover"}`}
                 />
               </button>
             </div>
