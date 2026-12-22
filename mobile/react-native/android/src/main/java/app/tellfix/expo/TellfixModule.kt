@@ -44,6 +44,9 @@ internal fun Report.edited(edits: JSONObject): Report {
     return copy(
         text = edits.getString("text"),
         fields = edits.fields(),
+        events = events.takeIf { edits.optBoolean("keepEvents", true) },
+        crash = crash.takeIf { edits.optBoolean("keepCrash", true) },
+        video = video.takeIf { edits.optBoolean("keepVideo", true) },
         audio = audio.takeIf { edits.getBoolean("keepAudio") },
         metadata = metadata.copy(
             title = edits.getString("title"), url = edits.getString("url"),
@@ -87,6 +90,10 @@ class TellfixModule : Module() {
                     trigger = Trigger.valueOf(args.optString("trigger", "shake").uppercase()),
                     optIn = args.optBoolean("optIn"),
                     voiceNotes = args.optBoolean("voiceNotes", true),
+                    trail = args.optBoolean("trail"),
+                    crashContext = args.optBoolean("crashContext"),
+                    crashPrompt = args.optBoolean("crashPrompt"),
+                    replay = args.optInt("replaySeconds").let { if (it > 0) Replay.Rolling(it) else Replay.Off },
                     endpoint = endpoint ?: TellfixOptions().endpoint,
                     sdk = Sdk("tellfix-react-native", "0.1.0"),
                 )
@@ -128,7 +135,8 @@ class TellfixModule : Module() {
         val reply = CompletableDeferred<String?>()
         waiting[id] = reply
         try {
-            sendEvent("beforeSend", mapOf("id" to id, "json" to report.encode(""), "hasAudio" to (report.audio != null)))
+            sendEvent("beforeSend", mapOf("id" to id, "json" to report.encode(""), "hasAudio" to (report.audio != null),
+                "hasEvents" to (report.events != null), "hasCrash" to (report.crash != null), "hasVideo" to (report.video != null)))
             // A null reply vetoes delivery. A missing reply times out independently of JS.
             val edits = withTimeoutOrNull(3000) { reply.await() ?: return@withTimeoutOrNull "" } ?: return report
             if (edits.isEmpty()) return null
