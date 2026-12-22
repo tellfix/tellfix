@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Tellfix widget - tall page (dev harness)</title>
+    <!--
+      A page many screens tall, with what makes one hard to stitch: smooth
+      scrolling, a header that turns fixed once scrolled, a sticky heading
+      further down, and a card number to blur near the end. Each row's blue is
+      its number, so a test can read which row a pixel came from. The browser
+      test e2e/tests/full-page.spec.ts opens this page, and reads the reports
+      it sends off `window.sent`.
+    -->
+    <style>
+      html { scroll-behavior: smooth; }
+      body { margin: 0; font: 14px sans-serif; }
+      header { height: 100px; width: 100%; top: 0; left: 0; background: rgb(0, 0, 255); transition: all 0.3s; z-index: 1; }
+      header.pinned { position: fixed; }
+      .row { height: 100px; }
+      .sticky { position: sticky; top: 100px; height: 100px; background: rgb(0, 0, 200); }
+      #card { height: 100px; background: #fff; color: #000; font: 700 40px/100px monospace; text-align: right; padding-right: 60px; }
+    </style>
+  </head>
+  <body>
+    <header>Header</header>
+    <main></main>
+    <script>
+      const row = (i) => `<div class="row" id="row-${i}" style="background: rgb(${(i * 37) % 256}, 90, ${i})"></div>`;
+      const rows = (from, to) => Array.from({ length: to - from }, (_, i) => row(from + i)).join("");
+      document.querySelector("main").innerHTML =
+        `${rows(0, 15)}<section><div class="sticky">Plans</div>${rows(15, 30)}</section>` +
+        `<div id="card"><span>4111 1111 1111 1111</span></div>${rows(30, 35)}`;
+      addEventListener("scroll", () => document.querySelector("header").classList.toggle("pinned", scrollY > 50));
+    </script>
+    <script type="module">
+      import { mount } from "/src/mount.tsx";
+      window.sent = [];
+      mount({
+        transport: {
+          async send(report) {
+            window.sent.push(report);
+            return { id: "1" };
+          },
+        },
+      });
+    </script>
+  </body>
+</html>

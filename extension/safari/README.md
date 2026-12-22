@@ -31,7 +31,7 @@ directory under the build output and prints the path. It contains
 
 The builds use generic destinations and disable signing. They require no
 simulator, device or Apple account. The Safari workflow runs the same
-checks on relevant pull requests. Our test baseline is macOS 14 and
+checks on relevant pull requests with the `ci` label. Our test baseline is macOS 14 and
 iOS/iPadOS 17 with Safari 17 or later. This keeps session storage in memory
 across worker restarts and supports injection in the page’s main world.
 
@@ -55,7 +55,7 @@ only test data. Repeat on TestFlight before release.
    Extensions on version 17). Enable Tellfix.
 2. Open an HTTPS page without Tellfix. Choose Tellfix from the Mac toolbar
    or the mobile page menu. Check denial and recovery for website access,
-   including the Tellfix API host. No access to all sites should be needed.
+   including the Tellfix API host. No access to all sites should be asked for.
 3. On a fresh install, start sign-in. Safari should ask for access to the
    Tellfix host first. Refuse it, check the message, then allow it. Check the new tab opens the dashboard at `/cli?code=…`,
    verify the code and **Tellfix for Safari**, then approve. Return to the
@@ -78,7 +78,14 @@ only test data. Repeat on TestFlight before release.
    The widget uses DOM events via rrweb. Check microphone approval and
    refusal separately, audio playback when allowed, and reporting without
    audio when denied. Cancel a recording and check nothing was submitted.
-8. Sign out and verify the previous widget can no longer send. Sign in
+8. On an HTTPS site, switch on **Auto-capture logs on this site**. Safari
+   should ask for that site alone. Refuse it and check the message, then
+   allow it. Cause an error on the page, then report: the error should be in
+   the report. Switch it off, reload, cause another and report: it should
+   not be. The switch should be missing on an address with a port.
+9. On Mac and on an iPad with a keyboard, try Alt+Shift+B, S and R. Signed
+   out, each should put a `!` on the toolbar button until the popup opens.
+10. Sign out and verify the previous widget can no longer send. Sign in
    again, revoke the token from the dashboard and verify recovery.
 
 ## Release checklist for the Apple account owner
