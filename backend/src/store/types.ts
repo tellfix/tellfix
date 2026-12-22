@@ -1260,6 +1260,22 @@ export interface IssueShareRecord {
 
 type NewIssueShare = Pick<IssueShareRecord, "issueId" | "tokenHash" | "includeReporter" | "createdBy" | "expiresAt">;
 
+/** One Team Owner's billing state as read alongside a guest share lookup. */
+export interface ResolvedShareOwner {
+  userId: string;
+  email: string;
+  subscription: SubscriptionRecord | null;
+  trial: TrialRecord | null;
+}
+
+/** Everything needed to serve or deny a guest share request in one round-trip. */
+export interface ResolvedIssueShare {
+  share: IssueShareRecord;
+  issue: IssueRecord;
+  project: ProjectRecord;
+  owners: ResolvedShareOwner[];
+}
+
 /** Per-report guest share links. Whether a link still works is decided beside
  *  the stores (`lib/shares.ts`): a store only keeps the rows. Deleting an
  *  issue deletes its share links. */
@@ -1271,6 +1287,11 @@ interface ShareStore {
   getForIssue(issueId: string): Promise<IssueShareRecord | null>;
   /** The share with this token hash, revoked or expired or not. */
   findByTokenHash(tokenHash: string): Promise<IssueShareRecord | null>;
+  /** Resolves a share by token hash together with its issue, project, and Team
+   *  Owners' billing rows in one round-trip. Null when no share, issue, or
+   *  project exists. Optional so custom stores can omit it and fall back to
+   *  separate reads. */
+  resolveByTokenHash?(tokenHash: string): Promise<ResolvedIssueShare | null>;
   /** Updates `includeReporter` and/or `expiresAt` on the active (unrevoked)
    *  share for `issueId`. Null when there is no active share. */
   updateForIssue(

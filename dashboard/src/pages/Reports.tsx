@@ -1841,21 +1841,22 @@ export function Reports() {
             </div>
           )}
           {hasReports && (
-            <div className="ml-auto flex flex-wrap items-center gap-1">
+            // Reset and Projects sit in the group too, so the row wraps as one.
+            <FilterToggleGroup aria-label="Filter reports" value={filter} onValueChange={setFilter} className="ml-auto">
               {/* presence keyed to everything fetched (stable while ticking
                   projects and switching tabs); the count is what this tab holds */}
               {visibleFilters.map((f) => (
-                <button
+                <FilterToggleItem
                   key={f.key}
-                  type="button"
-                  onClick={() => setFilter(f.key)}
-                  className={cn(
-                    "rounded-md px-3 py-1 text-xs",
-                    filter === f.key ? "bg-interactive-hover text-emphasis" : "text-muted hover:text-emphasis",
-                  )}
+                  value={f.key}
+                  // The pressed one reports no change, but All also stands in for
+                  // a filter this list has nothing for: clicking it drops that.
+                  onClick={() => {
+                    if (f.key === filter) setFilter(f.key);
+                  }}
                 >
                   {f.label} <span className="tabular-nums">{filterCounts[f.key]}</span>
-                </button>
+                </FilterToggleItem>
               ))}
               {hasActiveFilters && (
                 <button
@@ -1891,7 +1892,7 @@ export function Reports() {
                   </DropdownMenuContent>
                 </DropdownMenu>
               )}
-            </div>
+            </FilterToggleGroup>
           )}
         </div>
 

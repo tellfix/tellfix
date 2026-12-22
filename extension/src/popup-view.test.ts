@@ -13,6 +13,7 @@ const signedOut: Status = {
   page: { ok: true, origin: "https://a.test" },
   hasPageWidget: false,
   destination: null,
+  autoCapture: false,
   dashboardUrl: "https://app.tellfix.test",
 };
 
@@ -35,6 +36,7 @@ function draw(status: Status, state: string | null | PopupViewState = null) {
     chooseProject: vi.fn(),
     open: vi.fn(),
     chooseDestination: vi.fn(),
+    toggleAutoCapture: vi.fn(),
     openDashboard: vi.fn(),
   };
   drawPopup(root, status, actions, state);
@@ -387,5 +389,38 @@ describe("the popup", () => {
     drawPopup(root, signedOut, actions, { notice: null });
     expect(email?.title).toBe("");
     expect(statusNote?.title).toBe("");
+  });
+
+  it("renders direct Screenshot and Record buttons alongside the secondary chooser button", () => {
+    const { actions, buttonNamed } = draw({ ...signedIn, projectId: "p1" });
+    const screenshotBtn = buttonNamed("Screenshot")!;
+    const recordBtn = buttonNamed("Record")!;
+    const chooserBtn = buttonNamed("Report a bug on this page")!;
+    expect(screenshotBtn.className).toBe("primary");
+    expect(recordBtn.className).toBe("primary");
+    expect(chooserBtn.className).toBe("secondary");
+
+    screenshotBtn.click();
+    expect(actions.open).toHaveBeenCalledWith("extension", "screenshot");
+    recordBtn.click();
+    expect(actions.open).toHaveBeenCalledWith("extension", "record");
+    chooserBtn.click();
+    expect(actions.open).toHaveBeenCalledWith("extension");
+  });
+
+  it("offers the site's logs from before the click as a checkbox, where they can be kept", () => {
+    const checkbox = (root: HTMLElement) => root.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    const off = draw({ ...signedIn, projectId: "p1", autoCapture: false });
+    expect(checkbox(off.root)!.checked).toBe(false);
+    expect(checkbox(off.root)!.labels![0]!.textContent).toContain("before you click, on a.test");
+    checkbox(off.root)!.checked = true;
+    checkbox(off.root)!.dispatchEvent(new Event("change"));
+    expect(off.actions.toggleAutoCapture).toHaveBeenCalledWith(true);
+    // stays as clicked while the browser asks the person for access
+    drawPopup(off.root, { ...signedIn, projectId: "p1" }, off.actions, { pending: "toggle-auto-capture" });
+    expect(checkbox(off.root)!.checked).toBe(true);
+
+    expect(checkbox(draw({ ...signedIn, projectId: "p1", autoCapture: true }).root)!.checked).toBe(true);
+    expect(checkbox(draw({ ...signedIn, projectId: "p1", autoCapture: null }).root)).toBeNull();
   });
 });
