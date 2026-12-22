@@ -108,6 +108,8 @@ export function linearApp(options: LinearAppOptions): LinearApp {
         actor: "app",
         // Always asks, so a second workspace can be picked.
         prompt: "consent",
+        // Existing installs reconnecting must receive newly added scopes (such as comments:create).
+        update_scopes_on_existing_token: "true",
       }).toString();
       return url.toString();
     },

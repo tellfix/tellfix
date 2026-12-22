@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Issue, IssueComment } from "@tellfix/shared";
 
+import { api } from "../lib/api";
 import { IssueDiscussionPanel } from "./IssueDiscussionPanel";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -41,6 +42,7 @@ describe("IssueDiscussionPanel", () => {
         id: "c-local",
         issueId: "iss-1",
         author: { id: "u1", name: "Jane Doe", email: "jane@example.com" },
+        visibility: "public",
         body: "Looking into this now.",
         mentionedUserIds: [],
         createdAt: "2026-01-01T01:00:00.000Z",
@@ -49,6 +51,7 @@ describe("IssueDiscussionPanel", () => {
       {
         id: "c-gh",
         issueId: "iss-1",
+        visibility: "internal",
         body: "Reproduced in Safari 18.",
         mentionedUserIds: [],
         externalProvider: "github",
@@ -61,6 +64,7 @@ describe("IssueDiscussionPanel", () => {
       {
         id: "c-jira",
         issueId: "iss-1",
+        visibility: "internal",
         body: "Fix merged to main.",
         mentionedUserIds: [],
         externalProvider: "jira",
@@ -99,19 +103,25 @@ describe("IssueDiscussionPanel", () => {
     expect(host.querySelector('[title="Synced from GitHub"]')).not.toBeNull();
     expect(host.querySelector('[title="Synced from Jira"]')).not.toBeNull();
 
-    // Switch to Activity tab and confirm external attribution is shown there too
+    // Switch to Activity tab and confirm external attribution and Public reply label are shown there too
     const activityTab = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Activity"));
     expect(activityTab).toBeDefined();
     act(() => {
       activityTab?.click();
     });
+    expect(host.textContent).toContain("Public reply · Jane Doe");
+    expect(host.textContent).not.toContain("Internal only · Jane Doe");
     expect(host.textContent).toContain("octocat");
     expect(host.textContent).toContain("GitHub");
     expect(host.textContent).toContain("Priya");
     expect(host.textContent).toContain("Jira");
   });
 
-  it("defaults new comments to internal-only and shows an opt-in tracker sync checkbox when linked", () => {
+  it("defaults new comments to internal-only and notes linked trackers when composing a public reply", async () => {
+    vi.spyOn(api, "getPublicReplyAudience").mockResolvedValue({
+      reporterEmail: "user@example.com",
+      onShareLink: false,
+    });
     const host = document.body.appendChild(document.createElement("div"));
     const root = createRoot(host);
     roots.push(root);
@@ -131,17 +141,20 @@ describe("IssueDiscussionPanel", () => {
       ),
     );
 
-    const checkbox = host.querySelector<HTMLInputElement>('input[type="checkbox"]');
-    expect(checkbox).not.toBeNull();
-    expect(checkbox?.checked).toBe(false);
+    expect(host.querySelector('input[type="checkbox"]')).toBeNull();
     expect(host.textContent).toContain("Internal only · Cmd/Ctrl + Enter to post");
-    expect(host.textContent).toContain("Also post to GitHub (edits & deletions stay in Tellfix)");
+    expect(host.textContent).not.toContain("Also posts to GitHub");
 
-    act(() => {
-      checkbox?.click();
+    const publicRadio = [...host.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find((b) =>
+      b.textContent?.includes("Public reply"),
+    );
+    expect(publicRadio).toBeDefined();
+    await act(async () => {
+      publicRadio?.click();
+      await Promise.resolve();
+      await Promise.resolve();
     });
-    expect(checkbox?.checked).toBe(true);
-    expect(host.textContent).toContain("Posts to GitHub · Cmd/Ctrl + Enter to post");
-    expect(host.textContent).not.toContain("Internal only · Cmd/Ctrl + Enter to post");
+    expect(host.textContent).toContain("Emails user@example.com.");
+    expect(host.textContent).toContain("Also posts to GitHub (edits & deletions stay in Tellfix).");
   });
 });

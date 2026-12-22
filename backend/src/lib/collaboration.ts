@@ -9,7 +9,9 @@ import type {
 } from "@tellfix/shared";
 
 import type { Deps } from "../deps.ts";
+import { guestCommentEmail } from "../email/templates/guest-comment.ts";
 import { commentMentionEmail } from "../email/templates/mention.ts";
+import { reporterReplyEmail } from "../email/templates/reporter-reply.ts";
 import type {
   DeliveryRecord,
   IssueCommentRecord,
@@ -19,6 +21,9 @@ import type {
   ProjectTagRecord,
   TeamMemberProfile,
 } from "../store/types.ts";
+import { isValidEmail, normalizeEmail } from "./email-validation.ts";
+import { unsubscribeUrl } from "./lifecycle-emails.ts";
+import { checkRateLimit, type RateRule } from "./rate-limit.ts";
 import { reportLinks, toDuplicateTarget, toIssues, toIssueSummaries } from "./serialize.ts";
 
 /** Normalizes a tag name into a URL-safe project-unique slug. */
@@ -49,7 +54,10 @@ export function toIssueComment(row: IssueCommentRecord, users: ReadonlyMap<strin
     issueId: row.issueId,
     ...(row.authorId && { authorId: row.authorId }),
     ...(author && { author }),
+    ...(row.guestName && { guestName: row.guestName }),
+    ...(row.guestEmail && { guestEmail: row.guestEmail }),
     ...(row.parentCommentId && { parentCommentId: row.parentCommentId }),
+    visibility: row.visibility,
     body: row.body,
     mentionedUserIds: row.mentionedUserIds,
     ...(row.resolvedAt && { resolvedAt: row.resolvedAt.toISOString() }),
@@ -103,6 +111,33 @@ export function resolveMentionedUserIds(
 
 function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** A public comment's text as outsiders may read it. The @ list puts a
+ *  teammate's email, or the part before its @, in the draft; each becomes
+ *  their display name. Done before the comment is stored, so the share page,
+ *  the reporter's email and the dashboard all show the same words, and still do
+ *  once that teammate has left the Team. */
+export function withoutMemberEmails(
+  body: string,
+  members: readonly Pick<TeamMemberProfile, "email" | "name">[],
+): string {
+  const names = new Map<string, string>();
+  for (const { email, name } of members) {
+    const lower = email.toLowerCase();
+    const shown = name?.trim();
+    const label = shown && !shown.includes("@") ? shown : "teammate";
+    names.set(lower, label);
+    const local = lower.split("@")[0];
+    // two teammates sharing it: naming either could name the wrong one
+    if (local) names.set(local, names.has(local) && names.get(local) !== label ? "teammate" : label);
+  }
+  if (names.size === 0) return body;
+  // Longest first, in one pass: `@sam@acme.test` before `@sam`, and a name put
+  // in is never itself taken for a handle.
+  const handles = [...names.keys()].sort((a, b) => b.length - a.length).map(escapeRegex);
+  const pattern = new RegExp(`(?<![\\w.+-])@(${handles.join("|")})(?![.+]?[a-z0-9_-])`, "gi");
+  return body.replace(pattern, (whole, handle: string) => `@${names.get(handle.toLowerCase()) ?? whole.slice(1)}`);
 }
 
 /** How many issue ids one deliveries read takes: well under Postgres's bind
@@ -311,4 +346,147 @@ export async function sendMentionEmails(
       }),
     ),
   );
+}
+
+/** The address a public reply on this report is emailed to, or null when none
+ *  is: the reporter left no valid email, or unsubscribed from the project. The
+ *  composer asks this too, so what it promises is what is sent. */
+export async function reporterReplyAddress(
+  deps: Deps,
+  issue: Pick<IssueRecord, "metadata">,
+  projectId: string,
+): Promise<string | null> {
+  const raw = issue.metadata.identity?.email?.trim();
+  if (!raw || !isValidEmail(raw)) return null;
+  const email = normalizeEmail(raw);
+  return (await deps.store.projects.isEmailUnsubscribed(projectId, email)) ? null : email;
+}
+
+/** Emails the report's reporter a teammate's public reply, when
+ *  `reporterReplyAddress` gives an address. Never throws. */
+export async function sendReporterReplyEmail(
+  deps: Deps,
+  input: {
+    issue: IssueRecord;
+    project: ProjectRecord;
+    commentBody: string;
+    authorName: string;
+  },
+): Promise<void> {
+  try {
+    const email = await reporterReplyAddress(deps, input.issue, input.project.id);
+    if (!email) return;
+    const issueTitle =
+      input.issue.text?.trim().slice(0, 80) || input.issue.metadata.title || input.issue.metadata.url || "Report";
+    const rendered = reporterReplyEmail({
+      projectName: input.project.name,
+      authorName: input.authorName,
+      issueId: input.issue.id,
+      issueTitle,
+      kind: input.issue.kind,
+      commentBody: input.commentBody,
+      unsubscribeUrl: unsubscribeUrl(deps.options, input.project.id, email),
+    });
+    const replyTo = input.project.replyToEmail?.trim() || deps.options.replyTo?.trim() || undefined;
+    await deps.emailer.send({
+      to: email,
+      ...rendered,
+      ...(replyTo && { replyTo }),
+    });
+  } catch (err) {
+    console.error(`[email] reporter reply email failed for issue ${input.issue.id}:`, err);
+  }
+}
+
+/** Caps on guest comment alerts. Anyone holding a share link can post, and one
+ *  comment can email every alert address of the project: these keep a link from
+ *  filling the Team's inboxes. The comments past a cap are still on the report.
+ *  Counted in `deps.hitCounter`, as `RECEIPT_EMAIL_LIMITS` are. */
+export const GUEST_COMMENT_EMAIL_LIMITS: { perReport: RateRule; perProject: RateRule } = {
+  /** Comments on one report that send an alert. */
+  perReport: { max: 3, windowMs: 60 * 60_000 },
+  /** Emails from one project, each recipient counted. */
+  perProject: { max: 100, windowMs: 60 * 60_000 },
+};
+
+/** Notifies the issue's assignee (or project alert emails when unassigned) when
+ *  an external guest posts a comment on a shared report, within
+ *  `GUEST_COMMENT_EMAIL_LIMITS`. Never throws. */
+export async function sendGuestCommentNotification(
+  deps: Deps,
+  input: {
+    issue: IssueRecord;
+    project: ProjectRecord;
+    guestName: string;
+    guestEmail: string | null;
+    commentBody: string;
+  },
+): Promise<void> {
+  try {
+    const recipients: string[] = [];
+    if (input.issue.assigneeId) {
+      let assigneeEmail: string | undefined;
+      if (deps.store.teams) {
+        const members = await deps.store.teams.members(input.project.teamId);
+        assigneeEmail = members.find((m) => m.userId === input.issue.assigneeId)?.email;
+      }
+      if (!assigneeEmail && deps.store.auth) {
+        const user = await deps.store.auth.adapter().getUser?.(input.issue.assigneeId);
+        assigneeEmail = user?.email;
+      }
+      if (assigneeEmail && isValidEmail(assigneeEmail)) {
+        recipients.push(normalizeEmail(assigneeEmail));
+      }
+    }
+    if (recipients.length === 0) {
+      for (const email of input.project.teamAlertEmails) {
+        if (isValidEmail(email)) recipients.push(normalizeEmail(email));
+      }
+    }
+    const uniqueRecipients = [...new Set(recipients)];
+    if (uniqueRecipients.length === 0) return;
+
+    const now = new Date();
+    const report = await checkRateLimit(
+      deps.hitCounter,
+      `email:guest-comment:report:${input.issue.id}`,
+      GUEST_COMMENT_EMAIL_LIMITS.perReport,
+      now,
+    );
+    if (report.limited) return;
+
+    const issueTitle =
+      input.issue.text?.trim().slice(0, 80) || input.issue.metadata.title || input.issue.metadata.url || "Report";
+    const url = `${deps.options.dashboardOrigin.replace(/\/$/, "")}/projects/${input.project.id}/issues/${input.issue.id}`;
+    const rendered = guestCommentEmail({
+      guestName: input.guestName,
+      guestEmail: input.guestEmail,
+      projectName: input.project.name,
+      issueTitle,
+      commentBody: input.commentBody,
+      url,
+    });
+    const replyTo =
+      (input.guestEmail && isValidEmail(input.guestEmail) ? normalizeEmail(input.guestEmail) : undefined) ||
+      deps.options.replyTo?.trim() ||
+      undefined;
+    await Promise.allSettled(
+      uniqueRecipients.map(async (to) => {
+        const project = await checkRateLimit(
+          deps.hitCounter,
+          `email:guest-comment:project:${input.project.id}`,
+          GUEST_COMMENT_EMAIL_LIMITS.perProject,
+          now,
+        );
+        if (project.limited) return;
+        await deps.emailer.send({
+          to,
+          ...rendered,
+          ...(replyTo && { replyTo }),
+        });
+      }),
+    );
+  } catch (err) {
+    console.error(`[email] guest comment notification failed for issue ${input.issue.id}:`, err);
+  }
 }

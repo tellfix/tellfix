@@ -292,8 +292,15 @@
     {
       "idx": 41,
       "version": "7",
-      "when": 1797952367747,
-      "tag": "0041_comment_sync",
+      "when": 1797951363813,
+      "tag": "0041_public_comments_and_guest_replies",
+      "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1797955831794,
+      "tag": "0042_comment_sync",
       "breakpoints": true
     }
   ]

@@ -34,6 +34,7 @@ describe("linearApp", () => {
       state: "signed.state",
       actor: "app",
       prompt: "consent",
+      update_scopes_on_existing_token: "true",
     });
     expect(url.toString()).not.toContain("shh");
   });

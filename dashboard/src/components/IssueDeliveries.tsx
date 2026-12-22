@@ -21,13 +21,13 @@ export function IssueDeliveries({
   projectId,
   deliveries,
   onChange,
-  onCommentSyncChange,
+  onDestinationsChange,
 }: {
   issueId: string;
   projectId: string;
   deliveries: Delivery[];
   onChange: (next: Delivery[]) => void;
-  onCommentSyncChange?: (providers: IntegrationProvider[]) => void;
+  onDestinationsChange?: (destinations: ProjectDestination[]) => void;
 }) {
   const [destinations, setDestinations] = useState<ProjectDestination[]>([]);
   // Several webhooks are told apart by their endpoint's label.
@@ -51,7 +51,10 @@ export function IssueDeliveries({
     api
       .listDestinations(projectId)
       .then((list) => {
-        if (!cancelled) setDestinations(list);
+        if (!cancelled) {
+          setDestinations(list);
+          onDestinationsChange?.(list);
+        }
       })
       .catch((e: Error) => {
         if (!cancelled && !isAuthRedirect(e)) setLoadError(`Could not load destinations: ${e.message}`);
@@ -59,20 +62,7 @@ export function IssueDeliveries({
     return () => {
       cancelled = true;
     };
-  }, [projectId]);
-
-  useEffect(() => {
-    if (!onCommentSyncChange) return;
-    const providers: IntegrationProvider[] = [];
-    for (const d of deliveries) {
-      if (d.status !== "sent" || !d.destinationId) continue;
-      const dest = destinations.find((x) => x.id === d.destinationId);
-      if (dest && "syncComments" in dest.config && syncsComments(dest.config) && !providers.includes(d.provider)) {
-        providers.push(d.provider);
-      }
-    }
-    onCommentSyncChange(providers);
-  }, [deliveries, destinations, onCommentSyncChange]);
+  }, [projectId, onDestinationsChange]);
 
   async function send(provider?: IntegrationProvider, destinationId?: string, fromButton = false) {
     setBusy(true);

@@ -233,7 +233,8 @@ function RepoSettings({
               Sync comments both ways
             </Checkbox>
             <p className="mt-0.5 pl-6 text-xs text-muted">
-              New comments sync both ways; edits and deletions stay on the side where they were made.
+              Public replies sync to GitHub and GitHub comments appear here; internal comments, edits, and deletions
+              stay on the side where they were made.
             </p>
           </div>
         </div>

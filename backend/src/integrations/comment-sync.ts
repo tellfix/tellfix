@@ -29,8 +29,16 @@ import { PROVIDER_NAME, reportUnreadableToken } from "./tokens.ts";
 // in `issue_comment_links` so inbound webhooks for Tellfix-originated comments
 // or replayed deliveries never create duplicate rows or echo loops.
 
-const TELLFIX_COMMENT_MARKER_RE = /<!--\s*tellfix:comment:([a-zA-Z0-9_-]+)\s*-->/;
-const VIA_TELLFIX_PREFIX_RE = /^\*{0,2}[^\n]+?\*{0,2}\s+\(via Tellfix\):?\s*\n\n([\s\S]*)$/;
+const ZERO_WIDTH_SPACE = "\u200B";
+const FENCE_OPEN_RE = /^[ \t]{0,3}(`{3,}|~{3,})/;
+const URL_RE = /^https?:\/\/[^\s<>()]+/i;
+const EMAIL_RE =
+  /^[A-Za-z0-9](?:[A-Za-z0-9._%+-]*[A-Za-z0-9])?@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+/;
+const ALNUM_RE = /[A-Za-z0-9]/;
+
+const TELLFIX_COMMENT_MARKER_END_RE = /\s*<!--\s*tellfix:comment:([a-zA-Z0-9_-]+)\s*-->\s*$/;
+const VIA_TELLFIX_HEADER_RE =
+  /^(?:\*{1,2}|_{1,2})?([^\n>][^\n]*?)(?:\*{1,2}|_{1,2})?\s+\(via Tellfix\):?[ \t]*(?:\r?\n)+([\s\S]*)$/;
 
 // In-process tracker of outbound comment pushes so an inbound webhook that
 // arrives while `POST .../comment` is still in flight (or before
@@ -63,20 +71,110 @@ async function awaitInFlightPushes(key: string): Promise<void> {
   await Promise.allSettled(set);
 }
 
+/** Finds the end index (exclusive) of a fenced code block starting at `start`. */
+function scanFencedCodeEnd(body: string, start: number, fence: string): number {
+  const ch = fence[0] ?? "`";
+  const closeRe = new RegExp(`^[ \\t]{0,3}${ch}{${fence.length},}[ \\t]*$`);
+  const firstNl = body.indexOf("\n", start);
+  if (firstNl === -1) return body.length;
+  let lineStart = firstNl + 1;
+  while (lineStart < body.length) {
+    const nl = body.indexOf("\n", lineStart);
+    const lineEnd = nl === -1 ? body.length : nl;
+    const line = body.slice(lineStart, lineEnd).replace(/\r$/, "");
+    if (closeRe.test(line)) {
+      return nl === -1 ? body.length : nl + 1;
+    }
+    if (nl === -1) break;
+    lineStart = nl + 1;
+  }
+  return body.length;
+}
+
+/** Finds the end index (exclusive) of a backtick inline code span, or -1 if unmatched. */
+function scanInlineCodeEnd(body: string, start: number): number {
+  let run = 0;
+  while (start + run < body.length && body[start + run] === "`") run++;
+  let i = start + run;
+  while (i < body.length) {
+    // Inline code spans do not cross blank lines.
+    if (body[i] === "\n" && body[i + 1] === "\n") return -1;
+    if (body[i] === "`") {
+      let closeRun = 0;
+      while (i + closeRun < body.length && body[i + closeRun] === "`") closeRun++;
+      if (closeRun === run) return i + closeRun;
+      i += closeRun;
+      continue;
+    }
+    i++;
+  }
+  return -1;
+}
+
 /**
- * Neutralizes `@handle` (and `@org/team`) mentions in Markdown outside fenced
- * code blocks and inline code spans by wrapping them in backticks, so posting a
- * Tellfix comment to GitHub or Linear never pings unrelated external users.
- * Email addresses (e.g. `alex@acme.com`) are left intact.
+ * Neutralizes `@handle` (and `@org/team`) mentions in Markdown by inserting a
+ * zero-width space after `@`, so posting a Tellfix comment to GitHub or Linear
+ * never pings unrelated external users. Skips fenced code blocks (backticks and
+ * tildes), paired inline code spans, URLs, and email addresses.
  */
 export function neutralizeMarkdownMentions(body: string): string {
-  const segments = body.split(/(```[\s\S]*?```|`[^`\n]+`)/g);
-  return segments
-    .map((segment, index) => {
-      if (index % 2 === 1) return segment;
-      return segment.replace(/(^|[^A-Za-z0-9._%+-])@([A-Za-z0-9](?:[A-Za-z0-9._/-]*[A-Za-z0-9])?)/g, "$1`@$2`");
-    })
-    .join("");
+  let out = "";
+  let i = 0;
+  while (i < body.length) {
+    const atLineStart = i === 0 || body[i - 1] === "\n";
+    if (atLineStart) {
+      const rest = body.slice(i);
+      const fenceMatch = FENCE_OPEN_RE.exec(rest);
+      if (fenceMatch?.[1]) {
+        const end = scanFencedCodeEnd(body, i, fenceMatch[1]);
+        out += body.slice(i, end);
+        i = end;
+        continue;
+      }
+    }
+
+    if (body[i] === "`") {
+      const end = scanInlineCodeEnd(body, i);
+      if (end !== -1) {
+        out += body.slice(i, end);
+        i = end;
+        continue;
+      }
+      // Stray unmatched backtick: treat as plain text so it cannot shield later @mentions.
+      out += "`";
+      i++;
+      continue;
+    }
+
+    if (body[i] === "h" || body[i] === "H") {
+      const urlMatch = URL_RE.exec(body.slice(i));
+      if (urlMatch) {
+        out += urlMatch[0];
+        i += urlMatch[0].length;
+        continue;
+      }
+    }
+
+    const prev = i > 0 ? (body[i - 1] ?? "") : "";
+    if (ALNUM_RE.test(body[i] ?? "") && !ALNUM_RE.test(prev)) {
+      const emailMatch = EMAIL_RE.exec(body.slice(i));
+      if (emailMatch) {
+        out += emailMatch[0];
+        i += emailMatch[0].length;
+        continue;
+      }
+    }
+
+    if (body[i] === "@" && !ALNUM_RE.test(prev) && ALNUM_RE.test(body[i + 1] ?? "")) {
+      out += `@${ZERO_WIDTH_SPACE}`;
+      i++;
+      continue;
+    }
+
+    out += body[i];
+    i++;
+  }
+  return out;
 }
 
 export interface CommentSync {
@@ -257,30 +355,62 @@ export function pushCommentEverywhere(
 }
 
 /**
+ * Normalizes harmless tracker reformatting (Jira ADF single newlines / stripped
+ * marks / wiki links, Linear stripped HTML comments / auto-linked URLs / list
+ * markers / backslash escapes, and our zero-width mention guards) for echo
+ * comparison while keeping the actual text content intact.
+ */
+function normalizeForEchoComparison(text: string): string {
+  return text
+    .replace(/\u200B/g, "")
+    .replace(/\r\n?/g, "\n")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/\[([^\]|]+)\|[^\]]+\]/g, "$1")
+    .replace(/<(https?:\/\/[^>\s]+)>/gi, "$1")
+    .replace(/\\([\\`*_{}[\]()#+\-.!~>])/g, "$1")
+    .replace(/^[ \t]*[*+-][ \t]+/gm, "- ")
+    .replace(/(\*\*|__|~~|`)/g, "")
+    .replace(/(^|[\s(])[*_]([^\s*_](?:[^*_]*[^\s*_])?)[*_](?=[\s).,!?:;]|$)/g, "$1$2")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
  * Recognizes a Tellfix-originated outbound comment echoed back by a tracker
  * webhook before `recordExternalCommentLink` finishes (including across workers).
- * Returns the matched local comment ID, or null for genuine external comments.
+ * Only matches when the entire inbound body is our outbound format, so replies
+ * that quote our comment or include the hidden marker are never dropped.
  */
 async function matchOutboundEcho(deps: Deps, issueId: string, body: string): Promise<string | null> {
   const collab = deps.store.collaboration;
   if (!collab) return null;
-  const marker = TELLFIX_COMMENT_MARKER_RE.exec(body);
-  if (marker?.[1]) {
-    const existing = await collab.getComment(marker[1]);
-    if (existing && existing.issueId === issueId && existing.externalProvider === null) {
+  const prefixed = VIA_TELLFIX_HEADER_RE.exec(body.trim());
+  if (!prefixed?.[2]) return null;
+
+  const rest = prefixed[2];
+  const markerMatch = TELLFIX_COMMENT_MARKER_END_RE.exec(rest);
+  const extractedRaw = (markerMatch ? rest.slice(0, markerMatch.index) : rest).trim();
+  if (!extractedRaw) return null;
+  const extractedNorm = normalizeForEchoComparison(extractedRaw);
+
+  if (markerMatch?.[1]) {
+    const existing = await collab.getComment(markerMatch[1]);
+    if (
+      existing &&
+      existing.issueId === issueId &&
+      existing.externalProvider === null &&
+      existing.visibility === "public" &&
+      normalizeForEchoComparison(existing.body) === extractedNorm
+    ) {
       return existing.id;
     }
   }
-  const prefixed = VIA_TELLFIX_PREFIX_RE.exec(body);
-  if (!prefixed?.[1]) return null;
-  const extracted = prefixed[1].replace(TELLFIX_COMMENT_MARKER_RE, "").trim();
-  if (!extracted) return null;
-  const comments = await collab.listComments(issueId);
+
+  const comments = await collab.listComments(issueId, { visibility: "public" });
   for (let i = comments.length - 1; i >= 0; i--) {
     const c = comments[i];
     if (!c || c.externalProvider !== null) continue;
-    const raw = c.body.trim();
-    if (raw === extracted || neutralizeMarkdownMentions(raw) === extracted) {
+    if (normalizeForEchoComparison(c.body) === extractedNorm) {
       return c.id;
     }
   }

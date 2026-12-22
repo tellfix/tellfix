@@ -710,19 +710,31 @@ describe("bidirectional comment sync", () => {
     expect(await collab.listComments(issue.id)).toHaveLength(0);
   });
 
-  it("neutralizes @mentions in Markdown comments without altering emails or code blocks", () => {
+  it("neutralizes @mentions with a zero-width space without altering emails, URLs, or code blocks", () => {
+    const z = "\u200B";
     expect(neutralizeMarkdownMentions("Hey @alex, cc @org/frontend and (@bob-1)")).toBe(
-      "Hey `@alex`, cc `@org/frontend` and (`@bob-1`)",
+      `Hey @${z}alex, cc @${z}org/frontend and (@${z}bob-1)`,
+    );
+    expect(neutralizeMarkdownMentions("Punctuation: .@name, -@name, and _@name_")).toBe(
+      `Punctuation: .@${z}name, -@${z}name, and _@${z}name_`,
+    );
+    expect(neutralizeMarkdownMentions("Stray ` backtick does not shield @alex")).toBe(
+      `Stray \` backtick does not shield @${z}alex`,
     );
     expect(neutralizeMarkdownMentions("Contact alex@acme.com or dev+1@example.org")).toBe(
       "Contact alex@acme.com or dev+1@example.org",
     );
-    expect(neutralizeMarkdownMentions("Keep `@alex` and ```\n@bob\n``` untouched, ping @carol")).toBe(
-      "Keep `@alex` and ```\n@bob\n``` untouched, ping `@carol`",
+    expect(
+      neutralizeMarkdownMentions(
+        "Read https://medium.com/@alex/post and [blog](https://medium.com/@bob/post), ping @carol",
+      ),
+    ).toBe(`Read https://medium.com/@alex/post and [blog](https://medium.com/@bob/post), ping @${z}carol`);
+    expect(neutralizeMarkdownMentions("Keep `@alex` untouched\n```\n@bob\n```\n~~~\n@dave\n~~~\nping @carol")).toBe(
+      `Keep \`@alex\` untouched\n\`\`\`\n@bob\n\`\`\`\n~~~\n@dave\n~~~\nping @${z}carol`,
     );
   });
 
-  it("keeps comments internal by default, requires opt-in syncToTrackers, never leaks author email, and neutralizes @mentions", async () => {
+  it("keeps internal comments local, syncs only public comments, never leaks author email, and neutralizes @mentions", async () => {
     const { store, deps } = makeTestEnv();
     const namelessUser = await store.auth!.adapter().createUser!({
       id: crypto.randomUUID(),
@@ -810,7 +822,7 @@ describe("bidirectional comment sync", () => {
     });
     apiApp.route("/api/issues", issueCommentsRoute);
 
-    // Default POST without syncToTrackers stays internal and never posts to GitHub
+    // Default POST (visibility: "internal") stays internal and never posts to GitHub
     const internalRes = await apiApp.request(`/api/issues/${issueId}/comments`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -820,18 +832,18 @@ describe("bidirectional comment sync", () => {
     await new Promise((r) => setTimeout(r, 20));
     expect(postedBodies).toHaveLength(0);
 
-    // Explicit syncToTrackers: true posts to GitHub without author email and with neutralized @mention
+    // Public comment posts to GitHub without author email and with zero-width neutralized @mention
     const syncedRes = await apiApp.request(`/api/issues/${issueId}/comments`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ body: "Looping in @alex and support@acme.com", syncToTrackers: true }),
+      body: JSON.stringify({ body: "Looping in @alex and support@acme.com", visibility: "public" }),
     });
     expect(syncedRes.status).toBe(201);
     await new Promise((r) => setTimeout(r, 20));
     expect(postedBodies).toHaveLength(1);
     expect(postedBodies[0]).toContain("**A teammate** (via Tellfix):");
     expect(postedBodies[0]).not.toContain("private-email@acme.com");
-    expect(postedBodies[0]).toContain("Looping in `@alex` and support@acme.com");
+    expect(postedBodies[0]).toContain("Looping in @\u200Balex and support@acme.com");
   });
 
   it("allows two Jira sites to independently store comment ID 10001 without colliding", async () => {
@@ -960,6 +972,7 @@ describe("bidirectional comment sync", () => {
       issueId: issue.id,
       authorId: null,
       parentCommentId: null,
+      visibility: "public",
       body: "Shipping a hotfix now",
       mentionedUserIds: [],
     });
@@ -1008,5 +1021,220 @@ describe("bidirectional comment sync", () => {
     // Only the original local comment exists — zero duplicate created!
     expect(await collab.listComments(issue.id)).toHaveLength(1);
     expect(await collab.hasExternalComment("jira", jiraDest.id, "jira-race-55")).toBe(true);
+  });
+
+  it("does not drop a tracker reply that quotes our comment and its hidden marker", async () => {
+    const { store, webhookApp } = makeTestEnv();
+    const { team, project, issue } = await seedProjectAndIssue(store);
+    const integrations = store.integrations!;
+    const collab = store.collaboration!;
+
+    const ghConn = await integrations.saveConnection({
+      teamId: team.id,
+      provider: "github",
+      auth: "app",
+      externalId: "inst-quote",
+      label: "acme",
+      credentials: null,
+    });
+    const ghDest = await integrations.saveDestination({
+      projectId: project.id,
+      connectionId: ghConn.id,
+      provider: "github",
+      enabled: true,
+      config: { owner: "acme", repo: "web", labels: [], syncComments: true },
+    });
+    await markSent(integrations, {
+      issueId: issue.id,
+      destinationId: ghDest.id,
+      provider: "github",
+      externalId: "123",
+      externalUrl: "https://github.com/acme/web/issues/123",
+    });
+
+    const localComment = await collab.createComment({
+      issueId: issue.id,
+      authorId: null,
+      parentCommentId: null,
+      visibility: "public",
+      body: "Can you confirm the repro steps?",
+      mentionedUserIds: [],
+    });
+
+    const quotedBody = [
+      "> **Alice** (via Tellfix):",
+      ">",
+      "> Can you confirm the repro steps?",
+      ">",
+      `> <!-- tellfix:comment:${localComment.id} -->`,
+      "",
+      "Yes, it happens on Safari 18.",
+    ].join("\n");
+    const raw = JSON.stringify({
+      action: "created",
+      installation: { id: "inst-quote" },
+      issue: { html_url: "https://github.com/acme/web/issues/123" },
+      comment: { id: 88001, body: quotedBody, user: { login: "octocat", type: "User" } },
+      sender: { login: "octocat", type: "User" },
+    });
+    const sig = `sha256=${hmacHex(GH_SECRET, raw)}`;
+    const res = await webhookApp.request("/webhooks/github", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-hub-signature-256": sig,
+        "x-github-delivery": "deliv-quote-1",
+        "x-github-event": "issue_comment",
+      },
+      body: raw,
+    });
+    expect(res.status).toBe(200);
+    const comments = await collab.listComments(issue.id);
+    expect(comments).toHaveLength(2);
+    expect(comments[1]?.externalCommentId).toBe("88001");
+    expect(comments[1]?.body).toContain("Yes, it happens on Safari 18.");
+  });
+
+  it("matches reformatted Jira and Linear echoes even when the webhook hits a different worker isolate", async () => {
+    const { store, webhookApp } = makeTestEnv();
+    const { team, project, issue } = await seedProjectAndIssue(store);
+    const integrations = store.integrations!;
+    const collab = store.collaboration!;
+
+    const jiraConn = await integrations.saveConnection({
+      teamId: team.id,
+      provider: "jira",
+      auth: "oauth",
+      externalId: "cloud-reformat",
+      label: "acme.atlassian.net",
+      credentials: null,
+    });
+    const jiraDest = await integrations.saveDestination({
+      projectId: project.id,
+      connectionId: jiraConn.id,
+      provider: "jira",
+      enabled: true,
+      config: makeJiraConfig(true),
+    });
+    await markSent(integrations, {
+      issueId: issue.id,
+      destinationId: jiraDest.id,
+      provider: "jira",
+      externalId: "WEB-77",
+      externalUrl: "https://acme.atlassian.net/browse/WEB-77",
+    });
+
+    const linConn = await integrations.saveConnection({
+      teamId: team.id,
+      provider: "linear",
+      auth: "oauth",
+      externalId: "org-reformat",
+      label: "Acme",
+      credentials: null,
+    });
+    const linDest = await integrations.saveDestination({
+      projectId: project.id,
+      connectionId: linConn.id,
+      provider: "linear",
+      enabled: true,
+      config: {
+        team: { id: "t1", name: "Eng", key: "ENG" },
+        bug: { labels: [] },
+        feature: { labels: [] },
+        syncComments: true,
+      },
+    });
+    await markSent(integrations, {
+      issueId: issue.id,
+      destinationId: linDest.id,
+      provider: "linear",
+      externalId: "lin-iss-77",
+      externalUrl: "https://linear.app/acme/issue/ENG-77",
+    });
+
+    // Local public comment created on Worker A; no inFlightPushes and no link saved yet when Worker B gets the webhook.
+    await collab.createComment({
+      issueId: issue.id,
+      authorId: null,
+      parentCommentId: null,
+      visibility: "public",
+      body: "See https://example.com/logs for details.\n\n* Checked `foo_bar`",
+      mentionedUserIds: [],
+    });
+
+    // 1. Jira ADF echo: single newline between paragraphs, marks stripped, inlineCard URL.
+    const now = Math.floor(Date.now() / 1000);
+    const jiraJwt = await signJiraWebhookJwt(
+      { iss: "jira", aud: JIRA_CLIENT_ID, iat: now, exp: now + 300 },
+      JIRA_CLIENT_SECRET,
+    );
+    const jiraRes = await webhookApp.request("/webhooks/jira", {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${jiraJwt}` },
+      body: JSON.stringify({
+        webhookEvent: "comment_created",
+        issue: {
+          key: "WEB-77",
+          self: "https://acme.atlassian.net/rest/api/3/issue/770",
+          fields: { project: { id: "10001" } },
+        },
+        comment: {
+          id: "jira-echo-77",
+          body: {
+            type: "doc",
+            version: 1,
+            content: [
+              {
+                type: "paragraph",
+                content: [
+                  { type: "text", text: "Alice", marks: [{ type: "strong" }] },
+                  { type: "text", text: " (via Tellfix):" },
+                ],
+              },
+              {
+                type: "paragraph",
+                content: [
+                  { type: "text", text: "See " },
+                  { type: "inlineCard", attrs: { url: "https://example.com/logs" } },
+                  { type: "text", text: " for details." },
+                ],
+              },
+              {
+                type: "paragraph",
+                content: [{ type: "text", text: "* Checked foo_bar" }],
+              },
+            ],
+          },
+          author: { displayName: "Alice", accountType: "atlassian" },
+        },
+      }),
+    });
+    expect(jiraRes.status).toBe(200);
+
+    // 2. Linear reformatted Markdown echo: HTML comment stripped, bare URL auto-linked, bullet changed, underscore escaped.
+    const linearPayload = JSON.stringify({
+      type: "Comment",
+      action: "create",
+      organizationId: "org-reformat",
+      webhookTimestamp: Date.now(),
+      data: {
+        id: "lin-echo-77",
+        issueId: "lin-iss-77",
+        body: "**Alice** (via Tellfix):\n\nSee [https://example.com/logs](https://example.com/logs) for details.\n\n- Checked `foo\\_bar`",
+        user: { name: "Alice" },
+      },
+    });
+    const linSig = hmacHex(LINEAR_SECRET, linearPayload);
+    const linRes = await webhookApp.request("/webhooks/linear", {
+      method: "POST",
+      headers: { "content-type": "application/json", "linear-signature": linSig },
+      body: linearPayload,
+    });
+    expect(linRes.status).toBe(200);
+
+    // Neither reformatted echo created a duplicate comment, and both external IDs are now linked.
+    expect(await collab.listComments(issue.id)).toHaveLength(1);
+    expect(await collab.hasExternalComment("jira", jiraDest.id, "jira-echo-77")).toBe(true);
+    expect(await collab.hasExternalComment("linear", linDest.id, "lin-echo-77")).toBe(true);
   });
 });

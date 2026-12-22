@@ -132,9 +132,9 @@ GitHub's side of the sync is missing.
 Comment sync is opt-in per destination ("Sync comments both ways", off by
 default). When enabled, new comments from GitHub appear on the linked report
 (requires the **Issue comment** webhook event; without it, inbound comment sync
-does nothing) and teammates can opt in to posting a Tellfix comment to the
-linked GitHub issue. Edits and deletions do not sync between Tellfix and
-GitHub.
+does nothing) and public comments posted in Tellfix sync to the linked GitHub
+issue (internal comments stay in Tellfix). Edits and deletions do not sync
+between Tellfix and GitHub.
 
 ## Azure DevOps
 
@@ -1423,7 +1423,7 @@ modules your store has:
 | `waitlist` | The marketing site's early-access list | No `/waitlist` |
 | `tokens` | API tokens, `tellfix login` and the MCP server at `/mcp` (needs `auth`) | No CLI or MCP server, and the API takes the dashboard's session only |
 | `reviewLinks` | Review links and link-only widgets ([review-links.md](review-links.md)) | No review links; every widget shows |
-| `shares` | Revocable guest links to one report, at `/share/:token`; the guest's files come through the link too, so they stop when it is revoked or expires | No Share button on a report |
+| `shares` | Revocable guest links to one report, at `/share/:token`; the guest's files come through the link too, so they stop when it is revoked or expires. Read-only unless the link allows guest comments (off by default, and needs `collaboration`): then anyone with it reads the report's public comments and can post, with limits per address, per link and per report | No Share button on a report |
 | `retention` | Finding and deleting reports older than `RETENTION_DAYS`, and webhook ids older than `WEBHOOK_EVENTS_RETENTION_DAYS` | Reports and webhook ids are kept forever, whatever those say |
 
 So a store can start with the core alone and grow. Without `teams`, everyone

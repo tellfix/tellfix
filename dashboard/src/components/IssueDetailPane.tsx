@@ -17,12 +17,14 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import type {
+  Delivery,
   DuplicateTarget,
   IntegrationProvider,
   Issue,
   IssueComment,
   IssueEvent,
   IssueTriagePatch,
+  ProjectDestination,
   ProjectTag,
   TeamMember,
 } from "@tellfix/shared";
@@ -39,6 +41,7 @@ import { api, ApiError, isAuthRedirect } from "../lib/api";
 import { cachedShareUrl, formatAiHandoff, rememberShare } from "../lib/ai-handoff";
 import { consumeBootIssue, forgetIssueLists } from "../lib/boot-cache";
 import { useFlash } from "../lib/flash";
+import { syncsComments } from "../lib/integrations";
 import { cachedIssue, forgetIssue, prefetchIssue } from "../lib/issue-cache";
 import { formatAriaKeyShortcuts, formatShortcutHint, notForShortcuts, shortcutKey, useShortcutMode } from "../lib/keys";
 import { trailCursor, trailTimes } from "../lib/trail";
@@ -254,6 +257,8 @@ function Meta({ label, value }: { label: string; value: string }) {
   );
 }
 
+const EMPTY_DELIVERIES: Delivery[] = [];
+
 export function IssueDetailPane({ issueId, projectId }: { issueId: string; projectId: string }) {
   // a report fetched ahead, as the one before or after, paints at once
   const [issue, setIssue] = useState<Issue | null>(() => cachedIssue(issueId) ?? null);
@@ -268,7 +273,18 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
   const [zoomUrl, setZoomUrl] = useState<string | null>(null);
   const [events, setEvents] = useState<IssueEvent[]>([]);
   const [comments, setComments] = useState<IssueComment[]>([]);
-  const [commentSyncProviders, setCommentSyncProviders] = useState<IntegrationProvider[]>([]);
+  const [destinations, setDestinations] = useState<ProjectDestination[]>([]);
+  const commentSyncProviders = useMemo(() => {
+    const providers: IntegrationProvider[] = [];
+    for (const d of issue?.deliveries ?? EMPTY_DELIVERIES) {
+      if (d.status !== "sent" || !d.destinationId) continue;
+      const dest = destinations.find((x) => x.id === d.destinationId);
+      if (dest && "syncComments" in dest.config && syncsComments(dest.config) && !providers.includes(d.provider)) {
+        providers.push(d.provider);
+      }
+    }
+    return providers;
+  }, [issue?.deliveries, destinations]);
   const [projectTags, setProjectTags] = useState<ProjectTag[]>([]);
   const [members, setMembers] = useState<TeamMember[]>([]);
   const { data: session } = useSession();
@@ -1074,9 +1090,9 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
           <IssueDeliveries
             issueId={issue.id}
             projectId={projectId}
-            deliveries={issue.deliveries ?? []}
+            deliveries={issue.deliveries ?? EMPTY_DELIVERIES}
             onChange={(deliveries) => updateIssue((prev) => ({ ...prev, deliveries }))}
-            onCommentSyncChange={setCommentSyncProviders}
+            onDestinationsChange={setDestinations}
           />
         )}
       </header>
