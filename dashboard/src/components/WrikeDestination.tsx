@@ -29,6 +29,7 @@ import { WrikeMark } from "./ProviderMark";
 import { Button } from "./ui/button";
 import { Loading } from "./ui/loading";
 import { Select } from "./ui/select";
+import { StatusBanner } from "./ui/status-banner";
 
 const selectClass = `${DESTINATION_SELECT_CLASS} mt-1`;
 
@@ -63,9 +64,13 @@ export function WrikeDestination({
 
   return (
     <div className="rounded-xl bg-elevated px-4 py-3.5">
-      {said && <p className={`mb-3 text-xs ${said.error ? "text-error" : "text-default"}`}>{said.text}</p>}
+      {said && (
+        <StatusBanner variant={said.error ? "error" : "status"} className="mb-3 text-xs">
+          {said.text}
+        </StatusBanner>
+      )}
       {error ? (
-        <p className="text-xs text-error">{error}</p>
+        <StatusBanner className="text-xs">{error}</StatusBanner>
       ) : !loaded ? (
         <Loading />
       ) : !loaded.state.wrike?.available ? (
@@ -92,7 +97,7 @@ export function WrikeDestination({
           onChanged={changed}
         />
       )}
-      {connectError && <p className="mt-3 text-xs text-error">{connectError}</p>}
+      {connectError && <StatusBanner className="mt-3 text-xs">{connectError}</StatusBanner>}
     </div>
   );
 }
@@ -183,10 +188,10 @@ function ConnectionForm({
       >
         {rejected ? (
           <div className="space-y-3">
-            <p className="text-sm text-error">
+            <StatusBanner className="text-sm">
               Wrike no longer accepts Tellfix for {connection.label}: its access was revoked or has lapsed. Reports
               aren't being sent. Connect Wrike again; the space and folders you picked stay as they are.
-            </p>
+            </StatusBanner>
             <div className="flex justify-end">
               <Button type="button" variant="outline" size="sm" disabled={busy || connecting} onClick={onConnect}>
                 <WrikeMark className="size-4" /> {connecting ? "Connecting…" : "Reconnect Wrike"}
@@ -210,7 +215,7 @@ function ConnectionForm({
           />
         )}
       </div>
-      {error && <p className="text-xs text-error">{error}</p>}
+      {error && <StatusBanner className="text-xs">{error}</StatusBanner>}
     </div>
   );
 }
@@ -305,7 +310,7 @@ function TaskSettings({
     });
   }
 
-  if (spaces.error) return <p className="text-xs text-error">{spaces.error}</p>;
+  if (spaces.error) return <StatusBanner className="text-xs">{spaces.error}</StatusBanner>;
   if (!spaces.data) return <Loading />;
   if (spaces.data.length === 0)
     return <p className="text-sm text-muted">This Wrike user can't reach any space. Join one in Wrike first.</p>;
@@ -372,10 +377,10 @@ function TaskSettings({
           Mark tasks and reports done, and not done, on both sides
         </Checkbox>
         {syncStatus && webhookMissing ? (
-          <p className="mt-2 text-xs text-error">
+          <StatusBanner className="mt-2 text-xs">
             Wrike didn't let Tellfix add the webhook that tells it when a task moves to a Completed or Cancelled status,
             or back, so that side doesn't sync yet. Save again to retry.
-          </p>
+          </StatusBanner>
         ) : (
           <p className="mt-2 text-xs text-muted">
             {syncStatus
@@ -425,7 +430,7 @@ function TaskSettings({
           />
         </div>
       )}
-      {(error ?? loadError) && <p className="text-xs text-error">{error ?? loadError}</p>}
+      {(error ?? loadError) && <StatusBanner className="text-xs">{error ?? loadError}</StatusBanner>}
       <TestReportLink
         sent={sent}
         draftKey={draftKey}

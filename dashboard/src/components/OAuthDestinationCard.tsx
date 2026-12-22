@@ -9,6 +9,7 @@ import { DestinationStatusBadge, InlineConfirm, OAuthConnectionHeader } from "./
 import { Button } from "./ui/button";
 import { LoadError } from "./ui/load-error";
 import { Loading } from "./ui/loading";
+import { StatusBanner } from "./ui/status-banner";
 
 export interface OAuthNotice {
   text: string;
@@ -94,7 +95,11 @@ export function OAuthDestinationCard<P extends InstallProvider, N>({
 
   return (
     <div className="rounded-xl bg-elevated px-4 py-3.5">
-      {said && <p className={`mb-3 text-xs ${said.error ? "text-error" : "text-default"}`}>{said.text}</p>}
+      {said && (
+        <StatusBanner variant={said.error ? "error" : "status"} className="mb-3 text-xs">
+          {said.text}
+        </StatusBanner>
+      )}
       {error ? (
         <LoadError variant="inline" compact message={error} onRetry={retry} />
       ) : !loaded ? (
@@ -130,7 +135,7 @@ export function OAuthDestinationCard<P extends InstallProvider, N>({
           renderSettings={renderSettings}
         />
       )}
-      {connectError && <p className="mt-3 text-xs text-error">{connectError}</p>}
+      {connectError && <StatusBanner className="mt-3 text-xs">{connectError}</StatusBanner>}
     </div>
   );
 }
@@ -254,7 +259,7 @@ function OAuthConnectionShell<P extends InstallProvider>({
               runAndRefresh,
             })}
       </div>
-      {error && <p className="text-xs text-error">{error}</p>}
+      {error && <StatusBanner className="text-xs">{error}</StatusBanner>}
     </div>
   );
 }

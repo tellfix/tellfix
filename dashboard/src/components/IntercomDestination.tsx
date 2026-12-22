@@ -27,6 +27,7 @@ import { IntercomMark } from "./ProviderMark";
 import { Button } from "./ui/button";
 import { Loading } from "./ui/loading";
 import { Select } from "./ui/select";
+import { StatusBanner } from "./ui/status-banner";
 
 const selectClass = `${DESTINATION_SELECT_CLASS} mt-1`;
 
@@ -60,9 +61,13 @@ export function IntercomDestination({
 
   return (
     <div className="rounded-xl bg-elevated px-4 py-3.5">
-      {said && <p className={`mb-3 text-xs ${said.error ? "text-error" : "text-default"}`}>{said.text}</p>}
+      {said && (
+        <StatusBanner variant={said.error ? "error" : "status"} className="mb-3 text-xs">
+          {said.text}
+        </StatusBanner>
+      )}
       {error ? (
-        <p className="text-xs text-error">{error}</p>
+        <StatusBanner className="text-xs">{error}</StatusBanner>
       ) : !loaded ? (
         <Loading />
       ) : !loaded.state.intercom?.available ? (
@@ -89,7 +94,7 @@ export function IntercomDestination({
           onChanged={changed}
         />
       )}
-      {connectError && <p className="mt-3 text-xs text-error">{connectError}</p>}
+      {connectError && <StatusBanner className="mt-3 text-xs">{connectError}</StatusBanner>}
     </div>
   );
 }
@@ -181,10 +186,10 @@ function ConnectionForm({
       >
         {rejected ? (
           <div className="space-y-3">
-            <p className="text-sm text-error">
+            <StatusBanner className="text-sm">
               Intercom no longer accepts Tellfix for {connection.label}: the app was uninstalled. Reports aren't being
               sent. Connect Intercom again; the team you picked stays as it is.
-            </p>
+            </StatusBanner>
             <div className="flex justify-end">
               <Button type="button" variant="outline" size="sm" disabled={busy || connecting} onClick={reconnect}>
                 <IntercomMark className="size-4" /> {connecting ? "Connecting…" : "Reconnect Intercom"}
@@ -208,7 +213,7 @@ function ConnectionForm({
           />
         )}
       </div>
-      {error && <p className="text-xs text-error">{error}</p>}
+      {error && <StatusBanner className="text-xs">{error}</StatusBanner>}
     </div>
   );
 }
@@ -267,7 +272,7 @@ function ConversationSettings({
     });
   }
 
-  if (teams.error) return <p className="text-xs text-error">{teams.error}</p>;
+  if (teams.error) return <StatusBanner className="text-xs">{teams.error}</StatusBanner>;
   if (!teams.data) return <Loading />;
 
   return (
@@ -350,7 +355,7 @@ function ConversationSettings({
           />
         </div>
       )}
-      {error && <p className="text-xs text-error">{error}</p>}
+      {error && <StatusBanner className="text-xs">{error}</StatusBanner>}
       <TestReportLink
         sent={sent}
         draftKey={draftKey}

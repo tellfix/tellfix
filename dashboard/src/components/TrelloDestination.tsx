@@ -25,6 +25,7 @@ import { TrelloMark } from "./ProviderMark";
 import { Button } from "./ui/button";
 import { Loading } from "./ui/loading";
 import { Select } from "./ui/select";
+import { StatusBanner } from "./ui/status-banner";
 
 const selectClass = `${DESTINATION_SELECT_CLASS} mt-1`;
 
@@ -69,10 +70,10 @@ export function TrelloDestination({
       showStatusBadge
       renderReauth={({ connection, busy, connecting, onConnect }) => (
         <div className="space-y-3">
-          <p className="text-sm text-error">
+          <StatusBanner className="text-sm">
             Trello no longer accepts Tellfix for {connection.label}: its access was revoked or has lapsed. Reports
             aren't being sent. Connect Trello again; the board and lists you picked stay as they are.
-          </p>
+          </StatusBanner>
           <div className="flex justify-end">
             <Button type="button" variant="outline" size="sm" disabled={busy || connecting} onClick={onConnect}>
               <TrelloMark className="size-4" /> {connecting ? "Connecting…" : "Reconnect Trello"}
@@ -204,7 +205,7 @@ function CardSettings({
     setLabelIds((current) => (current.includes(id) ? current.filter((l) => l !== id) : [...current, id]));
   }
 
-  if (boards.error) return <p className="text-xs text-error">{boards.error}</p>;
+  if (boards.error) return <StatusBanner className="text-xs">{boards.error}</StatusBanner>;
   if (!boards.data) return <Loading />;
   if (boards.data.length === 0) {
     return (
@@ -346,7 +347,7 @@ function CardSettings({
           />
         </div>
       )}
-      {(error ?? loadError) && <p className="text-xs text-error">{error ?? loadError}</p>}
+      {(error ?? loadError) && <StatusBanner className="text-xs">{error ?? loadError}</StatusBanner>}
       <TestReportLink
         sent={sent}
         draftKey={draftKey}

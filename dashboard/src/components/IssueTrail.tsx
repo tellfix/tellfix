@@ -18,6 +18,7 @@ import {
 } from "../lib/trail";
 import { cn } from "../lib/utils";
 import { Eyebrow } from "./Eyebrow";
+import { useLiveAnnouncer } from "./ui/live-announcer-context";
 
 type FilterTab = "all" | "errors" | "failed" | "slow";
 type InspectTab = "headers" | "request" | "response";
@@ -98,13 +99,17 @@ function matchesQuery(item: TrailItem, needle: string): boolean {
 function RequestDetails({ row }: { row: RequestRow }) {
   const [tab, setTab] = useState<InspectTab>(() => defaultInspectTab(row));
   const [copied, flashCopied] = useFlash(1500);
+  const { announce } = useLiveAnnouncer();
   const curl = useMemo(() => buildCurl(row), [row]);
 
   const copyCurl = () => {
     const clipboard = typeof navigator !== "undefined" ? navigator.clipboard : undefined;
     if (!clipboard?.writeText) return;
     clipboard.writeText(curl).then(
-      () => flashCopied(),
+      () => {
+        flashCopied();
+        announce("Copied as cURL to clipboard", "polite");
+      },
       () => toast.error("Couldn't copy to the clipboard"),
     );
   };

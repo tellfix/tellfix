@@ -1,5 +1,5 @@
 import { AlertCircle, CheckCircle2, Radio, RefreshCw, Send } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import type { Issue, Project, ProjectInstallStatus } from "@tellfix/shared";
 
@@ -7,6 +7,8 @@ import { api, isAuthRedirect } from "../lib/api";
 import { canAdmin } from "../lib/team";
 import { timeAgo } from "../lib/utils";
 import { Button } from "./ui/button";
+import { useLiveAnnouncer } from "./ui/live-announcer-context";
+import { StatusBanner } from "./ui/status-banner";
 
 const POLL_INTERVAL_MS = 5000;
 
@@ -44,6 +46,8 @@ function ProjectInstallPanel({
   const [sampleReport, setSampleReport] = useState<Issue | null>(null);
   const [sampleError, setSampleError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const { announce } = useLiveAnnouncer();
+  const lastVerifiedKeyRef = useRef<string | null>(null);
 
   const admin = canAdmin(project.team.role);
 
@@ -110,6 +114,17 @@ function ProjectInstallPanel({
   const blockedOrigin = blocked?.origin ?? null;
   const nowAllowed =
     blockedOrigin !== null && (project.allowedOrigins.length === 0 || listed(project.allowedOrigins, blockedOrigin));
+  const verifiedKey = !error && lastOk ? `verified:${lastOk.origin ?? ""}` : null;
+
+  useEffect(() => {
+    if (!verifiedKey) {
+      lastVerifiedKeyRef.current = null;
+      return;
+    }
+    if (lastVerifiedKeyRef.current === verifiedKey) return;
+    lastVerifiedKeyRef.current = verifiedKey;
+    announce(lastOk?.origin ? `Verified on ${lastOk.origin}.` : "Install verified.", "polite");
+  }, [verifiedKey, lastOk?.origin, announce]);
 
   async function handleAddOrigin() {
     if (!blockedOrigin || addingOrigin) return;
@@ -152,13 +167,13 @@ function ProjectInstallPanel({
         )}
 
         {!error && status && !lastOk && !blocked && (
-          <div className="flex items-start gap-2 text-muted">
+          <StatusBanner variant="status" as="div" className="flex items-start gap-2 text-muted">
             <Radio aria-hidden className="mt-0.5 h-4 w-4 shrink-0 text-default" />
             <p>
               Waiting for the widget to load. Open your app in a browser tab (including localhost or staging) and
               Tellfix will confirm the connection automatically.
             </p>
-          </div>
+          </StatusBanner>
         )}
 
         {!error && lastOk && (
@@ -173,10 +188,10 @@ function ProjectInstallPanel({
         )}
 
         {!error && blocked && nowAllowed && blockedOrigin && (
-          <div className="flex items-center gap-2 text-default">
+          <StatusBanner variant="status" as="div" className="flex items-center gap-2">
             <CheckCircle2 aria-hidden className="h-4 w-4 shrink-0 text-emphasis" />
             <span>Added {blockedOrigin}. Reload your app to confirm the connection.</span>
-          </div>
+          </StatusBanner>
         )}
 
         {!error && blocked && !nowAllowed && (
@@ -224,7 +239,11 @@ function ProjectInstallPanel({
             {creatingSample ? "Creating sample report..." : "Create sample report"}
           </Button>
           {sampleReport && (
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-default">
+            <StatusBanner
+              variant="status"
+              as="div"
+              className="flex flex-wrap items-center justify-between gap-2 text-xs"
+            >
               <span className="flex items-center gap-1.5">
                 <CheckCircle2 aria-hidden className="h-3.5 w-3.5 shrink-0 text-emphasis" />
                 <span>Sample report created.</span>
@@ -235,7 +254,7 @@ function ProjectInstallPanel({
               >
                 View sample report
               </Link>
-            </div>
+            </StatusBanner>
           )}
 
           {sampleError && (

@@ -30,6 +30,7 @@ import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Loading } from "./ui/loading";
 import { Select } from "./ui/select";
+import { StatusBanner } from "./ui/status-banner";
 
 const selectClass = `${DESTINATION_SELECT_CLASS} mt-1`;
 
@@ -69,9 +70,13 @@ export function ZendeskDestination({
 
   return (
     <div className="rounded-xl bg-elevated px-4 py-3.5">
-      {said && <p className={`mb-3 text-xs ${said.error ? "text-error" : "text-default"}`}>{said.text}</p>}
+      {said && (
+        <StatusBanner variant={said.error ? "error" : "status"} className="mb-3 text-xs">
+          {said.text}
+        </StatusBanner>
+      )}
       {error ? (
-        <p className="text-xs text-error">{error}</p>
+        <StatusBanner className="text-xs">{error}</StatusBanner>
       ) : !loaded ? (
         <Loading />
       ) : !loaded.state.zendesk?.available ? (
@@ -91,7 +96,7 @@ export function ZendeskDestination({
           onChanged={changed}
         />
       )}
-      {connectError && <p className="mt-3 text-xs text-error">{connectError}</p>}
+      {connectError && <StatusBanner className="mt-3 text-xs">{connectError}</StatusBanner>}
     </div>
   );
 }
@@ -128,7 +133,7 @@ function ConnectAccount({ connecting, onConnect }: { connecting: boolean; onConn
         </Button>
       </div>
       {typed.trim() && !subdomain && (
-        <p className="text-xs text-error">That isn't a Zendesk address. It looks like acme.zendesk.com.</p>
+        <StatusBanner className="text-xs">That isn't a Zendesk address. It looks like acme.zendesk.com.</StatusBanner>
       )}
     </form>
   );
@@ -221,10 +226,10 @@ function ConnectionForm({
       >
         {rejected ? (
           <div className="space-y-3">
-            <p className="text-sm text-error">
+            <StatusBanner className="text-sm">
               Zendesk no longer accepts Tellfix for {connection.label}: its access was revoked. Reports aren't being
               sent. Connect Zendesk again; the group and tags you picked stay as they are.
-            </p>
+            </StatusBanner>
             <div className="flex justify-end">
               <Button type="button" variant="outline" size="sm" disabled={busy || connecting} onClick={reconnect}>
                 <ZendeskMark className="size-4" /> {connecting ? "Connecting…" : "Reconnect Zendesk"}
@@ -248,7 +253,7 @@ function ConnectionForm({
           />
         )}
       </div>
-      {error && <p className="text-xs text-error">{error}</p>}
+      {error && <StatusBanner className="text-xs">{error}</StatusBanner>}
     </div>
   );
 }
@@ -314,7 +319,7 @@ function TicketSettings({
     });
   }
 
-  if (groups.error) return <p className="text-xs text-error">{groups.error}</p>;
+  if (groups.error) return <StatusBanner className="text-xs">{groups.error}</StatusBanner>;
   if (!groups.data) return <Loading />;
 
   return (
@@ -362,10 +367,10 @@ function TicketSettings({
           Solve tickets and resolve reports together, and reopen them together
         </Checkbox>
         {syncStatus && webhookMissing ? (
-          <p className="mt-2 text-xs text-error">
+          <StatusBanner className="mt-2 text-xs">
             Zendesk didn't let Tellfix add the webhook and trigger that tell it when a ticket's status changes, so that
             side doesn't sync yet. It takes a Zendesk admin's sign-in. Save again to retry.
-          </p>
+          </StatusBanner>
         ) : (
           <p className="mt-2 text-xs text-muted">
             {syncStatus
@@ -415,7 +420,7 @@ function TicketSettings({
           />
         </div>
       )}
-      {error && <p className="text-xs text-error">{error}</p>}
+      {error && <StatusBanner className="text-xs">{error}</StatusBanner>}
       <TestReportLink
         sent={sent}
         draftKey={draftKey}

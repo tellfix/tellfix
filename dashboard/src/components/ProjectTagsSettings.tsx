@@ -5,6 +5,7 @@ import type { ProjectTag } from "@tellfix/shared";
 import { api, isAuthRedirect } from "../lib/api";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
+import { StatusBanner } from "./ui/status-banner";
 
 /** Project-level governed tags catalog editor for Settings. Only team owners
  *  and admins may change it (the backend refuses anyone else); members see
@@ -116,7 +117,7 @@ export function ProjectTagsSettings({ projectId, canManage }: { projectId: strin
         </form>
       )}
 
-      {error && <p className="text-xs text-error">{error}</p>}
+      {error && <StatusBanner className="text-xs">{error}</StatusBanner>}
 
       {tags === null ? (
         <p className="text-xs text-muted">Loading tags…</p>

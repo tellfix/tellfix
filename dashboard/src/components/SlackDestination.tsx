@@ -22,6 +22,7 @@ import { SlackMark } from "./ProviderMark";
 import { Button } from "./ui/button";
 import { Select } from "./ui/select";
 import { Loading } from "./ui/loading";
+import { StatusBanner } from "./ui/status-banner";
 
 type SlackDestinationRecord = Extract<ProjectDestination, { provider: "slack" }>;
 
@@ -59,10 +60,10 @@ export function SlackDestination({
       showStatusBadge
       renderReauth={({ connection, busy, connecting, onConnect }) => (
         <div className="space-y-3">
-          <p className="text-sm text-error">
+          <StatusBanner className="text-sm">
             Slack no longer accepts Tellfix in {connection.label}: the app was removed, or its access was revoked.
             Reports aren't being posted. Connect Slack again; the channels you picked stay as they are.
-          </p>
+          </StatusBanner>
           <div className="flex justify-end">
             <Button type="button" variant="outline" size="sm" disabled={busy || connecting} onClick={onConnect}>
               <SlackMark className="size-4" /> {connecting ? "Connecting…" : "Reconnect Slack"}
@@ -178,7 +179,7 @@ function ChannelSettings({
     });
   }
 
-  if (loadError) return <p className="text-xs text-error">{loadError}</p>;
+  if (loadError) return <StatusBanner className="text-xs">{loadError}</StatusBanner>;
   if (!channels) return <Loading />;
 
   const options = slackChannelOptions(channels, [saved?.channel, saved?.featureChannel]);
@@ -275,7 +276,7 @@ function ChannelSettings({
           onCancel={onCancelStop}
         />
       )}
-      {error && <p className="text-xs text-error">{error}</p>}
+      {error && <StatusBanner className="text-xs">{error}</StatusBanner>}
       <TestReportLink
         sent={sent}
         draftKey={draftKey}

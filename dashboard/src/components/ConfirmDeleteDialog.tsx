@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { Trash2 } from "lucide-react";
 
 import { Button } from "./ui/button";
+import { StatusBanner } from "./ui/status-banner";
 
 const FOCUSABLE =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -113,7 +114,7 @@ export function ConfirmDeleteDialog({
             <p id="confirm-delete-desc" className="text-xs leading-relaxed text-default">
               {description}
             </p>
-            {error && <p className="pt-1 text-xs text-error">{error}</p>}
+            {error && <StatusBanner className="pt-1 text-xs">{error}</StatusBanner>}
           </div>
         </div>
         <div className="mt-5 flex items-center justify-end gap-2">
