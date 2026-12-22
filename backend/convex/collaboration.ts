@@ -10,7 +10,13 @@ import { nullable } from "./validators.ts";
  *  projectId kept only for the unresolved-threads index. */
 function toComment(row: Doc<"issueComments">, mentionedUserIds: string[]) {
   const { projectId: _projectId, ...comment } = strip(row);
-  return { ...comment, mentionedUserIds };
+  return {
+    ...comment,
+    visibility: comment.visibility ?? ("internal" as const),
+    guestName: comment.guestName ?? null,
+    guestEmail: comment.guestEmail ?? null,
+    mentionedUserIds,
+  };
 }
 
 export const listTags = serverQuery({
@@ -275,12 +281,16 @@ export const bulkUpdateIssueTags = serverMutation({
 });
 
 export const listComments = serverQuery({
-  args: { issueId: v.string() },
-  handler: async (ctx, { issueId }) => {
-    const rows = await ctx.db
+  args: {
+    issueId: v.string(),
+    visibility: v.optional(v.union(v.literal("internal"), v.literal("public"))),
+  },
+  handler: async (ctx, { issueId, visibility }) => {
+    const allRows = await ctx.db
       .query("issueComments")
       .withIndex("by_issue", (q) => q.eq("issueId", issueId))
       .collect();
+    const rows = visibility ? allRows.filter((r) => (r.visibility ?? "internal") === visibility) : allRows;
     rows.sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
     return Promise.all(
       rows.map(async (row) => {
@@ -320,11 +330,27 @@ export const createComment = serverMutation({
   args: {
     issueId: v.string(),
     authorId: nullable(v.string()),
+    guestName: v.optional(nullable(v.string())),
+    guestEmail: v.optional(nullable(v.string())),
     parentCommentId: nullable(v.string()),
+    visibility: v.optional(v.union(v.literal("internal"), v.literal("public"))),
     body: v.string(),
     mentionedUserIds: v.array(v.string()),
   },
-  handler: async (ctx, { issueId, authorId, parentCommentId, body, mentionedUserIds }) => {
+  handler: async (
+    ctx,
+    {
+      issueId,
+      authorId,
+      guestName = null,
+      guestEmail = null,
+      parentCommentId,
+      visibility = "internal",
+      body,
+      mentionedUserIds,
+    },
+  ) => {
+    let effectiveVisibility: "internal" | "public" = visibility;
     if (parentCommentId !== null) {
       const parent = await ctx.db
         .query("issueComments")
@@ -336,6 +362,7 @@ export const createComment = serverMutation({
       if (parent.parentCommentId !== null) {
         throw new Error("Replies cannot be nested more than one level");
       }
+      effectiveVisibility = parent.visibility ?? "internal";
     }
     const issue = await ctx.db
       .query("issues")
@@ -347,7 +374,10 @@ export const createComment = serverMutation({
       id: crypto.randomUUID(),
       issueId,
       authorId,
+      guestName,
+      guestEmail,
       parentCommentId,
+      visibility: effectiveVisibility,
       body,
       resolvedAt: null,
       resolvedBy: null,
