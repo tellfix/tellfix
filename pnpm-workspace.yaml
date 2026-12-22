@@ -6,6 +6,7 @@ packages:
   - "packages/*"
   # the Segment destination, checked here before it goes to Segment
   - "integrations/segment"
+  - "mobile/react-native"
   - "e2e"
 
 # Shared versions so internal packages can't drift.

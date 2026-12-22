@@ -11,6 +11,7 @@ import {
   type BridgeResults,
   type ExtensionOpenConfig,
 } from "./lib/extension-bridge.ts";
+import { widgetLogs } from "./lib/extension-log.ts";
 import { mount, type WidgetHandle } from "./mount.tsx";
 
 // `widget-ext.js`: the widget as the Tellfix browser extension ships it
@@ -130,12 +131,14 @@ export function open(config: ExtensionOpenConfig): void {
     transport: extensionTransport,
     loader: bundledLoader,
     screenshot: { source: tabScreenshot },
+    ...widgetLogs(),
     // Opened from the toolbar button: no button of ours on someone's page.
     trigger: "manual",
     theme: "system",
     caption: `Reporting to ${config.projectName}`,
   });
-  widget.open();
+  if (config.mode) widget.start(config.mode);
+  else widget.open();
 }
 
 // Injected again on every click of the toolbar button: the first copy keeps

@@ -1,3 +1,4 @@
+import type { CommentVisibility } from "@tellfix/shared";
 import { index, pgTable, primaryKey, text, timestamp, uniqueIndex, type AnyPgColumn } from "drizzle-orm/pg-core";
 
 import { users } from "./auth-schema.ts";
@@ -54,7 +55,10 @@ export const issueComments = pgTable(
       .notNull()
       .references(() => issues.id, { onDelete: "cascade" }),
     authorId: text("author_id").references(() => users.id, { onDelete: "set null" }),
+    guestName: text("guest_name"),
+    guestEmail: text("guest_email"),
     parentCommentId: text("parent_comment_id").references((): AnyPgColumn => issueComments.id, { onDelete: "cascade" }),
+    visibility: text("visibility").$type<CommentVisibility>().notNull().default("internal"),
     body: text("body").notNull(),
     resolvedAt: timestamp("resolved_at", { mode: "date", withTimezone: true }),
     resolvedBy: text("resolved_by").references(() => users.id, { onDelete: "set null" }),

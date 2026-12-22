@@ -70,6 +70,9 @@ function fakeDraft() {
     startRecording: () => {
       throw new Error("not part of the markup step");
     },
+    attachReplay: async () => {
+      throw new Error("not part of the markup step");
+    },
     submit: async () => ({ id: "x" }),
     cancel: vi.fn(),
   };
