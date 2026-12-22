@@ -51,7 +51,12 @@ export interface PushStatusEverywhereOptions {
  * After a triage change: move what `issue` was sent as in every tracker
  * that syncs, except `except`, the one a pulled change came from (it is
  * already there). A report sent to GitHub, Linear, Shortcut, GitLab, Jira, ClickUp, Trello, Asana,
- * Notion, Zendesk, Intercom, Monday.com, Basecamp, Wrike and Teamwork stays in step with all of them, whichever side moves. Never throws.
+ * Notion, Zendesk, Intercom, Monday.com, Basecamp, Wrike and Teamwork stays in step with all of them, whichever side moves.
+ *
+ * Only a status that crossed between to do and done is sent, and a delivery
+ * whose destination is gone or has sync off is skipped. The deliveries and
+ * their destinations are read once for all of the trackers. Never throws: a
+ * failure is logged, and one tracker's doesn't stop the others.
  */
 export async function pushStatusEverywhere(
   deps: Deps,
