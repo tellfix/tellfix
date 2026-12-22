@@ -26,6 +26,7 @@ import {
   shopifyShops,
   signInAttempts,
   subscriptions,
+  teamInviteLinks,
   teamInvites,
   teamMembers,
   teams,
@@ -54,10 +55,15 @@ import type {
   DestinationRecord,
   FullStore,
   InviteAcceptance,
+  InviteLinkAcceptance,
   IssueFilter,
   IssueSummaryRecord,
   MembershipChange,
+  ResolvedShareOwner,
   ShopifyCustomerRef,
+  SimilarityCandidate,
+  SubscriptionRecord,
+  TrialRecord,
 } from "./types.ts";
 
 // What a search reads of an issue, as `issueMatches` reads it
@@ -79,7 +85,7 @@ const issueHaystack = sql`lower(concat_ws(' ',
 /** The project's issues that match the filter (Store.issues). */
 function issuesWhere(
   projectId: string,
-  { status, kind, forAgent, q, duplicateOf, featureId, assigneeId, tagId, unresolved }: IssueFilter = {},
+  { since, status, kind, forAgent, q, duplicateOf, featureId, assigneeId, tagId, unresolved }: IssueFilter = {},
 ): SQL | undefined {
   const words = [...new Set(q === undefined ? [] : searchTerms(q))];
   // Postgres text can't hold a NUL, so no issue has such a word (and the
@@ -87,6 +93,7 @@ function issuesWhere(
   if (words.some((word) => word.includes("\0"))) return sql`false`;
   return and(
     eq(issues.projectId, projectId),
+    since === undefined ? undefined : gte(issues.createdAt, new Date(since)),
     status?.length ? inArray(issues.status, [...status]) : undefined,
     kind ? eq(issues.kind, kind) : undefined,
     forAgent ? sql`${issues.metadata} @> '{"forAgent":true}'::jsonb` : undefined,
@@ -194,11 +201,27 @@ export function createPostgresStore(db: DB): FullStore {
   }
 
   // Locks the Team's row for the rest of the transaction, so changes to its
-  // members take turns, and returns the member being changed, the member
+  // members take turns. Always taken before a row of its invites or links:
+  // the other order can deadlock with a removal.
+  async function lockTeam(tx: Tx, teamId: string): Promise<void> {
+    await tx.select({ id: teams.id }).from(teams).where(eq(teams.id, teamId)).for("update");
+  }
+
+  // Deletes the invite this person's address still has to the Team. Left
+  // behind, it would let them back in after a removal, in its role.
+  async function dropInvite(tx: Tx, teamId: string, userId: string): Promise<void> {
+    const [user] = await tx.select({ email: users.email }).from(users).where(eq(users.id, userId));
+    if (!user) return;
+    await tx
+      .delete(teamInvites)
+      .where(and(eq(teamInvites.teamId, teamId), eq(teamInvites.email, user.email.trim().toLowerCase())));
+  }
+
+  // Locks the Team, and returns the member being changed, the member
   // making the change ("gone" when no longer in the Team; null when none was
   // named) and how many Owners there are.
   async function lockMembership(tx: Tx, teamId: string, userId: string, actorId: string | undefined) {
-    await tx.select({ id: teams.id }).from(teams).where(eq(teams.id, teamId)).for("update");
+    await lockTeam(tx, teamId);
     const rows = await tx.select().from(teamMembers).where(eq(teamMembers.teamId, teamId));
     return {
       member: rows.find((r) => r.userId === userId) ?? null,
@@ -280,6 +303,14 @@ export function createPostgresStore(db: DB): FullStore {
           if (actor === "gone" || (actor && !mayManage(actor.role, member.role))) return "forbidden";
           if (leavesNoOwner(owners, member.role, null)) return "last_owner";
           await tx.delete(teamMembers).where(and(eq(teamMembers.teamId, teamId), eq(teamMembers.userId, userId)));
+          await dropInvite(tx, teamId, userId);
+          // Someone put out must not walk back in with a link they saw.
+          if (actorId !== undefined) {
+            await tx
+              .update(teamInviteLinks)
+              .set({ revokedAt: new Date() })
+              .where(and(eq(teamInviteLinks.teamId, teamId), isNull(teamInviteLinks.revokedAt)));
+          }
           const teamProjectIds = tx.select({ id: projects.id }).from(projects).where(eq(projects.teamId, teamId));
           await tx
             .update(issues)
@@ -323,6 +354,12 @@ export function createPostgresStore(db: DB): FullStore {
       },
       async acceptInvite(id, userId, now) {
         return db.transaction(async (tx): Promise<InviteAcceptance> => {
+          const [found] = await tx
+            .select({ teamId: teamInvites.teamId })
+            .from(teamInvites)
+            .where(eq(teamInvites.id, id));
+          if (!found) return { status: "not_found" };
+          await lockTeam(tx, found.teamId);
           // Of two accepts at once, the second waits here and then finds the
           // invite gone.
           const [invite] = await tx.select().from(teamInvites).where(eq(teamInvites.id, id)).for("update");
@@ -336,11 +373,88 @@ export function createPostgresStore(db: DB): FullStore {
           return { status: "accepted", teamId: invite.teamId };
         });
       },
+      async createInviteLink(input) {
+        const [row] = await db.insert(teamInviteLinks).values(input).returning();
+        if (!row) throw new Error("team invite link insert returned no row");
+        return row;
+      },
+      async findInviteLink(tokenHash) {
+        const [row] = await db.select().from(teamInviteLinks).where(eq(teamInviteLinks.tokenHash, tokenHash)).limit(1);
+        return row ?? null;
+      },
+      async listInviteLinks(teamId) {
+        return db
+          .select()
+          .from(teamInviteLinks)
+          .where(eq(teamInviteLinks.teamId, teamId))
+          .orderBy(desc(teamInviteLinks.createdAt), desc(teamInviteLinks.id));
+      },
+      async revokeInviteLink(teamId, id, at) {
+        const mine = and(eq(teamInviteLinks.id, id), eq(teamInviteLinks.teamId, teamId));
+        const [revoked] = await db
+          .update(teamInviteLinks)
+          .set({ revokedAt: at })
+          .where(and(mine, isNull(teamInviteLinks.revokedAt)))
+          .returning();
+        if (revoked) return revoked;
+        const [row] = await db.select().from(teamInviteLinks).where(mine).limit(1);
+        return row ?? null;
+      },
+      async acceptInviteLink(tokenHash, userId, now) {
+        return db.transaction(async (tx): Promise<InviteLinkAcceptance> => {
+          const [found] = await tx
+            .select({ teamId: teamInviteLinks.teamId })
+            .from(teamInviteLinks)
+            .where(eq(teamInviteLinks.tokenHash, tokenHash));
+          if (!found) return { status: "not_found" };
+          await lockTeam(tx, found.teamId);
+          const [link] = await tx
+            .select()
+            .from(teamInviteLinks)
+            .where(eq(teamInviteLinks.tokenHash, tokenHash))
+            .for("update");
+          if (!link) return { status: "not_found" };
+          if (link.revokedAt !== null) return { status: "revoked" };
+          if (link.expiresAt !== null && link.expiresAt <= now) return { status: "expired" };
+          const [existing] = await tx
+            .select({ userId: teamMembers.userId })
+            .from(teamMembers)
+            .where(and(eq(teamMembers.teamId, link.teamId), eq(teamMembers.userId, userId)))
+            .limit(1);
+          if (existing) return { status: "accepted", teamId: link.teamId, alreadyMember: true };
+          if (link.maxUses !== null && link.useCount >= link.maxUses) return { status: "exhausted" };
+          await tx
+            .update(teamInviteLinks)
+            .set({ useCount: sql`${teamInviteLinks.useCount} + 1` })
+            .where(eq(teamInviteLinks.id, link.id));
+          await tx.insert(teamMembers).values({ teamId: link.teamId, userId, role: link.role }).onConflictDoNothing();
+          await dropInvite(tx, link.teamId, userId);
+          return { status: "accepted", teamId: link.teamId, alreadyMember: false };
+        });
+      },
     },
 
     projects: {
-      async listForTeams(teamIds) {
+      async listForTeams(teamIds, sinceByTeam) {
         if (teamIds.length === 0) return [];
+        // Keep empty projects in the outer join. Group teams sharing a cutoff.
+        const groups = new Map<number | undefined, string[]>();
+        for (const id of teamIds) {
+          const since = sinceByTeam?.get(id);
+          const ids = groups.get(since) ?? [];
+          ids.push(id);
+          groups.set(since, ids);
+        }
+        const visible = sinceByTeam?.size
+          ? or(
+              ...Array.from(groups, ([since, ids]) =>
+                and(
+                  inArray(projects.teamId, ids),
+                  since === undefined ? undefined : gte(issues.createdAt, new Date(since)),
+                ),
+              ),
+            )
+          : undefined;
         const rows = await db
           .select({
             project: projects,
@@ -348,7 +462,7 @@ export function createPostgresStore(db: DB): FullStore {
             featureRequestCount: sql<number>`count(*) filter (where ${issues.kind} = 'feature')`.mapWith(Number),
           })
           .from(projects)
-          .leftJoin(issues, eq(issues.projectId, projects.id))
+          .leftJoin(issues, and(eq(issues.projectId, projects.id), visible))
           .where(inArray(projects.teamId, teamIds))
           .groupBy(projects.id)
           .orderBy(desc(projects.createdAt));
@@ -381,6 +495,7 @@ export function createPostgresStore(db: DB): FullStore {
             ...(patch.sentryOrg !== undefined && { sentryOrg: patch.sentryOrg }),
             ...(patch.aiKey !== undefined && { aiKey: patch.aiKey }),
             ...(patch.emailCapture !== undefined && { emailCapture: patch.emailCapture }),
+            ...(patch.widgetBrand !== undefined && { widgetBrand: patch.widgetBrand }),
             ...(patch.nameCapture !== undefined && { nameCapture: patch.nameCapture }),
             ...(patch.sendReceiptEmail !== undefined && { sendReceiptEmail: patch.sendReceiptEmail }),
             ...(patch.sendResolutionEmail !== undefined && { sendResolutionEmail: patch.sendResolutionEmail }),
@@ -519,7 +634,7 @@ export function createPostgresStore(db: DB): FullStore {
           }),
         );
       },
-      async listSimilarityCandidates(projectId, { status, kind, limit } = {}) {
+      async listSimilarityCandidates(projectId, { status, kind, limit, since } = {}) {
         const query = db
           .select({
             id: issues.id,
@@ -527,14 +642,34 @@ export function createPostgresStore(db: DB): FullStore {
             text: issues.text,
             audioTranscript: issues.audioTranscript,
             videoTranscript: issues.videoTranscript,
-            region: issues.region,
-            metadata: issues.metadata,
             embedding: issues.embedding,
+            regionSelector: sql<string | null>`${issues.region}->>'selector'`,
+            metaUrl: sql<string>`coalesce(${issues.metadata}->>'url', '')`,
+            metaSelector: sql<string | null>`${issues.metadata}->>'selector'`,
+            metaConsoleErrors: sql<
+              string[]
+            >`case when jsonb_typeof(${issues.metadata}->'consoleErrors') = 'array' then ${issues.metadata}->'consoleErrors' else '[]'::jsonb end`,
           })
           .from(issues)
-          .where(and(issuesWhere(projectId, { status, kind }), isNull(issues.duplicateOf)))
+          .where(and(issuesWhere(projectId, { status, kind, since }), isNull(issues.duplicateOf)))
           .orderBy(desc(issues.createdAt), desc(issues.id));
-        return limit === undefined ? query : query.limit(limit);
+        const rows = await (limit === undefined ? query : query.limit(limit));
+        return rows.map(
+          (r): SimilarityCandidate => ({
+            id: r.id,
+            kind: r.kind,
+            text: r.text,
+            audioTranscript: r.audioTranscript,
+            videoTranscript: r.videoTranscript,
+            region: r.regionSelector !== null ? { selector: r.regionSelector } : null,
+            metadata: {
+              url: r.metaUrl,
+              ...(r.metaSelector !== null && { selector: r.metaSelector }),
+              consoleErrors: r.metaConsoleErrors,
+            },
+            embedding: r.embedding,
+          }),
+        );
       },
       async countForProject(projectId, filter) {
         const [row] = await db.select({ n: count() }).from(issues).where(issuesWhere(projectId, filter));
@@ -550,14 +685,14 @@ export function createPostgresStore(db: DB): FullStore {
         for (const { status, n } of rows) counts[status] += n;
         return counts;
       },
-      async mergedCounts(projectId, ids) {
+      async mergedCounts(projectId, ids, since) {
         const counts = new Map<string, number>();
         if (ids.length === 0) return counts;
         const unique = [...new Set(ids)];
         const rows = await db
           .select({ parentId: issues.duplicateOf, n: count() })
           .from(issues)
-          .where(and(eq(issues.projectId, projectId), inArray(issues.duplicateOf, unique)))
+          .where(and(issuesWhere(projectId, { since }), inArray(issues.duplicateOf, unique)))
           .groupBy(issues.duplicateOf);
         for (const row of rows) {
           if (row.parentId && row.n > 0) counts.set(row.parentId, row.n);
@@ -825,10 +960,6 @@ export function createPostgresStore(db: DB): FullStore {
           .where(eq(projectTags.projectId, projectId))
           .orderBy(asc(projectTags.name), asc(projectTags.id));
       },
-      async getTag(id) {
-        const [row] = await db.select().from(projectTags).where(eq(projectTags.id, id)).limit(1);
-        return row ?? null;
-      },
       async createTag(input) {
         try {
           const [row] = await db.insert(projectTags).values(input).returning();
@@ -984,11 +1115,14 @@ export function createPostgresStore(db: DB): FullStore {
           }
         });
       },
-      async listComments(issueId) {
+      async listComments(issueId, opts) {
+        const where = opts?.visibility
+          ? and(eq(issueComments.issueId, issueId), eq(issueComments.visibility, opts.visibility))
+          : eq(issueComments.issueId, issueId);
         const rows = await db
           .select()
           .from(issueComments)
-          .where(eq(issueComments.issueId, issueId))
+          .where(where)
           .orderBy(asc(issueComments.createdAt), asc(issueComments.id));
         if (rows.length === 0) return [];
         const mentions = await db
@@ -1017,8 +1151,18 @@ export function createPostgresStore(db: DB): FullStore {
           .where(eq(commentMentions.commentId, id));
         return { ...row, mentionedUserIds: mentions.map((m) => m.mentionedUserId) };
       },
-      async createComment({ issueId, authorId, parentCommentId, body, mentionedUserIds }) {
+      async createComment({
+        issueId,
+        authorId,
+        guestName = null,
+        guestEmail = null,
+        parentCommentId,
+        visibility = "internal",
+        body,
+        mentionedUserIds,
+      }) {
         return db.transaction(async (tx) => {
+          let effectiveVisibility = visibility;
           if (parentCommentId !== null) {
             const [parent] = await tx
               .select()
@@ -1031,11 +1175,22 @@ export function createPostgresStore(db: DB): FullStore {
             if (parent.parentCommentId !== null) {
               throw new Error("Replies cannot be nested more than one level");
             }
+            effectiveVisibility = parent.visibility;
           }
           const now = new Date();
           const [row] = await tx
             .insert(issueComments)
-            .values({ issueId, authorId, parentCommentId, body, createdAt: now, updatedAt: now })
+            .values({
+              issueId,
+              authorId,
+              guestName,
+              guestEmail,
+              parentCommentId,
+              visibility: effectiveVisibility,
+              body,
+              createdAt: now,
+              updatedAt: now,
+            })
             .returning();
           if (!row) throw new Error("comment insert returned no row");
           const uniqueMentions = [...new Set(mentionedUserIds)];
@@ -1120,11 +1275,17 @@ export function createPostgresStore(db: DB): FullStore {
     },
 
     features: {
-      async listForProject(projectId) {
+      async listForProject(projectId, since) {
         const rows = await db
           .select({ feature: features, requestCount: count(issues.id) })
           .from(features)
-          .leftJoin(issues, eq(issues.featureId, features.id))
+          .leftJoin(
+            issues,
+            and(
+              eq(issues.featureId, features.id),
+              since === undefined ? undefined : gte(issues.createdAt, new Date(since)),
+            ),
+          )
           .where(eq(features.projectId, projectId))
           .groupBy(features.id)
           .orderBy(desc(features.createdAt));
@@ -1918,7 +2079,7 @@ export function createPostgresStore(db: DB): FullStore {
             .where(and(eq(issueShares.issueId, input.issueId), isNull(issueShares.revokedAt)));
           const [row] = await tx
             .insert(issueShares)
-            .values({ ...input, createdAt: now })
+            .values({ ...input, allowGuestComments: input.allowGuestComments ?? false, createdAt: now })
             .returning();
           if (!row) throw new Error("issue share insert returned no row");
           return row;
@@ -1937,9 +2098,107 @@ export function createPostgresStore(db: DB): FullStore {
         const [row] = await db.select().from(issueShares).where(eq(issueShares.tokenHash, tokenHash)).limit(1);
         return row ?? null;
       },
+      async resolveByTokenHash(tokenHash) {
+        type JsonSubscription = Omit<
+          SubscriptionRecord,
+          "currentPeriodEnd" | "lastEventAt" | "createdAt" | "updatedAt"
+        > & {
+          currentPeriodEnd: string | null;
+          lastEventAt: string | null;
+          createdAt: string;
+          updatedAt: string;
+        };
+        type JsonTrial = Omit<TrialRecord, "startedAt" | "endsAt"> & {
+          startedAt: string;
+          endsAt: string;
+        };
+        type JsonOwner = {
+          userId: string;
+          email: string;
+          subscription: JsonSubscription | null;
+          trial: JsonTrial | null;
+        };
+
+        const [row] = await db
+          .select({
+            share: issueShares,
+            issue: issues,
+            project: projects,
+            owners: sql<JsonOwner[]>`coalesce((
+              select json_agg(json_build_object(
+                'userId', ${teamMembers.userId},
+                'email', ${users.email},
+                'subscription', case when ${subscriptions.id} is null then null else json_build_object(
+                  'id', ${subscriptions.id},
+                  'userId', ${subscriptions.userId},
+                  'dodoSubscriptionId', ${subscriptions.dodoSubscriptionId},
+                  'dodoCustomerId', ${subscriptions.dodoCustomerId},
+                  'dodoProductId', ${subscriptions.dodoProductId},
+                  'plan', ${subscriptions.plan},
+                  'period', ${subscriptions.period},
+                  'status', ${subscriptions.status},
+                  'currentPeriodEnd', ${subscriptions.currentPeriodEnd},
+                  'lastEventAt', ${subscriptions.lastEventAt},
+                  'createdAt', ${subscriptions.createdAt},
+                  'updatedAt', ${subscriptions.updatedAt}
+                ) end,
+                'trial', case when ${trials.id} is null then null else json_build_object(
+                  'id', ${trials.id},
+                  'email', ${trials.email},
+                  'userId', ${trials.userId},
+                  'startedAt', ${trials.startedAt},
+                  'endsAt', ${trials.endsAt},
+                  'transcriptionsUsed', ${trials.transcriptionsUsed}
+                ) end
+              ))
+              from ${teamMembers}
+              inner join ${users} on ${users.id} = ${teamMembers.userId}
+              left join ${subscriptions} on ${subscriptions.userId} = ${teamMembers.userId}
+              left join ${trials} on ${trials.email} = lower(${users.email})
+              where ${teamMembers.teamId} = ${projects.teamId}
+                and ${teamMembers.role} = 'owner'
+            ), '[]'::json)`,
+          })
+          .from(issueShares)
+          .innerJoin(issues, eq(issues.id, issueShares.issueId))
+          .innerJoin(projects, eq(projects.id, issues.projectId))
+          .where(eq(issueShares.tokenHash, tokenHash))
+          .limit(1);
+
+        if (!row) return null;
+        const rawOwners = typeof row.owners === "string" ? (JSON.parse(row.owners) as JsonOwner[]) : row.owners;
+        const owners: ResolvedShareOwner[] = rawOwners.map((owner) => ({
+          userId: owner.userId,
+          email: owner.email,
+          subscription: owner.subscription
+            ? {
+                ...owner.subscription,
+                currentPeriodEnd:
+                  owner.subscription.currentPeriodEnd === null ? null : new Date(owner.subscription.currentPeriodEnd),
+                lastEventAt: owner.subscription.lastEventAt === null ? null : new Date(owner.subscription.lastEventAt),
+                createdAt: new Date(owner.subscription.createdAt),
+                updatedAt: new Date(owner.subscription.updatedAt),
+              }
+            : null,
+          trial: owner.trial
+            ? {
+                ...owner.trial,
+                startedAt: new Date(owner.trial.startedAt),
+                endsAt: new Date(owner.trial.endsAt),
+              }
+            : null,
+        }));
+        return {
+          share: row.share,
+          issue: row.issue,
+          project: row.project,
+          owners,
+        };
+      },
       async updateForIssue(issueId, patch) {
-        const set: { includeReporter?: boolean; expiresAt?: Date | null } = {};
+        const set: { includeReporter?: boolean; allowGuestComments?: boolean; expiresAt?: Date | null } = {};
         if (patch.includeReporter !== undefined) set.includeReporter = patch.includeReporter;
+        if (patch.allowGuestComments !== undefined) set.allowGuestComments = patch.allowGuestComments;
         if (patch.expiresAt !== undefined) set.expiresAt = patch.expiresAt;
         if (Object.keys(set).length === 0) {
           const [row] = await db

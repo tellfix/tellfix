@@ -249,4 +249,153 @@ describe("IssueTrail", () => {
   it("shows nothing for a report with no errors and no trail", () => {
     expect(render({}).textContent).toBe("");
   });
+
+  it("links both Trail filters and Request details tablists to tabpanels with roving tabIndex and Arrow-key navigation", async () => {
+    const host = render({
+      console: [{ at: T0 + 1_000, level: "error", text: "Boom" }],
+      requests: [
+        {
+          at: T0 + 2_000,
+          method: "POST",
+          url: "https://shop.test/api/pay",
+          status: 500,
+          requestHeaders: { "content-type": "application/json" },
+          requestBody: '{"ok":true}',
+          responseBody: '{"err":true}',
+        },
+      ],
+    });
+
+    const filterTablist = host.querySelector<HTMLElement>('[role="tablist"][aria-label="Trail filters"]');
+    expect(filterTablist).not.toBeNull();
+    const filterTabs = [...(filterTablist?.querySelectorAll<HTMLButtonElement>('[role="tab"]') ?? [])];
+    expect(filterTabs).toHaveLength(3);
+    const [allTab, errorsTab] = filterTabs;
+    const activeFilterPanel = host.querySelector<HTMLElement>('[role="tabpanel"][data-state="active"]');
+    expect(allTab?.getAttribute("aria-controls")).toBe(activeFilterPanel?.id);
+
+    await act(async () => {
+      allTab?.focus();
+      await Promise.resolve();
+    });
+    expect(allTab?.tabIndex).toBe(0);
+    expect(errorsTab?.tabIndex).toBe(-1);
+
+    await act(async () => {
+      allTab?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(document.activeElement).toBe(errorsTab);
+    expect(errorsTab?.getAttribute("aria-selected")).toBe("true");
+
+    // Return to All and expand the request row to test Request details tablist
+    act(() => allTab?.click());
+    act(() => host.querySelector<HTMLButtonElement>("li[title] > button")?.click());
+
+    const detailsTablist = host.querySelector<HTMLElement>('[role="tablist"][aria-label="Request details"]');
+    expect(detailsTablist).not.toBeNull();
+    const detailsTabs = [...(detailsTablist?.querySelectorAll<HTMLButtonElement>('[role="tab"]') ?? [])];
+    expect(detailsTabs.map((t) => t.textContent)).toEqual(["Headers", "Request", "Response"]);
+    const [headersTab, , responseTab] = detailsTabs;
+    expect(responseTab?.getAttribute("aria-selected")).toBe("true");
+
+    await act(async () => {
+      responseTab?.focus();
+      await Promise.resolve();
+    });
+    expect(responseTab?.tabIndex).toBe(0);
+    expect(headersTab?.tabIndex).toBe(-1);
+
+    await act(async () => {
+      responseTab?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(document.activeElement).toBe(headersTab);
+    expect(headersTab?.getAttribute("aria-selected")).toBe("true");
+    const activeDetailsPanel = detailsTablist
+      ?.closest('[data-slot="tabs"]')
+      ?.querySelector<HTMLElement>('[role="tabpanel"][data-state="active"]');
+    expect(headersTab?.getAttribute("aria-controls")).toBe(activeDetailsPanel?.id);
+  });
+
+  it("keeps the list and the open request's tab when the filter changes", () => {
+    const host = render({
+      requests: [
+        {
+          at: T0,
+          method: "POST",
+          url: "https://shop.test/api/pay",
+          status: 500,
+          requestBody: "{}",
+          responseBody: "{}",
+        },
+      ],
+    });
+    const tab = (list: string, name: string) =>
+      [...host.querySelectorAll<HTMLButtonElement>(`[aria-label="${list}"] [role="tab"]`)].find((t) =>
+        t.textContent.startsWith(name),
+      );
+    act(() => host.querySelector<HTMLButtonElement>("li[title] > button")?.click());
+    act(() => tab("Request details", "Headers")?.click());
+    const list = host.querySelector("ul");
+
+    act(() => tab("Trail filters", "Failed")?.click());
+    expect(tab("Trail filters", "Failed")?.getAttribute("aria-selected")).toBe("true");
+    // the same element, so its scroll stays too
+    expect(host.querySelector("ul")).toBe(list);
+    expect(tab("Request details", "Headers")?.getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("interleaves user actions by timestamp, filters under Actions tab, matches search, and syncs with replay", () => {
+    const sought: number[] = [];
+    const host = render(
+      {
+        actions: [
+          { at: T0 + 1_000, type: "navigate", url: "https://shop.test/checkout" },
+          { at: T0 + 2_000, type: "input", target: "input#promo" },
+          { at: T0 + 3_000, type: "click", target: "button#apply", label: "Apply", repeats: 2 },
+        ],
+        requests: [{ at: T0 + 4_000, method: "POST", url: "https://shop.test/api/promo", status: 500, ms: 120 }],
+        console: [{ at: T0 + 5_000, level: "error", text: "Promo failed" }],
+      },
+      { replayStart: T0, replayTime: 3_000, onSeek: (at) => sought.push(at) },
+    );
+
+    const rows = () => [...host.querySelectorAll("li")].map((row) => row.textContent);
+    expect(rows()).toEqual([
+      "0:01navigate/checkout",
+      "0:02inputinput#promo",
+      '0:03click"Apply" button#apply ×2',
+      "0:04POST /api/promo500 · 120 ms",
+      "0:05errorPromo failed",
+    ]);
+
+    // Active row highlights the latest event at or before replayStart + 3_000
+    const active = host.querySelectorAll('li[data-active="true"]');
+    expect(active).toHaveLength(1);
+    expect(active[0]?.textContent).toContain("button#apply");
+
+    // Clicking an action row seeks to its timestamp
+    act(() => host.querySelector<HTMLButtonElement>("li button")?.click());
+    expect(sought).toEqual([T0 + 1_000]);
+
+    // Actions tab filters to action rows only
+    const tabs = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+    act(() => tabs.find((t) => t.textContent === "Actions · 3")?.click());
+    expect(rows()).toEqual(["0:01navigate/checkout", "0:02inputinput#promo", '0:03click"Apply" button#apply ×2']);
+
+    // Search matches by selector or route path
+    const search = host.querySelector<HTMLInputElement>('input[type="search"]');
+    act(() => {
+      if (!search) return;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(search, "promo");
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(rows()).toEqual(["0:02inputinput#promo"]);
+  });
+
+  it("shows no Actions tab for a report without actions", () => {
+    const host = render({ console: [{ at: T0, level: "warn", text: "low" }] });
+    expect(host.textContent).not.toContain("Actions");
+  });
 });

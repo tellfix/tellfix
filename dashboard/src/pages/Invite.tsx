@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { useSession } from "@hono/auth-js/react";
-import type { ReceivedInvite } from "@tellfix/shared";
+import type { ReceivedInvite, ReceivedInviteLink } from "@tellfix/shared";
 
 import { ConsentMessage, ConsentShell } from "../components/ConsentPage";
 import { Button } from "../components/ui/button";
@@ -99,6 +99,85 @@ export function Invite() {
       {state.kind === "gone" && (
         <ConsentMessage title="This invite can't be used">
           {state.message}. Ask for a new invite, or{" "}
+          <Link to="/" className="text-emphasis underline underline-offset-4">
+            go to your projects
+          </Link>
+          .
+        </ConsentMessage>
+      )}
+    </ConsentShell>
+  );
+}
+
+type JoinLinkState =
+  | { kind: "loading" }
+  | { kind: "ready"; link: ReceivedInviteLink }
+  | { kind: "gone"; message: string };
+
+/** `/join/:token` - a shareable team invite link. Any signed-in account can
+ *  accept; existing members are redirected straight to the team's landing route. */
+export function JoinTeam() {
+  const { token = "" } = useParams<{ token: string }>();
+  const navigate = useNavigate();
+  const [state, setState] = useState<JoinLinkState>({ kind: "loading" });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .getInviteLink(token)
+      .then(async (link) => {
+        if (cancelled) return;
+        if (link.alreadyMember) {
+          const target = await landingFor(link.teamId);
+          if (!cancelled) navigate(target, { replace: true });
+          return;
+        }
+        setState({ kind: "ready", link });
+      })
+      .catch((e: unknown) => {
+        if (cancelled || isAuthRedirect(e)) return;
+        setState({ kind: "gone", message: (e as Error).message });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [token, navigate]);
+
+  async function accept() {
+    setBusy(true);
+    setError(null);
+    try {
+      const { teamId } = await api.acceptInviteLink(token);
+      navigate(await landingFor(teamId), { replace: true });
+    } catch (e) {
+      if (!isAuthRedirect(e)) setError((e as Error).message);
+      setBusy(false);
+    }
+  }
+
+  return (
+    <ConsentShell>
+      {state.kind === "loading" && <Loading />}
+
+      {state.kind === "ready" && (
+        <>
+          <h1 className="text-lg font-bold tracking-tight text-emphasis">Join {state.link.teamName}</h1>
+          <p className="mt-2 text-sm text-muted">
+            You're invited to join {state.link.teamName} as {ROLE_LABELS[state.link.role].toLowerCase()}. You'll see the
+            team's projects and the reports they receive.
+          </p>
+          <Button className="mt-8 w-full" onClick={() => void accept()} disabled={busy}>
+            {busy ? "Joining…" : `Join ${state.link.teamName}`}
+          </Button>
+          {error && <StatusBanner className="mt-3 text-sm">{error}</StatusBanner>}
+        </>
+      )}
+
+      {state.kind === "gone" && (
+        <ConsentMessage title="This invite link can't be used">
+          {state.message}. Ask an admin for a new link, or{" "}
           <Link to="/" className="text-emphasis underline underline-offset-4">
             go to your projects
           </Link>

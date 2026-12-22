@@ -28,11 +28,9 @@ const read = (path: string) => readFileSync(new URL(path, ROOT), "utf8");
 const manifest = (dir: string): Manifest => JSON.parse(read(`${dir}/package.json`));
 const deps = (dir: string) => Object.keys(manifest(dir).dependencies ?? {});
 
-/** The packages on npm: the web SDK and the CLI. Everything else stays in the
- *  monorepo: the web package's build bundles core, the framework bindings
- *  (react, vue, svelte, angular), widget and shared into it, and the CLI uses
- *  shared for types only. */
-const PUBLISHED = ["packages/web", "packages/cli"];
+/** Public package manifests. React Native is installed from a local tarball
+ *  until its first release. Automatic publishing has a separate allowlist. */
+const PUBLISHED = ["packages/web", "packages/cli", "mobile/react-native"];
 const PRIVATE = [
   ...[
     "shared",
@@ -58,8 +56,12 @@ const PRIVATE = [
 const FRAMEWORK_APPS = "e2e/frameworks/apps/";
 
 describe("publishing", () => {
-  it("publishes only @tellfix/web and @tellfix/cli, and nothing they can't install", () => {
-    expect(PUBLISHED.map((dir) => manifest(dir).name)).toEqual(["@tellfix/web", "@tellfix/cli"]);
+  it("keeps the npm packages installable without private dependencies", () => {
+    expect(PUBLISHED.map((dir) => manifest(dir).name)).toEqual([
+      "@tellfix/web",
+      "@tellfix/cli",
+      "@tellfix/react-native",
+    ]);
     for (const dir of PUBLISHED) {
       const m = manifest(dir);
       expect(m.private, dir).toBeUndefined();
@@ -83,9 +85,9 @@ describe("publishing", () => {
       .split("\n")
       .filter((file) => file !== "" && file !== "package.json" && !file.includes("node_modules"))
       .map((file) => file.replace(/\/package\.json$/, ""));
-    // The frameworks test's apps (e2e/frameworks/apps) are not packages of
-    // this workspace: npm installs each on its own. They are private too.
-    const apps = all.filter((dir) => dir.startsWith(FRAMEWORK_APPS));
+    // The browser test apps and Expo example install their SDK tarballs
+    // with npm outside the workspace. They are private too.
+    const apps = all.filter((dir) => dir.startsWith(FRAMEWORK_APPS) || dir === "mobile/react-native/example");
     expect(apps.length).toBeGreaterThan(5);
     expect(all.filter((dir) => !apps.includes(dir)).toSorted()).toEqual([...PUBLISHED, ...PRIVATE].toSorted());
     for (const dir of [...PRIVATE, ...apps]) expect(manifest(dir).private, dir).toBe(true);
@@ -414,6 +416,72 @@ describe("steps that can't be taken back", () => {
         "vars.CLOUDFLARE_ACCOUNT_ID != ''",
       ]);
     }
+    const publishNpm = jobs.find((j) => j.id === "publish-npm");
+    expect(publishNpm?.needs).toEqual(["deploy-gate", "npm-pending"]);
+    const publishCondition = publishNpm?.if?.match(/\$\{\{(.+)\}\}/s)?.[1]?.trim();
+    expect(publishCondition?.split(/\s*&&\s*/)).toEqual([
+      "!cancelled()",
+      "needs.deploy-gate.result == 'success'",
+      "needs.npm-pending.result == 'success'",
+      "needs.npm-pending.outputs.pending == 'true'",
+      "github.repository == 'tellfix/tellfix'",
+    ]);
+  });
+
+  it("runs pr-gate on every pull request and validates required and path-filtered job results", () => {
+    const jobs = parseWorkflowWiring(read(".github/workflows/ci.yml"));
+    const prGate = jobs.find((j) => j.id === "pr-gate");
+    const requiredJobs = ["scope", "checks"] as const;
+    const filteredJobs = ["test", "build", "docker", "wordpress", "e2e", "frameworks"] as const;
+    const allJobs = [...requiredJobs, ...filteredJobs];
+
+    expect(prGate?.needs).toEqual(allJobs);
+    const condition = prGate?.if?.match(/\$\{\{(.+)\}\}/s)?.[1]?.trim();
+    expect(condition?.split(/\s*&&\s*/)).toEqual(["!cancelled()", "github.event_name == 'pull_request'"]);
+
+    // Lightweight gate: one script step, no checkout or external actions.
+    expect(prGate?.steps).toHaveLength(1);
+    const step = prGate?.steps[0];
+    expect(step?.uses).toBeUndefined();
+    for (const job of allJobs) {
+      expect(step?.env.get(job.toUpperCase())).toBe(`\${{ needs.${job}.result }}`);
+    }
+
+    const script = step?.run?.replace(/^[|>][+-]?\n/, "") ?? "";
+    expect(script.trim()).not.toBe("");
+    const runGate = (results: Record<string, string>) =>
+      spawnSync("sh", ["-c", script], {
+        env: {
+          PATH: process.env.PATH,
+          ...Object.fromEntries(Object.entries(results).map(([k, v]) => [k.toUpperCase(), v])),
+        },
+        encoding: "utf8",
+      });
+
+    const allSuccess = Object.fromEntries(allJobs.map((job) => [job, "success"]));
+    expect(runGate(allSuccess).status).toBe(0);
+
+    const docsOnly = {
+      ...Object.fromEntries(requiredJobs.map((job) => [job, "success"])),
+      ...Object.fromEntries(filteredJobs.map((job) => [job, "skipped"])),
+    };
+    expect(runGate(docsOnly).status).toBe(0);
+
+    for (const job of requiredJobs) {
+      for (const badResult of ["failure", "skipped", "cancelled"]) {
+        const res = runGate({ ...allSuccess, [job]: badResult });
+        expect(res.status).not.toBe(0);
+        expect(res.stdout).toContain(`'${job}'`);
+      }
+    }
+
+    for (const job of filteredJobs) {
+      for (const badResult of ["failure", "cancelled"]) {
+        const res = runGate({ ...allSuccess, [job]: badResult });
+        expect(res.status).not.toBe(0);
+        expect(res.stdout).toContain(`'${job}'`);
+      }
+    }
   });
 
   it("deploys the app only after its migrations have run", () => {
@@ -639,6 +707,41 @@ describe("GitHub Actions", () => {
     expect(offences).toEqual([]);
   });
 
+  it("enables Cosign signature verification on Alpine live install legs", () => {
+    const installSection = read(".github/workflows/cli-install.yml").split("\n  install:\n")[1];
+    expect(installSection).toBeDefined();
+    const stepsSection = installSection?.split("\n    steps:\n")[1];
+    expect(stepsSection).toBeDefined();
+
+    const steps: string[] = [];
+    let current: string[] | undefined;
+    for (const line of (stepsSection ?? "").split("\n")) {
+      if (/^ {6}- /.test(line)) {
+        if (current) steps.push(current.join("\n"));
+        current = [line];
+      } else if (current) {
+        current.push(line);
+      }
+    }
+    if (current) steps.push(current.join("\n"));
+
+    const cosignStep = steps.find((step) => /uses:\s*sigstore\/cosign-installer@/.test(step));
+    expect(cosignStep).toBeDefined();
+    expect(cosignStep).toMatch(/^\s*-\s+if:\s*inputs\.site != ''\s*$/m);
+    expect(cosignStep).not.toContain("matrix.alpine");
+
+    const requireSigStep = steps.find((step) => step.includes("TELLFIX_REQUIRE_SIGNATURE=1"));
+    expect(requireSigStep).toBeDefined();
+    expect(requireSigStep).toMatch(/^\s*-\s+if:\s*inputs\.site != ''\s*$/m);
+    expect(requireSigStep).not.toContain("matrix.alpine");
+
+    const alpineStep = steps.find((step) => /^\s*-\s+if:\s*matrix\.alpine\s*$/m.test(step));
+    expect(alpineStep).toBeDefined();
+    expect(alpineStep).toContain("-e TELLFIX_REQUIRE_SIGNATURE");
+    expect(alpineStep).toContain("command -v cosign");
+    expect(alpineStep).toContain(":/usr/local/bin/cosign:ro");
+  });
+
   it("reads the WordPress plugin's version from its header, TELLFIX_VERSION and readme, as the release checks the tag against", () => {
     // The release workflow's own lines, run against the plugin as it is, so a
     // reformatted header or define fails here instead of on a release tag.
@@ -757,6 +860,29 @@ jobs:
   : runs-on: ubuntu-latest
 `),
     ).toThrow("unrecognised workflow job key");
+  });
+
+  it("caches pinned Bun archives before building standalone CLI binaries", () => {
+    const targets = [
+      { file: ".github/workflows/cli-install.yml", job: "build", buildRun: "build:binaries" },
+      { file: ".github/workflows/ci.yml", job: "release-cli", buildRun: "release:binaries --build" },
+    ];
+    for (const { file, job: jobId, buildRun } of targets) {
+      const job = parseWorkflowWiring(read(file)).find((j) => j.id === jobId);
+      expect(job, `${file}: jobs.${jobId}`).toBeDefined();
+      const steps = job?.steps ?? [];
+      const cacheIndex = steps.findIndex(
+        (step) => step.uses?.startsWith("actions/cache@") === true && step.with.get("path") === "~/.cache/tellfix-bun",
+      );
+      const buildIndex = steps.findIndex((step) => step.run?.includes(buildRun) === true);
+      expect(cacheIndex, `${file}: jobs.${jobId} cache step`).toBeGreaterThanOrEqual(0);
+      expect(buildIndex, `${file}: jobs.${jobId} build step`).toBeGreaterThan(cacheIndex);
+      const cacheStep = steps[cacheIndex];
+      expect(cacheStep?.with.get("key")).toBe(
+        "tellfix-bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/cli/scripts/binaries.ts') }}",
+      );
+      expect(cacheStep?.with.has("restore-keys")).toBe(false);
+    }
   });
 });
 
@@ -924,6 +1050,7 @@ type WorkflowStep = {
   uses: string | undefined;
   run: string | undefined;
   env: Map<string, string>;
+  with: Map<string, string>;
   /** a dorny/paths-filter step's filters: name to patterns */
   filters: Map<string, string[]> | undefined;
 };
@@ -1019,6 +1146,7 @@ function parseWorkflowWiring(source: string): WorkflowJobWiring[] {
         uses,
         run: valueOf(step, prop("run")),
         env: mappingOf(linesUnder(step, new RegExp(`${prop("env").source}\\s*$`))),
+        with: mappingOf(linesUnder(step, new RegExp(`${prop("with").source}\\s*$`))),
         filters: filters === undefined ? undefined : parsePathsFilters(filters),
       };
     });

@@ -1,10 +1,27 @@
-// The extension's manifest, one per browser, from one description. Chrome
-// runs the background as a service worker; Firefox runs Manifest V3
-// backgrounds as event pages, and needs an add-on id and a statement of what
-// data the extension sends (required of every new Firefox extension since
-// November 2025).
+import type { StartMode } from "@tellfix/widget/extension-bridge";
 
-export type Browser = "chrome" | "firefox";
+// Chrome and Safari run the background as a service worker. Firefox uses
+// an event page and requires an add-on id and data collection declaration.
+
+export const BROWSERS = ["chrome", "firefox", "safari"] as const;
+export type Browser = (typeof BROWSERS)[number];
+
+/** The keyboard shortcuts' names, as the manifest declares them and the
+ *  background hears them. */
+export const EXTENSION_COMMANDS = {
+  openChooser: "open-chooser",
+  startScreenshot: "start-screenshot",
+  startRecording: "start-recording",
+} as const;
+
+export type ExtensionCommand = (typeof EXTENSION_COMMANDS)[keyof typeof EXTENSION_COMMANDS];
+
+/** What each shortcut starts; undefined opens the chooser. */
+export const COMMAND_MODES: Record<ExtensionCommand, StartMode | undefined> = {
+  [EXTENSION_COMMANDS.openChooser]: undefined,
+  [EXTENSION_COMMANDS.startScreenshot]: "screenshot",
+  [EXTENSION_COMMANDS.startRecording]: "record",
+};
 
 export interface ManifestOptions {
   browser: Browser;
@@ -50,13 +67,36 @@ export function manifest({ browser, version, apiUrl, extraHosts = [] }: Manifest
     homepage_url: "https://tellfix.app/install/browser-extension",
     icons,
     action: { default_title: "Report a bug with Tellfix", default_popup: "popup.html", default_icon: icons },
-    // activeTab: the tab whose button was clicked, until it navigates away.
-    // No access to any page before that click, and no <all_urls>.
+    // activeTab: the tab whose button was clicked, or a shortcut pressed on,
+    // until it navigates away. On install that is all: no access to any page
+    // before then, and no <all_urls>.
     permissions: ["activeTab", "scripting", "storage"],
     host_permissions: [`${new URL(apiUrl).origin}/*`, ...extraHosts],
+    // Asked for one site at a time, when the person switches "Auto-capture
+    // logs" on for it: its pages then run early-collector.js as they load,
+    // before any click. Given back when they switch it off or sign out.
+    optional_host_permissions: ["https://*/*", "http://*/*"],
+    commands: {
+      [EXTENSION_COMMANDS.openChooser]: {
+        suggested_key: { default: "Alt+Shift+B", mac: "Alt+Shift+B" },
+        description: "Open the Tellfix bug reporter",
+      },
+      [EXTENSION_COMMANDS.startScreenshot]: {
+        suggested_key: { default: "Alt+Shift+S", mac: "Alt+Shift+S" },
+        description: "Take an annotated screenshot with Tellfix",
+      },
+      [EXTENSION_COMMANDS.startRecording]: {
+        suggested_key: { default: "Alt+Shift+R", mac: "Alt+Shift+R" },
+        description: "Start a screen recording with Tellfix",
+      },
+    },
   };
-  if (browser === "chrome") {
-    return { ...common, background: { service_worker: "background.js" }, minimum_chrome_version: "116" };
+  if (browser !== "firefox") {
+    return {
+      ...common,
+      background: { service_worker: "background.js" },
+      ...(browser === "chrome" && { minimum_chrome_version: "116" }),
+    };
   }
   return {
     ...common,

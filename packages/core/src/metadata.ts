@@ -9,7 +9,7 @@ import type {
 } from "@tellfix/shared";
 import { redactUrl } from "./redact.ts";
 import { earlyErrors } from "./early.ts";
-import { cssPath } from "./selector.ts";
+import { cssPath, ownUi } from "./selector.ts";
 import { cut, onConsole, TEXT_MAX, type TrailSnapshot } from "./trail.ts";
 
 const MAX_ERRORS = 20;
@@ -52,21 +52,6 @@ const MAX_SLOW_SENT = 20;
  *  of Interaction to Next Paint. */
 const SLOW_MS = 200;
 const TARGET_MAX = 500;
-/** Tellfix's own UI, and the host's buttons that open it: taking a
- *  screenshot can hold up the click that asked for it. */
-const OWN_UI = "[data-tellfix],[data-tellfix-host],[data-tellfix-root],[data-tellfix-highlight]";
-
-/** Whether `el` is in Tellfix's own UI. The widget renders in a shadow root,
- *  which `closest()` doesn't leave, so the walk goes on from each root's
- *  host. */
-function ownUi(el: Element): boolean {
-  for (let node: Element | null = el; node; ) {
-    if (node.closest(OWN_UI)) return true;
-    const root = node.getRootNode();
-    node = typeof ShadowRoot !== "undefined" && root instanceof ShadowRoot ? root.host : null;
-  }
-  return false;
-}
 
 /** A rolling buffer of the interactions the page was slow to answer, owned
  *  by one `createTellfix()` instance. */
@@ -229,6 +214,7 @@ export function captureMetadata({
     consoleErrors,
     ...(trail?.console && { console: trail.console }),
     ...(trail?.requests && { requests: trail.requests }),
+    ...(trail?.actions && { actions: trail.actions }),
     ...(slowInteractions && { slowInteractions }),
     identity,
     // An empty list says nothing; leave it out like an unset one.
