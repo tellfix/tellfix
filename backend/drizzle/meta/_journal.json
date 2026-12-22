@@ -302,6 +302,13 @@
       "when": 1797954797649,
       "tag": "0042_public_portal",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1797963073221,
+      "tag": "0043_missing_btree_indexes",
+      "breakpoints": true
     }
   ]
 }
