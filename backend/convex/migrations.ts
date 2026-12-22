@@ -1,3 +1,6 @@
+import { v } from "convex/values";
+
+import { emptyIssueIndex, indexIssue, searchEntry } from "./lib/issueIndex.ts";
 import { serverMutation } from "./lib/server.ts";
 
 /**
@@ -41,5 +44,34 @@ export const teams = serverMutation({
       if (row.ownerId !== undefined) await ctx.db.patch(row._id, { teamId: row.ownerId, ownerId: undefined });
     }
     return { teams: owners.size, projects: projects.length, connections: connections.length };
+  },
+});
+
+/** One resumable batch per call. Until the final batch, reads still use
+ * the ordered issues index. Concurrent inserts are indexed immediately,
+ * including imports on either side of the cursor. */
+export const issueIndex = serverMutation({
+  args: { projectId: v.string() },
+  handler: async (ctx, { projectId }) => {
+    const project = await ctx.db
+      .query("projects")
+      .withIndex("with_id", (q) => q.eq("id", projectId))
+      .unique();
+    if (!project) throw new Error(`no project ${projectId}`);
+    if (project.issueIndex?.cursor === null) return { done: true, added: 0 };
+    const index = project.issueIndex ?? emptyIssueIndex();
+    const page = await ctx.db
+      .query("issues")
+      .withIndex("by_project", (q) => q.eq("projectId", projectId))
+      .paginate({ cursor: index.cursor, numItems: 64, maximumBytesRead: 2 * 1024 * 1024 });
+    let added = 0;
+    for (const row of page.page) {
+      if (await searchEntry(ctx.db, row._id)) continue;
+      await indexIssue(ctx.db, index, row._id, row);
+      added++;
+    }
+    index.cursor = page.isDone ? null : page.continueCursor;
+    await ctx.db.patch(project._id, { issueIndex: index });
+    return { done: page.isDone, added };
   },
 });

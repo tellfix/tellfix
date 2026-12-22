@@ -2,10 +2,12 @@ import { readdirSync } from "node:fs";
 import { join, relative } from "node:path";
 
 import { convexTest } from "convex-test";
-import { beforeAll, vi } from "vitest";
+import { beforeAll, expect, it, vi } from "vitest";
 
+import { api } from "../../convex/_generated/api.js";
 import schema from "../../convex/schema.ts";
-import { describeStoreConformance } from "../testing/store-conformance.ts";
+import { generateProjectKey } from "../lib/projectKey.ts";
+import { describeStoreConformance, issueInput } from "../testing/store-conformance.ts";
 import type { ConvexCaller } from "../convex-caller.ts";
 import { createConvexStore } from "./convex.ts";
 
@@ -29,10 +31,10 @@ const modules: Record<string, () => Promise<unknown>> = Object.fromEntries(
 );
 
 /** The backend's caller, with convex-test in place of a deployment. */
-function caller(): ConvexCaller {
+function caller(deployment = convexTest(schema, modules)): ConvexCaller {
   // convex-test types each call by its function; the caller's own signature
   // already does that, so it is called untyped here
-  const t = convexTest(schema, modules) as unknown as {
+  const t = deployment as unknown as {
     query(fn: unknown, args: object): Promise<never>;
     mutation(fn: unknown, args: object): Promise<never>;
   };
@@ -53,4 +55,153 @@ describeStoreConformance("Convex (convex-test)", {
   reset: async () => {
     store = createConvexStore(caller());
   },
+});
+
+it("pages a project larger than one transaction and backfills it while reports change", async () => {
+  const t = convexTest({ schema, modules, transactionLimits: true });
+  const client = caller(t);
+  const query = vi.spyOn(client, "query");
+  const { projects, issues, triage, retention } = createConvexStore(client);
+  const { id: projectId } = await projects.create({
+    teamId: "t",
+    name: "Large",
+    key: generateProjectKey(),
+    allowedOrigins: [],
+  });
+  const at = new Date("2026-01-01");
+  // More than 16 MiB of reports with one timestamp. Only the oldest two
+  // match both terms. Reproduce a deployment predating status and kind.
+  const size = 1100;
+  const template = issueInput(projectId);
+  const transcript = "something on this page is broken ".repeat(500);
+  await t.run(async ({ db }) => {
+    const project = await db.query("projects").unique();
+    await db.patch(project!._id, { issueIndex: undefined, issueCount: size });
+  });
+  for (let start = 0; start < size; start += 100) {
+    await t.run(async ({ db }) => {
+      for (let i = start; i < start + 100; i++) {
+        await db.insert("issues", {
+          ...template,
+          id: String(i).padStart(4, "0"),
+          createdAt: at.getTime(),
+          kind: undefined,
+          text: i < 2 ? "Unexpected ÉCRAN-x!" : "ordinary",
+          audioTranscript: transcript,
+          videoTranscript: null,
+        });
+      }
+    });
+  }
+  const rare = { q: "CRAN-X! billing" };
+  expect((await issues.listForProject(projectId, { ...rare, limit: 2 })).map((r) => r.id)).toEqual(["0001", "0000"]);
+  expect(query.mock.calls.length).toBeGreaterThan(1);
+  const migrate = () => client.mutation(api.migrations.issueIndex, { projectId });
+  expect(await migrate()).toEqual({ done: false, added: 64 });
+  expect((await issues.countByStatus(projectId)).open).toBe(size);
+  await triage.apply(["0001", "1099", "0001"], { status: "resolved" }, null);
+  await retention.deleteIssues(["0002", "1098"]);
+  await issues.create(issueInput(projectId, { id: "import", kind: "feature", createdAt: at, status: "in_progress" }));
+  await issues.setTranscript("1099", "video", { status: "done", text: "ÉCRAN-x!" });
+  for (let i = 0; i < 30; i++) {
+    if ((await migrate()).done) break;
+  }
+  expect(await migrate()).toEqual({ done: true, added: 0 });
+  query.mockClear();
+  expect(await issues.countByStatus(projectId)).toEqual({
+    new: 0,
+    open: size - 4,
+    in_progress: 1,
+    resolved: 2,
+    closed: 0,
+  });
+  expect(await issues.countForProject(projectId, { kind: "bug", status: ["resolved", "resolved"] })).toBe(2);
+  expect(await issues.countForProject(projectId, { kind: "feature" })).toBe(1);
+  expect((await issues.countByStatus(projectId, rare)).resolved).toBe(2);
+  expect(query).toHaveBeenCalledTimes(4);
+  const first = await issues.listSummariesForProject(projectId, { ...rare, limit: 2 });
+  expect(first.map((r) => r.id)).toEqual(["1099", "0001"]);
+  await retention.deleteIssues(["0001"]);
+  const after = { id: "0001", createdAt: at };
+  expect((await issues.listForProject(projectId, { ...rare, after })).map((r) => r.id)).toEqual(["0000"]);
+  expect((await issues.countByStatus(projectId)).resolved).toBe(1);
+  // One common term exceeds Convex's search result cap. Don't truncate,
+  // and don't lose the later, rare word when falling back to ordered pages.
+  expect(await issues.countForProject(projectId, { q: "something" })).toBe(size - 3);
+  expect((await issues.listForProject(projectId, { q: "something CRAN-X!", limit: 2 })).map((r) => r.id)).toEqual([
+    "1099",
+    "0000",
+  ]);
+  await issues.setTranscript("1099", "video", { status: "done", text: "changed" });
+  expect(await issues.countForProject(projectId, rare)).toBe(1);
+}, 30000);
+
+it("keeps substring matches beyond the term budget and cleans up the index", async () => {
+  const t = convexTest({ schema, modules, transactionLimits: true });
+  const { projects, issues } = createConvexStore(caller(t));
+  const { id } = await projects.create({ teamId: "t", name: "Long", key: generateProjectKey(), allowedOrigins: [] });
+  const report = issueInput(id);
+  await issues.create(report);
+  const long = Array.from({ length: 4000 }, (_, i) => String.fromCharCode(0x4000 + i)).join("");
+  await issues.setTranscript(report.id, "audio", { status: "done", text: long + " ending!" });
+  expect(await issues.countForProject(id, { q: "DING!" })).toBe(1);
+  expect(await issues.countForProject(id, { q: "!" })).toBe(1);
+  expect(await issues.countForProject(id, { q: "absent" })).toBe(0);
+  await projects.delete(id);
+  expect(await t.run((ctx) => ctx.db.query("issueSearch").collect())).toEqual([]);
+});
+
+it("bounds bytes even for a small number of large filtered reports and merged counts", async () => {
+  const t = convexTest({ schema, modules, transactionLimits: true });
+  const { projects, issues } = createConvexStore(caller(t));
+  const { id: projectId } = await projects.create({
+    teamId: "t",
+    name: "Large reports",
+    key: generateProjectKey(),
+    allowedOrigins: [],
+  });
+  const template = issueInput(projectId);
+  for (let batch = 0; batch < 3; batch++) {
+    await t.run(async ({ db }) => {
+      for (let i = 0; i < 10; i++) {
+        const id = String(10 * batch + i);
+        await db.insert("issues", {
+          ...template,
+          id,
+          createdAt: 1,
+          kind: "feature",
+          featureId: "feature",
+          duplicateOf: "parent",
+          status: "closed",
+          closeReason: "duplicate",
+          videoTranscript: null,
+          audioTranscript: "x".repeat(600000),
+        });
+        await db.insert("issueTags", { issueId: id, tagId: "tag", createdAt: 1 });
+        await db.insert("issueComments", {
+          id,
+          projectId,
+          issueId: id,
+          authorId: null,
+          parentCommentId: null,
+          body: "open",
+          resolvedAt: null,
+          resolvedBy: null,
+          createdAt: 1,
+          updatedAt: 1,
+        });
+      }
+    });
+  }
+  const filter = { featureId: "feature", tagId: "tag", unresolved: true };
+  expect(await issues.countForProject(projectId, filter)).toBe(30);
+  expect((await issues.listForProject(projectId, { ...filter, limit: 12 })).map((row) => row.id)).toEqual(
+    Array.from({ length: 30 }, (_, i) => String(i))
+      .sort()
+      .reverse()
+      .slice(0, 12),
+  );
+  expect(await issues.mergedCounts(projectId, ["none", "parent", "parent", "other"])).toEqual(
+    new Map([["parent", 30]]),
+  );
 });
