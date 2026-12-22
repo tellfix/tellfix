@@ -316,9 +316,11 @@ describe("Reports", () => {
     expect(openTab.textContent).toContain("1");
 
     // Switching to All omits status and gets total count 3
-    const allTab = [...host.querySelectorAll("button")].find(
-      (b) => b.getAttribute("aria-pressed") !== null && b.textContent.startsWith("All"),
-    )!;
+    const allTab = [
+      ...host.querySelectorAll<HTMLButtonElement>(
+        '[role="group"][aria-label="Filter reports by status"] button[aria-pressed]',
+      ),
+    ].find((b) => b.textContent.startsWith("All"))!;
     await act(async () => {
       allTab.click();
       await Promise.resolve();
@@ -556,7 +558,7 @@ describe("Reports", () => {
       .mockImplementationOnce(async (ids) => issues.filter((i) => ids.includes(i.id)));
     const { host, countsSpy } = await mountReports(issues);
     const tabText = () =>
-      [...host.querySelectorAll("button[aria-pressed]")]
+      [...host.querySelectorAll('[role="group"][aria-label="Filter reports by status"] button[aria-pressed]')]
         .map((b) => b.textContent)
         .filter((t) => /^(Inbox|Open|Done|All)/.test(t));
     const header = () => host.querySelector("h1")?.nextElementSibling?.textContent;
@@ -606,9 +608,11 @@ describe("Reports", () => {
     expect(countsSpy).toHaveBeenCalledWith("p1", { kind: "bug" });
     expect(countsSpy).toHaveBeenCalledWith("p2", { kind: "bug" });
     const tabs = () =>
-      [...host.querySelectorAll<HTMLButtonElement>("button[aria-pressed]")].filter((b) =>
-        /^(Inbox|Open|Done|All) /.test(b.textContent),
-      );
+      [
+        ...host.querySelectorAll<HTMLButtonElement>(
+          '[role="group"][aria-label="Filter reports by status"] button[aria-pressed]',
+        ),
+      ].filter((b) => /^(Inbox|Open|Done|All) /.test(b.textContent));
     expect(tabs().map((b) => b.textContent)).toEqual(["Inbox 1", "Open 1", "Done 0", "All 2"]);
 
     await act(async () => {
@@ -1502,6 +1506,30 @@ describe("Reports", () => {
     expect(filterGroup).not.toBeNull();
     const pressed = [...(filterGroup?.querySelectorAll<HTMLButtonElement>("button[aria-pressed]") ?? [])];
     expect(pressed.some((b) => b.getAttribute("aria-pressed") === "true")).toBe(true);
+
+    const reportFilters = host.querySelector('[role="group"][aria-label="Filter reports"]');
+    expect(reportFilters).not.toBeNull();
+    const reportFilterButtons = [...(reportFilters?.querySelectorAll<HTMLButtonElement>("button[aria-pressed]") ?? [])];
+    expect(reportFilterButtons.length).toBeGreaterThan(0);
+    expect(reportFilterButtons[0]?.getAttribute("aria-pressed")).toBe("true");
+    expect(reportFilterButtons.slice(1).every((b) => b.getAttribute("aria-pressed") === "false")).toBe(true);
+  });
+
+  it("drops a filter the list has nothing for when All is clicked", async () => {
+    const issues = [
+      makeIssue(1, { status: "open", session: undefined }),
+      makeIssue(2, { status: "new", session: { key: "s2" } }),
+    ];
+    const { host, getLocation } = await mountReports(issues, makeProject(), "/projects/p1?tab=open&filter=replay");
+    const buttons = [...host.querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="Filter reports"] button')];
+    const all = buttons.find((b) => b.textContent.startsWith("All"))!;
+    const replay = buttons.find((b) => b.textContent.startsWith("Replay"))!;
+    expect(all.getAttribute("aria-pressed")).toBe("false");
+    expect(replay.getAttribute("aria-pressed")).toBe("true");
+    await act(async () => all.click());
+    await settle();
+    expect(getLocation().search).toBe("?tab=open");
+    expect([...host.querySelectorAll("li[data-issue]")].map((el) => el.getAttribute("data-issue"))).toEqual(["iss_1"]);
   });
 
   it("only blames the plan's history for an empty list when the project is older than it", async () => {
@@ -1833,5 +1861,26 @@ describe("Reports", () => {
     expect(listPageSpy).toHaveBeenCalledTimes(2);
     expect(listPageSpy).toHaveBeenCalledWith("p1", expect.objectContaining({ sort: "priority" }));
     expect(listPageSpy).toHaveBeenCalledWith("p2", expect.objectContaining({ sort: "priority" }));
+  });
+
+  it("shows an Invite teammates action on the empty-project view for team admins only", async () => {
+    vi.spyOn(api, "getInstallStatus").mockResolvedValue({ allowedOrigins: [], lastOk: null, lastBlocked: null });
+
+    const adminProject = { ...makeProject(), issueCount: 0, team: { id: "t1", name: "Acme", role: "admin" as const } };
+    const { host: adminHost } = await mountReports([], adminProject);
+    const inviteLink = [...adminHost.querySelectorAll("a")].find((a) => a.textContent?.trim() === "Invite teammates");
+    expect(inviteLink).toBeDefined();
+    expect(inviteLink?.getAttribute("href")).toBe("/projects/p1/team");
+
+    const memberProject = {
+      ...makeProject(),
+      issueCount: 0,
+      team: { id: "t1", name: "Acme", role: "member" as const },
+    };
+    const { host: memberHost } = await mountReports([], memberProject);
+    const memberInviteLink = [...memberHost.querySelectorAll("a")].find(
+      (a) => a.textContent?.trim() === "Invite teammates",
+    );
+    expect(memberInviteLink).toBeUndefined();
   });
 });

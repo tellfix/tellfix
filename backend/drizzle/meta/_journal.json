@@ -285,8 +285,15 @@
     {
       "idx": 40,
       "version": "7",
-      "when": 1797940066553,
-      "tag": "0040_issues_project_priority_created",
+      "when": 1797940022813,
+      "tag": "0040_team_invite_links",
+      "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1797952124248,
+      "tag": "0041_issues_project_priority_created",
       "breakpoints": true
     }
   ]

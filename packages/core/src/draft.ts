@@ -10,9 +10,17 @@ import type {
 } from "@tellfix/shared";
 import { createAnnotations, type Annotations } from "./annotate.ts";
 import { pointAt, type CommentTarget, type Pointed } from "./comment.ts";
-import { bakeMarks, captureViewport, pickScreenshot, type ScreenshotOptions } from "./capture.ts";
+import {
+  bakeMarks,
+  captureFullPage,
+  captureViewport,
+  pageY,
+  pickScreenshot,
+  type Landmark,
+  type ScreenshotOptions,
+} from "./capture.ts";
 import type { CaptureLoader } from "./loader.ts";
-import { DEFAULT_COLOR, unionBounds, type Mark } from "./marks.ts";
+import { DEFAULT_COLOR, unionBounds, type Box, type Mark } from "./marks.ts";
 import { captureMetadata } from "./metadata.ts";
 import type { PrivacyOptions } from "./privacy.ts";
 import { componentPath, cssPath, elementIn } from "./selector.ts";
@@ -33,6 +41,10 @@ export interface DraftState {
   screenshotPending: boolean;
   /** The screenshot could not be taken. The report can still go out without it. */
   screenshotFailed: boolean;
+  /** Set for a full-page screenshot, from the moment it is asked for: the
+   *  page's width in CSS pixels. Marks on it are in these pixels, from the top
+   *  left of the page. Null for a screenshot of the viewport. */
+  pageWidth: number | null;
   /** A session recording is attached. */
   hasSession: boolean;
   /** Voice was captured during the recording. */
@@ -48,6 +60,7 @@ const EMPTY: DraftState = {
   baseScreenshotUrl: null,
   screenshotPending: false,
   screenshotFailed: false,
+  pageWidth: null,
   hasSession: false,
   hasVoice: false,
   voice: null,
@@ -89,6 +102,13 @@ export interface DraftOptions {
   exclude?: HTMLElement;
 }
 
+export interface CaptureScreenshotOptions {
+  /** Scroll and stitch the full page instead of capturing only the visible
+   *  viewport. The page scrolls while it runs, so hold off drawing on it until
+   *  `screenshotPending` clears. */
+  fullPage?: boolean;
+}
+
 /** One feedback report being built. Owns everything that is easy to get wrong
  *  about timing: the screenshot still rendering when the composer opens, the
  *  bake of the marks onto it, and results arriving after the user cancelled. */
@@ -98,10 +118,12 @@ export interface Draft {
   /** Start rasterising the page now. Rendering a big page takes seconds and
    *  marking it up takes tens of them, so by the time the user is done the
    *  shot is usually waiting. */
-  captureScreenshot(): void;
+  captureScreenshot(options?: CaptureScreenshotOptions): void;
   /** Record what the user drew. The marks' bounds become the report's region,
-   *  and the marks are baked onto the screenshot in the background. */
-  markUp(marks: Mark[]): void;
+   *  and the marks (and optional crop) are baked onto the screenshot in the
+   *  background. A cropped report carries no region, only the element: the
+   *  region is a place in the whole screenshot, which is not sent. */
+  markUp(marks: Mark[], crop?: Box | null): void;
   /** Drop the voice a recording caught, so the report goes out without it
    *  (or with a voice note recorded in its place). The session stays. */
   clearVoice(): void;
@@ -190,10 +212,24 @@ export type BeforeSend = (report: Report) => Report | null | Promise<Report | nu
 
 export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): Draft {
   const { privacy, screenshot, recording: recordingOptions, loader } = ctx;
-  const shoot = () => captureViewport({ ...screenshot, exclude, privacy, loader });
-  const bake = (blob: Blob, marks: Mark[]) => bakeMarks(blob, marks, { maxBytes: screenshot?.maxBytes });
+  const shoot = (options?: CaptureScreenshotOptions) =>
+    options?.fullPage
+      ? captureFullPage({
+          ...screenshot,
+          exclude,
+          privacy,
+          loader,
+          signal: shooting.signal,
+          onLandmark: (l) => landmarks.push(l),
+        })
+      : captureViewport({ ...screenshot, exclude, privacy, loader });
+  const bake = (blob: Blob, marks: Mark[], crop?: Box | null) =>
+    bakeMarks(blob, marks, { maxBytes: screenshot?.maxBytes, pageWidth: state.pageWidth ?? undefined, crop });
   const listeners = new Set<() => void>();
   let state = EMPTY;
+  /** Stops the full-page capture under way: it scrolls the page, which a
+   *  cancelled report must give back at once. */
+  let shooting = new AbortController();
   const set = (patch: Partial<DraftState>) => {
     state = { ...state, ...patch };
     for (const listener of listeners) listener();
@@ -219,6 +255,12 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
   let session: Blob | null = null;
   let voice: Blob | null = null;
   let region: Region | null = null;
+  /** How far the page was scrolled sideways for a full-page screenshot. */
+  let pageLeft = 0;
+  /** Elements down a full-page screenshot, and where each is on it. */
+  let landmarks: Landmark[] = [];
+  /** The screenshot is only part of what `region` is measured on. */
+  let cropped = false;
   /** What a comment is about, once `pointAt` has been called. */
   let comment: PageComment | null = null;
   /** The recording in progress, until its `stop()` has attached the session:
@@ -268,9 +310,39 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
     const focus = marks.filter((m) => m.kind !== "blur");
     const bounds = unionBounds(focus.length > 0 ? focus : marks);
     if (!bounds) return null;
-    const el = elementIn(bounds, exclude);
+    return pointTo(bounds);
+  };
+
+  /** `box` as a region, with the element it is drawn around. */
+  const pointTo = (box: Box): Region => {
+    const el = state.pageWidth === null ? elementIn(box, exclude) : elementOnPage(box);
     const component = componentPath(el);
-    return { ...bounds, selector: cssPath(el), ...(component && { component }) };
+    return { ...box, selector: cssPath(el), ...(component && { component }) };
+  };
+
+  /** The element under a box on a full-page screenshot. Only what is on screen
+   *  can be looked up, so the page goes there and back between two frames.
+   *  The page may have moved since (a header out of the flow while scrolled):
+   *  the nearest landmark says how far. */
+  const elementOnPage = (box: Box): Element | null => {
+    const { scrollX, scrollY, innerHeight } = window;
+    const middle = box.y + box.height / 2;
+    const onFirstScreen = box.y + box.height <= innerHeight;
+    const near = landmarks
+      .filter((l) => l.el.isConnected)
+      .sort((a, b) => Math.abs(a.y - middle) - Math.abs(b.y - middle))[0];
+    const moved = () => (near ? pageY(near.el) - near.y : 0);
+    window.scrollTo({
+      left: pageLeft,
+      top: onFirstScreen ? 0 : middle + moved() - innerHeight / 2,
+      behavior: "instant",
+    });
+    try {
+      const at = { ...box, x: box.x + pageLeft - window.scrollX, y: box.y + moved() - window.scrollY };
+      return elementIn(at, exclude);
+    } finally {
+      window.scrollTo({ left: scrollX, top: scrollY, behavior: "instant" });
+    }
   };
 
   const setShot = (blob: Blob, isBase = false) => {
@@ -352,7 +424,7 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
     const report: Report = {
       ...(feature && { kind, importance }),
       text: body,
-      region: region ?? undefined,
+      region: cropped ? undefined : (region ?? undefined),
       metadata: captureMetadata({
         // Errors on the page say nothing about an idea, and would read as a bug.
         consoleErrors: feature ? [] : ctx.consoleErrors(),
@@ -393,18 +465,24 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
       return () => listeners.delete(listener);
     },
 
-    captureScreenshot() {
+    captureScreenshot(options) {
       if (until === null) holdPage();
-      set({ screenshotFailed: false });
-      base = shoot();
+      shooting.abort();
+      shooting = new AbortController();
+      cropped = false;
+      pageLeft = window.scrollX;
+      landmarks = [];
+      set({ screenshotFailed: false, pageWidth: options?.fullPage ? window.innerWidth : null });
+      base = shoot(options);
       // A failed screenshot must not sink the report - the text and voice
       // note are still worth filing.
       track(base, failShot, true);
     },
 
-    markUp(marks) {
+    markUp(marks, crop) {
       const plain = base;
-      if (marks.length === 0) {
+      cropped = Boolean(crop);
+      if (marks.length === 0 && !crop) {
         region = null;
         if (!plain) return;
         set({ screenshotFailed: false });
@@ -417,12 +495,17 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
         }
         return;
       }
-      // What the user drew *is* the region, so the issue still records where
-      // on the page it happened.
-      region = regionOf(marks) ?? region;
+      // What the user drew *is* the region, computed in original uncropped
+      // coordinates before baking translates and crops the output canvas.
+      if (marks.length > 0) {
+        region = regionOf(marks) ?? region;
+      } else if (crop) {
+        region = pointTo(crop);
+      }
       if (!plain) return;
-      const hasBlur = marks.some((m) => m.kind === "blur");
-      if (hasBlur) {
+      // A crop takes things out of the picture as a blur does.
+      const redacts = Boolean(crop) || marks.some((m) => m.kind === "blur");
+      if (redacts) {
         // Fail closed for redaction: drop any settled unredacted shot so a
         // failed bake can never fall back to uploading it.
         shot = null;
@@ -432,10 +515,10 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
         const nextBaseUrl = sharedWithBase && baseShot ? URL.createObjectURL(baseShot) : state.baseScreenshotUrl;
         set({ screenshotUrl: null, baseScreenshotUrl: nextBaseUrl, screenshotFailed: false });
       }
-      // Without redaction marks, a failed bake falls back to the plain shot.
-      // With blur marks, reject so the unredacted base screenshot is never sent.
+      // Without a blur or a crop, a failed bake falls back to the plain shot.
+      // With one, reject so the unredacted base screenshot is never sent.
       track(
-        plain.then((blob) => (hasBlur ? bake(blob, marks) : bake(blob, marks).catch(() => blob))),
+        plain.then((blob) => (redacts ? bake(blob, marks, crop) : bake(blob, marks, crop).catch(() => blob))),
         failShot,
       );
     },
@@ -510,6 +593,8 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
         const caught = events > 0;
         session = caught ? blob : null;
         voice = audio;
+        set({ pageWidth: null });
+        cropped = false;
         region = regionOf(marks);
         set({ hasSession: caught, hasVoice: audio !== null, voice: audio });
         // Last-frame thumbnail: shown in the composer and uploaded as the
@@ -569,6 +654,7 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
 
     cancel() {
       run += 1;
+      shooting.abort();
       pending = null;
       base = null;
       baseShot = null;
@@ -576,6 +662,8 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
       session = null;
       voice = null;
       region = null;
+      cropped = false;
+      landmarks = [];
       comment = null;
       submitting?.abort(new DOMException("This report was cancelled", "AbortError"));
       submitting = null;
