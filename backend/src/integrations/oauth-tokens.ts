@@ -84,18 +84,14 @@ export async function freshAccess<T extends OAuthTokenSet>(opts: {
   onRefreshed?: (conn: ConnectionRecord, before: T, after: T) => Promise<void>;
   now?: () => number;
 }): Promise<FreshAccess<T>> {
-  const now = opts.now ?? Date.now;
   let current = opts.conn;
   for (let attempt = 0; attempt < 3; attempt++) {
-    const stored = await openStoredTokens<T>(opts.key, current);
-    const due = stored.expiresAt !== undefined && stored.expiresAt - REFRESH_MARGIN_MS <= now();
-    if (!due || !stored.refreshToken) return { token: stored.accessToken, stored, credentials: current.credentials };
-
-    // One refresh per stored pair in this process: sends at the same time share it.
-    const flightKey = `${current.id}:${current.credentials ?? ""}`;
+    // Share the decrypt too: a slower decrypt could outlive the whole refresh.
+    // Only callers that can open the same credentials may share the result.
+    const flightKey = JSON.stringify([current.id, current.credentials, connectionContext(current), opts.key]);
     let flight = inFlight.get(flightKey) as Promise<FreshAccess<T> | null> | undefined;
     if (!flight) {
-      flight = refreshOnce(opts, current, stored).finally(() => inFlight.delete(flightKey));
+      flight = openOrRefresh(opts, current).finally(() => inFlight.delete(flightKey));
       inFlight.set(flightKey, flight);
     }
     const done = await flight;
@@ -116,18 +112,21 @@ const inFlight = new Map<string, Promise<unknown>>();
 const SETTLE_WAITS_MS = [100, 250, 500, 1000];
 
 /**
- * Refreshes `stored` and saves the new pair over `conn`'s credentials. Null
- * when another refresh got there first (its pair is on the connection now).
- * Throws what `refresh` throws when nobody else has refreshed either.
+ * Opens the stored pair and refreshes it if due. Returns null when a refused
+ * refresh raced with another writer, so the caller can read the latest pair.
  */
-async function refreshOnce<T extends OAuthTokenSet>(
+async function openOrRefresh<T extends OAuthTokenSet>(
   opts: Parameters<typeof freshAccess<T>>[0],
   conn: ConnectionRecord,
-  stored: T,
 ): Promise<FreshAccess<T> | null> {
+  const stored = await openStoredTokens<T>(opts.key, conn);
+  const now = opts.now ?? Date.now;
+  const due = stored.expiresAt !== undefined && stored.expiresAt - REFRESH_MARGIN_MS <= now();
+  if (!due || !stored.refreshToken) return { token: stored.accessToken, stored, credentials: conn.credentials };
+
   let tokens: OAuthTokenSet;
   try {
-    tokens = await opts.refresh(stored.refreshToken ?? "");
+    tokens = await opts.refresh(stored.refreshToken);
   } catch (err) {
     // Another process may have used the same refresh token a moment ago and
     // not saved yet: give it the time to.
