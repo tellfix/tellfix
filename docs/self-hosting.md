@@ -1064,6 +1064,10 @@ shows the invite link to copy and pass on by chat. Pending invites keep a
 **Copy link** button too. People who sign in without the link see their
 pending invites on the dashboard's home page.
 
+An Owner or Admin can also create a shareable link. Anyone who can sign in may
+use it to join as a Member, until it expires, reaches its limit or is revoked.
+Removing someone from the Team revokes its links, so create a new one after.
+
 By default anyone who can reach the dashboard can sign in and start a Team of
 their own. To keep a company install to the company, set
 `AUTH_ALLOWED_EMAIL_DOMAINS` to your domains, such as `acme.com,acme.io`.
