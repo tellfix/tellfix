@@ -17,6 +17,7 @@ import type {
   SharedIssue,
   Team,
   TeamInvite,
+  TeamInviteLink,
   TeamMember,
   TeamRole,
 } from "@tellfix/shared";
@@ -41,6 +42,7 @@ import type {
   IssueSummaryRecord as IssueSummaryRow,
   ProjectRecord as ProjectRow,
   ReviewLinkRecord as ReviewLinkRow,
+  TeamInviteLinkRecord as TeamInviteLinkRow,
   TeamInviteRecord as TeamInviteRow,
   TeamMemberProfile,
   TeamRecord as TeamRow,
@@ -338,6 +340,19 @@ export function toTeamInvite(row: TeamInviteRow, dashboardOrigin: string): TeamI
   };
 }
 
+/** A shareable team invite link as admins see it listed: never its token hash. */
+export function toTeamInviteLink(row: TeamInviteLinkRow): TeamInviteLink {
+  return {
+    id: row.id,
+    role: row.role,
+    expiresAt: row.expiresAt ? row.expiresAt.toISOString() : null,
+    maxUses: row.maxUses,
+    useCount: row.useCount,
+    revokedAt: row.revokedAt ? row.revokedAt.toISOString() : null,
+    createdAt: row.createdAt.toISOString(),
+  };
+}
+
 export function toDelivery(row: DeliveryRow): Delivery {
   return {
     id: row.id,
@@ -508,6 +523,7 @@ export function toIssueShare(row: IssueShareRow): IssueShare {
     id: row.id,
     issueId: row.issueId,
     includeReporter: row.includeReporter,
+    allowGuestComments: row.allowGuestComments,
     createdAt: row.createdAt.toISOString(),
     ...(row.expiresAt && { expiresAt: row.expiresAt.toISOString() }),
     ...(row.revokedAt && { revokedAt: row.revokedAt.toISOString() }),
@@ -525,6 +541,7 @@ export function toSharedIssue(
   project: Pick<ProjectRow, "name" | "sentryOrg">,
   fileUrl: (kind: SharedFileKind) => string,
   includeReporter: boolean,
+  allowGuestComments = false,
 ): SharedIssue {
   const file = (kind: SharedFileKind) => ({ key: kind, url: fileUrl(kind) });
   const sentry = issueSentry(row.metadata, project.sentryOrg);
@@ -546,6 +563,7 @@ export function toSharedIssue(
   return {
     id: row.id,
     projectName: project.name,
+    allowGuestComments,
     createdAt: row.createdAt.toISOString(),
     status: row.status,
     priority: row.priority,

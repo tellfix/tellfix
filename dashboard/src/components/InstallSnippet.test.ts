@@ -54,6 +54,9 @@ describe("InstallSnippet", () => {
       "CMS & Tag Managers",
       "Browser Extension",
       "iOS",
+      "Android",
+      "React Native & Expo",
+      "Flutter",
     ]);
     const first = host.querySelector("code");
     expect(first?.textContent).toContain('data-project="pk_abc123"');
@@ -128,6 +131,43 @@ describe("InstallSnippet", () => {
     expect(host.querySelector("code")?.textContent).toContain("browser extension");
   });
 
+  it("offers a Flutter snippet for the project without web settings", () => {
+    const host = mount({ allowedOrigins: [] });
+    selectTab([...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((b) => b.textContent === "Flutter"));
+    expect(host.textContent).toContain('projectKey: "pk_abc123"');
+    expect(host.textContent).toContain('endpoint: "http://localhost:8787/ingest"');
+    expect(host.textContent).toContain("TellfixScope");
+    expect(host.querySelector('a[href="/install/flutter"]')).not.toBeNull();
+    expect(host.textContent).not.toContain("Allowed domains:");
+    expect(host.textContent).not.toContain("Widget options");
+  });
+
+  it("offers a React Native snippet with both install paths and no browser prerequisites", () => {
+    const host = mount({ allowedOrigins: [] });
+    selectTab(
+      [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(
+        (b) => b.textContent === "React Native & Expo",
+      ),
+    );
+    expect(host.textContent).toContain('projectKey: "pk_abc123"');
+    expect(host.textContent).toContain('endpoint: "http://localhost:8787/ingest"');
+    expect(host.querySelector('a[href="/install/react-native"]')).not.toBeNull();
+    expect(host.querySelector('a[href="/install/expo"]')).not.toBeNull();
+    expect(host.textContent).not.toContain("Allowed domains:");
+    expect(host.textContent).not.toContain("Widget options");
+  });
+
+  it("offers Android from source with the configured endpoint and package prerequisites", () => {
+    const host = mount({ allowedOrigins: [] });
+    selectTab([...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((b) => b.textContent === "Android"));
+    expect(host.textContent).toContain('Tellfix.start(this, projectKey = "pk_abc123"');
+    expect(host.textContent).toContain('endpoint = "http://localhost:8787/ingest"');
+    expect(host.textContent).toContain("package name");
+    expect(host.querySelector('a[href="/install/android"]')).not.toBeNull();
+    expect(host.textContent).not.toContain("Allowed domains:");
+    expect(host.textContent).not.toContain("Widget options");
+  });
+
   it("offers SwiftPM with the project key, custom endpoint and app prerequisites", () => {
     const host = mount({ allowedOrigins: [] });
     selectTab([...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((b) => b.textContent === "iOS"));
@@ -165,9 +205,9 @@ describe("InstallSnippet", () => {
     expect(tablist?.getAttribute("aria-label")).toBe("Choose an install channel");
 
     const tabs = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
-    expect(tabs.length).toBe(7);
-    const [htmlTab, reactTab, , , , extensionTab, iosTab] = tabs;
-    if (!htmlTab || !reactTab || !extensionTab || !iosTab) throw new Error("Expected 7 tabs");
+    const [htmlTab, reactTab] = tabs;
+    const [previousTab, lastTab] = tabs.slice(-2);
+    if (!htmlTab || !reactTab || !previousTab || !lastTab) throw new Error("Missing install tabs");
 
     // Active tab has aria-selected="true" and aria-controls matches active tabpanel id
     expect(htmlTab.getAttribute("aria-selected")).toBe("true");
@@ -198,15 +238,39 @@ describe("InstallSnippet", () => {
     expect(htmlTab.tabIndex).toBe(-1);
 
     await press(reactTab, "End");
-    expect(document.activeElement).toBe(iosTab);
-    expect(iosTab.getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(lastTab);
+    expect(lastTab.getAttribute("aria-selected")).toBe("true");
 
-    await press(iosTab, "ArrowLeft");
-    expect(document.activeElement).toBe(extensionTab);
-    expect(extensionTab.getAttribute("aria-selected")).toBe("true");
+    await press(lastTab, "ArrowLeft");
+    expect(document.activeElement).toBe(previousTab);
+    expect(previousTab.getAttribute("aria-selected")).toBe("true");
 
-    await press(extensionTab, "Home");
+    await press(previousTab, "Home");
     expect(document.activeElement).toBe(htmlTab);
     expect(htmlTab.getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("uses roving tabIndex and Arrow-key navigation for the CMS provider radiogroup", () => {
+    const host = mount({ projectId: "p-1" });
+    const cmsTab = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(
+      (b) => b.textContent === "CMS & Tag Managers",
+    );
+    selectTab(cmsTab);
+
+    const group = host.querySelector('[role="radiogroup"][aria-label="Choose a CMS or tag manager"]');
+    expect(group).not.toBeNull();
+    const radios = [...(group?.querySelectorAll<HTMLButtonElement>('[role="radio"]') ?? [])];
+    expect(radios.length).toBeGreaterThan(1);
+    expect(radios[0]?.tabIndex).toBe(0);
+    expect(radios.slice(1).every((r) => r.tabIndex === -1)).toBe(true);
+
+    act(() => radios[0]?.focus());
+    act(() => {
+      radios[0]?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+    });
+    expect(document.activeElement).toBe(radios[1]);
+    expect(radios[1]?.getAttribute("aria-checked")).toBe("true");
+    expect(radios[1]?.tabIndex).toBe(0);
+    expect(radios[0]?.tabIndex).toBe(-1);
   });
 });

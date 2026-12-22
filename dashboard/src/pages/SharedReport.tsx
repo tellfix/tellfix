@@ -1,18 +1,21 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useParams } from "react-router";
-import type { SharedIssue } from "@tellfix/shared";
+import { MessageSquare } from "lucide-react";
+import type { SharedComment, SharedIssue } from "@tellfix/shared";
 
+import { Eyebrow } from "../components/Eyebrow";
 import { ReporterCard } from "../components/IssueReporter";
 import { IssueSentry } from "../components/IssueSentry";
 import { IssueTrail } from "../components/IssueTrail";
 import { Lightbox } from "../components/Lightbox";
 import { ReportEnvironment, ReportHeaderMeta, ReportMediaColumn, ReportTranscript } from "../components/ReportContent";
+import { Button } from "../components/ui/button";
 import { Loading } from "../components/ui/loading";
 import { api } from "../lib/api";
 import { getReportNoteDisplay, issueTitle } from "../lib/issue";
 import { useAppEvents } from "../lib/use-app-events";
 import { usePageTitle } from "../lib/page-title";
-import { cn } from "../lib/utils";
+import { cn, timeAgo } from "../lib/utils";
 
 function GuestBrand({ projectName }: { projectName?: string }) {
   return (
@@ -38,12 +41,206 @@ function GuestHead() {
   );
 }
 
+function GuestCommentsSection({ token }: { token: string }) {
+  const [comments, setComments] = useState<SharedComment[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [guestName, setGuestName] = useState("");
+  const [guestEmail, setGuestEmail] = useState("");
+  const [body, setBody] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .getSharedComments(token)
+      .then((rows) => {
+        if (cancelled) return;
+        setComments(rows);
+        setLoaded(true);
+        setLoadError(null);
+      })
+      .catch((err: Error) => {
+        if (cancelled) return;
+        setLoadError(err.message);
+        setLoaded(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [token]);
+
+  const threads = useMemo(() => {
+    const roots = comments.filter((c) => !c.parentCommentId);
+    const repliesByParent = new Map<string, SharedComment[]>();
+    for (const c of comments) {
+      if (!c.parentCommentId) continue;
+      const list = repliesByParent.get(c.parentCommentId) ?? [];
+      list.push(c);
+      repliesByParent.set(c.parentCommentId, list);
+    }
+    return roots.map((root) => ({ root, replies: repliesByParent.get(root.id) ?? [] }));
+  }, [comments]);
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    const trimmedName = guestName.trim();
+    const trimmedBody = body.trim();
+    const trimmedEmail = guestEmail.trim();
+    if (!trimmedName || !trimmedBody || busy) return;
+    setBusy(true);
+    setSubmitError(null);
+    try {
+      const created = await api.createSharedComment(token, {
+        guestName: trimmedName,
+        ...(trimmedEmail && { guestEmail: trimmedEmail }),
+        body: trimmedBody,
+      });
+      setComments((prev) => [...prev, created]);
+      setBody("");
+    } catch (err) {
+      setSubmitError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section aria-label="Comments" className="space-y-4">
+      <div className="flex items-baseline justify-between px-1">
+        <Eyebrow as="h2">Comments</Eyebrow>
+        {loaded && !loadError && <span className="text-xs text-muted tabular-nums">{comments.length}</span>}
+      </div>
+
+      {!loaded ? (
+        <p className="px-1 text-xs text-muted">Loading comments…</p>
+      ) : loadError ? (
+        <p role="alert" className="px-1 text-xs text-error">
+          {loadError}
+        </p>
+      ) : threads.length === 0 ? (
+        <div className="rounded-xl bg-elevated px-4 py-5 text-center">
+          <MessageSquare className="mx-auto mb-1.5 size-4 text-muted" aria-hidden />
+          <p className="text-xs text-muted">No public comments yet. Add a comment below to share more context.</p>
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {threads.map(({ root, replies }) => (
+            <div key={root.id} className="rounded-xl bg-elevated p-4 space-y-2.5">
+              <div className="flex items-baseline justify-between gap-2">
+                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                  <span className="truncate text-xs font-bold text-emphasis">{root.authorName}</span>
+                  <span className="rounded-sm bg-background px-1.5 py-0.5 text-xs text-muted">
+                    {root.authorKind === "team" ? "Team" : "Guest"}
+                  </span>
+                </div>
+                <time dateTime={root.createdAt} className="shrink-0 text-xs text-muted">
+                  {timeAgo(root.createdAt)}
+                </time>
+              </div>
+              <p className="whitespace-pre-wrap wrap-anywhere text-sm leading-relaxed text-default">{root.body}</p>
+              {replies.length > 0 && (
+                <div className="space-y-2 pl-3">
+                  {replies.map((reply) => (
+                    <div key={reply.id} className="rounded-lg bg-background p-3 space-y-1.5">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                          <span className="truncate text-xs font-bold text-emphasis">{reply.authorName}</span>
+                          <span className="rounded-sm bg-elevated px-1.5 py-0.5 text-xs text-muted">
+                            {reply.authorKind === "team" ? "Team" : "Guest"}
+                          </span>
+                        </div>
+                        <time dateTime={reply.createdAt} className="shrink-0 text-xs text-muted">
+                          {timeAgo(reply.createdAt)}
+                        </time>
+                      </div>
+                      <p className="whitespace-pre-wrap wrap-anywhere text-sm leading-relaxed text-default">
+                        {reply.body}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
+      <form onSubmit={(e) => void handleSubmit(e)} className="rounded-xl bg-elevated p-4 space-y-3">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div className="space-y-1">
+            <label htmlFor="guest-comment-name" className="block text-xs text-muted">
+              Your name
+            </label>
+            <input
+              id="guest-comment-name"
+              type="text"
+              required
+              maxLength={80}
+              value={guestName}
+              onChange={(e) => setGuestName(e.target.value)}
+              disabled={busy}
+              placeholder="Jane Doe"
+              className="h-8 w-full rounded-md border border-interactive bg-background px-2.5 text-xs text-emphasis focus-ring placeholder:text-muted"
+            />
+          </div>
+          <div className="space-y-1">
+            <label htmlFor="guest-comment-email" className="block text-xs text-muted">
+              Email (optional)
+            </label>
+            <input
+              id="guest-comment-email"
+              type="email"
+              maxLength={254}
+              value={guestEmail}
+              onChange={(e) => setGuestEmail(e.target.value)}
+              disabled={busy}
+              placeholder="jane@example.com"
+              className="h-8 w-full rounded-md border border-interactive bg-background px-2.5 text-xs text-emphasis focus-ring placeholder:text-muted"
+            />
+          </div>
+        </div>
+        <div className="space-y-1">
+          <label htmlFor="guest-comment-body" className="block text-xs text-muted">
+            Comment
+          </label>
+          <textarea
+            id="guest-comment-body"
+            required
+            maxLength={4000}
+            rows={3}
+            value={body}
+            onChange={(e) => setBody(e.target.value)}
+            disabled={busy}
+            placeholder="Add a reply or extra details…"
+            className="w-full resize-y rounded-lg border border-interactive bg-background p-2.5 text-sm text-emphasis focus-ring placeholder:text-muted"
+          />
+        </div>
+        {submitError && (
+          <p role="alert" className="text-xs text-error">
+            {submitError}
+          </p>
+        )}
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs text-muted">Visible to anyone with this share link</span>
+          <Button type="submit" size="sm" disabled={busy || !guestName.trim() || !body.trim()}>
+            {busy ? "Posting…" : "Post comment"}
+          </Button>
+        </div>
+      </form>
+    </section>
+  );
+}
+
 /**
- * Public read-only report page mounted at `/share/:token` outside
- * `ProtectedRoute`. Loads from `GET /api/shared/:token` with `redirects: false`
- * and `credentials: "omit"` so unauthenticated guests never redirect to
+ * Public report page mounted at `/share/:token` outside `ProtectedRoute`.
+ * Loads from `GET /api/shared/:token` with `redirects: false` and
+ * `credentials: "omit"` so unauthenticated guests never redirect to
  * `/login` or `/billing`. Its files load from `/api/shared/:token/files/*`,
  * which stop working the moment the link is revoked or expires.
+ * When `allowGuestComments` is enabled on the link, guests can also read
+ * public comments and post new replies.
  */
 export function SharedReport() {
   const { token } = useParams<{ token: string }>();
@@ -122,7 +319,9 @@ export function SharedReport() {
         </header>
 
         <div className="mt-6 grid gap-8 p-4 pt-6 sm:p-6 lg:grid-cols-[minmax(0,1.75fr)_minmax(260px,1fr)]">
-          <ReportMediaColumn issue={issue} appEvents={appEvents} onZoom={setZoomUrl} replayCredentials="omit" />
+          <ReportMediaColumn issue={issue} appEvents={appEvents} onZoom={setZoomUrl} replayCredentials="omit">
+            {issue.allowGuestComments && token && <GuestCommentsSection token={token} />}
+          </ReportMediaColumn>
 
           <aside className="min-w-0">
             <ReporterCard identity={m.identity} fields={m.fields} reviewLink={m.reviewLink} />

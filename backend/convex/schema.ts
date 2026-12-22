@@ -106,6 +106,23 @@ export default defineSchema({
     .index("by_team_email", ["teamId", "email"])
     .index("by_email", ["email"]),
 
+  // Shareable, revocable team invite links. Only the SHA-256 token hash is stored.
+  teamInviteLinks: defineTable({
+    id: v.string(),
+    teamId: v.string(),
+    tokenHash: v.string(),
+    role: inviteRole,
+    createdBy: nullable(v.string()),
+    expiresAt: nullable(v.number()),
+    maxUses: nullable(v.number()),
+    useCount: v.number(),
+    revokedAt: nullable(v.number()),
+    createdAt: v.number(),
+  })
+    .index("with_id", ["id"])
+    .index("by_team", ["teamId"])
+    .index("by_token_hash", ["tokenHash"]),
+
   // `ownerId` is how projects and connections were owned before Teams, and
   // `teamId` is optional only so a deployment holding such rows still
   // validates: migrations:teams moves them over. The store refuses a row
@@ -244,7 +261,10 @@ export default defineSchema({
     // Scopes the unresolved-thread lookup to the project.
     projectId: v.string(),
     authorId: nullable(v.string()),
+    guestName: v.optional(nullable(v.string())),
+    guestEmail: v.optional(nullable(v.string())),
     parentCommentId: nullable(v.string()),
+    visibility: v.optional(v.union(v.literal("internal"), v.literal("public"))),
     body: v.string(),
     resolvedAt: nullable(v.number()),
     resolvedBy: nullable(v.string()),
@@ -436,6 +456,7 @@ export default defineSchema({
     issueId: v.string(),
     tokenHash: v.string(),
     includeReporter: v.boolean(),
+    allowGuestComments: v.optional(v.boolean()),
     createdBy: nullable(v.string()),
     createdAt: v.number(),
     expiresAt: nullable(v.number()),

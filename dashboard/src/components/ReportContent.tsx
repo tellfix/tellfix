@@ -137,6 +137,7 @@ export interface ReportMediaColumnProps {
   onReplayMeta?: (meta: SessionReplayMeta) => void;
   onReplayTimeChange?: (ms: number) => void;
   replayMarkers?: readonly SessionReplayMarker[];
+  children?: ReactNode;
 }
 
 export function ReportMediaColumn({
@@ -148,6 +149,7 @@ export function ReportMediaColumn({
   onReplayMeta,
   onReplayTimeChange,
   replayMarkers,
+  children,
 }: ReportMediaColumnProps) {
   const m = issue.metadata;
   const { showNoteFigure } = getReportNoteDisplay(issue.text);
@@ -216,6 +218,7 @@ export function ReportMediaColumn({
           </audio>
         </Figure>
       )}
+      {children}
     </div>
   );
 }
