@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ProjectTag } from "@tellfix/shared";
 
 import { api } from "../lib/api";
+import { ConfirmProvider } from "./ConfirmProvider";
 import { ProjectTagsSettings } from "./ProjectTagsSettings";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -27,19 +28,23 @@ const TAG: ProjectTag = {
 };
 
 async function render(canManage: boolean) {
-  vi.spyOn(api, "listProjectTags").mockResolvedValue([TAG]);
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
   roots.push(root);
   await act(async () => {
-    root.render(<ProjectTagsSettings projectId="p1" canManage={canManage} />);
+    root.render(
+      <ConfirmProvider>
+        <ProjectTagsSettings projectId="p1" canManage={canManage} />
+      </ConfirmProvider>,
+    );
   });
   return host;
 }
 
 describe("ProjectTagsSettings", () => {
   it("lets an owner or admin add, rename and delete tags", async () => {
+    vi.spyOn(api, "listProjectTags").mockResolvedValue([TAG]);
     const host = await render(true);
     expect(host.textContent).toContain("Checkout");
     expect(host.querySelector('[aria-label="New tag name"]')).not.toBeNull();
@@ -48,6 +53,7 @@ describe("ProjectTagsSettings", () => {
   });
 
   it("shows a member the tags without the controls the backend would refuse", async () => {
+    vi.spyOn(api, "listProjectTags").mockResolvedValue([TAG]);
     const host = await render(false);
     expect(host.textContent).toContain("Checkout");
     expect(host.querySelector('[aria-label="New tag name"]')).toBeNull();
@@ -55,7 +61,92 @@ describe("ProjectTagsSettings", () => {
     expect(host.querySelector('[aria-label="Delete tag Checkout"]')).toBeNull();
   });
 
+  it("confirms before deleting a tag and only deletes after confirmation", async () => {
+    vi.spyOn(api, "listProjectTags").mockResolvedValue([TAG]);
+    const deleteSpy = vi.spyOn(api, "deleteProjectTag").mockResolvedValue({ ok: true });
+    const host = await render(true);
+
+    const deleteBtn = host.querySelector<HTMLButtonElement>('[aria-label="Delete tag Checkout"]')!;
+    act(() => deleteBtn.click());
+
+    const dialog = host.querySelector<HTMLElement>('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog?.textContent).toContain("Delete tag Checkout?");
+    expect(dialog?.textContent).toContain("every report in this project immediately");
+    expect(deleteSpy).not.toHaveBeenCalled();
+
+    const cancelBtn = Array.from(dialog!.querySelectorAll<HTMLButtonElement>("button")).find(
+      (b) => b.textContent === "Cancel",
+    )!;
+    act(() => cancelBtn.click());
+    expect(deleteSpy).not.toHaveBeenCalled();
+    expect(host.textContent).toContain("Checkout");
+
+    act(() => deleteBtn.click());
+    const confirmBtn = Array.from(host.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find(
+      (b) => b.textContent === "Delete tag",
+    )!;
+    await act(async () => {
+      confirmBtn.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(deleteSpy).toHaveBeenCalledWith("p1", "tag1");
+    expect(host.textContent).not.toContain("checkout");
+  });
+
+  it("renders LoadError with Try again instead of stuck Loading tags on load failure", async () => {
+    const listSpy = vi
+      .spyOn(api, "listProjectTags")
+      .mockRejectedValueOnce(new Error("Could not load tags"))
+      .mockResolvedValueOnce([TAG]);
+
+    const host = await render(true);
+    expect(host.textContent).not.toContain("Loading tags…");
+    const alert = host.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain("Could not load tags");
+
+    const retryBtn = Array.from(host.querySelectorAll<HTMLButtonElement>("button")).find(
+      (b) => b.textContent === "Try again",
+    )!;
+    expect(retryBtn).toBeDefined();
+
+    await act(async () => {
+      retryBtn.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(listSpy).toHaveBeenCalledTimes(2);
+    expect(host.textContent).toContain("Checkout");
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("loads the whole list after adding a tag to one that failed to load", async () => {
+    const added: ProjectTag = { ...TAG, id: "tag2", name: "New", slug: "new" };
+    const list = vi
+      .spyOn(api, "listProjectTags")
+      .mockRejectedValueOnce(new Error("Network offline"))
+      .mockResolvedValueOnce([TAG, added]);
+    vi.spyOn(api, "createProjectTag").mockResolvedValue(added);
+    const host = await render(true);
+    expect(host.textContent).toContain("Network offline");
+
+    const input = host.querySelector<HTMLInputElement>('[aria-label="New tag name"]')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "New");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(host.textContent).not.toContain("Network offline");
+    expect(host.querySelector('[aria-label="Rename tag Checkout"]')).not.toBeNull();
+    expect(host.querySelector('[aria-label="Rename tag New"]')).not.toBeNull();
+  });
+
   it("exposes an accessible name on the cancel editing tag button and hides its icon", async () => {
+    vi.spyOn(api, "listProjectTags").mockResolvedValue([TAG]);
     const host = await render(true);
     const renameBtn = host.querySelector<HTMLButtonElement>('[aria-label="Rename tag Checkout"]')!;
     act(() => renameBtn.click());

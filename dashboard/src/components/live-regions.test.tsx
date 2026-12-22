@@ -10,7 +10,7 @@ import { api } from "../lib/api";
 import { Tokens } from "../pages/Tokens";
 import { AzureDevopsDestination } from "./AzureDevopsDestination";
 import { BulkBar } from "./BulkBar";
-import { ConfirmDeleteDialog } from "./ConfirmDeleteDialog";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { ConsentActions } from "./ConsentPage";
 import { DomainsEditor } from "./DomainsEditor";
 import { IntercomDestination } from "./IntercomDestination";
@@ -169,14 +169,14 @@ describe("dashboard live regions", () => {
     expect(status?.textContent).toContain("Copy the token for CI runner now.");
   });
 
-  it("renders ConfirmDeleteDialog async errors as role=alert without stealing focus", () => {
+  it("renders ConfirmDialog async errors as role=alert without stealing focus", () => {
     const host = document.body.appendChild(document.createElement("div"));
     const root = createRoot(host);
     roots.push(root);
 
     act(() => {
       root.render(
-        <ConfirmDeleteDialog
+        <ConfirmDialog
           open
           title="Delete report?"
           description="This cannot be undone."

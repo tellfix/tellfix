@@ -1,4 +1,4 @@
-import { AlertCircle, CheckCircle2, Radio, RefreshCw, Send } from "lucide-react";
+import { AlertCircle, CheckCircle2, Radio, RefreshCw, Send, ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import type { Issue, Project, ProjectInstallStatus } from "@tellfix/shared";
@@ -6,6 +6,7 @@ import type { Issue, Project, ProjectInstallStatus } from "@tellfix/shared";
 import { api, isAuthRedirect } from "../lib/api";
 import { canAdmin } from "../lib/team";
 import { timeAgo } from "../lib/utils";
+import { useConfirm } from "./confirm-context";
 import { Button } from "./ui/button";
 import { useLiveAnnouncer } from "./ui/live-announcer-context";
 import { StatusBanner } from "./ui/status-banner";
@@ -39,9 +40,9 @@ function ProjectInstallPanel({
   showSettingsLink = false,
   pollIntervalMs = POLL_INTERVAL_MS,
 }: VerifyInstallPanelProps) {
+  const confirm = useConfirm();
   const [status, setStatus] = useState<ProjectInstallStatus | null>(null);
   const [checking, setChecking] = useState(false);
-  const [addingOrigin, setAddingOrigin] = useState(false);
   const [creatingSample, setCreatingSample] = useState(false);
   const [sampleReport, setSampleReport] = useState<Issue | null>(null);
   const [sampleError, setSampleError] = useState<string | null>(null);
@@ -127,24 +128,26 @@ function ProjectInstallPanel({
     announce(verifiedOrigin ? `Verified on ${verifiedOrigin}.` : "Install verified.", "polite");
   }, [waiting, verified, verifiedOrigin, announce]);
 
-  async function handleAddOrigin() {
-    if (!blockedOrigin || addingOrigin) return;
+  function handleAddOrigin() {
+    if (!blockedOrigin) return;
     // Anyone with the project key can send any Origin from a script, so the
     // address shown is a claim, not proof: the admin says it is theirs.
-    if (!window.confirm(`Let ${blockedOrigin} send reports to ${project.name}? Only add a site you run.`)) return;
-    setAddingOrigin(true);
-    setError(null);
-    try {
-      const updated = await api.updateProject(project.id, {
-        allowedOrigins: [...project.allowedOrigins, blockedOrigin],
-      });
-      onProjectChange?.(updated);
-      await load(false);
-    } catch (e) {
-      if (!isAuthRedirect(e)) setError((e as Error).message);
-    } finally {
-      setAddingOrigin(false);
-    }
+    void confirm({
+      title: `Allow ${blockedOrigin}?`,
+      description: `Let ${blockedOrigin} send reports to ${project.name}. Only add a site you run.`,
+      confirmLabel: "Add origin",
+      busyLabel: "Adding…",
+      tone: "neutral",
+      icon: <ShieldCheck className="size-4" />,
+      onConfirm: async () => {
+        setError(null);
+        const updated = await api.updateProject(project.id, {
+          allowedOrigins: [...project.allowedOrigins, blockedOrigin],
+        });
+        onProjectChange?.(updated);
+        await load(false);
+      },
+    });
   }
 
   return (
@@ -206,8 +209,8 @@ function ProjectInstallPanel({
               </span>
             </div>
             {admin && blockedOrigin && (
-              <Button type="button" size="sm" onClick={() => void handleAddOrigin()} disabled={addingOrigin}>
-                {addingOrigin ? "Adding..." : "Add origin"}
+              <Button type="button" size="sm" onClick={handleAddOrigin}>
+                Add origin
               </Button>
             )}
           </div>

@@ -1,34 +1,50 @@
-import { useEffect, useRef } from "react";
-import { Trash2 } from "lucide-react";
+import { useEffect, useId, useRef, type ReactNode } from "react";
+import { AlertCircle, Trash2 } from "lucide-react";
 
+import type { ConfirmTone } from "./confirm-context";
 import { Button } from "./ui/button";
 import { StatusBanner } from "./ui/status-banner";
 
 const FOCUSABLE =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
-/**
- * Accessible confirmation dialog for permanently deleting one or more reports
- * and all attached media. Blocks background shortcuts via `role="dialog"` +
- * `aria-modal="true"`, traps focus, and restores focus on close.
- */
-export function ConfirmDeleteDialog({
-  open,
-  title,
-  description,
-  busy,
-  error,
-  onCancel,
-  onConfirm,
-}: {
+export interface ConfirmDialogProps {
   open: boolean;
   title: string;
   description: string;
+  confirmLabel?: string;
+  busyLabel?: string;
+  cancelLabel?: string;
+  tone?: ConfirmTone;
+  icon?: ReactNode;
   busy: boolean;
   error?: string | null;
   onCancel: () => void;
   onConfirm: () => void;
-}) {
+}
+
+/**
+ * Accessible confirmation modal for destructive and security-sensitive actions.
+ * Blocks background shortcuts via `role="dialog"` + `aria-modal="true"`,
+ * defaults focus to Cancel, traps Tab focus, blocks Escape while busy, and
+ * restores focus to the trigger element on close.
+ */
+export function ConfirmDialog({
+  open,
+  title,
+  description,
+  confirmLabel = "Confirm",
+  busyLabel = "Working…",
+  cancelLabel = "Cancel",
+  tone = "destructive",
+  icon,
+  busy,
+  error,
+  onCancel,
+  onConfirm,
+}: ConfirmDialogProps) {
+  const titleId = useId();
+  const descId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const onCancelRef = useRef(onCancel);
@@ -46,8 +62,9 @@ export function ConfirmDeleteDialog({
 
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        if (busyRef.current) return;
         e.preventDefault();
+        e.stopPropagation();
+        if (busyRef.current) return;
         onCancelRef.current();
         return;
       }
@@ -75,10 +92,10 @@ export function ConfirmDeleteDialog({
       }
     };
 
-    window.addEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
     document.body.style.overflow = "hidden";
     return () => {
-      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keydown", onKey, true);
       document.body.style.overflow = "";
       if (previous && previous.isConnected) previous.focus();
     };
@@ -86,8 +103,13 @@ export function ConfirmDeleteDialog({
 
   if (!open) return null;
 
+  const isDestructive = tone === "destructive";
+  const resolvedIcon =
+    icon === undefined ? isDestructive ? <Trash2 className="size-4" /> : <AlertCircle className="size-4" /> : icon;
+
   return (
     <div
+      data-confirm-dialog="true"
       className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 p-4"
       onClick={() => {
         if (!busy) onCancel();
@@ -97,21 +119,30 @@ export function ConfirmDeleteDialog({
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
-        aria-labelledby="confirm-delete-title"
-        aria-describedby="confirm-delete-desc"
+        aria-labelledby={titleId}
+        aria-describedby={descId}
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
         className="w-full max-w-md rounded-xl bg-elevated p-5 shadow-3xl"
       >
         <div className="flex items-start gap-3">
-          <span aria-hidden className="grid size-8 shrink-0 place-items-center rounded-lg bg-error text-error">
-            <Trash2 className="size-4" />
-          </span>
+          {resolvedIcon !== null && (
+            <span
+              aria-hidden
+              className={
+                isDestructive
+                  ? "grid size-8 shrink-0 place-items-center rounded-lg bg-error text-error"
+                  : "grid size-8 shrink-0 place-items-center rounded-lg bg-interactive-hover text-emphasis"
+              }
+            >
+              {resolvedIcon}
+            </span>
+          )}
           <div className="min-w-0 space-y-1.5">
-            <h2 id="confirm-delete-title" className="text-sm font-bold text-emphasis">
+            <h2 id={titleId} className="text-sm font-bold wrap-anywhere text-emphasis">
               {title}
             </h2>
-            <p id="confirm-delete-desc" className="text-xs leading-relaxed text-default">
+            <p id={descId} className="text-xs leading-relaxed wrap-anywhere text-default">
               {description}
             </p>
             {error && <StatusBanner className="pt-1 text-xs">{error}</StatusBanner>}
@@ -119,16 +150,22 @@ export function ConfirmDeleteDialog({
         </div>
         <div className="mt-5 flex items-center justify-end gap-2">
           <Button ref={cancelRef} type="button" size="sm" variant="secondary" disabled={busy} onClick={onCancel}>
-            Cancel
+            {cancelLabel}
           </Button>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={onConfirm}
-            className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-error bg-error px-3 text-sm text-error focus-ring hover:bg-error-hover disabled:pointer-events-none disabled:opacity-50"
-          >
-            {busy ? "Deleting…" : "Delete permanently"}
-          </button>
+          {isDestructive ? (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={onConfirm}
+              className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-error bg-error px-3 text-sm text-error focus-ring hover:bg-error-hover disabled:pointer-events-none disabled:opacity-50"
+            >
+              {busy ? busyLabel : confirmLabel}
+            </button>
+          ) : (
+            <Button type="button" size="sm" variant="default" disabled={busy} onClick={onConfirm}>
+              {busy ? busyLabel : confirmLabel}
+            </Button>
+          )}
         </div>
       </div>
     </div>
