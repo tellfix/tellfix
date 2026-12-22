@@ -43,7 +43,7 @@ function selectTab(tab: HTMLButtonElement | undefined) {
 }
 
 describe("InstallSnippet", () => {
-  it("renders all six shipped install tabs with HTML Script selected first", () => {
+  it("renders all shipped install tabs with HTML Script selected first", () => {
     const host = mount({ projectId: "p-1" });
     const tabs = [...host.querySelectorAll('[role="tab"]')].map((el) => el.textContent);
     expect(tabs).toEqual([
@@ -53,6 +53,7 @@ describe("InstallSnippet", () => {
       "CLI",
       "CMS & Tag Managers",
       "Browser Extension",
+      "iOS",
     ]);
     const first = host.querySelector("code");
     expect(first?.textContent).toContain('data-project="pk_abc123"');
@@ -127,6 +128,16 @@ describe("InstallSnippet", () => {
     expect(host.querySelector("code")?.textContent).toContain("browser extension");
   });
 
+  it("offers SwiftPM with the project key, custom endpoint and app prerequisites", () => {
+    const host = mount({ allowedOrigins: [] });
+    selectTab([...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((b) => b.textContent === "iOS"));
+    expect(host.textContent).toContain('Tellfix.start(projectKey: "pk_abc123"');
+    expect(host.textContent).toContain('URL(string: "http://localhost:8787/ingest")');
+    expect(host.textContent).toContain("bundle ID");
+    expect(host.textContent).not.toContain("Allowed domains:");
+    expect(host.textContent).not.toContain("Widget options");
+  });
+
   it("shows allowed-domain prerequisites inline when allowedOrigins is provided", () => {
     const restricted = mount({ allowedOrigins: ["https://app.acme.com"] });
     expect(restricted.textContent).toContain("Allowed domains:");
@@ -154,9 +165,9 @@ describe("InstallSnippet", () => {
     expect(tablist?.getAttribute("aria-label")).toBe("Choose an install channel");
 
     const tabs = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
-    expect(tabs.length).toBe(6);
-    const [htmlTab, reactTab, , , cmsTab, extensionTab] = tabs;
-    if (!htmlTab || !reactTab || !cmsTab || !extensionTab) throw new Error("Expected 6 tabs");
+    expect(tabs.length).toBe(7);
+    const [htmlTab, reactTab, , , , extensionTab, iosTab] = tabs;
+    if (!htmlTab || !reactTab || !extensionTab || !iosTab) throw new Error("Expected 7 tabs");
 
     // Active tab has aria-selected="true" and aria-controls matches active tabpanel id
     expect(htmlTab.getAttribute("aria-selected")).toBe("true");
@@ -187,14 +198,14 @@ describe("InstallSnippet", () => {
     expect(htmlTab.tabIndex).toBe(-1);
 
     await press(reactTab, "End");
+    expect(document.activeElement).toBe(iosTab);
+    expect(iosTab.getAttribute("aria-selected")).toBe("true");
+
+    await press(iosTab, "ArrowLeft");
     expect(document.activeElement).toBe(extensionTab);
     expect(extensionTab.getAttribute("aria-selected")).toBe("true");
 
-    await press(extensionTab, "ArrowLeft");
-    expect(document.activeElement).toBe(cmsTab);
-    expect(cmsTab.getAttribute("aria-selected")).toBe("true");
-
-    await press(cmsTab, "Home");
+    await press(extensionTab, "Home");
     expect(document.activeElement).toBe(htmlTab);
     expect(htmlTab.getAttribute("aria-selected")).toBe("true");
   });

@@ -106,7 +106,7 @@ describe("FEATURE_BUTTON_SNIPPET", () => {
 });
 
 describe("installTabs", () => {
-  it("offers all six shipped channels on both cloud and self-hosted servers", () => {
+  it("offers all shipped channels on both cloud and self-hosted servers", () => {
     const expectedLabels = [
       "HTML Script",
       "React & Next.js",
@@ -114,6 +114,7 @@ describe("installTabs", () => {
       "CLI",
       "CMS & Tag Managers",
       "Browser Extension",
+      "iOS",
     ];
     expect(installTabs().map((tab) => tab.label)).toEqual(expectedLabels);
     expect(installTabs(undefined, "https://feedback.acme.dev/ingest").map((tab) => tab.label)).toEqual(expectedLabels);
@@ -190,20 +191,26 @@ describe("installTabs", () => {
   });
 
   it("keeps a platform hidden until its SDK has shipped", () => {
-    const ios: InstallTab = { platform: "ios", label: "iOS", file: "App.swift", shipped: false, code: () => "" };
+    const android: InstallTab = {
+      platform: "android",
+      label: "Android",
+      file: "App.kt",
+      shipped: false,
+      code: () => "",
+    };
     const base = installTabs().map((tab) => tab.platform);
-    expect(installTabs([...installTabs(), ios]).map((tab) => tab.platform)).toEqual(base);
-    expect(installTabs([...installTabs(), { ...ios, shipped: true }]).map((tab) => tab.platform)).toEqual([
+    expect(installTabs([...installTabs(), android]).map((tab) => tab.platform)).toEqual(base);
+    expect(installTabs([...installTabs(), { ...android, shipped: true }]).map((tab) => tab.platform)).toEqual([
       ...base,
-      "ios",
+      "android",
     ]);
   });
 
   it("counts a native SDK as shipped only once a native mobile tab is shipped", () => {
     const ios: InstallTab = { platform: "ios", label: "iOS", file: "App.swift", shipped: false, code: () => "" };
-    expect(nativeSdkShipped()).toBe(false);
-    expect(nativeSdkShipped([...installTabs(), ios])).toBe(false);
-    expect(nativeSdkShipped([...installTabs(), { ...ios, shipped: true }])).toBe(true);
+    expect(nativeSdkShipped()).toBe(true);
+    expect(nativeSdkShipped([ios])).toBe(false);
+    expect(nativeSdkShipped([{ ...ios, shipped: true }])).toBe(true);
   });
 });
 
