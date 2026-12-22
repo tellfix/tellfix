@@ -1,4 +1,5 @@
 import { issueFilter, noStatusCounts } from "../lib/issue-search.ts";
+import { transcriptTitleFrom } from "../lib/serialize.ts";
 import { PortalSlugConflictError } from "./portal-slug.ts";
 import { TagConflictError } from "./tag-conflict.ts";
 import type {
@@ -249,6 +250,7 @@ export function createMemoryStore(): Store {
               importance: i.importance,
               featureId: i.featureId,
               text: i.text,
+              transcriptTitle: transcriptTitleFrom(i.text, i.audioTranscript, i.videoTranscript),
               screenshotKey: i.screenshotKey,
               cropKey: i.cropKey,
               videoKey: i.videoKey,
