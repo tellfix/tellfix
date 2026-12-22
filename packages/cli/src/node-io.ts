@@ -4,6 +4,7 @@ import { homedir, hostname } from "node:os";
 import { createInterface } from "node:readline/promises";
 import { dirname, join } from "node:path";
 import { text } from "node:stream/consumers";
+import { isatty } from "node:tty";
 
 import type { Files, Io, Ran, Skill } from "./io.ts";
 
@@ -151,6 +152,9 @@ export function nodeIo(version: string, skill: Skill): Io {
     out: lines(process.stdout),
     err: lines(process.stderr),
     readStdin: () => text(process.stdin),
+    // Not `process.stdin.isTTY`: Node opens the terminal to answer that, and
+    // waits for ever on one whose window has closed.
+    stdinIsTTY: isatty(0),
     interactive: process.stdout.isTTY && !process.env.CI,
     ask,
     fetch: (input, init) => fetch(input, init),
