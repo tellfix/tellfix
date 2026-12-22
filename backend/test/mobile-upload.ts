@@ -22,7 +22,7 @@ export async function checkMobileUpload(platform: "ios" | "android", command: st
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("Missing local port");
     const { stdout } = await promisify(execFile)(command, args, {
-      cwd: join(import.meta.dirname, `../../mobile/${platform}`),
+      cwd: join(import.meta.dirname, platform === "ios" ? "../../mobile/ios" : "../../mobile/android"),
       env: { ...process.env, TELLFIX_LOCAL_PORT: String(address.port), TELLFIX_LOCAL_KEY: project.key },
     });
     const id = stdout.match(/Tellfix local issue (\S+)/)?.[1];
