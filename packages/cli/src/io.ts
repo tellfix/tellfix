@@ -36,6 +36,8 @@ export interface Io {
   err(line: string): void;
   /** All of stdin, for a token piped in. */
   readStdin(): Promise<string>;
+  /** Whether stdin is attached to an interactive terminal rather than a pipe or file. */
+  stdinIsTTY: boolean;
   /** A person is at the terminal: stdout is one, and this is not CI. */
   interactive: boolean;
   /** Asks the person a question on stderr and returns the line they type,

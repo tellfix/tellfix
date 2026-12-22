@@ -6,8 +6,7 @@ import { ProjectLayout } from "./components/ProjectLayout";
 import { GuestOnly, PageLoading, ProtectedRoute } from "./components/ProtectedRoute";
 import { RequireModule } from "./components/RequireModule";
 import {
-  defaultIssueKind,
-  defaultIssueStatuses,
+  firstIssuesPage,
   prefetchBootIssue,
   prefetchInvites,
   prefetchIssuesPage,
@@ -15,43 +14,13 @@ import {
   prefetchProjects,
 } from "./lib/boot-cache";
 import { parseReportsParams } from "./lib/reports-params";
+import { pages } from "./lib/route-preload";
 import type { RouteHandle } from "./lib/page-title";
 import { ALL_PROJECTS } from "./lib/useProject";
 
+export { preloadPages } from "./lib/route-preload";
+
 const title = (t: string): RouteHandle => ({ title: t });
-
-/** Each page is its own chunk, fetched when a route first needs it. Only the
- *  page component is lazy: the loaders below stay on the routes themselves,
- *  so the router starts their requests at the same moment it starts fetching
- *  the page's code, not after. (The function form of `lazy`, not the object
- *  form: the router clears an object's entries once loaded, and those objects
- *  are shared by every router made from these routes.) */
-const pages = {
-  Billing: () => import("./pages/Billing"),
-  BillingReturn: () => import("./pages/BillingReturn"),
-  CliLogin: () => import("./pages/CliLogin"),
-  Connect: () => import("./pages/Connect"),
-  Feature: () => import("./pages/Feature"),
-  Features: () => import("./pages/Features"),
-  Home: () => import("./pages/Home"),
-  Install: () => import("./pages/Install"),
-  Invite: () => import("./pages/Invite"),
-  LegacyIssue: () => import("./pages/LegacyIssue"),
-  Login: () => import("./pages/Login"),
-  Report: () => import("./pages/Report"),
-  Reports: () => import("./pages/Reports"),
-  Settings: () => import("./pages/Settings"),
-  SharedReport: () => import("./pages/SharedReport"),
-  Team: () => import("./pages/Team"),
-  Tokens: () => import("./pages/Tokens"),
-};
-
-/** Fetches every page's code ahead of need, so moving between pages later
- *  doesn't wait on the network. A failure here is left for the route that
- *  needs the page to report. */
-export async function preloadPages(): Promise<void> {
-  await Promise.all(Object.values(pages).map((load) => load().catch(() => {})));
-}
 
 /** Only re-run a boot prefetch loader when the pathname changes so same-path
  *  state replacements (like Reports noting the opened row before Link clicks)
@@ -99,6 +68,24 @@ export const appRoutes: RouteObject[] = [
         HydrateFallback: PageLoading,
         lazy: () => pages.Install().then((m) => ({ Component: m.InstallAndroid })),
       },
+      {
+        path: "/install/react-native",
+        handle: title("Install Tellfix for React Native"),
+        HydrateFallback: PageLoading,
+        lazy: () => pages.Install().then((m) => ({ Component: m.InstallReactNative })),
+      },
+      {
+        path: "/install/expo",
+        handle: title("Install Tellfix for Expo"),
+        HydrateFallback: PageLoading,
+        lazy: () => pages.Install().then((m) => ({ Component: m.InstallExpo })),
+      },
+      {
+        path: "/install/flutter",
+        handle: title("Install Tellfix for Flutter"),
+        HydrateFallback: PageLoading,
+        lazy: () => pages.Install().then((m) => ({ Component: m.InstallFlutter })),
+      },
       // A guest's view of one shared report: no session, so outside ProtectedRoute.
       {
         path: "/share/:token",
@@ -106,6 +93,14 @@ export const appRoutes: RouteObject[] = [
         errorElement: <RouteErrorFallback />,
         HydrateFallback: PageLoading,
         lazy: () => pages.SharedReport().then((m) => ({ Component: m.SharedReport })),
+      },
+      // Public voting portal and roadmap for a project: no session, so outside ProtectedRoute.
+      {
+        path: "/p/:slug/features",
+        handle: title("Roadmap"),
+        errorElement: <RouteErrorFallback />,
+        HydrateFallback: PageLoading,
+        lazy: () => pages.PublicPortal().then((m) => ({ Component: m.PublicPortal })),
       },
       {
         element: <ProtectedRoute />,
@@ -217,11 +212,7 @@ export const appRoutes: RouteObject[] = [
                     loader: ({ params, request }) => {
                       if (params.projectId && params.projectId !== ALL_PROJECTS) {
                         const parsed = parseReportsParams(new URL(request.url).searchParams);
-                        prefetchIssuesPage(params.projectId, {
-                          kind: defaultIssueKind(),
-                          status: defaultIssueStatuses(parsed.tab),
-                          q: parsed.q.trim() || undefined,
-                        });
+                        prefetchIssuesPage(params.projectId, firstIssuesPage(parsed));
                       }
                       return null;
                     },

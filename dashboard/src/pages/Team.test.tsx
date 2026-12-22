@@ -58,6 +58,9 @@ const PROJECT: Project = {
   showFixedNotice: false,
   resolutionMessage: null,
   teamAlertEmails: [],
+  portalEnabled: false,
+  portalSlug: null,
+  portalShowDeclined: false,
   team: { id: "team_1", name: "Acme Team", role: "owner" },
   createdAt: "2026-07-01T00:00:00.000Z",
 };

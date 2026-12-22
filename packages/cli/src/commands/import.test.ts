@@ -24,6 +24,9 @@ const PROJECT: Project = {
   showFixedNotice: false,
   resolutionMessage: null,
   teamAlertEmails: [],
+  portalEnabled: false,
+  portalSlug: null,
+  portalShowDeclined: false,
   team: { id: "t1", name: "Acme", role: "owner" },
   createdAt: "2026-11-01T09:00:00.000Z",
   issueCount: 0,
@@ -65,6 +68,7 @@ describe("issue import", () => {
     expect(io.stdout[0]).toBe("4 reports to import from bugherd");
     expect(io.stdout.join("\n")).toContain("101");
     expect(io.stderr).toContain("Kept as details: Tags, Assigned To, Site, Resolution");
+    expect(io.stderr).toContain("1 row has an unreadable date (use YYYY-MM-DD; original kept as a detail).");
     expect(io.stderr).toContain("  row 6: no id");
     expect(io.stderr.at(-1)).toBe("Dry run: nothing was imported.");
   });

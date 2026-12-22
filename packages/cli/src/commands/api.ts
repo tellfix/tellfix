@@ -33,6 +33,12 @@ export const api: Command = {
     if (!path.startsWith("/")) throw usageError(`The path starts with a slash: /${path}`);
 
     const given = text(invocation, "data");
+    if (given === "-" && io.stdinIsTTY) {
+      throw usageError(
+        "--data - reads the request body from stdin, but stdin is a terminal",
+        'Pipe JSON in (e.g. `echo \'{"status":"resolved"}\' | tellfix api /api/issues/<id> --data -`) or pass JSON inline with --data.',
+      );
+    }
     const body = given === "-" ? await io.readStdin() : given;
     if (body !== undefined) {
       try {

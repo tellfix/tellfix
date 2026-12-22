@@ -10,36 +10,63 @@
     public struct Options {
       public var trigger: Trigger
       public var optIn, voiceNotes: Bool
+      public var trail, crashContext, crashPrompt: Bool
+      public var replay: Replay
       public var endpoint: URL
       public var sdk: Metadata.SDK
       public init(
         trigger: Trigger = .shake, optIn: Bool = false, voiceNotes: Bool = true,
-        endpoint: URL = URL(string: "https://app.tellfix.app/ingest")!, sdk: Metadata.SDK = .init()
+        endpoint: URL = URL(string: "https://app.tellfix.app/ingest")!, sdk: Metadata.SDK = .init(),
+        trail: Bool = false, crashContext: Bool = false, crashPrompt: Bool = false,
+        replay: Replay = .off
       ) {
         self.trigger = trigger
         self.optIn = optIn
         self.voiceNotes = voiceNotes
         self.endpoint = endpoint
         self.sdk = sdk
+        self.trail = trail
+        self.crashContext = crashContext
+        self.crashPrompt = crashPrompt
+        self.replay = replay
       }
     }
 
-    private static var client: Client?
+    private(set) static var client: Client?
     public static func start(projectKey: String, options: Options = .init()) {
       client?.stop()
       client = Client(projectKey: projectKey, options: options)
       client?.start()
     }
 
+    @_spi(Flutter) public static func flutterInteraction(x: Double, y: Double, direction: String?) {
+      guard let client, client.options.sdk.name == "tellfix-flutter" else { return }
+      if let direction {
+        client.add(.init("scroll", direction: direction))
+      } else {
+        client.add(.init("tap", point: CGPoint(x: x, y: y)))
+      }
+    }
+
+    public static func stop() {
+      client?.stop()
+      client = nil
+    }
+
     public static func identify(_ identity: Identity?) { client?.identity = identity }
     public static func setFields(_ fields: [ReportField]) { client?.fields = fields }
     public static func setScreen(_ title: String?, url: URL? = nil) {
       client?.title = title
+      if let title { client?.add(.init("screen", name: title)) }
       client?.url = url
     }
-    public static func clearLogs() { client?.logs = [] }
+    public static func clearLogs() {
+      client?.logs = []
+      client?.history.clearLogs()
+    }
     public static func log(_ message: String, level: LogLevel = .error) {
-      guard let client else { return }
+      guard let client, isEnabled else { return }
+      client.add(.init("log", message: message, level: level == .warning ? "warn" : level.rawValue))
       client.logs.append("[\(level.rawValue)] " + message.clipped(3980))
       if client.logs.count > 20 { client.logs.removeFirst() }
     }
@@ -56,15 +83,15 @@
     public static var isEnabled: Bool { client?.consent.enabled ?? false }
     public static func enable() {
       client?.consent.enabled = true
-      client?.refresh()
+      client?.configure()
     }
     public static func disable() {
       client?.consent.enabled = false
-      client?.refresh()
+      client?.configure()
     }
     @discardableResult public static func handle(_ url: URL) -> Bool {
       guard client?.consent.handle(url) == true else { return false }
-      client?.refresh()
+      client?.configure()
       return true
     }
 
@@ -136,22 +163,130 @@
     private var button: FeedbackWindow?
     private var overlay: FeedbackWindow?
     private weak var previous: UIWindow?
+    private let journal: Journal
+    private static var build: String {
+      (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "").version
+    }
+    var history = Trail(build: Client.build)
+    var touches: [ObjectIdentifier: CGPoint] = [:]
+    private var configured: Bool?
+    private var prompted = false
+    private weak var prompt: UIAlertController?
+    private var recording: ReplayBuffer?
+    private var sampling: Task<Void, Never>?
     private var opening: Task<Void, Never>?
 
     init(projectKey: String, options: Tellfix.Options) {
       self.options = options
+      journal = Journal(key: projectKey, endpoint: options.endpoint)
       consent = Consent(projectKey: projectKey, optIn: options.optIn)
       outbox = Outbox(projectKey: projectKey, endpoint: options.endpoint)
     }
 
+    var tracking: Bool { options.trail && configured == true && consent.enabled }
+    func add(_ item: TrailEvent) {
+      if tracking { history.add(item) }
+    }
+
+    func configure() {
+      let enabled = consent.enabled
+      guard configured != enabled else { return }
+      configured = enabled
+      if !enabled {
+        sampling?.cancel()
+        recording = nil
+        touches.removeAll()
+        prompt?.dismiss(animated: false)
+        logs = []
+        close()
+      }
+      let diagnostics = enabled && (options.crashContext || options.crashPrompt)
+      journal.stop(clear: !diagnostics)
+      history = Trail(build: Self.build, saved: diagnostics ? journal.start(self) : nil)
+      if !options.trail { history.clearSteps() }
+      add(.init("launch"))
+      refresh()
+    }
+
+    @objc private func background() {
+      add(.init("app", state: "background"))
+      sampling?.cancel()
+      recording = nil
+      touches.removeAll()
+      journal.rest()
+    }
+
+    @objc private func foreground() {
+      add(.init("app", state: "foreground"))
+      journal.watch()
+    }
+
+    func ask() {
+      guard options.crashPrompt, !prompted, consent.enabled, overlay == nil, opening == nil,
+        // The app recovered from a hang, so it did not close.
+        history.pending?.kind == "crash", let scene = activeScene,
+        var presenter = scene.keyWindow?.rootViewController
+      else { return }
+      while let next = presenter.presentedViewController { presenter = next }
+      guard presenter.viewIfLoaded?.window != nil else { return }
+      prompted = true
+      let alert = UIAlertController(
+        title: "The app closed unexpectedly. Tell us what happened?",
+        message: nil, preferredStyle: .alert)
+      alert.addAction(
+        UIAlertAction(title: "Report", style: .default) { [weak self] _ in
+          self?.open(.bug, scene: scene, crashOnly: true)
+        })
+      alert.addAction(
+        UIAlertAction(title: "Dismiss", style: .cancel) { [weak self] _ in
+          self?.history.consume()
+          self?.journal.save()
+        })
+      prompt = alert
+      presenter.present(alert, animated: true)
+    }
+
+    func record(in scene: UIWindowScene) {
+      guard case .rolling(let seconds) = options.replay, consent.enabled else { return }
+      recording = ReplayBuffer(seconds: min(60, max(30, seconds)))
+      close()
+      sampling = Task { [weak self, weak scene] in
+        while !Task.isCancelled {
+          if let scene, scene.activationState == .foregroundActive, let window = scene.keyWindow,
+            self?.button?.windowScene === scene, self?.button?.isHidden == false
+          {
+            self?.recording?.sample(window)
+          }
+          try? await Task.sleep(nanoseconds: 500_000_000)
+        }
+      }
+    }
+
     func start() {
       if options.trigger == .shake { _ = UIWindow.installShake }
+      if options.trail {
+        _ = UIWindow.installTrail
+        for name in [UITextField.textDidChangeNotification, UITextView.textDidChangeNotification] {
+          NotificationCenter.default.addObserver(
+            self, selector: #selector(input), name: name, object: nil)
+        }
+        monitor.pathUpdateHandler = { [weak self] path in
+          let status = path.tellfixStatus
+          Task { @MainActor in self?.add(.init("network", status: status)) }
+        }
+      }
+      NotificationCenter.default.addObserver(
+        self, selector: #selector(background), name: UIApplication.didEnterBackgroundNotification,
+        object: nil)
+      NotificationCenter.default.addObserver(
+        self, selector: #selector(foreground), name: UIApplication.willEnterForegroundNotification,
+        object: nil)
       monitor.start(queue: DispatchQueue(label: "app.tellfix.path"))
       NotificationCenter.default.addObserver(
         self, selector: #selector(refresh), name: UIScene.didActivateNotification, object: nil)
       NotificationCenter.default.addObserver(
         self, selector: #selector(disconnect), name: UIScene.didDisconnectNotification, object: nil)
-      refresh()
+      configure()
       Task { await outbox.retry() }
       #if DEBUG
         if options.voiceNotes && !Voice.available {
@@ -163,6 +298,12 @@
     func stop() {
       NotificationCenter.default.removeObserver(self)
       monitor.cancel()
+      configured = false
+      journal.stop(clear: false)
+      prompted = true
+      prompt?.dismiss(animated: false)
+      sampling?.cancel()
+      recording = nil
       close()
       button?.isHidden = true
       button = nil
@@ -185,7 +326,9 @@
     @objc func refresh() {
       button?.isHidden = true
       button = nil
-      guard consent.enabled, options.trigger == .button, overlay == nil, let scene = activeScene
+      ask()
+      guard consent.enabled, options.trigger == .button || recording != nil, overlay == nil,
+        let scene = activeScene
       else { return }
       let window = FeedbackWindow(windowScene: scene)
       window.backgroundColor = .clear
@@ -199,6 +342,12 @@
       control.configuration?.cornerStyle = .capsule
       control.configuration?.image = UIImage(systemName: "bubble.left.fill")
       control.accessibilityLabel = "Report feedback"
+      if recording != nil {
+        control.configuration?.image = UIImage(systemName: "stop.circle.fill")
+        control.configuration?.title = "Stop replay"
+        control.accessibilityLabel = "Stop replay"
+        control.tintColor = .systemRed
+      }
       control.addAction(
         UIAction { [weak self, weak scene] _ in self?.open(nil, scene: scene) }, for: .touchUpInside
       )
@@ -208,30 +357,47 @@
       NSLayoutConstraint.activate([
         control.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -16),
         control.bottomAnchor.constraint(equalTo: guide.bottomAnchor, constant: -16),
-        control.widthAnchor.constraint(equalToConstant: 52),
+        control.widthAnchor.constraint(equalToConstant: recording == nil ? 52 : 172),
         control.heightAnchor.constraint(equalToConstant: 52),
       ])
       button = window
       window.isHidden = false
     }
 
-    func open(_ kind: IssueKind?, screenshot: UIImage? = nil, scene: UIWindowScene?) {
+    func open(
+      _ kind: IssueKind?, screenshot: UIImage? = nil, scene: UIWindowScene?,
+      crashOnly: Bool = false
+    ) {
       guard overlay == nil, opening == nil, let scene = scene ?? activeScene else { return }
+      let now = Trail.now
+      let snapshot = history.snapshot(trail: tracking, now: now)
+      let frames = recording?.finish(now: now)
+      recording = nil
+      sampling?.cancel()
+      let skip = kind == .feature || frames != nil || crashOnly
       opening = Task {
         defer { opening = nil }
         var supplied = screenshot
-        if kind != .feature && supplied == nil { supplied = await provider?() }
+        if !skip && supplied == nil { supplied = await provider?() }
         guard !Task.isCancelled, scene.activationState == .foregroundActive else { return }
         let capture =
-          kind == .feature
+          skip
           ? nil
           : Capture(
             windows: scene.windows, space: scene.coordinateSpace,
             scale: scene.screen.scale, supplied: supplied)
+        var video: Data?
+        if let frames { video = try? await ReplayBuffer.encode(frames) }
+        guard !Task.isCancelled, scene.activationState == .foregroundActive else { return }
         previous = scene.keyWindow
         let screen = metadata(scene: scene, scale: capture?.image.scale ?? scene.screen.scale)
+        // Without a picture the chooser has no way to report the crash.
+        let crashed = kind == nil && frames == nil && capture == nil && snapshot.crash != nil
         let flow = Flow(
-          client: self, scene: scene, capture: capture, metadata: screen, initial: kind)
+          client: self, scene: scene, capture: capture, metadata: screen,
+          initial: video != nil || crashed ? .bug : (frames != nil ? nil : kind),
+          events: snapshot.events, crash: snapshot.crash, video: video,
+          replayFailed: frames != nil && video == nil)
         let window = FeedbackWindow(windowScene: scene)
         window.windowLevel = .alert + 1
         window.rootViewController = UIHostingController(rootView: flow)
@@ -257,6 +423,20 @@
         guard let filtered = await filter(report) else { return .dropped }
         clean = filtered
       }
+      if clean.events == report.events
+        && (clean.metadata.consoleErrors != report.metadata.consoleErrors
+          || clean.metadata.title != report.metadata.title)
+      {
+        clean.events = nil
+      }
+      guard consent.enabled || (clean.events == nil && clean.crash == nil && clean.video == nil)
+      else { return .dropped }
+      // The form keeps its copy for another try. Later reports must not repeat
+      // it, or one the hook took out, even if the app closes while uploading.
+      if report.crash != nil {
+        history.consume()
+        journal.save()
+      }
       return try await outbox.submit(clean)
     }
 
@@ -268,19 +448,7 @@
         title ?? controller.map {
           String(String(describing: type(of: $0)).prefix { $0 != "<" })
         } ?? "Screen"
-      let path = monitor.currentPath
-      let network: String
-      if path.status != .satisfied {
-        network = "offline"
-      } else if path.usesInterfaceType(.wifi) {
-        network = "wifi"
-      } else if path.usesInterfaceType(.cellular) {
-        network = "cellular"
-      } else if path.usesInterfaceType(.wiredEthernet) {
-        network = "ethernet"
-      } else {
-        network = "unknown"
-      }
+      let network = monitor.currentPath.tellfixStatus
       return metadata(
         size: scene.coordinateSpace.bounds.size, scale: scale, screen: screen, network: network)
     }
