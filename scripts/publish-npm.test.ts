@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   PACKAGES,
+  checkLicences,
   checkoutRefusal,
   distTag,
   entryPoints,
@@ -118,12 +119,28 @@ describe("what a packed package may hold", () => {
     expect(packProblems({}, [])).toEqual(["names no entry point (main, types, bin or exports)"]);
   });
 
-  // The real packs, unbuilt: checks the manifests pnpm writes into them.
+  it("rejects hosted-only terms, incomplete licences and missing widget notices", () => {
+    const dir = fileURLToPath(new URL("packages/web", ROOT));
+    const manifest = { name: "@tellfix/web", license: "MIT" };
+    const mit = read("packages/web/LICENSE");
+    expect(() => checkLicences(dir, { ...manifest, license: "SEE LICENSE IN LICENSE" }, () => mit)).toThrow(/manifest/);
+    for (const licence of [undefined, "All rights reserved.", "MIT License\n"]) {
+      expect(() => checkLicences(dir, manifest, () => licence)).toThrow(/packed LICENSE/);
+    }
+    expect(() => checkLicences(dir, manifest, (file) => (file === "LICENSE" ? mit : undefined))).toThrow(
+      /THIRD_PARTY_NOTICES/,
+    );
+  });
+
+  // Even without a build, pack checks the licences pnpm actually ships.
   it.each(PACKAGES)("packs %s with its dist/ entry points and none of its source", (dir) => {
     const packed = pack(fileURLToPath(new URL(dir, ROOT)));
     rmSync(packed.out, { recursive: true, force: true });
     expect(existsSync(packed.tarball)).toBe(false);
     expect(packed.manifest.name).toBe(JSON.parse(read(`${dir}/package.json`)).name);
+    expect(packed.manifest.license).toBe("MIT");
+    expect(packed.files).toContain("LICENSE");
+    if (dir === "packages/web") expect(packed.files).toContain("THIRD_PARTY_NOTICES");
     expect(entryPoints(packed.manifest).length).toBeGreaterThan(0);
     expect(packProblems(packed.manifest, packed.files, { built: false })).toEqual([]);
   });

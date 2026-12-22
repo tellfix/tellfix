@@ -1,4 +1,4 @@
-import { act, createRef } from "react";
+import { act, createRef, Profiler } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SessionReplay, type SessionReplayHandle, type SessionReplayMeta } from "./SessionReplay.tsx";
@@ -655,5 +655,106 @@ describe("SessionReplay", () => {
 
     expect(error()).toBe("Recording too short to replay");
     expect(retryButton()).toBeNull();
+  });
+
+  it("updates scrubber and clock via DOM refs with zero React re-renders across 60 animation frames", async () => {
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => frames.push(cb));
+    vi.stubGlobal("cancelAnimationFrame", () => {});
+    const tick = () => act(() => frames.splice(0).forEach((cb) => cb(0)));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(log)),
+    );
+    replayers.totalTime = 10000;
+
+    const markers = Array.from({ length: 20 }, (_, i) => ({
+      at: i * 500,
+      label: `Error ${i + 1}`,
+      tone: "error" as const,
+    }));
+    const times: number[] = [];
+    let renders = 0;
+
+    act(() =>
+      root.render(
+        <Profiler
+          id="replay"
+          onRender={() => {
+            renders += 1;
+          }}
+        >
+          <SessionReplay url="/a.json" vw={800} vh={600} markers={markers} onTimeChange={(ms) => times.push(ms)} />
+        </Profiler>,
+      ),
+    );
+    await settle();
+
+    const scrubber = range();
+    const clock = container.querySelector<HTMLSpanElement>(".bb-replay__clock");
+    if (!scrubber || !clock) throw new Error("missing scrubber or clock");
+    expect(clock.textContent).toBe("0:00 / 0:10");
+    expect(scrubber.getAttribute("aria-valuetext")).toBe("0:00 of 0:10");
+
+    // Start playback, then reset render counter so only active playback frames are measured
+    act(() => play()?.click());
+    renders = 0;
+    times.length = 0;
+
+    const setAttrSpy = vi.spyOn(scrubber, "setAttribute");
+
+    // Drive 60 animation frames advancing 50 ms per frame (0 -> 3000 ms across 3 whole seconds)
+    for (let i = 1; i <= 60; i += 1) {
+      replayers.currentTime = i * 50;
+      tick();
+      expect(scrubber.value).toBe(String(i * 50));
+    }
+
+    expect(renders).toBe(0);
+    expect(times).toHaveLength(60);
+    expect(times[0]).toBe(50);
+    expect(times[59]).toBe(3000);
+    expect(clock.textContent).toBe("0:03 / 0:10");
+    expect(scrubber.getAttribute("aria-valuetext")).toBe("0:03 of 0:10");
+    // aria-valuetext should only be written when the floored second crosses 1s, 2s, and 3s
+    const valuetextWrites = setAttrSpy.mock.calls.filter(([name]) => name === "aria-valuetext");
+    expect(valuetextWrites).toHaveLength(3);
+  });
+
+  it("keeps scrubber and clock in sync across imperative seek, unrelated re-renders, and recording switches", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(log)),
+    );
+    replayers.totalTime = 15000;
+    const handle = createRef<SessionReplayHandle>();
+
+    act(() => root.render(<SessionReplay ref={handle} url="/a.json" vw={800} vh={600} />));
+    await settle();
+
+    const scrubber = range();
+    const clock = container.querySelector<HTMLSpanElement>(".bb-replay__clock");
+    const speedBtn = container.querySelector<HTMLButtonElement>(".bb-replay__text-btn--speed");
+    if (!scrubber || !clock || !speedBtn) throw new Error("missing controls");
+
+    act(() => handle.current?.seek(7450));
+    expect(scrubber.value).toBe("7450");
+    expect(clock.textContent).toBe("0:07 / 0:15");
+    expect(scrubber.getAttribute("aria-valuetext")).toBe("0:07 of 0:15");
+
+    // Unrelated state updates (e.g. changing speed) must not clobber imperative DOM state
+    act(() => speedBtn.click());
+    expect(speedBtn.textContent).toBe("1.5x");
+    expect(scrubber.value).toBe("7450");
+    expect(clock.textContent).toBe("0:07 / 0:15");
+    expect(scrubber.getAttribute("aria-valuetext")).toBe("0:07 of 0:15");
+
+    // Switching to another recording resets scrubber, clock, and valuetext cleanly
+    replayers.totalTime = 5000;
+    act(() => root.render(<SessionReplay ref={handle} url="/b.json" vw={800} vh={600} />));
+    await settle();
+    expect(scrubber.value).toBe("0");
+    expect(clock.textContent).toBe("0:00 / 0:05");
+    expect(scrubber.getAttribute("aria-valuetext")).toBe("0:00 of 0:05");
   });
 });

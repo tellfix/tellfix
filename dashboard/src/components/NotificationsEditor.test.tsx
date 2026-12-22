@@ -12,6 +12,7 @@ vi.mock("../lib/api", () => ({
   isAuthRedirect: () => false,
 }));
 
+import { WidgetBrandingEditor } from "./WidgetBrandingEditor";
 import { NotificationsEditor } from "./NotificationsEditor";
 import { ReporterCard } from "./IssueReporter";
 
@@ -62,6 +63,36 @@ afterEach(() => {
   act(() => roots.splice(0).forEach((r) => r.unmount()));
   document.body.innerHTML = "";
   updateProjectMock.mockReset();
+});
+
+describe("WidgetBrandingEditor", () => {
+  it("keeps required attribution read-only and restricts changes to admins", () => {
+    const starter = mount(
+      <WidgetBrandingEditor project={makeProject({ widgetBranding: "powered-by" })} admin onChange={vi.fn()} />,
+    );
+    expect(starter.textContent).toContain("Powered by Tellfix");
+    expect(starter.querySelector("input")).toBeNull();
+    const member = mount(
+      <WidgetBrandingEditor project={makeProject({ widgetBranding: "removable" })} admin={false} onChange={vi.fn()} />,
+    );
+    expect(member.querySelector("input")?.disabled).toBe(true);
+    expect(member.querySelector("button")).toBeNull();
+  });
+
+  it.each(["removable", "white-label"] as const)("saves a %s footer", async (widgetBranding) => {
+    const project = makeProject({ widgetBranding });
+    const onChange = vi.fn();
+    updateProjectMock.mockImplementation(async (_id: string, patch: Partial<Project>) => ({ ...project, ...patch }));
+    const host = mount(<WidgetBrandingEditor project={project} admin onChange={onChange} />);
+    act(() => host.querySelector("input")!.click());
+    const custom = host.querySelector<HTMLInputElement>("input:not([type=checkbox])");
+    if (widgetBranding === "white-label") setInputValue(custom!, " Acme ");
+    else expect(custom).toBeNull();
+    await act(async () => host.querySelector("button")!.click());
+    const widgetBrand = widgetBranding === "white-label" ? "Acme" : "";
+    expect(updateProjectMock).toHaveBeenCalledWith(project.id, { widgetBrand });
+    expect(onChange).toHaveBeenCalledWith({ ...project, widgetBrand });
+  });
 });
 
 describe("NotificationsEditor", () => {
@@ -189,6 +220,40 @@ describe("NotificationsEditor", () => {
     setInputValue(replyInput, "   ");
     await act(async () => saveReplyTo.click());
     expect(updateProjectMock).toHaveBeenLastCalledWith("proj_1", { replyToEmail: null });
+  });
+
+  it("moves through the widget reporter email options with arrows, and saves only the one picked", async () => {
+    const project = makeProject({ emailCapture: "off" });
+    let saved: (next: Project) => void = () => {};
+    updateProjectMock.mockReset();
+    updateProjectMock.mockImplementation(() => new Promise<Project>((resolve) => (saved = resolve)));
+    const host = mount(<NotificationsEditor project={project} admin onChange={() => {}} />);
+
+    const group = host.querySelector('[role="radiogroup"][aria-label="Widget reporter email"]');
+    const radios = [...(group?.querySelectorAll<HTMLButtonElement>('[role="radio"]') ?? [])];
+    expect(radios.map((r) => r.tabIndex)).toEqual([0, -1, -1]);
+
+    act(() => radios[0]?.focus());
+    for (const radio of radios.slice(0, 2)) {
+      act(() => {
+        radio.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+      });
+    }
+    expect(document.activeElement).toBe(radios[2]);
+    expect(updateProjectMock).not.toHaveBeenCalled();
+
+    act(() => radios[2]?.click());
+    expect(updateProjectMock.mock.calls).toEqual([["proj_1", { emailCapture: "required" }]]);
+
+    // Not disabled while it saves (a browser would drop focus; jsdom doesn't), but it takes no second change.
+    expect(radios.map((r) => r.disabled)).toEqual([false, false, false]);
+    expect(radios.map((r) => r.getAttribute("aria-disabled"))).toEqual(["true", "true", "true"]);
+    act(() => radios[1]?.click());
+    expect(updateProjectMock).toHaveBeenCalledTimes(1);
+
+    await act(async () => saved({ ...project, emailCapture: "required" }));
+    expect(document.activeElement).toBe(radios[2]);
+    expect(radios.map((r) => r.getAttribute("aria-disabled"))).toEqual([null, null, null]);
   });
 });
 

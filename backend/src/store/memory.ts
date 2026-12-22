@@ -38,9 +38,14 @@ export function createMemoryStore(): Store {
     const used = keys.get(keyOf(projectId, once.key));
     return used && used.at >= once.since && issues.some((i) => i.id === used.issueId) ? used.issueId : null;
   };
+  function memoryFilter(filter?: IssueFilter) {
+    const matches = issueFilter(filter);
+    return (row: IssueRecord) =>
+      (filter?.since === undefined || row.createdAt.getTime() >= filter.since) && matches(row);
+  }
   // the project's issues that match the filter, as counted
   const matchingIssues = (projectId: string, filter?: IssueFilter) => {
-    const matches = issueFilter(filter);
+    const matches = memoryFilter(filter);
     return issues.filter((i) => {
       if (i.projectId !== projectId || !matches(i)) return false;
       if (filter?.tagId !== undefined && !issueTagLinks.some((l) => l.issueId === i.id && l.tagId === filter.tagId)) {
@@ -58,11 +63,11 @@ export function createMemoryStore(): Store {
 
   return {
     projects: {
-      async listForTeams(teamIds) {
+      async listForTeams(teamIds, sinceByTeam) {
         return projects
           .filter((p) => teamIds.includes(p.teamId))
           .map((p) => {
-            const own = issues.filter((i) => i.projectId === p.id);
+            const own = matchingIssues(p.id, { since: sinceByTeam?.get(p.teamId) });
             return {
               ...copyProject(p),
               issueCount: own.length,
@@ -114,6 +119,7 @@ export function createMemoryStore(): Store {
         if (patch.sentryOrg !== undefined) row.sentryOrg = patch.sentryOrg;
         if (patch.aiKey !== undefined) row.aiKey = patch.aiKey;
         if (patch.emailCapture !== undefined) row.emailCapture = patch.emailCapture;
+        if (patch.widgetBrand !== undefined) row.widgetBrand = patch.widgetBrand;
         if (patch.nameCapture !== undefined) row.nameCapture = patch.nameCapture;
         if (patch.sendReceiptEmail !== undefined) row.sendReceiptEmail = patch.sendReceiptEmail;
         if (patch.sendResolutionEmail !== undefined) row.sendResolutionEmail = patch.sendResolutionEmail;
@@ -156,7 +162,7 @@ export function createMemoryStore(): Store {
 
     issues: {
       async listForProject(projectId, { limit, after, ...filter } = {}) {
-        const matches = issueFilter(filter);
+        const matches = memoryFilter(filter);
         return issues
           .filter((i) => {
             if (i.projectId !== projectId || !matches(i)) return false;
@@ -179,7 +185,7 @@ export function createMemoryStore(): Store {
           .map(copyIssue);
       },
       async listSummariesForProject(projectId, { limit, after, ...filter } = {}) {
-        const matches = issueFilter(filter);
+        const matches = memoryFilter(filter);
         return issues
           .filter((i) => {
             if (i.projectId !== projectId || !matches(i)) return false;
@@ -234,8 +240,8 @@ export function createMemoryStore(): Store {
             }),
           );
       },
-      async listSimilarityCandidates(projectId, { status, kind, limit } = {}) {
-        const matches = issueFilter({ status, kind });
+      async listSimilarityCandidates(projectId, { status, kind, limit, since } = {}) {
+        const matches = memoryFilter({ status, kind, since });
         return issues
           .filter((i) => i.projectId === projectId && i.duplicateOf === null && matches(i))
           .slice(0, limit)
@@ -246,8 +252,12 @@ export function createMemoryStore(): Store {
               text: i.text,
               audioTranscript: i.audioTranscript,
               videoTranscript: i.videoTranscript,
-              region: i.region ? structuredClone(i.region) : null,
-              metadata: structuredClone(i.metadata),
+              region: i.region?.selector !== undefined ? { selector: i.region.selector } : null,
+              metadata: {
+                url: i.metadata.url,
+                ...(i.metadata.selector !== undefined && { selector: i.metadata.selector }),
+                consoleErrors: [...i.metadata.consoleErrors],
+              },
               embedding: i.embedding ? [...i.embedding] : null,
             }),
           );
@@ -260,12 +270,17 @@ export function createMemoryStore(): Store {
       async countForProject(projectId, filter) {
         return matchingIssues(projectId, filter).length;
       },
-      async mergedCounts(projectId, ids) {
+      async mergedCounts(projectId, ids, since) {
         const counts = new Map<string, number>();
         if (ids.length === 0) return counts;
         const wanted = new Set(ids);
         for (const row of issues) {
-          if (row.projectId === projectId && row.duplicateOf && wanted.has(row.duplicateOf)) {
+          if (
+            (since === undefined || row.createdAt.getTime() >= since) &&
+            row.projectId === projectId &&
+            row.duplicateOf &&
+            wanted.has(row.duplicateOf)
+          ) {
             counts.set(row.duplicateOf, (counts.get(row.duplicateOf) ?? 0) + 1);
           }
         }
@@ -406,6 +421,20 @@ export function createMemoryStore(): Store {
           copyShare,
         );
       },
+      async resolveByTokenHash(tokenHash) {
+        const share = shares.find((s) => s.tokenHash === tokenHash);
+        if (!share) return null;
+        const issue = issues.find((i) => i.id === share.issueId);
+        if (!issue) return null;
+        const project = projects.find((p) => p.id === issue.projectId);
+        if (!project) return null;
+        return {
+          share: copyShare(share),
+          issue: copyIssue(issue),
+          project: copyProject(project),
+          owners: [],
+        };
+      },
       async updateForIssue(issueId, patch) {
         const row = shares.find((s) => s.issueId === issueId && s.revokedAt === null);
         if (!row) return null;
@@ -427,12 +456,6 @@ export function createMemoryStore(): Store {
           .filter((t) => t.projectId === projectId)
           .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
           .map(copyTag);
-      },
-      async getTag(id) {
-        return maybe(
-          projectTags.find((t) => t.id === id),
-          copyTag,
-        );
       },
       async createTag(input) {
         if (projectTags.some((t) => t.projectId === input.projectId && t.slug === input.slug)) {

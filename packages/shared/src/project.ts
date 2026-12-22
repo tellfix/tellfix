@@ -35,6 +35,12 @@ export interface Project {
   /** Whether the widget asks unauthenticated visitors for an optional name.
    *  Default `false`. */
   nameCapture: boolean;
+  /** Effective widget footer. Null shows Tellfix, empty hides it, otherwise
+   *  the plain text names the customer's brand. */
+  widgetBrand?: string | null;
+  widgetBranding?: "powered-by" | "removable" | "white-label";
+  /** Absent when the team has unrestricted history. */
+  historyMonths?: number;
   /** Send an automated confirmation email to reporters who supply an email. */
   sendReceiptEmail: boolean;
   /** Send an automated update email to reporters when their issue is resolved. */

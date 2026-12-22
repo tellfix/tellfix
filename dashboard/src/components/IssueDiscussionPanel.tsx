@@ -7,6 +7,7 @@ import { mentionHandle, mentionsInBody } from "../lib/mentions";
 import { describeEvent } from "../lib/triage";
 import { cn, timeAgo } from "../lib/utils";
 import { Button } from "./ui/button";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
 
 function initials(name?: string, email?: string): string {
   const source = (name?.trim() || email?.trim() || "?").toUpperCase();
@@ -67,11 +68,12 @@ function resolveMentionMenu(text: string, members: readonly TeamMember[], state:
   const open = !busy && !dismissed && candidates.length > 0;
   const rawIndex = sameQuery ? state.activeIndex : 0;
   const activeIndex = candidates.length > 0 ? Math.min(rawIndex, candidates.length - 1) : 0;
-  return { query, candidates, open, activeIndex };
+  const activeCandidate = open ? candidates[activeIndex] : undefined;
+  return { query, candidates, open, activeIndex, activeCandidate };
 }
 
-function mentionOptionId(listboxId: string, index: number): string {
-  return `${listboxId}-option-${index}`;
+function mentionOptionId(listboxId: string, userId: string): string {
+  return `${listboxId}-option-${userId}`;
 }
 
 function MentionListbox({
@@ -97,23 +99,22 @@ function MentionListbox({
       {candidates.map((m, index) => {
         const active = index === activeIndex;
         return (
-          <li key={m.userId} role="presentation">
-            <button
-              id={mentionOptionId(id, index)}
-              type="button"
-              role="option"
-              aria-selected={active}
-              onMouseDown={(e) => e.preventDefault()}
-              onMouseEnter={() => onHover(index)}
-              onClick={() => onSelect(m)}
-              className={cn(
-                "flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-xs text-emphasis hover:bg-interactive-hover focus-ring",
-                active && "bg-interactive-hover",
-              )}
-            >
-              <span className="truncate font-bold">{m.name ?? m.email}</span>
-              <span className="truncate text-muted">{m.email}</span>
-            </button>
+          <li
+            key={m.userId}
+            id={mentionOptionId(id, m.userId)}
+            role="option"
+            tabIndex={-1}
+            aria-selected={active}
+            onMouseDown={(e) => e.preventDefault()}
+            onMouseMove={() => onHover(index)}
+            onClick={() => onSelect(m)}
+            className={cn(
+              "flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-xs text-emphasis hover:bg-interactive-hover focus-ring",
+              active && "bg-interactive-hover",
+            )}
+          >
+            <span className="truncate font-bold">{m.name ?? m.email}</span>
+            <span className="truncate text-muted">{m.email}</span>
           </li>
         );
       })}
@@ -236,12 +237,28 @@ export function IssueDiscussionPanel({
   }
 
   function handleMentionKeyDown(
-    e: React.KeyboardEvent,
+    e: React.KeyboardEvent<HTMLTextAreaElement | HTMLInputElement>,
+    draftValue: string,
     menu: ReturnType<typeof resolveMentionMenu>,
     setMenuState: (next: MentionMenuState) => void,
     onSelect: (member: TeamMember) => void,
   ): boolean {
-    if (!menu.open || e.nativeEvent.isComposing) return false;
+    // The picker completes the end of the draft, so its keys are the
+    // text's own while the caret is elsewhere, with a modifier, or
+    // while an IME is composing.
+    if (
+      !menu.open ||
+      e.currentTarget.selectionStart !== draftValue.length ||
+      e.currentTarget.selectionEnd !== draftValue.length ||
+      e.shiftKey ||
+      e.altKey ||
+      e.ctrlKey ||
+      e.metaKey ||
+      e.nativeEvent.isComposing ||
+      e.keyCode === 229
+    ) {
+      return false;
+    }
     if (e.key === "ArrowDown") {
       e.preventDefault();
       setMenuState({
@@ -261,10 +278,9 @@ export function IssueDiscussionPanel({
       return true;
     }
     if (e.key === "Enter" || e.key === "Tab") {
-      const activeMember = menu.candidates[menu.activeIndex];
-      if (!activeMember) return false;
+      if (!menu.activeCandidate) return false;
       e.preventDefault();
-      onSelect(activeMember);
+      onSelect(menu.activeCandidate);
       return true;
     }
     if (e.key === "Escape") {
@@ -388,323 +404,321 @@ export function IssueDiscussionPanel({
 
   return (
     <section aria-label="Discussion and activity" className="mb-6">
-      <div role="tablist" className="mb-3 flex items-center gap-1">
-        {collaborationOn && (
-          <button
-            type="button"
-            role="tab"
-            aria-selected={effectiveTab === "discussion"}
-            onClick={() => setManualTab("discussion")}
-            className={cn(
-              "border-b-2 px-2.5 py-1.5 text-sm",
-              effectiveTab === "discussion"
-                ? "border-current text-emphasis"
-                : "border-transparent text-muted hover:text-emphasis",
+      <Tabs value={effectiveTab} onValueChange={(next) => setManualTab(next as "discussion" | "activity")}>
+        <div className="mb-3 flex items-center gap-1">
+          <TabsList aria-label="Discussion and activity" className="flex-nowrap gap-1">
+            {collaborationOn && (
+              <TabsTrigger
+                value="discussion"
+                className="h-auto rounded-none border-b-2 border-transparent px-2.5 py-1.5 text-sm text-muted hover:bg-transparent hover:text-emphasis data-[state=active]:border-current data-[state=active]:bg-transparent data-[state=active]:font-normal data-[state=active]:text-emphasis"
+              >
+                Discussion <span className="text-xs tabular-nums">{comments.length}</span>
+              </TabsTrigger>
             )}
-          >
-            Discussion <span className="text-xs tabular-nums">{comments.length}</span>
-          </button>
-        )}
-        <button
-          type="button"
-          role="tab"
-          aria-selected={effectiveTab === "activity"}
-          onClick={() => setManualTab("activity")}
-          className={cn(
-            "border-b-2 px-2.5 py-1.5 text-sm",
-            effectiveTab === "activity"
-              ? "border-current text-emphasis"
-              : "border-transparent text-muted hover:text-emphasis",
-          )}
-        >
-          Activity <span className="text-xs tabular-nums">{timeline.length + 1}</span>
-        </button>
-        {collaborationOn && effectiveTab === "discussion" && unresolvedCount > 0 && (
-          <span className="ml-auto text-xs text-muted tabular-nums">{unresolvedCount} open</span>
-        )}
-      </div>
-
-      {effectiveTab === "discussion" ? (
-        <div className="space-y-3">
-          {threads.length === 0 ? (
-            <div className="rounded-xl bg-elevated px-4 py-5 text-center">
-              <MessageSquare className="mx-auto mb-1.5 size-4 text-muted" aria-hidden />
-              <p className="text-xs text-muted">No discussion yet. Mention a teammate with @ to loop them in.</p>
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {threads.map(({ root, replies }) => {
-                const resolved = Boolean(root.resolvedAt);
-                const authorLabel = root.author?.name ?? root.author?.email ?? "Teammate";
-                const isAuthor = currentUserId !== undefined && root.authorId === currentUserId;
-                const replyDraft = replyDrafts[root.id] ?? "";
-                const replyMention = resolveMentionMenu(
-                  replyDraft,
-                  members,
-                  replyMentionState[root.id] ?? INITIAL_MENTION_STATE,
-                  busy,
-                );
-                const replyListboxId = `${baseId}-reply-mentions-${root.id}`;
-                return (
-                  <div
-                    key={root.id}
-                    className={cn("rounded-xl bg-elevated p-3.5 space-y-2.5", resolved && "opacity-75")}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex min-w-0 items-center gap-2">
-                        <span
-                          aria-hidden
-                          className="grid size-6 shrink-0 place-items-center rounded-md bg-background text-xs font-bold text-emphasis"
-                        >
-                          {initials(root.author?.name, root.author?.email)}
-                        </span>
-                        <div className="min-w-0">
-                          <span className="block truncate text-xs font-bold text-emphasis">{authorLabel}</span>
-                          <span className="block text-xs text-muted">{timeAgo(root.createdAt)}</span>
-                        </div>
-                      </div>
-                      <div className="flex shrink-0 items-center gap-1">
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void toggleResolve(root)}
-                          aria-label={resolved ? "Reopen thread" : "Resolve thread"}
-                          className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted hover:bg-interactive-hover hover:text-emphasis disabled:opacity-50"
-                        >
-                          {resolved ? (
-                            <>
-                              <RotateCcw className="size-3" aria-hidden />
-                              Reopen
-                            </>
-                          ) : (
-                            <>
-                              <CheckCircle2 className="size-3" aria-hidden />
-                              Resolve
-                            </>
-                          )}
-                        </button>
-                        {isAuthor && (
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => {
-                              setEditingId(root.id);
-                              setEditBody(root.body);
-                            }}
-                            aria-label="Edit comment"
-                            className="rounded-md p-1 text-muted hover:bg-interactive-hover hover:text-emphasis disabled:opacity-50"
-                          >
-                            <Pencil className="size-3" />
-                          </button>
-                        )}
-                        {(isAuthor || teamAdmin) && (
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => void removeComment(root)}
-                            aria-label="Delete thread"
-                            className="rounded-md p-1 text-muted hover:bg-interactive-hover hover:text-error disabled:opacity-50"
-                          >
-                            <Trash2 className="size-3" />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-
-                    {editingId === root.id ? (
-                      <div className="space-y-2">
-                        <textarea
-                          autoFocus
-                          aria-label="Edit comment"
-                          value={editBody}
-                          onChange={(e) => setEditBody(e.target.value)}
-                          onKeyDown={(e) => handleEditKeyDown(e, root.id)}
-                          rows={2}
-                          className="w-full rounded-lg border border-interactive bg-background p-2 text-xs text-emphasis focus-ring"
-                        />
-                        <div className="flex items-center gap-1.5">
-                          <Button size="sm" disabled={busy || !editBody.trim()} onClick={() => void saveEdit(root.id)}>
-                            <Check className="size-3" /> Save
-                          </Button>
-                          <Button size="sm" variant="ghost" onClick={cancelEdit}>
-                            Cancel
-                          </Button>
-                        </div>
-                      </div>
-                    ) : (
-                      <CommentBody body={root.body} />
-                    )}
-
-                    {resolved && (
-                      <p className="text-xs text-muted">
-                        Resolved{root.resolvedByUser?.name ? ` by ${root.resolvedByUser.name}` : ""}
-                      </p>
-                    )}
-
-                    {replies.length > 0 && (
-                      <div className="space-y-2 pl-3">
-                        {replies.map((reply) => {
-                          const replyAuthor = reply.author?.name ?? reply.author?.email ?? "Teammate";
-                          const isReplyAuthor = currentUserId !== undefined && reply.authorId === currentUserId;
-                          return (
-                            <div key={reply.id} className="rounded-lg bg-background p-2.5 space-y-1.5">
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="truncate text-xs font-bold text-emphasis">
-                                  {replyAuthor}{" "}
-                                  <span className="font-normal text-muted">{timeAgo(reply.createdAt)}</span>
-                                </span>
-                                <div className="flex shrink-0 items-center gap-0.5">
-                                  {isReplyAuthor && (
-                                    <button
-                                      type="button"
-                                      disabled={busy}
-                                      onClick={() => {
-                                        setEditingId(reply.id);
-                                        setEditBody(reply.body);
-                                      }}
-                                      aria-label="Edit reply"
-                                      className="rounded-md p-1 text-muted hover:bg-interactive-hover hover:text-emphasis"
-                                    >
-                                      <Pencil className="size-3" />
-                                    </button>
-                                  )}
-                                  {(isReplyAuthor || teamAdmin) && (
-                                    <button
-                                      type="button"
-                                      disabled={busy}
-                                      onClick={() => void removeComment(reply)}
-                                      aria-label="Delete reply"
-                                      className="rounded-md p-1 text-muted hover:bg-interactive-hover hover:text-error"
-                                    >
-                                      <Trash2 className="size-3" />
-                                    </button>
-                                  )}
-                                </div>
-                              </div>
-                              {editingId === reply.id ? (
-                                <div className="space-y-2">
-                                  <textarea
-                                    autoFocus
-                                    aria-label="Edit reply"
-                                    value={editBody}
-                                    onChange={(e) => setEditBody(e.target.value)}
-                                    onKeyDown={(e) => handleEditKeyDown(e, reply.id)}
-                                    rows={2}
-                                    className="w-full rounded-lg border border-interactive bg-elevated p-2 text-xs text-emphasis focus-ring"
-                                  />
-                                  <div className="flex items-center gap-1.5">
-                                    <Button
-                                      size="sm"
-                                      disabled={busy || !editBody.trim()}
-                                      onClick={() => void saveEdit(reply.id)}
-                                    >
-                                      Save
-                                    </Button>
-                                    <Button size="sm" variant="ghost" onClick={cancelEdit}>
-                                      Cancel
-                                    </Button>
-                                  </div>
-                                </div>
-                              ) : (
-                                <CommentBody body={reply.body} />
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-
-                    <form
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        void postReply(root.id);
-                      }}
-                      className="space-y-1.5 pl-3"
-                    >
-                      <div className="flex items-center gap-1.5">
-                        <input
-                          ref={(el) => {
-                            replyInputRefs.current[root.id] = el;
-                          }}
-                          value={replyDraft}
-                          onChange={(e) => handleReplyDraftChange(root.id, e.target.value)}
-                          onKeyDown={(e) => {
-                            handleMentionKeyDown(
-                              e,
-                              replyMention,
-                              (next) => setReplyMentionState((prev) => ({ ...prev, [root.id]: next })),
-                              (member) => insertReplyMention(root.id, member),
-                            );
-                          }}
-                          placeholder="Reply to thread…"
-                          aria-label="Reply to thread"
-                          aria-controls={replyMention.open ? replyListboxId : undefined}
-                          aria-activedescendant={
-                            replyMention.open ? mentionOptionId(replyListboxId, replyMention.activeIndex) : undefined
-                          }
-                          disabled={busy}
-                          className="min-w-0 flex-1 rounded-md border border-interactive bg-background px-2.5 py-1 text-xs text-emphasis focus-ring placeholder:text-muted"
-                        />
-                        <button
-                          type="submit"
-                          disabled={busy || !replyDraft.trim()}
-                          aria-label="Send reply"
-                          className="grid size-7 shrink-0 place-items-center rounded-md border border-interactive text-muted hover:bg-interactive-hover hover:text-emphasis disabled:opacity-40"
-                        >
-                          <Send className="size-3" />
-                        </button>
-                      </div>
-                      {replyMention.open && (
-                        <MentionListbox
-                          id={replyListboxId}
-                          candidates={replyMention.candidates}
-                          activeIndex={replyMention.activeIndex}
-                          onHover={(index) =>
-                            setReplyMentionState((prev) => ({
-                              ...prev,
-                              [root.id]: { query: replyMention.query, activeIndex: index, dismissed: false },
-                            }))
-                          }
-                          onSelect={(member) => insertReplyMention(root.id, member)}
-                        />
-                      )}
-                    </form>
-                  </div>
-                );
-              })}
-            </div>
+            <TabsTrigger
+              value="activity"
+              className="h-auto rounded-none border-b-2 border-transparent px-2.5 py-1.5 text-sm text-muted hover:bg-transparent hover:text-emphasis data-[state=active]:border-current data-[state=active]:bg-transparent data-[state=active]:font-normal data-[state=active]:text-emphasis"
+            >
+              Activity <span className="text-xs tabular-nums">{timeline.length + 1}</span>
+            </TabsTrigger>
+          </TabsList>
+          {collaborationOn && effectiveTab === "discussion" && unresolvedCount > 0 && (
+            <span className="ml-auto text-xs text-muted tabular-nums">{unresolvedCount} open</span>
           )}
         </div>
-      ) : (
-        <ol aria-label="Report activity" className="space-y-2 px-1 text-xs">
-          <li className="flex items-baseline justify-between gap-3">
-            <span className="text-default">Reported</span>
-            <span className="shrink-0 text-xs text-muted">{timeAgo(issue.createdAt)}</span>
-          </li>
-          {timeline.map((entry) =>
-            "kind" in entry ? (
-              <li key={`event-${entry.id}`} className="flex items-baseline justify-between gap-3">
-                <span className="text-default">{describeEvent(entry)}</span>
-                <time dateTime={entry.createdAt} className="shrink-0 text-xs text-muted">
-                  {timeAgo(entry.createdAt)}
-                </time>
-              </li>
+
+        {collaborationOn && (
+          <TabsContent value="discussion" className="space-y-3">
+            {threads.length === 0 ? (
+              <div className="rounded-xl bg-elevated px-4 py-5 text-center">
+                <MessageSquare className="mx-auto mb-1.5 size-4 text-muted" aria-hidden />
+                <p className="text-xs text-muted">No discussion yet. Mention a teammate with @ to loop them in.</p>
+              </div>
             ) : (
-              <li key={`comment-${entry.id}`} className="space-y-1 rounded-lg bg-elevated p-2.5">
-                <div className="flex items-baseline justify-between gap-3 text-muted">
-                  <span className="wrap-anywhere">
-                    Internal only · {entry.author?.name ?? entry.author?.email ?? "Teammate"}
-                  </span>
-                  <time dateTime={entry.createdAt} className="shrink-0">
+              <div className="space-y-3">
+                {threads.map(({ root, replies }) => {
+                  const resolved = Boolean(root.resolvedAt);
+                  const authorLabel = root.author?.name ?? root.author?.email ?? "Teammate";
+                  const isAuthor = currentUserId !== undefined && root.authorId === currentUserId;
+                  const replyDraft = replyDrafts[root.id] ?? "";
+                  const replyMention = resolveMentionMenu(
+                    replyDraft,
+                    members,
+                    replyMentionState[root.id] ?? INITIAL_MENTION_STATE,
+                    busy,
+                  );
+                  const replyListboxId = `${baseId}-reply-mentions-${root.id}`;
+                  return (
+                    <div
+                      key={root.id}
+                      className={cn("rounded-xl bg-elevated p-3.5 space-y-2.5", resolved && "opacity-75")}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span
+                            aria-hidden
+                            className="grid size-6 shrink-0 place-items-center rounded-md bg-background text-xs font-bold text-emphasis"
+                          >
+                            {initials(root.author?.name, root.author?.email)}
+                          </span>
+                          <div className="min-w-0">
+                            <span className="block truncate text-xs font-bold text-emphasis">{authorLabel}</span>
+                            <span className="block text-xs text-muted">{timeAgo(root.createdAt)}</span>
+                          </div>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void toggleResolve(root)}
+                            aria-label={resolved ? "Reopen thread" : "Resolve thread"}
+                            className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted hover:bg-interactive-hover hover:text-emphasis disabled:opacity-50"
+                          >
+                            {resolved ? (
+                              <>
+                                <RotateCcw className="size-3" aria-hidden />
+                                Reopen
+                              </>
+                            ) : (
+                              <>
+                                <CheckCircle2 className="size-3" aria-hidden />
+                                Resolve
+                              </>
+                            )}
+                          </button>
+                          {isAuthor && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => {
+                                setEditingId(root.id);
+                                setEditBody(root.body);
+                              }}
+                              aria-label="Edit comment"
+                              className="rounded-md p-1 text-muted hover:bg-interactive-hover hover:text-emphasis disabled:opacity-50"
+                            >
+                              <Pencil className="size-3" />
+                            </button>
+                          )}
+                          {(isAuthor || teamAdmin) && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void removeComment(root)}
+                              aria-label="Delete thread"
+                              className="rounded-md p-1 text-muted hover:bg-interactive-hover hover:text-error disabled:opacity-50"
+                            >
+                              <Trash2 className="size-3" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {editingId === root.id ? (
+                        <div className="space-y-2">
+                          <textarea
+                            autoFocus
+                            aria-label="Edit comment"
+                            value={editBody}
+                            onChange={(e) => setEditBody(e.target.value)}
+                            onKeyDown={(e) => handleEditKeyDown(e, root.id)}
+                            rows={2}
+                            className="w-full rounded-lg border border-interactive bg-background p-2 text-xs text-emphasis focus-ring"
+                          />
+                          <div className="flex items-center gap-1.5">
+                            <Button
+                              size="sm"
+                              disabled={busy || !editBody.trim()}
+                              onClick={() => void saveEdit(root.id)}
+                            >
+                              <Check className="size-3" /> Save
+                            </Button>
+                            <Button size="sm" variant="ghost" onClick={cancelEdit}>
+                              Cancel
+                            </Button>
+                          </div>
+                        </div>
+                      ) : (
+                        <CommentBody body={root.body} />
+                      )}
+
+                      {resolved && (
+                        <p className="text-xs text-muted">
+                          Resolved{root.resolvedByUser?.name ? ` by ${root.resolvedByUser.name}` : ""}
+                        </p>
+                      )}
+
+                      {replies.length > 0 && (
+                        <div className="space-y-2 pl-3">
+                          {replies.map((reply) => {
+                            const replyAuthor = reply.author?.name ?? reply.author?.email ?? "Teammate";
+                            const isReplyAuthor = currentUserId !== undefined && reply.authorId === currentUserId;
+                            return (
+                              <div key={reply.id} className="rounded-lg bg-background p-2.5 space-y-1.5">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="truncate text-xs font-bold text-emphasis">
+                                    {replyAuthor}{" "}
+                                    <span className="font-normal text-muted">{timeAgo(reply.createdAt)}</span>
+                                  </span>
+                                  <div className="flex shrink-0 items-center gap-0.5">
+                                    {isReplyAuthor && (
+                                      <button
+                                        type="button"
+                                        disabled={busy}
+                                        onClick={() => {
+                                          setEditingId(reply.id);
+                                          setEditBody(reply.body);
+                                        }}
+                                        aria-label="Edit reply"
+                                        className="rounded-md p-1 text-muted hover:bg-interactive-hover hover:text-emphasis"
+                                      >
+                                        <Pencil className="size-3" />
+                                      </button>
+                                    )}
+                                    {(isReplyAuthor || teamAdmin) && (
+                                      <button
+                                        type="button"
+                                        disabled={busy}
+                                        onClick={() => void removeComment(reply)}
+                                        aria-label="Delete reply"
+                                        className="rounded-md p-1 text-muted hover:bg-interactive-hover hover:text-error"
+                                      >
+                                        <Trash2 className="size-3" />
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                                {editingId === reply.id ? (
+                                  <div className="space-y-2">
+                                    <textarea
+                                      autoFocus
+                                      aria-label="Edit reply"
+                                      value={editBody}
+                                      onChange={(e) => setEditBody(e.target.value)}
+                                      onKeyDown={(e) => handleEditKeyDown(e, reply.id)}
+                                      rows={2}
+                                      className="w-full rounded-lg border border-interactive bg-elevated p-2 text-xs text-emphasis focus-ring"
+                                    />
+                                    <div className="flex items-center gap-1.5">
+                                      <Button
+                                        size="sm"
+                                        disabled={busy || !editBody.trim()}
+                                        onClick={() => void saveEdit(reply.id)}
+                                      >
+                                        Save
+                                      </Button>
+                                      <Button size="sm" variant="ghost" onClick={cancelEdit}>
+                                        Cancel
+                                      </Button>
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <CommentBody body={reply.body} />
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          void postReply(root.id);
+                        }}
+                        className="space-y-1.5 pl-3"
+                      >
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            ref={(el) => {
+                              replyInputRefs.current[root.id] = el;
+                            }}
+                            value={replyDraft}
+                            onChange={(e) => handleReplyDraftChange(root.id, e.target.value)}
+                            onKeyDown={(e) => {
+                              handleMentionKeyDown(
+                                e,
+                                replyDraft,
+                                replyMention,
+                                (next) => setReplyMentionState((prev) => ({ ...prev, [root.id]: next })),
+                                (member) => insertReplyMention(root.id, member),
+                              );
+                            }}
+                            placeholder="Reply to thread…"
+                            aria-label="Reply to thread"
+                            aria-autocomplete="list"
+                            aria-controls={replyMention.open ? replyListboxId : undefined}
+                            aria-activedescendant={
+                              replyMention.activeCandidate
+                                ? mentionOptionId(replyListboxId, replyMention.activeCandidate.userId)
+                                : undefined
+                            }
+                            disabled={busy}
+                            className="min-w-0 flex-1 rounded-md border border-interactive bg-background px-2.5 py-1 text-xs text-emphasis focus-ring placeholder:text-muted"
+                          />
+                          <button
+                            type="submit"
+                            disabled={busy || !replyDraft.trim()}
+                            aria-label="Send reply"
+                            className="grid size-7 shrink-0 place-items-center rounded-md border border-interactive text-muted hover:bg-interactive-hover hover:text-emphasis disabled:opacity-40"
+                          >
+                            <Send className="size-3" />
+                          </button>
+                        </div>
+                        {replyMention.open && (
+                          <MentionListbox
+                            id={replyListboxId}
+                            candidates={replyMention.candidates}
+                            activeIndex={replyMention.activeIndex}
+                            onHover={(index) =>
+                              setReplyMentionState((prev) => ({
+                                ...prev,
+                                [root.id]: { query: replyMention.query, activeIndex: index, dismissed: false },
+                              }))
+                            }
+                            onSelect={(member) => insertReplyMention(root.id, member)}
+                          />
+                        )}
+                      </form>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </TabsContent>
+        )}
+
+        <TabsContent value="activity">
+          <ol aria-label="Report activity" className="space-y-2 px-1 text-xs">
+            <li className="flex items-baseline justify-between gap-3">
+              <span className="text-default">Reported</span>
+              <span className="shrink-0 text-xs text-muted">{timeAgo(issue.createdAt)}</span>
+            </li>
+            {timeline.map((entry) =>
+              "kind" in entry ? (
+                <li key={`event-${entry.id}`} className="flex items-baseline justify-between gap-3">
+                  <span className="text-default">{describeEvent(entry)}</span>
+                  <time dateTime={entry.createdAt} className="shrink-0 text-xs text-muted">
                     {timeAgo(entry.createdAt)}
                   </time>
-                </div>
-                <CommentBody body={entry.body} />
-              </li>
-            ),
-          )}
-        </ol>
-      )}
+                </li>
+              ) : (
+                <li key={`comment-${entry.id}`} className="space-y-1 rounded-lg bg-elevated p-2.5">
+                  <div className="flex items-baseline justify-between gap-3 text-muted">
+                    <span className="wrap-anywhere">
+                      Internal only · {entry.author?.name ?? entry.author?.email ?? "Teammate"}
+                    </span>
+                    <time dateTime={entry.createdAt} className="shrink-0">
+                      {timeAgo(entry.createdAt)}
+                    </time>
+                  </div>
+                  <CommentBody body={entry.body} />
+                </li>
+              ),
+            )}
+          </ol>
+        </TabsContent>
+      </Tabs>
 
       {collaborationOn && (
         <div className="mt-3 space-y-2">
@@ -726,16 +740,20 @@ export function IssueDiscussionPanel({
                   }
                   return;
                 }
-                handleMentionKeyDown(e, composerMention, setComposerMentionState, insertMention);
+                handleMentionKeyDown(e, draft, composerMention, setComposerMentionState, insertMention);
               }}
+              // no role="combobox" or aria-expanded: a textarea may not take them
+              aria-autocomplete="list"
+              aria-controls={composerMention.open ? composerListboxId : undefined}
+              aria-activedescendant={
+                composerMention.activeCandidate
+                  ? mentionOptionId(composerListboxId, composerMention.activeCandidate.userId)
+                  : undefined
+              }
               rows={2}
               disabled={busy}
               placeholder="New comment… Use @ to mention teammates"
               aria-label="New comment"
-              aria-controls={composerMention.open ? composerListboxId : undefined}
-              aria-activedescendant={
-                composerMention.open ? mentionOptionId(composerListboxId, composerMention.activeIndex) : undefined
-              }
               className="w-full resize-none rounded-lg border border-interactive bg-background p-2 text-xs text-emphasis focus-ring placeholder:text-muted"
             />
             {composerMention.open && (
