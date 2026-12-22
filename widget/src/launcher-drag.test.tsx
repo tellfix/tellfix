@@ -277,6 +277,9 @@ describe("dragging the widget's launcher", () => {
     expect(localStorage.getItem(CORNER_KEY)).toBe("bottom-left");
   });
 
+  const mover = () =>
+    Array.from(shadow()?.querySelectorAll("button") ?? []).find((b) => b.textContent === "Move feedback button");
+
   it("moves corners via single-pointer clicks in Chooser, persists to localStorage, and resets on default corner", async () => {
     const button = await renderWidget({ position: "bottom-right" });
     act(() => button.click());
@@ -285,7 +288,8 @@ describe("dragging the widget's launcher", () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
 
-    const group = shadow()?.querySelector('[role="group"][aria-label="Widget position"]');
+    act(() => mover()!.click());
+    const group = shadow()?.querySelector('[role="group"]');
     expect(group).not.toBeNull();
     const cornerBtn = (label: string) =>
       Array.from(group!.querySelectorAll("button")).find((b) => b.textContent?.trim() === label)!;
@@ -308,7 +312,8 @@ describe("dragging the widget's launcher", () => {
 
     // Reopen and reset back to the host's default corner clears CORNER_KEY
     act(() => launcher()?.click());
-    const reopenedGroup = shadow()?.querySelector('[role="group"][aria-label="Widget position"]');
+    act(() => mover()!.click());
+    const reopenedGroup = shadow()?.querySelector('[role="group"]');
     const bottomRightBtn = Array.from(reopenedGroup!.querySelectorAll("button")).find(
       (b) => b.textContent?.trim() === "Bottom right",
     )!;
@@ -319,14 +324,14 @@ describe("dragging the widget's launcher", () => {
     expect(localStorage.getItem(CORNER_KEY)).toBeNull();
   });
 
-  it("hides the Chooser corner selector when draggable is false or trigger is manual", async () => {
+  it("hides the Chooser corner selector when draggable is false, trigger is manual, or the launcher is the host's own", async () => {
     const button = await renderWidget({ draggable: false });
     act(() => button.click());
     await act(async () => {
       await import("./widget-ui.tsx");
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    expect(shadow()?.querySelector('[role="group"][aria-label="Widget position"]')).toBeNull();
+    expect(mover()).toBeUndefined();
 
     render(
       <TellfixProvider transport={transport}>
@@ -343,6 +348,21 @@ describe("dragging the widget's launcher", () => {
       panel = shadow()?.querySelector(".w-72");
     }
     expect(panel).not.toBeNull();
-    expect(shadow()?.querySelector('[role="group"][aria-label="Widget position"]')).toBeNull();
+    expect(mover()).toBeUndefined();
+
+    // Its own launcher may stay put, and the panel would open away from it.
+    render(
+      <TellfixProvider key="own" transport={transport}>
+        <OpenNow />
+        <TellfixWidget components={{ Launcher: () => <button>Mine</button> }} />
+      </TellfixProvider>,
+    );
+    panel = null;
+    for (let i = 0; !panel && i < 100; i++) {
+      await settle();
+      panel = shadow()?.querySelector(".w-72");
+    }
+    expect(panel).not.toBeNull();
+    expect(mover()).toBeUndefined();
   });
 });

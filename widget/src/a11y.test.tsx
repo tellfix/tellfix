@@ -990,8 +990,15 @@ describe("widget keyboard accessibility and live regions", () => {
     });
     await uiReady();
 
-    const group = shadow()?.querySelector('[role="group"][aria-label="Widget position"]');
-    expect(group).not.toBeNull();
+    // Out of the way until asked for.
+    const toggle = findButton("Move feedback button")!;
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(shadow()?.querySelector('[role="group"]')).toBeNull();
+    act(() => toggle.click());
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    const group = shadow()?.querySelector('[role="group"]');
+    expect(group?.getAttribute("aria-labelledby")).toBe(toggle.id);
+    const said = () => shadow()?.querySelector('[data-tellfix-live="polite"]')?.textContent?.trim();
 
     const buttons = Array.from(group!.querySelectorAll<HTMLButtonElement>("button"));
     expect(buttons.map((b) => b.textContent?.trim())).toEqual(["Top left", "Top right", "Bottom left", "Bottom right"]);
@@ -1010,6 +1017,10 @@ describe("widget keyboard accessibility and live regions", () => {
     expect(topRight!.getAttribute("aria-pressed")).toBe("false");
     expect(bottomLeft!.getAttribute("aria-pressed")).toBe("false");
 
+    // The corner it is in already: nothing moves, so nothing is said.
+    act(() => bottomRight!.click());
+    expect(said()).toBe("");
+
     // Focus and activate Top left; focus must stay on the clicked button inside the Shadow DOM
     act(() => {
       topLeft!.focus();
@@ -1019,9 +1030,7 @@ describe("widget keyboard accessibility and live regions", () => {
     expect(topLeft!.getAttribute("aria-pressed")).toBe("true");
     expect(bottomRight!.getAttribute("aria-pressed")).toBe("false");
     expect(shadow()?.activeElement).toBe(topLeft);
-    expect(shadow()?.querySelector('[data-tellfix-live="polite"]')?.textContent?.trim()).toBe(
-      "Feedback widget moved to Top left",
-    );
+    expect(said()).toBe("Feedback button moved to Top left");
 
     // Move again to Bottom left and verify announcement updates and focus stays
     act(() => {
@@ -1032,8 +1041,9 @@ describe("widget keyboard accessibility and live regions", () => {
     expect(bottomLeft!.getAttribute("aria-pressed")).toBe("true");
     expect(topLeft!.getAttribute("aria-pressed")).toBe("false");
     expect(shadow()?.activeElement).toBe(bottomLeft);
-    expect(shadow()?.querySelector('[data-tellfix-live="polite"]')?.textContent?.trim()).toBe(
-      "Feedback widget moved to Bottom left",
-    );
+    expect(said()).toBe("Feedback button moved to Bottom left");
+
+    act(() => findButton("Close")!.click());
+    expect(said()).toBe("");
   });
 });
