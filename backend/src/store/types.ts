@@ -289,12 +289,22 @@ export interface IssueSummaryRecord {
   metadata: IssueSummaryMetadata;
 }
 
+/** Lean metadata projected for similarity matching (`IssueStore.listSimilarityCandidates`).
+ *  Omits heavy log arrays (`console`, `requests`, `slowInteractions`) and environment fields. */
+export type SimilarityMetadata = Pick<CapturedMetadata, "url" | "selector" | "consoleErrors">;
+
+/** Lean region projected for similarity matching (`IssueStore.listSimilarityCandidates`). */
+export type SimilarityRegion = Pick<Region, "selector">;
+
 /** Projected row returned by `IssueStore.listSimilarityCandidates`: only the
- *  8 columns `Comparable` reads in `lib/similarity.ts`. */
+ *  columns and JSONB subfields `Comparable` reads in `lib/similarity.ts`. */
 export type SimilarityCandidate = Pick<
   IssueRecord,
-  "id" | "kind" | "text" | "audioTranscript" | "videoTranscript" | "region" | "metadata" | "embedding"
->;
+  "id" | "kind" | "text" | "audioTranscript" | "videoTranscript" | "embedding"
+> & {
+  region: SimilarityRegion | null;
+  metadata: SimilarityMetadata;
+};
 
 /** A new issue. Transcripts arrive later through `issues.setTranscript`, and
  *  every new issue starts in triage as `new` with no priority. What an
@@ -639,7 +649,7 @@ export interface IssueStore {
    *  projects only the lean summary fields needed by the dashboard list. */
   listSummariesForProject(projectId: string, filter?: IssueFilter & IssuePage): Promise<IssueSummaryRecord[]>;
   /** Newest unmerged issues matching `status`/`kind` up to `limit`, projecting
-   *  only the 8 `Comparable` columns used for duplicate detection. */
+   *  only the `Comparable` columns and JSONB subfields used for duplicate detection. */
   listSimilarityCandidates(
     projectId: string,
     filter?: Pick<IssueFilter, "status" | "kind" | "since"> & Pick<IssuePage, "limit">,

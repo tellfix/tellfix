@@ -830,12 +830,42 @@ function issueTests(get: () => Store) {
     expect("region" in (summary as object)).toBe(false);
   });
 
-  it("projects only the 8 Comparable columns for similarity candidates and excludes merged duplicates", async () => {
+  it("projects only the Comparable columns and JSONB subfields for similarity candidates and excludes merged duplicates", async () => {
     const store = get();
     const project = await newProject(store);
     const open = await newIssue(store, project.id, {
+      createdAt: new Date("2026-01-02T00:00:00Z"),
       text: "Save button broken",
-      region: { x: 0, y: 0, width: 10, height: 10, selector: "button.save" },
+      region: { x: 10, y: 20, width: 100, height: 40, selector: "button.save" },
+      metadata: {
+        url: "https://example.com/settings",
+        title: "Settings",
+        viewport: { width: 1280, height: 800 },
+        devicePixelRatio: 2,
+        userAgent: "Mozilla/5.0 TestAgent",
+        language: "en-US",
+        timezone: "UTC",
+        selector: "button.save-meta",
+        consoleErrors: ["TypeError: save failed"],
+        console: [{ at: 1700000000000, level: "error", text: "TypeError: save failed" }],
+        requests: [
+          {
+            at: 1700000000000,
+            method: "POST",
+            url: "https://api.example.com/save",
+            status: 500,
+            ms: 120,
+            requestBody: '{"a":1}',
+            responseBody: '{"error":"boom"}',
+          },
+        ],
+        slowInteractions: [{ at: 1700000000000, type: "click", target: "button.save", ms: 350 }],
+      },
+    });
+    const noSelectors = await newIssue(store, project.id, {
+      createdAt: new Date("2026-01-01T00:00:00Z"),
+      text: "No selector report",
+      region: { x: 1, y: 2, width: 3, height: 4 },
     });
     await store.issues.setTranscript(open.id, "audio", { status: "done", text: "spoken note" });
 
@@ -843,8 +873,9 @@ function issueTests(get: () => Store) {
       status: ["new", "open", "in_progress"],
       limit: 10,
     });
-    expect(candidates).toHaveLength(1);
-    expect(Object.keys(candidates[0] ?? {}).sort()).toEqual([
+    expect(candidates).toHaveLength(2);
+    const [first, second] = candidates;
+    expect(Object.keys(first ?? {}).sort()).toEqual([
       "audioTranscript",
       "embedding",
       "id",
@@ -854,8 +885,33 @@ function issueTests(get: () => Store) {
       "text",
       "videoTranscript",
     ]);
-    expect(candidates[0]?.id).toBe(open.id);
-    expect(candidates[0]?.audioTranscript).toBe("spoken note");
+    expect(first?.id).toBe(open.id);
+    expect(first?.audioTranscript).toBe("spoken note");
+    expect(first?.region).toEqual({ selector: "button.save" });
+    expect(Object.keys(first?.region ?? {})).toEqual(["selector"]);
+    expect(first?.metadata).toEqual({
+      url: "https://example.com/settings",
+      selector: "button.save-meta",
+      consoleErrors: ["TypeError: save failed"],
+    });
+    expect(Object.keys(first?.metadata ?? {}).sort()).toEqual(["consoleErrors", "selector", "url"]);
+    for (const unused of ["console", "requests", "slowInteractions", "userAgent", "title", "viewport"]) {
+      expect(unused in ((first?.metadata ?? {}) as object)).toBe(false);
+    }
+
+    // Mutating returned consoleErrors must not leak into store state
+    first?.metadata.consoleErrors.push("mutated");
+    const reread = await store.issues.get(open.id);
+    expect(reread?.metadata.consoleErrors).toEqual(["TypeError: save failed"]);
+
+    // Region without selector collapses to null; absent metadata.selector is omitted
+    expect(second?.id).toBe(noSelectors.id);
+    expect(second?.region).toBeNull();
+    expect("selector" in ((second?.metadata ?? {}) as object)).toBe(false);
+    expect(second?.metadata).toEqual({
+      url: noSelectors.metadata.url,
+      consoleErrors: noSelectors.metadata.consoleErrors,
+    });
   });
 
   it("has nothing for an unknown id", async () => {
