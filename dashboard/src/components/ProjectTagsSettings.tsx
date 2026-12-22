@@ -156,8 +156,14 @@ export function ProjectTagsSettings({ projectId, canManage }: { projectId: strin
                   >
                     <Check className="size-3.5" /> Save
                   </Button>
-                  <Button type="button" size="sm" variant="ghost" onClick={() => setEditingId(null)}>
-                    <X className="size-3.5" />
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    aria-label="Cancel editing tag"
+                    onClick={() => setEditingId(null)}
+                  >
+                    <X className="size-3.5" aria-hidden="true" />
                   </Button>
                 </div>
               ) : (
