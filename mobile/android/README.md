@@ -221,3 +221,13 @@ signing. A release environment needs Central user token properties
 `signingInMemoryKey`, `signingInMemoryKeyPassword` via private
 `ORG_GRADLE_PROJECT_` environment variables. The test workflow has no
 publishing credentials or release step.
+
+## Optional mobile diagnostics
+
+Use `TellfixOptions(optIn = true, trail = true, crashContext = true, replay = Replay.Rolling(30))`. Set `crashPrompt = true` to offer the composer after an unexpected exit. Compose hosts should call `Tellfix.setScreen("Cart")` on navigation.
+
+Steps, crash context and replay default to off. Obtain consent before calling
+`Tellfix.enable()`. Replay also needs the user to choose **Start masked replay**
+in the feedback chooser. Update your privacy notice and review the
+[masking, storage and device limitations](https://github.com/tellfix/tellfix/blob/main/mobile/REPLAY.md)
+before enabling these options. Custom rendering can appear as solid blocks.

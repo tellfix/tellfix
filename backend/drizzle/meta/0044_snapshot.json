@@ -1,5 +1,5 @@
 {
-  "id": "4dc1e641-43b9-4ce0-bc17-9988cfad00da",
+  "id": "5d4b83ac-13e6-4575-a6f4-7b2b43ed801a",
   "prevId": "856c14de-b1ae-447b-9a9d-ab3458646b7d",
   "version": "7",
   "dialect": "postgresql",
@@ -411,13 +411,6 @@
           "primaryKey": false,
           "notNull": true,
           "default": false
-        },
-        "widget_form_fields": {
-          "name": "widget_form_fields",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'[]'::jsonb"
         },
         "send_receipt_email": {
           "name": "send_receipt_email",
@@ -1528,6 +1521,39 @@
               "expression": "project_id",
               "isExpression": false,
               "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "issues_project_priority_created_idx": {
+          "name": "issues_project_priority_created_idx",
+          "columns": [
+            {
+              "expression": "project_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "(case \"priority\" when 'urgent' then 4 when 'high' then 3 when 'medium' then 2 when 'low' then 1 else 0 end)",
+              "asc": true,
+              "isExpression": true,
               "nulls": "last"
             },
             {
