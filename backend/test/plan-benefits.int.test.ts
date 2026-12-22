@@ -107,7 +107,9 @@ describe("report history", () => {
   });
 
   it("keeps ticket images and unread fixed notices through a billing lapse", async () => {
-    const { project, owner } = await setup("team");
+    const owner = await makeUser(undefined, { subscribed: false });
+    await subscribeUser(owner.id, "on_hold", { plan: "team" });
+    const project = await makeProject(owner.id);
     const store = getStore();
     await store.projects.update(project.id, { showFixedNotice: true });
     const id = crypto.randomUUID();
@@ -125,7 +127,6 @@ describe("report history", () => {
         })
       ).json();
 
-    await subscribeUser(owner.id, "on_hold", { plan: "team" });
     const embedded = await app.request(image);
     expect(embedded.status).toBe(200);
     expect(embedded.headers.get("cache-control")).toContain("no-store");
