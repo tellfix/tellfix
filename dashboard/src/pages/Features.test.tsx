@@ -101,7 +101,7 @@ function ProjectOutletProvider({ project }: { project: Project }) {
 async function board(project: Project, { feature = FEATURE, path = "/projects/p1/features" } = {}) {
   vi.spyOn(api, "listFeatures").mockResolvedValue([feature]);
   vi.spyOn(api, "getFeature").mockResolvedValue({ ...feature, requests: [] });
-  vi.spyOn(api, "listIssues").mockResolvedValue([]);
+  vi.spyOn(api, "listIssuesPage").mockResolvedValue({ issues: [], next: null, total: 0 });
   const context: ProjectOutletContext = {
     project,
     projects: [project],
@@ -179,7 +179,7 @@ describe("Features status filter URL persistence", () => {
     const planned = makeFeature({ id: "f1", title: "Export CSV", status: "planned" });
     const shipped = makeFeature({ id: "f2", title: "Dark mode", status: "shipped" });
     vi.spyOn(api, "listFeatures").mockResolvedValue([planned, shipped]);
-    vi.spyOn(api, "listIssues").mockResolvedValue([]);
+    vi.spyOn(api, "listIssuesPage").mockResolvedValue({ issues: [], next: null, total: 0 });
 
     const { host } = mountApp(["/projects/p1/features?status=shipped"]);
     await flush();
@@ -200,7 +200,7 @@ describe("Features status filter URL persistence", () => {
     const planned = makeFeature({ id: "f1", title: "Export CSV", status: "planned" });
     const shipped = makeFeature({ id: "f2", title: "Dark mode", status: "shipped" });
     vi.spyOn(api, "listFeatures").mockResolvedValue([planned, shipped]);
-    vi.spyOn(api, "listIssues").mockResolvedValue([]);
+    vi.spyOn(api, "listIssuesPage").mockResolvedValue({ issues: [], next: null, total: 0 });
     vi.spyOn(api, "getFeature").mockResolvedValue(makeDetail(shipped));
 
     const { host, router } = mountApp(["/projects/p1/features"]);
@@ -251,7 +251,7 @@ describe("Features status filter URL persistence", () => {
       .mockResolvedValueOnce([planned, shipped])
       // After navigating back, imagine Dark mode was moved to planned so 0 shipped remain
       .mockResolvedValueOnce([planned, { ...shipped, status: "planned" }]);
-    vi.spyOn(api, "listIssues").mockResolvedValue([]);
+    vi.spyOn(api, "listIssuesPage").mockResolvedValue({ issues: [], next: null, total: 0 });
     vi.spyOn(api, "getFeature").mockResolvedValue(makeDetail(shipped));
 
     const { host, router } = mountApp(["/projects/p1/features?status=shipped"]);
@@ -308,7 +308,7 @@ describe("Features status filter URL persistence", () => {
     const shipped1 = makeFeature({ id: "f1", title: "Dark mode", status: "shipped" });
     const shipped2 = makeFeature({ id: "f2", title: "High contrast", status: "shipped" });
     vi.spyOn(api, "listFeatures").mockResolvedValue([shipped1, shipped2]);
-    vi.spyOn(api, "listIssues").mockResolvedValue([]);
+    vi.spyOn(api, "listIssuesPage").mockResolvedValue({ issues: [], next: null, total: 0 });
     vi.spyOn(api, "getFeature").mockImplementation(async (id) =>
       id === "f1" ? makeDetail(shipped1) : makeDetail(shipped2),
     );
@@ -374,6 +374,10 @@ describe("Features and the public portal", () => {
     expect(toggle?.textContent).toBe("Private");
     await act(async () => toggle?.click());
     expect(update).toHaveBeenCalledWith("f1", { isPublic: true });
+    // the row says so from the answer, without reading the board again
+    expect(host.querySelector('button[aria-label="Hide Dark mode from portal"]')?.textContent).toBe("Public");
+    expect(api.listFeatures).toHaveBeenCalledTimes(1);
+    expect(api.listIssuesPage).toHaveBeenCalledTimes(1);
   });
 
   it("offers publishing to admins and owners only, on the list and on the feature", async () => {

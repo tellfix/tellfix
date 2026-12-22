@@ -134,6 +134,19 @@ describe("titleFromRequest", () => {
     expect(title).toHaveLength(80);
     expect(title.endsWith("…")).toBe(true);
   });
+
+  it("never cuts an emoji in half", () => {
+    expect(titleFromRequest({ text: `${"a".repeat(78)}🎉🎉🎉` })).toBe(`${"a".repeat(78)}🎉…`);
+    expect(titleFromRequest({ text: "🎉".repeat(80) })).toBe("🎉".repeat(80));
+  });
+
+  it("reads transcriptTitle from lean summary rows when text is absent", () => {
+    expect(titleFromRequest({ audio: true, transcriptTitle: "Voice request title" })).toBe("Voice request title");
+    expect(titleFromRequest({ video: {}, transcriptTitle: "Video request title" })).toBe("Video request title");
+    expect(titleFromRequest({ text: "Typed title", audio: true, transcriptTitle: "Voice request title" })).toBe(
+      "Typed title",
+    );
+  });
 });
 
 describe("syncDraft", () => {
