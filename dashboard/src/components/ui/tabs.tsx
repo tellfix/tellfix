@@ -28,7 +28,7 @@ function TabsList({ className, ...props }: ComponentProps<typeof TabsPrimitive.L
   );
 }
 
-function TabsTrigger({ className, ...props }: ComponentProps<typeof TabsPrimitive.Trigger>) {
+function TabsTrigger({ className, onClick, onMouseDown, ...props }: ComponentProps<typeof TabsPrimitive.Trigger>) {
   return (
     <TabsPrimitive.Trigger
       data-slot="tabs-trigger"
@@ -38,6 +38,18 @@ function TabsTrigger({ className, ...props }: ComponentProps<typeof TabsPrimitiv
         "disabled:pointer-events-none disabled:opacity-50",
         className,
       )}
+      onMouseDown={(e) => {
+        onMouseDown?.(e);
+        // Radix focuses the tab from script, which browsers can take for the
+        // keyboard and draw the focus ring; focus it as a mouse click first.
+        if (!e.defaultPrevented && e.button === 0 && !e.ctrlKey) e.currentTarget.focus({ focusVisible: false });
+      }}
+      onClick={(e) => {
+        onClick?.(e);
+        if (!e.defaultPrevented && e.currentTarget.getAttribute("data-state") !== "active") {
+          e.currentTarget.dispatchEvent(new MouseEvent("mousedown", { button: 0, bubbles: true, cancelable: true }));
+        }
+      }}
       {...props}
     />
   );

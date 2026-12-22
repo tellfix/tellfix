@@ -5,7 +5,8 @@ import { z } from "zod";
 import type { Context } from "hono";
 
 import { hashToken } from "../auth/tokens.ts";
-import { teamBenefits, inHistory, issueAccess } from "../lib/access.ts";
+import { inHistory, issueAccess, teamBenefits } from "../lib/access.ts";
+import { teamBenefitsFromOwners } from "../lib/billing.ts";
 import { protectedFile } from "../lib/file-response.ts";
 import { checkRateLimit, clientIp, type RateRule } from "../lib/rate-limit.ts";
 import { toIssueShare, toSharedIssue } from "../lib/serialize.ts";
@@ -142,9 +143,21 @@ const GUEST_HEADERS = {
 /** The share for `token` with its report and project, while it works and the
  *  report's Team may use the product; otherwise null. */
 async function liveShare(c: Context<AppEnv>, token: string) {
-  const { store } = c.get("deps");
-  const share = await requireModule(store, "shares").findByTokenHash(await hashToken(token));
-  if (!share || !shareWorks(share, new Date())) return null;
+  const deps = c.get("deps");
+  const { store } = deps;
+  const shares = requireModule(store, "shares");
+  const tokenHash = await hashToken(token);
+  const now = new Date();
+  if (shares.resolveByTokenHash) {
+    const resolved = await shares.resolveByTokenHash(tokenHash);
+    if (!resolved || !shareWorks(resolved.share, now)) return null;
+    // A lapsed plan or history window locks the report for the Team, and so for its guests.
+    const benefits = teamBenefitsFromOwners(deps, resolved.owners, now);
+    if (!benefits || !inHistory(resolved.issue, benefits.since)) return null;
+    return { share: resolved.share, issue: resolved.issue, project: resolved.project };
+  }
+  const share = await shares.findByTokenHash(tokenHash);
+  if (!share || !shareWorks(share, now)) return null;
   const issue = await store.issues.get(share.issueId);
   if (!issue) return null;
   const project = await store.projects.get(issue.projectId);

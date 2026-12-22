@@ -64,7 +64,7 @@ export function isBasecampId(value: string): boolean {
   return /^\d{1,20}$/.test(value);
 }
 
-export function launchpadUrlOf(settings: BasecampSettings): string {
+function launchpadUrlOf(settings: BasecampSettings): string {
   return settings.url ?? BASECAMP_LAUNCHPAD_URL;
 }
 
@@ -78,7 +78,7 @@ export function appUrlOf(settings: BasecampSettings): string {
 
 /** Where Launchpad sends the browser back after someone approves the app:
  *  the app's redirect URL has to be this. */
-export function basecampRedirectUri(publicUrl: string): string {
+function basecampRedirectUri(publicUrl: string): string {
   return `${publicUrl}/api/integrations/basecamp/callback`;
 }
 
@@ -159,7 +159,7 @@ export function webhookKeyMatches(key: string, keyHash: string | undefined): boo
 }
 
 /** Where one destination's webhook sends to-do events. */
-export function basecampWebhookUrl(publicUrl: string, connectionId: string, projectId: string, key: string): string {
+function basecampWebhookUrl(publicUrl: string, connectionId: string, projectId: string, key: string): string {
   return `${publicUrl}/webhooks/basecamp/${encodeURIComponent(connectionId)}/${encodeURIComponent(projectId)}/${encodeURIComponent(key)}`;
 }
 
@@ -181,7 +181,7 @@ export function todosOptions(
 }
 
 /** As other tools', with the token it used: adding the webhook needs it next. */
-export type PreparedBasecampDestination =
+type PreparedBasecampDestination =
   | { ok: true; config: BasecampDestinationConfig; token: string }
   | Extract<PreparedDestination<BasecampDestinationConfig>, { ok: false }>;
 

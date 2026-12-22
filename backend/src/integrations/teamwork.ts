@@ -67,7 +67,7 @@ type TokenStore = Pick<IntegrationStore, "setConnectionStatus">;
 
 /** Where Teamwork sends the browser back after someone approves the app:
  *  the app's redirect URL has to be this. */
-export function teamworkRedirectUri(publicUrl: string): string {
+function teamworkRedirectUri(publicUrl: string): string {
   return `${publicUrl}/api/integrations/teamwork/callback`;
 }
 
@@ -165,7 +165,7 @@ export function teamworkWebhookToken(
 }
 
 /** Where one destination's webhooks send events. */
-export function teamworkWebhookUrl(publicUrl: string, connectionId: string, projectId: string, key: string): string {
+function teamworkWebhookUrl(publicUrl: string, connectionId: string, projectId: string, key: string): string {
   return `${publicUrl}/webhooks/teamwork/${encodeURIComponent(connectionId)}/${encodeURIComponent(projectId)}/${encodeURIComponent(key)}`;
 }
 
@@ -193,7 +193,7 @@ export async function markRejected(
 }
 
 /** As other tools', with the grant it used: adding the webhooks needs it next. */
-export type PreparedTeamworkDestination =
+type PreparedTeamworkDestination =
   | { ok: true; config: TeamworkDestinationConfig; grant: TeamworkGrant }
   | Extract<PreparedDestination<TeamworkDestinationConfig>, { ok: false }>;
 

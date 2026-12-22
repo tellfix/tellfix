@@ -70,3 +70,31 @@ it("keeps regular font weight across active and inactive tab states", () => {
     host.remove();
   }
 });
+
+it("focuses a clicked tab without asking for the keyboard's focus ring", () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const focus = vi.spyOn(HTMLElement.prototype, "focus");
+  try {
+    act(() =>
+      root.render(
+        <Tabs defaultValue="one">
+          <TabsList aria-label="Demo">
+            <TabsTrigger value="one">First</TabsTrigger>
+            <TabsTrigger value="two">Second</TabsTrigger>
+          </TabsList>
+        </Tabs>,
+      ),
+    );
+    const second = host.querySelectorAll<HTMLButtonElement>('[role="tab"]')[1]!;
+    act(() => {
+      second.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+    });
+    expect(focus.mock.calls[0]).toEqual([{ focusVisible: false }]);
+    expect(second.getAttribute("aria-selected")).toBe("true");
+  } finally {
+    focus.mockRestore();
+    act(() => root.unmount());
+    host.remove();
+  }
+});
