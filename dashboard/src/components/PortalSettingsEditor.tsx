@@ -125,7 +125,7 @@ export function PortalSettingsEditor({
     void patch({ portalEnabled: true, portalSlug: candidate });
   }
 
-  function saveSlug(e: React.FormEvent) {
+  function saveSlug(e: React.SubmitEvent) {
     e.preventDefault();
     if (!normalizedDraft) {
       if (project.portalEnabled) {
