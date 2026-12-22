@@ -1510,4 +1510,16 @@ ${pick}
       "scope's backend filter lists deploy/nothing/**, which nothing in backend reads",
     ]);
   });
+
+  it("documents WordPress and Playwright E2E CI commands in AGENTS.md", () => {
+    const guide = read("AGENTS.md");
+    for (const command of [
+      "composer lint",
+      "composer test",
+      "pnpm -F @tellfix/e2e e2e",
+      "pnpm -F @tellfix/e2e e2e:frameworks",
+    ]) {
+      expect(guide).toContain(command);
+    }
+  });
 });

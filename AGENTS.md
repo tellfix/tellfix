@@ -28,6 +28,21 @@ A change to the self-hosted images (`Dockerfile`, `compose*.yaml`,
 `docker` job (scoped by the `docker` filter in `.github/workflows/ci.yml`)
 builds and smoke-tests them.
 
+For WordPress plugin changes (`integrations/wordpress/**`), install PHP `>=7.4`
+and Composer v2, then run `composer install --no-interaction --no-progress`,
+`composer lint`, and `composer test` inside `integrations/wordpress` (CI runs
+the suite on PHP `7.4` and `8.4`).
+
+Playwright suites in `@tellfix/e2e` are excluded from `pnpm verify` because
+they need Postgres (`backend/.env.test.example`) and Chromium
+(`pnpm -F @tellfix/e2e exec playwright install chromium`). Build workspace
+dependencies first with
+`pnpm -F "@tellfix/backend^..." -F "@tellfix/dashboard^..." build`, then run
+`pnpm -F @tellfix/e2e e2e` (covers `backend/**`, `dashboard/**`, `widget/**`,
+`extension/**`, `packages/**`, and `e2e/**`) or
+`pnpm -F @tellfix/e2e e2e:frameworks` (covers `widget/**`, web SDK packages,
+and `e2e/**`).
+
 CI checks only what a pull request touched. A test that reads another
 package's files without depending on it needs those paths in the `scope`
 job's filters in `.github/workflows/ci.yml`, or a change to them won't run it.
