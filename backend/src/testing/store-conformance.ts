@@ -1305,6 +1305,156 @@ function teamTests(get: () => StoreWith<"auth" | "teams">) {
     expect((await store.issues.get(teamIssue.id))?.assigneeId).toBeNull();
     expect((await store.issues.get(otherIssue.id))?.priority).toBe("none");
   });
+
+  it("creates, finds, lists, revokes, and atomically accepts shareable invite links", async () => {
+    const store = get();
+    const owner = await newUser(store);
+    const team = await store.teams.create({ name: "Acme", ownerId: owner.id });
+
+    const hashA = `hash-a-${unique()}`;
+    const link = await store.teams.createInviteLink({
+      teamId: team.id,
+      tokenHash: hashA,
+      role: "member",
+      createdBy: owner.id,
+      expiresAt: new Date(Date.now() + 60_000),
+      maxUses: 2,
+    });
+    expect(link).toMatchObject({ teamId: team.id, tokenHash: hashA, role: "member", useCount: 0, revokedAt: null });
+    expect(await store.teams.findInviteLink(hashA)).toMatchObject({ id: link.id });
+    expect((await store.teams.listInviteLinks(team.id)).map((l) => l.id)).toEqual([link.id]);
+
+    // Existing member keeps their role and does not consume a use.
+    expect(await store.teams.acceptInviteLink(hashA, owner.id, new Date())).toEqual({
+      status: "accepted",
+      teamId: team.id,
+      alreadyMember: true,
+    });
+    expect(await store.teams.membership(team.id, owner.id)).toMatchObject({ role: "owner" });
+    expect((await store.teams.findInviteLink(hashA))?.useCount).toBe(0);
+
+    // Three concurrent non-members racing for 2 slots: at most 2 succeed, 1 is exhausted.
+    const [u1, u2, u3] = await Promise.all([newUser(store), newUser(store), newUser(store)]);
+    const outcomes = await Promise.all([
+      store.teams.acceptInviteLink(hashA, u1.id, new Date()),
+      store.teams.acceptInviteLink(hashA, u2.id, new Date()),
+      store.teams.acceptInviteLink(hashA, u3.id, new Date()),
+    ]);
+    expect(outcomes.filter((o) => o.status === "accepted" && !o.alreadyMember)).toHaveLength(2);
+    expect(outcomes.filter((o) => o.status === "exhausted")).toHaveLength(1);
+    expect((await store.teams.findInviteLink(hashA))?.useCount).toBe(2);
+
+    // Revoking stamps revokedAt once and blocks further accepts.
+    const revokedAt = new Date();
+    const revoked = await store.teams.revokeInviteLink(team.id, link.id, revokedAt);
+    expect(revoked?.revokedAt).toBeInstanceOf(Date);
+    expect(await store.teams.revokeInviteLink(team.id, link.id, new Date(revokedAt.getTime() + 5000))).toMatchObject({
+      revokedAt: revoked?.revokedAt,
+    });
+    const u4 = await newUser(store);
+    expect(await store.teams.acceptInviteLink(hashA, u4.id, new Date())).toEqual({ status: "revoked" });
+
+    // Expired link is rejected.
+    const hashExpired = `hash-exp-${unique()}`;
+    await store.teams.createInviteLink({
+      teamId: team.id,
+      tokenHash: hashExpired,
+      role: "admin",
+      createdBy: owner.id,
+      expiresAt: new Date(Date.now() - 1000),
+      maxUses: null,
+    });
+    expect(await store.teams.acceptInviteLink(hashExpired, u4.id, new Date())).toEqual({ status: "expired" });
+    expect(await store.teams.acceptInviteLink(`missing-${unique()}`, u4.id, new Date())).toEqual({
+      status: "not_found",
+    });
+  });
+
+  it("closes a Team's links when someone is put out, but not when someone leaves", async () => {
+    const store = get();
+    const [owner, leaver, removed] = await Promise.all([newUser(store), newUser(store), newUser(store)]);
+    const team = await store.teams.create({ name: "Acme", ownerId: owner.id });
+    const other = await store.teams.create({ name: "Other", ownerId: owner.id });
+    const link = async (teamId: string) => {
+      const tokenHash = `hash-${unique()}`;
+      await store.teams.createInviteLink({
+        teamId,
+        tokenHash,
+        role: "member",
+        createdBy: owner.id,
+        expiresAt: null,
+        maxUses: null,
+      });
+      return tokenHash;
+    };
+    const mine = await link(team.id);
+    const elsewhere = await link(other.id);
+    await store.teams.acceptInviteLink(mine, leaver.id, new Date());
+    await store.teams.acceptInviteLink(mine, removed.id, new Date());
+
+    expect(await store.teams.removeMember(team.id, leaver.id)).toBe("done");
+    expect((await store.teams.findInviteLink(mine))?.revokedAt).toBeNull();
+    expect(await store.teams.removeMember(team.id, removed.id, owner.id)).toBe("done");
+    expect(await store.teams.acceptInviteLink(mine, removed.id, new Date())).toEqual({ status: "revoked" });
+    expect(await store.teams.membership(team.id, removed.id)).toBeNull();
+    expect((await store.teams.findInviteLink(elsewhere))?.revokedAt).toBeNull();
+  });
+
+  it("drops the email invite of someone who joins by link, or is removed", async () => {
+    const store = get();
+    const [owner, user] = await Promise.all([newUser(store), newUser(store)]);
+    const team = await store.teams.create({ name: "Acme", ownerId: owner.id });
+    const invite = () =>
+      store.teams.createInvite({
+        teamId: team.id,
+        email: user.email.toLowerCase(),
+        role: "admin",
+        invitedBy: owner.id,
+        expiresAt: new Date(Date.now() + 60_000),
+      });
+    await invite();
+    const tokenHash = `hash-${unique()}`;
+    await store.teams.createInviteLink({
+      teamId: team.id,
+      tokenHash,
+      role: "member",
+      createdBy: owner.id,
+      expiresAt: null,
+      maxUses: null,
+    });
+    await store.teams.acceptInviteLink(tokenHash, user.id, new Date());
+    expect(await store.teams.membership(team.id, user.id)).toMatchObject({ role: "member" });
+    expect(await store.teams.listInvites(team.id)).toEqual([]);
+
+    await invite();
+    await store.teams.removeMember(team.id, user.id, owner.id);
+    expect(await store.teams.listInvites(team.id)).toEqual([]);
+  });
+
+  it("settles a removal and an accept at once without a deadlock", async () => {
+    const store = get();
+    const owner = await newUser(store);
+    const team = await store.teams.create({ name: "Acme", ownerId: owner.id });
+    for (let round = 0; round < 5; round++) {
+      const [member, joiner] = await Promise.all([newUser(store), newUser(store)]);
+      const tokenHash = `hash-${unique()}`;
+      await store.teams.createInviteLink({
+        teamId: team.id,
+        tokenHash,
+        role: "member",
+        createdBy: owner.id,
+        expiresAt: null,
+        maxUses: null,
+      });
+      await store.teams.acceptInviteLink(tokenHash, member.id, new Date());
+      const [removal, join] = await Promise.all([
+        store.teams.removeMember(team.id, member.id, owner.id),
+        store.teams.acceptInviteLink(tokenHash, joiner.id, new Date()),
+      ]);
+      expect(removal).toBe("done");
+      expect(["accepted", "revoked"]).toContain(join.status);
+    }
+  });
 }
 
 function triageTests(get: () => StoreWith<"triage">) {
