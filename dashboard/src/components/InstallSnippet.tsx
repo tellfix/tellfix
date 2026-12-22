@@ -111,7 +111,29 @@ export function InstallSnippet({ projectKey, projectId, allowedOrigins, manageDo
 
       {showOptions && <WidgetOptionsPanel options={options} onChange={setOptions} />}
 
-      {allowedOrigins !== undefined && (
+      {tab.platform === "ios" && (
+        <p className="text-sm text-muted">
+          Add the Tellfix library to your app target (iOS 15+). If you restrict apps in Settings, include your bundle
+          ID. For voice notes, add NSMicrophoneUsageDescription to Info.plist. To check it works, send a test report:
+          the connection check is for websites.{" "}
+          <a className="underline" href="/install/ios">
+            iOS install guide
+          </a>
+        </p>
+      )}
+
+      {tab.platform === "android" && (
+        <p className="text-sm text-muted">
+          Add the Kotlin SDK from source (Android 7.0+). If you restrict apps in Settings, include your package name.
+          For voice notes, declare RECORD_AUDIO in your manifest. To check it works, send a test report: the connection
+          check is for websites.{" "}
+          <a className="underline" href="/install/android">
+            Android install guide
+          </a>
+        </p>
+      )}
+
+      {tab.platform !== "ios" && tab.platform !== "android" && allowedOrigins !== undefined && (
         <AllowedDomainsPrerequisite allowedOrigins={allowedOrigins} manageDomainsAction={manageDomainsAction} />
       )}
 

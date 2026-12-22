@@ -43,7 +43,7 @@ const ownNonce: string = ownScript?.nonce ?? "";
 /** Default timeout for loading a sibling bundle. A request that hangs (a proxy
  *  holding it open, a CDN stall) would otherwise leave every open or capture
  *  waiting on it forever, with no retry. */
-export const SIBLING_LOAD_TIMEOUT_MS = 30_000;
+export const SIBLING_LOAD_TIMEOUT_MS = 10_000;
 
 /** Create a cached loader for one sibling script that publishes `T` on
  *  `window[globalKey]`. A failed or timed-out load is forgotten, and its tag
@@ -51,7 +51,12 @@ export const SIBLING_LOAD_TIMEOUT_MS = 30_000;
 export function createSiblingLoader<T>(file: string, globalKey: string) {
   let loading: Promise<T> | null = null;
 
+  const published = () => (window as unknown as Record<string, T | undefined>)[globalKey];
+
   return function load(src = ownScriptSrc, timeoutMs = SIBLING_LOAD_TIMEOUT_MS, nonce = ownNonce): Promise<T> {
+    // Here already: it arrived after an earlier attempt gave up on it.
+    const late = loading ? undefined : published();
+    if (late) loading = Promise.resolve(late);
     loading ??= new Promise<T>((resolve, reject) => {
       const script = document.createElement("script");
       const fail = (err: Error) => {
@@ -67,7 +72,7 @@ export function createSiblingLoader<T>(file: string, globalKey: string) {
       if (nonce) script.nonce = nonce;
       script.onload = () => {
         clearTimeout(timer);
-        const value = (window as unknown as Record<string, T | undefined>)[globalKey];
+        const value = published();
         if (value) resolve(value);
         else fail(new Error(`${file} loaded but published nothing`));
       };

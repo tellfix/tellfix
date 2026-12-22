@@ -4,8 +4,7 @@ import type { IssueStatus } from "@tellfix/shared";
 import { app } from "../src/app.ts";
 import { deliverIssue } from "../src/integrations/dispatch.ts";
 import { jiraAccess, openJira, refreshJiraWebhooks, type StoredJira } from "../src/integrations/jira.ts";
-import { jiraSync } from "../src/integrations/jira-sync.ts";
-import { pushStatus } from "../src/integrations/status-sync.ts";
+import { pushStatusEverywhere } from "../src/integrations/syncs.ts";
 import { verify } from "../src/lib/signed.ts";
 import { getStorage } from "../src/storage/index.ts";
 import { getStore } from "../src/store/index.ts";
@@ -524,8 +523,8 @@ describe("Jira to Tellfix", () => {
   });
 });
 
-const pushToJira = (before: IssueStatus, issue: Parameters<typeof pushStatus>[3]) =>
-  pushStatus(testDeps, jiraSync, before, issue);
+const pushToJira = (before: IssueStatus, issue: Parameters<typeof pushStatusEverywhere>[2]) =>
+  pushStatusEverywhere(testDeps, before, issue);
 
 describe("Tellfix to Jira", () => {
   it("moves the issue to done when the report is resolved or closed, and back when it is reopened", async () => {
