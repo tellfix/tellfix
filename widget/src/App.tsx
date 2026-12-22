@@ -56,6 +56,7 @@ export function App({
   caption,
   emailCapture = "off",
   nameCapture = false,
+  widgetBrand,
   accessPending = false,
   reviewerEmail,
   reviewerName,
@@ -88,6 +89,7 @@ export function App({
   emailCapture?: EmailCaptureMode;
   /** Whether to ask unauthenticated visitors for an optional name. */
   nameCapture?: boolean;
+  widgetBrand?: string;
   /** A pending review link may still identify the reporter. */
   accessPending?: boolean;
   /** Verified email from a review link, when present (suppresses prompt). */
@@ -602,6 +604,7 @@ export function App({
       )}
       {step.name === "choosing" && (
         <Chooser
+          widgetBrand={widgetBrand}
           position={corner}
           canRecord={canSessionRecord()}
           onScreenshot={startMarkup}
@@ -842,7 +845,7 @@ function dialogLabelFor(step: StepName, kind: Flow["kind"]): string {
     case "error":
       return "Feedback error";
     default:
-      return "Tellfix feedback";
+      return "Feedback";
   }
 }
 

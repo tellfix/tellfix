@@ -77,12 +77,14 @@ export interface Storage {
  *  project list without a limit can't start one per attachment in one go. */
 export const PRESIGN_CONCURRENCY = 50;
 
+export type FileLinks = Pick<Storage, "presignGet" | "presignGetMany">;
+
 /** Presign many storage keys at once: deduplicates keys, uses the driver's
  *  batch `presignGetMany` when available, and otherwise calls `presignGet`
  *  for each, at most PRESIGN_CONCURRENCY at a time. Each URL is the one
  *  presignGet gives for its key. A key missing from the map has nothing
  *  stored (Convex); the fallback lets presignGet's own error through. */
-export async function presignGetMany(storage: Storage, keys: readonly string[]): Promise<Map<string, string>> {
+export async function presignGetMany(storage: FileLinks, keys: readonly string[]): Promise<Map<string, string>> {
   const unique = [...new Set(keys)];
   if (unique.length === 0) return new Map();
   if (storage.presignGetMany) return storage.presignGetMany(unique);
