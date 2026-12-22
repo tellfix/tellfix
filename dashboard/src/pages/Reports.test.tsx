@@ -172,7 +172,6 @@ async function mountReports(
 ) {
   const listPageSpy = mockPagedIssues(issues);
   const countsSpy = mockIssueCounts(issues);
-  const listAllSpy = vi.spyOn(api, "listIssues");
   const projects = project ? [project] : [makeProject("p1", "Alpha"), makeProject("p2", "Beta")];
   const outletCtx: ProjectOutletContext = {
     project,
@@ -234,7 +233,6 @@ async function mountReports(
     host,
     listPageSpy,
     countsSpy,
-    listAllSpy,
     getLocation: () => locationBox.current!,
     navigate: (to: string | number) =>
       act(async () => {
@@ -340,10 +338,9 @@ describe("Reports", () => {
     const indexSpy = vi.spyOn(issueLib, "indexIssue");
     const newestFirstSpy = vi.spyOn(issueLib, "newestFirst");
 
-    const { host, listPageSpy, listAllSpy } = await mountReports(issues);
+    const { host, listPageSpy } = await mountReports(issues);
 
-    // Only 1 request on mount; never calls eager listIssues or newestFirst for single project
-    expect(listAllSpy).not.toHaveBeenCalled();
+    // Only 1 request on mount; never calls newestFirst for single project
     expect(listPageSpy).toHaveBeenCalledTimes(1);
     expect(newestFirstSpy).not.toHaveBeenCalled();
     expect(host.querySelectorAll("li[data-issue]").length).toBe(ISSUE_PAGE_SIZE);
@@ -768,9 +765,9 @@ describe("Reports", () => {
     const issues = Array.from({ length: N }, (_, i) => makeIssue(i));
     const indexSpy = vi.spyOn(issueLib, "indexIssue");
 
-    const { host, listPageSpy, listAllSpy } = await mountReports(issues);
+    const { host, listPageSpy } = await mountReports(issues);
 
-    const mountRequests = listPageSpy.mock.calls.length + listAllSpy.mock.calls.length;
+    const mountRequests = listPageSpy.mock.calls.length;
     const mountIndexCalls = indexSpy.mock.calls.length;
 
     expect(mountRequests).toBe(1);
