@@ -159,7 +159,9 @@ delivery destinations and retention settings before shipping.
 | NSPrivacyCollectedDataTypeEmailAddress | Optional email |
 | NSPrivacyCollectedDataTypeName | Optional name |
 | NSPrivacyCollectedDataTypePhoneNumber | Optional phone number |
-| NSPrivacyCollectedDataTypePhotosorVideos | Bug screenshot with markup |
+| NSPrivacyCollectedDataTypePhotosorVideos | Bug screenshot with markup or optional masked replay |
+| NSPrivacyCollectedDataTypeCrashData | Optional system diagnostic and stack |
+| NSPrivacyCollectedDataTypeProductInteraction | Optional steps, screen names and taps |
 | NSPrivacyCollectedDataTypeAudioData | Optional voice recording |
 | NSPrivacyCollectedDataTypeOtherUserContent | Message, feature importance and fields |
 | NSPrivacyCollectedDataTypeOtherDiagnosticData | App ID, name, version and build, SDK, device model, OS, orientation, network type, language, time zone, viewport, scale, screen, optional deep link, region, selector and recent logs |
@@ -196,3 +198,13 @@ data twice, then checks the authenticated issue API for the crop and fake
 transcript. CI compares the bundled contract fixture against
 `packages/server/fixtures/mobile-report.json`. Keep the package directory
 self-contained so it can be mirrored as the root of a SwiftPM repository.
+
+## Optional mobile diagnostics
+
+Use `Tellfix.Options(optIn: true, trail: true, crashContext: true, replay: .rolling(seconds: 30))`. Set `crashPrompt: true` to offer the composer after an unexpected exit. SwiftUI hosts should call `Tellfix.setScreen("Cart")` on navigation.
+
+Steps, crash context and replay default to off. Obtain consent before calling
+`Tellfix.enable()`. Replay also needs the user to choose **Start masked replay**
+in the feedback chooser. Update your privacy notice and review the
+[masking, storage and device limitations](https://github.com/tellfix/tellfix/blob/main/mobile/REPLAY.md)
+before enabling these options. Custom rendering can appear as solid blocks.
