@@ -60,6 +60,7 @@ export function Select({
     >
       <SelectPrimitive.Trigger
         id={id}
+        title={options.find((o) => o.value === value)?.label}
         aria-label={ariaLabel}
         aria-labelledby={ariaLabelledBy}
         aria-describedby={ariaDescribedBy}
@@ -101,7 +102,7 @@ export function Select({
                   "data-[highlighted]:bg-interactive-hover data-[highlighted]:text-emphasis data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
                 )}
               >
-                <span className="min-w-0 truncate">
+                <span className="min-w-0 truncate" title={o.label}>
                   <SelectPrimitive.ItemText>{o.label}</SelectPrimitive.ItemText>
                 </span>
                 <SelectPrimitive.ItemIndicator className="shrink-0">

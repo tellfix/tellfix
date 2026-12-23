@@ -468,7 +468,9 @@ export function CsvImportWizard({
               >
                 {item.step}
               </span>
-              <span className="truncate">{item.label}</span>
+              <span className="truncate" title={item.label}>
+                {item.label}
+              </span>
             </li>
           );
         })}
@@ -534,7 +536,9 @@ export function CsvImportWizard({
               <div className="space-y-4 rounded-xl bg-background p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="min-w-0">
-                    <p className="truncate text-sm font-bold text-emphasis">{fileName}</p>
+                    <p className="truncate text-sm font-bold text-emphasis" title={fileName}>
+                      {fileName}
+                    </p>
                     <p className="text-xs text-muted">
                       {bodyRows.length} {bodyRows.length === 1 ? "row" : "rows"} · {headers.length}{" "}
                       {headers.length === 1 ? "column" : "columns"}
@@ -644,7 +648,9 @@ export function CsvImportWizard({
                       <tr key={`${idx}-${displayHeader}`}>
                         <td className="break-words px-3 py-2 font-bold text-emphasis">
                           {displayHeader}
-                          <span className="block truncate font-normal text-muted sm:hidden">{sample}</span>
+                          <span className="block truncate font-normal text-muted sm:hidden" title={sample || undefined}>
+                            {sample}
+                          </span>
                         </td>
                         <td className="truncate px-3 py-2 text-muted max-sm:hidden" title={sample || undefined}>
                           {sample || <span className="italic">empty</span>}
@@ -755,7 +761,10 @@ export function CsvImportWizard({
                             {(item.status ?? "new").replace("_", " ")}
                           </td>
                           <td className="whitespace-nowrap px-3 py-2 text-default">{item.priority ?? "none"}</td>
-                          <td className="max-w-[16rem] truncate px-3 py-2 text-default">
+                          <td
+                            className="max-w-[16rem] truncate px-3 py-2 text-default"
+                            title={(item.title ?? item.text) || undefined}
+                          >
                             {item.title ?? item.text ?? ""}
                           </td>
                         </tr>

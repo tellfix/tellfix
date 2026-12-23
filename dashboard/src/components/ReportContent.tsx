@@ -136,13 +136,19 @@ export function ReportHeaderMeta({
       href={pageHref}
       target="_blank"
       rel="noreferrer"
+      title={pageText}
       className="flex min-w-0 max-w-full items-center gap-1 text-emphasis underline underline-offset-4"
     >
+      {/* truncate-ok: the link has the title */}
       <span className="truncate">{pageText}</span>
       <ExternalLink className="h-3 w-3 shrink-0" />
     </a>
   ) : (
-    pageText && <span className="min-w-0 max-w-full truncate text-emphasis">{pageText}</span>
+    pageText && (
+      <span className="min-w-0 max-w-full truncate text-emphasis" title={pageText}>
+        {pageText}
+      </span>
+    )
   );
 
   return (

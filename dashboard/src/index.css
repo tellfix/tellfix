@@ -94,7 +94,6 @@
   --bb-replay-frame-bg: var(--bg-background);
   --bb-replay-fg: var(--text-emphasis);
   --bb-replay-muted: var(--text-muted);
-  --bb-replay-focus: var(--ring-focus);
   --bb-replay-accent: var(--bg-brand);
   --bb-replay-accent-hover: var(--bg-brand-hover);
   --bb-replay-accent-fg: var(--text-on-brand);

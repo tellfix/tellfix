@@ -62,38 +62,12 @@ describe("replay styles", () => {
     expect(coloured.filter(({ line }) => !line.includes("error"))).toEqual([]);
   });
 
-  it("give the player and every interactive control a :focus-visible outline and forced-colors Highlight", () => {
-    const controls = [
-      ".bb-replay",
-      ".bb-replay__btn",
-      ".bb-replay__text-btn",
-      ".bb-replay__range",
-      ".bb-replay__marker",
-      ".bb-replay__retry",
-    ];
-    const focusRuleBlocks = [...css.matchAll(/([^{}@]+)\{([^{}]+)\}/g)]
-      .filter(([, , body]) => /\boutline:\s*[^;]*(?:solid|auto)/i.test(body ?? ""))
-      .map(([, selector]) => selector ?? "");
-    const forcedBlocks = [...css.matchAll(/@media\s*\(forced-colors:\s*active\)\s*\{([\s\S]*?)\n\}/g)].map(
-      (m) => m[1] ?? "",
-    );
-    const forcedHighlightSelectors = forcedBlocks.flatMap((block) =>
-      [...block.matchAll(/([^{}]+)\{([^{}]+)\}/g)]
-        .filter(([, , body]) => /\boutline(?:-color)?:\s*[^;]*Highlight\b/.test(body ?? ""))
-        .map(([, selector]) => selector ?? ""),
-    );
-
-    for (const control of controls) {
-      const escaped = control.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      const selectorPattern = new RegExp(`(?:^|[,\\s])${escaped}:focus-visible(?=[,\\s]|$)`);
-      expect(
-        focusRuleBlocks.some((sel) => selectorPattern.test(sel)),
-        `${control}:focus-visible outline rule`,
-      ).toBe(true);
-      expect(
-        forcedHighlightSelectors.some((sel) => selectorPattern.test(sel)),
-        `${control}:focus-visible forced-colors Highlight rule`,
-      ).toBe(true);
+  it("outline the player and each control under keyboard focus, in the Highlight colour in forced colors", () => {
+    const [normal = "", forced = ""] = css.split("@media (forced-colors: active)");
+    for (const control of ["", "__btn", "__text-btn", "__range", "__marker", "__retry"]) {
+      const focused = `\\.bb-replay${control}:focus-visible[^{}]*\\{[^}]*`;
+      expect(normal).toMatch(new RegExp(`${focused}outline: 2px solid`));
+      expect(forced).toMatch(new RegExp(`${focused}outline-color: Highlight`));
     }
   });
 

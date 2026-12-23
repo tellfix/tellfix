@@ -170,7 +170,9 @@ export function IssuePropertiesCard({
                   className="inline-flex items-center gap-1 rounded-md bg-background px-2 py-1 text-xs text-emphasis"
                 >
                   <Tag aria-hidden className="size-3 shrink-0 text-muted" />
-                  <span className="max-w-32 truncate">{tag.name}</span>
+                  <span className="max-w-32 truncate" title={tag.name}>
+                    {tag.name}
+                  </span>
                   <button
                     type="button"
                     disabled={busy}
@@ -251,12 +253,14 @@ export function IssuePropertiesCard({
                                 if (e.detail === 0) inputRef.current?.focus();
                               }}
                               className={cn(
-                                "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs focus-ring hover:bg-interactive-hover",
+                                "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs focus-ring focus-ring-inset hover:bg-interactive-hover",
                                 active ? "text-emphasis" : "text-default",
                               )}
                             >
                               <Tag aria-hidden className="size-3 shrink-0 text-muted" />
-                              <span className="min-w-0 flex-1 truncate">{tag.name}</span>
+                              <span className="min-w-0 flex-1 truncate" title={tag.name}>
+                                {tag.name}
+                              </span>
                               {active && <Check aria-label="Attached" className="size-3.5 shrink-0 text-emphasis" />}
                             </button>
                           </li>

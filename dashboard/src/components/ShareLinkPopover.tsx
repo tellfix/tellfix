@@ -317,7 +317,9 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
               ) : (
                 <div className="space-y-2">
                   <div className="flex items-center justify-between gap-2 rounded-md border border-default bg-background px-2.5 py-1.5">
-                    <span className="truncate text-xs text-muted">Active link (hidden after creation)</span>
+                    <span className="truncate text-xs text-muted" title="Active link (hidden after creation)">
+                      Active link (hidden after creation)
+                    </span>
                     <Button
                       size="sm"
                       variant="secondary"

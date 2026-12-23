@@ -284,7 +284,7 @@ export function Settings() {
             onClick={() => selectTab(t.key)}
             aria-current={activeTab === t.key ? "page" : undefined}
             className={cn(
-              "rounded-sm border-b-2 px-3 py-2 text-sm focus-ring",
+              "border-b-2 px-3 py-2 text-sm focus-ring",
               activeTab === t.key
                 ? "border-current text-emphasis"
                 : "border-transparent text-muted hover:text-emphasis",
@@ -310,7 +310,9 @@ export function Settings() {
 
           <SettingsSection label="Project key" hint="Identifies this project in the snippet.">
             <div className="flex items-center justify-between gap-3 rounded-xl bg-elevated px-4 py-3">
-              <code className="truncate text-xs text-default sm:text-sm">{project.key}</code>
+              <code className="truncate text-xs text-default sm:text-sm" title={project.key}>
+                {project.key}
+              </code>
               <CopyButton text={project.key} />
             </div>
           </SettingsSection>

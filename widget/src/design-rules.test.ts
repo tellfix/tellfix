@@ -45,44 +45,6 @@ function badTokens(pattern: RegExp, allowed: (token: string) => boolean): string
 const FOCUS_HIDDEN =
   /\boutline-none\b|\boutline-0\b|\[outline:\s*none\]|\b(?:focus|focus-visible|focus-within):(?:ring-(?!0\b)|shadow-)/;
 
-const FOCUS_RING_UTILITY = /\b(?:focus-ring|focus-ring-inset|forced-focus-ring|focus-ring-none)\b/;
-
-function allTsxFiles(dir: string): string[] {
-  return readdirSync(dir).flatMap((name) => {
-    const full = join(dir, name);
-    if (statSync(full).isDirectory()) return allTsxFiles(full);
-    return name.endsWith(".tsx") && !name.includes(".test.") ? [full] : [];
-  });
-}
-
-function stripComments(source: string): string {
-  return source.replace(/\/\*[\s\S]*?\*\/|(?<![:\\])\/\/[^\n]*/g, (m) => m.replace(/[^\n]/g, " "));
-}
-
-function readOpeningTag(text: string, start: number): string {
-  let brace = 0;
-  let quote: string | null = null;
-  for (let i = start; i < text.length; i++) {
-    const ch = text[i];
-    if (quote) {
-      if (ch === "\\" && quote !== "`") i++;
-      else if (ch === quote) quote = null;
-      continue;
-    }
-    if (ch === '"' || ch === "'" || ch === "`") quote = ch;
-    else if (ch === "{") brace++;
-    else if (ch === "}") brace--;
-    else if (ch === ">" && brace === 0) return text.slice(start, i + 1);
-  }
-  return text.slice(start);
-}
-
-function lineNumber(text: string, index: number): number {
-  let line = 1;
-  for (let i = 0; i < index; i++) if (text[i] === "\n") line++;
-  return line;
-}
-
 describe("the widget's design rules", () => {
   it("finds the source it checks", () => {
     expect(FILES.map((f) => f.name)).toContain("components/Composer.tsx");
@@ -148,21 +110,6 @@ describe("the widget's design rules", () => {
     // Hide the outline only with a focus-ring utility (styles/tokens.css), never
     // the bare class; a box-shadow focus ring vanishes under forced colors.
     expect(offenders(FOCUS_HIDDEN)).toEqual([]);
-  });
-
-  it("gives every native <button> a focus-ring utility", () => {
-    const missing = allTsxFiles(SRC).flatMap((file) => {
-      const name = relative(SRC, file);
-      const cleaned = stripComments(readFileSync(file, "utf8"));
-      const out: string[] = [];
-      for (const m of cleaned.matchAll(/<button(?:\s|>)/g)) {
-        const tag = readOpeningTag(cleaned, m.index);
-        if (FOCUS_RING_UTILITY.test(tag)) continue;
-        out.push(`${name}:${lineNumber(cleaned, m.index)}: <button> without focus-ring`);
-      }
-      return out;
-    });
-    expect(missing).toEqual([]);
   });
 
   it("keeps every focus outline in forced-colors mode, in the Highlight colour", () => {

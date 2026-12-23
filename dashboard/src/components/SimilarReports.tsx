@@ -192,7 +192,11 @@ export function SimilarReports({
               const { issue: other, score, reasons } = item;
               return (
                 <li key={other.id}>
-                  <Link to={path(other)} className="block truncate text-sm text-emphasis hover:underline">
+                  <Link
+                    to={path(other)}
+                    title={issueTitle(other)}
+                    className="block truncate text-sm text-emphasis hover:underline"
+                  >
                     {issueTitle(other)}
                   </Link>
                   <p className="mt-0.5 text-xs text-muted" title={`${Math.round(score * 100)}% alike`}>
@@ -225,6 +229,7 @@ export function SimilarReports({
               <li key={other.id} className="flex items-center justify-between gap-2 text-xs">
                 <Link
                   to={path(other)}
+                  title={issueTitle(other)}
                   className="min-w-0 flex-1 truncate text-default hover:text-emphasis hover:underline"
                 >
                   {issueTitle(other)}

@@ -155,7 +155,7 @@ function Step({
   const box = "grid size-6 place-items-center rounded-md [&_svg]:size-4";
   if (!item) {
     return (
-      <button type="button" disabled aria-label={label} className={`${box} focus-ring opacity-40`}>
+      <button type="button" disabled aria-label={label} className={`${box} opacity-40`}>
         {children}
       </button>
     );
@@ -821,7 +821,10 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
             className="mb-3"
           />
         )}
-        <h1 className={cn("text-lg tracking-tight text-emphasis wrap-anywhere", !noteIsTitle && "line-clamp-2")}>
+        <h1
+          title={!noteIsTitle ? issueTitle(issue) : undefined}
+          className={cn("text-lg tracking-tight text-emphasis wrap-anywhere", !noteIsTitle && "line-clamp-2")}
+        >
           {issueTitle(issue)}
         </h1>
         <ReportHeaderMeta issue={issue} />
@@ -903,6 +906,7 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
               <span className="shrink-0 text-muted">Merged into</span>
               <Link
                 to={`/projects/${issue.projectId}/issues/${issue.duplicateOf}`}
+                title={issue.duplicateTarget?.title ?? "another report"}
                 className="min-w-0 truncate text-emphasis underline underline-offset-4"
               >
                 {issue.duplicateTarget?.title ?? "another report"}
