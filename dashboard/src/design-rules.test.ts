@@ -335,4 +335,21 @@ describe("semantic token contrast (WCAG 2.2 AA)", () => {
     const ratio = contrastRatio(colorOf(fg), resolvedBg);
     expect(ratio).toBeGreaterThanOrEqual(4.5);
   });
+
+  it.each(["light", "dark"] as const)(
+    "%s: keeps --text-emphasis, --text-default, and --text-muted strictly ordered",
+    (theme) => {
+      const tokens = parseTokenVars(TOKENS_CSS, theme);
+      const primitives = RADIX_PRIMITIVES[theme];
+      const lum = (name: string) => relativeLuminance(parseColor(resolveVar(name, tokens, primitives)));
+      const [emphasis, def, muted] = [lum("--text-emphasis"), lum("--text-default"), lum("--text-muted")];
+      if (theme === "light") {
+        expect(emphasis).toBeLessThan(def);
+        expect(def).toBeLessThan(muted);
+      } else {
+        expect(emphasis).toBeGreaterThan(def);
+        expect(def).toBeGreaterThan(muted);
+      }
+    },
+  );
 });
