@@ -695,8 +695,8 @@ describe("comment mode", () => {
     const doneBtn = findButton("Done commenting");
     assertFocusRing(doneBtn, "PickBar Done");
     expect(doneBtn?.textContent?.trim()).toBe("Done");
+    // The name starts with the visible word, so saying "click Done" finds it.
     expect(doneBtn?.getAttribute("aria-label")).toBe("Done commenting");
-    expect(doneBtn?.getAttribute("aria-label")?.startsWith(doneBtn.textContent?.trim() ?? "")).toBe(true);
 
     act(() => doneBtn?.click());
     await settle();
@@ -744,7 +744,7 @@ describe("comment mode", () => {
     act(() => typeInto(inWidget("textarea") as HTMLTextAreaElement, "Check scroll classes"));
     act(() => findButton("Send comment")?.click());
     await settle();
-    act(() => findButton("Stop commenting")?.click());
+    act(() => findButton("Done commenting")?.click());
     await settle();
 
     act(() => findButton("Comment 1: Check scroll classes")?.click());
