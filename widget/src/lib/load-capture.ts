@@ -1,5 +1,5 @@
 import type { record } from "rrweb";
-import type { domToCanvas } from "modern-screenshot";
+import type { createContext, domToCanvas } from "modern-screenshot";
 import type { CaptureLoader } from "@tellfix/core";
 import { createSiblingLoader } from "./sibling-script.ts";
 
@@ -11,6 +11,7 @@ import { createSiblingLoader } from "./sibling-script.ts";
 
 export interface ScreenshotLib {
   domToCanvas: typeof domToCanvas;
+  createContext: typeof createContext;
 }
 
 export interface RecordLib {
@@ -25,7 +26,7 @@ export const RECORD_FILE = "widget-capture-record.js";
 export const SCREENSHOT_GLOBAL = "__tellfixCaptureScreenshot";
 export const RECORD_GLOBAL = "__tellfixCaptureRecord";
 
-/** Inject `widget-capture-screenshot.js` once and resolve with `{ domToCanvas }`. */
+/** Inject `widget-capture-screenshot.js` once and resolve with `{ domToCanvas, createContext }`. */
 export const loadScreenshotCapture = createSiblingLoader<ScreenshotLib>(SCREENSHOT_FILE, SCREENSHOT_GLOBAL);
 
 /** Inject `widget-capture-record.js` once and resolve with `{ record }`. */
