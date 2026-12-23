@@ -50,6 +50,7 @@ export function IssuePropertiesCard({
   const [creating, setCreating] = useState(false);
   const [tagError, setTagError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const addRef = useRef<HTMLButtonElement>(null);
 
   const attached = useMemo(() => issue.tags ?? [], [issue.tags]);
   const attachedIds = useMemo(() => new Set(attached.map((t) => t.id)), [attached]);
@@ -78,7 +79,14 @@ export function IssuePropertiesCard({
     onTriage({ tagIds: next });
   }
 
-  async function createAndAttach() {
+  function closePicker() {
+    setPopoverOpen(false);
+    addRef.current?.focus();
+  }
+
+  /** `from` is the Create button when it was pressed by key: it goes away once
+   *  the tag is made, so the search box takes its focus then. */
+  async function createAndAttach(from?: HTMLElement) {
     const name = search.trim();
     if (!name || creating) return;
     setCreating(true);
@@ -86,6 +94,7 @@ export function IssuePropertiesCard({
     try {
       const created = await api.createProjectTag(projectId, { name });
       onProjectTagCreated(created);
+      if (from && document.activeElement === from) inputRef.current?.focus();
       onTriage({ tagIds: [...attached.map((t) => t.id), created.id] });
       setSearch("");
     } catch (e) {
@@ -152,13 +161,13 @@ export function IssuePropertiesCard({
                   </button>
                 </span>
               ))}
+              {/* Stays enabled while a tag is saved: it takes the focus back then. */}
               <button
+                ref={addRef}
                 type="button"
-                disabled={busy}
                 onClick={() => {
                   setPopoverOpen((v) => !v);
                   setTagError(null);
-                  setTimeout(() => inputRef.current?.focus(), 0);
                 }}
                 aria-expanded={popoverOpen}
                 className="inline-flex h-7 items-center gap-1 rounded-md border border-interactive px-2 text-xs text-muted hover:bg-interactive-hover hover:text-emphasis disabled:opacity-50"
@@ -172,16 +181,19 @@ export function IssuePropertiesCard({
               <div
                 role="region"
                 aria-label="Manage issue tags"
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") closePicker();
+                }}
                 className="mt-2 rounded-lg border border-default bg-background p-2.5 shadow-lg"
               >
                 <label className="flex items-center gap-1.5 rounded-md border border-interactive px-2 py-1 text-muted focus-ring-within">
                   <Search className="size-3.5 shrink-0" aria-hidden />
                   <input
                     ref={inputRef}
+                    autoFocus
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === "Escape") setPopoverOpen(false);
                       if (e.key === "Enter" && canManageTags && !exactMatch && search.trim()) {
                         e.preventDefault();
                         void createAndAttach();
@@ -201,7 +213,12 @@ export function IssuePropertiesCard({
                         <button
                           type="button"
                           disabled={busy}
-                          onClick={() => toggleTag(tag.id)}
+                          onClick={(e) => {
+                            toggleTag(tag.id);
+                            // Picked by key: saving disables this button, and
+                            // would leave the page's shortcuts to the next one.
+                            if (e.detail === 0) inputRef.current?.focus();
+                          }}
                           className={cn(
                             "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-interactive-hover",
                             active ? "text-emphasis" : "text-default",
@@ -224,9 +241,11 @@ export function IssuePropertiesCard({
                 {canManageTags && !exactMatch && search.trim() && (
                   <button
                     type="button"
-                    disabled={creating || busy}
-                    onClick={() => void createAndAttach()}
-                    className="mt-1.5 flex w-full items-center gap-1.5 rounded-md bg-elevated px-2 py-1.5 text-left text-xs text-emphasis hover:bg-interactive-hover disabled:opacity-50"
+                    disabled={busy}
+                    // Not `disabled`, which would lose the focus if creating fails.
+                    aria-disabled={creating}
+                    onClick={(e) => void createAndAttach(e.detail === 0 ? e.currentTarget : undefined)}
+                    className="mt-1.5 flex w-full items-center gap-1.5 rounded-md bg-elevated px-2 py-1.5 text-left text-xs text-emphasis hover:bg-interactive-hover disabled:opacity-50 aria-disabled:opacity-50"
                   >
                     <Plus className="size-3.5 shrink-0" aria-hidden />
                     {creating ? "Creating…" : `Create "${search.trim()}"`}
@@ -243,11 +262,7 @@ export function IssuePropertiesCard({
                     <Settings2 className="size-3" aria-hidden />
                     Manage project tags
                   </Link>
-                  <button
-                    type="button"
-                    onClick={() => setPopoverOpen(false)}
-                    className="text-xs text-muted hover:text-emphasis"
-                  >
+                  <button type="button" onClick={closePicker} className="text-xs text-muted hover:text-emphasis">
                     Done
                   </button>
                 </div>
