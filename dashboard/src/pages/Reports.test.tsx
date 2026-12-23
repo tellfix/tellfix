@@ -1950,7 +1950,9 @@ describe("Reports", () => {
       "/projects/p1?tab=open&priority=urgent&sort=priority",
     );
 
-    const toolbarExport = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Export CSV"));
+    const toolbarExport = [...host.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Export filtered (1)"),
+    );
     expect(toolbarExport).toBeDefined();
 
     await act(async () => {
@@ -1983,7 +1985,7 @@ describe("Reports", () => {
 
     const bulkBar = host.querySelector('[role="toolbar"][aria-label="Change the selected reports"]');
     const bulkExport = [...(bulkBar?.querySelectorAll("button") ?? [])].find((b) =>
-      b.textContent?.includes("Export CSV"),
+      b.textContent?.includes("Export 1 selected"),
     );
     expect(bulkExport).toBeDefined();
 
@@ -1994,6 +1996,88 @@ describe("Reports", () => {
 
     expect(exportSpy).toHaveBeenCalledWith("p1", { ids: ["i1"] });
     expect(downloadSpy).toHaveBeenCalledWith(blob, "acme-app-issues-2026-07-04.csv");
+  });
+
+  it("gates empty filtered views, isolates loading states between header and BulkBar, and skips empty backend exports", async () => {
+    const issues = [
+      makeIssue(0, { id: "i1", status: "open", priority: "urgent", text: "Checkout broken" }),
+      makeIssue(1, { id: "i2", status: "open", priority: "low", text: "Footer typo" }),
+    ];
+    const downloadSpy = vi.spyOn(csvDownload, "triggerCsvDownload").mockImplementation(() => {});
+    const exportSpy = vi.spyOn(api, "exportIssuesCsv");
+
+    // 1. Empty filtered view disables the header export button and blocks download
+    const emptyFiltered = await mountReports(
+      issues,
+      makeProject("p1", "Acme App"),
+      "/projects/p1?tab=open&priority=high",
+    );
+    const disabledExport = [...emptyFiltered.host.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Export filtered"),
+    );
+    expect(disabledExport).toBeDefined();
+    expect(disabledExport?.getAttribute("aria-disabled")).toBe("true");
+    expect(disabledExport?.getAttribute("title")).toBe("No matching reports to export");
+
+    await act(async () => {
+      disabledExport?.click();
+      await Promise.resolve();
+    });
+    expect(exportSpy).not.toHaveBeenCalled();
+    expect(downloadSpy).not.toHaveBeenCalled();
+
+    // 2. Unfiltered view shows Export listed (N) and clicking BulkBar export only switches BulkBar to Exporting…
+    let resolveExport!: (value: { blob: Blob; filename: string } | null) => void;
+    exportSpy.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveExport = resolve;
+        }),
+    );
+
+    const listed = await mountReports(issues, makeProject("p1", "Acme App"), "/projects/p1?tab=open");
+    const headerExport = [...listed.host.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Export listed (2)"),
+    );
+    expect(headerExport).toBeDefined();
+    expect(headerExport?.getAttribute("aria-disabled")).toBe("false");
+
+    const checkbox = listed.host.querySelector<HTMLInputElement>('li[data-issue="i1"] input[type="checkbox"]');
+    await act(async () => {
+      checkbox?.click();
+      await Promise.resolve();
+    });
+
+    const bulkBar = listed.host.querySelector('[role="toolbar"][aria-label="Change the selected reports"]');
+    const bulkExport = [...(bulkBar?.querySelectorAll("button") ?? [])].find((b) =>
+      b.textContent?.includes("Export 1 selected"),
+    );
+    expect(bulkExport).toBeDefined();
+
+    await act(async () => {
+      bulkExport?.click();
+      await Promise.resolve();
+    });
+
+    // Only BulkBar shows Exporting…; header keeps its label and blocks concurrent clicks
+    expect(bulkExport?.textContent).toContain("Exporting…");
+    expect(headerExport?.textContent).toContain("Export listed (2)");
+    expect(headerExport?.getAttribute("aria-disabled")).toBe("true");
+
+    await act(async () => {
+      headerExport?.click();
+      await Promise.resolve();
+    });
+    expect(exportSpy).toHaveBeenCalledTimes(1);
+
+    // Backend returning null (204 No Content) skips file download
+    await act(async () => {
+      resolveExport(null);
+      await Promise.resolve();
+    });
+    expect(downloadSpy).not.toHaveBeenCalled();
+    expect(bulkExport?.textContent).toContain("Export 1 selected");
+    expect(headerExport?.getAttribute("aria-disabled")).toBe("false");
   });
 
   it("merges exports across visible projects in the all-projects view and toasts on failure", async () => {
@@ -2016,7 +2100,9 @@ describe("Reports", () => {
     const toastErrorSpy = vi.spyOn(toast, "error").mockImplementation(() => "");
 
     const { host } = await mountReports(issues, null, "/projects/all?tab=open");
-    const toolbarExport = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Export CSV"));
+    const toolbarExport = [...host.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Export listed (2)"),
+    );
     expect(toolbarExport).toBeDefined();
 
     await act(async () => {
