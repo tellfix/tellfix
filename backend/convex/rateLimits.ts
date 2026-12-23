@@ -12,21 +12,22 @@ const PRUNE_EVERY = 100;
 const PRUNE_BATCH = 100;
 
 export const hit = serverMutation({
-  args: { key: v.string(), windowMs: v.number(), now: v.number() },
-  handler: async (ctx, { key, windowMs, now }) => {
+  args: { key: v.string(), windowMs: v.number(), now: v.number(), amount: v.optional(v.number()) },
+  handler: async (ctx, { key, windowMs, now, amount }) => {
+    const n = Math.max(1, Math.floor(amount ?? 1));
     const row = await ctx.db
       .query("rateLimits")
       .withIndex("by_key", (q) => q.eq("key", key))
       .unique();
     let result: { count: number; resetAt: number };
     if (!row) {
-      result = { count: 1, resetAt: now + windowMs };
+      result = { count: n, resetAt: now + windowMs };
       await ctx.db.insert("rateLimits", { key, ...result });
     } else if (row.resetAt <= now) {
-      result = { count: 1, resetAt: now + windowMs };
+      result = { count: n, resetAt: now + windowMs };
       await ctx.db.patch(row._id, result);
     } else {
-      result = { count: row.count + 1, resetAt: row.resetAt };
+      result = { count: row.count + n, resetAt: row.resetAt };
       await ctx.db.patch(row._id, { count: result.count });
     }
     if (Math.random() * PRUNE_EVERY < 1) {
