@@ -30,7 +30,9 @@ import { PROVIDER_NAME, reportUnreadableToken } from "./tokens.ts";
 // or replayed deliveries never create duplicate rows or echo loops.
 
 const ZERO_WIDTH_SPACE = "\u200B";
-const FENCE_OPEN_RE = /^[ \t]{0,3}(`{3,}|~{3,})/;
+// A backtick fence's info string may not contain a backtick (CommonMark), so
+// "``` a`b" opens no code block and must not shield the lines after it.
+const FENCE_OPEN_RE = /^[ \t]{0,3}(`{3,}(?=[^`\n]*(?:\n|$))|~{3,})/;
 const URL_RE = /^https?:\/\/[^\s<>()]+/i;
 const EMAIL_RE =
   /^[A-Za-z0-9](?:[A-Za-z0-9._%+-]*[A-Za-z0-9])?@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+/;
@@ -97,8 +99,10 @@ function scanInlineCodeEnd(body: string, start: number): number {
   while (start + run < body.length && body[start + run] === "`") run++;
   let i = start + run;
   while (i < body.length) {
-    // Inline code spans do not cross blank lines.
-    if (body[i] === "\n" && body[i + 1] === "\n") return -1;
+    // Treated as ending at the line: a span may cross a single newline, but a
+    // list item or heading on the next line would end it first. Unmatched, the
+    // text is scanned for mentions, which errs toward neutralizing.
+    if (body[i] === "\n") return -1;
     if (body[i] === "`") {
       let closeRun = 0;
       while (i + closeRun < body.length && body[i + closeRun] === "`") closeRun++;
@@ -131,6 +135,13 @@ export function neutralizeMarkdownMentions(body: string): string {
         i = end;
         continue;
       }
+    }
+
+    // An escaped backtick opens no code span.
+    if (body[i] === "\\" && body[i + 1] === "`") {
+      out += "\\`";
+      i += 2;
+      continue;
     }
 
     if (body[i] === "`") {

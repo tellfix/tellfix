@@ -242,20 +242,19 @@ export const issueCommentsRoute = new Hono<AppEnv>()
         }),
       );
     }
-    if (created.visibility === "public") {
-      // An answer in a guest's thread is for that guest, who need not be the
-      // reporter: it shows on the share link and emails neither of them.
-      if (!guestThread) {
-        runInBackground(
-          c,
-          sendReporterReplyEmail(deps, {
-            issue: access.issue,
-            project: access.project,
-            commentBody: created.body,
-            authorName: author?.name ?? access.project.name,
-          }),
-        );
-      }
+    // An answer in a guest's thread is for that guest, who need not be the
+    // reporter: it shows on the share link, emails neither of them, and goes
+    // to no tracker, where the guest's own comments never go either.
+    if (created.visibility === "public" && !guestThread) {
+      runInBackground(
+        c,
+        sendReporterReplyEmail(deps, {
+          issue: access.issue,
+          project: access.project,
+          commentBody: created.body,
+          authorName: author?.name ?? access.project.name,
+        }),
+      );
       // Never expose a teammate's email address to external trackers when they have no display name.
       const externalAuthorName = author?.name?.trim() || "A teammate";
       runInBackground(c, pushCommentEverywhere(deps, access.issue, created, externalAuthorName));

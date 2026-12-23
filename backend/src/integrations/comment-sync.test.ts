@@ -673,6 +673,24 @@ describe("bidirectional comment sync", () => {
     expect(botRes.status).toBe(200);
     expect(await collab.listComments(issue.id)).toHaveLength(1);
 
+    // A comment restricted to a Jira role or group stays in Jira
+    const restrictedRes = await postJira({
+      webhookEvent: "comment_created",
+      issue: {
+        key: "WEB-7",
+        self: "https://acme.atlassian.net/rest/api/3/issue/20001",
+        fields: { project: { id: "10001" } },
+      },
+      comment: {
+        id: "jira-cmt-12",
+        body: "Admins only: the customer's contract ends in March",
+        visibility: { type: "role", value: "Administrators" },
+        author: { displayName: "Priya", accountType: "atlassian" },
+      },
+    });
+    expect(restrictedRes.status).toBe(200);
+    expect(await collab.listComments(issue.id)).toHaveLength(1);
+
     // Replay deduplicated
     const replayRes = await postJira({
       webhookEvent: "comment_created",
@@ -732,6 +750,10 @@ describe("bidirectional comment sync", () => {
     expect(neutralizeMarkdownMentions("Keep `@alex` untouched\n```\n@bob\n```\n~~~\n@dave\n~~~\nping @carol")).toBe(
       `Keep \`@alex\` untouched\n\`\`\`\n@bob\n\`\`\`\n~~~\n@dave\n~~~\nping @${z}carol`,
     );
+    // Markdown that only looks like code must not shield a mention.
+    expect(neutralizeMarkdownMentions("``` a`b\n@alex\n```")).toBe(`\`\`\` a\`b\n@${z}alex\n\`\`\``);
+    expect(neutralizeMarkdownMentions("\\`@alex\\`")).toBe(`\\\`@${z}alex\\\``);
+    expect(neutralizeMarkdownMentions("`a\n- @alex `")).toBe(`\`a\n- @${z}alex \``);
   });
 
   it("keeps internal comments local, syncs only public comments, never leaks author email, and neutralizes @mentions", async () => {
@@ -844,6 +866,27 @@ describe("bidirectional comment sync", () => {
     expect(postedBodies[0]).toContain("**A teammate** (via Tellfix):");
     expect(postedBodies[0]).not.toContain("private-email@acme.com");
     expect(postedBodies[0]).toContain("Looping in @\u200Balex and support@acme.com");
+
+    // An answer in a guest's share-link thread is for that guest: it never reaches the tracker
+    const guestRoot = await store.collaboration!.createComment({
+      issueId,
+      authorId: null,
+      guestName: "Guest",
+      guestEmail: "guest@client.com",
+      parentCommentId: null,
+      visibility: "public",
+      body: "Question from a guest",
+      mentionedUserIds: [],
+    });
+    const guestReplyRes = await apiApp.request(`/api/issues/${issueId}/comments`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ body: "Answer for the guest", parentCommentId: guestRoot.id }),
+    });
+    expect(guestReplyRes.status).toBe(201);
+    expect(((await guestReplyRes.json()) as { visibility: string }).visibility).toBe("public");
+    await new Promise((r) => setTimeout(r, 20));
+    expect(postedBodies).toHaveLength(1);
   });
 
   it("allows two Jira sites to independently store comment ID 10001 without colliding", async () => {

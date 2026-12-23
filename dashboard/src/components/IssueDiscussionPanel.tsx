@@ -987,7 +987,7 @@ export function IssueDiscussionPanel({
                             />
                             <div className="flex items-center justify-between gap-2">
                               <span id={`${hintId}-${root.id}`} className="min-w-0 wrap-anywhere text-xs text-muted">
-                                {publicReplyHint(audience, isGuest, commentSyncProviders)}
+                                {publicReplyHint(audience, isGuest, isGuest ? [] : commentSyncProviders)}
                               </span>
                               <Button type="submit" size="sm" disabled={busy || !replyDraft.trim()}>
                                 Send reply

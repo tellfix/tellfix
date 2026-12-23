@@ -622,6 +622,8 @@ const jiraEvent = z.object({
     .object({
       id: z.union([z.string(), z.number()]).optional(),
       body: z.unknown().optional(),
+      // Set when the comment is restricted to a Jira role or group.
+      visibility: z.unknown().optional(),
       author: z
         .object({
           displayName: z.string().optional(),
@@ -666,8 +668,10 @@ export const jiraWebhook = new Hono<AppEnv>().post("/jira", async (c) => {
   if (payload.webhookEvent === "comment_created") {
     const commentId = payload.comment?.id;
     const isBot = payload.comment?.author?.accountType === "app";
+    // A comment Jira shows only to a role or group is not for the whole Team.
+    const restricted = payload.comment?.visibility != null;
     const body = extractJiraCommentText(payload.comment?.body);
-    if (!payload.issue || commentId === undefined || !body || isBot) return c.json({ received: true });
+    if (!payload.issue || commentId === undefined || !body || isBot || restricted) return c.json({ received: true });
     try {
       await pullCommentFromJira(deps, {
         issue: payload.issue,

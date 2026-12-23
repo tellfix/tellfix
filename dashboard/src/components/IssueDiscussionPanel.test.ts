@@ -157,4 +157,48 @@ describe("IssueDiscussionPanel", () => {
     expect(host.textContent).toContain("Emails user@example.com.");
     expect(host.textContent).toContain("Also posts to GitHub (edits & deletions stay in Tellfix).");
   });
+  it("notes linked trackers on a public thread reply but not on a reply in a guest's thread", async () => {
+    vi.spyOn(api, "getPublicReplyAudience").mockResolvedValue({ reporterEmail: null, onShareLink: true });
+    const thread = (id: string, extra: Partial<IssueComment>): IssueComment => ({
+      id,
+      issueId: "iss-1",
+      visibility: "public",
+      body: `Thread ${id}`,
+      mentionedUserIds: [],
+      createdAt: "2026-01-01T01:00:00.000Z",
+      updatedAt: "2026-01-01T01:00:00.000Z",
+      ...extra,
+    });
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    act(() =>
+      root.render(
+        createElement(IssueDiscussionPanel, {
+          issue: baseIssue,
+          comments: [
+            thread("c-team", { author: { id: "u1", name: "Jane Doe", email: "jane@example.com" } }),
+            thread("c-guest", { guestName: "Pat", guestEmail: "pat@client.com" }),
+          ],
+          events: [],
+          members: [],
+          currentUserId: "u1",
+          teamAdmin: true,
+          collaborationOn: true,
+          commentSyncProviders: ["github"],
+          onCommentsChange: vi.fn(),
+        }),
+      ),
+    );
+    const replies = [...host.querySelectorAll<HTMLInputElement>('input[aria-label="Reply publicly to thread"]')];
+    expect(replies).toHaveLength(2);
+    await act(async () => {
+      replies[0]?.focus();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const hintOf = (field: Element) => document.getElementById(field.getAttribute("aria-describedby")!)?.textContent;
+    expect(hintOf(replies[0]!)).toContain("Also posts to GitHub");
+    expect(hintOf(replies[1]!)).toBe("Public. Emails neither the guest nor the reporter. Shown on the share link.");
+  });
 });
