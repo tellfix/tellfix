@@ -974,7 +974,9 @@ describe("IssueDetailPane Copy for AI", () => {
     await act(async () => {
       shareBtn.click();
     });
-    const createBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.includes("Create link"))!;
+    const createBtn = Array.from(document.body.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Create link"),
+    )!;
     await act(async () => {
       createBtn.click();
     });
@@ -1007,7 +1009,9 @@ describe("IssueDetailPane Copy for AI", () => {
     expect(writeText).toHaveBeenLastCalledWith(expect.not.stringContaining("tfs_ai_token"));
 
     // After revoking: Copy for AI omits the revoked share link.
-    const revokeBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.includes("Revoke link"))!;
+    const revokeBtn = Array.from(document.body.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Revoke link"),
+    )!;
     act(() => {
       revokeBtn.click();
     });

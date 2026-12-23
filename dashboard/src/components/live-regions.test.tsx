@@ -457,7 +457,8 @@ describe("dashboard live regions", () => {
       shareTrigger.click();
       await Promise.resolve();
     });
-    const copyLinkBtn = [...shareHost.querySelectorAll("button")].find((b) => b.textContent?.includes("Copy link"))!;
+    // The popover is attached to the body.
+    const copyLinkBtn = [...document.querySelectorAll("button")].find((b) => b.textContent?.includes("Copy link"))!;
     await act(async () => {
       copyLinkBtn.focus();
       copyLinkBtn.click();
