@@ -41,8 +41,13 @@ export interface PopupViewState {
   errorSeq?: number;
 }
 
-type ViewMode = "pending-login" | "signed-out" | "projects-error" | "no-projects" | "ready";
+type ViewMode = "loading" | "pending-login" | "signed-out" | "projects-error" | "no-projects" | "ready";
 type Child = Node | string | null | false | undefined;
+
+interface LoadingRefs {
+  mode: "loading";
+  label: HTMLParagraphElement;
+}
 
 interface RadioRefs {
   label: HTMLLabelElement;
@@ -98,7 +103,7 @@ interface ReadyRefs {
   signOutBtn: HTMLButtonElement;
 }
 
-type ModeRefs = PendingLoginRefs | SignedOutRefs | ProjectsErrorRefs | NoProjectsRefs | ReadyRefs;
+type ModeRefs = LoadingRefs | PendingLoginRefs | SignedOutRefs | ProjectsErrorRefs | NoProjectsRefs | ReadyRefs;
 
 interface PopupInstance {
   root: HTMLElement;
@@ -184,7 +189,8 @@ function defaultDestination(status: Status): OpenTarget {
   return status.destination ?? status.openTarget ?? "page";
 }
 
-function viewModeFor(status: Status): ViewMode {
+function viewModeFor(status: Status | null): ViewMode {
+  if (!status) return "loading";
   if (!status.account && status.login) return "pending-login";
   if (!status.account) return "signed-out";
   if (!status.projectsLoaded) return "projects-error";
@@ -337,6 +343,14 @@ function setAlert(inst: PopupInstance, text: string, forceReannounce: boolean): 
     return;
   }
   setText(inst.alert, text);
+}
+
+function mountLoading(inst: PopupInstance): LoadingRefs {
+  const doc = inst.root.ownerDocument;
+  const label = el(doc, "p", { className: "muted" }, "Loading...");
+  inst.view.replaceChildren(label);
+  inst.footerActions.replaceChildren();
+  return { mode: "loading", label };
 }
 
 function mountPendingLogin(inst: PopupInstance): PendingLoginRefs {
@@ -544,29 +558,32 @@ export function showPopupError(root: HTMLElement, message: string, retry?: () =>
  *  whenever the view mode stays the same so keyboard focus is preserved. */
 export function drawPopup(
   root: HTMLElement,
-  status: Status,
-  actions: PopupActions,
+  status: Status | null,
+  actions: PopupActions = noopActions,
   state: string | null | PopupViewState = null,
 ): void {
   const view: PopupViewState = typeof state === "string" || state === null ? { error: state } : state;
   const error = view.error ?? null;
   const pending = view.pending ?? null;
   const busy = pending !== null;
-  const statusText = pendingStatusText(pending) ?? view.notice ?? null;
-  const canUsePageWidget = status.hasPageWidget && status.page.ok;
-  const destination: OpenTarget = canUsePageWidget ? (view.destination ?? defaultDestination(status)) : "extension";
+  const mode = viewModeFor(status);
+  const statusText = mode === "loading" ? "Loading..." : (pendingStatusText(pending) ?? view.notice ?? null);
+  const canUsePageWidget = Boolean(status && status.hasPageWidget && status.page.ok);
+  const destination: OpenTarget =
+    status && canUsePageWidget ? (view.destination ?? defaultDestination(status)) : "extension";
 
   const inst = getInstance(root);
   const doc = root.ownerDocument;
   const active = doc.activeElement;
   const hadFocusInPopup = active instanceof HTMLElement && root.contains(active);
+  const wasLoading = inst.refs?.mode === "loading";
 
   if (busy && hadFocusInPopup) inst.focusBeforeBusy = active;
   inst.actions = actions;
   inst.destination = destination;
 
   // Header email
-  if (status.account) {
+  if (status?.account?.email) {
     setText(inst.email, status.account.email);
     inst.email.hidden = false;
   } else {
@@ -574,9 +591,11 @@ export function drawPopup(
     inst.email.hidden = true;
   }
 
-  const mode = viewModeFor(status);
   if (inst.refs?.mode !== mode) {
     switch (mode) {
+      case "loading":
+        inst.refs = mountLoading(inst);
+        break;
       case "pending-login":
         inst.refs = mountPendingLogin(inst);
         break;
@@ -596,10 +615,12 @@ export function drawPopup(
   }
 
   const refs = inst.refs;
-  if (refs.mode === "pending-login") {
-    setText(refs.code, status.login?.userCode ?? "");
+  if (refs.mode === "loading") {
+    setText(refs.label, "Loading...");
+  } else if (refs.mode === "pending-login") {
+    setText(refs.code, status?.login?.userCode ?? "");
     setText(refs.reopenBtn, pending === "reopen-login" ? "Opening..." : "Reopen approval tab");
-    refs.reopenBtn.disabled = busy || !status.login?.verificationUrl;
+    refs.reopenBtn.disabled = busy || !status?.login?.verificationUrl;
     setText(refs.cancelBtn, pending === "cancel-sign-in" ? "Cancelling..." : "Cancel");
     refs.cancelBtn.disabled = busy;
   } else if (refs.mode === "signed-out") {
@@ -648,7 +669,7 @@ export function drawPopup(
     refs.checkAgainBtn.disabled = busy;
     setText(refs.signOutBtn, pending === "sign-out" ? "Signing out..." : "Sign out");
     refs.signOutBtn.disabled = busy;
-  } else {
+  } else if (status) {
     if (canUsePageWidget) {
       if (!refs.destNotice.isConnected) inst.view.insertBefore(refs.destNotice, refs.field);
       if (!refs.destGroup.isConnected) inst.view.insertBefore(refs.destGroup, refs.field);
@@ -723,7 +744,7 @@ export function drawPopup(
 
   // Persistent alert region for loginError, projectsError, and action errors
   const alertMessages: string[] = [];
-  for (const msg of [status.loginError, status.projectsError, error]) {
+  for (const msg of [status?.loginError ?? null, status?.projectsError ?? null, error]) {
     if (msg && !alertMessages.includes(msg)) alertMessages.push(msg);
   }
   const alertText = alertMessages.join(" ");
@@ -733,7 +754,7 @@ export function drawPopup(
 
   // Persistent status region in footer
   setText(inst.statusNote, statusText ?? "");
-  const hasFooterContent = inst.footerActions.childElementCount > 0 || Boolean(statusText);
+  const hasFooterContent = mode !== "loading" && (inst.footerActions.childElementCount > 0 || Boolean(statusText));
   inst.footer.classList.toggle("is-empty", !hasFooterContent);
 
   // Disabling a focused control can move focus to body after the draw.
@@ -744,7 +765,12 @@ export function drawPopup(
   if (previous && doc.activeElement === doc.body) {
     if (root.contains(previous) && !previous.matches(":disabled")) previous.focus();
     else focusPrimaryControl(inst);
-  } else if (hadFocusInPopup && (!root.contains(active) || active.matches(":disabled"))) {
+  } else if (
+    hadFocusInPopup &&
+    (!root.contains(active) ||
+      active.matches(":disabled") ||
+      (wasLoading && mode !== "loading" && active === inst.heading))
+  ) {
     focusPrimaryControl(inst);
   }
 }
