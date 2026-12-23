@@ -24,6 +24,7 @@ import { formatAriaKeyShortcuts, formatShortcutHint, notForShortcuts, shortcutKe
 import { trailCursor, trailTimes } from "../lib/trail";
 import { getReportNoteDisplay, issueTitle } from "../lib/issue";
 import { requestGate } from "../lib/latest";
+import { readFeaturesBack } from "../lib/feature";
 import { afterTriage, issuePath, position, readQueue, type Queue, type QueueItem } from "../lib/queue";
 import { applyTriage, revertTriage, statusLabel, TRIAGE_TABS, undoPatch } from "../lib/triage";
 import { canAdmin } from "../lib/team";
@@ -310,6 +311,7 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
   const navigate = useNavigate();
   const state = useLocation().state;
   const queue = useMemo(() => readQueue(state), [state]);
+  const featuresBack = readFeaturesBack(state, projectId);
   const at = queue ? position(queue, issueId) : null;
   const prev = at?.prev;
   const next = at?.next;
@@ -654,9 +656,9 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
     } else if (queue) {
       navigate(queue.back, { state: { tab: queue.tab } });
     } else {
-      navigate(`/projects/${projectId}${isFeature ? "/features" : ""}`);
+      navigate(isFeature ? featuresBack : `/projects/${projectId}`);
     }
-  }, [issue, deleting, queue, at, navigate, projectId]);
+  }, [issue, deleting, queue, at, navigate, projectId, featuresBack]);
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
@@ -765,7 +767,7 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
     <div className="mb-3 flex items-center justify-between gap-3">
       {/* back to the very list it came from - the all-projects one, on its tab - when it came from one */}
       <Link
-        to={queue ? queue.back : `/projects/${projectId}${fromFeatures ? "/features" : ""}`}
+        to={queue ? queue.back : fromFeatures ? featuresBack : `/projects/${projectId}`}
         state={queue && { tab: queue.tab, from: issueId }}
         className="flex w-fit items-center gap-1 text-xs text-muted hover:text-emphasis"
       >
