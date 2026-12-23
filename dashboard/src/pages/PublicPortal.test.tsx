@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PublicPortal as PublicPortalData } from "@tellfix/shared";
 
 import { ApiError, api } from "../lib/api";
+import * as utils from "../lib/utils";
 import { PublicPortal } from "./PublicPortal";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -61,6 +62,15 @@ async function flush() {
   await act(async () => {
     await Promise.resolve();
     await Promise.resolve();
+  });
+}
+
+function setEmailInputValue(input: HTMLInputElement, value: string) {
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+  act(() => {
+    setter?.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
   });
 }
 
@@ -235,5 +245,134 @@ describe("PublicPortal", () => {
     await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Upvote Dark mode"]')?.click());
     await flush();
     expect(host.querySelector('[role="alert"]')?.textContent).toContain("Try again tomorrow.");
+  });
+
+  it("isolates email typing from feature rows, debounces storage writes, flushes on immediate vote, and only re-renders the voted row", async () => {
+    vi.spyOn(api, "getPublicPortal").mockResolvedValue(SAMPLE_PORTAL);
+    const voteSpy = vi.spyOn(api, "votePublicFeature").mockResolvedValue({
+      featureId: "f1",
+      voted: true,
+      requestCount: 3,
+      voteCount: 6,
+      demandCount: 9,
+    });
+    const timeAgoSpy = vi.spyOn(utils, "timeAgo");
+    const setItemSpy = vi.spyOn(Storage.prototype, "setItem");
+
+    const host = mountPortal();
+    await flush();
+
+    const emailInput = host.querySelector<HTMLInputElement>("#portal-voter-email");
+    expect(emailInput).toBeTruthy();
+    if (!emailInput) return;
+
+    timeAgoSpy.mockClear();
+    setItemSpy.mockClear();
+
+    const typed = "Guest@Example.com";
+    for (let i = 1; i <= typed.length; i++) {
+      setEmailInputValue(emailInput, typed.slice(0, i));
+    }
+
+    // Typing should not trigger synchronous storage writes or re-render VotingRow items.
+    expect(setItemSpy).not.toHaveBeenCalled();
+    expect(timeAgoSpy).not.toHaveBeenCalled();
+
+    // Immediate vote before debounce fires must send the latest trimmed lowercase email and flush storage.
+    const upvoteBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Upvote Dark mode"]');
+    expect(upvoteBtn).toBeTruthy();
+    await act(async () => {
+      upvoteBtn?.click();
+    });
+    await flush();
+
+    expect(voteSpy).toHaveBeenCalledWith(
+      "acme-web",
+      "f1",
+      expect.objectContaining({ email: "guest@example.com", action: "toggle" }),
+    );
+    expect(setItemSpy).toHaveBeenCalledTimes(1);
+    expect(setItemSpy).toHaveBeenCalledWith("tellfix:portal-email", typed);
+
+    // Only the voted feature ("f1", updatedAt 2026-07-02) should re-render; unaffected "f2" (2026-07-10) must not.
+    const renderedTimestamps = timeAgoSpy.mock.calls.map(([iso]) => iso);
+    expect(renderedTimestamps.length).toBeGreaterThan(0);
+    expect(renderedTimestamps.every((iso) => iso === "2026-07-02T00:00:00.000Z")).toBe(true);
+  });
+
+  it("flushes debounced email writes on blur, clears storage when emptied, and clears active vote errors on input", async () => {
+    vi.spyOn(api, "getPublicPortal").mockResolvedValue(SAMPLE_PORTAL);
+    const setItemSpy = vi.spyOn(Storage.prototype, "setItem");
+    const removeItemSpy = vi.spyOn(Storage.prototype, "removeItem");
+
+    const host = mountPortal();
+    await flush();
+
+    const emailInput = host.querySelector<HTMLInputElement>("#portal-voter-email");
+    expect(emailInput).toBeTruthy();
+    if (!emailInput) return;
+
+    setItemSpy.mockClear();
+    removeItemSpy.mockClear();
+
+    // Invalid email triggers voteError; editing the input clears it.
+    setEmailInputValue(emailInput, "not-an-email");
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('button[aria-label="Upvote Dark mode"]')?.click();
+    });
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Enter a valid email address");
+
+    setEmailInputValue(emailInput, "valid@example.com");
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+
+    setItemSpy.mockClear();
+    act(() => {
+      emailInput.focus();
+      emailInput.blur();
+    });
+    expect(setItemSpy).toHaveBeenCalledTimes(1);
+    expect(setItemSpy).toHaveBeenCalledWith("tellfix:portal-email", "valid@example.com");
+
+    // Clearing the email and blurring removes the stored key.
+    setEmailInputValue(emailInput, "");
+    expect(removeItemSpy).not.toHaveBeenCalled();
+    act(() => {
+      emailInput.focus();
+      emailInput.blur();
+    });
+    expect(removeItemSpy).toHaveBeenCalledTimes(1);
+    expect(removeItemSpy).toHaveBeenCalledWith("tellfix:portal-email");
+  });
+
+  it("flushes a pending debounced email write on unmount and cancels the timer", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.spyOn(api, "getPublicPortal").mockResolvedValue(SAMPLE_PORTAL);
+      const setItemSpy = vi.spyOn(Storage.prototype, "setItem");
+
+      const host = mountPortal();
+      await flush();
+
+      const emailInput = host.querySelector<HTMLInputElement>("#portal-voter-email");
+      expect(emailInput).toBeTruthy();
+      if (!emailInput) return;
+
+      setItemSpy.mockClear();
+      setEmailInputValue(emailInput, "unmount@example.com");
+      expect(setItemSpy).not.toHaveBeenCalled();
+
+      act(() => {
+        for (const r of roots.splice(0)) r.unmount();
+      });
+
+      expect(setItemSpy).toHaveBeenCalledTimes(1);
+      expect(setItemSpy).toHaveBeenCalledWith("tellfix:portal-email", "unmount@example.com");
+
+      // Advancing timers after unmount must not trigger a second write.
+      vi.advanceTimersByTime(500);
+      expect(setItemSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
