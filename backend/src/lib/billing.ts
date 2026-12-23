@@ -423,15 +423,6 @@ export async function teamsWithAccess(deps: Deps, teamIds: readonly string[], no
 }
 
 /**
- * Whether a Team may use the product: when one of its Owners may. The batched
- * check for one Team, so the two always agree. Always, without billing; and
- * without Teams, the paywall in front of the dashboard API is the only one.
- */
-export async function teamHasAccess(deps: Deps, teamId: string, now?: Date): Promise<boolean> {
-  return (await teamsWithAccess(deps, [teamId], now)).has(teamId);
-}
-
-/**
  * Resolve access and plan benefits from a Team's pre-fetched Owners at `now`,
  * using the same guard and benefit-combining rules as `benefitsForTeams`.
  */

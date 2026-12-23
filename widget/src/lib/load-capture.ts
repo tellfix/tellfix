@@ -1,7 +1,7 @@
 import type { record } from "rrweb";
 import type { domToCanvas } from "modern-screenshot";
 import type { CaptureLoader } from "@tellfix/core";
-import { createSiblingLoader, siblingUrl } from "./sibling-script.ts";
+import { createSiblingLoader } from "./sibling-script.ts";
 
 // The script-tag build's `CaptureLoader`, handed to core by embed.ts. A
 // bundler splits rrweb and modern-screenshot into chunks of their own; an IIFE
@@ -24,11 +24,6 @@ export const RECORD_FILE = "widget-capture-record.js";
 /** Where each capture sibling publishes itself. */
 export const SCREENSHOT_GLOBAL = "__tellfixCaptureScreenshot";
 export const RECORD_GLOBAL = "__tellfixCaptureRecord";
-
-/** Resolve a capture sibling file against the tag that loaded us. */
-export function captureUrl(file: string, scriptSrc: string): string {
-  return siblingUrl(file, scriptSrc);
-}
 
 /** Inject `widget-capture-screenshot.js` once and resolve with `{ domToCanvas }`. */
 export const loadScreenshotCapture = createSiblingLoader<ScreenshotLib>(SCREENSHOT_FILE, SCREENSHOT_GLOBAL);
