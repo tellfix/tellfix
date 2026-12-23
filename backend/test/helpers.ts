@@ -343,7 +343,7 @@ export async function makeLinearConnection(
       accessToken: tokens.accessToken ?? "lin_oauth_fake",
       refreshToken: tokens.refreshToken ?? "lin_refresh_fake",
       expiresAt: tokens.expiresAt ?? Date.now() + 86_400_000,
-      scopes: ["read", "issues:create"],
+      scopes: ["read", "issues:create", "comments:create"],
     }),
   });
 }

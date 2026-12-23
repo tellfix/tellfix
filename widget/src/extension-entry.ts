@@ -1,5 +1,5 @@
 import type { CaptureLoader, ScreenshotSource, Transport } from "@tellfix/core";
-import { domToCanvas } from "modern-screenshot";
+import { createContext, domToCanvas } from "modern-screenshot";
 import { record } from "rrweb";
 import {
   BRIDGE_CHANNEL,
@@ -70,7 +70,7 @@ export function ask<T extends BridgeRequest["type"]>(
 /** The libraries are in this file already. */
 const bundledLoader: CaptureLoader = {
   recorder: async () => ({ record }),
-  rasteriser: async () => ({ domToCanvas }),
+  rasteriser: async () => ({ domToCanvas, createContext }),
 };
 
 /** Every report goes to the extension, which uploads it as the signed-in

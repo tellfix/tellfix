@@ -511,6 +511,15 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
           }),
         );
       },
+      async createSyncedComment(input) {
+        return maybe(await convex.mutation(api.collaboration.createSyncedComment, input), toIssueComment);
+      },
+      async recordExternalCommentLink(input) {
+        return convex.mutation(api.collaboration.recordExternalCommentLink, input);
+      },
+      async hasExternalComment(provider, destinationId, externalCommentId) {
+        return convex.query(api.collaboration.hasExternalComment, { provider, destinationId, externalCommentId });
+      },
       async updateComment(id, body, mentionedUserIds) {
         return maybe(
           await convex.mutation(api.collaboration.updateComment, { id, body, mentionedUserIds: [...mentionedUserIds] }),
