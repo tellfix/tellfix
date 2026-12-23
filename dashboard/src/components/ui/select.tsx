@@ -98,7 +98,7 @@ export function Select({
                 value={encode(o.value)}
                 disabled={o.disabled}
                 className={cn(
-                  "flex cursor-default select-none items-center justify-between gap-2.5 rounded-lg px-2.5 py-1.5 text-sm text-default forced-focus-ring focus-ring-inset",
+                  "flex cursor-default select-none items-center justify-between gap-2.5 rounded-sm px-2.5 py-1.5 text-sm text-default forced-focus-ring focus-ring-inset",
                   "data-[highlighted]:bg-interactive-hover data-[highlighted]:text-emphasis data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
                 )}
               >

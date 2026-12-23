@@ -30,6 +30,7 @@ import {
   DropdownMenuLabel,
   DropdownMenuTrigger,
 } from "./ui/dropdown-menu";
+import { StatusBanner } from "./ui/status-banner";
 import { Kbd, Tip } from "./ui/tooltip";
 
 export function StatusDot({
@@ -255,6 +256,9 @@ export function PriorityMenu({
 export function AssigneeMenu({
   assigneeId,
   members,
+  membersLoading = false,
+  membersError = null,
+  onRetryMembers,
   onChange,
   disabled,
   label = "Unassigned",
@@ -262,6 +266,9 @@ export function AssigneeMenu({
 }: {
   assigneeId?: string | null;
   members: readonly TeamMember[];
+  membersLoading?: boolean;
+  membersError?: string | null;
+  onRetryMembers?: () => void;
   onChange: (patch: IssueTriagePatch) => void;
   disabled?: boolean;
   label?: string;
@@ -298,6 +305,27 @@ export function AssigneeMenu({
           {assigneeId === m.userId && <Check aria-label="Current" className="ml-auto size-3.5 text-emphasis" />}
         </DropdownMenuItem>
       ))}
+      {membersLoading && members.length === 0 && (
+        <div className="px-2.5 py-1.5 text-xs text-muted">Loading teammates...</div>
+      )}
+      {membersError && (
+        <>
+          <StatusBanner className="px-2.5 py-1.5 text-xs wrap-anywhere">{`Couldn't load teammates: ${membersError}`}</StatusBanner>
+          {/* An item, not a button: a menu's arrow keys reach only its items. */}
+          {onRetryMembers && (
+            <DropdownMenuItem
+              onSelect={(e) => {
+                e.preventDefault();
+                // This item goes away as it is chosen; the menu keeps the arrow keys.
+                (e.currentTarget as HTMLElement).closest<HTMLElement>('[role="menu"]')?.focus();
+                onRetryMembers();
+              }}
+            >
+              Retry
+            </DropdownMenuItem>
+          )}
+        </>
+      )}
     </TriageMenu>
   );
 }
