@@ -1029,7 +1029,7 @@ describe("IssueDetailPane Copy for AI", () => {
 });
 
 describe("IssueDetailPane screenshot sizing", () => {
-  it("reserves aspect ratio, dimensions, and elevated placeholder for crop and full screenshots", async () => {
+  it("holds the place of for crop and full screenshots", async () => {
     const id = "iss_shot_sized";
     linkIds.push(id);
     const issue = makeIssue(id, {
@@ -1045,25 +1045,42 @@ describe("IssueDetailPane screenshot sizing", () => {
     const cropBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Enlarge highlighted region"]');
     const cropImg = cropBtn?.querySelector<HTMLImageElement>("img");
     expect(cropBtn?.classList.contains("bg-elevated")).toBe(true);
-    expect(cropBtn?.style.aspectRatio).toBe("320 / 180");
     expect(cropImg?.getAttribute("width")).toBe("320");
     expect(cropImg?.getAttribute("height")).toBe("180");
-    expect(cropImg?.classList.contains("block")).toBe(true);
-    expect(cropImg?.classList.contains("h-full")).toBe(true);
-    expect(cropImg?.classList.contains("object-contain")).toBe(true);
 
     const fullBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Enlarge full screenshot"]');
     const fullImg = fullBtn?.querySelector<HTMLImageElement>("img");
     expect(fullBtn?.classList.contains("bg-elevated")).toBe(true);
-    expect(fullBtn?.style.aspectRatio).toBe("1280 / 720");
     expect(fullImg?.getAttribute("width")).toBe("1280");
     expect(fullImg?.getAttribute("height")).toBe("720");
-    expect(fullImg?.classList.contains("block")).toBe(true);
-    expect(fullImg?.classList.contains("h-full")).toBe(true);
-    expect(fullImg?.classList.contains("object-contain")).toBe(true);
   });
 
-  it("omits aspect ratio and intrinsic dimensions when region is missing or viewport is zero", async () => {
+  it("sizes a close-up as it is cut from the window, and lets go of a picture that fails", async () => {
+    const id = "iss_shot_tall";
+    linkIds.push(id);
+    vi.spyOn(api, "getIssue").mockResolvedValue(
+      makeIssue(id, {
+        crop: { key: "crop", url: "https://cdn.example.com/crop.png" },
+        // taller than the 1280x720 window, and starting above it
+        region: { x: 100, y: -1900, width: 1240, height: 3000 },
+      }),
+    );
+    const host = renderPane(id);
+    await flush();
+    const img = host.querySelector<HTMLImageElement>('button[aria-label="Enlarge highlighted region"] img')!;
+    expect([img.getAttribute("width"), img.getAttribute("height")]).toEqual(["1180", "720"]);
+    // the picture's own shape counts once it loads: nothing may pin the box
+    expect(img.className).toContain("h-auto");
+    expect(img.closest("button")?.getAttribute("style")).toBeNull();
+
+    act(() => {
+      img.dispatchEvent(new Event("error"));
+    });
+    expect(img.hasAttribute("width")).toBe(false);
+    expect(img.hasAttribute("height")).toBe(false);
+  });
+
+  it("holds no place when region is missing or viewport is zero", async () => {
     const id = "iss_shot_unsized";
     linkIds.push(id);
     const base = makeIssue(id);
@@ -1080,17 +1097,13 @@ describe("IssueDetailPane screenshot sizing", () => {
     const cropBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Enlarge highlighted region"]');
     const cropImg = cropBtn?.querySelector<HTMLImageElement>("img");
     expect(cropBtn?.classList.contains("bg-elevated")).toBe(true);
-    expect(cropBtn?.style.aspectRatio).toBe("");
     expect(cropImg?.getAttribute("width")).toBeNull();
     expect(cropImg?.getAttribute("height")).toBeNull();
-    expect(cropImg?.classList.contains("object-contain")).toBe(false);
 
     const fullBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Enlarge full screenshot"]');
     const fullImg = fullBtn?.querySelector<HTMLImageElement>("img");
     expect(fullBtn?.classList.contains("bg-elevated")).toBe(true);
-    expect(fullBtn?.style.aspectRatio).toBe("");
     expect(fullImg?.getAttribute("width")).toBeNull();
     expect(fullImg?.getAttribute("height")).toBeNull();
-    expect(fullImg?.classList.contains("object-contain")).toBe(false);
   });
 });

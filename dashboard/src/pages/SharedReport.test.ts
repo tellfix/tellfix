@@ -552,7 +552,7 @@ describe("SharedReport page link", () => {
 });
 
 describe("SharedReport screenshot sizing", () => {
-  it("reserves aspect ratio, dimensions, and elevated placeholder for crop and full screenshots", async () => {
+  it("holds the place of for crop and full screenshots", async () => {
     getSharedIssueMock.mockResolvedValue({
       id: "iss_shot_sized",
       projectName: "Acme Web",
@@ -585,25 +585,17 @@ describe("SharedReport screenshot sizing", () => {
     const cropBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Enlarge highlighted region"]');
     const cropImg = cropBtn?.querySelector<HTMLImageElement>("img");
     expect(cropBtn?.classList.contains("bg-elevated")).toBe(true);
-    expect(cropBtn?.style.aspectRatio).toBe("400 / 250");
     expect(cropImg?.getAttribute("width")).toBe("400");
     expect(cropImg?.getAttribute("height")).toBe("250");
-    expect(cropImg?.classList.contains("block")).toBe(true);
-    expect(cropImg?.classList.contains("h-full")).toBe(true);
-    expect(cropImg?.classList.contains("object-contain")).toBe(true);
 
     const fullBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Enlarge full screenshot"]');
     const fullImg = fullBtn?.querySelector<HTMLImageElement>("img");
     expect(fullBtn?.classList.contains("bg-elevated")).toBe(true);
-    expect(fullBtn?.style.aspectRatio).toBe("1440 / 900");
     expect(fullImg?.getAttribute("width")).toBe("1440");
     expect(fullImg?.getAttribute("height")).toBe("900");
-    expect(fullImg?.classList.contains("block")).toBe(true);
-    expect(fullImg?.classList.contains("h-full")).toBe(true);
-    expect(fullImg?.classList.contains("object-contain")).toBe(true);
   });
 
-  it("omits aspect ratio and intrinsic dimensions when region is missing or viewport is zero", async () => {
+  it("holds no place when region is missing or viewport is zero", async () => {
     getSharedIssueMock.mockResolvedValue({
       id: "iss_shot_unsized",
       projectName: "Acme Web",
@@ -635,17 +627,13 @@ describe("SharedReport screenshot sizing", () => {
     const cropBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Enlarge highlighted region"]');
     const cropImg = cropBtn?.querySelector<HTMLImageElement>("img");
     expect(cropBtn?.classList.contains("bg-elevated")).toBe(true);
-    expect(cropBtn?.style.aspectRatio).toBe("");
     expect(cropImg?.getAttribute("width")).toBeNull();
     expect(cropImg?.getAttribute("height")).toBeNull();
-    expect(cropImg?.classList.contains("object-contain")).toBe(false);
 
     const fullBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Enlarge full screenshot"]');
     const fullImg = fullBtn?.querySelector<HTMLImageElement>("img");
     expect(fullBtn?.classList.contains("bg-elevated")).toBe(true);
-    expect(fullBtn?.style.aspectRatio).toBe("");
     expect(fullImg?.getAttribute("width")).toBeNull();
     expect(fullImg?.getAttribute("height")).toBeNull();
-    expect(fullImg?.classList.contains("object-contain")).toBe(false);
   });
 });
