@@ -2,8 +2,15 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { Deps } from "../deps.ts";
 import { UnreadableCredentialsError, type SealedCredentials } from "../store/credentials.ts";
-import type { ConnectionRecord } from "../store/types.ts";
-import { handleReadFailure, openForSetter, openSyncCredentials } from "./status-sync.ts";
+import type { ConnectionRecord, DeliveryRecord, DestinationRecord } from "../store/types.ts";
+import {
+  handleReadFailure,
+  openForSetter,
+  openSyncCredentials,
+  pullStatus,
+  type StatusSync,
+  type SyncTarget,
+} from "./status-sync.ts";
 
 const sealed = "enc:v1:sealed" as SealedCredentials;
 const refreshed = "enc:v1:refreshed" as SealedCredentials;
@@ -157,5 +164,94 @@ describe("handleReadFailure", () => {
     await expect(
       handleReadFailure(deps, conn, { status: 500, error: "server" }, { permanent: "4xx", toError }),
     ).rejects.toThrow("transient");
+  });
+});
+
+describe("pullStatus with pre-resolved delivery and target", () => {
+  const delivery = {
+    id: "del-1",
+    issueId: "issue-1",
+    destinationId: "dest-1",
+    provider: "asana",
+    status: "sent",
+    externalId: "task-1",
+    externalUrl: "https://app.asana.com/0/1/task-1",
+  } as DeliveryRecord;
+
+  const destination = {
+    id: "dest-1",
+    projectId: "proj-1",
+    connectionId: "conn-1",
+    provider: "asana",
+    config: { syncStatus: true },
+    enabled: true,
+  } as unknown as DestinationRecord;
+
+  const target: SyncTarget = { destination, connection: conn };
+
+  function makeSyncDeps(opts: { targets?: SyncTarget[] } = {}) {
+    const findSentDelivery = vi.fn();
+    const findSentDeliveryByExternalId = vi.fn();
+    const deliveryTargets = vi.fn().mockResolvedValue(opts.targets ?? [target]);
+    const getIssue = vi.fn().mockResolvedValue({ id: "issue-1", projectId: "proj-1", status: "new" });
+    const apply = vi.fn().mockResolvedValue([{ id: "issue-1", projectId: "proj-1", status: "resolved" }]);
+    const read = vi.fn().mockResolvedValue({ done: true });
+    const deps = {
+      store: {
+        integrations: { findSentDelivery, findSentDeliveryByExternalId, deliveryTargets },
+        issues: { get: getIssue },
+        triage: { apply },
+      },
+    } as unknown as Deps;
+    const sync: StatusSync = {
+      provider: "asana",
+      available: () => true,
+      setter: vi.fn().mockResolvedValue(null),
+      read,
+    };
+    return { deps, sync, findSentDelivery, findSentDeliveryByExternalId, deliveryTargets, read, apply };
+  }
+
+  it("skips delivery and deliveryTargets queries when delivery and matching target are provided", async () => {
+    const { deps, sync, findSentDelivery, findSentDeliveryByExternalId, deliveryTargets, read, apply } = makeSyncDeps();
+    const moved = await pullStatus(deps, sync, {
+      delivery,
+      target,
+      from: (c) => c.id === "conn-1",
+    });
+    expect(moved).toEqual({ from: "new", issue: { id: "issue-1", projectId: "proj-1", status: "resolved" } });
+    expect(findSentDelivery).not.toHaveBeenCalled();
+    expect(findSentDeliveryByExternalId).not.toHaveBeenCalled();
+    expect(deliveryTargets).not.toHaveBeenCalled();
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(apply).toHaveBeenCalledWith(["issue-1"], { status: "resolved" }, null);
+  });
+
+  it("still enforces syncStatus opt-out and from() checks when target is pre-fetched", async () => {
+    const optOutTarget: SyncTarget = {
+      connection: conn,
+      destination: { ...destination, config: { syncStatus: false } } as unknown as DestinationRecord,
+    };
+    const { deps, sync, deliveryTargets, read } = makeSyncDeps();
+    expect(await pullStatus(deps, sync, { delivery, target: optOutTarget, from: (c) => c.id === "conn-1" })).toBeNull();
+    expect(await pullStatus(deps, sync, { delivery, target, from: () => false })).toBeNull();
+    expect(deliveryTargets).not.toHaveBeenCalled();
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("falls back to deliveryTargets when pre-fetched target is for a different destination", async () => {
+    const otherTarget: SyncTarget = {
+      connection: conn,
+      destination: { ...destination, id: "dest-other" },
+    };
+    const { deps, sync, deliveryTargets, read } = makeSyncDeps({ targets: [target] });
+    const moved = await pullStatus(deps, sync, {
+      delivery,
+      target: otherTarget,
+      from: (c) => c.id === "conn-1",
+    });
+    expect(moved?.issue.status).toBe("resolved");
+    expect(deliveryTargets).toHaveBeenCalledWith("proj-1", { includePaused: true });
+    expect(read).toHaveBeenCalledTimes(1);
   });
 });

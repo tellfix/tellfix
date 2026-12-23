@@ -12,6 +12,7 @@ import type { IssueStatus } from "@tellfix/shared";
 
 import type { Deps } from "../deps.ts";
 import type { SealedCredentials } from "../store/credentials.ts";
+import type { DeliveryRecord } from "../store/types.ts";
 import {
   handleReadFailure,
   isDone,
@@ -116,13 +117,18 @@ export const wrikeSync: StatusSync = {
  *  null. Throws when the store or Wrike fails, so the route answers 500. */
 export function pullStatusFromWrike(
   deps: Deps,
-  event: { connectionId: string; destinationId: string; taskId: string },
+  event: { connectionId: string; destinationId: string; target?: SyncTarget } & (
+    | { taskId: string }
+    | { delivery: DeliveryRecord }
+  ),
 ): Promise<IssueStatusMove | null> {
   // By the task's id, which deliver() keeps, not its permalink: a task filed
   // under another address still counts.
   return pullStatus(deps, wrikeSync, {
-    externalId: event.taskId,
-    destinationId: event.destinationId,
-    from: (conn) => conn.id === event.connectionId,
+    ...("delivery" in event
+      ? { delivery: event.delivery }
+      : { externalId: event.taskId, destinationId: event.destinationId }),
+    ...(event.target && { target: event.target }),
+    from: (conn, dest) => conn.id === event.connectionId && dest.id === event.destinationId,
   });
 }

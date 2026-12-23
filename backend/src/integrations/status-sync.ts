@@ -237,7 +237,15 @@ export async function pushDeliveryStatus(
 export async function pullStatus(
   deps: Deps,
   sync: StatusSync,
-  event: ({ externalId: string; destinationId?: string } | { externalUrls: readonly string[] }) & {
+  event: (
+    | { externalId: string; destinationId?: string }
+    | { externalUrls: readonly string[] }
+    | { delivery: DeliveryRecord }
+  ) & {
+    /** Pre-fetched destination + connection target when the caller already
+     *  loaded `deliveryTargets`, avoiding a redundant store lookup. Still
+     *  validated through `syncing()` and `from()`. */
+    target?: SyncTarget;
     from: (conn: ConnectionRecord, destination: DestinationRecord) => boolean;
     /** A scheduled check must not undo a newer report change or a sync opt-out. */
     recheck?: { done: boolean; updatedAt: number };
@@ -246,7 +254,9 @@ export async function pullStatus(
   const { store } = deps;
   if (!store.integrations || !store.triage) return null;
   let delivery: DeliveryRecord | null = null;
-  if ("externalId" in event) {
+  if ("delivery" in event) {
+    delivery = event.delivery;
+  } else if ("externalId" in event) {
     delivery = await store.integrations.findSentDeliveryByExternalId(
       sync.provider,
       event.externalId,
@@ -267,7 +277,10 @@ export async function pullStatus(
     if (isDone(issue.status) === recheck.done) return null;
     if (issue.statusChangedAt && issue.statusChangedAt.getTime() >= recheck.updatedAt) return null;
   }
-  const targets = await store.integrations.deliveryTargets(issue.projectId, { includePaused: true });
+  const targets =
+    event.target?.destination.id === destinationId
+      ? [event.target]
+      : await store.integrations.deliveryTargets(issue.projectId, { includePaused: true });
   const target = syncing(sync.provider, targets, destinationId);
   if (!target || !event.from(target.connection, target.destination)) return null;
   const now = await sync.read(deps, target, delivery);

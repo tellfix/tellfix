@@ -77,6 +77,7 @@ import { pushStatusEverywhere } from "../integrations/syncs.ts";
 import { reportUnreadableToken } from "../integrations/tokens.ts";
 import { trelloWebhookUrl } from "../integrations/trello.ts";
 import { cardSync, pullStatusFromTrello, staleCard } from "../integrations/trello-sync.ts";
+import { answerWithinBudget, dispatchStatusMoveEffects, runWebhookSyncBatch } from "../integrations/webhook-batch.ts";
 import { sendIssueStatusEvents } from "../integrations/webhook-events.ts";
 import { pullStatusFromIntercom } from "../integrations/intercom-sync.ts";
 import { openWebhookSecret as openZendeskSecret } from "../integrations/zendesk.ts";
@@ -87,7 +88,7 @@ import { requireBilling } from "../lib/billing.ts";
 import { sendResolutionEmailsForMoves } from "../lib/lifecycle-emails.ts";
 import { runInBackground } from "../runtime/background.ts";
 import { requireModule } from "../store/modules.ts";
-import type { DestinationRecord, SubscriptionChange } from "../store/types.ts";
+import type { DeliveryRecord, DestinationRecord, SubscriptionChange } from "../store/types.ts";
 import type { AppEnv } from "../types.ts";
 
 // Dodo's subscription states -> ours. Anything unmapped is ignored rather than
@@ -399,7 +400,8 @@ export const shortcutWebhook = new Hono<AppEnv>().post("/shortcut/:connectionId"
     return c.json({ error: "Webhooks not configured" }, 500);
   }
   const raw = await c.req.text();
-  const conn = await requireModule(c.get("store"), "integrations").getConnection(c.req.param("connectionId"));
+  const integrations = requireModule(c.get("store"), "integrations");
+  const conn = await integrations.getConnection(c.req.param("connectionId"));
   // Disconnected: Shortcut gives no way to remove the webhook through the
   // API, so it may keep sending until an admin deletes it there.
   if (!conn || conn.provider !== "shortcut") return c.json({ error: "Unknown webhook" }, 404);
@@ -421,22 +423,41 @@ export const shortcutWebhook = new Hono<AppEnv>().post("/shortcut/:connectionId"
   } catch {
     return c.json({ error: "Invalid JSON" }, 400);
   }
-  for (const storyId of shortcutStoriesMoved(payload)) {
-    const storyUrls = [creds.slug, ...creds.pastSlugs].map((slug) =>
-      shortcutStoryUrl(slug, storyId, appUrlOf(settings)),
+  const storyIds = shortcutStoriesMoved(payload);
+  if (storyIds.length === 0) return c.json({ received: true });
+  // Newest slug first: a story filed before a slug change keeps its old URL.
+  const slugs = [...new Set([creds.slug, ...creds.pastSlugs])];
+  const appUrl = appUrlOf(settings);
+  const candidates = storyIds.map((storyId) => ({
+    storyId,
+    urls: slugs.map((slug) => shortcutStoryUrl(slug, storyId, appUrl)),
+  }));
+  let deliveries: DeliveryRecord[];
+  try {
+    deliveries = await integrations.findSentDeliveries(
+      "shortcut",
+      candidates.flatMap((candidate) => candidate.urls),
     );
-    try {
-      const moved = await pullStatusFromShortcut(deps, { connectionId: conn.id, storyUrls });
-      if (moved) {
-        runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "shortcut"));
-        runInBackground(c, sendIssueStatusEvents(deps, [moved], { type: "shortcut" }));
-        runInBackground(c, sendResolutionEmailsForMoves(deps, [moved]));
-      }
-    } catch (err) {
-      console.error(`[webhooks] failed to sync shortcut story ${storyId}'s status:`, err);
-      return c.json({ error: "Processing failed" }, 500);
-    }
+  } catch (err) {
+    console.error("[webhooks] failed to look up shortcut deliveries:", err);
+    return c.json({ error: "Processing failed" }, 500);
   }
+  const byUrl = new Map<string, DeliveryRecord>();
+  for (const delivery of deliveries) {
+    if (delivery.externalUrl && !byUrl.has(delivery.externalUrl)) byUrl.set(delivery.externalUrl, delivery);
+  }
+  const matched: Array<{ storyId: number; delivery: DeliveryRecord }> = [];
+  for (const { storyId, urls } of candidates) {
+    const delivery = urls.map((url) => byUrl.get(url)).find((found) => found !== undefined);
+    if (delivery) matched.push({ storyId, delivery });
+  }
+  const outcome = await runWebhookSyncBatch(c, deps, {
+    provider: "shortcut",
+    items: matched,
+    label: ({ storyId }) => `shortcut story ${storyId}`,
+    pull: ({ delivery }) => pullStatusFromShortcut(deps, { connectionId: conn.id, delivery }),
+  });
+  if (outcome === "failed") return c.json({ error: "Processing failed" }, 500);
   return c.json({ received: true });
 });
 
@@ -855,23 +876,39 @@ export const asanaWebhook = new Hono<AppEnv>().post("/asana/:connectionId/:proje
   } catch {
     return c.json({ error: "Invalid JSON" }, 400);
   }
-  for (const taskId of asanaCompletedTasks(payload)) {
-    try {
-      const moved = await pullStatusFromAsana(deps, {
-        connectionId,
-        taskUrl: asanaTaskUrl(config.workspace.id, taskId, asanaAppUrlOf(settings)),
-      });
-      // After the answer: Asana gives up on a slow webhook.
-      if (moved) {
-        runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "asana"));
-        runInBackground(c, sendIssueStatusEvents(deps, [moved], { type: "asana" }));
-        runInBackground(c, sendResolutionEmailsForMoves(deps, [moved]));
-      }
-    } catch (err) {
-      console.error(`[webhooks] failed to sync asana task ${taskId}'s status:`, err);
-      return c.json({ error: "Processing failed" }, 500);
-    }
+  const taskIds = asanaCompletedTasks(payload);
+  if (taskIds.length === 0) return c.json({ received: true });
+  const appUrl = asanaAppUrlOf(settings);
+  const candidates = taskIds.map((taskId) => ({
+    taskId,
+    url: asanaTaskUrl(config.workspace.id, taskId, appUrl),
+  }));
+  let deliveries: DeliveryRecord[];
+  try {
+    deliveries = await integrations.findSentDeliveries(
+      "asana",
+      candidates.map((candidate) => candidate.url),
+    );
+  } catch (err) {
+    console.error("[webhooks] failed to look up asana deliveries:", err);
+    return c.json({ error: "Processing failed" }, 500);
   }
+  const byUrl = new Map<string, DeliveryRecord>();
+  for (const delivery of deliveries) {
+    if (delivery.externalUrl && !byUrl.has(delivery.externalUrl)) byUrl.set(delivery.externalUrl, delivery);
+  }
+  const matched = candidates.flatMap(({ taskId, url }) => {
+    const delivery = byUrl.get(url);
+    return delivery ? [{ taskId, delivery }] : [];
+  });
+  // Bounded concurrency + 4s answer budget: Asana gives up on slow webhooks.
+  const outcome = await runWebhookSyncBatch(c, deps, {
+    provider: "asana",
+    items: matched,
+    label: ({ taskId }) => `asana task ${taskId}`,
+    pull: ({ delivery }) => pullStatusFromAsana(deps, { connectionId, delivery, target }),
+  });
+  if (outcome === "failed") return c.json({ error: "Processing failed" }, 500);
   return c.json({ received: true });
 });
 
@@ -1127,23 +1164,39 @@ export const wrikeWebhook = new Hono<AppEnv>().post("/wrike/:connectionId/:proje
   }
   const hooks = new Set(config.webhook.hooks.map((h) => h.id));
   const events = wrikeStatusEvents(payload).filter((e) => !e.webhookId || hooks.has(e.webhookId));
-  for (const event of events) {
-    try {
-      const moved = await pullStatusFromWrike(deps, {
+  if (events.length === 0) return c.json({ received: true });
+  let deliveries: DeliveryRecord[];
+  try {
+    deliveries = await integrations.findSentDeliveriesByExternalIds(
+      "wrike",
+      events.map((event) => event.taskId),
+      target.destination.id,
+    );
+  } catch (err) {
+    console.error("[webhooks] failed to look up Wrike deliveries:", err);
+    return c.json({ error: "Processing failed" }, 500);
+  }
+  const byExternalId = new Map<string, DeliveryRecord>();
+  for (const delivery of deliveries) {
+    if (delivery.externalId && !byExternalId.has(delivery.externalId)) byExternalId.set(delivery.externalId, delivery);
+  }
+  const matched = events.flatMap(({ taskId }) => {
+    const delivery = byExternalId.get(taskId);
+    return delivery ? [{ taskId, delivery }] : [];
+  });
+  const outcome = await runWebhookSyncBatch(c, deps, {
+    provider: "wrike",
+    items: matched,
+    label: ({ taskId }) => `Wrike task ${taskId}`,
+    pull: ({ delivery }) =>
+      pullStatusFromWrike(deps, {
         connectionId,
         destinationId: target.destination.id,
-        taskId: event.taskId,
-      });
-      if (moved) {
-        runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "wrike"));
-        runInBackground(c, sendIssueStatusEvents(deps, [moved], { type: "wrike" }));
-        runInBackground(c, sendResolutionEmailsForMoves(deps, [moved]));
-      }
-    } catch (err) {
-      console.error(`[webhooks] failed to sync Wrike task ${event.taskId}'s status:`, err);
-      return c.json({ error: "Processing failed" }, 500);
-    }
-  }
+        delivery,
+        target,
+      }),
+  });
+  if (outcome === "failed") return c.json({ error: "Processing failed" }, 500);
   return c.json({ received: true });
 });
 
@@ -1208,11 +1261,7 @@ export const teamworkWebhook = new Hono<AppEnv>().post("/teamwork/:connectionId/
     taskId: event.taskId,
   }).then(
     (moved) => {
-      if (moved) {
-        runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "teamwork"));
-        runInBackground(c, sendIssueStatusEvents(deps, [moved], { type: "teamwork" }));
-        runInBackground(c, sendResolutionEmailsForMoves(deps, [moved]));
-      }
+      if (moved) void dispatchStatusMoveEffects(c, deps, "teamwork", moved);
       return true;
     },
     (err: unknown) => {
@@ -1223,19 +1272,10 @@ export const teamworkWebhook = new Hono<AppEnv>().post("/teamwork/:connectionId/
   // Teamwork counts a delivery as failed when it takes over 5 seconds (a
   // rate-limited read can), so a slow one is answered 200 and finished
   // after; one that fails in time is answered 500, to be sent again.
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<"late">((resolve) => {
-    timer = setTimeout(() => resolve("late"), TEAMWORK_ANSWER_MS);
-  });
-  const outcome = await Promise.race([work, late]);
-  clearTimeout(timer);
-  if (outcome === "late") runInBackground(c, work);
-  else if (!outcome) return c.json({ error: "Processing failed" }, 500);
+  const outcome = await answerWithinBudget(c, work);
+  if (outcome === "failed") return c.json({ error: "Processing failed" }, 500);
   return c.json({ received: true });
 });
-
-/** How long a Teamwork delivery is worked on before it is answered. */
-const TEAMWORK_ANSWER_MS = 4_000;
 
 /**
  * What a Dodo event asks the store to change. Null for events that are only
