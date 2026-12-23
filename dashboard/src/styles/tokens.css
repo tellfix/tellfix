@@ -107,6 +107,17 @@
     }
   }
 }
+@utility open-ring {
+  &[data-state="open"] {
+    outline: var(--focus-ring-width, 3px) solid var(--ring-focus);
+    outline-offset: var(--focus-ring-offset, 0px);
+  }
+  @media (forced-colors: active) {
+    &[data-state="open"] {
+      outline-color: Highlight;
+    }
+  }
+}
 /* the same, on a wrapper around a field (the field takes focus-ring-none) */
 @utility focus-ring-within {
   &:focus-within {
