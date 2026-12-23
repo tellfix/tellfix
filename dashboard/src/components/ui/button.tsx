@@ -12,9 +12,9 @@ const buttonVariants = cva(
         default: "bg-brand text-on-brand shadow-button hover:bg-brand-hover active:bg-brand-hover",
         secondary:
           "bg-elevated text-emphasis border border-default hover:bg-interactive-hover active:bg-interactive-hover",
-        ghost: "hover:bg-interactive-hover hover:text-emphasis active:bg-interactive-hover active:text-emphasis",
+        ghost: "hover:bg-interactive-hover hover:text-emphasis active:bg-interactive-hover",
         outline:
-          "border border-default bg-transparent hover:bg-interactive-hover hover:text-emphasis active:bg-interactive-hover active:text-emphasis",
+          "border border-default bg-transparent hover:bg-interactive-hover hover:text-emphasis active:bg-interactive-hover",
         link: "text-emphasis underline underline-offset-4 hover:opacity-80 active:opacity-80",
       },
       size: {
