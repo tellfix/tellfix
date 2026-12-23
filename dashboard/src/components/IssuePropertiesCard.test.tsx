@@ -2,7 +2,7 @@ import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Issue, ProjectTag } from "@tellfix/shared";
+import type { Issue, ProjectTag, TeamMember } from "@tellfix/shared";
 
 import { api } from "../lib/api";
 import { IssuePropertiesCard } from "./IssuePropertiesCard";
@@ -232,4 +232,146 @@ it("gives a tag's remove button a 24px target without widening the tag", () => {
   const remove = host.querySelector<HTMLButtonElement>('button[aria-label="Remove tag Checkout"]');
   // 24px around a 12px icon: the margins (8px + 4px) take back the 12px it adds.
   expect(remove?.className.split(/\s+/)).toEqual(expect.arrayContaining(["size-6", "-mr-2", "-ml-1", "-my-1"]));
+});
+
+const SAMPLE_TAG: ProjectTag = {
+  id: "tag1",
+  projectId: "p1",
+  name: "Billing",
+  slug: "billing",
+  createdAt: "2026-07-01T00:00:00.000Z",
+};
+
+const SAMPLE_MEMBER: TeamMember = {
+  userId: "u2",
+  email: "sam@acme.io",
+  name: "Sam Lee",
+  image: null,
+  role: "member",
+  joinedAt: "2026-07-01T00:00:00.000Z",
+};
+
+describe("IssuePropertiesCard and AssigneeMenu secondary states", () => {
+  it("shows loading and inline retry states in the tag popover instead of No project tags yet", () => {
+    const onRetryProjectTags = vi.fn();
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+
+    const renderWith = (props: Partial<React.ComponentProps<typeof IssuePropertiesCard>> = {}) => {
+      act(() => {
+        root.render(
+          <TooltipProvider>
+            <MemoryRouter>
+              <IssuePropertiesCard
+                issue={makeIssue()}
+                projectId="p1"
+                members={[]}
+                projectTags={[]}
+                busy={false}
+                collaborationOn
+                canManageTags
+                onTriage={vi.fn()}
+                onProjectTagCreated={vi.fn()}
+                {...props}
+              />
+            </MemoryRouter>
+          </TooltipProvider>,
+        );
+      });
+    };
+
+    renderWith({ projectTagsLoading: true });
+    const addTagsBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Add tags"));
+    expect(addTagsBtn).toBeDefined();
+    act(() => {
+      addTagsBtn?.click();
+    });
+
+    expect(host.textContent).toContain("Loading tags...");
+    expect(host.textContent).not.toContain("No project tags yet.");
+
+    renderWith({ projectTagsLoading: false, projectTagsError: "Tags 503", onRetryProjectTags });
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Tags 503");
+    expect(host.textContent).not.toContain("No project tags yet.");
+
+    const retry = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Retry");
+    expect(retry).toBeDefined();
+    act(() => {
+      retry?.click();
+    });
+    expect(onRetryProjectTags).toHaveBeenCalledTimes(1);
+    // Retry goes away; the next letters belong in the search box, not to the page.
+    expect(document.activeElement).toBe(getTagPicker()?.querySelector("input"));
+
+    // Loaded empty shows real empty copy.
+    renderWith({ projectTagsLoading: false, projectTagsError: null, projectTags: [] });
+    expect(host.textContent).toContain("No project tags yet.");
+
+    // Loaded with tags shows the tag list.
+    renderWith({ projectTagsLoading: false, projectTagsError: null, projectTags: [SAMPLE_TAG] });
+    expect(host.textContent).toContain("Billing");
+  });
+
+  it("shows loading and inline retry states inside AssigneeMenu when members are pending or failed", () => {
+    const onRetryMembers = vi.fn();
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+
+    const renderWith = (props: Partial<React.ComponentProps<typeof IssuePropertiesCard>> = {}) => {
+      act(() => {
+        root.render(
+          <TooltipProvider>
+            <MemoryRouter>
+              <IssuePropertiesCard
+                issue={makeIssue()}
+                projectId="p1"
+                members={[]}
+                projectTags={[]}
+                busy={false}
+                collaborationOn={false}
+                canManageTags={false}
+                onTriage={vi.fn()}
+                onProjectTagCreated={vi.fn()}
+                {...props}
+              />
+            </MemoryRouter>
+          </TooltipProvider>,
+        );
+      });
+    };
+
+    renderWith({ membersLoading: true });
+    const trigger = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Unassigned"));
+    expect(trigger).toBeDefined();
+    act(() => {
+      trigger?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+
+    expect(document.body.textContent).toContain("Loading teammates...");
+
+    renderWith({ membersLoading: false, membersError: "Members 500", onRetryMembers });
+    const alert = document.body.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain("Members 500");
+
+    // An item, so the arrow keys reach it.
+    const menu = document.body.querySelector<HTMLElement>('[role="menu"]');
+    const retry = [...(menu?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])].find(
+      (item) => item.textContent === "Retry",
+    );
+    expect(retry).toBeDefined();
+    act(() => {
+      retry?.focus();
+      retry?.click();
+    });
+    // The menu stays open, and keeps the arrow keys once Retry is gone.
+    expect(document.body.querySelector('[role="menu"]')).toBe(menu);
+    expect(menu?.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement).not.toBe(retry);
+    expect(onRetryMembers).toHaveBeenCalledTimes(1);
+
+    renderWith({ membersLoading: false, membersError: null, members: [SAMPLE_MEMBER] });
+    expect(document.body.textContent).toContain("Sam Lee");
+  });
 });
