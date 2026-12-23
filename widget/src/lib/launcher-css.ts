@@ -7,8 +7,8 @@
 // overrides work identically before and after the full UI loads. Focus is an
 // outline, like the focus-ring utility, so it shows in forced-colors mode too.
 
-export const launcherCss = `:host,.dark{--bg-brand:#000000;--bg-brand-hover:rgba(0,0,0,0.9);--text-on-brand:#ffffff;--bg-elevated:#f9f9f9;--text-emphasis:#202020;--text-default:#646464;--text-muted:#838383;--text-error:#c40006d3;--ring-focus:#00000072;--shadow-button:inset 0 1px 0 rgba(255,255,255,0.12),0 1px 2px rgba(0,0,0,0.6);--shadow-3xl:0 16px 48px -12px rgba(0,0,0,0.6);--font-sans:ui-sans-serif,system-ui,-apple-system,sans-serif}
-.dark{--bg-brand:#ffffff;--bg-brand-hover:#eeeeee;--text-on-brand:#000000;--bg-elevated:#191919;--text-emphasis:#eeeeee;--text-default:#b4b4b4;--text-muted:#7b7b7b;--text-error:#ff9592;--ring-focus:#ffffff64}
+export const launcherCss = `:host,.dark{--bg-brand:#000000;--bg-brand-hover:rgba(0,0,0,0.9);--text-on-brand:#ffffff;--bg-elevated:#f9f9f9;--text-emphasis:#202020;--text-default:#646464;--text-muted:#6a6a6a;--text-error:#55000de8;--ring-focus:#00000072;--shadow-button:inset 0 1px 0 rgba(255,255,255,0.12),0 1px 2px rgba(0,0,0,0.6);--shadow-3xl:0 16px 48px -12px rgba(0,0,0,0.6);--font-sans:ui-sans-serif,system-ui,-apple-system,sans-serif}
+.dark{--bg-brand:#ffffff;--bg-brand-hover:#eeeeee;--text-on-brand:#000000;--bg-elevated:#191919;--text-emphasis:#eeeeee;--text-default:#b4b4b4;--text-muted:#909090;--text-error:#ff9592;--ring-focus:#ffffff64}
 .bb-root{direction:ltr;-webkit-tap-highlight-color:transparent}
 [data-tellfix-launcher]{position:fixed;z-index:2147483647;display:flex;width:3rem;height:3rem;align-items:center;justify-content:center;border-radius:9999px;border:0;padding:0;margin:0;box-sizing:border-box;background-color:var(--bg-brand);color:var(--text-on-brand);box-shadow:var(--shadow-button);outline:none;cursor:pointer;touch-action:manipulation;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 [data-tellfix-launcher]:hover{background-color:var(--bg-brand-hover)}
