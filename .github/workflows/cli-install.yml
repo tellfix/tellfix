@@ -35,7 +35,9 @@ on:
 # A newer push to a pull request replaces its older run; workflow_call and
 # workflow_dispatch runs finish so live release checks are not cancelled.
 concurrency:
-  group: cli-install-${{ github.ref }}
+  # The label is in the group so that a push's run from before it was put on,
+  # which skips everything, can't cancel the run the label started.
+  group: cli-install-${{ github.ref }}-${{ contains(github.event.pull_request.labels.*.name, 'ci') }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:

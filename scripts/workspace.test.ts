@@ -2,7 +2,16 @@
 // gets published, and that every setting the backend reads is documented.
 // Run with `pnpm test:repo` (part of `pnpm verify`).
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -498,6 +507,8 @@ describe("steps that can't be taken back", () => {
 
   it("runs nothing on a pull request without the ci label", () => {
     const labelled = "contains(github.event.pull_request.labels.*.name, 'ci')";
+    const cancelsOlderRuns =
+      /^concurrency:\n(?: {2}#.*\n)* {2}group: .*github\.ref \}\}.*labels\.\*\.name, 'ci'\) \}\}\n {2}cancel-in-progress: (?:true|\$\{\{ github\.event_name == 'pull_request' \}\})$/m;
     const files = execFileSync("git", ["ls-files", ".github/workflows/*.yml", ".github/workflows/*.yaml"], {
       cwd: fileURLToPath(ROOT),
       encoding: "utf8",
@@ -530,6 +541,10 @@ describe("steps that can't be taken back", () => {
         ...(/^ {2}pull_request:\n {4}types: \[opened, synchronize, reopened, labeled\]$/m.test(source)
           ? []
           : [`${file}: pull_request types`]),
+        // A new push stops the last one's checks. Pushing and labelling at once
+        // starts two runs: in one group, the push's could cancel the label's
+        // and skip everything itself.
+        ...(cancelsOlderRuns.test(source) ? [] : [`${file}: concurrency`]),
         ...jobs.filter((job) => !waits(job)).map((job) => `${file}: jobs.${job.id}`),
       ];
     });
@@ -862,6 +877,15 @@ describe("GitHub Actions", () => {
     expect(offences).toEqual([]);
   });
 
+  it("names the macOS version its jobs run on, so a new image can't change Xcode under them", () => {
+    const workflows = readdirSync(new URL(".github/workflows/", ROOT)).filter((file) => /\.ya?ml$/.test(file));
+    expect(workflows).toContain("safari.yml");
+    const floating = workflows.filter((file) =>
+      /\bmacos-latest\b/.test(read(`.github/workflows/${file}`).replace(/(^|\s)#.*$/gm, "")),
+    );
+    expect(floating).toEqual([]);
+  });
+
   it("enables Cosign signature verification on Alpine live install legs", () => {
     const installSection = read(".github/workflows/cli-install.yml").split("\n  install:\n")[1];
     expect(installSection).toBeDefined();
@@ -1015,6 +1039,25 @@ jobs:
   : runs-on: ubuntu-latest
 `),
     ).toThrow("unrecognised workflow job key");
+  });
+
+  it("signs, verifies and attests the JetBrains plugin before publishing it", () => {
+    const jobs = parseWorkflowWiring(read(".github/workflows/jetbrains.yml"));
+    const { steps = [], text = "" } = jobs.find((job) => job.id === "publish") ?? {};
+    const order = [
+      "signPlugin verifyPluginSignature",
+      "sha256sum",
+      "actions/attest-build-provenance@",
+      "publishPlugin",
+    ];
+    const at = order.map((part) => steps.findIndex((step) => `${step.uses ?? ""} ${step.run ?? ""}`.includes(part)));
+    expect(at).not.toContain(-1);
+    expect(at).toEqual([...at].sort((a, b) => a - b));
+    // Only the step that publishes can.
+    expect(steps.flatMap((step, i) => (step.env.has("PUBLISH_TOKEN") ? [i] : []))).toEqual([at[3]]);
+    // And only this job can attest.
+    expect(text).toContain("attestations: write");
+    expect(jobs.filter((job) => job.text.includes(": write")).map((job) => job.id)).toEqual(["publish"]);
   });
 
   it("caches pinned Bun archives before building standalone CLI binaries", () => {

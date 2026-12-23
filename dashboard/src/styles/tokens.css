@@ -12,7 +12,8 @@
 
    Most tokens reference Radix steps that already flip with the
    theme, so they need no dark override. Only theme-ASYMMETRIC
-   roles (background, brand, on-brand) are redefined under .dark.
+   roles (background, muted, error, brand, on-brand) are redefined
+   under .dark.
    ============================================================ */
 
 :root {
@@ -24,7 +25,7 @@
   /* text */
   --text-emphasis: var(--gray-12);
   --text-default: var(--gray-11);
-  --text-muted: #6e6e6e;
+  --text-muted: #6a6a6a;
   --text-on-brand: #ffffff;
 
   /* borders, for controls that need an edge */
@@ -41,17 +42,18 @@
   --bg-error: var(--red-a3);
   --bg-error-hover: var(--red-a5);
   --border-error: var(--red-a6);
-  --text-error: var(--red-a11);
+  --text-error: var(--red-a12);
   --ring-error: var(--red-a7);
 }
 
 .dark {
   --bg-background: #000000;
-  --text-muted: #949494;
+  --text-muted: #909090;
   --text-on-brand: #000000;
   --bg-brand: #ffffff;
   --bg-brand-hover: var(--gray-12);
   --ring-brand: var(--gray-a4);
+  --text-error: var(--red-a11);
 }
 
 /* ---- surfaces ---- */
@@ -139,6 +141,20 @@
    note, or a panel or layer that only takes focus to hear keys. */
 @utility focus-ring-none {
   outline-style: none;
+}
+
+/* ---- type ----
+   For a label that turns bold when it is selected: a hidden bold copy of
+   data-label holds the width, so its neighbours do not move. */
+@utility bold-width {
+  &::after {
+    content: attr(data-label);
+    display: block;
+    height: 0;
+    overflow: hidden;
+    visibility: hidden;
+    font-weight: 700;
+  }
 }
 
 /* ---- brand ---- */

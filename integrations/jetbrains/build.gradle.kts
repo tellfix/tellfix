@@ -57,12 +57,21 @@ intellijPlatform {
 
 tasks.processResources { from("LICENSE") }
 
+tasks.verifyPluginSignature { mustRunAfter(tasks.signPlugin) }
+
 // Publishing is opt-in even on a machine with Marketplace credentials.
 tasks.publishPlugin {
-    dependsOn(tasks.signPlugin)
+    dependsOn(tasks.signPlugin, tasks.verifyPluginSignature)
     doFirst {
-        check(providers.gradleProperty("publishConfirmed").orNull == "true" && tasks.signPlugin.get().didWork) {
-            "Publishing requires explicit confirmation and a signed plugin."
+        val signedArchive = tasks.signPlugin.get().signedArchiveFile.orNull?.asFile
+        val verifyState = tasks.verifyPluginSignature.get().state
+        check(
+            providers.gradleProperty("publishConfirmed").orNull == "true" &&
+                signedArchive?.isFile == true &&
+                verifyState.executed &&
+                !verifyState.skipped,
+        ) {
+            "Publishing requires explicit confirmation, an existing signed plugin archive, and signature verification."
         }
     }
 }

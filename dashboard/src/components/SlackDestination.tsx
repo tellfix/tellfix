@@ -15,6 +15,7 @@ import { SlackMark } from "./ProviderMark";
 import { Button } from "./ui/button";
 import { Select } from "./ui/select";
 import { Loading } from "./ui/loading";
+import { StatusBanner } from "./ui/status-banner";
 
 type SlackDestinationRecord = Extract<ProjectDestination, { provider: "slack" }>;
 
@@ -171,7 +172,7 @@ function ChannelSettings({
     });
   }
 
-  if (loadError) return <p className="text-xs text-error">{loadError}</p>;
+  if (loadError) return <StatusBanner className="text-xs">{loadError}</StatusBanner>;
   if (!channels) return <Loading />;
 
   const options = slackChannelOptions(channels, [saved?.channel, saved?.featureChannel]);
@@ -215,7 +216,7 @@ function ChannelSettings({
         <span className="text-default">/invite @Tellfix</span> in the channel), then{" "}
         <button
           type="button"
-          className="text-emphasis underline underline-offset-4 disabled:opacity-50"
+          className="rounded-sm text-emphasis underline underline-offset-4 focus-ring disabled:opacity-50"
           disabled={busy}
           onClick={() => setRefresh((n) => n + 1)}
         >

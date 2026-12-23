@@ -18,6 +18,7 @@ import { TrelloMark } from "./ProviderMark";
 import { Button } from "./ui/button";
 import { Loading } from "./ui/loading";
 import { Select } from "./ui/select";
+import { StatusBanner } from "./ui/status-banner";
 
 const selectClass = `${DESTINATION_SELECT_CLASS} mt-1`;
 
@@ -193,7 +194,7 @@ function CardSettings({
     setLabelIds((current) => (current.includes(id) ? current.filter((l) => l !== id) : [...current, id]));
   }
 
-  if (boards.error) return <p className="text-xs text-error">{boards.error}</p>;
+  if (boards.error) return <StatusBanner className="text-xs">{boards.error}</StatusBanner>;
   if (!boards.data) return <Loading />;
   if (boards.data.length === 0) {
     return (
@@ -267,7 +268,7 @@ function CardSettings({
                 disabled={busy}
                 aria-pressed={pickedLabels.includes(l.id)}
                 onClick={() => toggleLabel(l.id)}
-                className={`rounded-md border border-default px-2 py-0.5 text-xs ${
+                className={`rounded-md border border-default px-2 py-0.5 text-xs focus-ring ${
                   pickedLabels.includes(l.id) ? "bg-interactive-hover text-emphasis" : "text-muted hover:text-emphasis"
                 }`}
               >
