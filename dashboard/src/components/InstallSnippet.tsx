@@ -90,7 +90,8 @@ export function InstallSnippet({ projectKey, projectId, allowedOrigins, manageDo
             <RadioGroupItem
               key={provider.id}
               value={provider.id}
-              className="h-7 rounded-md px-2.5 text-xs text-muted hover:bg-interactive-hover hover:text-default data-[state=checked]:bg-elevated data-[state=checked]:font-bold data-[state=checked]:text-emphasis data-[state=checked]:hover:bg-elevated data-[state=checked]:hover:text-emphasis"
+              data-label={provider.label}
+              className="bold-width h-7 rounded-md px-2.5 text-xs text-muted hover:bg-interactive-hover hover:text-default data-[state=checked]:bg-elevated data-[state=checked]:font-bold data-[state=checked]:text-emphasis data-[state=checked]:hover:bg-elevated data-[state=checked]:hover:text-emphasis"
             >
               {provider.label}
             </RadioGroupItem>
