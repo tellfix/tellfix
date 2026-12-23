@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Link, Navigate, useNavigate, useParams } from "react-router";
+import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router";
 import { ArrowLeft, Globe, Lock } from "lucide-react";
 import type { Feature, FeatureDetail, Issue, Project } from "@tellfix/shared";
 
+import { ConfirmDialog } from "../components/ConfirmDialog";
 import { Eyebrow } from "../components/Eyebrow";
 import { Button } from "../components/ui/button";
 import { FormField } from "../components/ui/form-field";
@@ -11,7 +12,7 @@ import { Select } from "../components/ui/select";
 import { StatusBanner } from "../components/ui/status-banner";
 import { Loading } from "../components/ui/loading";
 import { api, isAuthRedirect } from "../lib/api";
-import { byDemand, FEATURE_STATUSES, syncDraft, totalDemand } from "../lib/feature";
+import { byDemand, FEATURE_STATUSES, readFeaturesBack, syncDraft, totalDemand } from "../lib/feature";
 import { importanceLabel } from "../lib/issue";
 import { cleanIdentity, highlightLine } from "../lib/reporter";
 import { canAdmin } from "../lib/team";
@@ -81,6 +82,8 @@ function FeatureView({ featureId, project }: { featureId: string; project: Proje
   const projectId = project.id;
   const projectName = project.name;
   const navigate = useNavigate();
+  const location = useLocation();
+  const backUrl = readFeaturesBack(location.state, projectId);
   const [feature, setFeature] = useState<FeatureDetail | null>(null);
   usePageTitle(feature ? `${feature.title} · ${projectName}` : `Feature · ${projectName}`);
   const [others, setOthers] = useState<Feature[]>([]);
@@ -90,6 +93,8 @@ function FeatureView({ featureId, project }: { featureId: string; project: Proje
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [mergeInto, setMergeInto] = useState("");
+  const [confirmMerge, setConfirmMerge] = useState(false);
+  const [mergeError, setMergeError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   // The saved title and description the drafts were last synced to, so a
   // reload can tell an edited draft (kept) from an untouched one (updated).
@@ -146,10 +151,7 @@ function FeatureView({ featureId, project }: { featureId: string; project: Proje
   }
 
   const back = (
-    <Link
-      to={`/projects/${projectId}/features`}
-      className="mb-3 flex w-fit items-center gap-1 text-xs text-muted hover:text-emphasis"
-    >
+    <Link to={backUrl} className="mb-3 flex w-fit items-center gap-1 text-xs text-muted hover:text-emphasis">
       <ArrowLeft className="h-3.5 w-3.5" /> Features
     </Link>
   );
@@ -169,6 +171,22 @@ function FeatureView({ featureId, project }: { featureId: string; project: Proje
     if (next !== feature.title) void act(() => api.updateFeature(feature.id, { title: next }));
   };
   const descriptionDirty = description.trim() !== (feature.description ?? "");
+  const mergeTarget = others.find((f) => f.id === mergeInto) ?? null;
+
+  async function handleConfirmMerge() {
+    if (!feature || !mergeTarget) return;
+    setBusy(true);
+    setMergeError(null);
+    try {
+      await api.mergeFeature(feature.id, mergeTarget.id);
+      setConfirmMerge(false);
+      navigate(`/projects/${projectId}/features/${mergeTarget.id}`, { state: { back: backUrl } });
+    } catch (e) {
+      if (!isAuthRedirect(e)) setMergeError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
 
   return (
     <div className="min-h-0 flex-1 lg:overflow-y-auto">
@@ -311,11 +329,9 @@ function FeatureView({ featureId, project }: { featureId: string; project: Proje
               className="flex flex-wrap items-center gap-2"
               onSubmit={(e) => {
                 e.preventDefault();
-                if (!mergeInto) return;
-                void act(
-                  () => api.mergeFeature(feature.id, mergeInto),
-                  () => navigate(`/projects/${projectId}/features/${mergeInto}`),
-                );
+                if (!mergeTarget) return;
+                setMergeError(null);
+                setConfirmMerge(true);
               }}
             >
               <span className="text-sm text-default">Same as another feature?</span>
@@ -354,7 +370,7 @@ function FeatureView({ featureId, project }: { featureId: string; project: Proje
                   confirmDelete
                     ? void act(
                         () => api.deleteFeature(feature.id),
-                        () => navigate(`/projects/${projectId}/features`),
+                        () => navigate(backUrl),
                       )
                     : setConfirmDelete(true)
                 }
@@ -365,6 +381,24 @@ function FeatureView({ featureId, project }: { featureId: string; project: Proje
           </div>
         </section>
       </article>
+      <ConfirmDialog
+        open={confirmMerge && mergeTarget !== null}
+        title={mergeTarget ? `Merge into "${mergeTarget.title}"?` : ""}
+        description={
+          mergeTarget
+            ? `"${feature.title}" and its description will be deleted permanently, and its requests and votes will move into "${mergeTarget.title}". This cannot be undone.`
+            : ""
+        }
+        confirmLabel="Merge feature"
+        busyLabel="Merging…"
+        busy={busy}
+        error={mergeError}
+        onCancel={() => {
+          setConfirmMerge(false);
+          setMergeError(null);
+        }}
+        onConfirm={() => void handleConfirmMerge()}
+      />
     </div>
   );
 }

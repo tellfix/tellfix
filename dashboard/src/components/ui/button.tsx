@@ -5,15 +5,17 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
 const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-lg text-sm disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 focus-ring",
+  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-lg text-sm disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 focus-ring",
   {
     variants: {
       variant: {
-        default: "bg-brand text-on-brand shadow-button hover:bg-brand-hover",
-        secondary: "bg-elevated text-emphasis border border-default hover:bg-interactive-hover",
-        ghost: "hover:bg-interactive-hover hover:text-emphasis",
-        outline: "border border-default bg-transparent hover:bg-interactive-hover hover:text-emphasis",
-        link: "text-emphasis underline underline-offset-4",
+        default: "bg-brand text-on-brand shadow-button hover:bg-brand-hover active:bg-brand-hover",
+        secondary:
+          "bg-elevated text-emphasis border border-default hover:bg-interactive-hover active:bg-interactive-hover",
+        ghost: "hover:bg-interactive-hover hover:text-emphasis active:bg-interactive-hover",
+        outline:
+          "border border-default bg-transparent hover:bg-interactive-hover hover:text-emphasis active:bg-interactive-hover",
+        link: "text-emphasis underline underline-offset-4 hover:opacity-80 active:opacity-80",
       },
       size: {
         default: "h-10 px-4 py-2 has-[>svg]:px-3",

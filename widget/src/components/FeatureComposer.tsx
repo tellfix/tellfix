@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import type { Importance } from "@tellfix/core";
 import type { ReportField } from "@tellfix/shared";
 import { CompactActionButton } from "./Buttons.tsx";
@@ -8,6 +8,8 @@ import { VoiceNote } from "./VoiceNote.tsx";
 import { loadStoredDraft, saveStoredDraft } from "../lib/draft-storage.ts";
 import { filterFormFields, hasAnyFormValues, type FormFieldValues } from "../lib/form-fields.ts";
 import { useComposerDraftState } from "../lib/use-composer-draft.ts";
+import { useSubmitBlock } from "../lib/use-submit-block.ts";
+import { ContentError } from "./ContentError.tsx";
 
 const IMPORTANCE: Array<{ value: Importance; label: string }> = [
   { value: "nice", label: "Nice to have" },
@@ -68,6 +70,7 @@ export function FeatureComposer({
   const [audio, setAudio] = useState<Blob | null>(null);
   const [importance, setImportance] = useState<Importance | undefined>(restored?.importance);
   const visibleFormFields = useMemo(() => filterFormFields(formFields, "feature"), [formFields]);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const hasShot = !!screenshotUrl || !!capturePending;
 
   const draft = useComposerDraftState({
@@ -79,6 +82,9 @@ export function FeatureComposer({
     onKeepEditing,
     onConfirmDiscard,
   });
+
+  const canSend = !!text.trim() || !!audio;
+  const block = useSubmitBlock(draft.voiceBusy, canSend);
 
   const handleTextChange = (next: string) => {
     setText(next);
@@ -114,7 +120,9 @@ export function FeatureComposer({
       formValues={formValues}
       onFormFieldChange={handleFormFieldChange}
       draft={draft}
-      canSend={!!text.trim() || !!audio}
+      canSend={canSend}
+      block={block}
+      onContentBlocked={() => textareaRef.current?.focus()}
       onSubmit={(trimmedEmail, trimmedName, reportFormFields) => {
         if (reportFormFields) onSubmit(text, audio, importance, trimmedEmail, trimmedName, reportFormFields);
         else if (trimmedName) onSubmit(text, audio, importance, trimmedEmail, trimmedName);
@@ -124,6 +132,7 @@ export function FeatureComposer({
     >
       <div className="overflow-hidden rounded-xl border border-default bg-background focus-within:border-interactive">
         <textarea
+          ref={textareaRef}
           value={text}
           maxLength={10000}
           autoFocus
@@ -131,6 +140,7 @@ export function FeatureComposer({
           onChange={(e) => handleTextChange(e.target.value)}
           placeholder="What are you trying to do, and what's in the way?"
           aria-label="Your idea"
+          {...block.field}
           className="h-24 w-full resize-none bg-transparent p-3 text-sm text-default pointer-coarse:text-[16px] forced-focus-ring focus-ring-inset placeholder:text-muted"
         />
         <VoiceNote
@@ -141,6 +151,7 @@ export function FeatureComposer({
           active={active}
         />
       </div>
+      <ContentError block={block} message="Describe your idea or record a voice note." />
 
       <p className="mb-1.5 mt-3 text-xs text-muted">How much does it matter to you?</p>
       <div className="flex gap-1.5" role="group" aria-label="How much it matters">

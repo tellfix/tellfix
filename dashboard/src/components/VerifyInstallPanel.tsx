@@ -6,6 +6,7 @@ import type { Issue, Project, ProjectInstallStatus } from "@tellfix/shared";
 import { api, isAuthRedirect } from "../lib/api";
 import { canAdmin } from "../lib/team";
 import { timeAgo } from "../lib/utils";
+import type { ProjectChange } from "../lib/useProject";
 import { useConfirm } from "./confirm-context";
 import { Button } from "./ui/button";
 import { useLiveAnnouncer } from "./ui/live-announcer-context";
@@ -15,7 +16,7 @@ const POLL_INTERVAL_MS = 5000;
 
 interface VerifyInstallPanelProps {
   project: Project;
-  onProjectChange?: (project: Project) => void;
+  onProjectChange?: (changed: ProjectChange) => void;
   showSampleAction?: boolean;
   showSettingsLink?: boolean;
   /** How often to ask again while the tab is visible; 0 asks once. */
@@ -144,7 +145,7 @@ function ProjectInstallPanel({
         const updated = await api.updateProject(project.id, {
           allowedOrigins: [...project.allowedOrigins, blockedOrigin],
         });
-        onProjectChange?.(updated);
+        onProjectChange?.({ id: project.id, allowedOrigins: updated.allowedOrigins });
         await load(false);
       },
     });

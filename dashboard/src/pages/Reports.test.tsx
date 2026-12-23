@@ -11,7 +11,7 @@ import * as csvDownload from "../lib/csv-download";
 import { clearBootCache, firstIssuesPage, prefetchIssuesPage } from "../lib/boot-cache";
 import * as issueLib from "../lib/issue";
 import * as issueCache from "../lib/issue-cache";
-import { ALL_MODULES, ModulesContext } from "../lib/modules";
+import { ALL_MODULES, EVERY_MODULE, ModulesContext } from "../lib/modules";
 import { parseReportsParams } from "../lib/reports-params";
 import type { ProjectOutletContext } from "../lib/useProject";
 import * as utils from "../lib/utils";
@@ -20,6 +20,7 @@ import { Reports, SEARCH_DEBOUNCE_MS } from "./Reports";
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const TEST_MODULES = new Set(ALL_MODULES);
+const COLLAB_MODULES = new Set(EVERY_MODULE);
 const roots: Root[] = [];
 
 afterEach(() => {
@@ -168,7 +169,7 @@ async function mountReports(
   issues: Issue[],
   project: Project | null = makeProject(),
   initialEntry?: string | { pathname: string; search?: string; state?: unknown },
-  modules: ReadonlySet<(typeof ALL_MODULES)[number]> = TEST_MODULES,
+  modules: ReadonlySet<(typeof EVERY_MODULE)[number]> = TEST_MODULES,
 ) {
   const listPageSpy = mockPagedIssues(issues);
   const countsSpy = mockIssueCounts(issues);
@@ -1691,6 +1692,246 @@ describe("Reports", () => {
     expect([...host.querySelectorAll("button")].find((b) => b.textContent.trim() === "Clear filters")).toBeUndefined();
   });
 
+  it("syncs collaboration filters to URL params, preserves them in queue.back, and aligns filterCounts", async () => {
+    vi.spyOn(api, "listMembers").mockResolvedValue([
+      {
+        userId: "u1",
+        email: "maya@example.com",
+        name: "Maya Lin",
+        image: null,
+        role: "owner",
+        joinedAt: "2026-07-01T00:00:00.000Z",
+      },
+      {
+        userId: "u2",
+        email: "alex@example.com",
+        name: "Alex",
+        image: null,
+        role: "member",
+        joinedAt: "2026-07-01T00:00:00.000Z",
+      },
+    ]);
+    vi.spyOn(api, "listProjectTags").mockResolvedValue([
+      {
+        id: "tag_checkout",
+        projectId: "p1",
+        name: "Checkout",
+        slug: "checkout",
+        createdAt: "2026-07-01T00:00:00.000Z",
+      },
+      {
+        id: "tag_billing",
+        projectId: "p1",
+        name: "Billing",
+        slug: "billing",
+        createdAt: "2026-07-01T00:00:00.000Z",
+      },
+    ]);
+
+    const checkoutTag = {
+      id: "tag_checkout",
+      projectId: "p1",
+      name: "Checkout",
+      slug: "checkout",
+      createdAt: "2026-07-01T00:00:00.000Z",
+    };
+
+    const issues = [
+      makeIssue(0, {
+        id: "match_1",
+        status: "new",
+        assigneeId: "u1",
+        tags: [checkoutTag],
+        unresolvedThreadCount: 2,
+        session: { key: "s_0" },
+        metadata: { ...makeIssue(0).metadata, consoleErrors: ["TypeError: boom"] },
+      }),
+      makeIssue(1, {
+        id: "other_assignee",
+        status: "new",
+        assigneeId: "u2",
+        tags: [checkoutTag],
+        unresolvedThreadCount: 1,
+        session: { key: "s_1" },
+        metadata: { ...makeIssue(1).metadata, consoleErrors: ["TypeError: boom"] },
+      }),
+      makeIssue(2, {
+        id: "resolved_only",
+        status: "new",
+        assigneeId: "u1",
+        tags: [checkoutTag],
+        unresolvedThreadCount: 0,
+        session: undefined,
+        metadata: { ...makeIssue(2).metadata, consoleErrors: [] },
+      }),
+    ];
+
+    const url = "/projects/p1?assignee=u1&tag=tag_checkout&unresolved=1";
+    const { host, getLocation } = await mountReports(issues, makeProject(), url, COLLAB_MODULES);
+
+    // Only match_1 satisfies assignee=u1, tag=tag_checkout, unresolved=1
+    expect([...host.querySelectorAll("li[data-issue]")].map((el) => el.getAttribute("data-issue"))).toEqual([
+      "match_1",
+    ]);
+
+    // Quick-filter counts reflect the collaboration-filtered subset (1, not 3)
+    const buttonText = (prefix: string) =>
+      [...host.querySelectorAll("button")].find((b) => b.textContent.trim().startsWith(prefix))?.textContent.trim();
+    expect(buttonText("All")).toBe("All 1");
+    expect(buttonText("Replays")).toBe("Replays 1");
+    expect(buttonText("With errors")).toBe("With errors 1");
+
+    // Opening a report preserves collaboration filters in queue.back
+    const rowLink = host.querySelector<HTMLAnchorElement>("li[data-issue='match_1'] a[data-row]")!;
+    act(() => {
+      rowLink.click();
+    });
+    expect(getLocation().pathname).toBe("/projects/p1/issues/match_1");
+    expect((getLocation().state as { queue?: { back: string } })?.queue?.back).toBe(url);
+  });
+
+  it("shows filter-aware empty-state copy and zeroed quick-filter counts, and clears collaboration URL params on Clear filters", async () => {
+    vi.spyOn(api, "listMembers").mockResolvedValue([
+      {
+        userId: "u1",
+        email: "maya@example.com",
+        name: "Maya Lin",
+        image: null,
+        role: "owner",
+        joinedAt: "2026-07-01T00:00:00.000Z",
+      },
+    ]);
+    vi.spyOn(api, "listProjectTags").mockResolvedValue([
+      {
+        id: "tag_checkout",
+        projectId: "p1",
+        name: "Checkout",
+        slug: "checkout",
+        createdAt: "2026-07-01T00:00:00.000Z",
+      },
+    ]);
+
+    const issues = [
+      makeIssue(0, {
+        id: "r1",
+        status: "new",
+        assigneeId: undefined,
+        tags: [],
+        unresolvedThreadCount: 0,
+        session: { key: "s_0" },
+        metadata: { ...makeIssue(0).metadata, consoleErrors: ["500"] },
+      }),
+      makeIssue(1, {
+        id: "r2",
+        status: "new",
+        assigneeId: "u1",
+        tags: [],
+        unresolvedThreadCount: 0,
+        session: undefined,
+        metadata: { ...makeIssue(1).metadata, consoleErrors: [] },
+      }),
+    ];
+
+    const { host, getLocation } = await mountReports(
+      issues,
+      makeProject(),
+      "/projects/p1?assignee=u1&tag=tag_checkout&unresolved=1",
+      COLLAB_MODULES,
+    );
+
+    expect(host.querySelectorAll("li[data-issue]").length).toBe(0);
+    expect(host.textContent).toContain("No reports matching current filters in Inbox in this project.");
+
+    const buttonText = (prefix: string) =>
+      [...host.querySelectorAll("button")].find((b) => b.textContent.trim().startsWith(prefix))?.textContent.trim();
+    expect(buttonText("All")).toBe("All 0");
+    expect(buttonText("Replays")).toBe("Replays 0");
+    expect(buttonText("With errors")).toBe("With errors 0");
+
+    const clearFiltersBtn = [...host.querySelectorAll("button")].find((b) => b.textContent.trim() === "Clear filters");
+    expect(clearFiltersBtn).toBeDefined();
+
+    await act(async () => {
+      clearFiltersBtn?.click();
+      await Promise.resolve();
+    });
+
+    expect(getLocation().search).toBe("");
+    expect([...host.querySelectorAll("li[data-issue]")].map((el) => el.getAttribute("data-issue"))).toEqual([
+      "r1",
+      "r2",
+    ]);
+    expect(buttonText("All")).toBe("All 2");
+  });
+
+  it("falls back to all for stale member or tag IDs after collabData loads and keeps unresolved active in all-projects view", async () => {
+    vi.spyOn(api, "listMembers").mockResolvedValue([
+      {
+        userId: "u1",
+        email: "maya@example.com",
+        name: "Maya Lin",
+        image: null,
+        role: "owner",
+        joinedAt: "2026-07-01T00:00:00.000Z",
+      },
+    ]);
+    vi.spyOn(api, "listProjectTags").mockResolvedValue([
+      {
+        id: "tag_checkout",
+        projectId: "p1",
+        name: "Checkout",
+        slug: "checkout",
+        createdAt: "2026-07-01T00:00:00.000Z",
+      },
+    ]);
+
+    const issues = [
+      makeIssue(0, { id: "i1", projectId: "p1", status: "new", assigneeId: "u1", unresolvedThreadCount: 1 }),
+      makeIssue(1, { id: "i2", projectId: "p2", status: "new", assigneeId: undefined, unresolvedThreadCount: 0 }),
+    ];
+
+    // Stale assignee and tag IDs fall back to "all" once collabData resolves
+    const stale = await mountReports(
+      [issues[0]!],
+      makeProject("p1"),
+      "/projects/p1?assignee=deleted_user&tag=deleted_tag",
+      COLLAB_MODULES,
+    );
+    expect([...stale.host.querySelectorAll("li[data-issue]")].map((el) => el.getAttribute("data-issue"))).toEqual([
+      "i1",
+    ]);
+    act(() => {
+      roots.shift()?.unmount();
+    });
+    stale.host.remove();
+
+    // All-projects view keeps ?unresolved=1 active and toggles it via URL params
+    const allView = await mountReports(
+      issues,
+      null,
+      "/projects/all?assignee=u1&tag=tag_checkout&unresolved=1",
+      COLLAB_MODULES,
+    );
+    expect([...allView.host.querySelectorAll("li[data-issue]")].map((el) => el.getAttribute("data-issue"))).toEqual([
+      "i1",
+    ]);
+    const unresolvedBtn = [...allView.host.querySelectorAll("button")].find((b) =>
+      b.textContent.trim().includes("Unresolved"),
+    );
+    expect(unresolvedBtn?.getAttribute("aria-pressed")).toBe("true");
+
+    await act(async () => {
+      unresolvedBtn?.click();
+      await Promise.resolve();
+    });
+
+    expect(allView.getLocation().search).not.toContain("unresolved=1");
+    expect([...allView.host.querySelectorAll("li[data-issue]")].map((el) => el.getAttribute("data-issue"))).toEqual([
+      "i1",
+      "i2",
+    ]);
+  });
+
   it("exports filtered reports from the toolbar and selected reports from BulkBar", async () => {
     const issues = [
       makeIssue(0, { id: "i1", status: "open", priority: "urgent", text: "Checkout broken" }),
@@ -2106,6 +2347,42 @@ describe("Reports", () => {
     await settle();
     expect(rowIds(host)).toEqual(["iss_1"]);
     expect(listPageSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses the page asked for ahead with assignee, tag and unresolved filters too", async () => {
+    clearBootCache();
+    vi.spyOn(api, "listMembers").mockResolvedValue([
+      {
+        userId: "u1",
+        email: "maya@example.com",
+        name: "Maya Lin",
+        image: null,
+        role: "member",
+        joinedAt: "2026-07-01T00:00:00.000Z",
+      },
+    ]);
+    vi.spyOn(api, "listProjectTags").mockResolvedValue([
+      { id: "t1", projectId: "p1", name: "Checkout", slug: "checkout", createdAt: "2026-07-01T00:00:00Z" },
+    ]);
+    const search = "?tab=open&assignee=u1&tag=t1&unresolved=1";
+    const listPageSpy = mockPagedIssues([]);
+    prefetchIssuesPage("p1", firstIssuesPage(parseReportsParams(new URLSearchParams(search))));
+    await mountReports([], makeProject(), `/projects/p1${search}`, COLLAB_MODULES);
+    await settle();
+    expect(listPageSpy).toHaveBeenCalledTimes(1);
+    expect(listPageSpy.mock.calls[0]?.[1]).toMatchObject({ assigneeId: "u1", tagId: "t1", unresolved: true });
+  });
+
+  it("keeps an assignee or tag filter when the members or tags can't be read", async () => {
+    clearBootCache();
+    vi.spyOn(api, "listMembers").mockRejectedValue(new Error("offline"));
+    vi.spyOn(api, "listProjectTags").mockRejectedValue(new Error("offline"));
+    const listPageSpy = mockPagedIssues([]);
+    const { host } = await mountReports([], makeProject(), "/projects/p1?tab=open&assignee=u1&tag=t1", COLLAB_MODULES);
+    await settle();
+    for (const [, opts] of listPageSpy.mock.calls) expect(opts).toMatchObject({ assigneeId: "u1", tagId: "t1" });
+    expect(listPageSpy).toHaveBeenCalled();
+    expect([...host.querySelectorAll("button")].map((b) => b.textContent?.trim())).toContain("Clear filters");
   });
 
   it("shows an Invite teammates action on the empty-project view for team admins only", async () => {

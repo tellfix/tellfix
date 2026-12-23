@@ -107,7 +107,7 @@ function mountSettings({
   project?: Project;
   initialEntry?: string;
   modules?: ReadonlySet<BackendModule>;
-  setProject?: (next: Project) => void;
+  setProject?: ProjectOutletContext["setProject"];
 } = {}) {
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
@@ -711,7 +711,80 @@ describe("Settings page", () => {
     await flush();
 
     expect(updateSpy).toHaveBeenCalledWith("p1", { name: "Acme Marketing" });
-    expect(setProject).toHaveBeenCalledWith(renamed);
+    expect(setProject).toHaveBeenCalledWith({ id: "p1", name: "Acme Marketing" });
+  });
+
+  it("preserves inline Saved confirmation on ProjectName when project.name updates without remounting", async () => {
+    vi.useFakeTimers();
+    const renamed = makeProject({ name: "Acme Renamed" });
+    let resolveRename: ((value: Project) => void) | undefined;
+    vi.spyOn(api, "updateProject").mockImplementation(
+      () =>
+        new Promise<Project>((resolve) => {
+          resolveRename = resolve;
+        }),
+    );
+    vi.spyOn(api, "listProjectTags").mockResolvedValue([]);
+    vi.spyOn(api, "getInstallStatus").mockResolvedValue({ allowedOrigins: [], lastOk: null, lastBlocked: null });
+
+    const { useState } = await import("react");
+    function StatefulSettings() {
+      const [project, setProject] = useState(() => makeProject());
+      const context: ProjectOutletContext = {
+        project,
+        projects: [project],
+        setProject: (changed) => setProject((current) => ({ ...current, ...changed })),
+        removeProject: vi.fn(),
+        setTeamName: vi.fn(),
+      };
+      return (
+        <ModulesContext value={FULL_MODULES}>
+          <MemoryRouter initialEntries={["/projects/p1/settings"]}>
+            <Routes>
+              <Route path="/projects/:projectId" element={<Outlet context={context} />}>
+                <Route path="settings" element={<Settings />} />
+              </Route>
+            </Routes>
+          </MemoryRouter>
+        </ModulesContext>
+      );
+    }
+
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    act(() => root.render(<StatefulSettings />));
+
+    const input = host.querySelector<HTMLInputElement>('input[aria-label="Project name"]');
+    const form = input?.closest("form");
+    const submitBtn = form?.querySelector<HTMLButtonElement>('button[type="submit"]');
+    if (!input || !form || !submitBtn) throw new Error("ProjectName form missing");
+
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    act(() => {
+      setter?.call(input, "Acme Renamed");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    act(() => {
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    expect(submitBtn.getAttribute("aria-disabled")).toBe("true");
+    expect(submitBtn.textContent).toBe("Saving…");
+
+    await act(async () => {
+      resolveRename?.(renamed);
+    });
+
+    expect(submitBtn.textContent).toBe("Saved");
+    expect(submitBtn.getAttribute("aria-disabled")).toBe("true");
+    expect(input.value).toBe("Acme Renamed");
+
+    act(() => {
+      vi.advanceTimersByTime(2500);
+    });
+    expect(submitBtn.textContent).toBe("Save");
+    vi.useRealTimers();
   });
 
   it("fetches destinations once, renders active cards above Add destination picker, and opens picked providers with zero duplicate requests", async () => {

@@ -31,7 +31,8 @@ import { useModules } from "../lib/modules";
 import { FEATURE_BUTTON_SNIPPET, nativeSdkShipped } from "../lib/snippet";
 import { canAdmin } from "../lib/team";
 import { DestinationDataProvider } from "../lib/use-destination-data";
-import { LAST_PROJECT_KEY, useProject, withImported } from "../lib/useProject";
+import { LAST_PROJECT_KEY, savedFields, useProject, withImported, type ProjectChange } from "../lib/useProject";
+import { saveLabel, useSaveFeedback } from "../lib/use-save-feedback";
 import { usePageTitle } from "../lib/page-title";
 import { cn } from "../lib/utils";
 
@@ -44,11 +45,15 @@ function ProjectName({
 }: {
   project: Project;
   editable: boolean;
-  onRenamed: (updated: Project) => void;
+  onRenamed: (changed: ProjectChange) => void;
 }) {
   const [value, setValue] = useState(project.name);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [prevName, setPrevName] = useState(project.name);
+  if (prevName !== project.name) {
+    setPrevName(project.name);
+    setValue(project.name);
+  }
+  const feedback = useSaveFeedback();
 
   if (!editable) {
     return <div className="rounded-xl bg-elevated px-4 py-3 text-sm text-emphasis">{project.name}</div>;
@@ -57,17 +62,11 @@ function ProjectName({
   async function save(e: React.SubmitEvent) {
     e.preventDefault();
     const trimmed = value.trim();
-    if (!trimmed || trimmed === project.name) return;
-    setBusy(true);
-    setError(null);
-    try {
+    if (feedback.pending || !trimmed || trimmed === project.name) return;
+    await feedback.run(async () => {
       const updated = await api.updateProject(project.id, { name: trimmed });
-      onRenamed(updated);
-    } catch (err) {
-      if (!isAuthRedirect(err)) setError((err as Error).message);
-    } finally {
-      setBusy(false);
-    }
+      onRenamed(savedFields(updated, { name: trimmed }));
+    }, "Saved");
   }
 
   return (
@@ -75,16 +74,23 @@ function ProjectName({
       <form onSubmit={save} className="flex items-center gap-2">
         <Input
           value={value}
-          onChange={(e) => setValue(e.target.value)}
+          onChange={(e) => {
+            setValue(e.target.value);
+            feedback.clear();
+          }}
           maxLength={100}
-          disabled={busy}
+          readOnly={feedback.pending}
           aria-label="Project name"
         />
-        <Button type="submit" variant="secondary" disabled={busy || !value.trim() || value.trim() === project.name}>
-          {busy ? "Saving…" : "Save"}
+        <Button
+          type="submit"
+          variant="secondary"
+          aria-disabled={feedback.pending || !value.trim() || value.trim() === project.name}
+        >
+          {saveLabel(feedback)}
         </Button>
       </form>
-      {error && <StatusBanner className="mt-2 text-xs">{error}</StatusBanner>}
+      {feedback.error && <StatusBanner className="mt-2 text-xs">{feedback.error}</StatusBanner>}
     </div>
   );
 }
@@ -300,12 +306,7 @@ export function Settings() {
                 : "Shown in the sidebar and across reports. Team admins change settings."
             }
           >
-            <ProjectName
-              key={`${project.id}:${project.name}`}
-              project={project}
-              editable={admin}
-              onRenamed={(updated) => setProject(updated)}
-            />
+            <ProjectName key={project.id} project={project} editable={admin} onRenamed={setProject} />
           </SettingsSection>
 
           <SettingsSection label="Project key" hint="Identifies this project in the snippet.">
@@ -331,7 +332,7 @@ export function Settings() {
                   key={`domains:${project.id}`}
                   projectId={project.id}
                   origins={project.allowedOrigins}
-                  onChange={(allowedOrigins) => setProject({ ...project, allowedOrigins })}
+                  onChange={(allowedOrigins) => setProject({ id: project.id, allowedOrigins })}
                 />
               </div>
             </SettingsSection>
@@ -368,7 +369,7 @@ export function Settings() {
                     key={`apps:${project.id}`}
                     projectId={project.id}
                     apps={project.allowedApps}
-                    onChange={(allowedApps) => setProject({ ...project, allowedApps })}
+                    onChange={(allowedApps) => setProject({ id: project.id, allowedApps })}
                   />
                 </div>
               ) : (
@@ -552,7 +553,7 @@ export function Settings() {
                   key={`sentry:${project.id}`}
                   projectId={project.id}
                   sentryOrg={project.sentryOrg}
-                  onChange={(sentryOrg) => setProject({ ...project, sentryOrg })}
+                  onChange={(sentryOrg) => setProject({ id: project.id, sentryOrg })}
                 />
               </div>
             ) : (
@@ -577,7 +578,7 @@ export function Settings() {
                     key={`ai:${project.id}`}
                     projectId={project.id}
                     hasKey={project.aiKey}
-                    onChange={(aiKey) => setProject({ ...project, aiKey })}
+                    onChange={(aiKey) => setProject({ id: project.id, aiKey })}
                   />
                 </div>
               ) : (
