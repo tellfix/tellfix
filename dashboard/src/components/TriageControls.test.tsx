@@ -1,8 +1,9 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { PriorityIcon, StatusDot } from "./TriageControls";
+import { PriorityIcon, StatusDot, StatusMenu } from "./TriageControls";
+import { TooltipProvider } from "./ui/tooltip";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -43,5 +44,38 @@ describe("TriageControls screen-reader helpers", () => {
 
     const custom = render(createElement(PriorityIcon, { priority: "high", srLabel: "Priority: High" }));
     expect(custom.querySelector(".sr-only")?.textContent).toBe("Priority: High");
+  });
+
+  it("calls onPickDuplicate when Duplicate is chosen in StatusMenu and onChange for other close reasons", () => {
+    const onChange = vi.fn();
+    const onPickDuplicate = vi.fn();
+    const host = render(
+      createElement(TooltipProvider, null, createElement(StatusMenu, { status: "open", onChange, onPickDuplicate })),
+    );
+    const trigger = host.querySelector("button")!;
+
+    act(() => {
+      trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    const dupItem = [...document.querySelectorAll('[role^="menuitem"]')].find((el) =>
+      el.textContent?.includes("Duplicate"),
+    );
+    expect(dupItem).toBeDefined();
+    act(() => {
+      dupItem?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    expect(onPickDuplicate).toHaveBeenCalledTimes(1);
+    expect(onChange).not.toHaveBeenCalled();
+
+    act(() => {
+      trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    const spamItem = [...document.querySelectorAll('[role^="menuitem"]')].find((el) =>
+      el.textContent?.includes("Spam"),
+    );
+    act(() => {
+      spamItem?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    expect(onChange).toHaveBeenCalledWith({ status: "closed", closeReason: "spam" });
   });
 });

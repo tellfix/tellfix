@@ -2405,4 +2405,49 @@ describe("Reports", () => {
     );
     expect(memberInviteLink).toBeUndefined();
   });
+
+  it("opens MergeReportDialog on bulk Close as Duplicate and merges ticked reports into the chosen target", async () => {
+    const a = makeIssue(1, { id: "dup_a", status: "new", text: "Coupon breaks checkout" });
+    const b = makeIssue(2, { id: "dup_b", status: "new", text: "Coupon submit freezes" });
+    const canonical = makeIssue(3, { id: "canon_1", status: "open", text: "Checkout button disabled after coupon" });
+    const triageSpy = vi
+      .spyOn(api, "triageIssues")
+      .mockImplementation(async (ids, patch) =>
+        [a, b]
+          .filter((i) => ids.includes(i.id))
+          .map((i) => ({ ...i, status: "closed", closeReason: "duplicate", ...patch }) as Issue),
+      );
+
+    const { host } = await mountReports([a, b, canonical], makeProject(), "/projects/p1?tab=inbox");
+    act(() => host.querySelector<HTMLInputElement>('li[data-issue="dup_a"] input[type="checkbox"]')?.click());
+    act(() => host.querySelector<HTMLInputElement>('li[data-issue="dup_b"] input[type="checkbox"]')?.click());
+
+    await pick(host, "Set status", "Duplicate");
+    expect(triageSpy).not.toHaveBeenCalled();
+
+    const dialog = host.querySelector('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    // Selected source IDs are excluded from selectable targets
+    expect(dialog?.textContent).not.toContain("Coupon breaks checkout");
+    expect(dialog?.textContent).not.toContain("Coupon submit freezes");
+
+    const canonicalRow = [...(dialog?.querySelectorAll<HTMLButtonElement>("ul button") ?? [])].find((btn) =>
+      btn.textContent?.includes("Checkout button disabled after coupon"),
+    );
+    expect(canonicalRow).toBeDefined();
+    act(() => canonicalRow?.click());
+
+    const mergeBtn = [...(dialog?.querySelectorAll("button") ?? [])].find(
+      (btn) => btn.textContent === "Merge 2 reports",
+    );
+    expect(mergeBtn).toBeDefined();
+    await act(async () => {
+      mergeBtn?.click();
+      await Promise.resolve();
+    });
+    await settle();
+
+    expect(triageSpy).toHaveBeenCalledWith(["dup_a", "dup_b"], { duplicateOf: "canon_1" });
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+  });
 });

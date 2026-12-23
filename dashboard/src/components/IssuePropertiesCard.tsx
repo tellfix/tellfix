@@ -39,6 +39,7 @@ export function IssuePropertiesCard({
   collaborationOn,
   canManageTags,
   onTriage,
+  onPickDuplicate,
   onProjectTagCreated,
 }: {
   issue: Issue;
@@ -56,6 +57,7 @@ export function IssuePropertiesCard({
   /** Team owners and admins create project tags; members pick from them. */
   canManageTags: boolean;
   onTriage: (patch: IssueTriagePatch) => void;
+  onPickDuplicate?: () => void;
   onProjectTagCreated: (tag: ProjectTag) => void;
 }) {
   const [popoverOpen, setPopoverOpen] = useState(false);
@@ -134,6 +136,7 @@ export function IssuePropertiesCard({
               status={issue.status}
               closeReason={issue.closeReason ?? undefined}
               onChange={onTriage}
+              onPickDuplicate={onPickDuplicate}
               disabled={busy}
               shortcut="s"
             />
