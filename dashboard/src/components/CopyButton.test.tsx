@@ -18,7 +18,7 @@ afterEach(() => {
 });
 
 describe("CopyButton", () => {
-  it("derives its accessible name from visible text, keeps focus, and announces politely via LiveAnnouncer", async () => {
+  it("announces clipboard copy politely via LiveAnnouncer while keeping a stable aria-label and focus", async () => {
     const writeText = vi.fn(async () => {});
     Object.defineProperty(navigator, "clipboard", {
       configurable: true,
@@ -39,8 +39,8 @@ describe("CopyButton", () => {
     });
 
     const button = host.querySelector("button");
-    expect(button?.getAttribute("aria-label")).toBeNull();
-    expect(button?.textContent?.trim()).toBe("Copy link");
+    expect(button?.getAttribute("aria-label")).toBe("Copy link");
+    expect(button?.textContent).toContain("Copy link");
 
     await act(async () => {
       button?.focus();
@@ -50,31 +50,13 @@ describe("CopyButton", () => {
 
     expect(writeText).toHaveBeenCalledWith("https://tellfix.app/invite/abc");
     expect(onCopied).toHaveBeenCalledTimes(1);
-    expect(button?.getAttribute("aria-label")).toBeNull();
-    expect(button?.textContent?.trim()).toBe("Copied");
+    expect(button?.getAttribute("aria-label")).toBe("Copy link");
+    expect(button?.textContent).toContain("Copied");
     expect(document.activeElement).toBe(button);
 
     const polite = host.querySelector('[data-live-announcer="polite"]');
     expect(polite?.getAttribute("role")).toBe("status");
     expect(polite?.getAttribute("aria-live")).toBe("polite");
     expect(polite?.textContent?.trim()).toBe("Copied to clipboard");
-  });
-
-  it("falls back to Copy when label is blank so the button always has an accessible name", () => {
-    const host = document.body.appendChild(document.createElement("div"));
-    const root = createRoot(host);
-    roots.push(root);
-
-    act(() => {
-      root.render(
-        <LiveAnnouncerProvider>
-          <CopyButton text="https://tellfix.app/invite/abc" label="   " />
-        </LiveAnnouncerProvider>,
-      );
-    });
-
-    const button = host.querySelector("button");
-    expect(button?.getAttribute("aria-label")).toBeNull();
-    expect(button?.textContent?.trim()).toBe("Copy");
   });
 });

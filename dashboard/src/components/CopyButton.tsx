@@ -16,11 +16,11 @@ export function CopyButton({
 }) {
   const [copied, flashCopied] = useFlash(1500);
   const { announce } = useLiveAnnouncer();
-  const visibleLabel = label.trim() || "Copy";
 
   return (
     <button
       type="button"
+      aria-label={label}
       onClick={() => {
         void navigator.clipboard.writeText(text).then(() => {
           flashCopied();
@@ -28,14 +28,14 @@ export function CopyButton({
           onCopied?.();
         });
       }}
-      className="flex shrink-0 items-center gap-1 rounded-md border border-default px-2 py-1 text-xs text-muted hover:bg-interactive-hover hover:text-emphasis"
+      className="flex shrink-0 items-center gap-1 rounded-md border border-default px-2 py-1 text-xs text-muted focus-ring hover:bg-interactive-hover hover:text-emphasis"
     >
       {copied ? (
         <Check className="h-3 w-3 text-emphasis" aria-hidden="true" />
       ) : (
         <Copy className="h-3 w-3" aria-hidden="true" />
       )}
-      {copied ? "Copied" : visibleLabel}
+      {copied ? "Copied" : label}
     </button>
   );
 }
