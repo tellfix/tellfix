@@ -1041,6 +1041,25 @@ jobs:
     ).toThrow("unrecognised workflow job key");
   });
 
+  it("signs, verifies and attests the JetBrains plugin before publishing it", () => {
+    const jobs = parseWorkflowWiring(read(".github/workflows/jetbrains.yml"));
+    const { steps = [], text = "" } = jobs.find((job) => job.id === "publish") ?? {};
+    const order = [
+      "signPlugin verifyPluginSignature",
+      "sha256sum",
+      "actions/attest-build-provenance@",
+      "publishPlugin",
+    ];
+    const at = order.map((part) => steps.findIndex((step) => `${step.uses ?? ""} ${step.run ?? ""}`.includes(part)));
+    expect(at).not.toContain(-1);
+    expect(at).toEqual([...at].sort((a, b) => a - b));
+    // Only the step that publishes can.
+    expect(steps.flatMap((step, i) => (step.env.has("PUBLISH_TOKEN") ? [i] : []))).toEqual([at[3]]);
+    // And only this job can attest.
+    expect(text).toContain("attestations: write");
+    expect(jobs.filter((job) => job.text.includes(": write")).map((job) => job.id)).toEqual(["publish"]);
+  });
+
   it("caches pinned Bun archives before building standalone CLI binaries", () => {
     const targets = [
       { file: ".github/workflows/cli-install.yml", job: "build", buildRun: "build:binaries" },
