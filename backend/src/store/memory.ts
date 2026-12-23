@@ -106,6 +106,8 @@ export function createMemoryStore(): Store {
           aiKey: null,
           emailCapture: input.emailCapture ?? "off",
           nameCapture: input.nameCapture ?? false,
+          widgetLocale: "en",
+          widgetCopy: {},
           sendReceiptEmail: input.sendReceiptEmail ?? false,
           sendResolutionEmail: input.sendResolutionEmail ?? false,
           replyToEmail: input.replyToEmail ?? null,
@@ -156,6 +158,8 @@ export function createMemoryStore(): Store {
         if (patch.aiKey !== undefined) row.aiKey = patch.aiKey;
         if (patch.emailCapture !== undefined) row.emailCapture = patch.emailCapture;
         if (patch.widgetBrand !== undefined) row.widgetBrand = patch.widgetBrand;
+        if (patch.widgetLocale !== undefined) row.widgetLocale = patch.widgetLocale;
+        if (patch.widgetCopy !== undefined) row.widgetCopy = { ...patch.widgetCopy };
         if (patch.nameCapture !== undefined) row.nameCapture = patch.nameCapture;
         if (patch.sendReceiptEmail !== undefined) row.sendReceiptEmail = patch.sendReceiptEmail;
         if (patch.sendResolutionEmail !== undefined) row.sendResolutionEmail = patch.sendResolutionEmail;
@@ -804,6 +808,7 @@ function copyProject(row: ProjectRecord): ProjectRecord {
     allowedOrigins: [...row.allowedOrigins],
     allowedApps: [...row.allowedApps],
     teamAlertEmails: [...row.teamAlertEmails],
+    ...(row.widgetCopy !== undefined && { widgetCopy: { ...row.widgetCopy } }),
   };
 }
 

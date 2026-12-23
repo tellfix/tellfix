@@ -7,6 +7,7 @@ import { useMultibandVolume } from "../lib/use-multiband.ts";
 import { fmtDuration } from "../lib/time.ts";
 import { BarRow } from "./BarVisualizer.tsx";
 import { IconButton } from "./Buttons.tsx";
+import { useWidgetMessages } from "../lib/i18n/context.ts";
 import { FormHiddenContext } from "../lib/use-dismiss-layer.ts";
 
 /** Bars in the meter. More, thinner bars read as a waveform; a couple of dozen
@@ -77,7 +78,7 @@ async function readClip(clip: Blob): Promise<{ levels: number[]; secs: number } 
  *  sending - people won't submit audio they can't hear back. */
 export function VoiceNote({
   onChange,
-  prompt = "Say what went wrong",
+  prompt,
   onPhaseChange,
   autoFocus,
   onError,
@@ -85,6 +86,8 @@ export function VoiceNote({
   clip,
   onDeleteClip,
 }: VoiceNoteProps) {
+  const m = useWidgetMessages();
+  const resolvedPrompt = prompt ?? m.voicePrompt;
   const [phase, setPhase] = useState<Phase>("idle");
   /** The `clip` the user deleted (weakly: the draft lets go of it), and the
    *  bars and length read from one. */
@@ -397,7 +400,7 @@ export function VoiceNote({
           // off, and so does the wait for the permission prompt: static words
           // in place of a spinner.
           <span
-            title={err ? undefined : shown === "requesting" ? "Waiting for the microphone…" : prompt}
+            title={err ? undefined : shown === "requesting" ? "Waiting for the microphone…" : resolvedPrompt}
             className={`min-w-0 flex-1 text-left text-sm ${err ? "leading-snug" : "truncate"}`}
           >
             {err ? (
@@ -407,7 +410,7 @@ export function VoiceNote({
             ) : shown === "requesting" ? (
               <span className="text-muted">Waiting for the microphone…</span>
             ) : (
-              <span className="text-emphasis">{prompt}</span>
+              <span className="text-emphasis">{resolvedPrompt}</span>
             )}
           </span>
         ) : (

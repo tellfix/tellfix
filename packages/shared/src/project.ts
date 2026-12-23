@@ -1,4 +1,5 @@
 import type { ProjectTeam } from "./team.ts";
+import type { WidgetCopyOverrides, WidgetLocaleSetting } from "./widget-locale.ts";
 
 /** A project's public key, embedded in the widget snippet (`data-project`). */
 export type ProjectKey = `pk_${string}`;
@@ -39,6 +40,10 @@ export interface Project {
    *  the plain text names the customer's brand. */
   widgetBrand?: string | null;
   widgetBranding?: "powered-by" | "removable" | "white-label";
+  /** Project default widget language (`"auto"` or a built-in locale). Default `"en"`. */
+  widgetLocale?: WidgetLocaleSetting;
+  /** Optional plain-text overrides for key widget labels. */
+  widgetCopy?: WidgetCopyOverrides;
   /** Absent when the team has unrestricted history. */
   historyMonths?: number;
   /** Send an automated confirmation email to reporters who supply an email. */

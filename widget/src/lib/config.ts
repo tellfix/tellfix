@@ -50,6 +50,9 @@ export interface WidgetConfig {
   /** Optional embed-level override for optional guest name capture (`data-name="on" | "off"`).
    *  When omitted, follows the project's setting returned by `/ingest/access`. */
   nameCapture?: boolean;
+  /** Optional embed-level locale override (`data-locale="es"`, `"auto"`, etc.).
+   *  When omitted, follows the project's setting returned by `/ingest/access`. */
+  locale?: string;
 }
 
 export { POSITIONS } from "./position.ts";
@@ -109,6 +112,8 @@ export function readConfig(script: HTMLScriptElement | null): WidgetConfig | nul
     rawEmail === "off" || rawEmail === "optional" || rawEmail === "required" ? rawEmail : undefined;
   const rawName = script.dataset.name;
   const nameCapture: boolean | undefined = rawName === "on" ? true : rawName === "off" ? false : undefined;
+  const rawLocale = (script.dataset.locale ?? params?.get("locale") ?? undefined)?.trim();
+  const locale = rawLocale || undefined;
   return {
     projectKey,
     endpoint,
@@ -129,6 +134,7 @@ export function readConfig(script: HTMLScriptElement | null): WidgetConfig | nul
     shortcuts: script.dataset.shortcuts !== "off",
     emailCapture,
     nameCapture,
+    locale,
   };
 }
 

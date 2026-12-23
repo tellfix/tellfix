@@ -6,10 +6,11 @@ import {
   isArrowDirection,
   nearestCorner,
   posClass,
-  POSITION_LABELS,
   type Insets,
   type Position,
 } from "../lib/position.ts";
+import { useWidgetMessages } from "../lib/i18n/context.ts";
+import { formatMessage } from "../lib/i18n/types.ts";
 import { useStatus } from "../lib/use-status.ts";
 
 /** The floating button that opens the widget, shown with `trigger="floating"`. */
@@ -48,6 +49,7 @@ export function Launcher({
   const swallowClick = useRef(false);
   const [offset, setOffset] = useState<{ dx: number; dy: number } | null>(null);
   const [status, say] = useStatus();
+  const m = useWidgetMessages();
 
   const viewport = () => ({ width: window.innerWidth, height: window.innerHeight });
 
@@ -110,7 +112,7 @@ export function Launcher({
     e.preventDefault();
     const next = adjacentCorner(position, e.key);
     if (next === position) return;
-    say(`Feedback button moved to ${POSITION_LABELS[next]}`);
+    say(formatMessage(m.launcherMoved, { corner: m.corners[next] }));
     onMove(next);
   };
 
@@ -135,7 +137,7 @@ export function Launcher({
           // after a pointerup, the drag is already over; otherwise drop it
           if (drag.current?.pointerId === e.pointerId) endDrag();
         }}
-        aria-label="Send feedback"
+        aria-label={m.launcherLabel}
         aria-busy={busy ? "true" : undefined}
         aria-keyshortcuts={onMove ? "ArrowUp ArrowDown ArrowLeft ArrowRight" : undefined}
         data-tellfix-launcher=""

@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { CompactActionButton } from "./Buttons.tsx";
 import { Check, X } from "./icons.tsx";
 import { DiscardStrip } from "./DiscardStrip.tsx";
+import { useWidgetMessages } from "../lib/i18n/context.ts";
 import { panelClass, type Position } from "../lib/position.ts";
 
 /** After Send: sending, sent, or failed. Also what shows while a recording
@@ -28,15 +29,8 @@ export interface ResultProps {
   onRetry?: () => void;
 }
 
-export function Result({
-  kind,
-  id,
-  message,
-  thanks = "Thanks! Feedback sent.",
-  position,
-  onClose,
-  onRetry,
-}: ResultProps) {
+export function Result({ kind, id, message, thanks, position, onClose, onRetry }: ResultProps) {
+  const m = useWidgetMessages();
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const tryAgainRef = useRef<HTMLButtonElement>(null);
   const wasConfirmingRef = useRef(false);
@@ -63,7 +57,7 @@ export function Result({
       {/* Static words, not a spinner: the ellipsis says it is under way. */}
       {kind === "loading" && (
         <p role="status" aria-live="polite" className="text-sm text-default [overflow-wrap:anywhere]">
-          {message ?? "Sending…"}
+          {message ?? m.sending}
         </p>
       )}
 
@@ -71,10 +65,10 @@ export function Result({
         <div>
           <p role="status" aria-live="polite" className="flex items-start gap-2 text-sm text-emphasis">
             <Check className="mt-0.5 h-4 w-4 shrink-0" />
-            <span className="min-w-0 [overflow-wrap:anywhere]">{thanks}</span>
+            <span className="min-w-0 [overflow-wrap:anywhere]">{thanks ?? m.confirmationMessage}</span>
           </p>
           <CompactActionButton onClick={onClose} className="mt-3 text-muted hover:text-emphasis">
-            Close
+            {m.close}
           </CompactActionButton>
         </div>
       )}
@@ -86,11 +80,11 @@ export function Result({
               keeps its size beside it. */}
           <p role="alert" aria-live="assertive" className="flex items-start gap-2 text-sm text-error">
             <X className="mt-0.5 h-4 w-4 shrink-0" />
-            <span className="min-w-0 [overflow-wrap:anywhere]">{message ?? "Something went wrong"}</span>
+            <span className="min-w-0 [overflow-wrap:anywhere]">{message ?? m.somethingWentWrong}</span>
           </p>
           {confirming ? (
             <DiscardStrip
-              message="Discard this draft?"
+              message={m.discardDraft}
               onKeep={() => setConfirmDiscard(false)}
               onDiscard={() => {
                 setConfirmDiscard(false);
@@ -102,11 +96,11 @@ export function Result({
             <div className="mt-3 flex gap-3">
               {onRetry && (
                 <CompactActionButton ref={tryAgainRef} onClick={onRetry} className="text-emphasis hover:text-default">
-                  Try again
+                  {m.tryAgain}
                 </CompactActionButton>
               )}
               <CompactActionButton onClick={handleDismiss} className="text-muted hover:text-emphasis">
-                Dismiss
+                {m.dismiss}
               </CompactActionButton>
             </div>
           )}

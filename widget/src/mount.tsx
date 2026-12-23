@@ -48,6 +48,8 @@ export interface MountOptions extends TellfixOptions {
   emailCapture?: EmailCaptureMode;
   /** Override whether to show the optional guest name field. */
   nameCapture?: boolean;
+  /** Override the project's widget locale (`"auto"` or a built-in locale like `"fr"`). */
+  locale?: string;
 }
 
 /** The mounted widget, for a host with no React tree of its own. */
@@ -100,6 +102,7 @@ export function mount(
     caption,
     emailCapture,
     nameCapture,
+    locale,
     ...options
   }: MountOptions,
   handoff?: LoaderHandoff,
@@ -140,6 +143,7 @@ export function mount(
           caption={caption}
           emailCapture={emailCapture}
           nameCapture={nameCapture}
+          locale={locale}
         />
       </LoaderHandoffContext>
     </TellfixProvider>,

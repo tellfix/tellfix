@@ -352,6 +352,8 @@ export function toProject(row: ProjectRow, team: ProjectTeam): Project {
     ...(row.sentryOrg && { sentryOrg: row.sentryOrg }),
     emailCapture: row.emailCapture,
     nameCapture: row.nameCapture,
+    widgetLocale: row.widgetLocale ?? "en",
+    widgetCopy: row.widgetCopy ?? {},
     sendReceiptEmail: row.sendReceiptEmail,
     sendResolutionEmail: row.sendResolutionEmail,
     replyToEmail: row.replyToEmail,

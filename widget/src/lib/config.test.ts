@@ -86,6 +86,16 @@ describe("readConfig", () => {
     expect(readConfig(script({ ...base, "data-theme": "sepia" }))?.theme).toBe("dark");
   });
 
+  it("reads data-locale and ?locale= query param", () => {
+    const base = { "data-project": "pk_a", "data-endpoint": "e" };
+    expect(readConfig(script(base))?.locale).toBeUndefined();
+    expect(readConfig(script({ ...base, "data-locale": "es-MX" }))?.locale).toBe("es-MX");
+    expect(readConfig(script({ ...base, "data-locale": "   " }))?.locale).toBeUndefined();
+    expect(
+      readConfig(script({ src: "https://app.tellfix.app/widget.js?project=pk_a&endpoint=e&locale=fr" }))?.locale,
+    ).toBe("fr");
+  });
+
   it('maps data-mode="mount" to the manual trigger, with mount and position', () => {
     const cfg = readConfig(
       script({
