@@ -79,7 +79,17 @@ function FeatureRow({ feature, projectId, back }: { feature: Feature; projectId:
 
 /** Whether a feature is on the project's public portal, and the way to change
  *  it: for admins, whom alone the API lets. */
-function PublishToggle({ feature, busy, onToggle }: { feature: Feature; busy: boolean; onToggle: () => void }) {
+function PublishToggle({
+  feature,
+  portalEnabled,
+  busy,
+  onToggle,
+}: {
+  feature: Feature;
+  portalEnabled: boolean;
+  busy: boolean;
+  onToggle: () => void;
+}) {
   return (
     <Button
       type="button"
@@ -91,7 +101,7 @@ function PublishToggle({ feature, busy, onToggle }: { feature: Feature; busy: bo
       onClick={onToggle}
     >
       {feature.isPublic ? <Globe /> : <Lock />}
-      {feature.isPublic ? "Public" : "Private"}
+      {feature.isPublic ? (portalEnabled ? "Public" : "Public (portal off)") : "Private"}
     </Button>
   );
 }
@@ -344,7 +354,7 @@ function FeaturesBoard({ project }: { project: Project }) {
 
   const active = FEATURE_FILTERS.find((f) => f.key === filter) ?? FEATURE_FILTERS[0];
   const shown = data?.features.filter(active.match) ?? [];
-  const publishes = project.portalEnabled && canAdmin(project.team.role);
+  const admin = canAdmin(project.team.role);
 
   return (
     <div className="min-h-0 flex-1 lg:overflow-y-auto">
@@ -360,6 +370,11 @@ function FeaturesBoard({ project }: { project: Project }) {
                 <a href={`/p/${encodeURIComponent(project.portalSlug)}/features`} target="_blank" rel="noreferrer">
                   Public portal <ExternalLink />
                 </a>
+              </Button>
+            )}
+            {!project.portalEnabled && admin && (
+              <Button asChild size="sm" variant="ghost">
+                <Link to={`/projects/${projectId}/settings`}>Portal settings</Link>
               </Button>
             )}
             <Button size="sm" variant="ghost" aria-disabled={exporting} onClick={() => void exportRequests()}>
@@ -496,14 +511,25 @@ function FeaturesBoard({ project }: { project: Project }) {
             {shown.length > 0 ? (
               <ul className="overflow-hidden rounded-xl bg-elevated">
                 {shown.map((feature) => (
-                  <li key={feature.id} className={publishes ? "flex items-center gap-2 pr-3" : undefined}>
+                  <li
+                    key={feature.id}
+                    className={admin || feature.isPublic ? "flex items-center gap-2 pr-3" : undefined}
+                  >
                     <FeatureRow feature={feature} projectId={projectId} back={currentUrl} />
-                    {publishes && (
+                    {admin ? (
                       <PublishToggle
                         feature={feature}
+                        portalEnabled={project.portalEnabled}
                         busy={busy}
                         onToggle={() => void setPublic(feature, !feature.isPublic)}
                       />
+                    ) : (
+                      feature.isPublic && (
+                        <span className="inline-flex shrink-0 items-center gap-1.5 px-2 text-xs text-muted">
+                          <Globe className="h-3.5 w-3.5" aria-hidden />
+                          {project.portalEnabled ? "Public" : "Public (portal off)"}
+                        </span>
+                      )
                     )}
                   </li>
                 ))}

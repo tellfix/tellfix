@@ -7,12 +7,14 @@ import type { Feature, FeatureDetail, Project } from "@tellfix/shared";
 const getFeatureMock = vi.fn();
 const listFeaturesMock = vi.fn();
 const mergeFeatureMock = vi.fn();
+const updateFeatureMock = vi.fn();
 
 vi.mock("../lib/api", () => ({
   api: {
     getFeature: (...args: unknown[]) => getFeatureMock(...args),
     listFeatures: (...args: unknown[]) => listFeaturesMock(...args),
     mergeFeature: (...args: unknown[]) => mergeFeatureMock(...args),
+    updateFeature: (...args: unknown[]) => updateFeatureMock(...args),
   },
   isAuthRedirect: () => false,
 }));
@@ -92,9 +94,15 @@ function findButton(host: HTMLElement, label: string): HTMLButtonElement | undef
   return [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === label);
 }
 
-async function mountFeature() {
-  getFeatureMock.mockResolvedValue(SOURCE_FEATURE);
-  listFeaturesMock.mockResolvedValue([SOURCE_FEATURE, TARGET_FEATURE]);
+async function mountFeature({
+  project = PROJECT,
+  feature = SOURCE_FEATURE,
+}: {
+  project?: Project;
+  feature?: FeatureDetail;
+} = {}) {
+  getFeatureMock.mockResolvedValue(feature);
+  listFeaturesMock.mockResolvedValue([feature, TARGET_FEATURE]);
 
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
@@ -102,8 +110,8 @@ async function mountFeature() {
   let pathname = "";
 
   const context: ProjectOutletContext = {
-    project: PROJECT,
-    projects: [PROJECT],
+    project,
+    projects: [project],
     setProject: vi.fn(),
     removeProject: vi.fn(),
     setTeamName: vi.fn(),
@@ -148,6 +156,7 @@ afterEach(() => {
   getFeatureMock.mockReset();
   listFeaturesMock.mockReset();
   mergeFeatureMock.mockReset();
+  updateFeatureMock.mockReset();
 });
 
 describe("Feature merge confirmation", () => {
@@ -224,5 +233,43 @@ describe("Feature merge confirmation", () => {
 
     expect(mergeFeatureMock).toHaveBeenLastCalledWith("feat_source", "feat_target");
     expect(pathname()).toBe("/projects/proj_1/features/feat_target");
+  });
+});
+
+describe("Feature portal visibility and staging", () => {
+  it("lets admins stage a feature as Public (portal off) while the portal is disabled", async () => {
+    const staged: FeatureDetail = { ...SOURCE_FEATURE, isPublic: true };
+    updateFeatureMock.mockResolvedValueOnce(staged);
+
+    const { host } = await mountFeature({
+      project: { ...PROJECT, portalEnabled: false },
+      feature: { ...SOURCE_FEATURE, isPublic: false },
+    });
+
+    const toggle = findButton(host, "Private");
+    expect(toggle).toBeDefined();
+
+    getFeatureMock.mockResolvedValueOnce(staged);
+    listFeaturesMock.mockResolvedValueOnce([staged, TARGET_FEATURE]);
+    await act(async () => toggle?.click());
+    await flush();
+
+    expect(updateFeatureMock).toHaveBeenCalledWith("feat_source", { isPublic: true });
+    expect(findButton(host, "Public (portal off)")).toBeDefined();
+    expect(host.textContent).toContain("public portal is currently off");
+    expect(host.querySelector('a[href="/projects/proj_1/settings"]')).not.toBeNull();
+  });
+
+  it("shows non-admin members a read-only Public indicator and muted live-portal note", async () => {
+    const { host } = await mountFeature({
+      project: { ...PROJECT, portalEnabled: true, portalSlug: "acme", team: { ...PROJECT.team, role: "member" } },
+      feature: { ...SOURCE_FEATURE, isPublic: true },
+    });
+
+    const toggles = [...host.querySelectorAll("button")].filter((b) => /^(Public|Private)/.test(b.textContent ?? ""));
+    expect(toggles).toHaveLength(0);
+    expect(host.textContent).toContain("Public");
+    expect(host.textContent).toContain("Visible on the public portal.");
+    expect(host.textContent).toContain("Shipped emails voters");
   });
 });

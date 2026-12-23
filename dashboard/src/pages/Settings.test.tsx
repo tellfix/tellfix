@@ -1,4 +1,4 @@
-import { act } from "react";
+import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter, Outlet, Route, Routes, useLocation, useNavigate, type NavigateFunction } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -115,6 +115,7 @@ function mountSettings({
   let latestSearch = "";
   let navigate: NavigateFunction | null = null;
   if (!vi.isMockFunction(api.listProjectTags)) vi.spyOn(api, "listProjectTags").mockResolvedValue([]);
+  if (!vi.isMockFunction(api.listFeatures)) vi.spyOn(api, "listFeatures").mockResolvedValue([]);
   if (!vi.isMockFunction(api.getInstallStatus)) {
     vi.spyOn(api, "getInstallStatus").mockResolvedValue({ allowedOrigins: [], lastOk: null, lastBlocked: null });
   }
@@ -1338,5 +1339,59 @@ describe("Settings lazy loading and chunk error recovery", () => {
     expect(host.textContent).toContain("Connect Slack");
     if (movedOn) expect(document.activeElement).toBe(elsewhere ?? null);
     else expect(document.activeElement?.textContent).toContain("Connect Slack");
+  });
+
+  it("keeps PortalSettingsEditor mounted and preserves focus when saving a portal slug", async () => {
+    const initial = makeProject({ portalEnabled: false, portalSlug: "acme-app" });
+    vi.spyOn(api, "updateProject").mockResolvedValue({ ...initial, portalSlug: "acme-roadmap" });
+    vi.spyOn(api, "listProjectTags").mockResolvedValue([]);
+    vi.spyOn(api, "listFeatures").mockResolvedValue([]);
+    vi.spyOn(api, "getInstallStatus").mockResolvedValue({ allowedOrigins: [], lastOk: null, lastBlocked: null });
+
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+
+    function Harness() {
+      const [project, setProject] = useState(initial);
+      const context: ProjectOutletContext = {
+        project,
+        projects: [project],
+        setProject: (changed) => setProject((prev) => ({ ...prev, ...changed })),
+        removeProject: vi.fn(),
+        setTeamName: vi.fn(),
+      };
+      return (
+        <ModulesContext value={FULL_MODULES}>
+          <MemoryRouter initialEntries={["/projects/p1/settings"]}>
+            <Routes>
+              <Route path="/projects/:projectId" element={<Outlet context={context} />}>
+                <Route path="settings" element={<Settings />} />
+              </Route>
+            </Routes>
+          </MemoryRouter>
+        </ModulesContext>
+      );
+    }
+
+    act(() => root.render(<Harness />));
+    await flush();
+
+    const slugInput = host.querySelector<HTMLInputElement>("#portal-slug-p1");
+    expect(slugInput).not.toBeNull();
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(slugInput, "acme-roadmap");
+      slugInput?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const saveSlugBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Save slug");
+    expect(saveSlugBtn).toBeDefined();
+    saveSlugBtn?.focus();
+
+    await act(async () => saveSlugBtn?.click());
+    await flush();
+
+    expect(host.querySelector("#portal-slug-p1")).toBe(slugInput);
+    expect(document.activeElement).toBe(saveSlugBtn);
+    expect(saveSlugBtn?.textContent?.trim()).toBe("Saved");
   });
 });

@@ -219,9 +219,9 @@ function FeatureView({ featureId, project }: { featureId: string; project: Proje
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3">
-            {/* for admins, whom alone the API lets; still there for a published
-                feature, to take it back while the portal is off */}
-            {canAdmin(project.team.role) && (project.portalEnabled || feature.isPublic) && (
+            {/* Admins can publish or stage features before enabling the portal;
+                non-admin members see a read-only indicator on public features. */}
+            {canAdmin(project.team.role) ? (
               <Button
                 type="button"
                 size="sm"
@@ -231,8 +231,15 @@ function FeatureView({ featureId, project }: { featureId: string; project: Proje
                 onClick={() => void act(() => api.updateFeature(feature.id, { isPublic: !feature.isPublic }))}
               >
                 {feature.isPublic ? <Globe /> : <Lock />}
-                {feature.isPublic ? "Public on portal" : "Private"}
+                {feature.isPublic ? (project.portalEnabled ? "Public on portal" : "Public (portal off)") : "Private"}
               </Button>
+            ) : (
+              feature.isPublic && (
+                <span className="inline-flex items-center gap-1.5 text-xs text-muted">
+                  <Globe className="h-3.5 w-3.5" aria-hidden />
+                  {project.portalEnabled ? "Public" : "Public (portal off)"}
+                </span>
+              )
             )}
             <label className="flex items-center gap-2 text-xs text-muted">
               Status
@@ -251,13 +258,27 @@ function FeatureView({ featureId, project }: { featureId: string; project: Proje
             </label>
           </div>
         </div>
+        {feature.isPublic && project.portalEnabled && (
+          <p className="mt-3 text-xs text-muted">
+            Visible on the public portal. Edits to the title, description, or status appear publicly, and marking it
+            Shipped emails voters.
+          </p>
+        )}
         {feature.isPublic && !project.portalEnabled && (
           <p className="mt-3 text-xs text-muted">
-            Marked public, but the project's public portal is currently off. Enable it in{" "}
-            <Link to={`/projects/${projectId}/settings`} className="text-emphasis underline underline-offset-4">
-              Settings
-            </Link>
-            .
+            Marked public, but the project's public portal is currently off.
+            {canAdmin(project.team.role) ? (
+              <>
+                {" "}
+                Enable it in{" "}
+                <Link to={`/projects/${projectId}/settings`} className="text-emphasis underline underline-offset-4">
+                  Settings
+                </Link>
+                .
+              </>
+            ) : (
+              " A team admin can enable it in Settings."
+            )}
           </p>
         )}
 
