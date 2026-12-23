@@ -29,10 +29,12 @@ export interface PopupActions {
   chooseDestination?(target: OpenTarget): void;
   toggleAutoCapture?(enabled: boolean): void;
   openDashboard?(): void;
+  dismissCommandError?(): void;
 }
 
 export interface PopupViewState {
   error?: string | null;
+  commandError?: string | null;
   pending?: PendingAction | null;
   notice?: string | null;
   destination?: OpenTarget;
@@ -109,6 +111,10 @@ interface PopupInstance {
   root: HTMLElement;
   heading: HTMLHeadingElement;
   email: HTMLSpanElement;
+  content: HTMLDivElement;
+  commandErrorBanner: HTMLDivElement;
+  commandErrorMessage: HTMLParagraphElement;
+  commandErrorDismiss: HTMLButtonElement;
   view: HTMLDivElement;
   alert: HTMLParagraphElement;
   footer: HTMLElement;
@@ -263,6 +269,7 @@ function getInstance(root: HTMLElement): PopupInstance {
 
   let heading: HTMLHeadingElement;
   let email: HTMLSpanElement;
+  let content: HTMLDivElement;
   let view: HTMLDivElement;
   let alert: HTMLParagraphElement;
   let footer: HTMLElement;
@@ -282,6 +289,7 @@ function getInstance(root: HTMLElement): PopupInstance {
   ) {
     heading = existingHeading;
     email = existingEmail;
+    content = existingContent;
     view = existingView;
     alert = existingAlert;
     footer = existingFooter;
@@ -295,7 +303,7 @@ function getInstance(root: HTMLElement): PopupInstance {
 
     view = el(doc, "div", { className: "view" });
     alert = el(doc, "p", { className: "error" });
-    const content = el(doc, "div", { className: "content" }, view, alert);
+    content = el(doc, "div", { className: "content" }, view, alert);
 
     footerActions = el(doc, "div", { className: "footer-actions" });
     statusNote = el(doc, "span", { className: "status-note" });
@@ -309,10 +317,27 @@ function getInstance(root: HTMLElement): PopupInstance {
   statusNote.setAttribute("role", "status");
   statusNote.setAttribute("aria-live", "polite");
 
+  const commandErrorTitle = el(doc, "span", { className: "command-error-title" }, "Shortcut failed");
+  const commandErrorDismiss = el(doc, "button", { className: "command-error-dismiss", type: "button" }, "Dismiss");
+  const commandErrorHeader = el(
+    doc,
+    "div",
+    { className: "command-error-header" },
+    commandErrorTitle,
+    commandErrorDismiss,
+  );
+  const commandErrorMessage = el(doc, "p", { className: "command-error-message" });
+  const commandErrorBanner = el(doc, "div", { className: "command-error" }, commandErrorHeader, commandErrorMessage);
+  commandErrorBanner.setAttribute("role", "alert");
+
   const inst: PopupInstance = {
     root,
     heading,
     email,
+    content,
+    commandErrorBanner,
+    commandErrorMessage,
+    commandErrorDismiss,
     view,
     alert,
     footer,
@@ -325,6 +350,7 @@ function getInstance(root: HTMLElement): PopupInstance {
     alertTicket: 0,
     lastErrorSeq: undefined,
   };
+  commandErrorDismiss.addEventListener("click", () => inst.actions.dismissCommandError?.());
   instances.set(root, inst);
   return inst;
 }
@@ -546,6 +572,7 @@ export function showPopupError(root: HTMLElement, message: string, retry?: () =>
   inst.email.hidden = true;
   setText(inst.email, "");
   inst.email.title = "";
+  inst.commandErrorBanner.remove();
   inst.view.replaceChildren();
   inst.footerActions.replaceChildren();
   setText(inst.statusNote, "");
@@ -566,6 +593,7 @@ export function drawPopup(
 ): void {
   const view: PopupViewState = typeof state === "string" || state === null ? { error: state } : state;
   const error = view.error ?? null;
+  const commandError = view.commandError !== undefined ? view.commandError : (status?.commandError ?? null);
   const pending = view.pending ?? null;
   const busy = pending !== null;
   const mode = viewModeFor(status);
@@ -744,6 +772,28 @@ export function drawPopup(
     refs.refreshBtn.disabled = busy;
     setText(refs.signOutBtn, pending === "sign-out" ? "Signing out..." : "Sign out");
     refs.signOutBtn.disabled = busy;
+  }
+
+  // Dismissible banner for the last failed shortcut on this tab, deduplicated
+  // against errors already surfaced elsewhere in the popup.
+  const pageReason = status && !status.page.ok ? status.page.reason : null;
+  const visibleCommandError =
+    status &&
+    commandError &&
+    commandError !== status.loginError &&
+    commandError !== status.projectsError &&
+    commandError !== pageReason &&
+    commandError !== error
+      ? commandError
+      : null;
+  if (visibleCommandError) {
+    setText(inst.commandErrorMessage, visibleCommandError);
+    inst.commandErrorDismiss.disabled = busy;
+    if (inst.commandErrorBanner.parentNode !== inst.content) {
+      inst.content.insertBefore(inst.commandErrorBanner, inst.view);
+    }
+  } else if (inst.commandErrorBanner.parentNode) {
+    inst.commandErrorBanner.remove();
   }
 
   // Persistent alert region for loginError, projectsError, and action errors
