@@ -101,6 +101,7 @@ const githubConfig = z.object({
   labels: z.array(z.string().min(1).max(50)).max(10).default([]),
   featureLabels: z.array(z.string().min(1).max(50)).max(10).optional(),
   syncStatus: z.boolean().optional(),
+  syncComments: z.boolean().optional(),
 });
 
 const adoSegment = (max: number) =>
@@ -170,6 +171,7 @@ const jiraConfig = z.object({
   bug: jiraIssue,
   feature: jiraIssue,
   syncStatus: z.boolean().optional(),
+  syncComments: z.boolean().optional(),
 });
 
 /** Linear's ids are UUIDs; checked against the workspace before saving. */
@@ -184,6 +186,7 @@ const linearConfig = z.object({
   bug: linearIssue,
   feature: linearIssue,
   syncStatus: z.boolean().optional(),
+  syncComments: z.boolean().optional(),
 });
 
 const shortcutId = z.number().int().positive();
@@ -1052,6 +1055,19 @@ export const destinationsRoute = new Hono<AppEnv>()
               previous.connectionId === conn.id &&
               previous.config.project.id === config.project.id;
             return removeGitlabHook(s, integrations, previous, sameHook ? config.hook?.id : undefined);
+          },
+          unsaved: async (config, s) => {
+            const made = config.hook?.id;
+            if (
+              !made ||
+              (previous?.provider === "gitlab" &&
+                previous.connectionId === conn.id &&
+                previous.config.project.id === config.project.id &&
+                previous.config.hook?.id === made)
+            ) {
+              return;
+            }
+            await removeGitlabHook(s, integrations, { provider: "gitlab", connectionId: conn.id, config });
           },
         },
       );

@@ -44,6 +44,9 @@ export type StatusSyncProvider = Extract<
   | "teamwork"
 >;
 
+/** The trackers with two-way comment sync. */
+export type CommentSyncProvider = Extract<IntegrationProvider, "github" | "linear" | "jira">;
+
 /** How Tellfix signs in to the tool: as our GitHub App, with an access
  *  token the Customer pasted (Azure DevOps, Shortcut, a GitLab server of
  *  their own), with a token the tool handed over when the Customer approved
@@ -84,6 +87,8 @@ export interface GithubDestinationConfig {
   /** Whether closing or reopening the issue on one side does the same on the
    *  other. Absent (saved before two-way sync) means on. */
   syncStatus?: boolean;
+  /** Whether comments sync both ways between Tellfix and GitHub. Absent means off. */
+  syncComments?: boolean;
 }
 
 /** Where a work item's sprint comes from. `current` is looked up at send time,
@@ -202,6 +207,8 @@ export interface LinearDestinationConfig {
   /** Whether an issue reaching a completed or canceled state on one side
    *  does the same on the other. Absent means on. */
   syncStatus?: boolean;
+  /** Whether comments sync both ways between Tellfix and Linear. Absent means off. */
+  syncComments?: boolean;
 }
 
 /** What a webhook can be sent: a new report, a report's status changing,
@@ -320,6 +327,8 @@ export interface JiraDestinationConfig {
   /** Whether done in Jira resolves the report, and resolving, closing or
    *  reopening it in Tellfix moves the Jira issue. Absent means on. */
   syncStatus?: boolean;
+  /** Whether comments sync both ways between Tellfix and Jira. Absent means off. */
+  syncComments?: boolean;
 }
 
 /** The webhook ClickUp tells Tellfix about the list's tasks through. The
@@ -713,6 +722,7 @@ export interface DestinationInputs {
     bug: { labelIds: string[]; stateId?: string };
     feature: { labelIds: string[]; stateId?: string };
     syncStatus?: boolean;
+    syncComments?: boolean;
   };
   webhook: WebhookDestinationConfig;
   teams: ChatWebhookDestinationConfig;

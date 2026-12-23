@@ -7,7 +7,7 @@
 // to `createTellfix()`; the widget's script-tag bundle does exactly that
 // (widget/src/lib/load-capture.ts).
 
-import type { domToCanvas } from "modern-screenshot";
+import type { createContext, domToCanvas } from "modern-screenshot";
 import type { record } from "rrweb";
 
 /** How the engine gets rrweb and modern-screenshot. Each is called on every
@@ -16,8 +16,11 @@ import type { record } from "rrweb";
 export interface CaptureLoader {
   /** rrweb's `record`, for session recordings. */
   recorder(): Promise<{ record: typeof record }>;
-  /** modern-screenshot's `domToCanvas`, for screenshots. */
-  rasteriser(): Promise<{ domToCanvas: typeof domToCanvas }>;
+  /** modern-screenshot's `domToCanvas`, for screenshots, and its
+   *  `createContext`. Without the second, a screenshot waits for every image
+   *  on the page, so one lazy image out of view holds it for the whole
+   *  `assetTimeoutMs`. */
+  rasteriser(): Promise<{ domToCanvas: typeof domToCanvas; createContext?: typeof createContext }>;
 }
 
 /** Dynamic `import()`s, which a bundler splits into chunks of their own. */

@@ -210,6 +210,7 @@ export const githubConfig = v.object({
   labels: v.array(v.string()),
   featureLabels: v.optional(v.array(v.string())),
   syncStatus: v.optional(v.boolean()),
+  syncComments: v.optional(v.boolean()),
 });
 const named = v.object({ id: v.string(), name: v.string() });
 const azureDevopsStateCategory = v.union(
@@ -275,6 +276,7 @@ export const jiraConfig = v.object({
   bug: jiraIssue,
   feature: jiraIssue,
   syncStatus: v.optional(v.boolean()),
+  syncComments: v.optional(v.boolean()),
 });
 export const slackConfig = v.object({
   channel: named,
@@ -289,6 +291,7 @@ export const linearConfig = v.object({
   bug: linearIssue,
   feature: linearIssue,
   syncStatus: v.optional(v.boolean()),
+  syncComments: v.optional(v.boolean()),
 });
 export const gitlabConfig = v.object({
   project: v.object({ id: v.number(), pathWithNamespace: v.string() }),

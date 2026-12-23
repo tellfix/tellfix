@@ -55,6 +55,7 @@ export {
 } from "./ticket.ts";
 
 export {
+  createGithubIssueComment,
   getGithubIssueState,
   githubIssues,
   parseGithubIssueUrl,
@@ -133,6 +134,7 @@ export { verifySlackSignature } from "./slack/webhook.ts";
 export { SlackApiError } from "./slack/client.ts";
 
 export {
+  createLinearIssueComment,
   firstStateOf,
   getLinearIssue,
   linearIssues,
@@ -196,6 +198,8 @@ export {
 export { GitlabApiError, GITLAB_URL } from "./gitlab/client.ts";
 
 export {
+  createJiraIssueComment,
+  extractJiraCommentText,
   jiraIssues,
   getJiraIssueState,
   transitionJiraIssue,
