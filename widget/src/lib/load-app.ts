@@ -10,7 +10,7 @@ export interface AppBundle {
 }
 
 /** Sibling script filename for the full widget UI bundle. */
-export const APP_FILE = "widget-app.js";
+const APP_FILE = "widget-app.js";
 
 /** Where `widget-app.js` publishes `{ mount }`. */
 export const APP_GLOBAL = "__tellfixApp";
