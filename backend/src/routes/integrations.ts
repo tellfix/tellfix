@@ -80,7 +80,6 @@ import {
 } from "../integrations/wrike.ts";
 import {
   isTeamworkId,
-  markRejected as markTeamworkRejected,
   resyncConnectionWebhooks as resyncTeamworkWebhooks,
   sealTeamworkGrant,
   teamworkAppFor,
@@ -127,7 +126,13 @@ import {
   trelloCatalogFor,
   trelloPkce,
 } from "../integrations/trello.ts";
-import { openToken, reportUnreadableToken, sealToken, unreadableToken } from "../integrations/tokens.ts";
+import {
+  markConnectionRejected,
+  openToken,
+  reportUnreadableToken,
+  sealToken,
+  unreadableToken,
+} from "../integrations/tokens.ts";
 import { intercomAppFor, intercomCatalogFor } from "../integrations/intercom.ts";
 import { canInstall } from "../integrations/review.ts";
 import {
@@ -568,7 +573,7 @@ const teamworkCatalog = catalogConfig({
   rejected: TEAMWORK_REJECTED,
   apiError: TeamworkApiError,
   precheck: paramIdCheck(["projectId"], isTeamworkId),
-  onRejected: (integrations, conn) => markTeamworkRejected(integrations, conn),
+  onRejected: (integrations, conn) => markConnectionRejected(integrations, conn),
   notFoundStatuses: [404],
   open: async (settings, _integrations, conn) => ({
     client: teamworkCatalogFor(await teamworkGrant(settings, conn)),

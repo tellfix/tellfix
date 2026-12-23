@@ -41,6 +41,7 @@ const PRIVATE = [
     "angular",
     "server",
     "integrations",
+    "import",
     "pricing",
     "replay",
     "vscode",
@@ -110,6 +111,10 @@ describe("what each library may depend on", () => {
 
   it("pricing is data and takes nothing but shared's types", () => {
     expect(deps("packages/pricing")).toEqual(["@tellfix/shared"]);
+  });
+
+  it("import is pure parser logic and takes nothing but shared's types", () => {
+    expect(deps("packages/import")).toEqual(["@tellfix/shared"]);
   });
 
   it("the backend's Node build bundles every workspace package it imports", () => {
@@ -225,7 +230,7 @@ describe("what each library may depend on", () => {
     ]);
   });
 
-  it("cli imports shared only as types, which tsc erases, so the published CLI never needs it", () => {
+  it("cli imports only bundled @tellfix/import at runtime and shared as types, so the published CLI never needs them", () => {
     const files = execFileSync("git", ["ls-files", "packages/cli/src/*.ts"], {
       cwd: fileURLToPath(ROOT),
       encoding: "utf8",
@@ -234,9 +239,12 @@ describe("what each library may depend on", () => {
       .filter((file) => file !== "" && !file.endsWith(".test.ts") && !file.includes("/test/"));
     expect(files.length).toBeGreaterThan(10);
     const valueImports = files.flatMap((file) =>
-      [...read(file).matchAll(/^(import|export)(?! type)[^;]*from "@tellfix\/[^"]+"/gm)].map((m) => `${file}: ${m[0]}`),
+      [...read(file).matchAll(/^(import|export)(?! type)[^;]*from "(@tellfix\/[^"]+)"/gm)]
+        .filter((m) => m[2] !== "@tellfix/import")
+        .map((m) => `${file}: ${m[0]}`),
     );
     expect(valueImports).toEqual([]);
+    expect(manifest("packages/cli").scripts?.build).toContain("bun build src/bin.ts --outfile dist/bin.js");
   });
 
   it("the VS Code extension bundles everything, and takes only Node-free modules from the CLI", () => {
@@ -522,6 +530,12 @@ describe("steps that can't be taken back", () => {
         ...(/^ {2}pull_request:\n {4}types: \[opened, synchronize, reopened, labeled\]$/m.test(source)
           ? []
           : [`${file}: pull_request types`]),
+        // Pushing and labelling at once starts two runs. In one group, the
+        // push's could cancel the label's and skip everything itself.
+        ...(/^concurrency:/m.test(source) &&
+        !source.split("\n").some((line) => line.startsWith("  group: ") && line.includes(labelled))
+          ? [`${file}: concurrency group`]
+          : []),
         ...jobs.filter((job) => !waits(job)).map((job) => `${file}: jobs.${job.id}`),
       ];
     });

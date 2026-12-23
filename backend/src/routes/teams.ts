@@ -4,6 +4,7 @@ import type {
   CreatedInvite,
   CreatedTeamInviteLink,
   InviteRole,
+  Team,
 } from "@tellfix/shared";
 import type { Context } from "hono";
 import { Hono } from "hono";
@@ -11,7 +12,7 @@ import { z } from "zod";
 
 import { hashToken } from "../auth/tokens.ts";
 import { teamInviteEmail } from "../email/templates/team-invite.ts";
-import { teamAccess, teamsOf } from "../lib/access.ts";
+import { cachedTeamsWithAccess, teamAccess, teamsOf } from "../lib/access.ts";
 import { checkRateLimit } from "../lib/rate-limit.ts";
 import { toTeam, toTeamInvite, toTeamInviteLink, toTeamMember } from "../lib/serialize.ts";
 import {
@@ -156,7 +157,11 @@ export const teamsRoute = new Hono<AppEnv>()
     const uid = c.get("authUser").token?.sub;
     if (!uid) return c.json({ error: "Unauthorized" }, 401);
     const teams = await teamsOf(c, uid);
-    return c.json(teams.map((t) => toTeam(t, t.role)));
+    const open = await cachedTeamsWithAccess(
+      c,
+      teams.map((t) => t.id),
+    );
+    return c.json(teams.map((t): Team => ({ ...toTeam(t, t.role), planEnded: !open.has(t.id) })));
   })
   .patch("/:id", async (c) => {
     const parsed = renameSchema.safeParse(await c.req.json().catch(() => null));
