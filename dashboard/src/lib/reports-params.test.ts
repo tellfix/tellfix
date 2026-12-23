@@ -5,7 +5,9 @@ import { parseHide, parseReportsParams, priorityFilterLabel, updateReportsParams
 describe("reports-params", () => {
   it("parses valid URL params and ignores unknown tokens", () => {
     const parsed = parseReportsParams(
-      new URLSearchParams("tab=open&filter=errors&priority=high,urgent,bogus&sort=priority&q=checkout&hide=p2,p3"),
+      new URLSearchParams(
+        "tab=open&filter=errors&priority=high,urgent,bogus&sort=priority&q=checkout&hide=p2,p3&assignee=u1&tag=tag_checkout&unresolved=1",
+      ),
     );
     expect(parsed.tab).toBe("open");
     expect(parsed.filter).toBe("errors");
@@ -13,14 +15,29 @@ describe("reports-params", () => {
     expect(parsed.sort).toBe("priority");
     expect(parsed.q).toBe("checkout");
     expect([...parsed.hide]).toEqual(["p2", "p3"]);
+    expect(parsed.assignee).toBe("u1");
+    expect(parsed.tag).toBe("tag_checkout");
+    expect(parsed.unresolved).toBe(true);
 
-    const invalid = parseReportsParams(new URLSearchParams("tab=bad&filter=bad&priority=bad&sort=bad"));
+    const invalid = parseReportsParams(
+      new URLSearchParams("tab=bad&filter=bad&priority=bad&sort=bad&assignee=all&tag=%20&unresolved=0"),
+    );
     expect(invalid.tab).toBeNull();
     expect(invalid.filter).toBe("all");
     expect(invalid.priorities.size).toBe(0);
     expect(invalid.sort).toBe("newest");
     expect(invalid.q).toBe("");
     expect(invalid.hide.size).toBe(0);
+    expect(invalid.assignee).toBe("all");
+    expect(invalid.tag).toBe("all");
+    expect(invalid.unresolved).toBe(false);
+  });
+
+  it("accepts unresolved=true as well as unresolved=1 and defaults to false", () => {
+    expect(parseReportsParams(new URLSearchParams("unresolved=true")).unresolved).toBe(true);
+    expect(parseReportsParams(new URLSearchParams("unresolved=1")).unresolved).toBe(true);
+    expect(parseReportsParams(new URLSearchParams("unresolved=false")).unresolved).toBe(false);
+    expect(parseReportsParams(new URLSearchParams("")).unresolved).toBe(false);
   });
 
   it("keeps the Failed delivery filter in the URL", () => {
@@ -39,8 +56,13 @@ describe("reports-params", () => {
       sort: "priority",
       q: "checkout",
       hide: new Set(["p2"]),
+      assignee: "u1",
+      tag: "tag_checkout",
+      unresolved: true,
     });
-    expect(params.toString()).toBe("tab=open&filter=errors&priority=urgent%2Clow&sort=priority&q=checkout&hide=p2");
+    expect(params.toString()).toBe(
+      "tab=open&filter=errors&priority=urgent%2Clow&sort=priority&q=checkout&hide=p2&assignee=u1&tag=tag_checkout&unresolved=1",
+    );
 
     params = updateReportsParams(params, {
       tab: null,
@@ -49,6 +71,9 @@ describe("reports-params", () => {
       sort: "newest",
       q: "",
       hide: new Set(),
+      assignee: "all",
+      tag: "all",
+      unresolved: false,
     });
     expect(params.toString()).toBe("");
   });

@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
 import { Link, Outlet, useLocation, useParams } from "react-router";
 import { LayoutGrid, LifeBuoy, Lightbulb, Settings, Users } from "lucide-react";
-import type { BillingState, Project } from "@tellfix/shared";
+import type { BillingState, Project, Team } from "@tellfix/shared";
 
 import { api, isAuthRedirect } from "../lib/api";
 import { cachedProjects, loadProjects, setCachedProjects } from "../lib/boot-cache";
 import { useModules } from "../lib/modules";
+import { type PageKey, preloadPage, scheduleIdlePreload } from "../lib/route-preload";
 import { SUPPORT_URL } from "../lib/support";
 import { ALL_PROJECTS, LAST_PROJECT_KEY, type ProjectOutletContext } from "../lib/useProject";
 import { cn } from "../lib/utils";
@@ -23,17 +24,22 @@ function NavItem({
   icon,
   label,
   count,
+  preload,
 }: {
   to: string;
   active: boolean;
   icon: React.ReactNode;
   label: string;
   count?: number;
+  preload?: PageKey;
 }) {
+  const onIntent = preload ? () => void preloadPage(preload) : undefined;
   return (
     <Link
       to={to}
       aria-current={active ? "page" : undefined}
+      onPointerEnter={onIntent}
+      onFocus={onIntent}
       className={cn(
         "flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-sm [&_svg]:size-4 [&_svg]:shrink-0",
         active ? "bg-interactive-hover text-emphasis" : "text-muted hover:text-emphasis",
@@ -46,11 +52,14 @@ function NavItem({
   );
 }
 
-function MobileTab({ to, active, label }: { to: string; active: boolean; label: string }) {
+function MobileTab({ to, active, label, preload }: { to: string; active: boolean; label: string; preload?: PageKey }) {
+  const onIntent = preload ? () => void preloadPage(preload) : undefined;
   return (
     <Link
       to={to}
       aria-current={active ? "page" : undefined}
+      onPointerEnter={onIntent}
+      onFocus={onIntent}
       className={cn(
         // inset focus ring: the scrolling tab row would clip one drawn outside
         "shrink-0 rounded-md px-3 py-1.5 text-sm focus-visible:outline-offset-[-2px]",
@@ -68,11 +77,19 @@ export function ProjectLayout() {
   const { projectId } = useParams<{ projectId: string }>();
   const location = useLocation();
   const [projects, setProjects] = useState<Project[] | null>(() => cachedProjects());
+  const [teams, setTeams] = useState<Team[]>([]);
   const [billing, setBilling] = useState<BillingState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const { has } = useModules();
   const billingOn = has("billing");
+  const teamsOn = has("teams");
+  const featuresOn = has("features");
+
+  useEffect(() => {
+    const coreRoutes: PageKey[] = featuresOn ? ["Reports", "Report", "Features", "Feature"] : ["Reports", "Report"];
+    return scheduleIdlePreload(coreRoutes);
+  }, [featuresOn]);
 
   useEffect(() => {
     let cancelled = false;
@@ -98,6 +115,22 @@ export function ProjectLayout() {
     setError(null);
     setAttempt((n) => n + 1);
   };
+
+  useEffect(() => {
+    if (!teamsOn) return;
+    let cancelled = false;
+    api
+      .listTeams()
+      .then((nextTeams) => {
+        if (!cancelled) setTeams(nextTeams);
+      })
+      .catch(() => {
+        // Non-fatal: the switcher still renders teams derived from projects.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [teamsOn, attempt]);
 
   useEffect(() => {
     if (!billingOn) return;
@@ -174,12 +207,16 @@ export function ProjectLayout() {
   const context: ProjectOutletContext = {
     project: project ?? null,
     projects,
+    teams,
+    addProject: onCreated,
     setProject: (next) => syncProjects((prev) => prev?.map((p) => (p.id === next.id ? next : p)) ?? prev),
     removeProject: (id) => syncProjects((prev) => prev?.filter((p) => p.id !== id) ?? prev),
-    setTeamName: (teamId, name) =>
+    setTeamName: (teamId, name) => {
       syncProjects(
         (prev) => prev?.map((p) => (p.team.id === teamId ? { ...p, team: { ...p.team, name } } : p)) ?? prev,
-      ),
+      );
+      setTeams((prev) => prev.map((t) => (t.id === teamId ? { ...t, name } : t)));
+    },
   };
 
   return (
@@ -190,10 +227,17 @@ export function ProjectLayout() {
           <Wordmark />
         </div>
         <div className="px-3">
-          <ProjectSwitcher current={project ?? null} projects={projects} onCreated={onCreated} />
+          <ProjectSwitcher current={project ?? null} projects={projects} teams={teams} onCreated={onCreated} />
         </div>
         <nav aria-label="Project navigation" className="mt-4 flex flex-col gap-0.5 px-3">
-          <NavItem to={base} active={isReports} icon={<LayoutGrid />} label="Reports" count={reportCount} />
+          <NavItem
+            to={base}
+            active={isReports}
+            icon={<LayoutGrid />}
+            label="Reports"
+            count={reportCount}
+            preload="Reports"
+          />
           {project && has("features") && (
             <NavItem
               to={`${base}/features`}
@@ -201,10 +245,21 @@ export function ProjectLayout() {
               icon={<Lightbulb />}
               label="Features"
               count={project.featureRequestCount}
+              preload="Features"
             />
           )}
-          {project && <NavItem to={`${base}/settings`} active={isSettings} icon={<Settings />} label="Settings" />}
-          {project && has("teams") && <NavItem to={`${base}/team`} active={isTeam} icon={<Users />} label="Team" />}
+          {project && (
+            <NavItem
+              to={`${base}/settings`}
+              active={isSettings}
+              icon={<Settings />}
+              label="Settings"
+              preload="Settings"
+            />
+          )}
+          {project && has("teams") && (
+            <NavItem to={`${base}/team`} active={isTeam} icon={<Users />} label="Team" preload="Team" />
+          )}
           {SUPPORT_URL && (
             <a
               href={SUPPORT_URL}
@@ -230,17 +285,21 @@ export function ProjectLayout() {
           <div className="flex items-center gap-2 px-4 py-2.5">
             {/* the switcher keeps room to read the project; the tabs scroll */}
             <div className="min-w-32 flex-1">
-              <ProjectSwitcher current={project ?? null} projects={projects} onCreated={onCreated} />
+              <ProjectSwitcher current={project ?? null} projects={projects} teams={teams} onCreated={onCreated} />
             </div>
             <nav
               aria-label="Mobile project navigation"
               className="flex min-w-0 gap-1 overflow-x-auto overscroll-x-contain [scrollbar-width:none]"
             >
-              <MobileTab to={base} active={isReports} label="Reports" />
-              {project && has("features") && <MobileTab to={`${base}/features`} active={isFeatures} label="Features" />}
-              {project && <MobileTab to={`${base}/settings`} active={isSettings} label="Settings" />}
-              {project && has("teams") && <MobileTab to={`${base}/team`} active={isTeam} label="Team" />}
-              {has("billing") && <MobileTab to="/billing" active={location.pathname === "/billing"} label="Billing" />}
+              <MobileTab to={base} active={isReports} label="Reports" preload="Reports" />
+              {project && has("features") && (
+                <MobileTab to={`${base}/features`} active={isFeatures} label="Features" preload="Features" />
+              )}
+              {project && <MobileTab to={`${base}/settings`} active={isSettings} label="Settings" preload="Settings" />}
+              {project && has("teams") && <MobileTab to={`${base}/team`} active={isTeam} label="Team" preload="Team" />}
+              {has("billing") && (
+                <MobileTab to="/billing" active={location.pathname === "/billing"} label="Billing" preload="Billing" />
+              )}
               {SUPPORT_URL && (
                 <a
                   href={SUPPORT_URL}

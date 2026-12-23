@@ -48,6 +48,15 @@ export const slowInteraction = v.object({
   ms: v.number(),
 });
 
+export const actionEntry = v.object({
+  at: v.number(),
+  type: v.union(v.literal("click"), v.literal("input"), v.literal("navigate")),
+  target: v.optional(v.string()),
+  label: v.optional(v.string()),
+  url: v.optional(v.string()),
+  repeats: v.optional(v.number()),
+});
+
 export const capturedMetadata = v.object({
   url: v.string(),
   title: v.string(),
@@ -61,6 +70,7 @@ export const capturedMetadata = v.object({
   consoleErrors: v.array(v.string()),
   console: v.optional(v.array(consoleEntry)),
   requests: v.optional(v.array(requestEntry)),
+  actions: v.optional(v.array(actionEntry)),
   slowInteractions: v.optional(v.array(slowInteraction)),
   identity: v.optional(
     v.object({
@@ -152,6 +162,13 @@ export const issueEventKind = v.union(
 );
 
 export const issueKind = v.union(v.literal("bug"), v.literal("feature"));
+export const issueContentFilter = v.union(
+  v.literal("replay"),
+  v.literal("video"),
+  v.literal("errors"),
+  v.literal("crash"),
+  v.literal("failed_delivery"),
+);
 export const importance = v.union(v.literal("nice"), v.literal("important"), v.literal("critical"));
 export const featureStatus = v.union(
   v.literal("under_review"),
@@ -497,6 +514,7 @@ export const featureFields = {
   title: v.string(),
   description: nullable(v.string()),
   status: featureStatus,
+  isPublic: v.optional(v.boolean()),
   createdAt: v.number(),
   updatedAt: v.number(),
 };

@@ -15,9 +15,24 @@ describe("placePopover", () => {
     expect(placePopover({ x: 100, y: 700, width: 80, height: 30 }, size, viewport)).toEqual({ left: 100, top: 452 });
   });
 
+  it("stays on the side it opened on when it grows", () => {
+    const target = { x: 100, y: 500, width: 80, height: 30 };
+    const grown = { width: 320, height: 270 };
+    expect(placePopover(target, grown, viewport).top).toBe(222);
+    // Opened below at 240 high, so it moves up only as far as it must.
+    expect(placePopover(target, grown, viewport, 240).top).toBe(522);
+  });
+
   it("stays on screen for an anchor at an edge, or bigger than the screen", () => {
     expect(placePopover({ x: 900, y: 100, width: 80, height: 30 }, size, viewport).left).toBe(672);
     expect(placePopover({ x: -50, y: -400, width: 2000, height: 2000 }, size, viewport)).toEqual({ left: 8, top: 552 });
+  });
+
+  it("clamps to the 8px viewport margin on a 320x256 viewport when the dialog fills the available space", () => {
+    const zoomed = { width: 320, height: 256 };
+    const capped = { width: 304, height: 240 };
+    expect(placePopover({ x: 100, y: 120, width: 80, height: 30 }, capped, zoomed)).toEqual({ left: 8, top: 8 });
+    expect(placePopover({ x: 20, y: 200, width: 60, height: 24 }, capped, zoomed)).toEqual({ left: 8, top: 8 });
   });
 });
 

@@ -1,18 +1,20 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createApp } from "../create-app.ts";
 import { resolveDeps } from "../deps.ts";
 import type { Emailer, EmailMessage } from "../email/types.ts";
 import { hashToken } from "../auth/tokens.ts";
 import { createMemoryStore } from "../store/memory.ts";
-import type { ReviewLinkRecord, ReviewLinkStore, Store } from "../store/types.ts";
+import type { FeatureRecord, ReviewLinkRecord, ReviewLinkStore, Store } from "../store/types.ts";
 import type { Storage } from "../storage/types.ts";
 import { isValidEmail, MAX_TEAM_ALERT_EMAILS, normalizeEmail } from "./email-validation.ts";
 import {
+  MAX_VOTER_EMAILS_PER_FEATURE,
   RECEIPT_EMAIL_LIMITS,
   sendFeatureShippedEmails,
   sendIngestEmails,
   sendResolutionEmail,
   sendResolutionEmailsForMoves,
+  SHIPPED_EMAIL_BATCH,
   unsubscribeUrl,
   verifyUnsubscribeToken,
 } from "./lifecycle-emails.ts";
@@ -573,6 +575,136 @@ describe("email capture & lifecycle emails integration", () => {
     await store.issues.create({ ...issueInput("iss_late", project.id, "ALICE@example.com"), kind: "feature" });
     await sendFeatureShippedEmails(deps, project, feature);
     expect(sent).toHaveLength(1);
+  });
+
+  describe("portal voters", () => {
+    async function shipped(over: Partial<Parameters<Store["projects"]["create"]>[0]> = {}) {
+      const store = createMemoryStore();
+      const { features } = store;
+      if (!features) throw new Error("Expected memory store to include features");
+      const project = await store.projects.create({
+        teamId: "t1",
+        name: "Acme Web",
+        key: "pk_portal_ship",
+        allowedOrigins: [],
+        sendResolutionEmail: true,
+        portalEnabled: true,
+        portalSlug: "acme-ship",
+        ...over,
+      });
+      const feature = await features.create({
+        projectId: project.id,
+        title: "Dark <mode>",
+        description: "Night theme",
+        isPublic: true,
+      });
+      const vote = (voterHash: string, voterEmail: string | null) =>
+        features.toggleVote({ projectId: project.id, featureId: feature.id, voterHash, voterEmail, action: "vote" });
+      const request = async (id: string, email: string) => {
+        await store.issues.create({ ...issueInput(id, project.id, email), kind: "feature" });
+        await features.attach(id, feature.id);
+      };
+      const ship = async (emailer: Emailer, over: Partial<FeatureRecord> = {}) =>
+        sendFeatureShippedEmails(resolveDeps({ store, storage, emailer, options: baseOptions }), project, {
+          ...feature,
+          ...over,
+        });
+      return { store, features, project, feature, vote, request, ship };
+    }
+
+    it("are told once, with one email for a voter who also sent a request, and again only after a failure", async () => {
+      const { store, project, vote, request, ship } = await shipped();
+      await request("iss_both", "Alice@Example.com");
+      await vote("alice", "alice@example.com");
+      await vote("bob", "bob@example.com");
+      await vote("bob's phone", "bob@example.com");
+      await vote("unsub", "unsub@example.com");
+      await vote("anonymous", null);
+      await store.projects.unsubscribeEmail(project.id, "unsub@example.com");
+
+      await ship(fakeEmailer({ fail: true }).emailer);
+      const { emailer, sent } = fakeEmailer();
+      await ship(emailer);
+      expect(sent.map((m) => m.to).sort()).toEqual(["alice@example.com", "bob@example.com"]);
+      expect(sent.every((m) => m.html.includes("/unsubscribe/"))).toBe(true);
+
+      await ship(emailer);
+      // the same address on a new vote is still the same person
+      await vote("bob's tablet", "bob@example.com");
+      await ship(emailer);
+      expect(sent).toHaveLength(2);
+    });
+
+    it("hear about it even when a report of theirs was already mailed about", async () => {
+      const { store, vote, request, ship } = await shipped();
+      await request("iss_resolved", "alice@example.com");
+      await store.issues.claimResolutionEmail(["iss_resolved"], new Date());
+      await vote("alice", "alice@example.com");
+      const { emailer, sent } = fakeEmailer();
+      await ship(emailer);
+      expect(sent.map((m) => m.to)).toEqual(["alice@example.com"]);
+      // a failure gives back this attempt's marks, not the earlier one
+      expect((await store.issues.get("iss_resolved"))?.resolutionEmailSentAt).toBeInstanceOf(Date);
+    });
+
+    it("read which feature it was once it is published, and not before", async () => {
+      const { vote, ship } = await shipped();
+      const { emailer, sent } = fakeEmailer();
+      await vote("bob", "bob@example.com");
+      await ship(emailer, { isPublic: false });
+      expect(JSON.stringify(sent[0])).not.toContain("Dark");
+      await vote("eve", "eve@example.com");
+      await ship(emailer);
+      expect(sent[1]?.subject).toBe('"Dark <mode>" has shipped in Acme Web');
+      expect(sent[1]?.text).toContain('shipped "Dark <mode>".');
+      expect(sent[1]?.html).toContain("&quot;Dark &lt;mode&gt;&quot; has shipped");
+    });
+
+    it("are mailed a batch at a time, each claimed only as its batch starts", async () => {
+      const { features, feature, vote, ship } = await shipped();
+      for (let i = 0; i < SHIPPED_EMAIL_BATCH * 2 + 1; i++) await vote(`v${i}`, `v${i}@example.com`);
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      let started = 0;
+      let full!: () => void;
+      const firstBatch = new Promise<void>((resolve) => (full = resolve));
+      const { emailer, sent } = fakeEmailer();
+      const running = ship({
+        async send(message) {
+          if (++started === SHIPPED_EMAIL_BATCH) full();
+          await gate;
+          return emailer.send(message);
+        },
+      });
+      await firstBatch;
+      const claimed = async () =>
+        (await features.listEmailVotes(feature.id)).filter((v) => v.shippedEmailSentAt !== null).length;
+      expect(started).toBe(SHIPPED_EMAIL_BATCH);
+      expect(await claimed()).toBe(SHIPPED_EMAIL_BATCH);
+      release();
+      await running;
+      expect(sent).toHaveLength(SHIPPED_EMAIL_BATCH * 2 + 1);
+      expect(await claimed()).toBe(SHIPPED_EMAIL_BATCH * 2 + 1);
+    });
+
+    it("are capped per feature, first voters first, across every time it ships; reporters are not", async () => {
+      const { vote, request, ship } = await shipped();
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      for (let i = 0; i < MAX_VOTER_EMAILS_PER_FEATURE - 1; i++) await vote(`v${i}`, `v${i}@example.com`);
+      const { emailer, sent } = fakeEmailer();
+      await ship(emailer);
+      expect(sent).toHaveLength(MAX_VOTER_EMAILS_PER_FEATURE - 1);
+
+      await vote("last in", "last-in@example.com");
+      await vote("too late", "too-late@example.com");
+      await request("iss_late", "reporter@example.com");
+      sent.length = 0;
+      await ship(emailer);
+      await ship(emailer);
+      expect(sent.map((m) => m.to).sort()).toEqual(["last-in@example.com", "reporter@example.com"]);
+      expect(warn).toHaveBeenCalled();
+      warn.mockRestore();
+    });
   });
 });
 

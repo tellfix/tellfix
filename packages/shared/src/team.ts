@@ -15,6 +15,9 @@ export interface Team {
   /** The caller's role in it. */
   role: TeamRole;
   createdAt: string; // ISO 8601
+  /** In the list of Teams: its plan or trial has ended, so its projects can't
+   *  be opened or added to until it has one again. */
+  planEnded?: boolean;
 }
 
 /** The Team a project belongs to, with the caller's role in it. */
@@ -61,4 +64,45 @@ export interface ReceivedInvite {
   email: string;
   role: InviteRole;
   expiresAt: string; // ISO 8601
+}
+
+/** Per-address outcome of a batch email invite request. */
+export type BatchInviteResult =
+  | { email: string; status: "invited"; invite: TeamInvite; emailed: boolean }
+  | { email: string; status: "already_member" }
+  | { email: string; status: "invalid"; error: string }
+  | { email: string; status: "limit_reached"; error: string }
+  | { email: string; status: "failed"; error: string };
+
+/** Answer to POST /api/teams/:id/invites/batch. */
+export interface BatchInviteResponse {
+  results: BatchInviteResult[];
+}
+
+/** A shareable, revocable team invite link as admins see it listed: never its token hash. */
+export interface TeamInviteLink {
+  id: string;
+  role: InviteRole;
+  /** Null never expires. */
+  expiresAt: string | null; // ISO 8601
+  /** Null allows unlimited joins. */
+  maxUses: number | null;
+  useCount: number;
+  revokedAt: string | null; // ISO 8601
+  createdAt: string; // ISO 8601
+}
+
+/** Returned once when a shareable team invite link is created; the token is not stored. */
+export interface CreatedTeamInviteLink extends TeamInviteLink {
+  token: string;
+  url: string;
+}
+
+/** A shareable team invite link as a signed-in user opening /join/:token sees it. */
+export interface ReceivedInviteLink {
+  teamId: string;
+  teamName: string;
+  role: InviteRole;
+  alreadyMember: boolean;
+  expiresAt: string | null; // ISO 8601
 }

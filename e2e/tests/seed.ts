@@ -14,11 +14,15 @@ export interface Seeded {
  *  returns the JSON its last line prints. `env` is for a script that seeds
  *  more than one thing and has to be told which. */
 export function seed(script: string, env: Record<string, string> = {}): Seeded {
+  const out = runBackendScript(script, env);
+  return JSON.parse(out.trim().split("\n").at(-1) ?? "") as Seeded;
+}
+
+export function runBackendScript(script: string, env: Record<string, string> = {}): string {
   // node with tsx rather than pnpm: no shell needed, so it runs on Windows too.
-  const out = execFileSync(process.execPath, ["--import", "tsx", `scripts/${script}`], {
+  return execFileSync(process.execPath, ["--import", "tsx", `scripts/${script}`], {
     cwd: join(import.meta.dirname, "../../backend"),
     env: { ...process.env, ...backendEnv, ...env },
     encoding: "utf8",
   });
-  return JSON.parse(out.trim().split("\n").at(-1) ?? "") as Seeded;
 }

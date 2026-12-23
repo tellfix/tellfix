@@ -1,11 +1,11 @@
-// Builds the extension for Chrome and Firefox from this one source:
+// Builds the extension for Chrome, Firefox and Safari from this one source:
 //
 //   dist/chrome/   and dist/chrome.zip     (the Chrome Web Store, and Edge)
 //   dist/firefox/  and dist/firefox.zip    (Firefox Add-ons)
+//   dist/safari/   and dist/safari.zip     (Safari Web Extension Packager)
 //
-// Each folder loads unpacked as it is. Run with `pnpm -F @tellfix/extension
-// build`, or `node scripts/build.ts` here (Node 22.18 or later runs the
-// TypeScript as it is). Settings, all optional:
+// Run with `pnpm -F @tellfix/extension build`, or `node scripts/build.ts` here
+// (Node 22.18 or later runs the TypeScript as it is). Settings, all optional:
 //
 //   TELLFIX_API_URL                 the Tellfix to talk to (default
 //                                   https://app.tellfix.app), for
@@ -23,7 +23,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "vite";
 
-import { manifest, type Browser } from "../src/manifest.ts";
+import { BROWSERS, manifest, type Browser } from "../src/manifest.ts";
 import { asciiOnly } from "./ascii.ts";
 import { zip } from "./zip.ts";
 
@@ -62,7 +62,7 @@ async function buildScript(entry: string, name: string, dir: string, browser: Br
       minify: false,
       lib: {
         entry: join(ROOT, "src", entry),
-        name: `tellfix_${name}`,
+        name: `tellfix_${name.replace(/[^a-zA-Z0-9_]/g, "_")}`,
         formats: ["iife"],
         fileName: () => `${name}.js`,
       },
@@ -79,18 +79,19 @@ function filesOf(dir: string, prefix = ""): { name: string; data: Uint8Array }[]
 }
 
 const widget = await buildWidget();
-for (const browser of ["chrome", "firefox"] as const) {
+for (const browser of BROWSERS) {
   const dir = join(out, browser);
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(join(dir, "icons"), { recursive: true });
 
   await buildScript("background.ts", "background", dir, browser);
   await buildScript("content.ts", "content", dir, browser);
+  await buildScript("early-collector.ts", "early-collector", dir, browser);
   await buildScript("popup.ts", "popup", dir, browser);
   for (const file of ["popup.html", "popup.css"]) copyFileSync(join(ROOT, "src", file), join(dir, file));
   for (const icon of readdirSync(join(ROOT, "icons")))
     copyFileSync(join(ROOT, "icons", icon), join(dir, "icons", icon));
-  for (const script of ["background.js", "content.js", "popup.js"]) {
+  for (const script of ["background.js", "content.js", "early-collector.js", "popup.js"]) {
     writeFileSync(join(dir, script), asciiOnly(readFileSync(join(dir, script), "utf8")));
   }
   writeFileSync(join(dir, "widget-ext.js"), asciiOnly(readFileSync(widget, "utf8")));

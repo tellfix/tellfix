@@ -15,6 +15,7 @@ import {
 } from "./icons.tsx";
 import { boundsOf, colorName, DEFAULT_COLOR, nextColor, type Annotations, type Mark, type Tool } from "@tellfix/core";
 import { EnsureDismissLayerProvider } from "../lib/dismiss-stack.tsx";
+import { placeNote } from "../lib/note-placement.ts";
 import { useDismissLayer } from "../lib/use-dismiss-layer.ts";
 import { isDragTool, isTwoPointTool, nextMarkId, useDrawing, type TwoPointTool } from "../lib/use-drawing.ts";
 import { useKeyboardReticle } from "../lib/use-keyboard-reticle.ts";
@@ -28,7 +29,7 @@ import { MarkShape, MarkTextInput } from "./MarkShape.tsx";
 
 /** `null` means "hands off - the user is driving their own app". Everything
  *  else arms the drawing surface. */
-type RecordTool = Tool | null;
+type RecordTool = Exclude<Tool, "crop"> | null;
 
 function recordCanvasAriaLabel(tool: Exclude<RecordTool, null>): string {
   switch (tool) {
@@ -106,6 +107,7 @@ export function RecordOverlay({
   const [statusMessage, setStatusMessage] = useStatus();
   const { announce, hasProvider } = useLiveAnnouncer();
   const surfaceRef = useRef<HTMLDivElement>(null);
+  const barRef = useRef<HTMLDivElement>(null);
   /** Marks drawn so far this recording, per kind, so the second box drawn is
    *  "Box 2" whatever came before it. */
   const drawn = useRef<Record<Mark["kind"], number>>({ box: 0, arrow: 0, pen: 0, text: 0, blur: 0 });
@@ -262,12 +264,18 @@ export function RecordOverlay({
 
   const reticleActive = !typing && (tool === "box" || tool === "arrow" || tool === "text");
 
+  /** Where a note asked for at `point` can be typed: on screen, clear of the bar. */
+  const noteAt = useCallback((point: { x: number; y: number }) => {
+    const bar = barRef.current?.getBoundingClientRect();
+    return placeNote(point, { x: 0, y: 0, width: window.innerWidth, height: window.innerHeight }, bar ? [bar] : []);
+  }, []);
+
   const handleReticleActivate = useCallback(
     (point: { x: number; y: number }) => {
       if (typing || !tool) return;
       if (tool === "text") {
         typedByKeyboard.current = true;
-        setTyping({ x: point.x, y: point.y, value: "" });
+        setTyping({ ...noteAt(point), value: "" });
         setStatusMessage("Text input opened.");
         return;
       }
@@ -275,7 +283,7 @@ export function RecordOverlay({
         placePoint(tool, point);
       }
     },
-    [placePoint, setStatusMessage, tool, typing],
+    [noteAt, placePoint, setStatusMessage, tool, typing],
   );
 
   const reticle = useKeyboardReticle({
@@ -347,7 +355,7 @@ export function RecordOverlay({
             }
             if (tool === "text") {
               typedByKeyboard.current = false;
-              setTyping({ x: e.clientX, y: e.clientY, value: "" });
+              setTyping({ ...noteAt({ x: e.clientX, y: e.clientY }), value: "" });
               setStatusMessage("Text input opened.");
               return;
             }
@@ -444,6 +452,7 @@ export function RecordOverlay({
         )}
         <div
           onPointerDown={(e) => e.stopPropagation()}
+          ref={barRef}
           className="pointer-events-auto flex items-center gap-1 rounded-2xl bg-elevated px-3 py-2 shadow-3xl max-[37rem]:max-w-[calc(100%-1rem)] max-[37rem]:flex-wrap max-[37rem]:justify-center"
         >
           {/* Capture status in one group: the dot, the clock and whether voice is

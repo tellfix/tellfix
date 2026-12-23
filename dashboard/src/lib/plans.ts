@@ -9,6 +9,8 @@ export {
   annualSavingsPercent,
   displayPriceCents,
   formatUsd,
+  historyLabel,
+  brandingLabel,
   overProjectLimit,
   planHighlights,
   projectsLabel,
@@ -17,8 +19,7 @@ export {
 
 export type PlanOption = Plan;
 
-/** The tiers on sale, cheapest first. Agency is sold here although the public
- *  page hides it until white-label ships. */
+/** The tiers on sale, cheapest first. */
 export const PLAN_OPTIONS: readonly PlanOption[] = TIERS;
 
 /** Any plan an Account may hold, on sale or not (Founding, legacy Business). */

@@ -45,7 +45,7 @@ const tellfix = useTellfix();
 `<Tellfix>`'s props are what `init()` takes: `project-key` (or `transport`),
 `endpoint`, `identity`, `fields`, `trigger`, `position`, `theme`,
 `feature-requests`, `privacy`, `console-errors`, `trail`, `recording`,
-`screenshot`, `loader`, `before-send`, `opt-in`, `sentry` and `@submitted`,
+`replay-buffer`, `screenshot`, `loader`, `before-send`, `opt-in`, `sentry` and `@submitted`,
 among others. A bare attribute turns a boolean on (`<Tellfix opt-in />`);
 bind it to turn it off (`:feature-requests="false"`).
 

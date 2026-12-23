@@ -1,3 +1,4 @@
+import type { StartMode } from "@tellfix/widget/extension-bridge";
 import type { OpenTarget, PopupMessage, Status } from "./messages.ts";
 import { drawPopup, showPopupError, type PendingAction, type PopupActions } from "./popup-view.ts";
 
@@ -11,7 +12,13 @@ export interface PopupControllerDeps {
   tabId: number;
   send: <T>(message: PopupMessage) => Promise<T>;
   openTab: (url: string) => Promise<unknown>;
+  /** Asks for access to the site at `origin`, to keep its logs from before
+   *  the click. Only works directly in a click. */
+  requestPermission?: (origin: string) => Promise<boolean>;
   close: () => void;
+  /** Asks for access to the Tellfix server before a sign-in, where the
+   *  browser doesn't give it on install (Safari). False when refused. */
+  requestAccess?: () => Promise<boolean>;
   /** Delay before closing the popup after opening a widget, so status text can
    *  render first. */
   closeDelayMs?: number;
@@ -23,7 +30,9 @@ export function createPopupController({
   tabId,
   send,
   openTab,
+  requestPermission,
   close,
+  requestAccess,
   closeDelayMs = 150,
   pollIntervalMs = 1500,
 }: PopupControllerDeps) {
@@ -41,7 +50,12 @@ export function createPopupController({
   let asked = 0;
 
   function render(): void {
-    if (!status) return;
+    if (!status) {
+      if (lastSnapshot === "loading") return;
+      lastSnapshot = "loading";
+      drawPopup(root, null);
+      return;
+    }
     const current = status;
     const snapshot = JSON.stringify({ status: current, error, errorSeq, pending, notice, destination });
     if (snapshot === lastSnapshot) return;
@@ -51,9 +65,24 @@ export function createPopupController({
       signIn: () =>
         void run(
           "sign-in",
-          () => send({ type: "sign-in" }),
+          async () => {
+            // First, with nothing awaited before it: the browser only asks in a click.
+            if (requestAccess && !(await requestAccess()))
+              throw new Error(`Allow Tellfix to reach ${new URL(current.dashboardUrl).host}, then sign in again.`);
+            return send({ type: "sign-in" });
+          },
           () => "Sign-in started",
         ),
+      reopenLogin: () => {
+        const url = current.login?.verificationUrl;
+        if (!url) return;
+        void run(
+          "reopen-login",
+          () => openTab(url),
+          () => "Approval tab opened",
+          { reload: false },
+        );
+      },
       cancelSignIn: () =>
         void run(
           "cancel-sign-in",
@@ -91,6 +120,8 @@ export function createPopupController({
         root.querySelector<HTMLInputElement>(`input[name="destination"][value="${next}"]`)?.focus();
         // Kept for this site, so the next popup starts on the same choice.
         send({ type: "choose-destination", tabId, target: next }).catch((err: unknown) => {
+          // The screen with "Try again" has replaced this one: leave it.
+          if (!status) return;
           error = err instanceof Error ? err.message : "Couldn't save that choice";
           errorSeq += 1;
           render();
@@ -103,11 +134,32 @@ export function createPopupController({
           () => "Dashboard opened",
           { reload: false },
         ),
-      open: (target) =>
+      toggleAutoCapture: (enabled) => {
+        const origin = current.page.ok ? current.page.origin : null;
+        // First, with nothing awaited before it: the browser only asks in a click.
+        const permissionPromise = enabled && origin && requestPermission ? requestPermission(origin) : null;
+        void run(
+          "toggle-auto-capture",
+          async () => {
+            if (permissionPromise) {
+              const granted = await permissionPromise;
+              if (!granted) throw new Error("Permission to capture logs on this site was not granted.");
+            }
+            return send<{ enabled: boolean }>({ type: "set-log-capture", tabId, enabled });
+          },
+          (result) => (result.enabled ? "Log capture on" : "Log capture off"),
+        );
+      },
+      open: (target, mode?: StartMode) =>
         void run(
           "open",
-          () => send<{ opened: OpenTarget }>({ type: "open", tabId, target }),
-          (result) => (result.opened === "page" ? "Opened site widget" : "Widget opened"),
+          () => send<{ opened: OpenTarget }>({ type: "open", tabId, target, ...(mode && { mode }) }),
+          (result) => {
+            if (result.opened === "page") return "Opened site widget";
+            if (mode === "screenshot") return "Screenshot started";
+            if (mode === "record") return "Recording started";
+            return "Widget opened";
+          },
           { reload: false, closeAfter: true },
         ),
     };
@@ -125,12 +177,13 @@ export function createPopupController({
     }
   }
 
-  async function refresh(): Promise<void> {
+  async function refresh(load?: false): Promise<void> {
     clearTimeout(waiting);
+    if (!status) render();
     const ask = ++asked;
     let next: Status;
     try {
-      next = await send<Status>({ type: "status", tabId });
+      next = await send<Status>({ type: "status", tabId, ...(load === false && { load }) });
     } catch (err) {
       if (ask !== asked) return;
       lastSnapshot = null;
@@ -188,7 +241,8 @@ export function createPopupController({
       notice = null;
       error = err instanceof Error ? err.message : "Something went wrong";
       errorSeq += 1;
-      await refresh();
+      // Loading again here could succeed, and leave the error on a working screen.
+      await refresh(false);
     }
   }
 
@@ -197,5 +251,5 @@ export function createPopupController({
     clearTimeout(closeTimer);
   }
 
-  return { refresh, dispose };
+  return { refresh: () => refresh(), dispose };
 }

@@ -15,12 +15,16 @@ that runs it, and you can run it yourself.
 |---|---|---|
 | `backend/` | The API: Hono on Node, Azure Functions or Cloudflare Workers, over Postgres or Convex | AGPL-3.0 |
 | `dashboard/` | The web app where a team reads, triages and sends reports on | AGPL-3.0 |
+| [`mobile/ios`](mobile/ios/README.md) | Swift package and sample apps for SwiftUI and UIKit | MIT |
+| [`mobile/android`](mobile/android/README.md) | Kotlin libraries and sample apps for Views and Jetpack Compose | MIT |
+| [`mobile/flutter`](mobile/flutter/README.md) | Flutter plugin and go_router example for Android and iOS | MIT |
+| [`mobile/react-native`](mobile/react-native/README.md) | React Native SDK, Expo plugin and development build example | MIT |
 | `widget/` | The capture UI users see: the button, markup, recorder and composer | MIT |
 | `packages/web` | `@tellfix/web`, the SDK on npm: `init()`, a React component and the capture engine | MIT |
 | `packages/cli` | `@tellfix/cli`, the `tellfix` command, for people, scripts and coding agents | MIT |
 | `packages/*` | The libraries those are built from: capture, replay, the ingest server, the trackers | MIT |
 | `extension/` | The browser extension | MIT |
-| `integrations/` | WordPress, Shopify, Google Tag Manager and Segment | see each folder |
+| `integrations/` | [JetBrains](integrations/jetbrains), WordPress, Shopify, Google Tag Manager and Segment | see each folder |
 | `e2e/` | Browser tests of the whole thing, and of the SDK in eleven frameworks | AGPL-3.0 |
 | `docs/` | Specs and guides, starting with [self-hosting](docs/self-hosting.md) | |
 
@@ -70,12 +74,12 @@ and the build. It must pass before a change is done.
 
 ## Licence
 
-The app (`backend/`, `dashboard/`, and everything not listed below) is under
-the [GNU Affero General Public License v3.0](LICENSE). What goes into other
-people's sites and tools (`widget/`, `packages/`, `extension/`,
-`integrations/segment`, `integrations/shopify`, `docs/examples`) is MIT. The
-WordPress plugin is GPL-2.0-or-later and the Tag Manager template is
-Apache-2.0, as their platforms expect. A folder's own `LICENSE` file is the
-one that applies to it.
+You can embed the [MIT-licensed web SDK](packages/web/LICENSE) in a
+closed-source product and [self-host the app](docs/self-hosting.md) under
+[AGPL-3.0-only](LICENSE). A folder's own `LICENSE` takes precedence.
+
+See the [licensing guide](LICENSING.md) for commercial use, npm versions,
+source obligations and the full list of exceptions. The
+[trademark policy](TRADEMARKS.md) covers the Tellfix name and logo.
 
 Security reports: see [SECURITY.md](SECURITY.md).

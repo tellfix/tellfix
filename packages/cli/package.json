@@ -1,6 +1,6 @@
 {
   "name": "@tellfix/cli",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "The Tellfix CLI: read your projects and the feedback they receive from a terminal, a script or a coding agent.",
   "license": "MIT",
   "repository": {
@@ -37,13 +37,14 @@
     "node": ">=20"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "build": "bun build src/bin.ts --outfile dist/bin.js --target node --format esm",
     "typecheck": "bun check -p tsconfig.json",
     "test": "bun test --parallel --isolate=modules --randomize --environment=node --preload ../../scripts/test-reset.ts src",
     "build:binaries": "bun scripts/binaries.ts",
     "release:binaries": "node scripts/release.mjs"
   },
   "devDependencies": {
+    "@tellfix/import": "workspace:*",
     "@tellfix/shared": "workspace:*",
     "@types/node": "catalog:",
     "bun-types": "catalog:",

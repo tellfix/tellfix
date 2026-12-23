@@ -1,0 +1,74 @@
+name: JetBrains plugin
+
+on:
+  # Only with the `ci` label (see ci.yml), so putting it on starts a run.
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+    paths: [integrations/jetbrains/**, .github/workflows/jetbrains.yml]
+  push:
+    branches: [main]
+    paths: [integrations/jetbrains/**, .github/workflows/jetbrains.yml]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish an approved update to JetBrains Marketplace
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: integrations/jetbrains
+
+jobs:
+  check:
+    if: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      # One verifier target per runner to bound disk usage.
+      matrix:
+        ide: [WS-2025.3.3, IU-2026.1, WS-2026.2, WS-2026.3.2]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
+        with:
+          gradle-version: "9.3.1"
+          cache-disabled: true
+      - run: gradle test buildPlugin verifyPlugin -PverifyIde=${{ matrix.ide }}
+
+  publish:
+    needs: check
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish && vars.JETBRAINS_PUBLISH_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    environment: jetbrains
+    timeout-minutes: 30
+    concurrency: jetbrains-release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
+        with:
+          gradle-version: "9.3.1"
+          cache-disabled: true
+      - run: gradle --no-daemon publishPlugin -PpublishConfirmed=true
+        env:
+          CERTIFICATE_CHAIN: ${{ secrets.CERTIFICATE_CHAIN }}
+          PRIVATE_KEY: ${{ secrets.PRIVATE_KEY }}
+          PRIVATE_KEY_PASSWORD: ${{ secrets.PRIVATE_KEY_PASSWORD }}
+          PUBLISH_TOKEN: ${{ secrets.PUBLISH_TOKEN }}

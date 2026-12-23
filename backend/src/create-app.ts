@@ -26,6 +26,7 @@ import { me } from "./routes/me.ts";
 import { createMcpRoute, wellKnownRoute } from "./routes/mcp.ts";
 import { connectRoute } from "./routes/mcp-oauth.ts";
 import { createOauthRoute } from "./routes/oauth.ts";
+import { portalRoute } from "./routes/portal.ts";
 import { projectsRoute } from "./routes/projects.ts";
 import { publicFiles } from "./routes/public-files.ts";
 import { createShopifyRoute, SHOPIFY_PATH } from "./routes/shopify.ts";
@@ -134,8 +135,9 @@ export function createApp(input: AppDeps): Hono<AppEnv> {
     const dashboardCors = cors({
       origin: options.dashboardOrigin,
       credentials: true,
-      // how a page of a project's issues says how many matched and where the next starts
-      exposeHeaders: ["X-Total-Count", "X-Next-Cursor"],
+      // how a page of a project's issues says how many matched and where the next
+      // starts, and what an export's file is called
+      exposeHeaders: ["X-Total-Count", "X-Next-Cursor", "Content-Disposition"],
     });
     const openCors = cors({ origin: "*" });
     app.use("/api/*", (c, next) => (OPEN_CORS_PATHS.has(c.req.path) ? openCors(c, next) : dashboardCors(c, next)));
@@ -145,8 +147,11 @@ export function createApp(input: AppDeps): Hono<AppEnv> {
     app.use("/api/auth/*", authHandler());
     // How email sign-in works here (link, code or both), for the login page.
     app.route("/api/sign-in-options", signInOptions);
-    // Public guest report share links: read-only, token-gated, no session.
+    // Public guest report share links: token-gated, no session. Read-only,
+    // except for guest comments on a link that allows them.
     if (store.shares) app.route("/api/shared", sharedRoute);
+    // Public opt-in per-project voting portal and roadmap: slug-gated, no session.
+    if (store.features) app.route("/api/portal", portalRoute);
     // Public: where a failed sign-in lands before it is sent on to the dashboard.
     app.route(AUTH_ERROR_PATH, authError);
 
@@ -238,9 +243,8 @@ export function createRetryJob(input: AppDeps): () => Promise<{ tried: number; s
 
 /**
  * The daily integration upkeep over the same parts as `createApp`
- * (src/jobs.ts: refreshing Jira's webhooks). A host runs it once a day: the
- * Worker's daily Cron Trigger, a timer on Azure Functions, runDaily in the
- * Node server. It never throws.
+ * (src/jobs.ts). The Worker uses a Cron Trigger, Azure Functions uses a
+ * timer, and the Node server uses runDaily. It never throws.
  */
 export function createDailyJob(input: AppDeps): () => Promise<void> {
   const deps = resolveDeps(input);

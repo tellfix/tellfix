@@ -60,6 +60,9 @@ function makeProject(overrides: Partial<Project> = {}): Project {
     showFixedNotice: false,
     resolutionMessage: null,
     teamAlertEmails: [],
+    portalEnabled: false,
+    portalSlug: null,
+    portalShowDeclined: false,
     team: { id: "t1", name: "Acme Team", role: "owner" },
     createdAt: "2026-07-01T00:00:00.000Z",
     ...overrides,
@@ -101,8 +104,9 @@ describe("dashboard form accessibility", () => {
   it("labels TeamName and InviteForm inputs and links validation errors in Team.tsx", async () => {
     vi.spyOn(api, "listMembers").mockResolvedValue([]);
     vi.spyOn(api, "listInvites").mockResolvedValue([]);
+    vi.spyOn(api, "listTeamInviteLinks").mockResolvedValue([]);
     vi.spyOn(api, "renameTeam").mockRejectedValue(new Error("Team name already taken"));
-    vi.spyOn(api, "createInvite").mockRejectedValue(new Error("Invite failed"));
+    vi.spyOn(api, "createInvitesBatch").mockRejectedValue(new Error("Invite failed"));
 
     const project = makeProject();
     const context: ProjectOutletContext = {
@@ -145,9 +149,9 @@ describe("dashboard form accessibility", () => {
     expect(teamAlert?.getAttribute("role")).toBe("alert");
     expect(teamAlert?.textContent).toBe("Team name already taken");
 
-    const inviteInput = host.querySelector<HTMLInputElement>('input[type="email"]');
+    const inviteInput = host.querySelector<HTMLTextAreaElement>("textarea");
     expect(inviteInput).not.toBeNull();
-    expect(labelForControl(host, inviteInput!)?.textContent).toBe("Email address");
+    expect(labelForControl(host, inviteInput!)?.textContent).toBe("Email addresses");
 
     await act(async () => {
       setInputValue(inviteInput!, "new@company.com");
@@ -169,11 +173,11 @@ describe("dashboard form accessibility", () => {
     const { host, root } = mountHost();
     act(() => {
       root.render(
-        <ModulesContext.Provider value={EMPTY_MODULES}>
+        <ModulesContext value={EMPTY_MODULES}>
           <MemoryRouter initialEntries={["/"]}>
             <Home />
           </MemoryRouter>
-        </ModulesContext.Provider>,
+        </ModulesContext>,
       );
     });
     await flush();
@@ -224,7 +228,7 @@ describe("dashboard form accessibility", () => {
     const { host, root } = mountHost();
     act(() => {
       root.render(
-        <ModulesContext.Provider value={FULL_MODULES}>
+        <ModulesContext value={FULL_MODULES}>
           <MemoryRouter initialEntries={["/projects/p1/settings"]}>
             <Routes>
               <Route path="/projects/:projectId" element={<Outlet context={context} />}>
@@ -232,7 +236,7 @@ describe("dashboard form accessibility", () => {
               </Route>
             </Routes>
           </MemoryRouter>
-        </ModulesContext.Provider>,
+        </ModulesContext>,
       );
     });
     await flush();
@@ -264,9 +268,13 @@ describe("dashboard form accessibility", () => {
 
   it("labels new feature input and links creation errors in Features.tsx", async () => {
     vi.spyOn(api, "listFeatures").mockResolvedValue([]);
-    vi.spyOn(api, "listIssues").mockResolvedValue([
-      { id: "r1", kind: "feature", text: "Dark mode", metadata: {}, createdAt: "2026-07-01T00:00:00.000Z" } as Issue,
-    ]);
+    vi.spyOn(api, "listIssuesPage").mockResolvedValue({
+      issues: [
+        { id: "r1", kind: "feature", text: "Dark mode", metadata: {}, createdAt: "2026-07-01T00:00:00.000Z" } as Issue,
+      ],
+      next: null,
+      total: 1,
+    });
     vi.spyOn(api, "createFeature").mockRejectedValue(new Error("Could not create feature"));
 
     const project = makeProject();
@@ -329,7 +337,9 @@ describe("dashboard form accessibility", () => {
       title: "Dark mode",
       description: "Add dark theme",
       status: "planned",
+      isPublic: false,
       requestCount: 1,
+      voteCount: 0,
       createdAt: "2026-07-01T00:00:00.000Z",
       updatedAt: "2026-07-01T00:00:00.000Z",
       requests: [],

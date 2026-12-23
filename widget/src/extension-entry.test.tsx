@@ -1,14 +1,19 @@
 import { act } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ask, extensionTransport, open, tabScreenshot } from "./extension-entry.ts";
+import { ask, close, extensionTransport, open, tabScreenshot } from "./extension-entry.ts";
 import {
   BRIDGE_CHANNEL,
+  BUSY_ATTRIBUTE,
   EXTENSION_GLOBAL,
+  OPEN_ATTRIBUTE,
+  TELLFIX_EXTENSION_HOST_ID,
+  TELLFIX_HOST_ID,
   dataUrlToBlob,
   isBridgeAsk,
   type BridgeAsk,
   type BridgeOutcome,
 } from "./lib/extension-bridge.ts";
+import { createShadowHost, isTellfixEvent } from "./lib/shadow-host.ts";
 
 // The widget as the browser extension injects it: what it asks the
 // extension's content script for, and how it opens.
@@ -89,6 +94,14 @@ describe("tabScreenshot", () => {
     expect(await text(shot)).toBe("shot");
   });
 
+  it("takes one photo at a time, so the widget is not left hidden", async () => {
+    vi.stubGlobal("requestAnimationFrame", (fn: FrameRequestCallback) => setTimeout(() => fn(0), 0));
+    const host = document.createElement("div");
+    stop = relay(() => ({ ok: true, result: { dataUrl: `data:image/png;base64,${btoa("shot")}` } })).stop;
+    await Promise.all([tabScreenshot({ exclude: host }), tabScreenshot({ exclude: host })]);
+    expect(host.style.getPropertyValue("visibility")).toBe("");
+  });
+
   it("puts the widget back when the photo fails", async () => {
     vi.stubGlobal("requestAnimationFrame", (fn: FrameRequestCallback) => setTimeout(() => fn(0), 0));
     const host = document.createElement("div");
@@ -108,7 +121,7 @@ describe("dataUrlToBlob", () => {
 });
 
 describe("open", () => {
-  const shadow = () => document.getElementById("tellfix-widget")?.shadowRoot ?? null;
+  const shadow = () => document.getElementById(TELLFIX_EXTENSION_HOST_ID)?.shadowRoot ?? null;
   const ready = () =>
     act(async () => {
       await import("./widget-ui.tsx");
@@ -116,7 +129,7 @@ describe("open", () => {
     });
 
   it("is published for the extension under its own symbol, not window.Tellfix", () => {
-    expect(Reflect.get(window, Symbol.for(EXTENSION_GLOBAL))).toEqual({ open });
+    expect(Reflect.get(window, Symbol.for(EXTENSION_GLOBAL))).toEqual({ open, close });
     expect((window as unknown as { Tellfix?: unknown }).Tellfix).toBeUndefined();
   });
 
@@ -126,12 +139,14 @@ describe("open", () => {
     act(() => open({ projectId: "p1", projectName: "Acme staging", key: "k1" }));
     await ready();
     expect(shadow()?.textContent).toContain("Reporting to Acme staging");
-    const first = document.getElementById("tellfix-widget");
+    const first = document.getElementById(TELLFIX_EXTENSION_HOST_ID);
+    expect(first).not.toBeNull();
+    expect(document.getElementById(TELLFIX_HOST_ID)).toBeNull();
 
     // the same project again: the same widget
     act(() => open({ projectId: "p1", projectName: "Acme staging", key: "k2" }));
     await ready();
-    expect(document.getElementById("tellfix-widget")).toBe(first);
+    expect(document.getElementById(TELLFIX_EXTENSION_HOST_ID)).toBe(first);
     // and its requests carry the newest key
     const r = relay(() => ({ ok: true, result: { dataUrl: "data:image/png;base64,AA==" } }));
     stop = r.stop;
@@ -140,8 +155,111 @@ describe("open", () => {
 
     act(() => open({ projectId: "p2", projectName: "Shop", key: "k3" }));
     await ready();
-    expect(document.querySelectorAll("#tellfix-widget")).toHaveLength(1);
+    expect(document.querySelectorAll(`#${TELLFIX_EXTENSION_HOST_ID}`)).toHaveLength(1);
     expect(shadow()?.textContent).toContain("Reporting to Shop");
     expect(shadow()?.textContent).not.toContain("Acme staging");
+  });
+
+  it("coexists with an embedded widget host, closes it on open, and preserves draft across close/reopen", async () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    const embedded = createShadowHost({ id: TELLFIX_HOST_ID });
+    document.body.appendChild(embedded.element);
+    const embeddedClose = vi.fn(() => embedded.element.removeAttribute(OPEN_ATTRIBUTE));
+    embedded.element.setAttribute(OPEN_ATTRIBUTE, "");
+    Reflect.set(window, "Tellfix", { open: vi.fn(), close: embeddedClose });
+
+    try {
+      act(() => open({ projectId: "p-coexist", projectName: "Internal QA", key: "k-coexist-1" }));
+      await ready();
+
+      const extHost = document.getElementById(TELLFIX_EXTENSION_HOST_ID)!;
+      expect(extHost).not.toBeNull();
+      expect(document.getElementById(TELLFIX_HOST_ID)).toBe(embedded.element);
+      expect(document.querySelectorAll(`#${TELLFIX_HOST_ID}`)).toHaveLength(1);
+      expect(document.querySelectorAll(`#${TELLFIX_EXTENSION_HOST_ID}`)).toHaveLength(1);
+
+      // Both hosts keep data-tellfix-host and rr-block for event isolation and replay exclusion
+      expect(extHost.hasAttribute("data-tellfix-host")).toBe(true);
+      expect(extHost.classList.contains("rr-block")).toBe(true);
+      expect(embedded.element.hasAttribute("data-tellfix-host")).toBe(true);
+      expect(embedded.element.classList.contains("rr-block")).toBe(true);
+      const click = new MouseEvent("click", { bubbles: true, composed: true });
+      extHost.dispatchEvent(click);
+      expect(isTellfixEvent(click)).toBe(true);
+
+      // Opening the extension widget closes any open embedded widget
+      expect(embeddedClose).toHaveBeenCalledTimes(1);
+      expect(extHost.hasAttribute(OPEN_ATTRIBUTE)).toBe(true);
+
+      // Start a feature request draft in the extension widget
+      const featureBtn = [...(shadow()?.querySelectorAll("button") ?? [])].find((b) =>
+        b.textContent?.includes("Suggest a feature"),
+      );
+      expect(featureBtn).toBeDefined();
+      act(() => featureBtn!.click());
+      await ready();
+      const textarea = shadow()?.querySelector("textarea");
+      expect(textarea).not.toBeNull();
+      act(() => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+        setter.call(textarea, "Keep draft across widget switches");
+        textarea!.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+
+      // Closing via the extension symbol hides the panel without destroying the draft
+      act(() => close());
+      await ready();
+      expect(extHost.hasAttribute(OPEN_ATTRIBUTE)).toBe(false);
+      expect(extHost.getAttribute("aria-modal")).toBeNull();
+      expect(shadow()?.querySelector("textarea")?.closest("[hidden]")).not.toBeNull();
+
+      embedded.element.setAttribute(OPEN_ATTRIBUTE, "");
+      // Reopening for the same project closes the embedded widget again and restores the draft
+      act(() => open({ projectId: "p-coexist", projectName: "Internal QA", key: "k-coexist-2" }));
+      await ready();
+      expect(embeddedClose).toHaveBeenCalledTimes(2);
+      expect(extHost.hasAttribute(OPEN_ATTRIBUTE)).toBe(true);
+      expect(shadow()?.querySelector("textarea")?.closest("[hidden]")).toBeNull();
+      expect(shadow()?.querySelector("textarea")?.value).toBe("Keep draft across widget switches");
+    } finally {
+      act(() => close());
+      embedded.element.remove();
+      Reflect.deleteProperty(window, "Tellfix");
+    }
+  });
+
+  it.each([
+    ["is recording", [OPEN_ATTRIBUTE, BUSY_ATTRIBUTE]],
+    ["is an older one that doesn't say whether it is", []],
+  ])("leaves the page's own widget open when it %s", async (_, attributes) => {
+    vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    const embedded = createShadowHost({ id: TELLFIX_HOST_ID }).element;
+    for (const name of attributes) embedded.setAttribute(name, "");
+    document.body.appendChild(embedded);
+    const embeddedClose = vi.fn();
+    Reflect.set(window, "Tellfix", { close: embeddedClose });
+    try {
+      act(() => open({ projectId: "p-own", projectName: "Own", key: "k-own" }));
+      await ready();
+      expect(shadow()?.textContent).toContain("Reporting to Own");
+      expect(embeddedClose).not.toHaveBeenCalled();
+    } finally {
+      act(() => close());
+      embedded.remove();
+      Reflect.deleteProperty(window, "Tellfix");
+    }
+  });
+
+  it("starts directly in the requested mode when config.mode is provided", async () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    vi.stubGlobal("requestAnimationFrame", (fn: FrameRequestCallback) => setTimeout(() => fn(0), 0));
+    const r = relay(() => ({ ok: true, result: { dataUrl: `data:image/png;base64,${btoa("shot")}` } }));
+    stop = r.stop;
+
+    act(() => open({ projectId: "p-mode", projectName: "Direct", key: "k-mode", mode: "screenshot" }));
+    await ready();
+    await vi.waitFor(() => {
+      expect(r.asked.some((a) => a.request.type === "capture")).toBe(true);
+    });
   });
 });

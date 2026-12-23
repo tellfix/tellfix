@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { captureErrors } from "./metadata.ts";
-import { createTellfix, type Tellfix } from "./tellfix.ts";
+import { createTellfix, type Tellfix, type TellfixOptions } from "./tellfix.ts";
 import type { CaptureLoader } from "./loader.ts";
 import type { Mark } from "./marks.ts";
 import type { SessionRecordingOptions } from "./session.ts";
@@ -10,11 +10,13 @@ import type { Report, Transport } from "./transport.ts";
 // tests settle by hand so the timing cases can be driven exactly.
 const capture = vi.hoisted(() => ({
   captureViewport: vi.fn<() => Promise<Blob>>(),
-  bakeMarks: vi.fn<(shot: Blob, marks: Mark[]) => Promise<Blob>>(),
+  captureFullPage: vi.fn<(options: { signal: AbortSignal }) => Promise<Blob>>(),
+  bakeMarks: vi.fn<(shot: Blob, marks: Mark[], options?: unknown) => Promise<Blob>>(),
 }));
 vi.mock("./capture.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./capture.ts")>()),
   captureViewport: capture.captureViewport,
+  captureFullPage: capture.captureFullPage,
   bakeMarks: capture.bakeMarks,
 }));
 
@@ -27,9 +29,14 @@ const recorder = vi.hoisted(() => ({
   paused: false,
   /** What each recording's `ready` is; resolved unless a test says otherwise. */
   ready: { current: Promise.resolve() as Promise<void> },
+  /** Optional override for gzipJson in size-cap tests. */
+  gzipJson: null as ((json: string) => Promise<Blob>) | null,
 }));
-vi.mock("./session.ts", () => ({
+vi.mock("./session.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./session.ts")>()),
   canSessionRecord: () => true,
+  gzipJson: (json: string) =>
+    recorder.gzipJson ? recorder.gzipJson(json) : Promise.resolve(new Blob([json], { type: "application/json" })),
   startSessionRecording: (options: SessionRecordingOptions) => {
     recorder.start(options);
     recorder.paused = false;
@@ -337,6 +344,143 @@ describe("Draft screenshots", () => {
     draft.cancel();
     expect(revokeObjectURL).toHaveBeenCalledWith("blob:1");
     expect(draft.getState().screenshotUrl).toBeNull();
+  });
+
+  it("captures the full page when captureScreenshot({ fullPage: true }) is requested", async () => {
+    const full = blob("full-page");
+    capture.captureFullPage.mockResolvedValue(full);
+    const draft = bb.draft();
+
+    draft.captureScreenshot({ fullPage: true });
+    await draft.submit({});
+
+    expect(capture.captureFullPage).toHaveBeenCalledTimes(1);
+    expect(capture.captureViewport).not.toHaveBeenCalled();
+    expect(sent[0]?.screenshot).toBe(full);
+  });
+
+  it("names the element under a mark on a full page, wherever the page is scrolled", async () => {
+    capture.captureFullPage.mockResolvedValue(blob("full-page"));
+    capture.bakeMarks.mockResolvedValue(blob("baked"));
+    const target = document.createElement("button");
+    target.id = "far-down";
+    document.body.appendChild(target);
+    let scrollY = 1500;
+    vi.spyOn(window, "scrollY", "get").mockImplementation(() => scrollY);
+    const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation((to: unknown) => {
+      scrollY = (to as ScrollToOptions).top ?? 0;
+    });
+    target.getBoundingClientRect = () => new DOMRect(100, 4000 - scrollY, 60, 40);
+    const originalFromPoint = document.elementFromPoint;
+    document.elementFromPoint = (_x, y) => (Math.abs(y - (4020 - scrollY)) < 20 && y < innerHeight ? target : null);
+
+    try {
+      const draft = bb.draft();
+      capture.captureFullPage.mockResolvedValue(blob("full-page"));
+      capture.bakeMarks.mockResolvedValue(blob("cropped"));
+      draft.captureScreenshot({ fullPage: true });
+      expect(draft.getState().pageWidth).toBe(window.innerWidth);
+      await flush();
+      const mark: Mark = { id: "m", kind: "box", color: "#e11d48", x: 96, y: 3996, width: 68, height: 48 };
+      draft.markUp([mark]);
+      await draft.submit({});
+
+      expect(capture.bakeMarks.mock.calls.at(-1)?.[2]).toMatchObject({ pageWidth: window.innerWidth });
+      // The region stays where it is on the page, as on the screenshot.
+      expect(sent[0]?.region).toEqual({ x: 96, y: 3996, width: 68, height: 48, selector: "button#far-down" });
+      expect(scrollY).toBe(1500);
+      expect(scrollTo).toHaveBeenCalled();
+    } finally {
+      document.elementFromPoint = originalFromPoint;
+      target.remove();
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("stops a full-page capture on cancel, and when another screenshot replaces it", () => {
+    capture.captureFullPage.mockReturnValue(new Promise(() => {}));
+    capture.captureViewport.mockResolvedValue(blob("plain"));
+    const draft = bb.draft();
+    const signals = () => capture.captureFullPage.mock.calls.map(([options]) => options.signal.aborted);
+    capture.captureFullPage.mockClear();
+
+    draft.captureScreenshot({ fullPage: true });
+    expect(signals()).toEqual([false]);
+    draft.captureScreenshot({ fullPage: true });
+    expect(signals()).toEqual([true, false]);
+    draft.cancel();
+    expect(signals()).toEqual([true, true]);
+    expect(draft.getState().pageWidth).toBeNull();
+  });
+
+  it("never falls back to the whole screenshot when a crop can't be applied", async () => {
+    capture.captureViewport.mockResolvedValue(blob("whole"));
+    capture.bakeMarks.mockRejectedValue(new Error("The crop is outside the screenshot"));
+    const draft = bb.draft();
+    draft.captureScreenshot();
+    await flush();
+
+    draft.markUp([], { x: 10, y: 10, width: 150, height: 100 });
+    await flush();
+
+    expect(draft.getState()).toMatchObject({ screenshotFailed: true, screenshotUrl: null });
+    await draft.submit({ text: "still send text" });
+    expect(sent[0]?.screenshot).toBeUndefined();
+  });
+
+  it("names the marked element of a cropped report, but sends no region: it is measured on the whole shot", async () => {
+    const plain = blob("plain");
+    const cropped = blob("cropped");
+    capture.captureViewport.mockResolvedValue(plain);
+    capture.bakeMarks.mockResolvedValue(cropped);
+
+    const target = document.createElement("button");
+    target.id = "checkout-btn";
+    target.getBoundingClientRect = () => new DOMRect(100, 50, 60, 40);
+    document.body.appendChild(target);
+    const originalFromPoint = document.elementFromPoint;
+    const elementFromPoint = vi.fn(() => target);
+    document.elementFromPoint = elementFromPoint;
+
+    try {
+      const draft = bb.draft();
+      draft.captureScreenshot();
+      await flush();
+
+      const crop = { x: 40, y: 10, width: 200, height: 120 };
+      const mark: Mark = { id: "m-crop", kind: "box", color: "#e11d48", x: 100, y: 50, width: 60, height: 40 };
+      draft.markUp([mark], crop);
+      await draft.submit({});
+
+      expect(capture.bakeMarks).toHaveBeenCalledWith(plain, [mark], expect.objectContaining({ crop }));
+      expect(sent[0]?.screenshot).toBe(cropped);
+      // Sampled at the original uncropped mark center (130, 70), not shifted by crop (40, 10)
+      expect(elementFromPoint).toHaveBeenCalledWith(130, 70);
+      expect(sent[0]?.region).toBeUndefined();
+      expect(sent[0]?.metadata.selector).toBe("button#checkout-btn");
+    } finally {
+      document.elementFromPoint = originalFromPoint;
+      target.remove();
+    }
+  });
+
+  it("preserves fail-closed blur handling when baking a cropped shot with blur fails", async () => {
+    const plain = blob("plain-sensitive");
+    capture.captureViewport.mockResolvedValue(plain);
+    capture.bakeMarks.mockRejectedValue(new Error("tainted canvas"));
+    const draft = bb.draft();
+
+    draft.captureScreenshot();
+    await flush();
+
+    const blurMark: Mark = { id: "b1", kind: "blur", color: "#e11d48", x: 20, y: 20, width: 80, height: 30 };
+    const crop = { x: 10, y: 10, width: 150, height: 100 };
+    draft.markUp([blurMark], crop);
+    await flush();
+
+    expect(draft.getState()).toMatchObject({ screenshotFailed: true, screenshotUrl: null });
+    await draft.submit({ text: "still send text" });
+    expect(sent[0]?.screenshot).toBeUndefined();
   });
 });
 
@@ -766,6 +910,25 @@ describe("Draft trail", () => {
     expect(sent[0]?.metadata.requests?.map((r) => new URL(r.url).pathname)).toEqual(["/api/pay"]);
   });
 
+  it("names no clicked control the engine's privacy hides", async () => {
+    const button = document.createElement("button");
+    button.id = "patient";
+    button.textContent = "Ana Lima";
+    document.body.append(button);
+    bb.destroy();
+    for (const maskAllText of [false, true]) {
+      bb = createTellfix({ transport, privacy: { maskAllText } });
+      button.click();
+      await bb.draft().submit({ text: "x" });
+      bb.destroy();
+    }
+    button.remove();
+    expect(sent.map((r) => r.metadata.actions)).toEqual([
+      [{ at: 1_000, type: "click", target: "button#patient", label: "Ana Lima" }],
+      [{ at: 1_000, type: "click", target: "button#patient" }],
+    ]);
+  });
+
   it("for a recording, carries what happened until Stop", async () => {
     recorder.stop.mockResolvedValue({ session: blob("session"), audio: null });
     capture.captureViewport.mockResolvedValue(blob("last frame"));
@@ -1187,5 +1350,130 @@ describe("Draft markup re-editing and recording controls", () => {
     expect(recorder.resume).toHaveBeenCalledOnce();
 
     draft.cancel();
+  });
+});
+
+describe("attachReplay", () => {
+  // The buffer itself is tested against rrweb in session.rrweb.test.ts; here
+  // rrweb is a stand-in that says what it is told to.
+  const setup = async (option: TellfixOptions["replayBuffer"] = true) => {
+    let emit: (event: Record<string, unknown>) => void = () => {};
+    const stopRrweb = vi.fn();
+    const loader = {
+      recorder: vi.fn(async () => ({
+        record: ((options: { emit: typeof emit }) => {
+          emit = options.emit;
+          return stopRrweb;
+        }) as unknown as Awaited<ReturnType<CaptureLoader["recorder"]>>["record"],
+      })),
+      rasteriser: vi.fn(() => Promise.reject(new Error("unused"))),
+    };
+    capture.captureViewport.mockResolvedValue(blob("thumb"));
+    const tellfix = createTellfix({
+      transport,
+      loader,
+      replayBuffer: option,
+      sentry: { eventId: "0123456789abcdef0123456789abcdef" },
+    });
+    const page = (n: number) => emit({ type: 2, timestamp: Date.now(), data: { n } });
+    return { tellfix, loader, stopRrweb, page };
+  };
+
+  it("keeps nothing and loads nothing without the option", async () => {
+    const { tellfix, loader } = await setup(false);
+    tellfix.startReplay?.();
+    expect(loader.recorder).not.toHaveBeenCalled();
+    expect(tellfix.hasReplay?.()).toBe(false);
+    expect(tellfix.replayWindowMs?.()).toBeUndefined();
+    await expect(tellfix.draft().attachReplay()).rejects.toThrow("not running");
+    tellfix.destroy();
+  });
+
+  it("records from startReplay() until its last caller is done", async () => {
+    const { tellfix, loader, stopRrweb, page } = await setup({ windowMs: 90_000 });
+    const heard = vi.fn();
+    tellfix.subscribeReplay?.(heard);
+    await flush();
+    expect(loader.recorder).not.toHaveBeenCalled();
+
+    const done = tellfix.startReplay?.();
+    const alsoDone = tellfix.startReplay?.();
+    await flush();
+    expect(loader.recorder).toHaveBeenCalledOnce();
+    expect(tellfix.replayWindowMs?.()).toBe(90_000);
+    await expect(tellfix.draft().attachReplay()).rejects.toThrow("No recent activity captured yet");
+    page(1);
+    expect(heard).toHaveBeenCalledOnce();
+    expect(tellfix.hasReplay?.()).toBe(true);
+
+    done?.();
+    done?.();
+    expect(tellfix.hasReplay?.()).toBe(true);
+    alsoDone?.();
+    expect(stopRrweb).toHaveBeenCalledOnce();
+    expect(tellfix.hasReplay?.()).toBe(false);
+    expect(heard).toHaveBeenCalledTimes(2);
+    tellfix.destroy();
+  });
+
+  it("sends the replay with a screenshot and the page's Sentry ids, and destroy() stops the buffer", async () => {
+    const { tellfix, stopRrweb, page } = await setup();
+    tellfix.startReplay?.();
+    await flush();
+    page(1);
+    const draft = tellfix.draft();
+    await draft.attachReplay();
+    expect(draft.getState()).toMatchObject({ hasSession: true, screenshotUrl: "blob:1" });
+    await draft.submit({ text: "it broke" });
+    expect(sent[0]?.session).toBeInstanceOf(Blob);
+    expect(sent[0]?.screenshot).toBeInstanceOf(Blob);
+    expect(sent[0]?.metadata.sentry?.eventId).toBe("0123456789abcdef0123456789abcdef");
+    tellfix.destroy();
+    expect(stopRrweb).toHaveBeenCalledOnce();
+  });
+
+  it("replaces a full-page, cropped screenshot taken before it", async () => {
+    const { tellfix, page } = await setup();
+    tellfix.startReplay?.();
+    await flush();
+    page(1);
+    const draft = tellfix.draft();
+    capture.captureFullPage.mockResolvedValue(blob("full-page"));
+    capture.bakeMarks.mockResolvedValue(blob("cropped"));
+    draft.captureScreenshot({ fullPage: true });
+    draft.markUp([], { x: 0, y: 0, width: 10, height: 10 });
+    expect(draft.getState().pageWidth).not.toBeNull();
+    await draft.attachReplay();
+    expect(draft.getState().pageWidth).toBeNull();
+    // no longer cropped: what is pointed at next is on the whole viewport
+    draft.pointAt(document.body);
+    await draft.submit({ text: "here" });
+    expect(sent[0]?.region).toBeDefined();
+    tellfix.destroy();
+    capture.captureFullPage.mockReset();
+  });
+
+  it("sends the latest part alone when the whole is too large, and says so when that is too", async () => {
+    const { tellfix, page } = await setup();
+    tellfix.startReplay?.();
+    await flush();
+    page(1);
+    page(2);
+    const sized = (json: string, size: number) =>
+      Object.defineProperty(new Blob([json], { type: "application/gzip" }), "size", { value: size });
+    const MiB = 1024 * 1024;
+    try {
+      recorder.gzipJson = async (json) => sized(json, json.includes('"n":1') ? 18 * MiB : 8 * MiB);
+      const draft = tellfix.draft();
+      await draft.attachReplay();
+      await draft.submit({ text: "pruned" });
+      expect(sent[0]?.session?.size).toBe(8 * MiB);
+
+      recorder.gzipJson = async (json) => sized(json, 16 * MiB);
+      await expect(tellfix.draft().attachReplay()).rejects.toThrow("Replay too large");
+    } finally {
+      recorder.gzipJson = null;
+      tellfix.destroy();
+    }
   });
 });

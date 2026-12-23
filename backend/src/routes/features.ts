@@ -1,15 +1,16 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { z } from "zod";
-import type { Feature, FeatureDetail } from "@tellfix/shared";
+import type { Feature, FeatureDetail, TeamRole } from "@tellfix/shared";
 
 import { sendFeatureStatusEvent } from "../integrations/webhook-events.ts";
-import { projectAccess } from "../lib/access.ts";
+import { projectAccess, inHistory } from "../lib/access.ts";
 import { sendFeatureShippedEmails } from "../lib/lifecycle-emails.ts";
-import { toFeature, toIssues } from "../lib/serialize.ts";
+import { atLeast } from "../lib/teams.ts";
+import { reportLinks, toFeature, toIssues } from "../lib/serialize.ts";
 import { runInBackground } from "../runtime/background.ts";
 import { requireModule } from "../store/modules.ts";
-import type { FeatureRecord, IssueStore, ProjectRecord } from "../store/types.ts";
+import type { FeatureRecord, FeatureStore, IssueStore, ProjectRecord } from "../store/types.ts";
 import type { AppEnv } from "../types.ts";
 
 // A project's features: the things its users want built, each collecting the
@@ -30,15 +31,22 @@ const createSchema = z.object({
   title,
   description: description.optional(),
   status: status.optional(),
+  isPublic: z.boolean().optional(),
   /** Feature requests to attach straight away, e.g. the one it was made from. */
   requestIds: z.array(z.string().min(1)).max(100).optional(),
 });
 
 const updateSchema = z
-  .object({ title: title.optional(), description: description.nullable().optional(), status: status.optional() })
-  .refine((b) => b.title !== undefined || b.description !== undefined || b.status !== undefined, {
-    message: "nothing to update",
-  });
+  .object({
+    title: title.optional(),
+    description: description.nullable().optional(),
+    status: status.optional(),
+    isPublic: z.boolean().optional(),
+  })
+  .refine(
+    (b) => b.title !== undefined || b.description !== undefined || b.status !== undefined || b.isPublic !== undefined,
+    { message: "nothing to update" },
+  );
 
 const mergeSchema = z.object({ into: z.string().min(1) });
 
@@ -47,31 +55,55 @@ const mergeSchema = z.object({ into: z.string().min(1) });
 async function featureAccess(
   c: Context<AppEnv>,
   id: string,
-): Promise<{ feature: FeatureRecord; project: ProjectRecord } | Response> {
+): Promise<{ feature: FeatureRecord; project: ProjectRecord; role: TeamRole; since?: number } | Response> {
   const feature = await requireModule(c.get("store"), "features").get(id);
   if (!feature) return c.json({ error: "Not found" }, 404);
   const access = await projectAccess(c, feature.projectId, "member");
-  return access instanceof Response ? access : { feature, project: access.project };
+  return access instanceof Response
+    ? access
+    : { feature, project: access.project, role: access.role, since: access.benefits.since };
 }
 
-/** The feature as the API shows it, with its current request count. */
-async function present(issues: IssueStore, feature: FeatureRecord): Promise<Feature> {
-  const requestCount = await issues.countForProject(feature.projectId, { featureId: feature.id });
-  return toFeature(feature, requestCount);
+/** What a feature shows the public is an admin's to decide, as the portal
+ *  itself is: the response to send someone else who tries, or null. Anyone in
+ *  the Team may still reword a public feature or merge into it; a merge keeps
+ *  the target's words and whether it is public, so it publishes nothing. */
+function refusePublishing(c: Context<AppEnv>, role: TeamRole): Response | null {
+  if (atLeast(role, "admin")) return null;
+  return c.json({ error: "Only team admins can change whether a feature is public" }, 403);
+}
+
+/** The feature as the API shows it, with its current request and vote counts. */
+async function present(
+  issues: IssueStore,
+  features: FeatureStore,
+  feature: FeatureRecord,
+  since?: number,
+): Promise<Feature> {
+  const [requestCount, voteCount] = await Promise.all([
+    issues.countForProject(feature.projectId, { featureId: feature.id, since }),
+    features.countVotes(feature.id),
+  ]);
+  return toFeature(feature, requestCount, voteCount);
 }
 
 export const featuresRoute = new Hono<AppEnv>()
   .get("/projects/:projectId/features", async (c) => {
     const access = await projectAccess(c, c.req.param("projectId"), "member");
     if (access instanceof Response) return access;
-    const rows = await requireModule(c.get("store"), "features").listForProject(access.project.id);
-    return c.json(rows.map((r) => toFeature(r, r.requestCount)));
+    const rows = await requireModule(c.get("store"), "features").listForProject(
+      access.project.id,
+      access.benefits.since,
+    );
+    return c.json(rows.map((r) => toFeature(r, r.requestCount, r.voteCount)));
   })
   .post("/projects/:projectId/features", async (c) => {
     const parsed = createSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: "Invalid body", issues: parsed.error.issues }, 400);
     const access = await projectAccess(c, c.req.param("projectId"), "member");
     if (access instanceof Response) return access;
+    const refused = parsed.data.isPublic ? refusePublishing(c, access.role) : null;
+    if (refused) return refused;
     const { project } = access;
     const store = c.get("store");
     const features = requireModule(store, "features");
@@ -83,7 +115,10 @@ export const featuresRoute = new Hono<AppEnv>()
       const issues = await store.issues.getMany(requestIds);
       if (
         issues.length !== requestIds.length ||
-        issues.some((issue) => issue.projectId !== project.id || issue.kind !== "feature")
+        issues.some(
+          (issue) =>
+            issue.projectId !== project.id || issue.kind !== "feature" || !inHistory(issue, access.benefits.since),
+        )
       ) {
         return c.json({ error: "Not a feature request in this project" }, 400);
       }
@@ -94,21 +129,26 @@ export const featuresRoute = new Hono<AppEnv>()
       title: parsed.data.title,
       description: parsed.data.description ?? null,
       status: parsed.data.status,
+      isPublic: parsed.data.isPublic,
     });
-    if (requestIds.length === 0) return c.json(toFeature(feature, 0), 201);
+    if (requestIds.length === 0) return c.json(toFeature(feature, 0, 0), 201);
     await features.attachMany(requestIds, feature.id);
     // Counted, not assumed: a request deleted since the check isn't attached.
-    return c.json(await present(store.issues, feature), 201);
+    return c.json(await present(store.issues, features, feature, access.benefits.since), 201);
   })
   .get("/features/:id", async (c) => {
     const store = c.get("store");
+    const features = requireModule(store, "features");
     const access = await featureAccess(c, c.req.param("id"));
     if (access instanceof Response) return access;
     const { feature } = access;
-    const rows = await store.issues.listForProject(feature.projectId, { featureId: feature.id });
-    const { storage } = c.get("deps");
+    const [rows, voteCount] = await Promise.all([
+      store.issues.listForProject(feature.projectId, { featureId: feature.id, since: access.since }),
+      features.countVotes(feature.id),
+    ]);
+    const storage = reportLinks(c.get("deps"), access.since !== undefined);
     const detail: FeatureDetail = {
-      ...toFeature(feature, rows.length),
+      ...toFeature(feature, rows.length, voteCount),
       requests: await toIssues(rows, storage),
     };
     return c.json(detail);
@@ -120,10 +160,12 @@ export const featuresRoute = new Hono<AppEnv>()
     const features = requireModule(store, "features");
     const access = await featureAccess(c, c.req.param("id"));
     if (access instanceof Response) return access;
+    const refused = parsed.data.isPublic !== undefined ? refusePublishing(c, access.role) : null;
+    if (refused) return refused;
     const { feature, project } = access;
     const updated = await features.update(feature.id, parsed.data);
     if (!updated) return c.json({ error: "Not found" }, 404);
-    const shown = await present(store.issues, updated);
+    const shown = await present(store.issues, features, updated, access.since);
     if (updated.status !== feature.status) {
       const deps = c.get("deps");
       const uid = c.get("authUser").token?.sub ?? null;
@@ -157,5 +199,5 @@ export const featuresRoute = new Hono<AppEnv>()
     await features.merge(from.id, into.id);
     const merged = await features.get(into.id);
     if (!merged) return c.json({ error: "Not found" }, 404);
-    return c.json(await present(store.issues, merged));
+    return c.json(await present(store.issues, features, merged, intoAccess.since));
   });

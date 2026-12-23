@@ -146,10 +146,18 @@ describe("the exported screens", () => {
 
     render(<Chooser {...props} canRecord onFeature={onFeature} />);
     expect(button("Record")).toBeDefined();
+    expect(button("Full page")).toBeUndefined();
     act(() => button("Screenshot")?.click());
     act(() => button("Suggest a feature")?.click());
     expect(onScreenshot).toHaveBeenCalledTimes(1);
     expect(onFeature).toHaveBeenCalledTimes(1);
+
+    const onFullPageScreenshot = vi.fn();
+    render(<Chooser {...props} canRecord onFeature={onFeature} onFullPageScreenshot={onFullPageScreenshot} />);
+    expect(button("Full page")).toBeDefined();
+    act(() => button("Full page")?.click());
+    expect(onFullPageScreenshot).toHaveBeenCalledTimes(1);
+    expect(onScreenshot).toHaveBeenCalledTimes(1);
   });
 
   it("Composer hands back what the user typed", () => {
@@ -162,6 +170,23 @@ describe("the exported screens", () => {
     expect(onSubmit).toHaveBeenCalledWith("The total is wrong", null);
     // keeps nothing in the host page's storage unless asked
     expect(Object.keys(sessionStorage).filter((k) => k.startsWith("tellfix:draft"))).toEqual([]);
+  });
+
+  it("Composer doesn't send on Cmd+Enter while the user is on its discard question", () => {
+    const onSubmit = vi.fn();
+    render(<Composer position="bottom-right" onCancel={() => {}} onSubmit={onSubmit} />);
+    act(() => button("Prefer to type?")?.click());
+    const box = container.querySelector("textarea")!;
+    act(() => typeInto(box, "The total is wrong"));
+    act(() => button("Close")?.click());
+    const cmdEnter = (target: Element) =>
+      act(() => {
+        target.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true }));
+      });
+    cmdEnter(button("Discard")!);
+    expect(onSubmit).not.toHaveBeenCalled();
+    cmdEnter(box);
+    expect(onSubmit).toHaveBeenCalledTimes(1);
   });
 
   it("Composer given a draftScope keeps the words for that scope until told to forget them", () => {
@@ -238,7 +263,7 @@ describe("the exported screens", () => {
     expect(Object.keys(sessionStorage).filter((k) => k.startsWith("tellfix:draft"))).toEqual([]);
   });
 
-  it("Result says thanks and closes itself; an error waits to be dismissed", () => {
+  it("Result says thanks and waits to be dismissed; an error waits to be dismissed", () => {
     vi.useFakeTimers();
     const onClose = vi.fn();
     render(<Result kind="success" id="abcdef123456" thanks="Got it" position="bottom-right" onClose={onClose} />);
@@ -247,7 +272,9 @@ describe("the exported screens", () => {
     // on the panel for a host instead.
     expect(container.textContent).not.toContain("abcdef12");
     expect(container.firstElementChild?.getAttribute("data-report-id")).toBe("abcdef123456");
-    act(() => vi.advanceTimersByTime(3000));
+    act(() => vi.advanceTimersByTime(10000));
+    expect(onClose).not.toHaveBeenCalled();
+    act(() => button("Close")?.click());
     expect(onClose).toHaveBeenCalledTimes(1);
 
     render(<Result kind="error" message="Offline" position="bottom-right" onClose={onClose} />);

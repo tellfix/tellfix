@@ -5,9 +5,12 @@ import {
   byDemand,
   FEATURE_FILTERS,
   isOpen,
+  parseFeatureFilter,
+  readFeaturesBack,
   statusLabel,
   syncDraft,
   titleFromRequest,
+  updateFeatureFilter,
   waitingRequests,
 } from "./feature";
 
@@ -15,7 +18,9 @@ const feature = (over: Partial<Feature> & { id: string }): Feature => ({
   projectId: "p1",
   title: "T",
   status: "under_review",
+  isPublic: false,
   requestCount: 0,
+  voteCount: 0,
   createdAt: "2026-10-01T00:00:00.000Z",
   updatedAt: "2026-10-01T00:00:00.000Z",
   ...over,
@@ -61,6 +66,46 @@ describe("feature filters", () => {
     expect(shipped?.match({ status: "shipped" })).toBe(true);
     expect(statusLabel("in_progress")).toBe("In progress");
   });
+
+  it("parses valid status query params and falls back to open for missing or unknown values", () => {
+    expect(parseFeatureFilter(new URLSearchParams())).toBe("open");
+    expect(parseFeatureFilter(new URLSearchParams("status="))).toBe("open");
+    expect(parseFeatureFilter(new URLSearchParams("status=bogus"))).toBe("open");
+    for (const f of FEATURE_FILTERS) {
+      expect(parseFeatureFilter(new URLSearchParams(`status=${f.key}`))).toBe(f.key);
+    }
+  });
+
+  it("updates status query param while omitting the default open value and preserving other params", () => {
+    let params = new URLSearchParams("foo=bar");
+    params = updateFeatureFilter(params, "shipped");
+    expect(params.toString()).toBe("foo=bar&status=shipped");
+
+    params = updateFeatureFilter(params, "all");
+    expect(params.toString()).toBe("foo=bar&status=all");
+
+    params = updateFeatureFilter(params, "open");
+    expect(params.toString()).toBe("foo=bar");
+
+    expect(updateFeatureFilter(new URLSearchParams("status=planned"), "open").toString()).toBe("");
+  });
+
+  it("validates the Features return URL from router state", () => {
+    expect(readFeaturesBack(null, "p1")).toBe("/projects/p1/features");
+    expect(readFeaturesBack(undefined, "p1")).toBe("/projects/p1/features");
+    expect(readFeaturesBack({}, "p1")).toBe("/projects/p1/features");
+    expect(readFeaturesBack({ back: 123 }, "p1")).toBe("/projects/p1/features");
+    expect(readFeaturesBack({ back: "/projects/p1/features" }, "p1")).toBe("/projects/p1/features");
+    expect(readFeaturesBack({ back: "/projects/p1/features?status=shipped" }, "p1")).toBe(
+      "/projects/p1/features?status=shipped",
+    );
+    expect(readFeaturesBack({ back: "/projects/p2/features?status=shipped" }, "p1")).toBe("/projects/p1/features");
+    expect(readFeaturesBack({ back: "/projects/p1/features/f2" }, "p1")).toBe("/projects/p1/features");
+    expect(readFeaturesBack({ back: "/projects/p1/features-extra?status=shipped" }, "p1")).toBe(
+      "/projects/p1/features",
+    );
+    expect(readFeaturesBack({ back: "https://evil.example/projects/p1/features" }, "p1")).toBe("/projects/p1/features");
+  });
 });
 
 describe("waitingRequests", () => {
@@ -88,6 +133,19 @@ describe("titleFromRequest", () => {
     const title = titleFromRequest({ text: "a".repeat(120) });
     expect(title).toHaveLength(80);
     expect(title.endsWith("…")).toBe(true);
+  });
+
+  it("never cuts an emoji in half", () => {
+    expect(titleFromRequest({ text: `${"a".repeat(78)}🎉🎉🎉` })).toBe(`${"a".repeat(78)}🎉…`);
+    expect(titleFromRequest({ text: "🎉".repeat(80) })).toBe("🎉".repeat(80));
+  });
+
+  it("reads transcriptTitle from lean summary rows when text is absent", () => {
+    expect(titleFromRequest({ audio: true, transcriptTitle: "Voice request title" })).toBe("Voice request title");
+    expect(titleFromRequest({ video: {}, transcriptTitle: "Video request title" })).toBe("Video request title");
+    expect(titleFromRequest({ text: "Typed title", audio: true, transcriptTitle: "Voice request title" })).toBe(
+      "Typed title",
+    );
   });
 });
 
