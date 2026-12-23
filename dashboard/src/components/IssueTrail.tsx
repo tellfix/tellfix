@@ -6,25 +6,30 @@ import { hasTrail } from "@tellfix/cli/src/timeline.ts";
 
 import { useFlash } from "../lib/flash";
 import {
+  actionRows,
   buildCurl,
   consoleRows,
   formatPayload,
   relativeClock,
   requestRows,
   slowInteractionRows,
+  type ActionRow,
   type ConsoleRow,
   type RequestRow,
   type SlowInteractionRow,
 } from "../lib/trail";
 import { cn } from "../lib/utils";
 import { Eyebrow } from "./Eyebrow";
+import { useLiveAnnouncer } from "./ui/live-announcer-context";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
 
-type FilterTab = "all" | "errors" | "failed" | "slow";
+type FilterTab = "all" | "errors" | "failed" | "actions" | "slow";
 type InspectTab = "headers" | "request" | "response";
 
 type TrailItem =
   | { kind: "console"; key: string; at?: number; row: ConsoleRow }
   | { kind: "request"; key: string; at: number; row: RequestRow }
+  | { kind: "action"; key: string; at: number; row: ActionRow }
   | { kind: "slow"; key: string; at: number; row: SlowInteractionRow };
 
 export interface IssueTrailProps {
@@ -65,6 +70,16 @@ function matchesQuery(item: TrailItem, needle: string): boolean {
       Boolean(item.row.target?.toLowerCase().includes(needle))
     );
   }
+  if (item.kind === "action") {
+    return (
+      item.row.type.toLowerCase().includes(needle) ||
+      item.row.kind.toLowerCase().includes(needle) ||
+      Boolean(item.row.target?.toLowerCase().includes(needle)) ||
+      Boolean(item.row.label?.toLowerCase().includes(needle)) ||
+      Boolean(item.row.address?.toLowerCase().includes(needle)) ||
+      Boolean(item.row.url?.toLowerCase().includes(needle))
+    );
+  }
   const { row } = item;
   if (
     row.method.toLowerCase().includes(needle) ||
@@ -98,13 +113,17 @@ function matchesQuery(item: TrailItem, needle: string): boolean {
 function RequestDetails({ row }: { row: RequestRow }) {
   const [tab, setTab] = useState<InspectTab>(() => defaultInspectTab(row));
   const [copied, flashCopied] = useFlash(1500);
+  const { announce } = useLiveAnnouncer();
   const curl = useMemo(() => buildCurl(row), [row]);
 
   const copyCurl = () => {
     const clipboard = typeof navigator !== "undefined" ? navigator.clipboard : undefined;
     if (!clipboard?.writeText) return;
     clipboard.writeText(curl).then(
-      () => flashCopied(),
+      () => {
+        flashCopied();
+        announce("Copied as cURL to clipboard", "polite");
+      },
       () => toast.error("Couldn't copy to the clipboard"),
     );
   };
@@ -112,31 +131,27 @@ function RequestDetails({ row }: { row: RequestRow }) {
   const hasHeaders = Boolean(row.requestHeaders || row.responseHeaders);
 
   return (
-    <div className="mt-1 space-y-3 rounded-lg bg-background p-3">
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-4" role="tablist" aria-label="Request details">
+    <Tabs
+      value={tab}
+      onValueChange={(next) => setTab(next as InspectTab)}
+      className="mt-1 rounded-lg bg-background p-3"
+    >
+      {/* mb-3, not space-y-3: the hidden panels would give the shown one a bottom margin */}
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <TabsList aria-label="Request details" className="flex-nowrap gap-4">
           {(["headers", "request", "response"] as const).map((key) => {
             const label = key === "headers" ? "Headers" : key === "request" ? "Request" : "Response";
-            const active = tab === key;
             return (
-              <button
+              <TabsTrigger
                 key={key}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setTab(key)}
-                className={cn(
-                  "border-b-2 pb-1 text-xs",
-                  active
-                    ? "border-current font-bold text-emphasis"
-                    : "border-transparent text-muted hover:text-emphasis",
-                )}
+                value={key}
+                className="h-auto rounded-none border-b-2 border-transparent px-0 pb-1 text-xs text-muted hover:bg-transparent hover:text-emphasis data-[state=active]:border-current data-[state=active]:bg-transparent data-[state=active]:font-bold data-[state=active]:text-emphasis"
               >
                 {label}
-              </button>
+              </TabsTrigger>
             );
           })}
-        </div>
+        </TabsList>
         <button
           type="button"
           onClick={copyCurl}
@@ -146,51 +161,51 @@ function RequestDetails({ row }: { row: RequestRow }) {
         </button>
       </div>
 
-      {tab === "headers" && (
-        <div className="space-y-2">
-          {hasHeaders ? (
-            <>
-              {row.requestHeaders && (
-                <div>
-                  <span className="mb-1 block text-xs text-muted">Request headers</span>
-                  <pre className="max-h-52 overflow-auto rounded-lg bg-elevated p-3 text-xs leading-relaxed text-default tabular-nums">
-                    <code>{JSON.stringify(row.requestHeaders, null, 2)}</code>
-                  </pre>
-                </div>
-              )}
-              {row.responseHeaders && (
-                <div>
-                  <span className="mb-1 block text-xs text-muted">Response headers</span>
-                  <pre className="max-h-52 overflow-auto rounded-lg bg-elevated p-3 text-xs leading-relaxed text-default tabular-nums">
-                    <code>{JSON.stringify(row.responseHeaders, null, 2)}</code>
-                  </pre>
-                </div>
-              )}
-            </>
-          ) : (
-            <p className="rounded-lg bg-elevated p-3 text-xs text-muted">No headers captured</p>
-          )}
-        </div>
-      )}
+      <TabsContent value="headers" className="space-y-2">
+        {hasHeaders ? (
+          <>
+            {row.requestHeaders && (
+              <div>
+                <span className="mb-1 block text-xs text-muted">Request headers</span>
+                <pre className="max-h-52 overflow-auto rounded-lg bg-elevated p-3 text-xs leading-relaxed text-default tabular-nums">
+                  <code>{JSON.stringify(row.requestHeaders, null, 2)}</code>
+                </pre>
+              </div>
+            )}
+            {row.responseHeaders && (
+              <div>
+                <span className="mb-1 block text-xs text-muted">Response headers</span>
+                <pre className="max-h-52 overflow-auto rounded-lg bg-elevated p-3 text-xs leading-relaxed text-default tabular-nums">
+                  <code>{JSON.stringify(row.responseHeaders, null, 2)}</code>
+                </pre>
+              </div>
+            )}
+          </>
+        ) : (
+          <p className="rounded-lg bg-elevated p-3 text-xs text-muted">No headers captured</p>
+        )}
+      </TabsContent>
 
-      {tab === "request" &&
-        (row.requestBody ? (
+      <TabsContent value="request">
+        {row.requestBody ? (
           <pre className="max-h-60 overflow-auto rounded-lg bg-elevated p-3 text-xs leading-relaxed text-default tabular-nums">
             <code>{formatPayload(row.requestBody)}</code>
           </pre>
         ) : (
           <p className="rounded-lg bg-elevated p-3 text-xs text-muted">No request body</p>
-        ))}
+        )}
+      </TabsContent>
 
-      {tab === "response" &&
-        (row.responseBody ? (
+      <TabsContent value="response">
+        {row.responseBody ? (
           <pre className="max-h-60 overflow-auto rounded-lg bg-elevated p-3 text-xs leading-relaxed text-default tabular-nums">
             <code>{formatPayload(row.responseBody)}</code>
           </pre>
         ) : (
           <p className="rounded-lg bg-elevated p-3 text-xs text-muted">No response body</p>
-        ))}
-    </div>
+        )}
+      </TabsContent>
+    </Tabs>
   );
 }
 
@@ -200,6 +215,7 @@ function RequestDetails({ row }: { row: RequestRow }) {
 export function IssueTrail({ metadata, reportedAt, replayStart, replayTime, onSeek }: IssueTrailProps) {
   const { errors, others } = useMemo(() => consoleRows(metadata), [metadata]);
   const requests = useMemo(() => requestRows(metadata), [metadata]);
+  const actions = useMemo(() => actionRows(metadata, reportedAt), [metadata, reportedAt]);
   const slow = useMemo(() => slowInteractionRows(metadata, reportedAt), [metadata, reportedAt]);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<FilterTab>("all");
@@ -220,16 +236,22 @@ export function IssueTrail({ metadata, reportedAt, replayStart, replayTime, onSe
       at: row.at,
       row,
     }));
+    const allActions: TrailItem[] = actions.map((row, i) => ({
+      kind: "action",
+      key: `a-${i}-${row.at}`,
+      at: row.at,
+      row,
+    }));
     const allSlow: TrailItem[] = slow.map((row, i) => ({
       kind: "slow",
       key: `s-${i}-${row.at}`,
       at: row.at,
       row,
     }));
-    return [...allConsole, ...allRequests, ...allSlow].sort(
+    return [...allConsole, ...allRequests, ...allActions, ...allSlow].sort(
       (a, b) => (a.at ?? Number.NEGATIVE_INFINITY) - (b.at ?? Number.NEGATIVE_INFINITY),
     );
-  }, [errors, others, requests, slow]);
+  }, [errors, others, requests, actions, slow]);
 
   const needle = query.trim().toLowerCase();
   const visible = useMemo(
@@ -237,6 +259,7 @@ export function IssueTrail({ metadata, reportedAt, replayStart, replayTime, onSe
       items.filter((item) => {
         if (filter === "errors" && !(item.kind === "console" && item.row.level === "error")) return false;
         if (filter === "failed" && !(item.kind === "request" && item.row.failed)) return false;
+        if (filter === "actions" && item.kind !== "action") return false;
         if (filter === "slow" && item.kind !== "slow") return false;
         return matchesQuery(item, needle);
       }),
@@ -278,6 +301,192 @@ export function IssueTrail({ metadata, reportedAt, replayStart, replayTime, onSe
     }
   }
 
+  const filterTabs: ReadonlyArray<{ key: FilterTab; label: string }> = [
+    { key: "all", label: "All" },
+    { key: "errors", label: `Errors · ${errors.length}` },
+    { key: "failed", label: `Failed · ${failedCount}` },
+    ...(actions.length > 0 ? [{ key: "actions", label: `Actions · ${actions.length}` } as const] : []),
+    // Only reports that carry them; most pages have none.
+    ...(slow.length > 0 ? [{ key: "slow", label: `Slow · ${slow.length}` } as const] : []),
+  ];
+
+  const trailList =
+    visible.length === 0 ? (
+      <p className="px-1 py-2 text-xs text-muted">No matching events</p>
+    ) : (
+      <ul className="max-h-96 space-y-1 overflow-y-auto overscroll-contain">
+        {visible.map((item) => {
+          const clock = relativeClock(item.at, replayStart);
+          const isActive = item.key === activeKey;
+
+          if (item.kind === "console") {
+            const isError = item.row.level === "error";
+            const clickable = onSeek !== undefined && item.at !== undefined;
+            const content = (
+              <>
+                {clock !== undefined && (
+                  <span className={cn("shrink-0 tabular-nums", isError ? "text-error" : "text-muted")}>{clock}</span>
+                )}
+                <span className={cn("shrink-0 font-bold", isError ? "text-error" : "text-muted")}>
+                  {item.row.level}
+                </span>
+                <span className={cn("min-w-0 flex-1 break-words", isError ? "text-error" : "text-default")}>
+                  {item.row.text}
+                  <Repeats row={item.row} />
+                </span>
+              </>
+            );
+
+            return (
+              <li key={item.key} data-active={isActive ? "true" : undefined}>
+                {clickable ? (
+                  <button
+                    type="button"
+                    onClick={() => item.at !== undefined && onSeek(item.at)}
+                    className={cn(
+                      "flex w-full items-baseline gap-2 rounded-lg px-2.5 py-2 text-left text-xs leading-relaxed hover:bg-interactive-hover",
+                      isActive && "bg-interactive-hover",
+                    )}
+                  >
+                    {content}
+                  </button>
+                ) : (
+                  <div
+                    className={cn(
+                      "flex items-baseline gap-2 rounded-lg px-2.5 py-2 text-xs leading-relaxed",
+                      isActive && "bg-interactive-hover",
+                    )}
+                  >
+                    {content}
+                  </div>
+                )}
+              </li>
+            );
+          }
+
+          if (item.kind === "action") {
+            const { row } = item;
+            const tooltip = row.url ?? row.target ?? row.label;
+            const content = (
+              <>
+                {clock !== undefined && <span className="shrink-0 tabular-nums text-muted">{clock}</span>}
+                <span className="shrink-0 font-bold text-muted">{row.type}</span>
+                <span className="min-w-0 flex-1 truncate text-default" title={tooltip}>
+                  {row.type === "navigate" ? (
+                    (row.address ?? row.url)
+                  ) : row.type === "click" ? (
+                    <>
+                      {row.label && `"${row.label}"`}
+                      {row.label && row.target && <span className="text-muted"> {row.target}</span>}
+                      {!row.label && row.target}
+                    </>
+                  ) : (
+                    row.target
+                  )}
+                  {row.repeats > 1 && <span className="text-muted"> ×{row.repeats}</span>}
+                </span>
+                {clock === undefined && row.before && (
+                  <span className="shrink-0 tabular-nums text-muted">{row.before}</span>
+                )}
+              </>
+            );
+            const rowClass = cn(
+              "flex w-full items-baseline gap-2 rounded-lg px-2.5 py-2 text-left text-xs leading-relaxed",
+              isActive && "bg-interactive-hover",
+            );
+            return (
+              <li key={item.key} data-active={isActive ? "true" : undefined}>
+                {onSeek ? (
+                  <button
+                    type="button"
+                    onClick={() => onSeek(row.at)}
+                    className={cn(rowClass, "hover:bg-interactive-hover")}
+                  >
+                    {content}
+                  </button>
+                ) : (
+                  <div className={rowClass}>{content}</div>
+                )}
+              </li>
+            );
+          }
+
+          if (item.kind === "slow") {
+            const { row } = item;
+            const content = (
+              <>
+                {clock !== undefined && <span className="shrink-0 tabular-nums text-muted">{clock}</span>}
+                <span className="shrink-0 font-bold text-muted">slow</span>
+                <span className="min-w-0 flex-1 truncate text-default" title={row.target}>
+                  {row.kind}
+                  {row.target && <span className="text-muted"> on {row.target}</span>}
+                </span>
+                <span className="shrink-0 tabular-nums text-muted">
+                  {row.took}
+                  {clock === undefined && row.before && <> · {row.before}</>}
+                </span>
+              </>
+            );
+            const rowClass = cn(
+              "flex w-full items-baseline gap-2 rounded-lg px-2.5 py-2 text-left text-xs leading-relaxed",
+              isActive && "bg-interactive-hover",
+            );
+            return (
+              <li key={item.key} data-active={isActive ? "true" : undefined}>
+                {onSeek ? (
+                  <button
+                    type="button"
+                    onClick={() => onSeek(row.at)}
+                    className={cn(rowClass, "hover:bg-interactive-hover")}
+                  >
+                    {content}
+                  </button>
+                ) : (
+                  <div className={rowClass}>{content}</div>
+                )}
+              </li>
+            );
+          }
+
+          const { row } = item;
+          const expanded = expandedKey === item.key;
+
+          return (
+            <li key={item.key} title={row.url} data-active={isActive ? "true" : undefined}>
+              <button
+                type="button"
+                aria-expanded={expanded}
+                onClick={() => {
+                  setExpandedKey((prev) => (prev === item.key ? null : item.key));
+                  onSeek?.(row.at);
+                }}
+                className={cn(
+                  "flex w-full items-baseline justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs leading-relaxed hover:bg-interactive-hover",
+                  (isActive || expanded) && "bg-interactive-hover",
+                )}
+              >
+                <span className="flex min-w-0 items-baseline gap-2">
+                  {clock !== undefined && (
+                    <span className={cn("shrink-0 tabular-nums", row.failed ? "text-error" : "text-muted")}>
+                      {clock}
+                    </span>
+                  )}
+                  <span className={cn("truncate", row.failed ? "text-error" : "text-default")}>
+                    {row.method} {row.address}
+                  </span>
+                </span>
+                <span className={cn("shrink-0 tabular-nums", row.failed ? "font-bold text-error" : "text-muted")}>
+                  {row.outcome}
+                  {row.took && <span className={row.failed ? "text-error" : "text-muted"}> · {row.took}</span>}
+                </span>
+              </button>
+              {expanded && <RequestDetails row={row} />}
+            </li>
+          );
+        })}
+      </ul>
+    );
+
   return (
     <section className="mt-6 space-y-3 rounded-xl bg-elevated p-4" aria-label="Trail">
       <h3 className="text-sm font-bold text-emphasis">Trail</h3>
@@ -291,163 +500,22 @@ export function IssueTrail({ metadata, reportedAt, replayStart, replayTime, onSe
         className="w-full rounded-lg bg-background px-3 py-2 text-xs text-emphasis focus-ring [--focus-ring-width:1px]"
       />
 
-      <div className="flex items-center gap-5" role="tablist" aria-label="Trail filters">
-        {(
-          [
-            { key: "all", label: "All" },
-            { key: "errors", label: `Errors · ${errors.length}` },
-            { key: "failed", label: `Failed · ${failedCount}` },
-            // Only reports that carry them; most pages have none.
-            ...(slow.length > 0 ? [{ key: "slow", label: `Slow · ${slow.length}` } as const] : []),
-          ] as const
-        ).map((tab) => {
-          const active = filter === tab.key;
-          return (
-            <button
+      <Tabs value={filter} onValueChange={(next) => setFilter(next as FilterTab)} className="space-y-3">
+        <TabsList aria-label="Trail filters" className="flex-nowrap gap-5">
+          {filterTabs.map((tab) => (
+            <TabsTrigger
               key={tab.key}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => setFilter(tab.key)}
-              className={cn(
-                "border-b-2 pb-1.5 text-xs",
-                active ? "border-current font-bold text-emphasis" : "border-transparent text-muted hover:text-emphasis",
-              )}
+              value={tab.key}
+              className="h-auto rounded-none border-b-2 border-transparent px-0 pb-1.5 text-xs text-muted hover:bg-transparent hover:text-emphasis data-[state=active]:border-current data-[state=active]:bg-transparent data-[state=active]:font-bold data-[state=active]:text-emphasis"
             >
               {tab.label}
-            </button>
-          );
-        })}
-      </div>
+            </TabsTrigger>
+          ))}
+        </TabsList>
 
-      {visible.length === 0 ? (
-        <p className="px-1 py-2 text-xs text-muted">No matching events</p>
-      ) : (
-        <ul className="max-h-96 space-y-1 overflow-y-auto overscroll-contain">
-          {visible.map((item) => {
-            const clock = relativeClock(item.at, replayStart);
-            const isActive = item.key === activeKey;
-
-            if (item.kind === "console") {
-              const isError = item.row.level === "error";
-              const clickable = onSeek !== undefined && item.at !== undefined;
-              const content = (
-                <>
-                  {clock !== undefined && (
-                    <span className={cn("shrink-0 tabular-nums", isError ? "text-error" : "text-muted")}>{clock}</span>
-                  )}
-                  <span className={cn("shrink-0 font-bold", isError ? "text-error" : "text-muted")}>
-                    {item.row.level}
-                  </span>
-                  <span className={cn("min-w-0 flex-1 break-words", isError ? "text-error" : "text-default")}>
-                    {item.row.text}
-                    <Repeats row={item.row} />
-                  </span>
-                </>
-              );
-
-              return (
-                <li key={item.key} data-active={isActive ? "true" : undefined}>
-                  {clickable ? (
-                    <button
-                      type="button"
-                      onClick={() => item.at !== undefined && onSeek(item.at)}
-                      className={cn(
-                        "flex w-full items-baseline gap-2 rounded-lg px-2.5 py-2 text-left text-xs leading-relaxed hover:bg-interactive-hover",
-                        isActive && "bg-interactive-hover",
-                      )}
-                    >
-                      {content}
-                    </button>
-                  ) : (
-                    <div
-                      className={cn(
-                        "flex items-baseline gap-2 rounded-lg px-2.5 py-2 text-xs leading-relaxed",
-                        isActive && "bg-interactive-hover",
-                      )}
-                    >
-                      {content}
-                    </div>
-                  )}
-                </li>
-              );
-            }
-
-            if (item.kind === "slow") {
-              const { row } = item;
-              const content = (
-                <>
-                  {clock !== undefined && <span className="shrink-0 tabular-nums text-muted">{clock}</span>}
-                  <span className="shrink-0 font-bold text-muted">slow</span>
-                  <span className="min-w-0 flex-1 truncate text-default" title={row.target}>
-                    {row.kind}
-                    {row.target && <span className="text-muted"> on {row.target}</span>}
-                  </span>
-                  <span className="shrink-0 tabular-nums text-muted">
-                    {row.took}
-                    {clock === undefined && row.before && <> · {row.before}</>}
-                  </span>
-                </>
-              );
-              const rowClass = cn(
-                "flex w-full items-baseline gap-2 rounded-lg px-2.5 py-2 text-left text-xs leading-relaxed",
-                isActive && "bg-interactive-hover",
-              );
-              return (
-                <li key={item.key} data-active={isActive ? "true" : undefined}>
-                  {onSeek ? (
-                    <button
-                      type="button"
-                      onClick={() => onSeek(row.at)}
-                      className={cn(rowClass, "hover:bg-interactive-hover")}
-                    >
-                      {content}
-                    </button>
-                  ) : (
-                    <div className={rowClass}>{content}</div>
-                  )}
-                </li>
-              );
-            }
-
-            const { row } = item;
-            const expanded = expandedKey === item.key;
-
-            return (
-              <li key={item.key} title={row.url} data-active={isActive ? "true" : undefined}>
-                <button
-                  type="button"
-                  aria-expanded={expanded}
-                  onClick={() => {
-                    setExpandedKey((prev) => (prev === item.key ? null : item.key));
-                    onSeek?.(row.at);
-                  }}
-                  className={cn(
-                    "flex w-full items-baseline justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs leading-relaxed hover:bg-interactive-hover",
-                    (isActive || expanded) && "bg-interactive-hover",
-                  )}
-                >
-                  <span className="flex min-w-0 items-baseline gap-2">
-                    {clock !== undefined && (
-                      <span className={cn("shrink-0 tabular-nums", row.failed ? "text-error" : "text-muted")}>
-                        {clock}
-                      </span>
-                    )}
-                    <span className={cn("truncate", row.failed ? "text-error" : "text-default")}>
-                      {row.method} {row.address}
-                    </span>
-                  </span>
-                  <span className={cn("shrink-0 tabular-nums", row.failed ? "font-bold text-error" : "text-muted")}>
-                    {row.outcome}
-                    {row.took && <span className={row.failed ? "text-error" : "text-muted"}> · {row.took}</span>}
-                  </span>
-                </button>
-                {expanded && <RequestDetails row={row} />}
-              </li>
-            );
-          })}
-        </ul>
-      )}
+        {/* One panel for every filter, so the list keeps its scroll and its open request. */}
+        <TabsContent value={filter}>{trailList}</TabsContent>
+      </Tabs>
     </section>
   );
 }

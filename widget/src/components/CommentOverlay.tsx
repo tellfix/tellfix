@@ -1,9 +1,10 @@
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { flushSync } from "react-dom";
 import type { CommentTarget, PageComment } from "@tellfix/core";
 import type { EmailCaptureMode } from "@tellfix/shared";
 import { isTellfixEvent } from "../lib/shadow-host.ts";
 import { boxOf, placePopover, useViewportTick, type Rect } from "../lib/anchor.ts";
-import { isEmailReady } from "../lib/email.ts";
+import { focusInvalidEmail, isEmailReady } from "../lib/email.ts";
 import { EnsureDismissLayerProvider } from "../lib/dismiss-stack.tsx";
 import { deepActiveElement } from "../lib/modal-focus.ts";
 import { FormHiddenContext, useDismissLayer } from "../lib/use-dismiss-layer.ts";
@@ -12,6 +13,7 @@ import { DiscardStrip } from "./DiscardStrip.tsx";
 import { PanelHeader } from "./PanelHeader.tsx";
 import { visibleName } from "../lib/comment-pins.ts";
 import { EmailField, NameField } from "./EmailField.tsx";
+import { popoverFitClass } from "../lib/position.ts";
 import { useReporterContact } from "../lib/reporter-contact.ts";
 import { VoiceNote, type VoiceNotePhase } from "./VoiceNote.tsx";
 
@@ -362,37 +364,108 @@ function Popover({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const emailInputRef = useRef<HTMLInputElement>(null);
   const wasConfirmingRef = useRef(false);
-  // Measured once, before it paints: it opens afresh for every pick, and its
-  // size doesn't change while it is open.
+  const pressedRef = useRef(false);
+  // Send waits while the voice note is recording or handing over its clip,
+  // or what the user is still saying would be left out. Not while the mic
+  // prompt is up: Send gives up on it by remounting the voice note.
+  const [voice, setVoice] = useState<VoiceNotePhase>("idle");
+  const [voiceKey, setVoiceKey] = useState(0);
+  const [emailSubmitAttempted, setEmailSubmitAttempted] = useState(false);
+  // Measured before paint and tracked via ResizeObserver so dynamic content
+  // (validation errors, DiscardStrip) keeps the popover inside viewport bounds.
   const [size, setSize] = useState({ width: 320, height: 240 });
+  // Its height when it opened picks the side of the target it is on, so a
+  // message that makes it taller never sends it to the other side.
+  const [openedHeight, setOpenedHeight] = useState(240);
+  const viewportWidth = window.innerWidth;
+  const viewportHeight = window.innerHeight;
   useLayoutEffect(() => {
-    const r = ref.current?.getBoundingClientRect();
-    if (r?.width && r.height) setSize({ width: r.width, height: r.height });
+    const el = ref.current;
+    if (!el) return;
+    // Leaving the email field shows its message while the button that was
+    // pressed is still down. Moving then would take it from under the pointer
+    // and lose the click, so wait for the pointer to come up.
+    let settle: ReturnType<typeof setTimeout> | undefined;
+    const measure = () => {
+      if (pressedRef.current) return;
+      const r = el.getBoundingClientRect();
+      if (r.width && r.height) {
+        setSize((prev) =>
+          prev.width === r.width && prev.height === r.height ? prev : { width: r.width, height: r.height },
+        );
+      }
+    };
+    measure();
+    const opened = el.getBoundingClientRect().height;
+    if (opened) setOpenedHeight(opened);
+    if (typeof ResizeObserver !== "function") return;
+    const press = () => {
+      clearTimeout(settle);
+      pressedRef.current = true;
+    };
+    const release = () => {
+      if (!pressedRef.current) return;
+      // After the click, which comes right behind the pointer.
+      clearTimeout(settle);
+      settle = setTimeout(() => {
+        pressedRef.current = false;
+        measure();
+      }, 0);
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    el.addEventListener("pointerdown", press, true);
+    window.addEventListener("pointerup", release, true);
+    window.addEventListener("pointercancel", release, true);
+    return () => {
+      clearTimeout(settle);
+      pressedRef.current = false;
+      observer.disconnect();
+      el.removeEventListener("pointerdown", press, true);
+      window.removeEventListener("pointerup", release, true);
+      window.removeEventListener("pointercancel", release, true);
+    };
   }, []);
+  useLayoutEffect(() => {
+    if (pressedRef.current) return;
+    const r = ref.current?.getBoundingClientRect();
+    if (r?.width && r.height) {
+      setSize((prev) =>
+        prev.width === r.width && prev.height === r.height ? prev : { width: r.width, height: r.height },
+      );
+    }
+    // Re-measure before paint when viewport bounds or dynamic sections change height.
+  }, [viewportWidth, viewportHeight, confirmDropVoice, voice, emailMode, showName, comment.quote]);
   useLayoutEffect(() => {
     if (wasConfirmingRef.current && !confirmDropVoice) {
       textareaRef.current?.focus();
     }
     wasConfirmingRef.current = confirmDropVoice;
   }, [confirmDropVoice]);
-  const { left, top } = placePopover(anchor, size, { width: window.innerWidth, height: window.innerHeight });
+  const { left, top } = placePopover(anchor, size, { width: viewportWidth, height: viewportHeight }, openedHeight);
   const title = useId();
-  // Send waits while the voice note is recording or handing over its clip,
-  // or what the user is still saying would be left out. Not while the mic
-  // prompt is up: Send gives up on it by remounting the voice note.
-  const [voice, setVoice] = useState<VoiceNotePhase>("idle");
-  const [voiceKey, setVoiceKey] = useState(0);
   const voiceBusy = voice === "recording" || voice === "stopping";
   useEffect(() => {
     onVoiceBusyChange(voiceBusy);
   }, [voiceBusy, onVoiceBusyChange]);
-  const ready = (!!text.trim() || !!audio) && !voiceBusy && isEmailReady(emailMode, email);
+  const ready = (!!text.trim() || !!audio) && !voiceBusy;
   const dropMicRequest = () => {
     if (voice === "requesting") setVoiceKey((k) => k + 1);
   };
   const submit = () => {
     if (!ready) return;
+    if (!isEmailReady(emailMode, email)) {
+      // Rendered now: the message is there to scroll to, and keeping the voice
+      // note has already put focus back in the comment.
+      flushSync(() => {
+        if (confirmDropVoice) onKeepVoice();
+        setEmailSubmitAttempted(true);
+      });
+      focusInvalidEmail(emailInputRef.current);
+      return;
+    }
     if (confirmDropVoice) onKeepVoice();
     dropMicRequest();
     onSubmit();
@@ -428,10 +501,10 @@ function Popover({
         ref={ref}
         role="dialog"
         aria-labelledby={title}
-        className="fixed z-[2147483647] w-80 max-w-[calc(100%-1rem)] rounded-2xl bg-elevated p-4 shadow-3xl"
+        className={`fixed z-[2147483647] flex ${popoverFitClass()} w-80 flex-col rounded-2xl bg-elevated p-4 shadow-3xl`}
         style={{ left, top }}
         onKeyDown={(e) => {
-          if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+          if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
             e.preventDefault();
             submit();
           }
@@ -442,7 +515,7 @@ function Popover({
           titleId={title}
           onClose={onBack}
           closeLabel="Pick something else"
-          className="mb-2"
+          className="mb-2 shrink-0"
         />
 
         {confirmDropVoice && (
@@ -453,43 +526,59 @@ function Popover({
             onKeep={onKeepVoice}
             onDiscard={onConfirmBack}
             dismissPriority={30}
-            className="mb-2"
+            className="mb-2 shrink-0"
           />
         )}
 
-        {comment.quote ? (
-          <blockquote className="mb-2 max-h-20 overflow-y-auto rounded-lg bg-background p-2 text-xs text-default [overflow-wrap:anywhere]">
-            &ldquo;{comment.quote}&rdquo;
-          </blockquote>
-        ) : (
-          visibleName(comment.element) && (
-            <p className="mb-2 text-xs text-muted [overflow-wrap:anywhere]">{visibleName(comment.element)}</p>
-          )
-        )}
+        {/* The margin and padding leave room for the fields' focus outlines.
+            Never squeezed to nothing: in a very short window the whole dialog
+            scrolls instead. */}
+        <div className="-m-1 min-h-20 flex-1 overflow-y-auto overscroll-contain p-1">
+          {comment.quote ? (
+            <blockquote className="mb-2 max-h-20 overflow-y-auto rounded-lg bg-background p-2 text-xs text-default [overflow-wrap:anywhere]">
+              &ldquo;{comment.quote}&rdquo;
+            </blockquote>
+          ) : (
+            visibleName(comment.element) && (
+              <p className="mb-2 text-xs text-muted [overflow-wrap:anywhere]">{visibleName(comment.element)}</p>
+            )
+          )}
 
-        <div className="overflow-hidden rounded-xl border border-default bg-background focus-within:border-interactive">
-          <textarea
-            ref={textareaRef}
-            value={text}
-            maxLength={10000}
-            autoFocus
-            aria-label="Your comment"
-            onChange={(e) => onText(e.target.value)}
-            placeholder="What should change here?"
-            className="h-20 w-full resize-none bg-transparent p-3 text-sm text-default pointer-coarse:text-[16px] forced-focus-ring focus-ring-inset placeholder:text-muted"
-          />
-          {/* Saying it instead of typing it, or as well. */}
-          <VoiceNote key={voiceKey} onChange={onAudio} onPhaseChange={setVoice} prompt="Or say it" />
+          <div className="overflow-hidden rounded-xl border border-default bg-background focus-within:border-interactive">
+            <textarea
+              ref={textareaRef}
+              value={text}
+              maxLength={10000}
+              autoFocus
+              aria-label="Your comment"
+              onChange={(e) => onText(e.target.value)}
+              placeholder="What should change here?"
+              className="h-20 w-full resize-none bg-transparent p-3 text-sm text-default pointer-coarse:text-[16px] forced-focus-ring focus-ring-inset placeholder:text-muted"
+            />
+            {/* Saying it instead of typing it, or as well. */}
+            <VoiceNote key={voiceKey} onChange={onAudio} onPhaseChange={setVoice} prompt="Or say it" />
+          </div>
+
+          {emailMode !== "off" && (
+            <EmailField
+              ref={emailInputRef}
+              mode={emailMode}
+              value={email}
+              onChange={onEmail}
+              showError={emailSubmitAttempted}
+            />
+          )}
+          {showName && <NameField value={name} onChange={onName} />}
         </div>
-
-        {emailMode !== "off" && <EmailField mode={emailMode} value={email} onChange={onEmail} />}
-        {showName && <NameField value={name} onChange={onName} />}
 
         <button
           type="button"
+          onMouseDown={(e) => {
+            if (!isEmailReady(emailMode, email)) e.preventDefault();
+          }}
           onClick={submit}
           disabled={!ready}
-          className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-brand py-2 text-sm font-bold text-on-brand shadow-button focus-ring hover:bg-brand-hover disabled:opacity-40"
+          className="mt-3 flex w-full shrink-0 items-center justify-center gap-2 rounded-xl bg-brand py-2 text-sm font-bold text-on-brand shadow-button focus-ring hover:bg-brand-hover disabled:opacity-40"
         >
           <Send className="h-4 w-4" /> Send comment
         </button>

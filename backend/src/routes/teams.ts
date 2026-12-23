@@ -1,24 +1,63 @@
-import type { CreatedInvite } from "@tellfix/shared";
+import type {
+  BatchInviteResponse,
+  BatchInviteResult,
+  CreatedInvite,
+  CreatedTeamInviteLink,
+  InviteRole,
+  Team,
+} from "@tellfix/shared";
 import type { Context } from "hono";
 import { Hono } from "hono";
 import { z } from "zod";
 
+import { hashToken } from "../auth/tokens.ts";
 import { teamInviteEmail } from "../email/templates/team-invite.ts";
-import { teamAccess, teamsOf } from "../lib/access.ts";
-import { toTeam, toTeamInvite, toTeamMember } from "../lib/serialize.ts";
-import { INVITE_TTL_MS, inviteUrl, MAX_OPEN_INVITES, normalizeEmail } from "../lib/teams.ts";
+import { cachedTeamsWithAccess, teamAccess, teamsOf } from "../lib/access.ts";
+import { checkRateLimit } from "../lib/rate-limit.ts";
+import { toTeam, toTeamInvite, toTeamInviteLink, toTeamMember } from "../lib/serialize.ts";
+import {
+  INVITE_TTL_MS,
+  INVITES_PER_ADDRESS,
+  INVITES_PER_TEAM,
+  inviteUrl,
+  joinUrl,
+  MAX_ACTIVE_INVITE_LINKS,
+  MAX_BATCH_INVITES,
+  MAX_OPEN_INVITES,
+  newTeamInviteToken,
+  normalizeEmail,
+} from "../lib/teams.ts";
+import { sessionOnly } from "../middleware/apiAuth.ts";
 import { requireModule } from "../store/modules.ts";
-import type { MembershipChange } from "../store/types.ts";
+import type { MembershipChange, TeamInviteRecord } from "../store/types.ts";
 import type { AppEnv } from "../types.ts";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 const renameSchema = z.object({ name: z.string().trim().min(1).max(100) });
 const roleSchema = z.object({ role: z.enum(["owner", "admin", "member"]) });
+const emailSchema = z.string().trim().email().max(320);
 const inviteSchema = z.object({
-  email: z.string().trim().email().max(320),
+  email: emailSchema,
   role: z.enum(["admin", "member"]).default("member"),
+});
+const batchInviteSchema = z.object({
+  emails: z.array(z.string()).min(1).max(MAX_BATCH_INVITES),
+  role: z.enum(["admin", "member"]).default("member"),
+});
+// Links always join as Member. Anyone holding one can use it, so an admin
+// invites admins by address, or changes the role once they have joined.
+const createInviteLinkSchema = z.object({
+  // Days until it stops working; null for never. Left out, 7.
+  expiresInDays: z.number().int().min(1).max(366).nullable().default(7),
+  // Maximum new members who may join with this link; null for unlimited.
+  maxUses: z.number().int().min(1).max(1000).nullable().default(null),
 });
 
 const LAST_OWNER = "A team needs at least one owner. Make someone else an owner first.";
+const TOO_MANY_INVITES = "This team has too many open invites. Revoke some first.";
+const TOO_MANY_EMAILS = "Too many invites were sent. Try again later.";
+const TOO_MANY_LINKS = "This team has too many active links. Revoke some first.";
 
 function changed(result: MembershipChange, forbidden: string) {
   if (result === "not_found") return { status: 404 as const, body: { error: "Not found" } };
@@ -33,12 +72,96 @@ function modules(c: Context<AppEnv>) {
   return { teams: requireModule(store, "teams"), auth: requireModule(store, "auth") };
 }
 
+/** Sends the email for an invite. Returns true only when the emailer reports a message id. */
+async function sendInviteEmail(c: Context<AppEnv>, teamName: string, invite: TeamInviteRecord): Promise<boolean> {
+  // The console driver only logs, so nothing reaches the invitee: an
+  // emailer that returns no message id sent nothing, and the dashboard
+  // then offers the link to pass on by hand.
+  const { emailer, options } = c.get("deps");
+  try {
+    const token = c.get("authUser").token;
+    const sent = await emailer.send({
+      to: invite.email,
+      ...teamInviteEmail({
+        teamName,
+        inviter: token?.name?.trim() || token?.email || null,
+        role: invite.role,
+        url: inviteUrl(options.dashboardOrigin, invite.id),
+        email: invite.email,
+        expiresDays: INVITE_TTL_MS / DAY_MS,
+      }),
+      ...(options.replyTo ? { replyTo: options.replyTo } : {}),
+    });
+    return sent.id !== null;
+  } catch (err) {
+    console.error("[teams] sending an invite failed:", err);
+    return false;
+  }
+}
+
+/** Creates the invite and mails it, unless that is one email too many. */
+async function createAndSend(
+  c: Context<AppEnv>,
+  access: { team: { id: string; name: string }; uid: string },
+  email: string,
+  role: InviteRole,
+): Promise<{ invite: TeamInviteRecord; emailed: boolean } | { retryAfterSeconds: number }> {
+  const { hitCounter } = c.get("deps");
+  const now = new Date();
+  const team = await checkRateLimit(hitCounter, `invite:team:${access.team.id}`, INVITES_PER_TEAM, now);
+  if (team.limited) return team;
+  const address = await checkRateLimit(hitCounter, `invite:to:${await hashToken(email)}`, INVITES_PER_ADDRESS, now);
+  if (address.limited) return address;
+  const invite = await modules(c).teams.createInvite({
+    teamId: access.team.id,
+    email,
+    role,
+    invitedBy: access.uid,
+    expiresAt: new Date(now.getTime() + INVITE_TTL_MS),
+  });
+  return { invite, emailed: await sendInviteEmail(c, access.team.name, invite) };
+}
+
+async function processBatchEmail(
+  c: Context<AppEnv>,
+  access: { team: { id: string; name: string }; uid: string },
+  raw: string,
+  role: InviteRole,
+  openEmails: Set<string>,
+): Promise<BatchInviteResult> {
+  const email = normalizeEmail(raw);
+  if (!emailSchema.safeParse(email).success) {
+    return { email: email || raw.trim(), status: "invalid", error: "Invalid email address" };
+  }
+  const { teams, auth } = modules(c);
+  const existing = await auth.adapter().getUserByEmail?.(email);
+  if (existing && (await teams.membership(access.team.id, existing.id))) {
+    return { email, status: "already_member" };
+  }
+  if (openEmails.size >= MAX_OPEN_INVITES && !openEmails.has(email)) {
+    return { email, status: "limit_reached", error: TOO_MANY_INVITES };
+  }
+  const sent = await createAndSend(c, access, email, role);
+  if ("retryAfterSeconds" in sent) return { email, status: "limit_reached", error: TOO_MANY_EMAILS };
+  openEmails.add(email);
+  return {
+    email,
+    status: "invited",
+    invite: toTeamInvite(sent.invite, c.get("deps").options.dashboardOrigin),
+    emailed: sent.emailed,
+  };
+}
+
 export const teamsRoute = new Hono<AppEnv>()
   .get("/", async (c) => {
     const uid = c.get("authUser").token?.sub;
     if (!uid) return c.json({ error: "Unauthorized" }, 401);
     const teams = await teamsOf(c, uid);
-    return c.json(teams.map((t) => toTeam(t, t.role)));
+    const open = await cachedTeamsWithAccess(
+      c,
+      teams.map((t) => t.id),
+    );
+    return c.json(teams.map((t): Team => ({ ...toTeam(t, t.role), planEnded: !open.has(t.id) })));
   })
   .patch("/:id", async (c) => {
     const parsed = renameSchema.safeParse(await c.req.json().catch(() => null));
@@ -103,46 +226,95 @@ export const teamsRoute = new Hono<AppEnv>()
     const now = new Date();
     const open = (await teams.listInvites(access.team.id)).filter((i) => i.expiresAt > now);
     if (open.length >= MAX_OPEN_INVITES && !open.some((i) => i.email === email)) {
-      return c.json({ error: "This team has too many open invites. Revoke some first." }, 409);
+      return c.json({ error: TOO_MANY_INVITES }, 409);
     }
 
-    const invite = await teams.createInvite({
-      teamId: access.team.id,
-      email,
-      role: parsed.data.role,
-      invitedBy: access.uid,
-      expiresAt: new Date(Date.now() + INVITE_TTL_MS),
-    });
-
-    // The console driver only logs, so nothing reaches the invitee: an
-    // emailer that returns no message id sent nothing, and the dashboard
-    // then offers the link to pass on by hand.
-    const { emailer, options } = c.get("deps");
-    let emailed = false;
-    try {
-      const token = c.get("authUser").token;
-      const sent = await emailer.send({
-        to: email,
-        ...teamInviteEmail({
-          teamName: access.team.name,
-          inviter: token?.name?.trim() || token?.email || null,
-          role: invite.role,
-          url: inviteUrl(options.dashboardOrigin, invite.id),
-          email,
-          expiresDays: INVITE_TTL_MS / (24 * 60 * 60 * 1000),
-        }),
-        ...(options.replyTo ? { replyTo: options.replyTo } : {}),
-      });
-      emailed = sent.id !== null;
-    } catch (err) {
-      console.error("[teams] sending an invite failed:", err);
+    const sent = await createAndSend(c, access, email, parsed.data.role);
+    if ("retryAfterSeconds" in sent) {
+      c.header("Retry-After", String(sent.retryAfterSeconds));
+      return c.json({ error: TOO_MANY_EMAILS }, 429);
     }
-    const body: CreatedInvite = { invite: toTeamInvite(invite, options.dashboardOrigin), emailed };
+    const body: CreatedInvite = {
+      invite: toTeamInvite(sent.invite, c.get("deps").options.dashboardOrigin),
+      emailed: sent.emailed,
+    };
     return c.json(body, 201);
+  })
+  .post("/:id/invites/batch", async (c) => {
+    const parsed = batchInviteSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: "Invalid body", issues: parsed.error.issues }, 400);
+    const access = await teamAccess(c, c.req.param("id"), "admin");
+    if (access instanceof Response) return access;
+    const { teams } = modules(c);
+    const now = new Date();
+    const openEmails = new Set(
+      (await teams.listInvites(access.team.id)).filter((i) => i.expiresAt > now).map((i) => i.email),
+    );
+    const seen = new Set<string>();
+    const results: BatchInviteResult[] = [];
+    for (const raw of parsed.data.emails) {
+      const key = normalizeEmail(raw);
+      if (key && seen.has(key)) continue;
+      if (key) seen.add(key);
+      // Others may have their email already, so one failure must not hide them.
+      try {
+        results.push(await processBatchEmail(c, access, raw, parsed.data.role, openEmails));
+      } catch (err) {
+        console.error("[teams] an invite in a batch failed:", err);
+        results.push({ email: key, status: "failed", error: "Something went wrong. Try this address again." });
+      }
+    }
+    return c.json<BatchInviteResponse>({ results });
   })
   .delete("/:id/invites/:inviteId", async (c) => {
     const access = await teamAccess(c, c.req.param("id"), "admin");
     if (access instanceof Response) return access;
     await modules(c).teams.revokeInvite(access.team.id, c.req.param("inviteId"));
     return c.json({ ok: true });
+  })
+
+  .get("/:id/invite-links", async (c) => {
+    const access = await teamAccess(c, c.req.param("id"), "admin");
+    if (access instanceof Response) return access;
+    const rows = await modules(c).teams.listInviteLinks(access.team.id);
+    return c.json(rows.map(toTeamInviteLink));
+  })
+  // Not for API tokens: a link would outlive the token that made it.
+  .post("/:id/invite-links", sessionOnly, async (c) => {
+    const parsed = createInviteLinkSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: "Invalid body", issues: parsed.error.issues }, 400);
+    const access = await teamAccess(c, c.req.param("id"), "admin");
+    if (access instanceof Response) return access;
+    const { teams } = modules(c);
+    const now = new Date();
+    const active = (await teams.listInviteLinks(access.team.id)).filter(
+      (l) =>
+        l.revokedAt === null &&
+        (l.expiresAt === null || l.expiresAt > now) &&
+        (l.maxUses === null || l.useCount < l.maxUses),
+    );
+    if (active.length >= MAX_ACTIVE_INVITE_LINKS) return c.json({ error: TOO_MANY_LINKS }, 409);
+    const { expiresInDays, maxUses } = parsed.data;
+    const token = newTeamInviteToken();
+    const row = await teams.createInviteLink({
+      teamId: access.team.id,
+      tokenHash: await hashToken(token),
+      role: "member",
+      createdBy: access.uid,
+      expiresAt: expiresInDays === null ? null : new Date(Date.now() + expiresInDays * DAY_MS),
+      maxUses,
+    });
+    const { dashboardOrigin } = c.get("deps").options;
+    // The token is in this response and nowhere else.
+    c.header("Cache-Control", "no-store");
+    return c.json<CreatedTeamInviteLink>(
+      { ...toTeamInviteLink(row), token, url: joinUrl(dashboardOrigin, token) },
+      201,
+    );
+  })
+  .delete("/:id/invite-links/:linkId", async (c) => {
+    const access = await teamAccess(c, c.req.param("id"), "admin");
+    if (access instanceof Response) return access;
+    const row = await modules(c).teams.revokeInviteLink(access.team.id, c.req.param("linkId"), new Date());
+    return row ? c.json(toTeamInviteLink(row)) : c.json({ error: "Not found" }, 404);
   });

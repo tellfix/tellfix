@@ -5,7 +5,9 @@ import type { IssueShare } from "@tellfix/shared";
 import { api, isAuthRedirect } from "../lib/api";
 import { cachedShareUrl, rememberShare } from "../lib/ai-handoff";
 import { useFlash } from "../lib/flash";
+import { useConfirm } from "./confirm-context";
 import { Button } from "./ui/button";
+import { useLiveAnnouncer } from "./ui/live-announcer-context";
 import { Select } from "./ui/select";
 
 const EXPIRY_OPTIONS = [
@@ -38,15 +40,18 @@ function formatExpiry(expiresAt: string | undefined): string {
 }
 
 export function ShareLinkPopover({ issueId }: { issueId: string }) {
+  const confirm = useConfirm();
   const [open, setOpen] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [share, setShare] = useState<IssueShare | null>(null);
   const [url, setUrl] = useState<string | null>(() => cachedShareUrl(issueId));
   const [includeReporter, setIncludeReporter] = useState(false);
+  const [allowGuestComments, setAllowGuestComments] = useState(false);
   const [expiry, setExpiry] = useState<string>(DEFAULT_EXPIRY);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, flashCopied] = useFlash(1500);
+  const { announce } = useLiveAnnouncer();
 
   const containerRef = useRef<HTMLDivElement>(null);
   // Load the share's state each time the popover opens: a teammate may have
@@ -63,6 +68,7 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
         setLoaded(true);
         setUrl(rememberShare(issueId, current));
         setIncludeReporter(current?.includeReporter ?? false);
+        setAllowGuestComments(current?.allowGuestComments ?? false);
         setExpiry(current ? expiryOptionFor(current) : DEFAULT_EXPIRY);
       })
       .catch((err: Error) => {
@@ -76,15 +82,19 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
     };
   }, [open, issueId]);
 
-  // Close on Escape or click outside (ignoring Radix Select portal clicks).
+  // Close on Escape or click outside (ignoring Radix Select portal clicks and
+  // any open confirmation modal above the popover).
   useEffect(() => {
     if (!open) return;
     function onKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key !== "Escape") return;
+      if (document.querySelector('[data-confirm-dialog="true"]')) return;
+      setOpen(false);
     }
     function onPointerDown(e: PointerEvent) {
       const target = e.target as HTMLElement | null;
       if (!target) return;
+      if (document.querySelector('[data-confirm-dialog="true"]')) return;
       if (containerRef.current?.contains(target)) return;
       if (target.closest("[data-radix-popper-content-wrapper]")) return;
       setOpen(false);
@@ -108,6 +118,7 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
       await navigator.clipboard.writeText(link);
       setError(null);
       flashCopied();
+      announce("Link copied to clipboard", "polite");
     } catch {
       setError("Couldn't copy to the clipboard. Select and copy the link manually.");
     }
@@ -119,6 +130,7 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
     try {
       const { share: created } = await api.createIssueShare(issueId, {
         includeReporter,
+        allowGuestComments,
         expiresInDays: expiryToDays(expiry),
       });
       setShare(created);
@@ -151,6 +163,25 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
     }
   }
 
+  async function handleToggleGuestComments() {
+    const next = !allowGuestComments;
+    setAllowGuestComments(next);
+    if (!share) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const { share: updated } = await api.updateIssueShare(issueId, { allowGuestComments: next });
+      setShare(updated);
+      setUrl(rememberShare(issueId, updated));
+      setAllowGuestComments(updated.allowGuestComments);
+    } catch (err) {
+      setAllowGuestComments(!next);
+      if (!isAuthRedirect(err)) setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handleExpiryChange(next: string) {
     const prev = expiry;
     setExpiry(next);
@@ -169,21 +200,26 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
     }
   }
 
-  async function handleRevoke() {
-    setBusy(true);
-    setError(null);
-    try {
-      await api.revokeIssueShare(issueId);
-      setShare(null);
-      setUrl(null);
-      rememberShare(issueId, null);
-      setIncludeReporter(false);
-      setExpiry(DEFAULT_EXPIRY);
-    } catch (err) {
-      if (!isAuthRedirect(err)) setError((err as Error).message);
-    } finally {
-      setBusy(false);
-    }
+  function handleRevoke() {
+    if (busy) return;
+    void confirm({
+      title: "Revoke guest share link?",
+      description:
+        "All previously shared URLs for this report will stop working immediately. Creating a new link later generates a different URL.",
+      confirmLabel: "Revoke link",
+      busyLabel: "Revoking…",
+      tone: "destructive",
+      onConfirm: async () => {
+        await api.revokeIssueShare(issueId);
+        setShare(null);
+        setUrl(null);
+        rememberShare(issueId, null);
+        setIncludeReporter(false);
+        setAllowGuestComments(false);
+        setExpiry(DEFAULT_EXPIRY);
+        setError(null);
+      },
+    });
   }
 
   return (
@@ -298,6 +334,31 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
               </button>
             </div>
 
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-xs text-emphasis">Allow guest comments</p>
+                <p className="text-xs text-muted">
+                  Let anyone with this link read public replies and post comments. Off by default.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-label="Allow guest comments"
+                aria-checked={allowGuestComments}
+                disabled={busy || !loaded}
+                onClick={() => void handleToggleGuestComments()}
+                className={`flex h-5 w-9 shrink-0 items-center rounded-md border border-default p-0.5 disabled:opacity-50 ${
+                  allowGuestComments ? "justify-end bg-brand" : "justify-start bg-background"
+                }`}
+              >
+                <span
+                  aria-hidden
+                  className={`size-3.5 rounded ${allowGuestComments ? "bg-background" : "bg-interactive-hover"}`}
+                />
+              </button>
+            </div>
+
             <div className="flex items-center justify-between gap-3">
               <span className="text-xs text-muted">Link expires</span>
               <Select
@@ -322,7 +383,7 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={() => void handleRevoke()}
+                  onClick={handleRevoke}
                   className="text-xs text-error hover:underline underline-offset-4 disabled:opacity-50"
                 >
                   Revoke link

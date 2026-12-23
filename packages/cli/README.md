@@ -4,6 +4,10 @@ Tellfix from the command line: your projects and the feedback they receive,
 for you, for scripts, and for coding agents such as Claude Code and Codex.
 The command is `tellfix`.
 
+From npm version 0.5.1, the CLI is available under [MIT](LICENSE) for
+Tellfix Cloud and self-hosted installations. The npm 0.5.0 package has
+hosted-only terms.
+
 ```sh
 curl -fsSL https://tellfix.app/install.sh | sh
 tellfix login
@@ -208,7 +212,7 @@ Run `tellfix skill install` again after updating the CLI.
 
 The CLI is built to be driven by something that is not a person:
 
-- **`--json` on every command** prints the result as JSON, in the shape the
+- **`--json` on every command**, before or after it, prints the result as JSON, in the shape the
   API returns it (`@tellfix/shared` has the types). `issue update`
   prints a list of reports even for one id, so its shape never changes.
 - **Results go to stdout, everything else to stderr.** Progress, hints and

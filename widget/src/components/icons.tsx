@@ -48,6 +48,13 @@ export const Check = (props: IconProps) => (
   </Svg>
 );
 
+export const Crop = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M6 2v14a2 2 0 0 0 2 2h14" />
+    <path d="M18 22V8a2 2 0 0 0-2-2H2" />
+  </Svg>
+);
+
 export const Grid3x3 = (props: IconProps) => (
   <Svg {...props}>
     <rect width="18" height="18" x="3" y="3" rx="2" />
@@ -106,6 +113,15 @@ export const Lightbulb = (props: IconProps) => (
   </Svg>
 );
 
+export const Maximize2 = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M15 3h6v6" />
+    <path d="m21 3-7 7" />
+    <path d="m3 21 7-7" />
+    <path d="M9 21H3v-6" />
+  </Svg>
+);
+
 export { MessageSquarePlus } from "./launcher-icon.tsx";
 
 export const Mic = (props: IconProps) => (
@@ -157,6 +173,13 @@ export const Redo2 = (props: IconProps) => (
   <Svg {...props}>
     <path d="m15 14 5-5-5-5" />
     <path d="M20 9H9.5A5.5 5.5 0 0 0 4 14.5A5.5 5.5 0 0 0 9.5 20H13" />
+  </Svg>
+);
+
+export const RotateCcw = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+    <path d="M3 3v5h5" />
   </Svg>
 );
 

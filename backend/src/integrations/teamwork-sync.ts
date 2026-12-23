@@ -8,10 +8,18 @@ import {
 import type { IssueStatus } from "@tellfix/shared";
 
 import type { Deps } from "../deps.ts";
-import { UnreadableCredentialsError } from "../store/credentials.ts";
-import { isDone, pullStatus, type SentItem, type StatusSync, type SyncTarget } from "./status-sync.ts";
-import { isTeamworkId, markRejected, teamworkGrant } from "./teamwork.ts";
-import { reportUnreadableToken } from "./tokens.ts";
+import {
+  handleReadFailure,
+  isDone,
+  openForSetter,
+  openSyncCredentials,
+  pullStatus,
+  type SentItem,
+  type StatusSync,
+  type SyncTarget,
+} from "./status-sync.ts";
+import { isTeamworkId, teamworkGrant } from "./teamwork.ts";
+import { markConnectionRejected } from "./tokens.ts";
 import type { IssueStatusMove } from "./webhook-events.ts";
 
 // Two-way status sync with Teamwork, on the rules in status-sync.ts. A
@@ -28,61 +36,46 @@ async function opened(
   deps: Deps,
   target: SyncTarget,
   { externalId, externalUrl }: SentItem,
-): Promise<{ ref: TeamworkTaskRef; taskId: string; integrations: NonNullable<Deps["store"]["integrations"]> } | null> {
+): Promise<{ ref: TeamworkTaskRef; taskId: string } | null> {
   const settings = deps.integrations.teamwork;
   const { destination, connection } = target;
   const integrations = deps.store.integrations;
   if (!settings || !integrations || destination.provider !== "teamwork" || connection.status === "needs_reauth")
     return null;
-  try {
-    const grant = await teamworkGrant(settings, connection);
-    // By the task's id, whatever address its page was linked with.
-    const taskId =
-      externalId && isTeamworkId(externalId)
-        ? externalId
-        : externalUrl
-          ? teamworkTaskIdOf(externalUrl, grant.apiBase)
-          : undefined;
-    if (!taskId) return null;
-    return { ref: { token: grant.token, apiBase: grant.apiBase }, taskId, integrations };
-  } catch (err) {
-    if (err instanceof UnreadableCredentialsError) {
-      reportUnreadableToken(connection, err);
-      return null;
-    }
-    if (err instanceof TeamworkApiError && err.status === 401) {
-      console.error(`[integrations] ${err.message}`);
-      await markRejected(integrations, connection);
-      return null;
-    }
-    throw err;
-  }
+  return openSyncCredentials(
+    deps,
+    connection,
+    async () => {
+      const grant = await teamworkGrant(settings, connection);
+      // By the task's id, whatever address its page was linked with.
+      const taskId =
+        externalId && isTeamworkId(externalId)
+          ? externalId
+          : externalUrl
+            ? teamworkTaskIdOf(externalUrl, grant.apiBase)
+            : undefined;
+      if (!taskId) return null;
+      return { ref: { token: grant.token, apiBase: grant.apiBase }, taskId };
+    },
+    (err) => err instanceof TeamworkApiError && err.status === 401,
+  );
 }
 
 export const teamworkSync: StatusSync = {
   provider: "teamwork",
   available: (deps) => deps.integrations.configured("teamwork"),
   async setter(deps, target, item) {
-    let found;
-    try {
-      found = await opened(deps, target, item);
-    } catch (err) {
-      console.error(
-        `[integrations] could not get a Teamwork token to sync ${item.externalUrl}:`,
-        err instanceof Error ? err.message : err,
-      );
-      return null;
-    }
+    const found = await openForSetter("teamwork", item, () => opened(deps, target, item));
     if (!found) return null;
-    const { ref, taskId, integrations } = found;
+    const { ref, taskId } = found;
     return async (status: IssueStatus) => {
       const now = await getTeamworkTask(ref, taskId);
       if (!now.ok) {
-        if (now.status === 401) await markRejected(integrations, target.connection);
+        if (now.status === 401) await markConnectionRejected(deps.store.integrations, target.connection);
         return { ok: false, error: now.error };
       }
       const set = await setTeamworkTaskDone(ref, now.task, isDone(status));
-      if (!set.ok && set.status === 401) await markRejected(integrations, target.connection);
+      if (!set.ok && set.status === 401) await markConnectionRejected(deps.store.integrations, target.connection);
       return set.ok ? { ok: true } : { ok: false, error: set.error };
     };
   },
@@ -90,16 +83,13 @@ export const teamworkSync: StatusSync = {
     const found = await opened(deps, target, item);
     if (!found) return null;
     const now = await getTeamworkTask(found.ref, found.taskId);
-    if (now.ok) return { done: now.task.done };
-    // Sending the event again won't bring back a token or a deleted task.
-    if (now.status === 401) {
-      await markRejected(found.integrations, target.connection);
-      return null;
-    }
-    // A task deleted or out of reach stays so: a 500 would only have
-    // Teamwork retry, and then turn the webhook off.
-    if (now.status !== undefined && now.status >= 400 && now.status < 500 && now.status !== 429) return null;
-    throw new Error(`could not read Teamwork task ${found.taskId}: ${now.error}`);
+    if (now.ok) return now.task.done ? { done: true, at: now.task.completedAt } : { done: false };
+    // Sending the event again won't bring back a token or a deleted task, and a
+    // 500 on a permanent 4xx would only have Teamwork retry and turn off the webhook.
+    return handleReadFailure(deps, target.connection, now, {
+      permanent: "4xx",
+      toError: () => new Error(`could not read Teamwork task ${found.taskId}: ${now.error}`),
+    });
   },
 };
 

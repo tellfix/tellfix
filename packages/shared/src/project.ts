@@ -35,6 +35,12 @@ export interface Project {
   /** Whether the widget asks unauthenticated visitors for an optional name.
    *  Default `false`. */
   nameCapture: boolean;
+  /** Effective widget footer. Null shows Tellfix, empty hides it, otherwise
+   *  the plain text names the customer's brand. */
+  widgetBrand?: string | null;
+  widgetBranding?: "powered-by" | "removable" | "white-label";
+  /** Absent when the team has unrestricted history. */
+  historyMonths?: number;
   /** Send an automated confirmation email to reporters who supply an email. */
   sendReceiptEmail: boolean;
   /** Send an automated update email to reporters when their issue is resolved. */
@@ -50,6 +56,12 @@ export interface Project {
   /** Team email addresses that receive an alert when a new report arrives
    *  (capped at 20 addresses per project). */
   teamAlertEmails: string[];
+  /** Whether the opt-in public feature-voting portal and roadmap is live. */
+  portalEnabled: boolean;
+  /** Unique URL slug for `/p/:slug/features`; null when unset. */
+  portalSlug: string | null;
+  /** Whether declined features appear on the public roadmap. Default `false`. */
+  portalShowDeclined: boolean;
   /** The Team that owns it, and what the caller may do there. */
   team: ProjectTeam;
   createdAt: string; // ISO 8601

@@ -1,7 +1,18 @@
-import { dataUrlToBlob, EXTENSION_GLOBAL, type ExtensionOpenConfig } from "@tellfix/widget/extension-bridge";
+import {
+  BUSY_ATTRIBUTE,
+  dataUrlToBlob,
+  EXTENSION_GLOBAL,
+  OPEN_ATTRIBUTE,
+  TELLFIX_EXTENSION_HOST_ID,
+  TELLFIX_HOST_ID,
+  type ExtensionOpenConfig,
+  type StartMode,
+} from "@tellfix/widget/extension-bridge";
+import { EXTENSION_LOG, type ExtensionLog } from "@tellfix/widget/extension-log";
 import { ApiError, type Account, type Api, type ProjectSummary } from "./api.ts";
-import type { ExtensionApi, MessageSender, Tab } from "./browser-api.ts";
+import type { ExtensionApi, InjectionTarget, MessageSender, Tab } from "./browser-api.ts";
 import { startLogin, waitForApproval, type PendingLogin } from "./login.ts";
+import { COMMAND_MODES, type ExtensionCommand } from "./manifest.ts";
 import type { ContentMessage, OpenTarget, PopupMessage, Status, WireReport } from "./messages.ts";
 import { EMPTY_MEMORY, originOf, pickProject, rememberPick, reportable, type ProjectMemory } from "./projects.ts";
 
@@ -20,6 +31,9 @@ interface Saved {
   /** Per site origin: where the person chose to report, when the page has
    *  its own Tellfix widget. Cleared on sign-out. */
   destinations?: Record<string, OpenTarget>;
+  /** Site origins the person switched "Auto-capture logs" on for. Cleared on
+   *  sign-out. */
+  autoCaptureOrigins?: string[];
   /** The dashboard's origin, as the last sign-in's approval page gave it. */
   dashboard?: string;
 }
@@ -29,6 +43,7 @@ interface Saved {
 interface Session {
   login?: PendingLogin;
   loginError?: string;
+  projectsError?: string;
   /** By tab id (as a string): the project the tab's reports go to, and the
    *  key the widget there was opened with. */
   opened?: Record<string, OpenedTab>;
@@ -46,14 +61,16 @@ interface OpenedTab {
 export interface BackgroundDeps {
   ext: ExtensionApi;
   api: Api;
-  /** "Tellfix for Chrome" or "Tellfix for Firefox": the token's name in the
-   *  dashboard's list. */
+  /** The token's name in the dashboard, e.g. "Tellfix for Safari". */
   clientName: string;
   /** The Tellfix dashboard, for zero-project onboarding, until a sign-in
    *  says where it is (a self-hosted API and dashboard can differ). */
   dashboardUrl?: string;
-  /** How long the popup's status waits on the page to say whether it has its
-   *  own widget: a busy or still-loading page must not hold the popup up. */
+  /** Whether the browser's match patterns can name a port. Only Chrome's can:
+   *  in Firefox and Safari one with a port matches no page. */
+  portPatterns?: boolean;
+  /** How long to wait on a page to run something (whether it has its own
+   *  widget, say): a busy or still-loading page must not hold the popup up. */
   probeTimeoutMs?: number;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
@@ -67,13 +84,27 @@ const CAPTURE_RETRY_MS = 600;
  *  a cap on what a script on the page could collect if it got the key. */
 export const CAPTURES_PER_MINUTE = 10;
 
+/** Maximum tiles grouped under one full-page capture rate-limit event. */
+export const MAX_FULL_PAGE_TILES = 12;
+
+export const BUSY_MESSAGE = "A report is already in progress on this page. Finish or discard it first.";
+
 export const SIGNED_OUT_MESSAGE = "You're signed out of Tellfix. Click the Tellfix button to sign in again.";
+
+/** Tellfix refused the token, and this browser was signed out for it. */
+class SignedOutError extends Error {
+  constructor(cause: unknown) {
+    super(SIGNED_OUT_MESSAGE, { cause });
+    this.name = "SignedOutError";
+  }
+}
 
 export function createBackground({
   ext,
   api,
   clientName,
   dashboardUrl = "https://app.tellfix.app",
+  portPatterns = true,
   probeTimeoutMs = 300,
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   now = Date.now,
@@ -81,25 +112,140 @@ export function createBackground({
   const local = ext.storage.local;
   const session = ext.storage.session;
   const saved = async (): Promise<Saved> =>
-    (await local.get(["token", "account", "projects", "memory", "destinations", "dashboard"])) as Saved;
-  const current = async (): Promise<Session> => (await session.get(["login", "loginError", "opened"])) as Session;
+    (await local.get([
+      "token",
+      "account",
+      "projects",
+      "memory",
+      "destinations",
+      "autoCaptureOrigins",
+      "dashboard",
+    ])) as Saved;
+  const current = async (): Promise<Session> =>
+    (await session.get(["login", "loginError", "projectsError", "opened"])) as Session;
 
   /** The login this background is polling for, so a second wait for the
    *  same one (a resume racing a sign-in) doesn't start. */
   let polling: string | null = null;
   /** When each tab's recent screenshots were taken. */
   const captures = new Map<number, number[]>();
+  /** Active full-page capture session per tab so all tiles share one rate-limit event. */
+  const fullPageCaptures = new Map<number, { captureId: string; tiles: number; startedAt: number }>();
 
   /** Drops `login` from the session, unless a newer sign-in took its place. */
   async function forget(login: PendingLogin): Promise<void> {
     if ((await current()).login?.deviceCode === login.deviceCode) await session.remove(["login"]);
   }
 
-  const messageOf = (err: unknown, fallback: string) => (err instanceof Error ? err.message : fallback);
+  const messageOf = (err: unknown, fallback: string) => (err instanceof Error && err.message ? err.message : fallback);
+
+  /** The badge on the toolbar button, for one tab. */
+  const badge = (tabId: number, text: string) => ext.action.setBadgeText({ tabId, text }).catch(() => undefined);
+
+  /** `answer`, or undefined when the page doesn't give it in time or can't. */
+  async function inTime<T>(answer: Promise<T>): Promise<T | undefined> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<undefined>((resolve) => {
+      timer = setTimeout(() => resolve(undefined), probeTimeoutMs);
+    });
+    try {
+      return await Promise.race([answer.catch(() => undefined), late]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  // Auto-capture logs: per site, a script the browser runs in its pages as
+  // they start to load (early-collector.ts), which keeps the page's errors
+  // and requests for the widget to find.
+
+  /** Run something in every open tab of a site the extension has access to. */
+  async function inTabsOf(origin: string, injection: { files: string[] } | { func: (key: string) => void }) {
+    const run = "func" in injection ? { ...injection, args: [EXTENSION_LOG] } : injection;
+    const tabs = (await ext.tabs.query({})).filter((tab) => originOf(tab.url) === origin);
+    await Promise.all(
+      tabs.map(({ id: tabId }) => {
+        if (tabId === undefined) return undefined;
+        const at: InjectionTarget = { target: { tabId }, world: "MAIN", injectImmediately: true, ...run };
+        return inTime(ext.scripting.executeScript(at));
+      }),
+    );
+  }
+
+  async function isRegistered(origin: string): Promise<boolean> {
+    const id = collectorScriptId(origin);
+    return (await ext.scripting.getRegisteredContentScripts()).some((script) => script.id === id);
+  }
+
+  const mayRunOn = (origin: string) => ext.permissions.contains({ origins: [originPattern(origin)] });
+
+  async function registerCollector(origin: string): Promise<void> {
+    if (await isRegistered(origin)) return;
+    await ext.scripting.registerContentScripts([
+      {
+        id: collectorScriptId(origin),
+        matches: [originPattern(origin)],
+        js: ["early-collector.js"],
+        runAt: "document_start",
+        world: "MAIN",
+        persistAcrossSessions: true,
+      },
+    ]);
+  }
+
+  /** Register the collectors the browser dropped: an update of the extension
+   *  clears them all, and leaves the sites' permissions. Done once each time
+   *  the background starts. */
+  let restoring: Promise<void> | undefined;
+  function restoreAutoCapture(): Promise<void> {
+    restoring ??= (async () => {
+      const { autoCaptureOrigins = [] } = await saved();
+      const restore = async (origin: string) => {
+        if (await mayRunOn(origin)) await registerCollector(origin);
+      };
+      // One that fails shows as off in the popup, to switch on again.
+      for (const origin of autoCaptureOrigins) await restore(origin).catch(() => undefined);
+    })();
+    return restoring;
+  }
+
+  /** The sites it is switched on for, once their collectors are back. */
+  async function autoCaptureOrigins(): Promise<string[]> {
+    await restoreAutoCapture();
+    return (await saved()).autoCaptureOrigins ?? [];
+  }
+
+  /** Whether it is on for `origin`; null where it can't be offered. */
+  async function autoCaptureFor(origin: string): Promise<boolean | null> {
+    if (!portPatterns && new URL(origin).port) return null;
+    if (!(await autoCaptureOrigins()).includes(origin)) return false;
+    if (!(await isRegistered(origin))) return false;
+    return mayRunOn(origin);
+  }
+
+  /** Stop it on `origins`, in the pages already open too, and give back the
+   *  access to them: last, since stopping the pages takes it. */
+  async function stopAutoCapture(origins: string[]): Promise<void> {
+    const wanted = origins.map(collectorScriptId);
+    // Asking to unregister one that isn't there would leave the rest in place.
+    const ids = (await ext.scripting.getRegisteredContentScripts())
+      .map(({ id }) => id)
+      .filter((id) => wanted.includes(id));
+    if (ids.length > 0) await ext.scripting.unregisterContentScripts({ ids });
+    for (const origin of origins) {
+      await inTabsOf(origin, { func: stopExtensionLog });
+      // Refused for the Tellfix server's own origin, which the extension keeps.
+      await ext.permissions.remove({ origins: [originPattern(origin)] }).catch(() => false);
+    }
+  }
 
   async function signOutLocally(): Promise<void> {
-    await local.remove(["token", "account", "projects", "destinations"]);
-    await session.remove(["opened"]);
+    // Whatever the browser makes of it, the token below still has to go.
+    await autoCaptureOrigins()
+      .then(stopAutoCapture)
+      .catch(() => undefined);
+    await local.remove(["token", "account", "projects", "destinations", "autoCaptureOrigins"]);
+    await session.remove(["opened", "projectsError"]);
   }
 
   /** The signed-in token, or an error that says to sign in. */
@@ -109,35 +255,69 @@ export function createBackground({
     return t;
   }
 
-  /** Calls the API with the token, signing out here when Tellfix says the
-   *  token is no good (revoked in the dashboard, or unused for 90 days). */
-  async function withToken<T>(call: (t: string) => Promise<T>): Promise<T> {
+  /** Whether `t` is still the token signed in with. A request can outlive its
+   *  session: what it answers must not land in the next one. */
+  const isCurrent = async (t: string) => (await saved()).token === t;
+
+  /** Calls the API with `t`, signing out here when Tellfix says the token is
+   *  no good (revoked in the dashboard, or unused for 90 days). */
+  async function callWith<T>(t: string, call: (t: string) => Promise<T>): Promise<T> {
     try {
-      return await call(await token());
+      return await call(t);
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) {
+      if (err instanceof ApiError && err.status === 401 && (await isCurrent(t))) {
         await signOutLocally();
-        throw new Error(SIGNED_OUT_MESSAGE, { cause: err });
+        throw new SignedOutError(err);
       }
       throw err;
     }
   }
 
   async function refreshProjects(): Promise<ProjectSummary[]> {
-    const projects = await withToken((t) => api.projects(t));
-    await local.set({ projects });
-    await session.remove(["loginError"]);
-    return projects;
+    const t = await token();
+    try {
+      const projects = await callWith(t, (used) => api.projects(used));
+      if (await isCurrent(t)) {
+        await local.set({ projects });
+        await session.remove(["projectsError", "loginError"]);
+      }
+      return projects;
+    } catch (err) {
+      const { token: still, projects } = await saved();
+      if (still === t && projects === undefined) {
+        // Only what went wrong last is worth saying.
+        await session.remove(["loginError"]);
+        await session.set({ projectsError: messageOf(err, "Couldn't load your Tellfix projects. Try again.") });
+      }
+      throw err;
+    }
   }
 
-  /** Who the token belongs to, and their projects. A failure keeps the
-   *  token (signed in) and says what went wrong; the next popup tries again. */
-  async function loadAccount(): Promise<void> {
+  /** Loads what a signed-in popup needs and doesn't have: who the token
+   *  belongs to, then their projects. A failure keeps the token (signed in)
+   *  and says what went wrong; the next popup tries again. */
+  async function loadMissing(): Promise<void> {
+    const { token: t, account, projects } = await saved();
+    if (!t) return;
     try {
-      await local.set({ account: await withToken((t) => api.account(t)) });
+      if (!account) {
+        const loaded = await callWith(t, (used) => api.account(used));
+        if (!(await isCurrent(t))) return;
+        await local.set({ account: loaded });
+        await session.remove(["loginError"]);
+      }
+    } catch (err) {
+      await session.remove(["projectsError"]);
+      if (err instanceof SignedOutError || (await isCurrent(t)))
+        await session.set({ loginError: messageOf(err, "Couldn't load your Tellfix projects. Try again.") });
+      return;
+    }
+    if (projects !== undefined) return;
+    try {
       await refreshProjects();
     } catch (err) {
-      await session.set({ loginError: messageOf(err, "Couldn't load your Tellfix projects. Try again.") });
+      // Any other failure is in projectsError.
+      if (err instanceof SignedOutError) await session.set({ loginError: err.message });
     }
   }
 
@@ -152,7 +332,10 @@ export function createBackground({
         stillWanted: async () => (await current()).login?.deviceCode === login.deviceCode,
         // Written on every poll: an extension API call keeps Chrome's
         // service worker from being stopped while it waits.
-        onPolled: (next) => session.set({ login: next }),
+        onPolled: async (next) => {
+          // Cancelled during the poll: writing it would bring the sign-in back.
+          if ((await current()).login?.deviceCode === login.deviceCode) await session.set({ login: next });
+        },
       });
       if (outcome.kind === "cancelled") return;
       await forget(login);
@@ -160,7 +343,9 @@ export function createBackground({
         // Kept before anything else can fail: a token made and then dropped
         // would sit unused under API tokens.
         await local.set({ token: outcome.token, ...dashboardOf(login.verificationUrl) });
-        await loadAccount();
+        // Whoever was signed in before, this token may be someone else's.
+        await local.remove(["account", "projects"]);
+        await loadMissing();
         return;
       }
       const why = {
@@ -188,48 +373,60 @@ export function createBackground({
     return pickProject(projects, origin, memory)?.project ?? null;
   }
 
-  async function status(tabId: number): Promise<Status> {
-    if ((await saved()).token && !(await saved()).account) await loadAccount();
-    const [{ token: t, account, projects = [] }, { login, loginError }] = await Promise.all([saved(), current()]);
+  async function status(tabId: number, load = true): Promise<Status> {
+    // The popup is open, and says what a shortcut's "!" was about.
+    void badge(tabId, "");
+    if (load) await loadMissing();
+    const [{ token: t, account, projects, destinations = {}, dashboard }, { login, loginError, projectsError }] =
+      await Promise.all([saved(), current()]);
     const { url, origin } = await tabOrigin(tabId).catch(() => ({ url: undefined, origin: null }));
     const page = reportable(url);
-    const embedded = page.ok && (await probePageWidget(tabId));
-    const { destinations = {}, dashboard } = await saved();
+    const probed = page.ok ? await probePageWidget(tabId) : { hasPageWidget: false, openTarget: null };
     return {
       account: t ? (account ?? { email: "", name: null }) : null,
       login: login ? { userCode: login.userCode, verificationUrl: login.verificationUrl } : null,
       loginError: loginError ?? null,
-      projects,
+      projects: projects ?? [],
+      projectsLoaded: Boolean(t && projects !== undefined),
+      projectsError: t && projects === undefined ? (projectsError ?? null) : null,
       projectId: t ? ((await projectFor(origin))?.id ?? null) : null,
       page: page.ok ? { ok: true, origin } : page,
-      hasPageWidget: embedded,
+      hasPageWidget: probed.hasPageWidget,
+      openTarget: probed.openTarget,
       destination: t && origin ? (destinations[origin] ?? null) : null,
+      autoCapture: t && page.ok && origin ? await autoCaptureFor(origin) : null,
       dashboardUrl: dashboard ?? dashboardUrl,
     };
   }
 
-  /** Whether the tab has its own Tellfix widget; false when the page can't
-   *  be scripted or doesn't answer in time. */
-  async function probePageWidget(tabId: number): Promise<boolean> {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const late = new Promise<false>((resolve) => {
-      timer = setTimeout(() => resolve(false), probeTimeoutMs);
-    });
-    const probe = ext.scripting
-      .executeScript({ target: { tabId }, world: "MAIN", func: hasPageWidget, args: [EXTENSION_GLOBAL] })
-      .then(([probed]) => probed?.result === true)
-      .catch(() => false);
-    try {
-      return await Promise.race([probe, late]);
-    } finally {
-      clearTimeout(timer);
-    }
+  /** Whether the tab has its own Tellfix widget, and which widget (if any) is
+   *  currently open on the tab; defaults to false/null when the page can't be
+   *  scripted or doesn't answer in time. */
+  async function probePageWidget(tabId: number): Promise<{ hasPageWidget: boolean; openTarget: OpenTarget | null }> {
+    const probed = await inTime(
+      Promise.all([
+        ext.scripting
+          .executeScript({ target: { tabId }, world: "MAIN", func: hasPageWidget, args: [TELLFIX_HOST_ID] })
+          .then(([result]) => result?.result === true)
+          .catch(() => false),
+        ext.scripting
+          .executeScript({
+            target: { tabId },
+            world: "MAIN",
+            func: openWidgetTarget,
+            args: [TELLFIX_HOST_ID, TELLFIX_EXTENSION_HOST_ID, OPEN_ATTRIBUTE],
+          })
+          .then(([result]) => (result?.result === "page" || result?.result === "extension" ? result.result : null))
+          .catch(() => null),
+      ]),
+    );
+    return probed ? { hasPageWidget: probed[0], openTarget: probed[1] } : { hasPageWidget: false, openTarget: null };
   }
 
   async function signIn(): Promise<void> {
     const login = await startLogin(api, clientName, now());
     await session.set({ login });
-    await session.remove(["loginError"]);
+    await session.remove(["loginError", "projectsError"]);
     await ext.tabs.create({ url: login.verificationUrl });
     void finishLogin(login);
   }
@@ -259,10 +456,31 @@ export function createBackground({
     await local.set({ destinations: { ...destinations, [origin]: target } });
   }
 
+  async function setLogCapture(tabId: number, enabled: boolean): Promise<{ enabled: boolean }> {
+    await token();
+    const { url, origin } = await tabOrigin(tabId);
+    const page = reportable(url);
+    if (!page.ok) throw new Error(page.reason);
+    if (!origin) throw new Error("Automatic log capture only works on http and https sites.");
+    const others = (await autoCaptureOrigins()).filter((other) => other !== origin);
+    if (enabled) {
+      // The popup asked for it: browsers only ask in a click of the person's.
+      if (!(await mayRunOn(origin))) throw new Error("Permission to capture logs on this site was not granted.");
+      await registerCollector(origin);
+      await local.set({ autoCaptureOrigins: [...others, origin] });
+      // The pages already open start now, not at their next load.
+      await inTabsOf(origin, { files: ["early-collector.js"] });
+    } else {
+      await stopAutoCapture([origin]);
+      await local.set({ autoCaptureOrigins: others });
+    }
+    return { enabled };
+  }
+
   /** Put the widget on the tab and open it; or, when requested (or when no
    *  target is specified and the page has its own widget), open the page's
    *  Tellfix widget instead. */
-  async function open(tabId: number, destination?: OpenTarget): Promise<{ opened: OpenTarget }> {
+  async function open(tabId: number, destination?: OpenTarget, mode?: StartMode): Promise<{ opened: OpenTarget }> {
     const { url, origin } = await tabOrigin(tabId);
     const page = reportable(url);
     if (!page.ok) throw new Error(page.reason);
@@ -280,8 +498,14 @@ export function createBackground({
     if (destination !== "extension") {
       // A page with its own widget reports to its own project, signed in or not.
       const [own] = await inject(() =>
-        ext.scripting.executeScript({ target, world: "MAIN", func: pageWidgetOpened, args: [EXTENSION_GLOBAL] }),
+        ext.scripting.executeScript({
+          target,
+          world: "MAIN",
+          func: pageWidgetOpened,
+          args: [EXTENSION_GLOBAL, TELLFIX_HOST_ID, TELLFIX_EXTENSION_HOST_ID, BUSY_ATTRIBUTE, ...(mode ? [mode] : [])],
+        }),
       );
+      if (own?.result === "busy") throw new Error(BUSY_MESSAGE);
       if (own?.result === true) return { opened: "page" };
       if (destination === "page") {
         const { token: t } = await saved();
@@ -296,9 +520,21 @@ export function createBackground({
     await token();
     const project = await projectFor(origin);
     if (!project) throw new Error("Choose a project to report to first.");
+    const { opened = {} } = await current();
+    // Before anything changes: a recording on the page ends when its widget
+    // closes, and so does ours when it is mounted afresh for another project.
+    const sameProject = opened[String(tabId)]?.projectId === project.id;
+    const [busy] = await inject(() =>
+      ext.scripting.executeScript({
+        target,
+        world: "MAIN",
+        func: anyWidgetBusy,
+        args: [BUSY_ATTRIBUTE, TELLFIX_HOST_ID, ...(sameProject ? [] : [TELLFIX_EXTENSION_HOST_ID])],
+      }),
+    );
+    if (busy?.result === true) throw new Error(BUSY_MESSAGE);
     // Remembered before the widget arrives, so its first request finds it.
     const key = crypto.randomUUID();
-    const { opened = {} } = await current();
     await session.set({ opened: { ...opened, [String(tabId)]: { projectId: project.id, key } } });
     await inject(async () => {
       await ext.scripting.executeScript({ target, files: ["content.js"] });
@@ -310,7 +546,12 @@ export function createBackground({
       });
       if (loaded?.result !== true)
         await ext.scripting.executeScript({ target, world: "MAIN", files: ["widget-ext.js"] });
-      const config: ExtensionOpenConfig = { projectId: project.id, projectName: project.name, key };
+      const config: ExtensionOpenConfig = {
+        projectId: project.id,
+        projectName: project.name,
+        key,
+        ...(mode && { mode }),
+      };
       await ext.scripting.executeScript({
         target,
         world: "MAIN",
@@ -319,6 +560,32 @@ export function createBackground({
       });
     });
     return { opened: "extension" };
+  }
+
+  async function handleCommand(command: string, tab?: Tab): Promise<void> {
+    if (!(command in COMMAND_MODES)) return;
+    const mode = COMMAND_MODES[command as ExtensionCommand];
+    let tabId = tab?.id;
+    if (tabId === undefined) {
+      const [active] = await ext.tabs.query({ active: true, currentWindow: true });
+      tabId = active?.id;
+    }
+    if (tabId === undefined) return;
+    try {
+      const { origin } = await tabOrigin(tabId);
+      const { destinations = {} } = await saved();
+      // As the popup: where the person chose to report on this site, else the
+      // widget that is open, else the page's own when it has one.
+      const chosen = origin ? destinations[origin] : undefined;
+      const wanted = chosen ?? (await probePageWidget(tabId)).openTarget;
+      const target = wanted === "extension" ? "extension" : undefined;
+      await open(tabId, target, mode);
+      await badge(tabId, "");
+    } catch {
+      // Signed out, no project yet, a page that can't be reported on: a key
+      // press has nowhere to say so, and the popup does.
+      await badge(tabId, "!");
+    }
   }
 
   /** The project a tab's widget reports to, for a request from that tab
@@ -335,19 +602,58 @@ export function createBackground({
     return { tab: { ...tab, id: tab.id }, projectId: opened.projectId };
   }
 
-  async function capture(sender: MessageSender, key: string): Promise<{ dataUrl: string }> {
+  async function capture(
+    sender: MessageSender,
+    key: string,
+    options?: { captureId?: string; tileIndex?: number },
+  ): Promise<{ dataUrl: string }> {
     const { tab } = await openedOn(sender, key);
     if (!tab.active) throw new Error("Switch back to the tab to take its screenshot.");
-    const recent = (captures.get(tab.id) ?? []).filter((at) => now() - at < 60_000);
-    if (recent.length >= CAPTURES_PER_MINUTE)
-      throw new Error("That's a lot of screenshots: wait a minute and try again.");
-    captures.set(tab.id, [...recent, now()]);
-    try {
-      return { dataUrl: await ext.tabs.captureVisibleTab(tab.windowId, { format: "png" }) };
-    } catch {
-      await sleep(CAPTURE_RETRY_MS);
-      return { dataUrl: await ext.tabs.captureVisibleTab(tab.windowId, { format: "png" }) };
+    // A rejected source tells the widget to render the viewport from the DOM.
+    if (!ext.tabs.captureVisibleTab) throw new Error("Tab screenshots are unavailable in this browser.");
+    // The browser photographs whichever tab is on screen, so check that it is
+    // still this one, before the picture and again after it.
+    const onScreen = async () => {
+      const currentTab = await ext.tabs.get(tab.id);
+      if (!currentTab.active || currentTab.windowId !== tab.windowId)
+        throw new Error("Switch back to the tab to take its screenshot.");
+    };
+    const at = now();
+    const captureId = options?.captureId;
+    const tileIndex = options?.tileIndex;
+    const activeSession = captureId ? fullPageCaptures.get(tab.id) : undefined;
+    const continuingSession =
+      Boolean(captureId) &&
+      tileIndex !== undefined &&
+      tileIndex > 0 &&
+      activeSession !== undefined &&
+      activeSession.captureId === captureId &&
+      activeSession.tiles < MAX_FULL_PAGE_TILES &&
+      at - activeSession.startedAt < 60_000;
+
+    if (continuingSession && activeSession) {
+      activeSession.tiles += 1;
+    } else {
+      const recent = (captures.get(tab.id) ?? []).filter((t) => at - t < 60_000);
+      if (recent.length >= CAPTURES_PER_MINUTE)
+        throw new Error("That's a lot of screenshots: wait a minute and try again.");
+      captures.set(tab.id, [...recent, at]);
+      if (captureId && (tileIndex === undefined || tileIndex === 0)) {
+        fullPageCaptures.set(tab.id, { captureId, tiles: 1, startedAt: at });
+      }
     }
+    await onScreen();
+    let dataUrl: string;
+    try {
+      dataUrl = await ext.tabs.captureVisibleTab(tab.windowId, { format: "png" });
+    } catch {
+      // Too many captures in a second, or Safari said no. Try once more.
+      await sleep(CAPTURE_RETRY_MS);
+      await onScreen();
+      dataUrl = await ext.tabs.captureVisibleTab(tab.windowId, { format: "png" });
+    }
+    await onScreen();
+    return { dataUrl };
   }
 
   async function report(sender: MessageSender, key: string, wire: WireReport): Promise<{ id: string }> {
@@ -356,7 +662,7 @@ export function createBackground({
     const project = projects.find((p) => p.id === projectId);
     if (!project) throw new Error("That project is no longer in your list. Click the Tellfix button to choose again.");
     try {
-      return await withToken((t) => api.sendReport(t, reportForm(project.key, wire)));
+      return await callWith(await token(), (t) => api.sendReport(t, reportForm(project.key, wire)));
     } catch (err) {
       if (err instanceof ApiError && err.status === 404) {
         throw new Error(
@@ -378,13 +684,13 @@ export function createBackground({
       if (sender.id !== undefined && sender.id !== ext.runtime.id) throw new Error("Not from this extension");
       const ownPage = sender.url?.startsWith(ext.runtime.getURL("")) === true;
       if (!ownPage) {
-        if (m.type === "capture") return capture(sender, m.key);
+        if (m.type === "capture") return capture(sender, m.key, { captureId: m.captureId, tileIndex: m.tileIndex });
         if (m.type === "report") return report(sender, m.key, m.report);
         throw new Error("Not a message a page may send");
       }
       switch (m.type) {
         case "status":
-          return status(m.tabId);
+          return status(m.tabId, m.load);
         case "sign-in":
           return signIn();
         case "cancel-sign-in":
@@ -397,12 +703,19 @@ export function createBackground({
           return chooseProject(m.tabId, m.projectId);
         case "choose-destination":
           return chooseDestination(m.tabId, m.target);
+        case "set-log-capture":
+          return setLogCapture(m.tabId, m.enabled);
         case "open":
-          return open(m.tabId, m.target);
+          return open(m.tabId, m.target, m.mode);
         default:
           throw new Error("Unknown message");
       }
     },
+
+    /** A keyboard shortcut, from `commands.onCommand`. */
+    handleCommand,
+
+    restoreAutoCapture,
 
     /** Pick up a sign-in that was waiting when the background last stopped. */
     async resume(): Promise<void> {
@@ -410,6 +723,17 @@ export function createBackground({
       if (login) await finishLogin(login);
     },
   };
+}
+
+/** The match pattern for every page of `origin`. */
+export function originPattern(origin: string): string {
+  return `${origin}/*`;
+}
+
+/** The id a site's collector script is registered under. */
+export function collectorScriptId(origin: string): string {
+  const encoded = btoa(origin).replace(/=+$/, "").replace(/\+/g, "-").replace(/\//g, "_");
+  return `tellfix-early-${encoded}`;
 }
 
 /** The dashboard origin from a sign-in's approval page, to keep. */
@@ -437,30 +761,70 @@ export function reportForm(projectKey: string, wire: WireReport): FormData {
     const session = dataUrlToBlob(wire.session);
     form.append("session", session, session.type.includes("gzip") ? "session.json.gz" : "session.json");
   }
-  if (wire.audio) form.append("audio", dataUrlToBlob(wire.audio), "voice.webm");
+  if (wire.audio) {
+    const audio = dataUrlToBlob(wire.audio);
+    // Safari's MediaRecorder can produce MP4 instead of WebM.
+    form.append("audio", audio, audio.type === "audio/mp4" ? "voice.m4a" : "voice.webm");
+  }
   return form;
 }
 
 // Run in the page's own world by scripting.executeScript, which sends each as
 // source text: they can use nothing from this file, only their arguments.
 
-/** Checks whether the page has its own mounted Tellfix widget (that isn't
- *  ours) without opening it. */
-function hasPageWidget(key: string): boolean {
+/** Checks whether the page has its own mounted Tellfix widget without
+ *  opening it. The extension widget uses `#tellfix-extension-widget`, so
+ *  checking `window.Tellfix.open` and `#tellfix-widget` stays accurate even
+ *  after the extension widget has been injected on the same tab. */
+export function hasPageWidget(hostId: string): boolean {
   const own = (window as unknown as { Tellfix?: { open?: () => void } }).Tellfix;
-  if (Reflect.has(window, Symbol.for(key)) || typeof own?.open !== "function") return false;
-  return Boolean(document.getElementById("tellfix-widget"));
+  if (typeof own?.open !== "function") return false;
+  return Boolean(document.getElementById(hostId));
 }
 
-/** Opens the page's own Tellfix widget, when it has one that isn't ours and
- *  that is on the page (a snippet missing its settings publishes
- *  window.Tellfix but mounts nothing), and says whether it did. */
-function pageWidgetOpened(key: string): boolean {
-  const own = (window as unknown as { Tellfix?: { open?: () => void } }).Tellfix;
-  if (Reflect.has(window, Symbol.for(key)) || typeof own?.open !== "function") return false;
-  if (!document.getElementById("tellfix-widget")) return false;
-  own.open();
+/** Opens the page's own Tellfix widget when it is mounted on the page (a
+ *  snippet missing its settings publishes window.Tellfix but mounts nothing),
+ *  closing the extension's first so the two never overlap. "busy" when that
+ *  would lose something, with both left as they are. */
+export function pageWidgetOpened(
+  key: string,
+  hostId: string,
+  extHostId: string,
+  busyAttribute: string,
+  mode?: StartMode,
+): boolean | "busy" {
+  const own = (window as unknown as { Tellfix?: { open?: () => void; start?: (m: StartMode) => void } }).Tellfix;
+  if (typeof own?.open !== "function") return false;
+  if (!document.getElementById(hostId)) return false;
+  if (document.getElementById(extHostId)?.hasAttribute(busyAttribute)) return "busy";
+  const ext = Reflect.get(window, Symbol.for(key)) as { close?: () => void } | undefined;
+  if (typeof ext?.close === "function") {
+    try {
+      ext.close();
+    } catch {
+      // Never block opening the site's widget if closing the extension panel fails.
+    }
+  }
+  if (mode && typeof own.start === "function") own.start(mode);
+  else own.open();
   return true;
+}
+
+/** Which widget has its panel open on the page: the extension's or its own. */
+export function openWidgetTarget(pageHostId: string, extHostId: string, openAttribute: string): OpenTarget | null {
+  const isOpen = (id: string) => document.getElementById(id)?.hasAttribute(openAttribute) === true;
+  if (isOpen(extHostId)) return "extension";
+  return isOpen(pageHostId) ? "page" : null;
+}
+
+/** Whether any of these widgets would lose something if it closed now. */
+export function anyWidgetBusy(busyAttribute: string, ...hostIds: string[]): boolean {
+  return hostIds.some((id) => document.getElementById(id)?.hasAttribute(busyAttribute) === true);
+}
+
+/** Stops the page's log (`startExtensionLog`) and drops what it kept. */
+function stopExtensionLog(key: string): void {
+  (Reflect.get(window, Symbol.for(key)) as ExtensionLog | undefined)?.stop();
 }
 
 function hasExtensionWidget(key: string): boolean {
