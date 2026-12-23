@@ -14,6 +14,7 @@ vi.mock("../lib/api", () => ({
 
 import { AiKeyEditor } from "./AiKeyEditor";
 import { SentryOrgEditor } from "./SentryOrgEditor";
+import { LiveAnnouncerProvider } from "./ui/live-announcer";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -44,7 +45,7 @@ afterEach(() => {
 });
 
 describe("SentryOrgEditor", () => {
-  it("shows Saving… while saving, renders polite Saved confirmation, and auto-clears", async () => {
+  it("says Saving… then Saved on its button, shows what the server kept, and goes back to Save", async () => {
     vi.useFakeTimers();
     let resolveSave: ((value: Partial<Project>) => void) | undefined;
     updateProjectMock.mockImplementation(
@@ -64,33 +65,31 @@ describe("SentryOrgEditor", () => {
     const button = host.querySelector<HTMLButtonElement>('button[type="submit"]');
     if (!input || !button) throw new Error("SentryOrgEditor controls missing");
 
-    expect(button.disabled).toBe(true);
+    expect(button.getAttribute("aria-disabled")).toBe("true");
     expect(button.textContent).toBe("Save");
 
-    setInputValue(input, "beta-org");
-    expect(button.disabled).toBe(false);
+    setInputValue(input, "https://Beta-Org.sentry.io");
+    expect(button.getAttribute("aria-disabled")).toBe("false");
 
     act(() => {
       input.closest("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     });
 
-    expect(button.disabled).toBe(true);
+    expect(button.getAttribute("aria-disabled")).toBe("true");
     expect(button.textContent).toBe("Saving…");
 
     await act(async () => {
       resolveSave?.({ sentryOrg: "beta-org" });
     });
 
-    expect(button.textContent).toBe("Save");
-    expect(button.disabled).toBe(true);
-    const status = host.querySelector('[role="status"]');
-    expect(status?.textContent).toBe("Saved");
-    expect(status?.getAttribute("aria-live")).toBe("polite");
+    expect(button.textContent).toBe("Saved");
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    expect(input.value).toBe("beta-org");
 
     act(() => {
       vi.advanceTimersByTime(2500);
     });
-    expect(host.querySelector('[role="status"]')).toBeNull();
+    expect(button.textContent).toBe("Save");
   });
 
   it("clears Saved confirmation on edit and preserves input when save fails", async () => {
@@ -109,10 +108,11 @@ describe("SentryOrgEditor", () => {
     await act(async () => {
       input.closest("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     });
-    expect(host.querySelector('[role="status"]')?.textContent).toBe("Saved");
+    const button = host.querySelector('button[type="submit"]');
+    expect(button?.textContent).toBe("Saved");
 
     setInputValue(input, "gamma");
-    expect(host.querySelector('[role="status"]')).toBeNull();
+    expect(button?.textContent).toBe("Save");
 
     await act(async () => {
       input.closest("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
@@ -123,8 +123,7 @@ describe("SentryOrgEditor", () => {
 });
 
 describe("AiKeyEditor", () => {
-  it("shows Saving… / Key saved on save and Removing… / Key removed on remove, then auto-clears", async () => {
-    vi.useFakeTimers();
+  it("announces a saved and a removed key, and moves the focus to what replaces the form", async () => {
     let resolveSave: ((value: Partial<Project>) => void) | undefined;
     updateProjectMock.mockImplementation(
       () =>
@@ -135,7 +134,11 @@ describe("AiKeyEditor", () => {
 
     function Harness() {
       const [hasKey, setHasKey] = useState(false);
-      return <AiKeyEditor projectId="p1" hasKey={hasKey} onChange={setHasKey} />;
+      return (
+        <LiveAnnouncerProvider>
+          <AiKeyEditor projectId="p1" hasKey={hasKey} onChange={setHasKey} />
+        </LiveAnnouncerProvider>
+      );
     }
 
     const host = mount(<Harness />);
@@ -143,43 +146,42 @@ describe("AiKeyEditor", () => {
     const saveBtn = host.querySelector<HTMLButtonElement>('button[type="submit"]');
     if (!input || !saveBtn) throw new Error("AiKeyEditor save controls missing");
 
+    input.focus();
     setInputValue(input, "sk-test-123");
     act(() => {
       input.closest("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     });
 
-    expect(saveBtn.disabled).toBe(true);
+    expect(saveBtn.getAttribute("aria-disabled")).toBe("true");
+    expect(input.readOnly).toBe(true);
     expect(saveBtn.textContent).toBe("Saving…");
 
     await act(async () => {
       resolveSave?.({ aiKey: true });
     });
 
-    const savedBanner = host.querySelector('[role="status"]');
-    expect(savedBanner?.textContent).toBe("Key saved");
-    expect(savedBanner?.getAttribute("aria-live")).toBe("polite");
+    const announced = () => host.querySelector('[data-live-announcer="polite"]')?.textContent?.trim();
+    expect(announced()).toBe("Key saved");
 
     const removeBtn = host.querySelector<HTMLButtonElement>('button[type="button"]');
     if (!removeBtn) throw new Error("Remove button missing");
     expect(removeBtn.textContent).toBe("Remove");
+    expect(document.activeElement).toBe(removeBtn);
 
     act(() => {
       removeBtn.click();
     });
-    expect(removeBtn.disabled).toBe(true);
+    expect(removeBtn.getAttribute("aria-disabled")).toBe("true");
     expect(removeBtn.textContent).toBe("Removing…");
 
     await act(async () => {
       resolveSave?.({ aiKey: false });
     });
 
-    const removedBanner = host.querySelector('[role="status"]');
-    expect(removedBanner?.textContent).toBe("Key removed");
-
-    act(() => {
-      vi.advanceTimersByTime(2500);
-    });
-    expect(host.querySelector('[role="status"]')).toBeNull();
+    expect(announced()).toBe("Key removed");
+    const back = host.querySelector<HTMLInputElement>('input[aria-label="OpenAI API key"]');
+    expect(back?.value).toBe("");
+    expect(document.activeElement).toBe(back);
   });
 
   it("keeps typed key intact when save fails and clears error on edit", async () => {

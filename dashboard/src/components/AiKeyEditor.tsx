@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { KeyRound } from "lucide-react";
 
 import { api } from "../lib/api";
@@ -18,12 +18,25 @@ export function AiKeyEditor({
 }) {
   const [input, setInput] = useState("");
   const feedback = useSaveFeedback();
+  const inputRef = useRef<HTMLInputElement>(null);
+  const removeRef = useRef<HTMLButtonElement>(null);
+  const swapped = useRef(false);
+
+  // Saving a key replaces the form with Remove, and removing it brings the form
+  // back; the focus was on what went away.
+  useEffect(() => {
+    if (!swapped.current) return;
+    swapped.current = false;
+    if (document.activeElement === document.body) (hasKey ? removeRef : inputRef).current?.focus();
+  }, [hasKey]);
 
   async function save(aiKey: string | null) {
+    if (feedback.pending) return;
     await feedback.run(
       async () => {
         const updated = await api.updateProject(projectId, { aiKey });
         setInput("");
+        swapped.current = updated.aiKey !== hasKey;
         onChange(updated.aiKey);
       },
       aiKey === null ? "Key removed" : "Key saved",
@@ -43,10 +56,11 @@ export function AiKeyEditor({
             <KeyRound className="h-3 w-3 text-muted" /> Key saved
           </span>
           <button
+            ref={removeRef}
             type="button"
-            disabled={feedback.pending}
+            aria-disabled={feedback.pending}
             onClick={() => void save(null)}
-            className="flex h-8 items-center rounded-md border border-default px-3 text-sm text-default enabled:hover:bg-interactive-hover enabled:hover:text-error disabled:opacity-50"
+            className="flex h-8 items-center rounded-md border border-default px-3 text-sm text-default hover:bg-interactive-hover hover:text-error aria-disabled:pointer-events-none aria-disabled:opacity-50"
           >
             {feedback.pending ? "Removing…" : "Remove"}
           </button>
@@ -60,6 +74,7 @@ export function AiKeyEditor({
           className="flex min-w-0 items-center gap-2"
         >
           <input
+            ref={inputRef}
             type="password"
             autoComplete="off"
             aria-label="OpenAI API key"
@@ -69,22 +84,17 @@ export function AiKeyEditor({
               feedback.clear();
             }}
             placeholder="sk-…"
-            disabled={feedback.pending}
-            className="h-8 min-w-0 flex-1 rounded-md border border-interactive px-3 text-sm text-emphasis placeholder:text-muted focus-ring disabled:opacity-50 sm:w-72 sm:flex-none"
+            readOnly={feedback.pending}
+            className="h-8 min-w-0 flex-1 rounded-md border border-interactive px-3 text-sm text-emphasis placeholder:text-muted focus-ring sm:w-72 sm:flex-none"
           />
           <button
             type="submit"
-            disabled={feedback.pending || !input.trim()}
-            className="flex h-8 items-center rounded-md border border-default px-3 text-sm text-default enabled:hover:bg-interactive-hover enabled:hover:text-emphasis disabled:opacity-50"
+            aria-disabled={feedback.pending || !input.trim()}
+            className="flex h-8 items-center rounded-md border border-default px-3 text-sm text-default hover:bg-interactive-hover hover:text-emphasis aria-disabled:pointer-events-none aria-disabled:opacity-50"
           >
             {feedback.pending ? "Saving…" : "Save"}
           </button>
         </form>
-      )}
-      {feedback.saved && (
-        <StatusBanner variant="status" className="mt-2.5 text-xs">
-          {feedback.saved}
-        </StatusBanner>
       )}
       {feedback.error && <StatusBanner className="mt-2.5 text-xs">{feedback.error}</StatusBanner>}
     </div>

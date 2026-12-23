@@ -107,7 +107,7 @@ function mountSettings({
   project?: Project;
   initialEntry?: string;
   modules?: ReadonlySet<BackendModule>;
-  setProject?: (next: Project) => void;
+  setProject?: ProjectOutletContext["setProject"];
 } = {}) {
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
@@ -710,7 +710,7 @@ describe("Settings page", () => {
     await flush();
 
     expect(updateSpy).toHaveBeenCalledWith("p1", { name: "Acme Marketing" });
-    expect(setProject).toHaveBeenCalledWith(renamed);
+    expect(setProject).toHaveBeenCalledWith({ id: "p1", name: "Acme Marketing" });
   });
 
   it("preserves inline Saved confirmation on ProjectName when project.name updates without remounting", async () => {
@@ -732,7 +732,7 @@ describe("Settings page", () => {
       const context: ProjectOutletContext = {
         project,
         projects: [project],
-        setProject,
+        setProject: (changed) => setProject((current) => ({ ...current, ...changed })),
         removeProject: vi.fn(),
         setTeamName: vi.fn(),
       };
@@ -768,24 +768,21 @@ describe("Settings page", () => {
     act(() => {
       form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     });
-    expect(submitBtn.disabled).toBe(true);
+    expect(submitBtn.getAttribute("aria-disabled")).toBe("true");
     expect(submitBtn.textContent).toBe("Saving…");
 
     await act(async () => {
       resolveRename?.(renamed);
     });
 
-    expect(submitBtn.textContent).toBe("Save");
-    expect(submitBtn.disabled).toBe(true);
+    expect(submitBtn.textContent).toBe("Saved");
+    expect(submitBtn.getAttribute("aria-disabled")).toBe("true");
     expect(input.value).toBe("Acme Renamed");
-    const status = form.parentElement?.querySelector('[role="status"]');
-    expect(status?.textContent).toBe("Saved");
-    expect(status?.getAttribute("aria-live")).toBe("polite");
 
     act(() => {
       vi.advanceTimersByTime(2500);
     });
-    expect(form.parentElement?.querySelector('[role="status"]')).toBeNull();
+    expect(submitBtn.textContent).toBe("Save");
     vi.useRealTimers();
   });
 

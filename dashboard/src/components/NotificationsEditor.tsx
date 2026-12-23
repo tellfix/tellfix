@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import type { EmailCaptureMode, Project } from "@tellfix/shared";
 
 import { api } from "../lib/api";
-import { useSaveFeedback, type SaveFeedback } from "../lib/use-save-feedback";
+import { saveLabel, useSaveFeedback, type SaveFeedback } from "../lib/use-save-feedback";
+import { savedFields, type ProjectChange } from "../lib/useProject";
 import { Button } from "./ui/button";
 import { FormField } from "./ui/form-field";
 import { Input } from "./ui/input";
@@ -49,14 +50,17 @@ export function NotificationsEditor({
 }: {
   project: Project;
   admin: boolean;
-  onChange: (next: Project) => void;
+  onChange: (changed: ProjectChange) => void;
 }) {
   const [input, setInput] = useState("");
   const [replyTo, setReplyTo] = useState(project.replyToEmail ?? "");
   const replyToDirty = replyTo.trim().toLowerCase() !== (project.replyToEmail ?? "");
   const [message, setMessage] = useState(project.resolutionMessage ?? "");
   const messageDirty = message.trim() !== (project.resolutionMessage ?? "");
-  const [teamAlertAction, setTeamAlertAction] = useState<"add" | "remove" | null>(null);
+  /** The last thing done to the list, which says whose its error is. */
+  const [teamAlertAction, setTeamAlertAction] = useState<"add" | "remove">("add");
+  const addInput = useRef<HTMLInputElement>(null);
+  const removed = useRef(false);
 
   const captureFeedback = useSaveFeedback();
   const reporterFeedback = useSaveFeedback();
@@ -73,16 +77,25 @@ export function NotificationsEditor({
 
   const atLimit = project.teamAlertEmails.length >= MAX_TEAM_ALERT_EMAILS;
 
+  // The focus was on the row that went away.
+  useEffect(() => {
+    if (!removed.current) return;
+    removed.current = false;
+    if (document.activeElement === document.body) addInput.current?.focus();
+  }, [project.teamAlertEmails]);
+
   async function patch(feedback: SaveFeedback, body: NotificationPatch, onSuccess?: (updated: Project) => void) {
+    if (anyPending) return;
     await feedback.run(async () => {
       const updated = await api.updateProject(project.id, body);
-      onChange(updated);
+      onChange(savedFields(updated, body));
       onSuccess?.(updated);
-    }, "Saved");
+    });
   }
 
   function saveReplyTo(e: React.SubmitEvent) {
     e.preventDefault();
+    if (anyPending || !replyToDirty) return;
     const normalized = replyTo.trim().toLowerCase();
     if (normalized && !isValidEmail(normalized)) {
       replyToFeedback.fail("Enter a valid reply-to email address.");
@@ -96,7 +109,8 @@ export function NotificationsEditor({
   async function addEmail(e: React.SubmitEvent) {
     e.preventDefault();
     const normalized = input.trim().toLowerCase();
-    if (!normalized) return;
+    if (anyPending || !normalized) return;
+    setTeamAlertAction("add");
     if (!isValidEmail(normalized)) {
       teamAlertsFeedback.fail("Enter a valid email address.");
       return;
@@ -109,34 +123,30 @@ export function NotificationsEditor({
       teamAlertsFeedback.fail(`You can add up to ${MAX_TEAM_ALERT_EMAILS} team alert emails.`);
       return;
     }
-    setTeamAlertAction("add");
-    try {
-      await patch(teamAlertsFeedback, { teamAlertEmails: [...project.teamAlertEmails, normalized] }, () => {
-        setInput("");
-      });
-    } finally {
-      setTeamAlertAction(null);
-    }
+    await patch(teamAlertsFeedback, { teamAlertEmails: [...project.teamAlertEmails, normalized] }, () => {
+      setInput("");
+    });
   }
 
   async function removeEmail(email: string) {
+    if (anyPending) return;
     setTeamAlertAction("remove");
-    try {
-      await patch(teamAlertsFeedback, {
-        teamAlertEmails: project.teamAlertEmails.filter((item) => item !== email),
-      });
-    } finally {
-      setTeamAlertAction(null);
-    }
+    await patch(
+      teamAlertsFeedback,
+      { teamAlertEmails: project.teamAlertEmails.filter((item) => item !== email) },
+      () => {
+        removed.current = true;
+      },
+    );
   }
 
   return (
     <div className="space-y-6 rounded-xl bg-elevated p-5">
       {/* 1. Widget reporter email */}
-      <div className="space-y-4">
+      <div className="space-y-6">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="min-w-0">
-            <p className="text-sm font-bold text-emphasis">Widget reporter email</p>
+            <SectionTitle title="Widget reporter email" saved={captureFeedback.saved} />
             <p className="mt-1 text-xs text-muted">Ask unauthenticated visitors for their email before sending.</p>
           </div>
           <RadioGroup
@@ -164,28 +174,17 @@ export function NotificationsEditor({
           label="Ask for visitor name (optional)"
           description="Show an optional name field for unauthenticated visitors"
           checked={project.nameCapture}
-          disabled={!admin || anyPending}
+          disabled={!admin}
+          busy={anyPending}
           onChange={(nameCapture) => void patch(captureFeedback, { nameCapture })}
         />
 
-        {captureFeedback.saved && (
-          <StatusBanner variant="status" className="text-xs">
-            {captureFeedback.saved}
-          </StatusBanner>
-        )}
         {captureFeedback.error && <StatusBanner className="text-xs">{captureFeedback.error}</StatusBanner>}
       </div>
 
       {/* 2. Reporter emails */}
       <div className="space-y-4">
-        <div className="flex items-center justify-between gap-2">
-          <p className="text-sm font-bold text-emphasis">Reporter emails</p>
-          {reporterFeedback.saved && (
-            <StatusBanner variant="status" as="span" className="text-xs">
-              {reporterFeedback.saved}
-            </StatusBanner>
-          )}
-        </div>
+        <SectionTitle title="Reporter emails" saved={reporterFeedback.saved} />
 
         {reporterFeedback.error && <StatusBanner className="text-xs">{reporterFeedback.error}</StatusBanner>}
 
@@ -193,7 +192,8 @@ export function NotificationsEditor({
           label="Send receipt email"
           description="Confirm submission with a summary link"
           checked={project.sendReceiptEmail}
-          disabled={!admin || anyPending}
+          disabled={!admin}
+          busy={anyPending}
           onChange={(sendReceiptEmail) => void patch(reporterFeedback, { sendReceiptEmail })}
         />
 
@@ -201,7 +201,8 @@ export function NotificationsEditor({
           label="Email reporter when resolved"
           description="Notify the visitor when an issue resolves or a requested feature ships"
           checked={project.sendResolutionEmail}
-          disabled={!admin || anyPending}
+          disabled={!admin}
+          busy={anyPending}
           onChange={(sendResolutionEmail) => void patch(reporterFeedback, { sendResolutionEmail })}
         />
 
@@ -209,6 +210,7 @@ export function NotificationsEditor({
           <FormField
             id={`reply-to-email-${project.id}`}
             label="Reply-to email"
+            hintAbove
             hint="Optional address used as Reply-To on automated reporter emails."
             error={replyToFeedback.error}
           >
@@ -218,7 +220,8 @@ export function NotificationsEditor({
                   {...control}
                   type="email"
                   value={replyTo}
-                  disabled={!admin || anyPending}
+                  disabled={!admin}
+                  readOnly={anyPending}
                   onChange={(e) => {
                     setReplyTo(e.target.value);
                     replyToFeedback.clear();
@@ -227,31 +230,28 @@ export function NotificationsEditor({
                   className="flex-1"
                 />
                 {admin && (
-                  <Button type="submit" variant="outline" size="sm" disabled={anyPending || !replyToDirty}>
-                    {replyToFeedback.pending ? "Saving…" : "Save"}
+                  <Button type="submit" variant="outline" size="sm" aria-disabled={anyPending || !replyToDirty}>
+                    {saveLabel(replyToFeedback)}
                   </Button>
                 )}
               </div>
             )}
           </FormField>
-          {replyToFeedback.saved && (
-            <StatusBanner variant="status" className="mt-2 text-xs">
-              {replyToFeedback.saved}
-            </StatusBanner>
-          )}
         </form>
 
         <ToggleRow
           label="Show fixed notice in the widget"
           description={'Say "Fixed since you reported it" on the reporter\'s next visit'}
           checked={project.showFixedNotice}
-          disabled={!admin || anyPending}
+          disabled={!admin}
+          busy={anyPending}
           onChange={(showFixedNotice) => void patch(reporterFeedback, { showFixedNotice })}
         />
 
         <form
           onSubmit={(e) => {
             e.preventDefault();
+            if (!messageDirty) return;
             void patch(messageFeedback, { resolutionMessage: message.trim() || null }, (updated) => {
               setMessage(updated.resolutionMessage ?? "");
             });
@@ -260,6 +260,7 @@ export function NotificationsEditor({
           <FormField
             id={`resolution-message-${project.id}`}
             label="Message when resolved"
+            hintAbove
             hint="Added to the resolution email. The fixed notice shows it in place of its own words."
             error={messageFeedback.error}
           >
@@ -269,7 +270,8 @@ export function NotificationsEditor({
                 value={message}
                 maxLength={RESOLUTION_MESSAGE_MAX}
                 rows={3}
-                disabled={!admin || anyPending}
+                disabled={!admin}
+                readOnly={anyPending}
                 onChange={(e) => {
                   setMessage(e.target.value);
                   messageFeedback.clear();
@@ -279,16 +281,9 @@ export function NotificationsEditor({
             )}
           </FormField>
           {admin && (
-            <div className="mt-2 flex items-center justify-between gap-2">
-              {messageFeedback.saved ? (
-                <StatusBanner variant="status" className="text-xs">
-                  {messageFeedback.saved}
-                </StatusBanner>
-              ) : (
-                <span />
-              )}
-              <Button type="submit" variant="outline" size="sm" disabled={anyPending || !messageDirty}>
-                {messageFeedback.pending ? "Saving…" : "Save message"}
+            <div className="mt-2 flex justify-end">
+              <Button type="submit" variant="outline" size="sm" aria-disabled={anyPending || !messageDirty}>
+                {saveLabel(messageFeedback, "Save message")}
               </Button>
             </div>
           )}
@@ -297,7 +292,7 @@ export function NotificationsEditor({
 
       {/* 3. Team alert emails */}
       <div>
-        <p className="text-sm font-bold text-emphasis">Team alert emails</p>
+        <SectionTitle title="Team alert emails" saved={teamAlertsFeedback.saved} />
         <p className="mt-1 text-xs text-muted">Send an email alert when a new report arrives.</p>
 
         {project.teamAlertEmails.length > 0 ? (
@@ -312,9 +307,9 @@ export function NotificationsEditor({
                   <button
                     type="button"
                     aria-label={`Remove ${email}`}
-                    disabled={anyPending}
+                    aria-disabled={anyPending}
                     onClick={() => void removeEmail(email)}
-                    className="rounded-md p-1 text-muted focus-ring hover:bg-interactive-hover hover:text-error disabled:opacity-50"
+                    className="rounded-md p-1 text-muted focus-ring hover:bg-interactive-hover hover:text-error aria-disabled:pointer-events-none aria-disabled:opacity-50"
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>
@@ -326,13 +321,22 @@ export function NotificationsEditor({
           !admin && <p className="mt-3 text-xs text-muted">No team alert emails configured.</p>
         )}
 
+        {teamAlertAction === "remove" && teamAlertsFeedback.error && (
+          <StatusBanner className="mt-2 text-xs">{teamAlertsFeedback.error}</StatusBanner>
+        )}
+
         {admin && (
           <form noValidate onSubmit={(e) => void addEmail(e)} className="mt-3">
-            <FormField label="Team alert email" hideLabel error={teamAlertsFeedback.error}>
+            <FormField
+              label="Team alert email"
+              hideLabel
+              error={teamAlertAction === "add" ? teamAlertsFeedback.error : null}
+            >
               {(control) => (
                 <div className="flex items-center gap-2">
                   <Input
                     {...control}
+                    ref={addInput}
                     type="email"
                     value={input}
                     onChange={(e) => {
@@ -341,22 +345,17 @@ export function NotificationsEditor({
                     }}
                     placeholder="teammate@company.com"
                     aria-label="Team alert email"
-                    disabled={anyPending || atLimit}
+                    disabled={atLimit}
+                    readOnly={anyPending}
                     className="flex-1"
                   />
-                  <Button type="submit" disabled={anyPending || !input.trim() || atLimit}>
+                  <Button type="submit" aria-disabled={anyPending || !input.trim() || atLimit}>
                     {teamAlertsFeedback.pending && teamAlertAction === "add" ? "Adding…" : "Add"}
                   </Button>
                 </div>
               )}
             </FormField>
           </form>
-        )}
-
-        {teamAlertsFeedback.saved && (
-          <StatusBanner variant="status" className="mt-2 text-xs">
-            {teamAlertsFeedback.saved}
-          </StatusBanner>
         )}
 
         {atLimit && admin && (
@@ -367,17 +366,30 @@ export function NotificationsEditor({
   );
 }
 
+/** A section's name, with its confirmation beside it so nothing below moves. */
+function SectionTitle({ title, saved }: { title: string; saved: string | null }) {
+  return (
+    <div className="flex items-baseline gap-2">
+      <p className="text-sm font-bold text-emphasis">{title}</p>
+      {saved && <span className="text-xs text-default">{saved}</span>}
+    </div>
+  );
+}
+
 function ToggleRow({
   label,
   description,
   checked,
   disabled,
+  busy,
   onChange,
 }: {
   label: string;
   description: string;
   checked: boolean;
   disabled: boolean;
+  /** Refuses a change without `disabled`, which would drop the focus. */
+  busy: boolean;
   onChange: (next: boolean) => void;
 }) {
   return (
@@ -392,8 +404,9 @@ function ToggleRow({
         aria-checked={checked}
         aria-label={label}
         disabled={disabled}
-        onClick={() => onChange(!checked)}
-        className={`flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 focus-ring disabled:opacity-50 ${
+        aria-disabled={busy || undefined}
+        onClick={() => !busy && onChange(!checked)}
+        className={`flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 focus-ring disabled:opacity-50 aria-disabled:opacity-50 ${
           checked ? "justify-end bg-brand" : "justify-start bg-interactive-hover"
         }`}
       >

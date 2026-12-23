@@ -1,6 +1,7 @@
 import { useCallback, useState } from "react";
 
 import { isAuthRedirect } from "./api";
+import { useLiveAnnouncer } from "../components/ui/live-announcer-context";
 import { useFlash } from "./flash";
 
 const DEFAULT_SAVED_MS = 2500;
@@ -14,15 +15,25 @@ export interface SaveFeedback {
   clear: () => void;
 }
 
+/** A Save button's words: they say it is saving, then for a moment that it did. */
+export function saveLabel(feedback: SaveFeedback, idle = "Save"): string {
+  return feedback.pending ? "Saving…" : (feedback.saved ?? idle);
+}
+
 /**
- * Shared inline save feedback state built on `useFlash`: tracks in-flight
- * pending state, auto-clearing confirmation text, and scoped error text.
+ * One form's save: whether it is in flight, a confirmation that clears itself,
+ * and its error. The confirmation is announced from here, so show `saved` as
+ * plain text, not in a live region of its own.
+ *
+ * While `pending`, refuse input with `readOnly` or `aria-disabled`: a browser
+ * drops focus from a control that becomes `disabled`.
  */
 export function useSaveFeedback(ms = DEFAULT_SAVED_MS): SaveFeedback {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
   const [flashing, triggerFlash] = useFlash(ms);
+  const { announce } = useLiveAnnouncer();
 
   const clear = useCallback(() => {
     setError(null);
@@ -43,6 +54,7 @@ export function useSaveFeedback(ms = DEFAULT_SAVED_MS): SaveFeedback {
         const result = await task();
         setSavedMessage(savedMessageText);
         triggerFlash();
+        announce(savedMessageText);
         return result;
       } catch (err) {
         if (!isAuthRedirect(err)) {
@@ -53,7 +65,7 @@ export function useSaveFeedback(ms = DEFAULT_SAVED_MS): SaveFeedback {
         setPending(false);
       }
     },
-    [triggerFlash],
+    [announce, triggerFlash],
   );
 
   return {

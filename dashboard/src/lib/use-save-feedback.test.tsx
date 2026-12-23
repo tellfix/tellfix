@@ -8,6 +8,7 @@ vi.mock("./api", () => ({
   isAuthRedirect: (err: unknown) => isAuthRedirectMock(err),
 }));
 
+import { LiveAnnouncerContext } from "../components/ui/live-announcer-context";
 import { useSaveFeedback, type SaveFeedback } from "./use-save-feedback";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -52,6 +53,35 @@ afterEach(() => {
 });
 
 describe("useSaveFeedback", () => {
+  it("announces a confirmation once, and no failure", async () => {
+    const announce = vi.fn();
+    let feedback: SaveFeedback | undefined;
+    function Probe() {
+      const value = useSaveFeedback();
+      useEffect(() => {
+        feedback = value;
+      });
+      return null;
+    }
+    const root = createRoot(document.body.appendChild(document.createElement("div")));
+    roots.push(root);
+    act(() =>
+      root.render(
+        <LiveAnnouncerContext value={{ announce }}>
+          <Probe />
+        </LiveAnnouncerContext>,
+      ),
+    );
+    await act(async () => {
+      await feedback?.run(() => Promise.reject(new Error("No")));
+    });
+    expect(announce).not.toHaveBeenCalled();
+    await act(async () => {
+      await feedback?.run(async () => {}, "Key saved");
+    });
+    expect(announce.mock.calls).toEqual([["Key saved"]]);
+  });
+
   it("tracks pending state, shows confirmation on success, and auto-clears after the timer", async () => {
     vi.useFakeTimers();
     const hook = mountHook(1500);

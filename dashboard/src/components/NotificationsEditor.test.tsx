@@ -1,4 +1,4 @@
-import { act } from "react";
+import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Project } from "@tellfix/shared";
@@ -12,6 +12,7 @@ vi.mock("../lib/api", () => ({
   isAuthRedirect: () => false,
 }));
 
+import type { ProjectChange } from "../lib/useProject";
 import { WidgetBrandingEditor } from "./WidgetBrandingEditor";
 import { NotificationsEditor } from "./NotificationsEditor";
 import { ReporterCard } from "./IssueReporter";
@@ -62,6 +63,27 @@ function setInputValue(input: HTMLInputElement, value: string) {
   });
 }
 
+/** Whether a section shows "Saved" beside its title. */
+function sectionSaved(host: HTMLElement, title: string): boolean {
+  const heading = [...host.querySelectorAll("p")].find((p) => p.textContent === title);
+  return heading?.nextElementSibling?.textContent === "Saved";
+}
+
+/** The editor over a project that takes the changes it reports, as the layout's does. */
+function LiveNotifications({ initial, onChange }: { initial: Project; onChange?: (changed: ProjectChange) => void }) {
+  const [project, setProject] = useState(initial);
+  return (
+    <NotificationsEditor
+      project={project}
+      admin
+      onChange={(changed) => {
+        onChange?.(changed);
+        setProject((current) => ({ ...current, ...changed }));
+      }}
+    />
+  );
+}
+
 afterEach(() => {
   act(() => roots.splice(0).forEach((r) => r.unmount()));
   document.body.innerHTML = "";
@@ -94,7 +116,7 @@ describe("WidgetBrandingEditor", () => {
     await act(async () => host.querySelector("button")!.click());
     const widgetBrand = widgetBranding === "white-label" ? "Acme" : "";
     expect(updateProjectMock).toHaveBeenCalledWith(project.id, { widgetBrand });
-    expect(onChange).toHaveBeenCalledWith({ ...project, widgetBrand });
+    expect(onChange).toHaveBeenCalledWith({ id: project.id, widgetBrand });
   });
 });
 
@@ -116,7 +138,7 @@ describe("NotificationsEditor", () => {
     expect(requiredBtn.textContent).toBe("Required");
     await act(async () => requiredBtn.click());
     expect(updateProjectMock).toHaveBeenCalledWith("proj_1", { emailCapture: "required" });
-    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ emailCapture: "required" }));
+    expect(onChange).toHaveBeenLastCalledWith({ id: "proj_1", emailCapture: "required" });
 
     // 2. Toggle switch
     const receiptSwitch = host.querySelector<HTMLButtonElement>(
@@ -160,13 +182,13 @@ describe("NotificationsEditor", () => {
     const textarea = host.querySelector<HTMLTextAreaElement>("textarea")!;
     expect(textarea.value).toBe("Old words");
     const save = [...host.querySelectorAll("button")].find((b) => b.textContent === "Save message")!;
-    expect(save.disabled).toBe(true);
+    expect(save.getAttribute("aria-disabled")).toBe("true");
     const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
     act(() => {
       setter?.call(textarea, "   ");
       textarea.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    expect(save.disabled).toBe(false);
+    expect(save.getAttribute("aria-disabled")).toBe("false");
     await act(async () => {
       textarea.closest("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     });
@@ -248,18 +270,17 @@ describe("NotificationsEditor", () => {
     act(() => {
       replyForm.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     });
-    expect(replyBtn.disabled).toBe(true);
+    expect(replyBtn.getAttribute("aria-disabled")).toBe("true");
     expect(replyBtn.textContent).toBe("Saving…");
 
     await act(async () => {
       resolvePatch?.({ ...project, replyToEmail: "help@acme.test" });
     });
-    expect(replyBtn.textContent).toBe("Save");
-    expect(replyForm.querySelector('[role="status"]')?.textContent).toBe("Saved");
+    expect(replyBtn.textContent).toBe("Saved");
 
     // Editing clears active Saved confirmation immediately
     setInputValue(replyInput, "other@acme.test");
-    expect(replyForm.querySelector('[role="status"]')).toBeNull();
+    expect(replyBtn.textContent).toBe("Save");
 
     // Resolution message form pending -> Saving… -> Saved
     const textarea = host.querySelector<HTMLTextAreaElement>("#resolution-message-proj_1");
@@ -275,14 +296,13 @@ describe("NotificationsEditor", () => {
     act(() => {
       msgForm.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     });
-    expect(msgBtn.disabled).toBe(true);
+    expect(msgBtn.getAttribute("aria-disabled")).toBe("true");
     expect(msgBtn.textContent).toBe("Saving…");
 
     await act(async () => {
       resolvePatch?.({ ...project, resolutionMessage: "Shipped in v2" });
     });
-    expect(msgBtn.textContent).toBe("Save message");
-    expect(msgForm.querySelector('[role="status"]')?.textContent).toBe("Saved");
+    expect(msgBtn.textContent).toBe("Saved");
 
     // Team alert email form pending -> Adding… -> Saved -> auto-clears
     const emailInput = host.querySelector<HTMLInputElement>('input[aria-label="Team alert email"]');
@@ -294,7 +314,7 @@ describe("NotificationsEditor", () => {
     act(() => {
       emailForm.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     });
-    expect(addBtn.disabled).toBe(true);
+    expect(addBtn.getAttribute("aria-disabled")).toBe("true");
     expect(addBtn.textContent).toBe("Adding…");
 
     await act(async () => {
@@ -302,13 +322,13 @@ describe("NotificationsEditor", () => {
     });
     expect(addBtn.textContent).toBe("Add");
     expect(emailInput.value).toBe("");
-    const statuses = [...host.querySelectorAll('[role="status"]')];
-    expect(statuses.some((el) => el.textContent === "Saved")).toBe(true);
+    expect(sectionSaved(host, "Team alert emails")).toBe(true);
 
     act(() => {
       vi.advanceTimersByTime(2500);
     });
-    expect(host.querySelectorAll('[role="status"]').length).toBe(0);
+    expect(sectionSaved(host, "Team alert emails")).toBe(false);
+    expect(msgBtn.textContent).toBe("Save message");
     vi.useRealTimers();
   });
 
@@ -356,6 +376,102 @@ describe("NotificationsEditor", () => {
     });
     expect(emailInput.value).toBe("new@tellfix.dev");
     expect(emailForm.querySelector('[role="alert"]')?.textContent).toBe("Network error");
+  });
+
+  it.each([
+    ["Ask for visitor name (optional)", "Widget reporter email"],
+    ["Send receipt email", "Reporter emails"],
+  ])("says beside the section's title that %s was saved, or why not", async (toggle, section) => {
+    const project = makeProject({ sendReceiptEmail: false });
+    updateProjectMock.mockRejectedValueOnce(new Error("Not your team"));
+    updateProjectMock.mockImplementation(async (_id: string, patch: Partial<Project>) => ({ ...project, ...patch }));
+    const host = mount(<LiveNotifications initial={project} />);
+    const button = host.querySelector<HTMLButtonElement>(`button[role="switch"][aria-label="${toggle}"]`)!;
+
+    await act(async () => button.click());
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe("Not your team");
+    expect(button.getAttribute("aria-checked")).toBe("false");
+    expect(sectionSaved(host, section)).toBe(false);
+
+    await act(async () => button.click());
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(button.getAttribute("aria-checked")).toBe("true");
+    expect(sectionSaved(host, section)).toBe(true);
+  });
+
+  it("does not blame the empty add field when an address cannot be removed", async () => {
+    updateProjectMock.mockRejectedValueOnce(new Error("Not your team"));
+    const host = mount(<LiveNotifications initial={makeProject()} />);
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('button[aria-label="Remove alex@tellfix.dev"]')!.click(),
+    );
+
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe("Not your team");
+    const add = host.querySelector<HTMLInputElement>('input[aria-label="Team alert email"]')!;
+    expect(add.getAttribute("aria-invalid")).toBeNull();
+
+    setInputValue(add, "nope");
+    act(() => {
+      add.closest("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    expect(add.getAttribute("aria-invalid")).toBe("true");
+    expect(host.querySelectorAll('[role="alert"]')).toHaveLength(1);
+  });
+
+  it("keeps the focus through a save, and moves it on from an address that was removed", async () => {
+    const project = makeProject();
+    let answer: () => void = () => {};
+    updateProjectMock.mockImplementation(
+      (_id: string, patch: Partial<Project>) =>
+        new Promise((resolve) => (answer = () => resolve({ ...project, ...patch }))),
+    );
+    const host = mount(<LiveNotifications initial={project} />);
+    const reply = host.querySelector<HTMLInputElement>("#reply-to-email-proj_1")!;
+    setInputValue(reply, "help@acme.test");
+    act(() => {
+      reply.closest("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    // A browser drops focus from what becomes disabled; jsdom doesn't.
+    const controls = [...host.querySelectorAll<HTMLButtonElement | HTMLInputElement>("button, input, textarea")];
+    expect(controls.filter((control) => control.disabled)).toEqual([]);
+    expect(reply.readOnly).toBe(true);
+    act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Send receipt email"]')!.click());
+    expect(updateProjectMock).toHaveBeenCalledTimes(1);
+    await act(async () => answer());
+    expect(reply.readOnly).toBe(false);
+
+    const remove = host.querySelector<HTMLButtonElement>('button[aria-label="Remove alex@tellfix.dev"]')!;
+    remove.focus();
+    act(() => remove.click());
+    await act(async () => answer());
+    expect(remove.isConnected).toBe(false);
+    expect(document.activeElement).toBe(host.querySelector('input[aria-label="Team alert email"]'));
+  });
+
+  it("shows the address and message as the server saved them, and reports only what it sent", async () => {
+    const onChange = vi.fn();
+    updateProjectMock.mockImplementation(async (_id: string, patch: Partial<Project>) =>
+      makeProject({
+        name: "An older name",
+        ...(patch.replyToEmail !== undefined && { replyToEmail: "help@acme.test" }),
+        ...(patch.resolutionMessage !== undefined && { resolutionMessage: "Shipped" }),
+      }),
+    );
+    const host = mount(<LiveNotifications initial={makeProject()} onChange={onChange} />);
+    const reply = host.querySelector<HTMLInputElement>("#reply-to-email-proj_1")!;
+    setInputValue(reply, " HELP@acme.test ");
+    await act(async () => reply.closest("form")!.querySelector("button")!.click());
+    expect(reply.value).toBe("help@acme.test");
+    expect(onChange).toHaveBeenLastCalledWith({ id: "proj_1", replyToEmail: "help@acme.test" });
+
+    const message = host.querySelector<HTMLTextAreaElement>("textarea")!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(message, " Shipped ");
+      message.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => message.closest("form")!.querySelector("button")!.click());
+    expect(message.value).toBe("Shipped");
+    expect(onChange).toHaveBeenLastCalledWith({ id: "proj_1", resolutionMessage: "Shipped" });
   });
 
   it("moves through the widget reporter email options with arrows, and saves only the one picked", async () => {
