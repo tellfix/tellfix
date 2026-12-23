@@ -1,83 +1,52 @@
-import { type ReactNode, useCallback, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 
-export interface ScrollRegionProps {
-  /** Accessible name announced when the container overflows and takes focus. */
+const CONTROL = "a[href], button, input, select, textarea, summary, [tabindex]";
+
+/** A box that scrolls, and that the keyboard can scroll too. It takes a Tab
+ *  stop, and the name that goes with it, only while its content doesn't fit and
+ *  holds no control to tab to instead. Safari has no Tab stop of its own for
+ *  one; other browsers do, without a name. */
+export function ScrollRegion({
+  label,
+  as: Tag = "div",
+  className,
+  children,
+}: {
   label: string;
-  /** Element tag to render. Restricted to generic/preformatted elements so
-   *  region/group roles never override native list, quote, or paragraph roles. */
+  /** Not a list, quote or paragraph: the role would replace theirs. */
   as?: "div" | "pre";
-  /** Use role="region" for primary panels; omit for compact cards (role="group")
-   *  to keep screen-reader landmark rotors concise. */
-  landmark?: boolean;
-  className?: string;
+  className: string;
   children: ReactNode;
-}
-
-/** Scrollable container that only joins the keyboard tab order (tabIndex=0) and
- *  exposes an accessible role/label when its content actually overflows. */
-export function ScrollRegion({ label, as = "div", landmark = false, className, children }: ScrollRegionProps) {
-  const ref = useRef<HTMLElement | null>(null);
-  const setRef = useCallback((el: HTMLElement | null) => {
-    ref.current = el;
-  }, []);
-  const [overflowing, setOverflowing] = useState(false);
-  const overflowingRef = useRef(false);
-
-  const measure = useCallback(() => {
-    const el = ref.current;
-    if (!el) return;
-    const next = el.scrollHeight > el.clientHeight || el.scrollWidth > el.clientWidth;
-    if (next !== overflowingRef.current) {
-      overflowingRef.current = next;
-      setOverflowing(next);
-    }
-  }, []);
+}) {
+  const ref = useRef<HTMLDivElement & HTMLPreElement>(null);
+  const [tabStop, setTabStop] = useState(false);
 
   useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () =>
+      setTabStop(
+        (el.scrollHeight > el.clientHeight || el.scrollWidth > el.clientWidth) && el.querySelector(CONTROL) === null,
+      );
     measure();
-  }, [children, measure]);
-
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const ro = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;
-    ro?.observe(el);
-    const mo = typeof MutationObserver === "function" ? new MutationObserver(measure) : null;
-    mo?.observe(el, { childList: true, subtree: true, characterData: true });
+    // Its own size, and what is in it: a full box doesn't grow with its content.
+    const size = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;
+    size?.observe(el);
+    const content = new MutationObserver(measure);
+    content.observe(el, { childList: true, subtree: true, characterData: true });
     return () => {
-      ro?.disconnect();
-      mo?.disconnect();
+      size?.disconnect();
+      content.disconnect();
     };
-  }, [measure]);
-
-  const role = overflowing ? (landmark ? "region" : "group") : undefined;
-  const classes = [className, "focus-ring focus-ring-inset"].filter(Boolean).join(" ");
-
-  if (as === "pre") {
-    return (
-      <pre
-        ref={setRef}
-        // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- scrollable region must be keyboard-focusable when overflowing (WCAG 2.1.1)
-        tabIndex={overflowing ? 0 : undefined}
-        role={role}
-        aria-label={overflowing ? label : undefined}
-        className={classes}
-      >
-        {children}
-      </pre>
-    );
-  }
+  }, []);
 
   return (
-    <div
-      ref={setRef}
-      // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- scrollable region must be keyboard-focusable when overflowing (WCAG 2.1.1)
-      tabIndex={overflowing ? 0 : undefined}
-      role={role}
-      aria-label={overflowing ? label : undefined}
-      className={classes}
+    <Tag
+      ref={ref}
+      className={`focus-ring focus-ring-inset ${className}`}
+      {...(tabStop && { tabIndex: 0, role: "group", "aria-label": label })}
     >
       {children}
-    </div>
+    </Tag>
   );
 }

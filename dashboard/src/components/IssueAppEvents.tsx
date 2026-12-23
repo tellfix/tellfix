@@ -34,7 +34,6 @@ export function AppSteps({ loaded, crash }: { loaded: Loaded; crash: Issue["cras
       {steps.length > 0 && (
         <ScrollRegion
           label="App steps"
-          landmark
           className="max-h-96 overflow-y-auto overscroll-contain rounded-xl bg-elevated p-4"
         >
           <ol className="space-y-1.5">
@@ -88,7 +87,6 @@ export function CrashBlock({ crash }: { crash: NonNullable<Issue["crash"]> }) {
             <ScrollRegion
               as="pre"
               label="Crash stack trace"
-              landmark
               className="max-h-80 overflow-auto overscroll-contain rounded-lg bg-elevated p-3 text-xs leading-relaxed text-default"
             >
               {crash.stackHead}

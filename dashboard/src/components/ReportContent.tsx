@@ -87,7 +87,7 @@ function Shot({ label, url, size, onZoom }: { label: string; url: string; size?:
       type="button"
       onClick={() => onZoom(url)}
       aria-label={`Enlarge ${label.toLowerCase()}`}
-      className="group relative block w-full overflow-hidden rounded-xl bg-elevated"
+      className="group relative block w-full overflow-hidden rounded-xl bg-elevated focus-ring focus-ring-inset"
     >
       <img
         src={url}
@@ -293,7 +293,6 @@ export function ReportTranscript({ issue }: { issue: Pick<ReportIssue, "audio" |
       {transcript.text ? (
         <ScrollRegion
           label={transcript.label}
-          landmark
           className="max-h-80 overflow-y-auto overscroll-contain rounded-xl bg-elevated p-4"
         >
           <p className="whitespace-pre-wrap wrap-anywhere text-sm leading-relaxed text-default">{transcript.text}</p>

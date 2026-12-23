@@ -775,7 +775,7 @@ export function IssueDiscussionPanel({
                             disabled={busy}
                             onClick={() => void toggleResolve(root)}
                             aria-label={resolved ? "Reopen thread" : "Resolve thread"}
-                            className="inline-flex min-h-6 items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted hover:bg-interactive-hover hover:text-emphasis disabled:opacity-50"
+                            className="inline-flex min-h-6 items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted focus-ring hover:bg-interactive-hover hover:text-emphasis disabled:opacity-50"
                           >
                             {resolved ? (
                               <>
@@ -1005,7 +1005,7 @@ export function IssueDiscussionPanel({
                                 type="submit"
                                 disabled={busy || !replyDraft.trim()}
                                 aria-label="Send reply"
-                                className="grid size-7 shrink-0 place-items-center rounded-md border border-interactive text-muted hover:bg-interactive-hover hover:text-emphasis disabled:opacity-40"
+                                className="grid size-7 shrink-0 place-items-center rounded-md border border-interactive text-muted focus-ring hover:bg-interactive-hover hover:text-emphasis disabled:opacity-40"
                               >
                                 <Send className="size-3" />
                               </button>

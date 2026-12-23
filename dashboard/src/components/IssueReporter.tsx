@@ -141,7 +141,7 @@ function ActionLink({
   children: React.ReactNode;
 }) {
   return (
-    <a href={href} title={title} className={ACTION}>
+    <a href={href} title={title} className={`${ACTION} focus-ring`}>
       {icon}
       {children}
     </a>
@@ -161,7 +161,7 @@ function CopyAll({ text }: { text: string }) {
           announce("Reporter details copied to clipboard", "polite");
         });
       }}
-      className={ACTION}
+      className={`${ACTION} focus-ring`}
     >
       {copied ? <Check className="h-3.5 w-3.5 text-emphasis" /> : <Copy className="h-3.5 w-3.5" />}
       {copied ? "Copied" : "Copy"}
