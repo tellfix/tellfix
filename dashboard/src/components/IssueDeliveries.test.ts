@@ -307,4 +307,75 @@ describe("IssueDeliveries", () => {
     expect(syncedBadges[0]?.getAttribute("title")).toBe("Comments synced with GitHub");
     expect(syncedBadges[0]?.textContent).toContain("Comments synced");
   });
+
+  it("takes no room while destinations first load, so reports without any do not jump", async () => {
+    const gate = deferred<ProjectDestination[]>();
+    vi.spyOn(api, "listDestinations").mockReturnValue(gate.promise);
+
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    act(() =>
+      root.render(
+        createElement(IssueDeliveries, { issueId: "i1", projectId: "p1", deliveries: [], onChange: vi.fn() }),
+      ),
+    );
+
+    expect(host.innerHTML).toBe("");
+
+    await act(async () => {
+      gate.resolve([]);
+    });
+    await flush();
+
+    expect(host.textContent).toBe("");
+  });
+
+  it("renders an inline StatusBanner with Retry on destination load failure and recovers on click", async () => {
+    const dest: ProjectDestination = {
+      id: "dest-gh",
+      projectId: "p1",
+      connectionId: "c-gh",
+      provider: "github",
+      config: { owner: "acme", repo: "web", labels: [] },
+      enabled: true,
+      createdAt: "2026-01-01T00:00:00.000Z",
+    };
+    const again = deferred<ProjectDestination[]>();
+    const listDestinations = vi
+      .spyOn(api, "listDestinations")
+      .mockRejectedValueOnce(new Error("Gateway timeout"))
+      .mockReturnValueOnce(again.promise);
+
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    act(() =>
+      root.render(
+        createElement(IssueDeliveries, { issueId: "i1", projectId: "p1", deliveries: [], onChange: vi.fn() }),
+      ),
+    );
+    await flush();
+
+    const alert = host.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain("Gateway timeout");
+
+    const retry = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Retry");
+    expect(retry).toBeDefined();
+    await act(async () => {
+      retry?.focus();
+      retry?.click();
+    });
+    expect(host.textContent).toContain("Loading destinations...");
+    // Retry is gone: its row holds the keyboard's place.
+    expect(document.activeElement).toBe(host.firstElementChild);
+
+    await act(async () => again.resolve([dest]));
+    await flush();
+
+    expect(document.activeElement).toBe(host.firstElementChild);
+    expect(listDestinations).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.textContent).toContain("Send to GitHub");
+  });
 });

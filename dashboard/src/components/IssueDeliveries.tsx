@@ -1,9 +1,8 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ExternalLink, MessageSquare, RotateCw } from "lucide-react";
 import type { Delivery, IntegrationProvider, ProjectDestination } from "@tellfix/shared";
 
 import { api, isAuthRedirect } from "../lib/api";
-
 import {
   deliveryLabel,
   isDeliveryInFlight,
@@ -11,10 +10,14 @@ import {
   syncsComments,
   unsentDestinations,
 } from "../lib/integrations";
+import { useLoaded } from "../lib/use-loaded";
 import { ProviderMark } from "./ProviderMark";
 import { Button } from "./ui/button";
+import { InlineRetryError } from "./ui/inline-retry-error";
+import { StatusBanner } from "./ui/status-banner";
 
 const TONE = { ok: "text-default", error: "text-error", muted: "text-muted" } as const;
+const EMPTY_DESTINATIONS: ProjectDestination[] = [];
 
 export function IssueDeliveries({
   issueId,
@@ -29,7 +32,19 @@ export function IssueDeliveries({
   onChange: (next: Delivery[]) => void;
   onDestinationsChange?: (destinations: ProjectDestination[]) => void;
 }) {
-  const [destinations, setDestinations] = useState<ProjectDestination[]>([]);
+  const loadDestinations = useCallback(() => api.listDestinations(projectId), [projectId]);
+  const {
+    data: loadedDestinations,
+    loading: destinationsLoading,
+    error: loadError,
+    reload: reloadDestinations,
+  } = useLoaded(loadDestinations);
+  const destinations = loadedDestinations ?? EMPTY_DESTINATIONS;
+  const rowRef = useRef<HTMLDivElement>(null);
+  // Said only once Retry is pressed: most projects send nowhere, and a line
+  // that comes and goes would move every report on the way in.
+  const [retried, setRetried] = useState(false);
+  const retrying = retried && destinationsLoading;
   // Several webhooks are told apart by their endpoint's label.
   const severalWebhooks = destinations.filter((x) => x.provider === "webhook").length > 1;
   const endpointOf = (d: Pick<Delivery, "provider" | "destinationId">) =>
@@ -42,27 +57,9 @@ export function IssueDeliveries({
   const [error, setError] = useState<string | null>(null);
   // Not an error: a send already running, explained in the backend's words.
   const [notice, setNotice] = useState<string | null>(null);
-  // Without the destinations there is no Send button; say why rather than
-  // leaving the row silently empty.
-  const [loadError, setLoadError] = useState<string | null>(null);
-
   useEffect(() => {
-    let cancelled = false;
-    api
-      .listDestinations(projectId)
-      .then((list) => {
-        if (!cancelled) {
-          setDestinations(list);
-          onDestinationsChange?.(list);
-        }
-      })
-      .catch((e: Error) => {
-        if (!cancelled && !isAuthRedirect(e)) setLoadError(`Could not load destinations: ${e.message}`);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [projectId, onDestinationsChange]);
+    onDestinationsChange?.(loadedDestinations ?? EMPTY_DESTINATIONS);
+  }, [loadedDestinations, onDestinationsChange]);
 
   async function send(provider?: IntegrationProvider, destinationId?: string, fromButton = false) {
     setBusy(true);
@@ -91,10 +88,10 @@ export function IssueDeliveries({
     }
   }
 
-  if (deliveries.length === 0 && unsent.length === 0 && !loadError) return null;
+  if (deliveries.length === 0 && unsent.length === 0 && !retrying && !loadError) return null;
 
   return (
-    <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+    <div ref={rowRef} tabIndex={-1} className="mt-3 flex flex-wrap items-center gap-2 text-xs focus-ring">
       {deliveries.map((d) => {
         const label = deliveryLabel(d, endpointOf(d));
         const dest = d.destinationId ? destinations.find((x) => x.id === d.destinationId) : undefined;
@@ -157,9 +154,19 @@ export function IssueDeliveries({
           </Button>
         );
       })}
-      {error && <span className="text-error">{error}</span>}
+      {retrying && <span className="text-muted">Loading destinations...</span>}
+      {error && <StatusBanner as="span">{error}</StatusBanner>}
       {notice && <span className="text-muted">{notice}</span>}
-      {loadError && <span className="text-error">{loadError}</span>}
+      {loadError && (
+        <InlineRetryError
+          message={`Could not load destinations: ${loadError}`}
+          onRetry={() => {
+            rowRef.current?.focus();
+            setRetried(true);
+            reloadDestinations();
+          }}
+        />
+      )}
     </div>
   );
 }

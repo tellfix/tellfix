@@ -2,7 +2,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter, Outlet, Route, Routes, useNavigate } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { CapturedMetadata, Issue, Project, TeamMember } from "@tellfix/shared";
+import type { CapturedMetadata, Issue, IssueComment, Project, TeamMember } from "@tellfix/shared";
 
 import { toast } from "sonner";
 import { api, ApiError } from "../lib/api";
@@ -55,6 +55,8 @@ const linkIds: string[] = [];
 
 beforeEach(() => {
   vi.spyOn(api, "listMergedIssues").mockResolvedValue([]);
+  vi.spyOn(api, "listDestinations").mockResolvedValue([]);
+  vi.spyOn(api, "listMembers").mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -683,6 +685,84 @@ describe("IssueDetailPane permanent delete and triage gating", () => {
     expect(host.textContent).toContain("Previous page");
   });
 
+  it("loads the discussion again when a comment is posted before it has loaded", async () => {
+    const id = "iss_early_note";
+    linkIds.push(id);
+    vi.spyOn(api, "getIssue").mockResolvedValue(makeIssue(id));
+    vi.spyOn(api, "getSimilarIssues").mockResolvedValue([]);
+    vi.spyOn(api, "listMergedIssues").mockResolvedValue([]);
+    vi.spyOn(api, "listProjectTags").mockResolvedValue([]);
+    vi.spyOn(api, "listMembers").mockResolvedValue([]);
+    vi.spyOn(api, "getIssueActivity").mockResolvedValue([]);
+    const comment = (commentId: string, body: string): IssueComment => ({
+      id: commentId,
+      issueId: id,
+      author: { id: "u1", name: "Alex Rivera" },
+      visibility: "internal",
+      body,
+      mentionedUserIds: [],
+      createdAt: "2026-07-01T02:00:00.000Z",
+      updatedAt: "2026-07-01T02:00:00.000Z",
+    });
+    const older = comment("c1", "Seen on staging");
+    const mine = comment("c2", "Fixing it now");
+    const list = vi
+      .spyOn(api, "listIssueComments")
+      .mockReturnValueOnce(new Promise(() => {}))
+      .mockResolvedValueOnce([older, mine]);
+    vi.spyOn(api, "createIssueComment").mockResolvedValue(mine);
+    const host = renderWithRole(id, { role: "member" });
+    await flush();
+    const panel = host.querySelector('section[aria-label="Discussion and activity"]')!;
+    const note = panel.querySelector<HTMLTextAreaElement>('textarea[aria-label="New comment"]')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(note, mine.body);
+      note.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => note.form?.querySelector<HTMLButtonElement>('button[type="submit"]')?.click());
+    await flush();
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(panel.textContent).toContain(older.body);
+    expect(panel.textContent).toContain(mine.body);
+  });
+
+  it("loads the project's tags again when one is created before they have loaded", async () => {
+    const id = "iss_early_tag";
+    linkIds.push(id);
+    vi.spyOn(api, "getIssue").mockResolvedValue(makeIssue(id));
+    vi.spyOn(api, "getSimilarIssues").mockResolvedValue([]);
+    vi.spyOn(api, "listMergedIssues").mockResolvedValue([]);
+    vi.spyOn(api, "listIssueComments").mockResolvedValue([]);
+    vi.spyOn(api, "listMembers").mockResolvedValue([]);
+    vi.spyOn(api, "getIssueActivity").mockResolvedValue([]);
+    const tag = (tagId: string, name: string) => ({
+      id: tagId,
+      projectId: "p1",
+      name,
+      slug: name.toLowerCase(),
+      createdAt: "2026-07-01T00:00:00.000Z",
+    });
+    const list = vi
+      .spyOn(api, "listProjectTags")
+      .mockReturnValueOnce(new Promise(() => {}))
+      .mockResolvedValueOnce([tag("t1", "Billing"), tag("t2", "Mobile")]);
+    vi.spyOn(api, "createProjectTag").mockResolvedValue(tag("t2", "Mobile"));
+    vi.spyOn(api, "triageIssue").mockResolvedValue(makeIssue(id, { tags: [tag("t2", "Mobile")] }));
+    const host = renderWithRole(id, { role: "owner" });
+    await flush();
+    const button = (text: string) => [...host.querySelectorAll("button")].find((b) => b.textContent?.includes(text));
+    act(() => button("Add tags")?.click());
+    const search = host.querySelector<HTMLInputElement>('input[aria-label="Search or create project tag"]')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(search, "Mobile");
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => button('Create "Mobile"')?.click());
+    await flush();
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('[aria-label="Manage issue tags"]')?.textContent).toContain("Billing");
+  });
+
   it("posts the first internal comment inline and keeps Activity in chronological order", async () => {
     const id = "iss_internal_note";
     linkIds.push(id);
@@ -974,7 +1054,9 @@ describe("IssueDetailPane Copy for AI", () => {
     await act(async () => {
       shareBtn.click();
     });
-    const createBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.includes("Create link"))!;
+    const createBtn = Array.from(document.body.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Create link"),
+    )!;
     await act(async () => {
       createBtn.click();
     });
@@ -1007,7 +1089,9 @@ describe("IssueDetailPane Copy for AI", () => {
     expect(writeText).toHaveBeenLastCalledWith(expect.not.stringContaining("tfs_ai_token"));
 
     // After revoking: Copy for AI omits the revoked share link.
-    const revokeBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.includes("Revoke link"))!;
+    const revokeBtn = Array.from(document.body.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Revoke link"),
+    )!;
     act(() => {
       revokeBtn.click();
     });
@@ -1025,5 +1109,235 @@ describe("IssueDetailPane Copy for AI", () => {
         .click();
     });
     expect(writeText).toHaveBeenLastCalledWith(expect.not.stringContaining("tfs_ai_token"));
+  });
+});
+
+describe("IssueDetailPane secondary resource recovery and stale response protection", () => {
+  it("retries a failed secondary fetch without re-running unrelated secondary fetches", async () => {
+    const issue = makeIssue("iss_sec");
+    vi.spyOn(api, "getIssue").mockResolvedValue(issue);
+    vi.spyOn(api, "getSimilarIssues").mockResolvedValue([]);
+    const getActivity = vi
+      .spyOn(api, "getIssueActivity")
+      .mockRejectedValueOnce(new Error("Activity backend down"))
+      .mockResolvedValueOnce([
+        {
+          id: "ev_1",
+          issueId: "iss_sec",
+          kind: "status",
+          from: "new",
+          to: "open",
+          actor: { id: "u1", name: "Alex Rivera" },
+          createdAt: "2026-07-01T00:05:00.000Z",
+        },
+      ]);
+    const listComments = vi.spyOn(api, "listIssueComments").mockResolvedValue([]);
+    const listTags = vi.spyOn(api, "listProjectTags").mockResolvedValue([]);
+    const listMembers = vi.spyOn(api, "listMembers").mockResolvedValue([]);
+
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    act(() => {
+      root.render(
+        <ModulesContext value={ALL_TEST_MODULES}>
+          <TooltipProvider>
+            <MemoryRouter initialEntries={["/projects/p1/issues/iss_sec"]}>
+              <Routes>
+                <Route element={<Outlet context={OUTLET} />}>
+                  <Route
+                    path="/projects/:projectId/issues/:issueId"
+                    element={<IssueDetailPane issueId="iss_sec" projectId="p1" />}
+                  />
+                </Route>
+              </Routes>
+            </MemoryRouter>
+          </TooltipProvider>
+        </ModulesContext>,
+      );
+    });
+    await flush();
+
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Activity backend down");
+    const retry = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Retry");
+    expect(retry).toBeDefined();
+
+    await act(async () => {
+      retry?.click();
+    });
+    await flush();
+
+    expect(getActivity).toHaveBeenCalledTimes(2);
+    expect(listComments).toHaveBeenCalledTimes(1);
+    expect(listTags).toHaveBeenCalledTimes(1);
+    expect(listMembers).toHaveBeenCalledTimes(1);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.textContent).toContain("Alex Rivera");
+  });
+
+  it("discards stale comments from an earlier report when navigating rapidly between reports", async () => {
+    const issueA = makeIssue("iss_a", { text: "Report A" });
+    const issueB = makeIssue("iss_b", { text: "Report B" });
+    let resolveCommentsA!: (list: Awaited<ReturnType<typeof api.listIssueComments>>) => void;
+    const commentsAPromise = new Promise<Awaited<ReturnType<typeof api.listIssueComments>>>((res) => {
+      resolveCommentsA = res;
+    });
+
+    vi.spyOn(api, "getIssue").mockImplementation(async (id) => (id === "iss_a" ? issueA : issueB));
+    vi.spyOn(api, "getSimilarIssues").mockResolvedValue([]);
+    vi.spyOn(api, "getIssueActivity").mockResolvedValue([]);
+    vi.spyOn(api, "listProjectTags").mockResolvedValue([]);
+    vi.spyOn(api, "listIssueComments").mockImplementation((id) =>
+      id === "iss_a"
+        ? commentsAPromise
+        : Promise.resolve([
+            {
+              id: "c_b",
+              issueId: "iss_b",
+              authorId: "u1",
+              body: "Comment belonging to Report B",
+              visibility: "internal",
+              mentionedUserIds: [],
+              createdAt: "2026-07-01T01:00:00.000Z",
+              updatedAt: "2026-07-01T01:00:00.000Z",
+              author: { id: "u1", name: "Alex Rivera", email: "alex@acme.io" },
+            },
+          ]),
+    );
+
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    const renderFor = (id: string) => {
+      act(() => {
+        root.render(
+          <ModulesContext value={ALL_TEST_MODULES}>
+            <TooltipProvider>
+              <MemoryRouter initialEntries={[`/projects/p1/issues/${id}`]}>
+                <Routes>
+                  <Route element={<Outlet context={OUTLET} />}>
+                    <Route
+                      path="/projects/:projectId/issues/:issueId"
+                      element={<IssueDetailPane issueId={id} projectId="p1" />}
+                    />
+                  </Route>
+                </Routes>
+              </MemoryRouter>
+            </TooltipProvider>
+          </ModulesContext>,
+        );
+      });
+    };
+
+    renderFor("iss_a");
+    await flush();
+    expect(host.textContent).toContain("Report A");
+
+    // Rapidly navigate to Report B while Report A's comments are still in flight.
+    renderFor("iss_b");
+    await flush();
+    expect(host.textContent).toContain("Report B");
+    expect(host.textContent).toContain("Comment belonging to Report B");
+
+    // Late resolution of Report A's comments must not overwrite Report B.
+    await act(async () => {
+      resolveCommentsA([
+        {
+          id: "c_a",
+          issueId: "iss_a",
+          authorId: "u1",
+          body: "Stale comment from Report A",
+          visibility: "internal",
+          mentionedUserIds: [],
+          createdAt: "2026-07-01T01:00:00.000Z",
+          updatedAt: "2026-07-01T01:00:00.000Z",
+          author: { id: "u1", name: "Alex Rivera", email: "alex@acme.io" },
+        },
+      ]);
+    });
+    await flush();
+
+    expect(host.textContent).toContain("Comment belonging to Report B");
+    expect(host.textContent).not.toContain("Stale comment from Report A");
+  });
+});
+
+describe("IssueDetailPane screenshot sizing", () => {
+  it("holds the place of crop and full screenshots", async () => {
+    const id = "iss_shot_sized";
+    linkIds.push(id);
+    const issue = makeIssue(id, {
+      crop: { key: "crop", url: "https://cdn.example.com/crop.png" },
+      region: { x: 40, y: 80, width: 320, height: 180 },
+      screenshot: { key: "screenshot", url: "https://cdn.example.com/full.png" },
+    });
+    vi.spyOn(api, "getIssue").mockResolvedValue(issue);
+
+    const host = renderPane(id);
+    await flush();
+
+    const cropBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Enlarge highlighted region"]');
+    const cropImg = cropBtn?.querySelector<HTMLImageElement>("img");
+    expect(cropBtn?.classList.contains("bg-elevated")).toBe(true);
+    expect(cropImg?.getAttribute("width")).toBe("320");
+    expect(cropImg?.getAttribute("height")).toBe("180");
+
+    const fullBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Enlarge full screenshot"]');
+    const fullImg = fullBtn?.querySelector<HTMLImageElement>("img");
+    expect(fullBtn?.classList.contains("bg-elevated")).toBe(true);
+    expect(fullImg?.getAttribute("width")).toBe("1280");
+    expect(fullImg?.getAttribute("height")).toBe("720");
+  });
+
+  it("sizes a close-up as it is cut from the window, and lets go of a picture that fails", async () => {
+    const id = "iss_shot_tall";
+    linkIds.push(id);
+    vi.spyOn(api, "getIssue").mockResolvedValue(
+      makeIssue(id, {
+        crop: { key: "crop", url: "https://cdn.example.com/crop.png" },
+        // taller than the 1280x720 window, and starting above it
+        region: { x: 100, y: -1900, width: 1240, height: 3000 },
+      }),
+    );
+    const host = renderPane(id);
+    await flush();
+    const img = host.querySelector<HTMLImageElement>('button[aria-label="Enlarge highlighted region"] img')!;
+    expect([img.getAttribute("width"), img.getAttribute("height")]).toEqual(["1180", "720"]);
+    // the picture's own shape counts once it loads: nothing may pin the box
+    expect(img.className).toContain("h-auto");
+    expect(img.closest("button")?.getAttribute("style")).toBeNull();
+
+    act(() => {
+      img.dispatchEvent(new Event("error"));
+    });
+    expect(img.hasAttribute("width")).toBe(false);
+    expect(img.hasAttribute("height")).toBe(false);
+  });
+
+  it("holds no place when region is missing or viewport is zero", async () => {
+    const id = "iss_shot_unsized";
+    linkIds.push(id);
+    const base = makeIssue(id);
+    const issue = makeIssue(id, {
+      crop: { key: "crop", url: "https://cdn.example.com/crop.png" },
+      screenshot: { key: "screenshot", url: "https://cdn.example.com/full.png" },
+      metadata: { ...base.metadata, viewport: { width: 0, height: 0 } },
+    });
+    vi.spyOn(api, "getIssue").mockResolvedValue(issue);
+
+    const host = renderPane(id);
+    await flush();
+
+    const cropBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Enlarge highlighted region"]');
+    const cropImg = cropBtn?.querySelector<HTMLImageElement>("img");
+    expect(cropBtn?.classList.contains("bg-elevated")).toBe(true);
+    expect(cropImg?.getAttribute("width")).toBeNull();
+    expect(cropImg?.getAttribute("height")).toBeNull();
+
+    const fullBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Enlarge full screenshot"]');
+    const fullImg = fullBtn?.querySelector<HTMLImageElement>("img");
+    expect(fullBtn?.classList.contains("bg-elevated")).toBe(true);
+    expect(fullImg?.getAttribute("width")).toBeNull();
+    expect(fullImg?.getAttribute("height")).toBeNull();
   });
 });

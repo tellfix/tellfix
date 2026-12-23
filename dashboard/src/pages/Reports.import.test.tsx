@@ -83,8 +83,8 @@ describe("importing a CSV into an empty project", () => {
         project,
         projects: [project],
         setProject: (next) => {
-          shown = next;
-          setProject(next);
+          shown = { ...shown, ...next };
+          setProject(shown);
         },
         removeProject: vi.fn(),
         setTeamName: vi.fn(),

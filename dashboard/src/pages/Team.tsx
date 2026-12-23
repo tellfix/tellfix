@@ -13,6 +13,7 @@ import type {
   TeamRole,
 } from "@tellfix/shared";
 
+import { ConfirmDialog } from "../components/ConfirmDialog";
 import { useConfirm } from "../components/confirm-context";
 import { CopyButton } from "../components/CopyButton";
 import { SettingsListCard, SettingsPage, SettingsSection, StandaloneSettingsShell } from "../components/SettingsLayout";
@@ -566,6 +567,8 @@ function TeamSettings({
   const [actionError, setActionError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
+  const [pendingRevoke, setPendingRevoke] = useState<TeamInvite | null>(null);
+  const [revokeError, setRevokeError] = useState<string | null>(null);
 
   const teamId = team.id;
   const actor = team.role;
@@ -654,6 +657,22 @@ function TeamSettings({
         setReload((n) => n + 1);
       },
     });
+  }
+
+  async function confirmRevokeInvite() {
+    if (!pendingRevoke) return;
+    const target = pendingRevoke;
+    setBusy(`revoke:${target.id}`);
+    setRevokeError(null);
+    try {
+      await api.revokeInvite(teamId, target.id);
+      setPendingRevoke(null);
+      setReload((n) => n + 1);
+    } catch (err) {
+      if (!isAuthRedirect(err)) setRevokeError((err as Error).message);
+    } finally {
+      setBusy(null);
+    }
   }
 
   return (
@@ -795,7 +814,10 @@ function TeamSettings({
                     size="sm"
                     disabled={busy !== null}
                     className="text-error hover:text-error"
-                    onClick={() => void run(`revoke:${invite.id}`, () => api.revokeInvite(teamId, invite.id))}
+                    onClick={() => {
+                      setRevokeError(null);
+                      setPendingRevoke(invite);
+                    }}
                   >
                     Revoke
                   </Button>
@@ -805,7 +827,6 @@ function TeamSettings({
           </SettingsListCard>
         </SettingsSection>
       )}
-
       <SettingsSection label="Projects" hint="Everyone in the team can open these.">
         <SettingsListCard
           loading={projects === null && !projectsError}
@@ -832,6 +853,23 @@ function TeamSettings({
         </SettingsListCard>
         {admin && <TeamProjectForm teamId={teamId} onCreated={onProjectCreated} />}
       </SettingsSection>
+
+      <ConfirmDialog
+        open={pendingRevoke !== null}
+        title={pendingRevoke ? `Revoke invite for ${pendingRevoke.email}?` : ""}
+        description={
+          pendingRevoke ? `Their invite link will no longer work. You can send a new invite later if needed.` : ""
+        }
+        confirmLabel="Revoke invite"
+        busyLabel="Revoking…"
+        busy={pendingRevoke !== null && busy === `revoke:${pendingRevoke.id}`}
+        error={revokeError}
+        onCancel={() => {
+          setPendingRevoke(null);
+          setRevokeError(null);
+        }}
+        onConfirm={() => void confirmRevokeInvite()}
+      />
     </SettingsPage>
   );
 }

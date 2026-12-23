@@ -18,7 +18,9 @@ import { cn, timeAgo } from "../lib/utils";
 import { useConfirm } from "./confirm-context";
 import { ProviderMark } from "./ProviderMark";
 import { Button } from "./ui/button";
+import { InlineRetryError } from "./ui/inline-retry-error";
 import { RadioGroup, RadioGroupItem } from "./ui/radio-group";
+import { StatusBanner } from "./ui/status-banner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
 
 function initials(name?: string, email?: string): string {
@@ -146,7 +148,7 @@ function resolveMentionMenu(
   const rawIndex = sameQuery ? state.activeIndex : 0;
   const activeIndex = candidates.length > 0 ? Math.min(rawIndex, candidates.length - 1) : 0;
   const activeCandidate = open ? candidates[activeIndex] : undefined;
-  return { query, candidates, open, activeIndex, activeCandidate };
+  return { query, candidates, dismissed, open, activeIndex, activeCandidate };
 }
 
 function mentionOptionId(listboxId: string, userId: string): string {
@@ -199,6 +201,52 @@ function MentionListbox({
   );
 }
 
+function MentionPopover({
+  id,
+  menu,
+  membersEmpty,
+  membersLoading,
+  membersError,
+  onRetryMembers,
+  onHover,
+  onSelect,
+}: {
+  id: string;
+  menu: ReturnType<typeof resolveMentionMenu>;
+  membersEmpty: boolean;
+  membersLoading: boolean;
+  membersError: string | null;
+  onRetryMembers?: () => void;
+  onHover: (index: number) => void;
+  onSelect: (member: TeamMember) => void;
+}) {
+  if (menu.query === null || menu.dismissed) return null;
+  if (membersLoading && membersEmpty) {
+    return (
+      <div className="rounded-lg border border-default bg-background px-2.5 py-2 text-xs text-muted">
+        Loading teammates...
+      </div>
+    );
+  }
+  if (membersError && membersEmpty) {
+    return (
+      <div className="rounded-lg border border-default bg-background px-2.5 py-2">
+        <InlineRetryError message={`Couldn't load teammates: ${membersError}`} onRetry={onRetryMembers} />
+      </div>
+    );
+  }
+  if (!menu.open) return null;
+  return (
+    <MentionListbox
+      id={id}
+      candidates={menu.candidates}
+      activeIndex={menu.activeIndex}
+      onHover={onHover}
+      onSelect={onSelect}
+    />
+  );
+}
+
 function commentAuthorLabel(comment: IssueComment): string {
   if (comment.externalAuthorName) return comment.externalAuthorName;
   if (comment.guestName) return comment.guestName;
@@ -245,8 +293,17 @@ function publicReplyHint(
 export function IssueDiscussionPanel({
   issue,
   comments,
+  commentsLoading = false,
+  commentsError = null,
+  onRetryComments,
   events,
+  eventsLoading = false,
+  eventsError = null,
+  onRetryEvents,
   members,
+  membersLoading = false,
+  membersError = null,
+  onRetryMembers,
   currentUserId,
   teamAdmin,
   collaborationOn,
@@ -255,8 +312,17 @@ export function IssueDiscussionPanel({
 }: {
   issue: Issue;
   comments: readonly IssueComment[];
+  commentsLoading?: boolean;
+  commentsError?: string | null;
+  onRetryComments?: () => void;
   events: readonly IssueEvent[];
+  eventsLoading?: boolean;
+  eventsError?: string | null;
+  onRetryEvents?: () => void;
   members: readonly TeamMember[];
+  membersLoading?: boolean;
+  membersError?: string | null;
+  onRetryMembers?: () => void;
   currentUserId?: string;
   /** Owners and admins may delete anyone's comment; others only their own. */
   teamAdmin: boolean;
@@ -268,9 +334,13 @@ export function IssueDiscussionPanel({
   const confirm = useConfirm();
   const baseId = useId();
   const composerRef = useRef<HTMLTextAreaElement>(null);
+  const tabsRef = useRef<HTMLDivElement>(null);
   const replyInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const [manualTab, setManualTab] = useState<"discussion" | "activity" | null>(null);
-  const defaultTab = collaborationOn && comments.length > 0 ? "discussion" : "activity";
+  const commentsReady = !commentsLoading && !commentsError;
+  const activityCountReady =
+    !eventsLoading && (!eventsError || events.length > 0) && (!collaborationOn || commentsReady);
+  const defaultTab = collaborationOn && commentsReady && comments.length > 0 ? "discussion" : "activity";
   const effectiveTab = collaborationOn ? (manualTab ?? defaultTab) : "activity";
   const [draft, setDraft] = useState("");
   const [visibility, setVisibility] = useState<CommentVisibility>("internal");
@@ -339,6 +409,19 @@ export function IssueDiscussionPanel({
   );
   const composerListboxId = `${baseId}-composer-mentions`;
 
+  /** Retry goes away as it is pressed. The focus goes to the open tab, or to
+   *  the box being typed in, where the next key would otherwise be a shortcut. */
+  function retryFrom(retry: (() => void) | undefined, focusNext: () => HTMLElement | null | undefined) {
+    return (
+      retry &&
+      (() => {
+        focusNext()?.focus();
+        retry();
+      })
+    );
+  }
+  const openTab = () => tabsRef.current?.querySelector<HTMLElement>('[role="tab"][data-state="active"]');
+
   function handleDraftChange(next: string) {
     setDraft(next);
     const nextQuery = visibility === "internal" ? activeMentionQuery(next) : null;
@@ -389,6 +472,19 @@ export function IssueDiscussionPanel({
     setMenuState: (next: MentionMenuState) => void,
     onSelect: (member: TeamMember) => void,
   ): boolean {
+    // With no teammates to pick from, the box says why; Escape puts it away.
+    if (
+      e.key === "Escape" &&
+      menu.query !== null &&
+      !menu.dismissed &&
+      members.length === 0 &&
+      (membersLoading || membersError) &&
+      !isComposing(e)
+    ) {
+      e.preventDefault();
+      setMenuState({ query: menu.query, activeIndex: 0, dismissed: true });
+      return true;
+    }
     // The picker completes the end of the draft, so its keys are the
     // text's own while the caret is elsewhere, with a modifier, or
     // while an IME is composing.
@@ -596,30 +692,39 @@ export function IssueDiscussionPanel({
     <section aria-label="Discussion and activity" className="mb-6">
       <Tabs value={effectiveTab} onValueChange={(next) => setManualTab(next as "discussion" | "activity")}>
         <div className="mb-3 flex items-center gap-1">
-          <TabsList aria-label="Discussion and activity" className="flex-nowrap gap-1">
+          <TabsList ref={tabsRef} aria-label="Discussion and activity" className="flex-nowrap gap-1">
             {collaborationOn && (
               <TabsTrigger
                 value="discussion"
                 className="h-auto rounded-none border-b-2 border-transparent px-2.5 py-1.5 text-sm text-muted hover:bg-transparent hover:text-emphasis data-[state=active]:border-current data-[state=active]:bg-transparent data-[state=active]:font-normal data-[state=active]:text-emphasis"
               >
-                Discussion <span className="text-xs tabular-nums">{comments.length}</span>
+                Discussion {commentsReady && <span className="text-xs tabular-nums">{comments.length}</span>}
               </TabsTrigger>
             )}
             <TabsTrigger
               value="activity"
               className="h-auto rounded-none border-b-2 border-transparent px-2.5 py-1.5 text-sm text-muted hover:bg-transparent hover:text-emphasis data-[state=active]:border-current data-[state=active]:bg-transparent data-[state=active]:font-normal data-[state=active]:text-emphasis"
             >
-              Activity <span className="text-xs tabular-nums">{timeline.length + 1}</span>
+              Activity {activityCountReady && <span className="text-xs tabular-nums">{timeline.length + 1}</span>}
             </TabsTrigger>
           </TabsList>
-          {collaborationOn && effectiveTab === "discussion" && unresolvedCount > 0 && (
+          {collaborationOn && effectiveTab === "discussion" && commentsReady && unresolvedCount > 0 && (
             <span className="ml-auto text-xs text-muted tabular-nums">{unresolvedCount} open</span>
           )}
         </div>
 
         {collaborationOn && (
           <TabsContent value="discussion" className="space-y-3">
-            {threads.length === 0 ? (
+            {commentsLoading && comments.length === 0 ? (
+              <p className="px-1 py-2 text-xs text-muted">Loading discussion...</p>
+            ) : commentsError && comments.length === 0 ? (
+              <div className="rounded-xl bg-elevated px-4 py-3">
+                <InlineRetryError
+                  message={`Couldn't load discussion: ${commentsError}`}
+                  onRetry={retryFrom(onRetryComments, openTab)}
+                />
+              </div>
+            ) : threads.length === 0 ? (
               <div className="rounded-xl bg-elevated px-4 py-5 text-center">
                 <MessageSquare className="mx-auto mb-1.5 size-4 text-muted" aria-hidden />
                 <p className="text-xs text-muted">No discussion yet. Mention a teammate with @ to loop them in.</p>
@@ -924,20 +1029,21 @@ export function IssueDiscussionPanel({
                                 <Send className="size-3" />
                               </button>
                             </div>
-                            {replyMention.open && (
-                              <MentionListbox
-                                id={replyListboxId}
-                                candidates={replyMention.candidates}
-                                activeIndex={replyMention.activeIndex}
-                                onHover={(index) =>
-                                  setReplyMentionState((prev) => ({
-                                    ...prev,
-                                    [root.id]: { query: replyMention.query, activeIndex: index, dismissed: false },
-                                  }))
-                                }
-                                onSelect={(member) => insertReplyMention(root.id, member)}
-                              />
-                            )}
+                            <MentionPopover
+                              id={replyListboxId}
+                              menu={replyMention}
+                              membersEmpty={members.length === 0}
+                              membersLoading={membersLoading}
+                              membersError={membersError}
+                              onRetryMembers={retryFrom(onRetryMembers, () => replyInputRefs.current[root.id])}
+                              onHover={(index) =>
+                                setReplyMentionState((prev) => ({
+                                  ...prev,
+                                  [root.id]: { query: replyMention.query, activeIndex: index, dismissed: false },
+                                }))
+                              }
+                              onSelect={(member) => insertReplyMention(root.id, member)}
+                            />
                           </>
                         )}
                       </form>
@@ -946,10 +1052,16 @@ export function IssueDiscussionPanel({
                 })}
               </div>
             )}
+            {commentsError && comments.length > 0 && (
+              <InlineRetryError
+                message={`Couldn't load discussion: ${commentsError}`}
+                onRetry={retryFrom(onRetryComments, openTab)}
+              />
+            )}
           </TabsContent>
         )}
 
-        <TabsContent value="activity">
+        <TabsContent value="activity" className="space-y-2">
           <ol aria-label="Report activity" className="space-y-2 px-1 text-xs">
             <li className="flex items-baseline justify-between gap-3">
               <span className="text-default">Reported</span>
@@ -989,16 +1101,30 @@ export function IssueDiscussionPanel({
               ),
             )}
           </ol>
+          {eventsLoading && events.length === 0 && <p className="px-1 text-xs text-muted">Loading activity...</p>}
+          {eventsError && (
+            <InlineRetryError
+              message={`Couldn't load activity: ${eventsError}`}
+              onRetry={retryFrom(onRetryEvents, openTab)}
+              className="px-1"
+            />
+          )}
+          {collaborationOn && commentsLoading && comments.length === 0 && (
+            <p className="px-1 text-xs text-muted">Loading discussion...</p>
+          )}
+          {collaborationOn && commentsError && (
+            <InlineRetryError
+              message={`Couldn't load discussion: ${commentsError}`}
+              onRetry={retryFrom(onRetryComments, openTab)}
+              className="px-1"
+            />
+          )}
         </TabsContent>
       </Tabs>
 
       {collaborationOn && (
         <div className="mt-3 space-y-2">
-          {error && (
-            <p role="alert" className="text-xs text-error">
-              {error}
-            </p>
-          )}
+          {error && <StatusBanner className="text-xs">{error}</StatusBanner>}
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -1021,7 +1147,8 @@ export function IssueDiscussionPanel({
                 <RadioGroupItem
                   key={option}
                   value={option}
-                  className="rounded-md px-2 py-1 text-xs text-muted hover:bg-interactive-hover hover:text-emphasis data-[state=checked]:bg-background data-[state=checked]:font-bold data-[state=checked]:text-emphasis"
+                  data-label={option === "internal" ? "Internal" : "Public reply"}
+                  className="bold-width rounded-md px-2 py-1 text-xs text-muted hover:bg-interactive-hover hover:text-emphasis data-[state=checked]:bg-background data-[state=checked]:font-bold data-[state=checked]:text-emphasis"
                 >
                   {option === "internal" ? "Internal" : "Public reply"}
                 </RadioGroupItem>
@@ -1059,17 +1186,18 @@ export function IssueDiscussionPanel({
               aria-label={visibility === "public" ? "Public reply" : "New comment"}
               className="w-full resize-none rounded-lg border border-interactive bg-background p-2 text-xs text-emphasis focus-ring placeholder:text-muted"
             />
-            {composerMention.open && (
-              <MentionListbox
-                id={composerListboxId}
-                candidates={composerMention.candidates}
-                activeIndex={composerMention.activeIndex}
-                onHover={(index) =>
-                  setComposerMentionState({ query: composerMention.query, activeIndex: index, dismissed: false })
-                }
-                onSelect={insertMention}
-              />
-            )}
+            <MentionPopover
+              id={composerListboxId}
+              menu={composerMention}
+              membersEmpty={members.length === 0}
+              membersLoading={membersLoading}
+              membersError={membersError}
+              onRetryMembers={retryFrom(onRetryMembers, () => composerRef.current)}
+              onHover={(index) =>
+                setComposerMentionState({ query: composerMention.query, activeIndex: index, dismissed: false })
+              }
+              onSelect={insertMention}
+            />
             <div className="flex items-center justify-between gap-2">
               <span id={hintId} className="min-w-0 wrap-anywhere text-xs text-muted">
                 {visibility === "public"
