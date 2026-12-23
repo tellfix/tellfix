@@ -62,6 +62,7 @@ beforeEach(() => {
 
 afterEach(() => {
   act(() => roots.splice(0).forEach((r) => r.unmount()));
+  vi.restoreAllMocks();
   document.body.innerHTML = "";
 });
 
@@ -521,6 +522,15 @@ describe("SharedReport page link", () => {
     }
   });
 
+  it("shows a long address in full under Environment", async () => {
+    const url = `https://app.acme.com/checkout?${"step=payment&".repeat(8)}`;
+    const host = await renderSharedUrl("tfs_long_url", url);
+
+    const value = [...host.querySelectorAll("dd")].find((dd) => dd.textContent === url);
+    expect(value?.classList).toContain("break-all");
+    expect(value?.classList).not.toContain("truncate");
+  });
+
   it("omits the header link when metadata.url is empty or whitespace", async () => {
     for (const [index, url] of ["", "   "].entries()) {
       const host = await renderSharedUrl(`tfs_empty_${index}`, url);
@@ -538,5 +548,92 @@ describe("SharedReport page link", () => {
     const link = web.querySelector<HTMLAnchorElement>('header a[target="_blank"]');
     expect(link?.getAttribute("href")).toBe("https://acme.test/checkout");
     expect(link?.textContent).toBe("CheckoutViewController");
+  });
+});
+
+describe("SharedReport screenshot sizing", () => {
+  it("holds the place of crop and full screenshots", async () => {
+    getSharedIssueMock.mockResolvedValue({
+      id: "iss_shot_sized",
+      projectName: "Acme Web",
+      allowGuestComments: false,
+      createdAt: "2026-12-15T10:42:00Z",
+      status: "open",
+      priority: "medium",
+      kind: "bug",
+      text: "Button misaligned",
+      crop: { key: "crop", url: "http://localhost:8787/api/shared/tfs_sized/files/crop" },
+      region: { x: 10, y: 20, width: 400, height: 250 },
+      screenshot: { key: "screenshot", url: "http://localhost:8787/api/shared/tfs_sized/files/screenshot" },
+      metadata: {
+        url: "https://app.acme.com/checkout",
+        title: "Checkout",
+        viewport: { width: 1440, height: 900 },
+        devicePixelRatio: 2,
+        userAgent: "Mozilla/5.0",
+        language: "en-US",
+        timezone: "UTC",
+        consoleErrors: [],
+      },
+    });
+
+    const host = renderAt("/share/tfs_sized");
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const cropBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Enlarge highlighted region"]');
+    const cropImg = cropBtn?.querySelector<HTMLImageElement>("img");
+    expect(cropBtn?.classList.contains("bg-elevated")).toBe(true);
+    expect(cropImg?.getAttribute("width")).toBe("400");
+    expect(cropImg?.getAttribute("height")).toBe("250");
+
+    const fullBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Enlarge full screenshot"]');
+    const fullImg = fullBtn?.querySelector<HTMLImageElement>("img");
+    expect(fullBtn?.classList.contains("bg-elevated")).toBe(true);
+    expect(fullImg?.getAttribute("width")).toBe("1440");
+    expect(fullImg?.getAttribute("height")).toBe("900");
+  });
+
+  it("holds no place when region is missing or viewport is zero", async () => {
+    getSharedIssueMock.mockResolvedValue({
+      id: "iss_shot_unsized",
+      projectName: "Acme Web",
+      allowGuestComments: false,
+      createdAt: "2026-12-15T10:42:00Z",
+      status: "open",
+      priority: "medium",
+      kind: "bug",
+      text: "Button misaligned",
+      crop: { key: "crop", url: "http://localhost:8787/api/shared/tfs_unsized/files/crop" },
+      screenshot: { key: "screenshot", url: "http://localhost:8787/api/shared/tfs_unsized/files/screenshot" },
+      metadata: {
+        url: "https://app.acme.com/checkout",
+        title: "Checkout",
+        viewport: { width: 0, height: 0 },
+        devicePixelRatio: 2,
+        userAgent: "Mozilla/5.0",
+        language: "en-US",
+        timezone: "UTC",
+        consoleErrors: [],
+      },
+    });
+
+    const host = renderAt("/share/tfs_unsized");
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const cropBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Enlarge highlighted region"]');
+    const cropImg = cropBtn?.querySelector<HTMLImageElement>("img");
+    expect(cropBtn?.classList.contains("bg-elevated")).toBe(true);
+    expect(cropImg?.getAttribute("width")).toBeNull();
+    expect(cropImg?.getAttribute("height")).toBeNull();
+
+    const fullBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Enlarge full screenshot"]');
+    const fullImg = fullBtn?.querySelector<HTMLImageElement>("img");
+    expect(fullBtn?.classList.contains("bg-elevated")).toBe(true);
+    expect(fullImg?.getAttribute("width")).toBeNull();
+    expect(fullImg?.getAttribute("height")).toBeNull();
   });
 });

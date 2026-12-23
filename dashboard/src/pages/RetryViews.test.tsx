@@ -1,17 +1,26 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MemoryRouter, Outlet, Route, Routes } from "react-router";
+import { Link, MemoryRouter, Outlet, Route, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ApiToken, FeatureDetail, Issue, McpConnectRequest, Project, TeamMember } from "@tellfix/shared";
+import type {
+  ApiToken,
+  FeatureDetail,
+  Issue,
+  McpConnectRequest,
+  Project,
+  ReceivedInvite,
+  TeamMember,
+} from "@tellfix/shared";
 
 import { ProjectLayout } from "../components/ProjectLayout";
-import { api } from "../lib/api";
+import { ApiError, api } from "../lib/api";
 import { ALL_MODULES, ModulesContext } from "../lib/modules";
 import type { ProjectOutletContext } from "../lib/useProject";
 import { Connect } from "./Connect";
 import { FeaturePage } from "./Feature";
 import { Features } from "./Features";
 import { Home } from "./Home";
+import { Invite } from "./Invite";
 import { LegacyIssue } from "./LegacyIssue";
 import { StandaloneTeam, Team } from "./Team";
 import { Tokens } from "./Tokens";
@@ -298,6 +307,7 @@ describe("inline LoadError and Try again across dashboard views", () => {
       .mockResolvedValueOnce([{ id: "t1", name: "Core", role: "owner", createdAt: "2026-07-01T00:00:00.000Z" }]);
     vi.spyOn(api, "listMembers").mockResolvedValue([]);
     vi.spyOn(api, "listInvites").mockResolvedValue([]);
+    vi.spyOn(api, "listProjects").mockResolvedValue([]);
     vi.spyOn(api, "listTeamInviteLinks").mockResolvedValue([]);
 
     const host = mount(
@@ -401,5 +411,184 @@ describe("inline LoadError and Try again across dashboard views", () => {
     expect(getIssue).toHaveBeenCalledTimes(2);
     expect(host.querySelector('[role="alert"]')).toBeNull();
     expect(host.textContent).toContain("Resolved issue route");
+  });
+
+  it("Invite retries getInvite on Try again after a transient load failure", async () => {
+    const invite: ReceivedInvite = {
+      id: "inv_1",
+      teamId: "t1",
+      teamName: "Core",
+      email: "alex@acme.io",
+      role: "member",
+      invitedBy: "Sam",
+      expiresAt: "2099-07-01T00:00:00.000Z",
+    };
+    const getInvite = vi
+      .spyOn(api, "getInvite")
+      .mockRejectedValueOnce(new ApiError("Service unavailable", 503, { error: "Service unavailable" }))
+      .mockResolvedValueOnce(invite);
+
+    const host = mount(
+      <MemoryRouter initialEntries={["/invite/inv_1"]}>
+        <Routes>
+          <Route path="/invite/:inviteId" element={<Invite />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await flush();
+
+    expect(host.textContent).toContain("Couldn't load this invite");
+    const alert = host.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain("Service unavailable.");
+    const backLink = alert?.querySelector("a");
+    expect(backLink?.getAttribute("href")).toBe("/");
+    expect(backLink?.textContent).toBe("Go to your projects");
+
+    await clickRetry(host);
+    await flush();
+
+    expect(getInvite).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.textContent).toContain("Join Core");
+  });
+
+  it("Invite shows readable fallback text when getInvite rejects with an empty or non-Error value", async () => {
+    const emptyError = new Error("placeholder");
+    emptyError.message = "";
+    const getInvite = vi.spyOn(api, "getInvite").mockRejectedValueOnce(null).mockRejectedValueOnce(emptyError);
+
+    const host = mount(
+      <MemoryRouter initialEntries={["/invite/inv_empty"]}>
+        <Routes>
+          <Route path="/invite/:inviteId" element={<Invite />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await flush();
+
+    expect(host.textContent).toContain("Couldn't load this invite");
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Something went wrong.");
+
+    await clickRetry(host);
+    await flush();
+
+    expect(getInvite).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Something went wrong.");
+  });
+
+  it("Invite renders gone state without Try again on HTTP 404", async () => {
+    vi.spyOn(api, "getInvite").mockRejectedValueOnce(
+      new ApiError("This invite was used, revoked or replaced", 404, {
+        error: "This invite was used, revoked or replaced",
+      }),
+    );
+
+    const host = mount(
+      <MemoryRouter initialEntries={["/invite/inv_404"]}>
+        <Routes>
+          <Route path="/invite/:inviteId" element={<Invite />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await flush();
+
+    expect(host.textContent).toContain("This invite can't be used");
+    expect(host.textContent).toContain("This invite was used, revoked or replaced");
+    expect([...host.querySelectorAll("button")].some((b) => b.textContent?.trim() === "Try again")).toBe(false);
+  });
+
+  it("Invite says the invite is over when joining finds it revoked", async () => {
+    vi.spyOn(api, "getInvite").mockResolvedValue({
+      id: "inv_1",
+      teamId: "t1",
+      teamName: "Core",
+      email: "alex@acme.io",
+      role: "member",
+      invitedBy: "Sam",
+      expiresAt: "2099-07-01T00:00:00.000Z",
+    });
+    vi.spyOn(api, "acceptInvite").mockRejectedValue(
+      new ApiError("This invite was used, revoked or replaced", 404, {
+        error: "This invite was used, revoked or replaced",
+      }),
+    );
+    const host = mount(
+      <MemoryRouter initialEntries={["/invite/inv_1"]}>
+        <Routes>
+          <Route path="/invite/:inviteId" element={<Invite />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await flush();
+    const join = () => [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Join Core");
+    await act(async () => join()?.click());
+    await flush();
+    expect(join()).toBeUndefined();
+    expect(host.textContent).toContain("This invite can't be used");
+    expect(host.textContent).toContain("go to your projects");
+  });
+
+  it("Invite renders wrong_account prompt on HTTP 403 wrong_account", async () => {
+    vi.spyOn(api, "getInvite").mockRejectedValueOnce(
+      new ApiError("This invite is for another address", 403, {
+        error: "This invite is for another address",
+        code: "wrong_account",
+        email: "teammate@acme.io",
+      }),
+    );
+
+    const host = mount(
+      <MemoryRouter initialEntries={["/invite/inv_403"]}>
+        <Routes>
+          <Route path="/invite/:inviteId" element={<Invite />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await flush();
+
+    expect(host.textContent).toContain("This invite is for another address");
+    expect(host.textContent).toContain("teammate@acme.io");
+    expect([...host.querySelectorAll("button")].some((b) => b.textContent?.trim() === "Sign out")).toBe(true);
+    expect([...host.querySelectorAll("button")].some((b) => b.textContent?.trim() === "Try again")).toBe(false);
+  });
+
+  it("Invite resets failed state when navigating to a different inviteId", async () => {
+    const invite: ReceivedInvite = {
+      id: "inv_2",
+      teamId: "t2",
+      teamName: "Design",
+      email: "alex@acme.io",
+      role: "member",
+      invitedBy: "Sam",
+      expiresAt: "2099-07-01T00:00:00.000Z",
+    };
+    const getInvite = vi
+      .spyOn(api, "getInvite")
+      .mockRejectedValueOnce(new Error("Temporary outage"))
+      .mockResolvedValueOnce(invite);
+
+    const host = mount(
+      <MemoryRouter initialEntries={["/invite/inv_1"]}>
+        <Link to="/invite/inv_2">Switch invite</Link>
+        <Routes>
+          <Route path="/invite/:inviteId" element={<Invite />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await flush();
+
+    expect(host.textContent).toContain("Couldn't load this invite");
+
+    const switchLink = [...host.querySelectorAll("a")].find((a) => a.textContent === "Switch invite");
+    expect(switchLink).toBeDefined();
+    await act(async () => {
+      switchLink?.click();
+    });
+    await flush();
+
+    expect(getInvite).toHaveBeenNthCalledWith(1, "inv_1");
+    expect(getInvite).toHaveBeenNthCalledWith(2, "inv_2");
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.textContent).toContain("Join Design");
   });
 });

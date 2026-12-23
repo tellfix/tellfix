@@ -10,10 +10,17 @@ import {
 import type { IssueStatus } from "@tellfix/shared";
 
 import type { Deps } from "../deps.ts";
-import { UnreadableCredentialsError } from "../store/credentials.ts";
 import type { ConnectionRecord } from "../store/types.ts";
-import { isDone, pullStatus, type SentItem, type StatusSync, type SyncTarget } from "./status-sync.ts";
-import { openToken, reportUnreadableToken } from "./tokens.ts";
+import {
+  handleReadFailure,
+  isDone,
+  openSyncCredentials,
+  pullStatus,
+  type SentItem,
+  type StatusSync,
+  type SyncTarget,
+} from "./status-sync.ts";
+import { markConnectionRejected, openToken } from "./tokens.ts";
 import type { IssueStatusMove } from "./webhook-events.ts";
 import { baseUrlOf, zendeskCatalogFor } from "./zendesk.ts";
 
@@ -33,25 +40,9 @@ async function opened(deps: Deps, target: SyncTarget, { externalUrl }: SentItem)
   if (!settings || destination.provider !== "zendesk" || connection.status === "needs_reauth") return null;
   const ticketId = externalUrl === null ? null : parseZendeskTicketUrl(externalUrl);
   if (ticketId === null) return null;
-  let token: string;
-  try {
-    token = await openToken(settings.encryptionKey, connection);
-  } catch (err) {
-    if (!(err instanceof UnreadableCredentialsError)) throw err;
-    reportUnreadableToken(connection, err);
-    return null;
-  }
+  const token = await openSyncCredentials(deps, connection, () => openToken(settings.encryptionKey, connection));
+  if (token === null) return null;
   return { ticketId, token, baseUrl: baseUrlOf(settings, connection.externalId) };
-}
-
-/** A 401: the token was revoked. Marks the connection, unless it has been
- *  given a new token since. */
-async function rejected(deps: Deps, conn: ConnectionRecord): Promise<void> {
-  try {
-    await deps.store.integrations?.setConnectionStatus(conn.id, "needs_reauth", { credentials: conn.credentials });
-  } catch (err) {
-    console.error(`[integrations] could not mark connection ${conn.id} as needing a new token:`, err);
-  }
 }
 
 export const zendeskSync: StatusSync = {
@@ -63,7 +54,7 @@ export const zendeskSync: StatusSync = {
     return async (status: IssueStatus) => {
       const now = await getZendeskTicket(ref);
       if (!now.ok) {
-        if (now.status === 401) await rejected(deps, target.connection);
+        if (now.status === 401) await markConnectionRejected(deps.store.integrations, target.connection);
         return { ok: false, error: now.error };
       }
       const done = isDone(status);
@@ -77,7 +68,8 @@ export const zendeskSync: StatusSync = {
           if (settings)
             assigneeId = (await zendeskCatalogFor(settings, target.connection.externalId, ref.token).me()).id;
         } catch (err) {
-          if (err instanceof ZendeskApiError && err.status === 401) await rejected(deps, target.connection);
+          if (err instanceof ZendeskApiError && err.status === 401)
+            await markConnectionRejected(deps.store.integrations, target.connection);
           return { ok: false, error: err instanceof Error ? err.message : String(err) };
         }
       }
@@ -85,7 +77,7 @@ export const zendeskSync: StatusSync = {
         status: done ? "solved" : "open",
         ...(assigneeId && { assigneeId }),
       });
-      if (!moved.ok && moved.status === 401) await rejected(deps, target.connection);
+      if (!moved.ok && moved.status === 401) await markConnectionRejected(deps.store.integrations, target.connection);
       return moved.ok ? { ok: true } : { ok: false, error: moved.error };
     };
   },
@@ -95,12 +87,10 @@ export const zendeskSync: StatusSync = {
     const now = await getZendeskTicket(ref);
     if (now.ok) return { done: isZendeskDone(now.ticket.status) };
     // Sending the event again won't bring back a token or a deleted ticket.
-    if (now.status === 401) {
-      await rejected(deps, target.connection);
-      return null;
-    }
-    if (now.status === 404) return null;
-    throw new Error(`could not read ticket ${ref.ticketId}: ${now.error}`);
+    return handleReadFailure(deps, target.connection, now, {
+      permanent: "404",
+      toError: () => new Error(`could not read ticket ${ref.ticketId}: ${now.error}`),
+    });
   },
 };
 

@@ -10,17 +10,19 @@ import {
 import type { IssueStatus, TrelloDestinationConfig } from "@tellfix/shared";
 
 import type { Deps } from "../deps.ts";
-import { UnreadableCredentialsError, type SealedCredentials } from "../store/credentials.ts";
-import type { ConnectionRecord } from "../store/types.ts";
+import type { SealedCredentials } from "../store/credentials.ts";
 import {
+  handleReadFailure,
   isDone,
+  openForSetter,
+  openSyncCredentials,
   pullStatus,
   type SentItem,
   type StatusSync,
   type SyncTarget,
   type TrackerSide,
 } from "./status-sync.ts";
-import { reportUnreadableToken } from "./tokens.ts";
+import { markConnectionRejected } from "./tokens.ts";
 import { apiUrlOf, appUrlOf, syncs, trelloAccess } from "./trello.ts";
 import type { IssueStatusMove } from "./webhook-events.ts";
 
@@ -51,37 +53,22 @@ async function opened(deps: Deps, target: SyncTarget, { externalUrl }: SentItem)
   if (!settings || !integrations || destination.provider !== "trello" || connection.status === "needs_reauth")
     return null;
   if (!syncs(destination.config)) return null;
+  const config = destination.config;
   const card = externalUrl === null ? null : parseTrelloCardUrl(externalUrl);
   if (card === null) return null;
-  try {
-    const access = await trelloAccess(settings, integrations, connection);
-    return {
-      ref: { card, token: access.token, apiUrl: apiUrlOf(settings) },
-      config: destination.config,
-      credentials: access.credentials,
-    };
-  } catch (err) {
-    if (err instanceof UnreadableCredentialsError) {
-      reportUnreadableToken(connection, err);
-      return null;
-    }
-    if (err instanceof TrelloApiError && err.status === 401) {
-      console.error(`[integrations] ${err.message}`);
-      await rejected(deps, connection, connection.credentials);
-      return null;
-    }
-    throw err;
-  }
-}
-
-/** A 401: the token was revoked. Marks the connection, unless it has been
- *  given a new token since `credentials`. */
-async function rejected(deps: Deps, conn: ConnectionRecord, credentials: SealedCredentials | null): Promise<void> {
-  try {
-    await deps.store.integrations?.setConnectionStatus(conn.id, "needs_reauth", { credentials });
-  } catch (err) {
-    console.error(`[integrations] could not mark connection ${conn.id} as needing a new token:`, err);
-  }
+  return openSyncCredentials(
+    deps,
+    connection,
+    async () => {
+      const access = await trelloAccess(settings, integrations, connection);
+      return {
+        ref: { card, token: access.token, apiUrl: apiUrlOf(settings) },
+        config,
+        credentials: access.credentials,
+      };
+    },
+    (err) => err instanceof TrelloApiError && err.status === 401,
+  );
 }
 
 /** Where a card is, as far as its report cares. */
@@ -107,22 +94,13 @@ export const trelloSync: StatusSync = {
   provider: "trello",
   available: (deps) => deps.integrations.configured("trello"),
   async setter(deps, target, item) {
-    let o: Opened | null;
-    try {
-      o = await opened(deps, target, item);
-    } catch (err) {
-      console.error(
-        `[integrations] could not get a Trello token to sync ${item.externalUrl}:`,
-        err instanceof Error ? err.message : err,
-      );
-      return null;
-    }
+    const o = await openForSetter("trello", item, () => opened(deps, target, item));
     if (!o) return null;
     const ref = o.ref;
     return async (status: IssueStatus) => {
       const now = await getTrelloCard(ref);
       if (!now.ok) {
-        if (now.status === 401) await rejected(deps, target.connection, o.credentials);
+        if (now.status === 401) await markConnectionRejected(deps.store.integrations, target.connection, o.credentials);
         return { ok: false, error: now.error };
       }
       // Moved to a board this destination doesn't know: left where it is.
@@ -130,7 +108,8 @@ export const trelloSync: StatusSync = {
       const move = moveFor(now.card, o, isDone(status));
       if (!move) return { ok: true };
       const moved = await moveTrelloCard(ref, move);
-      if (!moved.ok && moved.status === 401) await rejected(deps, target.connection, o.credentials);
+      if (!moved.ok && moved.status === 401)
+        await markConnectionRejected(deps.store.integrations, target.connection, o.credentials);
       return moved.ok ? { ok: true } : { ok: false, error: moved.error };
     };
   },
@@ -140,12 +119,11 @@ export const trelloSync: StatusSync = {
     const now = await getTrelloCard(o.ref);
     if (now.ok) return now.card.boardId === o.config.board.id ? sideOf(now.card, o.config) : null;
     // Sending the event again won't bring back a token or a deleted card.
-    if (now.status === 401) {
-      await rejected(deps, target.connection, o.credentials);
-      return null;
-    }
-    if (now.status === 404) return null;
-    throw new Error(`could not read card ${o.ref.card}: ${now.error}`);
+    return handleReadFailure(deps, target.connection, now, {
+      credentials: o.credentials,
+      permanent: "404",
+      toError: () => new Error(`could not read card ${o.ref.card}: ${now.error}`),
+    });
   },
 };
 
