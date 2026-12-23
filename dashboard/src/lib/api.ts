@@ -399,8 +399,12 @@ export const api = {
     req<Project>("/api/projects", { method: "POST", body: JSON.stringify(body) }),
   getInstallStatus: (id: string) => req<ProjectInstallStatus>(`/api/projects/${id}/install-status`),
   createSampleReport: (id: string) => req<Issue>(`/api/projects/${id}/sample-report`, { method: "POST" }),
-  importIssues: (id: string, body: ImportRequest) =>
-    req<ImportResult>(`/api/projects/${id}/issues/import`, { method: "POST", body: JSON.stringify(body) }),
+  importIssues: (id: string, body: ImportRequest, opts?: { signal?: AbortSignal }) =>
+    req<ImportResult>(`/api/projects/${id}/issues/import`, {
+      method: "POST",
+      body: JSON.stringify(body),
+      ...(opts?.signal && { signal: opts.signal }),
+    }),
   /** `aiKey`: the project's own OpenAI key for duplicate detection; null removes it. */
   updateProject: (
     id: string,
