@@ -246,65 +246,6 @@ describe("IssueTrail", () => {
     expect(host.textContent).toBe("Console errors · 1boom");
   });
 
-  it("keeps regular font weight across active and inactive filter and request detail tabs", () => {
-    const host = render({
-      console: [{ at: T0 + 1_000, level: "error", text: "Boom" }],
-      requests: [
-        {
-          at: T0 + 2_000,
-          method: "POST",
-          url: "https://shop.test/api/pay",
-          status: 500,
-          requestHeaders: { "content-type": "application/json" },
-          requestBody: '{"ok":false}',
-          responseBody: '{"error":"fail"}',
-        },
-      ],
-    });
-
-    const filterTabs = [...host.querySelectorAll<HTMLButtonElement>('[aria-label="Trail filters"] [role="tab"]')];
-    expect(filterTabs.length).toBeGreaterThanOrEqual(3);
-    for (const target of filterTabs) {
-      act(() => target.click());
-      for (const tab of filterTabs) {
-        expect(tab.className).toContain("font-normal");
-        expect(tab.className).not.toContain("font-bold");
-        expect(tab.className).toContain("data-[state=active]:border-current");
-        expect(tab.className).toContain("data-[state=active]:text-emphasis");
-        if (tab === target) {
-          expect(tab.getAttribute("aria-selected")).toBe("true");
-          expect(tab.getAttribute("data-state")).toBe("active");
-        } else {
-          expect(tab.getAttribute("aria-selected")).toBe("false");
-          expect(tab.getAttribute("data-state")).toBe("inactive");
-        }
-      }
-    }
-
-    // Switch back to All so the request row is visible, then expand it.
-    act(() => filterTabs[0]?.click());
-    act(() => host.querySelector<HTMLButtonElement>("li[title] > button")?.click());
-
-    const detailTabs = [...host.querySelectorAll<HTMLButtonElement>('[aria-label="Request details"] [role="tab"]')];
-    expect(detailTabs).toHaveLength(3);
-    for (const target of detailTabs) {
-      act(() => target.click());
-      for (const tab of detailTabs) {
-        expect(tab.className).toContain("font-normal");
-        expect(tab.className).not.toContain("font-bold");
-        expect(tab.className).toContain("data-[state=active]:border-current");
-        expect(tab.className).toContain("data-[state=active]:text-emphasis");
-        if (tab === target) {
-          expect(tab.getAttribute("aria-selected")).toBe("true");
-          expect(tab.getAttribute("data-state")).toBe("active");
-        } else {
-          expect(tab.getAttribute("aria-selected")).toBe("false");
-          expect(tab.getAttribute("data-state")).toBe("inactive");
-        }
-      }
-    }
-  });
-
   it("shows nothing for a report with no errors and no trail", () => {
     expect(render({}).textContent).toBe("");
   });

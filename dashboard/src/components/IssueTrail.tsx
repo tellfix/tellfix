@@ -145,7 +145,7 @@ function RequestDetails({ row }: { row: RequestRow }) {
               <TabsTrigger
                 key={key}
                 value={key}
-                className="h-auto rounded-none border-b-2 border-transparent px-0 pb-1 text-xs text-muted hover:bg-transparent hover:text-emphasis data-[state=active]:border-current data-[state=active]:bg-transparent data-[state=active]:text-emphasis"
+                className="h-auto rounded-none border-b-2 border-transparent px-0 pb-1 text-xs text-muted hover:bg-transparent hover:text-emphasis data-[state=active]:border-current data-[state=active]:bg-transparent data-[state=active]:font-bold data-[state=active]:text-emphasis"
               >
                 {label}
               </TabsTrigger>
@@ -506,7 +506,7 @@ export function IssueTrail({ metadata, reportedAt, replayStart, replayTime, onSe
             <TabsTrigger
               key={tab.key}
               value={tab.key}
-              className="h-auto rounded-none border-b-2 border-transparent px-0 pb-1.5 text-xs text-muted hover:bg-transparent hover:text-emphasis data-[state=active]:border-current data-[state=active]:bg-transparent data-[state=active]:text-emphasis"
+              className="h-auto rounded-none border-b-2 border-transparent px-0 pb-1.5 text-xs text-muted hover:bg-transparent hover:text-emphasis data-[state=active]:border-current data-[state=active]:bg-transparent data-[state=active]:font-bold data-[state=active]:text-emphasis"
             >
               {tab.label}
             </TabsTrigger>

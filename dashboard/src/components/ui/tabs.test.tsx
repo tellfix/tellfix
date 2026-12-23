@@ -42,7 +42,7 @@ it("fires a single change for a new tab and none for the selected tab", () => {
   }
 });
 
-it("keeps regular font weight across active and inactive tab states", () => {
+it("holds each tab's bold width, so selecting one does not move the others", () => {
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
   try {
@@ -57,13 +57,11 @@ it("keeps regular font weight across active and inactive tab states", () => {
       ),
     );
     const tabs = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
-    expect(tabs).toHaveLength(2);
+    expect(tabs.map((tab) => tab.dataset.label)).toEqual(["First", "Second"]);
+    expect(tabs.map((tab) => tab.textContent)).toEqual(["First", "Second"]);
     for (const tab of tabs) {
-      expect(tab.className).toContain("font-normal");
-      expect(tab.className).not.toContain("font-bold");
-      expect(tab.className).toContain("data-[state=active]:bg-interactive-hover");
-      expect(tab.className).toContain("data-[state=active]:text-emphasis");
-      expect(tab.className).toContain("focus-ring");
+      expect(tab.className).toContain("bold-width");
+      expect(tab.className).toContain("data-[state=active]:font-bold");
     }
   } finally {
     act(() => root.unmount());

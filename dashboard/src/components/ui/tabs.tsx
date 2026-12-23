@@ -28,13 +28,20 @@ function TabsList({ className, ...props }: ComponentProps<typeof TabsPrimitive.L
   );
 }
 
-function TabsTrigger({ className, onClick, onMouseDown, ...props }: ComponentProps<typeof TabsPrimitive.Trigger>) {
+function TabsTrigger({
+  className,
+  children,
+  onClick,
+  onMouseDown,
+  ...props
+}: ComponentProps<typeof TabsPrimitive.Trigger>) {
   return (
     <TabsPrimitive.Trigger
       data-slot="tabs-trigger"
+      data-label={typeof children === "string" ? children : undefined}
       className={cn(
-        "h-7 rounded-md px-2.5 text-xs font-normal text-muted focus-ring hover:bg-interactive-hover hover:text-default",
-        "data-[state=active]:bg-interactive-hover data-[state=active]:text-emphasis",
+        "bold-width h-7 rounded-md px-2.5 text-xs text-muted focus-ring hover:bg-interactive-hover hover:text-default",
+        "data-[state=active]:bg-interactive-hover data-[state=active]:font-bold data-[state=active]:text-emphasis",
         "disabled:pointer-events-none disabled:opacity-50",
         className,
       )}
@@ -51,7 +58,9 @@ function TabsTrigger({ className, onClick, onMouseDown, ...props }: ComponentPro
         }
       }}
       {...props}
-    />
+    >
+      {children}
+    </TabsPrimitive.Trigger>
   );
 }
 
