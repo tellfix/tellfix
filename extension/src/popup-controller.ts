@@ -50,7 +50,12 @@ export function createPopupController({
   let asked = 0;
 
   function render(): void {
-    if (!status) return;
+    if (!status) {
+      if (lastSnapshot === "loading") return;
+      lastSnapshot = "loading";
+      drawPopup(root, null);
+      return;
+    }
     const current = status;
     const snapshot = JSON.stringify({ status: current, error, errorSeq, pending, notice, destination });
     if (snapshot === lastSnapshot) return;
@@ -115,6 +120,8 @@ export function createPopupController({
         root.querySelector<HTMLInputElement>(`input[name="destination"][value="${next}"]`)?.focus();
         // Kept for this site, so the next popup starts on the same choice.
         send({ type: "choose-destination", tabId, target: next }).catch((err: unknown) => {
+          // The screen with "Try again" has replaced this one: leave it.
+          if (!status) return;
           error = err instanceof Error ? err.message : "Couldn't save that choice";
           errorSeq += 1;
           render();
@@ -172,6 +179,7 @@ export function createPopupController({
 
   async function refresh(load?: false): Promise<void> {
     clearTimeout(waiting);
+    if (!status) render();
     const ask = ++asked;
     let next: Status;
     try {

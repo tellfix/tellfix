@@ -62,8 +62,12 @@ function Onboarding({ teams }: { teams: Team[] }) {
             {waitingOn.map((t) => (
               <li key={t.id} className="flex items-center justify-between gap-3 rounded-xl bg-elevated px-4 py-3">
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm text-emphasis">{t.name}</span>
-                  <span className="block truncate text-xs text-muted">{ROLE_LABELS[t.role]}</span>
+                  <span className="block truncate text-sm text-emphasis" title={t.name}>
+                    {t.name}
+                  </span>
+                  <span className="block truncate text-xs text-muted" title={ROLE_LABELS[t.role]}>
+                    {ROLE_LABELS[t.role]}
+                  </span>
                 </span>
                 <Link
                   to={`/teams/${t.id}`}
@@ -224,8 +228,13 @@ function PendingInvites({ invites, onSkip }: { invites: ReceivedInvite[]; onSkip
           {invites.map((invite) => (
             <li key={invite.id} className="flex items-center gap-3 rounded-xl bg-elevated px-4 py-3">
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm text-emphasis">{invite.teamName}</span>
-                <span className="block truncate text-xs text-muted">
+                <span className="block truncate text-sm text-emphasis" title={invite.teamName}>
+                  {invite.teamName}
+                </span>
+                <span
+                  className="block truncate text-xs text-muted"
+                  title={`${ROLE_LABELS[invite.role]}${invite.invitedBy ? `, invited by ${invite.invitedBy}` : ""}`}
+                >
                   {ROLE_LABELS[invite.role]}
                   {invite.invitedBy ? `, invited by ${invite.invitedBy}` : ""}
                 </span>
@@ -237,7 +246,11 @@ function PendingInvites({ invites, onSkip }: { invites: ReceivedInvite[]; onSkip
           ))}
         </ul>
         {error && <StatusBanner className="mt-3 text-center text-sm">{error}</StatusBanner>}
-        <button type="button" onClick={onSkip} className="mx-auto mt-6 block text-xs text-muted hover:text-emphasis">
+        <button
+          type="button"
+          onClick={onSkip}
+          className="mx-auto mt-6 block rounded-sm text-xs text-muted focus-ring hover:text-emphasis"
+        >
           Not now
         </button>
       </div>

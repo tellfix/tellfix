@@ -92,7 +92,10 @@ export function ReporterCard({
           <dl className="grid grid-cols-2 gap-x-4 gap-y-3 px-4 pb-4">
             {tiles.map((tile, i) => (
               <div key={`${tile.label}-${i}`} className={`min-w-0 ${wide(tile, i) ? "col-span-2" : ""}`}>
-                <dt className="truncate text-xs text-muted">{tile.label}</dt>
+                <dt className="truncate text-xs text-muted" title={tile.label}>
+                  {tile.label}
+                </dt>
+                {/* truncate-ok: TileValue has the title */}
                 <dd className="mt-0.5 truncate text-xs">
                   <TileValue field={tile} />
                 </dd>
@@ -138,7 +141,7 @@ function ActionLink({
   children: React.ReactNode;
 }) {
   return (
-    <a href={href} title={title} className={ACTION}>
+    <a href={href} title={title} className={`${ACTION} focus-ring`}>
       {icon}
       {children}
     </a>
@@ -158,7 +161,7 @@ function CopyAll({ text }: { text: string }) {
           announce("Reporter details copied to clipboard", "polite");
         });
       }}
-      className={ACTION}
+      className={`${ACTION} focus-ring`}
     >
       {copied ? <Check className="h-3.5 w-3.5 text-emphasis" /> : <Copy className="h-3.5 w-3.5" />}
       {copied ? "Copied" : "Copy"}

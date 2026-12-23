@@ -139,10 +139,13 @@
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+  min-width: 24px;
+  min-height: 24px;
   border: 0;
+  border-radius: 4px;
   background: transparent;
   color: var(--bb-replay-muted);
-  padding: 4px 6px;
+  padding: 6px;
   font-family: inherit;
   font-size: 12px;
   font-weight: 400;
@@ -227,11 +230,6 @@
   touch-action: manipulation;
 }
 
-.bb-replay__marker:focus-visible {
-  outline: 2px solid var(--bb-replay-accent);
-  outline-offset: -2px;
-}
-
 /* Too narrow for the timeline beside every control (a phone): the timeline
    takes a row of its own above them. */
 @container bb-replay (max-width: 440px) {
@@ -300,5 +298,35 @@
 @media (hover: hover) and (pointer: fine) {
   .bb-replay__retry:hover {
     background: var(--bb-replay-frame-bg);
+  }
+}
+
+.bb-replay__text-btn:focus-visible,
+.bb-replay__marker:focus-visible {
+  outline: 2px solid var(--bb-replay-accent);
+  outline-offset: -2px;
+}
+
+/* Clear of its edge, so a white ring shows on a white page. */
+.bb-replay__retry:focus-visible {
+  outline: 2px solid var(--bb-replay-accent);
+  outline-offset: -4px;
+}
+
+/* Outside these: Play is filled with the accent colour itself. */
+.bb-replay__btn:focus-visible,
+.bb-replay__range:focus-visible {
+  outline: 2px solid var(--bb-replay-accent);
+  outline-offset: 2px;
+}
+
+@media (forced-colors: active) {
+  .bb-replay:focus-visible,
+  .bb-replay__btn:focus-visible,
+  .bb-replay__text-btn:focus-visible,
+  .bb-replay__range:focus-visible,
+  .bb-replay__marker:focus-visible,
+  .bb-replay__retry:focus-visible {
+    outline-color: Highlight;
   }
 }
