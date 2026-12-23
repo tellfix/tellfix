@@ -246,7 +246,11 @@ function PendingInvites({ invites, onSkip }: { invites: ReceivedInvite[]; onSkip
           ))}
         </ul>
         {error && <StatusBanner className="mt-3 text-center text-sm">{error}</StatusBanner>}
-        <button type="button" onClick={onSkip} className="mx-auto mt-6 block text-xs text-muted hover:text-emphasis">
+        <button
+          type="button"
+          onClick={onSkip}
+          className="mx-auto mt-6 block rounded-sm text-xs text-muted focus-ring hover:text-emphasis"
+        >
           Not now
         </button>
       </div>

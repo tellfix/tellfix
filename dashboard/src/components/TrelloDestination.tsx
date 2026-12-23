@@ -268,7 +268,7 @@ function CardSettings({
                 disabled={busy}
                 aria-pressed={pickedLabels.includes(l.id)}
                 onClick={() => toggleLabel(l.id)}
-                className={`rounded-md border border-default px-2 py-0.5 text-xs ${
+                className={`rounded-md border border-default px-2 py-0.5 text-xs focus-ring ${
                   pickedLabels.includes(l.id) ? "bg-interactive-hover text-emphasis" : "text-muted hover:text-emphasis"
                 }`}
               >

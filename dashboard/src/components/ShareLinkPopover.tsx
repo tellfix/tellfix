@@ -384,7 +384,7 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
               aria-checked={includeReporter}
               disabled={busy || !loaded}
               onClick={() => void handleToggleReporter()}
-              className={`flex h-5 w-9 shrink-0 items-center rounded-md border border-default p-0.5 disabled:opacity-50 ${
+              className={`flex h-5 w-9 shrink-0 items-center rounded-md border border-default p-0.5 focus-ring disabled:opacity-50 ${
                 includeReporter ? "justify-end bg-brand" : "justify-start bg-background"
               }`}
             >
@@ -409,7 +409,7 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
               aria-checked={allowGuestComments}
               disabled={busy || !loaded}
               onClick={() => void handleToggleGuestComments()}
-              className={`flex h-5 w-9 shrink-0 items-center rounded-md border border-default p-0.5 disabled:opacity-50 ${
+              className={`flex h-5 w-9 shrink-0 items-center rounded-md border border-default p-0.5 focus-ring disabled:opacity-50 ${
                 allowGuestComments ? "justify-end bg-brand" : "justify-start bg-background"
               }`}
             >
@@ -445,7 +445,7 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
                 type="button"
                 disabled={busy}
                 onClick={handleRevoke}
-                className="text-xs text-error hover:underline underline-offset-4 disabled:opacity-50"
+                className="rounded-sm text-xs text-error focus-ring hover:underline underline-offset-4 disabled:opacity-50"
               >
                 Revoke link
               </button>

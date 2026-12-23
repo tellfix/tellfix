@@ -239,7 +239,7 @@ export function SimilarReports({
                     type="button"
                     disabled={disabled}
                     onClick={() => void unmergeChild(other)}
-                    className="shrink-0 text-xs text-muted hover:text-emphasis disabled:opacity-50"
+                    className="shrink-0 rounded-sm text-xs text-muted focus-ring hover:text-emphasis disabled:opacity-50"
                   >
                     Unmerge
                   </button>
