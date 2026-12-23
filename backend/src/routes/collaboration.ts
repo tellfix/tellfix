@@ -2,6 +2,7 @@ import type { CommentUser, PublicReplyAudience } from "@tellfix/shared";
 import { Hono } from "hono";
 import { z } from "zod";
 
+import { pushCommentEverywhere } from "../integrations/comment-sync.ts";
 import { issueAccess, projectAccess } from "../lib/access.ts";
 import {
   reporterReplyAddress,
@@ -242,7 +243,8 @@ export const issueCommentsRoute = new Hono<AppEnv>()
       );
     }
     // An answer in a guest's thread is for that guest, who need not be the
-    // reporter: it shows on the share link and emails neither of them.
+    // reporter: it shows on the share link, emails neither of them, and goes
+    // to no tracker, where the guest's own comments never go either.
     if (created.visibility === "public" && !guestThread) {
       runInBackground(
         c,
@@ -253,6 +255,9 @@ export const issueCommentsRoute = new Hono<AppEnv>()
           authorName: author?.name ?? access.project.name,
         }),
       );
+      // Never expose a teammate's email address to external trackers when they have no display name.
+      const externalAuthorName = author?.name?.trim() || "A teammate";
+      runInBackground(c, pushCommentEverywhere(deps, access.issue, created, externalAuthorName));
     }
 
     return c.json(toIssueComment(created, users), 201);
