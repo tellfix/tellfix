@@ -186,6 +186,28 @@ export const TRIAGE_BATCH_LIMIT = 100;
 
 export type TriageSnapshot = Pick<Issue, "status" | "priority" | "closeReason" | "duplicateOf" | "assigneeId" | "tags">;
 
+/** Captures the triage fields of an issue before a change, for `revertTriage` and `undoPatch`. */
+export function triageSnapshot(
+  issue: Pick<
+    Issue,
+    "status" | "priority" | "closeReason" | "duplicateOf" | "duplicateTarget" | "assigneeId" | "assignee" | "tags"
+  >,
+): Pick<
+  Issue,
+  "status" | "priority" | "closeReason" | "duplicateOf" | "duplicateTarget" | "assigneeId" | "assignee" | "tags"
+> {
+  return {
+    status: issue.status,
+    priority: issue.priority,
+    closeReason: issue.closeReason,
+    duplicateOf: issue.duplicateOf,
+    duplicateTarget: issue.duplicateTarget,
+    assigneeId: issue.assigneeId,
+    assignee: issue.assignee,
+    tags: issue.tags,
+  };
+}
+
 /** Splits `ids` into chunks of at most `size` (defaults to `TRIAGE_BATCH_LIMIT`). */
 export function chunkIds(ids: readonly string[], size = TRIAGE_BATCH_LIMIT): string[][] {
   const chunks: string[][] = [];

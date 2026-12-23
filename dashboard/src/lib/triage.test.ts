@@ -11,6 +11,7 @@ import {
   groupUndoPatches,
   revertTriage,
   TRIAGE_TABS,
+  triageSnapshot,
   undoPatch,
 } from "./triage";
 
@@ -243,6 +244,57 @@ describe("undoPatch", () => {
     expect(unassigned.assigneeId).toBeUndefined();
     expect(revertTriage(unassigned, i, { assigneeId: null }).assigneeId).toBe("u1");
     expect(undoPatch(i, { assigneeId: null })).toEqual({ assigneeId: "u1" });
+  });
+});
+
+describe("triageSnapshot", () => {
+  it("captures triage fields for revertTriage and undoPatch without carrying unrelated issue properties", () => {
+    const tag = {
+      id: "t1",
+      projectId: "p1",
+      name: "Checkout",
+      slug: "checkout",
+      createdAt: "2026-10-01T10:00:00.000Z",
+    };
+    const source = issue({
+      id: "1",
+      text: "Checkout button unresponsive",
+      status: "closed",
+      priority: "high",
+      closeReason: "duplicate",
+      duplicateOf: "2",
+      duplicateTarget: { id: "2", title: "Checkout freezes", status: "open" },
+      assigneeId: "u1",
+      assignee: { id: "u1", name: "Ada", email: "ada@acme.io" },
+      tags: [tag],
+    });
+
+    const snap = triageSnapshot(source);
+
+    expect(snap).toEqual({
+      status: "closed",
+      priority: "high",
+      closeReason: "duplicate",
+      duplicateOf: "2",
+      duplicateTarget: { id: "2", title: "Checkout freezes", status: "open" },
+      assigneeId: "u1",
+      assignee: { id: "u1", name: "Ada", email: "ada@acme.io" },
+      tags: [tag],
+    });
+    expect("text" in snap).toBe(false);
+
+    const reopened = applyTriage(source, { status: "open" });
+    expect(revertTriage(reopened, snap, { status: "open" })).toMatchObject({
+      status: "closed",
+      closeReason: "duplicate",
+      duplicateOf: "2",
+      duplicateTarget: { id: "2", title: "Checkout freezes", status: "open" },
+    });
+    expect(undoPatch(snap, { status: "open" })).toEqual({
+      status: "closed",
+      closeReason: "duplicate",
+      duplicateOf: "2",
+    });
   });
 });
 
