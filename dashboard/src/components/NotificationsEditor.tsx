@@ -10,6 +10,7 @@ import { FormField } from "./ui/form-field";
 import { Input } from "./ui/input";
 import { RadioGroup, RadioGroupItem } from "./ui/radio-group";
 import { StatusBanner } from "./ui/status-banner";
+import { Switch } from "./ui/switch";
 
 const MAX_TEAM_ALERT_EMAILS = 20;
 /** The backend's limit (RESOLUTION_MESSAGE_MAX). */
@@ -400,20 +401,7 @@ function ToggleRow({
         <p className="text-sm text-emphasis">{label}</p>
         <p className="mt-0.5 text-xs text-muted">{description}</p>
       </div>
-      <button
-        type="button"
-        role="switch"
-        aria-checked={checked}
-        aria-label={label}
-        disabled={disabled}
-        aria-disabled={busy || undefined}
-        onClick={() => !busy && onChange(!checked)}
-        className={`flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 focus-ring disabled:opacity-50 aria-disabled:opacity-50 ${
-          checked ? "justify-end bg-brand" : "justify-start bg-interactive-hover"
-        }`}
-      >
-        <span aria-hidden className={`block h-4 w-4 rounded-full ${checked ? "bg-background" : "bg-elevated"}`} />
-      </button>
+      <Switch checked={checked} aria-label={label} disabled={disabled} busy={busy} onCheckedChange={onChange} />
     </div>
   );
 }
