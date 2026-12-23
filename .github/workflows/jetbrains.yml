@@ -1,7 +1,9 @@
 name: JetBrains plugin
 
 on:
+  # Only with the `ci` label (see ci.yml), so putting it on starts a run.
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
     paths: [integrations/jetbrains/**, .github/workflows/jetbrains.yml]
   push:
     branches: [main]
@@ -17,12 +19,20 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  # The label is in the group so that a push's run from before it was put on,
+  # which skips everything, can't cancel the run the label started.
+  # So is the event, so that a merge to main can't replace a waiting publish.
+  group: jetbrains-${{ github.event_name }}-${{ github.ref }}-${{ contains(github.event.pull_request.labels.*.name, 'ci') }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 defaults:
   run:
     working-directory: integrations/jetbrains
 
 jobs:
   check:
+    if: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci') }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:
@@ -50,7 +60,9 @@ jobs:
     runs-on: ubuntu-latest
     environment: jetbrains
     timeout-minutes: 30
-    concurrency: jetbrains-release
+    concurrency:
+      group: jetbrains-release
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:

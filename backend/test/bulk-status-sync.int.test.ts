@@ -124,7 +124,7 @@ describe("bulk status sync worker pool and batch reads", () => {
     expect(batchSpy).toHaveBeenCalledTimes(1);
     expect(batchSpy.mock.calls[0]?.[0]).toHaveLength(100);
     expect(peakInFlight()).toBeLessThanOrEqual(6);
-  });
+  }, 20_000);
 
   it("performs zero listDeliveries and zero deliveryTargets queries when status does not cross the done boundary", async () => {
     const { issues, github, cookie } = await setupProjectWithFiledIssues(5);

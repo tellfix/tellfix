@@ -1,6 +1,8 @@
 name: iOS SDK
 on:
+  # Only with the `ci` label (see ci.yml), so putting it on starts a run.
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
     paths: &paths
       - .github/workflows/ios.yml
       - mobile/ios/**
@@ -17,11 +19,14 @@ permissions:
   contents: read
 
 concurrency:
-  group: ios-${{ github.ref }}
+  # The label is in the group so that a push's run from before it was put on,
+  # which skips everything, can't cancel the run the label started.
+  group: ios-${{ github.ref }}-${{ contains(github.event.pull_request.labels.*.name, 'ci') }}
   cancel-in-progress: true
 
 jobs:
   ios:
+    if: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci') }}
     runs-on: macos-15
     timeout-minutes: 30
     steps:
@@ -46,8 +51,13 @@ jobs:
       - name: Test UIKit, SwiftUI and the package on an iPhone simulator
         working-directory: mobile/ios
         run: |
-          xcodebuild -scheme Tellfix -showdestinations > "$RUNNER_TEMP/destinations"
-          id=$(sed -nE '/platform:iOS Simulator,.*name:iPhone/s/.* id:([A-F0-9-]{36}),.*/\1/p' "$RUNNER_TEMP/destinations" | head -1)
+          # A fresh runner can list no simulators until its simulator service is up.
+          for attempt in 1 2 3 4 5 6; do
+            xcodebuild -scheme Tellfix -showdestinations > "$RUNNER_TEMP/destinations"
+            id=$(sed -nE '/platform:iOS Simulator,.*name:iPhone/s/.* id:([A-F0-9-]{36}),.*/\1/p' "$RUNNER_TEMP/destinations" | head -1)
+            [ -z "$id" ] || break
+            sleep 10
+          done
           test -n "$id"
           destination="platform=iOS Simulator,id=$id"
           xcodebuild -scheme Tellfix -destination "$destination" SWIFT_TREAT_WARNINGS_AS_ERRORS=YES test

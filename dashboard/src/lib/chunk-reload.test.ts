@@ -14,6 +14,7 @@ describe("isChunkLoadError", () => {
   it.each([
     ["Chrome", new TypeError("Failed to fetch dynamically imported module: https://x/assets/Reports-1.js")],
     ["Safari", new TypeError("Importing a module script failed.")],
+    ["Safari, given a page", new TypeError("'text/html' is not a valid JavaScript MIME type.")],
     ["Firefox", new TypeError("error loading dynamically imported module: https://x/assets/Reports-1.js")],
     ["Vite CSS", new Error("Unable to preload CSS for /assets/Report-1.css")],
   ])("knows %s's wording", (_, error) => {

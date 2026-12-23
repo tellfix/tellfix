@@ -9,6 +9,7 @@ import {
   EARLY_SNIPPET_HASH,
   EARLY_TAG,
   installTabs,
+  NATIVE_PLATFORMS,
   type CmsProvider,
   type InstallPlatform,
   type WidgetConsoleCapture,
@@ -17,8 +18,8 @@ import {
   type WidgetThemeOption,
   type WidgetTriggerMode,
 } from "../lib/snippet";
-import { cn } from "../lib/utils";
 import { CopyButton } from "./CopyButton";
+import { RadioGroup, RadioGroupItem } from "./ui/radio-group";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
 import { Select } from "./ui/select";
 
@@ -79,28 +80,23 @@ export function InstallSnippet({ projectKey, projectId, allowedOrigins, manageDo
   const panel = (
     <div className="space-y-3">
       {tab.platform === "cms" && providers.length > 1 && activeCms && (
-        <div role="radiogroup" aria-label="Choose a CMS or tag manager" className="flex flex-wrap gap-1.5">
-          {providers.map((provider) => {
-            const active = provider.id === activeCms.id;
-            return (
-              <button
-                key={provider.id}
-                type="button"
-                role="radio"
-                aria-checked={active}
-                onClick={() => setCmsProvider(provider.id)}
-                className={cn(
-                  "h-7 rounded-md px-2.5 text-xs focus-ring",
-                  active
-                    ? "bg-elevated font-bold text-emphasis"
-                    : "text-muted hover:bg-interactive-hover hover:text-default",
-                )}
-              >
-                {provider.label}
-              </button>
-            );
-          })}
-        </div>
+        <RadioGroup
+          aria-label="Choose a CMS or tag manager"
+          value={activeCms.id}
+          onValueChange={setCmsProvider}
+          className="flex flex-wrap gap-1.5"
+        >
+          {providers.map((provider) => (
+            <RadioGroupItem
+              key={provider.id}
+              value={provider.id}
+              data-label={provider.label}
+              className="bold-width h-7 rounded-md px-2.5 text-xs text-muted hover:bg-interactive-hover hover:text-default data-[state=checked]:bg-elevated data-[state=checked]:font-bold data-[state=checked]:text-emphasis data-[state=checked]:hover:bg-elevated data-[state=checked]:hover:text-emphasis"
+            >
+              {provider.label}
+            </RadioGroupItem>
+          ))}
+        </RadioGroup>
       )}
 
       <CodePane file={file} code={code}>
@@ -139,7 +135,29 @@ export function InstallSnippet({ projectKey, projectId, allowedOrigins, manageDo
         </p>
       )}
 
-      {tab.platform !== "ios" && tab.platform !== "android" && allowedOrigins !== undefined && (
+      {tab.platform === "react-native" && (
+        <p className="text-sm text-muted">
+          Install the local package and rebuild your app. Expo Go cannot load Tellfix. See the{" "}
+          <a className="underline" href="/install/react-native">
+            React Native guide
+          </a>{" "}
+          or the{" "}
+          <a className="underline" href="/install/expo">
+            Expo guide
+          </a>
+          . If you restrict apps, include both app IDs. To check it works, send a test report: the connection check is
+          for websites.
+        </p>
+      )}
+      {tab.platform === "flutter" && (
+        <p className="text-sm text-muted">
+          Add the local plugin and rebuild for Android or iOS. Wrap sensitive widgets in TellfixMask.{" "}
+          <a className="underline" href="/install/flutter">
+            Flutter install guide
+          </a>
+        </p>
+      )}
+      {!NATIVE_PLATFORMS.has(tab.platform) && allowedOrigins !== undefined && (
         <AllowedDomainsPrerequisite allowedOrigins={allowedOrigins} manageDomainsAction={manageDomainsAction} />
       )}
 

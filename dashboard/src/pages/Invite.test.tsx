@@ -1,9 +1,10 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router";
+import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ReceivedInviteLink } from "@tellfix/shared";
 
-import { api } from "../lib/api";
+import { ApiError, api } from "../lib/api";
 import { JoinTeam } from "./Invite";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -39,6 +40,8 @@ async function renderJoin(token = "tfi_abc") {
   await act(async () => {
     root.render(
       <MemoryRouter initialEntries={[`/join/${token}`]}>
+        <Link to="/join/tfi_b">Another link</Link>
+        <Link to="/elsewhere">Elsewhere</Link>
         <Routes>
           <Route path="/join/:token" element={<JoinTeam />} />
           <Route path="*" element={<LocationProbe />} />
@@ -52,6 +55,17 @@ async function renderJoin(token = "tfi_abc") {
   });
   return host;
 }
+
+const LINK: ReceivedInviteLink = {
+  teamId: "team-1",
+  teamName: "Acme",
+  role: "member",
+  alreadyMember: false,
+  expiresAt: null,
+};
+
+const button = (host: HTMLElement, label: string) =>
+  [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === label);
 
 describe("JoinTeam (/join/:token)", () => {
   it("shows team name and role, accepts on click, and navigates to the team's landing route", async () => {
@@ -82,6 +96,9 @@ describe("JoinTeam (/join/:token)", () => {
         showFixedNotice: false,
         resolutionMessage: null,
         teamAlertEmails: [],
+        portalEnabled: false,
+        portalSlug: null,
+        portalShowDeclined: false,
         team: { id: "team-1", name: "Acme", role: "member" },
         createdAt: "2026-07-01T00:00:00.000Z",
       },
@@ -120,10 +137,64 @@ describe("JoinTeam (/join/:token)", () => {
   });
 
   it("shows an error message for revoked or expired links", async () => {
-    vi.spyOn(api, "getInviteLink").mockRejectedValue(new Error("This invite link has been revoked"));
+    vi.spyOn(api, "getInviteLink").mockRejectedValue(
+      new ApiError("This invite link has been revoked", 410, { error: "This invite link has been revoked" }),
+    );
 
     const host = await renderJoin("tfi_revoked");
     expect(host.textContent).toContain("This invite link can't be used");
     expect(host.textContent).toContain("This invite link has been revoked");
+    expect(button(host, "Try again")).toBeUndefined();
+  });
+
+  it("offers Try again when the link could not be read", async () => {
+    vi.spyOn(api, "getInviteLink")
+      .mockRejectedValueOnce(new ApiError("HTTP 502", 502, { error: "HTTP 502" }))
+      .mockResolvedValueOnce(LINK);
+    const host = await renderJoin();
+    expect(host.textContent).toContain("Couldn't load this invite link");
+    expect(host.textContent).not.toContain("Ask an admin for a new link");
+    await act(async () => button(host, "Try again")?.click());
+    expect(host.textContent).toContain("Join Acme");
+  });
+
+  it("drops one link's Join button when another link is opened", async () => {
+    vi.spyOn(api, "getInviteLink")
+      .mockResolvedValueOnce(LINK)
+      .mockReturnValueOnce(new Promise(() => {}));
+    const host = await renderJoin("tfi_a");
+    expect(button(host, "Join Acme")).toBeDefined();
+    await act(async () => host.querySelector<HTMLAnchorElement>('a[href="/join/tfi_b"]')?.click());
+    expect(button(host, "Join Acme")).toBeUndefined();
+  });
+
+  it("says a link is over when joining finds it revoked, and keeps Join for a passing failure", async () => {
+    vi.spyOn(api, "getInviteLink").mockResolvedValue(LINK);
+    vi.spyOn(api, "acceptInviteLink")
+      .mockRejectedValueOnce(new ApiError("HTTP 503", 503, { error: "HTTP 503" }))
+      .mockRejectedValueOnce(
+        new ApiError("This invite link was revoked", 404, { error: "This invite link was revoked" }),
+      );
+    const host = await renderJoin();
+    await act(async () => button(host, "Join Acme")?.click());
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("HTTP 503");
+    await act(async () => button(host, "Join Acme")?.click());
+    expect(host.textContent).toContain("This invite link can't be used");
+    expect(button(host, "Join Acme")).toBeUndefined();
+  });
+
+  it("doesn't pull the user back when a join is answered after they left", async () => {
+    vi.spyOn(api, "getInviteLink").mockResolvedValue(LINK);
+    vi.spyOn(api, "listProjects").mockResolvedValue([]);
+    let joined!: (answer: { teamId: string; alreadyMember: boolean }) => void;
+    vi.spyOn(api, "acceptInviteLink").mockReturnValue(new Promise((resolve) => (joined = resolve)));
+    const host = await renderJoin();
+    await act(async () => button(host, "Join Acme")?.click());
+    await act(async () => host.querySelector<HTMLAnchorElement>('a[href="/elsewhere"]')?.click());
+    await act(async () => {
+      joined({ teamId: "team-1", alreadyMember: false });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(host.querySelector('[data-testid="loc"]')?.textContent).toBe("/elsewhere");
   });
 });

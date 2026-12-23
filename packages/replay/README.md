@@ -85,7 +85,7 @@ It is not on npm: the one Tellfix package for npm is the browser SDK,
 ## On its own
 
 Any React app can play a recording it has kept: the `session` part of an
-upload, saved as is. The log is gunzipped when its URL ends in `.gz`.
+upload, saved as is. A gzipped log is unzipped, whatever its URL.
 
 ```tsx
 import { createRoot } from "react-dom/client";

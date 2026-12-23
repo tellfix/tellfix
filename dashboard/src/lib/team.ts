@@ -1,4 +1,6 @@
-import type { Project, Team, TeamInviteLink, TeamRole } from "@tellfix/shared";
+import type { Project, ProjectTeam, Team, TeamInviteLink, TeamRole } from "@tellfix/shared";
+
+import { ApiError } from "./api";
 
 // What the dashboard shows each role. The API enforces the same rules
 // (backend/src/lib/teams.ts); these only decide which controls to offer.
@@ -92,8 +94,8 @@ export function inviteExpired(expiresAt: string, now = Date.now()): boolean {
 
 /** Projects grouped by Team, in the order their Teams first appear. A single
  *  group means the switcher needs no headings. */
-export function groupByTeam(projects: Project[]): Array<{ team: Project["team"]; projects: Project[] }> {
-  const groups = new Map<string, { team: Project["team"]; projects: Project[] }>();
+export function groupByTeam(projects: Project[]): Array<{ team: ProjectTeam; projects: Project[] }> {
+  const groups = new Map<string, { team: ProjectTeam; projects: Project[] }>();
   for (const project of projects) {
     const group = groups.get(project.team.id) ?? { team: project.team, projects: [] };
     group.projects.push(project);
@@ -102,14 +104,30 @@ export function groupByTeam(projects: Project[]): Array<{ team: Project["team"];
   return [...groups.values()];
 }
 
+/** Teams with no projects yet. Not one whose plan has ended: it may have
+ *  projects, which aren't listed until it has a plan again. */
+export function emptyTeams(projects: Project[], teams: readonly Team[]): Team[] {
+  return teams.filter((t) => !t.planEnded && !projects.some((p) => p.team.id === t.id));
+}
+
+/** The Teams the caller can add a project to: those they administer that have
+ *  a plan, the ones with projects first. */
+export function adminTeams(projects: Project[], teams: readonly Team[] = []): ProjectTeam[] {
+  return [...groupByTeam(projects).map((g) => g.team), ...emptyTeams(projects, teams)].filter((t) => canAdmin(t.role));
+}
+
 /**
  * Which Team a new project should go into from here: the current project's
  * Team when the caller can add to it, else the first Team they administer.
  * Undefined lets the API pick, which makes the caller a Team of their own.
  */
-export function newProjectTeam(current: Project | null, projects: Project[]): string | undefined {
+export function newProjectTeam(
+  current: Project | null,
+  projects: Project[],
+  teams: readonly Team[] = [],
+): string | undefined {
   if (current && canAdmin(current.team.role)) return current.team.id;
-  return projects.find((p) => canAdmin(p.team.role))?.team.id;
+  return adminTeams(projects, teams)[0]?.id;
 }
 
 /**
@@ -118,5 +136,19 @@ export function newProjectTeam(current: Project | null, projects: Project[]): st
  * were invited to before it had any. Undefined lets the API make them a Team.
  */
 export function onboardingTeam(teams: Team[]): Team | undefined {
-  return teams.find((t) => canAdmin(t.role));
+  return teams.find((t) => !t.planEnded && canAdmin(t.role));
+}
+
+/** The longest name the API takes for a project. */
+export const PROJECT_NAME_MAX = 100;
+
+/** Said where a project would go into a Team made for the caller. */
+export const OWN_TEAM_HINT = "It goes in a new team of your own, on your own plan or trial.";
+
+/** Why a project couldn't be made. A Team the caller has left, or no longer
+ *  administers, answers with little more than "Not found". */
+export function createProjectError(err: unknown): string {
+  if (err instanceof ApiError && (err.status === 404 || err.status === 403))
+    return "You can't add projects to this team any more. Reload the page to see your teams.";
+  return (err as Error).message;
 }

@@ -4,6 +4,7 @@ import {
   checkRateLimit,
   clientIp,
   createRateLimit,
+  ipNetwork,
   memoryHitCounter,
   type HitCounter,
   type ProxyTrust,
@@ -27,6 +28,21 @@ function reqContext(
     }),
   };
 }
+
+describe("ipNetwork", () => {
+  it("keeps an IPv4 address and counts an IPv6 one by its /64", () => {
+    expect(ipNetwork("203.0.113.9")).toBe("203.0.113.9");
+    expect(ipNetwork("unknown")).toBe("unknown");
+    const network = "2001:db8:1:2::/64";
+    expect(ipNetwork("2001:db8:1:2::1")).toBe(network);
+    expect(ipNetwork("2001:0DB8:0001:0002:aaaa:bbbb:cccc:dddd")).toBe(network);
+    expect(ipNetwork("2001:db8:1:3::1")).not.toBe(network);
+    expect(ipNetwork("2001:db8::1")).toBe("2001:db8:0:0::/64");
+    expect(ipNetwork("fe80::1%en0")).toBe("fe80:0:0:0::/64");
+    expect(ipNetwork("::1")).toBe("0:0:0:0::/64");
+    expect(ipNetwork("64:ff9b:1:2:3:4:192.0.2.1")).toBe("64:ff9b:1:2::/64");
+  });
+});
 
 describe("createRateLimit", () => {
   it("allows up to max hits per window and resets after windowMs", () => {

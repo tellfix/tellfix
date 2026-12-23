@@ -118,6 +118,8 @@ export function VoiceNote({
    *  user gives up on the prompt, so a late grant is let go. */
   const requestRef = useRef(0);
   const requestSeq = useRef(0);
+  const autoStoppedRef = useRef(false);
+  const prevShownRef = useRef<Phase>(shown);
   const onErrorRef = useRef(onError);
   useEffect(() => {
     onErrorRef.current = onError;
@@ -164,6 +166,7 @@ export function VoiceNote({
     if (requestRef.current || recRef.current) return;
     const id = ++requestSeq.current;
     requestRef.current = id;
+    autoStoppedRef.current = false;
     setErr("");
     setPhase("requesting");
     const wanted = () => mountedRef.current && requestRef.current === id;
@@ -260,7 +263,10 @@ export function VoiceNote({
     const id = setInterval(() => {
       const elapsed = Math.floor((Date.now() - startedAt) / 1000);
       setSecs(elapsed);
-      if (elapsed >= MAX_SECS) void stop();
+      if (elapsed >= MAX_SECS) {
+        autoStoppedRef.current = true;
+        void stop();
+      }
     }, 250);
     return () => clearInterval(id);
   }, [phase, stop]);
@@ -315,10 +321,23 @@ export function VoiceNote({
     onPhaseRef.current?.(shown);
   }, [shown]);
 
-  useEffect(
-    () => (shown === "requesting" ? announce("Waiting for the microphone...", "polite") : undefined),
-    [shown, announce],
-  );
+  useEffect(() => {
+    const prev = prevShownRef.current;
+    prevShownRef.current = shown;
+
+    if (shown === "idle") {
+      autoStoppedRef.current = false;
+      return;
+    }
+    if (shown === "requesting") return announce("Waiting for the microphone...", "polite");
+    if (shown === "recording") return announce("Recording started", "polite");
+    if (shown === "recorded" && (prev === "recording" || prev === "stopping")) {
+      const wasAutoStopped = autoStoppedRef.current;
+      autoStoppedRef.current = false;
+      return announce(wasAutoStopped ? "Recording stopped: maximum duration reached" : "Recording stopped", "polite");
+    }
+    return undefined;
+  }, [shown, announce]);
 
   const recorded = shown === "recorded";
   const live = shown === "recording" || shown === "stopping";
@@ -377,7 +396,10 @@ export function VoiceNote({
           // mic failure takes the label's place, wrapping rather than being cut
           // off, and so does the wait for the permission prompt: static words
           // in place of a spinner.
-          <span className={`min-w-0 flex-1 text-left text-sm ${err ? "leading-snug" : "truncate"}`}>
+          <span
+            title={err ? undefined : shown === "requesting" ? "Waiting for the microphone…" : prompt}
+            className={`min-w-0 flex-1 text-left text-sm ${err ? "leading-snug" : "truncate"}`}
+          >
             {err ? (
               <span role="alert" aria-live="assertive" className="text-error">
                 {err}

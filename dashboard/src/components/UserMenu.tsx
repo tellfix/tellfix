@@ -4,6 +4,7 @@ import { Link } from "react-router";
 
 import { logout } from "../lib/logout";
 import { useModules } from "../lib/modules";
+import { preloadPage } from "../lib/route-preload";
 import { SUPPORT_URL } from "../lib/support";
 import { cn, userInitial } from "../lib/utils";
 import { ShortcutModeRadioItems } from "./ShortcutModeMenu";
@@ -66,8 +67,14 @@ export function UserMenu({ compact = false }: { compact?: boolean }) {
           <>
             <Avatar image={user?.image} initial={initial} className="size-8" />
             <span className="min-w-0 flex-1">
-              <span className="block truncate text-sm text-emphasis">{name}</span>
-              {user?.email && user.name && <span className="block truncate text-xs text-muted">{user.email}</span>}
+              <span className="block truncate text-sm text-emphasis" title={name}>
+                {name}
+              </span>
+              {user?.email && user.name && (
+                <span className="block truncate text-xs text-muted" title={user.email}>
+                  {user.email}
+                </span>
+              )}
               {hasVisibleName && <span className="sr-only"> (Account menu)</span>}
             </span>
             <EllipsisVertical aria-hidden className="h-4 w-4 shrink-0 text-muted" />
@@ -80,15 +87,23 @@ export function UserMenu({ compact = false }: { compact?: boolean }) {
         <DropdownMenuLabel className="flex items-center gap-2.5">
           <Avatar image={user?.image} initial={initial} className="size-8" />
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-sm">{name}</span>
+            <span className="block truncate text-sm" title={name}>
+              {name}
+            </span>
             {user?.email && user.name && (
-              <span className="block truncate text-xs font-normal text-muted">{user.email}</span>
+              <span className="block truncate text-xs font-normal text-muted" title={user.email}>
+                {user.email}
+              </span>
             )}
           </span>
         </DropdownMenuLabel>
         {has("tokens") && (
           <DropdownMenuItem asChild className="mt-1">
-            <Link to="/account/tokens">
+            <Link
+              to="/account/tokens"
+              onPointerEnter={() => void preloadPage("Tokens")}
+              onFocus={() => void preloadPage("Tokens")}
+            >
               <KeyRound />
               API tokens
             </Link>
@@ -96,7 +111,11 @@ export function UserMenu({ compact = false }: { compact?: boolean }) {
         )}
         {has("billing") && (
           <DropdownMenuItem asChild className={has("tokens") ? undefined : "mt-1"}>
-            <Link to="/billing">
+            <Link
+              to="/billing"
+              onPointerEnter={() => void preloadPage("Billing")}
+              onFocus={() => void preloadPage("Billing")}
+            >
               <CreditCard />
               Billing
             </Link>

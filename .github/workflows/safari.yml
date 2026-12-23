@@ -2,7 +2,9 @@
 # check the manifest and build the two containing apps.
 name: Safari
 on:
+  # Only with the `ci` label (see ci.yml), so putting it on starts a run.
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
     paths:
       - extension/**
       - widget/**
@@ -35,12 +37,15 @@ permissions:
   contents: read
 
 concurrency:
-  group: safari-${{ github.ref }}
+  # The label is in the group so that a push's run from before it was put on,
+  # which skips everything, can't cancel the run the label started.
+  group: safari-${{ github.ref }}-${{ contains(github.event.pull_request.labels.*.name, 'ci') }}
   cancel-in-progress: true
 
 jobs:
   safari:
-    runs-on: macos-latest
+    if: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci') }}
+    runs-on: macos-26
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
