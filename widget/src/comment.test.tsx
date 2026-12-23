@@ -5,6 +5,7 @@ import type { Report, Transport } from "@tellfix/core";
 import { TellfixProvider } from "@tellfix/react";
 import { loadStoredDraft, saveStoredDraft } from "./lib/draft-storage.ts";
 import { saveReporterEmail, saveReporterName } from "./lib/email.ts";
+import { BUSY_ATTRIBUTE, TELLFIX_HOST_ID } from "./lib/shadow-host.ts";
 import { TellfixWidget } from "./widget.tsx";
 import { useTellfixWidget } from "./use-tellfix-widget.ts";
 import { CommentPins } from "./components/CommentPins.tsx";
@@ -220,9 +221,15 @@ describe("comment mode", () => {
     // the visitor isn't asked about agents: that is the site's setting
     expect(inWidget('input[type="checkbox"]')).toBeNull();
     expect(dialog?.textContent).not.toContain("agent");
-    expect(findButton("Send comment")?.disabled).toBe(true);
+    const sendComment = findButton("Send comment")!;
+    expect(sendComment.disabled).toBe(false);
+    act(() => sendComment.click());
+    expect(reports).toHaveLength(0);
+    expect(dialog?.textContent).toContain("Add a comment or record a voice note.");
+    expect(shadow()?.activeElement).toBe(inWidget("textarea"));
 
     act(() => typeInto(inWidget("textarea") as HTMLTextAreaElement, "  Should say Buy now  "));
+    expect(dialog?.textContent).not.toContain("Add a comment or record a voice note.");
     act(() => findButton("Send comment")?.click());
     await settle();
 
@@ -241,17 +248,24 @@ describe("comment mode", () => {
     expect(container.querySelector("output")?.textContent).toBe("open");
 
     // the next one is said, not typed
+    const busy = () => document.getElementById(TELLFIX_HOST_ID)?.hasAttribute(BUSY_ATTRIBUTE);
+    expect(busy()).toBe(false);
     act(() => page.querySelector<HTMLElement>("#total")?.click());
     await settle();
+    expect(busy()).toBe(true);
     expect(inWidget('[role="dialog"]')?.textContent).toContain("On “The total is today”");
     expect((inWidget("textarea") as HTMLTextAreaElement).value).toBe("");
-    expect(findButton("Send comment")?.disabled).toBe(true);
+    expect(findButton("Send comment")?.disabled).toBe(false);
     act(() => findButton("Record a voice note")?.click());
     await settle();
     // held while the user is still speaking
-    expect(findButton("Send comment")?.disabled).toBe(true);
+    expect(findButton("Send comment")?.disabled).toBe(false);
+    act(() => findButton("Send comment")?.click());
+    expect(reports).toHaveLength(1);
+    expect(inWidget('[role="dialog"]')?.textContent).toContain("Stop recording before sending.");
     act(() => findButton("Stop recording")?.click());
     await settle();
+    expect(inWidget('[role="dialog"]')?.textContent).not.toContain("Stop recording before sending.");
     expect(findButton("Send comment")?.disabled).toBe(false);
     act(() => findButton("Send comment")?.click());
     await settle();
