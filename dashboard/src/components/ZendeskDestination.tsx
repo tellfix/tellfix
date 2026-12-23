@@ -56,13 +56,14 @@ export function ZendeskDestination({
       resolveNotice={(notice) => ZENDESK_INSTALL_NOTICE[notice]}
       isAvailable={(state) => Boolean(state.zendesk?.available)}
       unavailableText="Zendesk isn't set up on this deployment."
-      renderEmpty={({ connecting, onConnect }) => (
+      renderEmpty={({ connecting, onConnect, onDismiss }) => (
         <ConnectAccount
           connecting={connecting}
           onConnect={(subdomain) => {
             target.current = subdomain;
             onConnect();
           }}
+          onDismiss={onDismiss}
         />
       )}
       headerIcon={<ZendeskMark className="size-4 shrink-0" />}
@@ -123,7 +124,15 @@ export function ZendeskDestination({
 }
 
 /** Zendesk signs in on the account's own address, so it is asked for first. */
-function ConnectAccount({ connecting, onConnect }: { connecting: boolean; onConnect: (subdomain: string) => void }) {
+function ConnectAccount({
+  connecting,
+  onConnect,
+  onDismiss,
+}: {
+  connecting: boolean;
+  onConnect: (subdomain: string) => void;
+  onDismiss?: () => void;
+}) {
   const [typed, setTyped] = useState("");
   const subdomain = zendeskSubdomain(typed);
   return (
@@ -149,9 +158,16 @@ function ConnectAccount({ connecting, onConnect }: { connecting: boolean; onConn
             className="mt-1"
           />
         </label>
-        <Button type="submit" variant="outline" size="sm" disabled={connecting || !subdomain}>
-          <ZendeskMark className="size-4" /> {connecting ? "Connecting…" : "Connect Zendesk"}
-        </Button>
+        <div className="flex shrink-0 items-center gap-2">
+          {onDismiss && (
+            <Button type="button" variant="ghost" size="sm" data-dismiss-card disabled={connecting} onClick={onDismiss}>
+              Cancel
+            </Button>
+          )}
+          <Button type="submit" variant="outline" size="sm" disabled={connecting || !subdomain}>
+            <ZendeskMark className="size-4" /> {connecting ? "Connecting…" : "Connect Zendesk"}
+          </Button>
+        </div>
       </div>
       {typed.trim() && !subdomain && (
         <p className="text-xs text-error">That isn't a Zendesk address. It looks like acme.zendesk.com.</p>

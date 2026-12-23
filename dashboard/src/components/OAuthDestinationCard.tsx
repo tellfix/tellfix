@@ -4,6 +4,7 @@ import type { IntegrationConnection, IntegrationsState, ProjectDestination } fro
 import { api } from "../lib/api";
 import { disconnectConfirmationText, pickConnectionId } from "../lib/integrations";
 import { useDestinationAction, type DestinationAction } from "../lib/use-destination-action";
+import { useDestinationDismiss } from "../lib/use-destination-dismiss";
 import { useInstallCard, type InstallProvider } from "../lib/use-install-card";
 import { DestinationStatusBadge, InlineConfirm, OAuthConnectionHeader } from "./DestinationControls";
 import { Button } from "./ui/button";
@@ -19,6 +20,7 @@ export interface OAuthNotice {
 export interface OAuthEmptyRenderProps {
   connecting: boolean;
   onConnect: () => void;
+  onDismiss?: () => void;
 }
 
 export interface OAuthReauthRenderProps {
@@ -102,6 +104,7 @@ export function OAuthDestinationCard<P extends InstallProvider, N>({
   renderReauth,
   renderSettings,
 }: OAuthDestinationCardProps<P, N>) {
+  const onDismiss = useDestinationDismiss();
   const { notice, loaded, error, connecting, connectError, connect, changed, retry } = useInstallCard({
     provider,
     projectId,
@@ -124,18 +127,39 @@ export function OAuthDestinationCard<P extends InstallProvider, N>({
       ) : !loaded ? (
         <Loading />
       ) : !isAvailable(loaded.state) ? (
-        <p className="text-sm text-muted">{unavailableText}</p>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="text-sm text-muted">{unavailableText}</p>
+          {onDismiss && (
+            <Button type="button" variant="ghost" size="sm" data-dismiss-card onClick={onDismiss}>
+              Cancel
+            </Button>
+          )}
+        </div>
       ) : loaded.connections.length === 0 ? (
         renderEmpty ? (
-          renderEmpty({ connecting, onConnect: connect })
+          renderEmpty({ connecting, onConnect: connect, onDismiss })
         ) : (
-          <div className="flex items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="flex items-center gap-2 text-sm text-default">
               {emptyIcon} {emptyText}
             </p>
-            <Button type="button" variant="outline" size="sm" disabled={connecting} onClick={connect}>
-              {buttonIcon} {connecting ? "Connecting…" : connectLabel}
-            </Button>
+            <div className="flex shrink-0 items-center gap-2">
+              {onDismiss && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  data-dismiss-card
+                  disabled={connecting}
+                  onClick={onDismiss}
+                >
+                  Cancel
+                </Button>
+              )}
+              <Button type="button" variant="outline" size="sm" disabled={connecting} onClick={connect}>
+                {buttonIcon} {connecting ? "Connecting…" : connectLabel}
+              </Button>
+            </div>
           </div>
         )
       ) : (
