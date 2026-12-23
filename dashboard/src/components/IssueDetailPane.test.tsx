@@ -1029,7 +1029,7 @@ describe("IssueDetailPane Copy for AI", () => {
 });
 
 describe("IssueDetailPane screenshot sizing", () => {
-  it("holds the place of for crop and full screenshots", async () => {
+  it("holds the place of crop and full screenshots", async () => {
     const id = "iss_shot_sized";
     linkIds.push(id);
     const issue = makeIssue(id, {

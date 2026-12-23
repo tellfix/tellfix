@@ -552,7 +552,7 @@ describe("SharedReport page link", () => {
 });
 
 describe("SharedReport screenshot sizing", () => {
-  it("holds the place of for crop and full screenshots", async () => {
+  it("holds the place of crop and full screenshots", async () => {
     getSharedIssueMock.mockResolvedValue({
       id: "iss_shot_sized",
       projectName: "Acme Web",
