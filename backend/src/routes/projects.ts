@@ -123,6 +123,20 @@ const widgetFormFieldsSchema = z
       }
       if (id) seen.add(id);
     }
+    // A report's fields reach webhooks as an object by label: two alike on one
+    // form would leave only the last answer.
+    fields.forEach((field, i) => {
+      const twin = fields
+        .slice(0, i)
+        .some(
+          (other) =>
+            other.label.toLowerCase() === field.label.toLowerCase() &&
+            (other.appliesTo === "both" || field.appliesTo === "both" || other.appliesTo === field.appliesTo),
+        );
+      if (twin) {
+        ctx.addIssue({ code: "custom", path: [i, "label"], message: "labels must be unique on each form" });
+      }
+    });
   });
 
 const updateSchema = z

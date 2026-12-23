@@ -89,7 +89,7 @@ export function Composer({
   };
 
   const draft = useComposerDraftState({
-    hasContent: text.trim().length > 0 || audio !== null || hasAnyFormValues(formValues),
+    hasContent: text.trim().length > 0 || audio !== null || hasAnyFormValues(visibleFormFields, formValues),
     hasStandaloneContent: !!sessionReady || voiceDone,
     onDirtyChange,
     onCancel,

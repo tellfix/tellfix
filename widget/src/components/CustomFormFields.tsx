@@ -1,7 +1,7 @@
 import { useId, useState } from "react";
 import type { WidgetFormField } from "@tellfix/shared";
 import { ChevronDown } from "./icons.tsx";
-import { isFormFieldMissing, MAX_FORM_FIELD_VALUE, type FormFieldValues } from "../lib/form-fields.ts";
+import { formFieldText, isFormFieldMissing, MAX_FORM_FIELD_VALUE, type FormFieldValues } from "../lib/form-fields.ts";
 
 export interface CustomFormFieldsProps {
   fields: WidgetFormField[];
@@ -101,7 +101,7 @@ function CustomFieldRow({
     );
   }
 
-  const textValue = typeof value === "string" ? value : "";
+  const textValue = formFieldText(field, value);
   const borderClass = invalid ? "border-error" : "border-default focus:border-interactive";
 
   return (
@@ -130,7 +130,7 @@ function CustomFieldRow({
               textValue ? "text-default" : "text-muted"
             } ${borderClass}`}
           >
-            <option value="">{field.placeholder || `Select ${field.label.toLowerCase()}…`}</option>
+            <option value="">{`Select ${field.label.toLowerCase()}…`}</option>
             {(field.options ?? []).map((opt) => (
               <option key={opt} value={opt} className="bg-elevated text-default">
                 {opt}

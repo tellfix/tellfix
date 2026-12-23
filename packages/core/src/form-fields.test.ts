@@ -18,7 +18,7 @@ afterEach(() => {
 });
 
 describe("custom widget form fields in @tellfix/core", () => {
-  it("appends non-empty formFields after host setFields() without overwriting matching labels", async () => {
+  it("appends non-empty formFields after host setFields(), keeping both when labels match", async () => {
     const { transport, sent } = captureTransport();
     const tf = createTellfix({
       transport,
@@ -44,9 +44,42 @@ describe("custom widget form fields in @tellfix/core", () => {
       expect(sent[0]?.metadata.fields).toEqual([
         { label: "Plan", value: "Enterprise" },
         { label: "Priority", value: "P0-Host" },
+        { label: "priority (form)", value: "Low" },
         { label: "Category", value: "Checkout" },
         { label: "Allow support follow-up", value: "Yes" },
       ]);
+    } finally {
+      tf.destroy();
+    }
+  });
+
+  it("keeps every answer, within the limits, when the host already fills them", async () => {
+    const { transport, sent } = captureTransport();
+    const long = "L".repeat(60);
+    const tf = createTellfix({
+      transport,
+      consoleErrors: false,
+      trail: false,
+      fields: [
+        { label: long, value: "host" },
+        ...Array.from({ length: 29 }, (_, i) => ({ label: `Host ${i}`, value: "x" })),
+      ],
+    });
+    try {
+      await tf.draft().submit({
+        text: "Checkout button failed",
+        formFields: [
+          { label: long, value: "first" },
+          { label: "Category", value: "Checkout" },
+        ],
+      });
+      const fields = sent[0]?.metadata.fields ?? [];
+      expect(fields).toHaveLength(30);
+      expect(fields.slice(-2)).toEqual([
+        { label: `${"L".repeat(53)} (form)`, value: "first" },
+        { label: "Category", value: "Checkout" },
+      ]);
+      expect(new Set(fields.map((f) => f.label.toLowerCase())).size).toBe(30);
     } finally {
       tf.destroy();
     }

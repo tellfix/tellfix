@@ -12,11 +12,23 @@ export function filterFormFields(fields: WidgetFormField[] | undefined, kind: Is
   return fields.filter((field) => field.appliesTo === "both" || field.appliesTo === kind);
 }
 
+/** What `field` holds, as text; empty for a checkbox. A saved draft can hold a
+ *  dropdown option the project has since removed, which counts as no answer:
+ *  the dropdown shows none. */
+export function formFieldText(field: WidgetFormField, value: string | boolean | undefined): string {
+  if (field.type === "checkbox" || typeof value !== "string") return "";
+  if (field.type === "select" && !field.options?.includes(value)) return "";
+  return value;
+}
+
+/** Whether a custom form field has an answer. */
+function isFormFieldAnswered(field: WidgetFormField, value: string | boolean | undefined): boolean {
+  return field.type === "checkbox" ? value === true : formFieldText(field, value).trim().length > 0;
+}
+
 /** Whether a required custom form field is missing a valid answer. */
 export function isFormFieldMissing(field: WidgetFormField, value: string | boolean | undefined): boolean {
-  if (!field.required) return false;
-  if (field.type === "checkbox") return value !== true;
-  return typeof value !== "string" || value.trim().length === 0;
+  return field.required && !isFormFieldAnswered(field, value);
 }
 
 /** Returns the id of the first invalid required custom field, or null when ready. */
@@ -27,9 +39,10 @@ export function findFirstInvalidFormField(fields: WidgetFormField[], values: For
   return null;
 }
 
-/** Whether the user has entered or checked any custom form field value. */
-export function hasAnyFormValues(values: FormFieldValues): boolean {
-  return Object.values(values).some((v) => (typeof v === "boolean" ? v : v.trim().length > 0));
+/** Whether the user has answered any of `fields`. An answer left in a saved
+ *  draft for a field that is gone doesn't count: nothing on screen shows it. */
+export function hasAnyFormValues(fields: WidgetFormField[], values: FormFieldValues): boolean {
+  return fields.some((field) => isFormFieldAnswered(field, values[field.id]));
 }
 
 /** Converts non-empty custom field answers into `ReportField[]` entries. */
@@ -37,13 +50,9 @@ export function toReportFormFields(fields: WidgetFormField[], values: FormFieldV
   const out: ReportField[] = [];
   for (const field of fields) {
     const raw = values[field.id];
-    if (field.type === "checkbox") {
-      if (raw === true) out.push({ label: field.label, value: "Yes" });
-      continue;
-    }
-    if (typeof raw !== "string") continue;
-    const trimmed = raw.trim().slice(0, MAX_FORM_FIELD_VALUE);
-    if (trimmed) out.push({ label: field.label, value: trimmed });
+    if (!isFormFieldAnswered(field, raw)) continue;
+    const value = field.type === "checkbox" ? "Yes" : formFieldText(field, raw).trim().slice(0, MAX_FORM_FIELD_VALUE);
+    out.push({ label: field.label, value });
   }
   return out;
 }

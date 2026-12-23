@@ -150,6 +150,105 @@ describe("WidgetFormFieldsEditor", () => {
       appliesTo: "both",
     });
     expect(calledPatch.widgetFormFields[1]).toEqual(existing[0]);
-    expect(onChange).toHaveBeenCalledTimes(1);
+    // only what this save changed, so it can't undo another setting's save
+    expect(onChange).toHaveBeenCalledExactlyOnceWith({ id: "proj_1", widgetFormFields: calledPatch.widgetFormFields });
+  });
+
+  const PRIORITY: WidgetFormField = {
+    id: "fld_1",
+    label: "Priority",
+    type: "select",
+    options: ["Low", "High"],
+    required: true,
+    appliesTo: "bug",
+  };
+  const TIER: WidgetFormField = { id: "fld_2", label: "Tier", type: "text", required: false, appliesTo: "both" };
+
+  function mountEditor(fields: WidgetFormField[]) {
+    const project = makeProject({ widgetFormFields: fields });
+    updateProjectMock.mockImplementation(async (_id: string, patch: Partial<Project>) => ({ ...project, ...patch }));
+    const host = mount(<WidgetFormFieldsEditor project={project} admin onChange={vi.fn()} />);
+    const button = (name: string) =>
+      Array.from(host.querySelectorAll("button")).find(
+        (b) => b.getAttribute("aria-label") === name || b.textContent?.trim() === name,
+      )!;
+    const press = (name: string) =>
+      act(async () => {
+        button(name).focus();
+        button(name).click();
+      });
+    return { host, button, press };
+  }
+
+  it("saves a dropdown option that was typed but not added", async () => {
+    const { host, press } = mountEditor([PRIORITY]);
+    await press("Edit Priority");
+    setControlValue(host.querySelector<HTMLInputElement>('input[id^="field-option-input-"]')!, "Medium, High, Urgent");
+    await press("Save changes");
+    expect(updateProjectMock).toHaveBeenCalledExactlyOnceWith("proj_1", {
+      widgetFormFields: [{ ...PRIORITY, options: ["Low", "High", "Medium", "Urgent"] }],
+    });
+  });
+
+  it("keeps a typed option when the field is closed with Done", async () => {
+    const { host, press } = mountEditor([PRIORITY]);
+    await press("Edit Priority");
+    setControlValue(host.querySelector<HTMLInputElement>('input[id^="field-option-input-"]')!, "Medium");
+    await press("Done");
+    expect(host.textContent).toContain("Dropdown (Low, High, Medium)");
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Edit Priority");
+  });
+
+  it("refuses two fields with one label on the same form, and allows them on different forms", async () => {
+    const clash = mountEditor([PRIORITY, TIER]);
+    await clash.press("Edit Tier");
+    setControlValue(clash.host.querySelector<HTMLInputElement>('input[id^="field-label-"]')!, " priority");
+    await clash.press("Save changes");
+    expect(updateProjectMock).not.toHaveBeenCalled();
+    expect(clash.host.querySelector('[role="alert"]')?.textContent).toBe(
+      'Two fields are called "priority". Give each its own label.',
+    );
+
+    const apart = mountEditor([PRIORITY, { ...TIER, appliesTo: "feature" }]);
+    await apart.press("Edit Tier");
+    setControlValue(apart.host.querySelector<HTMLInputElement>('input[id^="field-label-"]')!, "Priority");
+    await apart.press("Save changes");
+    expect(updateProjectMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps focus in the list when a field is added, moved or removed", async () => {
+    const { button, press } = mountEditor([PRIORITY, TIER]);
+    const focused = () => document.activeElement?.getAttribute("aria-label");
+    await press("Move Priority down");
+    expect(focused()).toBe("Move Priority down");
+    // at the bottom now: it keeps the focus and does nothing
+    expect(button("Move Priority down").getAttribute("aria-disabled")).toBe("true");
+    await press("Remove Tier");
+    expect(focused()).toBe("Edit Priority");
+    await press("Remove Priority");
+    expect(document.activeElement).toBe(button("Add field"));
+    await press("Add field");
+    expect(document.activeElement?.id).toMatch(/^field-label-/);
+  });
+
+  it("ignores changes while a save is under way, without dropping focus", async () => {
+    const { host, button, press } = mountEditor([PRIORITY, TIER]);
+    let finish = () => {};
+    updateProjectMock.mockImplementation(
+      (_id: string, patch: Partial<Project>) =>
+        new Promise((resolve) => {
+          finish = () => resolve({ ...makeProject(), ...patch });
+        }),
+    );
+    await press("Require Tier");
+    await press("Save changes");
+    expect(document.activeElement).toBe(button("Saving…"));
+    await press("Remove Tier");
+    await press("Require Priority");
+    await press("Saving…");
+    expect(updateProjectMock).toHaveBeenCalledTimes(1);
+    await act(async () => finish());
+    expect(host.querySelectorAll("li")).toHaveLength(2);
+    expect(button("Require Priority").getAttribute("aria-checked")).toBe("true");
   });
 });

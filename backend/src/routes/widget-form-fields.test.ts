@@ -167,6 +167,22 @@ describe("widget form fields backend API", () => {
     });
     expect(dupIds.status).toBe(400);
 
+    // Rejects two labels alike on one form, but not on the two different forms
+    const labelled = (second: string) =>
+      projectsApp.request(`/api/projects/${project.id}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          widgetFormFields: [
+            { id: "f1", label: "Area", type: "text", required: false, appliesTo: "bug" },
+            { id: "f2", label: "area ", type: "text", required: false, appliesTo: second },
+          ],
+        }),
+      });
+    expect((await labelled("bug")).status).toBe(400);
+    expect((await labelled("both")).status).toBe(400);
+    expect((await labelled("feature")).status).toBe(200);
+
     // Saves valid fields and normalizes whitespace/duplicates
     const ok = await projectsApp.request(`/api/projects/${project.id}`, {
       method: "PATCH",

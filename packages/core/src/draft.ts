@@ -190,7 +190,8 @@ export interface SubmitInput {
    *  the visitor with a name. Never overwrites a host identity name. */
   name?: string;
   /** Custom form field answers captured by the widget. Appended after
-   *  host-supplied `setFields()` entries without overwriting matching labels. */
+   *  host-supplied `setFields()` entries; one whose label the host already uses
+   *  is sent as "Label (form)". */
   formFields?: ReportField[];
 }
 
@@ -741,23 +742,39 @@ const MAX_REPORT_FIELDS = 30;
 const MAX_REPORT_FIELD_LABEL = 60;
 const MAX_REPORT_FIELD_VALUE = 500;
 
+/** `label`, or "label (form)" when it is taken: webhooks send fields as an
+ *  object by label, so two alike would leave only one of the values. */
+function freeLabel(label: string, taken: Set<string>): string {
+  let free = label;
+  for (let n = 1; taken.has(free.toLowerCase()); n++) {
+    const suffix = n === 1 ? " (form)" : ` (form ${n})`;
+    free = label.slice(0, MAX_REPORT_FIELD_LABEL - suffix.length) + suffix;
+  }
+  return free;
+}
+
 /** Combines host-supplied `setFields()` entries with widget custom form field
- *  answers. Host fields always come first and are never overwritten when a
- *  custom field shares the same label. */
+ *  answers. Host fields come first and keep their labels. Past the limit the
+ *  host's last fields go, not what the reporter filled in. */
 function mergeReportFields(
   hostFields: ReportField[] | undefined,
   formFields: ReportField[] | undefined,
 ): ReportField[] | undefined {
   if (!formFields?.length) return hostFields;
-  const base = hostFields ? [...hostFields] : [];
-  const hostLabels = new Set(base.map((f) => f.label.trim().toLowerCase()));
-  for (const field of formFields) {
-    if (base.length >= MAX_REPORT_FIELDS) break;
-    const label = field.label.trim().slice(0, MAX_REPORT_FIELD_LABEL);
-    const value = field.value.trim().slice(0, MAX_REPORT_FIELD_VALUE);
-    if (!label || !value) continue;
-    if (hostLabels.has(label.toLowerCase())) continue;
-    base.push({ ...field, label, value });
+  const answers = formFields
+    .map((field) => ({
+      ...field,
+      label: field.label.trim().slice(0, MAX_REPORT_FIELD_LABEL),
+      value: field.value.trim().slice(0, MAX_REPORT_FIELD_VALUE),
+    }))
+    .filter((field) => field.label && field.value)
+    .slice(0, MAX_REPORT_FIELDS);
+  const merged = (hostFields ?? []).slice(0, MAX_REPORT_FIELDS - answers.length);
+  const taken = new Set(merged.map((field) => field.label.trim().toLowerCase()));
+  for (const answer of answers) {
+    const label = freeLabel(answer.label, taken);
+    taken.add(label.toLowerCase());
+    merged.push({ ...answer, label });
   }
-  return base.length > 0 ? base : undefined;
+  return merged.length > 0 ? merged : undefined;
 }

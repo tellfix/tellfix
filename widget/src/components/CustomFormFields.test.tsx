@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WidgetFormField } from "@tellfix/shared";
 import { Composer } from "./Composer.tsx";
 import { FeatureComposer } from "./FeatureComposer.tsx";
+import { draftStorageKey } from "../lib/draft-storage.ts";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -172,5 +173,41 @@ describe("CustomFormFields in Composer and FeatureComposer", () => {
     );
     expect(second.querySelector<HTMLSelectElement>("select")?.value).toBe("Medium");
     expect(second.querySelector<HTMLInputElement>('input[type="checkbox"]')?.checked).toBe(true);
+  });
+
+  it("treats a saved answer as empty once its dropdown option or field is gone", () => {
+    const scope = "pk_draft_gone";
+    window.sessionStorage.setItem(
+      draftStorageKey(scope),
+      JSON.stringify({
+        kind: "bug",
+        text: "",
+        page: window.location.pathname,
+        formValues: { fld_priority: "Urgent", fld_deleted: "old answer", fld_consent: true },
+      }),
+    );
+    const onSubmit = vi.fn();
+    const onDirtyChange = vi.fn();
+    const composer = (formFields: WidgetFormField[]) => (
+      <Composer
+        position="bottom-right"
+        onCancel={() => {}}
+        onSubmit={onSubmit}
+        onDirtyChange={onDirtyChange}
+        formFields={formFields}
+        draftScope={scope}
+      />
+    );
+    const host = mount(composer(FIELDS));
+    const sendBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.includes("Send"))!;
+    act(() => sendBtn.click());
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe("Priority is required");
+
+    act(() => roots.splice(0).forEach((r) => r.unmount()));
+    onDirtyChange.mockClear();
+    // the same draft with none of its answers on screen has nothing to discard
+    mount(composer([{ ...FIELDS[0]!, required: false }]));
+    expect(onDirtyChange).not.toHaveBeenCalledWith(true);
   });
 });

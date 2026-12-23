@@ -396,8 +396,8 @@ export function Settings() {
             label="Widget form fields"
             hint={
               admin
-                ? "Ask reporters for structured details in the widget. Answers appear on every report, webhook, and ticket."
-                : "Ask reporters for structured details in the widget. Answers appear on every report, webhook, and ticket. Team admins change settings."
+                ? "Ask reporters for structured details in the widget's bug and feature forms. Answers appear on the report, webhook, and ticket. Comments, the browser extension, and mobile apps don't ask for them, so a report can still arrive without a required answer."
+                : "Ask reporters for structured details in the widget's bug and feature forms. Answers appear on the report, webhook, and ticket. Comments, the browser extension, and mobile apps don't ask for them, so a report can still arrive without a required answer. Team admins change settings."
             }
           >
             <WidgetFormFieldsEditor

@@ -74,7 +74,11 @@ export function FeatureComposer({
   const hasShot = !!screenshotUrl || !!capturePending;
 
   const draft = useComposerDraftState({
-    hasContent: text.trim().length > 0 || audio !== null || importance !== undefined || hasAnyFormValues(formValues),
+    hasContent:
+      text.trim().length > 0 ||
+      audio !== null ||
+      importance !== undefined ||
+      hasAnyFormValues(visibleFormFields, formValues),
     hasStandaloneContent: hasShot,
     onDirtyChange,
     onCancel,
