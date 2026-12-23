@@ -1,17 +1,20 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MemoryRouter } from "react-router";
+import { createMemoryRouter, MemoryRouter, Route, Routes } from "react-router";
+import { RouterProvider } from "react-router/dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { CapturedMetadata, Issue } from "@tellfix/shared";
+import type { CapturedMetadata, ImportOutcome, Issue, SharedComment, SharedIssue } from "@tellfix/shared";
 
 import { rememberShare } from "../lib/ai-handoff";
 import { api } from "../lib/api";
+import { SharedReport } from "../pages/SharedReport";
 import { Tokens } from "../pages/Tokens";
 import { AzureDevopsDestination } from "./AzureDevopsDestination";
 import { BulkBar } from "./BulkBar";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { ConsentActions } from "./ConsentPage";
+import { CsvImportWizard } from "./CsvImportWizard";
 import { DomainsEditor } from "./DomainsEditor";
 import { IntercomDestination } from "./IntercomDestination";
 import { IssuePropertiesCard } from "./IssuePropertiesCard";
@@ -41,6 +44,42 @@ afterEach(() => {
 function setInputValue(input: HTMLInputElement, value: string) {
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, value);
   input.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+function setTextareaValue(textarea: HTMLTextAreaElement, value: string) {
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(textarea, value);
+  textarea.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+function makeCsvFile(name: string, content: string): File {
+  const bytes = new TextEncoder().encode(content);
+  const file = new File([bytes], name, { type: "text/csv" });
+  Object.defineProperty(file, "arrayBuffer", { value: async () => bytes.buffer });
+  return file;
+}
+
+function makeSharedIssue(overrides: Partial<SharedIssue> = {}): SharedIssue {
+  return {
+    id: "iss_shared_live",
+    projectName: "Acme Web",
+    createdAt: "2026-12-15T10:42:00Z",
+    status: "open",
+    priority: "high",
+    kind: "bug",
+    allowGuestComments: true,
+    text: "Checkout button freezes",
+    metadata: {
+      url: "https://app.acme.com/checkout",
+      title: "Checkout",
+      viewport: { width: 1440, height: 900 },
+      devicePixelRatio: 2,
+      userAgent: "Mozilla/5.0",
+      language: "en-US",
+      timezone: "UTC",
+      consoleErrors: [],
+    },
+    ...overrides,
+  };
 }
 
 describe("dashboard live regions", () => {
@@ -533,5 +572,323 @@ describe("dashboard live regions", () => {
       "Reporter details copied to clipboard",
     );
     expect(document.activeElement).toBe(copyAllBtn);
+  });
+
+  it("announces CsvImportWizard start, throttled batch progress, and completion counts without duplicating status roles or moving focus", async () => {
+    const resolvers: Array<() => void> = [];
+    vi.spyOn(api, "importIssues").mockImplementation(
+      (_id, body) =>
+        new Promise((resolve) => {
+          resolvers.push(() => {
+            const results: ImportOutcome[] = body.items.map((item, index) => {
+              if (item.originalId === "MK-2") {
+                return { index, source: "markerio", originalId: item.originalId, status: "skipped", id: "id-skip" };
+              }
+              if (item.originalId === "MK-3") {
+                return {
+                  index,
+                  source: "markerio",
+                  originalId: item.originalId,
+                  status: "failed",
+                  error: "invalid row",
+                };
+              }
+              return {
+                index,
+                source: "markerio",
+                originalId: item.originalId,
+                status: "created",
+                id: `id-${item.originalId}`,
+              };
+            });
+            resolve({
+              created: results.filter((r) => r.status === "created").length,
+              skipped: results.filter((r) => r.status === "skipped").length,
+              failed: results.filter((r) => r.status === "failed").length,
+              results,
+            });
+          });
+        }),
+    );
+
+    // 800 valid rows -> 8 sequential batches of 100, plus 1 client-side invalid row (missing ID)
+    const csv = [
+      "Issue ID,Title",
+      ...Array.from({ length: 800 }, (_, i) => `MK-${i + 1},Issue ${i + 1}`),
+      ",Missing ID row",
+    ].join("\n");
+
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    const router = createMemoryRouter([{ path: "/", element: <CsvImportWizard projectId="p1" admin /> }]);
+
+    await act(async () => {
+      root.render(
+        <LiveAnnouncerProvider>
+          <RouterProvider router={router} />
+        </LiveAnnouncerProvider>,
+      );
+    });
+
+    // Step 1: Upload
+    const fileInput = host.querySelector<HTMLInputElement>('input[type="file"]')!;
+    Object.defineProperty(fileInput, "files", { value: [makeCsvFile("marker.csv", csv)], configurable: true });
+    await act(async () => {
+      fileInput.dispatchEvent(new Event("change", { bubbles: true }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Step 2 -> Step 3 -> Step 4
+    const buttonByText = (text: string) =>
+      [...host.querySelectorAll("button")].find((b) => b.textContent?.includes(text));
+    await act(async () => buttonByText("Map columns")?.click());
+    await act(async () => buttonByText("Preview import")?.click());
+
+    await act(async () => {
+      buttonByText("Import 800 reports")?.click();
+      await Promise.resolve();
+    });
+
+    const politeRegion = host.querySelector('[data-live-announcer="polite"]')!;
+    expect(politeRegion.textContent?.trim()).toBe("Importing batch 1 of 8…");
+
+    // Step 4 progress header must not add a second role="status" inside the wizard panel
+    const wizardStatusRegions = [...host.querySelectorAll('[role="status"]')].filter((el) => el !== politeRegion);
+    expect(wizardStatusRegions).toEqual([]);
+
+    // Keep track of focus on the Step 4 panel while batches run and complete
+    const activeBeforeCompletion = document.activeElement;
+    expect(activeBeforeCompletion?.getAttribute("aria-label")).toBe("Step 4 of 4: Import");
+
+    const observed: string[] = [politeRegion.textContent?.trim() ?? ""];
+    for (let i = 0; i < 8; i++) {
+      await act(async () => {
+        resolvers[i]?.();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      const current = politeRegion.textContent?.trim() ?? "";
+      if (current !== observed[observed.length - 1]) {
+        observed.push(current);
+      }
+    }
+
+    // 8 rapid batches should be throttled to start + 25%/50%/75% milestones + final completion (5 total, not 9)
+    expect(observed).toEqual([
+      "Importing batch 1 of 8…",
+      "Imported 2 of 8 batches (25%).",
+      "Imported 4 of 8 batches (50%).",
+      "Imported 6 of 8 batches (75%).",
+      "Import complete: 798 created, 1 skipped, 2 failed.",
+    ]);
+    // Focus stays put on completion
+    expect(document.activeElement).toBe(activeBeforeCompletion);
+  });
+
+  it("announces CsvImportWizard retry start and completion while keeping batch failure on StatusBanner role=alert", async () => {
+    vi.spyOn(api, "importIssues")
+      .mockResolvedValueOnce({
+        created: 100,
+        skipped: 0,
+        failed: 0,
+        results: Array.from({ length: 100 }, (_, i) => ({
+          index: i,
+          source: "markerio",
+          originalId: `MK-${i + 1}`,
+          status: "created" as const,
+          id: `id-${i + 1}`,
+        })),
+      })
+      .mockRejectedValueOnce(new Error("Connection reset"))
+      .mockResolvedValueOnce({
+        created: 25,
+        skipped: 0,
+        failed: 0,
+        results: Array.from({ length: 25 }, (_, i) => ({
+          index: i,
+          source: "markerio",
+          originalId: `MK-${101 + i}`,
+          status: "created" as const,
+          id: `id-${101 + i}`,
+        })),
+      });
+
+    const csv = ["Issue ID,Title", ...Array.from({ length: 125 }, (_, i) => `MK-${i + 1},Issue ${i + 1}`)].join("\n");
+
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    const router = createMemoryRouter([{ path: "/", element: <CsvImportWizard projectId="p1" admin /> }]);
+
+    await act(async () => {
+      root.render(
+        <LiveAnnouncerProvider>
+          <RouterProvider router={router} />
+        </LiveAnnouncerProvider>,
+      );
+    });
+
+    const fileInput = host.querySelector<HTMLInputElement>('input[type="file"]')!;
+    Object.defineProperty(fileInput, "files", { value: [makeCsvFile("retry.csv", csv)], configurable: true });
+    await act(async () => {
+      fileInput.dispatchEvent(new Event("change", { bubbles: true }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const buttonByText = (text: string) =>
+      [...host.querySelectorAll("button")].find((b) => b.textContent?.includes(text));
+    await act(async () => buttonByText("Map columns")?.click());
+    await act(async () => buttonByText("Preview import")?.click());
+
+    await act(async () => {
+      buttonByText("Import 125 reports")?.click();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const politeRegion = host.querySelector('[data-live-announcer="polite"]')!;
+    const assertiveRegion = host.querySelector('[data-live-announcer="assertive"]')!;
+    const banner = host.querySelector('p[role="alert"]');
+    expect(banner?.getAttribute("aria-live")).toBe("assertive");
+    expect(banner?.getAttribute("aria-atomic")).toBe("true");
+    expect(banner?.textContent).toContain("Batch 2 of 2 failed: Connection reset");
+    // Error is reported only by StatusBanner, not duplicated into the global assertive announcer
+    expect(assertiveRegion.textContent?.trim()).toBe("");
+
+    await act(async () => {
+      buttonByText("Retry remaining")?.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(politeRegion.textContent?.trim()).toBe("Import complete: 125 created, 0 skipped, 0 failed.");
+  });
+
+  it("renders SharedReport guest comments Loading role=status, StatusBanner errors, and polite post announcement without moving focus", async () => {
+    vi.spyOn(api, "getSharedIssue").mockResolvedValue(makeSharedIssue());
+
+    let resolveComments!: (rows: SharedComment[]) => void;
+    let rejectComments!: (err: Error) => void;
+    const getCommentsSpy = vi
+      .spyOn(api, "getSharedComments")
+      .mockImplementationOnce(
+        () =>
+          new Promise<SharedComment[]>((resolve) => {
+            resolveComments = resolve;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<SharedComment[]>((_resolve, reject) => {
+            rejectComments = reject;
+          }),
+      );
+
+    const createCommentSpy = vi
+      .spyOn(api, "createSharedComment")
+      .mockRejectedValueOnce(new Error("Comment rate limited"))
+      .mockResolvedValueOnce({
+        id: "c_guest_1",
+        body: "Reproduced on Firefox 130",
+        authorName: "Pat",
+        authorKind: "guest",
+        createdAt: "2026-12-15T11:05:00Z",
+        updatedAt: "2026-12-15T11:05:00Z",
+      });
+
+    // 1. Loading state -> Loading component with role="status"
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+
+    await act(async () => {
+      root.render(
+        <LiveAnnouncerProvider>
+          <MemoryRouter initialEntries={["/share/tfs_live_1"]}>
+            <Routes>
+              <Route path="/share/:token" element={<SharedReport />} />
+            </Routes>
+          </MemoryRouter>
+        </LiveAnnouncerProvider>,
+      );
+      await Promise.resolve();
+    });
+
+    const section = host.querySelector('section[aria-label="Comments"]')!;
+    const loading = section.querySelector('[data-slot="loading"][role="status"]');
+    expect(loading).not.toBeNull();
+    expect(loading?.textContent).toBe("Loading comments…");
+
+    // Resolve comments load
+    await act(async () => {
+      resolveComments([]);
+      await Promise.resolve();
+    });
+    expect(section.querySelector('[data-slot="loading"]')).toBeNull();
+
+    const nameInput = section.querySelector<HTMLInputElement>("#guest-comment-name")!;
+    const bodyInput = section.querySelector<HTMLTextAreaElement>("#guest-comment-body")!;
+    const form = section.querySelector("form")!;
+
+    act(() => {
+      setInputValue(nameInput, "Pat");
+      bodyInput.focus();
+      setTextareaValue(bodyInput, "Reproduced on Firefox 130");
+    });
+
+    // 2. Submit failure -> StatusBanner role="alert" with aria-live="assertive" and aria-atomic="true"
+    await act(async () => {
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      await Promise.resolve();
+    });
+
+    const submitAlert = section.querySelector('[role="alert"]');
+    expect(submitAlert?.getAttribute("aria-live")).toBe("assertive");
+    expect(submitAlert?.getAttribute("aria-atomic")).toBe("true");
+    expect(submitAlert?.textContent).toBe("Comment rate limited");
+    expect(document.activeElement).toBe(bodyInput);
+
+    // 3. Submit success -> polite live announcement without moving focus
+    await act(async () => {
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      await Promise.resolve();
+    });
+
+    expect(createCommentSpy).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('[data-live-announcer="polite"]')?.textContent?.trim()).toBe("Comment posted.");
+    expect(document.activeElement).toBe(bodyInput);
+
+    // 4. Load error -> StatusBanner role="alert" with aria-live="assertive" and aria-atomic="true"
+    const errHost = document.body.appendChild(document.createElement("div"));
+    const errRoot = createRoot(errHost);
+    roots.push(errRoot);
+
+    await act(async () => {
+      errRoot.render(
+        <LiveAnnouncerProvider>
+          <MemoryRouter initialEntries={["/share/tfs_live_2"]}>
+            <Routes>
+              <Route path="/share/:token" element={<SharedReport />} />
+            </Routes>
+          </MemoryRouter>
+        </LiveAnnouncerProvider>,
+      );
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      rejectComments(new Error("Could not fetch comments"));
+      await Promise.resolve();
+    });
+
+    expect(getCommentsSpy).toHaveBeenCalledTimes(2);
+    const loadAlert = errHost.querySelector('section[aria-label="Comments"] [role="alert"]');
+    expect(loadAlert?.getAttribute("aria-live")).toBe("assertive");
+    expect(loadAlert?.getAttribute("aria-atomic")).toBe("true");
+    expect(loadAlert?.textContent).toBe("Could not fetch comments");
   });
 });

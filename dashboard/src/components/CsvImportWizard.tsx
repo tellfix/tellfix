@@ -23,6 +23,7 @@ import { cn } from "../lib/utils";
 import { Button } from "./ui/button";
 import { FormField } from "./ui/form-field";
 import { Input } from "./ui/input";
+import { useLiveAnnouncer } from "./ui/live-announcer-context";
 import { Select, type SelectOption } from "./ui/select";
 import { StatusBanner } from "./ui/status-banner";
 
@@ -73,6 +74,8 @@ const STEPS: ReadonlyArray<{ step: WizardStep; label: string }> = [
 ];
 
 const SAMPLE_PREVIEW_LIMIT = 10;
+const PROGRESS_ANNOUNCE_INTERVAL_MS = 3_000;
+const PROGRESS_MILESTONE_STEP = 25;
 
 /** The reports a run has just added, and how many of them are feature requests. */
 export interface CsvImported {
@@ -143,6 +146,7 @@ export function CsvImportWizard({
   onRunningChange,
   onViewReports,
 }: CsvImportWizardProps) {
+  const { announce } = useLiveAnnouncer();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const [step, setStep] = useState<WizardStep>(1);
@@ -364,6 +368,12 @@ export function CsvImportWizard({
     for (let i = 0; i < startAt; i++) {
       offset += batches[i]?.length ?? 0;
     }
+    const totalBatchItems = batches.reduce((sum, batch) => sum + batch.length, 0);
+    let lastAnnouncedAt = Date.now();
+    let lastAnnouncedMilestone =
+      totalBatchItems > 0 ? Math.floor((processed / totalBatchItems) * (100 / PROGRESS_MILESTONE_STEP)) : 0;
+
+    announce(`Importing batch ${startAt + 1} of ${batches.length}…`, "polite");
 
     for (let batchIndex = startAt; batchIndex < batches.length; batchIndex++) {
       const batch = batches[batchIndex];
@@ -391,6 +401,17 @@ export function CsvImportWizard({
           stop();
           return;
         }
+        const completed = batchIndex + 1;
+        if (completed < batches.length) {
+          const now = Date.now();
+          const pct = totalBatchItems > 0 ? Math.round((processed / totalBatchItems) * 100) : 0;
+          const milestone = Math.floor(pct / PROGRESS_MILESTONE_STEP);
+          if (milestone > lastAnnouncedMilestone || now - lastAnnouncedAt >= PROGRESS_ANNOUNCE_INTERVAL_MS) {
+            lastAnnouncedAt = now;
+            lastAnnouncedMilestone = milestone;
+            announce(`Imported ${completed} of ${batches.length} batches (${pct}%).`, "polite");
+          }
+        }
       } catch (err) {
         stop();
         if (isAuthRedirect(err)) return;
@@ -402,7 +423,11 @@ export function CsvImportWizard({
       }
     }
 
+    const created = allOutcomes.filter((o) => o.status === "created").length;
+    const skipped = allOutcomes.filter((o) => o.status === "skipped").length;
+    const failed = allOutcomes.filter((o) => o.status === "failed").length + (parsed?.problems.length ?? 0);
     setDone(true);
+    announce(`Import complete: ${created} created, ${skipped} skipped, ${failed} failed.`, "polite");
     stop();
   }
 
