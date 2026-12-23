@@ -497,6 +497,37 @@ describe("inline LoadError and Try again across dashboard views", () => {
     expect([...host.querySelectorAll("button")].some((b) => b.textContent?.trim() === "Try again")).toBe(false);
   });
 
+  it("Invite says the invite is over when joining finds it revoked", async () => {
+    vi.spyOn(api, "getInvite").mockResolvedValue({
+      id: "inv_1",
+      teamId: "t1",
+      teamName: "Core",
+      email: "alex@acme.io",
+      role: "member",
+      invitedBy: "Sam",
+      expiresAt: "2099-07-01T00:00:00.000Z",
+    });
+    vi.spyOn(api, "acceptInvite").mockRejectedValue(
+      new ApiError("This invite was used, revoked or replaced", 404, {
+        error: "This invite was used, revoked or replaced",
+      }),
+    );
+    const host = mount(
+      <MemoryRouter initialEntries={["/invite/inv_1"]}>
+        <Routes>
+          <Route path="/invite/:inviteId" element={<Invite />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await flush();
+    const join = () => [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Join Core");
+    await act(async () => join()?.click());
+    await flush();
+    expect(join()).toBeUndefined();
+    expect(host.textContent).toContain("This invite can't be used");
+    expect(host.textContent).toContain("go to your projects");
+  });
+
   it("Invite renders wrong_account prompt on HTTP 403 wrong_account", async () => {
     vi.spyOn(api, "getInvite").mockRejectedValueOnce(
       new ApiError("This invite is for another address", 403, {
