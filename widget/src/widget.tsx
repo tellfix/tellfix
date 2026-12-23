@@ -1,12 +1,13 @@
 import { lazy, Suspense, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { canSessionRecord, captureShortcut, optInChoice, shortcutModePreference, takeOptInLink } from "@tellfix/core";
-import type { EmailCaptureMode, TriggerMode, WidgetTheme } from "@tellfix/shared";
+import type { EmailCaptureMode, TriggerMode, WidgetAccess, WidgetLauncherStyle, WidgetTheme } from "@tellfix/shared";
 import type { FixedReports, Tellfix } from "@tellfix/core";
 import { useTellfix } from "@tellfix/react";
 import { Launcher } from "./components/Launcher.tsx";
 import { LiveAnnouncerProvider } from "./components/LiveAnnouncer.tsx";
 import { ErrorStatusPopover, LoadingStatusPopover, WidgetErrorBoundary } from "./components/StatusPopover.tsx";
+import { applyBrandTokens } from "./lib/branding.ts";
 import { LoaderHandoffContext } from "./lib/host-context.ts";
 import { loadCorner, saveCorner } from "./lib/launcher-corner.ts";
 import { launcherCss } from "./lib/launcher-css.ts";
@@ -160,7 +161,10 @@ export function TellfixWidget({
     [position],
   );
 
-  const access = useAccess(tellfix);
+  const access = useAccess(tellfix, handoff?.access);
+  useEffect(() => {
+    if (host) applyBrandTokens(host.container, access.widgetColor);
+  }, [host, access.widgetColor]);
   // "Fixed since you reported it", asked once per instance, and only on a
   // page view that gets the widget, for a user who hasn't opted out. The UI
   // dismisses it once it is on screen, so the next page doesn't repeat it.
@@ -267,7 +271,14 @@ export function TellfixWidget({
     launcher && !ownLauncher ? (
       <>
         <style>{launcherCss}</style>
-        <Launcher position={corner} onClick={open} onMove={movable ? moveLauncher : undefined} onIntent={ui.preload} />
+        <Launcher
+          position={corner}
+          onClick={open}
+          onMove={movable ? moveLauncher : undefined}
+          launcherStyle={access.widgetLauncherStyle}
+          launcherLabel={access.widgetLauncherLabel}
+          onIntent={ui.preload}
+        />
       </>
     ) : null;
 
@@ -279,6 +290,8 @@ export function TellfixWidget({
           position={corner}
           onClick={open}
           onMove={movable ? moveLauncher : undefined}
+          launcherStyle={access.widgetLauncherStyle}
+          launcherLabel={access.widgetLauncherLabel}
           onIntent={ui.preload}
           busy={isOpen}
         />
@@ -291,7 +304,13 @@ export function TellfixWidget({
     <>
       <style>{launcherCss}</style>
       {launcher && !ownLauncher && (
-        <Launcher position={corner} onClick={retryLoad} onMove={movable ? moveLauncher : undefined} />
+        <Launcher
+          position={corner}
+          onClick={retryLoad}
+          onMove={movable ? moveLauncher : undefined}
+          launcherStyle={access.widgetLauncherStyle}
+          launcherLabel={access.widgetLauncherLabel}
+        />
       )}
       {isOpen && (
         <ErrorStatusPopover
@@ -330,6 +349,9 @@ export function TellfixWidget({
                 emailCapture={emailCapture ?? access.emailCapture ?? "off"}
                 nameCapture={nameCapture ?? access.nameCapture ?? false}
                 widgetBrand={access.pending ? "" : access.widgetBrand}
+                widgetLauncherStyle={access.widgetLauncherStyle}
+                widgetLauncherLabel={access.widgetLauncherLabel}
+                widgetLogoUrl={access.widgetLogoUrl}
                 accessPending={access.pending}
                 reviewerEmail={access.reviewerEmail}
                 reviewerName={access.reviewerName}
@@ -347,13 +369,20 @@ export function TellfixWidget({
 }
 
 /** Whether this page view gets the widget, and what the project's access
- *  check says about email capture and any verified review link. */
-function useAccess(tellfix: Tellfix | null): {
+ *  check says about email capture, visual branding, and any verified review link. */
+function useAccess(
+  tellfix: Tellfix | null,
+  initial?: WidgetAccess,
+): {
   show: boolean;
   pending?: boolean;
   emailCapture?: EmailCaptureMode;
   nameCapture?: boolean;
   widgetBrand?: string;
+  widgetColor?: string;
+  widgetLauncherStyle?: WidgetLauncherStyle;
+  widgetLauncherLabel?: string;
+  widgetLogoUrl?: string;
   reviewerEmail?: string;
   reviewerName?: string;
 } {
@@ -363,25 +392,63 @@ function useAccess(tellfix: Tellfix | null): {
     emailCapture?: EmailCaptureMode;
     nameCapture?: boolean;
     widgetBrand?: string;
+    widgetColor?: string;
+    widgetLauncherStyle?: WidgetLauncherStyle;
+    widgetLauncherLabel?: string;
+    widgetLogoUrl?: string;
     reviewerEmail?: string;
     reviewerName?: string;
-  } | null>(null);
+  } | null>(() =>
+    tellfix && initial
+      ? {
+          for: tellfix,
+          show: initial.show,
+          emailCapture: initial.emailCapture,
+          nameCapture: initial.nameCapture,
+          widgetBrand: initial.widgetBrand,
+          widgetColor: initial.widgetColor,
+          widgetLauncherStyle: initial.widgetLauncherStyle,
+          widgetLauncherLabel: initial.widgetLauncherLabel,
+          widgetLogoUrl: initial.widgetLogoUrl,
+          reviewerEmail: initial.reviewer?.email,
+          reviewerName: initial.reviewer?.name,
+        }
+      : null,
+  );
   useEffect(() => {
     if (!tellfix) return;
     let current = true;
-    void tellfix.access().then(({ show, emailCapture, nameCapture, widgetBrand, reviewer }) => {
-      if (current) {
-        setAnswer({
-          for: tellfix,
+    void tellfix
+      .access()
+      .then(
+        ({
           show,
           emailCapture,
           nameCapture,
           widgetBrand,
-          reviewerEmail: reviewer?.email,
-          reviewerName: reviewer?.name,
-        });
-      }
-    });
+          widgetColor,
+          widgetLauncherStyle,
+          widgetLauncherLabel,
+          widgetLogoUrl,
+          reviewer,
+        }) => {
+          if (current) {
+            setAnswer({
+              for: tellfix,
+              show,
+              emailCapture,
+              nameCapture,
+              widgetBrand,
+              widgetColor,
+              widgetLauncherStyle,
+              widgetLauncherLabel,
+              widgetLogoUrl,
+              reviewerEmail: reviewer?.email,
+              reviewerName: reviewer?.name,
+            });
+          }
+        },
+      );
     return () => {
       current = false;
     };
@@ -393,6 +460,10 @@ function useAccess(tellfix: Tellfix | null): {
       emailCapture: answer.emailCapture,
       nameCapture: answer.nameCapture,
       widgetBrand: answer.widgetBrand,
+      widgetColor: answer.widgetColor,
+      widgetLauncherStyle: answer.widgetLauncherStyle,
+      widgetLauncherLabel: answer.widgetLauncherLabel,
+      widgetLogoUrl: answer.widgetLogoUrl,
       reviewerEmail: answer.reviewerEmail,
       reviewerName: answer.reviewerName,
     };

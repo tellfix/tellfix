@@ -274,6 +274,22 @@ async function askAccess(
         ? answer.emailCapture
         : undefined;
     const nameCapture = typeof answer.nameCapture === "boolean" ? answer.nameCapture : undefined;
+    const widgetColor =
+      typeof answer.widgetColor === "string" && /^#[0-9A-Fa-f]{6}$/.test(answer.widgetColor)
+        ? answer.widgetColor
+        : undefined;
+    const widgetLauncherStyle =
+      answer.widgetLauncherStyle === "circle" ||
+      answer.widgetLauncherStyle === "pill" ||
+      answer.widgetLauncherStyle === "tab"
+        ? answer.widgetLauncherStyle
+        : undefined;
+    const widgetLauncherLabel =
+      typeof answer.widgetLauncherLabel === "string" && answer.widgetLauncherLabel.trim().length > 0
+        ? answer.widgetLauncherLabel.trim().slice(0, 24)
+        : undefined;
+    const widgetLogoUrl =
+      typeof answer.widgetLogoUrl === "string" && answer.widgetLogoUrl.length > 0 ? answer.widgetLogoUrl : undefined;
     return {
       show: answer.show,
       review: answer.review === "valid" || answer.review === "invalid" ? answer.review : "none",
@@ -281,6 +297,10 @@ async function askAccess(
       ...(emailCapture && { emailCapture }),
       ...(nameCapture && { nameCapture }),
       ...(typeof answer.widgetBrand === "string" && { widgetBrand: answer.widgetBrand }),
+      ...(widgetColor && { widgetColor }),
+      ...(widgetLauncherStyle && { widgetLauncherStyle }),
+      ...(widgetLauncherLabel && { widgetLauncherLabel }),
+      ...(widgetLogoUrl && { widgetLogoUrl }),
     };
   } catch {
     return null;

@@ -342,7 +342,7 @@ export function toPublicFeature(
 
 /** `team` is the project's Team as the caller sees it. Whether it has an AI
  *  key, never the key. */
-export function toProject(row: ProjectRow, team: ProjectTeam): Project {
+export function toProject(row: ProjectRow, team: ProjectTeam, logoUrl?: string | null): Project {
   return {
     id: row.id,
     name: row.name,
@@ -352,6 +352,10 @@ export function toProject(row: ProjectRow, team: ProjectTeam): Project {
     ...(row.sentryOrg && { sentryOrg: row.sentryOrg }),
     emailCapture: row.emailCapture,
     nameCapture: row.nameCapture,
+    widgetColor: row.widgetColor ?? null,
+    widgetLauncherStyle: row.widgetLauncherStyle ?? "circle",
+    widgetLauncherLabel: row.widgetLauncherLabel ?? null,
+    widgetLogoUrl: logoUrl ?? null,
     sendReceiptEmail: row.sendReceiptEmail,
     sendResolutionEmail: row.sendResolutionEmail,
     replyToEmail: row.replyToEmail,

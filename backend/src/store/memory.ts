@@ -106,6 +106,10 @@ export function createMemoryStore(): Store {
           aiKey: null,
           emailCapture: input.emailCapture ?? "off",
           nameCapture: input.nameCapture ?? false,
+          widgetColor: null,
+          widgetLauncherStyle: "circle",
+          widgetLauncherLabel: null,
+          widgetLogoKey: null,
           sendReceiptEmail: input.sendReceiptEmail ?? false,
           sendResolutionEmail: input.sendResolutionEmail ?? false,
           replyToEmail: input.replyToEmail ?? null,
@@ -156,6 +160,10 @@ export function createMemoryStore(): Store {
         if (patch.aiKey !== undefined) row.aiKey = patch.aiKey;
         if (patch.emailCapture !== undefined) row.emailCapture = patch.emailCapture;
         if (patch.widgetBrand !== undefined) row.widgetBrand = patch.widgetBrand;
+        if (patch.widgetColor !== undefined) row.widgetColor = patch.widgetColor;
+        if (patch.widgetLauncherStyle !== undefined) row.widgetLauncherStyle = patch.widgetLauncherStyle;
+        if (patch.widgetLauncherLabel !== undefined) row.widgetLauncherLabel = patch.widgetLauncherLabel;
+        if (patch.widgetLogoKey !== undefined) row.widgetLogoKey = patch.widgetLogoKey;
         if (patch.nameCapture !== undefined) row.nameCapture = patch.nameCapture;
         if (patch.sendReceiptEmail !== undefined) row.sendReceiptEmail = patch.sendReceiptEmail;
         if (patch.sendResolutionEmail !== undefined) row.sendResolutionEmail = patch.sendResolutionEmail;

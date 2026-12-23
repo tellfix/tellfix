@@ -91,17 +91,20 @@ afterEach(() => {
 });
 
 describe("WidgetBrandingEditor", () => {
-  it("keeps required attribution read-only and restricts changes to admins", () => {
+  it("keeps required attribution read-only while allowing visual branding, and restricts edits to admins", () => {
     const starter = mount(
       <WidgetBrandingEditor project={makeProject({ widgetBranding: "powered-by" })} admin onChange={vi.fn()} />,
     );
     expect(starter.textContent).toContain("Powered by Tellfix");
-    expect(starter.querySelector("input")).toBeNull();
+    expect(starter.querySelector('input[type="checkbox"]')).toBeNull();
+    expect(starter.querySelector('input[type="color"]')).not.toBeNull();
+
     const member = mount(
       <WidgetBrandingEditor project={makeProject({ widgetBranding: "removable" })} admin={false} onChange={vi.fn()} />,
     );
-    expect(member.querySelector("input")?.disabled).toBe(true);
-    expect(member.querySelector("button")).toBeNull();
+    expect(member.querySelector("form")).toBeNull();
+    expect(member.querySelector("input")).toBeNull();
+    expect(member.textContent).toContain("Team admins can change widget branding.");
   });
 
   it.each(["removable", "white-label"] as const)("saves a %s footer", async (widgetBranding) => {
@@ -109,11 +112,15 @@ describe("WidgetBrandingEditor", () => {
     const onChange = vi.fn();
     updateProjectMock.mockImplementation(async (_id: string, patch: Partial<Project>) => ({ ...project, ...patch }));
     const host = mount(<WidgetBrandingEditor project={project} admin onChange={onChange} />);
-    act(() => host.querySelector("input")!.click());
-    const custom = host.querySelector<HTMLInputElement>("input:not([type=checkbox])");
-    if (widgetBranding === "white-label") setInputValue(custom!, " Acme ");
-    else expect(custom).toBeNull();
-    await act(async () => host.querySelector("button")!.click());
+    const checkbox = host.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    act(() => checkbox.click());
+    const brandInput = [
+      ...host.querySelectorAll<HTMLInputElement>('input:not([type="checkbox"]):not([type="color"]):not([type="file"])'),
+    ].find((el) => el.maxLength === 60);
+    if (widgetBranding === "white-label") setInputValue(brandInput!, " Acme ");
+    else expect(brandInput).toBeUndefined();
+    const submit = host.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    await act(async () => submit.click());
     const widgetBrand = widgetBranding === "white-label" ? "Acme" : "";
     expect(updateProjectMock).toHaveBeenCalledWith(project.id, { widgetBrand });
     expect(onChange).toHaveBeenCalledWith({ id: project.id, widgetBrand });

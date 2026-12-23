@@ -11,8 +11,25 @@ export const publicFiles = new Hono<AppEnv>().get("/:token", async (c) => {
   const key = fileKeyFromToken(c.req.param("token"), options.secret);
   if (!key) return c.json({ error: "Not found" }, 404);
 
+  const [projectId, segment] = key.split("/");
+  if (segment === "brand") {
+    const project = projectId && (await store.projects.get(projectId));
+    if (!project || project.widgetLogoKey !== key) return c.json({ error: "Not found" }, 404);
+    const isSvg = key.toLowerCase().endsWith(".svg");
+    const headers: Record<string, string> = {
+      "Cache-Control": "public, max-age=31536000, immutable",
+      ...(isSvg && {
+        "Content-Type": "image/svg+xml",
+        "Content-Security-Policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'",
+      }),
+    };
+    if (isSvg || storage.readStream || storage.read) {
+      return protectedFile(storage, key, c.req.header("range"), headers);
+    }
+    return c.redirect(await storage.presignGet(key), 302);
+  }
+
   if (billing && !billing.disabled) {
-    const [projectId] = key.split("/");
     const project = projectId && (await store.projects.get(projectId));
     const benefits = project && (await teamBenefits(c, project.teamId));
     if (!project) return c.json({ error: "Not found" }, 404);
