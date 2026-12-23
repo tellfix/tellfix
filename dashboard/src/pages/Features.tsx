@@ -87,7 +87,9 @@ function PublishToggle({ feature, busy, onToggle }: { feature: Feature; busy: bo
       variant="ghost"
       disabled={busy}
       aria-pressed={feature.isPublic}
-      aria-label={feature.isPublic ? `Hide ${feature.title} from portal` : `Publish ${feature.title} on portal`}
+      aria-label={
+        feature.isPublic ? `Public: hide ${feature.title} from portal` : `Private: publish ${feature.title} on portal`
+      }
       onClick={onToggle}
     >
       {feature.isPublic ? <Globe /> : <Lock />}

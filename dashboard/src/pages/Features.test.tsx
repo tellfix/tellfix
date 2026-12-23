@@ -432,12 +432,17 @@ describe("Features and the public portal", () => {
     const update = vi.spyOn(api, "updateFeature").mockResolvedValue({ ...FEATURE, isPublic: true });
     const host = await board({ ...PROJECT, portalEnabled: true, portalSlug: "web-app" });
     expect(host.querySelector('a[href="/p/web-app/features"]')).not.toBeNull();
-    const toggle = host.querySelector<HTMLButtonElement>('button[aria-label="Publish Dark mode on portal"]');
-    expect(toggle?.textContent).toBe("Private");
+    const toggle = host.querySelector<HTMLButtonElement>('button[aria-label="Private: publish Dark mode on portal"]');
+    expect(toggle?.textContent?.trim()).toBe("Private");
+    expect(toggle?.getAttribute("aria-label")?.startsWith(toggle.textContent?.trim() ?? "")).toBe(true);
     await act(async () => toggle?.click());
     expect(update).toHaveBeenCalledWith("f1", { isPublic: true });
     // the row says so from the answer, without reading the board again
-    expect(host.querySelector('button[aria-label="Hide Dark mode from portal"]')?.textContent).toBe("Public");
+    const publicToggle = host.querySelector<HTMLButtonElement>(
+      'button[aria-label="Public: hide Dark mode from portal"]',
+    );
+    expect(publicToggle?.textContent?.trim()).toBe("Public");
+    expect(publicToggle?.getAttribute("aria-label")?.startsWith(publicToggle.textContent?.trim() ?? "")).toBe(true);
     expect(api.listFeatures).toHaveBeenCalledTimes(1);
     expect(api.listIssuesPage).toHaveBeenCalledTimes(1);
   });
