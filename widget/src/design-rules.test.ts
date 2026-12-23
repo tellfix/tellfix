@@ -286,3 +286,37 @@ describe("semantic token contrast (WCAG 2.2 AA)", () => {
     expect(ratio).toBeGreaterThanOrEqual(4.5);
   });
 });
+
+// The launcher and its status panel (lib/launcher-css.ts) paint before the full
+// stylesheet loads, from a hand-copied set of token values. Keep each copy equal
+// to what styles/tokens.css resolves to, so the two cannot drift apart.
+describe("launcher token copies", () => {
+  const launcher = FILES.find((f) => f.name === "lib/launcher-css.ts")!.lines.join("\n");
+  const launcherVars = (selector: string): Record<string, string> => {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const body = new RegExp(`(?:^|\\n|\`)${escaped}\\{([^}]*)\\}`).exec(launcher)?.[1] ?? "";
+    const vars: Record<string, string> = {};
+    for (const [, prop, val] of body.matchAll(/(--[\w-]+):([^;]+)(?:;|$)/g)) {
+      if (prop && val && prop.startsWith("--") && !prop.startsWith("--shadow") && prop !== "--font-sans") {
+        vars[prop] = val.trim();
+      }
+    }
+    return vars;
+  };
+  const scopes: Array<[Theme, Record<string, string>]> = [
+    ["light", launcherVars(":host,.dark")],
+    ["dark", { ...launcherVars(":host,.dark"), ...launcherVars(".dark") }],
+  ];
+
+  it("reads the colour tokens in both themes", () => {
+    for (const [, vars] of scopes) expect(Object.keys(vars)).toContain("--text-muted");
+  });
+
+  it.each(scopes)("%s: each copied colour equals styles/tokens.css", (theme, vars) => {
+    const tokens = parseTokenVars(TOKENS_CSS, theme);
+    const primitives = RADIX_PRIMITIVES[theme];
+    for (const [name, value] of Object.entries(vars)) {
+      expect(parseColor(value), `${theme} ${name}`).toEqual(parseColor(resolveVar(name, tokens, primitives)));
+    }
+  });
+});
