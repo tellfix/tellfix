@@ -7,7 +7,7 @@ import {
   UnreadableCredentialsError,
   type SealedCredentials,
 } from "../store/credentials.ts";
-import type { ConnectionRecord } from "../store/types.ts";
+import type { ConnectionRecord, IntegrationStore } from "../store/types.ts";
 
 // A connection's stored token, for every tool that has one (Azure DevOps'
 // personal access tokens, Slack's bot tokens, Linear's and GitLab's tokens): sealed with the deployment's
@@ -72,6 +72,22 @@ export function reportUnreadableToken(conn: Pick<ConnectionRecord, "id" | "provi
       "Check INTEGRATIONS_ENCRYPTION_KEY: it must be the key the token was sealed with.",
     err instanceof Error ? err.message : err,
   );
+}
+
+/**
+ * Marks a connection whose credentials a provider rejected (e.g. a 401),
+ * unless it has been given new credentials since `credentials`. Never throws.
+ */
+export async function markConnectionRejected(
+  store: Pick<IntegrationStore, "setConnectionStatus"> | undefined,
+  conn: Pick<ConnectionRecord, "id" | "credentials">,
+  credentials: SealedCredentials | null = conn.credentials,
+): Promise<void> {
+  try {
+    await store?.setConnectionStatus(conn.id, "needs_reauth", { credentials });
+  } catch (err) {
+    console.error(`[integrations] could not mark connection ${conn.id} as needing a new token:`, err);
+  }
 }
 
 /** Result of validating and completing a destination's configuration against its provider. */

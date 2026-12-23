@@ -284,7 +284,9 @@ function ChatSettings({
       <div className="flex flex-wrap items-center gap-2">
         <Mark className="size-4 shrink-0" />
         <span className="text-sm text-default">{copy.name}</span>
-        <span className="min-w-0 truncate text-sm text-emphasis">{connection.label}</span>
+        <span className="min-w-0 truncate text-sm text-emphasis" title={connection.label}>
+          {connection.label}
+        </span>
         {gone ? (
           <span className="text-xs text-error">URL gone</span>
         ) : (

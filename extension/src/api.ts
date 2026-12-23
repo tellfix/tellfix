@@ -40,8 +40,8 @@ export interface Api {
   revoke(token: string): Promise<void>;
 }
 
-/** How long the popup waits for the account or the projects: it shows nothing
- *  until they answer. */
+/** How long the popup waits for the account or the projects: it says
+ *  "Loading..." until they answer. */
 const LOAD_TIMEOUT_MS = 10_000;
 
 const DEVICE_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:device_code";
