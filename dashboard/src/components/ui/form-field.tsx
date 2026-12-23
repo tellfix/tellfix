@@ -16,12 +16,15 @@ export interface FormFieldIds {
   errorId: string;
 }
 
+export type FormFieldLayout = "stacked" | "inline";
+
 export interface FormFieldProps {
   label: ReactNode;
   hideLabel?: boolean;
   hint?: ReactNode;
   error?: string | null;
   id?: string;
+  layout?: FormFieldLayout;
   className?: string;
   labelClassName?: string;
   hintClassName?: string;
@@ -43,6 +46,7 @@ export function FormField({
   hint,
   error,
   id,
+  layout = "stacked",
   className,
   labelClassName,
   hintClassName,
@@ -69,29 +73,57 @@ export function FormField({
 
   const ids: FormFieldIds = { controlId, labelId, hintId, errorId };
 
+  const labelEl = (
+    <label
+      id={labelId}
+      htmlFor={controlId}
+      className={hideLabel ? "sr-only" : cn("block text-sm text-emphasis", labelClassName)}
+    >
+      {label}
+    </label>
+  );
+
   const hintText = hasHint && (
-    <p id={hintId} className={cn("text-xs text-muted", hintAbove ? "mt-0.5" : "mt-1.5", hintClassName)}>
+    <p
+      id={hintId}
+      className={cn(
+        "text-xs text-muted",
+        layout === "inline" ? undefined : hintAbove ? "mt-0.5" : "mt-1.5",
+        hintClassName,
+      )}
+    >
       {hint}
     </p>
   );
 
+  const errorEl = hasError && (
+    <StatusBanner id={errorId} className={cn("mt-2 text-xs", errorClassName)}>
+      {error}
+    </StatusBanner>
+  );
+
+  if (layout === "inline") {
+    return (
+      <div className={className}>
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0">
+            {labelEl}
+            {hintText}
+          </div>
+          {children(control, ids)}
+        </div>
+        {errorEl}
+      </div>
+    );
+  }
+
   return (
     <div className={className}>
-      <label
-        id={labelId}
-        htmlFor={controlId}
-        className={hideLabel ? "sr-only" : cn("block text-sm text-emphasis", labelClassName)}
-      >
-        {label}
-      </label>
+      {labelEl}
       {hintAbove && hintText}
       {children(control, ids)}
       {!hintAbove && hintText}
-      {hasError && (
-        <StatusBanner id={errorId} className={cn("mt-2 text-xs", errorClassName)}>
-          {error}
-        </StatusBanner>
-      )}
+      {errorEl}
     </div>
   );
 }
