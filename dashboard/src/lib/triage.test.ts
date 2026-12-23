@@ -3,6 +3,7 @@ import type { Issue, IssueEvent } from "@tellfix/shared";
 
 import {
   applyTriage,
+  BULK_BATCH_CONCURRENCY,
   byPriority,
   chunkIds,
   defaultTab,
@@ -10,6 +11,7 @@ import {
   describeEvent,
   groupUndoPatches,
   revertTriage,
+  runBatches,
   TRIAGE_TABS,
   undoPatch,
 } from "./triage";
@@ -339,5 +341,201 @@ describe("describeBulkPatch", () => {
     expect(describeBulkPatch(3, { status: "resolved" })).toBe("Marked 3 reports as Resolved");
     expect(describeBulkPatch(2, { status: "closed", closeReason: "duplicate" })).toBe("Closed 2 reports as Duplicate");
     expect(describeBulkPatch(4, { priority: "urgent" })).toBe("Set priority to Urgent for 4 reports");
+  });
+});
+
+describe("runBatches", () => {
+  const deferred = <T>() => {
+    let resolve!: (value: T) => void;
+    let reject!: (reason: unknown) => void;
+    const promise = new Promise<T>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    return { promise, resolve, reject };
+  };
+
+  it("returns empty results with no error for empty input", async () => {
+    let calls = 0;
+    const out = await runBatches([], async () => {
+      calls++;
+      return 1;
+    });
+    expect(out).toEqual({ results: [] });
+    expect(out.error).toBeUndefined();
+    expect(calls).toBe(0);
+  });
+
+  it("caps in-flight batches at BULK_BATCH_CONCURRENCY by default and preserves input order", async () => {
+    const items = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+    const gates = items.map(() => deferred<number>());
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const started: number[] = [];
+
+    const runPromise = runBatches(items, async (item) => {
+      started.push(item);
+      inFlight++;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      try {
+        return await gates[item]?.promise;
+      } finally {
+        inFlight--;
+      }
+    });
+
+    expect(BULK_BATCH_CONCURRENCY).toBe(4);
+    expect(started).toEqual([0, 1, 2, 3]);
+    expect(inFlight).toBe(4);
+
+    // Resolve wave 1 out of order; each completion should schedule one queued batch.
+    gates[3]?.resolve(30);
+    gates[1]?.resolve(10);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(started).toEqual([0, 1, 2, 3, 4, 5]);
+    expect(inFlight).toBe(4);
+
+    for (const idx of [0, 2, 4, 5, 6, 7, 8, 9]) {
+      gates[idx]?.resolve(idx * 10);
+      await Promise.resolve();
+      await Promise.resolve();
+    }
+
+    const out = await runPromise;
+    expect(maxInFlight).toBe(4);
+    expect(out.error).toBeUndefined();
+    expect(out.results).toEqual(items.map((n) => n * 10));
+  });
+
+  it("respects a custom concurrency limit", async () => {
+    const items = [0, 1, 2, 3, 4];
+    const gates = items.map(() => deferred<number>());
+    let inFlight = 0;
+    let maxInFlight = 0;
+
+    const runPromise = runBatches(
+      items,
+      async (item) => {
+        inFlight++;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        try {
+          return await gates[item]?.promise;
+        } finally {
+          inFlight--;
+        }
+      },
+      2,
+    );
+
+    expect(inFlight).toBe(2);
+    for (const idx of items) {
+      gates[idx]?.resolve(idx);
+      await Promise.resolve();
+      await Promise.resolve();
+    }
+    const out = await runPromise;
+    expect(maxInFlight).toBe(2);
+    expect(out.results).toEqual([0, 1, 2, 3, 4]);
+  });
+
+  it("stops scheduling queued batches on first error, settles in-flight batches, and returns all succeeded results", async () => {
+    const items = [0, 1, 2, 3, 4, 5];
+    const gates = items.map(() => deferred<string>());
+    const started: number[] = [];
+    let settled = false;
+
+    const runPromise = runBatches(items, async (item) => {
+      started.push(item);
+      const gate = gates[item];
+      if (!gate) throw new Error("missing gate");
+      return gate.promise;
+    }).then((res) => {
+      settled = true;
+      return res;
+    });
+
+    // First 4 start immediately; 4 and 5 remain queued.
+    expect(started).toEqual([0, 1, 2, 3]);
+
+    const firstFailure = new Error("Batch 1 failed");
+    const secondFailure = new Error("Batch 3 failed");
+    gates[1]?.reject(firstFailure);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // Queued batches 4 and 5 must not start after failure, and runBatches must still wait for 0, 2, 3.
+    expect(started).toEqual([0, 1, 2, 3]);
+    expect(settled).toBe(false);
+
+    gates[2]?.resolve("ok-2");
+    gates[3]?.reject(secondFailure);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(settled).toBe(false);
+
+    gates[0]?.resolve("ok-0");
+    const out = await runPromise;
+
+    expect(settled).toBe(true);
+    expect(started).toEqual([0, 1, 2, 3]);
+    expect(out.error).toBe(firstFailure);
+    expect(out.results).toEqual(["ok-0", "ok-2"]);
+  });
+
+  it("cuts wall-clock latency vs sequential execution for 5 chunks of 100 and 20 heterogeneous undo groups", async () => {
+    const latencyMs = 15;
+    const wait = () => new Promise<void>((resolve) => setTimeout(resolve, latencyMs));
+
+    const measure = async (batches: readonly unknown[], mode: "sequential" | "parallel") => {
+      let inFlight = 0;
+      let maxInFlight = 0;
+      const start = performance.now();
+      if (mode === "sequential") {
+        const results: number[] = [];
+        for (let i = 0; i < batches.length; i++) {
+          inFlight++;
+          maxInFlight = Math.max(maxInFlight, inFlight);
+          await wait();
+          inFlight--;
+          results.push(i);
+        }
+        return { ms: performance.now() - start, maxInFlight, count: results.length };
+      }
+      const { results, error } = await runBatches(batches, async () => {
+        inFlight++;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        try {
+          await wait();
+          return 1;
+        } finally {
+          inFlight--;
+        }
+      });
+      expect(error).toBeUndefined();
+      return { ms: performance.now() - start, maxInFlight, count: results.length };
+    };
+
+    // 500 IDs across 5 chunks of 100: 5 sequential waves vs 2 parallel waves.
+    const fiveChunks = chunkIds(Array.from({ length: 500 }, (_, i) => `iss_${i}`));
+    expect(fiveChunks).toHaveLength(5);
+    const seqFive = await measure(fiveChunks, "sequential");
+    const parFive = await measure(fiveChunks, "parallel");
+    expect(parFive.count).toBe(5);
+    expect(parFive.maxInFlight).toBe(4);
+    expect(parFive.ms).toBeLessThan(seqFive.ms);
+
+    // 20 heterogeneous undo groups (distinct prior assignees): 20 sequential waves vs 5 parallel waves.
+    const twentySnapshots = Array.from({ length: 20 }, (_, i) => ({
+      id: `iss_${i}`,
+      before: { status: "new" as const, priority: "none" as const, assigneeId: `user_${i}` },
+    }));
+    const undoGroups = groupUndoPatches(twentySnapshots, { assigneeId: "target" });
+    expect(undoGroups).toHaveLength(20);
+    const seqTwenty = await measure(undoGroups, "sequential");
+    const parTwenty = await measure(undoGroups, "parallel");
+    expect(parTwenty.count).toBe(20);
+    expect(parTwenty.maxInFlight).toBe(4);
+    expect(parTwenty.ms).toBeLessThan(seqTwenty.ms * 0.5);
   });
 });
