@@ -194,7 +194,7 @@ function FeatureView({ featureId, project }: { featureId: string; project: Proje
         {back}
         <div className="flex flex-wrap items-start gap-4">
           <div className="flex w-16 shrink-0 flex-col items-center py-2">
-            <span className="text-lg font-bold leading-tight text-emphasis">{totalDemand(feature)}</span>
+            <span className="text-lg font-bold leading-tight tabular-nums text-emphasis">{totalDemand(feature)}</span>
             <span className="text-xs text-muted">
               {feature.voteCount > 0 ? "demand" : feature.requestCount === 1 ? "request" : "requests"}
             </span>

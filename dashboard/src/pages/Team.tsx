@@ -414,7 +414,7 @@ function ShareableInviteLinks({
                   <span className="block truncate text-sm text-emphasis" title={title}>
                     {title}
                   </span>
-                  <span className="block truncate text-xs text-muted" title={detail}>
+                  <span className="block truncate text-xs tabular-nums text-muted" title={detail}>
                     {detail}
                   </span>
                 </span>

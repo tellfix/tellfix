@@ -47,7 +47,7 @@ function Demand({ requestCount, voteCount }: { requestCount: number; voteCount: 
   const label = voteCount > 0 ? "demand" : count === 1 ? "request" : "requests";
   return (
     <span className="flex w-14 shrink-0 flex-col items-center py-1">
-      <span className="text-sm font-bold leading-tight text-emphasis">{count}</span>
+      <span className="text-sm font-bold leading-tight tabular-nums text-emphasis">{count}</span>
       <span className="text-xs text-muted">{label}</span>
     </span>
   );
@@ -144,7 +144,7 @@ function WaitingRow({
                   <span className="truncate" title={feature.title}>
                     {feature.title}
                   </span>
-                  <span className="ml-auto pl-3 text-xs text-muted">{totalDemand(feature)}</span>
+                  <span className="ml-auto pl-3 text-xs tabular-nums text-muted">{totalDemand(feature)}</span>
                 </DropdownMenuItem>
               ))}
             </DropdownMenuContent>
