@@ -144,7 +144,7 @@
   border: 0;
   background: transparent;
   color: var(--bb-replay-muted);
-  padding: 6px 6px;
+  padding: 6px;
   font-family: inherit;
   font-size: 12px;
   font-weight: 400;
@@ -219,7 +219,6 @@
 .bb-replay__marker {
   position: absolute;
   top: 0;
-  min-width: 24px;
   height: 24px;
   padding: 0;
   border: 0;

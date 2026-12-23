@@ -144,7 +144,7 @@ export function IssuePropertiesCard({
                     disabled={busy}
                     onClick={() => toggleTag(tag.id)}
                     aria-label={`Remove tag ${tag.name}`}
-                    className="inline-flex size-6 -my-1 -mr-1.5 items-center justify-center rounded-sm text-muted hover:text-emphasis focus-ring disabled:opacity-50"
+                    className="-my-1 -mr-2 -ml-1 inline-flex size-6 items-center rounded-sm pl-1 text-muted focus-ring focus-ring-inset hover:text-emphasis disabled:opacity-50"
                   >
                     <X className="size-3" />
                   </button>

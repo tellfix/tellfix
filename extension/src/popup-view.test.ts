@@ -453,18 +453,15 @@ describe("the popup", () => {
     root.remove();
   });
 
-  it("sizes footer link buttons to at least 24x24px without overlapping siblings", () => {
+  it("gives footer links a 24px target for a mouse and keeps 44px for touch", () => {
     const css = readFileSync(join(import.meta.dirname, "popup.css"), "utf8");
-    const linkRule = css.match(/button\.link\s*\{[^}]*\}/)?.[0] ?? "";
-    expect(linkRule).toMatch(/display:\s*inline-flex;/);
-    expect(linkRule).toMatch(/align-items:\s*center;/);
-    expect(linkRule).toMatch(/min-height:\s*24px;/);
-    expect(linkRule).toMatch(/min-width:\s*24px;/);
-    expect(linkRule).toMatch(/padding:\s*4px 4px;/);
-    expect(linkRule).toMatch(/margin:\s*-4px -4px;/);
+    const [forMouse = "", forTouch = ""] = css.split("@media (pointer: coarse)");
+    const linkRule = (part: string) => part.match(/button\.link\s*\{[^}]*\}/)?.[0] ?? "";
 
-    const footerActionsRule = css.match(/\.footer-actions\s*\{[^}]*\}/)?.[0] ?? "";
-    expect(footerActionsRule).toMatch(/gap:\s*14px;/);
+    expect(linkRule(forMouse)).toMatch(/min-height:\s*24px;/);
+    expect(linkRule(forMouse)).toMatch(/min-width:\s*24px;/);
+    // button.link outranks the plain button rule there, so it needs its own 44px.
+    expect(linkRule(forTouch)).toMatch(/min-height:\s*44px;/);
   });
 
   it("renders initial loading markup in popup.html and loading view mode when status is null", () => {
