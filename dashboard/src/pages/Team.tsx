@@ -285,45 +285,66 @@ function InviteForm({ teamId, onInvited }: { teamId: string; onInvited: () => vo
   );
 }
 
+function inviteLinkUsage(link: TeamInviteLink): string {
+  return link.maxUses === null
+    ? `${link.useCount} ${link.useCount === 1 ? "use" : "uses"}`
+    : `${link.useCount} / ${link.maxUses} uses`;
+}
+
+function inviteLinkExpiry(link: TeamInviteLink): string {
+  if (!link.expiresAt) return "no expiry";
+  const date = new Date(link.expiresAt).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  return inviteExpired(link.expiresAt) ? `expired ${date}` : `expires ${date}`;
+}
+
 function inviteLinkDetail(link: TeamInviteLink): string {
-  const uses =
-    link.maxUses === null
-      ? `${link.useCount} ${link.useCount === 1 ? "use" : "uses"}`
-      : `${link.useCount} / ${link.maxUses} uses`;
-  const parts = [`created ${timeAgo(link.createdAt)}`, uses];
-  if (link.expiresAt) {
-    const date = new Date(link.expiresAt).toLocaleDateString("en-US", { month: "short", day: "numeric" });
-    parts.push(inviteExpired(link.expiresAt) ? `expired ${date}` : `expires ${date}`);
-  } else {
-    parts.push("no expiry");
-  }
-  return parts.join(" · ");
+  return [`created ${timeAgo(link.createdAt)}`, inviteLinkUsage(link), inviteLinkExpiry(link)].join(" · ");
 }
 
 function ShareableInviteLinks({
   teamId,
+  teamName,
   links,
   loadError,
+  actionError,
   busy,
   onRetry,
   onCreated,
   onRevoke,
+  onActionError,
 }: {
   teamId: string;
+  teamName: string;
   links: TeamInviteLink[];
   loadError: string | null;
+  actionError: string | null;
   busy: string | null;
   onRetry: () => void;
   onCreated: () => void;
-  onRevoke: (linkId: string) => void;
+  onRevoke: (linkId: string) => Promise<void>;
+  onActionError: (error: string | null) => void;
 }) {
   const [expiry, setExpiry] = useState<string>(DEFAULT_INVITE_LINK_EXPIRY);
   const [maxUsesInput, setMaxUsesInput] = useState("");
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [created, setCreated] = useState<CreatedTeamInviteLink | null>(null);
+  const [pendingRevoke, setPendingRevoke] = useState<TeamInviteLink | null>(null);
+  const [revokeError, setRevokeError] = useState<string | null>(null);
   // Revoked since, or stopped by a removal: no longer worth copying.
   const shown = links.some((l) => l.id === created?.id && inviteLinkStatus(l) !== "active") ? null : created;
+
+  async function confirmRevokeLink() {
+    if (!pendingRevoke) return;
+    const target = pendingRevoke;
+    setRevokeError(null);
+    try {
+      await onRevoke(target.id);
+      setPendingRevoke(null);
+    } catch (err) {
+      if (!isAuthRedirect(err)) setRevokeError((err as Error).message);
+    }
+  }
 
   async function create(e: React.SubmitEvent) {
     e.preventDefault();
@@ -339,6 +360,7 @@ function ShareableInviteLinks({
     }
     setCreating(true);
     setError(null);
+    onActionError(null);
     try {
       const next = await api.createTeamInviteLink(teamId, {
         expiresInDays: expiresInDays(expiry),
@@ -403,7 +425,7 @@ function ShareableInviteLinks({
       </div>
 
       {(links.length > 0 || loadError) && (
-        <SettingsListCard error={loadError} onRetry={onRetry}>
+        <SettingsListCard error={loadError} onRetry={onRetry} actionError={pendingRevoke ? null : actionError}>
           {links.map((link) => {
             const status = inviteLinkStatus(link);
             const title = `${ROLE_LABELS[link.role]} link`;
@@ -419,13 +441,16 @@ function ShareableInviteLinks({
                   </span>
                 </span>
                 <Badge variant={LINK_BADGE_VARIANTS[status]}>{INVITE_LINK_STATUS_LABELS[status]}</Badge>
-                {status !== "revoked" && (
+                {status === "active" && (
                   <Button
                     variant="ghost"
                     size="sm"
                     disabled={busy !== null}
                     className="text-error hover:text-error"
-                    onClick={() => onRevoke(link.id)}
+                    onClick={() => {
+                      setRevokeError(null);
+                      setPendingRevoke(link);
+                    }}
                   >
                     Revoke
                   </Button>
@@ -435,6 +460,26 @@ function ShareableInviteLinks({
           })}
         </SettingsListCard>
       )}
+
+      <ConfirmDialog
+        open={pendingRevoke !== null}
+        title="Revoke shareable link?"
+        description={
+          pendingRevoke
+            ? `Anyone using this ${ROLE_LABELS[pendingRevoke.role]} link (${inviteLinkUsage(pendingRevoke)}, ${inviteLinkExpiry(pendingRevoke)}) will no longer be able to join ${teamName}. This cannot be undone.`
+            : ""
+        }
+        confirmLabel="Revoke link"
+        busyLabel="Revoking…"
+        busy={pendingRevoke !== null && busy === `revoke-link:${pendingRevoke.id}`}
+        error={revokeError}
+        onCancel={() => {
+          if (revokeError) onActionError(revokeError);
+          setPendingRevoke(null);
+          setRevokeError(null);
+        }}
+        onConfirm={() => void confirmRevokeLink()}
+      />
     </div>
   );
 }
@@ -551,6 +596,8 @@ function TeamProjectForm({ teamId, onCreated }: { teamId: string; onCreated: (pr
   );
 }
 
+type ActionSection = "links" | "members" | "invites";
+
 /** The Team page, for whichever Team it is given. */
 function TeamSettings({
   team,
@@ -574,7 +621,11 @@ function TeamSettings({
   const [inviteLinks, setInviteLinks] = useState<TeamInviteLink[]>([]);
   const [linksError, setLinksError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [actionErrors, setActionErrors] = useState<Record<ActionSection, string | null>>({
+    links: null,
+    members: null,
+    invites: null,
+  });
   const [busy, setBusy] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
   const [pendingRevoke, setPendingRevoke] = useState<TeamInvite | null>(null);
@@ -616,14 +667,29 @@ function TeamSettings({
 
   const myEmail = session?.user?.email?.toLowerCase();
 
-  async function run(key: string, action: () => Promise<unknown>) {
+  function setSectionError(section: ActionSection, message: string | null) {
+    setActionErrors((prev) => ({ ...prev, [section]: message }));
+  }
+
+  async function run(section: ActionSection, key: string, action: () => Promise<unknown>) {
     setBusy(key);
-    setActionError(null);
+    setSectionError(section, null);
     try {
       await action();
       setReload((n) => n + 1);
     } catch (err) {
-      if (!isAuthRedirect(err)) setActionError((err as Error).message);
+      if (!isAuthRedirect(err)) setSectionError(section, (err as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function revokeInviteLink(linkId: string) {
+    setBusy(`revoke-link:${linkId}`);
+    setSectionError("links", null);
+    try {
+      await api.revokeTeamInviteLink(teamId, linkId);
+      setReload((n) => n + 1);
     } finally {
       setBusy(null);
     }
@@ -638,7 +704,7 @@ function TeamSettings({
       tone: "destructive",
       onConfirm: async () => {
         setBusy(`remove:${userId}`);
-        setActionError(null);
+        setSectionError("members", null);
         try {
           await api.removeMember(teamId, userId);
           localStorage.removeItem(LAST_PROJECT_KEY);
@@ -662,7 +728,7 @@ function TeamSettings({
       busyLabel: "Removing…",
       tone: "destructive",
       onConfirm: async () => {
-        setActionError(null);
+        setSectionError("members", null);
         await api.removeMember(teamId, member.userId);
         setReload((n) => n + 1);
       },
@@ -710,15 +776,18 @@ function TeamSettings({
         >
           <ShareableInviteLinks
             teamId={teamId}
+            teamName={team.name}
             links={inviteLinks}
             loadError={linksError}
+            actionError={actionErrors.links}
             busy={busy}
             onRetry={() => {
               setLinksError(null);
               setReload((n) => n + 1);
             }}
             onCreated={() => setReload((n) => n + 1)}
-            onRevoke={(linkId) => void run(`revoke-link:${linkId}`, () => api.revokeTeamInviteLink(teamId, linkId))}
+            onRevoke={revokeInviteLink}
+            onActionError={(msg) => setSectionError("links", msg)}
           />
         </SettingsSection>
       )}
@@ -734,7 +803,7 @@ function TeamSettings({
             setError(null);
             setReload((n) => n + 1);
           }}
-          actionError={actionError}
+          actionError={actionErrors.members}
         >
           {members?.map((m) => {
             const self = m.email.toLowerCase() === myEmail;
@@ -764,7 +833,8 @@ function TeamSettings({
                     align="end"
                     onValueChange={(v) => {
                       const next = roles.find((r) => r === v);
-                      if (next) void run(`role:${m.userId}`, () => api.setMemberRole(teamId, m.userId, next));
+                      if (next)
+                        void run("members", `role:${m.userId}`, () => api.setMemberRole(teamId, m.userId, next));
                     }}
                     className={selectClass}
                     options={roles.map((r: TeamRole) => ({ value: r, label: ROLE_LABELS[r] }))}
@@ -797,7 +867,7 @@ function TeamSettings({
 
       {admin && invites.length > 0 && (
         <SettingsSection label="Pending invites" hint="Waiting for these addresses to sign in and accept.">
-          <SettingsListCard>
+          <SettingsListCard actionError={actionErrors.invites}>
             {invites.map((invite) => {
               const expired = inviteExpired(invite.expiresAt);
               return (
@@ -820,7 +890,9 @@ function TeamSettings({
                     size="sm"
                     disabled={busy !== null}
                     onClick={() =>
-                      void run(`resend:${invite.id}`, () => api.createInvite(teamId, invite.email, invite.role))
+                      void run("invites", `resend:${invite.id}`, () =>
+                        api.createInvite(teamId, invite.email, invite.role),
+                      )
                     }
                   >
                     {expired ? "Renew" : "Resend"}
