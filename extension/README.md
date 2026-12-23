@@ -27,8 +27,11 @@ screenshot of the visible tab.
 - Reports go to `POST /api/extension/reports` (backend/src/routes/extension.ts)
   with the token. They are stored like the widget's, marked as the
   extension's, and say who sent them.
-- If the page already has a Tellfix widget (`window.Tellfix`), the button opens
-  that one instead.
+- On a page with its own Tellfix widget (`window.Tellfix`), the popup asks which
+  of the two to use. The extension's sits in `#tellfix-extension-widget`, the
+  page's in `#tellfix-widget`. Opening one closes the other, unless that would
+  lose a recording, a send or an unfinished comment (`data-tellfix-busy` on its
+  host): then the popup says to finish it first.
 
 - "Auto-capture logs on this site" in the popup, off until someone switches it
   on, keeps a site's errors, warnings and requests from before the click.

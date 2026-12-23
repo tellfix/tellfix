@@ -24,6 +24,7 @@ import { formatAriaKeyShortcuts, formatShortcutHint, notForShortcuts, shortcutKe
 import { trailCursor, trailTimes } from "../lib/trail";
 import { getReportNoteDisplay, issueTitle } from "../lib/issue";
 import { requestGate } from "../lib/latest";
+import { readFeaturesBack } from "../lib/feature";
 import { afterTriage, issuePath, position, readQueue, type Queue, type QueueItem } from "../lib/queue";
 import { applyTriage, revertTriage, statusLabel, TRIAGE_TABS, undoPatch } from "../lib/triage";
 import { canAdmin } from "../lib/team";
@@ -32,7 +33,8 @@ import { usePageTitle } from "../lib/page-title";
 import { cn } from "../lib/utils";
 import { useModules } from "../lib/modules";
 import { useAppEvents } from "../lib/use-app-events";
-import { ConfirmDeleteDialog } from "./ConfirmDeleteDialog";
+import { useLoaded } from "../lib/use-loaded";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { IssueDeliveries } from "./IssueDeliveries";
 import { IssueDiscussionPanel } from "./IssueDiscussionPanel";
 import { IssueFeature } from "./IssueFeature";
@@ -46,6 +48,7 @@ import { SimilarReports } from "./SimilarReports";
 import { Lightbox } from "./Lightbox";
 import { StatusDot } from "./TriageControls";
 import { Button } from "./ui/button";
+import { useLiveAnnouncer } from "./ui/live-announcer-context";
 import { StatusBanner } from "./ui/status-banner";
 import { LoadError } from "./ui/load-error";
 import { Loading } from "./ui/loading";
@@ -164,7 +167,7 @@ function Step({
         state={{ queue }}
         aria-label={label}
         aria-keyshortcuts={formatAriaKeyShortcuts(shortcut, shortcutMode)}
-        className={`${box} hover:bg-interactive-hover hover:text-emphasis`}
+        className={`${box} focus-ring hover:bg-interactive-hover hover:text-emphasis`}
       >
         {children}
       </Link>
@@ -180,6 +183,11 @@ function forgetMerge(id: string, targetId: string): void {
   forgetIssueLists();
 }
 
+const EMPTY_EVENTS: readonly IssueEvent[] = [];
+const EMPTY_COMMENTS: readonly IssueComment[] = [];
+const EMPTY_TAGS: readonly ProjectTag[] = [];
+const EMPTY_MEMBERS: readonly TeamMember[] = [];
+
 export function IssueDetailPane({ issueId, projectId }: { issueId: string; projectId: string }) {
   // a report fetched ahead, as the one before or after, paints at once
   const [issue, setIssue] = useState<Issue | null>(() => cachedIssue(issueId) ?? null);
@@ -192,10 +200,6 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
     hasIssueRef.current = issue !== null;
   }, [issue]);
   const [zoomUrl, setZoomUrl] = useState<string | null>(null);
-  const [events, setEvents] = useState<IssueEvent[]>([]);
-  const [comments, setComments] = useState<IssueComment[]>([]);
-  const [projectTags, setProjectTags] = useState<ProjectTag[]>([]);
-  const [members, setMembers] = useState<TeamMember[]>([]);
   const { data: session } = useSession();
   const currentUserId = session?.user?.id;
   const [triage, setTriage] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null });
@@ -208,10 +212,10 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
   const notifyReporter = muteReporterFor !== issueId;
   const setNotifyReporter = (next: boolean) => setMuteReporterFor(next ? null : issueId);
   const [copiedForAi, flashCopiedForAi] = useFlash(1500);
-  // Orders the answers that write `issue` and `events`: a poll that left before
-  // a local change must not land after it and put the old values back.
+  const { announce } = useLiveAnnouncer();
+  // Orders the answers that write `issue`: a poll that left before a local
+  // change must not land after it and put the old values back.
   const [issueGate] = useState(requestGate);
-  const [activityGate] = useState(requestGate);
   const triageInFlight = useRef(false);
   // Set once this report has sent the screen on to another: keys pressed before
   // the next one is up still reach this one's listener, and must not act on it.
@@ -273,30 +277,27 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
     [issueId, replayTrailTimes],
   );
 
-  const replayMarkers = useMemo<SessionReplayMarker[]>(() => {
-    if (!replayMeta || !issue) return [];
+  // None at all when nothing failed; an empty list until the recording says
+  // when it began, so the player keeps their row from the start.
+  const replayMarkers = useMemo<SessionReplayMarker[] | undefined>(() => {
+    if (!issue) return undefined;
     const meta = issue.metadata;
-    const markers: SessionReplayMarker[] = [];
-    for (const req of meta.requests ?? []) {
-      if (!requestFailed(req)) continue;
-      const at = Math.max(0, Math.min(req.at - replayMeta.startTime, replayMeta.totalTime));
-      const outcome = req.status !== undefined ? String(req.status) : `failed: ${req.failed}`;
-      markers.push({
-        at,
-        label: `${req.method} ${requestAddress(req.url, meta.url)} (${outcome})`,
-        tone: "error",
-      });
-    }
-    for (const entry of meta.console ?? []) {
-      if (entry.level !== "error") continue;
-      const at = Math.max(0, Math.min(entry.at - replayMeta.startTime, replayMeta.totalTime));
-      markers.push({
-        at,
-        label: entry.text.slice(0, 120),
-        tone: "error",
-      });
-    }
-    return markers;
+    const failures = [
+      ...(meta.requests ?? []).filter(requestFailed).map((req) => ({
+        at: req.at,
+        label: `${req.method} ${requestAddress(req.url, meta.url)} (${req.status ?? `failed: ${req.failed}`})`,
+      })),
+      ...(meta.console ?? [])
+        .filter((entry) => entry.level === "error")
+        .map((entry) => ({ at: entry.at, label: entry.text.slice(0, 120) })),
+    ];
+    if (failures.length === 0) return undefined;
+    if (!replayMeta) return [];
+    return failures.map(({ at, label }) => ({
+      at: Math.max(0, Math.min(at - replayMeta.startTime, replayMeta.totalTime)),
+      label,
+      tone: "error",
+    }));
   }, [issue, replayMeta]);
 
   const seekReplayTo = useCallback(
@@ -310,6 +311,7 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
   const navigate = useNavigate();
   const state = useLocation().state;
   const queue = useMemo(() => readQueue(state), [state]);
+  const featuresBack = readFeaturesBack(state, projectId);
   const at = queue ? position(queue, issueId) : null;
   const prev = at?.prev;
   const next = at?.next;
@@ -320,57 +322,29 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
     if (next) prefetchIssue(next.id);
   }, [prev, next]);
 
-  const loadActivity = useCallback(() => {
-    if (!triageOn) return;
-    const ticket = activityGate.next();
-    api
-      .getIssueActivity(issueId)
-      .then((next) => {
-        if (activityGate.isCurrent(ticket)) setEvents(next);
-      })
-      .catch(() => {
-        /* the log is secondary; the issue itself still renders */
-      });
-  }, [issueId, triageOn, activityGate]);
+  const loadEventsFn = useMemo(() => (triageOn ? () => api.getIssueActivity(issueId) : null), [issueId, triageOn]);
+  const activityResource = useLoaded(loadEventsFn);
+  const loadActivity = activityResource.reload;
 
-  useEffect(() => {
-    loadActivity();
-    return () => activityGate.invalidate();
-  }, [loadActivity, activityGate]);
+  const loadCommentsFn = useMemo(
+    () => (collaborationOn ? () => api.listIssueComments(issueId) : null),
+    [issueId, collaborationOn],
+  );
+  const commentsResource = useLoaded(loadCommentsFn);
 
-  useEffect(() => {
-    if (!collaborationOn) return;
-    let cancelled = false;
-    api
-      .listIssueComments(issueId)
-      .then((list) => {
-        if (!cancelled) setComments(list);
-      })
-      .catch(() => undefined);
-    api
-      .listProjectTags(projectId)
-      .then((list) => {
-        if (!cancelled) setProjectTags(list);
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, [issueId, projectId, collaborationOn]);
+  const loadTagsFn = useMemo(
+    () => (collaborationOn ? () => api.listProjectTags(projectId) : null),
+    [projectId, collaborationOn],
+  );
+  const projectTagsResource = useLoaded(loadTagsFn);
 
-  useEffect(() => {
-    if (!teamsOn || !teamId) return;
-    let cancelled = false;
-    api
-      .listMembers(teamId)
-      .then((list) => {
-        if (!cancelled) setMembers(list);
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, [teamsOn, teamId]);
+  const loadMembersFn = useMemo(() => (teamsOn && teamId ? () => api.listMembers(teamId) : null), [teamsOn, teamId]);
+  const membersResource = useLoaded(loadMembersFn);
+
+  const events = activityResource.data ?? EMPTY_EVENTS;
+  const comments = commentsResource.data ?? EMPTY_COMMENTS;
+  const projectTags = projectTagsResource.data ?? EMPTY_TAGS;
+  const members = membersResource.data ?? EMPTY_MEMBERS;
 
   /** A change made here, applied to the issue as it is now - not as it was
    *  when the action started - and outranking any poll already out. */
@@ -682,9 +656,9 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
     } else if (queue) {
       navigate(queue.back, { state: { tab: queue.tab } });
     } else {
-      navigate(`/projects/${projectId}${isFeature ? "/features" : ""}`);
+      navigate(isFeature ? featuresBack : `/projects/${projectId}`);
     }
-  }, [issue, deleting, queue, at, navigate, projectId]);
+  }, [issue, deleting, queue, at, navigate, projectId, featuresBack]);
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
@@ -793,7 +767,7 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
     <div className="mb-3 flex items-center justify-between gap-3">
       {/* back to the very list it came from - the all-projects one, on its tab - when it came from one */}
       <Link
-        to={queue ? queue.back : `/projects/${projectId}${fromFeatures ? "/features" : ""}`}
+        to={queue ? queue.back : fromFeatures ? featuresBack : `/projects/${projectId}`}
         state={queue && { tab: queue.tab, from: issueId }}
         className="flex w-fit items-center gap-1 text-xs text-muted hover:text-emphasis"
       >
@@ -847,7 +821,10 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
             className="mb-3"
           />
         )}
-        <h1 className={cn("text-lg tracking-tight text-emphasis wrap-anywhere", !noteIsTitle && "line-clamp-2")}>
+        <h1
+          title={!noteIsTitle ? issueTitle(issue) : undefined}
+          className={cn("text-lg tracking-tight text-emphasis wrap-anywhere", !noteIsTitle && "line-clamp-2")}
+        >
           {issueTitle(issue)}
         </h1>
         <ReportHeaderMeta issue={issue} />
@@ -883,6 +860,7 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
                 try {
                   await navigator.clipboard.writeText(formatAiHandoff(issue, url));
                   flashCopiedForAi();
+                  announce("Copied for AI to clipboard", "polite");
                 } catch {
                   toast.error("Couldn't copy to the clipboard");
                 }
@@ -928,6 +906,7 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
               <span className="shrink-0 text-muted">Merged into</span>
               <Link
                 to={`/projects/${issue.projectId}/issues/${issue.duplicateOf}`}
+                title={issue.duplicateTarget?.title ?? "another report"}
                 className="min-w-0 truncate text-emphasis underline underline-offset-4"
               >
                 {issue.duplicateTarget?.title ?? "another report"}
@@ -944,7 +923,7 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
                 type="button"
                 disabled={triage.busy}
                 onClick={() => void unmergeCurrent()}
-                className="shrink-0 text-xs text-muted hover:text-emphasis disabled:opacity-50"
+                className="shrink-0 rounded-sm text-xs text-muted focus-ring hover:text-emphasis disabled:opacity-50"
               >
                 Unmerge
               </button>
@@ -987,14 +966,24 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
               issue={issue}
               projectId={projectId}
               members={members}
+              membersLoading={membersResource.loading}
+              membersError={membersResource.error}
+              onRetryMembers={membersResource.reload}
               projectTags={projectTags}
+              projectTagsLoading={projectTagsResource.loading}
+              projectTagsError={projectTagsResource.error}
+              onRetryProjectTags={projectTagsResource.reload}
               busy={triage.busy}
               collaborationOn={collaborationOn}
               canManageTags={teamAdmin}
               onTriage={(patch) => void changeTriage(withNotify(issue, notifyReporter, patch))}
-              onProjectTagCreated={(tag) =>
-                setProjectTags((prev) => [...prev, tag].sort((a, b) => a.name.localeCompare(b.name)))
-              }
+              onProjectTagCreated={(tag) => {
+                // Not loaded yet: ask again, or this tag would pass for the whole list.
+                if (projectTagsResource.data === null) return projectTagsResource.reload();
+                projectTagsResource.setData((prev) =>
+                  [...(prev ?? []), tag].sort((a, b) => a.name.localeCompare(b.name)),
+                );
+              }}
             />
           )}
 
@@ -1014,15 +1003,32 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
             key={issue.id}
             issue={issue}
             comments={comments}
+            commentsLoading={commentsResource.loading}
+            commentsError={commentsResource.error}
+            onRetryComments={commentsResource.reload}
             events={events}
+            // not while it refreshes, which every change made here sets off
+            eventsLoading={activityResource.loading && activityResource.data === null}
+            eventsError={activityResource.error}
+            onRetryEvents={activityResource.reload}
             members={members}
+            membersLoading={membersResource.loading}
+            membersError={membersResource.error}
+            onRetryMembers={membersResource.reload}
             currentUserId={currentUserId}
             teamAdmin={teamAdmin}
             collaborationOn={triageOn && collaborationOn}
             onCommentsChange={(next) => {
-              setComments(next);
+              // Not loaded yet: `next` holds only what was just posted. Ask again,
+              // or it would pass for the whole discussion.
+              const loaded = commentsResource.data !== null;
+              if (loaded) commentsResource.setData(next);
+              else commentsResource.reload();
               const unresolved = next.filter((c) => !c.parentCommentId && !c.resolvedAt).length;
-              updateIssue((prev) => ({ ...prev, unresolvedThreadCount: unresolved }));
+              updateIssue((prev) => ({
+                ...prev,
+                unresolvedThreadCount: (loaded ? 0 : (prev.unresolvedThreadCount ?? 0)) + unresolved,
+              }));
             }}
           />
 
@@ -1045,10 +1051,13 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
       </div>
 
       {zoomUrl && <Lightbox src={zoomUrl} onClose={() => setZoomUrl(null)} />}
-      <ConfirmDeleteDialog
+      <ConfirmDialog
         open={confirmDelete}
         title="Delete this report?"
         description="This permanently removes the report, its comments and activity, and all attached media (screenshots, recordings, replays, voice notes, and logs). This cannot be undone."
+        confirmLabel="Delete permanently"
+        busyLabel="Deleting…"
+        tone="destructive"
         busy={deleting}
         error={deleteError}
         onCancel={() => {
