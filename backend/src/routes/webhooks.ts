@@ -73,6 +73,7 @@ import { pullStatusFromJira } from "../integrations/jira-sync.ts";
 import { pullStatusFromLinear } from "../integrations/linear-sync.ts";
 import { appUrlOf, openShortcut, type ShortcutCredentials } from "../integrations/shortcut.ts";
 import { pullStatusFromShortcut } from "../integrations/shortcut-sync.ts";
+import { handleSlackInteraction } from "../integrations/slack-updates.ts";
 import { pushStatusEverywhere } from "../integrations/syncs.ts";
 import { reportUnreadableToken } from "../integrations/tokens.ts";
 import { trelloWebhookUrl } from "../integrations/trello.ts";
@@ -254,54 +255,56 @@ const slackEvent = z.object({
 // their destinations with them. Slack wants an answer within three seconds
 // and sends an event again when it doesn't get one; the event id makes the
 // second one a no-op.
-export const slackWebhook = new Hono<AppEnv>().post("/slack", async (c) => {
-  const secret = c.get("deps").integrations.slack?.signingSecret;
-  if (!secret) {
-    console.error(
-      "[webhooks] Slack isn't set up (SLACK_CLIENT_ID, SLACK_CLIENT_SECRET, SLACK_SIGNING_SECRET, INTEGRATIONS_ENCRYPTION_KEY) - rejecting",
+export const slackWebhook = new Hono<AppEnv>()
+  .post("/slack", async (c) => {
+    const secret = c.get("deps").integrations.slack?.signingSecret;
+    if (!secret) {
+      console.error(
+        "[webhooks] Slack isn't set up (SLACK_CLIENT_ID, SLACK_CLIENT_SECRET, SLACK_SIGNING_SECRET, INTEGRATIONS_ENCRYPTION_KEY) - rejecting",
+      );
+      return c.json({ error: "Webhooks not configured" }, 500);
+    }
+    const raw = await c.req.text();
+    const ok = await verifySlackSignature(
+      raw,
+      { signature: c.req.header("x-slack-signature"), timestamp: c.req.header("x-slack-request-timestamp") },
+      secret,
     );
-    return c.json({ error: "Webhooks not configured" }, 500);
-  }
-  const raw = await c.req.text();
-  const ok = await verifySlackSignature(
-    raw,
-    { signature: c.req.header("x-slack-signature"), timestamp: c.req.header("x-slack-request-timestamp") },
-    secret,
-  );
-  if (!ok) return c.json({ error: "Invalid signature" }, 400);
+    if (!ok) return c.json({ error: "Invalid signature" }, 400);
 
-  let payload: z.infer<typeof slackEvent>;
-  try {
-    const parsed = slackEvent.safeParse(JSON.parse(raw));
-    if (!parsed.success) return c.json({ error: "Invalid body" }, 400);
-    payload = parsed.data;
-  } catch {
-    return c.json({ error: "Invalid JSON" }, 400);
-  }
-  // Slack checks the URL once, when it is set in the app's settings.
-  if (payload.type === "url_verification") return c.json({ challenge: payload.challenge ?? "" });
-  if (payload.type !== "event_callback" || !payload.event || !payload.event_id) return c.json({ received: true });
+    let payload: z.infer<typeof slackEvent>;
+    try {
+      const parsed = slackEvent.safeParse(JSON.parse(raw));
+      if (!parsed.success) return c.json({ error: "Invalid body" }, 400);
+      payload = parsed.data;
+    } catch {
+      return c.json({ error: "Invalid JSON" }, 400);
+    }
+    // Slack checks the URL once, when it is set in the app's settings.
+    if (payload.type === "url_verification") return c.json({ challenge: payload.challenge ?? "" });
+    if (payload.type !== "event_callback" || !payload.event || !payload.event_id) return c.json({ received: true });
 
-  const type = payload.event.type;
-  // `tokens.bot` lists the bot users whose token was revoked. A user's own
-  // token being revoked (`tokens.oauth`) leaves the bot's working.
-  const removed =
-    type === "app_uninstalled" || (type === "tokens_revoked" && (payload.event.tokens?.bot?.length ?? 0) > 0);
+    const type = payload.event.type;
+    // `tokens.bot` lists the bot users whose token was revoked. A user's own
+    // token being revoked (`tokens.oauth`) leaves the bot's working.
+    const removed =
+      type === "app_uninstalled" || (type === "tokens_revoked" && (payload.event.tokens?.bot?.length ?? 0) > 0);
 
-  try {
-    const result = await requireModule(c.get("store"), "integrations").applyConnectionEvent({
-      eventId: `slack:${payload.event_id}`,
-      eventType: type,
-      provider: "slack",
-      removedExternalId: removed && payload.team_id ? payload.team_id : null,
-    });
-    return c.json(result === "applied" ? { received: true } : { received: true, duplicate: true });
-  } catch (err) {
-    // 500 so Slack sends it again; nothing was recorded.
-    console.error(`[webhooks] failed to apply slack ${JSON.stringify(type)}:`, err);
-    return c.json({ error: "Processing failed" }, 500);
-  }
-});
+    try {
+      const result = await requireModule(c.get("store"), "integrations").applyConnectionEvent({
+        eventId: `slack:${payload.event_id}`,
+        eventType: type,
+        provider: "slack",
+        removedExternalId: removed && payload.team_id ? payload.team_id : null,
+      });
+      return c.json(result === "applied" ? { received: true } : { received: true, duplicate: true });
+    } catch (err) {
+      // 500 so Slack sends it again; nothing was recorded.
+      console.error(`[webhooks] failed to apply slack ${JSON.stringify(type)}:`, err);
+      return c.json({ error: "Processing failed" }, 500);
+    }
+  })
+  .post("/slack/interactions", handleSlackInteraction);
 
 const linearEvent = z.object({
   type: z.string(),

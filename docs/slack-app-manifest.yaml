@@ -28,6 +28,9 @@ settings:
       # The two ways a workspace takes the app away. Neither needs a scope.
       - app_uninstalled
       - tokens_revoked
+  interactivity:
+    is_enabled: true
+    request_url: https://app.tellfix.app/webhooks/slack/interactions
   # Tellfix refuses both: an org-wide install names no workspace, and a
   # rotating token expires in 12 hours. Rotation can't be turned off once on.
   org_deploy_enabled: false

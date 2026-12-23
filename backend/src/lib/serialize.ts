@@ -492,6 +492,8 @@ interface TicketLinkOptions {
   loadFile?: (key: string) => Promise<Uint8Array>;
   /** The steps the user took, read from the app's `events.json`. */
   steps?: TicketStep[];
+  /** Display name of the current assignee (never an email). */
+  assigneeName?: string;
 }
 
 export function toTicket(row: IssueRow, links: TicketLinkOptions, sentryOrg?: string | null): Ticket {
@@ -507,6 +509,9 @@ export function toTicket(row: IssueRow, links: TicketLinkOptions, sentryOrg?: st
     createdAt: row.createdAt.toISOString(),
     kind: row.kind,
     importance: row.importance ?? undefined,
+    status: row.status,
+    priority: row.priority,
+    ...(links.assigneeName && { assigneeName: links.assigneeName }),
     text: row.text ?? undefined,
     transcript: row.audioTranscript ?? row.videoTranscript ?? undefined,
     metadata: row.metadata,

@@ -276,7 +276,12 @@ export const jiraConfig = v.object({
   feature: jiraIssue,
   syncStatus: v.optional(v.boolean()),
 });
-export const slackConfig = v.object({ channel: named, featureChannel: v.optional(named) });
+export const slackConfig = v.object({
+  channel: named,
+  featureChannel: v.optional(named),
+  interactiveActions: v.optional(v.boolean()),
+  threadUpdates: v.optional(v.boolean()),
+});
 const linearIssue = v.object({ labels: v.array(named), state: v.optional(named) });
 export const linearConfig = v.object({
   team: v.object({ id: v.string(), name: v.string(), key: v.string() }),

@@ -9,7 +9,7 @@ import {
   stopSendingConfirmationText,
 } from "../lib/integrations";
 import { useDestinationAction, type DestinationAction } from "../lib/use-destination-action";
-import { DESTINATION_SELECT_CLASS, DestinationSettingsFooter, SendToggle } from "./DestinationControls";
+import { Checkbox, DESTINATION_SELECT_CLASS, DestinationSettingsFooter, SendToggle } from "./DestinationControls";
 import { OAuthDestinationCard } from "./OAuthDestinationCard";
 import { SlackMark } from "./ProviderMark";
 import { Button } from "./ui/button";
@@ -128,12 +128,14 @@ function ChannelSettings({
   const [refresh, setRefresh] = useState(0);
   const [channel, setChannel] = useState(saved?.channel.id ?? "");
   const [featureChannel, setFeatureChannel] = useState(saved?.featureChannel?.id ?? SAME_CHANNEL);
+  const [interactiveActions, setInteractiveActions] = useState(saved?.interactiveActions ?? true);
+  const [threadUpdates, setThreadUpdates] = useState(saved?.threadUpdates ?? true);
   const [enabled, setEnabled] = useState(destination?.enabled ?? true);
   const { busy, error, run } = useDestinationAction({ pending, setPending });
   // The test report, with the form as it stood when sent: once the form is
   // edited, "posted" no longer describes what Save would do.
   const [sent, setSent] = useState<{ url: string; draft: string } | null>(null);
-  const draftKey = JSON.stringify([channel, featureChannel]);
+  const draftKey = JSON.stringify([channel, featureChannel, interactiveActions, threadUpdates]);
 
   // Slack turned the token down just now: the card has more to say about
   // that than this list does.
@@ -165,7 +167,12 @@ function ChannelSettings({
     void run("save", async () => {
       await api.saveDestination(projectId, "slack", {
         connectionId,
-        config: { channelId: channel, ...(featureChannel !== SAME_CHANNEL && { featureChannelId: featureChannel }) },
+        config: {
+          channelId: channel,
+          ...(featureChannel !== SAME_CHANNEL && { featureChannelId: featureChannel }),
+          interactiveActions,
+          threadUpdates,
+        },
         enabled,
       });
       onChanged();
@@ -224,6 +231,14 @@ function ChannelSettings({
         </button>
         .
       </p>
+      <div className="space-y-2 pt-1">
+        <Checkbox checked={interactiveActions} onChange={setInteractiveActions} disabled={busy}>
+          Interactive triage controls in Slack (status, priority, and open link)
+        </Checkbox>
+        <Checkbox checked={threadUpdates} onChange={setThreadUpdates} disabled={busy}>
+          Post thread updates for status changes and comments
+        </Checkbox>
+      </div>
       <DestinationSettingsFooter
         flush
         leading={<SendToggle enabled={enabled} onChange={setEnabled} disabled={busy} />}

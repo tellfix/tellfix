@@ -171,6 +171,10 @@ export interface SlackDestinationConfig {
   channel: SlackChannelRef;
   /** Where feature requests post instead. Absent: the same channel. */
   featureChannel?: SlackChannelRef;
+  /** Whether Slack alerts include interactive triage controls. Absent means on. */
+  interactiveActions?: boolean;
+  /** Whether dashboard status changes and comments post thread replies. Absent means on. */
+  threadUpdates?: boolean;
 }
 
 /** Something in Linear a destination keeps: Linear is called with the id; the
@@ -696,7 +700,12 @@ export interface DestinationInputs {
     feature: Omit<AzureDevopsWorkItemConfig, "bodyField" | "systemInfoField" | "doneState" | "reopenState" | "states">;
   };
   /** Channel ids only: the backend reads each one's name from Slack. */
-  slack: { channelId: string; featureChannelId?: string };
+  slack: {
+    channelId: string;
+    featureChannelId?: string;
+    interactiveActions?: boolean;
+    threadUpdates?: boolean;
+  };
   /** Ids only: the backend checks each against Linear and keeps its name. */
   linear: {
     teamId: string;

@@ -4,7 +4,9 @@ import type {
   Identity,
   Importance,
   IssueKind,
+  IssuePriority,
   IssueSentry,
+  IssueStatus,
   Region,
 } from "@tellfix/shared";
 import { environmentRows, isAppReport, placeName } from "@tellfix/cli/src/environment.ts";
@@ -25,6 +27,12 @@ export interface Ticket {
   /** Absent means a bug. */
   kind?: IssueKind;
   importance?: Importance;
+  /** Current triage status, when known (used by Slack interactive cards). */
+  status?: IssueStatus;
+  /** Current triage priority, when known (used by Slack interactive cards). */
+  priority?: IssuePriority;
+  /** Display name of the current assignee (never an email). */
+  assigneeName?: string;
   text?: string;
   transcript?: string;
   metadata: CapturedMetadata;
@@ -92,13 +100,48 @@ export interface RenderedHtmlTicket {
   environment: string;
 }
 
+export interface SlackPlainText {
+  type: "plain_text";
+  text: string;
+  emoji?: boolean;
+}
+
+export interface SlackSelectOption {
+  text: SlackPlainText;
+  value: string;
+}
+
+export type SlackActionElement =
+  | {
+      type: "static_select";
+      action_id: string;
+      placeholder: SlackPlainText;
+      options: SlackSelectOption[];
+      initial_option?: SlackSelectOption;
+    }
+  | {
+      type: "button";
+      action_id: string;
+      text: SlackPlainText;
+      url: string;
+      style?: "primary" | "danger";
+    };
+
+export interface SlackRenderOptions {
+  /** Include interactive Status/Priority select menus and primary Open in Tellfix button. */
+  interactiveActions?: boolean;
+  /** Always include the compact triage summary context line even when triage fields are omitted. */
+  triageSummary?: boolean;
+}
+
 /** One Block Kit block, as `renderTicketBlocks()` writes them. */
 export type SlackBlock =
   | { type: "header"; text: { type: "plain_text"; text: string } }
   | { type: "section"; text: SlackMrkdwn }
   | { type: "section"; fields: SlackMrkdwn[] }
   | { type: "image"; image_url: string; alt_text: string }
-  | { type: "context"; elements: SlackMrkdwn[] };
+  | { type: "context"; elements: SlackMrkdwn[] }
+  | { type: "actions"; block_id?: string; elements: SlackActionElement[] };
 
 /** `verbatim`: Slack formats what is written and follows the links this
  *  package writes, but reads nothing into the words themselves. Without it an
@@ -286,9 +329,12 @@ export function renderTicketAdf(ticket: Ticket, attached: AdfRenderOptions = {})
  * anyone else, and cut to what Block Kit takes: the rest is one click away in
  * Tellfix. Send `text` without `link_names`, which would undo that for it.
  */
-export function renderTicketBlocks(ticket: Ticket): RenderedSlackTicket {
+export function renderTicketBlocks(ticket: Ticket, options?: SlackRenderOptions): RenderedSlackTicket {
   const title = titleFor(ticket);
-  return { text: escapeSlack(title), blocks: slackBlocks(title, contentOf(ticket), ticket.links.dashboard) };
+  return {
+    text: escapeSlack(title),
+    blocks: slackBlocks(title, contentOf(ticket), ticket.links.dashboard, ticket, options),
+  };
 }
 
 /**
@@ -1479,7 +1525,92 @@ const SLACK_URL_MAX = 3000;
 const SLACK_FIELD_SECTIONS_MAX = 40;
 const SLACK_ERROR_PREVIEW_MAX = 200;
 
-function slackBlocks(title: string, c: Content, dashboard: string): SlackBlock[] {
+export const SLACK_ACTION_SET_STATUS = "tellfix_set_status";
+export const SLACK_ACTION_SET_PRIORITY = "tellfix_set_priority";
+export const SLACK_ACTION_OPEN_DASHBOARD = "tellfix_open_dashboard";
+
+const SLACK_STATUS_LABELS: Record<IssueStatus, string> = {
+  new: "New",
+  open: "Open",
+  in_progress: "In progress",
+  resolved: "Resolved",
+  closed: "Closed",
+};
+
+const SLACK_PRIORITY_LABELS: Record<IssuePriority, string> = {
+  none: "None",
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+  urgent: "Urgent",
+};
+
+const SLACK_STATUS_ORDER: readonly IssueStatus[] = ["new", "open", "in_progress", "resolved", "closed"];
+const SLACK_PRIORITY_ORDER: readonly IssuePriority[] = ["none", "low", "medium", "high", "urgent"];
+
+export function slackStatusLabel(status: IssueStatus): string {
+  return SLACK_STATUS_LABELS[status];
+}
+
+export function slackPriorityLabel(priority: IssuePriority): string {
+  return SLACK_PRIORITY_LABELS[priority];
+}
+
+function slackPlainText(text: string): SlackPlainText {
+  return { type: "plain_text", text };
+}
+
+function slackSelectOptions<T extends string>(values: readonly T[], labelOf: (v: T) => string): SlackSelectOption[] {
+  return values.map((value) => ({ text: slackPlainText(labelOf(value)), value }));
+}
+
+function slackTriageSummary(ticket: Pick<Ticket, "status" | "priority" | "assigneeName">): string {
+  const status = slackStatusLabel(ticket.status ?? "new");
+  const priority = slackPriorityLabel(ticket.priority ?? "none");
+  const assignee = ticket.assigneeName?.trim() || "Unassigned";
+  return `Status: ${escapeSlack(status)} · Priority: ${escapeSlack(priority)} · Assignee: ${escapeSlack(assignee)}`;
+}
+
+function slackTriageActions(ticket: Pick<Ticket, "status" | "priority">, dashboard: string): SlackBlock {
+  const status: IssueStatus = ticket.status ?? "new";
+  const priority: IssuePriority = ticket.priority ?? "none";
+  const statusOptions = slackSelectOptions(SLACK_STATUS_ORDER, slackStatusLabel);
+  const priorityOptions = slackSelectOptions(SLACK_PRIORITY_ORDER, slackPriorityLabel);
+  const elements: SlackActionElement[] = [
+    {
+      type: "static_select",
+      action_id: SLACK_ACTION_SET_STATUS,
+      placeholder: slackPlainText("Status"),
+      options: statusOptions,
+      initial_option: statusOptions.find((o) => o.value === status),
+    },
+    {
+      type: "static_select",
+      action_id: SLACK_ACTION_SET_PRIORITY,
+      placeholder: slackPlainText("Priority"),
+      options: priorityOptions,
+      initial_option: priorityOptions.find((o) => o.value === priority),
+    },
+  ];
+  if (isWebUrl(dashboard) && dashboard.length <= SLACK_URL_MAX) {
+    elements.push({
+      type: "button",
+      action_id: SLACK_ACTION_OPEN_DASHBOARD,
+      text: slackPlainText("Open in Tellfix"),
+      url: dashboard,
+      style: "primary",
+    });
+  }
+  return { type: "actions", block_id: "tellfix_triage_actions", elements };
+}
+
+function slackBlocks(
+  title: string,
+  c: Content,
+  dashboard: string,
+  ticket?: Pick<Ticket, "status" | "priority" | "assigneeName">,
+  options?: SlackRenderOptions,
+): SlackBlock[] {
   // Slack decodes the three entities in plain text too, so the title is escaped like the rest.
   const blocks: SlackBlock[] = [
     { type: "header", text: { type: "plain_text", text: slackCut(title, SLACK_HEADER_MAX) } },
@@ -1512,6 +1643,20 @@ function slackBlocks(title: string, c: Content, dashboard: string): SlackBlock[]
   if (c.consoleErrors.total > 0) context(slackConsoleErrors(c.consoleErrors));
   if (c.steps.total > 0) context(slackSteps(c.steps));
   if (c.slowInteractions.total > 0) context(slackSlowInteractions(c.slowInteractions));
+
+  const hasTriage =
+    options?.triageSummary === true ||
+    options?.interactiveActions === true ||
+    ticket?.status !== undefined ||
+    ticket?.priority !== undefined ||
+    ticket?.assigneeName !== undefined;
+  if (hasTriage) {
+    context(slackTriageSummary(ticket ?? {}));
+  }
+  if (options?.interactiveActions === true) {
+    blocks.push(slackTriageActions(ticket ?? {}, dashboard));
+  }
+
   context(slackFooter(c.links));
   return blocks;
 }
@@ -1629,7 +1774,7 @@ function isWebUrl(href: string): boolean {
 
 /** Slack's three control characters, in every kind of text. With `<` gone
  *  there is no `<!channel>`, `<@user>` or link left for Slack to act on. */
-function escapeSlack(s: string): string {
+export function escapeSlack(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 

@@ -2,6 +2,7 @@ import type { CommentUser, PublicReplyAudience } from "@tellfix/shared";
 import { Hono } from "hono";
 import { z } from "zod";
 
+import { notifySlackComment } from "../integrations/slack-updates.ts";
 import { issueAccess, projectAccess } from "../lib/access.ts";
 import {
   reporterReplyAddress,
@@ -254,6 +255,16 @@ export const issueCommentsRoute = new Hono<AppEnv>()
         }),
       );
     }
+    runInBackground(
+      c,
+      notifySlackComment(deps, {
+        issue: access.issue,
+        project: access.project,
+        commentBody: created.body,
+        authorName: author?.name ?? "A teammate",
+        members,
+      }),
+    );
 
     return c.json(toIssueComment(created, users), 201);
   })
