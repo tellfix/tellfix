@@ -284,7 +284,7 @@ export function Settings() {
             onClick={() => selectTab(t.key)}
             aria-current={activeTab === t.key ? "page" : undefined}
             className={cn(
-              "border-b-2 px-3 py-2 text-sm",
+              "border-b-2 px-3 py-2 text-sm focus-ring",
               activeTab === t.key
                 ? "border-current text-emphasis"
                 : "border-transparent text-muted hover:text-emphasis",

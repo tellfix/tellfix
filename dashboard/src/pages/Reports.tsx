@@ -2235,7 +2235,7 @@ export function Reports() {
                   aria-pressed={unresolvedOnly}
                   onClick={toggleUnresolvedOnly}
                   className={cn(
-                    "inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs",
+                    "inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs focus-ring",
                     unresolvedOnly ? "bg-interactive-hover text-emphasis" : "text-muted hover:text-emphasis",
                   )}
                 >

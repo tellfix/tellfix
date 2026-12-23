@@ -8,6 +8,7 @@ import { screenAt, tapMarks, tapsIn } from "../lib/app-events";
 import type { AppEventsLoad } from "../lib/use-app-events";
 import { CopyButton } from "./CopyButton";
 import { Eyebrow } from "./Eyebrow";
+import { ScrollRegion } from "./ScrollRegion";
 
 // What a native app sends besides its screenshot: the steps the user took
 // (events.json), and after a crash, what the system recorded about it.
@@ -31,16 +32,21 @@ export function AppSteps({ loaded, crash }: { loaded: Loaded; crash: Issue["cras
         <p className="px-1 text-xs text-muted">The app recorded no steps.</p>
       )}
       {steps.length > 0 && (
-        <ol className="max-h-96 space-y-1.5 overflow-y-auto overscroll-contain rounded-xl bg-elevated p-4">
-          {steps.map((step, i) => (
-            <li key={i} className="flex gap-3 text-xs leading-relaxed">
-              <span className="w-10 shrink-0 text-right tabular-nums text-muted">{signedClock(step.at)}</span>
-              <span className={`min-w-0 wrap-anywhere ${crashed === step.text ? "text-error" : "text-default"}`}>
-                {step.text}
-              </span>
-            </li>
-          ))}
-        </ol>
+        <ScrollRegion
+          label="App steps"
+          className="max-h-96 overflow-y-auto overscroll-contain rounded-xl bg-elevated p-4"
+        >
+          <ol className="space-y-1.5">
+            {steps.map((step, i) => (
+              <li key={i} className="flex gap-3 text-xs leading-relaxed">
+                <span className="w-10 shrink-0 text-right tabular-nums text-muted">{signedClock(step.at)}</span>
+                <span className={`min-w-0 wrap-anywhere ${crashed === step.text ? "text-error" : "text-default"}`}>
+                  {step.text}
+                </span>
+              </li>
+            ))}
+          </ol>
+        </ScrollRegion>
       )}
       <p className="px-1 pt-2 text-xs text-muted">Typed text is never recorded, only which field.</p>
     </figure>
@@ -78,9 +84,13 @@ export function CrashBlock({ crash }: { crash: NonNullable<Issue["crash"]> }) {
               <span className="text-xs text-muted">Stack · {stackNote(crash)}</span>
               <CopyButton text={crash.stackHead} />
             </div>
-            <pre className="max-h-80 overflow-auto overscroll-contain rounded-lg bg-elevated p-3 text-xs leading-relaxed text-default">
+            <ScrollRegion
+              as="pre"
+              label="Crash stack trace"
+              className="max-h-80 overflow-auto overscroll-contain rounded-lg bg-elevated p-3 text-xs leading-relaxed text-default"
+            >
               {crash.stackHead}
-            </pre>
+            </ScrollRegion>
           </div>
         )}
         {crash.url && (

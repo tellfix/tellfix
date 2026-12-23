@@ -37,7 +37,7 @@ export function BillingShell({
             <button
               type="button"
               onClick={() => void logout()}
-              className="shrink-0 text-sm text-muted hover:text-emphasis"
+              className="shrink-0 rounded-sm text-sm text-muted focus-ring hover:text-emphasis"
             >
               Log out
             </button>

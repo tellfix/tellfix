@@ -14,6 +14,7 @@ import { FormHiddenContext, useDismissLayer } from "../lib/use-dismiss-layer.ts"
 import { MessageSquarePlus, Send, X } from "./icons.tsx";
 import { DiscardStrip } from "./DiscardStrip.tsx";
 import { PanelHeader } from "./PanelHeader.tsx";
+import { ScrollRegion } from "./ScrollRegion.tsx";
 import { visibleName } from "../lib/comment-pins.ts";
 import { EmailField, NameField } from "./EmailField.tsx";
 import { popoverFitClass } from "../lib/position.ts";
@@ -302,7 +303,7 @@ function PickBar({
             ref={buttonRef}
             type="button"
             onClick={onCancel}
-            aria-label="Stop commenting"
+            aria-label="Done commenting"
             className="shrink-0 rounded-xl bg-brand px-3 py-1.5 text-sm font-bold text-on-brand shadow-button focus-ring hover:bg-brand-hover"
           >
             Done
@@ -555,9 +556,11 @@ function Popover({
             scrolls instead. */}
         <div className="-m-1 min-h-20 flex-1 overflow-y-auto overscroll-contain p-1">
           {comment.quote ? (
-            <blockquote className="mb-2 max-h-20 overflow-y-auto rounded-lg bg-background p-2 text-xs text-default [overflow-wrap:anywhere]">
-              &ldquo;{comment.quote}&rdquo;
-            </blockquote>
+            <ScrollRegion label="Quoted text" className="mb-2 max-h-20 overflow-y-auto rounded-lg bg-background p-2">
+              <blockquote className="text-xs text-default [overflow-wrap:anywhere]">
+                &ldquo;{comment.quote}&rdquo;
+              </blockquote>
+            </ScrollRegion>
           ) : (
             visibleName(comment.element) && (
               <p className="mb-2 text-xs text-muted [overflow-wrap:anywhere]">{visibleName(comment.element)}</p>
