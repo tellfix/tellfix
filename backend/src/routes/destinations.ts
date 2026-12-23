@@ -1051,6 +1051,19 @@ export const destinationsRoute = new Hono<AppEnv>()
               previous.config.project.id === config.project.id;
             return removeGitlabHook(s, integrations, previous, sameHook ? config.hook?.id : undefined);
           },
+          unsaved: async (config, s) => {
+            const made = config.hook?.id;
+            if (
+              !made ||
+              (previous?.provider === "gitlab" &&
+                previous.connectionId === conn.id &&
+                previous.config.project.id === config.project.id &&
+                previous.config.hook?.id === made)
+            ) {
+              return;
+            }
+            await removeGitlabHook(s, integrations, { provider: "gitlab", connectionId: conn.id, config });
+          },
         },
       );
     }
