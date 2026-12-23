@@ -453,6 +453,24 @@ describe("the popup", () => {
     root.remove();
   });
 
+  it("sets and clears title attributes on truncated email and footer status note", () => {
+    const { root, actions } = draw(
+      {
+        ...signedIn,
+        account: { email: "very.long.account.address@subdomain.example.com", name: "Ada" },
+      },
+      { notice: "Opening Tellfix widget on this page..." },
+    );
+    const email = root.querySelector<HTMLElement>(".email");
+    const statusNote = root.querySelector<HTMLElement>(".status-note");
+    expect(email?.title).toBe("very.long.account.address@subdomain.example.com");
+    expect(statusNote?.title).toBe("Opening Tellfix widget on this page...");
+
+    drawPopup(root, signedOut, actions, { notice: null });
+    expect(email?.title).toBe("");
+    expect(statusNote?.title).toBe("");
+  });
+
   it("gives footer links a 24px target for a mouse and keeps 44px for touch", () => {
     const css = readFileSync(join(import.meta.dirname, "popup.css"), "utf8");
     const [forMouse = "", forTouch = ""] = css.split("@media (pointer: coarse)");

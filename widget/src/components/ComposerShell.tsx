@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useId, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import type { EmailCaptureMode } from "@tellfix/shared";
 import { DiscardStrip } from "./DiscardStrip.tsx";
@@ -8,7 +8,9 @@ import { PanelHeader } from "./PanelHeader.tsx";
 import { focusInvalidEmail, isEmailReady } from "../lib/email.ts";
 import { panelClass, type Position } from "../lib/position.ts";
 import { useReporterContact } from "../lib/reporter-contact.ts";
+import { getSubmitBlocker, VOICE_BUSY_ERROR } from "../lib/submit-validation.ts";
 import type { ComposerDraftState } from "../lib/use-composer-draft.ts";
+import type { SubmitBlock } from "../lib/use-submit-block.ts";
 
 /** Props shared by the bug and feature composers. */
 export interface ComposerBaseProps {
@@ -61,6 +63,9 @@ export interface ComposerShellProps {
   defaultName?: string;
   draft: ComposerDraftState;
   canSend: boolean;
+  /** Shared with the composer, which says under its text box what is missing. */
+  block: SubmitBlock;
+  onContentBlocked?: () => void;
   onSubmit: (email: string | undefined, name: string | undefined) => void;
   children: ReactNode;
 }
@@ -76,25 +81,43 @@ export function ComposerShell({
   defaultName = "",
   draft,
   canSend,
+  block,
+  onContentBlocked,
   onSubmit,
   children,
 }: ComposerShellProps) {
   const { email, setEmail, name, setName } = useReporterContact(defaultEmail, defaultName);
   const [emailSubmitAttempted, setEmailSubmitAttempted] = useState(false);
   const emailInputRef = useRef<HTMLInputElement>(null);
-  const canSubmit = !draft.voiceBusy && canSend;
+  const emailErrorId = useId();
+
+  const emailAlertActive = emailMode !== "off" && emailSubmitAttempted && !isEmailReady(emailMode, email);
+  const submitDescribedBy = block.on ? block.id : emailAlertActive ? emailErrorId : undefined;
 
   const submit = () => {
-    if (!canSubmit) return;
-    if (!isEmailReady(emailMode, email)) {
+    const blocker = getSubmitBlocker({ voiceBusy: draft.voiceBusy, hasContent: canSend, emailMode, email });
+    if (blocker === "voice") {
+      block.set("voice");
+      return;
+    }
+    if (blocker === "content") {
+      // Rendered now, so the text box is where it stays when focus scrolls to it.
+      flushSync(() => block.set("content"));
+      onContentBlocked?.();
+      return;
+    }
+    if (blocker === "email") {
       // Rendered now, so the message is there to scroll to.
       flushSync(() => {
         if (draft.showConfirm) draft.keepEditing();
+        block.set(null);
         setEmailSubmitAttempted(true);
       });
       focusInvalidEmail(emailInputRef.current);
       return;
     }
+    block.set(null);
+    setEmailSubmitAttempted(false);
     if (draft.showConfirm) draft.keepEditing();
     draft.dropMicRequest();
     const trimmedEmail = emailMode !== "off" ? email.trim() || undefined : undefined;
@@ -115,7 +138,11 @@ export function ComposerShell({
       }}
     >
       <PanelHeader title={title} onClose={draft.requestClose} />
-      {caption && <p className="-mt-2 mb-3 truncate text-xs text-muted">{caption}</p>}
+      {caption && (
+        <p title={caption} className="-mt-2 mb-3 truncate text-xs text-muted">
+          {caption}
+        </p>
+      )}
       {draft.showConfirm && (
         <DiscardStrip message="Discard this draft?" onKeep={draft.keepEditing} onDiscard={draft.handleConfirmDiscard} />
       )}
@@ -129,9 +156,16 @@ export function ComposerShell({
           value={email}
           onChange={setEmail}
           showError={emailSubmitAttempted}
+          errorId={emailErrorId}
         />
       )}
       {showName && <NameField value={name} onChange={setName} />}
+
+      {block.on === "voice" && (
+        <p id={block.id} role="alert" aria-live="assertive" className="mt-2 text-xs text-error">
+          {VOICE_BUSY_ERROR}
+        </p>
+      )}
 
       <button
         type="button"
@@ -139,8 +173,8 @@ export function ComposerShell({
           if (!isEmailReady(emailMode, email)) e.preventDefault();
         }}
         onClick={submit}
-        disabled={!canSubmit}
-        className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-brand py-2 text-sm font-bold text-on-brand shadow-button focus-ring hover:bg-brand-hover disabled:opacity-40"
+        aria-describedby={submitDescribedBy}
+        className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-brand py-2 text-sm font-bold text-on-brand shadow-button focus-ring hover:bg-brand-hover"
       >
         <Send className="h-4 w-4" /> {submitLabel}
       </button>

@@ -285,6 +285,7 @@ export function AssigneeMenu({
       triggerContent={
         <>
           <User aria-hidden className="size-3.5 shrink-0 text-muted" />
+          {/* truncate-ok: TriageMenu wraps triggerContent in <Tip label={tip}> */}
           <span className="max-w-36 truncate">{triggerLabel}</span>
         </>
       }
@@ -298,7 +299,9 @@ export function AssigneeMenu({
       {members.map((m) => (
         <DropdownMenuItem key={m.userId} onSelect={() => onChange({ assigneeId: m.userId })}>
           <User aria-hidden className="size-3.5 shrink-0 text-muted" />
-          <span className="truncate">{m.name ?? m.email}</span>
+          <span className="truncate" title={m.name ?? m.email}>
+            {m.name ?? m.email}
+          </span>
           {assigneeId === m.userId && <Check aria-label="Current" className="ml-auto size-3.5 text-emphasis" />}
         </DropdownMenuItem>
       ))}
@@ -355,14 +358,18 @@ export function BulkTagMenu({
       {tags.map((t) => (
         <DropdownMenuItem key={`add:${t.id}`} onSelect={() => onChange({ addTagIds: [t.id] })}>
           <Tag aria-hidden className="size-3 shrink-0 text-muted" />
-          <span className="truncate">{t.name}</span>
+          <span className="truncate" title={t.name}>
+            {t.name}
+          </span>
         </DropdownMenuItem>
       ))}
       <DropdownMenuLabel className="mt-2 text-xs text-muted">Remove tag</DropdownMenuLabel>
       {tags.map((t) => (
         <DropdownMenuItem key={`rm:${t.id}`} onSelect={() => onChange({ removeTagIds: [t.id] })}>
           <Minus aria-hidden className="size-3 shrink-0 text-muted" />
-          <span className="truncate">{t.name}</span>
+          <span className="truncate" title={t.name}>
+            {t.name}
+          </span>
         </DropdownMenuItem>
       ))}
     </TriageMenu>

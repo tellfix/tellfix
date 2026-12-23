@@ -95,9 +95,50 @@ const RULES: Array<{ rule: string; pattern: RegExp; only?: (name: string) => boo
   },
 ];
 
+/** A braced JSX attribute: braces nest up to five deep. */
+const BRACED = Array.from({ length: 4 }).reduce<string>(
+  (inner) => String.raw`\{(?:[^{}]|${inner})*\}`,
+  String.raw`\{[^{}]*\}`,
+);
+/** A JSX opening tag. Looked ahead for, so one inside another's attribute is found too. */
+const OPENING_TAG = new RegExp(String.raw`(?=(<[A-Za-z][\w.]*(?=[\s>])(?:[^<>{}"]|"[^"]*"|${BRACED})*>))`, "g");
+const CLASS_NAME = new RegExp(String.raw`\sclassName=("[^"]*"|${BRACED})`);
+
+/** Every element whose text can be cut off with no way to read the rest: it needs
+ *  a `title` of its own, or a `truncate-ok:` comment just above saying what does it. */
+function truncationOffences(name: string, text: string): string[] {
+  return [...text.matchAll(OPENING_TAG)].flatMap((match) => {
+    const tag = match[1] ?? "";
+    if (!/\b(?:truncate|line-clamp-\d)/.test(CLASS_NAME.exec(tag)?.[1] ?? "") || /\stitle=/.test(tag)) return [];
+    const before = text.slice(0, match.index).split("\n");
+    return before.at(-2)?.includes("truncate-ok:") ? [] : [`${name}:${before.length}`];
+  });
+}
+
 describe("design rules", () => {
   it.each(RULES)("$rule", ({ pattern, only }) => {
     expect(offences(pattern, only)).toEqual([]);
+  });
+
+  it("text that can be cut off has its full value in a title", () => {
+    const found = FILES.filter((f) => f.name.endsWith(".tsx")).flatMap((f) => truncationOffences(f.name, f.text));
+    expect(found).toEqual([]);
+  });
+
+  it("finds text cut off without a title", () => {
+    const sample = `
+      <span className="truncate">{text}</span>
+      <h1
+        className={cn("line-clamp-2", wide && { a: "b" })}
+        onClick={() => pick({ id })}
+      >
+      <SettingsPage title="Team"><span className="truncate">{text}</span></SettingsPage>
+      <Menu className="w-52" trigger={<><span className="truncate">{text}</span></>}>
+      <span className="truncate" title={text}>{text}</span>
+      {/* truncate-ok: the row has the title */}
+      <span className="truncate">{text}</span>
+      <p className="line-clamp-none">{text}</p>`;
+    expect(truncationOffences("s.tsx", sample)).toEqual(["s.tsx:2", "s.tsx:3", "s.tsx:7", "s.tsx:8"]);
   });
 
   it("finds the source it checks", () => {

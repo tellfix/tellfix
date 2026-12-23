@@ -253,8 +253,15 @@ describe("the exported screens", () => {
         onSubmit={onSubmit}
       />,
     );
-    expect(button("Send idea")?.disabled).toBe(true);
-    act(() => typeInto(container.querySelector("textarea")!, "Dark mode"));
+    const sendBtn = button("Send idea")!;
+    const textarea = container.querySelector("textarea")!;
+    expect(sendBtn.disabled).toBe(false);
+    act(() => sendBtn.click());
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(container.textContent).toContain("Describe your idea or record a voice note.");
+    expect(document.activeElement).toBe(textarea);
+    act(() => typeInto(textarea, "Dark mode"));
+    expect(container.textContent).not.toContain("Describe your idea or record a voice note.");
     act(() => button("Blocking me")?.click());
     act(() => button("Add a screenshot")?.click());
     act(() => button("Send idea")?.click());

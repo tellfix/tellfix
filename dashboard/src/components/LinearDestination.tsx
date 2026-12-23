@@ -409,7 +409,10 @@ function KindSettings({
             aria-label={`${title}: labels`}
             className="mt-1 flex h-10 w-full min-w-0 items-center justify-between gap-2 rounded-lg border border-interactive px-3 text-left text-sm text-emphasis focus-ring disabled:opacity-50 data-[state=open]:ring-[3px] data-[state=open]:ring-focus"
           >
-            <span className="truncate">
+            <span
+              className="truncate"
+              title={labels.length === 0 ? "This team has no labels" : labelSummary(labels, draft.labelIds)}
+            >
               {labels.length === 0 ? "This team has no labels" : labelSummary(labels, draft.labelIds)}
             </span>
             <ChevronDown className="size-4 shrink-0 text-muted" aria-hidden />

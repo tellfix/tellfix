@@ -110,7 +110,9 @@ export function IssueDeliveries({
                 {label.text} <ExternalLink className="h-3 w-3" />
               </a>
             ) : (
-              <span className="truncate">{label.text}</span>
+              <span className="truncate" title={label.text}>
+                {label.text}
+              </span>
             )}
             {commentsSynced && (
               <span
