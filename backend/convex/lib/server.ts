@@ -66,6 +66,11 @@ export async function removeDestination(db: DatabaseWriter, destinationId: strin
     .withIndex("by_destination", (q) => q.eq("destinationId", destinationId))
     .collect();
   for (const delivery of sent) await db.patch("deliveries", delivery._id, { destinationId: null });
+  const commentLinks = await db
+    .query("issueCommentLinks")
+    .withIndex("by_destination", (q) => q.eq("destinationId", destinationId))
+    .collect();
+  for (const link of commentLinks) await db.delete("issueCommentLinks", link._id);
   await db.delete("destinations", destination._id);
 }
 

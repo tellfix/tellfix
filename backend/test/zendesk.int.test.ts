@@ -365,6 +365,24 @@ describe("saving a Zendesk destination", () => {
     expect(((await res.json()) as { config: Record<string, unknown> }).config).not.toHaveProperty("webhook");
   });
 
+  it("removes the webhook and trigger it just made when the destination can't be saved", async () => {
+    const zd = fakeZendesk();
+    const { me, project, headers } = await setup();
+    const conn = await makeZendeskConnection(me.id);
+    const failing = vi
+      .spyOn(getStore().integrations, "saveDestination")
+      .mockRejectedValueOnce(new Error("database went away"));
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const res = await put(headers, project.id, conn.id, { tags: [] });
+    expect(res.status).toBe(500);
+    expect(zd.calls.some((c) => c.method === "POST" && c.path === "/api/v2/webhooks")).toBe(true);
+    expect(zd.calls.some((c) => c.method === "DELETE" && c.path.startsWith("/api/v2/webhooks/"))).toBe(true);
+    expect(zd.hooks.size).toBe(0);
+    expect(zd.triggers.size).toBe(0);
+    failing.mockRestore();
+    error.mockRestore();
+  });
+
   it("400s ids and tags Zendesk wouldn't take, 422s a group it doesn't have, and marks a rejected token", async () => {
     fakeZendesk();
     const { me, project, headers } = await setup();
@@ -375,7 +393,12 @@ describe("saving a Zendesk destination", () => {
 
     vi.unstubAllGlobals();
     fakeZendesk({ rejectAll: true });
-    expect((await put(headers, project.id, conn.id, { groupId: "2", tags: [] })).status).toBe(409);
+    const rejected = await put(headers, project.id, conn.id, { groupId: "2", tags: [] });
+    expect(rejected.status).toBe(409);
+    expect(await rejected.json()).toEqual({
+      error: "Zendesk rejected the token. Connect Zendesk again.",
+      code: "needs_reauth",
+    });
     expect((await getStore().integrations.getConnection(conn.id))?.status).toBe("needs_reauth");
   });
 });

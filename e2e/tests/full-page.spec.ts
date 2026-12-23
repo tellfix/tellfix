@@ -108,7 +108,9 @@ test("a full page is stitched in order, and a blur lands on what it covers", asy
 test("a cropped screenshot sends only what was kept", async ({ page }) => {
   await page.goto(`${WIDGET_URL}/tall.html`);
   await choose(page, /^Screenshot/);
-  await expect(snapshot(page)).toBeVisible();
+  // Well under the 6 seconds an image that never loads is given: the page has
+  // one, in a closed menu.
+  await expect(snapshot(page)).toBeVisible({ timeout: 4_000 });
   await page.keyboard.press("x");
   await drag(page, [100, 210], [500, 390]);
   await send(page);
