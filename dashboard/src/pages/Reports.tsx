@@ -1761,6 +1761,7 @@ export function Reports() {
               <InstallSnippet
                 projectKey={project.key}
                 projectId={project.id}
+                projectName={project.name}
                 allowedOrigins={project.allowedOrigins}
                 manageDomainsAction={
                   <Link

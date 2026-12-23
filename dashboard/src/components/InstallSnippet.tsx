@@ -1,8 +1,10 @@
 import { ChevronRight } from "lucide-react";
 import { useId, useState, type ReactNode } from "react";
+import { Link, useLocation } from "react-router";
 
 import { track } from "../lib/analytics";
 import { API_URL } from "../lib/authConfig";
+import { installGuideTarget, type InstallGuideState } from "../lib/install-guide";
 import {
   cmsProviders,
   DEFAULT_WIDGET_OPTIONS,
@@ -18,6 +20,7 @@ import {
   type WidgetThemeOption,
   type WidgetTriggerMode,
 } from "../lib/snippet";
+import { CodePane } from "./CodePane";
 import { CopyButton } from "./CopyButton";
 import { RadioGroup, RadioGroupItem } from "./ui/radio-group";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
@@ -49,6 +52,7 @@ const CONSOLE_OPTIONS: ReadonlyArray<{ value: WidgetConsoleCapture; label: strin
 export interface InstallSnippetProps {
   projectKey: string;
   projectId?: string;
+  projectName?: string;
   /** Project's configured `allowedOrigins`; when supplied, shown inline as a
    *  prerequisite so teams configure domains before testing. */
   allowedOrigins?: readonly string[];
@@ -58,13 +62,41 @@ export interface InstallSnippetProps {
 
 /** Multi-platform install hub with interactive widget configuration controls
  *  and inline allowed-domain prerequisites. */
-export function InstallSnippet({ projectKey, projectId, allowedOrigins, manageDomainsAction }: InstallSnippetProps) {
+export function InstallSnippet({
+  projectKey,
+  projectId,
+  projectName,
+  allowedOrigins,
+  manageDomainsAction,
+}: InstallSnippetProps) {
+  const location = useLocation();
   const endpoint = `${API_URL}/ingest`;
   const tabs = installTabs(undefined, endpoint);
   const providers = cmsProviders(endpoint);
   const [picked, setPicked] = useState<InstallPlatform>("web");
   const [cmsProvider, setCmsProvider] = useState<CmsProvider>("gtm");
   const [options, setOptions] = useState<WidgetSnippetOptions>(() => ({ ...DEFAULT_WIDGET_OPTIONS }));
+
+  const isProjectRoute = location.pathname.startsWith("/projects/");
+  const returnTo = isProjectRoute
+    ? `${location.pathname}${location.search}`
+    : projectId
+      ? `/projects/${projectId}/settings?tab=install`
+      : undefined;
+  const returnLabel = isProjectRoute
+    ? location.pathname.endsWith("/settings")
+      ? "Back to Settings"
+      : "Back to project"
+    : projectId
+      ? "Back to Settings"
+      : undefined;
+  const guideState: InstallGuideState = {
+    ...(projectId ? { projectId } : {}),
+    projectKey,
+    ...(projectName ? { projectName } : {}),
+    ...(returnTo ? { returnTo } : {}),
+    ...(returnLabel ? { returnLabel } : {}),
+  };
 
   const tab = tabs.find((t) => t.platform === picked) ?? tabs[0];
   if (!tab) return null;
@@ -99,7 +131,7 @@ export function InstallSnippet({ projectKey, projectId, allowedOrigins, manageDo
         </RadioGroup>
       )}
 
-      <CodePane file={file} code={code}>
+      <CodePane file={file} code={code} wrap>
         <CopyButton
           text={code}
           label={copyLabel}
@@ -118,9 +150,13 @@ export function InstallSnippet({ projectKey, projectId, allowedOrigins, manageDo
           Add the Tellfix library to your app target (iOS 15+). If you restrict apps in Settings, include your bundle
           ID. For voice notes, add NSMicrophoneUsageDescription to Info.plist. To check it works, send a test report:
           the connection check is for websites.{" "}
-          <a className="underline" href="/install/ios">
+          <Link
+            className="text-emphasis underline focus-ring"
+            to={installGuideTarget("/install/ios", projectId)}
+            state={guideState}
+          >
             iOS install guide
-          </a>
+          </Link>
         </p>
       )}
 
@@ -129,22 +165,34 @@ export function InstallSnippet({ projectKey, projectId, allowedOrigins, manageDo
           Add the Kotlin SDK from source (Android 7.0+). If you restrict apps in Settings, include your package name.
           For voice notes, declare RECORD_AUDIO in your manifest. To check it works, send a test report: the connection
           check is for websites.{" "}
-          <a className="underline" href="/install/android">
+          <Link
+            className="text-emphasis underline focus-ring"
+            to={installGuideTarget("/install/android", projectId)}
+            state={guideState}
+          >
             Android install guide
-          </a>
+          </Link>
         </p>
       )}
 
       {tab.platform === "react-native" && (
         <p className="text-sm text-muted">
           Install the local package and rebuild your app. Expo Go cannot load Tellfix. See the{" "}
-          <a className="underline" href="/install/react-native">
+          <Link
+            className="text-emphasis underline focus-ring"
+            to={installGuideTarget("/install/react-native", projectId)}
+            state={guideState}
+          >
             React Native guide
-          </a>{" "}
+          </Link>{" "}
           or the{" "}
-          <a className="underline" href="/install/expo">
+          <Link
+            className="text-emphasis underline focus-ring"
+            to={installGuideTarget("/install/expo", projectId)}
+            state={guideState}
+          >
             Expo guide
-          </a>
+          </Link>
           . If you restrict apps, include both app IDs. To check it works, send a test report: the connection check is
           for websites.
         </p>
@@ -152,9 +200,13 @@ export function InstallSnippet({ projectKey, projectId, allowedOrigins, manageDo
       {tab.platform === "flutter" && (
         <p className="text-sm text-muted">
           Add the local plugin and rebuild for Android or iOS. Wrap sensitive widgets in TellfixMask.{" "}
-          <a className="underline" href="/install/flutter">
+          <Link
+            className="text-emphasis underline focus-ring"
+            to={installGuideTarget("/install/flutter", projectId)}
+            state={guideState}
+          >
             Flutter install guide
-          </a>
+          </Link>
         </p>
       )}
       {!NATIVE_PLATFORMS.has(tab.platform) && allowedOrigins !== undefined && (
@@ -173,7 +225,7 @@ export function InstallSnippet({ projectKey, projectId, allowedOrigins, manageDo
               that fails while it starts, paste this as the first thing in <code>&lt;head&gt;</code>. It keeps up to 50
               errors until the widget loads, and the page still logs them as before.
             </p>
-            <CodePane file="<head>" code={EARLY_TAG}>
+            <CodePane file="<head>" code={EARLY_TAG} wrap>
               <CopyButton text={EARLY_TAG} label="Copy" />
             </CodePane>
             <p className="text-muted">
@@ -331,20 +383,6 @@ function AllowedDomainsPrerequisite({
         )}
       </p>
       {manageDomainsAction}
-    </div>
-  );
-}
-
-function CodePane({ file, code, children }: { file: string; code: string; children: ReactNode }) {
-  return (
-    <div className="overflow-hidden rounded-xl bg-elevated">
-      <div className="flex items-center justify-between px-3 pt-2">
-        <span className="text-xs text-muted">{file}</span>
-        {children}
-      </div>
-      <code className="block overflow-x-auto whitespace-pre-wrap break-all p-3 text-xs leading-relaxed text-default">
-        {code}
-      </code>
     </div>
   );
 }
