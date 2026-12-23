@@ -5,6 +5,7 @@ import { cleanIdentity, fieldHref, hasReporter, highlightLine, initials, reporte
 import { useFlash } from "../lib/flash";
 import { timeAgo } from "../lib/utils";
 import { Eyebrow } from "./Eyebrow";
+import { useLiveAnnouncer } from "./ui/live-announcer-context";
 
 /**
  * Who filed the report, and everything the host app sent about them. Nothing
@@ -91,7 +92,10 @@ export function ReporterCard({
           <dl className="grid grid-cols-2 gap-x-4 gap-y-3 px-4 pb-4">
             {tiles.map((tile, i) => (
               <div key={`${tile.label}-${i}`} className={`min-w-0 ${wide(tile, i) ? "col-span-2" : ""}`}>
-                <dt className="truncate text-xs text-muted">{tile.label}</dt>
+                <dt className="truncate text-xs text-muted" title={tile.label}>
+                  {tile.label}
+                </dt>
+                {/* truncate-ok: TileValue has the title */}
                 <dd className="mt-0.5 truncate text-xs">
                   <TileValue field={tile} />
                 </dd>
@@ -146,12 +150,16 @@ function ActionLink({
 
 function CopyAll({ text }: { text: string }) {
   const [copied, flashCopied] = useFlash(1500);
+  const { announce } = useLiveAnnouncer();
   return (
     <button
       type="button"
       title="Copy every detail"
       onClick={() => {
-        void navigator.clipboard.writeText(text).then(flashCopied);
+        void navigator.clipboard.writeText(text).then(() => {
+          flashCopied();
+          announce("Reporter details copied to clipboard", "polite");
+        });
       }}
       className={ACTION}
     >

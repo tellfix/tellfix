@@ -142,7 +142,12 @@ function RoadmapCard({
       <div className="min-w-0 flex-1">
         <h3 className="text-sm font-bold text-emphasis">{feature.title}</h3>
         {feature.description && (
-          <p className="mt-1 line-clamp-3 wrap-anywhere text-xs leading-relaxed text-default">{feature.description}</p>
+          <p
+            className="mt-1 line-clamp-3 wrap-anywhere text-xs leading-relaxed text-default"
+            title={feature.description}
+          >
+            {feature.description}
+          </p>
         )}
       </div>
     </div>
@@ -319,8 +324,9 @@ export function PublicPortal() {
                 type="button"
                 aria-current={view === tab.key ? "page" : undefined}
                 onClick={() => setView(tab.key)}
+                data-label={tab.label}
                 className={cn(
-                  "border-b-2 px-3 py-2 text-sm focus-ring",
+                  "bold-width border-b-2 px-3 py-2 text-sm focus-ring",
                   view === tab.key
                     ? "border-current font-bold text-emphasis"
                     : "border-transparent text-muted hover:text-emphasis",

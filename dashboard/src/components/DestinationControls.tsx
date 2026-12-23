@@ -4,8 +4,12 @@ import type { IntegrationConnection } from "@tellfix/shared";
 
 import type { DestinationAction } from "../lib/use-destination-action";
 import { cn } from "../lib/utils";
+import { InlineConfirm } from "./InlineConfirm";
 import { Button } from "./ui/button";
 import { Select } from "./ui/select";
+import { StatusBanner } from "./ui/status-banner";
+
+export { InlineConfirm };
 
 // Shared destination card primitives (GitHub, Azure DevOps, Linear, Shortcut, Slack, Webhook).
 
@@ -211,44 +215,6 @@ export function SendTest({
   );
 }
 
-/** Inline confirmation strip for destructive actions inside a destination card. */
-export function InlineConfirm({
-  message,
-  confirmLabel,
-  busyLabel,
-  busy,
-  onConfirm,
-  onCancel,
-}: {
-  message: ReactNode;
-  confirmLabel: string;
-  busyLabel: string;
-  busy: boolean;
-  onConfirm: () => void;
-  onCancel: () => void;
-}) {
-  return (
-    <div className="space-y-3 rounded-lg bg-error px-3.5 py-3" role="alert">
-      <p className="text-sm text-error">{message}</p>
-      <div className="flex flex-wrap items-center gap-2">
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={busy}
-          className="border-error font-bold text-error hover:bg-error-hover hover:text-error"
-          onClick={onConfirm}
-        >
-          {busy ? busyLabel : confirmLabel}
-        </Button>
-        <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={onCancel}>
-          Cancel
-        </Button>
-      </div>
-    </div>
-  );
-}
-
 /** Section heading inside a destination's settings form. */
 export function DestinationHeading({ children }: { children: ReactNode }) {
   return <div className="pt-3 pb-1 text-xs font-bold text-default">{children}</div>;
@@ -341,8 +307,12 @@ export function DestinationSettingsFooter({
           />
         </div>
       )}
-      {error && <p className="text-xs text-error">{error}</p>}
-      {notice && <p className="text-xs text-default">{notice}</p>}
+      {error && <StatusBanner className="text-xs">{error}</StatusBanner>}
+      {notice && (
+        <StatusBanner variant="status" className="text-xs">
+          {notice}
+        </StatusBanner>
+      )}
       <TestReportLink
         sent={sent}
         draftKey={draftKey}

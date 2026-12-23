@@ -13,6 +13,8 @@ import type {
   TeamRole,
 } from "@tellfix/shared";
 
+import { ConfirmDialog } from "../components/ConfirmDialog";
+import { useConfirm } from "../components/confirm-context";
 import { CopyButton } from "../components/CopyButton";
 import { SettingsListCard, SettingsPage, SettingsSection, StandaloneSettingsShell } from "../components/SettingsLayout";
 import { Badge } from "../components/ui/badge";
@@ -180,8 +182,12 @@ function BatchInviteSummary({ results }: { results: BatchInviteResult[] }) {
               className="flex items-center justify-between gap-3 rounded-lg bg-interactive-hover px-3 py-2"
             >
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-xs font-bold text-emphasis">{r.invite.email}</span>
-                <code className="block truncate text-xs text-default">{r.invite.url}</code>
+                <span className="block truncate text-xs font-bold text-emphasis" title={r.invite.email}>
+                  {r.invite.email}
+                </span>
+                <code className="block truncate text-xs text-default" title={r.invite.url}>
+                  {r.invite.url}
+                </code>
               </span>
               <CopyButton text={r.invite.url} label="Copy link" />
             </div>
@@ -387,7 +393,7 @@ function ShareableInviteLinks({
               {ROLE_LABELS[shown.role].toLowerCase()}.
             </StatusBanner>
             <div className="flex items-center justify-between gap-3 rounded-lg bg-interactive-hover px-3 py-2">
-              <code className="truncate text-xs text-default" aria-label="New shareable invite link">
+              <code className="truncate text-xs text-default" aria-label="New shareable invite link" title={shown.url}>
                 {shown.url}
               </code>
               <CopyButton text={shown.url} label="Copy link" />
@@ -400,11 +406,17 @@ function ShareableInviteLinks({
         <SettingsListCard error={loadError} onRetry={onRetry}>
           {links.map((link) => {
             const status = inviteLinkStatus(link);
+            const title = `${ROLE_LABELS[link.role]} link`;
+            const detail = inviteLinkDetail(link);
             return (
               <li key={link.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm text-emphasis">{ROLE_LABELS[link.role]} link</span>
-                  <span className="block truncate text-xs text-muted">{inviteLinkDetail(link)}</span>
+                  <span className="block truncate text-sm text-emphasis" title={title}>
+                    {title}
+                  </span>
+                  <span className="block truncate text-xs text-muted" title={detail}>
+                    {detail}
+                  </span>
                 </span>
                 <Badge variant={LINK_BADGE_VARIANTS[status]}>{INVITE_LINK_STATUS_LABELS[status]}</Badge>
                 {status !== "revoked" && (
@@ -556,6 +568,7 @@ function TeamSettings({
   onProjectCreated: (project: Project) => void;
 }) {
   const { data: session } = useSession();
+  const confirm = useConfirm();
   const [members, setMembers] = useState<TeamMember[] | null>(null);
   const [invites, setInvites] = useState<TeamInvite[]>([]);
   const [inviteLinks, setInviteLinks] = useState<TeamInviteLink[]>([]);
@@ -564,6 +577,8 @@ function TeamSettings({
   const [actionError, setActionError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
+  const [pendingRevoke, setPendingRevoke] = useState<TeamInvite | null>(null);
+  const [revokeError, setRevokeError] = useState<string | null>(null);
 
   const teamId = team.id;
   const actor = team.role;
@@ -614,19 +629,58 @@ function TeamSettings({
     }
   }
 
-  async function leave(userId: string) {
-    if (!window.confirm(`Leave ${team.name}? You'll lose access to its projects.`)) return;
-    setBusy(`remove:${userId}`);
-    setActionError(null);
+  function leave(userId: string) {
+    void confirm({
+      title: `Leave ${team.name}?`,
+      description: "You'll lose access to its projects.",
+      confirmLabel: "Leave team",
+      busyLabel: "Leaving…",
+      tone: "destructive",
+      onConfirm: async () => {
+        setBusy(`remove:${userId}`);
+        setActionError(null);
+        try {
+          await api.removeMember(teamId, userId);
+          localStorage.removeItem(LAST_PROJECT_KEY);
+          // A full load, so the project list is fetched again without this Team.
+          // Stays busy: the buttons of a Team they've left mustn't come back
+          // while the page goes.
+          window.location.assign("/");
+        } catch (err) {
+          setBusy(null);
+          throw err;
+        }
+      },
+    });
+  }
+
+  function removeMember(member: TeamMember) {
+    void confirm({
+      title: `Remove ${member.email}?`,
+      description: `They'll lose access to ${team.name} and its projects. This also revokes every shareable invite link.`,
+      confirmLabel: "Remove member",
+      busyLabel: "Removing…",
+      tone: "destructive",
+      onConfirm: async () => {
+        setActionError(null);
+        await api.removeMember(teamId, member.userId);
+        setReload((n) => n + 1);
+      },
+    });
+  }
+
+  async function confirmRevokeInvite() {
+    if (!pendingRevoke) return;
+    const target = pendingRevoke;
+    setBusy(`revoke:${target.id}`);
+    setRevokeError(null);
     try {
-      await api.removeMember(teamId, userId);
-      localStorage.removeItem(LAST_PROJECT_KEY);
-      // A full load, so the project list is fetched again without this Team.
-      // Stays busy: the buttons of a Team they've left mustn't come back
-      // while the page goes.
-      window.location.assign("/");
+      await api.revokeInvite(teamId, target.id);
+      setPendingRevoke(null);
+      setReload((n) => n + 1);
     } catch (err) {
-      if (!isAuthRedirect(err)) setActionError((err as Error).message);
+      if (!isAuthRedirect(err)) setRevokeError((err as Error).message);
+    } finally {
       setBusy(null);
     }
   }
@@ -692,11 +746,15 @@ function TeamSettings({
               <li key={m.userId} className="flex items-center gap-3 px-4 py-3">
                 <Avatar member={m} />
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm text-emphasis">
+                  <span className="block truncate text-sm text-emphasis" title={m.name?.trim() || m.email}>
                     {m.name?.trim() || m.email}
                     {self && <span className="ml-1.5 text-xs text-muted">(you)</span>}
                   </span>
-                  {m.name?.trim() && <span className="block truncate text-xs text-muted">{m.email}</span>}
+                  {m.name?.trim() && (
+                    <span className="block truncate text-xs text-muted" title={m.email}>
+                      {m.email}
+                    </span>
+                  )}
                 </span>
                 {roles.length > 0 ? (
                   <Select
@@ -716,7 +774,7 @@ function TeamSettings({
                 )}
                 {self
                   ? !lastOwner && (
-                      <Button variant="ghost" size="sm" disabled={busy !== null} onClick={() => void leave(m.userId)}>
+                      <Button variant="ghost" size="sm" disabled={busy !== null} onClick={() => leave(m.userId)}>
                         Leave
                       </Button>
                     )
@@ -726,11 +784,7 @@ function TeamSettings({
                         size="sm"
                         disabled={busy !== null}
                         className="text-error hover:text-error"
-                        onClick={() => {
-                          if (window.confirm(`Remove ${m.email} from ${team.name}?`)) {
-                            void run(`remove:${m.userId}`, () => api.removeMember(teamId, m.userId));
-                          }
-                        }}
+                        onClick={() => removeMember(m)}
                       >
                         Remove
                       </Button>
@@ -749,7 +803,9 @@ function TeamSettings({
               return (
                 <li key={invite.id} className="flex flex-wrap items-center gap-2 px-4 py-3">
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm text-emphasis">{invite.email}</span>
+                    <span className="block truncate text-sm text-emphasis" title={invite.email}>
+                      {invite.email}
+                    </span>
                     <span className="block text-xs text-muted">
                       {ROLE_LABELS[invite.role]} · invited {timeAgo(invite.createdAt)}
                     </span>
@@ -774,7 +830,10 @@ function TeamSettings({
                     size="sm"
                     disabled={busy !== null}
                     className="text-error hover:text-error"
-                    onClick={() => void run(`revoke:${invite.id}`, () => api.revokeInvite(teamId, invite.id))}
+                    onClick={() => {
+                      setRevokeError(null);
+                      setPendingRevoke(invite);
+                    }}
                   >
                     Revoke
                   </Button>
@@ -784,7 +843,6 @@ function TeamSettings({
           </SettingsListCard>
         </SettingsSection>
       )}
-
       <SettingsSection label="Projects" hint="Everyone in the team can open these.">
         <SettingsListCard
           loading={projects === null && !projectsError}
@@ -798,12 +856,15 @@ function TeamSettings({
               <span className="min-w-0 flex-1">
                 <Link
                   to={`/projects/${p.id}`}
+                  title={p.name}
                   className="block truncate text-sm text-emphasis underline underline-offset-4 focus-ring hover:text-default"
                 >
                   {p.name}
                 </Link>
                 {p.allowedOrigins.length > 0 && (
-                  <span className="block truncate text-xs text-muted">{p.allowedOrigins.join(", ")}</span>
+                  <span className="block truncate text-xs text-muted" title={p.allowedOrigins.join(", ")}>
+                    {p.allowedOrigins.join(", ")}
+                  </span>
                 )}
               </span>
             </li>
@@ -811,6 +872,23 @@ function TeamSettings({
         </SettingsListCard>
         {admin && <TeamProjectForm teamId={teamId} onCreated={onProjectCreated} />}
       </SettingsSection>
+
+      <ConfirmDialog
+        open={pendingRevoke !== null}
+        title={pendingRevoke ? `Revoke invite for ${pendingRevoke.email}?` : ""}
+        description={
+          pendingRevoke ? `Their invite link will no longer work. You can send a new invite later if needed.` : ""
+        }
+        confirmLabel="Revoke invite"
+        busyLabel="Revoking…"
+        busy={pendingRevoke !== null && busy === `revoke:${pendingRevoke.id}`}
+        error={revokeError}
+        onCancel={() => {
+          setPendingRevoke(null);
+          setRevokeError(null);
+        }}
+        onConfirm={() => void confirmRevokeInvite()}
+      />
     </SettingsPage>
   );
 }
