@@ -369,6 +369,7 @@ const ReportRow = memo(function ReportRow({
               className="inline-flex max-w-28 items-center gap-1 truncate rounded-md bg-background px-1.5 py-0.5 text-xs text-default"
             >
               <Tag className="size-2.5 shrink-0 text-muted" aria-hidden />
+              {/* truncate-ok: the chip has the title */}
               <span className="truncate">{tag.name}</span>
             </span>
           ))}
@@ -377,8 +378,10 @@ const ReportRow = memo(function ReportRow({
         )}
         {issue.assignee && (
           <Tip label={`Assigned to ${issue.assignee.name ?? issue.assignee.email}`}>
+            {/* truncate-ok: the Tip names them */}
             <span className="inline-flex max-w-24 items-center gap-1 truncate text-xs text-muted">
               <User className="size-3 shrink-0" aria-hidden />
+              {/* truncate-ok: the Tip names them */}
               <span className="truncate">{issue.assignee.name ?? issue.assignee.email}</span>
             </span>
           </Tip>

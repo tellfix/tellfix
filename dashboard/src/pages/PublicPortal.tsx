@@ -324,8 +324,9 @@ export function PublicPortal() {
                 type="button"
                 aria-current={view === tab.key ? "page" : undefined}
                 onClick={() => setView(tab.key)}
+                data-label={tab.label}
                 className={cn(
-                  "border-b-2 px-3 py-2 text-sm focus-ring",
+                  "bold-width border-b-2 px-3 py-2 text-sm focus-ring",
                   view === tab.key
                     ? "border-current font-bold text-emphasis"
                     : "border-transparent text-muted hover:text-emphasis",

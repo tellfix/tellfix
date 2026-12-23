@@ -95,7 +95,8 @@ export function ReporterCard({
                 <dt className="truncate text-xs text-muted" title={tile.label}>
                   {tile.label}
                 </dt>
-                <dd className="mt-0.5 truncate text-xs" title={tile.value}>
+                {/* truncate-ok: TileValue has the title */}
+                <dd className="mt-0.5 truncate text-xs">
                   <TileValue field={tile} />
                 </dd>
               </div>

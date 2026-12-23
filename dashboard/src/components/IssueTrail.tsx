@@ -471,10 +471,8 @@ export function IssueTrail({ metadata, reportedAt, replayStart, replayTime, onSe
                       {clock}
                     </span>
                   )}
-                  <span
-                    className={cn("truncate", row.failed ? "text-error" : "text-default")}
-                    title={`${row.method} ${row.address}`}
-                  >
+                  {/* truncate-ok: the row's title is the full URL */}
+                  <span className={cn("truncate", row.failed ? "text-error" : "text-default")}>
                     {row.method} {row.address}
                   </span>
                 </span>

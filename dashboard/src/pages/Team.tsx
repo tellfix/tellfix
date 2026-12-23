@@ -835,12 +835,15 @@ function TeamSettings({
               <span className="min-w-0 flex-1">
                 <Link
                   to={`/projects/${p.id}`}
+                  title={p.name}
                   className="block truncate text-sm text-emphasis underline underline-offset-4 focus-ring hover:text-default"
                 >
                   {p.name}
                 </Link>
                 {p.allowedOrigins.length > 0 && (
-                  <span className="block truncate text-xs text-muted">{p.allowedOrigins.join(", ")}</span>
+                  <span className="block truncate text-xs text-muted" title={p.allowedOrigins.join(", ")}>
+                    {p.allowedOrigins.join(", ")}
+                  </span>
                 )}
               </span>
             </li>
