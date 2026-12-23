@@ -1,6 +1,6 @@
-import type { ReactNode, Ref } from "react";
+import { useState, type ReactNode, type Ref } from "react";
 import { ExternalLink, Lightbulb, ZoomIn } from "lucide-react";
-import type { Issue } from "@tellfix/shared";
+import type { Issue, Region } from "@tellfix/shared";
 import {
   SessionReplay,
   type SessionReplayHandle,
@@ -60,15 +60,42 @@ function Figure({ label, aside, children }: { label: string; aside?: string; chi
   );
 }
 
-function Shot({ label, url, onZoom }: { label: string; url: string; onZoom: (u: string) => void }) {
+interface Size {
+  width: number;
+  height: number;
+}
+
+/** The size of the close-up the backend cuts out of a screenshot of the window
+ *  (cropRegionSync): a marked element can reach outside it. */
+function cropSize(region: Region | undefined, viewport: Size): Size | undefined {
+  return (
+    region && {
+      width: Math.min(region.width, viewport.width - Math.max(0, region.x)),
+      height: Math.min(region.height, viewport.height - Math.max(0, region.y)),
+    }
+  );
+}
+
+/** `size` only holds the picture's place until it loads, then its own shape
+ *  counts: a full-page or cropped screenshot isn't shaped like the window. */
+function Shot({ label, url, size, onZoom }: { label: string; url: string; size?: Size; onZoom: (u: string) => void }) {
+  const [failed, setFailed] = useState(false);
+  const hold = size && !failed && size.width > 0 && size.height > 0 ? size : undefined;
   return (
     <button
       type="button"
       onClick={() => onZoom(url)}
       aria-label={`Enlarge ${label.toLowerCase()}`}
-      className="group relative block w-full overflow-hidden rounded-xl focus-ring focus-ring-inset"
+      className="group relative block w-full overflow-hidden rounded-xl bg-elevated focus-ring focus-ring-inset"
     >
-      <img src={url} alt={label} className="w-full cursor-zoom-in group-hover:opacity-95" />
+      <img
+        src={url}
+        alt={label}
+        width={hold?.width}
+        height={hold?.height}
+        onError={() => setFailed(true)}
+        className="h-auto w-full cursor-zoom-in group-hover:opacity-95"
+      />
       <span className="pointer-events-none absolute right-3 top-3 flex items-center gap-1 rounded-md bg-elevated px-2 py-1 text-xs text-emphasis opacity-0 group-hover:opacity-100">
         <ZoomIn className="h-3.5 w-3.5" /> Enlarge
       </span>
@@ -199,12 +226,22 @@ export function ReportMediaColumn({
               : undefined
           }
         >
-          <Shot label="Highlighted region" url={issue.crop.url} onZoom={onZoom} />
+          <Shot
+            label="Highlighted region"
+            url={issue.crop.url}
+            size={cropSize(issue.region, m.viewport)}
+            onZoom={onZoom}
+          />
         </Figure>
       )}
       {issue.screenshot?.url && (
         <Figure label={issue.session ? "Last frame" : "Full screenshot"}>
-          <Shot label={issue.session ? "Last frame" : "Full screenshot"} url={issue.screenshot.url} onZoom={onZoom} />
+          <Shot
+            label={issue.session ? "Last frame" : "Full screenshot"}
+            url={issue.screenshot.url}
+            size={m.viewport}
+            onZoom={onZoom}
+          />
         </Figure>
       )}
       {/* single-line notes up to 140 chars already read in full as the header title */}

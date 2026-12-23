@@ -983,7 +983,8 @@ export function IssueDiscussionPanel({
                 <RadioGroupItem
                   key={option}
                   value={option}
-                  className="rounded-md px-2 py-1 text-xs text-muted hover:bg-interactive-hover hover:text-emphasis data-[state=checked]:bg-background data-[state=checked]:font-bold data-[state=checked]:text-emphasis"
+                  data-label={option === "internal" ? "Internal" : "Public reply"}
+                  className="bold-width rounded-md px-2 py-1 text-xs text-muted hover:bg-interactive-hover hover:text-emphasis data-[state=checked]:bg-background data-[state=checked]:font-bold data-[state=checked]:text-emphasis"
                 >
                   {option === "internal" ? "Internal" : "Public reply"}
                 </RadioGroupItem>

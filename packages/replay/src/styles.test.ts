@@ -96,4 +96,10 @@ describe("replay styles", () => {
       ).toBe(true);
     }
   });
+
+  it("make the text buttons at least 24px each way", () => {
+    const rule = css.match(/\.bb-replay__text-btn\s*\{[^}]*\}/)?.[0] ?? "";
+    expect(rule).toMatch(/min-width:\s*24px;/);
+    expect(rule).toMatch(/min-height:\s*24px;/);
+  });
 });
