@@ -1,6 +1,6 @@
 import type { IssueAssignee } from "@tellfix/shared";
 
-import type { IssueRecord, ProjectTagRecord } from "../store/types.ts";
+import type { IssueExportMetadata, IssueExportRecord, ProjectTagRecord } from "../store/types.ts";
 import { issueTitle } from "./serialize.ts";
 
 /** UTF-8 Byte Order Mark so Excel opens UTF-8 CSV files without mojibake. */
@@ -74,13 +74,19 @@ export interface CsvRowContext {
   tags?: readonly ProjectTagRecord[];
 }
 
-/** Maps a full `IssueRecord` and its resolved relations into the CSV columns. */
-export function issueToCsvRow(row: IssueRecord, ctx: CsvRowContext): string {
+/** Structural input satisfied by both `IssueExportRecord` and `IssueRecord`. */
+export type CsvIssueRow = Omit<IssueExportRecord, "consoleErrorCount" | "metadata"> & {
+  consoleErrorCount?: number;
+  metadata: IssueExportMetadata & { consoleErrors?: readonly string[] };
+};
+
+/** Maps an `IssueExportRecord` (or full `IssueRecord`) and its resolved relations into the CSV columns. */
+export function issueToCsvRow(row: CsvIssueRow, ctx: CsvRowContext): string {
   const { metadata } = row;
   const assignee = ctx.assignee ? (ctx.assignee.name ?? ctx.assignee.email) : "";
   const tags = ctx.tags?.map((t) => t.name).join(", ") ?? "";
   const viewport = metadata.viewport ? `${metadata.viewport.width}x${metadata.viewport.height}` : "";
-  const consoleErrorCount = metadata.consoleErrors?.length ?? 0;
+  const consoleErrorCount = row.consoleErrorCount ?? metadata.consoleErrors?.length ?? 0;
 
   return formatCsvRow([
     row.id,

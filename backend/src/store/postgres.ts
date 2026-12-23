@@ -1,4 +1,15 @@
-import type { AppInfo, DeviceInfo, Identity, ReportField, ReportPlatform } from "@tellfix/shared";
+import type {
+  AppInfo,
+  CapturedMetadata,
+  CrashSummary,
+  DeviceInfo,
+  Identity,
+  IssueKind,
+  IssuePriority,
+  IssueStatus,
+  ReportField,
+  ReportPlatform,
+} from "@tellfix/shared";
 import { DrizzleAdapter } from "@auth/drizzle-adapter";
 import {
   and,
@@ -79,6 +90,7 @@ import type {
   InviteLinkAcceptance,
   IssueContentFilter,
   IssueCursor,
+  IssueExportRecord,
   IssueFilter,
   IssueSort,
   IssueSummaryRecord,
@@ -110,6 +122,72 @@ const issueHaystack = sql`lower(concat_ws(' ',
  *  so `ORDER BY weight DESC, created_at DESC, id DESC` and `(weight, created_at, id) < (...)`
  *  use a single backward index scan with no sort node. */
 const issuePriorityWeight = sql<number>`(case ${issues.priority} when 'urgent' then 4 when 'high' then 3 when 'medium' then 2 when 'low' then 1 else 0 end)`;
+
+/** Explicit lean column & JSONB projection for CSV export queries (`listExportRows`, `getExportRowsByIds`). */
+const issueExportColumns = {
+  id: issues.id,
+  projectId: issues.projectId,
+  createdAt: issues.createdAt,
+  status: issues.status,
+  priority: issues.priority,
+  statusChangedAt: issues.statusChangedAt,
+  assigneeId: issues.assigneeId,
+  kind: issues.kind,
+  text: issues.text,
+  crash: issues.crash,
+  consoleErrorCount: sql<number>`case when jsonb_typeof(${issues.metadata}->'consoleErrors') = 'array' then jsonb_array_length(${issues.metadata}->'consoleErrors') else 0 end::int`,
+  metaUrl: sql<string>`coalesce(${issues.metadata}->>'url', '')`,
+  metaTitle: sql<string>`coalesce(${issues.metadata}->>'title', '')`,
+  metaPlatform: sql<ReportPlatform | null>`${issues.metadata}->>'platform'`,
+  metaIdentity: sql<Identity | null>`${issues.metadata}->'identity'`,
+  metaApp: sql<AppInfo | null>`${issues.metadata}->'app'`,
+  metaUserAgent: sql<string | null>`${issues.metadata}->>'userAgent'`,
+  metaViewport: sql<CapturedMetadata["viewport"] | null>`${issues.metadata}->'viewport'`,
+};
+
+function toIssueExportRecord(r: {
+  id: string;
+  projectId: string;
+  createdAt: Date;
+  status: IssueStatus;
+  priority: IssuePriority;
+  statusChangedAt: Date | null;
+  assigneeId: string | null;
+  kind: IssueKind;
+  text: string | null;
+  crash: CrashSummary | null;
+  consoleErrorCount: number;
+  metaUrl: string;
+  metaTitle: string;
+  metaPlatform: ReportPlatform | null;
+  metaIdentity: Identity | null;
+  metaApp: AppInfo | null;
+  metaUserAgent: string | null;
+  metaViewport: CapturedMetadata["viewport"] | null;
+}): IssueExportRecord {
+  return {
+    id: r.id,
+    projectId: r.projectId,
+    createdAt: r.createdAt,
+    status: r.status,
+    priority: r.priority,
+    statusChangedAt: r.statusChangedAt,
+    assigneeId: r.assigneeId,
+    kind: r.kind,
+    text: r.text,
+    crash: r.crash,
+    consoleErrorCount: r.consoleErrorCount,
+    metadata: {
+      url: r.metaUrl,
+      title: r.metaTitle,
+      ...(r.metaPlatform !== null && { platform: r.metaPlatform }),
+      ...(r.metaIdentity !== null && { identity: r.metaIdentity }),
+      ...(r.metaApp !== null && { app: r.metaApp }),
+      ...(r.metaUserAgent !== null && { userAgent: r.metaUserAgent }),
+      ...(r.metaViewport !== null && { viewport: r.metaViewport }),
+    },
+  };
+}
 
 function contentFilterWhere(filter?: IssueContentFilter): SQL | undefined {
   switch (filter) {
@@ -790,6 +868,20 @@ export function createPostgresStore(db: DB): FullStore {
           }),
         );
       },
+      async listExportRows(projectId, { limit, sort, after, ...filter } = {}) {
+        const start = issuesAfter(projectId, after, sort);
+        const orderBy =
+          sort === "priority"
+            ? [desc(issuePriorityWeight), desc(issues.createdAt), desc(issues.id)]
+            : [desc(issues.createdAt), desc(issues.id)];
+        const query = db
+          .select(issueExportColumns)
+          .from(issues)
+          .where(and(issuesWhere(projectId, filter), start))
+          .orderBy(...orderBy);
+        const rows = await (limit === undefined ? query : query.limit(limit));
+        return rows.map(toIssueExportRecord);
+      },
       async listSimilarityCandidates(projectId, { status, kind, limit, since } = {}) {
         const query = db
           .select({
@@ -865,6 +957,14 @@ export function createPostgresStore(db: DB): FullStore {
           .select()
           .from(issues)
           .where(inArray(issues.id, [...new Set(ids)]));
+      },
+      async getExportRowsByIds(ids) {
+        if (ids.length === 0) return [];
+        const rows = await db
+          .select(issueExportColumns)
+          .from(issues)
+          .where(inArray(issues.id, [...new Set(ids)]));
+        return rows.map(toIssueExportRecord);
       },
       async findImported(projectId, source, importId) {
         const [row] = await db

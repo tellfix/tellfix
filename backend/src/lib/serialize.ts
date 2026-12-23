@@ -68,7 +68,7 @@ export interface ToIssuesOptions {
 }
 
 /** One-line label for a report, as the dashboard titles it. */
-export function issueTitle(row: Pick<IssueRow, "text" | "metadata" | "crash">): string {
+export function issueTitle(row: Parameters<typeof sharedIssueTitle>[0]): string {
   return sharedIssueTitle(row);
 }
 

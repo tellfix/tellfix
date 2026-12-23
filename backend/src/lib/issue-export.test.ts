@@ -2,53 +2,66 @@ import type { Context } from "hono";
 import { describe, expect, it, vi } from "vitest";
 import type { IssuePriority } from "@tellfix/shared";
 
-import type { IssueRecord, ProjectRecord, Store } from "../store/types.ts";
+import type { IssueExportRecord, ProjectRecord, Store } from "../store/types.ts";
 import type { AppEnv } from "../types.ts";
-import { exportMatching, streamExport } from "./issue-export.ts";
+import { exportById, exportMatching, streamExport } from "./issue-export.ts";
 
 const project = { id: "p1", name: "Acme", teamId: "t1" } as ProjectRecord;
 
-function report(n: number, priority: IssuePriority = "none"): IssueRecord {
+function report(
+  n: number,
+  priority: IssuePriority = "none",
+  overrides: Partial<IssueExportRecord> = {},
+): IssueExportRecord {
   return {
     id: `i${String(n).padStart(4, "0")}`,
     projectId: "p1",
     createdAt: new Date(1_000_000 - n),
+    status: "open",
     priority,
-    metadata: { consoleErrors: [] },
-  } as unknown as IssueRecord;
+    statusChangedAt: null,
+    assigneeId: null,
+    kind: "bug",
+    text: null,
+    crash: null,
+    consoleErrorCount: 0,
+    metadata: { url: "", title: "" },
+    ...overrides,
+  };
 }
 
 /** A store that answers with these pages, one per read. */
-function reading(...pages: IssueRecord[][]) {
-  const listForProject = vi.fn<Store["issues"]["listForProject"]>(async () => pages.shift() ?? []);
-  const store = { issues: { listForProject } } as unknown as Store;
+function reading(...pages: IssueExportRecord[][]) {
+  const listExportRows = vi.fn<Store["issues"]["listExportRows"]>(async () => pages.shift() ?? []);
+  const getExportRowsByIds = vi.fn<Store["issues"]["getExportRowsByIds"]>(async () => pages.shift() ?? []);
+  const store = { issues: { listExportRows, getExportRowsByIds } } as unknown as Store;
   const c = { get: () => ({ store, options: { dashboardOrigin: "https://app.test" } }) } as unknown as Context<AppEnv>;
-  return { c, store, listForProject };
+  return { c, store, listExportRows, getExportRowsByIds };
 }
 
 const pageOf = (from: number, size = 100) => Array.from({ length: size }, (_, i) => report(from + i));
 
 describe("streamExport", () => {
   it("reads on only as the file is downloaded, and stops when the download is given up", async () => {
-    const { c, store, listForProject } = reading(pageOf(0), pageOf(100), pageOf(200), pageOf(300, 5));
+    const { c, store, listExportRows } = reading(pageOf(0), pageOf(100), pageOf(200), pageOf(300, 5));
     const reader = (await streamExport(c, project, exportMatching(store, "p1", {}))).getReader();
     await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(listForProject).toHaveBeenCalledTimes(1);
+    expect(listExportRows).toHaveBeenCalledTimes(1);
     await reader.read();
     await reader.read();
-    expect(listForProject).toHaveBeenCalledTimes(2);
+    expect(listExportRows).toHaveBeenCalledTimes(2);
     await reader.cancel();
     await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(listForProject).toHaveBeenCalledTimes(2);
+    expect(listExportRows).toHaveBeenCalledTimes(2);
   });
 
   it("fails before the response when the first read does, and breaks the file off when a later one does", async () => {
     const down = reading();
-    down.listForProject.mockRejectedValue(new Error("down"));
+    down.listExportRows.mockRejectedValue(new Error("down"));
     await expect(streamExport(down.c, project, exportMatching(down.store, "p1", {}))).rejects.toThrow("down");
 
     const later = reading(pageOf(0));
-    later.listForProject.mockResolvedValueOnce(pageOf(0)).mockRejectedValueOnce(new Error("lost"));
+    later.listExportRows.mockResolvedValueOnce(pageOf(0)).mockRejectedValueOnce(new Error("lost"));
     const file = new Response(await streamExport(later.c, project, exportMatching(later.store, "p1", {})));
     await expect(file.text()).rejects.toThrow("lost");
   });
@@ -64,15 +77,34 @@ describe("streamExport", () => {
 describe("exportMatching", () => {
   it("lists a report once when its priority drops while the export reads", async () => {
     const first = Array.from({ length: 100 }, (_, i) => report(i, "urgent"));
-    const { store, listForProject } = reading(first, [report(100, "low"), { ...first[3]!, priority: "none" }]);
+    const { store, listExportRows } = reading(first, [report(100, "low"), { ...first[3]!, priority: "none" }]);
     const ids: string[] = [];
     for await (const rows of exportMatching(store, "p1", { sort: "priority" })) ids.push(...rows.map((r) => r.id));
     expect(ids).toHaveLength(101);
     expect(new Set(ids).size).toBe(101);
-    expect(listForProject.mock.calls[1]?.[1]?.after).toEqual({
+    expect(listExportRows.mock.calls[1]?.[1]?.after).toEqual({
       id: "i0099",
       createdAt: first[99]!.createdAt,
       priorityRank: 0,
     });
+  });
+});
+
+describe("exportById", () => {
+  it("fetches lean rows via getExportRowsByIds, preserves order, and filters project and since", async () => {
+    const keep1 = report(1, "high", { createdAt: new Date(2_000) });
+    const keep2 = report(2, "low", { createdAt: new Date(3_000) });
+    const old = report(3, "low", { createdAt: new Date(1_000) });
+    const otherProject = report(4, "low", { projectId: "p2", createdAt: new Date(4_000) });
+    const { store, getExportRowsByIds } = reading([keep2, otherProject, old, keep1]);
+
+    const batches: IssueExportRecord[][] = [];
+    for await (const rows of exportById(store, "p1", [keep1.id, otherProject.id, old.id, keep2.id, keep1.id], 2_000)) {
+      batches.push(rows);
+    }
+
+    expect(getExportRowsByIds).toHaveBeenCalledTimes(1);
+    expect(getExportRowsByIds).toHaveBeenCalledWith([keep1.id, otherProject.id, old.id, keep2.id]);
+    expect(batches).toEqual([[keep1, keep2]]);
   });
 });

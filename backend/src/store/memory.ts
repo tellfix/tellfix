@@ -8,6 +8,7 @@ import type {
   IdempotencyKey,
   IssueCommentRecord,
   IssueCursor,
+  IssueExportRecord,
   IssueFilter,
   IssuePage,
   IssueRecord,
@@ -18,6 +19,31 @@ import type {
   SimilarityCandidate,
   Store,
 } from "./types.ts";
+
+function toIssueExportRecord(i: IssueRecord): IssueExportRecord {
+  return {
+    id: i.id,
+    projectId: i.projectId,
+    createdAt: new Date(i.createdAt),
+    status: i.status,
+    priority: i.priority,
+    statusChangedAt: i.statusChangedAt ? new Date(i.statusChangedAt) : null,
+    assigneeId: i.assigneeId,
+    kind: i.kind,
+    text: i.text,
+    crash: i.crash ? structuredClone(i.crash) : null,
+    consoleErrorCount: Array.isArray(i.metadata.consoleErrors) ? i.metadata.consoleErrors.length : 0,
+    metadata: {
+      url: i.metadata.url,
+      title: i.metadata.title,
+      ...(i.metadata.platform !== undefined && { platform: i.metadata.platform }),
+      ...(i.metadata.identity !== undefined && { identity: structuredClone(i.metadata.identity) }),
+      ...(i.metadata.app !== undefined && { app: structuredClone(i.metadata.app) }),
+      ...(i.metadata.userAgent !== undefined && { userAgent: i.metadata.userAgent }),
+      ...(i.metadata.viewport !== undefined && { viewport: structuredClone(i.metadata.viewport) }),
+    },
+  };
+}
 
 /**
  * A store of only the core, kept in memory: the reference for what the core
@@ -242,6 +268,9 @@ export function createMemoryStore(): Store {
           }),
         );
       },
+      async listExportRows(projectId, opts = {}) {
+        return pageIssues(projectId, opts).map(toIssueExportRecord);
+      },
       async listSimilarityCandidates(projectId, { status, kind, limit, since } = {}) {
         const matches = memoryFilter({ status, kind, since });
         return issues
@@ -298,6 +327,11 @@ export function createMemoryStore(): Store {
         if (ids.length === 0) return [];
         const wanted = new Set(ids);
         return issues.filter((i) => wanted.has(i.id)).map(copyIssue);
+      },
+      async getExportRowsByIds(ids) {
+        if (ids.length === 0) return [];
+        const wanted = new Set(ids);
+        return issues.filter((i) => wanted.has(i.id)).map(toIssueExportRecord);
       },
       async findByIdempotencyKey(projectId, once) {
         return earlier(projectId, once);
