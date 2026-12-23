@@ -435,7 +435,9 @@ export async function withReadableFonts<T>(
  *  intersection, which also leaves out what a scroller clips. */
 async function imagesInView(timeout: number): Promise<void> {
   const loading = Array.from(document.images).filter((img) => !img.complete);
-  if (loading.length === 0) return;
+  // Without an observer there is no telling what is on screen: let the
+  // library's own wait, cut short below, be the only one.
+  if (loading.length === 0 || typeof IntersectionObserver === "undefined") return;
   const loaded = new Promise<IntersectionObserverEntry[]>((resolve) => {
     const observer = new IntersectionObserver((entries) => {
       observer.disconnect();

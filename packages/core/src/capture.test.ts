@@ -677,6 +677,14 @@ describe("captureViewport and bakeMarks", () => {
       expect(createContext).toHaveBeenCalledOnce();
     });
 
+    it("still draws where there is no IntersectionObserver", async () => {
+      pendingImage();
+      vi.stubGlobal("IntersectionObserver", undefined);
+      const { loader, createContext } = contextLoader();
+      await captureViewport({ loader });
+      expect(createContext).toHaveBeenCalledOnce();
+    });
+
     it("gives up on one on screen after the asset timeout", async () => {
       showOnly(pendingImage());
       const { loader, createContext } = contextLoader();
