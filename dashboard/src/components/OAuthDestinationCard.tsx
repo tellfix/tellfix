@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { Fragment, useState, type ReactNode } from "react";
 import type { IntegrationConnection, IntegrationsState, ProjectDestination } from "@tellfix/shared";
 
 import { api } from "../lib/api";
@@ -21,14 +21,10 @@ export interface OAuthEmptyRenderProps {
   onConnect: () => void;
 }
 
-export interface OAuthReauthRenderProps {
-  connection: IntegrationConnection;
-  busy: boolean;
-  connecting: boolean;
-  onConnect: () => void;
-}
-
 export interface OAuthSettingsRenderProps<P extends InstallProvider> {
+  projectId: string;
+  projectName: string;
+  teamName: string;
   state: IntegrationsState;
   connectionId: string;
   destination: Extract<ProjectDestination, { provider: P }> | null;
@@ -57,9 +53,24 @@ type OAuthEmptyProps =
       connectLabel: string;
     };
 
+type OAuthReauthProps =
+  | {
+      reauthMessage: (label: string) => ReactNode;
+      reauthLabel: string;
+      reauthIcon?: ReactNode;
+      onReconnect?: (connection: IntegrationConnection) => void;
+    }
+  | {
+      reauthMessage?: undefined;
+      reauthLabel?: undefined;
+      reauthIcon?: undefined;
+      onReconnect?: undefined;
+    };
+
 export type OAuthDestinationCardProps<P extends InstallProvider, N> = {
   provider: P;
   projectId: string;
+  projectName: string;
   teamId: string;
   teamName: string;
   result: (search: URLSearchParams) => N | null;
@@ -73,14 +84,15 @@ export type OAuthDestinationCardProps<P extends InstallProvider, N> = {
   addLabel: string;
   showAdd?: boolean;
   showStatusBadge?: boolean;
-  renderReauth?: (props: OAuthReauthRenderProps) => ReactNode;
   renderSettings: (props: OAuthSettingsRenderProps<P>) => ReactNode;
-} & OAuthEmptyProps;
+} & OAuthEmptyProps &
+  OAuthReauthProps;
 
 /** Shared outer card and connection shell for OAuth-backed destination cards. */
 export function OAuthDestinationCard<P extends InstallProvider, N>({
   provider,
   projectId,
+  projectName,
   teamId,
   teamName,
   result,
@@ -99,7 +111,10 @@ export function OAuthDestinationCard<P extends InstallProvider, N>({
   addLabel,
   showAdd = true,
   showStatusBadge = false,
-  renderReauth,
+  reauthMessage,
+  reauthLabel,
+  reauthIcon,
+  onReconnect,
   renderSettings,
 }: OAuthDestinationCardProps<P, N>) {
   const { notice, loaded, error, connecting, connectError, connect, changed, retry } = useInstallCard({
@@ -142,6 +157,8 @@ export function OAuthDestinationCard<P extends InstallProvider, N>({
         <OAuthConnectionShell
           key={loadedDestination?.id ?? "new"}
           provider={provider}
+          projectId={projectId}
+          projectName={projectName}
           teamName={teamName}
           state={loaded.state}
           connections={loaded.connections}
@@ -155,7 +172,10 @@ export function OAuthDestinationCard<P extends InstallProvider, N>({
           addLabel={addLabel}
           showAdd={showAdd}
           showStatusBadge={showStatusBadge}
-          renderReauth={renderReauth}
+          reauthMessage={reauthMessage}
+          reauthLabel={reauthLabel}
+          reauthIcon={reauthIcon ?? buttonIcon}
+          onReconnect={onReconnect}
           renderSettings={renderSettings}
         />
       )}
@@ -166,6 +186,8 @@ export function OAuthDestinationCard<P extends InstallProvider, N>({
 
 function OAuthConnectionShell<P extends InstallProvider>({
   provider,
+  projectId,
+  projectName,
   teamName,
   state,
   connections,
@@ -179,10 +201,15 @@ function OAuthConnectionShell<P extends InstallProvider>({
   addLabel,
   showAdd,
   showStatusBadge,
-  renderReauth,
+  reauthMessage,
+  reauthLabel,
+  reauthIcon,
+  onReconnect,
   renderSettings,
 }: {
   provider: P;
+  projectId: string;
+  projectName: string;
   teamName: string;
   state: IntegrationsState;
   connections: IntegrationConnection[];
@@ -196,7 +223,10 @@ function OAuthConnectionShell<P extends InstallProvider>({
   addLabel: string;
   showAdd: boolean;
   showStatusBadge: boolean;
-  renderReauth?: (props: OAuthReauthRenderProps) => ReactNode;
+  reauthMessage?: (label: string) => ReactNode;
+  reauthLabel?: string;
+  reauthIcon?: ReactNode;
+  onReconnect?: (connection: IntegrationConnection) => void;
   renderSettings: (props: OAuthSettingsRenderProps<P>) => ReactNode;
 }) {
   const destinationRecord: ProjectDestination | null = destination;
@@ -209,7 +239,7 @@ function OAuthConnectionShell<P extends InstallProvider>({
   const { busy, pending, setPending, error, run } = useDestinationAction();
   const [confirmAction, setConfirmAction] = useState<"disconnect" | "stop" | null>(null);
 
-  const rejected = Boolean(renderReauth && connection?.status === "needs_reauth");
+  const rejected = Boolean(reauthMessage && connection?.status === "needs_reauth");
   const saved = destinationRecord?.connectionId === connectionId ? destination : null;
   const savedRecord: ProjectDestination | null = saved;
 
@@ -271,9 +301,30 @@ function OAuthConnectionShell<P extends InstallProvider>({
         className={confirmAction === "disconnect" ? "pointer-events-none select-none opacity-40" : undefined}
         aria-hidden={confirmAction === "disconnect" || undefined}
       >
-        {rejected && connection && renderReauth
-          ? renderReauth({ connection, busy, connecting, onConnect })
-          : renderSettings({
+        {rejected && connection && reauthMessage ? (
+          <div className="space-y-3">
+            <p className="text-sm text-error">{reauthMessage(connection.label)}</p>
+            <div className="flex justify-end">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={busy || connecting}
+                onClick={() => {
+                  onReconnect?.(connection);
+                  onConnect();
+                }}
+              >
+                {reauthIcon} {connecting ? "Connecting…" : reauthLabel}
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <Fragment key={connectionId}>
+            {renderSettings({
+              projectId,
+              projectName,
+              teamName,
               state,
               connectionId,
               destination: saved,
@@ -285,6 +336,8 @@ function OAuthConnectionShell<P extends InstallProvider>({
               onChanged,
               runAndRefresh,
             })}
+          </Fragment>
+        )}
       </div>
       {error && <StatusBanner className="text-xs">{error}</StatusBanner>}
     </div>

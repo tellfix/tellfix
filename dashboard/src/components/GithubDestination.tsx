@@ -1,17 +1,15 @@
 import { useEffect, useState } from "react";
-import type { IntegrationRepo, ProjectDestination } from "@tellfix/shared";
+import type { IntegrationRepo } from "@tellfix/shared";
 
 import { api, isAuthRedirect } from "../lib/api";
-import { installResult, parseLabels, stopSendingConfirmationText, syncsStatus } from "../lib/integrations";
-import type { DestinationAction } from "../lib/use-destination-action";
+import { installResult, parseLabels, syncsStatus } from "../lib/integrations";
+import { useDestinationSettings } from "../lib/use-destination-settings";
 import { Checkbox, DESTINATION_SELECT_CLASS, DestinationSettingsFooter, SendToggle } from "./DestinationControls";
-import { OAuthDestinationCard } from "./OAuthDestinationCard";
+import { OAuthDestinationCard, type OAuthSettingsRenderProps } from "./OAuthDestinationCard";
 import { GithubMark } from "./GithubMark";
 import { Input } from "./ui/input";
 import { Select } from "./ui/select";
 import { Loading } from "./ui/loading";
-
-type GithubDestinationRecord = Extract<ProjectDestination, { provider: "github" }>;
 
 export function GithubDestination({
   projectId,
@@ -28,6 +26,7 @@ export function GithubDestination({
     <OAuthDestinationCard
       provider="github"
       projectId={projectId}
+      projectName={projectName}
       teamId={teamId}
       teamName={teamName}
       result={installResult}
@@ -49,56 +48,13 @@ export function GithubDestination({
       headerWrap={false}
       selectLabel="GitHub account"
       addLabel="Add account"
-      renderSettings={({
-        connectionId,
-        destination,
-        pending,
-        confirmingStop,
-        onRequestStop,
-        onCancelStop,
-        runAndRefresh,
-      }) => (
-        <RepoSettings
-          key={connectionId}
-          projectId={projectId}
-          projectName={projectName}
-          teamName={teamName}
-          connectionId={connectionId}
-          destination={destination}
-          pending={pending}
-          confirmingStop={confirmingStop}
-          onRequestStop={onRequestStop}
-          onCancelStop={onCancelStop}
-          run={runAndRefresh}
-        />
-      )}
+      renderSettings={(props) => <RepoSettings {...props} />}
     />
   );
 }
 
-function RepoSettings({
-  projectId,
-  projectName,
-  teamName,
-  connectionId,
-  destination,
-  pending,
-  confirmingStop,
-  onRequestStop,
-  onCancelStop,
-  run,
-}: {
-  projectId: string;
-  projectName: string;
-  teamName: string;
-  connectionId: string;
-  destination: GithubDestinationRecord | null;
-  pending: DestinationAction | null;
-  confirmingStop: boolean;
-  onRequestStop: () => void;
-  onCancelStop: () => void;
-  run: (kind: DestinationAction, action: () => Promise<unknown>) => Promise<void>;
-}) {
+function RepoSettings(props: OAuthSettingsRenderProps<"github">) {
+  const { connectionId, destination, pending, runAndRefresh } = props;
   const busy = pending !== null;
   const [repos, setRepos] = useState<IntegrationRepo[] | null>(null);
   const [repoError, setRepoError] = useState<string | null>(null);
@@ -108,9 +64,6 @@ function RepoSettings({
   const [featureLabels, setFeatureLabels] = useState((destination?.config.featureLabels ?? ["enhancement"]).join(", "));
   const [enabled, setEnabled] = useState(destination?.enabled ?? true);
   const [syncStatus, setSyncStatus] = useState(syncsStatus(destination?.config));
-  // The test report, with the form as it stood when sent: once any field is
-  // edited or the account is switched, the confirmation link clears.
-  const [sent, setSent] = useState<{ externalId: string; url: string; draft: string } | null>(null);
   const draftKey = JSON.stringify([repo, labels, featureLabels, enabled, syncStatus]);
 
   useEffect(() => {
@@ -131,23 +84,35 @@ function RepoSettings({
   }, [connectionId]);
 
   const picked = repos?.find((r) => r.fullName === repo);
+  const { save: saveDestination, footerProps } = useDestinationSettings({
+    ...props,
+    provider: "github",
+    run: runAndRefresh,
+    ready: Boolean(picked),
+    draftKey,
+    enabled,
+    flush: true,
+    leading: (
+      <div className="space-y-2">
+        <SendToggle enabled={enabled} onChange={setEnabled} disabled={busy} />
+        <Checkbox checked={syncStatus} onChange={setSyncStatus} disabled={busy}>
+          Close and reopen issues on both sides
+        </Checkbox>
+      </div>
+    ),
+    createLabel: picked ? `Send reports to ${picked.name}` : "Choose a repository",
+    testLinkText: (externalId) => (externalId ? `issue #${externalId}` : "see it on GitHub"),
+  });
 
   function save() {
     if (!picked) return;
-    setSent(null);
-    void run("save", () =>
-      api.saveDestination(projectId, "github", {
-        connectionId,
-        config: {
-          owner: picked.owner,
-          repo: picked.name,
-          labels: parseLabels(labels),
-          featureLabels: parseLabels(featureLabels),
-          syncStatus,
-        },
-        enabled,
-      }),
-    );
+    saveDestination({
+      owner: picked.owner,
+      repo: picked.name,
+      labels: parseLabels(labels),
+      featureLabels: parseLabels(featureLabels),
+      syncStatus,
+    });
   }
 
   if (repoError) return <p className="text-xs text-error">{repoError}</p>;
@@ -205,41 +170,7 @@ function RepoSettings({
           />
         </label>
       </div>
-      <DestinationSettingsFooter
-        flush
-        leading={
-          <div className="space-y-2">
-            <SendToggle enabled={enabled} onChange={setEnabled} disabled={busy} />
-            <Checkbox checked={syncStatus} onChange={setSyncStatus} disabled={busy}>
-              Close and reopen issues on both sides
-            </Checkbox>
-          </div>
-        }
-        saved={Boolean(destination)}
-        ready={Boolean(picked)}
-        busy={busy}
-        pending={pending}
-        createLabel={picked ? `Send reports to ${picked.name}` : "Choose a repository"}
-        onTest={() =>
-          void run("test", async () => {
-            setSent(null);
-            const issue = await api.testDestination(projectId, "github");
-            setSent({ ...issue, draft: draftKey });
-          })
-        }
-        confirmingStop={confirmingStop}
-        stopMessage={stopSendingConfirmationText({ projectName, teamName, provider: "github" })}
-        onRequestStop={onRequestStop}
-        onConfirmStop={() => {
-          setSent(null);
-          void run("stop", () => api.deleteDestination(projectId, "github"));
-        }}
-        onCancelStop={onCancelStop}
-        error={null}
-        sent={sent}
-        draftKey={draftKey}
-        testLinkText={sent?.externalId ? `issue #${sent.externalId}` : "see it on GitHub"}
-      />
+      <DestinationSettingsFooter {...footerProps} />
     </form>
   );
 }
