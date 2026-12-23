@@ -973,11 +973,13 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
               collaborationOn={collaborationOn}
               canManageTags={teamAdmin}
               onTriage={(patch) => void changeTriage(withNotify(issue, notifyReporter, patch))}
-              onProjectTagCreated={(tag) =>
+              onProjectTagCreated={(tag) => {
+                // Not loaded yet: ask again, or this tag would pass for the whole list.
+                if (projectTagsResource.data === null) return projectTagsResource.reload();
                 projectTagsResource.setData((prev) =>
                   [...(prev ?? []), tag].sort((a, b) => a.name.localeCompare(b.name)),
-                )
-              }
+                );
+              }}
             />
           )}
 
@@ -1001,7 +1003,8 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
             commentsError={commentsResource.error}
             onRetryComments={commentsResource.reload}
             events={events}
-            eventsLoading={activityResource.loading}
+            // not while it refreshes, which every change made here sets off
+            eventsLoading={activityResource.loading && activityResource.data === null}
             eventsError={activityResource.error}
             onRetryEvents={activityResource.reload}
             members={members}
@@ -1012,9 +1015,16 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
             teamAdmin={teamAdmin}
             collaborationOn={triageOn && collaborationOn}
             onCommentsChange={(next) => {
-              commentsResource.setData(next);
+              // Not loaded yet: `next` holds only what was just posted. Ask again,
+              // or it would pass for the whole discussion.
+              const loaded = commentsResource.data !== null;
+              if (loaded) commentsResource.setData(next);
+              else commentsResource.reload();
               const unresolved = next.filter((c) => !c.parentCommentId && !c.resolvedAt).length;
-              updateIssue((prev) => ({ ...prev, unresolvedThreadCount: unresolved }));
+              updateIssue((prev) => ({
+                ...prev,
+                unresolvedThreadCount: (loaded ? 0 : (prev.unresolvedThreadCount ?? 0)) + unresolved,
+              }));
             }}
           />
 

@@ -145,7 +145,7 @@ function resolveMentionMenu(
   const rawIndex = sameQuery ? state.activeIndex : 0;
   const activeIndex = candidates.length > 0 ? Math.min(rawIndex, candidates.length - 1) : 0;
   const activeCandidate = open ? candidates[activeIndex] : undefined;
-  return { query, candidates, open, activeIndex, activeCandidate };
+  return { query, candidates, dismissed, open, activeIndex, activeCandidate };
 }
 
 function mentionOptionId(listboxId: string, userId: string): string {
@@ -217,7 +217,7 @@ function MentionPopover({
   onHover: (index: number) => void;
   onSelect: (member: TeamMember) => void;
 }) {
-  if (menu.query === null) return null;
+  if (menu.query === null || menu.dismissed) return null;
   if (membersLoading && membersEmpty) {
     return (
       <div className="rounded-lg border border-default bg-background px-2.5 py-2 text-xs text-muted">
@@ -319,10 +319,12 @@ export function IssueDiscussionPanel({
   const confirm = useConfirm();
   const baseId = useId();
   const composerRef = useRef<HTMLTextAreaElement>(null);
+  const tabsRef = useRef<HTMLDivElement>(null);
   const replyInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const [manualTab, setManualTab] = useState<"discussion" | "activity" | null>(null);
   const commentsReady = !commentsLoading && !commentsError;
-  const activityCountReady = !eventsLoading && !eventsError && (!collaborationOn || commentsReady);
+  const activityCountReady =
+    !eventsLoading && (!eventsError || events.length > 0) && (!collaborationOn || commentsReady);
   const defaultTab = collaborationOn && commentsReady && comments.length > 0 ? "discussion" : "activity";
   const effectiveTab = collaborationOn ? (manualTab ?? defaultTab) : "activity";
   const [draft, setDraft] = useState("");
@@ -392,6 +394,19 @@ export function IssueDiscussionPanel({
   );
   const composerListboxId = `${baseId}-composer-mentions`;
 
+  /** Retry goes away as it is pressed. The focus goes to the open tab, or to
+   *  the box being typed in, where the next key would otherwise be a shortcut. */
+  function retryFrom(retry: (() => void) | undefined, focusNext: () => HTMLElement | null | undefined) {
+    return (
+      retry &&
+      (() => {
+        focusNext()?.focus();
+        retry();
+      })
+    );
+  }
+  const openTab = () => tabsRef.current?.querySelector<HTMLElement>('[role="tab"][data-state="active"]');
+
   function handleDraftChange(next: string) {
     setDraft(next);
     const nextQuery = visibility === "internal" ? activeMentionQuery(next) : null;
@@ -442,6 +457,19 @@ export function IssueDiscussionPanel({
     setMenuState: (next: MentionMenuState) => void,
     onSelect: (member: TeamMember) => void,
   ): boolean {
+    // With no teammates to pick from, the box says why; Escape puts it away.
+    if (
+      e.key === "Escape" &&
+      menu.query !== null &&
+      !menu.dismissed &&
+      members.length === 0 &&
+      (membersLoading || membersError) &&
+      !isComposing(e)
+    ) {
+      e.preventDefault();
+      setMenuState({ query: menu.query, activeIndex: 0, dismissed: true });
+      return true;
+    }
     // The picker completes the end of the draft, so its keys are the
     // text's own while the caret is elsewhere, with a modifier, or
     // while an IME is composing.
@@ -649,7 +677,7 @@ export function IssueDiscussionPanel({
     <section aria-label="Discussion and activity" className="mb-6">
       <Tabs value={effectiveTab} onValueChange={(next) => setManualTab(next as "discussion" | "activity")}>
         <div className="mb-3 flex items-center gap-1">
-          <TabsList aria-label="Discussion and activity" className="flex-nowrap gap-1">
+          <TabsList ref={tabsRef} aria-label="Discussion and activity" className="flex-nowrap gap-1">
             {collaborationOn && (
               <TabsTrigger
                 value="discussion"
@@ -676,7 +704,10 @@ export function IssueDiscussionPanel({
               <p className="px-1 py-2 text-xs text-muted">Loading discussion...</p>
             ) : commentsError && comments.length === 0 ? (
               <div className="rounded-xl bg-elevated px-4 py-3">
-                <InlineRetryError message={`Couldn't load discussion: ${commentsError}`} onRetry={onRetryComments} />
+                <InlineRetryError
+                  message={`Couldn't load discussion: ${commentsError}`}
+                  onRetry={retryFrom(onRetryComments, openTab)}
+                />
               </div>
             ) : threads.length === 0 ? (
               <div className="rounded-xl bg-elevated px-4 py-5 text-center">
@@ -977,7 +1008,7 @@ export function IssueDiscussionPanel({
                               membersEmpty={members.length === 0}
                               membersLoading={membersLoading}
                               membersError={membersError}
-                              onRetryMembers={onRetryMembers}
+                              onRetryMembers={retryFrom(onRetryMembers, () => replyInputRefs.current[root.id])}
                               onHover={(index) =>
                                 setReplyMentionState((prev) => ({
                                   ...prev,
@@ -995,7 +1026,10 @@ export function IssueDiscussionPanel({
               </div>
             )}
             {commentsError && comments.length > 0 && (
-              <InlineRetryError message={`Couldn't load discussion: ${commentsError}`} onRetry={onRetryComments} />
+              <InlineRetryError
+                message={`Couldn't load discussion: ${commentsError}`}
+                onRetry={retryFrom(onRetryComments, openTab)}
+              />
             )}
           </TabsContent>
         )}
@@ -1033,7 +1067,7 @@ export function IssueDiscussionPanel({
           {eventsError && (
             <InlineRetryError
               message={`Couldn't load activity: ${eventsError}`}
-              onRetry={onRetryEvents}
+              onRetry={retryFrom(onRetryEvents, openTab)}
               className="px-1"
             />
           )}
@@ -1043,7 +1077,7 @@ export function IssueDiscussionPanel({
           {collaborationOn && commentsError && (
             <InlineRetryError
               message={`Couldn't load discussion: ${commentsError}`}
-              onRetry={onRetryComments}
+              onRetry={retryFrom(onRetryComments, openTab)}
               className="px-1"
             />
           )}
@@ -1120,7 +1154,7 @@ export function IssueDiscussionPanel({
               membersEmpty={members.length === 0}
               membersLoading={membersLoading}
               membersError={membersError}
-              onRetryMembers={onRetryMembers}
+              onRetryMembers={retryFrom(onRetryMembers, () => composerRef.current)}
               onHover={(index) =>
                 setComposerMentionState({ query: composerMention.query, activeIndex: index, dismissed: false })
               }

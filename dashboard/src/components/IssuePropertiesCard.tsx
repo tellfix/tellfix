@@ -92,6 +92,13 @@ export function IssuePropertiesCard({
     onTriage({ tagIds: next });
   }
 
+  /** Retry goes away as it is pressed: without the search box taking the focus,
+   *  what is typed next would reach the page's shortcuts. */
+  function retryTags() {
+    inputRef.current?.focus();
+    onRetryProjectTags?.();
+  }
+
   function closePicker() {
     setPopoverOpen(false);
     addRef.current?.focus();
@@ -224,7 +231,7 @@ export function IssuePropertiesCard({
                 ) : projectTagsError && projectTags.length === 0 ? (
                   <InlineRetryError
                     message={`Couldn't load tags: ${projectTagsError}`}
-                    onRetry={onRetryProjectTags}
+                    onRetry={onRetryProjectTags && retryTags}
                     className="mt-2 px-1 py-1"
                   />
                 ) : (
@@ -262,7 +269,7 @@ export function IssuePropertiesCard({
                     {projectTagsError && (
                       <InlineRetryError
                         message={`Couldn't load tags: ${projectTagsError}`}
-                        onRetry={onRetryProjectTags}
+                        onRetry={onRetryProjectTags && retryTags}
                         className="mt-1.5 px-1"
                       />
                     )}

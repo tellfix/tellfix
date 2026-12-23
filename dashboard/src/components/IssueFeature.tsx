@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import type { Issue } from "@tellfix/shared";
 
@@ -31,8 +31,15 @@ export function IssueFeature({
     error: loadError,
     reload: reloadFeatures,
   } = useLoaded(loadFeatures);
+  const rowRef = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+
+  /** Retry goes away as it is pressed; the row keeps its place for the keyboard. */
+  function retryFeatures() {
+    rowRef.current?.focus();
+    reloadFeatures();
+  }
 
   async function run(change: () => Promise<void>) {
     setBusy(true);
@@ -48,12 +55,12 @@ export function IssueFeature({
 
   const current = features?.find((f) => f.id === issue.featureId);
   return (
-    <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-muted">
+    <div ref={rowRef} tabIndex={-1} className="mt-3 flex flex-wrap items-center gap-2 text-xs text-muted focus-ring">
       <span>Feature</span>
       {featuresLoading && !features ? (
         <span className="text-muted">Loading features...</span>
       ) : loadError && !features ? (
-        <InlineRetryError message={`Couldn't load features: ${loadError}`} onRetry={reloadFeatures} />
+        <InlineRetryError message={`Couldn't load features: ${loadError}`} onRetry={retryFeatures} />
       ) : (
         <Select
           value={issue.featureId ?? ""}
@@ -95,7 +102,7 @@ export function IssueFeature({
         </Button>
       )}
       {loadError && features && (
-        <InlineRetryError message={`Couldn't load features: ${loadError}`} onRetry={reloadFeatures} />
+        <InlineRetryError message={`Couldn't load features: ${loadError}`} onRetry={retryFeatures} />
       )}
       {actionError && <StatusBanner as="span">{actionError}</StatusBanner>}
     </div>

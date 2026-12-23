@@ -30,7 +30,7 @@ import {
   DropdownMenuLabel,
   DropdownMenuTrigger,
 } from "./ui/dropdown-menu";
-import { InlineRetryError } from "./ui/inline-retry-error";
+import { StatusBanner } from "./ui/status-banner";
 import { Kbd, Tip } from "./ui/tooltip";
 
 export function StatusDot({
@@ -295,25 +295,31 @@ export function AssigneeMenu({
         {/* undefined, as in the bulk bar, is "no one value": nothing is current */}
         {assigneeId === null && <Check aria-label="Current" className="ml-auto size-3.5 text-emphasis" />}
       </DropdownMenuItem>
-      {membersLoading && members.length === 0 ? (
+      {members.map((m) => (
+        <DropdownMenuItem key={m.userId} onSelect={() => onChange({ assigneeId: m.userId })}>
+          <User aria-hidden className="size-3.5 shrink-0 text-muted" />
+          <span className="truncate">{m.name ?? m.email}</span>
+          {assigneeId === m.userId && <Check aria-label="Current" className="ml-auto size-3.5 text-emphasis" />}
+        </DropdownMenuItem>
+      ))}
+      {membersLoading && members.length === 0 && (
         <div className="px-2.5 py-1.5 text-xs text-muted">Loading teammates...</div>
-      ) : membersError && members.length === 0 ? (
-        <div className="px-2.5 py-1.5">
-          <InlineRetryError message={`Couldn't load teammates: ${membersError}`} onRetry={onRetryMembers} />
-        </div>
-      ) : (
+      )}
+      {membersError && (
         <>
-          {members.map((m) => (
-            <DropdownMenuItem key={m.userId} onSelect={() => onChange({ assigneeId: m.userId })}>
-              <User aria-hidden className="size-3.5 shrink-0 text-muted" />
-              <span className="truncate">{m.name ?? m.email}</span>
-              {assigneeId === m.userId && <Check aria-label="Current" className="ml-auto size-3.5 text-emphasis" />}
+          <StatusBanner className="px-2.5 py-1.5 text-xs wrap-anywhere">{`Couldn't load teammates: ${membersError}`}</StatusBanner>
+          {/* An item, not a button: a menu's arrow keys reach only its items. */}
+          {onRetryMembers && (
+            <DropdownMenuItem
+              onSelect={(e) => {
+                e.preventDefault();
+                // This item goes away as it is chosen; the menu keeps the arrow keys.
+                (e.currentTarget as HTMLElement).closest<HTMLElement>('[role="menu"]')?.focus();
+                onRetryMembers();
+              }}
+            >
+              Retry
             </DropdownMenuItem>
-          ))}
-          {membersError && (
-            <div className="px-2.5 py-1.5">
-              <InlineRetryError message={`Couldn't load teammates: ${membersError}`} onRetry={onRetryMembers} />
-            </div>
           )}
         </>
       )}

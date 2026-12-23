@@ -500,9 +500,11 @@ describe("IssueDiscussionPanel", () => {
     const retryButtons = [...host.querySelectorAll("button")].filter((b) => b.textContent?.trim() === "Retry");
     expect(retryButtons.length).toBeGreaterThanOrEqual(1);
     act(() => {
+      retryButtons[0]?.focus();
       retryButtons[0]?.click();
     });
     expect(onRetryEvents).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(tabs()[1]);
 
     // Switch to Discussion tab: shows inline retry banner, never "No discussion yet".
     activateTab(tabs()[0]);
@@ -514,6 +516,27 @@ describe("IssueDiscussionPanel", () => {
       discussionRetry?.click();
     });
     expect(onRetryComments).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the Activity count when a refresh fails with the older list still shown", () => {
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    act(() => {
+      root.render(
+        <IssueDiscussionPanel
+          issue={makeIssue()}
+          comments={[]}
+          events={[SAMPLE_EVENT]}
+          eventsError="Activity 502"
+          members={[]}
+          teamAdmin
+          collaborationOn
+          onCommentsChange={vi.fn()}
+        />,
+      );
+    });
+    expect(host.querySelectorAll('[role="tab"]')[1]?.textContent?.trim()).toBe("Activity 2");
   });
 
   it("shows loading and inline Retry states in @mention popover when members are pending or failed", () => {
@@ -565,9 +588,19 @@ describe("IssueDiscussionPanel", () => {
     const retry = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Retry");
     expect(retry).toBeDefined();
     act(() => {
+      retry?.focus();
       retry?.click();
     });
     expect(onRetryMembers).toHaveBeenCalledTimes(1);
+    // On the page itself, the next letter typed would be a triage shortcut.
+    expect(document.activeElement).toBe(textarea);
+
+    const escape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    act(() => {
+      textarea?.dispatchEvent(escape);
+    });
+    expect(escape.defaultPrevented).toBe(true);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
   });
 });
 

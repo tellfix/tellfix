@@ -214,7 +214,7 @@ describe("IssueDeliveries", () => {
     expect(sendIssue).toHaveBeenCalledWith("i1", "webhook", "wb");
   });
 
-  it("shows a muted loading label while destinations load and hides once resolved empty", async () => {
+  it("takes no room while destinations first load, so reports without any do not jump", async () => {
     const gate = deferred<ProjectDestination[]>();
     vi.spyOn(api, "listDestinations").mockReturnValue(gate.promise);
 
@@ -227,7 +227,7 @@ describe("IssueDeliveries", () => {
       ),
     );
 
-    expect(host.textContent).toContain("Loading destinations...");
+    expect(host.innerHTML).toBe("");
 
     await act(async () => {
       gate.resolve([]);
@@ -247,10 +247,11 @@ describe("IssueDeliveries", () => {
       enabled: true,
       createdAt: "2026-01-01T00:00:00.000Z",
     };
+    const again = deferred<ProjectDestination[]>();
     const listDestinations = vi
       .spyOn(api, "listDestinations")
       .mockRejectedValueOnce(new Error("Gateway timeout"))
-      .mockResolvedValueOnce([dest]);
+      .mockReturnValueOnce(again.promise);
 
     const host = document.body.appendChild(document.createElement("div"));
     const root = createRoot(host);
@@ -268,10 +269,17 @@ describe("IssueDeliveries", () => {
     const retry = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Retry");
     expect(retry).toBeDefined();
     await act(async () => {
+      retry?.focus();
       retry?.click();
     });
+    expect(host.textContent).toContain("Loading destinations...");
+    // Retry is gone: its row holds the keyboard's place.
+    expect(document.activeElement).toBe(host.firstElementChild);
+
+    await act(async () => again.resolve([dest]));
     await flush();
 
+    expect(document.activeElement).toBe(host.firstElementChild);
     expect(listDestinations).toHaveBeenCalledTimes(2);
     expect(host.querySelector('[role="alert"]')).toBeNull();
     expect(host.textContent).toContain("Send to GitHub");

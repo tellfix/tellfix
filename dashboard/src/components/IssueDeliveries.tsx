@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { ExternalLink, RotateCw } from "lucide-react";
 import type { Delivery, IntegrationProvider, ProjectDestination } from "@tellfix/shared";
 
@@ -32,6 +32,11 @@ export function IssueDeliveries({
     reload: reloadDestinations,
   } = useLoaded(loadDestinations);
   const destinations = loadedDestinations ?? EMPTY_DESTINATIONS;
+  const rowRef = useRef<HTMLDivElement>(null);
+  // Said only once Retry is pressed: most projects send nowhere, and a line
+  // that comes and goes would move every report on the way in.
+  const [retried, setRetried] = useState(false);
+  const retrying = retried && destinationsLoading;
   // Several webhooks are told apart by their endpoint's label.
   const severalWebhooks = destinations.filter((x) => x.provider === "webhook").length > 1;
   const endpointOf = (d: Pick<Delivery, "provider" | "destinationId">) =>
@@ -72,10 +77,10 @@ export function IssueDeliveries({
     }
   }
 
-  if (deliveries.length === 0 && unsent.length === 0 && !destinationsLoading && !loadError) return null;
+  if (deliveries.length === 0 && unsent.length === 0 && !retrying && !loadError) return null;
 
   return (
-    <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+    <div ref={rowRef} tabIndex={-1} className="mt-3 flex flex-wrap items-center gap-2 text-xs focus-ring">
       {deliveries.map((d) => {
         const label = deliveryLabel(d, endpointOf(d));
         return (
@@ -126,11 +131,18 @@ export function IssueDeliveries({
           </Button>
         );
       })}
-      {destinationsLoading && <span className="text-muted">Loading destinations...</span>}
+      {retrying && <span className="text-muted">Loading destinations...</span>}
       {error && <StatusBanner as="span">{error}</StatusBanner>}
       {notice && <span className="text-muted">{notice}</span>}
       {loadError && (
-        <InlineRetryError message={`Could not load destinations: ${loadError}`} onRetry={reloadDestinations} />
+        <InlineRetryError
+          message={`Could not load destinations: ${loadError}`}
+          onRetry={() => {
+            rowRef.current?.focus();
+            setRetried(true);
+            reloadDestinations();
+          }}
+        />
       )}
     </div>
   );

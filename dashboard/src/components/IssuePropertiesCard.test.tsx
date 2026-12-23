@@ -301,6 +301,8 @@ describe("IssuePropertiesCard and AssigneeMenu secondary states", () => {
       retry?.click();
     });
     expect(onRetryProjectTags).toHaveBeenCalledTimes(1);
+    // Retry goes away; the next letters belong in the search box, not to the page.
+    expect(document.activeElement).toBe(getTagPicker()?.querySelector("input"));
 
     // Loaded empty shows real empty copy.
     renderWith({ projectTagsLoading: false, projectTagsError: null, projectTags: [] });
@@ -353,11 +355,20 @@ describe("IssuePropertiesCard and AssigneeMenu secondary states", () => {
     const alert = document.body.querySelector('[role="alert"]');
     expect(alert?.textContent).toContain("Members 500");
 
-    const retry = [...document.body.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Retry");
+    // An item, so the arrow keys reach it.
+    const menu = document.body.querySelector<HTMLElement>('[role="menu"]');
+    const retry = [...(menu?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])].find(
+      (item) => item.textContent === "Retry",
+    );
     expect(retry).toBeDefined();
     act(() => {
+      retry?.focus();
       retry?.click();
     });
+    // The menu stays open, and keeps the arrow keys once Retry is gone.
+    expect(document.body.querySelector('[role="menu"]')).toBe(menu);
+    expect(menu?.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement).not.toBe(retry);
     expect(onRetryMembers).toHaveBeenCalledTimes(1);
 
     renderWith({ membersLoading: false, membersError: null, members: [SAMPLE_MEMBER] });
