@@ -302,7 +302,9 @@ export function NotificationsEditor({
                 key={email}
                 className="flex items-center justify-between gap-3 rounded-lg bg-background px-3.5 py-2.5 text-sm text-emphasis"
               >
-                <span className="truncate">{email}</span>
+                <span className="truncate" title={email}>
+                  {email}
+                </span>
                 {admin && (
                   <button
                     type="button"

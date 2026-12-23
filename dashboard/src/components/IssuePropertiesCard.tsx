@@ -170,7 +170,9 @@ export function IssuePropertiesCard({
                   className="inline-flex items-center gap-1 rounded-md bg-background px-2 py-1 text-xs text-emphasis"
                 >
                   <Tag aria-hidden className="size-3 shrink-0 text-muted" />
-                  <span className="max-w-32 truncate">{tag.name}</span>
+                  <span className="max-w-32 truncate" title={tag.name}>
+                    {tag.name}
+                  </span>
                   <button
                     type="button"
                     disabled={busy}
@@ -191,7 +193,7 @@ export function IssuePropertiesCard({
                   setTagError(null);
                 }}
                 aria-expanded={popoverOpen}
-                className="inline-flex h-7 items-center gap-1 rounded-md border border-interactive px-2 text-xs text-muted hover:bg-interactive-hover hover:text-emphasis disabled:opacity-50"
+                className="inline-flex h-7 items-center gap-1 rounded-md border border-interactive px-2 text-xs text-muted focus-ring hover:bg-interactive-hover hover:text-emphasis disabled:opacity-50"
               >
                 <Plus className="size-3" aria-hidden />
                 {attached.length === 0 ? "Add tags" : "Add"}
@@ -251,12 +253,14 @@ export function IssuePropertiesCard({
                                 if (e.detail === 0) inputRef.current?.focus();
                               }}
                               className={cn(
-                                "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-interactive-hover",
+                                "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs focus-ring focus-ring-inset hover:bg-interactive-hover",
                                 active ? "text-emphasis" : "text-default",
                               )}
                             >
                               <Tag aria-hidden className="size-3 shrink-0 text-muted" />
-                              <span className="min-w-0 flex-1 truncate">{tag.name}</span>
+                              <span className="min-w-0 flex-1 truncate" title={tag.name}>
+                                {tag.name}
+                              </span>
                               {active && <Check aria-label="Attached" className="size-3.5 shrink-0 text-emphasis" />}
                             </button>
                           </li>
@@ -283,7 +287,7 @@ export function IssuePropertiesCard({
                     // Not `disabled`, which would lose the focus if creating fails.
                     aria-disabled={creating}
                     onClick={(e) => void createAndAttach(e.detail === 0 ? e.currentTarget : undefined)}
-                    className="mt-1.5 flex w-full items-center gap-1.5 rounded-md bg-elevated px-2 py-1.5 text-left text-xs text-emphasis hover:bg-interactive-hover disabled:opacity-50 aria-disabled:opacity-50"
+                    className="mt-1.5 flex w-full items-center gap-1.5 rounded-md bg-elevated px-2 py-1.5 text-left text-xs text-emphasis focus-ring hover:bg-interactive-hover disabled:opacity-50 aria-disabled:opacity-50"
                   >
                     <Plus className="size-3.5 shrink-0" aria-hidden />
                     {creating ? "Creating…" : `Create "${search.trim()}"`}
@@ -300,7 +304,11 @@ export function IssuePropertiesCard({
                     <Settings2 className="size-3" aria-hidden />
                     Manage project tags
                   </Link>
-                  <button type="button" onClick={closePicker} className="text-xs text-muted hover:text-emphasis">
+                  <button
+                    type="button"
+                    onClick={closePicker}
+                    className="rounded-sm text-xs text-muted focus-ring hover:text-emphasis"
+                  >
                     Done
                   </button>
                 </div>

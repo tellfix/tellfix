@@ -545,7 +545,7 @@ function KindFields({
               disabled={busy}
               aria-pressed={iteration === kind}
               onClick={() => set({ iteration: kind })}
-              className={`flex-1 px-2 py-1.5 ${
+              className={`flex-1 px-2 py-1.5 focus-ring focus-ring-inset ${
                 iteration === kind ? "bg-interactive-hover text-emphasis" : "text-muted hover:text-emphasis"
               }`}
             >
@@ -653,12 +653,16 @@ function WebhookNote({
       </p>
       <div className="flex items-center gap-2">
         <span className="w-24 shrink-0">Webhook URL</span>
-        <span className="min-w-0 flex-1 truncate text-default">{setup.url}</span>
+        <span className="min-w-0 flex-1 truncate text-default" title={setup.url}>
+          {setup.url}
+        </span>
         <CopyButton text={setup.url} />
       </div>
       <div className="flex items-center gap-2">
         <span className="w-24 shrink-0">HTTP header</span>
-        <span className="min-w-0 flex-1 truncate text-default">X-Tellfix-Secret: {setup.secret}</span>
+        <span className="min-w-0 flex-1 truncate text-default" title={`X-Tellfix-Secret: ${setup.secret}`}>
+          X-Tellfix-Secret: {setup.secret}
+        </span>
         <CopyButton text={`X-Tellfix-Secret: ${setup.secret}`} />
       </div>
     </div>

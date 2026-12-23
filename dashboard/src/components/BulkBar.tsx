@@ -94,7 +94,7 @@ export function BulkBar({
             type="button"
             onClick={allSelected ? onClear : onSelectAll}
             disabled={busy}
-            className="order-1 shrink-0 whitespace-nowrap rounded-md px-2 py-1 text-xs text-muted hover:bg-interactive-hover hover:text-emphasis disabled:opacity-50"
+            className="order-1 shrink-0 whitespace-nowrap rounded-md px-2 py-1 text-xs text-muted focus-ring hover:bg-interactive-hover hover:text-emphasis disabled:opacity-50"
           >
             {allSelected ? "Deselect all" : "Select all"}
           </button>
@@ -146,7 +146,7 @@ export function BulkBar({
           type="button"
           onClick={onClear}
           disabled={busy}
-          className="order-2 ml-auto shrink-0 whitespace-nowrap rounded-md px-2 py-1 text-xs text-muted hover:bg-interactive-hover hover:text-emphasis disabled:opacity-50 sm:order-4"
+          className="order-2 ml-auto shrink-0 whitespace-nowrap rounded-md px-2 py-1 text-xs text-muted focus-ring hover:bg-interactive-hover hover:text-emphasis disabled:opacity-50 sm:order-4"
         >
           Clear
         </button>

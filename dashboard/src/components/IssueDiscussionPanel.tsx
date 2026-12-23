@@ -189,8 +189,12 @@ function MentionListbox({
               active && "bg-interactive-hover",
             )}
           >
-            <span className="truncate font-bold">{m.name ?? m.email}</span>
-            <span className="truncate text-muted">{m.email}</span>
+            <span className="truncate font-bold" title={m.name ?? m.email}>
+              {m.name ?? m.email}
+            </span>
+            <span className="truncate text-muted" title={m.email}>
+              {m.email}
+            </span>
           </li>
         );
       })}
@@ -746,7 +750,9 @@ export function IssueDiscussionPanel({
                           </span>
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="truncate text-xs font-bold text-emphasis">{authorLabel}</span>
+                              <span className="truncate text-xs font-bold text-emphasis" title={authorLabel}>
+                                {authorLabel}
+                              </span>
                               {isGuest ? (
                                 <span className="rounded-sm bg-background px-1.5 py-0.5 text-xs text-emphasis">
                                   Guest
@@ -769,7 +775,7 @@ export function IssueDiscussionPanel({
                             disabled={busy}
                             onClick={() => void toggleResolve(root)}
                             aria-label={resolved ? "Reopen thread" : "Resolve thread"}
-                            className="inline-flex min-h-6 items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted hover:bg-interactive-hover hover:text-emphasis disabled:opacity-50"
+                            className="inline-flex min-h-6 items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted focus-ring hover:bg-interactive-hover hover:text-emphasis disabled:opacity-50"
                           >
                             {resolved ? (
                               <>
@@ -855,7 +861,9 @@ export function IssueDiscussionPanel({
                               <div key={reply.id} className="rounded-lg bg-background p-2.5 space-y-1.5">
                                 <div className="flex items-center justify-between gap-2">
                                   <span className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs font-bold text-emphasis">
-                                    <span className="truncate">{replyAuthor}</span>
+                                    <span className="truncate" title={replyAuthor}>
+                                      {replyAuthor}
+                                    </span>
                                     {isReplyGuest ? (
                                       <span className="rounded-sm bg-elevated px-1.5 py-0.5 text-xs font-normal text-emphasis">
                                         Guest
@@ -997,7 +1005,7 @@ export function IssueDiscussionPanel({
                                 type="submit"
                                 disabled={busy || !replyDraft.trim()}
                                 aria-label="Send reply"
-                                className="grid size-7 shrink-0 place-items-center rounded-md border border-interactive text-muted hover:bg-interactive-hover hover:text-emphasis disabled:opacity-40"
+                                className="grid size-7 shrink-0 place-items-center rounded-md border border-interactive text-muted focus-ring hover:bg-interactive-hover hover:text-emphasis disabled:opacity-40"
                               >
                                 <Send className="size-3" />
                               </button>
