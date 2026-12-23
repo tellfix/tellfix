@@ -858,9 +858,7 @@ function TeamSettings({
         open={pendingRevoke !== null}
         title={pendingRevoke ? `Revoke invite for ${pendingRevoke.email}?` : ""}
         description={
-          pendingRevoke
-            ? `The invite link sent to ${pendingRevoke.email} will stop working immediately. You can send a new invite later if needed.`
-            : ""
+          pendingRevoke ? `Their invite link will no longer work. You can send a new invite later if needed.` : ""
         }
         confirmLabel="Revoke invite"
         busyLabel="Revoking…"

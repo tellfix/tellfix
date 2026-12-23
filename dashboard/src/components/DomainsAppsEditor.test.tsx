@@ -107,7 +107,7 @@ describe("DomainsEditor and AppsEditor target sizes", () => {
     await act(async () => removeApp?.click());
     expect(host.querySelector('[role="alert"]')).not.toBeNull();
     await act(async () => {
-      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     });
     expect(updateProjectMock).not.toHaveBeenCalled();
     expect(host.querySelector('[role="alert"]')).toBeNull();
@@ -174,10 +174,10 @@ describe("DomainsEditor and AppsEditor target sizes", () => {
 
     // While in flight: busy label shown, both buttons disabled, Escape ignored
     expect(confirmBtn?.textContent?.trim()).toBe("Removing…");
-    expect(confirmBtn?.disabled).toBe(true);
-    expect(cancelBtn?.disabled).toBe(true);
+    expect(confirmBtn?.getAttribute("aria-disabled")).toBe("true");
+    expect(cancelBtn?.getAttribute("aria-disabled")).toBe("true");
     await act(async () => {
-      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     });
     expect(host.querySelector('[role="alert"]')).not.toBeNull();
 
@@ -186,16 +186,41 @@ describe("DomainsEditor and AppsEditor target sizes", () => {
       rejectFirst?.(new Error("Server unavailable"));
     });
     expect(host.querySelector('[role="alert"]')?.textContent).toContain("Server unavailable");
-    expect(confirmBtn?.disabled).toBe(false);
-    expect(cancelBtn?.disabled).toBe(false);
+    expect(confirmBtn?.getAttribute("aria-disabled")).toBe("false");
+    expect(cancelBtn?.getAttribute("aria-disabled")).toBe("false");
 
     // Retry succeeds
     updateProjectMock.mockResolvedValueOnce({
       allowedOrigins: ["https://beta.example.com"],
     } as Partial<Project>);
+    confirmBtn?.focus();
     await act(async () => confirmBtn?.click());
     expect(host.querySelector('[role="alert"]')).toBeNull();
     expect(onChange).toHaveBeenCalledWith(["https://beta.example.com"]);
+    // The domain took its own button with it.
+    expect(document.activeElement).toBe(host.querySelector('input[placeholder^="myapp.com"]'));
+  });
+
+  it("says nothing is being removed while another change saves, and names Allow localhost only when it is on", async () => {
+    let finish: (() => void) | undefined;
+    updateProjectMock.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ allowedOrigins: ["https://app.example.com"] } as Project);
+        }),
+    );
+    const host = mount(<DomainsEditor projectId="proj_1" origins={["https://app.example.com"]} onChange={() => {}} />);
+    act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Remove app.example.com"]')?.click());
+    const strip = host.querySelector('[role="alert"]');
+    expect(strip?.textContent).toContain("accepted from any site");
+    expect(strip?.textContent).not.toContain("Allow localhost");
+
+    act(() => host.querySelector<HTMLInputElement>('input[type="checkbox"]')?.click());
+    const confirmBtn = strip?.querySelector("button");
+    expect(confirmBtn?.textContent).toBe("Remove domain");
+    act(() => confirmBtn?.click());
+    expect(updateProjectMock).toHaveBeenCalledTimes(1);
+    await act(async () => finish?.());
   });
 
   it("renders 24x24px Button icon-sm chip remove buttons in AppsEditor and removes an app ID", async () => {

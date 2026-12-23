@@ -17,18 +17,29 @@ export interface ProjectOutletContext {
   teams?: Team[];
   /** Add a newly created project to the layout's cache. */
   addProject?: (next: Project) => void;
-  /** Patch the project in the layout's cache after a mutation. */
-  setProject: (next: Project) => void;
+  /** Merge what a mutation changed into the project in the layout's cache.
+   *  Pass only that (see `savedFields`): the rest of a response can be older
+   *  than what another save has put there since. */
+  setProject: (changed: ProjectChange) => void;
   /** Drop a project from the layout's cache after deleting it. */
   removeProject: (id: string) => void;
   /** Rename a Team on every project of it in the layout's cache. */
   setTeamName: (teamId: string, name: string) => void;
 }
 
-/** The project with an import's new reports in its counts, which the sidebar shows. */
-export function withImported(project: Project, added: { created: number; features: number }): Project {
+/** Some of a project's fields, and whose they are. */
+export type ProjectChange = Pick<Project, "id"> & Partial<Project>;
+
+/** The fields a save sent, as the server now has them. */
+export function savedFields(updated: Project, sent: { [K in keyof Project]?: unknown }): ProjectChange {
+  const keys = Object.keys(sent) as Array<keyof Project>;
+  return { ...Object.fromEntries(keys.map((key) => [key, updated[key]])), id: updated.id };
+}
+
+/** An import's new reports added to the project's counts, which the sidebar shows. */
+export function withImported(project: Project, added: { created: number; features: number }): ProjectChange {
   return {
-    ...project,
+    id: project.id,
     ...(project.issueCount !== undefined && { issueCount: project.issueCount + added.created }),
     ...(project.featureRequestCount !== undefined && {
       featureRequestCount: project.featureRequestCount + added.features,

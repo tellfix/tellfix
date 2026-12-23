@@ -522,7 +522,7 @@ describe("Team page bulk invites and shareable links", () => {
 });
 
 describe("Team pending invite revoke confirmation", () => {
-  it("opens ConfirmDeleteDialog naming invitee email, cancels on Cancel or Escape without revoking, and restores focus", async () => {
+  it("opens ConfirmDialog naming invitee email, cancels on Cancel or Escape without revoking, and restores focus", async () => {
     const { host, revokeInvite } = await mountProjectTeam();
     const revokeBtn = findButton(host, "Revoke");
     expect(revokeBtn).toBeDefined();
@@ -534,7 +534,7 @@ describe("Team pending invite revoke confirmation", () => {
     const dialog = host.querySelector('[role="dialog"]');
     expect(dialog).not.toBeNull();
     expect(dialog?.textContent).toContain("newbie@acme.test");
-    expect(dialog?.textContent).toContain("stop working immediately");
+    expect(dialog?.textContent).toContain("will no longer work");
 
     const cancelBtn = findButton(host, "Cancel");
     expect(document.activeElement).toBe(cancelBtn);

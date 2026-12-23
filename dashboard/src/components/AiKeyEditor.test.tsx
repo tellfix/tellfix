@@ -37,7 +37,7 @@ afterEach(() => {
 });
 
 describe("AiKeyEditor", () => {
-  it("opens ConfirmDeleteDialog on Remove, focuses Cancel, and cancels on Cancel or Escape without calling updateProject", async () => {
+  it("opens ConfirmDialog on Remove, focuses Cancel, and cancels on Cancel or Escape without calling updateProject", async () => {
     const onChange = vi.fn();
     const host = mount(<AiKeyEditor projectId="proj_1" hasKey onChange={onChange} />);
 

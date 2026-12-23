@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, ExternalLink, Link2 } from "lucide-react";
 import type { IssueShare } from "@tellfix/shared";
 
@@ -53,7 +53,12 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmReplace, setConfirmReplace] = useState(false);
+  const [replacing, setReplacing] = useState(false);
   const [replaceError, setReplaceError] = useState<string | null>(null);
+  // Which opening of the popover this is: an answer to an earlier one has no strip to show in.
+  const opening = useRef(0);
+  const urlRef = useRef<HTMLInputElement>(null);
+  const replaced = useRef(false);
   const [copied, flashCopied] = useFlash(1500);
   const { announce } = useLiveAnnouncer();
 
@@ -85,7 +90,15 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
     };
   }, [open, issueId]);
 
+  // The question went with the link it replaced; the new link takes the focus.
+  useEffect(() => {
+    if (!replaced.current || !url) return;
+    replaced.current = false;
+    if (document.activeElement === document.body) urlRef.current?.focus();
+  }, [url]);
+
   function handleOpenChange(next: boolean) {
+    opening.current += 1;
     if (next) {
       setLoaded(false);
       setError(null);
@@ -133,7 +146,10 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
   }
 
   async function handleReplace() {
+    if (busy) return;
+    const asked = opening.current;
     setBusy(true);
+    setReplacing(true);
     setReplaceError(null);
     try {
       const { share: created } = await api.createIssueShare(issueId, {
@@ -141,15 +157,17 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
         allowGuestComments,
         expiresInDays: expiryToDays(expiry),
       });
+      replaced.current = asked === opening.current;
       setShare(created);
       setUrl(rememberShare(issueId, created));
       setLoaded(true);
       setConfirmReplace(false);
       void copyUrl();
     } catch (err) {
-      if (!isAuthRedirect(err)) setReplaceError((err as Error).message);
+      if (!isAuthRedirect(err)) (asked === opening.current ? setReplaceError : setError)((err as Error).message);
     } finally {
       setBusy(false);
+      setReplacing(false);
     }
   }
 
@@ -247,7 +265,11 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
         sideOffset={8}
         aria-label="Guest share link"
         onEscapeKeyDown={(e) => {
-          if (confirmReplace || document.querySelector('[data-confirm-dialog="true"]')) {
+          // The question goes first, then the popover.
+          if (confirmReplace) {
+            e.preventDefault();
+            if (!replacing) setConfirmReplace(false);
+          } else if (document.querySelector('[data-confirm-dialog="true"]')) {
             e.preventDefault();
           }
         }}
@@ -273,6 +295,7 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
               {url ? (
                 <div className="flex items-center gap-1.5">
                   <input
+                    ref={urlRef}
                     type="text"
                     readOnly
                     value={url}
@@ -312,7 +335,8 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
                       message="Creating a new link revokes the existing active share link immediately. Anyone using the old URL will lose access."
                       confirmLabel="Replace link"
                       busyLabel="Replacing…"
-                      busy={busy}
+                      busy={replacing}
+                      blocked={busy}
                       error={replaceError}
                       onConfirm={() => void handleReplace()}
                       onCancel={() => {

@@ -151,7 +151,7 @@ afterEach(() => {
 });
 
 describe("Feature merge confirmation", () => {
-  it("opens ConfirmDeleteDialog naming target feature, cancels without merging, and restores focus", async () => {
+  it("opens ConfirmDialog naming target feature, cancels without merging, and restores focus", async () => {
     const { host } = await mountFeature();
     await selectMergeTarget(host);
 

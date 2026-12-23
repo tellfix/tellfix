@@ -477,6 +477,7 @@ describe("ShareLinkPopover", () => {
       (b) => b.textContent?.trim() === "New link",
     );
     await act(async () => {
+      newLinkBtn2?.focus();
       newLinkBtn2?.click();
     });
 
@@ -500,16 +501,16 @@ describe("ShareLinkPopover", () => {
       replaceBtn?.click();
     });
     expect(replaceBtn?.textContent?.trim()).toBe("Replacing…");
-    expect(replaceBtn?.disabled).toBe(true);
-    expect(cancelBtn2?.disabled).toBe(true);
+    expect(replaceBtn?.getAttribute("aria-disabled")).toBe("true");
+    expect(cancelBtn2?.getAttribute("aria-disabled")).toBe("true");
 
     // Error keeps InlineConfirm open and re-enables buttons
     await act(async () => {
       rejectFirst?.(new Error("Could not replace link"));
     });
     expect(document.body.querySelector('[role="alert"]')?.textContent).toContain("Could not replace link");
-    expect(replaceBtn?.disabled).toBe(false);
-    expect(cancelBtn2?.disabled).toBe(false);
+    expect(replaceBtn?.getAttribute("aria-disabled")).toBe("false");
+    expect(cancelBtn2?.getAttribute("aria-disabled")).toBe("false");
 
     // Retry succeeds and shows the new URL
     createIssueShareMock.mockResolvedValueOnce({
@@ -530,5 +531,6 @@ describe("ShareLinkPopover", () => {
     expect(document.body.querySelector('[role="alert"]')).toBeNull();
     const urlInput = document.body.querySelector<HTMLInputElement>('input[aria-label="Guest share link URL"]');
     expect(urlInput?.value).toBe("https://app.tellfix.dev/share/tfs_new123");
+    expect(document.activeElement).toBe(urlInput);
   });
 });

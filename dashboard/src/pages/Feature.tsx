@@ -386,7 +386,7 @@ function FeatureView({ featureId, project }: { featureId: string; project: Proje
         title={mergeTarget ? `Merge into "${mergeTarget.title}"?` : ""}
         description={
           mergeTarget
-            ? `"${feature.title}" and its description will be deleted permanently, and its requests will move into "${mergeTarget.title}". This cannot be undone.`
+            ? `"${feature.title}" and its description will be deleted permanently, and its requests and votes will move into "${mergeTarget.title}". This cannot be undone.`
             : ""
         }
         confirmLabel="Merge feature"

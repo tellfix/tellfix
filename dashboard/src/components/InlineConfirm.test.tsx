@@ -58,12 +58,12 @@ describe("InlineConfirm", () => {
     expect(document.activeElement).toBe(cancelBtn);
 
     act(() => {
-      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     });
     expect(onCancel).toHaveBeenCalledTimes(1);
     expect(parentEscape).not.toHaveBeenCalled();
 
-    // When busy, Escape is ignored and buttons are disabled
+    // When busy, Escape and both buttons do nothing
     act(() =>
       root.render(
         <InlineConfirm
@@ -77,11 +77,18 @@ describe("InlineConfirm", () => {
       ),
     );
     expect(confirmBtn?.textContent?.trim()).toBe("Deleting…");
-    expect(confirmBtn?.disabled).toBe(true);
-    expect(cancelBtn?.disabled).toBe(true);
+    // Not `disabled`: a browser drops the focus from a disabled button.
+    expect(confirmBtn?.disabled).toBe(false);
+    expect(confirmBtn?.getAttribute("aria-disabled")).toBe("true");
+    expect(cancelBtn?.getAttribute("aria-disabled")).toBe("true");
+    act(() => {
+      confirmBtn?.click();
+      cancelBtn?.click();
+    });
+    expect(onConfirm).not.toHaveBeenCalled();
 
     act(() => {
-      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     });
     expect(onCancel).toHaveBeenCalledTimes(1);
     expect(parentEscape).not.toHaveBeenCalled();
@@ -91,5 +98,56 @@ describe("InlineConfirm", () => {
     expect(document.activeElement).toBe(trigger);
 
     document.removeEventListener("keydown", parentEscape);
+  });
+
+  it("leaves Escape and the focus alone while someone is in another field", () => {
+    const trigger = document.body.appendChild(document.createElement("button"));
+    const field = document.body.appendChild(document.createElement("input"));
+    trigger.focus();
+    const onCancel = vi.fn();
+    const { root } = mount(
+      <InlineConfirm
+        message="Delete item?"
+        confirmLabel="Delete item"
+        busyLabel="Deleting…"
+        busy={false}
+        onConfirm={vi.fn()}
+        onCancel={onCancel}
+      />,
+    );
+    const escape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    act(() => {
+      field.focus();
+      field.dispatchEvent(escape);
+    });
+    expect(onCancel).not.toHaveBeenCalled();
+    expect(escape.defaultPrevented).toBe(false);
+
+    act(() => root.unmount());
+    expect(document.activeElement).toBe(field);
+  });
+
+  it("can be cancelled but not confirmed, under its own label, while something else saves", () => {
+    const onConfirm = vi.fn();
+    const onCancel = vi.fn();
+    const { host } = mount(
+      <InlineConfirm
+        message="Delete item?"
+        confirmLabel="Delete item"
+        busyLabel="Deleting…"
+        busy={false}
+        blocked
+        onConfirm={onConfirm}
+        onCancel={onCancel}
+      />,
+    );
+    const [confirmBtn, cancelBtn] = [...host.querySelectorAll("button")];
+    expect(confirmBtn?.textContent).toBe("Delete item");
+    act(() => {
+      confirmBtn?.click();
+      cancelBtn?.click();
+    });
+    expect(onConfirm).not.toHaveBeenCalled();
+    expect(onCancel).toHaveBeenCalledTimes(1);
   });
 });
