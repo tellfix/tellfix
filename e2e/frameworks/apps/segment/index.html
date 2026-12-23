@@ -26,6 +26,8 @@
           },
           on: function (event, listener) {
             ;(listeners[event] = listeners[event] || []).push(listener)
+            // The snippet listens once it has passed on the user it found.
+            document.documentElement.dataset.analytics = "ready"
           },
           user: function () {
             return {
