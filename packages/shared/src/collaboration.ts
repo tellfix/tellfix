@@ -1,3 +1,4 @@
+import type { IntegrationProvider } from "./integrations.ts";
 import type { IssuePriority } from "./issue.ts";
 
 /** A normalized, project-scoped tag governed by team admins. */
@@ -56,6 +57,10 @@ export interface IssueComment {
   resolvedAt?: string;
   resolvedBy?: string;
   resolvedByUser?: CommentUser;
+  externalProvider?: IntegrationProvider;
+  externalDestinationId?: string;
+  externalCommentId?: string;
+  externalAuthorName?: string;
   createdAt: string;
   updatedAt: string;
 }

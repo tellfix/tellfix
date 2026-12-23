@@ -1,3 +1,4 @@
+import type { Options } from "modern-screenshot";
 import { defaultCaptureLoader, type CaptureLoader } from "./loader.ts";
 import { paintMarks, pixelateRegion, translateMark, type Box, type Mark } from "./marks.ts";
 import {
@@ -428,6 +429,38 @@ export async function withReadableFonts<T>(
   }
 }
 
+/** Waits, up to `timeout`, for the images on screen that are still loading.
+ *  Only those: a `loading="lazy"` image further down, or in a closed menu, does
+ *  not load until it is shown. The browser's own test for that is an
+ *  intersection, which also leaves out what a scroller clips. */
+async function imagesInView(timeout: number): Promise<void> {
+  const loading = Array.from(document.images).filter((img) => !img.complete);
+  // Without an observer there is no telling what is on screen: let the
+  // library's own wait, cut short below, be the only one.
+  if (loading.length === 0 || typeof IntersectionObserver === "undefined") return;
+  const loaded = new Promise<IntersectionObserverEntry[]>((resolve) => {
+    const observer = new IntersectionObserver((entries) => {
+      observer.disconnect();
+      resolve(entries);
+    });
+    for (const img of loading) observer.observe(img);
+  }).then((entries) => {
+    const shown = entries.filter((entry) => entry.isIntersecting).map((entry) => entry.target as HTMLImageElement);
+    return Promise.all(
+      shown
+        .filter((img) => !img.complete)
+        .map(
+          (img) =>
+            new Promise<void>((resolve) => {
+              img.addEventListener("load", () => resolve(), { once: true });
+              img.addEventListener("error", () => resolve(), { once: true });
+            }),
+        ),
+    );
+  });
+  await Promise.race([loaded, sleep(timeout)]);
+}
+
 /** Render the current viewport to a canvas. */
 async function viewportCanvas({
   exclude,
@@ -436,8 +469,9 @@ async function viewportCanvas({
   assetTimeoutMs = ASSET_TIMEOUT_MS,
   loader = defaultCaptureLoader,
 }: CaptureViewportOptions): Promise<HTMLCanvasElement> {
-  const { domToCanvas } = await loader.rasteriser();
+  const { domToCanvas, createContext } = await loader.rasteriser();
   await afterPaint();
+  if (createContext) await imagesInView(assetTimeoutMs);
   // Measured from the live page as it is cloned, painted onto the canvas below.
   const covers = screenshotCovers(privacy, exclude);
   const vw = window.innerWidth;
@@ -449,8 +483,16 @@ async function viewportCanvas({
   const docHeight = Math.max(box.height, document.documentElement.scrollHeight, vh + scrollY);
   const scale = captureScale(window.devicePixelRatio, vw * vh, maxScale);
   const hooks = maskedCloneHooks(privacy, viewportFilter(exclude));
+  const render = async (options: Options) => {
+    if (!createContext) return domToCanvas(document.documentElement, options);
+    // Creating a context waits up to `timeout` for every image on the page.
+    // The ones in view have had their wait: don't give the rest one.
+    const context = await createContext(document.documentElement, { ...options, timeout: 1, autoDestruct: true });
+    context.timeout = assetTimeoutMs;
+    return domToCanvas(context);
+  };
   const canvas = await withReadableFonts(() =>
-    domToCanvas(document.documentElement, {
+    render({
       width: vw,
       height: vh,
       scale,
