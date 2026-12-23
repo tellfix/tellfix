@@ -74,6 +74,7 @@ import {
 } from "./webhook-health.ts";
 import type {
   DestinationRecord,
+  FeatureRequestRecord,
   FullStore,
   InviteAcceptance,
   InviteLinkAcceptance,
@@ -786,6 +787,40 @@ export function createPostgresStore(db: DB): FullStore {
               ...(r.metaApp !== null && { app: r.metaApp }),
               ...(r.metaDevice !== null && { device: r.metaDevice }),
               ...(r.metaForAgent === true && { forAgent: true }),
+            },
+          }),
+        );
+      },
+      async listFeatureRequests(projectId, { featureId, since, limit, after }) {
+        const start = issuesAfter(projectId, after);
+        const query = db
+          .select({
+            id: issues.id,
+            createdAt: issues.createdAt,
+            importance: issues.importance,
+            text: issues.text,
+            audioTranscript: issues.audioTranscript,
+            videoTranscript: issues.videoTranscript,
+            hasAudio: sql<boolean>`${issues.audioKey} is not null`,
+            metaIdentity: sql<Identity | null>`${issues.metadata}->'identity'`,
+            metaFields: sql<ReportField[] | null>`${issues.metadata}->'fields'`,
+          })
+          .from(issues)
+          .where(and(issuesWhere(projectId, { featureId, since }), start))
+          .orderBy(desc(issues.createdAt), desc(issues.id));
+        const rows = await (limit === undefined ? query : query.limit(limit));
+        return rows.map(
+          (r): FeatureRequestRecord => ({
+            id: r.id,
+            createdAt: r.createdAt,
+            importance: r.importance,
+            text: r.text,
+            audioTranscript: r.audioTranscript,
+            videoTranscript: r.videoTranscript,
+            hasAudio: r.hasAudio,
+            metadata: {
+              ...(r.metaIdentity !== null && { identity: r.metaIdentity }),
+              ...(r.metaFields !== null && { fields: r.metaFields }),
             },
           }),
         );

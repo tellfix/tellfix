@@ -19,6 +19,7 @@ import type {
   IssueCommentRecord,
   IssueEventRecord,
   FeatureRecord,
+  FeatureRequestRecord,
   FeatureVoteRecord,
   IssueFilter,
   IssuePage,
@@ -299,6 +300,24 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
               ...(i.metadata.app !== undefined && { app: i.metadata.app }),
               ...(i.metadata.device !== undefined && { device: i.metadata.device }),
               ...(i.metadata.forAgent === true && { forAgent: true }),
+            },
+          }),
+        );
+      },
+      async listFeatureRequests(projectId, { featureId, since, limit, after }) {
+        const { rows } = await readIssues(projectId, { featureId, since, limit, after });
+        return rows.map(
+          (i): FeatureRequestRecord => ({
+            id: i.id,
+            createdAt: i.createdAt,
+            importance: i.importance,
+            text: i.text,
+            audioTranscript: i.audioTranscript,
+            videoTranscript: i.videoTranscript,
+            hasAudio: i.audioKey !== null,
+            metadata: {
+              ...(i.metadata.identity !== undefined && { identity: i.metadata.identity }),
+              ...(i.metadata.fields !== undefined && { fields: i.metadata.fields }),
             },
           }),
         );
