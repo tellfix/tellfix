@@ -181,6 +181,7 @@ export function MarkupOverlay({
   const [stageHeight, setStageHeight] = useState<number | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const surfaceRef = useRef<HTMLDivElement>(null);
+  const noteInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   /** Active pointer drag for drawing or resizing the crop box. */
@@ -841,7 +842,8 @@ export function MarkupOverlay({
   const noteOpen = typing !== null;
   const keepEditing = useCallback(() => {
     setConfirmDiscard(false);
-    if (!noteOpen) surfaceRef.current?.focus();
+    if (noteOpen) noteInputRef.current?.focus();
+    else surfaceRef.current?.focus();
   }, [noteOpen]);
 
   const cursor = blocked || tool === "select" ? "cursor-default" : tool === "text" ? "cursor-text" : "cursor-crosshair";
@@ -974,6 +976,7 @@ export function MarkupOverlay({
 
       {typing && (
         <MarkTextInput
+          ref={noteInputRef}
           at={typing}
           color={color}
           onChange={(value) => setTyping({ ...typing, value })}

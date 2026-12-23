@@ -10,11 +10,16 @@ import {
 import type { IssueStatus } from "@tellfix/shared";
 
 import type { Deps } from "../deps.ts";
-import { UnreadableCredentialsError } from "../store/credentials.ts";
 import type { ConnectionRecord } from "../store/types.ts";
 import { gitlabAccess } from "./gitlab.ts";
-import { isDone, pullStatus, type SentItem, type StatusSync, type SyncTarget } from "./status-sync.ts";
-import { reportUnreadableToken } from "./tokens.ts";
+import {
+  isDone,
+  openSyncCredentials,
+  pullStatus,
+  type SentItem,
+  type StatusSync,
+  type SyncTarget,
+} from "./status-sync.ts";
 import type { IssueStatusMove } from "./webhook-events.ts";
 
 // Two-way status sync with GitLab, on the rules in status-sync.ts. GitLab
@@ -60,11 +65,10 @@ export const gitlabSync: StatusSync = {
   async setter(deps, target, item) {
     let call: GitlabIssueCallOptions | null;
     try {
-      call = await callFor(deps, target, item);
+      call = await openSyncCredentials(deps, target.connection, () => callFor(deps, target, item));
     } catch (err) {
       // Logged, and this one left alone: the others still move.
-      if (err instanceof UnreadableCredentialsError) reportUnreadableToken(target.connection, err);
-      else console.error(`[integrations] could not open GitLab connection ${target.connection.id}:`, errorText(err));
+      console.error(`[integrations] could not open GitLab connection ${target.connection.id}:`, errorText(err));
       return null;
     }
     if (!call) return null;

@@ -548,7 +548,7 @@ describe("IssueDetailPane permanent delete and triage gating", () => {
 
   function renderWithRole(
     issueId: string,
-    opts: { role?: "owner" | "admin" | "member"; modules?: typeof ALL_TEST_MODULES } = {},
+    opts: { role?: "owner" | "admin" | "member"; modules?: typeof ALL_TEST_MODULES; state?: unknown } = {},
   ) {
     const project: Project = {
       ...PROJECT,
@@ -562,7 +562,9 @@ describe("IssueDetailPane permanent delete and triage gating", () => {
       root.render(
         <ModulesContext value={opts.modules ?? ALL_TEST_MODULES}>
           <TooltipProvider>
-            <MemoryRouter initialEntries={["/previous", `/projects/p1/issues/${issueId}`]}>
+            <MemoryRouter
+              initialEntries={["/previous", { pathname: `/projects/p1/issues/${issueId}`, state: opts.state ?? null }]}
+            >
               <Back />
               <Routes>
                 <Route path="/previous" element={<div>Previous page</div>} />
@@ -626,6 +628,23 @@ describe("IssueDetailPane permanent delete and triage gating", () => {
 
     expect(del).toHaveBeenCalledWith(id);
     expect(host.querySelector('[data-testid="project-inbox"]')).not.toBeNull();
+  });
+
+  it("goes back to the filtered Features board a request was opened from", async () => {
+    vi.spyOn(api, "getIssue").mockImplementation(async (id) => ({ ...makeIssue(id), kind: "feature" }));
+    vi.spyOn(api, "getIssueActivity").mockResolvedValue([]);
+    vi.spyOn(api, "getSimilarIssues").mockResolvedValue([]);
+    vi.spyOn(api, "listIssueComments").mockResolvedValue([]);
+    for (const [id, back, href] of [
+      ["iss_req_a", "/projects/p1/features?status=shipped", "/projects/p1/features?status=shipped"],
+      ["iss_req_b", "https://elsewhere.test/", "/projects/p1/features"],
+    ] as const) {
+      linkIds.push(id);
+      const host = renderWithRole(id, { state: { back } });
+      await flush();
+      const link = [...host.querySelectorAll("a")].find((a) => a.textContent?.trim() === "Features");
+      expect(link?.getAttribute("href")).toBe(href);
+    }
   });
 
   it("invalidates the deleted report without navigating away after Back", async () => {
@@ -955,7 +974,9 @@ describe("IssueDetailPane Copy for AI", () => {
     await act(async () => {
       shareBtn.click();
     });
-    const createBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.includes("Create link"))!;
+    const createBtn = Array.from(document.body.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Create link"),
+    )!;
     await act(async () => {
       createBtn.click();
     });
@@ -988,7 +1009,9 @@ describe("IssueDetailPane Copy for AI", () => {
     expect(writeText).toHaveBeenLastCalledWith(expect.not.stringContaining("tfs_ai_token"));
 
     // After revoking: Copy for AI omits the revoked share link.
-    const revokeBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.includes("Revoke link"))!;
+    const revokeBtn = Array.from(document.body.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Revoke link"),
+    )!;
     act(() => {
       revokeBtn.click();
     });
@@ -1006,5 +1029,85 @@ describe("IssueDetailPane Copy for AI", () => {
         .click();
     });
     expect(writeText).toHaveBeenLastCalledWith(expect.not.stringContaining("tfs_ai_token"));
+  });
+});
+
+describe("IssueDetailPane screenshot sizing", () => {
+  it("holds the place of crop and full screenshots", async () => {
+    const id = "iss_shot_sized";
+    linkIds.push(id);
+    const issue = makeIssue(id, {
+      crop: { key: "crop", url: "https://cdn.example.com/crop.png" },
+      region: { x: 40, y: 80, width: 320, height: 180 },
+      screenshot: { key: "screenshot", url: "https://cdn.example.com/full.png" },
+    });
+    vi.spyOn(api, "getIssue").mockResolvedValue(issue);
+
+    const host = renderPane(id);
+    await flush();
+
+    const cropBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Enlarge highlighted region"]');
+    const cropImg = cropBtn?.querySelector<HTMLImageElement>("img");
+    expect(cropBtn?.classList.contains("bg-elevated")).toBe(true);
+    expect(cropImg?.getAttribute("width")).toBe("320");
+    expect(cropImg?.getAttribute("height")).toBe("180");
+
+    const fullBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Enlarge full screenshot"]');
+    const fullImg = fullBtn?.querySelector<HTMLImageElement>("img");
+    expect(fullBtn?.classList.contains("bg-elevated")).toBe(true);
+    expect(fullImg?.getAttribute("width")).toBe("1280");
+    expect(fullImg?.getAttribute("height")).toBe("720");
+  });
+
+  it("sizes a close-up as it is cut from the window, and lets go of a picture that fails", async () => {
+    const id = "iss_shot_tall";
+    linkIds.push(id);
+    vi.spyOn(api, "getIssue").mockResolvedValue(
+      makeIssue(id, {
+        crop: { key: "crop", url: "https://cdn.example.com/crop.png" },
+        // taller than the 1280x720 window, and starting above it
+        region: { x: 100, y: -1900, width: 1240, height: 3000 },
+      }),
+    );
+    const host = renderPane(id);
+    await flush();
+    const img = host.querySelector<HTMLImageElement>('button[aria-label="Enlarge highlighted region"] img')!;
+    expect([img.getAttribute("width"), img.getAttribute("height")]).toEqual(["1180", "720"]);
+    // the picture's own shape counts once it loads: nothing may pin the box
+    expect(img.className).toContain("h-auto");
+    expect(img.closest("button")?.getAttribute("style")).toBeNull();
+
+    act(() => {
+      img.dispatchEvent(new Event("error"));
+    });
+    expect(img.hasAttribute("width")).toBe(false);
+    expect(img.hasAttribute("height")).toBe(false);
+  });
+
+  it("holds no place when region is missing or viewport is zero", async () => {
+    const id = "iss_shot_unsized";
+    linkIds.push(id);
+    const base = makeIssue(id);
+    const issue = makeIssue(id, {
+      crop: { key: "crop", url: "https://cdn.example.com/crop.png" },
+      screenshot: { key: "screenshot", url: "https://cdn.example.com/full.png" },
+      metadata: { ...base.metadata, viewport: { width: 0, height: 0 } },
+    });
+    vi.spyOn(api, "getIssue").mockResolvedValue(issue);
+
+    const host = renderPane(id);
+    await flush();
+
+    const cropBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Enlarge highlighted region"]');
+    const cropImg = cropBtn?.querySelector<HTMLImageElement>("img");
+    expect(cropBtn?.classList.contains("bg-elevated")).toBe(true);
+    expect(cropImg?.getAttribute("width")).toBeNull();
+    expect(cropImg?.getAttribute("height")).toBeNull();
+
+    const fullBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Enlarge full screenshot"]');
+    const fullImg = fullBtn?.querySelector<HTMLImageElement>("img");
+    expect(fullBtn?.classList.contains("bg-elevated")).toBe(true);
+    expect(fullImg?.getAttribute("width")).toBeNull();
+    expect(fullImg?.getAttribute("height")).toBeNull();
   });
 });
