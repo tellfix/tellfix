@@ -14,14 +14,14 @@ import android.widget.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-@Suppress("DEPRECATION")
-internal fun WindowInsets.safe(): Rect {
-    if (Build.VERSION.SDK_INT >= 30) {
+internal fun WindowInsets.safe(): Rect =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
         val inset = getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
-        return Rect(inset.left, inset.top, inset.right, inset.bottom)
+        Rect(inset.left, inset.top, inset.right, inset.bottom)
+    } else {
+        @Suppress("DEPRECATION")
+        Rect(systemWindowInsetLeft, systemWindowInsetTop, systemWindowInsetRight, systemWindowInsetBottom)
     }
-    return Rect(systemWindowInsetLeft, systemWindowInsetTop, systemWindowInsetRight, systemWindowInsetBottom)
-}
 
 internal enum class Step { CHOOSER, MARKUP, COMPOSE }
 
@@ -94,7 +94,6 @@ internal class Flow(val host: Activity, private val client: Client, val draft: D
         })
     }
 
-    @Suppress("DEPRECATION")
     fun open() {
         val root = column()
         root.setBackgroundColor(if (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
@@ -115,8 +114,13 @@ internal class Flow(val host: Activity, private val client: Client, val draft: D
             insets
         }
         window?.apply {
-            if (Build.VERSION.SDK_INT >= 30) setDecorFitsSystemWindows(false)
-            setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                @Suppress("DEPRECATION")
+                setDecorFitsSystemWindows(false)
+            } else {
+                @Suppress("DEPRECATION")
+                setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+            }
         }
         setContentView(root)
         when {
