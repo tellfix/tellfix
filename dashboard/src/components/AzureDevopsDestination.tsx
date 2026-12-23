@@ -653,12 +653,16 @@ function WebhookNote({
       </p>
       <div className="flex items-center gap-2">
         <span className="w-24 shrink-0">Webhook URL</span>
-        <span className="min-w-0 flex-1 truncate text-default">{setup.url}</span>
+        <span className="min-w-0 flex-1 truncate text-default" title={setup.url}>
+          {setup.url}
+        </span>
         <CopyButton text={setup.url} />
       </div>
       <div className="flex items-center gap-2">
         <span className="w-24 shrink-0">HTTP header</span>
-        <span className="min-w-0 flex-1 truncate text-default">X-Tellfix-Secret: {setup.secret}</span>
+        <span className="min-w-0 flex-1 truncate text-default" title={`X-Tellfix-Secret: ${setup.secret}`}>
+          X-Tellfix-Secret: {setup.secret}
+        </span>
         <CopyButton text={`X-Tellfix-Secret: ${setup.secret}`} />
       </div>
     </div>

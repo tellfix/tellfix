@@ -135,7 +135,9 @@ function GuestCommentsSection({ token }: { token: string }) {
             <div key={root.id} className="rounded-xl bg-elevated p-4 space-y-2.5">
               <div className="flex items-baseline justify-between gap-2">
                 <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                  <span className="truncate text-xs font-bold text-emphasis">{root.authorName}</span>
+                  <span className="truncate text-xs font-bold text-emphasis" title={root.authorName}>
+                    {root.authorName}
+                  </span>
                   <span className="rounded-sm bg-background px-1.5 py-0.5 text-xs text-muted">
                     {root.authorKind === "team" ? "Team" : "Guest"}
                   </span>
@@ -151,7 +153,9 @@ function GuestCommentsSection({ token }: { token: string }) {
                     <div key={reply.id} className="rounded-lg bg-background p-3 space-y-1.5">
                       <div className="flex items-baseline justify-between gap-2">
                         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                          <span className="truncate text-xs font-bold text-emphasis">{reply.authorName}</span>
+                          <span className="truncate text-xs font-bold text-emphasis" title={reply.authorName}>
+                            {reply.authorName}
+                          </span>
                           <span className="rounded-sm bg-elevated px-1.5 py-0.5 text-xs text-muted">
                             {reply.authorKind === "team" ? "Team" : "Guest"}
                           </span>
@@ -344,6 +348,7 @@ export function SharedReport() {
         <header className="px-4 pt-6 sm:px-6">
           <GuestBrand projectName={issue.projectName} />
           <h1
+            title={!noteIsTitle ? issueTitle(issue) : undefined}
             className={cn(
               "text-lg font-bold tracking-tight text-emphasis wrap-anywhere",
               !noteIsTitle && "line-clamp-2",

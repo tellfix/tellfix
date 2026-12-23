@@ -137,6 +137,7 @@ export function VideoWithTaps({
     <div className="relative">
       <video ref={video} controls src={url} className="w-full rounded-xl" />
       {screen && (
+        // truncate-ok: it lies over the video and lets the pointer through, so a title would never show
         <span className="pointer-events-none absolute top-2 left-2 max-w-[90%] truncate rounded bg-elevated px-2 py-1 text-sm text-emphasis shadow">
           {screen}
         </span>
