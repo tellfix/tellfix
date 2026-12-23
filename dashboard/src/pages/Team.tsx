@@ -182,8 +182,12 @@ function BatchInviteSummary({ results }: { results: BatchInviteResult[] }) {
               className="flex items-center justify-between gap-3 rounded-lg bg-interactive-hover px-3 py-2"
             >
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-xs font-bold text-emphasis">{r.invite.email}</span>
-                <code className="block truncate text-xs text-default">{r.invite.url}</code>
+                <span className="block truncate text-xs font-bold text-emphasis" title={r.invite.email}>
+                  {r.invite.email}
+                </span>
+                <code className="block truncate text-xs text-default" title={r.invite.url}>
+                  {r.invite.url}
+                </code>
               </span>
               <CopyButton text={r.invite.url} label="Copy link" />
             </div>
@@ -389,7 +393,7 @@ function ShareableInviteLinks({
               {ROLE_LABELS[shown.role].toLowerCase()}.
             </StatusBanner>
             <div className="flex items-center justify-between gap-3 rounded-lg bg-interactive-hover px-3 py-2">
-              <code className="truncate text-xs text-default" aria-label="New shareable invite link">
+              <code className="truncate text-xs text-default" aria-label="New shareable invite link" title={shown.url}>
                 {shown.url}
               </code>
               <CopyButton text={shown.url} label="Copy link" />
@@ -402,11 +406,17 @@ function ShareableInviteLinks({
         <SettingsListCard error={loadError} onRetry={onRetry}>
           {links.map((link) => {
             const status = inviteLinkStatus(link);
+            const title = `${ROLE_LABELS[link.role]} link`;
+            const detail = inviteLinkDetail(link);
             return (
               <li key={link.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm text-emphasis">{ROLE_LABELS[link.role]} link</span>
-                  <span className="block truncate text-xs text-muted">{inviteLinkDetail(link)}</span>
+                  <span className="block truncate text-sm text-emphasis" title={title}>
+                    {title}
+                  </span>
+                  <span className="block truncate text-xs text-muted" title={detail}>
+                    {detail}
+                  </span>
                 </span>
                 <Badge variant={LINK_BADGE_VARIANTS[status]}>{INVITE_LINK_STATUS_LABELS[status]}</Badge>
                 {status !== "revoked" && (
@@ -736,11 +746,15 @@ function TeamSettings({
               <li key={m.userId} className="flex items-center gap-3 px-4 py-3">
                 <Avatar member={m} />
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm text-emphasis">
+                  <span className="block truncate text-sm text-emphasis" title={m.name?.trim() || m.email}>
                     {m.name?.trim() || m.email}
                     {self && <span className="ml-1.5 text-xs text-muted">(you)</span>}
                   </span>
-                  {m.name?.trim() && <span className="block truncate text-xs text-muted">{m.email}</span>}
+                  {m.name?.trim() && (
+                    <span className="block truncate text-xs text-muted" title={m.email}>
+                      {m.email}
+                    </span>
+                  )}
                 </span>
                 {roles.length > 0 ? (
                   <Select
@@ -789,7 +803,9 @@ function TeamSettings({
               return (
                 <li key={invite.id} className="flex flex-wrap items-center gap-2 px-4 py-3">
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm text-emphasis">{invite.email}</span>
+                    <span className="block truncate text-sm text-emphasis" title={invite.email}>
+                      {invite.email}
+                    </span>
                     <span className="block text-xs text-muted">
                       {ROLE_LABELS[invite.role]} · invited {timeAgo(invite.createdAt)}
                     </span>
@@ -840,12 +856,15 @@ function TeamSettings({
               <span className="min-w-0 flex-1">
                 <Link
                   to={`/projects/${p.id}`}
+                  title={p.name}
                   className="block truncate text-sm text-emphasis underline underline-offset-4 focus-ring hover:text-default"
                 >
                   {p.name}
                 </Link>
                 {p.allowedOrigins.length > 0 && (
-                  <span className="block truncate text-xs text-muted">{p.allowedOrigins.join(", ")}</span>
+                  <span className="block truncate text-xs text-muted" title={p.allowedOrigins.join(", ")}>
+                    {p.allowedOrigins.join(", ")}
+                  </span>
                 )}
               </span>
             </li>

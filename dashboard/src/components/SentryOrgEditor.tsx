@@ -64,7 +64,7 @@ export function SentryOrgEditor({
             <button
               type="submit"
               aria-disabled={feedback.pending || unchanged}
-              className="ml-auto flex h-8 items-center rounded-md border border-interactive px-3 text-sm text-default hover:bg-interactive-hover hover:text-emphasis aria-disabled:pointer-events-none aria-disabled:opacity-50"
+              className="ml-auto flex h-8 items-center rounded-md border border-interactive px-3 text-sm text-default focus-ring hover:bg-interactive-hover hover:text-emphasis aria-disabled:pointer-events-none aria-disabled:opacity-50"
             >
               {saveLabel(feedback)}
             </button>

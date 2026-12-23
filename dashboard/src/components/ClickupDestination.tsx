@@ -318,7 +318,7 @@ function TaskSettings({
               disabled={busy}
               aria-pressed={picked.includes(t.name)}
               onClick={() => toggleTag(t.name)}
-              className={`rounded-md border border-interactive px-2 py-0.5 text-xs ${
+              className={`rounded-md border border-interactive px-2 py-0.5 text-xs focus-ring ${
                 picked.includes(t.name) ? "bg-interactive-hover text-emphasis" : "text-muted hover:text-emphasis"
               }`}
             >

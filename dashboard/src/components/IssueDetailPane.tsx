@@ -167,7 +167,7 @@ function Step({
         state={{ queue }}
         aria-label={label}
         aria-keyshortcuts={formatAriaKeyShortcuts(shortcut, shortcutMode)}
-        className={`${box} hover:bg-interactive-hover hover:text-emphasis`}
+        className={`${box} focus-ring hover:bg-interactive-hover hover:text-emphasis`}
       >
         {children}
       </Link>
@@ -821,7 +821,10 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
             className="mb-3"
           />
         )}
-        <h1 className={cn("text-lg tracking-tight text-emphasis wrap-anywhere", !noteIsTitle && "line-clamp-2")}>
+        <h1
+          title={!noteIsTitle ? issueTitle(issue) : undefined}
+          className={cn("text-lg tracking-tight text-emphasis wrap-anywhere", !noteIsTitle && "line-clamp-2")}
+        >
           {issueTitle(issue)}
         </h1>
         <ReportHeaderMeta issue={issue} />
@@ -903,6 +906,7 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
               <span className="shrink-0 text-muted">Merged into</span>
               <Link
                 to={`/projects/${issue.projectId}/issues/${issue.duplicateOf}`}
+                title={issue.duplicateTarget?.title ?? "another report"}
                 className="min-w-0 truncate text-emphasis underline underline-offset-4"
               >
                 {issue.duplicateTarget?.title ?? "another report"}
@@ -919,7 +923,7 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
                 type="button"
                 disabled={triage.busy}
                 onClick={() => void unmergeCurrent()}
-                className="shrink-0 text-xs text-muted hover:text-emphasis disabled:opacity-50"
+                className="shrink-0 rounded-sm text-xs text-muted focus-ring hover:text-emphasis disabled:opacity-50"
               >
                 Unmerge
               </button>

@@ -142,7 +142,12 @@ function RoadmapCard({
       <div className="min-w-0 flex-1">
         <h3 className="text-sm font-bold text-emphasis">{feature.title}</h3>
         {feature.description && (
-          <p className="mt-1 line-clamp-3 wrap-anywhere text-xs leading-relaxed text-default">{feature.description}</p>
+          <p
+            className="mt-1 line-clamp-3 wrap-anywhere text-xs leading-relaxed text-default"
+            title={feature.description}
+          >
+            {feature.description}
+          </p>
         )}
       </div>
     </div>

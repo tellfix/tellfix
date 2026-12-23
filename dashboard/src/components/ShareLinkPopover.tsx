@@ -317,7 +317,9 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
               ) : (
                 <div className="space-y-2">
                   <div className="flex items-center justify-between gap-2 rounded-md border border-default bg-background px-2.5 py-1.5">
-                    <span className="truncate text-xs text-muted">Active link (hidden after creation)</span>
+                    <span className="truncate text-xs text-muted" title="Active link (hidden after creation)">
+                      Active link (hidden after creation)
+                    </span>
                     <Button
                       size="sm"
                       variant="secondary"
@@ -382,7 +384,7 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
               aria-checked={includeReporter}
               disabled={busy || !loaded}
               onClick={() => void handleToggleReporter()}
-              className={`flex h-5 w-9 shrink-0 items-center rounded-md border border-interactive p-0.5 disabled:opacity-50 ${
+              className={`flex h-5 w-9 shrink-0 items-center rounded-md border border-interactive p-0.5 focus-ring disabled:opacity-50 ${
                 includeReporter ? "justify-end bg-brand" : "justify-start bg-background"
               }`}
             >
@@ -407,7 +409,7 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
               aria-checked={allowGuestComments}
               disabled={busy || !loaded}
               onClick={() => void handleToggleGuestComments()}
-              className={`flex h-5 w-9 shrink-0 items-center rounded-md border border-interactive p-0.5 disabled:opacity-50 ${
+              className={`flex h-5 w-9 shrink-0 items-center rounded-md border border-interactive p-0.5 focus-ring disabled:opacity-50 ${
                 allowGuestComments ? "justify-end bg-brand" : "justify-start bg-background"
               }`}
             >
@@ -443,7 +445,7 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
                 type="button"
                 disabled={busy}
                 onClick={handleRevoke}
-                className="text-xs text-error hover:underline underline-offset-4 disabled:opacity-50"
+                className="rounded-sm text-xs text-error focus-ring hover:underline underline-offset-4 disabled:opacity-50"
               >
                 Revoke link
               </button>

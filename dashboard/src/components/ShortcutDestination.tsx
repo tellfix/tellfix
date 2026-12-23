@@ -300,7 +300,7 @@ function StorySettings({
               disabled={busy}
               aria-pressed={picked.includes(l.name)}
               onClick={() => toggleLabel(l.name)}
-              className={`rounded-md border border-interactive px-2 py-0.5 text-xs ${
+              className={`rounded-md border border-interactive px-2 py-0.5 text-xs focus-ring ${
                 picked.includes(l.name) ? "bg-interactive-hover text-emphasis" : "text-muted hover:text-emphasis"
               }`}
             >
@@ -373,12 +373,16 @@ function WebhookNote({ setup, error }: { setup: ShortcutWebhookSetup | null; err
       </p>
       <div className="flex items-center gap-2">
         <span className="w-24 shrink-0">Webhook URL</span>
-        <span className="min-w-0 flex-1 truncate text-default">{setup.url}</span>
+        <span className="min-w-0 flex-1 truncate text-default" title={setup.url}>
+          {setup.url}
+        </span>
         <CopyButton text={setup.url} />
       </div>
       <div className="flex items-center gap-2">
         <span className="w-24 shrink-0">Secret</span>
-        <span className="min-w-0 flex-1 truncate text-default">{setup.secret}</span>
+        <span className="min-w-0 flex-1 truncate text-default" title={setup.secret}>
+          {setup.secret}
+        </span>
         <CopyButton text={setup.secret} />
       </div>
     </div>
