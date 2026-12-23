@@ -6,6 +6,8 @@ import { useLiveAnnouncer } from "../lib/live-announcer-context.ts";
 import { VoiceNote, type VoiceNoteErrorKind } from "./VoiceNote.tsx";
 import { loadStoredDraft, saveStoredDraft } from "../lib/draft-storage.ts";
 import { useComposerDraftState } from "../lib/use-composer-draft.ts";
+import { useSubmitBlock } from "../lib/use-submit-block.ts";
+import { ContentError } from "./ContentError.tsx";
 
 /** The bug report's last step: the capture, and what the user says about it. */
 export interface ComposerProps extends ComposerBaseProps {
@@ -61,8 +63,7 @@ export function Composer({
   // The record flow already captures voice, so the composer only offers a mic
   // when there isn't one attached already, or plays back the one there is.
   const voiceDone = !!voiceCaptured;
-  const [typing, setTyping] = useState(voiceDone || initialText.length > 0);
-  const showTyping = typing || !!captureFailed;
+  const [typing, setTyping] = useState(voiceDone || initialText.length > 0 || !!captureFailed);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   // Whether the textarea takes focus when it opens. Not when it opens beside
   // a voice error the mic is worth retrying (focus stays on the mic), nor
@@ -73,7 +74,14 @@ export function Composer({
     setFocusTyping(focus);
     setTyping(true);
   };
-  const onVoiceError = (_message: string, kind: VoiceNoteErrorKind) => openTyping(kind === "mic" && active);
+  // Without a screenshot the note is all there is, so the box opens for it. A
+  // capture that fails late leaves the focus where the user already is.
+  if (captureFailed && !typing) openTyping(false);
+  const onVoiceError = (_message: string, kind: VoiceNoteErrorKind) => {
+    const toTyping = kind === "mic" && active;
+    openTyping(toTyping);
+    if (toTyping && captureFailed && !text) textareaRef.current?.focus();
+  };
 
   const draft = useComposerDraftState({
     hasContent: text.trim().length > 0 || audio !== null,
@@ -90,6 +98,9 @@ export function Composer({
     () => (capturePending ? announce("Grabbing the screenshot...", "polite") : undefined),
     [capturePending, announce],
   );
+
+  const canSend = !captureFailed || !!text.trim() || !!audio || voiceDone || !!sessionReady;
+  const block = useSubmitBlock(draft.voiceBusy, canSend);
 
   const handleTextChange = (next: string) => {
     setText(next);
@@ -108,8 +119,8 @@ export function Composer({
       showName={showName}
       defaultName={defaultName}
       draft={draft}
-      canSend={!captureFailed || !!text.trim() || !!audio || voiceDone || !!sessionReady}
-      emptyContentError="Add a note or voice clip before sending."
+      canSend={canSend}
+      block={block}
       onContentBlocked={() => {
         openTyping(true);
         textareaRef.current?.focus();
@@ -177,11 +188,11 @@ export function Composer({
             onChange={setAudio}
             onPhaseChange={draft.setVoicePhase}
             onError={onVoiceError}
-            autoFocus={!showTyping || !focusTyping}
+            autoFocus={!typing || !focusTyping}
             active={active}
           />
         )}
-        {showTyping && (
+        {typing && (
           <div>
             <textarea
               ref={textareaRef}
@@ -190,6 +201,7 @@ export function Composer({
               autoFocus={focusTyping}
               data-autofocus={focusTyping ? "" : undefined}
               aria-label={voiceDone ? "Additional details" : "Describe what went wrong"}
+              {...block.field}
               onChange={(e) => handleTextChange(e.target.value)}
               placeholder={voiceDone ? "Anything to add?" : "Describe what went wrong"}
               className="h-20 w-full resize-none bg-transparent p-3 text-sm text-default pointer-coarse:text-[16px] forced-focus-ring focus-ring-inset placeholder:text-muted"
@@ -198,7 +210,9 @@ export function Composer({
         )}
       </div>
 
-      {!showTyping && (
+      <ContentError block={block} message="Add a note or voice clip before sending." />
+
+      {!typing && (
         <CompactActionButton onClick={() => openTyping(true)} className="mt-2 text-default hover:text-emphasis">
           <Pencil className="h-3 w-3" /> Prefer to type?
         </CompactActionButton>

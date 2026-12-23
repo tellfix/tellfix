@@ -6,6 +6,8 @@ import { isTellfixEvent } from "../lib/shadow-host.ts";
 import { boxOf, placePopover, useViewportTick, type Rect } from "../lib/anchor.ts";
 import { focusInvalidEmail, isEmailReady } from "../lib/email.ts";
 import { getSubmitBlocker, VOICE_BUSY_ERROR } from "../lib/submit-validation.ts";
+import { useSubmitBlock } from "../lib/use-submit-block.ts";
+import { ContentError } from "./ContentError.tsx";
 import { EnsureDismissLayerProvider } from "../lib/dismiss-stack.tsx";
 import { deepActiveElement } from "../lib/modal-focus.ts";
 import { FormHiddenContext, useDismissLayer } from "../lib/use-dismiss-layer.ts";
@@ -373,9 +375,7 @@ function Popover({
   // prompt is up: Send gives up on it by remounting the voice note.
   const [voice, setVoice] = useState<VoiceNotePhase>("idle");
   const [voiceKey, setVoiceKey] = useState(0);
-  const submitErrorId = useId();
   const emailErrorId = useId();
-  const [blockedOn, setBlockedOn] = useState<"voice" | "content" | null>(null);
   const [emailSubmitted, setEmailSubmitted] = useState(false);
   // Measured before paint and tracked via ResizeObserver so dynamic content
   // (validation errors, DiscardStrip) keeps the popover inside viewport bounds.
@@ -455,25 +455,21 @@ function Popover({
     onVoiceBusyChange(voiceBusy);
   }, [voiceBusy, onVoiceBusyChange]);
   const hasContent = !!text.trim() || !!audio;
-  const submitAlert =
-    blockedOn === "voice" && voiceBusy
-      ? VOICE_BUSY_ERROR
-      : blockedOn === "content" && !hasContent
-        ? "Add a comment or record a voice note."
-        : null;
+  const block = useSubmitBlock(voiceBusy, hasContent);
   const emailAlertActive = emailMode !== "off" && emailSubmitted && !isEmailReady(emailMode, email);
-  const submitDescribedBy = submitAlert ? submitErrorId : emailAlertActive ? emailErrorId : undefined;
+  const submitDescribedBy = block.on ? block.id : emailAlertActive ? emailErrorId : undefined;
   const dropMicRequest = () => {
     if (voice === "requesting") setVoiceKey((k) => k + 1);
   };
   const submit = () => {
     const blocker = getSubmitBlocker({ voiceBusy, hasContent, emailMode, email });
     if (blocker === "voice") {
-      setBlockedOn("voice");
+      block.set("voice");
       return;
     }
     if (blocker === "content") {
-      setBlockedOn("content");
+      // Rendered now, so the text box is where it stays when focus scrolls to it.
+      flushSync(() => block.set("content"));
       textareaRef.current?.focus();
       return;
     }
@@ -482,13 +478,13 @@ function Popover({
       // note has already put focus back in the comment.
       flushSync(() => {
         if (confirmDropVoice) onKeepVoice();
-        setBlockedOn(null);
+        block.set(null);
         setEmailSubmitted(true);
       });
       focusInvalidEmail(emailRef.current);
       return;
     }
-    setBlockedOn(null);
+    block.set(null);
     setEmailSubmitted(false);
     if (confirmDropVoice) onKeepVoice();
     dropMicRequest();
@@ -575,6 +571,7 @@ function Popover({
               maxLength={10000}
               autoFocus
               aria-label="Your comment"
+              {...block.field}
               onChange={(e) => onText(e.target.value)}
               placeholder="What should change here?"
               className="h-20 w-full resize-none bg-transparent p-3 text-sm text-default pointer-coarse:text-[16px] forced-focus-ring focus-ring-inset placeholder:text-muted"
@@ -582,6 +579,7 @@ function Popover({
             {/* Saying it instead of typing it, or as well. */}
             <VoiceNote key={voiceKey} onChange={onAudio} onPhaseChange={setVoice} prompt="Or say it" />
           </div>
+          <ContentError block={block} message="Add a comment or record a voice note." />
 
           {emailMode !== "off" && (
             <EmailField
@@ -596,9 +594,9 @@ function Popover({
           {showName && <NameField value={name} onChange={onName} />}
         </div>
 
-        {submitAlert && (
-          <p id={submitErrorId} role="alert" aria-live="assertive" className="mt-2 shrink-0 text-xs text-error">
-            {submitAlert}
+        {block.on === "voice" && (
+          <p id={block.id} role="alert" aria-live="assertive" className="mt-2 shrink-0 text-xs text-error">
+            {VOICE_BUSY_ERROR}
           </p>
         )}
 

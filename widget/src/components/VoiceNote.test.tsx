@@ -684,3 +684,75 @@ describe("VoiceNote live announcements", () => {
     expect(button("Play voice note")).toBeDefined();
   });
 });
+
+describe("Send, refused", () => {
+  const box = () => container.querySelector("textarea")!;
+  const alerts = () => [...container.querySelectorAll('[role="alert"]')].map((a) => a.textContent?.trim());
+  const idea = (
+    <FeatureComposer
+      position="bottom-right"
+      emailMode="optional"
+      onScreenshot={() => {}}
+      onRemoveScreenshot={() => {}}
+      onCancel={() => {}}
+      onSubmit={() => {}}
+    />
+  );
+  const bug = (over: { capturePending?: boolean; captureFailed?: boolean }) => (
+    <Composer position="bottom-right" emailMode="optional" onCancel={() => {}} onSubmit={() => {}} {...over} />
+  );
+  const record = async () => {
+    act(() => button("Record a voice note")?.click());
+    mic.grant();
+    await settle();
+  };
+
+  it("says what is missing under the text box, and ties it to it", () => {
+    act(() => root.render(idea));
+    act(() => button("Send idea")?.click());
+    const message = container.querySelector('[role="alert"]')!;
+    expect(message.textContent).toBe("Describe your idea or record a voice note.");
+    expect(box().getAttribute("aria-invalid")).toBe("true");
+    expect(box().getAttribute("aria-describedby")).toBe(message.id);
+    const email = container.querySelector('input[type="email"]')!;
+    expect(message.compareDocumentPosition(email) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    act(() => typeInto(box(), "Dark mode"));
+    expect(box().hasAttribute("aria-invalid")).toBe(false);
+    act(() => typeInto(box(), ""));
+    expect(alerts()).toEqual([]);
+  });
+
+  it("drops each message once it is dealt with", async () => {
+    act(() => root.render(idea));
+    act(() => button("Send idea")?.click());
+    await record();
+    expect(alerts()).toEqual([]);
+
+    act(() => button("Send idea")?.click());
+    expect(alerts()).toEqual(["Stop recording before sending."]);
+    act(() => button("Stop recording")?.click());
+    await settle();
+    act(() => button("Delete voice note")?.click());
+    await record();
+    expect(alerts()).toEqual([]);
+  });
+
+  it("opens the box for a capture that fails late without taking the focus", () => {
+    act(() => root.render(bug({ capturePending: true })));
+    const email = container.querySelector<HTMLInputElement>('input[type="email"]')!;
+    act(() => email.focus());
+    act(() => root.render(bug({ captureFailed: true })));
+    expect(box()).not.toBeNull();
+    expect(document.activeElement).toBe(email);
+  });
+
+  it("moves on to typing when the mic is refused and there is no screenshot", async () => {
+    act(() => root.render(bug({ captureFailed: true })));
+    act(() => button("Record a voice note")?.focus());
+    act(() => button("Record a voice note")?.click());
+    mic.deny();
+    await settle();
+    expect(document.activeElement).toBe(box());
+  });
+});

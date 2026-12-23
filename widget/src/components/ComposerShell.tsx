@@ -10,6 +10,7 @@ import { panelClass, type Position } from "../lib/position.ts";
 import { useReporterContact } from "../lib/reporter-contact.ts";
 import { getSubmitBlocker, VOICE_BUSY_ERROR } from "../lib/submit-validation.ts";
 import type { ComposerDraftState } from "../lib/use-composer-draft.ts";
+import type { SubmitBlock } from "../lib/use-submit-block.ts";
 
 /** Props shared by the bug and feature composers. */
 export interface ComposerBaseProps {
@@ -62,7 +63,8 @@ export interface ComposerShellProps {
   defaultName?: string;
   draft: ComposerDraftState;
   canSend: boolean;
-  emptyContentError: string;
+  /** Shared with the composer, which says under its text box what is missing. */
+  block: SubmitBlock;
   onContentBlocked?: () => void;
   onSubmit: (email: string | undefined, name: string | undefined) => void;
   children: ReactNode;
@@ -79,35 +81,28 @@ export function ComposerShell({
   defaultName = "",
   draft,
   canSend,
-  emptyContentError,
+  block,
   onContentBlocked,
   onSubmit,
   children,
 }: ComposerShellProps) {
   const { email, setEmail, name, setName } = useReporterContact(defaultEmail, defaultName);
   const [emailSubmitAttempted, setEmailSubmitAttempted] = useState(false);
-  const [blockedOn, setBlockedOn] = useState<"voice" | "content" | null>(null);
   const emailInputRef = useRef<HTMLInputElement>(null);
-  const submitErrorId = useId();
   const emailErrorId = useId();
 
-  const submitAlert =
-    blockedOn === "voice" && draft.voiceBusy
-      ? VOICE_BUSY_ERROR
-      : blockedOn === "content" && !canSend
-        ? emptyContentError
-        : null;
   const emailAlertActive = emailMode !== "off" && emailSubmitAttempted && !isEmailReady(emailMode, email);
-  const submitDescribedBy = submitAlert ? submitErrorId : emailAlertActive ? emailErrorId : undefined;
+  const submitDescribedBy = block.on ? block.id : emailAlertActive ? emailErrorId : undefined;
 
   const submit = () => {
     const blocker = getSubmitBlocker({ voiceBusy: draft.voiceBusy, hasContent: canSend, emailMode, email });
     if (blocker === "voice") {
-      setBlockedOn("voice");
+      block.set("voice");
       return;
     }
     if (blocker === "content") {
-      setBlockedOn("content");
+      // Rendered now, so the text box is where it stays when focus scrolls to it.
+      flushSync(() => block.set("content"));
       onContentBlocked?.();
       return;
     }
@@ -115,13 +110,13 @@ export function ComposerShell({
       // Rendered now, so the message is there to scroll to.
       flushSync(() => {
         if (draft.showConfirm) draft.keepEditing();
-        setBlockedOn(null);
+        block.set(null);
         setEmailSubmitAttempted(true);
       });
       focusInvalidEmail(emailInputRef.current);
       return;
     }
-    setBlockedOn(null);
+    block.set(null);
     setEmailSubmitAttempted(false);
     if (draft.showConfirm) draft.keepEditing();
     draft.dropMicRequest();
@@ -162,9 +157,9 @@ export function ComposerShell({
       )}
       {showName && <NameField value={name} onChange={setName} />}
 
-      {submitAlert && (
-        <p id={submitErrorId} role="alert" aria-live="assertive" className="mt-2 text-xs text-error">
-          {submitAlert}
+      {block.on === "voice" && (
+        <p id={block.id} role="alert" aria-live="assertive" className="mt-2 text-xs text-error">
+          {VOICE_BUSY_ERROR}
         </p>
       )}
 
