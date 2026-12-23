@@ -6,6 +6,7 @@ import { getTabbableElements, useFocusTrap } from "../lib/modal-focus.ts";
 import { useDismissLayer } from "../lib/use-dismiss-layer.ts";
 import { CompactActionButton } from "./Buttons.tsx";
 import { PanelHeader } from "./PanelHeader.tsx";
+import { ScrollRegion } from "./ScrollRegion.tsx";
 
 const PIN = 24;
 const CARD = { width: 288, height: 180 };
@@ -179,17 +180,19 @@ function PinCard({
         className="mb-2"
       />
       {pin.comment.quote ? (
-        <blockquote className="mb-2 max-h-16 overflow-y-auto rounded-lg bg-background p-2 text-xs text-default [overflow-wrap:anywhere]">
-          &ldquo;{pin.comment.quote}&rdquo;
-        </blockquote>
+        <ScrollRegion label="Quoted text" className="mb-2 max-h-16 overflow-y-auto rounded-lg bg-background p-2">
+          <blockquote className="text-xs text-default [overflow-wrap:anywhere]">
+            &ldquo;{pin.comment.quote}&rdquo;
+          </blockquote>
+        </ScrollRegion>
       ) : (
         visibleName(pin.comment.element) && (
           <p className="mb-2 text-xs text-muted [overflow-wrap:anywhere]">{visibleName(pin.comment.element)}</p>
         )
       )}
-      <p className="max-h-32 overflow-y-auto text-sm text-emphasis [overflow-wrap:anywhere] whitespace-pre-wrap">
-        {pin.text}
-      </p>
+      <ScrollRegion label="Comment text" className="max-h-32 overflow-y-auto rounded-lg">
+        <p className="text-sm text-emphasis [overflow-wrap:anywhere] whitespace-pre-wrap">{pin.text}</p>
+      </ScrollRegion>
       <div className="mt-3 flex items-center justify-between gap-2">
         <span className="text-xs text-muted">Sent</span>
         <CompactActionButton onClick={onRemove} className="text-muted hover:text-emphasis">
