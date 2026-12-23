@@ -8,7 +8,8 @@
       A page many screens tall, with what makes one hard to stitch: smooth
       scrolling, a header that turns fixed once scrolled, a sticky heading
       further down, and a card number to blur near the end. Each row's blue is
-      its number, so a test can read which row a pixel came from. The browser
+      its number, so a test can read which row a pixel came from. The closed
+      menu's lazy image never loads, and must not hold a screenshot up. The browser
       test e2e/tests/full-page.spec.ts opens this page, and reads the reports
       it sends off `window.sent`.
     -->
@@ -24,6 +25,7 @@
   </head>
   <body>
     <header>Header</header>
+    <nav hidden><img loading="lazy" src="/lazy.svg" alt="" /></nav>
     <main></main>
     <script>
       const row = (i) => `<div class="row" id="row-${i}" style="background: rgb(${(i * 37) % 256}, 90, ${i})"></div>`;

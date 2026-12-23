@@ -303,7 +303,7 @@ function PickBar({
             ref={buttonRef}
             type="button"
             onClick={onCancel}
-            aria-label="Stop commenting"
+            aria-label="Done commenting"
             className="shrink-0 rounded-xl bg-brand px-3 py-1.5 text-sm font-bold text-on-brand shadow-button focus-ring hover:bg-brand-hover"
           >
             Done
