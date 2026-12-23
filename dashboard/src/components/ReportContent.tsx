@@ -86,7 +86,7 @@ function Shot({ label, url, size, onZoom }: { label: string; url: string; size?:
       type="button"
       onClick={() => onZoom(url)}
       aria-label={`Enlarge ${label.toLowerCase()}`}
-      className="group relative block w-full overflow-hidden rounded-xl bg-elevated"
+      className="group relative block w-full overflow-hidden rounded-xl bg-elevated focus-ring focus-ring-inset"
     >
       <img
         src={url}

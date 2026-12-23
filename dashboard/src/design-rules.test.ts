@@ -115,6 +115,20 @@ function truncationOffences(name: string, text: string): string[] {
   });
 }
 
+/** Every `<button>` that doesn't say how it shows keyboard focus. One that is
+ *  always `disabled` never has it. */
+function focusOffences(name: string, text: string): string[] {
+  const shown = /(?<![\w-])(?:forced-focus-ring|focus-ring(?:-none)?)(?![\w-])/;
+  return [...text.matchAll(OPENING_TAG)].flatMap((match) => {
+    const tag = match[1] ?? "";
+    // One in backticks is only named in a comment.
+    if (!/^<button\b/.test(tag) || text[match.index - 1] === "`" || /\sdisabled(?=[\s>])/.test(tag) || shown.test(tag))
+      return [];
+    const newlines = text.slice(0, match.index).match(/\n/g)?.length ?? 0;
+    return [`${name}:${newlines + 1}`];
+  });
+}
+
 describe("design rules", () => {
   it.each(RULES)("$rule", ({ pattern, only }) => {
     expect(offences(pattern, only)).toEqual([]);
@@ -139,6 +153,23 @@ describe("design rules", () => {
       <span className="truncate">{text}</span>
       <p className="line-clamp-none">{text}</p>`;
     expect(truncationOffences("s.tsx", sample)).toEqual(["s.tsx:2", "s.tsx:3", "s.tsx:7", "s.tsx:8"]);
+  });
+
+  it("every button of our own has a focus ring", () => {
+    const found = FILES.filter((f) => f.name.endsWith(".tsx")).flatMap((f) => focusOffences(f.name, f.text));
+    expect(found).toEqual([]);
+  });
+
+  it("finds a button without a focus ring", () => {
+    const sample = `
+      <button type="button" onClick={() => pick({ id })}>
+      <button className={cn("text-xs", on && "focus-ring-inset")}>
+      <button className={cn("text-xs focus-ring", on && "focus-ring-inset")}>
+      <button className="forced-focus-ring">
+      <button type="button" disabled className="opacity-40">
+      <button disabled={busy} className="opacity-40">
+      <Button onClick={save}>`;
+    expect(focusOffences("s.tsx", sample)).toEqual(["s.tsx:2", "s.tsx:3", "s.tsx:7"]);
   });
 
   it("finds the source it checks", () => {

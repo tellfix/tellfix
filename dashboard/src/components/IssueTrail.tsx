@@ -155,7 +155,7 @@ function RequestDetails({ row }: { row: RequestRow }) {
         <button
           type="button"
           onClick={copyCurl}
-          className="shrink-0 rounded-lg bg-elevated px-2.5 py-1 text-xs text-emphasis hover:bg-interactive-hover"
+          className="shrink-0 rounded-lg bg-elevated px-2.5 py-1 text-xs text-emphasis focus-ring hover:bg-interactive-hover"
         >
           {copied ? "Copied" : "Copy as cURL"}
         </button>
@@ -344,7 +344,7 @@ export function IssueTrail({ metadata, reportedAt, replayStart, replayTime, onSe
                     type="button"
                     onClick={() => item.at !== undefined && onSeek(item.at)}
                     className={cn(
-                      "flex w-full items-baseline gap-2 rounded-lg px-2.5 py-2 text-left text-xs leading-relaxed hover:bg-interactive-hover",
+                      "flex w-full items-baseline gap-2 rounded-lg px-2.5 py-2 text-left text-xs leading-relaxed focus-ring focus-ring-inset hover:bg-interactive-hover",
                       isActive && "bg-interactive-hover",
                     )}
                   >
@@ -400,7 +400,7 @@ export function IssueTrail({ metadata, reportedAt, replayStart, replayTime, onSe
                   <button
                     type="button"
                     onClick={() => onSeek(row.at)}
-                    className={cn(rowClass, "hover:bg-interactive-hover")}
+                    className={cn(rowClass, "focus-ring focus-ring-inset hover:bg-interactive-hover")}
                   >
                     {content}
                   </button>
@@ -437,7 +437,7 @@ export function IssueTrail({ metadata, reportedAt, replayStart, replayTime, onSe
                   <button
                     type="button"
                     onClick={() => onSeek(row.at)}
-                    className={cn(rowClass, "hover:bg-interactive-hover")}
+                    className={cn(rowClass, "focus-ring focus-ring-inset hover:bg-interactive-hover")}
                   >
                     {content}
                   </button>
@@ -461,7 +461,7 @@ export function IssueTrail({ metadata, reportedAt, replayStart, replayTime, onSe
                   onSeek?.(row.at);
                 }}
                 className={cn(
-                  "flex w-full items-baseline justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs leading-relaxed hover:bg-interactive-hover",
+                  "flex w-full items-baseline justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs leading-relaxed focus-ring focus-ring-inset hover:bg-interactive-hover",
                   (isActive || expanded) && "bg-interactive-hover",
                 )}
               >
