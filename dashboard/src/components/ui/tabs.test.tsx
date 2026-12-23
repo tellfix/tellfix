@@ -42,6 +42,33 @@ it("fires a single change for a new tab and none for the selected tab", () => {
   }
 });
 
+it("holds each tab's bold width, so selecting one does not move the others", () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  try {
+    act(() =>
+      root.render(
+        <Tabs defaultValue="one">
+          <TabsList aria-label="Demo">
+            <TabsTrigger value="one">First</TabsTrigger>
+            <TabsTrigger value="two">Second</TabsTrigger>
+          </TabsList>
+        </Tabs>,
+      ),
+    );
+    const tabs = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+    expect(tabs.map((tab) => tab.dataset.label)).toEqual(["First", "Second"]);
+    expect(tabs.map((tab) => tab.textContent)).toEqual(["First", "Second"]);
+    for (const tab of tabs) {
+      expect(tab.className).toContain("bold-width");
+      expect(tab.className).toContain("data-[state=active]:font-bold");
+    }
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});
+
 it("focuses a clicked tab without asking for the keyboard's focus ring", () => {
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);

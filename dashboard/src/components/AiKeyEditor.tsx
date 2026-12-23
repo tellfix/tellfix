@@ -1,8 +1,10 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { KeyRound } from "lucide-react";
 
 import { api, isAuthRedirect } from "../lib/api";
+import { useSaveFeedback } from "../lib/use-save-feedback";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { useLiveAnnouncer } from "./ui/live-announcer-context";
 import { StatusBanner } from "./ui/status-banner";
 
 /** The project's own OpenAI key, which lets duplicate detection compare what
@@ -17,37 +19,48 @@ export function AiKeyEditor({
   onChange: (hasKey: boolean) => void;
 }) {
   const [input, setInput] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [removing, setRemoving] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [removeError, setRemoveError] = useState<string | null>(null);
+  const feedback = useSaveFeedback();
+  const { announce } = useLiveAnnouncer();
+  const inputRef = useRef<HTMLInputElement>(null);
+  const removeRef = useRef<HTMLButtonElement>(null);
+  const swapped = useRef(false);
 
-  async function save(aiKey: string | null) {
-    setSaving(true);
-    setError(null);
-    try {
+  // Saving a key replaces the form with Remove, and removing it brings the form
+  // back; the focus was on what went away.
+  useEffect(() => {
+    if (!swapped.current) return;
+    swapped.current = false;
+    if (document.activeElement === document.body) (hasKey ? removeRef : inputRef).current?.focus();
+  }, [hasKey]);
+
+  async function save(aiKey: string) {
+    if (feedback.pending) return;
+    await feedback.run(async () => {
       const updated = await api.updateProject(projectId, { aiKey });
       setInput("");
+      swapped.current = updated.aiKey !== hasKey;
       onChange(updated.aiKey);
-    } catch (e) {
-      if (!isAuthRedirect(e)) setError((e as Error).message);
-    } finally {
-      setSaving(false);
-    }
+    }, "Key saved");
   }
 
   async function handleConfirmRemove() {
-    setSaving(true);
+    if (removing) return;
+    setRemoving(true);
     setRemoveError(null);
     try {
       const updated = await api.updateProject(projectId, { aiKey: null });
       setConfirmRemove(false);
       setInput("");
+      swapped.current = updated.aiKey !== hasKey;
+      announce("Key removed");
       onChange(updated.aiKey);
     } catch (e) {
       if (!isAuthRedirect(e)) setRemoveError((e as Error).message);
     } finally {
-      setSaving(false);
+      setRemoving(false);
     }
   }
 
@@ -64,15 +77,17 @@ export function AiKeyEditor({
             <KeyRound className="h-3 w-3 text-muted" /> Key saved
           </span>
           <button
+            ref={removeRef}
             type="button"
-            disabled={saving}
+            aria-disabled={removing}
             onClick={() => {
+              if (removing) return;
               setRemoveError(null);
               setConfirmRemove(true);
             }}
-            className="flex h-8 items-center rounded-md border border-default px-3 text-sm text-default focus-ring enabled:hover:bg-interactive-hover enabled:hover:text-error disabled:opacity-50"
+            className="flex h-8 items-center rounded-md border border-default px-3 text-sm text-default focus-ring hover:bg-interactive-hover hover:text-error aria-disabled:pointer-events-none aria-disabled:opacity-50"
           >
-            Remove
+            {removing ? "Removing…" : "Remove"}
           </button>
         </div>
       ) : (
@@ -84,35 +99,36 @@ export function AiKeyEditor({
           className="flex min-w-0 items-center gap-2"
         >
           <input
+            ref={inputRef}
             type="password"
             autoComplete="off"
             aria-label="OpenAI API key"
             value={input}
             onChange={(e) => {
               setInput(e.target.value);
-              setError(null);
+              feedback.clear();
             }}
             placeholder="sk-…"
-            disabled={saving}
-            className="h-8 min-w-0 flex-1 rounded-md border border-interactive px-3 text-sm text-emphasis placeholder:text-muted focus-ring disabled:opacity-50 sm:w-72 sm:flex-none"
+            readOnly={feedback.pending}
+            className="h-8 min-w-0 flex-1 rounded-md border border-interactive px-3 text-sm text-emphasis placeholder:text-muted focus-ring sm:w-72 sm:flex-none"
           />
           <button
             type="submit"
-            disabled={saving || !input.trim()}
-            className="flex h-8 items-center rounded-md border border-default px-3 text-sm text-default focus-ring enabled:hover:bg-interactive-hover enabled:hover:text-emphasis disabled:opacity-50"
+            aria-disabled={feedback.pending || !input.trim()}
+            className="flex h-8 items-center rounded-md border border-default px-3 text-sm text-default focus-ring hover:bg-interactive-hover hover:text-emphasis aria-disabled:pointer-events-none aria-disabled:opacity-50"
           >
-            Save
+            {feedback.pending ? "Saving…" : "Save"}
           </button>
         </form>
       )}
-      {error && <StatusBanner className="mt-2.5 text-xs">{error}</StatusBanner>}
+      {feedback.error && <StatusBanner className="mt-2.5 text-xs">{feedback.error}</StatusBanner>}
       <ConfirmDialog
         open={confirmRemove}
         title="Remove OpenAI key?"
         description="This write-only key cannot be recovered from Tellfix. Semantic duplicate detection will stop immediately until you save a new key."
         confirmLabel="Remove key"
         busyLabel="Removing…"
-        busy={saving}
+        busy={removing}
         error={removeError}
         onCancel={() => {
           setConfirmRemove(false);
