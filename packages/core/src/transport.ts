@@ -9,6 +9,7 @@ import type {
 } from "@tellfix/shared";
 import { forgetReviewToken, rememberLinkOnly, rememberedLinkOnly, takeReviewToken } from "./review.ts";
 import { fetchFixedReports, rememberReport, type FixedReports } from "./fixed.ts";
+import { parseWidgetTargeting } from "./targeting.ts";
 import { untracked } from "./trail.ts";
 
 /** A finished report, as handed to a `Transport`. Core does not know about
@@ -274,6 +275,7 @@ async function askAccess(
         ? answer.emailCapture
         : undefined;
     const nameCapture = typeof answer.nameCapture === "boolean" ? answer.nameCapture : undefined;
+    const targeting = parseWidgetTargeting(answer.targeting);
     return {
       show: answer.show,
       review: answer.review === "valid" || answer.review === "invalid" ? answer.review : "none",
@@ -281,6 +283,7 @@ async function askAccess(
       ...(emailCapture && { emailCapture }),
       ...(nameCapture && { nameCapture }),
       ...(typeof answer.widgetBrand === "string" && { widgetBrand: answer.widgetBrand }),
+      ...(targeting && { targeting }),
     };
   } catch {
     return null;

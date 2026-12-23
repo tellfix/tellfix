@@ -626,6 +626,7 @@ describe("Settings page", () => {
       "Project key",
       "Tags",
       "Domains",
+      "Widget targeting",
       "Apps",
       "Notifications",
       "Public portal",

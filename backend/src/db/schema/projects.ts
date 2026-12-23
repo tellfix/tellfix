@@ -1,5 +1,5 @@
 import { boolean, index, jsonb, pgTable, primaryKey, text, timestamp } from "drizzle-orm/pg-core";
-import type { EmailCaptureMode, ProjectKey } from "@tellfix/shared";
+import type { EmailCaptureMode, ProjectKey, WidgetTargeting } from "@tellfix/shared";
 
 import type { SealedCredentials } from "../../store/credentials.ts";
 
@@ -21,6 +21,9 @@ export const projects = pgTable(
     // Bundle IDs and package names whose reports it takes (empty = any app).
     // A filter against mistakes: an app's ID is only a string in the report.
     allowedApps: jsonb("allowed_apps").$type<string[]>().notNull().default([]),
+    // Client-side widget visibility rules (URL paths, devices, user segments).
+    // Null when unrestricted.
+    widgetTargeting: jsonb("widget_targeting").$type<WidgetTargeting | null>(),
     // The Sentry organization's slug, for links from a report to its Sentry
     // event, replay and trace. Null when unset.
     sentryOrg: text("sentry_org"),

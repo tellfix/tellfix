@@ -218,6 +218,7 @@ ingest.post(
     return c.json<WidgetAccess>({
       ...widgetAccess(review, project.emailCapture, project.nameCapture),
       ...(brand !== null && { widgetBrand: brand }),
+      ...(project.widgetTargeting && { targeting: project.widgetTargeting }),
     });
   },
 );
