@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { IntegrationRepo } from "@tellfix/shared";
 
 import { api, isAuthRedirect } from "../lib/api";
-import { installResult, parseLabels, syncsStatus } from "../lib/integrations";
+import { installResult, parseLabels, syncsComments, syncsStatus } from "../lib/integrations";
 import { useDestinationSettings } from "../lib/use-destination-settings";
 import { Checkbox, DESTINATION_SELECT_CLASS, DestinationSettingsFooter, SendToggle } from "./DestinationControls";
 import { OAuthDestinationCard, type OAuthSettingsRenderProps } from "./OAuthDestinationCard";
@@ -64,7 +64,8 @@ function RepoSettings(props: OAuthSettingsRenderProps<"github">) {
   const [featureLabels, setFeatureLabels] = useState((destination?.config.featureLabels ?? ["enhancement"]).join(", "));
   const [enabled, setEnabled] = useState(destination?.enabled ?? true);
   const [syncStatus, setSyncStatus] = useState(syncsStatus(destination?.config));
-  const draftKey = JSON.stringify([repo, labels, featureLabels, enabled, syncStatus]);
+  const [syncComments, setSyncComments] = useState(syncsComments(destination?.config));
+  const draftKey = JSON.stringify([repo, labels, featureLabels, enabled, syncStatus, syncComments]);
 
   useEffect(() => {
     let cancelled = false;
@@ -98,6 +99,15 @@ function RepoSettings(props: OAuthSettingsRenderProps<"github">) {
         <Checkbox checked={syncStatus} onChange={setSyncStatus} disabled={busy}>
           Close and reopen issues on both sides
         </Checkbox>
+        <div>
+          <Checkbox checked={syncComments} onChange={setSyncComments} disabled={busy}>
+            Sync comments both ways
+          </Checkbox>
+          <p className="mt-0.5 pl-6 text-xs text-muted">
+            Public replies sync to GitHub and GitHub comments appear here; internal comments, edits, and deletions stay
+            on the side where they were made.
+          </p>
+        </div>
       </div>
     ),
     createLabel: picked ? `Send reports to ${picked.name}` : "Choose a repository",
@@ -112,6 +122,7 @@ function RepoSettings(props: OAuthSettingsRenderProps<"github">) {
       labels: parseLabels(labels),
       featureLabels: parseLabels(featureLabels),
       syncStatus,
+      syncComments,
     });
   }
 

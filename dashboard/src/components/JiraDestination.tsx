@@ -18,6 +18,7 @@ import {
   jiraLabelsHaveSpaces,
   missingJiraFields,
   parseJiraLabels,
+  syncsComments,
   syncsStatus,
 } from "../lib/integrations";
 import { useDestinationSettings } from "../lib/use-destination-settings";
@@ -101,8 +102,9 @@ function IssueSettings(props: OAuthSettingsRenderProps<"jira">) {
   const [bug, setBug] = useState(() => draftOf(saved?.bug, ["tellfix", "feedback"]));
   const [feature, setFeature] = useState(() => draftOf(saved?.feature, ["tellfix", "feature-request"]));
   const [syncStatus, setSyncStatus] = useState(syncsStatus(saved));
+  const [syncComments, setSyncComments] = useState(syncsComments(saved));
   const [enabled, setEnabled] = useState(destination?.enabled ?? true);
-  const draftKey = JSON.stringify([project, bug, feature, syncStatus]);
+  const draftKey = JSON.stringify([project, bug, feature, syncStatus, syncComments]);
 
   // Each picker loads from the one before: project, then its types, then each type's fields.
   const jiraProject = project?.id ?? "";
@@ -150,6 +152,15 @@ function IssueSettings(props: OAuthSettingsRenderProps<"jira">) {
         <Checkbox checked={syncStatus} onChange={setSyncStatus} disabled={busy}>
           Sync status both ways: done in Jira resolves the report
         </Checkbox>
+        <div>
+          <Checkbox checked={syncComments} onChange={setSyncComments} disabled={busy}>
+            Sync comments both ways
+          </Checkbox>
+          <p className="mt-0.5 pl-6 text-xs text-muted">
+            Public replies sync to Jira and Jira comments appear here; internal comments, edits, and deletions stay on
+            the side where they were made.
+          </p>
+        </div>
       </div>
     ),
     createLabel: project ? `Send reports to ${project.key}` : "Choose a project",
@@ -163,6 +174,7 @@ function IssueSettings(props: OAuthSettingsRenderProps<"jira">) {
       bug: kindInput(bug, bugType, bugInfo.data),
       feature: kindInput(feature, featureType, featureInfo.data),
       syncStatus,
+      syncComments,
     };
     saveDestination(config);
   }

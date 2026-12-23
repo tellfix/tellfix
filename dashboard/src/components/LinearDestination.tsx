@@ -10,6 +10,7 @@ import {
   LINEAR_INSTALL_NOTICE,
   linearInstallResult,
   linearOptions,
+  syncsComments,
 } from "../lib/integrations";
 import { useDestinationSettings } from "../lib/use-destination-settings";
 import { Checkbox, DESTINATION_SELECT_CLASS, DestinationSettingsFooter, SendToggle } from "./DestinationControls";
@@ -92,8 +93,9 @@ function TeamSettings(props: OAuthSettingsRenderProps<"linear">) {
   const [bug, setBug] = useState<KindDraft>(draftOf(saved?.bug));
   const [feature, setFeature] = useState<KindDraft>(draftOf(saved?.feature));
   const [syncStatus, setSyncStatus] = useState(saved?.syncStatus !== false);
+  const [syncComments, setSyncComments] = useState(syncsComments(saved));
   const [enabled, setEnabled] = useState(destination?.enabled ?? true);
-  const draftKey = JSON.stringify([teamId, project, bug, feature]);
+  const draftKey = JSON.stringify([teamId, project, bug, feature, syncStatus, syncComments]);
   const { save: saveDestination, footerProps } = useDestinationSettings({
     ...props,
     provider: "linear",
@@ -107,6 +109,15 @@ function TeamSettings(props: OAuthSettingsRenderProps<"linear">) {
         <Checkbox checked={syncStatus} onChange={setSyncStatus} disabled={busy}>
           Complete and reopen issues on both sides
         </Checkbox>
+        <div>
+          <Checkbox checked={syncComments} onChange={setSyncComments} disabled={busy}>
+            Sync comments both ways
+          </Checkbox>
+          <p className="mt-0.5 pl-6 text-xs text-muted">
+            Public replies sync to Linear and Linear comments appear here; internal comments, edits, and deletions stay
+            on the side where they were made. Existing Linear connections must reconnect to grant comment permission.
+          </p>
+        </div>
       </div>
     ),
     createLabel: team ? `File reports in ${team.name}` : "Choose a team",
@@ -177,6 +188,7 @@ function TeamSettings(props: OAuthSettingsRenderProps<"linear">) {
       bug: input(bug),
       feature: input(feature),
       syncStatus,
+      syncComments,
     });
   }
 
