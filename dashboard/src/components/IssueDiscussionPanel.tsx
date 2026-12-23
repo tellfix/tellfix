@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Check, CheckCircle2, MessageSquare, Pencil, RotateCcw, Send, Trash2 } from "lucide-react";
 import type {
   CommentVisibility,
+  IntegrationProvider,
   Issue,
   IssueComment,
   IssueEvent,
@@ -10,10 +11,12 @@ import type {
 } from "@tellfix/shared";
 
 import { api, isAuthRedirect } from "../lib/api";
+import { PROVIDER_NAME } from "../lib/integrations";
 import { mentionHandle, mentionsInBody } from "../lib/mentions";
 import { describeEvent } from "../lib/triage";
 import { cn, timeAgo } from "../lib/utils";
 import { useConfirm } from "./confirm-context";
+import { ProviderMark } from "./ProviderMark";
 import { Button } from "./ui/button";
 import { InlineRetryError } from "./ui/inline-retry-error";
 import { RadioGroup, RadioGroupItem } from "./ui/radio-group";
@@ -249,6 +252,7 @@ function MentionPopover({
 }
 
 function commentAuthorLabel(comment: IssueComment): string {
+  if (comment.externalAuthorName) return comment.externalAuthorName;
   if (comment.guestName) return comment.guestName;
   return comment.author?.name ?? comment.author?.email ?? "Teammate";
 }
@@ -265,16 +269,24 @@ type Audience = PublicReplyAudience | null | undefined;
 /** What sending a public reply will do. It says only what is known: a reply in
  *  a guest's thread emails nobody, and a share link shows it only when that
  *  link allows guest comments. */
-function publicReplyHint(audience: Audience, guestThread: boolean): string {
-  if (audience === undefined) return "Public. Checking who it reaches…";
-  if (audience === null) return "Public. Could not check who it reaches.";
+function publicReplyHint(
+  audience: Audience,
+  guestThread: boolean,
+  commentSyncProviders: readonly IntegrationProvider[],
+): string {
+  const trackerNote =
+    commentSyncProviders.length > 0
+      ? ` Also posts to ${commentSyncProviders.map((p) => PROVIDER_NAME[p]).join(", ")} (edits & deletions stay in Tellfix).`
+      : "";
+  if (audience === undefined) return `Public. Checking who it reaches…${trackerNote}`;
+  if (audience === null) return `Public. Could not check who it reaches.${trackerNote}`;
   const email = guestThread
     ? "Emails neither the guest nor the reporter."
     : audience.reporterEmail
       ? `Emails ${audience.reporterEmail}.`
       : "Does not email the reporter.";
   const link = audience.onShareLink ? "Shown on the share link." : "Not shown on a share link yet.";
-  return `Public. ${email} ${link}`;
+  return `Public. ${email} ${link}${trackerNote}`;
 }
 
 /**
@@ -299,6 +311,7 @@ export function IssueDiscussionPanel({
   currentUserId,
   teamAdmin,
   collaborationOn,
+  commentSyncProviders = [],
   onCommentsChange,
 }: {
   issue: Issue;
@@ -318,6 +331,8 @@ export function IssueDiscussionPanel({
   /** Owners and admins may delete anyone's comment; others only their own. */
   teamAdmin: boolean;
   collaborationOn: boolean;
+  /** Trackers linked to this report with comment sync enabled. */
+  commentSyncProviders?: readonly IntegrationProvider[];
   onCommentsChange: (next: IssueComment[]) => void;
 }) {
   const confirm = useConfirm();
@@ -746,13 +761,25 @@ export function IssueDiscussionPanel({
                             aria-hidden
                             className="grid size-6 shrink-0 place-items-center rounded-md bg-background text-xs font-bold text-emphasis"
                           >
-                            {initials(root.guestName ?? root.author?.name, root.guestEmail ?? root.author?.email)}
+                            {initials(
+                              root.externalAuthorName ?? root.guestName ?? root.author?.name,
+                              root.guestEmail ?? root.author?.email,
+                            )}
                           </span>
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span className="truncate text-xs font-bold text-emphasis" title={authorLabel}>
                                 {authorLabel}
                               </span>
+                              {root.externalProvider && (
+                                <span
+                                  title={`Synced from ${PROVIDER_NAME[root.externalProvider]}`}
+                                  className="inline-flex items-center gap-1 rounded-sm bg-background px-1.5 py-0.5 text-xs text-muted"
+                                >
+                                  <ProviderMark provider={root.externalProvider} className="size-3 shrink-0" />
+                                  <span>{PROVIDER_NAME[root.externalProvider]}</span>
+                                </span>
+                              )}
                               {isGuest ? (
                                 <span className="rounded-sm bg-background px-1.5 py-0.5 text-xs text-emphasis">
                                   Guest
@@ -960,7 +987,7 @@ export function IssueDiscussionPanel({
                             />
                             <div className="flex items-center justify-between gap-2">
                               <span id={`${hintId}-${root.id}`} className="min-w-0 wrap-anywhere text-xs text-muted">
-                                {publicReplyHint(audience, isGuest)}
+                                {publicReplyHint(audience, isGuest, isGuest ? [] : commentSyncProviders)}
                               </span>
                               <Button type="submit" size="sm" disabled={busy || !replyDraft.trim()}>
                                 Send reply
@@ -1059,8 +1086,19 @@ export function IssueDiscussionPanel({
               ) : (
                 <li key={`comment-${entry.id}`} className="space-y-1 rounded-lg bg-elevated p-2.5">
                   <div className="flex items-baseline justify-between gap-3 text-muted">
-                    <span className="wrap-anywhere">
-                      {commentTagLabel(entry)} · {commentAuthorLabel(entry)}
+                    <span className="inline-flex flex-wrap items-center gap-1.5 wrap-anywhere">
+                      {entry.externalProvider ? (
+                        <>
+                          <ProviderMark provider={entry.externalProvider} className="size-3 shrink-0" />
+                          <span>
+                            {PROVIDER_NAME[entry.externalProvider]} · {entry.externalAuthorName ?? "External user"}
+                          </span>
+                        </>
+                      ) : (
+                        <span>
+                          {commentTagLabel(entry)} · {commentAuthorLabel(entry)}
+                        </span>
+                      )}
                     </span>
                     <time dateTime={entry.createdAt} className="shrink-0">
                       {timeAgo(entry.createdAt)}
@@ -1171,7 +1209,7 @@ export function IssueDiscussionPanel({
             <div className="flex items-center justify-between gap-2">
               <span id={hintId} className="min-w-0 wrap-anywhere text-xs text-muted">
                 {visibility === "public"
-                  ? publicReplyHint(audience, false)
+                  ? publicReplyHint(audience, false, commentSyncProviders)
                   : "Internal only · Cmd/Ctrl + Enter to post"}
               </span>
               <Button type="submit" size="sm" disabled={busy || !draft.trim()}>
