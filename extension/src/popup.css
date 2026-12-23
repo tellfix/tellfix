@@ -167,8 +167,10 @@ p {
     border-color 150ms ease;
 }
 
-.radio-option:hover:not(.is-selected):not(.is-disabled) {
-  background: var(--surface);
+@media (hover: hover) {
+  .radio-option:hover:not(.is-selected):not(.is-disabled) {
+    background: var(--surface);
+  }
 }
 
 .radio-option.is-selected {
@@ -328,8 +330,10 @@ button.primary {
     opacity 150ms ease;
 }
 
-button.primary:hover:not(:disabled) {
-  background: var(--accent-hover);
+@media (hover: hover) {
+  button.primary:hover:not(:disabled) {
+    background: var(--accent-hover);
+  }
 }
 
 button.secondary {
@@ -346,13 +350,14 @@ button.secondary {
     opacity 150ms ease;
 }
 
-button.secondary:hover:not(:disabled) {
-  background: var(--surface);
+@media (hover: hover) {
+  button.secondary:hover:not(:disabled) {
+    background: var(--surface);
+  }
 }
 
 button.primary:disabled,
-button.secondary:disabled,
-button.link:disabled {
+button.secondary:disabled {
   opacity: 0.5;
   cursor: default;
 }
@@ -376,8 +381,15 @@ button.link {
     opacity 150ms ease;
 }
 
-button.link:hover:not(:disabled) {
-  color: var(--text);
+@media (hover: hover) {
+  button.link:hover:not(:disabled) {
+    color: var(--text);
+  }
+}
+
+button.link:disabled {
+  text-decoration: none;
+  cursor: default;
 }
 
 .capture-actions {
@@ -473,5 +485,17 @@ footer.is-empty {
   footer,
   .footer-actions {
     flex-wrap: wrap;
+  }
+}
+
+@media (forced-colors: active) {
+  h1:focus-visible,
+  .radio-option:has(input:focus-visible),
+  select:focus-visible,
+  button.primary:focus-visible,
+  button.secondary:focus-visible,
+  button.link:focus-visible,
+  .check-row input:focus-visible {
+    outline-color: Highlight;
   }
 }
