@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, ExternalLink, Link2 } from "lucide-react";
 import type { IssueShare } from "@tellfix/shared";
 
@@ -6,6 +6,7 @@ import { api, isAuthRedirect } from "../lib/api";
 import { cachedShareUrl, rememberShare } from "../lib/ai-handoff";
 import { useFlash } from "../lib/flash";
 import { useConfirm } from "./confirm-context";
+import { InlineConfirm } from "./InlineConfirm";
 import { Button } from "./ui/button";
 import { useLiveAnnouncer } from "./ui/live-announcer-context";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
@@ -51,6 +52,13 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
   const [expiry, setExpiry] = useState<string>(DEFAULT_EXPIRY);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [confirmReplace, setConfirmReplace] = useState(false);
+  const [replacing, setReplacing] = useState(false);
+  const [replaceError, setReplaceError] = useState<string | null>(null);
+  // Which opening of the popover this is: an answer to an earlier one has no strip to show in.
+  const opening = useRef(0);
+  const urlRef = useRef<HTMLInputElement>(null);
+  const replaced = useRef(false);
   const [copied, flashCopied] = useFlash(1500);
   const { announce } = useLiveAnnouncer();
 
@@ -82,11 +90,21 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
     };
   }, [open, issueId]);
 
+  // The question went with the link it replaced; the new link takes the focus.
+  useEffect(() => {
+    if (!replaced.current || !url) return;
+    replaced.current = false;
+    if (document.activeElement === document.body) urlRef.current?.focus();
+  }, [url]);
+
   function handleOpenChange(next: boolean) {
+    opening.current += 1;
     if (next) {
       setLoaded(false);
       setError(null);
     }
+    setConfirmReplace(false);
+    setReplaceError(null);
     setOpen(next);
   }
 
@@ -124,6 +142,32 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
       if (!isAuthRedirect(err)) setError((err as Error).message);
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function handleReplace() {
+    if (busy) return;
+    const asked = opening.current;
+    setBusy(true);
+    setReplacing(true);
+    setReplaceError(null);
+    try {
+      const { share: created } = await api.createIssueShare(issueId, {
+        includeReporter,
+        allowGuestComments,
+        expiresInDays: expiryToDays(expiry),
+      });
+      replaced.current = asked === opening.current;
+      setShare(created);
+      setUrl(rememberShare(issueId, created));
+      setLoaded(true);
+      setConfirmReplace(false);
+      void copyUrl();
+    } catch (err) {
+      if (!isAuthRedirect(err)) (asked === opening.current ? setReplaceError : setError)((err as Error).message);
+    } finally {
+      setBusy(false);
+      setReplacing(false);
     }
   }
 
@@ -196,6 +240,8 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
         await api.revokeIssueShare(issueId);
         setShare(null);
         setUrl(null);
+        setConfirmReplace(false);
+        setReplaceError(null);
         rememberShare(issueId, null);
         setIncludeReporter(false);
         setAllowGuestComments(false);
@@ -219,7 +265,11 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
         sideOffset={8}
         aria-label="Guest share link"
         onEscapeKeyDown={(e) => {
-          if (document.querySelector('[data-confirm-dialog="true"]')) {
+          // The question goes first, then the popover.
+          if (confirmReplace) {
+            e.preventDefault();
+            if (!replacing) setConfirmReplace(false);
+          } else if (document.querySelector('[data-confirm-dialog="true"]')) {
             e.preventDefault();
           }
         }}
@@ -245,6 +295,7 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
               {url ? (
                 <div className="flex items-center gap-1.5">
                   <input
+                    ref={urlRef}
                     type="text"
                     readOnly
                     value={url}
@@ -264,11 +315,36 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
                   </Button>
                 </div>
               ) : (
-                <div className="flex items-center justify-between gap-2 rounded-md border border-default bg-background px-2.5 py-1.5">
-                  <span className="truncate text-xs text-muted">Active link (hidden after creation)</span>
-                  <Button size="sm" variant="secondary" disabled={busy} onClick={() => void handleCreate()}>
-                    New link
-                  </Button>
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2 rounded-md border border-default bg-background px-2.5 py-1.5">
+                    <span className="truncate text-xs text-muted">Active link (hidden after creation)</span>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={busy}
+                      onClick={() => {
+                        setReplaceError(null);
+                        setConfirmReplace(true);
+                      }}
+                    >
+                      New link
+                    </Button>
+                  </div>
+                  {confirmReplace && (
+                    <InlineConfirm
+                      message="Creating a new link revokes the existing active share link immediately. Anyone using the old URL will lose access."
+                      confirmLabel="Replace link"
+                      busyLabel="Replacing…"
+                      busy={replacing}
+                      blocked={busy}
+                      error={replaceError}
+                      onConfirm={() => void handleReplace()}
+                      onCancel={() => {
+                        setConfirmReplace(false);
+                        setReplaceError(null);
+                      }}
+                    />
+                  )}
                 </div>
               )}
               <div className="flex items-center justify-between gap-2">

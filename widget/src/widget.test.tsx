@@ -405,9 +405,13 @@ describe("TellfixWidget", () => {
     expect(shadow()?.textContent).toContain("Or say it out loud");
     expect(shadow()?.textContent).not.toContain("Say what went wrong");
     const send = () => findButton("Send idea");
-    expect(send()?.disabled).toBe(true);
+    expect(send()?.disabled).toBe(false);
+    act(() => send()?.click());
+    expect(sent).toHaveLength(0);
+    expect(shadow()?.textContent).toContain("Describe your idea or record a voice note.");
 
     act(() => typeInto(shadow()!.querySelector("textarea")!, "Export invoices to CSV"));
+    expect(shadow()?.textContent).not.toContain("Describe your idea or record a voice note.");
     act(() => findButton("Important")?.click());
     expect(findButton("Important")?.getAttribute("aria-pressed")).toBe("true");
     expect(send()?.disabled).toBe(false);

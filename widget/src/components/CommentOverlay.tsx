@@ -5,6 +5,9 @@ import type { EmailCaptureMode } from "@tellfix/shared";
 import { isTellfixEvent } from "../lib/shadow-host.ts";
 import { boxOf, placePopover, useViewportTick, type Rect } from "../lib/anchor.ts";
 import { focusInvalidEmail, isEmailReady } from "../lib/email.ts";
+import { getSubmitBlocker, VOICE_BUSY_ERROR } from "../lib/submit-validation.ts";
+import { useSubmitBlock } from "../lib/use-submit-block.ts";
+import { ContentError } from "./ContentError.tsx";
 import { EnsureDismissLayerProvider } from "../lib/dismiss-stack.tsx";
 import { deepActiveElement } from "../lib/modal-focus.ts";
 import { FormHiddenContext, useDismissLayer } from "../lib/use-dismiss-layer.ts";
@@ -364,7 +367,7 @@ function Popover({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const emailInputRef = useRef<HTMLInputElement>(null);
+  const emailRef = useRef<HTMLInputElement>(null);
   const wasConfirmingRef = useRef(false);
   const pressedRef = useRef(false);
   // Send waits while the voice note is recording or handing over its clip,
@@ -372,7 +375,8 @@ function Popover({
   // prompt is up: Send gives up on it by remounting the voice note.
   const [voice, setVoice] = useState<VoiceNotePhase>("idle");
   const [voiceKey, setVoiceKey] = useState(0);
-  const [emailSubmitAttempted, setEmailSubmitAttempted] = useState(false);
+  const emailErrorId = useId();
+  const [emailSubmitted, setEmailSubmitted] = useState(false);
   // Measured before paint and tracked via ResizeObserver so dynamic content
   // (validation errors, DiscardStrip) keeps the popover inside viewport bounds.
   const [size, setSize] = useState({ width: 320, height: 240 });
@@ -450,22 +454,38 @@ function Popover({
   useEffect(() => {
     onVoiceBusyChange(voiceBusy);
   }, [voiceBusy, onVoiceBusyChange]);
-  const ready = (!!text.trim() || !!audio) && !voiceBusy;
+  const hasContent = !!text.trim() || !!audio;
+  const block = useSubmitBlock(voiceBusy, hasContent);
+  const emailAlertActive = emailMode !== "off" && emailSubmitted && !isEmailReady(emailMode, email);
+  const submitDescribedBy = block.on ? block.id : emailAlertActive ? emailErrorId : undefined;
   const dropMicRequest = () => {
     if (voice === "requesting") setVoiceKey((k) => k + 1);
   };
   const submit = () => {
-    if (!ready) return;
-    if (!isEmailReady(emailMode, email)) {
+    const blocker = getSubmitBlocker({ voiceBusy, hasContent, emailMode, email });
+    if (blocker === "voice") {
+      block.set("voice");
+      return;
+    }
+    if (blocker === "content") {
+      // Rendered now, so the text box is where it stays when focus scrolls to it.
+      flushSync(() => block.set("content"));
+      textareaRef.current?.focus();
+      return;
+    }
+    if (blocker === "email") {
       // Rendered now: the message is there to scroll to, and keeping the voice
       // note has already put focus back in the comment.
       flushSync(() => {
         if (confirmDropVoice) onKeepVoice();
-        setEmailSubmitAttempted(true);
+        block.set(null);
+        setEmailSubmitted(true);
       });
-      focusInvalidEmail(emailInputRef.current);
+      focusInvalidEmail(emailRef.current);
       return;
     }
+    block.set(null);
+    setEmailSubmitted(false);
     if (confirmDropVoice) onKeepVoice();
     dropMicRequest();
     onSubmit();
@@ -551,6 +571,7 @@ function Popover({
               maxLength={10000}
               autoFocus
               aria-label="Your comment"
+              {...block.field}
               onChange={(e) => onText(e.target.value)}
               placeholder="What should change here?"
               className="h-20 w-full resize-none bg-transparent p-3 text-sm text-default pointer-coarse:text-[16px] focus-ring-none placeholder:text-muted"
@@ -558,18 +579,26 @@ function Popover({
             {/* Saying it instead of typing it, or as well. */}
             <VoiceNote key={voiceKey} onChange={onAudio} onPhaseChange={setVoice} prompt="Or say it" />
           </div>
+          <ContentError block={block} message="Add a comment or record a voice note." />
 
           {emailMode !== "off" && (
             <EmailField
-              ref={emailInputRef}
+              ref={emailRef}
               mode={emailMode}
               value={email}
               onChange={onEmail}
-              showError={emailSubmitAttempted}
+              showError={emailSubmitted}
+              errorId={emailErrorId}
             />
           )}
           {showName && <NameField value={name} onChange={onName} />}
         </div>
+
+        {block.on === "voice" && (
+          <p id={block.id} role="alert" aria-live="assertive" className="mt-2 shrink-0 text-xs text-error">
+            {VOICE_BUSY_ERROR}
+          </p>
+        )}
 
         <button
           type="button"
@@ -577,8 +606,8 @@ function Popover({
             if (!isEmailReady(emailMode, email)) e.preventDefault();
           }}
           onClick={submit}
-          disabled={!ready}
-          className="mt-3 flex w-full shrink-0 items-center justify-center gap-2 rounded-xl bg-brand py-2 text-sm font-bold text-on-brand shadow-button focus-ring hover:bg-brand-hover disabled:opacity-40"
+          aria-describedby={submitDescribedBy}
+          className="mt-3 flex w-full shrink-0 items-center justify-center gap-2 rounded-xl bg-brand py-2 text-sm font-bold text-on-brand shadow-button focus-ring hover:bg-brand-hover"
         >
           <Send className="h-4 w-4" /> Send comment
         </button>

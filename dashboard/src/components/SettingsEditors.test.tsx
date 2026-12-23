@@ -171,8 +171,11 @@ describe("AiKeyEditor", () => {
     act(() => {
       removeBtn.click();
     });
-    expect(removeBtn.getAttribute("aria-disabled")).toBe("true");
-    expect(removeBtn.textContent).toBe("Removing…");
+    const confirmBtn = [...host.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(
+      (b) => b.textContent === "Remove key",
+    );
+    act(() => confirmBtn?.click());
+    expect(confirmBtn?.textContent).toBe("Removing…");
 
     await act(async () => {
       resolveSave?.({ aiKey: false });

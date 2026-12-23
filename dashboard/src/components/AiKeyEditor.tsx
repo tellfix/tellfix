@@ -3,6 +3,7 @@ import { KeyRound } from "lucide-react";
 
 import { api } from "../lib/api";
 import { useSaveFeedback } from "../lib/use-save-feedback";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { StatusBanner } from "./ui/status-banner";
 
 /** The project's own OpenAI key, which lets duplicate detection compare what
@@ -17,6 +18,7 @@ export function AiKeyEditor({
   onChange: (hasKey: boolean) => void;
 }) {
   const [input, setInput] = useState("");
+  const [confirmRemove, setConfirmRemove] = useState(false);
   const feedback = useSaveFeedback();
   const inputRef = useRef<HTMLInputElement>(null);
   const removeRef = useRef<HTMLButtonElement>(null);
@@ -36,6 +38,7 @@ export function AiKeyEditor({
       async () => {
         const updated = await api.updateProject(projectId, { aiKey });
         setInput("");
+        setConfirmRemove(false);
         swapped.current = updated.aiKey !== hasKey;
         onChange(updated.aiKey);
       },
@@ -58,11 +61,13 @@ export function AiKeyEditor({
           <button
             ref={removeRef}
             type="button"
-            aria-disabled={feedback.pending}
-            onClick={() => void save(null)}
-            className="flex h-8 items-center rounded-md border border-default px-3 text-sm text-default hover:bg-interactive-hover hover:text-error aria-disabled:pointer-events-none aria-disabled:opacity-50"
+            onClick={() => {
+              feedback.clear();
+              setConfirmRemove(true);
+            }}
+            className="flex h-8 items-center rounded-md border border-default px-3 text-sm text-default focus-ring hover:bg-interactive-hover hover:text-error"
           >
-            {feedback.pending ? "Removing…" : "Remove"}
+            Remove
           </button>
         </div>
       ) : (
@@ -90,13 +95,27 @@ export function AiKeyEditor({
           <button
             type="submit"
             aria-disabled={feedback.pending || !input.trim()}
-            className="flex h-8 items-center rounded-md border border-default px-3 text-sm text-default hover:bg-interactive-hover hover:text-emphasis aria-disabled:pointer-events-none aria-disabled:opacity-50"
+            className="flex h-8 items-center rounded-md border border-default px-3 text-sm text-default focus-ring hover:bg-interactive-hover hover:text-emphasis aria-disabled:pointer-events-none aria-disabled:opacity-50"
           >
             {feedback.pending ? "Saving…" : "Save"}
           </button>
         </form>
       )}
-      {feedback.error && <StatusBanner className="mt-2.5 text-xs">{feedback.error}</StatusBanner>}
+      {feedback.error && !confirmRemove && <StatusBanner className="mt-2.5 text-xs">{feedback.error}</StatusBanner>}
+      <ConfirmDialog
+        open={confirmRemove}
+        title="Remove OpenAI key?"
+        description="This write-only key cannot be recovered from Tellfix. New reports will no longer be compared by what they mean; reports already compared keep their matches."
+        confirmLabel="Remove key"
+        busyLabel="Removing…"
+        busy={feedback.pending}
+        error={feedback.error}
+        onCancel={() => {
+          setConfirmRemove(false);
+          feedback.clear();
+        }}
+        onConfirm={() => void save(null)}
+      />
     </div>
   );
 }
