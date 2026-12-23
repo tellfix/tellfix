@@ -56,7 +56,7 @@ inside it.
   --bb-replay-bg: #0a0a0a;
   --bb-replay-frame-bg: #000;
   --bb-replay-fg: #e5e5e5;
-  --bb-replay-muted: #8a8a8a;
+  --bb-replay-muted: #909090;
   --bb-replay-accent: #fff;
   --bb-replay-accent-hover: #d4d4d4;
   --bb-replay-accent-fg: #000;
