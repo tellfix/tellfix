@@ -63,7 +63,6 @@ test("a terminal logs in through the dashboard, works as that person, and is log
 }, testInfo) => {
   const dana = await person(browser, testInfo, "Dana", "dana@acme.test");
   const { page } = dana;
-  page.on("dialog", (dialog) => void dialog.accept());
 
   const login = await startLogin("dana-laptop");
   expect(login.user_code).toMatch(/^[B-DF-HJ-NP-TV-XZ]{4}-[B-DF-HJ-NP-TV-XZ]{4}$/);
@@ -113,6 +112,7 @@ test("a terminal logs in through the dashboard, works as that person, and is log
     const row = page.getByRole("listitem").filter({ hasText: "dana-laptop" });
     await expect(row).toContainText("CLI login");
     await row.getByRole("button", { name: "Log out dana-laptop" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Log out" }).click();
     await expect(row).toHaveCount(0);
     expect((await whoami(token)).status).toBe(401);
   });

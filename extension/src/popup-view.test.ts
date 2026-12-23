@@ -29,7 +29,7 @@ const signedIn: Status = {
   ],
 };
 
-function draw(status: Status, state: string | null | PopupViewState = null) {
+function draw(status: Status | null, state: string | null | PopupViewState = null) {
   const root = document.createElement("main");
   const actions: PopupActions = {
     signIn: vi.fn(),
@@ -148,6 +148,15 @@ describe("the popup", () => {
     const gone = draw({ ...signedIn, projectId: "p1", destination: "page" });
     expect(gone.root.querySelector('[role="radiogroup"]')).toBeNull();
     expect(gone.buttonNamed("Report a bug on this page")!.disabled).toBe(false);
+  });
+
+  it("starts on the widget that is open, when nothing is remembered for the site", () => {
+    const embedded: Status = { ...signedIn, projectId: "p1", hasPageWidget: true, openTarget: "extension" };
+    const checked = (status: Status) =>
+      draw(status).root.querySelector<HTMLInputElement>('input[name="destination"]:checked')?.value;
+    expect(checked(embedded)).toBe("extension");
+    expect(checked({ ...embedded, openTarget: "page" })).toBe("page");
+    expect(checked({ ...embedded, destination: "page" })).toBe("page");
   });
 
   it("says why a page can't be reported on", () => {
@@ -456,6 +465,73 @@ describe("the popup", () => {
 
     const footerActionsRule = css.match(/\.footer-actions\s*\{[^}]*\}/)?.[0] ?? "";
     expect(footerActionsRule).toMatch(/gap:\s*14px;/);
+  });
+
+  it("renders initial loading markup in popup.html and loading view mode when status is null", () => {
+    const html = readFileSync(join(import.meta.dirname, "popup.html"), "utf8");
+    const parsed = new DOMParser().parseFromString(html, "text/html");
+    const main = parsed.getElementById("popup")!;
+    expect(main.querySelector(".view")?.textContent).toBe("Loading...");
+    // Left for the script: a live region announces what changes in it.
+    expect(main.querySelector('[role="status"]')?.textContent).toBe("");
+
+    const { root } = draw(null);
+    expect(root.querySelector(".view")?.textContent).toBe("Loading...");
+    expect(root.querySelector('[role="status"]')?.textContent).toBe("Loading...");
+    expect(root.querySelector("footer")?.classList.contains("is-empty")).toBe(true);
+  });
+
+  it("keeps projects-error copy plain text, hides empty email, and shows pending state while retrying", () => {
+    const failed: Status = {
+      ...signedIn,
+      account: { email: "", name: null },
+      projects: [],
+      projectsLoaded: false,
+      projectsError: "<img src=x>API unreachable",
+    };
+    const { root, actions, buttonNamed } = draw(failed);
+    expect(root.querySelector("img")).toBeNull();
+    expect(root.querySelector('[role="alert"]')?.textContent).toBe("<img src=x>API unreachable");
+    expect(root.querySelector<HTMLElement>(".email")?.hidden).toBe(true);
+
+    const retryBtn = buttonNamed("Try again")!;
+    const signOutBtn = buttonNamed("Sign out")!;
+    expect(signOutBtn.closest("footer")).not.toBeNull();
+
+    // Pending refresh-projects state disables controls and updates button and status text
+    drawPopup(root, failed, actions, { pending: "refresh-projects" });
+    expect(retryBtn.textContent).toBe("Trying again...");
+    expect(retryBtn.disabled).toBe(true);
+    expect(signOutBtn.disabled).toBe(true);
+    expect(root.querySelector('[role="status"]')?.textContent).toBe("Refreshing...");
+  });
+
+  it("moves focus from loading to the primary control when transitioning to projects-error or ready", () => {
+    const root = document.createElement("main");
+    document.body.append(root);
+    const actions: PopupActions = {
+      signIn: vi.fn(),
+      cancelSignIn: vi.fn(),
+      signOut: vi.fn(),
+      refreshProjects: vi.fn(),
+      chooseProject: vi.fn(),
+      open: vi.fn(),
+    };
+    try {
+      drawPopup(root, null, actions);
+      const heading = root.querySelector<HTMLElement>("h1")!;
+      heading.focus();
+      expect(document.activeElement).toBe(heading);
+
+      drawPopup(root, { ...signedIn, projects: [], projectsLoaded: false, projectsError: "Offline" }, actions);
+      const retryBtn = [...root.querySelectorAll("button")].find((b) => b.textContent === "Try again")!;
+      expect(document.activeElement).toBe(retryBtn);
+
+      drawPopup(root, { ...signedIn, projectId: "p1" }, actions);
+      expect(document.activeElement).toBe(root.querySelector("#project"));
+    } finally {
+      root.remove();
+    }
   });
 
   it("renders direct Screenshot and Record buttons alongside the secondary chooser button", () => {

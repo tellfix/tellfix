@@ -8,6 +8,7 @@ import { closeReasonLabel } from "../lib/triage";
 import { cn } from "../lib/utils";
 import { Eyebrow } from "./Eyebrow";
 import { AssigneeMenu, PriorityMenu, StatusMenu } from "./TriageControls";
+import { StatusBanner } from "./ui/status-banner";
 
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -228,7 +229,7 @@ export function IssuePropertiesCard({
                   </button>
                 )}
 
-                {tagError && <p className="mt-1.5 px-1 text-xs text-error">{tagError}</p>}
+                {tagError && <StatusBanner className="mt-1.5 px-1 text-xs">{tagError}</StatusBanner>}
 
                 <div className="mt-2 flex items-center justify-between px-1 pt-1">
                   <Link

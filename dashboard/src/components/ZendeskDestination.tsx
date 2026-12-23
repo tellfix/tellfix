@@ -18,6 +18,7 @@ import { ZendeskMark } from "./ProviderMark";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Loading } from "./ui/loading";
+import { StatusBanner } from "./ui/status-banner";
 import { Select } from "./ui/select";
 
 const selectClass = `${DESTINATION_SELECT_CLASS} mt-1`;
@@ -217,7 +218,7 @@ function TicketSettings({
     });
   }
 
-  if (groups.error) return <p className="text-xs text-error">{groups.error}</p>;
+  if (groups.error) return <StatusBanner className="text-xs">{groups.error}</StatusBanner>;
   if (!groups.data) return <Loading />;
 
   return (
