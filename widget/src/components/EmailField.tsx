@@ -7,14 +7,18 @@ export interface EmailFieldProps {
   onChange: (value: string) => void;
   /** Reveal validation state after a submit attempt, even before blur. */
   showError?: boolean;
+  /** Optional id for the inline error message so a parent submit button can reference it. */
+  errorId?: string;
+  /** Forwarded ref to the underlying email input so parents can focus it on submit error. */
   ref?: Ref<HTMLInputElement>;
 }
 
 /** Compact email input shown inside widget composers when the project
  *  collects reporter email addresses from unauthenticated visitors. */
-export function EmailField({ mode, value, onChange, showError = false, ref }: EmailFieldProps) {
+export function EmailField({ mode, value, onChange, showError = false, errorId, ref }: EmailFieldProps) {
   const id = useId();
-  const errorId = useId();
+  const generatedErrorId = useId();
+  const resolvedErrorId = errorId ?? generatedErrorId;
   const [touched, setTouched] = useState(false);
 
   const trimmed = value.trim();
@@ -39,7 +43,7 @@ export function EmailField({ mode, value, onChange, showError = false, ref }: Em
         maxLength={254}
         required={mode === "required"}
         aria-invalid={invalid || undefined}
-        aria-describedby={invalid ? errorId : undefined}
+        aria-describedby={invalid ? resolvedErrorId : undefined}
         onChange={(e) => onChange(e.target.value)}
         onBlur={() => setTouched(true)}
         placeholder="you@company.com"
@@ -48,7 +52,7 @@ export function EmailField({ mode, value, onChange, showError = false, ref }: Em
         }`}
       />
       {invalid && (
-        <p id={errorId} role="alert" className="mt-1 text-xs text-error">
+        <p id={resolvedErrorId} role="alert" aria-live="assertive" className="mt-1 text-xs text-error">
           {errorMessage}
         </p>
       )}

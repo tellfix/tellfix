@@ -43,6 +43,28 @@ const TEAM: TeamSummary = {
   createdAt: "2026-07-01T00:00:00.000Z",
 };
 
+const PROJECT: Project = {
+  id: "proj_1",
+  name: "Acme",
+  key: "pk_1",
+  allowedOrigins: [],
+  allowedApps: [],
+  aiKey: false,
+  emailCapture: "off",
+  nameCapture: false,
+  sendReceiptEmail: false,
+  sendResolutionEmail: false,
+  replyToEmail: null,
+  showFixedNotice: false,
+  resolutionMessage: null,
+  teamAlertEmails: [],
+  portalEnabled: false,
+  portalSlug: null,
+  portalShowDeclined: false,
+  team: { id: "team_1", name: "Acme Team", role: "owner" },
+  createdAt: "2026-07-01T00:00:00.000Z",
+};
+
 const MEMBERS: TeamMember[] = [
   {
     userId: "u-1",
@@ -54,6 +76,17 @@ const MEMBERS: TeamMember[] = [
   },
 ];
 
+const OWNER_MEMBERS: TeamMember[] = [
+  {
+    userId: "u_1",
+    email: "alex@acme.io",
+    name: "Owner",
+    image: null,
+    role: "owner",
+    joinedAt: "2026-07-01T00:00:00.000Z",
+  },
+];
+
 const EXISTING_INVITE: TeamInvite = {
   id: "inv-existing",
   email: "pending@acme.io",
@@ -61,6 +94,15 @@ const EXISTING_INVITE: TeamInvite = {
   url: "https://app.tellfix.test/invite/inv-existing",
   expiresAt: "2026-12-30T00:00:00.000Z",
   createdAt: "2026-12-19T00:00:00.000Z",
+};
+
+const INVITE: TeamInvite = {
+  id: "inv_1",
+  email: "newbie@acme.test",
+  role: "member",
+  url: "https://app.tellfix.test/invites/tok_1",
+  createdAt: "2026-07-01T00:00:00.000Z",
+  expiresAt: new Date(Date.now() + 7 * 86400_000).toISOString(),
 };
 
 const EXISTING_LINK: TeamInviteLink = {
@@ -113,12 +155,15 @@ function LocationEcho() {
 function OutletHost({ context }: { context: ProjectOutletContext }) {
   return <Outlet context={context} />;
 }
-
 async function flush() {
   await act(async () => {
     await Promise.resolve();
     await Promise.resolve();
   });
+}
+
+function findButton(host: HTMLElement, label: string): HTMLButtonElement | undefined {
+  return [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === label);
 }
 
 /** The form is behind a button, so the page isn't mostly form. */
@@ -140,6 +185,40 @@ async function renderTeam() {
   });
   await flush();
   return host;
+}
+
+async function mountProjectTeam() {
+  vi.spyOn(api, "listMembers").mockResolvedValue(OWNER_MEMBERS);
+  const listInvites = vi.spyOn(api, "listInvites").mockResolvedValue([INVITE]);
+  vi.spyOn(api, "listTeamInviteLinks").mockResolvedValue([]);
+  const revokeInvite = vi.spyOn(api, "revokeInvite");
+
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  roots.push(root);
+
+  const context: ProjectOutletContext = {
+    project: PROJECT,
+    projects: [PROJECT],
+    addProject: vi.fn(),
+    setProject: vi.fn(),
+    removeProject: vi.fn(),
+    setTeamName: vi.fn(),
+  };
+
+  act(() => {
+    root.render(
+      <MemoryRouter initialEntries={["/projects/proj_1/team"]}>
+        <Routes>
+          <Route path="/projects/:projectId" element={<Outlet context={context} />}>
+            <Route path="team" element={<Team />} />
+          </Route>
+        </Routes>
+      </MemoryRouter>,
+    );
+  });
+  await flush();
+  return { host, listInvites, revokeInvite };
 }
 
 describe("Team settings Projects section", () => {
@@ -439,5 +518,79 @@ describe("Team page bulk invites and shareable links", () => {
     const host = await renderTeam();
     expect(host.textContent).toContain("Alex Rivera");
     expect(host.textContent).toContain("Links are unavailable");
+  });
+});
+
+describe("Team pending invite revoke confirmation", () => {
+  it("opens ConfirmDialog naming invitee email, cancels on Cancel or Escape without revoking, and restores focus", async () => {
+    const { host, revokeInvite } = await mountProjectTeam();
+    const revokeBtn = findButton(host, "Revoke");
+    expect(revokeBtn).toBeDefined();
+    revokeBtn?.focus();
+
+    await act(async () => revokeBtn?.click());
+    expect(revokeInvite).not.toHaveBeenCalled();
+
+    const dialog = host.querySelector('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog?.textContent).toContain("newbie@acme.test");
+    expect(dialog?.textContent).toContain("will no longer work");
+
+    const cancelBtn = findButton(host, "Cancel");
+    expect(document.activeElement).toBe(cancelBtn);
+
+    await act(async () => cancelBtn?.click());
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+    expect(revokeInvite).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(revokeBtn);
+
+    // Re-open and dismiss with Escape
+    await act(async () => revokeBtn?.click());
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+    expect(revokeInvite).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(revokeBtn);
+  });
+
+  it("shows busy state, stays open on error for retry, and revokes invite on confirm", async () => {
+    const { host, listInvites, revokeInvite } = await mountProjectTeam();
+    await act(async () => findButton(host, "Revoke")?.click());
+
+    let rejectFirst: ((err: Error) => void) | null = null;
+    revokeInvite.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectFirst = reject;
+        }),
+    );
+
+    const confirmBtn = findButton(host, "Revoke invite");
+    const cancelBtn = findButton(host, "Cancel");
+    expect(confirmBtn).toBeDefined();
+
+    await act(async () => confirmBtn?.click());
+    expect(confirmBtn?.textContent?.trim()).toBe("Revoking…");
+    expect(confirmBtn?.disabled).toBe(true);
+    expect(cancelBtn?.disabled).toBe(true);
+
+    // Failure keeps dialog open with error and re-enabled controls
+    await act(async () => {
+      rejectFirst?.(new Error("Could not revoke invite"));
+    });
+    expect(host.querySelector('[role="dialog"]')?.textContent).toContain("Could not revoke invite");
+    expect(confirmBtn?.disabled).toBe(false);
+    expect(cancelBtn?.disabled).toBe(false);
+
+    // Retry succeeds and reloads invites
+    revokeInvite.mockResolvedValueOnce({ ok: true });
+    listInvites.mockResolvedValueOnce([]);
+    await act(async () => confirmBtn?.click());
+    await flush();
+
+    expect(revokeInvite).toHaveBeenLastCalledWith("team_1", "inv_1");
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+    expect(host.textContent).not.toContain("newbie@acme.test");
   });
 });
