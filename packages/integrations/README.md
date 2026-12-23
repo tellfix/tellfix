@@ -152,8 +152,8 @@ githubIssues({ owner, repo, token: () => app.installationToken(installationId) }
 
 For a SaaS, register a GitHub App (Settings → Developer settings → GitHub
 Apps) with `Issues: Read and write` and `Metadata: Read-only`, subscribe to
-the `Installation` event, turn on "Request user authorization (OAuth) during
-installation", and download its private key.
+the `Installation`, `Issues`, and `Issue comment` events, turn on "Request user
+authorization (OAuth) during installation", and download its private key.
 
 GitHub hands out the key as PKCS#1 (`BEGIN RSA PRIVATE KEY`); WebCrypto needs
 PKCS#8. Convert once:
@@ -307,8 +307,8 @@ const dest = linearIssues({
 });
 ```
 
-`linearApp()` is the OAuth side: `authorizeUrl({ state })` (scopes `read` and
-`issues:create`, `actor=app`), `exchangeCode(code)` and `refresh(refreshToken)`,
+`linearApp()` is the OAuth side: `authorizeUrl({ state })` (scopes `read`,
+`issues:create`, and `comments:create`, `actor=app`), `exchangeCode(code)` and `refresh(refreshToken)`,
 which return `{ accessToken, refreshToken, expiresAt }`. Linear's access tokens
 last a day and each refresh replaces the refresh token, so keep what it
 returns. `linear({ token })` lists teams and one team's states, labels and
