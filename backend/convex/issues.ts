@@ -316,6 +316,35 @@ export const findImported = serverQuery({
   },
 });
 
+export const findImportedMany = serverQuery({
+  args: {
+    projectId: v.string(),
+    refs: v.array(v.object({ source: v.string(), importId: v.string() })),
+  },
+  handler: async (ctx, { projectId, refs }) => {
+    const seen = new Set<string>();
+    const unique: Array<{ source: string; importId: string }> = [];
+    for (const ref of refs) {
+      const key = JSON.stringify([ref.source, ref.importId]);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      unique.push(ref);
+    }
+    const matches = await Promise.all(
+      unique.map(async ({ source, importId }) => {
+        const row = await ctx.db
+          .query("issues")
+          .withIndex("by_project_import", (q) =>
+            q.eq("projectId", projectId).eq("importSource", source).eq("importId", importId),
+          )
+          .first();
+        return row ? { id: row.id, source, importId } : null;
+      }),
+    );
+    return matches.filter((match) => match !== null);
+  },
+});
+
 const {
   createdAt: _createdAt,
   audioTranscript: _audio,

@@ -687,6 +687,15 @@ export interface IssueCursor {
 
 /** Issues: the core of every store. Triage and features change an issue
  *  through their own modules; without them an issue stays as created. */
+export interface ImportedRef {
+  source: string;
+  importId: string;
+}
+
+export interface ImportedMatch extends ImportedRef {
+  id: string;
+}
+
 export interface IssueStore {
   /** Newest first, and of two created at once, the higher id first. With a
    *  filter, only the issues that match it; with a limit (a positive
@@ -718,6 +727,10 @@ export interface IssueStore {
   getMany(ids: readonly string[]): Promise<IssueRecord[]>;
   /** The project's issue imported from `source` with this id there. */
   findImported(projectId: string, source: string, importId: string): Promise<IssueRecord | null>;
+  /** Existing issues in `projectId` matching any `(source, importId)` in `refs`,
+   *  in no particular order. Missing pairs are omitted and repeated refs come
+   *  back once. */
+  findImportedMany(projectId: string, refs: readonly ImportedRef[]): Promise<ImportedMatch[]>;
   /** Returns the id of the issue the project's report now has. Throws when
    *  there is no such project, when the id is taken, and when the project
    *  already has an issue imported with the same (`importSource`,

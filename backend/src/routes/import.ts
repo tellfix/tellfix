@@ -25,6 +25,9 @@ import type { AppEnv } from "../types.ts";
 
 /** The most items one request takes. */
 const IMPORT_BATCH_MAX = 100;
+/** Max concurrent issue creates per import request so a full batch doesn't
+ *  exhaust database connection pools or hit mutation concurrency limits. */
+const IMPORT_CREATE_CONCURRENCY = 10;
 /** The most bytes one request may send: room for a full batch of long items,
  *  so a body that is mostly not reports is refused before it is read in full. */
 export const IMPORT_BODY_MAX = 15 * 1024 * 1024;
@@ -134,26 +137,42 @@ function why(error: z.ZodError): string {
     .join("; ");
 }
 
+/** Normalized key for deduplicating (source, originalId) pairs within a batch. */
+function importKey(source: string, importId: string): string {
+  return JSON.stringify([source, importId]);
+}
+
 /** The report with this (source, id) already in the project, if any. */
 async function existing(store: Store, projectId: string, item: ParsedItem): Promise<string | null> {
   return (await store.issues.findImported(projectId, item.source, item.originalId))?.id ?? null;
 }
 
-/** Imports one item; never throws. */
-async function importOne(store: Store, projectId: string, raw: unknown, index: number): Promise<ImportOutcome> {
+interface ValidEntry {
+  index: number;
+  item: ParsedItem;
+  status: NonNullable<NewIssue["status"]>;
+}
+
+/** Validates one raw item; returns either a failed outcome or a parsed entry. */
+function validateItem(
+  raw: unknown,
+  index: number,
+): { ok: true; entry: ValidEntry } | { ok: false; outcome: ImportOutcome } {
   const parsed = itemSchema.safeParse(raw);
   if (!parsed.success) {
     const named = typeof raw === "object" && raw !== null ? (raw as Partial<ImportItem>) : {};
     return {
-      index,
-      ...(typeof named.source === "string" && { source: named.source }),
-      ...(typeof named.originalId === "string" && { originalId: named.originalId }),
-      status: "failed",
-      error: why(parsed.error),
+      ok: false,
+      outcome: {
+        index,
+        ...(typeof named.source === "string" && { source: named.source }),
+        ...(typeof named.originalId === "string" && { originalId: named.originalId }),
+        status: "failed",
+        error: why(parsed.error),
+      },
     };
   }
   const item = parsed.data;
-  const named = { index, source: item.source, originalId: item.originalId };
   const status = item.status ?? (item.closeReason ? "closed" : "new");
   const refused = triageError(
     { id: "", status: "new", priority: "none", closeReason: null },
@@ -162,11 +181,24 @@ async function importOne(store: Store, projectId: string, raw: unknown, index: n
       ...(item.closeReason && { closeReason: item.closeReason }),
     },
   );
-  if (refused) return { ...named, status: "failed", error: refused };
+  if (refused) {
+    return {
+      ok: false,
+      outcome: { index, source: item.source, originalId: item.originalId, status: "failed", error: refused },
+    };
+  }
+  return { ok: true, entry: { index, item, status } };
+}
 
+/** Creates one validated item (falling back to findImported on a concurrent
+ *  insert race); never throws. */
+async function createEntry(
+  store: Store,
+  projectId: string,
+  { index, item, status }: ValidEntry,
+): Promise<ImportOutcome> {
+  const named = { index, source: item.source, originalId: item.originalId };
   try {
-    const already = await existing(store, projectId, item);
-    if (already) return { ...named, status: "skipped", id: already };
     const id = crypto.randomUUID();
     const issue: NewIssue = {
       id,
@@ -208,6 +240,105 @@ async function importOne(store: Store, projectId: string, raw: unknown, index: n
   }
 }
 
+/** Imports all occurrences of one (source, originalId) key in batch order.
+ *  Once one occurrence succeeds (or hits a concurrent race), any later in-batch
+ *  duplicates are skipped with its stored id. If an occurrence fails with a
+ *  transient storage error, later duplicates still run instead of being skipped
+ *  without an id. */
+async function importGroup(
+  store: Store,
+  projectId: string,
+  group: readonly ValidEntry[],
+  results: ImportOutcome[],
+): Promise<void> {
+  let storedId: string | null = null;
+  for (const entry of group) {
+    if (storedId !== null) {
+      results[entry.index] = {
+        index: entry.index,
+        source: entry.item.source,
+        originalId: entry.item.originalId,
+        status: "skipped",
+        id: storedId,
+      };
+      continue;
+    }
+    const outcome = await createEntry(store, projectId, entry);
+    results[entry.index] = outcome;
+    if (outcome.status === "created" || outcome.status === "skipped") {
+      storedId = outcome.id;
+    }
+  }
+}
+
+interface ValidGroup {
+  source: string;
+  importId: string;
+  entries: ValidEntry[];
+}
+
+/** Looks up existing imported items in one batch, skips those already present,
+ *  and creates the remaining groups with bounded concurrency. */
+async function importValidatedGroups(
+  store: Store,
+  projectId: string,
+  groups: Map<string, ValidGroup>,
+  results: ImportOutcome[],
+): Promise<void> {
+  if (groups.size === 0) return;
+
+  const refs = [...groups.values()].map(({ source, importId }) => ({ source, importId }));
+  let matches: Array<{ source: string; importId: string; id: string }>;
+  try {
+    matches = await store.issues.findImportedMany(projectId, refs);
+  } catch (error) {
+    console.error("[import] lookup failed:", error);
+    for (const { entries } of groups.values()) {
+      for (const entry of entries) {
+        results[entry.index] = {
+          index: entry.index,
+          source: entry.item.source,
+          originalId: entry.item.originalId,
+          status: "failed",
+          error: "Could not save this report; try again",
+        };
+      }
+    }
+    return;
+  }
+
+  const existingByKey = new Map(matches.map((m) => [importKey(m.source, m.importId), m.id]));
+  const toCreate: ValidEntry[][] = [];
+  for (const [key, { entries }] of groups) {
+    const already = existingByKey.get(key);
+    if (already !== undefined) {
+      for (const entry of entries) {
+        results[entry.index] = {
+          index: entry.index,
+          source: entry.item.source,
+          originalId: entry.item.originalId,
+          status: "skipped",
+          id: already,
+        };
+      }
+    } else {
+      toCreate.push(entries);
+    }
+  }
+
+  let next = 0;
+  const workerCount = Math.min(IMPORT_CREATE_CONCURRENCY, toCreate.length);
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (next < toCreate.length) {
+        const group = toCreate[next++];
+        if (!group) break;
+        await importGroup(store, projectId, group, results);
+      }
+    }),
+  );
+}
+
 export const importRoute = new Hono<AppEnv>().post(
   "/:id/issues/import",
   bodyLimit({
@@ -233,12 +364,26 @@ export const importRoute = new Hono<AppEnv>().post(
     const deps = c.get("deps");
     const projectId = access.project.id;
 
-    // One at a time: a later duplicate of an earlier item in the same batch is
-    // then found and skipped.
-    const results: ImportOutcome[] = [];
+    // Pre-allocate results so every outcome stays at its original index.
+    const results = Array.from<ImportOutcome>({ length: parsed.data.items.length });
+    const groups = new Map<string, ValidGroup>();
     for (const [index, raw] of parsed.data.items.entries()) {
-      results.push(await importOne(deps.store, projectId, raw, index));
+      const checked = validateItem(raw, index);
+      if (!checked.ok) {
+        results[index] = checked.outcome;
+        continue;
+      }
+      const { source, originalId } = checked.entry.item;
+      const key = importKey(source, originalId);
+      let group = groups.get(key);
+      if (!group) {
+        group = { source, importId: originalId, entries: [] };
+        groups.set(key, group);
+      }
+      group.entries.push(checked.entry);
     }
+
+    await importValidatedGroups(deps.store, projectId, groups, results);
 
     const created = results.flatMap((r) => (r.status === "created" ? [r.id] : []));
     if (parsed.data.deliver && deps.store.integrations && created.length > 0) {

@@ -340,6 +340,13 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       async findImported(projectId, source, importId) {
         return maybe(await convex.query(api.issues.findImported, { projectId, source, importId }), toIssue);
       },
+      async findImportedMany(projectId, refs) {
+        if (refs.length === 0) return [];
+        return convex.query(api.issues.findImportedMany, {
+          projectId,
+          refs: refs.map(({ source, importId }) => ({ source, importId })),
+        });
+      },
       async create({ createdAt, ...input }, once) {
         return convex.mutation(api.issues.create, {
           ...input,

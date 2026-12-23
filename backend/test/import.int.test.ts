@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/create-app.ts";
 import { fromEnv } from "../src/from-env.ts";
 import { IMPORT_BODY_MAX } from "../src/routes/import.ts";
+import { getStore } from "../src/store/index.ts";
 import { stored } from "./harness.ts";
 import { addMember, authCookie, makeProject, makeToken, makeUser, settled, teamOf } from "./helpers.ts";
 
@@ -118,11 +119,229 @@ describe("POST /api/projects/:id/issues/import", () => {
     expect(await stored.issueCount(project.id)).toBe(3);
   });
 
-  it("adds an item twice in one batch once", async () => {
+  it("adds an item twice in one batch once and reports its id on the skipped duplicate", async () => {
     const { project, headers } = await setup();
-    const item = { source: "markerio", originalId: "MK-9", title: "Twice" };
-    const body = (await (await importInto(project.id, headers, { items: [item, item] })).json()) as ImportResult;
-    expect(body).toMatchObject({ created: 1, skipped: 1 });
+    const first = { source: "markerio", originalId: "MK-9", title: "Twice" };
+    const second = { source: "MarkerIO", originalId: "MK-9", title: "Twice again" };
+    const body = (await (await importInto(project.id, headers, { items: [first, second] })).json()) as ImportResult;
+    expect(body).toMatchObject({ created: 1, skipped: 1, failed: 0 });
+    expect(body.results[0]).toMatchObject({ index: 0, source: "markerio", originalId: "MK-9", status: "created" });
+    const createdId = body.results[0]?.status === "created" ? body.results[0].id : undefined;
+    expect(createdId).toBeTruthy();
+    expect(body.results[1]).toEqual({
+      index: 1,
+      source: "markerio",
+      originalId: "MK-9",
+      status: "skipped",
+      id: createdId,
+    });
+  });
+
+  it("preserves exact index ordering across mixed invalid, existing, new, and in-batch duplicate items", async () => {
+    const { project, headers } = await setup();
+    const seed = (await (
+      await importInto(project.id, headers, {
+        items: [{ source: "bugherd", originalId: "existing-1", text: "Already here" }],
+      })
+    ).json()) as ImportResult;
+    const existingId = seed.results[0]?.status === "created" ? seed.results[0].id : "";
+
+    const res = await importInto(project.id, headers, {
+      items: [
+        { source: "bugherd", originalId: "bad-0" }, // 0: invalid
+        { source: "bugherd", originalId: "new-1", text: "First new" }, // 1: created
+        { source: "bugherd", originalId: "existing-1", text: "Dup of stored" }, // 2: skipped (existingId)
+        { source: "bugherd", originalId: "new-1", text: "Dup in batch" }, // 3: skipped (new-1 id)
+        { source: "markerio", originalId: "new-2", text: "Second new" }, // 4: created
+        { source: "bugherd", originalId: "existing-1", text: "Second dup of stored" }, // 5: skipped (existingId)
+      ],
+    });
+
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as ImportResult;
+    expect(body).toMatchObject({ created: 2, skipped: 3, failed: 1 });
+    expect(body.results.map((r) => r.index)).toEqual([0, 1, 2, 3, 4, 5]);
+    expect(body.results[0]?.status).toBe("failed");
+    expect(body.results[1]).toMatchObject({ index: 1, source: "bugherd", originalId: "new-1", status: "created" });
+    const new1Id = body.results[1]?.status === "created" ? body.results[1].id : "";
+    expect(body.results[2]).toEqual({
+      index: 2,
+      source: "bugherd",
+      originalId: "existing-1",
+      status: "skipped",
+      id: existingId,
+    });
+    expect(body.results[3]).toEqual({
+      index: 3,
+      source: "bugherd",
+      originalId: "new-1",
+      status: "skipped",
+      id: new1Id,
+    });
+    expect(body.results[4]).toMatchObject({ index: 4, source: "markerio", originalId: "new-2", status: "created" });
+    expect(body.results[5]).toEqual({
+      index: 5,
+      source: "bugherd",
+      originalId: "existing-1",
+      status: "skipped",
+      id: existingId,
+    });
+  });
+
+  it("batches a 100-item import into one findImportedMany call, zero findImported calls, and bounded create concurrency", async () => {
+    const { project, headers } = await setup();
+    const baseStore = getStore();
+    let findImportedCalls = 0;
+    let findImportedManyCalls = 0;
+    let inFlightCreates = 0;
+    let maxInFlightCreates = 0;
+
+    const instrumentedStore = {
+      ...baseStore,
+      issues: {
+        ...baseStore.issues,
+        findImported: async (...args: Parameters<typeof baseStore.issues.findImported>) => {
+          findImportedCalls++;
+          return baseStore.issues.findImported(...args);
+        },
+        findImportedMany: async (...args: Parameters<typeof baseStore.issues.findImportedMany>) => {
+          findImportedManyCalls++;
+          return baseStore.issues.findImportedMany(...args);
+        },
+        create: async (...args: Parameters<typeof baseStore.issues.create>) => {
+          inFlightCreates++;
+          maxInFlightCreates = Math.max(maxInFlightCreates, inFlightCreates);
+          try {
+            return await baseStore.issues.create(...args);
+          } finally {
+            inFlightCreates--;
+          }
+        },
+      },
+    };
+    const instrumentedApp = createApp({ ...options, store: instrumentedStore });
+
+    const items = Array.from({ length: 100 }, (_, i) => ({
+      source: i % 2 === 0 ? "bugherd" : "markerio",
+      originalId: `batch-${i}`,
+      text: `Report ${i}`,
+    }));
+    const res = await instrumentedApp.request(`/api/projects/${project.id}/issues/import`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ items }),
+    });
+
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as ImportResult;
+    expect(body).toMatchObject({ created: 100, skipped: 0, failed: 0 });
+    expect(body.results.map((r) => r.index)).toEqual(Array.from({ length: 100 }, (_, i) => i));
+    expect(findImportedManyCalls).toBe(1);
+    expect(findImportedCalls).toBe(0);
+    expect(maxInFlightCreates).toBeGreaterThan(1);
+    expect(maxInFlightCreates).toBeLessThanOrEqual(10);
+  });
+
+  it("falls back to findImported on a concurrent insert race and propagates the id to in-batch duplicates", async () => {
+    const { project, headers } = await setup();
+    const baseStore = getStore();
+    const racedItem = { source: "bugherd", originalId: "race-1", text: "Concurrent" };
+
+    // Simulate another request inserting race-1 right after findImportedMany returns empty.
+    const racingStore = {
+      ...baseStore,
+      issues: {
+        ...baseStore.issues,
+        findImportedMany: async () => {
+          await baseStore.issues.create({
+            id: "raced-issue-id",
+            projectId: project.id,
+            kind: "bug",
+            importance: null,
+            text: "Inserted by concurrent request",
+            screenshotKey: null,
+            cropKey: null,
+            videoKey: null,
+            videoMime: null,
+            videoTranscriptStatus: null,
+            sessionKey: null,
+            audioKey: null,
+            audioMime: null,
+            audioTranscriptStatus: null,
+            region: null,
+            metadata: {
+              url: "",
+              title: "",
+              viewport: { width: 0, height: 0 },
+              devicePixelRatio: 1,
+              userAgent: "",
+              language: "",
+              timezone: "",
+              consoleErrors: [],
+            },
+            status: "new",
+            priority: "none",
+            closeReason: null,
+            importSource: "bugherd",
+            importId: "race-1",
+          });
+          return [];
+        },
+      },
+    };
+    const racingApp = createApp({ ...options, store: racingStore });
+
+    const res = await racingApp.request(`/api/projects/${project.id}/issues/import`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ items: [racedItem, racedItem] }),
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as ImportResult;
+    expect(body).toMatchObject({ created: 0, skipped: 2, failed: 0 });
+    expect(body.results).toEqual([
+      { index: 0, source: "bugherd", originalId: "race-1", status: "skipped", id: "raced-issue-id" },
+      { index: 1, source: "bugherd", originalId: "race-1", status: "skipped", id: "raced-issue-id" },
+    ]);
+  });
+
+  it("does not skip a later in-batch duplicate when the first occurrence fails with a transient error", async () => {
+    const { project, headers } = await setup();
+    const baseStore = getStore();
+    let attempts = 0;
+
+    const flakyStore = {
+      ...baseStore,
+      issues: {
+        ...baseStore.issues,
+        create: async (...args: Parameters<typeof baseStore.issues.create>) => {
+          attempts++;
+          if (attempts === 1) throw new Error("transient db hiccup");
+          return baseStore.issues.create(...args);
+        },
+      },
+    };
+    const flakyApp = createApp({ ...options, store: flakyStore });
+    const item = { source: "bugherd", originalId: "flaky-1", text: "Retryable" };
+
+    const res = await flakyApp.request(`/api/projects/${project.id}/issues/import`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ items: [item, item, item] }),
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as ImportResult;
+    expect(body).toMatchObject({ created: 1, skipped: 1, failed: 1 });
+    expect(body.results[0]).toMatchObject({ index: 0, source: "bugherd", originalId: "flaky-1", status: "failed" });
+    expect(body.results[1]).toMatchObject({ index: 1, source: "bugherd", originalId: "flaky-1", status: "created" });
+    const createdId = body.results[1]?.status === "created" ? body.results[1].id : "";
+    expect(body.results[2]).toEqual({
+      index: 2,
+      source: "bugherd",
+      originalId: "flaky-1",
+      status: "skipped",
+      id: createdId,
+    });
   });
 
   it("fails an item it can't take with its reason, and imports the rest", async () => {
