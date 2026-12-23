@@ -391,6 +391,10 @@ describe("Features status filter URL persistence", () => {
     await act(async () => {
       mergeForm?.requestSubmit();
     });
+    const confirmMergeBtn = [...host.querySelectorAll<HTMLButtonElement>("button")].find(
+      (b) => b.textContent?.trim() === "Merge feature",
+    );
+    clickElement(confirmMergeBtn);
     await flush();
 
     expect(router.state.location.pathname).toBe("/projects/p1/features/f2");
