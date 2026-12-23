@@ -568,17 +568,52 @@ function restoreStyles(saved: SavedStyle[]): void {
   for (const item of last) put(item, true);
 }
 
+const STICKY_UNPIN_STYLE: Record<string, string> = {
+  position: "relative",
+  top: "auto",
+  right: "auto",
+  bottom: "auto",
+  left: "auto",
+};
+
+const FIXED_UNPIN_STYLE: Record<string, string> = {
+  transform: "translateY(-100000px)",
+};
+
+interface PendingPin {
+  el: HTMLElement | SVGElement;
+  style: Record<string, string>;
+}
+
+function isScrollOverflow(value: string): boolean {
+  return value === "auto" || value === "scroll" || value === "hidden";
+}
+
 /** Whether `el` scrolls inside a box of its own, rather than with the page. */
-function inOwnScroller(el: Element): boolean {
+function inOwnScroller(el: Element, cache: Map<Element, boolean>): boolean {
+  const chain: Element[] = [];
+  let result = false;
   for (let p = flatParent(el); p && p !== document.body && p !== document.documentElement; p = flatParent(p)) {
+    const cached = cache.get(p);
+    if (cached !== undefined) {
+      result = cached;
+      break;
+    }
     const { overflowX, overflowY } = getComputedStyle(p);
-    if ([overflowX, overflowY].some((o) => o === "auto" || o === "scroll" || o === "hidden")) return true;
+    if (isScrollOverflow(overflowX) || isScrollOverflow(overflowY)) {
+      cache.set(p, true);
+      result = true;
+      break;
+    }
+    chain.push(p);
   }
-  return false;
+  for (const node of chain) cache.set(node, result);
+  return result;
 }
 
 /**
- * Keeps what stays put while the page scrolls from repeating on every tile:
+ * Per-capture tracker that keeps what stays put while the page scrolls from
+ * repeating on every tile:
  *
  * - A `sticky` element is put where it sits in the page, so it shows once, in
  *   its own place.
@@ -586,31 +621,175 @@ function inOwnScroller(el: Element): boolean {
  *   the viewport rather than hidden: what is inside it can't show itself
  *   again, and its private fields are not covered over other content.
  *
- * Read again for each tile, through open shadow roots, as a page can pin
- * things only once it has scrolled.
+ * Each pass splits computed-style reads from inline style writes so reads never
+ * interleave with mutations. The full document is scanned once on tile 0;
+ * subsequent passes batch-unpin deferred `fixed` elements directly and only
+ * inspect DOM subtrees or elements dirtied by `MutationObserver` (falling back
+ * to a full scan if `<html>` or `<body>` attributes change).
  */
-function unpin(saved: SavedStyle[], firstTile: boolean, exclude?: HTMLElement): void {
-  const done = new Set(saved.map((s) => s.el));
-  const visit = (root: Node) => {
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT, {
-      acceptNode(node) {
-        const skip = node === exclude || node === document.head || INVISIBLE.has((node as Element).tagName);
-        return skip ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
-      },
-    });
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      const el = node as HTMLElement | SVGElement;
-      if (el.shadowRoot) visit(el.shadowRoot);
-      if (!("style" in el) || done.has(el)) continue;
-      const { position } = getComputedStyle(el);
-      if (position === "sticky" && !inOwnScroller(el)) {
-        saved.push(pinStyle(el, { position: "relative", top: "auto", right: "auto", bottom: "auto", left: "auto" }));
-      } else if (position === "fixed" && !firstTile) {
-        saved.push(pinStyle(el, { transform: "translateY(-100000px)" }));
+function createUnpinner(
+  saved: SavedStyle[],
+  exclude?: HTMLElement,
+): { unpin: (firstTile: boolean) => void; disconnect: () => void } {
+  const done = new Set<HTMLElement | SVGElement>();
+  const deferredFixed = new Set<HTMLElement | SVGElement>();
+  const dirtyElements = new Set<Element>();
+  const dirtySubtrees = new Set<Element>();
+  const observedRoots = new Set<Node>();
+  const observers: MutationObserver[] = [];
+  let hasScanned = false;
+  let needsFullScan = false;
+  let disposed = false;
+
+  const isSkippedSelf = (node: Node): boolean =>
+    node === exclude ||
+    node === document.head ||
+    (node.nodeType === Node.ELEMENT_NODE && INVISIBLE.has((node as Element).tagName));
+
+  const isInSkippedSubtree = (node: Node): boolean => {
+    for (let cur: Node | null = node; cur; cur = flatParent(cur)) {
+      if (isSkippedSelf(cur)) return true;
+    }
+    return false;
+  };
+
+  const recordMutations = (records: MutationRecord[]) => {
+    for (const record of records) {
+      if (record.type === "attributes") {
+        const { target } = record;
+        if (target === document.documentElement || target === document.body) {
+          needsFullScan = true;
+        } else if (target.nodeType === Node.ELEMENT_NODE) {
+          dirtyElements.add(target as Element);
+        }
+      } else if (record.type === "childList") {
+        for (const added of record.addedNodes) {
+          if (added.nodeType === Node.ELEMENT_NODE) dirtySubtrees.add(added as Element);
+        }
       }
     }
   };
-  visit(document.documentElement);
+
+  const observeRoot = (root: Node) => {
+    if (disposed || observedRoots.has(root) || typeof MutationObserver === "undefined") return;
+    observedRoots.add(root);
+    const observer = new MutationObserver(recordMutations);
+    observer.observe(root, { childList: true, subtree: true, attributes: true });
+    observers.push(observer);
+  };
+
+  const unpin = (firstTile: boolean) => {
+    for (const observer of observers) recordMutations(observer.takeRecords());
+
+    const fullScan = !hasScanned || needsFullScan;
+    if (!hasScanned) {
+      for (const s of saved) done.add(s.el);
+      hasScanned = true;
+      observeRoot(document.documentElement);
+    }
+
+    const subtrees = fullScan ? [] : [...dirtySubtrees];
+    const dirtySet = fullScan ? new Set<Element>() : new Set(dirtyElements);
+    dirtySubtrees.clear();
+    dirtyElements.clear();
+    needsFullScan = false;
+
+    // Read phase: gather all computed style and scroller checks without writing inline styles.
+    const pending: PendingPin[] = [];
+    const checked = new Set<Element>();
+    const scrollerCache = new Map<Element, boolean>();
+
+    const inspect = (el: HTMLElement | SVGElement) => {
+      if (!("style" in el) || !el.isConnected || done.has(el) || checked.has(el)) return;
+      checked.add(el);
+      const { position } = getComputedStyle(el);
+      if (position === "sticky" && !inOwnScroller(el, scrollerCache)) {
+        deferredFixed.delete(el);
+        pending.push({ el, style: STICKY_UNPIN_STYLE });
+      } else if (position === "fixed") {
+        if (firstTile) {
+          deferredFixed.add(el);
+        } else {
+          deferredFixed.delete(el);
+          pending.push({ el, style: FIXED_UNPIN_STYLE });
+        }
+      } else {
+        deferredFixed.delete(el);
+      }
+    };
+
+    const walkDescendants = (root: Node) => {
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT, {
+        acceptNode(node) {
+          return isSkippedSelf(node) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
+        },
+      });
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const el = node as HTMLElement | SVGElement;
+        if (el.shadowRoot) {
+          observeRoot(el.shadowRoot);
+          walkDescendants(el.shadowRoot);
+        }
+        inspect(el);
+      }
+    };
+
+    if (fullScan) {
+      walkDescendants(document.documentElement);
+      if (!firstTile) deferredFixed.clear();
+    } else {
+      if (!firstTile && deferredFixed.size > 0) {
+        for (const el of deferredFixed) {
+          if (!el.isConnected || done.has(el) || dirtySet.has(el)) continue;
+          checked.add(el);
+          pending.push({ el, style: FIXED_UNPIN_STYLE });
+        }
+        deferredFixed.clear();
+      }
+
+      for (const rootEl of subtrees) {
+        if (!rootEl.isConnected || isInSkippedSubtree(rootEl)) continue;
+        if (rootEl.shadowRoot) {
+          observeRoot(rootEl.shadowRoot);
+          walkDescendants(rootEl.shadowRoot);
+        }
+        inspect(rootEl as HTMLElement | SVGElement);
+        walkDescendants(rootEl);
+      }
+
+      for (const el of dirtySet) {
+        if (!el.isConnected || isInSkippedSubtree(el)) continue;
+        if (el.shadowRoot && !observedRoots.has(el.shadowRoot)) {
+          observeRoot(el.shadowRoot);
+          walkDescendants(el.shadowRoot);
+        }
+        inspect(el as HTMLElement | SVGElement);
+      }
+    }
+
+    // Write phase: apply all collected inline style updates in one batch.
+    if (pending.length > 0) {
+      for (const { el, style } of pending) {
+        saved.push(pinStyle(el, style));
+        done.add(el);
+      }
+      // Discard attribute mutation records caused by our own pinStyle writes.
+      for (const observer of observers) observer.takeRecords();
+    }
+  };
+
+  const disconnect = () => {
+    disposed = true;
+    for (const observer of observers) observer.disconnect();
+    observers.length = 0;
+    observedRoots.clear();
+    done.clear();
+    deferredFixed.clear();
+    dirtyElements.clear();
+    dirtySubtrees.clear();
+  };
+
+  return { unpin, disconnect };
 }
 
 /** Whether something in view is still animating or loading. */
@@ -743,6 +922,7 @@ async function stitchPage(options: CaptureFullPageOptions, onRestored: () => voi
   const captureId = newCaptureId();
   const deadline = performance.now() + FULL_PAGE_BUDGET_MS;
   const saved: SavedStyle[] = [];
+  const unpinner = createUnpinner(saved, exclude);
   let useSource = Boolean(options.source);
   /** How much of the page is on the canvas, from its top. */
   let capturedTo = 0;
@@ -766,6 +946,7 @@ async function stitchPage(options: CaptureFullPageOptions, onRestored: () => voi
     restored = true;
     window.removeEventListener("wheel", hold, holding);
     window.removeEventListener("touchmove", hold, holding);
+    unpinner.disconnect();
     restoreStyles(saved);
     scrollTo(origScrollX, origScrollY);
     onRestored();
@@ -802,12 +983,12 @@ async function stitchPage(options: CaptureFullPageOptions, onRestored: () => voi
       // Again if the page moved: a header that leaves the flow once it is
       // scrolled, or an image that loads above, shifts what comes after.
       for (let attempt = 0; attempt < 3; attempt++) {
-        unpin(saved, tileIndex === 0, exclude);
+        unpinner.unpin(tileIndex === 0);
         scrollTo(origScrollX, tileStart + shift);
         if (tileIndex > 0 || attempt > 0) await settle();
         signal?.throwIfAborted();
         // Again, for what the page pinned once it had scrolled.
-        unpin(saved, tileIndex === 0, exclude);
+        unpinner.unpin(tileIndex === 0);
         if (landmark?.el.isConnected) {
           const y = pageY(landmark.el);
           shift += y - landmark.y;

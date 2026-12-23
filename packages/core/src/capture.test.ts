@@ -1049,6 +1049,260 @@ describe("captureViewport and bakeMarks", () => {
       expect(header.getAttribute("style")).toBe("position: fixed;");
       expect(scrollY).toBe(120);
     });
+
+    it("batches all getComputedStyle reads before any inline style writes within an unpin pass", async () => {
+      const stickyA = pin("position: sticky; top: 0px;");
+      const filler = pin("position: relative;");
+      const stickyB = pin("position: sticky; top: 10px;");
+      const fixedA = pin("position: fixed; top: 0px;");
+      const trackedStyles = new Set<CSSStyleDeclaration>([stickyA.style, filler.style, stickyB.style, fixedA.style]);
+
+      const phases: ("read" | "write")[][] = [[]];
+      const origGetComputedStyle = window.getComputedStyle.bind(window);
+      vi.spyOn(window, "getComputedStyle").mockImplementation((el, pseudo) => {
+        phases.at(-1)?.push("read");
+        return origGetComputedStyle(el, pseudo);
+      });
+      const origSetProperty = CSSStyleDeclaration.prototype.setProperty;
+      vi.spyOn(CSSStyleDeclaration.prototype, "setProperty").mockImplementation(function (
+        this: CSSStyleDeclaration,
+        name: string,
+        value: string | null,
+        priority?: string,
+      ) {
+        if (trackedStyles.has(this)) phases.at(-1)?.push("write");
+        return origSetProperty.call(this, name, value, priority);
+      });
+
+      await captureFullPage({
+        source: async ({ tileIndex }) => {
+          // Insert a new sticky + fixed subtree between tile 1 and tile 2 to verify incremental pass batching too.
+          if (tileIndex === 1) {
+            const late = document.createElement("div");
+            const lateSticky = document.createElement("div");
+            lateSticky.style.position = "sticky";
+            const lateFixed = document.createElement("div");
+            lateFixed.style.position = "fixed";
+            late.append(lateSticky, lateFixed);
+            trackedStyles.add(lateSticky.style);
+            trackedStyles.add(lateFixed.style);
+            document.body.append(late);
+          }
+          phases.push([]);
+          return tile();
+        },
+      });
+
+      // Tile 0 pass: reads must all complete before the first inline write.
+      const tile0 = phases[0] ?? [];
+      expect(tile0.indexOf("write")).toBeGreaterThan(-1);
+      expect(tile0.lastIndexOf("read")).toBeLessThan(tile0.indexOf("write"));
+
+      // Tile 1 pass: deferredFixed unpinned with zero getComputedStyle reads.
+      const tile1 = phases[1] ?? [];
+      expect(tile1).not.toContain("read");
+      expect(tile1).toContain("write");
+
+      // Tile 2 pass (incremental dirty subtree): all reads before any write.
+      const tile2 = phases[2] ?? [];
+      expect(tile2.indexOf("write")).toBeGreaterThan(-1);
+      expect(tile2.lastIndexOf("read")).toBeLessThan(tile2.indexOf("write"));
+    });
+
+    it("scans the full DOM once on tile 0 and memoizes ancestor scroller lookups across sibling sticky elements", async () => {
+      const header = pin("position: fixed;");
+      const sharedWrapper = pin("");
+      const sharedInner = document.createElement("div");
+      sharedWrapper.append(sharedInner);
+      for (let i = 0; i < 12; i++) {
+        const s = document.createElement("div");
+        s.style.position = "sticky";
+        sharedInner.append(s);
+      }
+      const scroller = pin("overflow-y: auto;");
+      const scrollerInner = document.createElement("div");
+      scroller.append(scrollerInner);
+      for (let i = 0; i < 12; i++) {
+        const s = document.createElement("div");
+        s.style.position = "sticky";
+        scrollerInner.append(s);
+      }
+      for (let i = 0; i < 150; i++) pin("");
+
+      const totalBodyElements = document.body.querySelectorAll("*").length;
+      let totalReads = 0;
+      let sharedInnerReads = 0;
+      const origGetComputedStyle = window.getComputedStyle.bind(window);
+      vi.spyOn(window, "getComputedStyle").mockImplementation((el, pseudo) => {
+        totalReads += 1;
+        if (el === sharedInner) sharedInnerReads += 1;
+        return origGetComputedStyle(el, pseudo);
+      });
+
+      await captureFullPage({ source: tile });
+
+      // Single full scan (~totalBodyElements) + a handful of memoized ancestor lookups,
+      // never N * (tiles * 2).
+      expect(totalReads).toBeLessThan(totalBodyElements + 15);
+      // sharedInner is read once during the tree walk and once by inOwnScroller (memoized for the other 11 siblings).
+      expect(sharedInnerReads).toBeLessThanOrEqual(2);
+      expect(header.getAttribute("style")).toBe("position: fixed;");
+    });
+
+    it("unpins elements dynamically pinned via DOM insertion, element attribute change, or body class toggle, then restores them", async () => {
+      const styleTag = document.createElement("style");
+      styleTag.textContent = `
+        .attr-pinned { position: fixed; }
+        body.scrolled .body-pinned { position: fixed; }
+      `;
+      document.head.append(styleTag);
+
+      const attrTarget = pin("");
+      const bodyTarget = pin("");
+      bodyTarget.className = "body-pinned";
+      const inserted: { el: HTMLDivElement | null } = { el: null };
+      const seen: { tileIndex?: number; attr: string; body: string; inserted: string }[] = [];
+
+      scrollTo.mockImplementation((to: unknown) => {
+        const nextY = Math.min((to as ScrollToOptions).top ?? 0, height - VIEW);
+        scrollY = nextY;
+        // Tile 1: incremental mutations only (DOM insertion + element attribute change, no body mutation).
+        if (nextY > 0 && !inserted.el) {
+          const wrap = document.createElement("div");
+          const banner = document.createElement("div");
+          banner.style.position = "fixed";
+          wrap.append(banner);
+          document.body.append(wrap);
+          inserted.el = banner;
+          attrTarget.classList.add("attr-pinned");
+        }
+        // Tile 2: root attribute mutation on document.body triggers full-scan fallback.
+        if (nextY > VIEW) {
+          document.body.classList.add("scrolled");
+        }
+      });
+
+      try {
+        await captureFullPage({
+          source: async ({ tileIndex }) => {
+            seen.push({
+              tileIndex,
+              attr: attrTarget.style.transform,
+              body: bodyTarget.style.transform,
+              inserted: inserted.el?.style.transform ?? "",
+            });
+            return tile();
+          },
+        });
+
+        const away = "translateY(-100000px)";
+        expect(seen[0]).toEqual({ tileIndex: 0, attr: "", body: "", inserted: "" });
+        expect(seen[1]).toEqual({ tileIndex: 1, attr: away, body: "", inserted: away });
+        expect(seen[2]).toEqual({ tileIndex: 2, attr: away, body: away, inserted: away });
+        expect(attrTarget.style.transform).toBe("");
+        expect(bodyTarget.style.transform).toBe("");
+        expect(inserted.el?.style.transform).toBe("");
+      } finally {
+        document.body.classList.remove("scrolled");
+        styleTag.remove();
+      }
+    });
+
+    it("unpins fixed elements in open shadow roots while skipping excluded subtrees", async () => {
+      const pageHost = pin("");
+      const pageShadow = pageHost.attachShadow({ mode: "open" });
+      const shadowFixed = document.createElement("div");
+      shadowFixed.style.position = "fixed";
+      pageShadow.append(shadowFixed);
+
+      const excludedHost = pin("");
+      const excludedShadow = excludedHost.attachShadow({ mode: "open" });
+      const excludedFixed = document.createElement("div");
+      excludedFixed.style.position = "fixed";
+      excludedShadow.append(excludedFixed);
+
+      const lateShadow: { el: HTMLDivElement | null } = { el: null };
+      const seen: [string, string, string][] = [];
+
+      await captureFullPage({
+        exclude: excludedHost,
+        source: async ({ tileIndex }) => {
+          seen.push([shadowFixed.style.transform, lateShadow.el?.style.transform ?? "", excludedFixed.style.transform]);
+          if (tileIndex === 0) {
+            const el = document.createElement("div");
+            el.style.position = "fixed";
+            pageShadow.append(el);
+            lateShadow.el = el;
+          }
+          return tile();
+        },
+      });
+
+      const away = "translateY(-100000px)";
+      expect(seen).toEqual([
+        ["", "", ""],
+        [away, away, ""],
+        [away, away, ""],
+      ]);
+      expect(shadowFixed.style.transform).toBe("");
+      expect(lateShadow.el?.style.transform).toBe("");
+      expect(excludedFixed.style.transform).toBe("");
+    });
+
+    it("disconnects all MutationObservers on normal completion, error, and AbortSignal cancellation", async () => {
+      const activeObservers = new Set<MutationObserver>();
+      const origObserve = MutationObserver.prototype.observe;
+      const origDisconnect = MutationObserver.prototype.disconnect;
+      vi.spyOn(MutationObserver.prototype, "observe").mockImplementation(function (
+        this: MutationObserver,
+        target: Node,
+        options?: MutationObserverInit,
+      ) {
+        activeObservers.add(this);
+        return origObserve.call(this, target, options);
+      });
+      vi.spyOn(MutationObserver.prototype, "disconnect").mockImplementation(function (this: MutationObserver) {
+        activeObservers.delete(this);
+        return origDisconnect.call(this);
+      });
+
+      const host = pin("");
+      const shadow = host.attachShadow({ mode: "open" });
+      shadow.append(document.createElement("div"));
+
+      // 1. Normal completion (observes documentElement + shadowRoot)
+      let peakDuringCapture = 0;
+      await captureFullPage({
+        source: async () => {
+          peakDuringCapture = Math.max(peakDuringCapture, activeObservers.size);
+          return tile();
+        },
+      });
+      expect(peakDuringCapture).toBeGreaterThanOrEqual(2);
+      expect(activeObservers.size).toBe(0);
+
+      // 2. Error during tile capture
+      const failingLoader: CaptureLoader = {
+        recorder: () => Promise.reject(new Error("no recorder")),
+        rasteriser: () => Promise.reject(new Error("boom")),
+      };
+      await expect(captureFullPage({ loader: failingLoader })).rejects.toThrow("boom");
+      expect(activeObservers.size).toBe(0);
+
+      // 3. AbortSignal cancellation
+      const controller = new AbortController();
+      let count = 0;
+      await expect(
+        captureFullPage({
+          signal: controller.signal,
+          source: async () => {
+            if (++count === 1) controller.abort();
+            return tile();
+          },
+        }),
+      ).rejects.toThrow();
+      expect(activeObservers.size).toBe(0);
+    });
   });
 
   it("refuses to bake a crop that is not on the screenshot", async () => {
