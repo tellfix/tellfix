@@ -15,6 +15,7 @@ import type {
   CreatedIssueShare,
   CreatedReviewLink,
   CreatedTeamInviteLink,
+  CreateSavedViewInput,
   Delivery,
   DestinationInputs,
   DeviceGrant,
@@ -58,6 +59,7 @@ import type {
   PublicReplyAudience,
   ReviewLink,
   ReviewLinks,
+  SavedView,
   SharedComment,
   SharedIssue,
   ProjectDestination,
@@ -91,6 +93,7 @@ import type {
   TeamInviteLink,
   TeamMember,
   TeamRole,
+  UpdateSavedViewInput,
   WebhookEndpoint,
 } from "@tellfix/shared";
 
@@ -462,6 +465,13 @@ export const api = {
     req<ProjectTag>(`/api/projects/${projectId}/tags/${tagId}`, { method: "PATCH", body: JSON.stringify(body) }),
   deleteProjectTag: (projectId: string, tagId: string) =>
     req<{ ok: boolean }>(`/api/projects/${projectId}/tags/${tagId}`, { method: "DELETE" }),
+  listSavedViews: (scopeId: string) => req<SavedView[]>(`/api/projects/${scopeId}/views`),
+  createSavedView: (scopeId: string, body: CreateSavedViewInput) =>
+    req<SavedView>(`/api/projects/${scopeId}/views`, { method: "POST", body: JSON.stringify(body) }),
+  updateSavedView: (scopeId: string, viewId: string, body: UpdateSavedViewInput) =>
+    req<SavedView>(`/api/projects/${scopeId}/views/${viewId}`, { method: "PATCH", body: JSON.stringify(body) }),
+  deleteSavedView: (scopeId: string, viewId: string) =>
+    req<{ ok: boolean }>(`/api/projects/${scopeId}/views/${viewId}`, { method: "DELETE" }),
   listIssueComments: (issueId: string) => req<IssueComment[]>(`/api/issues/${issueId}/comments`),
   /** Who a public comment on this report would reach if it were sent now. */
   getPublicReplyAudience: (issueId: string) => req<PublicReplyAudience>(`/api/issues/${issueId}/comments/audience`),

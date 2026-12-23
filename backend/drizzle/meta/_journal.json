@@ -316,6 +316,13 @@
       "when": 1797964075826,
       "tag": "0044_issues_project_priority_created",
       "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1798026871008,
+      "tag": "0045_saved_views",
+      "breakpoints": true
     }
   ]
 }

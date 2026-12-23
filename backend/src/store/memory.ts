@@ -15,6 +15,7 @@ import type {
   IssueSummaryRecord,
   ProjectRecord,
   ProjectTagRecord,
+  SavedViewRecord,
   SimilarityCandidate,
   Store,
 } from "./types.ts";
@@ -33,6 +34,7 @@ export function createMemoryStore(): Store {
   const projectTags: ProjectTagRecord[] = [];
   const issueTagLinks: Array<{ issueId: string; tagId: string; createdAt: Date }> = [];
   const issueComments: IssueCommentRecord[] = [];
+  const savedViews: SavedViewRecord[] = [];
   const features: FeatureRecord[] = [];
   const featureVotes: FeatureVoteRecord[] = [];
   // Idempotency keys: "<projectId> <key>" to the issue and when it was used.
@@ -193,6 +195,7 @@ export function createMemoryStore(): Store {
         remove(projectTags, (t) => t.projectId === id);
         remove(issueTagLinks, (l) => deletedIssueIds.has(l.issueId) || deletedTagIds.has(l.tagId));
         remove(issueComments, (c) => deletedIssueIds.has(c.issueId));
+        remove(savedViews, (v) => v.projectId === id);
         remove(shares, (s) => deletedIssueIds.has(s.issueId));
         remove(featureVotes, (v) => v.projectId === id);
         remove(features, (f) => f.projectId === id);
@@ -633,6 +636,69 @@ export function createMemoryStore(): Store {
         }
         return map;
       },
+      async listSavedViews({ projectId, userId, teamIds }) {
+        const allowedTeams = new Set(teamIds ?? []);
+        return savedViews
+          .filter((v) => {
+            if (v.projectId !== projectId) return false;
+            if (projectId !== null) {
+              return v.visibility === "team" || (v.visibility === "personal" && v.createdBy === userId);
+            }
+            if (v.visibility === "personal") return v.createdBy === userId;
+            return v.teamId !== null && allowedTeams.has(v.teamId);
+          })
+          .sort(
+            (a, b) =>
+              Number(b.pinned) - Number(a.pinned) ||
+              a.name.localeCompare(b.name) ||
+              a.createdAt.getTime() - b.createdAt.getTime() ||
+              a.id.localeCompare(b.id),
+          )
+          .map(copySavedView);
+      },
+      async getSavedView(id) {
+        const row = savedViews.find((v) => v.id === id);
+        return row ? copySavedView(row) : null;
+      },
+      async countSavedViews({ projectId, userId, teamId }) {
+        return savedViews.filter((v) => {
+          if (v.projectId !== projectId) return false;
+          if (projectId !== null) {
+            return v.visibility === "team" || (v.visibility === "personal" && v.createdBy === userId);
+          }
+          if (v.visibility === "personal") return v.createdBy === userId;
+          return teamId !== null && v.teamId === teamId;
+        }).length;
+      },
+      async createSavedView(input) {
+        const now = new Date();
+        const row: SavedViewRecord = {
+          ...input,
+          filters: structuredClone(input.filters),
+          id: crypto.randomUUID(),
+          createdAt: now,
+          updatedAt: now,
+        };
+        savedViews.push(row);
+        return copySavedView(row);
+      },
+      async updateSavedView(id, patch) {
+        const row = savedViews.find((v) => v.id === id);
+        if (!row) return null;
+        if (patch.name !== undefined) row.name = patch.name;
+        if (patch.visibility !== undefined) row.visibility = patch.visibility;
+        if (patch.teamId !== undefined) row.teamId = patch.teamId;
+        if (patch.pinned !== undefined) row.pinned = patch.pinned;
+        if (patch.filters !== undefined) row.filters = structuredClone(patch.filters);
+        row.updatedAt = new Date();
+        return copySavedView(row);
+      },
+      async deleteSavedView(id) {
+        const idx = savedViews.findIndex((v) => v.id === id);
+        if (idx === -1) return false;
+        savedViews.splice(idx, 1);
+        return true;
+      },
     },
 
     features: {
@@ -829,6 +895,15 @@ function copyComment(row: IssueCommentRecord): IssueCommentRecord {
     ...row,
     mentionedUserIds: [...row.mentionedUserIds],
     resolvedAt: row.resolvedAt ? new Date(row.resolvedAt) : null,
+    createdAt: new Date(row.createdAt),
+    updatedAt: new Date(row.updatedAt),
+  };
+}
+
+function copySavedView(row: SavedViewRecord): SavedViewRecord {
+  return {
+    ...row,
+    filters: structuredClone(row.filters),
     createdAt: new Date(row.createdAt),
     updatedAt: new Date(row.updatedAt),
   };

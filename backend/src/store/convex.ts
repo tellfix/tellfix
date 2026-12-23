@@ -28,6 +28,7 @@ import type {
   ProjectRecord,
   ProjectTagRecord,
   ReviewLinkRecord,
+  SavedViewRecord,
   FullStore,
   ShopifyShopRecord,
   SimilarityCandidate,
@@ -528,6 +529,29 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       async unresolvedThreadCounts(issueIds) {
         const rows = await convex.query(api.collaboration.unresolvedThreadCounts, { issueIds: [...issueIds] });
         return new Map(rows.map((r) => [r.issueId, r.count]));
+      },
+      async listSavedViews({ projectId, userId, teamIds }) {
+        const rows = await convex.query(api.collaboration.listSavedViews, {
+          projectId,
+          userId,
+          ...(teamIds && { teamIds: [...teamIds] }),
+        });
+        return rows.map(toSavedView);
+      },
+      async getSavedView(id) {
+        return maybe(await convex.query(api.collaboration.getSavedView, { id }), toSavedView);
+      },
+      async countSavedViews(scope) {
+        return convex.query(api.collaboration.countSavedViews, scope);
+      },
+      async createSavedView(input) {
+        return toSavedView(await convex.mutation(api.collaboration.createSavedView, input));
+      },
+      async updateSavedView(id, patch) {
+        return maybe(await convex.mutation(api.collaboration.updateSavedView, { id, ...patch }), toSavedView);
+      },
+      async deleteSavedView(id) {
+        return convex.mutation(api.collaboration.deleteSavedView, { id });
       },
     },
 
@@ -1380,6 +1404,17 @@ function toIssueShare(
     createdAt: new Date(row.createdAt),
     expiresAt: date(row.expiresAt),
     revokedAt: date(row.revokedAt),
+  };
+}
+
+function toSavedView(
+  row: Stamped<Omit<SavedViewRecord, "filters">, "createdAt" | "updatedAt"> & { filters: unknown },
+): SavedViewRecord {
+  return {
+    ...row,
+    filters: (row.filters ?? {}) as SavedViewRecord["filters"],
+    createdAt: new Date(row.createdAt),
+    updatedAt: new Date(row.updatedAt),
   };
 }
 

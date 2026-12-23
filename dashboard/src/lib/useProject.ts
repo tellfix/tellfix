@@ -1,5 +1,5 @@
 import { useOutletContext } from "react-router";
-import type { Project, Team } from "@tellfix/shared";
+import type { Project, SavedView, Team } from "@tellfix/shared";
 
 /** localStorage key remembering the project `/` forwards to. */
 export const LAST_PROJECT_KEY = "tellfix:lastProject";
@@ -25,6 +25,16 @@ export interface ProjectOutletContext {
   removeProject: (id: string) => void;
   /** Rename a Team on every project of it in the layout's cache. */
   setTeamName: (teamId: string, name: string) => void;
+  /** Saved views for the current project or All-projects scope. */
+  savedViews?: SavedView[];
+  /** Add a newly created saved view to the layout's sidebar list. */
+  addSavedView?: (next: SavedView) => void;
+  /** Update an existing saved view in the layout's sidebar list. */
+  updateSavedView?: (next: SavedView) => void;
+  /** Remove a deleted saved view from the layout's sidebar list. */
+  removeSavedView?: (id: string) => void;
+  /** Incrementing signal triggered when the user clicks "+" in the sidebar Views header. */
+  saveViewRequestId?: number;
 }
 
 /** Some of a project's fields, and whose they are. */

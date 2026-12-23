@@ -42,6 +42,7 @@ import {
   projects,
   projectTags,
   reviewLinks,
+  savedViews,
   sessions,
   shopifyShops,
   signInAttempts,
@@ -1499,6 +1500,85 @@ export function createPostgresStore(db: DB): FullStore {
           if (r.n > 0) map.set(r.issueId, r.n);
         }
         return map;
+      },
+      async listSavedViews({ projectId, userId, teamIds }) {
+        if (projectId !== null) {
+          return db
+            .select()
+            .from(savedViews)
+            .where(
+              and(
+                eq(savedViews.projectId, projectId),
+                or(
+                  eq(savedViews.visibility, "team"),
+                  and(eq(savedViews.visibility, "personal"), eq(savedViews.createdBy, userId)),
+                ),
+              ),
+            )
+            .orderBy(desc(savedViews.pinned), asc(savedViews.name), asc(savedViews.createdAt), asc(savedViews.id));
+        }
+        const allowedTeams = teamIds ? [...new Set(teamIds)] : [];
+        const visibilityClause =
+          allowedTeams.length > 0
+            ? or(
+                and(eq(savedViews.visibility, "personal"), eq(savedViews.createdBy, userId)),
+                and(eq(savedViews.visibility, "team"), inArray(savedViews.teamId, allowedTeams)),
+              )
+            : and(eq(savedViews.visibility, "personal"), eq(savedViews.createdBy, userId));
+        return db
+          .select()
+          .from(savedViews)
+          .where(and(isNull(savedViews.projectId), visibilityClause))
+          .orderBy(desc(savedViews.pinned), asc(savedViews.name), asc(savedViews.createdAt), asc(savedViews.id));
+      },
+      async getSavedView(id) {
+        const [row] = await db.select().from(savedViews).where(eq(savedViews.id, id)).limit(1);
+        return row ?? null;
+      },
+      async countSavedViews({ projectId, userId, teamId }) {
+        if (projectId !== null) {
+          const [row] = await db
+            .select({ n: count(savedViews.id) })
+            .from(savedViews)
+            .where(
+              and(
+                eq(savedViews.projectId, projectId),
+                or(
+                  eq(savedViews.visibility, "team"),
+                  and(eq(savedViews.visibility, "personal"), eq(savedViews.createdBy, userId)),
+                ),
+              ),
+            );
+          return row?.n ?? 0;
+        }
+        const visibilityClause = teamId
+          ? or(
+              and(eq(savedViews.visibility, "personal"), eq(savedViews.createdBy, userId)),
+              and(eq(savedViews.visibility, "team"), eq(savedViews.teamId, teamId)),
+            )
+          : and(eq(savedViews.visibility, "personal"), eq(savedViews.createdBy, userId));
+        const [row] = await db
+          .select({ n: count(savedViews.id) })
+          .from(savedViews)
+          .where(and(isNull(savedViews.projectId), visibilityClause));
+        return row?.n ?? 0;
+      },
+      async createSavedView(input) {
+        const [row] = await db.insert(savedViews).values(input).returning();
+        if (!row) throw new Error("saved view insert returned no row");
+        return row;
+      },
+      async updateSavedView(id, patch) {
+        const [row] = await db
+          .update(savedViews)
+          .set({ ...patch, updatedAt: new Date() })
+          .where(eq(savedViews.id, id))
+          .returning();
+        return row ?? null;
+      },
+      async deleteSavedView(id) {
+        const deleted = await db.delete(savedViews).where(eq(savedViews.id, id)).returning({ id: savedViews.id });
+        return deleted.length > 0;
       },
     },
 
