@@ -148,6 +148,20 @@
   outline-style: none;
 }
 
+/* ---- type ----
+   For a label that turns bold when it is selected: a hidden bold copy of
+   data-label holds the width, so its neighbours do not move. */
+@utility bold-width {
+  &::after {
+    content: attr(data-label);
+    display: block;
+    height: 0;
+    overflow: hidden;
+    visibility: hidden;
+    font-weight: 700;
+  }
+}
+
 /* ---- brand ---- */
 @utility bg-brand {
   background-color: var(--bg-brand);

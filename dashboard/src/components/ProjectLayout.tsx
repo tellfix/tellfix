@@ -209,7 +209,7 @@ export function ProjectLayout() {
     projects,
     teams,
     addProject: onCreated,
-    setProject: (next) => syncProjects((prev) => prev?.map((p) => (p.id === next.id ? next : p)) ?? prev),
+    setProject: (next) => syncProjects((prev) => prev?.map((p) => (p.id === next.id ? { ...p, ...next } : p)) ?? prev),
     removeProject: (id) => syncProjects((prev) => prev?.filter((p) => p.id !== id) ?? prev),
     setTeamName: (teamId, name) => {
       syncProjects(
