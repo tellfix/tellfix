@@ -93,6 +93,16 @@ export function formMounted(flow: Flow): boolean {
   return step.name === form(flow).name;
 }
 
+/** Whether closing the widget here loses something a form can't hold on to: a
+ *  recording, a send, or marks not finished yet. A comment only once something
+ *  on the page is picked, which the flow doesn't know. */
+export const losesOnClose = ({ step }: Flow): boolean =>
+  step.name === "marking" ||
+  step.name === "recording" ||
+  step.name === "stopping" ||
+  step.name === "attaching" ||
+  step.name === "submitting";
+
 /** The form this report is written in. */
 const form = ({ kind, comment }: Flow): Step =>
   comment ? { name: "commenting" } : kind === "feature" ? { name: "requesting" } : { name: "composing" };

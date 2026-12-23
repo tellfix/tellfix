@@ -12,6 +12,9 @@ export interface ReportsQueryState {
   sort: ReportSortKey;
   q: string;
   hide: ReadonlySet<string>;
+  assignee: string;
+  tag: string;
+  unresolved: boolean;
 }
 
 const VALID_TABS = new Set<string>(TRIAGE_TABS.map((t) => t.key));
@@ -34,7 +37,16 @@ export function parseReportsParams(params: URLSearchParams): ReportsQueryState {
 
   const hide = parseHide(params.get("hide"));
 
-  return { tab, filter, priorities, sort, q, hide };
+  const rawAssignee = params.get("assignee")?.trim();
+  const assignee = rawAssignee && rawAssignee !== "all" ? rawAssignee : "all";
+
+  const rawTag = params.get("tag")?.trim();
+  const tag = rawTag && rawTag !== "all" ? rawTag : "all";
+
+  const rawUnresolved = params.get("unresolved");
+  const unresolved = rawUnresolved === "1" || rawUnresolved === "true";
+
+  return { tab, filter, priorities, sort, q, hide, assignee, tag, unresolved };
 }
 
 /** `?priority=urgent,high` as a set; unknown values are dropped. */
@@ -70,6 +82,9 @@ export function updateReportsParams(
     sort: ReportSortKey;
     q: string;
     hide: ReadonlySet<string>;
+    assignee: string;
+    tag: string;
+    unresolved: boolean;
   }>,
 ): URLSearchParams {
   const next = new URLSearchParams(prev);
@@ -99,6 +114,20 @@ export function updateReportsParams(
     const ids = [...(patch.hide ?? [])].filter(Boolean);
     if (ids.length > 0) next.set("hide", ids.join(","));
     else next.delete("hide");
+  }
+  if ("assignee" in patch) {
+    const value = patch.assignee?.trim();
+    if (value && value !== "all") next.set("assignee", value);
+    else next.delete("assignee");
+  }
+  if ("tag" in patch) {
+    const value = patch.tag?.trim();
+    if (value && value !== "all") next.set("tag", value);
+    else next.delete("tag");
+  }
+  if ("unresolved" in patch) {
+    if (patch.unresolved) next.set("unresolved", "1");
+    else next.delete("unresolved");
   }
 
   return next;

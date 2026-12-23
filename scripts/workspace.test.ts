@@ -530,6 +530,12 @@ describe("steps that can't be taken back", () => {
         ...(/^ {2}pull_request:\n {4}types: \[opened, synchronize, reopened, labeled\]$/m.test(source)
           ? []
           : [`${file}: pull_request types`]),
+        // Pushing and labelling at once starts two runs. In one group, the
+        // push's could cancel the label's and skip everything itself.
+        ...(/^concurrency:/m.test(source) &&
+        !source.split("\n").some((line) => line.startsWith("  group: ") && line.includes(labelled))
+          ? [`${file}: concurrency group`]
+          : []),
         ...jobs.filter((job) => !waits(job)).map((job) => `${file}: jobs.${job.id}`),
       ];
     });

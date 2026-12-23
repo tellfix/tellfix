@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Composer } from "./Composer.tsx";
 import { FeatureComposer } from "./FeatureComposer.tsx";
+import { LiveAnnouncerProvider } from "./LiveAnnouncer.tsx";
 import { VoiceNote } from "./VoiceNote.tsx";
 import { FormHiddenContext } from "../lib/use-dismiss-layer.ts";
 
@@ -374,11 +375,18 @@ describe("Send while a voice note records", () => {
     act(() => button("Record a voice note")?.click());
     mic.grant();
     await settle();
-    expect(button("Send")?.disabled).toBe(true);
+    const sendBtn = button("Send")!;
+    expect(sendBtn.disabled).toBe(false);
+    act(() => sendBtn.click());
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(container.textContent).toContain("Stop recording before sending.");
+    expect(sendBtn.getAttribute("aria-describedby")).toBeTruthy();
+    expect(button("Stop recording")).toBeDefined();
 
     await act(async () => button("Stop recording")?.click());
     await settle();
-    expect(button("Send")?.disabled).toBe(false);
+    expect(container.textContent).not.toContain("Stop recording before sending.");
+    expect(sendBtn.getAttribute("aria-describedby")).toBeNull();
     act(() => button("Send")?.click());
     expect(onSubmit).toHaveBeenCalledWith("", expect.any(Blob));
   });
@@ -397,14 +405,20 @@ describe("Send while a voice note records", () => {
       ),
     );
     act(() => typeInto(container.querySelector("textarea")!, "Dark mode"));
-    expect(button("Send idea")?.disabled).toBe(false);
+    const sendBtn = button("Send idea")!;
+    expect(sendBtn.disabled).toBe(false);
     act(() => button("Record a voice note")?.click());
     mic.grant();
     await settle();
-    expect(button("Send idea")?.disabled).toBe(true);
+    expect(sendBtn.disabled).toBe(false);
+    act(() => sendBtn.click());
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(container.textContent).toContain("Stop recording before sending.");
+    expect(sendBtn.getAttribute("aria-describedby")).toBeTruthy();
 
     await act(async () => button("Stop recording")?.click());
     await settle();
+    expect(container.textContent).not.toContain("Stop recording before sending.");
     act(() => button("Send idea")?.click());
     expect(onSubmit).toHaveBeenCalledWith("Dark mode", expect.any(Blob), undefined);
   });
@@ -584,5 +598,161 @@ describe("Composer with the recording's voice", () => {
     );
     expect(button("Play voice note")).toBeUndefined();
     expect(button("Record a voice note")).toBeUndefined();
+  });
+});
+
+describe("VoiceNote live announcements", () => {
+  it("announces requesting, recording started, and manual stop via LiveAnnouncerProvider without moving focus", async () => {
+    act(() =>
+      root.render(
+        <LiveAnnouncerProvider>
+          <VoiceNote onChange={() => {}} />
+        </LiveAnnouncerProvider>,
+      ),
+    );
+
+    const polite = () => container.querySelector('[data-tellfix-live="polite"]')?.textContent?.trim() ?? "";
+    expect(polite()).toBe("");
+
+    const recordBtn = button("Record a voice note")!;
+    act(() => {
+      recordBtn.focus();
+      recordBtn.click();
+    });
+    expect(polite()).toBe("Waiting for the microphone...");
+    expect(document.activeElement).toBe(recordBtn);
+
+    mic.grant();
+    await settle();
+    expect(polite()).toBe("Recording started");
+
+    const stopBtn = button("Stop recording")!;
+    await act(async () => {
+      stopBtn.focus();
+      stopBtn.click();
+    });
+    await settle();
+    expect(polite()).toBe("Recording stopped");
+    expect(document.activeElement).toBe(stopBtn);
+  });
+
+  it("announces max-duration auto-stop when recording reaches MAX_SECS", async () => {
+    vi.useFakeTimers();
+    try {
+      act(() =>
+        root.render(
+          <LiveAnnouncerProvider>
+            <VoiceNote onChange={() => {}} />
+          </LiveAnnouncerProvider>,
+        ),
+      );
+
+      act(() => button("Record a voice note")?.click());
+      mic.grant();
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      const polite = () => container.querySelector('[data-tellfix-live="polite"]')?.textContent?.trim() ?? "";
+      expect(polite()).toBe("Recording started");
+
+      await act(async () => {
+        vi.advanceTimersByTime(120_000);
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(mic.stop).toHaveBeenCalledOnce();
+      expect(polite()).toBe("Recording stopped: maximum duration reached");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stays silent on initial mount when handed a pre-recorded clip", () => {
+    act(() =>
+      root.render(
+        <LiveAnnouncerProvider>
+          <VoiceNote clip={new Blob(["voice"])} onChange={() => {}} />
+        </LiveAnnouncerProvider>,
+      ),
+    );
+
+    const polite = container.querySelector('[data-tellfix-live="polite"]');
+    expect(polite?.textContent).toBe("");
+    expect(button("Play voice note")).toBeDefined();
+  });
+});
+
+describe("Send, refused", () => {
+  const box = () => container.querySelector("textarea")!;
+  const alerts = () => [...container.querySelectorAll('[role="alert"]')].map((a) => a.textContent?.trim());
+  const idea = (
+    <FeatureComposer
+      position="bottom-right"
+      emailMode="optional"
+      onScreenshot={() => {}}
+      onRemoveScreenshot={() => {}}
+      onCancel={() => {}}
+      onSubmit={() => {}}
+    />
+  );
+  const bug = (over: { capturePending?: boolean; captureFailed?: boolean }) => (
+    <Composer position="bottom-right" emailMode="optional" onCancel={() => {}} onSubmit={() => {}} {...over} />
+  );
+  const record = async () => {
+    act(() => button("Record a voice note")?.click());
+    mic.grant();
+    await settle();
+  };
+
+  it("says what is missing under the text box, and ties it to it", () => {
+    act(() => root.render(idea));
+    act(() => button("Send idea")?.click());
+    const message = container.querySelector('[role="alert"]')!;
+    expect(message.textContent).toBe("Describe your idea or record a voice note.");
+    expect(box().getAttribute("aria-invalid")).toBe("true");
+    expect(box().getAttribute("aria-describedby")).toBe(message.id);
+    const email = container.querySelector('input[type="email"]')!;
+    expect(message.compareDocumentPosition(email) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    act(() => typeInto(box(), "Dark mode"));
+    expect(box().hasAttribute("aria-invalid")).toBe(false);
+    act(() => typeInto(box(), ""));
+    expect(alerts()).toEqual([]);
+  });
+
+  it("drops each message once it is dealt with", async () => {
+    act(() => root.render(idea));
+    act(() => button("Send idea")?.click());
+    await record();
+    expect(alerts()).toEqual([]);
+
+    act(() => button("Send idea")?.click());
+    expect(alerts()).toEqual(["Stop recording before sending."]);
+    act(() => button("Stop recording")?.click());
+    await settle();
+    act(() => button("Delete voice note")?.click());
+    await record();
+    expect(alerts()).toEqual([]);
+  });
+
+  it("opens the box for a capture that fails late without taking the focus", () => {
+    act(() => root.render(bug({ capturePending: true })));
+    const email = container.querySelector<HTMLInputElement>('input[type="email"]')!;
+    act(() => email.focus());
+    act(() => root.render(bug({ captureFailed: true })));
+    expect(box()).not.toBeNull();
+    expect(document.activeElement).toBe(email);
+  });
+
+  it("moves on to typing when the mic is refused and there is no screenshot", async () => {
+    act(() => root.render(bug({ captureFailed: true })));
+    act(() => button("Record a voice note")?.focus());
+    act(() => button("Record a voice note")?.click());
+    mic.deny();
+    await settle();
+    expect(document.activeElement).toBe(box());
   });
 });

@@ -1,6 +1,8 @@
 import { randomInt } from "node:crypto";
 import Google from "@auth/core/providers/google";
 import type { EmailConfig } from "@auth/core/providers/email";
+import type { JWT } from "@auth/core/jwt";
+import type { Session } from "@auth/core/types";
 import type { Context, MiddlewareHandler } from "hono";
 import { env as runtimeEnv } from "hono/adapter";
 
@@ -212,6 +214,14 @@ function authConfig(
           // Not a parseable URL - fall through to the safe default.
         }
         return dashboardOrigin;
+      },
+
+      // With JWT sessions Auth.js answers /api/auth/session with only the name,
+      // email and picture. The dashboard needs the id to tell whose comment is
+      // whose, and so who may edit it.
+      session({ session, token }: { session: Session; token: JWT }) {
+        if (session.user && token.sub) session.user.id = token.sub;
+        return session;
       },
     },
 

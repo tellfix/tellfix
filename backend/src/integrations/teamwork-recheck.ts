@@ -5,8 +5,9 @@ import { sendResolutionEmailsForMoves } from "../lib/lifecycle-emails.ts";
 import type { DestinationRecord } from "../store/types.ts";
 import { pullStatus } from "./status-sync.ts";
 import { pushStatusEverywhere } from "./syncs.ts";
-import { markRejected, teamworkCatalogFor, teamworkGrant } from "./teamwork.ts";
+import { teamworkCatalogFor, teamworkGrant } from "./teamwork.ts";
 import { teamworkSync } from "./teamwork-sync.ts";
+import { markConnectionRejected } from "./tokens.ts";
 import { sendIssueStatusEvents } from "./webhook-events.ts";
 
 // Overlap daily runs so a transient failure has another chance. The project
@@ -38,7 +39,7 @@ export async function recheckTeamworkTasks(deps: Deps): Promise<void> {
       } catch (err) {
         console.error(`[jobs] could not check Teamwork destination ${dest.id}:`, err);
         if (err instanceof TeamworkApiError && err.status === 401) {
-          await markRejected(store, conn);
+          await markConnectionRejected(store, conn);
           break;
         }
       }

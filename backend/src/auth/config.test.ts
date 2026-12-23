@@ -359,7 +359,9 @@ describe("Google OAuth callback end-to-end verification", () => {
       headers: { cookie: cookieHeader(jar) },
     });
 
-    return { callbackRes, callbackSetCookies, accounts, meRes };
+    const sessionRes = await app.request(`${PUBLIC_URL}/api/auth/session`, { headers: { cookie: cookieHeader(jar) } });
+
+    return { callbackRes, callbackSetCookies, accounts, meRes, session: await sessionRes.json() };
   }
 
   it("rejects an unverified Google OIDC id_token with AccessDenied and does not link or sign in", async () => {
@@ -374,7 +376,7 @@ describe("Google OAuth callback end-to-end verification", () => {
   });
 
   it("links and signs in an existing user when Google OIDC id_token has email_verified: true", async () => {
-    const { callbackRes, callbackSetCookies, accounts, meRes } = await runGoogleCallbackFlow(true);
+    const { callbackRes, callbackSetCookies, accounts, meRes, session } = await runGoogleCallbackFlow(true);
 
     expect(callbackRes.status).toBe(302);
     const location = callbackRes.headers.get("location") ?? "";
@@ -384,5 +386,7 @@ describe("Google OAuth callback end-to-end verification", () => {
     expect(accounts[0]?.userId).toBe("user_existing");
     expect(accounts[0]?.provider).toBe("google");
     expect(meRes.status).toBe(200);
+    // the id too: the dashboard shows Edit on your own comments by it
+    expect(session).toMatchObject({ user: { id: "user_existing", email: "existing.user@example.com" } });
   });
 });
