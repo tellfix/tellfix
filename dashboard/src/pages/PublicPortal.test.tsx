@@ -15,6 +15,8 @@ const SAMPLE_PORTAL: PublicPortalData = {
   projectName: "Acme Web",
   slug: "acme-web",
   showDeclined: false,
+  allowSubmissions: false,
+  allowComments: false,
   notifies: true,
   whiteLabel: false,
   features: [
@@ -27,6 +29,7 @@ const SAMPLE_PORTAL: PublicPortalData = {
       voteCount: 5,
       demandCount: 8,
       voted: false,
+      commentCount: 0,
       createdAt: "2026-06-01T00:00:00.000Z",
       updatedAt: "2026-07-02T00:00:00.000Z",
     },
@@ -39,6 +42,7 @@ const SAMPLE_PORTAL: PublicPortalData = {
       voteCount: 1,
       demandCount: 2,
       voted: true,
+      commentCount: 0,
       createdAt: "2026-06-05T00:00:00.000Z",
       updatedAt: "2026-07-10T00:00:00.000Z",
     },
@@ -51,6 +55,7 @@ const SAMPLE_PORTAL: PublicPortalData = {
       voteCount: 6,
       demandCount: 10,
       voted: false,
+      commentCount: 0,
       createdAt: "2026-05-01T00:00:00.000Z",
       updatedAt: "2026-07-05T00:00:00.000Z",
     },
@@ -235,5 +240,134 @@ describe("PublicPortal", () => {
     await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Upvote Dark mode"]')?.click());
     await flush();
     expect(host.querySelector('[role="alert"]')?.textContent).toContain("Try again tomorrow.");
+  });
+
+  it("keeps the default portal upvote-only when submissions and comments are disabled", async () => {
+    vi.spyOn(api, "getPublicPortal").mockResolvedValue(SAMPLE_PORTAL);
+    const host = mountPortal();
+    await flush();
+    expect(host.textContent).not.toContain("Suggest an idea");
+    expect(host.textContent).not.toContain("0 comments");
+  });
+
+  it("opens the Suggest an idea modal, pre-fills email, submits, and shows review confirmation", async () => {
+    vi.spyOn(api, "getPublicPortal").mockResolvedValue({ ...SAMPLE_PORTAL, allowSubmissions: true });
+    const submitSpy = vi.spyOn(api, "submitPortalIdea").mockResolvedValue({ submitted: true });
+
+    const host = mountPortal();
+    await flush();
+
+    // Fill notification email first
+    const notifyInput = host.querySelector<HTMLInputElement>("#portal-voter-email");
+    const inputSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    act(() => {
+      inputSetter?.call(notifyInput, "maya@example.com");
+      notifyInput?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    const openBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Suggest an idea");
+    expect(openBtn).toBeTruthy();
+    act(() => openBtn?.click());
+
+    const dialog = host.querySelector('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog?.getAttribute("aria-modal")).toBe("true");
+    expect(host.querySelector<HTMLInputElement>("#portal-idea-email")?.value).toBe("maya@example.com");
+
+    const titleInput = host.querySelector<HTMLInputElement>("#portal-idea-title");
+    const descInput = host.querySelector<HTMLTextAreaElement>("#portal-idea-description");
+    const textareaSetter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+    act(() => {
+      inputSetter?.call(titleInput, "Linear status sync");
+      titleInput?.dispatchEvent(new Event("input", { bubbles: true }));
+      textareaSetter?.call(descInput, "Keep portal statuses synced automatically.");
+      descInput?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    const submitBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Submit idea");
+    await act(async () => submitBtn?.click());
+    await flush();
+
+    expect(submitSpy).toHaveBeenCalledWith("acme-web", {
+      title: "Linear status sync",
+      description: "Keep portal statuses synced automatically.",
+      guestName: null,
+      guestEmail: "maya@example.com",
+    });
+    expect(dialog?.textContent).toContain("review it before publishing");
+  });
+
+  it("opens the Feature Detail Drawer with threaded comments and posts a new guest comment", async () => {
+    const portalWithComments: PublicPortalData = {
+      ...SAMPLE_PORTAL,
+      allowComments: true,
+      features: SAMPLE_PORTAL.features.map((f, idx) => ({ ...f, commentCount: idx === 0 ? 2 : 0 })),
+    };
+    vi.spyOn(api, "getPublicPortal").mockResolvedValue(portalWithComments);
+    const listSpy = vi.spyOn(api, "listPublicFeatureComments").mockResolvedValue([
+      {
+        id: "c1",
+        body: "Would save us hours every week.",
+        authorName: "Maya K.",
+        authorKind: "guest",
+        createdAt: "2026-07-02T00:00:00.000Z",
+        updatedAt: "2026-07-02T00:00:00.000Z",
+      },
+      {
+        id: "c2",
+        parentCommentId: "c1",
+        body: "Aiming to roll this out in Q2.",
+        authorName: "Alex",
+        authorKind: "team",
+        createdAt: "2026-07-03T00:00:00.000Z",
+        updatedAt: "2026-07-03T00:00:00.000Z",
+      },
+    ]);
+    const createSpy = vi.spyOn(api, "createPublicFeatureComment").mockResolvedValue({
+      id: "c3",
+      body: "Count me in!",
+      authorName: "Sam R.",
+      authorKind: "guest",
+      createdAt: "2026-07-04T00:00:00.000Z",
+      updatedAt: "2026-07-04T00:00:00.000Z",
+    });
+
+    const host = mountPortal();
+    await flush();
+
+    expect(host.textContent).toContain("2 comments");
+    const commentTrigger = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("2 comments"));
+    act(() => commentTrigger?.click());
+    await flush();
+
+    expect(listSpy).toHaveBeenCalledWith("acme-web", "f1");
+    expect(host.textContent).toContain("Maya K.");
+    expect(host.textContent).toContain("Would save us hours every week.");
+    expect(host.textContent).toContain("Alex");
+    expect(host.textContent).toContain("Team");
+    expect(host.textContent).toContain("Aiming to roll this out in Q2.");
+
+    const nameInput = host.querySelector<HTMLInputElement>('input[aria-label="Your name"]');
+    const bodyInput = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Comment"]');
+    const inputSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    const textareaSetter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+    act(() => {
+      inputSetter?.call(nameInput, "Sam R.");
+      nameInput?.dispatchEvent(new Event("input", { bubbles: true }));
+      textareaSetter?.call(bodyInput, "Count me in!");
+      bodyInput?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    const postBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Post comment");
+    await act(async () => postBtn?.click());
+    await flush();
+
+    expect(createSpy).toHaveBeenCalledWith("acme-web", "f1", {
+      guestName: "Sam R.",
+      body: "Count me in!",
+      parentCommentId: null,
+    });
+    expect(host.textContent).toContain("Count me in!");
+    expect(host.textContent).toContain("3 comments");
   });
 });

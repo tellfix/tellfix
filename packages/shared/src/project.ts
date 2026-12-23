@@ -62,6 +62,10 @@ export interface Project {
   portalSlug: string | null;
   /** Whether declined features appear on the public roadmap. Default `false`. */
   portalShowDeclined: boolean;
+  /** Whether visitors can submit new feature ideas from the public portal. Default `false`. */
+  portalAllowSubmissions: boolean;
+  /** Whether visitors can read and post public comments on portal features. Default `false`. */
+  portalAllowComments: boolean;
   /** The Team that owns it, and what the caller may do there. */
   team: ProjectTeam;
   createdAt: string; // ISO 8601

@@ -51,6 +51,8 @@ export const projects = pgTable(
     portalEnabled: boolean("portal_enabled").notNull().default(false),
     portalSlug: text("portal_slug").unique(),
     portalShowDeclined: boolean("portal_show_declined").notNull().default(false),
+    portalAllowSubmissions: boolean("portal_allow_submissions").notNull().default(false),
+    portalAllowComments: boolean("portal_allow_comments").notNull().default(false),
     // The latest widget access pings (POST /ingest/access) let in and turned
     // away by allowedOrigins, at most one write a minute each
     // (lib/install-status.ts). Overwritten in place: never more than one each.

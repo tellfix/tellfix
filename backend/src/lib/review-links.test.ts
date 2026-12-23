@@ -51,6 +51,8 @@ describe("checkReview", () => {
     portalEnabled: false,
     portalSlug: null,
     portalShowDeclined: false,
+    portalAllowSubmissions: false,
+    portalAllowComments: false,
     createdAt: new Date(),
   };
 

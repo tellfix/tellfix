@@ -153,6 +153,8 @@ export default defineSchema({
     portalEnabled: v.optional(v.boolean()),
     portalSlug: v.optional(nullable(v.string())),
     portalShowDeclined: v.optional(v.boolean()),
+    portalAllowSubmissions: v.optional(v.boolean()),
+    portalAllowComments: v.optional(v.boolean()),
     // The latest widget access pings (POST /ingest/access) let in and turned
     // away by allowedOrigins (lib/install-status.ts). Absent before the first.
     installOkOrigin: v.optional(nullable(v.string())),
@@ -237,6 +239,23 @@ export default defineSchema({
     .index("by_feature", ["featureId"])
     .index("by_feature_voter", ["featureId", "voterHash"])
     .index("by_feature_email", ["featureId", "voterEmail"])
+    .index("by_project", ["projectId"]),
+
+  featureComments: defineTable({
+    id: v.string(),
+    featureId: v.string(),
+    projectId: v.string(),
+    authorId: nullable(v.string()),
+    guestName: nullable(v.string()),
+    guestEmail: nullable(v.string()),
+    parentCommentId: nullable(v.string()),
+    body: v.string(),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("with_id", ["id"])
+    .index("by_feature", ["featureId", "createdAt"])
+    .index("by_parent", ["parentCommentId"])
     .index("by_project", ["projectId"]),
 
   // Append-only triage log; removed with its issue (projects.remove).

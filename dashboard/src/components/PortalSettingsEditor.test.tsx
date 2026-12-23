@@ -18,7 +18,15 @@ afterEach(() => {
 });
 
 function mount(name: string) {
-  const project = { id: "p1", name, portalEnabled: false, portalSlug: null, portalShowDeclined: false } as Project;
+  const project = {
+    id: "p1",
+    name,
+    portalEnabled: false,
+    portalSlug: null,
+    portalShowDeclined: false,
+    portalAllowSubmissions: false,
+    portalAllowComments: false,
+  } as Project;
   const save = vi.spyOn(api, "updateProject").mockResolvedValue({ ...project, portalEnabled: true });
   const host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
@@ -57,5 +65,38 @@ describe("PortalSettingsEditor slugs", () => {
       await enable();
       expect(save).toHaveBeenLastCalledWith("p1", { portalEnabled: true, portalSlug: good });
     }
+  });
+
+  it("toggles guest idea submissions and public comments for admins and disables them for members", async () => {
+    const { host, save } = mount("Acme");
+    const subToggle = host.querySelector<HTMLButtonElement>('[aria-label="Allow guest idea submissions"]');
+    const commentToggle = host.querySelector<HTMLButtonElement>('[aria-label="Allow public comments"]');
+    expect(subToggle?.getAttribute("aria-checked")).toBe("false");
+    expect(commentToggle?.getAttribute("aria-checked")).toBe("false");
+
+    await act(async () => subToggle?.click());
+    expect(save).toHaveBeenLastCalledWith("p1", { portalAllowSubmissions: true });
+
+    await act(async () => commentToggle?.click());
+    expect(save).toHaveBeenLastCalledWith("p1", { portalAllowComments: true });
+
+    // Non-admin sees both toggles disabled
+    const memberHost = document.body.appendChild(document.createElement("div"));
+    const memberRoot = createRoot(memberHost);
+    const project = {
+      id: "p2",
+      name: "Acme",
+      portalEnabled: true,
+      portalSlug: "acme",
+      portalShowDeclined: false,
+      portalAllowSubmissions: false,
+      portalAllowComments: false,
+    } as Project;
+    act(() => memberRoot.render(<PortalSettingsEditor project={project} admin={false} onChange={() => {}} />));
+    expect(memberHost.querySelector<HTMLButtonElement>('[aria-label="Allow guest idea submissions"]')?.disabled).toBe(
+      true,
+    );
+    expect(memberHost.querySelector<HTMLButtonElement>('[aria-label="Allow public comments"]')?.disabled).toBe(true);
+    act(() => memberRoot.unmount());
   });
 });

@@ -83,6 +83,8 @@ const project: Project = {
   portalEnabled: false,
   portalSlug: null,
   portalShowDeclined: false,
+  portalAllowSubmissions: false,
+  portalAllowComments: false,
   issueCount: 2,
   featureRequestCount: 0,
   showFixedNotice: false,

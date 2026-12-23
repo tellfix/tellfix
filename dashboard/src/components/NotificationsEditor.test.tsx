@@ -48,6 +48,8 @@ function makeProject(over: Partial<Project> = {}): Project {
     portalEnabled: false,
     portalSlug: null,
     portalShowDeclined: false,
+    portalAllowSubmissions: false,
+    portalAllowComments: false,
     team: { id: "team_1", name: "Core", role: "owner" },
     createdAt: "2026-01-01T00:00:00Z",
     ...over,

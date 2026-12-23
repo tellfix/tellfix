@@ -62,6 +62,8 @@ describe("toProject", () => {
       portalEnabled: false,
       portalSlug: null,
       portalShowDeclined: false,
+      portalAllowSubmissions: false,
+      portalAllowComments: false,
       createdAt: new Date("2024-01-01T00:00:00Z"),
     };
     const team = { id: "t1", name: "Acme", role: "member" as const };
@@ -83,6 +85,8 @@ describe("toProject", () => {
       portalEnabled: false,
       portalSlug: null,
       portalShowDeclined: false,
+      portalAllowSubmissions: false,
+      portalAllowComments: false,
       team,
       createdAt: "2024-01-01T00:00:00.000Z",
     });

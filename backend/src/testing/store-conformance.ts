@@ -2059,15 +2059,29 @@ function featureTests(get: () => StoreWith<"features">) {
     const second = await newProject(store);
     const slug = `acme-${unique()}`;
 
-    expect(first).toMatchObject({ portalEnabled: false, portalSlug: null, portalShowDeclined: false });
+    expect(first).toMatchObject({
+      portalEnabled: false,
+      portalSlug: null,
+      portalShowDeclined: false,
+      portalAllowSubmissions: false,
+      portalAllowComments: false,
+    });
     expect(await store.projects.getByPortalSlug(slug)).toBeNull();
 
     const updated = await store.projects.update(first.id, {
       portalEnabled: true,
       portalSlug: slug,
       portalShowDeclined: true,
+      portalAllowSubmissions: true,
+      portalAllowComments: true,
     });
-    expect(updated).toMatchObject({ portalEnabled: true, portalSlug: slug, portalShowDeclined: true });
+    expect(updated).toMatchObject({
+      portalEnabled: true,
+      portalSlug: slug,
+      portalShowDeclined: true,
+      portalAllowSubmissions: true,
+      portalAllowComments: true,
+    });
     expect((await store.projects.getByPortalSlug(slug))?.id).toBe(first.id);
 
     // Updating the same project with its own slug succeeds
@@ -2077,6 +2091,59 @@ function featureTests(get: () => StoreWith<"features">) {
     await expect(store.projects.update(second.id, { portalSlug: slug })).rejects.toMatchObject({
       name: "PortalSlugConflictError",
     });
+  });
+
+  it("stores, counts, migrates on merge, and deletes public feature comments", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const source = await store.features.create({
+      projectId: project.id,
+      title: "Source feature",
+      description: null,
+      isPublic: true,
+    });
+    const target = await store.features.create({
+      projectId: project.id,
+      title: "Target feature",
+      description: null,
+      isPublic: true,
+    });
+
+    const guest = await store.features.createComment({
+      featureId: source.id,
+      projectId: project.id,
+      authorId: null,
+      guestName: "Maya",
+      guestEmail: "maya@example.com",
+      parentCommentId: null,
+      body: "Would love this!",
+    });
+    await new Promise((r) => setTimeout(r, 5));
+    const reply = await store.features.createComment({
+      featureId: source.id,
+      projectId: project.id,
+      authorId: null,
+      guestName: null,
+      guestEmail: null,
+      parentCommentId: guest.id,
+      body: "Planned for Q2!",
+    });
+
+    expect((await store.features.getComment(guest.id))?.body).toBe("Would love this!");
+    expect((await store.features.listComments(source.id)).map((c) => c.id)).toEqual([guest.id, reply.id]);
+    const listedBefore = await store.features.listPublicForProject(project.id);
+    expect(listedBefore.find((f) => f.id === source.id)?.commentCount).toBe(2);
+    expect(listedBefore.find((f) => f.id === target.id)?.commentCount).toBe(0);
+
+    // Merging migrates comments to the target feature
+    await store.features.merge(source.id, target.id);
+    expect((await store.features.listComments(target.id)).map((c) => c.id)).toEqual([guest.id, reply.id]);
+    const listedAfter = await store.features.listPublicForProject(project.id);
+    expect(listedAfter.find((f) => f.id === target.id)?.commentCount).toBe(2);
+
+    // Deleting a parent comment cascades to its replies
+    await store.features.deleteComment(guest.id);
+    expect(await store.features.listComments(target.id)).toEqual([]);
   });
 
   it("lists only published features to the public, and starts every feature private", async () => {

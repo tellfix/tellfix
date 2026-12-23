@@ -80,9 +80,17 @@ export async function makeToken(userId: string, over: { kind?: "cli" | "personal
  * Pass `{ subscribed: false }` for the billing tests, which are the ones that
  * care about the unpaid state.
  */
-export async function makeUser(email = `u-${crypto.randomUUID()}@test.local`, opts: { subscribed?: boolean } = {}) {
+export async function makeUser(
+  email = `u-${crypto.randomUUID()}@test.local`,
+  opts: { subscribed?: boolean; name?: string } = {},
+) {
   const adapter = getStore().auth.adapter();
-  const user = await adapter.createUser!({ id: crypto.randomUUID(), email, emailVerified: null, name: "Test" });
+  const user = await adapter.createUser!({
+    id: crypto.randomUUID(),
+    email,
+    emailVerified: null,
+    name: opts.name ?? "Test",
+  });
   if (opts.subscribed !== false) await subscribeUser(user.id);
   return user;
 }

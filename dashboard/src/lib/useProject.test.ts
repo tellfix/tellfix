@@ -22,6 +22,8 @@ function project(id: string): Project {
     portalEnabled: false,
     portalSlug: null,
     portalShowDeclined: false,
+    portalAllowSubmissions: false,
+    portalAllowComments: false,
     team: { id: "t1", name: "Team", role: "owner" },
     createdAt: "2026-07-01T00:00:00Z",
   };

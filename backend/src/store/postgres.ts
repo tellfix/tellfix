@@ -29,6 +29,7 @@ import {
   deliveries,
   deviceGrants,
   emailUnsubscribes,
+  featureComments,
   features,
   featureVotes,
   ingestKeys,
@@ -290,11 +291,19 @@ export function createPostgresStore(db: DB): FullStore {
       .where(eq(featureVotes.projectId, projectId))
       .groupBy(featureVotes.featureId)
       .as("votes_by_feature");
+    const comments = db
+      .select({ featureId: featureComments.featureId, n: count().as("comments_n") })
+      .from(featureComments)
+      .where(eq(featureComments.projectId, projectId))
+      .groupBy(featureComments.featureId)
+      .as("comments_by_feature");
     return {
       requests,
       votes,
+      comments,
       requestCount: sql<number>`coalesce(${requests.n}, 0)`.mapWith(Number),
       voteCount: sql<number>`coalesce(${votes.n}, 0)`.mapWith(Number),
+      commentCount: sql<number>`coalesce(${comments.n}, 0)`.mapWith(Number),
     };
   }
 
@@ -649,6 +658,10 @@ export function createPostgresStore(db: DB): FullStore {
               ...(patch.portalEnabled !== undefined && { portalEnabled: patch.portalEnabled }),
               ...(normalizedSlug !== undefined && { portalSlug: normalizedSlug }),
               ...(patch.portalShowDeclined !== undefined && { portalShowDeclined: patch.portalShowDeclined }),
+              ...(patch.portalAllowSubmissions !== undefined && {
+                portalAllowSubmissions: patch.portalAllowSubmissions,
+              }),
+              ...(patch.portalAllowComments !== undefined && { portalAllowComments: patch.portalAllowComments }),
             })
             .where(eq(projects.id, id))
             .returning();
@@ -1515,22 +1528,24 @@ export function createPostgresStore(db: DB): FullStore {
         return rows.map((r) => ({ ...r.feature, requestCount: r.requestCount, voteCount: r.voteCount }));
       },
       async listPublicForProject(projectId, voterHash, since) {
-        const { requests, votes, requestCount, voteCount } = featureCounts(projectId, since);
+        const { requests, votes, comments, requestCount, voteCount, commentCount } = featureCounts(projectId, since);
         const mine = db
           .select({ id: featureVotes.id })
           .from(featureVotes)
           .where(and(eq(featureVotes.featureId, features.id), eq(featureVotes.voterHash, voterHash ?? "")));
         const rows = await db
-          .select({ feature: features, requestCount, voteCount, voted: sql<boolean>`${exists(mine)}` })
+          .select({ feature: features, requestCount, voteCount, commentCount, voted: sql<boolean>`${exists(mine)}` })
           .from(features)
           .leftJoin(requests, eq(requests.featureId, features.id))
           .leftJoin(votes, eq(votes.featureId, features.id))
+          .leftJoin(comments, eq(comments.featureId, features.id))
           .where(and(eq(features.projectId, projectId), eq(features.isPublic, true)))
           .orderBy(desc(features.createdAt));
         return rows.map((r) => ({
           ...r.feature,
           requestCount: r.requestCount,
           voteCount: r.voteCount,
+          commentCount: r.commentCount,
           voted: r.voted,
         }));
       },
@@ -1654,6 +1669,7 @@ export function createPostgresStore(db: DB): FullStore {
             select gen_random_uuid()::text, ${intoId}, project_id, voter_hash, voter_email, shipped_email_sent_at, created_at
             from ${featureVotes} where feature_id = ${fromId}
             on conflict (feature_id, voter_hash) do nothing`);
+          await tx.update(featureComments).set({ featureId: intoId }).where(eq(featureComments.featureId, fromId));
           await tx.delete(features).where(eq(features.id, fromId));
           await tx.update(features).set({ updatedAt: new Date() }).where(eq(features.id, intoId));
         });
@@ -1667,6 +1683,40 @@ export function createPostgresStore(db: DB): FullStore {
           .update(issues)
           .set({ featureId })
           .where(inArray(issues.id, [...new Set(issueIds)]));
+      },
+      async listComments(featureId) {
+        return db
+          .select()
+          .from(featureComments)
+          .where(eq(featureComments.featureId, featureId))
+          .orderBy(asc(featureComments.createdAt), asc(featureComments.id));
+      },
+      async getComment(id) {
+        const [row] = await db.select().from(featureComments).where(eq(featureComments.id, id)).limit(1);
+        return row ?? null;
+      },
+      async createComment(input) {
+        const [row] = await db
+          .insert(featureComments)
+          .values({
+            featureId: input.featureId,
+            projectId: input.projectId,
+            authorId: input.authorId,
+            guestName: input.guestName ?? null,
+            guestEmail: input.guestEmail ?? null,
+            parentCommentId: input.parentCommentId,
+            body: input.body,
+          })
+          .returning();
+        if (!row) throw new Error("feature comment insert returned no row");
+        return row;
+      },
+      async deleteComment(id) {
+        const deleted = await db
+          .delete(featureComments)
+          .where(eq(featureComments.id, id))
+          .returning({ id: featureComments.id });
+        return deleted.length > 0;
       },
     },
 

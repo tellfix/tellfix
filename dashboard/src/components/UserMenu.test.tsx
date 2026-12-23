@@ -76,6 +76,8 @@ beforeEach(() => {
       portalEnabled: false,
       portalSlug: null,
       portalShowDeclined: false,
+      portalAllowSubmissions: false,
+      portalAllowComments: false,
       issueCount: 12,
       featureRequestCount: 0,
     },

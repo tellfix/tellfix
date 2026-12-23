@@ -18,6 +18,7 @@ import type {
   DeviceGrantRecord,
   IssueCommentRecord,
   IssueEventRecord,
+  FeatureCommentRecord,
   FeatureRecord,
   FeatureVoteRecord,
   IssueFilter,
@@ -558,6 +559,7 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
           ...toFeature(row),
           requestCount: counts.get(row.id) ?? 0,
           voteCount: row.voteCount,
+          commentCount: row.commentCount,
           voted: row.voted,
         }));
       },
@@ -600,6 +602,28 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       async attachMany(issueIds, featureId) {
         if (issueIds.length === 0) return;
         await convex.mutation(api.issues.setFeatureMany, { ids: [...issueIds], featureId });
+      },
+      async listComments(featureId) {
+        return (await convex.query(api.features.listComments, { featureId })).map(toFeatureComment);
+      },
+      async getComment(id) {
+        return maybe(await convex.query(api.features.getComment, { id }), toFeatureComment);
+      },
+      async createComment(input) {
+        return toFeatureComment(
+          await convex.mutation(api.features.createComment, {
+            featureId: input.featureId,
+            projectId: input.projectId,
+            authorId: input.authorId,
+            guestName: input.guestName ?? null,
+            guestEmail: input.guestEmail ?? null,
+            parentCommentId: input.parentCommentId,
+            body: input.body,
+          }),
+        );
+      },
+      async deleteComment(id) {
+        return convex.mutation(api.features.deleteComment, { id });
       },
     },
 
@@ -1081,6 +1105,8 @@ function toProject(
       | "portalEnabled"
       | "portalSlug"
       | "portalShowDeclined"
+      | "portalAllowSubmissions"
+      | "portalAllowComments"
       | "installOkAt"
       | "installBlockedAt"
     >,
@@ -1102,6 +1128,8 @@ function toProject(
     portalEnabled?: boolean;
     portalSlug?: string | null;
     portalShowDeclined?: boolean;
+    portalAllowSubmissions?: boolean;
+    portalAllowComments?: boolean;
     installOkAt?: number | null;
     installBlockedAt?: number | null;
   },
@@ -1127,6 +1155,8 @@ function toProject(
     portalEnabled: row.portalEnabled ?? false,
     portalSlug: row.portalSlug ?? null,
     portalShowDeclined: row.portalShowDeclined ?? false,
+    portalAllowSubmissions: row.portalAllowSubmissions ?? false,
+    portalAllowComments: row.portalAllowComments ?? false,
     installOkOrigin: row.installOkOrigin ?? null,
     installOkAt: row.installOkAt == null ? null : new Date(row.installOkAt),
     installBlockedOrigin: row.installBlockedOrigin ?? null,
@@ -1259,6 +1289,14 @@ function toFeatureVote(
     ...row,
     shippedEmailSentAt: row.shippedEmailSentAt == null ? null : new Date(row.shippedEmailSentAt),
     createdAt: new Date(row.createdAt),
+  };
+}
+
+function toFeatureComment(row: Stamped<FeatureCommentRecord, "createdAt" | "updatedAt">): FeatureCommentRecord {
+  return {
+    ...row,
+    createdAt: new Date(row.createdAt),
+    updatedAt: new Date(row.updatedAt),
   };
 }
 

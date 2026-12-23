@@ -176,6 +176,8 @@ function seedMultiTeamFixture(opts: {
       portalEnabled: false,
       portalSlug: null,
       portalShowDeclined: false,
+      portalAllowSubmissions: false,
+      portalAllowComments: false,
       createdAt: new Date(2000 + t),
     });
 

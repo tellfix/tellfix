@@ -58,6 +58,8 @@ export interface PublicFeature {
   demandCount: number;
   /** Whether the requesting visitor currently has an active vote on this item. */
   voted: boolean;
+  /** Number of public comments on this feature. */
+  commentCount: number;
   createdAt: string; // ISO 8601
   updatedAt: string; // ISO 8601
 }
@@ -67,6 +69,10 @@ export interface PublicPortal {
   projectName: string;
   slug: string;
   showDeclined: boolean;
+  /** Whether visitors may submit new ideas into the private triage queue. */
+  allowSubmissions: boolean;
+  /** Whether visitors may read and post public comments on portal features. */
+  allowComments: boolean;
   /** Whether a voter who leaves an email will get one when the feature ships. */
   notifies: boolean;
   /** The Team's plan has white-label branding: the page names the project, not Tellfix. */
@@ -81,4 +87,22 @@ export interface PublicVoteResult {
   voteCount: number;
   requestCount: number;
   demandCount: number;
+}
+
+/** A public comment on a roadmap feature. Never exposes guest emails, team
+ *  emails, user ids, or internal issue ids. */
+export interface PublicFeatureComment {
+  id: string;
+  parentCommentId?: string;
+  body: string;
+  authorName: string;
+  authorKind: "team" | "guest";
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** Response returned by `POST /api/portal/:slug/submissions`. Never leaks
+ *  internal issue ids. */
+export interface PublicSubmissionResult {
+  submitted: true;
 }
