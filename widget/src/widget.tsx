@@ -12,7 +12,7 @@ import { loadCorner, saveCorner } from "./lib/launcher-corner.ts";
 import { launcherCss } from "./lib/launcher-css.ts";
 import { preloadable } from "./lib/preload.ts";
 import type { Position } from "./lib/position.ts";
-import { TELLFIX_HOST_ID } from "./lib/shadow-host.ts";
+import { OPEN_ATTRIBUTE, TELLFIX_HOST_ID } from "./lib/shadow-host.ts";
 import { SHORTCUTS_OFF, ShortcutModeContext } from "./lib/shortcut-mode.ts";
 import { useShadowHost } from "./lib/use-shadow-host.ts";
 import { returnFocus } from "./lib/vanilla-status.ts";
@@ -59,8 +59,8 @@ export interface TellfixWidgetProps {
    *  `@tellfix/web` pass the project key. It also names the draft kept for
    *  this tab, so a reload doesn't lose what the user was typing. */
   optInScope?: string;
-  /** Let the end user drag the launcher to another corner (default `true`).
-   *  Where they drop it is remembered on this site, over `position`; `false`
+  /** Let the end user move the launcher to another corner, by dragging it or
+   *  from the chooser (default `true`). Where they put it is remembered on this site, over `position`; `false`
    *  keeps it at `position`. */
   draggable?: boolean;
   /** Keyboard shortcuts: Alt+Shift+F, S and R on the page to open the widget
@@ -136,6 +136,11 @@ export function TellfixWidget({
   // promised the widget's stylesheet (its reset and utility classes), which
   // only the UI brings, so with one the UI loads straight away as before.
   const { isOpen, open, close } = useTellfixWidget();
+  useEffect(() => {
+    if (!host) return;
+    host.element.toggleAttribute(OPEN_ATTRIBUTE, isOpen);
+    return () => host.element.removeAttribute(OPEN_ATTRIBUTE);
+  }, [host, isOpen]);
   const ownLauncher = launcher && !!components?.Launcher;
   const [wanted, setWanted] = useState(false);
   const [dismissed, setDismissed] = useState(false);
@@ -173,6 +178,11 @@ export function TellfixWidget({
       live = false;
     };
   }, [tellfix, access.show, tells, asked]);
+  // The replay buffer (the host's `replayBuffer`) records the page only for a
+  // visitor who can report with it: once the access check has said so, and
+  // the user has opted in where the widget asks.
+  const keepsReplay = access.show && !access.pending && tells;
+  useEffect(() => (keepsReplay ? tellfix?.startReplay?.() : undefined), [tellfix, keepsReplay]);
   const clearFixed = useCallback(() => setFixed(null), []);
   const notice = tells ? fixed : null;
   // A fresh open clears a prior error dismissal so the next click retries.

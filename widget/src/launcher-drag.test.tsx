@@ -276,4 +276,93 @@ describe("dragging the widget's launcher", () => {
     for (const c of posClass("top-right").split(" ")) expect(panel?.classList).toContain(c);
     expect(localStorage.getItem(CORNER_KEY)).toBe("bottom-left");
   });
+
+  const mover = () =>
+    Array.from(shadow()?.querySelectorAll("button") ?? []).find((b) => b.textContent === "Move feedback button");
+
+  it("moves corners via single-pointer clicks in Chooser, persists to localStorage, and resets on default corner", async () => {
+    const button = await renderWidget({ position: "bottom-right" });
+    act(() => button.click());
+    await act(async () => {
+      await import("./widget-ui.tsx");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    act(() => mover()!.click());
+    const group = shadow()?.querySelector('[role="group"]');
+    expect(group).not.toBeNull();
+    const cornerBtn = (label: string) =>
+      Array.from(group!.querySelectorAll("button")).find((b) => b.textContent?.trim() === label)!;
+
+    expect(cornerBtn("Bottom right").getAttribute("aria-pressed")).toBe("true");
+    expect(cornerBtn("Top left").getAttribute("aria-pressed")).toBe("false");
+
+    // Move to top-left with a single click
+    act(() => cornerBtn("Top left").click());
+    const panel = shadow()?.querySelector(".w-72");
+    for (const c of posClass("top-left").split(" ")) expect(panel?.classList).toContain(c);
+    expect(localStorage.getItem(CORNER_KEY)).toBe("top-left");
+    expect(cornerBtn("Top left").getAttribute("aria-pressed")).toBe("true");
+    expect(cornerBtn("Bottom right").getAttribute("aria-pressed")).toBe("false");
+
+    // Closing Chooser leaves Launcher at the newly chosen corner
+    const closeBtn = shadow()?.querySelector<HTMLButtonElement>('button[aria-label="Close"]');
+    act(() => closeBtn?.click());
+    expect(launcher()?.dataset.position).toBe("top-left");
+
+    // Reopen and reset back to the host's default corner clears CORNER_KEY
+    act(() => launcher()?.click());
+    act(() => mover()!.click());
+    const reopenedGroup = shadow()?.querySelector('[role="group"]');
+    const bottomRightBtn = Array.from(reopenedGroup!.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "Bottom right",
+    )!;
+    act(() => bottomRightBtn.click());
+    for (const c of posClass("bottom-right").split(" ")) {
+      expect(shadow()?.querySelector(".w-72")?.classList).toContain(c);
+    }
+    expect(localStorage.getItem(CORNER_KEY)).toBeNull();
+  });
+
+  it("hides the Chooser corner selector when draggable is false, trigger is manual, or the launcher is the host's own", async () => {
+    const button = await renderWidget({ draggable: false });
+    act(() => button.click());
+    await act(async () => {
+      await import("./widget-ui.tsx");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(mover()).toBeUndefined();
+
+    render(
+      <TellfixProvider transport={transport}>
+        <OpenNow />
+        <TellfixWidget trigger="manual" position="bottom-right" />
+      </TellfixProvider>,
+    );
+    await act(async () => {
+      await import("./widget-ui.tsx");
+    });
+    let panel: Element | null | undefined = null;
+    for (let i = 0; !panel && i < 100; i++) {
+      await settle();
+      panel = shadow()?.querySelector(".w-72");
+    }
+    expect(panel).not.toBeNull();
+    expect(mover()).toBeUndefined();
+
+    // Its own launcher may stay put, and the panel would open away from it.
+    render(
+      <TellfixProvider key="own" transport={transport}>
+        <OpenNow />
+        <TellfixWidget components={{ Launcher: () => <button>Mine</button> }} />
+      </TellfixProvider>,
+    );
+    panel = null;
+    for (let i = 0; !panel && i < 100; i++) {
+      await settle();
+      panel = shadow()?.querySelector(".w-72");
+    }
+    expect(panel).not.toBeNull();
+    expect(mover()).toBeUndefined();
+  });
 });

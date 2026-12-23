@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Link, Navigate, useNavigate, useParams } from "react-router";
-import { ArrowLeft } from "lucide-react";
-import type { Feature, FeatureDetail, Issue } from "@tellfix/shared";
+import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router";
+import { ArrowLeft, Globe, Lock } from "lucide-react";
+import type { Feature, FeatureDetail, Issue, Project } from "@tellfix/shared";
 
+import { ConfirmDialog } from "../components/ConfirmDialog";
 import { Eyebrow } from "../components/Eyebrow";
 import { Button } from "../components/ui/button";
 import { FormField } from "../components/ui/form-field";
@@ -11,9 +12,10 @@ import { Select } from "../components/ui/select";
 import { StatusBanner } from "../components/ui/status-banner";
 import { Loading } from "../components/ui/loading";
 import { api, isAuthRedirect } from "../lib/api";
-import { byDemand, FEATURE_STATUSES, syncDraft } from "../lib/feature";
+import { byDemand, FEATURE_STATUSES, readFeaturesBack, syncDraft, totalDemand } from "../lib/feature";
 import { importanceLabel } from "../lib/issue";
 import { cleanIdentity, highlightLine } from "../lib/reporter";
+import { canAdmin } from "../lib/team";
 import { useProject } from "../lib/useProject";
 import { usePageTitle } from "../lib/page-title";
 import { timeAgo } from "../lib/utils";
@@ -59,7 +61,7 @@ function RequestRow({
           type="button"
           disabled={busy}
           onClick={onRemove}
-          className="text-muted hover:text-emphasis disabled:opacity-50"
+          className="rounded-sm text-muted focus-ring hover:text-emphasis disabled:opacity-50"
         >
           Not this feature
         </button>
@@ -73,19 +75,15 @@ export function FeaturePage() {
   const { featureId } = useParams<{ featureId: string }>();
   if (!featureId) return null;
   if (!project) return <Navigate to="/projects/all" replace />;
-  return <FeatureView key={featureId} featureId={featureId} projectId={project.id} projectName={project.name} />;
+  return <FeatureView key={featureId} featureId={featureId} project={project} />;
 }
 
-function FeatureView({
-  featureId,
-  projectId,
-  projectName,
-}: {
-  featureId: string;
-  projectId: string;
-  projectName: string;
-}) {
+function FeatureView({ featureId, project }: { featureId: string; project: Project }) {
+  const projectId = project.id;
+  const projectName = project.name;
   const navigate = useNavigate();
+  const location = useLocation();
+  const backUrl = readFeaturesBack(location.state, projectId);
   const [feature, setFeature] = useState<FeatureDetail | null>(null);
   usePageTitle(feature ? `${feature.title} · ${projectName}` : `Feature · ${projectName}`);
   const [others, setOthers] = useState<Feature[]>([]);
@@ -95,6 +93,8 @@ function FeatureView({
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [mergeInto, setMergeInto] = useState("");
+  const [confirmMerge, setConfirmMerge] = useState(false);
+  const [mergeError, setMergeError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   // The saved title and description the drafts were last synced to, so a
   // reload can tell an edited draft (kept) from an untouched one (updated).
@@ -151,10 +151,7 @@ function FeatureView({
   }
 
   const back = (
-    <Link
-      to={`/projects/${projectId}/features`}
-      className="mb-3 flex w-fit items-center gap-1 text-xs text-muted hover:text-emphasis"
-    >
+    <Link to={backUrl} className="mb-3 flex w-fit items-center gap-1 text-xs text-muted hover:text-emphasis">
       <ArrowLeft className="h-3.5 w-3.5" /> Features
     </Link>
   );
@@ -174,6 +171,22 @@ function FeatureView({
     if (next !== feature.title) void act(() => api.updateFeature(feature.id, { title: next }));
   };
   const descriptionDirty = description.trim() !== (feature.description ?? "");
+  const mergeTarget = others.find((f) => f.id === mergeInto) ?? null;
+
+  async function handleConfirmMerge() {
+    if (!feature || !mergeTarget) return;
+    setBusy(true);
+    setMergeError(null);
+    try {
+      await api.mergeFeature(feature.id, mergeTarget.id);
+      setConfirmMerge(false);
+      navigate(`/projects/${projectId}/features/${mergeTarget.id}`, { state: { back: backUrl } });
+    } catch (e) {
+      if (!isAuthRedirect(e)) setMergeError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
 
   return (
     <div className="min-h-0 flex-1 lg:overflow-y-auto">
@@ -181,8 +194,10 @@ function FeatureView({
         {back}
         <div className="flex flex-wrap items-start gap-4">
           <div className="flex w-16 shrink-0 flex-col items-center py-2">
-            <span className="text-lg font-bold leading-tight text-emphasis">{feature.requestCount}</span>
-            <span className="text-xs text-muted">{feature.requestCount === 1 ? "request" : "requests"}</span>
+            <span className="text-lg font-bold leading-tight text-emphasis">{totalDemand(feature)}</span>
+            <span className="text-xs text-muted">
+              {feature.voteCount > 0 ? "demand" : feature.requestCount === 1 ? "request" : "requests"}
+            </span>
           </div>
           <div className="min-w-0 flex-1">
             <h1 className="sr-only">{title || feature.title}</h1>
@@ -199,24 +214,52 @@ function FeatureView({
             />
             <p className="mt-1 text-xs text-muted">
               Started {timeAgo(feature.createdAt)} · updated {timeAgo(feature.updatedAt)}
+              {feature.voteCount > 0 &&
+                ` · ${feature.requestCount} ${feature.requestCount === 1 ? "request" : "requests"} · ${feature.voteCount} ${feature.voteCount === 1 ? "vote" : "votes"}`}
             </p>
           </div>
-          <label className="flex items-center gap-2 text-xs text-muted">
-            Status
-            <Select
-              aria-label="Status"
-              value={feature.status}
-              disabled={busy}
-              align="end"
-              onValueChange={(v) => {
-                const status = FEATURE_STATUSES.find((s) => s.value === v)?.value;
-                if (status) void act(() => api.updateFeature(feature.id, { status }));
-              }}
-              className={selectClass}
-              options={FEATURE_STATUSES}
-            />
-          </label>
+          <div className="flex flex-wrap items-center gap-3">
+            {/* for admins, whom alone the API lets; still there for a published
+                feature, to take it back while the portal is off */}
+            {canAdmin(project.team.role) && (project.portalEnabled || feature.isPublic) && (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={busy}
+                aria-pressed={feature.isPublic}
+                onClick={() => void act(() => api.updateFeature(feature.id, { isPublic: !feature.isPublic }))}
+              >
+                {feature.isPublic ? <Globe /> : <Lock />}
+                {feature.isPublic ? "Public on portal" : "Private"}
+              </Button>
+            )}
+            <label className="flex items-center gap-2 text-xs text-muted">
+              Status
+              <Select
+                aria-label="Status"
+                value={feature.status}
+                disabled={busy}
+                align="end"
+                onValueChange={(v) => {
+                  const status = FEATURE_STATUSES.find((s) => s.value === v)?.value;
+                  if (status) void act(() => api.updateFeature(feature.id, { status }));
+                }}
+                className={selectClass}
+                options={FEATURE_STATUSES}
+              />
+            </label>
+          </div>
         </div>
+        {feature.isPublic && !project.portalEnabled && (
+          <p className="mt-3 text-xs text-muted">
+            Marked public, but the project's public portal is currently off. Enable it in{" "}
+            <Link to={`/projects/${projectId}/settings`} className="text-emphasis underline underline-offset-4">
+              Settings
+            </Link>
+            .
+          </p>
+        )}
 
         {error && <StatusBanner className="mt-4 text-sm">{error}</StatusBanner>}
 
@@ -286,11 +329,9 @@ function FeatureView({
               className="flex flex-wrap items-center gap-2"
               onSubmit={(e) => {
                 e.preventDefault();
-                if (!mergeInto) return;
-                void act(
-                  () => api.mergeFeature(feature.id, mergeInto),
-                  () => navigate(`/projects/${projectId}/features/${mergeInto}`),
-                );
+                if (!mergeTarget) return;
+                setMergeError(null);
+                setConfirmMerge(true);
               }}
             >
               <span className="text-sm text-default">Same as another feature?</span>
@@ -301,7 +342,7 @@ function FeatureView({
                 aria-label="Merge into"
                 className={`${selectClass} min-w-48 flex-1`}
                 placeholder="Merge into…"
-                options={others.map((f) => ({ value: f.id, label: `${f.title} (${f.requestCount})` }))}
+                options={others.map((f) => ({ value: f.id, label: `${f.title} (${totalDemand(f)})` }))}
               />
               <Button type="submit" size="sm" variant="outline" disabled={busy || !mergeInto}>
                 Merge
@@ -329,7 +370,7 @@ function FeatureView({
                   confirmDelete
                     ? void act(
                         () => api.deleteFeature(feature.id),
-                        () => navigate(`/projects/${projectId}/features`),
+                        () => navigate(backUrl),
                       )
                     : setConfirmDelete(true)
                 }
@@ -340,6 +381,24 @@ function FeatureView({
           </div>
         </section>
       </article>
+      <ConfirmDialog
+        open={confirmMerge && mergeTarget !== null}
+        title={mergeTarget ? `Merge into "${mergeTarget.title}"?` : ""}
+        description={
+          mergeTarget
+            ? `"${feature.title}" and its description will be deleted permanently, and its requests and votes will move into "${mergeTarget.title}". This cannot be undone.`
+            : ""
+        }
+        confirmLabel="Merge feature"
+        busyLabel="Merging…"
+        busy={busy}
+        error={mergeError}
+        onCancel={() => {
+          setConfirmMerge(false);
+          setMergeError(null);
+        }}
+        onConfirm={() => void handleConfirmMerge()}
+      />
     </div>
   );
 }

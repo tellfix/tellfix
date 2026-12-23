@@ -9,6 +9,7 @@ import {
   EARLY_SNIPPET_HASH,
   EARLY_TAG,
   installTabs,
+  NATIVE_PLATFORMS,
   type CmsProvider,
   type InstallPlatform,
   type WidgetConsoleCapture,
@@ -89,7 +90,8 @@ export function InstallSnippet({ projectKey, projectId, allowedOrigins, manageDo
             <RadioGroupItem
               key={provider.id}
               value={provider.id}
-              className="h-7 rounded-md px-2.5 text-xs text-muted hover:bg-interactive-hover hover:text-default data-[state=checked]:bg-elevated data-[state=checked]:font-bold data-[state=checked]:text-emphasis data-[state=checked]:hover:bg-elevated data-[state=checked]:hover:text-emphasis"
+              data-label={provider.label}
+              className="bold-width h-7 rounded-md px-2.5 text-xs text-muted hover:bg-interactive-hover hover:text-default data-[state=checked]:bg-elevated data-[state=checked]:font-bold data-[state=checked]:text-emphasis data-[state=checked]:hover:bg-elevated data-[state=checked]:hover:text-emphasis"
             >
               {provider.label}
             </RadioGroupItem>
@@ -133,7 +135,29 @@ export function InstallSnippet({ projectKey, projectId, allowedOrigins, manageDo
         </p>
       )}
 
-      {tab.platform !== "ios" && tab.platform !== "android" && allowedOrigins !== undefined && (
+      {tab.platform === "react-native" && (
+        <p className="text-sm text-muted">
+          Install the local package and rebuild your app. Expo Go cannot load Tellfix. See the{" "}
+          <a className="underline" href="/install/react-native">
+            React Native guide
+          </a>{" "}
+          or the{" "}
+          <a className="underline" href="/install/expo">
+            Expo guide
+          </a>
+          . If you restrict apps, include both app IDs. To check it works, send a test report: the connection check is
+          for websites.
+        </p>
+      )}
+      {tab.platform === "flutter" && (
+        <p className="text-sm text-muted">
+          Add the local plugin and rebuild for Android or iOS. Wrap sensitive widgets in TellfixMask.{" "}
+          <a className="underline" href="/install/flutter">
+            Flutter install guide
+          </a>
+        </p>
+      )}
+      {!NATIVE_PLATFORMS.has(tab.platform) && allowedOrigins !== undefined && (
         <AllowedDomainsPrerequisite allowedOrigins={allowedOrigins} manageDomainsAction={manageDomainsAction} />
       )}
 

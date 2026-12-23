@@ -9,18 +9,19 @@ import {
 import type { AzureDevopsDestinationConfig, AzureDevopsStateCategory, IssueStatus } from "@tellfix/shared";
 
 import type { Deps } from "../deps.ts";
-import { UnreadableCredentialsError } from "../store/credentials.ts";
-import type { ConnectionRecord, DestinationRecord } from "../store/types.ts";
+import type { DestinationRecord } from "../store/types.ts";
 import { authFor, baseUrlOf, catalogFor, type AzureDevopsSettings } from "./azure-devops.ts";
 import {
+  handleReadFailure,
   isDone,
+  openSyncCredentials,
   pullStatus,
   type SentItem,
   type StatusSync,
   type SyncTarget,
   type TrackerSide,
 } from "./status-sync.ts";
-import { reportUnreadableToken } from "./tokens.ts";
+import { markConnectionRejected } from "./tokens.ts";
 import type { IssueStatusMove } from "./webhook-events.ts";
 
 // Two-way status sync with Azure DevOps, on the rules in status-sync.ts.
@@ -45,15 +46,6 @@ function azureDevopsSide(category: AzureDevopsStateCategory): TrackerSide {
   return { done: true };
 }
 
-/** Marks the connection as needing a new token only while it still holds `credentials`. */
-async function rejected(deps: Deps, conn: ConnectionRecord): Promise<void> {
-  try {
-    await deps.store.integrations?.setConnectionStatus(conn.id, "needs_reauth", { credentials: conn.credentials });
-  } catch (err) {
-    console.error(`[integrations] could not mark connection ${conn.id} as needing a new token:`, err);
-  }
-}
-
 interface AdoSyncContext {
   settings: AzureDevopsSettings;
   config: AzureDevopsDestinationConfig;
@@ -67,16 +59,12 @@ async function contextFor(deps: Deps, target: SyncTarget, item: SentItem): Promi
   if (!settings || destination.provider !== "azure-devops" || connection.status === "needs_reauth") return null;
   const workItemId = parseAzureDevopsWorkItemId(item);
   if (workItemId === null) return null;
-  try {
-    const auth = await authFor(settings, connection);
-    return { settings, config: destination.config, auth, workItemId };
-  } catch (err) {
-    if (err instanceof UnreadableCredentialsError) {
-      reportUnreadableToken(connection, err);
-      return null;
-    }
-    throw err;
-  }
+  return openSyncCredentials(deps, connection, async () => ({
+    settings,
+    config: destination.config,
+    auth: await authFor(settings, connection),
+    workItemId,
+  }));
 }
 
 /** Looks up the state category and target done/reopen states for a work item type,
@@ -134,7 +122,7 @@ export const azureDevopsSync: StatusSync = {
     return async (status: IssueStatus) => {
       const now = await getAzureDevopsWorkItemState(call);
       if (!now.ok) {
-        if (now.status === 401) await rejected(deps, target.connection);
+        if (now.status === 401) await markConnectionRejected(deps.store.integrations, target.connection);
         return { ok: false, error: now.error };
       }
       const resolved = await resolveTypeStates(ctx, now.item.type, now.item.state);
@@ -152,7 +140,7 @@ export const azureDevopsSync: StatusSync = {
       if (nextState === now.item.state) return { ok: true };
       const updated = await setAzureDevopsWorkItemState({ ...call, state: nextState });
       if (!updated.ok) {
-        if (updated.status === 401) await rejected(deps, target.connection);
+        if (updated.status === 401) await markConnectionRejected(deps.store.integrations, target.connection);
         return { ok: false, error: updated.error };
       }
       return { ok: true };
@@ -169,12 +157,10 @@ export const azureDevopsSync: StatusSync = {
       baseUrl: baseUrlOf(ctx.settings),
     });
     if (!now.ok) {
-      if (now.status === 401) {
-        await rejected(deps, target.connection);
-        return null;
-      }
-      if (now.status === 404 || now.status === 403) return null;
-      throw new AzureDevopsApiError(now.status ?? 502, { message: now.error });
+      return handleReadFailure(deps, target.connection, now, {
+        permanent: "403-404",
+        toError: () => new AzureDevopsApiError(now.status ?? 502, { message: now.error }),
+      });
     }
     const resolved = await resolveTypeStates(ctx, now.item.type, now.item.state);
     if (!resolved.category) return null;

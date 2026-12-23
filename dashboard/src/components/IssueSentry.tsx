@@ -50,6 +50,7 @@ export function IssueSentry({ issue }: { issue: Pick<Issue, "sentry" | "metadata
                 title={row.id}
                 className="inline-flex min-w-0 items-center gap-1 text-default hover:text-emphasis"
               >
+                {/* truncate-ok: the link has the title */}
                 <span className="truncate">{row.id}</span>
                 <ExternalLink className="h-3 w-3 shrink-0" aria-hidden />
               </a>

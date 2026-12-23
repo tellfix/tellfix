@@ -38,6 +38,7 @@ import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Select } from "./ui/select";
 import { Loading } from "./ui/loading";
+import { StatusBanner } from "./ui/status-banner";
 
 type AzureDevopsDestinationRecord = Extract<ProjectDestination, { provider: "azure-devops" }>;
 
@@ -144,7 +145,7 @@ function TokenForm({
           {busy ? "Checking…" : knownOrganization ? "Reconnect" : "Connect"}
         </Button>
       </div>
-      {error && <p className="text-xs text-error">{error}</p>}
+      {error && <StatusBanner className="text-xs">{error}</StatusBanner>}
     </form>
   );
 }
@@ -309,7 +310,7 @@ function WorkItemSettings({
     });
   }
 
-  if (projects.error) return <p className="text-xs text-error">{projects.error}</p>;
+  if (projects.error) return <StatusBanner className="text-xs">{projects.error}</StatusBanner>;
   if (!projects.data) return <Loading />;
 
   return (
@@ -544,7 +545,7 @@ function KindFields({
               disabled={busy}
               aria-pressed={iteration === kind}
               onClick={() => set({ iteration: kind })}
-              className={`flex-1 px-2 py-1.5 ${
+              className={`flex-1 px-2 py-1.5 focus-ring focus-ring-inset ${
                 iteration === kind ? "bg-interactive-hover text-emphasis" : "text-muted hover:text-emphasis"
               }`}
             >
@@ -639,7 +640,7 @@ function WebhookNote({
       </p>
     );
   }
-  if (error) return <p className="mt-2 text-xs text-error">{error}</p>;
+  if (error) return <StatusBanner className="mt-2 text-xs">{error}</StatusBanner>;
   if (loading || !setup) return null;
   return (
     <div className="mt-2 space-y-2 text-xs text-muted">
@@ -652,12 +653,16 @@ function WebhookNote({
       </p>
       <div className="flex items-center gap-2">
         <span className="w-24 shrink-0">Webhook URL</span>
-        <span className="min-w-0 flex-1 truncate text-default">{setup.url}</span>
+        <span className="min-w-0 flex-1 truncate text-default" title={setup.url}>
+          {setup.url}
+        </span>
         <CopyButton text={setup.url} />
       </div>
       <div className="flex items-center gap-2">
         <span className="w-24 shrink-0">HTTP header</span>
-        <span className="min-w-0 flex-1 truncate text-default">X-Tellfix-Secret: {setup.secret}</span>
+        <span className="min-w-0 flex-1 truncate text-default" title={`X-Tellfix-Secret: ${setup.secret}`}>
+          X-Tellfix-Secret: {setup.secret}
+        </span>
         <CopyButton text={`X-Tellfix-Secret: ${setup.secret}`} />
       </div>
     </div>

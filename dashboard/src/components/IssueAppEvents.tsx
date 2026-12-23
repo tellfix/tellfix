@@ -4,10 +4,11 @@ import { agoText, crashFields, crashHeadline, crashKindLabel, stackNote } from "
 import { appSteps, crashStepText } from "@tellfix/cli/src/steps.ts";
 import { signedClock } from "@tellfix/cli/src/timeline.ts";
 
-import { tapMarks, tapsIn } from "../lib/app-events";
+import { screenAt, tapMarks, tapsIn } from "../lib/app-events";
 import type { AppEventsLoad } from "../lib/use-app-events";
 import { CopyButton } from "./CopyButton";
 import { Eyebrow } from "./Eyebrow";
+import { ScrollRegion } from "./ScrollRegion";
 
 // What a native app sends besides its screenshot: the steps the user took
 // (events.json), and after a crash, what the system recorded about it.
@@ -31,16 +32,21 @@ export function AppSteps({ loaded, crash }: { loaded: Loaded; crash: Issue["cras
         <p className="px-1 text-xs text-muted">The app recorded no steps.</p>
       )}
       {steps.length > 0 && (
-        <ol className="max-h-96 space-y-1.5 overflow-y-auto overscroll-contain rounded-xl bg-elevated p-4">
-          {steps.map((step, i) => (
-            <li key={i} className="flex gap-3 text-xs leading-relaxed">
-              <span className="w-10 shrink-0 text-right tabular-nums text-muted">{signedClock(step.at)}</span>
-              <span className={`min-w-0 wrap-anywhere ${crashed === step.text ? "text-error" : "text-default"}`}>
-                {step.text}
-              </span>
-            </li>
-          ))}
-        </ol>
+        <ScrollRegion
+          label="App steps"
+          className="max-h-96 overflow-y-auto overscroll-contain rounded-xl bg-elevated p-4"
+        >
+          <ol className="space-y-1.5">
+            {steps.map((step, i) => (
+              <li key={i} className="flex gap-3 text-xs leading-relaxed">
+                <span className="w-10 shrink-0 text-right tabular-nums text-muted">{signedClock(step.at)}</span>
+                <span className={`min-w-0 wrap-anywhere ${crashed === step.text ? "text-error" : "text-default"}`}>
+                  {step.text}
+                </span>
+              </li>
+            ))}
+          </ol>
+        </ScrollRegion>
       )}
       <p className="px-1 pt-2 text-xs text-muted">Typed text is never recorded, only which field.</p>
     </figure>
@@ -78,9 +84,13 @@ export function CrashBlock({ crash }: { crash: NonNullable<Issue["crash"]> }) {
               <span className="text-xs text-muted">Stack · {stackNote(crash)}</span>
               <CopyButton text={crash.stackHead} />
             </div>
-            <pre className="max-h-80 overflow-auto overscroll-contain rounded-lg bg-elevated p-3 text-xs leading-relaxed text-default">
+            <ScrollRegion
+              as="pre"
+              label="Crash stack trace"
+              className="max-h-80 overflow-auto overscroll-contain rounded-lg bg-elevated p-3 text-xs leading-relaxed text-default"
+            >
               {crash.stackHead}
-            </pre>
+            </ScrollRegion>
           </div>
         )}
         {crash.url && (
@@ -109,7 +119,7 @@ export function VideoWithTaps({
 
   useEffect(() => {
     const el = video.current;
-    if (!el || taps.length === 0) return;
+    if (!el) return;
     let frame = 0;
     const tick = () => {
       setClock({ time: el.currentTime, duration: el.duration });
@@ -119,21 +129,29 @@ export function VideoWithTaps({
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(tick);
     };
+    tick();
     el.addEventListener("play", start);
-    el.addEventListener("seeked", tick);
-    el.addEventListener("loadedmetadata", tick);
+    el.addEventListener("seeked", start);
+    el.addEventListener("loadedmetadata", start);
     return () => {
       cancelAnimationFrame(frame);
       el.removeEventListener("play", start);
-      el.removeEventListener("seeked", tick);
-      el.removeEventListener("loadedmetadata", tick);
+      el.removeEventListener("seeked", start);
+      el.removeEventListener("loadedmetadata", start);
     };
-  }, [taps]);
+  }, [url]);
 
+  const screen = screenAt(events, clock.duration, clock.time);
   const marks = tapMarks(taps, clock.duration, clock.time, viewport);
   return (
     <div className="relative">
       <video ref={video} controls src={url} className="w-full rounded-xl" />
+      {screen && (
+        // truncate-ok: it lies over the video and lets the pointer through, so a title would never show
+        <span className="pointer-events-none absolute top-2 left-2 max-w-[90%] truncate rounded bg-elevated px-2 py-1 text-sm text-emphasis shadow">
+          {screen}
+        </span>
+      )}
       {marks.map((mark) => (
         <span
           key={mark.key}

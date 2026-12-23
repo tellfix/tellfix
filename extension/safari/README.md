@@ -31,7 +31,7 @@ directory under the build output and prints the path. It contains
 
 The builds use generic destinations and disable signing. They require no
 simulator, device or Apple account. The Safari workflow runs the same
-checks on relevant pull requests. Our test baseline is macOS 14 and
+checks on relevant pull requests with the `ci` label. Our test baseline is macOS 14 and
 iOS/iPadOS 17 with Safari 17 or later. This keeps session storage in memory
 across worker restarts and supports injection in the page’s main world.
 

@@ -26,6 +26,7 @@ vi.mock("../lib/logout", () => ({
 vi.mock("../lib/api", () => ({
   api: {
     listProjects: () => listProjectsMock(),
+    listTeams: () => Promise.resolve([]),
     getBillingState: () => Promise.resolve({ subscription: null, trial: null, exempt: false, hasAccess: false }),
   },
   isAuthRedirect: () => false,
@@ -58,6 +59,9 @@ beforeEach(() => {
       showFixedNotice: false,
       resolutionMessage: null,
       teamAlertEmails: [],
+      portalEnabled: false,
+      portalSlug: null,
+      portalShowDeclined: false,
       issueCount: 0,
       featureRequestCount: 0,
     },

@@ -60,12 +60,13 @@ export function Select({
     >
       <SelectPrimitive.Trigger
         id={id}
+        title={options.find((o) => o.value === value)?.label}
         aria-label={ariaLabel}
         aria-labelledby={ariaLabelledBy}
         aria-describedby={ariaDescribedBy}
         aria-invalid={ariaInvalid}
         className={cn(
-          "flex items-center justify-between gap-2 text-left data-[placeholder]:text-muted [&>span]:truncate",
+          "flex items-center justify-between gap-2 text-left focus-ring data-[placeholder]:text-muted [&>span]:truncate",
           "aria-invalid:border-error disabled:cursor-not-allowed",
           className,
         )}
@@ -97,12 +98,14 @@ export function Select({
                 value={encode(o.value)}
                 disabled={o.disabled}
                 className={cn(
-                  "flex cursor-default select-none items-center justify-between gap-2.5 rounded-lg px-2.5 py-1.5 text-sm text-default forced-focus-ring focus-ring-inset",
+                  "flex cursor-default select-none items-center justify-between gap-2.5 rounded-sm px-2.5 py-1.5 text-sm text-default forced-focus-ring focus-ring-inset",
                   "data-[highlighted]:bg-interactive-hover data-[highlighted]:text-emphasis data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
                 )}
               >
-                <SelectPrimitive.ItemText>{o.label}</SelectPrimitive.ItemText>
-                <SelectPrimitive.ItemIndicator>
+                <span className="min-w-0 truncate" title={o.label}>
+                  <SelectPrimitive.ItemText>{o.label}</SelectPrimitive.ItemText>
+                </span>
+                <SelectPrimitive.ItemIndicator className="shrink-0">
                   <Check aria-hidden className="size-3.5 text-emphasis" />
                 </SelectPrimitive.ItemIndicator>
               </SelectPrimitive.Item>

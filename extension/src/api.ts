@@ -40,6 +40,10 @@ export interface Api {
   revoke(token: string): Promise<void>;
 }
 
+/** How long the popup waits for the account or the projects: it says
+ *  "Loading..." until they answer. */
+const LOAD_TIMEOUT_MS = 10_000;
+
 const DEVICE_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:device_code";
 
 export function createApi(base: string, fetcher: typeof fetch = (...args) => fetch(...args)): Api {
@@ -58,6 +62,16 @@ export function createApi(base: string, fetcher: typeof fetch = (...args) => fet
     return body as T;
   }
 
+  /** A read the popup waits on, with what to do about it when it doesn't come. */
+  async function load<T>(path: string, token: string): Promise<T> {
+    try {
+      return await call<T>(path, { headers: bearer(token), signal: AbortSignal.timeout(LOAD_TIMEOUT_MS) });
+    } catch (err) {
+      if (err instanceof ApiError) throw err;
+      throw new Error("Couldn't reach Tellfix. Check your connection and try again.", { cause: err });
+    }
+  }
+
   return {
     startLogin: (clientName) => call("/api/oauth/device", json({ client_name: clientName })),
 
@@ -73,14 +87,12 @@ export function createApi(base: string, fetcher: typeof fetch = (...args) => fet
     },
 
     async account(token) {
-      const me = await call<{ token?: { email?: string; name?: string | null } }>("/api/me", {
-        headers: bearer(token),
-      });
+      const me = await load<{ token?: { email?: string; name?: string | null } }>("/api/me", token);
       return { email: me.token?.email ?? "", name: me.token?.name ?? null };
     },
 
     async projects(token) {
-      const list = await call<Project[]>("/api/projects", { headers: bearer(token) });
+      const list = await load<Project[]>("/api/projects", token);
       return list.map(({ id, name, key, allowedOrigins }) => ({ id, name, key, allowedOrigins }));
     },
 

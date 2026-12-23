@@ -1,8 +1,9 @@
-import type { BackendModule, Issue, IssueListItem, IssueStatus, Me, Project, ReceivedInvite } from "@tellfix/shared";
+import type { BackendModule, Issue, IssueStatus, Me, Project, ReceivedInvite } from "@tellfix/shared";
 
 import { ApiError, api, handleAuthStatus, type IssuePage, type ListIssuesPageOptions } from "./api";
 import { modulesFrom } from "./modules";
-import { TRIAGE_TABS, type TriageTabKey } from "./triage";
+import type { ReportsQueryState } from "./reports-params";
+import { PRIORITIES, TRIAGE_TABS, type TriageTabKey } from "./triage";
 
 /**
  * Short-lived in-memory boot prefetch and project cache, modeled on
@@ -20,13 +21,6 @@ interface CacheEntry<T> {
   settled?: boolean;
 }
 
-interface IssueListEntry extends CacheEntry<IssueListItem[]> {
-  sofar?: IssueListItem[];
-  listeners: Set<(sofar: IssueListItem[]) => void>;
-  /** One per screen that took this read over: whether it has gone away. */
-  consumers: Set<() => boolean>;
-}
-
 let meEntry: CacheEntry<Partial<Me>> | undefined;
 let invitesEntry: CacheEntry<ReceivedInvite[]> | undefined;
 let projectsEntry: CacheEntry<Project[]> | undefined;
@@ -35,7 +29,6 @@ let knownModules: ReadonlySet<BackendModule> | null = null;
  *  answers after it can't put the old Account's modules back. */
 let generation = 0;
 
-const issueListEntries = new Map<string, IssueListEntry>();
 const issuePageEntries = new Map<string, CacheEntry<IssuePage>>();
 const issueDetailEntries = new Map<string, CacheEntry<Issue>>();
 
@@ -74,6 +67,28 @@ export function defaultIssueStatuses(tab?: TriageTabKey | null): readonly IssueS
   if (knownModules !== null && !knownModules.has("triage")) return undefined;
   const activeTab: TriageTabKey = tab ?? "inbox";
   return (TRIAGE_TABS.find((t) => t.key === activeTab) ?? TRIAGE_TABS[0]).statuses;
+}
+
+/** The page `Reports` reads first for these URL params: its query exactly, or
+ *  the prefetch is wasted. Priority and sort are triage's; assignee, tag and
+ *  unresolved comments are collaboration's too. */
+export function firstIssuesPage(
+  params: Pick<ReportsQueryState, "tab" | "filter" | "priorities" | "sort" | "q" | "assignee" | "tag" | "unresolved">,
+): Omit<ListIssuesPageOptions, "redirects" | "signal"> {
+  const triage = knownModules === null || knownModules.has("triage");
+  const collaboration = triage && (knownModules === null || knownModules.has("collaboration"));
+  const priority = PRIORITIES.map((p) => p.value).filter((p) => params.priorities.has(p));
+  return {
+    kind: defaultIssueKind(),
+    status: defaultIssueStatuses(params.tab),
+    priority: triage && priority.length > 0 ? priority : undefined,
+    filter: params.filter === "all" ? undefined : params.filter,
+    sort: triage && params.sort === "priority" ? "priority" : undefined,
+    q: params.q.trim() || undefined,
+    assigneeId: collaboration && params.assignee !== "all" ? params.assignee : undefined,
+    tagId: collaboration && params.tag !== "all" ? params.tag : undefined,
+    unresolved: collaboration && params.unresolved ? true : undefined,
+  };
 }
 
 /** Starts a non-redirecting `/api/me` prefetch unless one is already fresh. */
@@ -209,107 +224,30 @@ export function loadProjects(now = Date.now()): Promise<Project[]> {
   return entry.promise;
 }
 
-function issueListKey(projectId: string, kind?: Issue["kind"]): string {
-  return `${projectId}:${kind ?? "all"}`;
-}
-
-/** Starts a non-redirecting `api.listIssues` prefetch unless one for the same
- *  list is still on its way. One that already answered is replaced, not
- *  reused: nobody took it, so it may be from before a change. */
-export function prefetchIssues(projectId: string, kind?: Issue["kind"], now = Date.now()): void {
-  sweepMap(issueListEntries, now);
-  const key = issueListKey(projectId, kind);
-  const existing = issueListEntries.get(key);
-  if (existing && !existing.settled && isFresh(existing.at, now)) return;
-
-  const listeners = new Set<(sofar: IssueListItem[]) => void>();
-  const consumers = new Set<() => boolean>();
-  // Stops paging between pages, as the screen's own read did: once every
-  // screen that took this read over has gone, or, before any has, once the
-  // read can't be taken any more or is for a kind the screen won't ask for.
-  // A read cut short is dropped, so nobody is handed half a list.
-  const stopped = () => {
-    const done =
-      consumers.size > 0
-        ? [...consumers].every((gone) => gone())
-        : !isFresh(entry.at, Date.now()) || (knownModules !== null && kind !== defaultIssueKind());
-    if (done && issueListEntries.get(key) === entry) issueListEntries.delete(key);
-    return done;
-  };
-  const entry: IssueListEntry = {
-    at: now,
-    listeners,
-    consumers,
-    promise: api.listIssues(projectId, {
-      kind,
-      redirects: false,
-      stopped,
-      onPage: (sofar) => {
-        entry.sofar = sofar;
-        for (const fn of listeners) fn(sofar);
-      },
-    }),
-  };
-  issueListEntries.set(key, entry);
-  entry.promise.then(
-    (issues) => {
-      entry.settled = true;
-      if (issueListEntries.get(key) === entry) entry.value = issues;
-      listeners.clear();
-    },
-    () => {
-      entry.settled = true;
-      if (issueListEntries.get(key) === entry) issueListEntries.delete(key);
-      listeners.clear();
-    },
-  );
-  swallowUnhandled(entry.promise);
-}
-
-/** Consumes a matching prefetched `listIssues` promise once (evicting via
- *  microtask so StrictMode double-effects share it while later navigations
- *  fetch fresh), or calls `api.listIssues` directly. */
-export function consumeIssues(
-  projectId: string,
-  opts: { kind?: Issue["kind"]; onPage?: (sofar: IssueListItem[]) => void; stopped?: () => boolean } = {},
-  now = Date.now(),
-): Promise<IssueListItem[]> {
-  const key = issueListKey(projectId, opts.kind);
-  const entry = issueListEntries.get(key);
-  if (entry && isFresh(entry.at, now)) {
-    queueMicrotask(() => {
-      if (issueListEntries.get(key) === entry) issueListEntries.delete(key);
-    });
-    entry.consumers.add(opts.stopped ?? (() => false));
-    if (opts.onPage) {
-      const notify = opts.onPage;
-      const stopped = opts.stopped;
-      if (entry.sofar && !stopped?.()) notify(entry.sofar);
-      const listener = (sofar: IssueListItem[]) => {
-        if (!stopped?.()) notify(sofar);
-      };
-      entry.listeners.add(listener);
-      void entry.promise.finally(() => {
-        entry.listeners.delete(listener);
-      });
-    }
-    return entry.promise.catch(rethrowWithRedirects);
-  }
-  issueListEntries.delete(key);
-  return api.listIssues(projectId, opts);
-}
-
 function issuePageKey(
   projectId: string,
   opts: Pick<
     ListIssuesPageOptions,
-    "kind" | "status" | "q" | "cursor" | "limit" | "assigneeId" | "tagId" | "unresolved"
+    | "kind"
+    | "status"
+    | "priority"
+    | "filter"
+    | "sort"
+    | "q"
+    | "cursor"
+    | "limit"
+    | "assigneeId"
+    | "tagId"
+    | "unresolved"
   >,
 ): string {
   return JSON.stringify([
     projectId,
     opts.kind ?? null,
     opts.status ? [...opts.status] : null,
+    opts.priority?.length ? [...opts.priority] : null,
+    opts.filter ?? null,
+    opts.sort === "priority" ? "priority" : null,
     opts.q?.trim() || null,
     opts.cursor ?? null,
     opts.limit ?? null,
@@ -421,7 +359,6 @@ export function forgetBootIssue(id: string): void {
  *  list opened next reads the reports as they are now: for a change (a merge,
  *  or its undo) the list it would show was read before. */
 export function forgetIssueLists(): void {
-  issueListEntries.clear();
   issuePageEntries.clear();
 }
 
@@ -438,7 +375,6 @@ export function clearBootCache(): void {
   invitesEntry = undefined;
   projectsEntry = undefined;
   knownModules = null;
-  issueListEntries.clear();
   issuePageEntries.clear();
   issueDetailEntries.clear();
 }

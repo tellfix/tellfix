@@ -246,7 +246,9 @@ function EndpointSettings({
       <div className="flex flex-wrap items-center gap-2">
         <Webhook className="size-4 shrink-0" aria-hidden />
         <span className="text-sm text-default">Webhook</span>
-        <span className="min-w-0 truncate text-sm text-emphasis">{connection.label}</span>
+        <span className="min-w-0 truncate text-sm text-emphasis" title={connection.label}>
+          {connection.label}
+        </span>
         <DestinationStatusBadge
           errorLabel={gone ? "URL gone" : autoPaused ? "Paused automatically" : null}
           active
@@ -326,18 +328,24 @@ function EndpointSettings({
           <div className="space-y-2 text-xs text-muted">
             <div className="flex items-center gap-2">
               <span className="w-24 shrink-0">URL</span>
-              <span className="min-w-0 flex-1 truncate text-default">{endpoint.url}</span>
+              <span className="min-w-0 flex-1 truncate text-default" title={endpoint.url}>
+                {endpoint.url}
+              </span>
               <CopyButton text={endpoint.url} />
             </div>
             <div className="flex items-center gap-2">
               <span className="w-24 shrink-0">Signing secret</span>
-              <span className="min-w-0 flex-1 truncate text-default">{endpoint.secret}</span>
+              <span className="min-w-0 flex-1 truncate text-default" title={endpoint.secret}>
+                {endpoint.secret}
+              </span>
               <CopyButton text={endpoint.secret} />
             </div>
             {endpoint.previousSecret && endpoint.previousSecretUntil && (
               <div className="flex items-center gap-2">
                 <span className="w-24 shrink-0">Old secret</span>
-                <span className="min-w-0 flex-1 truncate text-default">{endpoint.previousSecret}</span>
+                <span className="min-w-0 flex-1 truncate text-default" title={endpoint.previousSecret}>
+                  {endpoint.previousSecret}
+                </span>
                 <CopyButton text={endpoint.previousSecret} />
               </div>
             )}
@@ -371,7 +379,7 @@ function EndpointSettings({
         ) : (
           <button
             type="button"
-            className="text-sm text-emphasis underline underline-offset-4 disabled:opacity-50"
+            className="rounded-sm text-sm text-emphasis underline underline-offset-4 focus-ring disabled:opacity-50"
             disabled={busy}
             onClick={() => void run("reveal", async () => setEndpoint(await api.getWebhook(connection.id)))}
           >

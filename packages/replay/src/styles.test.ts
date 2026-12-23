@@ -61,4 +61,19 @@ describe("replay styles", () => {
     );
     expect(coloured.filter(({ line }) => !line.includes("error"))).toEqual([]);
   });
+
+  it("outline the player and each control under keyboard focus, in the Highlight colour in forced colors", () => {
+    const [normal = "", forced = ""] = css.split("@media (forced-colors: active)");
+    for (const control of ["", "__btn", "__text-btn", "__range", "__marker", "__retry"]) {
+      const focused = `\\.bb-replay${control}:focus-visible[^{}]*\\{[^}]*`;
+      expect(normal).toMatch(new RegExp(`${focused}outline: 2px solid`));
+      expect(forced).toMatch(new RegExp(`${focused}outline-color: Highlight`));
+    }
+  });
+
+  it("make the text buttons at least 24px each way", () => {
+    const rule = css.match(/\.bb-replay__text-btn\s*\{[^}]*\}/)?.[0] ?? "";
+    expect(rule).toMatch(/min-width:\s*24px;/);
+    expect(rule).toMatch(/min-height:\s*24px;/);
+  });
 });

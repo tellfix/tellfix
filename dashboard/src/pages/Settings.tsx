@@ -1,15 +1,17 @@
-import { useState } from "react";
+import { Suspense, useState, type ComponentProps } from "react";
 import { Navigate, useNavigate, useSearchParams } from "react-router";
 import type { Project } from "@tellfix/shared";
 
 import { AiKeyEditor } from "../components/AiKeyEditor";
 import { AppsEditor } from "../components/AppsEditor";
 import { CopyButton } from "../components/CopyButton";
-import { DestinationsList } from "../components/DestinationsList";
 import { DomainsEditor } from "../components/DomainsEditor";
+import { ErrorBoundary } from "../components/ErrorBoundary";
 import { InstallSnippet } from "../components/InstallSnippet";
+import { LazyCsvImportWizard } from "../components/LazyCsvImportWizard";
 import { WidgetBrandingEditor } from "../components/WidgetBrandingEditor";
 import { NotificationsEditor } from "../components/NotificationsEditor";
+import { PortalSettingsEditor } from "../components/PortalSettingsEditor";
 import { ProjectTagsSettings } from "../components/ProjectTagsSettings";
 import { ReviewLinks } from "../components/ReviewLinks";
 import { SentryOrgEditor } from "../components/SentryOrgEditor";
@@ -18,14 +20,18 @@ import { VerifyInstallPanel } from "../components/VerifyInstallPanel";
 import { Button } from "../components/ui/button";
 import { FormField } from "../components/ui/form-field";
 import { Input } from "../components/ui/input";
+import { Loading } from "../components/ui/loading";
 import { StatusBanner } from "../components/ui/status-banner";
 import { api, isAuthRedirect } from "../lib/api";
+import { forgetIssueLists } from "../lib/boot-cache";
 import { oauthCallbackProvider, withoutOauthParams } from "../lib/destinations";
+import { destinationsTab } from "../lib/destinations-tab-loader";
 import { useModules } from "../lib/modules";
 import { FEATURE_BUTTON_SNIPPET, nativeSdkShipped } from "../lib/snippet";
 import { canAdmin } from "../lib/team";
 import { DestinationDataProvider } from "../lib/use-destination-data";
-import { LAST_PROJECT_KEY, useProject } from "../lib/useProject";
+import { LAST_PROJECT_KEY, savedFields, useProject, withImported, type ProjectChange } from "../lib/useProject";
+import { saveLabel, useSaveFeedback } from "../lib/use-save-feedback";
 import { usePageTitle } from "../lib/page-title";
 import { cn } from "../lib/utils";
 
@@ -38,11 +44,15 @@ function ProjectName({
 }: {
   project: Project;
   editable: boolean;
-  onRenamed: (updated: Project) => void;
+  onRenamed: (changed: ProjectChange) => void;
 }) {
   const [value, setValue] = useState(project.name);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [prevName, setPrevName] = useState(project.name);
+  if (prevName !== project.name) {
+    setPrevName(project.name);
+    setValue(project.name);
+  }
+  const feedback = useSaveFeedback();
 
   if (!editable) {
     return <div className="rounded-xl bg-elevated px-4 py-3 text-sm text-emphasis">{project.name}</div>;
@@ -51,17 +61,11 @@ function ProjectName({
   async function save(e: React.SubmitEvent) {
     e.preventDefault();
     const trimmed = value.trim();
-    if (!trimmed || trimmed === project.name) return;
-    setBusy(true);
-    setError(null);
-    try {
+    if (feedback.pending || !trimmed || trimmed === project.name) return;
+    await feedback.run(async () => {
       const updated = await api.updateProject(project.id, { name: trimmed });
-      onRenamed(updated);
-    } catch (err) {
-      if (!isAuthRedirect(err)) setError((err as Error).message);
-    } finally {
-      setBusy(false);
-    }
+      onRenamed(savedFields(updated, { name: trimmed }));
+    }, "Saved");
   }
 
   return (
@@ -69,16 +73,23 @@ function ProjectName({
       <form onSubmit={save} className="flex items-center gap-2">
         <Input
           value={value}
-          onChange={(e) => setValue(e.target.value)}
+          onChange={(e) => {
+            setValue(e.target.value);
+            feedback.clear();
+          }}
           maxLength={100}
-          disabled={busy}
+          readOnly={feedback.pending}
           aria-label="Project name"
         />
-        <Button type="submit" variant="secondary" disabled={busy || !value.trim() || value.trim() === project.name}>
-          {busy ? "Saving…" : "Save"}
+        <Button
+          type="submit"
+          variant="secondary"
+          aria-disabled={feedback.pending || !value.trim() || value.trim() === project.name}
+        >
+          {saveLabel(feedback)}
         </Button>
       </form>
-      {error && <StatusBanner className="mt-2 text-xs">{error}</StatusBanner>}
+      {feedback.error && <StatusBanner className="mt-2 text-xs">{feedback.error}</StatusBanner>}
     </div>
   );
 }
@@ -209,6 +220,11 @@ function ReviewLinksSection({ project, admin }: { project: Project; admin: boole
   );
 }
 
+function LazyDestinationsList(props: ComponentProps<typeof destinationsTab.Component>) {
+  const Component = destinationsTab.Component;
+  return <Component {...props} />;
+}
+
 export function Settings() {
   const { project, projects, setProject, removeProject } = useProject();
   usePageTitle(project ? `Settings · ${project.name}` : null);
@@ -268,7 +284,7 @@ export function Settings() {
             onClick={() => selectTab(t.key)}
             aria-current={activeTab === t.key ? "page" : undefined}
             className={cn(
-              "border-b-2 px-3 py-2 text-sm",
+              "border-b-2 px-3 py-2 text-sm focus-ring",
               activeTab === t.key
                 ? "border-current text-emphasis"
                 : "border-transparent text-muted hover:text-emphasis",
@@ -289,17 +305,14 @@ export function Settings() {
                 : "Shown in the sidebar and across reports. Team admins change settings."
             }
           >
-            <ProjectName
-              key={`${project.id}:${project.name}`}
-              project={project}
-              editable={admin}
-              onRenamed={(updated) => setProject(updated)}
-            />
+            <ProjectName key={project.id} project={project} editable={admin} onRenamed={setProject} />
           </SettingsSection>
 
           <SettingsSection label="Project key" hint="Identifies this project in the snippet.">
             <div className="flex items-center justify-between gap-3 rounded-xl bg-elevated px-4 py-3">
-              <code className="truncate text-xs text-default sm:text-sm">{project.key}</code>
+              <code className="truncate text-xs text-default sm:text-sm" title={project.key}>
+                {project.key}
+              </code>
               <CopyButton text={project.key} />
             </div>
           </SettingsSection>
@@ -320,7 +333,7 @@ export function Settings() {
                   key={`domains:${project.id}`}
                   projectId={project.id}
                   origins={project.allowedOrigins}
-                  onChange={(allowedOrigins) => setProject({ ...project, allowedOrigins })}
+                  onChange={(allowedOrigins) => setProject({ id: project.id, allowedOrigins })}
                 />
               </div>
             </SettingsSection>
@@ -357,7 +370,7 @@ export function Settings() {
                     key={`apps:${project.id}`}
                     projectId={project.id}
                     apps={project.allowedApps}
-                    onChange={(allowedApps) => setProject({ ...project, allowedApps })}
+                    onChange={(allowedApps) => setProject({ id: project.id, allowedApps })}
                   />
                 </div>
               ) : (
@@ -393,6 +406,24 @@ export function Settings() {
               onChange={setProject}
             />
           </SettingsSection>
+
+          {has("features") && (
+            <SettingsSection
+              label="Public portal"
+              hint={
+                admin
+                  ? "Share a public roadmap and voting board for features you choose to publish. Private reports and customer identities never leave your dashboard."
+                  : "Share a public roadmap and voting board for features you choose to publish. Team admins change settings."
+              }
+            >
+              <PortalSettingsEditor
+                key={`portal:${project.id}:${project.portalSlug ?? ""}`}
+                project={project}
+                admin={admin}
+                onChange={setProject}
+              />
+            </SettingsSection>
+          )}
 
           {admin && (
             <SettingsSection label="Danger zone" hint="This can't be undone.">
@@ -470,12 +501,22 @@ export function Settings() {
             }
           >
             <DestinationDataProvider key={`destinations:${project.id}`} teamId={project.team.id} projectId={project.id}>
-              <DestinationsList
-                key={`destinations:${project.id}`}
-                project={project}
-                admin={admin}
-                initialExpanded={oauthFromUrl}
-              />
+              <ErrorBoundary variant="inline" resetKey={`destinations:${project.id}`}>
+                <Suspense
+                  fallback={
+                    <div className="rounded-xl bg-elevated px-4 py-3.5">
+                      <Loading />
+                    </div>
+                  }
+                >
+                  <LazyDestinationsList
+                    key={`destinations:${project.id}`}
+                    project={project}
+                    admin={admin}
+                    initialExpanded={oauthFromUrl}
+                  />
+                </Suspense>
+              </ErrorBoundary>
             </DestinationDataProvider>
           </SettingsSection>
         </div>
@@ -497,7 +538,7 @@ export function Settings() {
                   key={`sentry:${project.id}`}
                   projectId={project.id}
                   sentryOrg={project.sentryOrg}
-                  onChange={(sentryOrg) => setProject({ ...project, sentryOrg })}
+                  onChange={(sentryOrg) => setProject({ id: project.id, sentryOrg })}
                 />
               </div>
             ) : (
@@ -522,7 +563,7 @@ export function Settings() {
                     key={`ai:${project.id}`}
                     projectId={project.id}
                     hasKey={project.aiKey}
-                    onChange={(aiKey) => setProject({ ...project, aiKey })}
+                    onChange={(aiKey) => setProject({ id: project.id, aiKey })}
                   />
                 </div>
               ) : (
@@ -534,6 +575,25 @@ export function Settings() {
               )}
             </SettingsSection>
           )}
+
+          <SettingsSection
+            label="Import from CSV"
+            hint={
+              admin
+                ? "Bring existing reports from BugHerd, Marker.io, or another issue tracker into this project. Re-uploading the same file skips reports already imported."
+                : "Bring existing reports from BugHerd, Marker.io, or another issue tracker into this project. Team admins run bulk imports."
+            }
+          >
+            <LazyCsvImportWizard
+              key={`import:${project.id}`}
+              projectId={project.id}
+              admin={admin}
+              onImported={(added) => {
+                forgetIssueLists();
+                setProject(withImported(project, added));
+              }}
+            />
+          </SettingsSection>
         </div>
       )}
     </SettingsPage>
