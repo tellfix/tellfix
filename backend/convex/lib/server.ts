@@ -65,8 +65,8 @@ export async function removeDestination(db: DatabaseWriter, destinationId: strin
     .query("deliveries")
     .withIndex("by_destination", (q) => q.eq("destinationId", destinationId))
     .collect();
-  for (const delivery of sent) await db.patch(delivery._id, { destinationId: null });
-  await db.delete(destination._id);
+  for (const delivery of sent) await db.patch("deliveries", delivery._id, { destinationId: null });
+  await db.delete("destinations", destination._id);
 }
 
 /**
@@ -78,7 +78,7 @@ export async function clearDuplicatesOf(db: DatabaseWriter, issueId: string): Pr
     .query("issues")
     .withIndex("by_duplicate_of", (q) => q.eq("duplicateOf", issueId))
     .collect();
-  for (const row of merged) await db.patch(row._id, { duplicateOf: null });
+  for (const row of merged) await db.patch("issues", row._id, { duplicateOf: null });
 }
 
 /** Removes a connection and, like the Postgres cascade, its destinations. */
@@ -93,5 +93,5 @@ export async function removeConnection(db: DatabaseWriter, connectionId: string)
     .withIndex("by_connection", (q) => q.eq("connectionId", connectionId))
     .collect();
   for (const destination of destinations) await removeDestination(db, destination.id);
-  await db.delete(connection._id);
+  await db.delete("connections", connection._id);
 }

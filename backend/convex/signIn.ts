@@ -25,7 +25,7 @@ export const recordAttempt = serverMutation({
       .unique();
     const recent = (row?.attemptedAt ?? []).filter((time) => time >= since);
     const attemptedAt = [...recent, at].slice(-keep);
-    if (row) await ctx.db.patch(row._id, { attemptedAt });
+    if (row) await ctx.db.patch("signInAttempts", row._id, { attemptedAt });
     else await ctx.db.insert("signInAttempts", { identifier, attemptedAt });
     return recent.length + 1;
   },
@@ -39,7 +39,7 @@ export const replaceCode = serverMutation({
       .query("verificationTokens")
       .withIndex("by_identifier_token", (q) => q.eq("identifier", code.identifier))
       .collect();
-    for (const token of pending) await ctx.db.delete(token._id);
+    for (const token of pending) await ctx.db.delete("verificationTokens", token._id);
     await ctx.db.insert("verificationTokens", code);
   },
 });
@@ -52,7 +52,7 @@ export const revokeCodes = serverMutation({
       .query("verificationTokens")
       .withIndex("by_identifier_token", (q) => q.eq("identifier", identifier))
       .collect();
-    for (const token of pending) await ctx.db.delete(token._id);
+    for (const token of pending) await ctx.db.delete("verificationTokens", token._id);
   },
 });
 
@@ -64,6 +64,6 @@ export const forgetAttempts = serverMutation({
       .query("signInAttempts")
       .withIndex("by_identifier", (q) => q.eq("identifier", identifier))
       .unique();
-    if (row) await ctx.db.delete(row._id);
+    if (row) await ctx.db.delete("signInAttempts", row._id);
   },
 });
