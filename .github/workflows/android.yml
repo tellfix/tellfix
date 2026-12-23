@@ -18,6 +18,12 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  # The label is in the group so that a push's run from before it was put on,
+  # which skips everything, can't cancel the run the label started.
+  group: android-${{ github.ref }}-${{ contains(github.event.pull_request.labels.*.name, 'ci') }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   android:
     if: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci') }}
