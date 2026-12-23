@@ -137,7 +137,7 @@ export function createBackground({
     if ((await current()).login?.deviceCode === login.deviceCode) await session.remove(["login"]);
   }
 
-  const messageOf = (err: unknown, fallback: string) => (err instanceof Error ? err.message : fallback);
+  const messageOf = (err: unknown, fallback: string) => (err instanceof Error && err.message ? err.message : fallback);
 
   /** The badge on the toolbar button, for one tab. */
   const badge = (tabId: number, text: string) => ext.action.setBadgeText({ tabId, text }).catch(() => undefined);

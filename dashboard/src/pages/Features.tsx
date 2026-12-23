@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Link, Navigate, useNavigate } from "react-router";
+import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react-router";
 import { Download, ExternalLink, Globe, Lightbulb, Lock, Plus } from "lucide-react";
 import type { Feature, IssueListItem, Project } from "@tellfix/shared";
 
@@ -24,8 +24,10 @@ import {
   byDemand,
   FEATURE_FILTERS,
   type FeatureFilterKey,
+  parseFeatureFilter,
   titleFromRequest,
   totalDemand,
+  updateFeatureFilter,
   waitingRequests,
 } from "../lib/feature";
 import { importanceLabel } from "../lib/issue";
@@ -51,10 +53,11 @@ function Demand({ requestCount, voteCount }: { requestCount: number; voteCount: 
   );
 }
 
-function FeatureRow({ feature, projectId }: { feature: Feature; projectId: string }) {
+function FeatureRow({ feature, projectId, back }: { feature: Feature; projectId: string; back: string }) {
   return (
     <Link
       to={`/projects/${projectId}/features/${feature.id}`}
+      state={{ back }}
       className="flex min-w-0 flex-1 items-center gap-4 px-4 py-3 hover:bg-interactive-hover"
     >
       <Demand requestCount={feature.requestCount} voteCount={feature.voteCount} />
@@ -97,6 +100,7 @@ function PublishToggle({ feature, busy, onToggle }: { feature: Feature; busy: bo
 function WaitingRow({
   request,
   projectId,
+  back,
   features,
   busy,
   onStart,
@@ -104,6 +108,7 @@ function WaitingRow({
 }: {
   request: IssueListItem;
   projectId: string;
+  back: string;
   features: Feature[];
   busy: boolean;
   onStart: (request: IssueListItem) => void;
@@ -117,7 +122,7 @@ function WaitingRow({
   ].filter(Boolean);
   return (
     <div className="flex flex-wrap items-center gap-3 px-4 py-3">
-      <Link to={`/projects/${projectId}/issues/${request.id}`} className="min-w-0 flex-1 basis-64">
+      <Link to={`/projects/${projectId}/issues/${request.id}`} state={{ back }} className="min-w-0 flex-1 basis-64">
         <span className="block truncate text-sm text-emphasis hover:underline" title={titleFromRequest(request)}>
           {titleFromRequest(request)}
         </span>
@@ -171,12 +176,21 @@ interface BoardData {
 function FeaturesBoard({ project }: { project: Project }) {
   const projectId = project.id;
   const navigate = useNavigate();
+  const location = useLocation();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const filter = parseFeatureFilter(searchParams);
+  const setFilter = useCallback(
+    (next: FeatureFilterKey) => {
+      setSearchParams((prev) => updateFeatureFilter(prev, next), { replace: true });
+    },
+    [setSearchParams],
+  );
+  const currentUrl = `${location.pathname}${location.search}`;
   const [data, setData] = useState<BoardData | null>(null);
   // A failed read of the board, which Try again repeats; a failed change
   // goes to `error` instead, since reading the board again wouldn't redo it.
   const [loadError, setLoadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [filter, setFilter] = useState<FeatureFilterKey>("open");
   const [titleError, setTitleError] = useState<string | null>(null);
   const [newTitle, setNewTitle] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -306,7 +320,7 @@ function FeaturesBoard({ project }: { project: Project }) {
     reportError(null);
     try {
       const feature = await api.createFeature(projectId, { title, requestIds });
-      navigate(`/projects/${projectId}/features/${feature.id}`);
+      navigate(`/projects/${projectId}/features/${feature.id}`, { state: { back: currentUrl } });
     } catch (e) {
       if (!isAuthRedirect(e)) reportError((e as Error).message);
       setBusy(false);
@@ -416,6 +430,7 @@ function FeaturesBoard({ project }: { project: Project }) {
                   <li key={request.id}>
                     <WaitingRow
                       request={request}
+                      back={currentUrl}
                       projectId={projectId}
                       features={data.features}
                       busy={busy}
@@ -470,7 +485,7 @@ function FeaturesBoard({ project }: { project: Project }) {
             >
               {FEATURE_FILTERS.map((f) => {
                 const count = data.features.filter(f.match).length;
-                if (f.key !== "open" && f.key !== "all" && count === 0) return null;
+                if (f.key !== "open" && f.key !== "all" && f.key !== filter && count === 0) return null;
                 return (
                   <FilterToggleItem key={f.key} value={f.key}>
                     {f.label} <span className="tabular-nums">{count}</span>
@@ -482,7 +497,7 @@ function FeaturesBoard({ project }: { project: Project }) {
               <ul className="overflow-hidden rounded-xl bg-elevated">
                 {shown.map((feature) => (
                   <li key={feature.id} className={publishes ? "flex items-center gap-2 pr-3" : undefined}>
-                    <FeatureRow feature={feature} projectId={projectId} />
+                    <FeatureRow feature={feature} projectId={projectId} back={currentUrl} />
                     {publishes && (
                       <PublishToggle
                         feature={feature}
