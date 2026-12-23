@@ -351,9 +351,13 @@ const ReportRow = memo(function ReportRow({
             </span>
           </Tip>
         )}
-        <span className="truncate text-sm text-emphasis">{title}</span>
+        <span className="truncate text-sm text-emphasis" title={title}>
+          {title}
+        </span>
         {meta.length > 0 && (
-          <span className="hidden min-w-0 truncate text-xs text-muted sm:block">{meta.join(" · ")}</span>
+          <span className="hidden min-w-0 truncate text-xs text-muted sm:block" title={meta.join(" · ")}>
+            {meta.join(" · ")}
+          </span>
         )}
       </span>
       <span className="hidden shrink-0 items-center gap-1.5 sm:flex">
@@ -361,9 +365,11 @@ const ReportRow = memo(function ReportRow({
           issue.tags.slice(0, 2).map((tag) => (
             <span
               key={tag.id}
+              title={tag.name}
               className="inline-flex max-w-28 items-center gap-1 truncate rounded-md bg-background px-1.5 py-0.5 text-xs text-default"
             >
               <Tag className="size-2.5 shrink-0 text-muted" aria-hidden />
+              {/* truncate-ok: the chip has the title */}
               <span className="truncate">{tag.name}</span>
             </span>
           ))}
@@ -372,8 +378,10 @@ const ReportRow = memo(function ReportRow({
         )}
         {issue.assignee && (
           <Tip label={`Assigned to ${issue.assignee.name ?? issue.assignee.email}`}>
+            {/* truncate-ok: the Tip names them */}
             <span className="inline-flex max-w-24 items-center gap-1 truncate text-xs text-muted">
               <User className="size-3 shrink-0" aria-hidden />
+              {/* truncate-ok: the Tip names them */}
               <span className="truncate">{issue.assignee.name ?? issue.assignee.email}</span>
             </span>
           </Tip>
@@ -2227,7 +2235,7 @@ export function Reports() {
                   aria-pressed={unresolvedOnly}
                   onClick={toggleUnresolvedOnly}
                   className={cn(
-                    "inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs",
+                    "inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs focus-ring",
                     unresolvedOnly ? "bg-interactive-hover text-emphasis" : "text-muted hover:text-emphasis",
                   )}
                 >

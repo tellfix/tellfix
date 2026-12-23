@@ -19,6 +19,13 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  # The label is in the group so that a push's run from before it was put on,
+  # which skips everything, can't cancel the run the label started.
+  # So is the event, so that a merge to main can't replace a waiting publish.
+  group: jetbrains-${{ github.event_name }}-${{ github.ref }}-${{ contains(github.event.pull_request.labels.*.name, 'ci') }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 defaults:
   run:
     working-directory: integrations/jetbrains
@@ -53,7 +60,13 @@ jobs:
     runs-on: ubuntu-latest
     environment: jetbrains
     timeout-minutes: 30
-    concurrency: jetbrains-release
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    concurrency:
+      group: jetbrains-release
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -66,7 +79,30 @@ jobs:
         with:
           gradle-version: "9.3.1"
           cache-disabled: true
-      - run: gradle --no-daemon publishPlugin -PpublishConfirmed=true
+      - name: Sign plugin and verify signature
+        run: gradle --no-daemon signPlugin verifyPluginSignature
+        env:
+          CERTIFICATE_CHAIN: ${{ secrets.CERTIFICATE_CHAIN }}
+          PRIVATE_KEY: ${{ secrets.PRIVATE_KEY }}
+          PRIVATE_KEY_PASSWORD: ${{ secrets.PRIVATE_KEY_PASSWORD }}
+      - name: Compute SHA-256 checksums
+        run: |
+          (cd build/distributions && sha256sum *.zip > SHA256SUMS)
+          {
+            echo "### JetBrains plugin SHA-256 checksums"
+            echo ""
+            echo '```'
+            cat build/distributions/SHA256SUMS
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Attest plugin archives and SHA256SUMS
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            integrations/jetbrains/build/distributions/*.zip
+            integrations/jetbrains/build/distributions/SHA256SUMS
+      - name: Publish plugin to JetBrains Marketplace
+        run: gradle --no-daemon publishPlugin -PpublishConfirmed=true
         env:
           CERTIFICATE_CHAIN: ${{ secrets.CERTIFICATE_CHAIN }}
           PRIVATE_KEY: ${{ secrets.PRIVATE_KEY }}

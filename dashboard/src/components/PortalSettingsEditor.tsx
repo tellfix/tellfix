@@ -183,7 +183,9 @@ export function PortalSettingsEditor({
 
       {activeUrl && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-background px-3.5 py-2.5">
-          <code className="min-w-0 flex-1 truncate text-xs text-default">{activeUrl}</code>
+          <code className="min-w-0 flex-1 truncate text-xs text-default" title={activeUrl}>
+            {activeUrl}
+          </code>
           <div className="flex shrink-0 items-center gap-2">
             <CopyButton text={activeUrl} label="Copy link" />
             <a

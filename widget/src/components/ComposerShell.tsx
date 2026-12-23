@@ -175,7 +175,11 @@ export function ComposerShell({
       }}
     >
       <PanelHeader title={title} onClose={draft.requestClose} />
-      {caption && <p className="-mt-2 mb-3 truncate text-xs text-muted">{caption}</p>}
+      {caption && (
+        <p title={caption} className="-mt-2 mb-3 truncate text-xs text-muted">
+          {caption}
+        </p>
+      )}
       {draft.showConfirm && (
         <DiscardStrip message="Discard this draft?" onKeep={draft.keepEditing} onDiscard={draft.handleConfirmDiscard} />
       )}

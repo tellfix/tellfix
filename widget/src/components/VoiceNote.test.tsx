@@ -599,6 +599,20 @@ describe("Composer with the recording's voice", () => {
     expect(button("Play voice note")).toBeUndefined();
     expect(button("Record a voice note")).toBeUndefined();
   });
+
+  it("exposes full caption and idle voice prompt via title attributes", () => {
+    const longCaption = "A very long project caption that truncates inside the narrow widget panel";
+    act(() =>
+      root.render(
+        <Composer sessionReady caption={longCaption} position="bottom-right" onCancel={() => {}} onSubmit={() => {}} />,
+      ),
+    );
+    const captionEl = container.querySelector<HTMLElement>("p.truncate");
+    expect(captionEl?.title).toBe(longCaption);
+
+    const promptSpan = container.querySelector<HTMLElement>("span.truncate");
+    expect(promptSpan?.title).toBe("Say what went wrong");
+  });
 });
 
 describe("VoiceNote live announcements", () => {

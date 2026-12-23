@@ -23,6 +23,7 @@ import { CopyButton } from "./CopyButton";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { Eyebrow } from "./Eyebrow";
 import { AppSteps, CrashBlock, VideoWithTaps } from "./IssueAppEvents";
+import { ScrollRegion } from "./ScrollRegion";
 import { LoadError } from "./ui/load-error";
 
 /** Structural subset of report fields shared by authenticated `Issue` and
@@ -86,7 +87,7 @@ function Shot({ label, url, size, onZoom }: { label: string; url: string; size?:
       type="button"
       onClick={() => onZoom(url)}
       aria-label={`Enlarge ${label.toLowerCase()}`}
-      className="group relative block w-full overflow-hidden rounded-xl bg-elevated"
+      className="group relative block w-full overflow-hidden rounded-xl bg-elevated focus-ring focus-ring-inset"
     >
       <img
         src={url}
@@ -136,13 +137,19 @@ export function ReportHeaderMeta({
       href={pageHref}
       target="_blank"
       rel="noreferrer"
+      title={pageText}
       className="flex min-w-0 max-w-full items-center gap-1 text-emphasis underline underline-offset-4"
     >
+      {/* truncate-ok: the link has the title */}
       <span className="truncate">{pageText}</span>
       <ExternalLink className="h-3 w-3 shrink-0" />
     </a>
   ) : (
-    pageText && <span className="min-w-0 max-w-full truncate text-emphasis">{pageText}</span>
+    pageText && (
+      <span className="min-w-0 max-w-full truncate text-emphasis" title={pageText}>
+        {pageText}
+      </span>
+    )
   );
 
   return (
@@ -284,9 +291,12 @@ export function ReportTranscript({ issue }: { issue: Pick<ReportIssue, "audio" |
         {transcript.text && <CopyButton text={transcript.text} />}
       </div>
       {transcript.text ? (
-        <p className="max-h-80 overflow-y-auto overscroll-contain whitespace-pre-wrap wrap-anywhere rounded-xl bg-elevated p-4 text-sm leading-relaxed text-default">
-          {transcript.text}
-        </p>
+        <ScrollRegion
+          label={transcript.label}
+          className="max-h-80 overflow-y-auto overscroll-contain rounded-xl bg-elevated p-4"
+        >
+          <p className="whitespace-pre-wrap wrap-anywhere text-sm leading-relaxed text-default">{transcript.text}</p>
+        </ScrollRegion>
       ) : (
         <p className="px-1 text-xs text-muted">
           {transcript.status === "pending" ? "Transcribing…" : "Transcription failed."}
