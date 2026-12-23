@@ -735,16 +735,11 @@ export function Reports() {
   const featuresOn = has("features");
   const collaborationOn = has("collaboration");
   const teamsOn = has("teams");
-  const [collabFilter, setCollabFilter] = useState<{
-    scope: string;
-    assignee: string;
-    tag: string;
-    unresolved: boolean;
-  } | null>(null);
+  // null for a list that couldn't be read: a filter naming one of its ids stays.
   const [collabData, setCollabData] = useState<{
     scope: string;
-    members: TeamMember[];
-    tags: ProjectTag[];
+    members: TeamMember[] | null;
+    tags: ProjectTag[] | null;
   } | null>(null);
   const [searchParams, setSearchParams] = useSearchParams();
   const params = useMemo(() => parseReportsParams(searchParams), [searchParams]);
@@ -799,10 +794,34 @@ export function Reports() {
     ? "all"
     : (pickedTab ?? (fallbackTab?.scope === scope ? fallbackTab.tab : "inbox"));
   const tabDef = useMemo(() => TRIAGE_TABS.find((t) => t.key === activeTab) ?? TRIAGE_TABS[0], [activeTab]);
-  const activeCollab = collabFilter?.scope === scope ? collabFilter : null;
-  const assigneeFilter = activeCollab?.assignee ?? "all";
-  const tagFilter = activeCollab?.tag ?? "all";
-  const unresolvedOnly = activeCollab?.unresolved ?? false;
+  const members = useMemo(
+    () => (project && collabData?.scope === project.id ? (collabData.members ?? []) : []),
+    [project, collabData],
+  );
+  const projectTags = useMemo(
+    () => (project && collabData?.scope === project.id ? (collabData.tags ?? []) : []),
+    [project, collabData],
+  );
+  const collabRead = project && collabData?.scope === project.id ? collabData : null;
+  const membersKnown = Boolean(collabRead?.members);
+  const tagsKnown = Boolean(collabRead?.tags);
+  const assigneeFilter = useMemo(() => {
+    if (!triageOn || !collaborationOn || !project) return "all";
+    if (params.assignee === "all") return "all";
+    if (params.assignee === "unassigned") {
+      return !membersKnown || members.length > 0 ? "unassigned" : "all";
+    }
+    if (membersKnown && !members.some((m) => m.userId === params.assignee)) return "all";
+    return params.assignee;
+  }, [triageOn, collaborationOn, project, params.assignee, membersKnown, members]);
+  const tagFilter = useMemo(() => {
+    if (!triageOn || !collaborationOn || !project) return "all";
+    if (params.tag === "all") return "all";
+    if (tagsKnown && !projectTags.some((t) => t.id === params.tag)) return "all";
+    return params.tag;
+  }, [triageOn, collaborationOn, project, params.tag, tagsKnown, projectTags]);
+  const unresolvedOnly = triageOn && collaborationOn ? params.unresolved : false;
+  const hasCollabFilter = assigneeFilter !== "all" || tagFilter !== "all" || unresolvedOnly;
   const apiPriority = useMemo(() => {
     if (activePriorities.size === 0) return undefined;
     return PRIORITIES.map((p) => p.value).filter((p) => activePriorities.has(p));
@@ -872,13 +891,15 @@ export function Reports() {
   const resetFilters = useCallback(() => {
     clearSearchText(false);
     setDebouncedQuery("");
-    setCollabFilter(null);
     updateParams({
       filter: "all",
       priorities: EMPTY_PRIORITIES,
       sort: "newest",
       q: "",
       hide: EMPTY_SET,
+      assignee: "all",
+      tag: "all",
+      unresolved: false,
     });
   }, [clearSearchText, updateParams]);
   const prevUrlQuery = useRef(params.q);
@@ -1200,10 +1221,8 @@ export function Reports() {
     if (!project) return;
     let cancelled = false;
     Promise.all([
-      teamsOn ? api.listMembers(project.team.id).catch(() => [] as TeamMember[]) : Promise.resolve([] as TeamMember[]),
-      collaborationOn
-        ? api.listProjectTags(project.id).catch(() => [] as ProjectTag[])
-        : Promise.resolve([] as ProjectTag[]),
+      teamsOn ? api.listMembers(project.team.id).catch(() => null) : [],
+      collaborationOn ? api.listProjectTags(project.id).catch(() => null) : [],
     ]).then(([membersList, tagsList]) => {
       if (!cancelled) setCollabData({ scope: project.id, members: membersList, tags: tagsList });
     });
@@ -1212,44 +1231,11 @@ export function Reports() {
     };
   }, [project, teamsOn, collaborationOn]);
 
-  const members = useMemo(
-    () => (project && collabData?.scope === project.id ? collabData.members : []),
-    [project, collabData],
-  );
-  const projectTags = useMemo(
-    () => (project && collabData?.scope === project.id ? collabData.tags : []),
-    [project, collabData],
-  );
-  const setAssigneeFilter = useCallback(
-    (assignee: string) =>
-      setCollabFilter((prev) => ({
-        scope,
-        assignee,
-        tag: prev?.scope === scope ? prev.tag : "all",
-        unresolved: prev?.scope === scope ? prev.unresolved : false,
-      })),
-    [scope],
-  );
-  const setTagFilter = useCallback(
-    (tag: string) =>
-      setCollabFilter((prev) => ({
-        scope,
-        assignee: prev?.scope === scope ? prev.assignee : "all",
-        tag,
-        unresolved: prev?.scope === scope ? prev.unresolved : false,
-      })),
-    [scope],
-  );
-  const toggleUnresolvedOnly = useCallback(
-    () =>
-      setCollabFilter((prev) => ({
-        scope,
-        assignee: prev?.scope === scope ? prev.assignee : "all",
-        tag: prev?.scope === scope ? prev.tag : "all",
-        unresolved: prev?.scope === scope ? !prev.unresolved : true,
-      })),
-    [scope],
-  );
+  const setAssigneeFilter = useCallback((assignee: string) => updateParams({ assignee }), [updateParams]);
+  const setTagFilter = useCallback((tag: string) => updateParams({ tag }), [updateParams]);
+  const toggleUnresolvedOnly = useCallback(() => {
+    editParams((prev) => updateReportsParams(prev, { unresolved: !parseReportsParams(prev).unresolved }));
+  }, [editParams]);
 
   // the list read for this project, tab, filters, sort, and search
   const fresh = result && sameResultQuery(result, queryKey) ? result : null;
@@ -1364,19 +1350,27 @@ export function Reports() {
     for (const issue of countable) counts[issue.priority] += 1;
     return counts;
   }, [countable]);
+  // The API has filtered what it sent; rows changed here since, or shown from
+  // the unfiltered list, are filtered here.
+  const held = useMemo(() => scoped?.filter(listHolds(queryKey, featuresOn)) ?? null, [scoped, queryKey, featuresOn]);
   const filterCounts = useMemo(() => {
     const counts: Partial<Record<ReportFilterKey, number>> = {};
     if (countable) {
       const inPriority = countable.filter((i) => activePriorities.size === 0 || activePriorities.has(i.priority));
       for (const { key, match } of REPORT_FILTERS) counts[key] = inPriority.filter(match).length;
+    } else if (
+      fresh &&
+      !fresh.error &&
+      filter === "all" &&
+      held &&
+      visibleProjects.every((p) => fresh.pages[p.id]?.next === null)
+    ) {
+      for (const { key, match } of REPORT_FILTERS) counts[key] = held.filter(match).length;
     } else if (totalCount !== null) {
       counts[filter] = totalCount;
     }
     return counts;
-  }, [countable, activePriorities, totalCount, filter]);
-  // The API has filtered what it sent; rows changed here since, or shown from
-  // the unfiltered list, are filtered here.
-  const held = useMemo(() => scoped?.filter(listHolds(queryKey, featuresOn)) ?? null, [scoped, queryKey, featuresOn]);
+  }, [countable, activePriorities, fresh, filter, held, visibleProjects, totalCount]);
   const listedFor = current?.q ?? "";
   const filtered = useMemo(() => {
     if (!held) return null;
@@ -2348,7 +2342,7 @@ export function Reports() {
                       : `No reports match "${query.trim()}".`
                     : activeTab === "inbox" && !hasOtherFilters
                       ? "Inbox zero. New reports land here until someone triages them."
-                      : `No ${filter === "all" ? "" : `${active.label.toLowerCase()} `}reports${activePriorities.size > 0 ? " with that priority" : ""} in ${tabDef.label} ${project ? "in this project" : "across your projects"}.`}
+                      : `No ${filter === "all" ? "" : `${active.label.toLowerCase()} `}reports${hasCollabFilter ? " matching current filters" : activePriorities.size > 0 ? " with that priority" : ""} in ${tabDef.label} ${project ? "in this project" : "across your projects"}.`}
               </p>
               {hasActiveFilters && (
                 <Button type="button" variant="secondary" size="sm" onClick={resetFilters}>

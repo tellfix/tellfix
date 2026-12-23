@@ -24,7 +24,7 @@ import { readStored } from "../storage/types.ts";
 import { UnreadableCredentialsError } from "../store/credentials.ts";
 import { nextAttemptAt } from "../store/delivery-rules.ts";
 import type { ConnectionRecord, DeliveryRecord, DestinationRecord } from "../store/types.ts";
-import { PROVIDER_NAME, reportUnreadableToken, unreadableToken } from "./tokens.ts";
+import { markConnectionRejected, PROVIDER_NAME, reportUnreadableToken, unreadableToken } from "./tokens.ts";
 import type { ReporterEmails } from "./intercom.ts";
 import { noteWebhookReport } from "./webhook-health.ts";
 
@@ -275,11 +275,7 @@ async function sendThrough(
   if (result.ok || result.status === undefined || !stopStatuses.includes(result.status) || conn.auth === "app") {
     return result;
   }
-  try {
-    await deps.store.integrations?.setConnectionStatus(conn.id, "needs_reauth", { credentials });
-  } catch (err) {
-    console.error(`[integrations] could not mark connection ${conn.id} as needing a new token:`, err);
-  }
+  await markConnectionRejected(deps.store.integrations, conn, credentials);
   return { ok: false, status: result.status, error: reconnect };
 }
 
