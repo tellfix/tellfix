@@ -420,7 +420,7 @@ export function RecordOverlay({
                 aria-label="Remove mark"
                 onPointerDown={(e) => e.stopPropagation()}
                 onClick={() => remove(m.id)}
-                className="pointer-events-auto absolute flex h-[24px] w-[24px] items-center justify-center rounded-full border border-default bg-elevated text-emphasis shadow-3xl focus-ring hover:bg-interactive-hover"
+                className="pointer-events-auto absolute flex h-[24px] w-[24px] items-center justify-center rounded-full border border-default bg-elevated text-emphasis shadow-3xl focus-ring hover:bg-interactive-hover pointer-coarse:before:absolute pointer-coarse:before:-inset-[11px] pointer-coarse:before:content-['']"
                 style={{ left, top }}
               >
                 <X className="h-3 w-3" />
@@ -492,7 +492,7 @@ export function RecordOverlay({
                   : "Voice on - click to mute"
             }
             aria-pressed={!muted && micOn}
-            className={`flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs focus-ring disabled:opacity-40 ${
+            className={`flex h-8 pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] items-center gap-1.5 rounded-md px-2.5 text-xs focus-ring disabled:opacity-40 ${
               micOn && !muted
                 ? "bg-interactive-hover text-emphasis"
                 : "text-muted hover:bg-interactive-hover hover:text-emphasis"
@@ -538,7 +538,7 @@ export function RecordOverlay({
             title={`Colour: ${colorName(color)}`}
             aria-label={`Colour: ${colorName(color)}`}
             onClick={() => setColor(nextColor)}
-            className="flex h-8 w-8 items-center justify-center rounded-full focus-ring hover:bg-interactive-hover"
+            className="flex h-8 w-8 pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] items-center justify-center rounded-full focus-ring hover:bg-interactive-hover"
           >
             <span className="h-4 w-4 rounded-full border border-default" style={{ background: color }} />
           </button>
@@ -558,7 +558,7 @@ export function RecordOverlay({
               onClick={onPauseToggle}
               aria-label={paused ? "Resume recording" : "Pause recording"}
               title={paused ? "Resume recording" : "Pause recording"}
-              className="ml-1 flex items-center gap-1.5 rounded-md border border-default px-2.5 py-1 text-xs text-default focus-ring hover:bg-interactive-hover hover:text-emphasis"
+              className="ml-1 flex min-h-[24px] min-w-[24px] pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] items-center gap-1.5 rounded-md border border-default px-2.5 py-1 text-xs text-default focus-ring hover:bg-interactive-hover hover:text-emphasis"
             >
               {paused ? <Play className="h-3 w-3" /> : <Pause className="h-3 w-3" />}
               {paused ? "Resume" : "Pause"}
@@ -572,7 +572,7 @@ export function RecordOverlay({
               title="Discard recording"
               aria-label="Discard recording"
               onClick={requestDiscard}
-              className="ml-1 flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted focus-ring hover:bg-interactive-hover hover:text-emphasis"
+              className="ml-1 flex min-h-[24px] min-w-[24px] pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] items-center gap-1 rounded-md px-2 py-1 text-xs text-muted focus-ring hover:bg-interactive-hover hover:text-emphasis"
             >
               <X className="h-3.5 w-3.5" />
               Discard
@@ -582,7 +582,7 @@ export function RecordOverlay({
           <button
             type="button"
             onClick={onStop}
-            className="ml-1 flex items-center gap-1.5 rounded-md bg-brand px-3 py-1 text-xs font-bold text-on-brand focus-ring hover:bg-brand-hover"
+            className="ml-1 flex min-h-[24px] min-w-[24px] pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] items-center gap-1.5 rounded-md bg-brand px-3 py-1 text-xs font-bold text-on-brand focus-ring hover:bg-brand-hover"
           >
             <Square className="h-3 w-3" /> Stop
           </button>
@@ -615,7 +615,7 @@ function ToolButton({
       aria-label={label}
       aria-pressed={active}
       onClick={onClick}
-      className={`flex h-8 w-8 items-center justify-center rounded-full focus-ring ${
+      className={`flex h-8 w-8 pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] items-center justify-center rounded-full focus-ring ${
         active ? "bg-brand text-on-brand" : "text-default hover:bg-interactive-hover hover:text-emphasis"
       }`}
     >
@@ -642,7 +642,7 @@ function IconButton({
       aria-label={label}
       disabled={disabled}
       onClick={onClick}
-      className="flex h-8 w-8 items-center justify-center rounded-full text-default focus-ring hover:bg-interactive-hover hover:text-emphasis disabled:opacity-30 disabled:hover:bg-transparent"
+      className="flex h-8 w-8 pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] items-center justify-center rounded-full text-default focus-ring hover:bg-interactive-hover hover:text-emphasis disabled:opacity-30 disabled:hover:bg-transparent"
     >
       {children}
     </button>

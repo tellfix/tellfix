@@ -202,7 +202,7 @@ export function MarkupToolbar({
                   onColor(c);
                   dismissPicker();
                 }}
-                className={`flex h-7 w-7 items-center justify-center rounded-lg focus-ring hover:bg-interactive-hover ${
+                className={`flex h-7 w-7 pointer-coarse:h-[44px] pointer-coarse:w-[44px] items-center justify-center rounded-lg focus-ring hover:bg-interactive-hover ${
                   c === color ? "bg-interactive-hover" : ""
                 }`}
               >
@@ -233,7 +233,7 @@ export function MarkupToolbar({
                 setShortcutsOpen(false);
                 shortcutsToggleRef.current?.focus();
               }}
-              className={`flex items-center justify-between gap-2 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-left text-xs focus-ring hover:bg-interactive-hover ${
+              className={`flex items-center justify-between gap-2 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-left text-xs pointer-coarse:min-h-[44px] focus-ring hover:bg-interactive-hover ${
                 m === shortcutMode ? "bg-interactive-hover text-emphasis" : "text-default"
               }`}
             >
@@ -251,7 +251,7 @@ export function MarkupToolbar({
           capture-phase on `window`, so it still fires. */}
       <div
         onPointerDown={(e) => e.stopPropagation()}
-        className="pointer-events-auto flex max-w-full items-center gap-1 rounded-2xl bg-elevated p-1.5 shadow-3xl max-[32rem]:flex-wrap max-[32rem]:justify-center max-[24rem]:gap-x-0 max-[24rem]:[&>button]:min-w-8 max-[24rem]:[&>button[aria-label]]:w-8"
+        className="pointer-events-auto flex max-w-full items-center gap-1 rounded-2xl bg-elevated p-1.5 shadow-3xl max-[32rem]:flex-wrap max-[32rem]:justify-center pointer-fine:max-[24rem]:gap-x-0 pointer-fine:max-[24rem]:[&>button]:min-w-8 pointer-fine:max-[24rem]:[&>button[aria-label]]:w-8"
       >
         {/* Leaving is a corner action, not something competing with the tools -
             so it's an icon on the far left, opposite the one button that moves
@@ -282,7 +282,7 @@ export function MarkupToolbar({
               aria-pressed={!disabled && t === tool}
               disabled={disabled}
               onClick={() => onTool(t)}
-              className={`flex h-9 w-9 items-center justify-center rounded-xl focus-ring disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-default ${
+              className={`flex h-9 w-9 pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] items-center justify-center rounded-xl focus-ring disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-default ${
                 !disabled && t === tool
                   ? "bg-brand text-on-brand"
                   : "text-default hover:bg-interactive-hover hover:text-emphasis"
@@ -310,7 +310,7 @@ export function MarkupToolbar({
             if (!showPicker) onPopoverOpen?.();
             setPickerOpen(!showPicker);
           }}
-          className="flex h-9 w-9 items-center justify-center rounded-xl focus-ring hover:bg-interactive-hover disabled:opacity-30 disabled:hover:bg-transparent"
+          className="flex h-9 w-9 pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] items-center justify-center rounded-xl focus-ring hover:bg-interactive-hover disabled:opacity-30 disabled:hover:bg-transparent"
         >
           <span className="h-5 w-5 rounded-full border border-default" style={{ background: color }} />
         </button>
@@ -341,7 +341,7 @@ export function MarkupToolbar({
               if (!shortcutsOpen) onPopoverOpen?.();
               setShortcutsOpen(!shortcutsOpen);
             }}
-            className={`flex h-9 w-9 items-center justify-center rounded-xl focus-ring hover:bg-interactive-hover hover:text-emphasis ${
+            className={`flex h-9 w-9 pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] items-center justify-center rounded-xl focus-ring hover:bg-interactive-hover hover:text-emphasis ${
               shortcutsOpen
                 ? "bg-interactive-hover text-emphasis"
                 : shortcutMode === "off"
@@ -364,7 +364,7 @@ export function MarkupToolbar({
           type="button"
           disabled={doneDisabled}
           onClick={onDone}
-          className="flex h-9 items-center gap-1.5 rounded-xl bg-brand px-4 text-sm font-bold text-on-brand shadow-button focus-ring hover:bg-brand-hover disabled:opacity-30 disabled:hover:bg-brand"
+          className="flex h-9 pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] items-center gap-1.5 rounded-xl bg-brand px-4 text-sm font-bold text-on-brand shadow-button focus-ring hover:bg-brand-hover disabled:opacity-30 disabled:hover:bg-brand"
         >
           Next
         </button>
@@ -397,7 +397,7 @@ function IconButton({
       disabled={disabled}
       data-autofocus={autoFocusTarget ? "" : undefined}
       onClick={onClick}
-      className="flex h-9 w-9 items-center justify-center rounded-xl text-default focus-ring hover:bg-interactive-hover hover:text-emphasis disabled:opacity-30 disabled:hover:bg-transparent"
+      className="flex h-9 w-9 pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] items-center justify-center rounded-xl text-default focus-ring hover:bg-interactive-hover hover:text-emphasis disabled:opacity-30 disabled:hover:bg-transparent"
     >
       {children}
     </button>

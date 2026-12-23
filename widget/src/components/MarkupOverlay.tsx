@@ -1193,12 +1193,14 @@ function CropHandles({
           aria-hidden="true"
           data-crop-handle={corner}
           onPointerDown={(e) => onCornerPointerDown(corner, e)}
-          className={`absolute h-[14px] w-[14px] rounded-sm border border-default bg-elevated shadow-3xl ${cursor}`}
+          className={`absolute flex h-[24px] w-[24px] -translate-x-1/2 -translate-y-1/2 items-center justify-center pointer-coarse:h-[44px] pointer-coarse:w-[44px] ${cursor}`}
           style={{
-            left: Math.round(x(crop) - 7),
-            top: Math.round(y(crop) - 7),
+            left: Math.round(x(crop)),
+            top: Math.round(y(crop)),
           }}
-        />
+        >
+          <span className="h-[14px] w-[14px] rounded-sm border border-default bg-elevated shadow-3xl" />
+        </div>
       ))}
     </>
   );
