@@ -2,7 +2,13 @@ import { describe, expect, it } from "vitest";
 
 import { fakeFetch } from "../test/fake-fetch.ts";
 import type { Ticket } from "../ticket.ts";
-import { getGithubIssueState, githubIssues, parseGithubIssueUrl, setGithubIssueState } from "./issues.ts";
+import {
+  createGithubIssueComment,
+  getGithubIssueState,
+  githubIssues,
+  parseGithubIssueUrl,
+  setGithubIssueState,
+} from "./issues.ts";
 
 const ticket: Ticket = {
   id: "iss_1",
@@ -207,6 +213,29 @@ describe("getGithubIssueState", () => {
     expect(await getGithubIssueState({ ...ref, fetch })).toMatchObject({
       ok: false,
       error: "GitHub returned an unexpected issue body",
+    });
+  });
+});
+
+describe("createGithubIssueComment", () => {
+  const ref = { owner: "o", repo: "r", number: 42, token: "tok" };
+
+  it("posts a comment and returns its id", async () => {
+    const fetch = fakeFetch({ status: 201, body: { id: 9001 } });
+    expect(await createGithubIssueComment({ ...ref, fetch }, "Looks good")).toEqual({ ok: true, id: "9001" });
+    expect(fetch.calls[0]).toMatchObject({
+      url: "https://api.github.com/repos/o/r/issues/42/comments",
+      method: "POST",
+      body: { body: "Looks good" },
+    });
+  });
+
+  it("returns GitHub's error as data", async () => {
+    const fetch = fakeFetch({ status: 403, body: { message: "Forbidden" } });
+    expect(await createGithubIssueComment({ ...ref, fetch }, "Hi")).toEqual({
+      ok: false,
+      status: 403,
+      error: "Forbidden",
     });
   });
 });
