@@ -58,7 +58,7 @@ export function InlineConfirm({
           variant="outline"
           size="sm"
           disabled={busy}
-          className="border-error font-bold text-error hover:bg-error-hover hover:text-error"
+          className="border-error font-bold text-error hover:bg-error-hover hover:text-error active:bg-error-hover"
           onClick={onConfirm}
         >
           {busy ? busyLabel : confirmLabel}

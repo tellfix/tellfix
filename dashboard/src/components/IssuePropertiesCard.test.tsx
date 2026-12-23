@@ -226,3 +226,10 @@ describe("IssuePropertiesCard tag picker focus restoration", () => {
     expect(document.activeElement).toBe(trigger);
   });
 });
+
+it("gives a tag's remove button a 24px target without widening the tag", () => {
+  const { host } = renderCard({ tags: TAGS.slice(0, 1) });
+  const remove = host.querySelector<HTMLButtonElement>('button[aria-label="Remove tag Checkout"]');
+  // 24px around a 12px icon: the margins (8px + 4px) take back the 12px it adds.
+  expect(remove?.className.split(/\s+/)).toEqual(expect.arrayContaining(["size-6", "-mr-2", "-ml-1", "-my-1"]));
+});
