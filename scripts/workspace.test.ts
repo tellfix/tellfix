@@ -2,7 +2,16 @@
 // gets published, and that every setting the backend reads is documented.
 // Run with `pnpm test:repo` (part of `pnpm verify`).
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -866,6 +875,15 @@ describe("GitHub Actions", () => {
       ]),
     );
     expect(offences).toEqual([]);
+  });
+
+  it("names the macOS version its jobs run on, so a new image can't change Xcode under them", () => {
+    const workflows = readdirSync(new URL(".github/workflows/", ROOT)).filter((file) => /\.ya?ml$/.test(file));
+    expect(workflows).toContain("safari.yml");
+    const floating = workflows.filter((file) =>
+      /\bmacos-latest\b/.test(read(`.github/workflows/${file}`).replace(/(^|\s)#.*$/gm, "")),
+    );
+    expect(floating).toEqual([]);
   });
 
   it("enables Cosign signature verification on Alpine live install legs", () => {

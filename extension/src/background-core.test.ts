@@ -446,6 +446,19 @@ describe("the project for a site", () => {
     expect(recovered.projectId).toBe("p-shop");
   });
 
+  it("says something when a failed load's error has no text of its own", async () => {
+    const t = setup({
+      signedIn: false,
+      tabs: [tab(1, "https://shop.acme.test/")],
+      polls: [{ ok: true, token: "tfx_new" }],
+    });
+    t.api.projects.mockRejectedValue(Object.assign(new Error("blank"), { message: "" }));
+    await t.popup({ type: "sign-in" });
+    await settle();
+    const status = (await t.popup({ type: "status", tabId: 1 })) as Status;
+    expect(status.projectsError).toBe("Couldn't load your Tellfix projects. Try again.");
+  });
+
   it("distinguishes a verified empty project list from a failed load and clears projectsError on sign-out", async () => {
     const t = setup({
       signedIn: false,

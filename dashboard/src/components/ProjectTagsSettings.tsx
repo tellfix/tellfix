@@ -196,10 +196,16 @@ export function ProjectTagsSettings({ projectId, canManage }: { projectId: strin
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
                       <Tag className="size-3.5 shrink-0 text-muted" aria-hidden />
-                      <span className="truncate text-sm text-emphasis">{tag.name}</span>
+                      <span className="truncate text-sm text-emphasis" title={tag.name}>
+                        {tag.name}
+                      </span>
                       <code className="text-xs text-muted">{tag.slug}</code>
                     </div>
-                    {tag.description && <p className="mt-0.5 truncate text-xs text-muted">{tag.description}</p>}
+                    {tag.description && (
+                      <p className="mt-0.5 truncate text-xs text-muted" title={tag.description}>
+                        {tag.description}
+                      </p>
+                    )}
                   </div>
                   {canManage && (
                     <div className="flex shrink-0 items-center gap-1">

@@ -38,7 +38,9 @@ export function ConsentRow({ label, children }: { label: string; children?: Reac
   return (
     <div className="flex items-baseline justify-between gap-4 px-4 py-2.5">
       <dt className="shrink-0 text-muted">{label}</dt>
-      <dd className="min-w-0 truncate text-emphasis">{children}</dd>
+      <dd className="min-w-0 truncate text-emphasis" title={typeof children === "string" ? children : undefined}>
+        {children}
+      </dd>
     </div>
   );
 }

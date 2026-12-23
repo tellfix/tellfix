@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Project } from "@tellfix/shared";
 
-import { homeTarget } from "./useProject.ts";
+import { homeTarget, savedFields, withImported } from "./useProject.ts";
 
 function project(id: string): Project {
   return {
@@ -50,5 +50,21 @@ describe("homeTarget", () => {
   it("returns null with no projects (onboarding)", () => {
     expect(homeTarget([], null)).toBeNull();
     expect(homeTarget([], "all")).toBeNull();
+  });
+});
+
+describe("what a save changes", () => {
+  it("is only the fields it sent, so a slow answer cannot undo another save", () => {
+    const answer = { ...project("p1"), name: "Renamed", teamAlertEmails: [] };
+    expect(savedFields(answer, { name: "Renamed" })).toEqual({ id: "p1", name: "Renamed" });
+  });
+
+  it("keeps a cleared field, which the server leaves out of its answer", () => {
+    expect(Object.keys(savedFields(project("p1"), { sentryOrg: null }))).toContain("sentryOrg");
+  });
+
+  it("is only the counts after an import", () => {
+    const counted = { ...project("p1"), issueCount: 2 };
+    expect(withImported(counted, { created: 3, features: 1 })).toEqual({ id: "p1", issueCount: 5 });
   });
 });

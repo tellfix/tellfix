@@ -3,6 +3,7 @@ import { ExternalLink } from "lucide-react";
 import type { Project } from "@tellfix/shared";
 
 import { ApiError, api, isAuthRedirect } from "../lib/api";
+import { savedFields, type ProjectChange } from "../lib/useProject";
 import { CopyButton } from "./CopyButton";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
@@ -74,7 +75,7 @@ export function PortalSettingsEditor({
 }: {
   project: Project;
   admin: boolean;
-  onChange: (next: Project) => void;
+  onChange: (changed: ProjectChange) => void;
 }) {
   const [slug, setSlug] = useState(project.portalSlug ?? suggestSlug(project.name));
   const [saving, setSaving] = useState(false);
@@ -97,7 +98,7 @@ export function PortalSettingsEditor({
     setError(null);
     try {
       const updated = await api.updateProject(project.id, body);
-      onChange(updated);
+      onChange(savedFields(updated, body));
       if (body.portalSlug !== undefined) {
         setSlug(updated.portalSlug ?? "");
       }
@@ -182,7 +183,9 @@ export function PortalSettingsEditor({
 
       {activeUrl && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-background px-3.5 py-2.5">
-          <code className="min-w-0 flex-1 truncate text-xs text-default">{activeUrl}</code>
+          <code className="min-w-0 flex-1 truncate text-xs text-default" title={activeUrl}>
+            {activeUrl}
+          </code>
           <div className="flex shrink-0 items-center gap-2">
             <CopyButton text={activeUrl} label="Copy link" />
             <a

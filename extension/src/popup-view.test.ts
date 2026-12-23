@@ -29,7 +29,7 @@ const signedIn: Status = {
   ],
 };
 
-function draw(status: Status, state: string | null | PopupViewState = null) {
+function draw(status: Status | null, state: string | null | PopupViewState = null) {
   const root = document.createElement("main");
   const actions: PopupActions = {
     signIn: vi.fn(),
@@ -451,6 +451,102 @@ describe("the popup", () => {
     expect(document.activeElement).toBe(root.querySelector("#project"));
     expect(document.activeElement).not.toBe(document.body);
     root.remove();
+  });
+
+  it("sets and clears title attributes on truncated email and footer status note", () => {
+    const { root, actions } = draw(
+      {
+        ...signedIn,
+        account: { email: "very.long.account.address@subdomain.example.com", name: "Ada" },
+      },
+      { notice: "Opening Tellfix widget on this page..." },
+    );
+    const email = root.querySelector<HTMLElement>(".email");
+    const statusNote = root.querySelector<HTMLElement>(".status-note");
+    expect(email?.title).toBe("very.long.account.address@subdomain.example.com");
+    expect(statusNote?.title).toBe("Opening Tellfix widget on this page...");
+
+    drawPopup(root, signedOut, actions, { notice: null });
+    expect(email?.title).toBe("");
+    expect(statusNote?.title).toBe("");
+  });
+
+  it("gives footer links a 24px target for a mouse and keeps 44px for touch", () => {
+    const css = readFileSync(join(import.meta.dirname, "popup.css"), "utf8");
+    const [forMouse = "", forTouch = ""] = css.split("@media (pointer: coarse)");
+    const linkRule = (part: string) => part.match(/button\.link\s*\{[^}]*\}/)?.[0] ?? "";
+
+    expect(linkRule(forMouse)).toMatch(/min-height:\s*24px;/);
+    expect(linkRule(forMouse)).toMatch(/min-width:\s*24px;/);
+    // button.link outranks the plain button rule there, so it needs its own 44px.
+    expect(linkRule(forTouch)).toMatch(/min-height:\s*44px;/);
+  });
+
+  it("renders initial loading markup in popup.html and loading view mode when status is null", () => {
+    const html = readFileSync(join(import.meta.dirname, "popup.html"), "utf8");
+    const parsed = new DOMParser().parseFromString(html, "text/html");
+    const main = parsed.getElementById("popup")!;
+    expect(main.querySelector(".view")?.textContent).toBe("Loading...");
+    // Left for the script: a live region announces what changes in it.
+    expect(main.querySelector('[role="status"]')?.textContent).toBe("");
+
+    const { root } = draw(null);
+    expect(root.querySelector(".view")?.textContent).toBe("Loading...");
+    expect(root.querySelector('[role="status"]')?.textContent).toBe("Loading...");
+    expect(root.querySelector("footer")?.classList.contains("is-empty")).toBe(true);
+  });
+
+  it("keeps projects-error copy plain text, hides empty email, and shows pending state while retrying", () => {
+    const failed: Status = {
+      ...signedIn,
+      account: { email: "", name: null },
+      projects: [],
+      projectsLoaded: false,
+      projectsError: "<img src=x>API unreachable",
+    };
+    const { root, actions, buttonNamed } = draw(failed);
+    expect(root.querySelector("img")).toBeNull();
+    expect(root.querySelector('[role="alert"]')?.textContent).toBe("<img src=x>API unreachable");
+    expect(root.querySelector<HTMLElement>(".email")?.hidden).toBe(true);
+
+    const retryBtn = buttonNamed("Try again")!;
+    const signOutBtn = buttonNamed("Sign out")!;
+    expect(signOutBtn.closest("footer")).not.toBeNull();
+
+    // Pending refresh-projects state disables controls and updates button and status text
+    drawPopup(root, failed, actions, { pending: "refresh-projects" });
+    expect(retryBtn.textContent).toBe("Trying again...");
+    expect(retryBtn.disabled).toBe(true);
+    expect(signOutBtn.disabled).toBe(true);
+    expect(root.querySelector('[role="status"]')?.textContent).toBe("Refreshing...");
+  });
+
+  it("moves focus from loading to the primary control when transitioning to projects-error or ready", () => {
+    const root = document.createElement("main");
+    document.body.append(root);
+    const actions: PopupActions = {
+      signIn: vi.fn(),
+      cancelSignIn: vi.fn(),
+      signOut: vi.fn(),
+      refreshProjects: vi.fn(),
+      chooseProject: vi.fn(),
+      open: vi.fn(),
+    };
+    try {
+      drawPopup(root, null, actions);
+      const heading = root.querySelector<HTMLElement>("h1")!;
+      heading.focus();
+      expect(document.activeElement).toBe(heading);
+
+      drawPopup(root, { ...signedIn, projects: [], projectsLoaded: false, projectsError: "Offline" }, actions);
+      const retryBtn = [...root.querySelectorAll("button")].find((b) => b.textContent === "Try again")!;
+      expect(document.activeElement).toBe(retryBtn);
+
+      drawPopup(root, { ...signedIn, projectId: "p1" }, actions);
+      expect(document.activeElement).toBe(root.querySelector("#project"));
+    } finally {
+      root.remove();
+    }
   });
 
   it("renders direct Screenshot and Record buttons alongside the secondary chooser button", () => {

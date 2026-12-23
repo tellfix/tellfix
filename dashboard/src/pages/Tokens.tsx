@@ -76,7 +76,7 @@ function NewToken({ onCreated }: { onCreated: () => void }) {
             <code>TELLFIX_TOKEN</code>, or send it to the API as <code>Authorization: Bearer</code>.
           </StatusBanner>
           <div className="flex items-center justify-between gap-3 rounded-lg bg-interactive-hover px-3 py-2">
-            <code className="truncate text-xs text-default" aria-label="New token">
+            <code className="truncate text-xs text-default" title={created.token} aria-label="New token">
               {created.token}
             </code>
             <CopyButton text={created.token} label="Copy token" />
@@ -164,7 +164,9 @@ export function Tokens() {
             {tokens?.map((token) => (
               <li key={token.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm text-emphasis">{token.name}</span>
+                  <span className="block truncate text-sm text-emphasis" title={token.name}>
+                    {token.name}
+                  </span>
                   <span className="block text-xs text-muted">
                     {tokenKindLabel(token)} · made {timeAgo(token.createdAt)} · {lastUsedLabel(token)}
                   </span>
