@@ -19,6 +19,9 @@ export interface FrameworkApp {
   /** What the app's own "Report a bug" button does, as its guide has it:
    *  open the chooser, or go straight to the screenshot. */
   button: "chooser" | "screenshot";
+  /** What is on the page once the widget knows the user, for an app that
+   *  learns it after loading. The test types and sends faster than that. */
+  identified?: string;
   /** The server its production build runs under, as a command in the app's
    *  folder; PORT is set too, for the servers that read it. */
   start?: (port: number) => string[];
@@ -146,6 +149,7 @@ export const APPS: FrameworkApp[] = [
     guides: ["segment"],
     config: "index.html",
     button: "chooser",
+    identified: "html[data-analytics=ready]",
     files: ".",
   },
 ];
