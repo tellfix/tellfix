@@ -223,11 +223,11 @@ some other way (a CDN, a copy your app already ships), pass a `loader`:
 ```ts
 import { createTellfix, type CaptureLoader } from "@tellfix/core";
 import { record } from "rrweb";                 // already in your bundle
-import { domToCanvas } from "modern-screenshot";
+import { createContext, domToCanvas } from "modern-screenshot";
 
 const loader: CaptureLoader = {
   recorder: async () => ({ record }),
-  rasteriser: async () => ({ domToCanvas }),
+  rasteriser: async () => ({ domToCanvas, createContext }),
 };
 
 const tellfix = createTellfix({ transport, loader });

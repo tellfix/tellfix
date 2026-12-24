@@ -11,6 +11,7 @@ import {
   linearInstallResult,
   linearOptions,
   stopSendingConfirmationText,
+  syncsComments,
 } from "../lib/integrations";
 import { useDestinationAction, type DestinationAction } from "../lib/use-destination-action";
 import { Checkbox, DESTINATION_SELECT_CLASS, DestinationSettingsFooter, SendToggle } from "./DestinationControls";
@@ -151,12 +152,13 @@ function TeamSettings({
   const [bug, setBug] = useState<KindDraft>(draftOf(saved?.bug));
   const [feature, setFeature] = useState<KindDraft>(draftOf(saved?.feature));
   const [syncStatus, setSyncStatus] = useState(saved?.syncStatus !== false);
+  const [syncComments, setSyncComments] = useState(syncsComments(saved));
   const [enabled, setEnabled] = useState(destination?.enabled ?? true);
   const { busy, error, run } = useDestinationAction({ pending, setPending });
   // The test report, with the form as it stood when sent: once the form is
   // edited, "filed" no longer describes what Save would do.
   const [sent, setSent] = useState<{ url: string; draft: string } | null>(null);
-  const draftKey = JSON.stringify([teamId, project, bug, feature]);
+  const draftKey = JSON.stringify([teamId, project, bug, feature, syncStatus, syncComments]);
 
   // Linear turned the token down just now: the card has more to say about
   // that than these pickers do.
@@ -223,6 +225,7 @@ function TeamSettings({
           bug: input(bug),
           feature: input(feature),
           syncStatus,
+          syncComments,
         },
         enabled,
       });
@@ -309,6 +312,16 @@ function TeamSettings({
             <Checkbox checked={syncStatus} onChange={setSyncStatus} disabled={busy}>
               Complete and reopen issues on both sides
             </Checkbox>
+            <div>
+              <Checkbox checked={syncComments} onChange={setSyncComments} disabled={busy}>
+                Sync comments both ways
+              </Checkbox>
+              <p className="mt-0.5 pl-6 text-xs text-muted">
+                Public replies sync to Linear and Linear comments appear here; internal comments, edits, and deletions
+                stay on the side where they were made. Existing Linear connections must reconnect to grant comment
+                permission.
+              </p>
+            </div>
           </div>
         }
         saved={Boolean(destination)}
