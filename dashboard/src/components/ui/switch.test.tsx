@@ -74,6 +74,12 @@ describe("Switch", () => {
     );
   });
 
+  it("keeps the track and thumb visible in forced colors", () => {
+    const el = getSwitch(mount(<Switch checked={false} onCheckedChange={vi.fn()} aria-label="Toggle" />));
+    expect(el.className.split(/\s+/)).toEqual(expect.arrayContaining(["forced-colors:border", "forced-colors:p-px"]));
+    expect(el.querySelector("span")?.className.split(/\s+/)).toContain("forced-colors:bg-[ButtonText]");
+  });
+
   it("toggles on click activation", () => {
     const onCheckedChange = vi.fn();
     const host = mount(<Switch checked={false} onCheckedChange={onCheckedChange} aria-label="Toggle" />);

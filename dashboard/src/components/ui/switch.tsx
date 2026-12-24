@@ -6,6 +6,9 @@ import { cn } from "@/lib/utils";
  * A binary toggle switch backed by a native `<button role="switch">`.
  * `busy` refuses changes without setting `disabled`, so keyboard focus stays
  * on the switch while an in-flight save completes.
+ *
+ * Forced colors drop both backgrounds, so there the track gets an edge (1px,
+ * taken out of its padding) and the thumb a system colour.
  */
 function Switch({
   checked,
@@ -38,13 +41,13 @@ function Switch({
       aria-disabled={busy || undefined}
       onClick={handleClick}
       className={cn(
-        "flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 focus-ring disabled:opacity-50 aria-disabled:opacity-50",
+        "flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 focus-ring disabled:opacity-50 aria-disabled:opacity-50 forced-colors:border forced-colors:p-px",
         checked ? "justify-end bg-brand" : "justify-start bg-control-off",
         className,
       )}
       {...props}
     >
-      <span aria-hidden className="block h-4 w-4 rounded-full bg-background" />
+      <span aria-hidden className="block h-4 w-4 rounded-full bg-background forced-colors:bg-[ButtonText]" />
     </button>
   );
 }
