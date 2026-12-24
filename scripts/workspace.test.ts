@@ -1082,6 +1082,181 @@ jobs:
       expect(cacheStep?.with.has("restore-keys")).toBe(false);
     }
   });
+
+  it("wires budget-aware main-only caches and Linux-only Dart checks across mobile workflows", () => {
+    const cacheSha = "55cc8345863c7cc4c66a329aec7e433d2d1c52a9";
+    const gradleSha = "0723195856401067f7a2779048b490ace7a47d7c";
+
+    const expectMainOnlyCache = (
+      steps: WorkflowStep[],
+      opts: {
+        id: string;
+        path: string;
+        key: string;
+        osCondition?: string;
+        beforeRun: string;
+        saveAfterRun?: string;
+      },
+    ) => {
+      const restoreIndex = steps.findIndex(
+        (step) =>
+          step.id === opts.id &&
+          step.uses === `actions/cache/restore@${cacheSha}` &&
+          step.with.get("path") === opts.path,
+      );
+      expect(restoreIndex, `restore step ${opts.id}`).toBeGreaterThanOrEqual(0);
+      const restoreStep = steps[restoreIndex];
+      expect(restoreStep?.with.get("key")).toBe(opts.key);
+      expect(restoreStep?.with.has("restore-keys")).toBe(false);
+      expect(restoreStep?.if).toBe(opts.osCondition);
+
+      const useIndex = steps.findIndex((step) => step.run?.includes(opts.beforeRun) === true);
+      expect(useIndex, `step using ${opts.id}`).toBeGreaterThan(restoreIndex);
+
+      const saveIndex = steps.findIndex(
+        (step) => step.uses === `actions/cache/save@${cacheSha}` && step.with.get("path") === opts.path,
+      );
+      expect(saveIndex, `save step ${opts.id}`).toBeGreaterThan(restoreIndex);
+      if (opts.saveAfterRun !== undefined) {
+        const afterIndex = steps.findIndex((step) => step.run?.includes(opts.saveAfterRun ?? "") === true);
+        expect(saveIndex, `save step ${opts.id} after ${opts.saveAfterRun}`).toBeGreaterThan(afterIndex);
+      }
+      const saveStep = steps[saveIndex];
+      expect(saveStep?.with.get("key")).toBe(`\${{ steps.${opts.id}.outputs.cache-primary-key }}`);
+      const expectedIf = [
+        ...(opts.osCondition ? [opts.osCondition] : []),
+        "github.ref == 'refs/heads/main'",
+        `steps.${opts.id}.outputs.cache-hit != 'true'`,
+      ].join(" && ");
+      expect(saveStep?.if).toBe(expectedIf);
+    };
+
+    const expectNoUnguardedCacheSaves = (file: string, steps: WorkflowStep[]) => {
+      const unguarded = steps.filter((step) => step.uses?.startsWith("actions/cache@") === true);
+      expect(unguarded, `${file} should use restore + main-only save`).toEqual([]);
+    };
+
+    // Android workflow
+    const androidJob = parseWorkflowWiring(read(".github/workflows/android.yml")).find((j) => j.id === "android");
+    expect(androidJob).toBeDefined();
+    const androidSteps = androidJob?.steps ?? [];
+    expectNoUnguardedCacheSaves(".github/workflows/android.yml", androidSteps);
+    const androidGradleIndex = androidSteps.findIndex(
+      (step) => step.uses === `gradle/actions/setup-gradle@${gradleSha}`,
+    );
+    const androidBuildIndex = androidSteps.findIndex((step) => step.run?.includes("./gradlew") === true);
+    expect(androidGradleIndex).toBeGreaterThanOrEqual(0);
+    expect(androidBuildIndex).toBeGreaterThan(androidGradleIndex);
+    expect(androidSteps[androidGradleIndex]?.with.get("cache-read-only")).toBe(
+      "${{ github.ref != 'refs/heads/main' }}",
+    );
+    expectMainOnlyCache(androidSteps, {
+      id: "robolectric-cache",
+      path: "~/.gradle/robolectric",
+      key: "robolectric-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mobile/android/tellfix-android/build.gradle.kts') }}",
+      beforeRun: ":tellfix-android:testDebugUnitTest",
+      saveAfterRun: ":tellfix-android:testDebugUnitTest",
+    });
+
+    // Flutter workflow
+    const flutterJob = parseWorkflowWiring(read(".github/workflows/flutter.yml")).find((j) => j.id === "example");
+    expect(flutterJob).toBeDefined();
+    const flutterSteps = flutterJob?.steps ?? [];
+    expectNoUnguardedCacheSaves(".github/workflows/flutter.yml", flutterSteps);
+    expectMainOnlyCache(flutterSteps, {
+      id: "flutter-sdk",
+      path: "${{ runner.temp }}/flutter",
+      key: "flutter-sdk-3.50.3-${{ runner.os }}-${{ runner.arch }}-${{ runner.os == 'Linux' && env.FLUTTER_LINUX_SHA || env.FLUTTER_MACOS_SHA }}",
+      beforeRun: "flutter_infra_release/releases/stable",
+      saveAfterRun: "flutter_infra_release/releases/stable",
+    });
+    const installFlutterStep = flutterSteps.find((step) => step.run?.includes("flutter_infra_release/releases/stable"));
+    expect(installFlutterStep?.if).toBe("steps.flutter-sdk.outputs.cache-hit != 'true'");
+    const configureFlutterStep = flutterSteps.find(
+      (step) => step.run?.includes("$RUNNER_TEMP/flutter/bin") && step.run?.includes("JAVA_HOME=$JAVA_HOME_21_X64"),
+    );
+    expect(configureFlutterStep).toBeDefined();
+    expect(configureFlutterStep?.if).toBeUndefined();
+
+    expectMainOnlyCache(flutterSteps, {
+      id: "pub-cache",
+      path: "~/.pub-cache",
+      key: "flutter-pub-${{ runner.os }}-${{ runner.arch }}-${{ runner.os == 'Linux' && env.FLUTTER_LINUX_SHA || env.FLUTTER_MACOS_SHA }}-${{ hashFiles('mobile/flutter/pubspec.yaml', 'mobile/flutter/example/pubspec.yaml') }}",
+      beforeRun: "flutter pub get",
+      saveAfterRun: "flutter pub add tellfix",
+    });
+    const flutterGradleIndex = flutterSteps.findIndex(
+      (step) => step.uses === `gradle/actions/setup-gradle@${gradleSha}`,
+    );
+    const flutterAndroidBuildIndex = flutterSteps.findIndex((step) => step.run?.includes("flutter build apk") === true);
+    expect(flutterGradleIndex).toBeGreaterThanOrEqual(0);
+    expect(flutterAndroidBuildIndex).toBeGreaterThan(flutterGradleIndex);
+    expect(flutterSteps[flutterGradleIndex]?.if).toBe("runner.os == 'Linux'");
+    expect(flutterSteps[flutterGradleIndex]?.with.get("cache-read-only")).toBe(
+      "${{ github.ref != 'refs/heads/main' }}",
+    );
+    expectMainOnlyCache(flutterSteps, {
+      id: "cocoapods-cache",
+      path: "~/Library/Caches/CocoaPods",
+      key: "flutter-cocoapods-${{ runner.os }}-${{ runner.arch }}-${{ env.FLUTTER_MACOS_SHA }}-${{ hashFiles('mobile/flutter/ios/tellfix.podspec', 'mobile/flutter/pubspec.yaml', 'mobile/flutter/example/pubspec.yaml') }}",
+      osCondition: "runner.os == 'macOS'",
+      beforeRun: "flutter pub add tellfix",
+      saveAfterRun: "flutter pub add tellfix",
+    });
+
+    const prepareStep = flutterSteps.find(
+      (step) => step.run?.includes("sh tool/prepare.sh") && step.run?.includes("flutter pub get"),
+    );
+    expect(prepareStep).toBeDefined();
+    expect(prepareStep?.if).toBeUndefined();
+
+    const dartCheckStep = flutterSteps.find((step) => step.run?.includes("sh tool/generate.sh"));
+    expect(dartCheckStep).toBeDefined();
+    expect(dartCheckStep?.if).toBe("runner.os == 'Linux'");
+    for (const cmd of [
+      "git diff --exit-code",
+      "dart format",
+      "flutter analyze",
+      "flutter test",
+      "flutter pub publish --dry-run",
+    ]) {
+      expect(dartCheckStep?.run).toContain(cmd);
+    }
+
+    // React Native workflow
+    const rnJob = parseWorkflowWiring(read(".github/workflows/react-native.yml")).find((j) => j.id === "example");
+    expect(rnJob).toBeDefined();
+    const rnSteps = rnJob?.steps ?? [];
+    expectNoUnguardedCacheSaves(".github/workflows/react-native.yml", rnSteps);
+    expectMainOnlyCache(rnSteps, {
+      id: "npm-cache",
+      path: "~/.npm",
+      key: "react-native-npm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mobile/react-native/example/package.json') }}",
+      beforeRun: "npm install --no-audit --no-fund",
+      saveAfterRun: "npm install --no-audit --no-fund",
+    });
+    const rnGradleIndex = rnSteps.findIndex((step) => step.uses === `gradle/actions/setup-gradle@${gradleSha}`);
+    const rnAndroidBuildIndex = rnSteps.findIndex((step) => step.run?.includes("./gradlew") === true);
+    expect(rnGradleIndex).toBeGreaterThanOrEqual(0);
+    expect(rnAndroidBuildIndex).toBeGreaterThan(rnGradleIndex);
+    expect(rnSteps[rnGradleIndex]?.if).toBe("runner.os == 'Linux'");
+    expect(rnSteps[rnGradleIndex]?.with.get("cache-read-only")).toBe("${{ github.ref != 'refs/heads/main' }}");
+    expectMainOnlyCache(rnSteps, {
+      id: "cocoapods-cache",
+      path: "~/Library/Caches/CocoaPods",
+      key: "react-native-cocoapods-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mobile/react-native/example/package.json', 'mobile/react-native/package.json', 'mobile/react-native/ios/TellfixExpo.podspec') }}",
+      osCondition: "runner.os == 'macOS'",
+      beforeRun: "pod install",
+      saveAfterRun: "pod install",
+    });
+
+    // JetBrains stays uncached to avoid multi-GB IDE verifier downloads in Actions cache
+    const jetbrainsJobs = parseWorkflowWiring(read(".github/workflows/jetbrains.yml"));
+    for (const job of jetbrainsJobs) {
+      const setupGradle = job.steps.find((step) => step.uses === `gradle/actions/setup-gradle@${gradleSha}`);
+      expect(setupGradle?.with.get("cache-disabled"), `jetbrains.yml: jobs.${job.id}`).toBe("true");
+    }
+  });
 });
 
 describe("typecheck", () => {
@@ -1245,6 +1420,7 @@ describe("git hooks", () => {
 
 type WorkflowStep = {
   id: string | undefined;
+  if: string | undefined;
   uses: string | undefined;
   run: string | undefined;
   env: Map<string, string>;
@@ -1341,6 +1517,7 @@ function parseWorkflowWiring(source: string): WorkflowJobWiring[] {
       const filters = uses?.startsWith("dorny/paths-filter@") ? linesUnder(step, /^\s*filters:\s*\|/) : undefined;
       return {
         id: valueOf(step, prop("id")),
+        if: valueOf(step, prop("if")),
         uses,
         run: valueOf(step, prop("run")),
         env: mappingOf(linesUnder(step, new RegExp(`${prop("env").source}\\s*$`))),

@@ -38,28 +38,68 @@ jobs:
     env:
       FLUTTER_SUPPRESS_ANALYTICS: "true"
       COCOAPODS_DISABLE_STATS: "true"
+      FLUTTER_LINUX_SHA: 2e33e549e2dc61593bad95296ca55da2bae072c2d84e9c010d80a982037364ce
+      FLUTTER_MACOS_SHA: 2a6c9fef5472d4edf8ca56ac32ba9b09220146c10e07ca219cd4b7d65cb981ae
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Restore Flutter 3.50.3 SDK cache
+        id: flutter-sdk
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ runner.temp }}/flutter
+          key: flutter-sdk-3.50.3-${{ runner.os }}-${{ runner.arch }}-${{ runner.os == 'Linux' && env.FLUTTER_LINUX_SHA || env.FLUTTER_MACOS_SHA }}
       - name: Install Flutter 3.50.3
+        if: steps.flutter-sdk.outputs.cache-hit != 'true'
         working-directory: ${{ runner.temp }}
         run: |
           if [ "$RUNNER_OS" = Linux ]; then
             archive=linux/flutter_linux_3.50.3-stable.tar.xz
-            sha=2e33e549e2dc61593bad95296ca55da2bae072c2d84e9c010d80a982037364ce
-            echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+            sha="$FLUTTER_LINUX_SHA"
           else
             archive=macos/flutter_macos_arm64_3.50.3-stable.zip
-            sha=2a6c9fef5472d4edf8ca56ac32ba9b09220146c10e07ca219cd4b7d65cb981ae
+            sha="$FLUTTER_MACOS_SHA"
           fi
           curl -fsSL --retry 3 "https://storage.googleapis.com/flutter_infra_release/releases/stable/$archive" -o sdk
           echo "$sha  sdk" | shasum -a 256 -c -
           if [ "$RUNNER_OS" = Linux ]; then tar -xJf sdk; else unzip -q sdk; fi
           rm sdk
+      - name: Save Flutter 3.50.3 SDK cache
+        if: github.ref == 'refs/heads/main' && steps.flutter-sdk.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ runner.temp }}/flutter
+          key: ${{ steps.flutter-sdk.outputs.cache-primary-key }}
+      - name: Configure Flutter and JDK 21
+        run: |
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
-      - name: Check bindings, Dart tests and package contents
+          if [ "$RUNNER_OS" = Linux ]; then
+            echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          fi
+      - name: Restore Pub cache
+        id: pub-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.pub-cache
+          key: flutter-pub-${{ runner.os }}-${{ runner.arch }}-${{ runner.os == 'Linux' && env.FLUTTER_LINUX_SHA || env.FLUTTER_MACOS_SHA }}-${{ hashFiles('mobile/flutter/pubspec.yaml', 'mobile/flutter/example/pubspec.yaml') }}
+      - name: Set up Gradle cache
+        if: runner.os == 'Linux'
+        uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+      - name: Restore CocoaPods cache
+        id: cocoapods-cache
+        if: runner.os == 'macOS'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/Library/Caches/CocoaPods
+          key: flutter-cocoapods-${{ runner.os }}-${{ runner.arch }}-${{ env.FLUTTER_MACOS_SHA }}-${{ hashFiles('mobile/flutter/ios/tellfix.podspec', 'mobile/flutter/pubspec.yaml', 'mobile/flutter/example/pubspec.yaml') }}
+      - name: Prepare native sources and fetch Dart dependencies
         run: |
           sh tool/prepare.sh
           flutter pub get
+      - name: Check bindings, Dart tests and package contents
+        if: runner.os == 'Linux'
+        run: |
           sh tool/generate.sh
           git diff --exit-code -- lib android/src ios/tellfix/Sources
           dart format --output=none --set-exit-if-changed lib test pigeons example/lib example/test example/integration_test
@@ -117,3 +157,15 @@ jobs:
           cd "$RUNNER_TEMP/pod_host"
           flutter pub add tellfix --path "$plugin"
           flutter build ios --simulator --no-codesign
+      - name: Save Pub cache
+        if: github.ref == 'refs/heads/main' && steps.pub-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.pub-cache
+          key: ${{ steps.pub-cache.outputs.cache-primary-key }}
+      - name: Save CocoaPods cache
+        if: runner.os == 'macOS' && github.ref == 'refs/heads/main' && steps.cocoapods-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/Library/Caches/CocoaPods
+          key: ${{ steps.cocoapods-cache.outputs.cache-primary-key }}

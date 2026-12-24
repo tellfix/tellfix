@@ -41,6 +41,24 @@ jobs:
       - name: Use JDK 21
         if: runner.os == 'Linux'
         run: echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+      - name: Set up Gradle cache
+        if: runner.os == 'Linux'
+        uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+      - name: Restore npm cache
+        id: npm-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.npm
+          key: react-native-npm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mobile/react-native/example/package.json') }}
+      - name: Restore CocoaPods cache
+        id: cocoapods-cache
+        if: runner.os == 'macOS'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/Library/Caches/CocoaPods
+          key: react-native-cocoapods-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mobile/react-native/example/package.json', 'mobile/react-native/package.json', 'mobile/react-native/ios/TellfixExpo.podspec') }}
       - name: Install the tarball outside the workspace
         working-directory: mobile/react-native
         run: |
@@ -69,3 +87,15 @@ jobs:
           xcodebuild -workspace TellfixDemo.xcworkspace -scheme TellfixDemo \
             -configuration Debug -destination 'generic/platform=iOS Simulator' \
             CODE_SIGNING_ALLOWED=NO build
+      - name: Save npm cache
+        if: github.ref == 'refs/heads/main' && steps.npm-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.npm
+          key: ${{ steps.npm-cache.outputs.cache-primary-key }}
+      - name: Save CocoaPods cache
+        if: runner.os == 'macOS' && github.ref == 'refs/heads/main' && steps.cocoapods-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/Library/Caches/CocoaPods
+          key: ${{ steps.cocoapods-cache.outputs.cache-primary-key }}
