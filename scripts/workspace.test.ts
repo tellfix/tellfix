@@ -1836,4 +1836,43 @@ ${pick}
       "scope's backend filter lists deploy/nothing/**, which nothing in backend reads",
     ]);
   });
+
+  it("triggers cli-install.yml on transitive CLI workspace dependencies, root configs, and setup action", () => {
+    const dirOf = new Map([...PUBLISHED, ...PRIVATE].map((dir) => [manifest(dir).name, dir]));
+    const workspaceDeps = new Set(["packages/cli", "packages/import"]);
+    for (const dir of workspaceDeps) {
+      const m = manifest(dir);
+      for (const [name, spec] of Object.entries({ ...m.dependencies, ...m.devDependencies, ...m.peerDependencies })) {
+        if (!spec.startsWith("workspace:")) continue;
+        const dep = dirOf.get(name);
+        if (dep !== undefined) workspaceDeps.add(dep);
+      }
+    }
+    const required = [
+      ...[...workspaceDeps].map((dir) => `${dir}/**`),
+      "package.json",
+      "pnpm-lock.yaml",
+      "pnpm-workspace.yaml",
+      "tsconfig.base.json",
+      ".github/actions/setup/**",
+      ".github/workflows/cli-install.yml",
+    ];
+    const missingPaths = (source: string) => {
+      const lines = source.split(/\r?\n/).filter((line) => !/^\s*#/.test(line));
+      const on = linesUnder(lines, /^on:\s*$/) ?? [];
+      const pr = linesUnder(on, /^\s*pull_request:\s*$/) ?? [];
+      const paths = (linesUnder(pr, /^\s*paths:\s*$/) ?? [])
+        .map((line) => /^\s*-\s+(.+)$/.exec(line)?.[1])
+        .filter((item): item is string => item !== undefined)
+        .map((item) => item.replace(/\s+#.*$/, "").replace(/^(["'])(.*)\1$/, "$2"));
+      return required.filter((path) => !paths.includes(path));
+    };
+
+    const workflow = read(".github/workflows/cli-install.yml");
+    expect(missingPaths(workflow)).toEqual([]);
+
+    const withoutShared = workflow.replace("      - packages/shared/**\n", "");
+    expect(withoutShared).not.toBe(workflow);
+    expect(missingPaths(withoutShared)).toEqual(["packages/shared/**"]);
+  });
 });

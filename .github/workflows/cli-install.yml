@@ -19,6 +19,12 @@ on:
     paths:
       - packages/cli/**
       - packages/import/**
+      - packages/shared/**
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - tsconfig.base.json
+      - .github/actions/setup/**
       - .github/workflows/cli-install.yml
   workflow_dispatch:
     inputs:
