@@ -11,24 +11,24 @@ import { LoadError } from "./ui/load-error";
 import { Loading } from "./ui/loading";
 import { StatusBanner } from "./ui/status-banner";
 
-export interface OAuthNotice {
+interface OAuthNotice {
   text: string;
   error: boolean;
 }
 
-export interface OAuthEmptyRenderProps {
+interface OAuthEmptyRenderProps {
   connecting: boolean;
   onConnect: () => void;
 }
 
-export interface OAuthReauthRenderProps {
+interface OAuthReauthRenderProps {
   connection: IntegrationConnection;
   busy: boolean;
   connecting: boolean;
   onConnect: () => void;
 }
 
-export interface OAuthSettingsRenderProps<P extends InstallProvider> {
+interface OAuthSettingsRenderProps<P extends InstallProvider> {
   state: IntegrationsState;
   connectionId: string;
   destination: Extract<ProjectDestination, { provider: P }> | null;
@@ -57,7 +57,7 @@ type OAuthEmptyProps =
       connectLabel: string;
     };
 
-export type OAuthDestinationCardProps<P extends InstallProvider, N> = {
+type OAuthDestinationCardProps<P extends InstallProvider, N> = {
   provider: P;
   projectId: string;
   teamId: string;
