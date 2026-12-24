@@ -350,7 +350,7 @@ jobs:
           docker network create tellfix-ci
           docker run -d --name db --network tellfix-ci \
             -e POSTGRES_USER=tellfix -e POSTGRES_PASSWORD=tellfix -e POSTGRES_DB=tellfix \
-            postgres:17-alpine
+            postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
           for _ in $(seq 30); do
             if docker exec db pg_isready -h 127.0.0.1 -U tellfix -d tellfix >/dev/null 2>&1; then
               break
