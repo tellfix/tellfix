@@ -482,6 +482,57 @@ describe("the popup", () => {
     expect(linkRule(forTouch)).toMatch(/min-height:\s*44px;/);
   });
 
+  it("keeps disabled footer links at full opacity with no underline for contrast", () => {
+    const css = readFileSync(join(import.meta.dirname, "popup.css"), "utf8");
+    const disabledRules = [...css.matchAll(/([^{}]*button\.link:disabled[^{}]*)\{([^}]*)\}/g)];
+    expect(disabledRules.length).toBeGreaterThan(0);
+    for (const [, , body = ""] of disabledRules) {
+      expect(body).not.toMatch(/opacity\s*:/);
+    }
+    const dedicatedRule = css.match(/button\.link:disabled\s*\{[^}]*\}/)?.[0] ?? "";
+    expect(dedicatedRule).toMatch(/text-decoration:\s*none;/);
+    expect(dedicatedRule).toMatch(/cursor:\s*default;/);
+  });
+
+  it("keeps every focus-visible outline in the Highlight colour under forced colors", () => {
+    const css = readFileSync(join(import.meta.dirname, "popup.css"), "utf8");
+    const [normal = "", forced = ""] = css.split("@media (forced-colors: active)");
+    const selectors = [
+      "h1:focus-visible",
+      ".radio-option:has(input:focus-visible)",
+      "select:focus-visible",
+      "button.primary:focus-visible",
+      "button.secondary:focus-visible",
+      "button.link:focus-visible",
+      ".check-row input:focus-visible",
+    ];
+    for (const selector of selectors) {
+      const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const rule = `${escaped}[^{}]*\\{[^}]*`;
+      expect(normal, selector).toMatch(new RegExp(`${rule}outline:\\s*2px solid`));
+      expect(forced, selector).toMatch(new RegExp(`${rule}outline-color:\\s*Highlight`));
+    }
+  });
+
+  it("gates every hover rule behind @media (hover: hover)", () => {
+    const css = readFileSync(join(import.meta.dirname, "popup.css"), "utf8");
+    const hoverMediaBlocks = [...css.matchAll(/@media\s*\(hover:\s*hover\)\s*\{(?:[^{}]*\{[^}]*\})*[^{}]*\}/g)].map(
+      (m) => m[0],
+    );
+    const gatedCss = hoverMediaBlocks.join("\n");
+    const ungatedCss = hoverMediaBlocks.reduce((rest, block) => rest.replace(block, ""), css);
+
+    expect(ungatedCss).not.toMatch(/:hover\b/);
+    for (const selector of [
+      ".radio-option:hover:not(.is-selected):not(.is-disabled)",
+      "button.primary:hover:not(:disabled)",
+      "button.secondary:hover:not(:disabled)",
+      "button.link:hover:not(:disabled)",
+    ]) {
+      expect(gatedCss).toContain(selector);
+    }
+  });
+
   it("renders initial loading markup in popup.html and loading view mode when status is null", () => {
     const html = readFileSync(join(import.meta.dirname, "popup.html"), "utf8");
     const parsed = new DOMParser().parseFromString(html, "text/html");

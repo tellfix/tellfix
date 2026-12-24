@@ -92,7 +92,7 @@ const RULES: Array<{ rule: string; pattern: RegExp; only?: (name: string) => boo
   {
     rule: "focus is a focus-ring outline",
     pattern:
-      /\boutline-none\b|\boutline-0\b|\[outline:\s*none\]|\b(?:focus|focus-visible|focus-within):(?:ring-(?!0\b)|shadow-)/g,
+      /\boutline-none\b|\boutline-0\b|\[outline:\s*none\]|\b(?:focus|focus-visible|focus-within):(?:ring-(?!0\b)|shadow-)|\bdata-\[state=open\]:ring-(?!0\b)/g,
   },
 ];
 
