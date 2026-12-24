@@ -12,12 +12,12 @@ import type { IntegrationsState, ProjectDestination } from "@tellfix/shared";
 
 import { api, isAuthRedirect } from "./api";
 
-export interface DestinationData {
+interface DestinationData {
   state: IntegrationsState;
   destinations: ProjectDestination[];
 }
 
-export interface DestinationDataValue {
+interface DestinationDataValue {
   data: DestinationData | null;
   error: string | null;
   reload: () => void;
@@ -29,7 +29,7 @@ interface DestinationDataContextValue extends DestinationDataValue {
   projectId: string;
 }
 
-export const DestinationDataContext = createContext<DestinationDataContextValue | null>(null);
+const DestinationDataContext = createContext<DestinationDataContextValue | null>(null);
 
 function useDestinationDataState(teamId: string, projectId: string, enabled: boolean): DestinationDataValue {
   const currentKey = `${teamId}:${projectId}`;

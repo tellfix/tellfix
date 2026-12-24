@@ -20,8 +20,7 @@ import { useProject } from "../lib/useProject";
 import { usePageTitle } from "../lib/page-title";
 import { timeAgo } from "../lib/utils";
 
-const selectClass =
-  "h-9 min-w-0 rounded-lg border border-interactive px-3 text-sm text-emphasis focus-ring disabled:opacity-50 data-[state=open]:ring-[3px] data-[state=open]:ring-focus";
+const selectClass = "h-9 min-w-0 rounded-lg border border-interactive px-3 text-sm text-emphasis";
 
 /** One end-user's request, as evidence: who asked, how much it matters, and
  *  what they said. Private to the dashboard. */
