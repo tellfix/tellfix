@@ -49,11 +49,9 @@ import { LAST_PROJECT_KEY, useProject } from "../lib/useProject";
 import { usePageTitle } from "../lib/page-title";
 import { LOCALHOST_ORIGIN, normalizeOrigin, timeAgo, userInitial } from "../lib/utils";
 
-const selectClass =
-  "h-8 rounded-md border border-interactive px-2 text-xs text-emphasis focus-ring disabled:opacity-50 data-[state=open]:ring-[3px] data-[state=open]:ring-focus";
+const selectClass = "h-8 rounded-md border border-interactive px-2 text-xs text-emphasis";
 
-const formSelectClass =
-  "h-10 rounded-lg border border-interactive px-3 text-sm text-emphasis focus-ring data-[state=open]:ring-[3px] data-[state=open]:ring-focus";
+const formSelectClass = "h-10 rounded-lg border border-interactive px-3 text-sm text-emphasis";
 
 const LINK_BADGE_VARIANTS = {
   active: "default",

@@ -8,7 +8,7 @@ export interface RenderedEmail {
   text: string;
 }
 
-export interface EmailLayoutOptions {
+interface EmailLayoutOptions {
   /**
    * Inner HTML for the card:
    * - `"padded"` (default): placed inside a single `<tr><td>` in a `padding:32px` card.
@@ -32,7 +32,7 @@ export function escapeHtml(value: string): string {
     .replaceAll("'", "&#39;");
 }
 
-export interface CtaButtonOptions {
+interface CtaButtonOptions {
   /** `"compact"` is the smaller button notification emails use (`padding:10px 20px;font-size:14px`). */
   size?: "default" | "compact";
 }
