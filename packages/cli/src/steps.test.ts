@@ -6,13 +6,17 @@ import {
   appSteps,
   clock,
   crashStepText,
+  type Step,
   sessionEvents,
   sessionSteps,
   sessionText,
   SessionTooBigError,
-  stepLines,
   stepsHeading,
 } from "./steps.ts";
+
+function stepLines(steps: readonly Step[]): string[] {
+  return steps.map((step) => `${clock(step.at)}  ${step.text}`);
+}
 
 const T0 = 1_764_000_000_000;
 
