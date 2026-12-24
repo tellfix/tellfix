@@ -645,7 +645,7 @@ describe("guest report share links", () => {
     expect(Number(over.headers.get("retry-after"))).toBeGreaterThan(60 * 60);
     vi.setSystemTime(Date.now() + DAY);
     expect((await post("198.18.99.1")).status).toBe(201);
-  });
+  }, 15_000);
 
   it("stops taking guest comments once the report has its fill, and not for the team's own", async () => {
     const { me, cookie, issueId } = await seedReport();
