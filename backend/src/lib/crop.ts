@@ -37,7 +37,7 @@ interface WorkerSlot {
   idleTimer: ReturnType<typeof setTimeout> | null;
 }
 
-export interface CropPoolOptions {
+interface CropPoolOptions {
   /** Maximum concurrent worker threads. Defaults to `clamp(cpus - 1, 1, 4)`. */
   maxWorkers?: number;
   /** Maximum queued jobs waiting for a free worker. Defaults to 32. */
@@ -46,7 +46,7 @@ export interface CropPoolOptions {
   idleTimeoutMs?: number;
 }
 
-export interface CropPool {
+interface CropPool {
   run(image: Uint8Array, region: Region, viewportWidth: number, limits?: CropLimits): Promise<Uint8Array | null>;
   close(): Promise<void>;
 }
