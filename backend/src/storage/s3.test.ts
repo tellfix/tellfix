@@ -173,6 +173,46 @@ describe("S3Storage", () => {
     }
   });
 
+  it("starts no deletes after a failure, and waits for those in flight before throwing", async () => {
+    const started: string[] = [];
+    let inFlight = 0;
+    const server = createServer((req, res) => {
+      started.push(req.url ?? "");
+      inFlight += 1;
+      const forbidden = req.url?.includes("forbidden.png");
+      // The one that fails answers first, while the other is still running.
+      setTimeout(
+        () => {
+          inFlight -= 1;
+          res.writeHead(forbidden ? 403 : 204).end();
+        },
+        forbidden ? 0 : 100,
+      );
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const { port } = server.address() as AddressInfo;
+      const storage = new S3Storage({
+        bucket: "feedback",
+        region: "auto",
+        endpoint: `http://127.0.0.1:${port}`,
+        credentials,
+        forcePathStyle: true,
+        checksumsWhenRequired: true,
+        deleteConcurrency: 2,
+      });
+
+      const rest = Array.from({ length: 10 }, (_, i) => `p/i/later-${i}.png`);
+      await expect(storage.delete(["p/i/forbidden.png", "p/i/slow.png", ...rest])).rejects.toThrow();
+      expect(inFlight).toBe(0);
+      expect(started).toHaveLength(2);
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      expect(started).toHaveLength(2);
+    } finally {
+      server.close();
+    }
+  });
+
   it("falls back to the default concurrency when deleteConcurrency is not a positive safe integer", async () => {
     const requests: string[] = [];
     const server = createServer((req, res) => {

@@ -82,8 +82,18 @@ export class S3Storage implements Storage {
   async delete(keys: readonly string[]): Promise<void> {
     const unique = [...new Set(keys)];
     if (unique.length === 0) return;
+    // A failure starts no further deletes, and is thrown only once those in
+    // flight have settled: callers keep the reports when this throws, so
+    // nothing may go on removing their files afterwards.
+    const errors: unknown[] = [];
     await mapBounded(unique, this.deleteConcurrency, async (key) => {
-      await this.client.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: key }));
+      if (errors.length > 0) return;
+      try {
+        await this.client.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: key }));
+      } catch (err) {
+        errors.push(err);
+      }
     });
+    if (errors.length > 0) throw errors[0];
   }
 }
