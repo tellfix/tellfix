@@ -1060,6 +1060,23 @@ jobs:
     expect(jobs.filter((job) => job.text.includes(": write")).map((job) => job.id)).toEqual(["publish"]);
   });
 
+  it("hashes and attests staged WordPress plugin files before committing to SVN", () => {
+    const jobs = parseWorkflowWiring(read(".github/workflows/wordpress.yml"));
+    const { steps = [], text = "" } = jobs.find((job) => job.id === "publish") ?? {};
+    const order = ["rsync", "sha256sum", "actions/attest-build-provenance@", "svn commit"];
+    const at = order.map((part) => steps.findIndex((step) => `${step.uses ?? ""} ${step.run ?? ""}`.includes(part)));
+    expect(at).not.toContain(-1);
+    expect(at).toEqual([...at].sort((a, b) => a - b));
+    const readyAt = steps.findIndex((step) => step.id === "ready");
+    expect(readyAt).toBeGreaterThanOrEqual(0);
+    // Only the credential check and commit step can read SVN_PASSWORD.
+    expect(steps.flatMap((step, i) => (step.env.has("SVN_PASSWORD") ? [i] : []))).toEqual([readyAt, at[3]]);
+    // Only publish gets write permissions, for provenance attestation.
+    expect(text).toContain("id-token: write");
+    expect(text).toContain("attestations: write");
+    expect(jobs.filter((job) => job.text.includes(": write")).map((job) => job.id)).toEqual(["publish"]);
+  });
+
   it("caches pinned Bun archives before building standalone CLI binaries", () => {
     const targets = [
       { file: ".github/workflows/cli-install.yml", job: "build", buildRun: "build:binaries" },
