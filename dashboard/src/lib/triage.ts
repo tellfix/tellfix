@@ -182,7 +182,7 @@ function isEmptyPatch(patch: IssueTriagePatch): boolean {
 }
 
 /** Max issues accepted by a single PATCH /api/issues call. */
-export const TRIAGE_BATCH_LIMIT = 100;
+const TRIAGE_BATCH_LIMIT = 100;
 
 /** Max bulk triage or delete batches kept in flight at once. */
 export const BULK_BATCH_CONCURRENCY = 4;
@@ -236,7 +236,7 @@ export async function runBatches<T, R>(
   return failed ? { results, error: firstError } : { results };
 }
 
-export type TriageSnapshot = Pick<Issue, "status" | "priority" | "closeReason" | "duplicateOf" | "assigneeId" | "tags">;
+type TriageSnapshot = Pick<Issue, "status" | "priority" | "closeReason" | "duplicateOf" | "assigneeId" | "tags">;
 
 /** Splits `ids` into chunks of at most `size` (defaults to `TRIAGE_BATCH_LIMIT`). */
 export function chunkIds(ids: readonly string[], size = TRIAGE_BATCH_LIMIT): string[][] {
