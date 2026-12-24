@@ -309,6 +309,20 @@
       "when": 1797963073221,
       "tag": "0043_missing_btree_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1797964075826,
+      "tag": "0044_issues_project_priority_created",
+      "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1797972561973,
+      "tag": "0045_comment_sync",
+      "breakpoints": true
     }
   ]
 }

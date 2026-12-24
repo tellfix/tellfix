@@ -9,11 +9,19 @@ import {
 import type { IssueStatus } from "@tellfix/shared";
 
 import type { Deps } from "../deps.ts";
-import { UnreadableCredentialsError, type SealedCredentials } from "../store/credentials.ts";
-import type { ConnectionRecord } from "../store/types.ts";
+import type { SealedCredentials } from "../store/credentials.ts";
 import { apiUrlOf, notionAccess } from "./notion.ts";
-import { isDone, pullStatus, type SentItem, type StatusSync, type SyncTarget } from "./status-sync.ts";
-import { reportUnreadableToken } from "./tokens.ts";
+import {
+  handleReadFailure,
+  isDone,
+  openForSetter,
+  openSyncCredentials,
+  pullStatus,
+  type SentItem,
+  type StatusSync,
+  type SyncTarget,
+} from "./status-sync.ts";
+import { markConnectionRejected } from "./tokens.ts";
 import type { IssueStatusMove } from "./webhook-events.ts";
 
 // Two-way status sync with Notion, on the rules in status-sync.ts. A page is
@@ -44,57 +52,31 @@ async function opened(deps: Deps, target: SyncTarget, { externalId, externalUrl 
   // By the page's id, whatever address NOTION_URL gave its link.
   const pageId = (externalId && notionId(externalId)) || (externalUrl ? parseNotionPageUrl(externalUrl) : null);
   if (!status || pageId === null) return null;
-  try {
-    const access = await notionAccess(settings, integrations, connection);
-    return {
-      ref: { pageId, token: access.token, status, apiUrl: apiUrlOf(settings) },
-      credentials: access.credentials,
-    };
-  } catch (err) {
-    if (err instanceof UnreadableCredentialsError) {
-      reportUnreadableToken(connection, err);
-      return null;
-    }
-    if (err instanceof NotionApiError && err.status === 401) {
-      console.error(`[integrations] ${err.message}`);
-      await rejected(deps, connection, connection.credentials);
-      return null;
-    }
-    throw err;
-  }
-}
-
-/** A 401: the token was revoked (the connection was removed in Notion).
- *  Marks the connection, unless it has been given a new token since
- *  `credentials`. */
-async function rejected(deps: Deps, conn: ConnectionRecord, credentials: SealedCredentials | null): Promise<void> {
-  try {
-    await deps.store.integrations?.setConnectionStatus(conn.id, "needs_reauth", { credentials });
-  } catch (err) {
-    console.error(`[integrations] could not mark connection ${conn.id} as needing a new token:`, err);
-  }
+  return openSyncCredentials(
+    deps,
+    connection,
+    async () => {
+      const access = await notionAccess(settings, integrations, connection);
+      return {
+        ref: { pageId, token: access.token, status, apiUrl: apiUrlOf(settings) },
+        credentials: access.credentials,
+      };
+    },
+    (err) => err instanceof NotionApiError && err.status === 401,
+  );
 }
 
 export const notionSync: StatusSync = {
   provider: "notion",
   available: (deps) => deps.integrations.configured("notion"),
   async setter(deps, target, item) {
-    let o: Opened | null;
-    try {
-      o = await opened(deps, target, item);
-    } catch (err) {
-      console.error(
-        `[integrations] could not get a Notion token to sync ${item.externalUrl}:`,
-        err instanceof Error ? err.message : err,
-      );
-      return null;
-    }
+    const o = await openForSetter("notion", item, () => opened(deps, target, item));
     if (!o) return null;
     const { ref: page, credentials } = o;
     return async (status: IssueStatus) => {
       const now = await getNotionPageStatus(page);
       if (!now.ok) {
-        if (now.status === 401) await rejected(deps, target.connection, credentials);
+        if (now.status === 401) await markConnectionRejected(deps.store.integrations, target.connection, credentials);
         return { ok: false, error: now.error };
       }
       // Notion won't change a page in the trash; its report goes its own way.
@@ -102,7 +84,8 @@ export const notionSync: StatusSync = {
       const done = isDone(status);
       if (now.done === done) return { ok: true };
       const set = await setNotionPageDone(page, done);
-      if (!set.ok && set.status === 401) await rejected(deps, target.connection, credentials);
+      if (!set.ok && set.status === 401)
+        await markConnectionRejected(deps.store.integrations, target.connection, credentials);
       return set.ok ? { ok: true } : { ok: false, error: set.error };
     };
   },
@@ -114,15 +97,13 @@ export const notionSync: StatusSync = {
     // A page in the trash leaves its report as it is.
     if (now.ok) return now.inTrash ? null : { done: now.done };
     // Sending the event again won't bring back a token, a page or a property.
-    if (now.status === 401) {
-      await rejected(deps, target.connection, o.credentials);
-      return null;
-    }
-    if (now.status !== undefined && now.status >= 400 && now.status < 500 && now.status !== 429) {
-      console.error(`[integrations] could not read Notion page ${ref.pageId}'s status: ${now.error}`);
-      return null;
-    }
-    throw new Error(`could not read page ${ref.pageId}: ${now.error}`);
+    return handleReadFailure(deps, target.connection, now, {
+      credentials: o.credentials,
+      permanent: "4xx",
+      onPermanent: () =>
+        console.error(`[integrations] could not read Notion page ${ref.pageId}'s status: ${now.error}`),
+      toError: () => new Error(`could not read page ${ref.pageId}: ${now.error}`),
+    });
   },
 };
 

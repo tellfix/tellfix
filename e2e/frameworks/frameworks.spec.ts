@@ -36,6 +36,7 @@ for (const app of APPS) {
         await page.goto(site.url);
         await expect(page.getByRole("heading", { level: 1, name: app.title })).toBeVisible();
         await expect(page.getByRole("button", { name: "Send feedback" })).toBeVisible();
+        if (app.identified) await expect(page.locator(app.identified)).toBeAttached();
       });
 
       await test.step("the app's own button opens it", async () => {

@@ -162,6 +162,13 @@ export const issueEventKind = v.union(
 );
 
 export const issueKind = v.union(v.literal("bug"), v.literal("feature"));
+export const issueContentFilter = v.union(
+  v.literal("replay"),
+  v.literal("video"),
+  v.literal("errors"),
+  v.literal("crash"),
+  v.literal("failed_delivery"),
+);
 export const importance = v.union(v.literal("nice"), v.literal("important"), v.literal("critical"));
 export const featureStatus = v.union(
   v.literal("under_review"),
@@ -203,6 +210,7 @@ export const githubConfig = v.object({
   labels: v.array(v.string()),
   featureLabels: v.optional(v.array(v.string())),
   syncStatus: v.optional(v.boolean()),
+  syncComments: v.optional(v.boolean()),
 });
 const named = v.object({ id: v.string(), name: v.string() });
 const azureDevopsStateCategory = v.union(
@@ -268,6 +276,7 @@ export const jiraConfig = v.object({
   bug: jiraIssue,
   feature: jiraIssue,
   syncStatus: v.optional(v.boolean()),
+  syncComments: v.optional(v.boolean()),
 });
 export const slackConfig = v.object({ channel: named, featureChannel: v.optional(named) });
 const linearIssue = v.object({ labels: v.array(named), state: v.optional(named) });
@@ -277,6 +286,7 @@ export const linearConfig = v.object({
   bug: linearIssue,
   feature: linearIssue,
   syncStatus: v.optional(v.boolean()),
+  syncComments: v.optional(v.boolean()),
 });
 export const gitlabConfig = v.object({
   project: v.object({ id: v.number(), pathWithNamespace: v.string() }),

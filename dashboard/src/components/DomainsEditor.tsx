@@ -1,10 +1,11 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Globe, Plus, X } from "lucide-react";
 
 import { FormField } from "./ui/form-field";
 import { api, isAuthRedirect } from "../lib/api";
 import { StatusBanner } from "./ui/status-banner";
 import { LOCALHOST_ORIGIN, normalizeOrigin } from "../lib/utils";
+import { InlineConfirm } from "./InlineConfirm";
 import { Button } from "./ui/button";
 
 /** Strip the scheme for display - the chip reads "app.example.com", the
@@ -26,8 +27,23 @@ export function DomainsEditor({
   const [saving, setSaving] = useState(false);
   const [domainError, setDomainError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [pendingRemove, setPendingRemove] = useState<string | null>(null);
+  const [removing, setRemoving] = useState(false);
+  const [removeError, setRemoveError] = useState<string | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const removed = useRef(false);
   const hasLocalhost = origins.includes(LOCALHOST_ORIGIN);
   const visibleOrigins = origins.filter((o) => o !== LOCALHOST_ORIGIN);
+  const activeRemove = pendingRemove && visibleOrigins.includes(pendingRemove) ? pendingRemove : null;
+  const removingLastDomain = activeRemove !== null && visibleOrigins.length === 1;
+
+  // A removed domain takes its button with it, so the focus goes to the field
+  // beside it, once that is no longer disabled.
+  useEffect(() => {
+    if (saving || !removed.current) return;
+    removed.current = false;
+    if (document.activeElement === document.body) inputRef.current?.focus();
+  }, [saving]);
 
   async function save(next: string[]) {
     setSaving(true);
@@ -64,6 +80,24 @@ export function DomainsEditor({
     return next.some((x) => x !== LOCALHOST_ORIGIN) ? next : [];
   }
 
+  async function handleConfirmRemove() {
+    if (!activeRemove || saving) return;
+    setSaving(true);
+    setRemoving(true);
+    setRemoveError(null);
+    try {
+      const updated = await api.updateProject(projectId, { allowedOrigins: remove(activeRemove) });
+      removed.current = true;
+      setPendingRemove(null);
+      onChange(updated.allowedOrigins);
+    } catch (e) {
+      if (!isAuthRedirect(e)) setRemoveError((e as Error).message);
+    } finally {
+      setSaving(false);
+      setRemoving(false);
+    }
+  }
+
   function toggleLocalhost(checked: boolean) {
     const next = checked
       ? origins.includes(LOCALHOST_ORIGIN)
@@ -97,7 +131,10 @@ export function DomainsEditor({
                     size="icon-sm"
                     aria-label={`Remove ${display(o)}`}
                     disabled={saving}
-                    onClick={() => void save(remove(o))}
+                    onClick={() => {
+                      setRemoveError(null);
+                      setPendingRemove(o);
+                    }}
                     className="rounded-full text-muted hover:bg-interactive-hover hover:text-error"
                   >
                     <X className="size-3" />
@@ -113,6 +150,7 @@ export function DomainsEditor({
               >
                 <input
                   {...control}
+                  ref={inputRef}
                   value={input}
                   onChange={(e) => {
                     setInput(e.target.value);
@@ -125,12 +163,34 @@ export function DomainsEditor({
                 <button
                   type="submit"
                   disabled={saving || !input.trim()}
-                  className="flex h-8 items-center gap-1.5 rounded-md border border-default px-3 text-sm text-default enabled:hover:bg-interactive-hover enabled:hover:text-emphasis disabled:opacity-50"
+                  className="flex h-8 items-center gap-1.5 rounded-md border border-default px-3 text-sm text-default focus-ring enabled:hover:bg-interactive-hover enabled:hover:text-emphasis disabled:opacity-50"
                 >
                   <Plus className="h-3.5 w-3.5" /> Add
                 </button>
               </form>
             </div>
+            {activeRemove && (
+              <div className="mt-3">
+                <InlineConfirm
+                  key={activeRemove}
+                  message={
+                    removingLastDomain
+                      ? `Remove ${display(activeRemove)}? This is the last allowed domain, so ${hasLocalhost ? "Allow localhost will also clear and " : ""}feedback will be accepted from any site.`
+                      : `Remove ${display(activeRemove)}? Widget reports from it will be blocked, unless another entry covers it.`
+                  }
+                  confirmLabel="Remove domain"
+                  busyLabel="Removing…"
+                  busy={removing}
+                  blocked={saving}
+                  error={removeError}
+                  onConfirm={() => void handleConfirmRemove()}
+                  onCancel={() => {
+                    setPendingRemove(null);
+                    setRemoveError(null);
+                  }}
+                />
+              </div>
+            )}
             {/* Only beside a domain: with no list every site, localhost too, can send. */}
             {(visibleOrigins.length > 0 || hasLocalhost) && (
               <label className="mt-4 flex cursor-pointer items-start gap-2.5 select-none">

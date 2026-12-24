@@ -11,7 +11,10 @@ func startDemo() {
     default: .button
     }
   Tellfix.start(
-    projectKey: "pk_demo", options: .init(trigger: trigger, endpoint: DemoServer.endpoint))
+    projectKey: "pk_demo",
+    options: .init(
+      trigger: trigger, endpoint: DemoServer.endpoint,
+      trail: true, replay: .rolling(seconds: 30)))
   Tellfix.setScreen("Checkout")
   Tellfix.identify(.init(id: "tester"))
   Tellfix.setFields([.init(label: "Plan", value: "Pro", highlight: true)])

@@ -81,6 +81,12 @@ export const login: Command = {
 
     let token: string;
     if (invocation.flags["with-token"]) {
+      if (io.stdinIsTTY) {
+        throw usageError(
+          "--with-token reads the token from stdin, but stdin is a terminal",
+          "Pipe the token in (e.g. `echo $TOKEN | tellfix login --with-token`) or run `tellfix login` to log in through your browser.",
+        );
+      }
       token = (await io.readStdin()).trim();
       if (!token) throw usageError("--with-token reads the token from stdin, and stdin was empty");
     } else {

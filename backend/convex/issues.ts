@@ -17,6 +17,7 @@ import { clearDuplicatesOf, serverMutation, serverQuery, strip } from "./lib/ser
 import {
   type IssueDoc,
   issueCloseReason,
+  issueContentFilter,
   issueFields,
   issueKind,
   issuePriority,
@@ -31,6 +32,8 @@ const issueFilterArgs = {
   since: v.optional(v.number()),
   projectId: v.string(),
   status: v.optional(v.array(issueStatus)),
+  priority: v.optional(v.array(issuePriority)),
+  filter: v.optional(issueContentFilter),
   kind: v.optional(issueKind),
   forAgent: v.optional(v.boolean()),
   q: v.optional(v.string()),
@@ -108,7 +111,17 @@ export const issuePage = serverQuery({
     scan: v.optional(v.boolean()),
   },
   handler: async (ctx, { limit, after, unmergedOnly, countOnly, scan, ...filter }) => {
-    const { projectId, tagId, unresolved, duplicateOf, featureId, assigneeId, forAgent } = filter;
+    const {
+      projectId,
+      tagId,
+      unresolved,
+      duplicateOf,
+      featureId,
+      assigneeId,
+      forAgent,
+      priority,
+      filter: contentFilter,
+    } = filter;
     const query = filter.q?.trim();
     const counts = noStatusCounts();
     const rows: IssueDoc[] = [];
@@ -130,6 +143,8 @@ export const issuePage = serverQuery({
           !unmergedOnly &&
           !forAgent &&
           !unresolved &&
+          !priority?.length &&
+          contentFilter === undefined &&
           tagId === undefined &&
           duplicateOf === undefined &&
           featureId === undefined &&
@@ -165,10 +180,15 @@ export const issuePage = serverQuery({
         matches({
           ...row,
           status: row.status ?? "open",
+          priority: row.priority ?? "none",
           kind: row.kind ?? "bug",
           duplicateOf: row.duplicateOf ?? null,
           featureId: row.featureId ?? null,
           assigneeId: row.assigneeId ?? null,
+          sessionKey: row.sessionKey ?? null,
+          videoKey: row.videoKey ?? null,
+          crash: row.crash ?? null,
+          crashKey: row.crashKey ?? null,
         });
       if (match && tagId !== undefined) {
         const tag = await ctx.db
@@ -187,6 +207,19 @@ export const issuePage = serverQuery({
           .first();
         if (thread) bytes += getDocumentSize(thread);
         else match = false;
+      }
+      if (match && contentFilter === "failed_delivery") {
+        let failed = false;
+        for await (const delivery of ctx.db
+          .query("deliveries")
+          .withIndex("by_issue_destination", (q) => q.eq("issueId", row.id))) {
+          bytes += getDocumentSize(delivery);
+          if (delivery.status === "failed" && delivery.destinationId !== null) {
+            failed = true;
+            break;
+          }
+        }
+        if (!failed) match = false;
       }
       if (match) {
         counts[row.status ?? "open"]++;
@@ -738,6 +771,11 @@ export const removeMany = serverMutation({
           .withIndex("by_comment", (q) => q.eq("commentId", comment.id))
           .collect();
         for (const m of mentions) await ctx.db.delete(m._id);
+        const links = await ctx.db
+          .query("issueCommentLinks")
+          .withIndex("by_comment", (q) => q.eq("commentId", comment.id))
+          .collect();
+        for (const l of links) await ctx.db.delete(l._id);
         await ctx.db.delete(comment._id);
       }
       const ingestKeyRows = await ctx.db

@@ -30,6 +30,36 @@ function channels(colour: string): number[] {
     .map((c) => Number(c.trim()));
 }
 
+/** Alpha channel (0..1) of a #rgb, #rrggbb or rgb()/rgba() colour. */
+function alpha(colour: string): number {
+  if (colour.startsWith("#")) return 1;
+  const parts = colour.replace(/rgba?\(|\)/g, "").split(",");
+  return parts[3] === undefined ? 1 : Number(parts[3].trim());
+}
+
+/** sRGB composite of `fg` over an opaque [r, g, b] backdrop. */
+function compositeOver(fg: string, bg: number[]): number[] {
+  const [fr = 0, fgCh = 0, fb = 0] = channels(fg);
+  const [br = 0, bgCh = 0, bb = 0] = bg;
+  const a = alpha(fg);
+  return [fr * a + br * (1 - a), fgCh * a + bgCh * (1 - a), fb * a + bb * (1 - a)];
+}
+
+/** WCAG 2.2 relative luminance of an [r, g, b] triple (0..255). */
+function luminance(rgb: number[]): number {
+  const [r = 0, g = 0, b = 0] = rgb.map((c) => {
+    const s = c / 255;
+    return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function contrastRatio(fg: number[], bg: number[]): number {
+  const l1 = luminance(fg);
+  const l2 = luminance(bg);
+  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+}
+
 describe("replay styles", () => {
   it("set type in the host's system face: no monospace, Inter, Geist or Instrument Serif", () => {
     expect(css).not.toMatch(/monospace|\bInter\b|Geist|Instrument Serif/);
@@ -60,5 +90,32 @@ describe("replay styles", () => {
         .map((m) => ({ line: line.trim(), colour: m[0] })),
     );
     expect(coloured.filter(({ line }) => !line.includes("error"))).toEqual([]);
+  });
+
+  it("outline the player and each control under keyboard focus, in the Highlight colour in forced colors", () => {
+    const [normal = "", forced = ""] = css.split("@media (forced-colors: active)");
+    for (const control of ["", "__btn", "__text-btn", "__range", "__marker", "__retry"]) {
+      const focused = `\\.bb-replay${control}:focus-visible[^{}]*\\{[^}]*`;
+      expect(normal).toMatch(new RegExp(`${focused}outline: 2px solid`));
+      expect(forced).toMatch(new RegExp(`${focused}outline-color: Highlight`));
+    }
+  });
+
+  it("make the text buttons at least 24px each way", () => {
+    const rule = css.match(/\.bb-replay__text-btn\s*\{[^}]*\}/)?.[0] ?? "";
+    expect(rule).toMatch(/min-width:\s*24px;/);
+    expect(rule).toMatch(/min-height:\s*24px;/);
+  });
+
+  it("keep error text at or above 4.5:1 contrast over both light and dark host pages", () => {
+    const bg = declarations("--bb-replay-error-bg")[0]?.split(":").slice(1).join(":").trim() ?? "";
+    const fg = declarations("--bb-replay-error-fg")[0]?.split(":").slice(1).join(":").trim() ?? "";
+    expect(bg).not.toBe("");
+    expect(fg).not.toBe("");
+    for (const host of ["#ffffff", "#0a0a0a"]) {
+      const surface = compositeOver(bg, channels(host));
+      const text = compositeOver(fg, surface);
+      expect(contrastRatio(text, surface)).toBeGreaterThanOrEqual(4.5);
+    }
   });
 });

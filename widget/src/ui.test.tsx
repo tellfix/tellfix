@@ -172,6 +172,23 @@ describe("the exported screens", () => {
     expect(Object.keys(sessionStorage).filter((k) => k.startsWith("tellfix:draft"))).toEqual([]);
   });
 
+  it("Composer doesn't send on Cmd+Enter while the user is on its discard question", () => {
+    const onSubmit = vi.fn();
+    render(<Composer position="bottom-right" onCancel={() => {}} onSubmit={onSubmit} />);
+    act(() => button("Prefer to type?")?.click());
+    const box = container.querySelector("textarea")!;
+    act(() => typeInto(box, "The total is wrong"));
+    act(() => button("Close")?.click());
+    const cmdEnter = (target: Element) =>
+      act(() => {
+        target.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true }));
+      });
+    cmdEnter(button("Discard")!);
+    expect(onSubmit).not.toHaveBeenCalled();
+    cmdEnter(box);
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+  });
+
   it("Composer given a draftScope keeps the words for that scope until told to forget them", () => {
     render(
       <Composer
@@ -236,8 +253,15 @@ describe("the exported screens", () => {
         onSubmit={onSubmit}
       />,
     );
-    expect(button("Send idea")?.disabled).toBe(true);
-    act(() => typeInto(container.querySelector("textarea")!, "Dark mode"));
+    const sendBtn = button("Send idea")!;
+    const textarea = container.querySelector("textarea")!;
+    expect(sendBtn.disabled).toBe(false);
+    act(() => sendBtn.click());
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(container.textContent).toContain("Describe your idea or record a voice note.");
+    expect(document.activeElement).toBe(textarea);
+    act(() => typeInto(textarea, "Dark mode"));
+    expect(container.textContent).not.toContain("Describe your idea or record a voice note.");
     act(() => button("Blocking me")?.click());
     act(() => button("Add a screenshot")?.click());
     act(() => button("Send idea")?.click());
@@ -246,7 +270,7 @@ describe("the exported screens", () => {
     expect(Object.keys(sessionStorage).filter((k) => k.startsWith("tellfix:draft"))).toEqual([]);
   });
 
-  it("Result says thanks and closes itself; an error waits to be dismissed", () => {
+  it("Result says thanks and waits to be dismissed; an error waits to be dismissed", () => {
     vi.useFakeTimers();
     const onClose = vi.fn();
     render(<Result kind="success" id="abcdef123456" thanks="Got it" position="bottom-right" onClose={onClose} />);
@@ -255,7 +279,9 @@ describe("the exported screens", () => {
     // on the panel for a host instead.
     expect(container.textContent).not.toContain("abcdef12");
     expect(container.firstElementChild?.getAttribute("data-report-id")).toBe("abcdef123456");
-    act(() => vi.advanceTimersByTime(3000));
+    act(() => vi.advanceTimersByTime(10000));
+    expect(onClose).not.toHaveBeenCalled();
+    act(() => button("Close")?.click());
     expect(onClose).toHaveBeenCalledTimes(1);
 
     render(<Result kind="error" message="Offline" position="bottom-right" onClose={onClose} />);

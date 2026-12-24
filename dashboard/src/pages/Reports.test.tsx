@@ -7,9 +7,12 @@ import type { Issue, Project } from "@tellfix/shared";
 
 import { TooltipProvider } from "../components/ui/tooltip";
 import { api, ISSUE_PAGE_SIZE, type IssuePage, type ListIssuesPageOptions } from "../lib/api";
+import * as csvDownload from "../lib/csv-download";
+import { clearBootCache, firstIssuesPage, prefetchIssuesPage } from "../lib/boot-cache";
 import * as issueLib from "../lib/issue";
 import * as issueCache from "../lib/issue-cache";
-import { ALL_MODULES, ModulesContext } from "../lib/modules";
+import { ALL_MODULES, EVERY_MODULE, ModulesContext } from "../lib/modules";
+import { parseReportsParams } from "../lib/reports-params";
 import type { ProjectOutletContext } from "../lib/useProject";
 import * as utils from "../lib/utils";
 import { Reports, SEARCH_DEBOUNCE_MS } from "./Reports";
@@ -17,6 +20,7 @@ import { Reports, SEARCH_DEBOUNCE_MS } from "./Reports";
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const TEST_MODULES = new Set(ALL_MODULES);
+const COLLAB_MODULES = new Set(EVERY_MODULE);
 const roots: Root[] = [];
 
 afterEach(() => {
@@ -85,8 +89,9 @@ function makeIssue(index: number, overrides: Partial<Issue> = {}): Issue {
   };
 }
 
-/** Simulate GET /api/projects/:id/issues with status, kind, q, limit, and cursor. */
+/** Simulate GET /api/projects/:id/issues with status, kind, priority, filter, sort, collaboration filters, q, limit, and cursor. */
 function mockPagedIssues(allIssues: Issue[]) {
+  const rank: Record<Issue["priority"], number> = { urgent: 0, high: 1, medium: 2, low: 3, none: 4 };
   return vi
     .spyOn(api, "listIssuesPage")
     .mockImplementation(async (projectId: string, opts: ListIssuesPageOptions = {}): Promise<IssuePage> => {
@@ -97,6 +102,21 @@ function mockPagedIssues(allIssues: Issue[]) {
         if (issue.projectId !== projectId) return false;
         if (opts.kind && issue.kind !== opts.kind) return false;
         if (opts.status?.length && !opts.status.includes(issue.status)) return false;
+        if (opts.priority?.length && !opts.priority.includes(issue.priority)) return false;
+        if (opts.filter === "replay" && !issue.session) return false;
+        if (opts.filter === "video" && !issue.video) return false;
+        if (opts.filter === "errors" && issue.metadata.consoleErrors.length === 0) return false;
+        if (opts.filter === "crash" && !issue.crash) return false;
+        if (
+          opts.filter === "failed_delivery" &&
+          !(issue.deliveries ?? []).some((d) => d.status === "failed" && d.destinationId !== undefined)
+        ) {
+          return false;
+        }
+        if (opts.assigneeId === "unassigned" && issue.assigneeId) return false;
+        if (opts.assigneeId && opts.assigneeId !== "unassigned" && issue.assigneeId !== opts.assigneeId) return false;
+        if (opts.tagId && !(issue.tags ?? []).some((t) => t.id === opts.tagId)) return false;
+        if (opts.unresolved && !(issue.unresolvedThreadCount && issue.unresolvedThreadCount > 0)) return false;
         if (words.length > 0) {
           const hay = [
             issue.text ?? "",
@@ -114,6 +134,14 @@ function mockPagedIssues(allIssues: Issue[]) {
         }
         return true;
       });
+      if (opts.sort === "priority") {
+        matching.sort(
+          (a, b) =>
+            rank[a.priority] - rank[b.priority] ||
+            b.createdAt.localeCompare(a.createdAt) ||
+            (a.id < b.id ? 1 : a.id > b.id ? -1 : 0),
+        );
+      }
       const offset = opts.cursor ? Math.trunc(Number(opts.cursor.replace(/^offset_/, ""))) : 0;
       const slice = matching.slice(offset, offset + limit);
       const nextOffset = offset + slice.length;
@@ -141,11 +169,10 @@ async function mountReports(
   issues: Issue[],
   project: Project | null = makeProject(),
   initialEntry?: string | { pathname: string; search?: string; state?: unknown },
-  modules: ReadonlySet<(typeof ALL_MODULES)[number]> = TEST_MODULES,
+  modules: ReadonlySet<(typeof EVERY_MODULE)[number]> = TEST_MODULES,
 ) {
   const listPageSpy = mockPagedIssues(issues);
   const countsSpy = mockIssueCounts(issues);
-  const listAllSpy = vi.spyOn(api, "listIssues");
   const projects = project ? [project] : [makeProject("p1", "Alpha"), makeProject("p2", "Beta")];
   const outletCtx: ProjectOutletContext = {
     project,
@@ -207,7 +234,6 @@ async function mountReports(
     host,
     listPageSpy,
     countsSpy,
-    listAllSpy,
     getLocation: () => locationBox.current!,
     navigate: (to: string | number) =>
       act(async () => {
@@ -313,10 +339,9 @@ describe("Reports", () => {
     const indexSpy = vi.spyOn(issueLib, "indexIssue");
     const newestFirstSpy = vi.spyOn(issueLib, "newestFirst");
 
-    const { host, listPageSpy, listAllSpy } = await mountReports(issues);
+    const { host, listPageSpy } = await mountReports(issues);
 
-    // Only 1 request on mount; never calls eager listIssues or newestFirst for single project
-    expect(listAllSpy).not.toHaveBeenCalled();
+    // Only 1 request on mount; never calls newestFirst for single project
     expect(listPageSpy).toHaveBeenCalledTimes(1);
     expect(newestFirstSpy).not.toHaveBeenCalled();
     expect(host.querySelectorAll("li[data-issue]").length).toBe(ISSUE_PAGE_SIZE);
@@ -641,7 +666,7 @@ describe("Reports", () => {
     delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView;
   });
 
-  it("applies the Failed delivery filter to every report of the tab, not only the first page", async () => {
+  it("applies the Failed delivery filter server-side in a single page request", async () => {
     const failed = {
       id: "d1",
       issueId: "iss_240",
@@ -655,7 +680,8 @@ describe("Reports", () => {
     const { host, listPageSpy } = await mountReports(issues, makeProject(), "/projects/p1?filter=failed_delivery");
     await settle();
 
-    expect(listPageSpy).toHaveBeenCalledTimes(3);
+    expect(listPageSpy).toHaveBeenCalledTimes(1);
+    expect(listPageSpy).toHaveBeenCalledWith("p1", expect.objectContaining({ filter: "failed_delivery" }));
     expect([...host.querySelectorAll("li[data-issue]")].map((el) => el.getAttribute("data-issue"))).toEqual([
       "iss_240",
     ]);
@@ -740,9 +766,9 @@ describe("Reports", () => {
     const issues = Array.from({ length: N }, (_, i) => makeIssue(i));
     const indexSpy = vi.spyOn(issueLib, "indexIssue");
 
-    const { host, listPageSpy, listAllSpy } = await mountReports(issues);
+    const { host, listPageSpy } = await mountReports(issues);
 
-    const mountRequests = listPageSpy.mock.calls.length + listAllSpy.mock.calls.length;
+    const mountRequests = listPageSpy.mock.calls.length;
     const mountIndexCalls = indexSpy.mock.calls.length;
 
     expect(mountRequests).toBe(1);
@@ -1069,6 +1095,9 @@ describe("Reports", () => {
     expect(urgentItem).toBeDefined();
     act(() => {
       urgentItem?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    await act(async () => {
+      await Promise.resolve();
     });
 
     expect(getLocation().search).toBe("?priority=urgent");
@@ -1438,13 +1467,12 @@ describe("Reports", () => {
     ]);
   });
 
-  it("drops back to All when the picked filter's button isn't shown for this list", async () => {
-    // no report here has a recording, so ?filter=video would leave an empty
-    // list behind a button nobody can see to turn off
+  it("keeps the active filter pill visible when a filtered page returns zero rows so users can clear it", async () => {
     const issues = [makeIssue(1, { id: "a" }), makeIssue(2, { id: "b" })];
     const { host } = await mountReports(issues, makeProject(), "/projects/p1?filter=video");
-    expect([...host.querySelectorAll("li[data-issue]")].map((el) => el.getAttribute("data-issue"))).toEqual(["a", "b"]);
-    expect([...host.querySelectorAll("button")].some((b) => b.textContent.includes("Recordings"))).toBe(false);
+    expect([...host.querySelectorAll("li[data-issue]")].map((el) => el.getAttribute("data-issue"))).toEqual([]);
+    expect([...host.querySelectorAll("button")].some((b) => b.textContent.includes("Recordings"))).toBe(true);
+    expect([...host.querySelectorAll("button")].some((b) => b.textContent.includes("Clear filters"))).toBe(true);
   });
 
   it("drops unticked projects in the all view before the filter and search", async () => {
@@ -1491,17 +1519,21 @@ describe("Reports", () => {
     expect(reportFilterButtons.slice(1).every((b) => b.getAttribute("aria-pressed") === "false")).toBe(true);
   });
 
-  it("drops a filter the list has nothing for when All, standing in for it, is clicked", async () => {
+  it("drops a filter the list has nothing for when All is clicked", async () => {
     const issues = [
       makeIssue(1, { status: "open", session: undefined }),
       makeIssue(2, { status: "new", session: { key: "s2" } }),
     ];
     const { host, getLocation } = await mountReports(issues, makeProject(), "/projects/p1?tab=open&filter=replay");
-    const all = host.querySelector<HTMLButtonElement>('[role="group"][aria-label="Filter reports"] button')!;
-    expect(all.textContent).toBe("All 1");
-    expect(all.getAttribute("aria-pressed")).toBe("true");
+    const buttons = [...host.querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="Filter reports"] button')];
+    const all = buttons.find((b) => b.textContent.startsWith("All"))!;
+    const replay = buttons.find((b) => b.textContent.startsWith("Replay"))!;
+    expect(all.getAttribute("aria-pressed")).toBe("false");
+    expect(replay.getAttribute("aria-pressed")).toBe("true");
     await act(async () => all.click());
+    await settle();
     expect(getLocation().search).toBe("?tab=open");
+    expect([...host.querySelectorAll("li[data-issue]")].map((el) => el.getAttribute("data-issue"))).toEqual(["iss_1"]);
   });
 
   it("only blames the plan's history for an empty list when the project is older than it", async () => {
@@ -1658,6 +1690,699 @@ describe("Reports", () => {
     expect(host.textContent).toContain("Inbox zero.");
     expect([...host.querySelectorAll("button")].find((b) => b.textContent.trim() === "Reset")).toBeUndefined();
     expect([...host.querySelectorAll("button")].find((b) => b.textContent.trim() === "Clear filters")).toBeUndefined();
+  });
+
+  it("syncs collaboration filters to URL params, preserves them in queue.back, and aligns filterCounts", async () => {
+    vi.spyOn(api, "listMembers").mockResolvedValue([
+      {
+        userId: "u1",
+        email: "maya@example.com",
+        name: "Maya Lin",
+        image: null,
+        role: "owner",
+        joinedAt: "2026-07-01T00:00:00.000Z",
+      },
+      {
+        userId: "u2",
+        email: "alex@example.com",
+        name: "Alex",
+        image: null,
+        role: "member",
+        joinedAt: "2026-07-01T00:00:00.000Z",
+      },
+    ]);
+    vi.spyOn(api, "listProjectTags").mockResolvedValue([
+      {
+        id: "tag_checkout",
+        projectId: "p1",
+        name: "Checkout",
+        slug: "checkout",
+        createdAt: "2026-07-01T00:00:00.000Z",
+      },
+      {
+        id: "tag_billing",
+        projectId: "p1",
+        name: "Billing",
+        slug: "billing",
+        createdAt: "2026-07-01T00:00:00.000Z",
+      },
+    ]);
+
+    const checkoutTag = {
+      id: "tag_checkout",
+      projectId: "p1",
+      name: "Checkout",
+      slug: "checkout",
+      createdAt: "2026-07-01T00:00:00.000Z",
+    };
+
+    const issues = [
+      makeIssue(0, {
+        id: "match_1",
+        status: "new",
+        assigneeId: "u1",
+        tags: [checkoutTag],
+        unresolvedThreadCount: 2,
+        session: { key: "s_0" },
+        metadata: { ...makeIssue(0).metadata, consoleErrors: ["TypeError: boom"] },
+      }),
+      makeIssue(1, {
+        id: "other_assignee",
+        status: "new",
+        assigneeId: "u2",
+        tags: [checkoutTag],
+        unresolvedThreadCount: 1,
+        session: { key: "s_1" },
+        metadata: { ...makeIssue(1).metadata, consoleErrors: ["TypeError: boom"] },
+      }),
+      makeIssue(2, {
+        id: "resolved_only",
+        status: "new",
+        assigneeId: "u1",
+        tags: [checkoutTag],
+        unresolvedThreadCount: 0,
+        session: undefined,
+        metadata: { ...makeIssue(2).metadata, consoleErrors: [] },
+      }),
+    ];
+
+    const url = "/projects/p1?assignee=u1&tag=tag_checkout&unresolved=1";
+    const { host, getLocation } = await mountReports(issues, makeProject(), url, COLLAB_MODULES);
+
+    // Only match_1 satisfies assignee=u1, tag=tag_checkout, unresolved=1
+    expect([...host.querySelectorAll("li[data-issue]")].map((el) => el.getAttribute("data-issue"))).toEqual([
+      "match_1",
+    ]);
+
+    // Quick-filter counts reflect the collaboration-filtered subset (1, not 3)
+    const buttonText = (prefix: string) =>
+      [...host.querySelectorAll("button")].find((b) => b.textContent.trim().startsWith(prefix))?.textContent.trim();
+    expect(buttonText("All")).toBe("All 1");
+    expect(buttonText("Replays")).toBe("Replays 1");
+    expect(buttonText("With errors")).toBe("With errors 1");
+
+    // Opening a report preserves collaboration filters in queue.back
+    const rowLink = host.querySelector<HTMLAnchorElement>("li[data-issue='match_1'] a[data-row]")!;
+    act(() => {
+      rowLink.click();
+    });
+    expect(getLocation().pathname).toBe("/projects/p1/issues/match_1");
+    expect((getLocation().state as { queue?: { back: string } })?.queue?.back).toBe(url);
+  });
+
+  it("shows filter-aware empty-state copy and zeroed quick-filter counts, and clears collaboration URL params on Clear filters", async () => {
+    vi.spyOn(api, "listMembers").mockResolvedValue([
+      {
+        userId: "u1",
+        email: "maya@example.com",
+        name: "Maya Lin",
+        image: null,
+        role: "owner",
+        joinedAt: "2026-07-01T00:00:00.000Z",
+      },
+    ]);
+    vi.spyOn(api, "listProjectTags").mockResolvedValue([
+      {
+        id: "tag_checkout",
+        projectId: "p1",
+        name: "Checkout",
+        slug: "checkout",
+        createdAt: "2026-07-01T00:00:00.000Z",
+      },
+    ]);
+
+    const issues = [
+      makeIssue(0, {
+        id: "r1",
+        status: "new",
+        assigneeId: undefined,
+        tags: [],
+        unresolvedThreadCount: 0,
+        session: { key: "s_0" },
+        metadata: { ...makeIssue(0).metadata, consoleErrors: ["500"] },
+      }),
+      makeIssue(1, {
+        id: "r2",
+        status: "new",
+        assigneeId: "u1",
+        tags: [],
+        unresolvedThreadCount: 0,
+        session: undefined,
+        metadata: { ...makeIssue(1).metadata, consoleErrors: [] },
+      }),
+    ];
+
+    const { host, getLocation } = await mountReports(
+      issues,
+      makeProject(),
+      "/projects/p1?assignee=u1&tag=tag_checkout&unresolved=1",
+      COLLAB_MODULES,
+    );
+
+    expect(host.querySelectorAll("li[data-issue]").length).toBe(0);
+    expect(host.textContent).toContain("No reports matching current filters in Inbox in this project.");
+
+    const buttonText = (prefix: string) =>
+      [...host.querySelectorAll("button")].find((b) => b.textContent.trim().startsWith(prefix))?.textContent.trim();
+    expect(buttonText("All")).toBe("All 0");
+    expect(buttonText("Replays")).toBe("Replays 0");
+    expect(buttonText("With errors")).toBe("With errors 0");
+
+    const clearFiltersBtn = [...host.querySelectorAll("button")].find((b) => b.textContent.trim() === "Clear filters");
+    expect(clearFiltersBtn).toBeDefined();
+
+    await act(async () => {
+      clearFiltersBtn?.click();
+      await Promise.resolve();
+    });
+
+    expect(getLocation().search).toBe("");
+    expect([...host.querySelectorAll("li[data-issue]")].map((el) => el.getAttribute("data-issue"))).toEqual([
+      "r1",
+      "r2",
+    ]);
+    expect(buttonText("All")).toBe("All 2");
+  });
+
+  it("falls back to all for stale member or tag IDs after collabData loads and keeps unresolved active in all-projects view", async () => {
+    vi.spyOn(api, "listMembers").mockResolvedValue([
+      {
+        userId: "u1",
+        email: "maya@example.com",
+        name: "Maya Lin",
+        image: null,
+        role: "owner",
+        joinedAt: "2026-07-01T00:00:00.000Z",
+      },
+    ]);
+    vi.spyOn(api, "listProjectTags").mockResolvedValue([
+      {
+        id: "tag_checkout",
+        projectId: "p1",
+        name: "Checkout",
+        slug: "checkout",
+        createdAt: "2026-07-01T00:00:00.000Z",
+      },
+    ]);
+
+    const issues = [
+      makeIssue(0, { id: "i1", projectId: "p1", status: "new", assigneeId: "u1", unresolvedThreadCount: 1 }),
+      makeIssue(1, { id: "i2", projectId: "p2", status: "new", assigneeId: undefined, unresolvedThreadCount: 0 }),
+    ];
+
+    // Stale assignee and tag IDs fall back to "all" once collabData resolves
+    const stale = await mountReports(
+      [issues[0]!],
+      makeProject("p1"),
+      "/projects/p1?assignee=deleted_user&tag=deleted_tag",
+      COLLAB_MODULES,
+    );
+    expect([...stale.host.querySelectorAll("li[data-issue]")].map((el) => el.getAttribute("data-issue"))).toEqual([
+      "i1",
+    ]);
+    act(() => {
+      roots.shift()?.unmount();
+    });
+    stale.host.remove();
+
+    // All-projects view keeps ?unresolved=1 active and toggles it via URL params
+    const allView = await mountReports(
+      issues,
+      null,
+      "/projects/all?assignee=u1&tag=tag_checkout&unresolved=1",
+      COLLAB_MODULES,
+    );
+    expect([...allView.host.querySelectorAll("li[data-issue]")].map((el) => el.getAttribute("data-issue"))).toEqual([
+      "i1",
+    ]);
+    const unresolvedBtn = [...allView.host.querySelectorAll("button")].find((b) =>
+      b.textContent.trim().includes("Unresolved"),
+    );
+    expect(unresolvedBtn?.getAttribute("aria-pressed")).toBe("true");
+
+    await act(async () => {
+      unresolvedBtn?.click();
+      await Promise.resolve();
+    });
+
+    expect(allView.getLocation().search).not.toContain("unresolved=1");
+    expect([...allView.host.querySelectorAll("li[data-issue]")].map((el) => el.getAttribute("data-issue"))).toEqual([
+      "i1",
+      "i2",
+    ]);
+  });
+
+  it("exports filtered reports from the toolbar and selected reports from BulkBar", async () => {
+    const issues = [
+      makeIssue(0, { id: "i1", status: "open", priority: "urgent", text: "Checkout broken" }),
+      makeIssue(1, { id: "i2", status: "open", priority: "low", text: "Footer typo" }),
+    ];
+    const blob = new Blob(["\uFEFFid,title\r\ni1,Checkout broken\r\n"], { type: "text/csv" });
+    const exportSpy = vi.spyOn(api, "exportIssuesCsv").mockResolvedValue({
+      blob,
+      filename: "acme-app-issues-2026-07-04.csv",
+    });
+    const downloadSpy = vi.spyOn(csvDownload, "triggerCsvDownload").mockImplementation(() => {});
+
+    const { host } = await mountReports(
+      issues,
+      makeProject("p1", "Acme App"),
+      "/projects/p1?tab=open&priority=urgent&sort=priority",
+    );
+
+    const toolbarExport = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Export CSV"));
+    expect(toolbarExport).toBeDefined();
+
+    await act(async () => {
+      toolbarExport?.click();
+      await Promise.resolve();
+    });
+
+    expect(exportSpy).toHaveBeenCalledWith("p1", {
+      kind: "bug",
+      status: ["open", "in_progress"],
+      priority: ["urgent"],
+      sort: "priority",
+      filter: undefined,
+      q: undefined,
+      assigneeId: undefined,
+      tagId: undefined,
+      unresolved: undefined,
+    });
+    expect(downloadSpy).toHaveBeenCalledWith(blob, "acme-app-issues-2026-07-04.csv");
+
+    // Tick the visible urgent row and export via BulkBar
+    exportSpy.mockClear();
+    downloadSpy.mockClear();
+    const checkbox = host.querySelector<HTMLInputElement>('li[data-issue="i1"] input[type="checkbox"]');
+    expect(checkbox).toBeTruthy();
+    await act(async () => {
+      checkbox?.click();
+      await Promise.resolve();
+    });
+
+    const bulkBar = host.querySelector('[role="toolbar"][aria-label="Change the selected reports"]');
+    const bulkExport = [...(bulkBar?.querySelectorAll("button") ?? [])].find((b) =>
+      b.textContent?.includes("Export CSV"),
+    );
+    expect(bulkExport).toBeDefined();
+
+    await act(async () => {
+      bulkExport?.click();
+      await Promise.resolve();
+    });
+
+    expect(exportSpy).toHaveBeenCalledWith("p1", { ids: ["i1"] });
+    expect(downloadSpy).toHaveBeenCalledWith(blob, "acme-app-issues-2026-07-04.csv");
+  });
+
+  it("merges exports across visible projects in the all-projects view and toasts on failure", async () => {
+    const issues = [
+      makeIssue(0, { id: "a1", projectId: "p1", status: "open", createdAt: "2026-07-01T10:00:00.000Z" }),
+      makeIssue(1, { id: "b1", projectId: "p2", status: "open", createdAt: "2026-07-02T10:00:00.000Z" }),
+    ];
+    const header =
+      "id,title,text,status,priority,kind,assignee,tags,reporter_name,reporter_email,url,platform,user_agent,viewport,console_error_count,screenshot_url,created_at,status_changed_at";
+    const exportSpy = vi.spyOn(api, "exportIssuesCsv").mockImplementation(async (pid) => ({
+      blob: new Blob(
+        [
+          `\uFEFF${header}\r\n${pid === "p1" ? "a1,Alpha,Alpha,open,low,bug,,,,a@t.co,https://a.test,web,UA,1280x720,0,,2026-07-01T10:00:00.000Z," : "b1,Beta,Beta,open,urgent,bug,,,,b@t.co,https://b.test,web,UA,1280x720,0,,2026-07-02T10:00:00.000Z,"}\r\n`,
+        ],
+        { type: "text/csv" },
+      ),
+      filename: `${pid}.csv`,
+    }));
+    const downloadSpy = vi.spyOn(csvDownload, "triggerCsvDownload").mockImplementation(() => {});
+    const toastErrorSpy = vi.spyOn(toast, "error").mockImplementation(() => "");
+
+    const { host } = await mountReports(issues, null, "/projects/all?tab=open");
+    const toolbarExport = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Export CSV"));
+    expect(toolbarExport).toBeDefined();
+
+    await act(async () => {
+      toolbarExport?.click();
+      const deadline = Date.now() + 2000;
+      while (downloadSpy.mock.calls.length === 0 && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      await Promise.resolve();
+    });
+
+    expect(exportSpy).toHaveBeenCalledTimes(2);
+    expect(downloadSpy).toHaveBeenCalledTimes(1);
+    const mergedCall = downloadSpy.mock.calls[0];
+    expect(mergedCall?.[1]).toMatch(/^all-projects-issues-\d{4}-\d{2}-\d{2}\.csv$/);
+    const mergedText = mergedCall ? await csvDownload.readBlobText(mergedCall[0]) : "";
+    expect(mergedText.indexOf("b1")).toBeLessThan(mergedText.indexOf("a1"));
+
+    // Failure shows a toast error without navigating away
+    exportSpy.mockRejectedValueOnce(new Error("Export service unavailable"));
+    await act(async () => {
+      toolbarExport?.click();
+      await Promise.resolve();
+    });
+    expect(toastErrorSpy).toHaveBeenCalledWith("Couldn't export", { description: "Export service unavailable" });
+  });
+
+  // One test per address: each draws 100 rows, and all seven in one test ran past
+  // the five-second limit on a busy machine.
+  it.each([
+    "/projects/p1?priority=urgent",
+    "/projects/p1?filter=replay",
+    "/projects/p1?filter=video",
+    "/projects/p1?filter=errors",
+    "/projects/p1?filter=crash",
+    "/projects/p1?filter=failed_delivery",
+    "/projects/p1?sort=priority",
+  ])("calls listIssuesPage once, without crawling a multi-page dataset, at %s", async (url) => {
+    // 250 matching issues (3 pages of 100) so every first page returns next !== null
+    const failedDelivery = {
+      id: "d1",
+      issueId: "iss_0",
+      destinationId: "dest1",
+      provider: "github",
+      status: "failed",
+      attempts: 1,
+      createdAt: new Date().toISOString(),
+    } as NonNullable<Issue["deliveries"]>[number];
+    const sampleTag = {
+      id: "tag1",
+      projectId: "p1",
+      name: "Checkout",
+      slug: "checkout",
+      createdAt: "2026-01-01T00:00:00Z",
+    };
+    const issues = Array.from({ length: 250 }, (_, i) =>
+      makeIssue(i, {
+        id: `iss_${i}`,
+        projectId: "p1",
+        status: "new",
+        priority: "urgent",
+        session: { key: `p1/s_${i}.json.gz`, url: "https://example.com/session" },
+        video: { key: `p1/v_${i}.webm`, url: "https://example.com/video.webm", mime: "video/webm" },
+        crash: {
+          key: `p1/c_${i}.json`,
+          url: "https://example.com/crash.json",
+          kind: "anr",
+          at: 1000,
+          exception: "TypeError",
+          reason: "boom",
+          appVersion: "1.0.0",
+          build: "1",
+          stackHead: "main",
+          stackLines: 5,
+        },
+        deliveries: [{ ...failedDelivery, id: `d_${i}`, issueId: `iss_${i}` }],
+        assigneeId: "u1",
+        tags: [sampleTag],
+        unresolvedThreadCount: 1,
+        metadata: { ...makeIssue(i).metadata, consoleErrors: ["TypeError: boom"] },
+      }),
+    );
+
+    const { host, listPageSpy } = await mountReports(issues, makeProject(), url);
+    await settle();
+    // Must NOT auto-loop loadMore even though next !== null (would be 3 calls if needsEvery existed)
+    expect(listPageSpy).toHaveBeenCalledTimes(1);
+    expect(host.querySelectorAll("li[data-issue]").length).toBe(100);
+    expect([...host.querySelectorAll("button")].some((b) => b.textContent?.includes("Load more"))).toBe(true);
+  });
+
+  it("forwards collaboration filters (assigneeId, tagId, unresolved) in a single request without crawling", async () => {
+    const sampleTag = {
+      id: "tag1",
+      projectId: "p1",
+      name: "Checkout",
+      slug: "checkout",
+      createdAt: "2026-01-01T00:00:00Z",
+    };
+    vi.spyOn(api, "listMembers").mockResolvedValue([
+      {
+        userId: "u1",
+        name: "Alice",
+        email: "alice@example.com",
+        image: null,
+        role: "member",
+        joinedAt: "2026-01-01T00:00:00Z",
+      },
+    ]);
+    vi.spyOn(api, "listProjectTags").mockResolvedValue([sampleTag]);
+    const issues = Array.from({ length: 250 }, (_, i) =>
+      makeIssue(i, {
+        id: `iss_${i}`,
+        projectId: "p1",
+        status: "new",
+        assigneeId: "u1",
+        tags: [sampleTag],
+        unresolvedThreadCount: 1,
+      }),
+    );
+
+    const collabModules = new Set([...TEST_MODULES, "collaboration" as const, "teams" as const]);
+    const { host, listPageSpy } = await mountReports(issues, makeProject(), "/projects/p1", collabModules);
+    await settle();
+    expect(listPageSpy).toHaveBeenCalledTimes(1);
+
+    // Toggle "Unresolved" filter button -> exactly 1 new request with unresolved: true (no multi-page crawl)
+    listPageSpy.mockClear();
+    const unresolvedBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Unresolved"));
+    expect(unresolvedBtn).toBeDefined();
+    await act(async () => {
+      unresolvedBtn?.click();
+      await Promise.resolve();
+    });
+    await settle();
+    expect(listPageSpy).toHaveBeenCalledTimes(1);
+    expect(listPageSpy).toHaveBeenCalledWith("p1", expect.objectContaining({ unresolved: true }));
+
+    // Open Assignee Select and select Alice -> 1 request with assigneeId: "u1"
+    listPageSpy.mockClear();
+    const assigneeTrigger = host.querySelector<HTMLElement>('[aria-label="Filter by assignee"]');
+    expect(assigneeTrigger).toBeDefined();
+    act(() => {
+      assigneeTrigger?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    const aliceItem = [...document.querySelectorAll('[role="menuitem"], [role="option"]')].find((el) =>
+      el.textContent?.includes("Alice"),
+    );
+    expect(aliceItem).toBeDefined();
+    await act(async () => {
+      aliceItem?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      await Promise.resolve();
+    });
+    await settle();
+    expect(listPageSpy).toHaveBeenCalledTimes(1);
+    expect(listPageSpy).toHaveBeenCalledWith("p1", expect.objectContaining({ assigneeId: "u1", unresolved: true }));
+
+    // Open Tag Select and select Checkout -> 1 request with tagId: "tag1"
+    listPageSpy.mockClear();
+    const tagTrigger = host.querySelector<HTMLElement>('[aria-label="Filter by tag"]');
+    expect(tagTrigger).toBeDefined();
+    act(() => {
+      tagTrigger?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    const checkoutItem = [...document.querySelectorAll('[role="menuitem"], [role="option"]')].find((el) =>
+      el.textContent?.includes("Checkout"),
+    );
+    expect(checkoutItem).toBeDefined();
+    await act(async () => {
+      checkoutItem?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      await Promise.resolve();
+    });
+    await settle();
+    expect(listPageSpy).toHaveBeenCalledTimes(1);
+    expect(listPageSpy).toHaveBeenCalledWith(
+      "p1",
+      expect.objectContaining({ assigneeId: "u1", tagId: "tag1", unresolved: true }),
+    );
+  });
+
+  it("sends exactly 1 request per visible project in all-projects view with sort=priority on a multi-page dataset", async () => {
+    const p1Issues = Array.from({ length: 150 }, (_, i) =>
+      makeIssue(i, { id: `p1_${i}`, projectId: "p1", status: "new", priority: "urgent" }),
+    );
+    const p2Issues = Array.from({ length: 150 }, (_, i) =>
+      makeIssue(i, { id: `p2_${i}`, projectId: "p2", status: "new", priority: "high" }),
+    );
+    const { listPageSpy } = await mountReports([...p1Issues, ...p2Issues], null, "/projects/all?sort=priority");
+    await settle();
+
+    // 2 visible projects -> exactly 2 requests total (1 per project), not 4
+    expect(listPageSpy).toHaveBeenCalledTimes(2);
+    expect(listPageSpy).toHaveBeenCalledWith("p1", expect.objectContaining({ sort: "priority" }));
+    expect(listPageSpy).toHaveBeenCalledWith("p2", expect.objectContaining({ sort: "priority" }));
+  });
+
+  const rowIds = (host: HTMLElement) =>
+    [...host.querySelectorAll("li[data-issue]")].map((el) => el.getAttribute("data-issue"));
+  const pill = (host: HTMLElement, label: string) =>
+    [...host.querySelectorAll<HTMLButtonElement>('[aria-label="Filter reports"] button')].find((b) =>
+      b.textContent.startsWith(label),
+    );
+  /** Picks a menu's item by keyboard: the menu opened by the button named. */
+  async function pick(host: HTMLElement, trigger: string, item: string) {
+    const enter = () => new KeyboardEvent("keydown", { key: "Enter", bubbles: true });
+    act(() => {
+      [...host.querySelectorAll("button")]
+        .find((b) => b.textContent.trim().startsWith(trigger))
+        ?.dispatchEvent(enter());
+    });
+    await act(async () => {
+      [...document.querySelectorAll('[role^="menuitem"]')]
+        .find((i) => i.textContent.includes(item))
+        ?.dispatchEvent(enter());
+      await Promise.resolve();
+    });
+    await settle();
+  }
+
+  it("opens a filtered link on Open when nothing is new, and on the Inbox when something is", async () => {
+    const open = makeIssue(1, { id: "open_urgent", status: "open", priority: "urgent" });
+    const none = await mountReports([open], makeProject(), "/projects/p1?priority=urgent");
+    await settle();
+    expect(rowIds(none.host)).toEqual(["open_urgent"]);
+    act(() => roots.shift()?.unmount());
+    none.host.remove();
+
+    const some = await mountReports(
+      [open, makeIssue(2, { id: "new_low", status: "new", priority: "low" })],
+      makeProject(),
+      "/projects/p1?priority=urgent",
+    );
+    await settle();
+    expect(rowIds(some.host)).toEqual([]);
+    expect(some.host.textContent).toContain("No reports with that priority in Inbox");
+  });
+
+  it("drops rows a change takes out of the filter, counts them out, and reads on when none is left", async () => {
+    const issues = Array.from({ length: 130 }, (_, i) => makeIssue(i, { priority: "urgent" }));
+    vi.spyOn(api, "triageIssues").mockImplementation(async (ids, patch) =>
+      issues.filter((i) => ids.includes(i.id)).map((i) => ({ ...i, ...patch }) as Issue),
+    );
+    const { host, listPageSpy } = await mountReports(issues, makeProject(), "/projects/p1?priority=urgent");
+    expect(host.textContent).toContain("Showing 100 of 130 reports");
+
+    act(() => host.querySelector<HTMLInputElement>('li[data-issue] input[type="checkbox"]')?.click());
+    await pick(host, "Set priority", "Low");
+    expect(host.textContent).toContain("Showing 99 of 129 reports");
+
+    act(() => [...host.querySelectorAll("button")].find((b) => b.textContent === "Select all")?.click());
+    const reads = listPageSpy.mock.calls.length;
+    await pick(host, "Set priority", "Low");
+    expect(listPageSpy.mock.calls.length).toBeGreaterThan(reads);
+    expect(host.textContent).not.toContain("Showing 0");
+    expect(rowIds(host)).toHaveLength(30);
+  });
+
+  it("an undo puts nothing back in a filter it isn't part of", async () => {
+    const issues = [
+      makeIssue(1, { id: "plain", priority: "urgent", session: undefined }),
+      makeIssue(4, { id: "replay", priority: "urgent", session: { key: "s" } }),
+    ];
+    vi.spyOn(api, "triageIssues").mockImplementation(async (ids, patch) =>
+      issues.filter((i) => ids.includes(i.id)).map((i) => ({ ...i, ...patch }) as Issue),
+    );
+    const { host, navigate } = await mountReports(issues, makeProject(), "/projects/p1?tab=inbox");
+    act(() => host.querySelector<HTMLInputElement>('li[data-issue="plain"] input[type="checkbox"]')?.click());
+    await pick(host, "Set status", "Resolved");
+    const undo = (toast.getToasts().at(-1) as { action?: { onClick: () => void } } | undefined)?.action;
+    await navigate("/projects/p1?tab=inbox&filter=replay");
+    await settle();
+    await act(async () => undo?.onClick());
+    await settle();
+    expect(rowIds(host)).toEqual(["replay"]);
+    expect(pill(host, "Replays")?.textContent).toBe("Replays 1");
+  });
+
+  it("filters the list it has at once, keeping the pills, their counts and focus while the API answers", async () => {
+    const issues = [
+      makeIssue(1, { id: "plain", priority: "low", session: undefined, video: undefined }),
+      makeIssue(4, { id: "replay", priority: "urgent", session: { key: "s" }, video: undefined }),
+    ];
+    const { host, listPageSpy } = await mountReports(issues, makeProject(), "/projects/p1?tab=inbox");
+    let answer: (page: IssuePage) => void = () => {};
+    listPageSpy.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    const replays = pill(host, "Replays")!;
+    replays.focus();
+    await act(async () => replays.click());
+
+    expect(rowIds(host)).toEqual(["replay"]);
+    expect(host.textContent).not.toContain("Loading");
+    expect(document.activeElement).toBe(replays);
+    expect([pill(host, "All")?.textContent, replays.textContent]).toEqual(["All 2", "Replays 1"]);
+    expect(pill(host, "Recordings")).toBeUndefined();
+
+    await act(async () => answer({ issues: [issues[1]!], next: null, total: 1 }));
+    expect([pill(host, "All")?.textContent, pill(host, "Replays")?.textContent]).toEqual(["All 2", "Replays 1"]);
+  });
+
+  it("gives no count it can't know, and doesn't call a filter empty before the API has answered", async () => {
+    // the only recording is past the first page
+    const issues = Array.from({ length: 130 }, (_, i) =>
+      makeIssue(i, { video: i === 129 || i === 0 ? { key: "v", mime: "video/webm" } : undefined, priority: "low" }),
+    );
+    const { host, listPageSpy } = await mountReports(issues, makeProject(), "/projects/p1?tab=inbox");
+    expect(pill(host, "All")?.textContent).toBe("All 130");
+    expect(pill(host, "Recordings")?.textContent.trim()).toBe("Recordings");
+    // nothing read so far failed to deliver, which says nothing of the rest
+    expect(pill(host, "Failed delivery")).toBeDefined();
+    await act(async () => pill(host, "Recordings")?.click());
+    expect(pill(host, "Recordings")?.textContent).toBe("Recordings 2");
+
+    listPageSpy.mockImplementation(() => new Promise(() => {}));
+    await act(async () => pill(host, "All")?.click());
+    await pick(host, "Priority", "Urgent");
+    expect(rowIds(host)).toEqual([]);
+    expect(host.textContent).toContain("Loading");
+    expect(host.textContent).not.toContain("No reports");
+  });
+
+  it("uses the page the route asked for ahead, filters and sort included", async () => {
+    clearBootCache();
+    const issues = [makeIssue(1, { priority: "urgent", status: "open", metadata: { ...makeIssue(0).metadata } })];
+    const search = "?tab=open&priority=low,urgent&filter=errors&sort=priority&q=checkout";
+    const listPageSpy = mockPagedIssues(issues);
+    prefetchIssuesPage("p1", firstIssuesPage(parseReportsParams(new URLSearchParams(search))));
+    const { host } = await mountReports(issues, makeProject(), `/projects/p1${search}`);
+    await settle();
+    expect(rowIds(host)).toEqual(["iss_1"]);
+    expect(listPageSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses the page asked for ahead with assignee, tag and unresolved filters too", async () => {
+    clearBootCache();
+    vi.spyOn(api, "listMembers").mockResolvedValue([
+      {
+        userId: "u1",
+        email: "maya@example.com",
+        name: "Maya Lin",
+        image: null,
+        role: "member",
+        joinedAt: "2026-07-01T00:00:00.000Z",
+      },
+    ]);
+    vi.spyOn(api, "listProjectTags").mockResolvedValue([
+      { id: "t1", projectId: "p1", name: "Checkout", slug: "checkout", createdAt: "2026-07-01T00:00:00Z" },
+    ]);
+    const search = "?tab=open&assignee=u1&tag=t1&unresolved=1";
+    const listPageSpy = mockPagedIssues([]);
+    prefetchIssuesPage("p1", firstIssuesPage(parseReportsParams(new URLSearchParams(search))));
+    await mountReports([], makeProject(), `/projects/p1${search}`, COLLAB_MODULES);
+    await settle();
+    expect(listPageSpy).toHaveBeenCalledTimes(1);
+    expect(listPageSpy.mock.calls[0]?.[1]).toMatchObject({ assigneeId: "u1", tagId: "t1", unresolved: true });
+  });
+
+  it("keeps an assignee or tag filter when the members or tags can't be read", async () => {
+    clearBootCache();
+    vi.spyOn(api, "listMembers").mockRejectedValue(new Error("offline"));
+    vi.spyOn(api, "listProjectTags").mockRejectedValue(new Error("offline"));
+    const listPageSpy = mockPagedIssues([]);
+    const { host } = await mountReports([], makeProject(), "/projects/p1?tab=open&assignee=u1&tag=t1", COLLAB_MODULES);
+    await settle();
+    for (const [, opts] of listPageSpy.mock.calls) expect(opts).toMatchObject({ assigneeId: "u1", tagId: "t1" });
+    expect(listPageSpy).toHaveBeenCalled();
+    expect([...host.querySelectorAll("button")].map((b) => b.textContent?.trim())).toContain("Clear filters");
   });
 
   it("shows an Invite teammates action on the empty-project view for team admins only", async () => {

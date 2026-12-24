@@ -50,7 +50,12 @@ export function createPopupController({
   let asked = 0;
 
   function render(): void {
-    if (!status) return;
+    if (!status) {
+      if (lastSnapshot === "loading") return;
+      lastSnapshot = "loading";
+      drawPopup(root, null);
+      return;
+    }
     const current = status;
     const snapshot = JSON.stringify({ status: current, error, errorSeq, pending, notice, destination });
     if (snapshot === lastSnapshot) return;
@@ -68,6 +73,16 @@ export function createPopupController({
           },
           () => "Sign-in started",
         ),
+      reopenLogin: () => {
+        const url = current.login?.verificationUrl;
+        if (!url) return;
+        void run(
+          "reopen-login",
+          () => openTab(url),
+          () => "Approval tab opened",
+          { reload: false },
+        );
+      },
       cancelSignIn: () =>
         void run(
           "cancel-sign-in",
@@ -105,6 +120,8 @@ export function createPopupController({
         root.querySelector<HTMLInputElement>(`input[name="destination"][value="${next}"]`)?.focus();
         // Kept for this site, so the next popup starts on the same choice.
         send({ type: "choose-destination", tabId, target: next }).catch((err: unknown) => {
+          // The screen with "Try again" has replaced this one: leave it.
+          if (!status) return;
           error = err instanceof Error ? err.message : "Couldn't save that choice";
           errorSeq += 1;
           render();
@@ -160,12 +177,13 @@ export function createPopupController({
     }
   }
 
-  async function refresh(): Promise<void> {
+  async function refresh(load?: false): Promise<void> {
     clearTimeout(waiting);
+    if (!status) render();
     const ask = ++asked;
     let next: Status;
     try {
-      next = await send<Status>({ type: "status", tabId });
+      next = await send<Status>({ type: "status", tabId, ...(load === false && { load }) });
     } catch (err) {
       if (ask !== asked) return;
       lastSnapshot = null;
@@ -223,7 +241,8 @@ export function createPopupController({
       notice = null;
       error = err instanceof Error ? err.message : "Something went wrong";
       errorSeq += 1;
-      await refresh();
+      // Loading again here could succeed, and leave the error on a working screen.
+      await refresh(false);
     }
   }
 
@@ -232,5 +251,5 @@ export function createPopupController({
     clearTimeout(closeTimer);
   }
 
-  return { refresh, dispose };
+  return { refresh: () => refresh(), dispose };
 }

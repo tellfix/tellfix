@@ -3,6 +3,8 @@ package app.tellfix.sample.views
 import android.app.Dialog
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.media.MediaMetadataRetriever
+import android.os.SystemClock
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
@@ -22,6 +24,58 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class FlowTest {
+    @Test fun maskedReplayUsesTheNativeEncoder() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            var report: Report? = null
+            scenario.onActivity {
+                Tellfix.beforeSend { draft -> report = draft; null }
+            }
+            onView(withContentDescription("Report feedback")).perform(click())
+            awaitText("Start masked replay")
+            onView(withText("Start masked replay")).perform(click())
+            val start = SystemClock.elapsedRealtime()
+            onView(withText("Private account")).perform(click())
+            scenario.onActivity { Tellfix.setScreen("Cart") }
+            // Allow a second sample of the same scene and check that the
+            // final still holds until Stop, including on static screens.
+            SystemClock.sleep(1200)
+            val end = SystemClock.elapsedRealtime()
+            onView(withContentDescription("Stop replay")).perform(click())
+            awaitText("Masked replay attached. Close to discard.")
+            onView(withText("Send report")).perform(click())
+            awaitText("Report cancelled.")
+            val draft = checkNotNull(report)
+            assertNull(draft.screenshot)
+            assertEquals("ftyp", String(checkNotNull(draft.video), 4, 4))
+            val video = checkNotNull(draft.video)
+            scenario.onActivity { activity ->
+                val file = java.io.File.createTempFile("replay", ".mp4", activity.cacheDir)
+                val reader = MediaMetadataRetriever()
+                try {
+                    file.writeBytes(video)
+                    reader.setDataSource(file.path)
+                    val ms = reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)!!.toLong()
+                    assertTrue("Video duration $ms ms, expected ${end-start}", kotlin.math.abs(ms - (end-start)) < 800)
+                    assertNull(reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO))
+                    val frame = checkNotNull(reader.frameAtTime)
+                    val point = IntArray(2).also(activity.account::getLocationInWindow)
+                    val scale = frame.width.toFloat() / activity.window.decorView.width
+                    val pixel = frame.getPixel(((point[0] + activity.account.width / 2) * scale).toInt(),
+                        ((point[1] + activity.account.height / 2) * scale).toInt())
+                    assertTrue(Color.red(pixel) < 25 && Color.green(pixel) < 25 && Color.blue(pixel) < 25)
+                } finally { reader.release(); file.delete() }
+            }
+            val log = String(checkNotNull(draft.events))
+            assertTrue(log.contains("Cart"))
+            assertFalse(log.contains("Private account"))
+            val items = org.json.JSONObject(log).getJSONArray("events")
+            for (i in 0 until items.length()) {
+                val event = items.getJSONObject(i)
+                if (event.getLong("at") <= end - start) assertNotEquals("tap", event.getString("type"))
+            }
+        }
+    }
+
     @Test fun floatingButtonScreenshotAndMasks() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             var report: Report? = null

@@ -1,7 +1,12 @@
 import { act, createRef, Profiler } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { SessionReplay, type SessionReplayHandle, type SessionReplayMeta } from "./SessionReplay.tsx";
+import {
+  SessionReplay,
+  type SessionReplayHandle,
+  type SessionReplayMarker,
+  type SessionReplayMeta,
+} from "./SessionReplay.tsx";
 
 // jsdom can't run a real Replayer; this one only has to exist and answer the
 // few calls the player makes. Created by hand, so a test can hold it back.
@@ -130,6 +135,25 @@ describe("SessionReplay", () => {
     expect(error()).toBeNull();
     expect(replayers.created).toBe(1);
     expect(play()?.disabled).toBe(false);
+  });
+
+  it("unzips a gzipped log by its bytes, whatever its url", async () => {
+    const zipped = await new Response(new Response(log).body!.pipeThrough(new CompressionStream("gzip"))).arrayBuffer();
+    const answer = vi.fn<() => Promise<Response>>();
+    vi.stubGlobal("fetch", answer);
+    const load = async (url: string, body: BodyInit) => {
+      answer.mockResolvedValueOnce(new Response(body));
+      const before = replayers.created;
+      act(() => root.render(<SessionReplay url={url} vw={800} vh={600} />));
+      await vi.waitFor(async () => {
+        await settle();
+        expect(replayers.created).toBe(before + 1);
+      });
+      expect(error()).toBeNull();
+    };
+    // A shared report's url has no extension; a server may have unzipped a `.gz`.
+    await load("/api/shared/tfs_1/files/session", zipped);
+    await load("/session.json.gz", log);
   });
 
   it("plays a url whose earlier load failed, once it loads", async () => {
@@ -276,12 +300,91 @@ describe("SessionReplay", () => {
     act(() => handle.current?.seek(-100));
     expect(replayers.calls.at(-1)).toBe("pause 0");
 
-    const marker = container.querySelector<HTMLButtonElement>(".bb-replay__marker--error");
+    const marker = container.querySelector<HTMLButtonElement>(".bb-replay__marker");
     expect(marker?.getAttribute("aria-label")).toBe("POST /api/checkout (500)");
-    expect(marker?.style.left).toBe("40%");
+    expect(container.querySelector<HTMLElement>(".bb-replay__tick--error")?.style.left).toBe("40%");
     act(() => marker?.click());
     expect(replayers.calls.at(-1)).toBe("pause 400");
     expect(times.at(-1)).toBe(400);
+  });
+
+  describe("markers", () => {
+    const at = (ms: number, label: string) => ({ at: ms, label });
+    async function show(markers: SessionReplayMarker[] | undefined, width = 400) {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => new Response(log)),
+      );
+      vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(width);
+      replayers.totalTime = 1000;
+      act(() => root.render(<SessionReplay url="/a.json" vw={800} vh={600} markers={markers} />));
+      await settle();
+    }
+    const buttons = () => [...container.querySelectorAll<HTMLButtonElement>(".bb-replay__marker")];
+    const box = (b: HTMLButtonElement) => {
+      const left = Number(b.style.left.replace("px", ""));
+      return { left, right: left + Number(b.style.width.replace("px", "")) };
+    };
+
+    it("shows every failure, and reaches each of those that share a button by pressing it again", async () => {
+      await show([
+        at(700, "GET /cart (502)"),
+        at(125, "Uncaught TypeError"),
+        at(150, "POST /pay (500)"),
+        at(150, "Later"),
+      ]);
+      const rail = container.querySelector(".bb-replay__markers");
+      expect(rail?.nextElementSibling).toBe(container.querySelector(".bb-replay__range"));
+      const ticks = [...container.querySelectorAll<HTMLElement>(".bb-replay__tick")];
+      expect(ticks.map((t) => t.style.left)).toEqual(["12.5%", "15%", "15%", "70%"]);
+
+      expect(buttons().map((b) => b.getAttribute("aria-label"))).toEqual([
+        "Uncaught TypeError, POST /pay (500), Later",
+        "GET /cart (502)",
+      ]);
+      const [first, second] = buttons();
+      for (const [button, call] of [
+        [first, "pause 125"],
+        [first, "pause 150"],
+        [first, "pause 125"],
+        [second, "pause 700"],
+        [first, "pause 125"],
+      ] as const) {
+        act(() => button?.click());
+        expect(replayers.calls.at(-1)).toBe(call);
+      }
+    });
+
+    it.each([240, 263, 400, 1003])(
+      "keeps targets 24px or wider, apart, and over their own ticks at %ipx",
+      async (width) => {
+        const times = [0, 1, 58, 60, 90, 110, 260, 500, 519, 640, 760, 761, 999, 1000];
+        await show(
+          times.map((ms) => at(ms, `at ${ms}`)),
+          width,
+        );
+        const boxes = buttons().map(box);
+        for (const [i, b] of boxes.entries()) {
+          expect(b.right - b.left).toBeGreaterThanOrEqual(24);
+          expect(b.left).toBeGreaterThanOrEqual((boxes[i - 1]?.right ?? -12) - 0.001);
+        }
+        for (const ms of times) {
+          const px = (ms / 1000) * width;
+          const over = buttons().filter((b) => box(b).left <= px && box(b).right >= px);
+          expect(over.some((b) => b.title.split("\n").includes(`at ${ms}`))).toBe(true);
+        }
+      },
+    );
+
+    it("names the first few of many, and keeps the row only when markers may come", async () => {
+      await show(Array.from({ length: 9 }, (_, i) => at(500, `Error ${i + 1}`)));
+      expect(buttons().map((b) => b.title)).toEqual(["Error 1\nError 2\nError 3\nError 4\nError 5\n+4 more"]);
+      act(() => root.render(<SessionReplay url="/a.json" vw={800} vh={600} markers={[]} />));
+      expect(container.querySelector(".bb-replay__markers")).not.toBeNull();
+      expect(buttons()).toHaveLength(0);
+      act(() => root.render(<SessionReplay url="/a.json" vw={800} vh={600} />));
+      expect(container.querySelector(".bb-replay__markers")).toBeNull();
+    });
   });
 
   it("cycles playback speed and keeps voice playbackRate synchronized", async () => {

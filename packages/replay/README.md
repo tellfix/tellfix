@@ -56,11 +56,11 @@ inside it.
   --bb-replay-bg: #0a0a0a;
   --bb-replay-frame-bg: #000;
   --bb-replay-fg: #e5e5e5;
-  --bb-replay-muted: #8a8a8a;
+  --bb-replay-muted: #909090;
   --bb-replay-accent: #fff;
   --bb-replay-accent-hover: #d4d4d4;
   --bb-replay-accent-fg: #000;
-  --bb-replay-error-bg: rgba(239, 68, 68, 0.1);
+  --bb-replay-error-bg: #211010;
   --bb-replay-error-fg: #f87171;
   --bb-replay-radius: 12px;
 }
@@ -85,7 +85,7 @@ It is not on npm: the one Tellfix package for npm is the browser SDK,
 ## On its own
 
 Any React app can play a recording it has kept: the `session` part of an
-upload, saved as is. The log is gunzipped when its URL ends in `.gz`.
+upload, saved as is. A gzipped log is unzipped, whatever its URL.
 
 ```tsx
 import { createRoot } from "react-dom/client";

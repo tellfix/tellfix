@@ -1,6 +1,7 @@
 import type { Project } from "@tellfix/shared";
 import { useState } from "react";
 import { api, isAuthRedirect } from "../lib/api";
+import { savedFields, type ProjectChange } from "../lib/useProject";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 
@@ -11,7 +12,7 @@ export function WidgetBrandingEditor({
 }: {
   project: Project;
   admin: boolean;
-  onChange: (project: Project) => void;
+  onChange: (changed: ProjectChange) => void;
 }) {
   const [brand, setBrand] = useState(project.widgetBrand ?? null);
   const [saving, setSaving] = useState(false);
@@ -25,7 +26,7 @@ export function WidgetBrandingEditor({
     try {
       const updated = await api.updateProject(project.id, { widgetBrand: value });
       setBrand(updated.widgetBrand ?? null);
-      onChange(updated);
+      onChange(savedFields(updated, { widgetBrand: value }));
     } catch (err) {
       if (!isAuthRedirect(err)) setError((err as Error).message);
     } finally {

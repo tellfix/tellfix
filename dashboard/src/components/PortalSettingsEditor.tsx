@@ -3,9 +3,11 @@ import { ExternalLink } from "lucide-react";
 import type { Project } from "@tellfix/shared";
 
 import { ApiError, api, isAuthRedirect } from "../lib/api";
+import { savedFields, type ProjectChange } from "../lib/useProject";
 import { CopyButton } from "./CopyButton";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
+import { Switch } from "./ui/switch";
 
 // The backend's rule (backend/src/store/portal-slug.ts).
 const SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{0,48}[a-z0-9]$/;
@@ -49,19 +51,7 @@ function ToggleRow({
         <p className="text-sm text-emphasis">{label}</p>
         <p className="mt-0.5 text-xs text-muted">{description}</p>
       </div>
-      <button
-        type="button"
-        role="switch"
-        aria-checked={checked}
-        aria-label={label}
-        disabled={disabled}
-        onClick={() => onChange(!checked)}
-        className={`flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 focus-ring disabled:opacity-50 ${
-          checked ? "justify-end bg-brand" : "justify-start bg-interactive-hover"
-        }`}
-      >
-        <span aria-hidden className={`block h-4 w-4 rounded-full ${checked ? "bg-background" : "bg-elevated"}`} />
-      </button>
+      <Switch checked={checked} disabled={disabled} aria-label={label} onCheckedChange={onChange} />
     </div>
   );
 }
@@ -74,7 +64,7 @@ export function PortalSettingsEditor({
 }: {
   project: Project;
   admin: boolean;
-  onChange: (next: Project) => void;
+  onChange: (changed: ProjectChange) => void;
 }) {
   const [slug, setSlug] = useState(project.portalSlug ?? suggestSlug(project.name));
   const [saving, setSaving] = useState(false);
@@ -97,7 +87,7 @@ export function PortalSettingsEditor({
     setError(null);
     try {
       const updated = await api.updateProject(project.id, body);
-      onChange(updated);
+      onChange(savedFields(updated, body));
       if (body.portalSlug !== undefined) {
         setSlug(updated.portalSlug ?? "");
       }
@@ -125,7 +115,7 @@ export function PortalSettingsEditor({
     void patch({ portalEnabled: true, portalSlug: candidate });
   }
 
-  function saveSlug(e: React.FormEvent) {
+  function saveSlug(e: React.SubmitEvent) {
     e.preventDefault();
     if (!normalizedDraft) {
       if (project.portalEnabled) {
@@ -182,7 +172,9 @@ export function PortalSettingsEditor({
 
       {activeUrl && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-background px-3.5 py-2.5">
-          <code className="min-w-0 flex-1 truncate text-xs text-default">{activeUrl}</code>
+          <code className="min-w-0 flex-1 truncate text-xs text-default" title={activeUrl}>
+            {activeUrl}
+          </code>
           <div className="flex shrink-0 items-center gap-2">
             <CopyButton text={activeUrl} label="Copy link" />
             <a

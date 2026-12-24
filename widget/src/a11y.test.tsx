@@ -9,6 +9,7 @@ import { Chooser } from "./components/Chooser.tsx";
 import { CommentOverlay } from "./components/CommentOverlay.tsx";
 import { CommentPins } from "./components/CommentPins.tsx";
 import { Composer } from "./components/Composer.tsx";
+import { DiscardStrip } from "./components/DiscardStrip.tsx";
 import { FeatureComposer } from "./components/FeatureComposer.tsx";
 import { FixedNotice } from "./components/FixedNotice.tsx";
 import { Launcher } from "./components/Launcher.tsx";
@@ -185,19 +186,32 @@ describe("widget keyboard accessibility and live regions", () => {
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    await act(async () => {
-      resolveSend({ id: "feat-1" });
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
+    vi.useFakeTimers();
+    try {
+      await act(async () => {
+        resolveSend({ id: "feat-1" });
+        await Promise.resolve();
+      });
 
-    const closeBtn = findButton("Close");
-    expect(shadow()?.activeElement).toBe(closeBtn);
-    expect(shadow()?.querySelector('[role="status"]')?.getAttribute("aria-live")).toBe("polite");
+      const closeBtn = findButton("Close");
+      expect(shadow()?.activeElement).toBe(closeBtn);
+      expect(shadow()?.querySelector('[role="status"]')?.getAttribute("aria-live")).toBe("polite");
 
-    act(() => {
-      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
-    });
-    expect(findButton("Send feedback")).toBeTruthy();
+      // Done Result must stay mounted past 3000ms until explicit user dismissal.
+      act(() => {
+        vi.advanceTimersByTime(10000);
+      });
+      expect(findButton("Close")).toBe(closeBtn);
+      expect(shadow()?.activeElement).toBe(closeBtn);
+      expect(shadow()?.querySelector('[role="status"]')?.textContent).toContain("Thanks!");
+
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
+      });
+      expect(findButton("Send feedback")).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("exposes role=alert and aria-live=assertive on error messages across Result, Composer, FeatureComposer, and VoiceNote", async () => {
@@ -816,16 +830,54 @@ describe("widget keyboard accessibility and live regions", () => {
     }
   });
 
-  it("enforces 24x24px minimum target sizes and focus-ring on widget icon, mark-removal, and compact action buttons", async () => {
+  it("enforces 24x24px desktop and 44x44px coarse-pointer target sizes and focus-ring across widget buttons and crop handles", async () => {
+    const assertCoarseTarget44 = (
+      el: HTMLElement | null | undefined,
+      label: string,
+      { widthOptional = false } = {},
+    ) => {
+      expect(el, label).toBeTruthy();
+      const classes = (el?.className ?? "").split(/\s+/);
+      const hasPseudoHitArea =
+        classes.includes("pointer-coarse:before:absolute") &&
+        classes.includes("pointer-coarse:before:content-['']") &&
+        (classes.includes("pointer-coarse:before:-inset-[11px]") ||
+          classes.includes("pointer-coarse:before:-inset-[12px]"));
+      const hasCoarseHeight =
+        hasPseudoHitArea ||
+        classes.includes("pointer-coarse:min-h-[44px]") ||
+        classes.includes("pointer-coarse:h-[44px]");
+      const hasCoarseWidth =
+        widthOptional ||
+        hasPseudoHitArea ||
+        classes.includes("pointer-coarse:min-w-[44px]") ||
+        classes.includes("pointer-coarse:w-[44px]");
+      expect(hasCoarseHeight, `${label} >= 44px coarse height (${el?.className})`).toBe(true);
+      expect(hasCoarseWidth, `${label} >= 44px coarse width (${el?.className})`).toBe(true);
+    };
+
     const assertMinTarget24 = (btn: HTMLButtonElement | null | undefined, label: string) => {
       expect(btn, label).toBeTruthy();
-      const classes = btn!.className.split(/\s+/);
-      expect(btn!.type, `${label} type`).toBe("button");
+      const classes = (btn?.className ?? "").split(/\s+/);
+      expect(btn?.type, `${label} type`).toBe("button");
       expect(classes, `${label} focus-ring`).toContain("focus-ring");
-      const hasMinHeight = classes.includes("min-h-[24px]") || classes.includes("h-[24px]");
-      const hasMinWidth = classes.includes("min-w-[24px]") || classes.includes("w-[24px]");
-      expect(hasMinHeight, `${label} >= 24px height (${btn!.className})`).toBe(true);
-      expect(hasMinWidth, `${label} >= 24px width (${btn!.className})`).toBe(true);
+      const hasMinHeight =
+        classes.includes("min-h-[24px]") ||
+        classes.includes("h-[24px]") ||
+        classes.includes("h-6") ||
+        classes.includes("h-7") ||
+        classes.includes("h-8") ||
+        classes.includes("h-9");
+      const hasMinWidth =
+        classes.includes("min-w-[24px]") ||
+        classes.includes("w-[24px]") ||
+        classes.includes("w-6") ||
+        classes.includes("w-7") ||
+        classes.includes("w-8") ||
+        classes.includes("w-9");
+      expect(hasMinHeight, `${label} >= 24px height (${btn?.className})`).toBe(true);
+      expect(hasMinWidth, `${label} >= 24px width (${btn?.className})`).toBe(true);
+      assertCoarseTarget44(btn, label);
     };
 
     const prevCreateObjectURL = URL.createObjectURL;
@@ -922,12 +974,13 @@ describe("widget keyboard accessibility and live regions", () => {
         "CommentOverlay Pick something else",
       );
 
-      // 3. CommentPins PinCard close ("Close comment") and compact action ("Remove pin")
+      // 3. CommentPins pin button, PinCard close ("Close comment"), and compact action ("Remove pin")
       act(() => {
         root.render(<CommentPins pins={[pin]} onRemove={() => {}} />);
       });
-      const pinBtn = container.querySelector<HTMLButtonElement>('button[aria-label^="Comment 1"]')!;
-      act(() => pinBtn.click());
+      const pinBtn = container.querySelector<HTMLButtonElement>('button[aria-label^="Comment 1"]');
+      assertMinTarget24(pinBtn, "CommentPins pin button");
+      act(() => pinBtn?.click());
       assertMinTarget24(
         container.querySelector<HTMLButtonElement>('button[aria-label="Close comment"]'),
         "CommentPins Close comment",
@@ -937,7 +990,7 @@ describe("widget keyboard accessibility and live regions", () => {
       );
       assertMinTarget24(removePinBtn, "CommentPins Remove pin");
 
-      // 4. RecordOverlay mark-removal button (24x24px + viewport clamping at innerWidth - 28 / innerHeight - 28)
+      // 4. RecordOverlay mark-removal button (24x24px + 44px coarse hit area + viewport clamping) and toolbar controls
       const edgeMark: Mark = {
         kind: "box",
         id: "edge-mark",
@@ -957,7 +1010,14 @@ describe("widget keyboard accessibility and live regions", () => {
       };
       act(() => {
         root.render(
-          <RecordOverlay annotations={annotations} onStop={() => {}} micActive={() => false} onMuteChange={() => {}} />,
+          <RecordOverlay
+            annotations={annotations}
+            onStop={() => {}}
+            onCancel={() => {}}
+            onPauseToggle={() => {}}
+            micActive={() => false}
+            onMuteChange={() => {}}
+          />,
         );
       });
       await act(async () => {
@@ -966,11 +1026,208 @@ describe("widget keyboard accessibility and live regions", () => {
       });
       const removeMarkBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Remove mark"]');
       assertMinTarget24(removeMarkBtn, "RecordOverlay Remove mark");
-      expect(removeMarkBtn!.style.left).toBe(`${window.innerWidth - 28}px`);
-      expect(removeMarkBtn!.style.top).toBe(`${window.innerHeight - 28}px`);
+      expect(removeMarkBtn?.style.left).toBe(`${window.innerWidth - 28}px`);
+      expect(removeMarkBtn?.style.top).toBe(`${window.innerHeight - 28}px`);
+      const recordButtons = Array.from(container.querySelectorAll<HTMLButtonElement>("button"));
+      for (const btn of recordButtons) {
+        assertCoarseTarget44(btn, `RecordOverlay ${btn.getAttribute("aria-label") ?? btn.textContent?.trim()}`);
+      }
+      for (const actionLabel of ["Pause recording", "Discard recording"]) {
+        assertMinTarget24(
+          container.querySelector<HTMLButtonElement>(`button[aria-label="${actionLabel}"]`),
+          `RecordOverlay ${actionLabel}`,
+        );
+      }
+      assertMinTarget24(
+        recordButtons.find((b) => b.textContent?.trim() === "Stop"),
+        "RecordOverlay Stop",
+      );
+
+      // 5. DiscardStrip confirmation buttons
+      act(() => {
+        root.render(<DiscardStrip message="Discard changes?" onKeep={() => {}} onDiscard={() => {}} />);
+      });
+      const discardStripButtons = Array.from(container.querySelectorAll<HTMLButtonElement>("button"));
+      expect(discardStripButtons).toHaveLength(2);
+      for (const btn of discardStripButtons) {
+        assertMinTarget24(btn, `DiscardStrip ${btn.textContent?.trim()}`);
+      }
+
+      // 6. MarkupToolbar buttons, color swatches, shortcut menu items, and pointer-fine scoped narrow shrink
+      act(() => {
+        root.render(
+          <MarkupToolbar
+            tool="box"
+            color="#ff4d4f"
+            canUndo
+            canRedo
+            canDelete
+            onTool={() => {}}
+            onColor={() => {}}
+            onUndo={() => {}}
+            onRedo={() => {}}
+            onDelete={() => {}}
+            onCancel={() => {}}
+            onDone={() => {}}
+          />,
+        );
+      });
+      const dock = container.querySelector<HTMLElement>('[data-tellfix-dock="true"]');
+      const bar = dock?.lastElementChild as HTMLElement | null;
+      const barClasses = (bar?.className ?? "").split(/\s+/);
+      expect(barClasses).toContain("pointer-fine:max-[24rem]:[&>button]:min-w-8");
+      expect(barClasses).toContain("pointer-fine:max-[24rem]:[&>button[aria-label]]:w-8");
+      expect(barClasses).toContain("pointer-coarse:flex-wrap");
+      expect(barClasses).not.toContain("max-[24rem]:[&>button]:min-w-8");
+      expect(barClasses).not.toContain("max-[24rem]:[&>button[aria-label]]:w-8");
+
+      for (const btn of Array.from(bar?.querySelectorAll<HTMLButtonElement>("button") ?? [])) {
+        assertCoarseTarget44(btn, `MarkupToolbar ${btn.getAttribute("aria-label") ?? btn.textContent?.trim()}`);
+      }
+      const colourBtn = container.querySelector<HTMLButtonElement>('button[aria-label^="Colour"]');
+      act(() => colourBtn?.click());
+      const swatches = Array.from(container.querySelectorAll<HTMLButtonElement>("button[aria-pressed]")).filter((b) =>
+        Object.values(MARK_COLOR_NAMES).includes(b.getAttribute("aria-label") ?? ""),
+      );
+      expect(swatches.length).toBeGreaterThan(0);
+      for (const swatch of swatches) {
+        assertMinTarget24(swatch, `MarkupToolbar swatch ${swatch.getAttribute("aria-label")}`);
+      }
+      const shortcutsBtn = container.querySelector<HTMLButtonElement>('button[aria-label^="Keyboard shortcuts"]');
+      act(() => shortcutsBtn?.click());
+      const menuItems = Array.from(container.querySelectorAll<HTMLButtonElement>('button[role="menuitemradio"]'));
+      expect(menuItems.length).toBeGreaterThan(0);
+      for (const item of menuItems) {
+        assertCoarseTarget44(item, `MarkupToolbar shortcut ${item.textContent?.trim()}`, { widthOptional: true });
+      }
+
+      // 7. CropHandles in MarkupOverlay: 24x24px desktop, 44x44px coarse hit area wrapping 14x14px visual square
+      act(() => {
+        root.render(<MarkupOverlay onDone={() => {}} onCancel={() => {}} />);
+      });
+      const surface = container.firstElementChild as HTMLElement | null;
+      expect(surface).toBeTruthy();
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "x" }));
+      });
+      const dispatchPointer = (type: string, clientX: number, clientY: number) => {
+        const ev = new Event(type, { bubbles: true, cancelable: true });
+        Object.defineProperties(ev, {
+          clientX: { value: clientX },
+          clientY: { value: clientY },
+          pointerId: { value: 1 },
+          isPrimary: { value: true },
+          pointerType: { value: "mouse" },
+          button: { value: 0 },
+        });
+        act(() => {
+          surface?.dispatchEvent(ev);
+        });
+      };
+      dispatchPointer("pointerdown", 20, 30);
+      dispatchPointer("pointermove", 220, 180);
+      dispatchPointer("pointerup", 220, 180);
+
+      const expectedCorners: Record<string, { left: string; top: string }> = {
+        nw: { left: "20px", top: "30px" },
+        ne: { left: "220px", top: "30px" },
+        sw: { left: "20px", top: "180px" },
+        se: { left: "220px", top: "180px" },
+      };
+      for (const [corner, pos] of Object.entries(expectedCorners)) {
+        const handle = surface?.querySelector<HTMLElement>(`[data-crop-handle="${corner}"]`);
+        expect(handle, `CropHandle ${corner}`).toBeTruthy();
+        expect(handle?.getAttribute("aria-hidden")).toBe("true");
+        expect(handle?.style.left).toBe(pos.left);
+        expect(handle?.style.top).toBe(pos.top);
+        const classes = (handle?.className ?? "").split(/\s+/);
+        expect(classes).toContain("h-[24px]");
+        expect(classes).toContain("w-[24px]");
+        expect(classes).toContain("-translate-x-1/2");
+        expect(classes).toContain("-translate-y-1/2");
+        assertCoarseTarget44(handle, `CropHandle ${corner}`);
+        const knob = handle?.querySelector("span");
+        expect(knob, `CropHandle ${corner} visual knob`).toBeTruthy();
+        const knobClasses = (knob?.className ?? "").split(/\s+/);
+        expect(knobClasses).toContain("h-[14px]");
+        expect(knobClasses).toContain("w-[14px]");
+      }
     } finally {
       Object.assign(URL, { createObjectURL: prevCreateObjectURL, revokeObjectURL: prevRevokeObjectURL });
       pageEl.remove();
     }
+  });
+
+  it("exposes accessible single-pointer corner buttons in Chooser with aria-pressed, live announcements, 24x24 targets, and focus retention", async () => {
+    const transport: Transport = { send: async () => ({ id: "r1" }) };
+    act(() => {
+      root.render(
+        <TellfixProvider transport={transport}>
+          <TellfixWidget />
+        </TellfixProvider>,
+      );
+    });
+    await uiReady();
+
+    act(() => {
+      findButton("Send feedback")!.click();
+    });
+    await uiReady();
+
+    // Out of the way until asked for.
+    const toggle = findButton("Move feedback button")!;
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(shadow()?.querySelector('[role="group"]')).toBeNull();
+    act(() => toggle.click());
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    const group = shadow()?.querySelector('[role="group"]');
+    expect(group?.getAttribute("aria-labelledby")).toBe(toggle.id);
+    const said = () => shadow()?.querySelector('[data-tellfix-live="polite"]')?.textContent?.trim();
+
+    const buttons = Array.from(group!.querySelectorAll<HTMLButtonElement>("button"));
+    expect(buttons.map((b) => b.textContent?.trim())).toEqual(["Top left", "Top right", "Bottom left", "Bottom right"]);
+
+    for (const btn of buttons) {
+      const classes = btn.className.split(/\s+/);
+      expect(btn.type).toBe("button");
+      expect(classes).toContain("focus-ring");
+      expect(classes).toContain("min-h-[24px]");
+      expect(classes).toContain("min-w-[24px]");
+    }
+
+    const [topLeft, topRight, bottomLeft, bottomRight] = buttons;
+    expect(bottomRight!.getAttribute("aria-pressed")).toBe("true");
+    expect(topLeft!.getAttribute("aria-pressed")).toBe("false");
+    expect(topRight!.getAttribute("aria-pressed")).toBe("false");
+    expect(bottomLeft!.getAttribute("aria-pressed")).toBe("false");
+
+    // The corner it is in already: nothing moves, so nothing is said.
+    act(() => bottomRight!.click());
+    expect(said()).toBe("");
+
+    // Focus and activate Top left; focus must stay on the clicked button inside the Shadow DOM
+    act(() => {
+      topLeft!.focus();
+      topLeft!.click();
+    });
+
+    expect(topLeft!.getAttribute("aria-pressed")).toBe("true");
+    expect(bottomRight!.getAttribute("aria-pressed")).toBe("false");
+    expect(shadow()?.activeElement).toBe(topLeft);
+    expect(said()).toBe("Feedback button moved to Top left");
+
+    // Move again to Bottom left and verify announcement updates and focus stays
+    act(() => {
+      bottomLeft!.focus();
+      bottomLeft!.click();
+    });
+
+    expect(bottomLeft!.getAttribute("aria-pressed")).toBe("true");
+    expect(topLeft!.getAttribute("aria-pressed")).toBe("false");
+    expect(shadow()?.activeElement).toBe(bottomLeft);
+    expect(said()).toBe("Feedback button moved to Bottom left");
+
+    act(() => findButton("Close")!.click());
+    expect(said()).toBe("");
   });
 });

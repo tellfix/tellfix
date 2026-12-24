@@ -101,7 +101,7 @@ export interface TeamInviteLinkRecord {
   createdAt: Date;
 }
 
-export type NewTeamInviteLink = Pick<
+type NewTeamInviteLink = Pick<
   TeamInviteLinkRecord,
   "teamId" | "tokenHash" | "role" | "createdBy" | "expiresAt" | "maxUses"
 >;
@@ -624,6 +624,12 @@ interface ProjectStore {
   delete(id: string): Promise<void>;
 }
 
+/** Content/signal filter keys supported on `GET /api/projects/:id/issues`. */
+export type IssueContentFilter = "replay" | "video" | "errors" | "crash" | "failed_delivery";
+
+/** Sort orders supported on `GET /api/projects/:id/issues`. */
+export type IssueSort = "newest" | "priority";
+
 /** Which of a project's issues to read. Every part given must match; an
  *  empty filter matches every issue. */
 export interface IssueFilter {
@@ -631,6 +637,10 @@ export interface IssueFilter {
   since?: number;
   /** One of these statuses. Empty means any. */
   status?: readonly IssueStatus[];
+  /** One of these priorities. Empty means any. */
+  priority?: readonly IssuePriority[];
+  /** Only issues carrying this content/signal. */
+  filter?: IssueContentFilter;
   kind?: IssueKind;
   /** Only the reports the end-user sent to a coding agent
    *  (`metadata.forAgent`). Absent or false means any. */
@@ -657,6 +667,8 @@ export interface IssueFilter {
 /** Where a page of a project's issues starts and how long it is. */
 export interface IssuePage {
   limit?: number;
+  /** Sort order: "newest" (default) or "priority". */
+  sort?: IssueSort;
   /** The last issue of the page before, as it was listed. Its `createdAt`
    *  places the page when that issue has since been deleted; a store that
    *  keeps times finer than a millisecond reads the issue's own. */
@@ -667,6 +679,10 @@ export interface IssuePage {
 export interface IssueCursor {
   createdAt: Date;
   id: string;
+  /** Present when paging with `sort: "priority"` (0=urgent .. 4=none). */
+  priorityRank?: number;
+  /** Optional priority fallback when callers pass an IssueRecord directly. */
+  priority?: IssuePriority;
 }
 
 /** Issues: the core of every store. Triage and features change an issue
@@ -1338,7 +1354,7 @@ export interface ResolvedShareOwner {
 }
 
 /** Everything needed to serve or deny a guest share request in one round-trip. */
-export interface ResolvedIssueShare {
+interface ResolvedIssueShare {
   share: IssueShareRecord;
   issue: IssueRecord;
   project: ProjectRecord;
@@ -1395,6 +1411,10 @@ export interface IssueCommentRecord {
   mentionedUserIds: string[];
   resolvedAt: Date | null;
   resolvedBy: string | null;
+  externalProvider: IntegrationProvider | null;
+  externalDestinationId: string | null;
+  externalCommentId: string | null;
+  externalAuthorName: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -1447,6 +1467,29 @@ interface CollaborationStore {
     body: string;
     mentionedUserIds: readonly string[];
   }): Promise<IssueCommentRecord>;
+  /** Atomically inserts an inbound tracker comment as a root comment and records
+   *  its `(provider, destinationId, externalCommentId)` link. Returns null when
+   *  that external comment ID has already been recorded for this destination
+   *  (replay, outbound echo, or tombstone from a deleted comment). */
+  createSyncedComment(input: {
+    issueId: string;
+    body: string;
+    provider: IntegrationProvider;
+    destinationId: string;
+    externalCommentId: string;
+    externalAuthorName: string;
+  }): Promise<IssueCommentRecord | null>;
+  /** Records an outbound `(provider, destinationId, externalCommentId)` mapping
+   *  for a Tellfix comment so its inbound webhook is recognized as an echo.
+   *  Returns false if already recorded. */
+  recordExternalCommentLink(input: {
+    commentId: string;
+    provider: IntegrationProvider;
+    destinationId: string;
+    externalCommentId: string;
+  }): Promise<boolean>;
+  /** True when `(provider, destinationId, externalCommentId)` is already recorded. */
+  hasExternalComment(provider: IntegrationProvider, destinationId: string, externalCommentId: string): Promise<boolean>;
   /** Updates body, updatedAt, and replaces comment mentions. Null when missing. */
   updateComment(id: string, body: string, mentionedUserIds: readonly string[]): Promise<IssueCommentRecord | null>;
   /** Deletes a comment, its replies (if root), and their mentions. */

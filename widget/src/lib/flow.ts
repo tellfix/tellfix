@@ -6,7 +6,7 @@ import type { IssueKind, Recording } from "@tellfix/core";
 type Step =
   | { name: "idle" }
   | { name: "choosing" }
-  | { name: "marking"; fromComposing?: boolean }
+  | { name: "marking"; fromComposing?: boolean; reEdit?: boolean }
   | { name: "recording"; recording: Recording }
   /** Stop was pressed: the recorder is handing over the session and the
    *  last frame, which can take seconds on a big page. */
@@ -46,9 +46,9 @@ export interface Flow {
 export type FlowAction =
   /** The widget was opened on the chooser. */
   | { type: "open" }
-  /** Start marking up a screenshot. */
-  | { type: "mark" }
-  /** Cancel re-editing a bug screenshot's markup: back to Composer. */
+  /** Start marking up a screenshot. `reEdit` re-opens saved marks from a form. */
+  | { type: "mark"; reEdit?: boolean }
+  /** Cancel re-editing a screenshot's markup: back to its form. */
   | { type: "cancelMark" }
   /** The marks are done: on to the form. */
   | { type: "marked" }
@@ -93,6 +93,16 @@ export function formMounted(flow: Flow): boolean {
   return step.name === form(flow).name;
 }
 
+/** Whether closing the widget here loses something a form can't hold on to: a
+ *  recording, a send, or marks not finished yet. A comment only once something
+ *  on the page is picked, which the flow doesn't know. */
+export const losesOnClose = ({ step }: Flow): boolean =>
+  step.name === "marking" ||
+  step.name === "recording" ||
+  step.name === "stopping" ||
+  step.name === "attaching" ||
+  step.name === "submitting";
+
 /** The form this report is written in. */
 const form = ({ kind, comment }: Flow): Step =>
   comment ? { name: "commenting" } : kind === "feature" ? { name: "requesting" } : { name: "composing" };
@@ -114,9 +124,12 @@ export function reduceFlow(flow: Flow, action: FlowAction): Flow {
       return step.name === "idle" ? to({ name: "choosing" }) : flow;
     case "mark":
       if (step.name === "composing") return to({ name: "marking", fromComposing: true });
+      if (step.name === "requesting" && action.reEdit) return to({ name: "marking", reEdit: true });
       return canStart(flow) || step.name === "requesting" ? to({ name: "marking" }) : flow;
     case "cancelMark":
-      return step.name === "marking" && step.fromComposing ? to({ name: "composing" }) : flow;
+      if (step.name === "marking" && step.fromComposing) return to({ name: "composing" });
+      if (step.name === "marking" && step.reEdit) return to(form(flow));
+      return flow;
     case "marked":
       return step.name === "marking" ? to(form(flow)) : flow;
     case "feature":

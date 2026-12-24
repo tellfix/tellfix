@@ -8,11 +8,19 @@ import {
 import type { IssueStatus, MondayStatusMapping } from "@tellfix/shared";
 
 import type { Deps } from "../deps.ts";
-import { UnreadableCredentialsError, type SealedCredentials } from "../store/credentials.ts";
-import type { ConnectionRecord } from "../store/types.ts";
+import type { SealedCredentials } from "../store/credentials.ts";
 import { apiUrlOf, isMondayId, mondayAccess } from "./monday.ts";
-import { isDone, pullStatus, type SentItem, type StatusSync, type SyncTarget } from "./status-sync.ts";
-import { reportUnreadableToken } from "./tokens.ts";
+import {
+  handleReadFailure,
+  isDone,
+  openForSetter,
+  openSyncCredentials,
+  pullStatus,
+  type SentItem,
+  type StatusSync,
+  type SyncTarget,
+} from "./status-sync.ts";
+import { markConnectionRejected } from "./tokens.ts";
 import type { IssueStatusMove } from "./webhook-events.ts";
 
 // Two-way status sync with monday.com, on the rules in status-sync.ts. An
@@ -46,57 +54,32 @@ async function opened(deps: Deps, target: SyncTarget, { externalId, externalUrl 
   const itemId = externalId && isMondayId(externalId) ? externalId : linked?.itemId;
   if (!status || !itemId) return null;
   const item = { itemId, boardId: linked?.boardId ?? destination.config.board.id };
-  try {
-    const access = await mondayAccess(settings, integrations, deps.options.publicUrl, connection);
-    return {
-      ref: { ...item, token: access.token, apiUrl: apiUrlOf(settings) },
-      status,
-      credentials: access.credentials,
-    };
-  } catch (err) {
-    if (err instanceof UnreadableCredentialsError) {
-      reportUnreadableToken(connection, err);
-      return null;
-    }
-    if (err instanceof MondayApiError && err.status === 401) {
-      console.error(`[integrations] ${err.message}`);
-      await rejected(deps, connection, connection.credentials);
-      return null;
-    }
-    throw err;
-  }
-}
-
-/** A 401: the token was revoked. Marks the connection, unless it has been
- *  given a new token since `credentials`. */
-async function rejected(deps: Deps, conn: ConnectionRecord, credentials: SealedCredentials | null): Promise<void> {
-  try {
-    await deps.store.integrations?.setConnectionStatus(conn.id, "needs_reauth", { credentials });
-  } catch (err) {
-    console.error(`[integrations] could not mark connection ${conn.id} as needing a new token:`, err);
-  }
+  return openSyncCredentials(
+    deps,
+    connection,
+    async () => {
+      const access = await mondayAccess(settings, integrations, deps.options.publicUrl, connection);
+      return {
+        ref: { ...item, token: access.token, apiUrl: apiUrlOf(settings) },
+        status,
+        credentials: access.credentials,
+      };
+    },
+    (err) => err instanceof MondayApiError && err.status === 401,
+  );
 }
 
 export const mondaySync: StatusSync = {
   provider: "monday",
   available: (deps) => deps.integrations.configured("monday"),
   async setter(deps, target, item) {
-    let found: Opened | null;
-    try {
-      found = await opened(deps, target, item);
-    } catch (err) {
-      console.error(
-        `[integrations] could not get a monday.com token to sync ${item.externalUrl}:`,
-        err instanceof Error ? err.message : err,
-      );
-      return null;
-    }
+    const found = await openForSetter("monday", item, () => opened(deps, target, item));
     if (!found) return null;
     const { ref, status, credentials } = found;
     return async (to: IssueStatus) => {
       const now = await getMondayItemStatus(ref, status.column.id);
       if (!now.ok) {
-        if (now.status === 401) await rejected(deps, target.connection, credentials);
+        if (now.status === 401) await markConnectionRejected(deps.store.integrations, target.connection, credentials);
         return { ok: false, error: now.error };
       }
       const done = isDone(to);
@@ -104,7 +87,8 @@ export const mondaySync: StatusSync = {
       // change monday told us about from going back to it.
       if ((now.labelId === status.done.id) === done) return { ok: true };
       const set = await setMondayItemStatus(ref, status.column.id, done ? status.done.id : (status.open?.id ?? null));
-      if (!set.ok && set.status === 401) await rejected(deps, target.connection, credentials);
+      if (!set.ok && set.status === 401)
+        await markConnectionRejected(deps.store.integrations, target.connection, credentials);
       return set.ok ? { ok: true } : { ok: false, error: set.error };
     };
   },
@@ -113,14 +97,13 @@ export const mondaySync: StatusSync = {
     if (!found) return null;
     const now = await getMondayItemStatus(found.ref, found.status.column.id);
     if (now.ok) return { done: now.labelId === found.status.done.id };
-    // Sending the event again won't bring back a token or a deleted item.
-    if (now.status === 401) {
-      await rejected(deps, target.connection, found.credentials);
-      return null;
-    }
-    // An item deleted or out of reach stays so: a 500 would only have monday retry for half an hour.
-    if (now.status !== undefined && now.status >= 400 && now.status < 500 && now.status !== 429) return null;
-    throw new Error(`could not read item ${found.ref.itemId}: ${now.error}`);
+    // Sending the event again won't bring back a token or a deleted item; a 500
+    // on a permanent 4xx would only have monday retry for half an hour.
+    return handleReadFailure(deps, target.connection, now, {
+      credentials: found.credentials,
+      permanent: "4xx",
+      toError: () => new Error(`could not read item ${found.ref.itemId}: ${now.error}`),
+    });
   },
 };
 

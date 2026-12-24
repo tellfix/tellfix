@@ -39,7 +39,12 @@ abstract class TellfixHost {
     bool optIn,
     bool voiceNotes,
     String runtime,
+    bool trail,
+    bool crashContext,
+    bool crashPrompt,
+    int replaySeconds,
   );
+  void interaction(double x, double y, String? direction);
   void stop();
   void identify(TellfixIdentity? identity);
   void setFields(List<Field> fields);

@@ -9,6 +9,8 @@ const signedOut: Status = {
   login: null,
   loginError: null,
   projects: [],
+  projectsLoaded: false,
+  projectsError: null,
   projectId: null,
   page: { ok: true, origin: "https://a.test" },
   hasPageWidget: false,
@@ -20,16 +22,18 @@ const signedOut: Status = {
 const signedIn: Status = {
   ...signedOut,
   account: { email: "ana@acme.test", name: "Ana" },
+  projectsLoaded: true,
   projects: [
     { id: "p1", name: "Shop", key: "pk_1", allowedOrigins: [] },
     { id: "p2", name: "<b>Acme</b> staging", key: "pk_2", allowedOrigins: [] },
   ],
 };
 
-function draw(status: Status, state: string | null | PopupViewState = null) {
+function draw(status: Status | null, state: string | null | PopupViewState = null) {
   const root = document.createElement("main");
   const actions: PopupActions = {
     signIn: vi.fn(),
+    reopenLogin: vi.fn(),
     cancelSignIn: vi.fn(),
     signOut: vi.fn(),
     refreshProjects: vi.fn(),
@@ -65,12 +69,16 @@ describe("the popup", () => {
     expect(actions.signIn).toHaveBeenCalled();
   });
 
-  it("shows the code to check while a sign-in waits", () => {
+  it("shows the code to check while a sign-in waits and lets the user reopen the approval tab", () => {
     const { root, actions, buttonNamed } = draw({
       ...signedOut,
-      login: { userCode: "BCDF-GHJK", verificationUrl: "x" },
+      login: { userCode: "BCDF-GHJK", verificationUrl: "https://app.tellfix.test/cli?code=BCDF-GHJK" },
     });
     expect(root.querySelector(".code")?.textContent).toBe("BCDF-GHJK");
+    const reopen = buttonNamed("Reopen approval tab")!;
+    expect(reopen.disabled).toBe(false);
+    reopen.click();
+    expect(actions.reopenLogin).toHaveBeenCalledTimes(1);
     buttonNamed("Cancel")!.click();
     expect(actions.cancelSignIn).toHaveBeenCalled();
   });
@@ -142,6 +150,15 @@ describe("the popup", () => {
     expect(gone.buttonNamed("Report a bug on this page")!.disabled).toBe(false);
   });
 
+  it("starts on the widget that is open, when nothing is remembered for the site", () => {
+    const embedded: Status = { ...signedIn, projectId: "p1", hasPageWidget: true, openTarget: "extension" };
+    const checked = (status: Status) =>
+      draw(status).root.querySelector<HTMLInputElement>('input[name="destination"]:checked')?.value;
+    expect(checked(embedded)).toBe("extension");
+    expect(checked({ ...embedded, openTarget: "page" })).toBe("page");
+    expect(checked({ ...embedded, destination: "page" })).toBe("page");
+  });
+
   it("says why a page can't be reported on", () => {
     const { root, buttonNamed } = draw({ ...signedIn, projectId: "p1", page: { ok: false, reason: "Not here." } });
     expect(root.textContent).toContain("Not here.");
@@ -157,6 +174,69 @@ describe("the popup", () => {
     expect(actions.openDashboard).toHaveBeenCalled();
     buttonNamed("Check again")!.click();
     expect(actions.refreshProjects).toHaveBeenCalled();
+  });
+
+  it("renders the projects-error recovery view instead of zero-project onboarding when projectsLoaded is false", () => {
+    const failedStatus: Status = {
+      ...signedIn,
+      projects: [],
+      projectsLoaded: false,
+      projectsError: "Could not reach Tellfix. Check your connection and try again.",
+    };
+    const { root, actions, buttonNamed } = draw(failedStatus);
+    expect(root.textContent).toContain("We couldn't load your Tellfix projects.");
+    expect(root.textContent).not.toContain("Create one in the Tellfix dashboard");
+    expect(buttonNamed("Open Tellfix dashboard")).toBeUndefined();
+    expect(buttonNamed("Open this site's widget")).toBeUndefined();
+
+    const retry = buttonNamed("Try again")!;
+    expect(retry.className).toBe("primary");
+    retry.click();
+    expect(actions.refreshProjects).toHaveBeenCalledTimes(1);
+
+    const signOut = buttonNamed("Sign out")!;
+    expect(signOut.className).toBe("link");
+    signOut.click();
+    expect(actions.signOut).toHaveBeenCalledTimes(1);
+
+    expect(root.querySelector('[role="alert"]')?.textContent).toBe(
+      "Could not reach Tellfix. Check your connection and try again.",
+    );
+
+    // Optional secondary button appears when the page has an embedded widget
+    const withWidget = draw({ ...failedStatus, hasPageWidget: true });
+    const openSite = withWidget.buttonNamed("Open this site's widget")!;
+    expect(openSite.className).toBe("secondary");
+    openSite.click();
+    expect(withWidget.actions.open).toHaveBeenCalledWith("page");
+  });
+
+  it("deduplicates identical error messages across loginError, projectsError, and action error", async () => {
+    const root = document.createElement("main");
+    const actions: PopupActions = {
+      signIn: vi.fn(),
+      cancelSignIn: vi.fn(),
+      signOut: vi.fn(),
+      refreshProjects: vi.fn(),
+      chooseProject: vi.fn(),
+      open: vi.fn(),
+    };
+    const failedStatus: Status = {
+      ...signedIn,
+      projects: [],
+      projectsLoaded: false,
+      loginError: "Could not reach Tellfix.",
+      projectsError: "Could not reach Tellfix.",
+    };
+    drawPopup(root, failedStatus, actions, { error: "Could not reach Tellfix.", errorSeq: 1 });
+    const alert = root.querySelector('[role="alert"]')!;
+    expect(alert.textContent).toBe("Could not reach Tellfix.");
+
+    // Repeated identical retry error clears and re-populates on the next microtask
+    drawPopup(root, failedStatus, actions, { error: "Could not reach Tellfix.", errorSeq: 2 });
+    expect(alert.textContent).toBe("");
+    await Promise.resolve();
+    expect(alert.textContent).toBe("Could not reach Tellfix.");
   });
 
   it("disables interactive controls while an action is pending and shows inline status text", () => {
@@ -371,6 +451,153 @@ describe("the popup", () => {
     expect(document.activeElement).toBe(root.querySelector("#project"));
     expect(document.activeElement).not.toBe(document.body);
     root.remove();
+  });
+
+  it("sets and clears title attributes on truncated email and footer status note", () => {
+    const { root, actions } = draw(
+      {
+        ...signedIn,
+        account: { email: "very.long.account.address@subdomain.example.com", name: "Ada" },
+      },
+      { notice: "Opening Tellfix widget on this page..." },
+    );
+    const email = root.querySelector<HTMLElement>(".email");
+    const statusNote = root.querySelector<HTMLElement>(".status-note");
+    expect(email?.title).toBe("very.long.account.address@subdomain.example.com");
+    expect(statusNote?.title).toBe("Opening Tellfix widget on this page...");
+
+    drawPopup(root, signedOut, actions, { notice: null });
+    expect(email?.title).toBe("");
+    expect(statusNote?.title).toBe("");
+  });
+
+  it("gives footer links a 24px target for a mouse and keeps 44px for touch", () => {
+    const css = readFileSync(join(import.meta.dirname, "popup.css"), "utf8");
+    const [forMouse = "", forTouch = ""] = css.split("@media (pointer: coarse)");
+    const linkRule = (part: string) => part.match(/button\.link\s*\{[^}]*\}/)?.[0] ?? "";
+
+    expect(linkRule(forMouse)).toMatch(/min-height:\s*24px;/);
+    expect(linkRule(forMouse)).toMatch(/min-width:\s*24px;/);
+    // button.link outranks the plain button rule there, so it needs its own 44px.
+    expect(linkRule(forTouch)).toMatch(/min-height:\s*44px;/);
+  });
+
+  it("keeps disabled footer links at full opacity with no underline for contrast", () => {
+    const css = readFileSync(join(import.meta.dirname, "popup.css"), "utf8");
+    const disabledRules = [...css.matchAll(/([^{}]*button\.link:disabled[^{}]*)\{([^}]*)\}/g)];
+    expect(disabledRules.length).toBeGreaterThan(0);
+    for (const [, , body = ""] of disabledRules) {
+      expect(body).not.toMatch(/opacity\s*:/);
+    }
+    const dedicatedRule = css.match(/button\.link:disabled\s*\{[^}]*\}/)?.[0] ?? "";
+    expect(dedicatedRule).toMatch(/text-decoration:\s*none;/);
+    expect(dedicatedRule).toMatch(/cursor:\s*default;/);
+  });
+
+  it("keeps every focus-visible outline in the Highlight colour under forced colors", () => {
+    const css = readFileSync(join(import.meta.dirname, "popup.css"), "utf8");
+    const [normal = "", forced = ""] = css.split("@media (forced-colors: active)");
+    const selectors = [
+      "h1:focus-visible",
+      ".radio-option:has(input:focus-visible)",
+      "select:focus-visible",
+      "button.primary:focus-visible",
+      "button.secondary:focus-visible",
+      "button.link:focus-visible",
+      ".check-row input:focus-visible",
+    ];
+    for (const selector of selectors) {
+      const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const rule = `${escaped}[^{}]*\\{[^}]*`;
+      expect(normal, selector).toMatch(new RegExp(`${rule}outline:\\s*2px solid`));
+      expect(forced, selector).toMatch(new RegExp(`${rule}outline-color:\\s*Highlight`));
+    }
+  });
+
+  it("gates every hover rule behind @media (hover: hover)", () => {
+    const css = readFileSync(join(import.meta.dirname, "popup.css"), "utf8");
+    const hoverMediaBlocks = [...css.matchAll(/@media\s*\(hover:\s*hover\)\s*\{(?:[^{}]*\{[^}]*\})*[^{}]*\}/g)].map(
+      (m) => m[0],
+    );
+    const gatedCss = hoverMediaBlocks.join("\n");
+    const ungatedCss = hoverMediaBlocks.reduce((rest, block) => rest.replace(block, ""), css);
+
+    expect(ungatedCss).not.toMatch(/:hover\b/);
+    for (const selector of [
+      ".radio-option:hover:not(.is-selected):not(.is-disabled)",
+      "button.primary:hover:not(:disabled)",
+      "button.secondary:hover:not(:disabled)",
+      "button.link:hover:not(:disabled)",
+    ]) {
+      expect(gatedCss).toContain(selector);
+    }
+  });
+
+  it("renders initial loading markup in popup.html and loading view mode when status is null", () => {
+    const html = readFileSync(join(import.meta.dirname, "popup.html"), "utf8");
+    const parsed = new DOMParser().parseFromString(html, "text/html");
+    const main = parsed.getElementById("popup")!;
+    expect(main.querySelector(".view")?.textContent).toBe("Loading...");
+    // Left for the script: a live region announces what changes in it.
+    expect(main.querySelector('[role="status"]')?.textContent).toBe("");
+
+    const { root } = draw(null);
+    expect(root.querySelector(".view")?.textContent).toBe("Loading...");
+    expect(root.querySelector('[role="status"]')?.textContent).toBe("Loading...");
+    expect(root.querySelector("footer")?.classList.contains("is-empty")).toBe(true);
+  });
+
+  it("keeps projects-error copy plain text, hides empty email, and shows pending state while retrying", () => {
+    const failed: Status = {
+      ...signedIn,
+      account: { email: "", name: null },
+      projects: [],
+      projectsLoaded: false,
+      projectsError: "<img src=x>API unreachable",
+    };
+    const { root, actions, buttonNamed } = draw(failed);
+    expect(root.querySelector("img")).toBeNull();
+    expect(root.querySelector('[role="alert"]')?.textContent).toBe("<img src=x>API unreachable");
+    expect(root.querySelector<HTMLElement>(".email")?.hidden).toBe(true);
+
+    const retryBtn = buttonNamed("Try again")!;
+    const signOutBtn = buttonNamed("Sign out")!;
+    expect(signOutBtn.closest("footer")).not.toBeNull();
+
+    // Pending refresh-projects state disables controls and updates button and status text
+    drawPopup(root, failed, actions, { pending: "refresh-projects" });
+    expect(retryBtn.textContent).toBe("Trying again...");
+    expect(retryBtn.disabled).toBe(true);
+    expect(signOutBtn.disabled).toBe(true);
+    expect(root.querySelector('[role="status"]')?.textContent).toBe("Refreshing...");
+  });
+
+  it("moves focus from loading to the primary control when transitioning to projects-error or ready", () => {
+    const root = document.createElement("main");
+    document.body.append(root);
+    const actions: PopupActions = {
+      signIn: vi.fn(),
+      cancelSignIn: vi.fn(),
+      signOut: vi.fn(),
+      refreshProjects: vi.fn(),
+      chooseProject: vi.fn(),
+      open: vi.fn(),
+    };
+    try {
+      drawPopup(root, null, actions);
+      const heading = root.querySelector<HTMLElement>("h1")!;
+      heading.focus();
+      expect(document.activeElement).toBe(heading);
+
+      drawPopup(root, { ...signedIn, projects: [], projectsLoaded: false, projectsError: "Offline" }, actions);
+      const retryBtn = [...root.querySelectorAll("button")].find((b) => b.textContent === "Try again")!;
+      expect(document.activeElement).toBe(retryBtn);
+
+      drawPopup(root, { ...signedIn, projectId: "p1" }, actions);
+      expect(document.activeElement).toBe(root.querySelector("#project"));
+    } finally {
+      root.remove();
+    }
   });
 
   it("renders direct Screenshot and Record buttons alongside the secondary chooser button", () => {

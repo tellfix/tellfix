@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, type ReactNode } from "react";
-import { Outlet, useMatches } from "react-router";
+import { Outlet, useLocation, useMatches } from "react-router";
 
+import { ConfirmProvider } from "./ConfirmProvider";
 import { formatPageTitle, PageTitleContext, routeTitleFromMatches, type PageTitleController } from "../lib/page-title";
 
 /** Coordinates route-level `handle.title` metadata with page-level `usePageTitle` overrides. */
-export function PageTitleProvider({ children }: { children: ReactNode }) {
+function PageTitleProvider({ children }: { children: ReactNode }) {
   const matches = useMatches();
   const routeTitle = routeTitleFromMatches(matches);
   const routeTitleRef = useRef<string | null>(routeTitle);
@@ -38,9 +39,12 @@ export function PageTitleProvider({ children }: { children: ReactNode }) {
 
 /** Root route layout that keeps `document.title` synchronized with the active route. */
 export function RootLayout() {
+  const { pathname, search } = useLocation();
   return (
     <PageTitleProvider>
-      <Outlet />
+      <ConfirmProvider place={pathname + search}>
+        <Outlet />
+      </ConfirmProvider>
     </PageTitleProvider>
   );
 }
