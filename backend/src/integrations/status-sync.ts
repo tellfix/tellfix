@@ -132,7 +132,7 @@ export async function openForSetter<T>(
 }
 
 /** Which HTTP statuses a sync `read()` treats as permanent (retrying won't help). */
-export type PermanentReadStatus = "404" | "403-404" | "4xx";
+type PermanentReadStatus = "404" | "403-404" | "4xx";
 
 function isPermanentReadStatus(status: number | undefined, mode: PermanentReadStatus): boolean {
   if (status === undefined) return false;

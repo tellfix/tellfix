@@ -28,7 +28,7 @@ import { LoadError } from "./ui/load-error";
 
 /** Structural subset of report fields shared by authenticated `Issue` and
  *  read-only guest `SharedIssue` payloads. */
-export type ReportIssue = Pick<
+type ReportIssue = Pick<
   Issue,
   | "createdAt"
   | "kind"
@@ -167,7 +167,7 @@ export function ReportHeaderMeta({
   );
 }
 
-export interface ReportMediaColumnProps {
+interface ReportMediaColumnProps {
   issue: ReportIssue;
   appEvents: AppEventsLoad | null;
   onZoom: (url: string) => void;
