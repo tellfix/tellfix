@@ -6,7 +6,7 @@ import { ERROR_TEXT, LOADING_DELAY_MS, LOADING_TEXT, RELOAD_TEXT, returnFocus } 
 // `./widget-ui.tsx` (and the full Tailwind stylesheet) is loading or failed.
 // Styled via `launcherCss` so appearance matches the vanilla `widget.js` loader.
 
-export interface LoadingStatusPopoverProps {
+interface LoadingStatusPopoverProps {
   position: Position;
   aboveLauncher: boolean;
 }
@@ -34,7 +34,7 @@ export function LoadingStatusPopover({ position, aboveLauncher }: LoadingStatusP
   );
 }
 
-export interface ErrorStatusPopoverProps {
+interface ErrorStatusPopoverProps {
   position: Position;
   aboveLauncher: boolean;
   /** Left out once trying again has failed too: a reload is what's left. */
