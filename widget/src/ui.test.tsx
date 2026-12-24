@@ -241,6 +241,60 @@ describe("the exported screens", () => {
     expect(container.textContent).toContain("Session recorded with voice");
   });
 
+  it("Composer renders a static recording or replay preview without a Play overlay and shows accurate status copy", () => {
+    render(
+      <Composer
+        screenshotUrl="blob:frame"
+        sessionReady
+        sessionSource="recording"
+        position="bottom-right"
+        onCancel={() => {}}
+        onSubmit={() => {}}
+      />,
+    );
+    const recordingImg = container.querySelector("img");
+    expect(recordingImg?.getAttribute("alt")).toBe("Recording preview");
+    expect(recordingImg?.parentElement?.querySelector("svg")).toBeNull();
+    expect(recordingImg?.parentElement?.querySelector("span")).toBeNull();
+    expect(container.textContent).toContain("✓ Session recorded - it will replay in the dashboard.");
+
+    render(
+      <Composer
+        screenshotUrl="blob:frame"
+        sessionReady
+        sessionSource="replay"
+        position="bottom-right"
+        onCancel={() => {}}
+        onSubmit={() => {}}
+      />,
+    );
+    const replayImg = container.querySelector("img");
+    expect(replayImg?.getAttribute("alt")).toBe("Replay preview");
+    expect(replayImg?.parentElement?.querySelector("svg")).toBeNull();
+    expect(replayImg?.parentElement?.querySelector("span")).toBeNull();
+    expect(container.textContent).toContain("✓ Replay attached - it will replay in the dashboard.");
+
+    render(
+      <Composer sessionReady sessionSource="replay" position="bottom-right" onCancel={() => {}} onSubmit={() => {}} />,
+    );
+    expect(container.querySelector("img")).toBeNull();
+    expect(container.textContent).toContain("✓ Replay attached - it will replay in the dashboard.");
+
+    render(
+      <Composer
+        screenshotUrl="blob:frame"
+        sessionReady
+        position="bottom-right"
+        onCancel={() => {}}
+        onSubmit={() => {}}
+      />,
+    );
+    const defaultImg = container.querySelector("img");
+    expect(defaultImg?.getAttribute("alt")).toBe("Recording preview");
+    expect(defaultImg?.parentElement?.querySelector("svg")).toBeNull();
+    expect(container.textContent).toContain("✓ Session recorded - it will replay in the dashboard.");
+  });
+
   it("FeatureComposer waits for words, and sends them with how much they matter", () => {
     const onSubmit = vi.fn<(text: string, audio: Blob | null, importance: Importance | undefined) => void>();
     const onScreenshot = vi.fn();

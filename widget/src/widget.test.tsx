@@ -2593,8 +2593,8 @@ describe("TellfixWidget discard confirmation and local draft recovery", () => {
 
       act(() => replayBtn?.click());
 
-      // Composer is open with sessionReady preview.
-      await eventually(() => expect(shadow()?.textContent).toContain("Session recorded"));
+      // Composer is open with sessionReady replay preview.
+      await eventually(() => expect(shadow()?.textContent).toContain("Replay attached"));
 
       // Submit the report and verify session.json.gz payload was sent.
       act(() => findButton("Send")?.click());
