@@ -21,6 +21,7 @@
   --bg-background: #fdfdfd;
   --bg-elevated: var(--gray-2);
   --bg-interactive-hover: var(--gray-a3);
+  --bg-control-off: var(--gray-10);
 
   /* text */
   --text-emphasis: var(--gray-12);
@@ -65,6 +66,9 @@
 }
 @utility bg-interactive-hover {
   background-color: var(--bg-interactive-hover);
+}
+@utility bg-control-off {
+  background-color: var(--bg-control-off);
 }
 
 /* ---- text ---- */
