@@ -11,12 +11,12 @@ import { LoadError } from "./ui/load-error";
 import { Loading } from "./ui/loading";
 import { StatusBanner } from "./ui/status-banner";
 
-export interface OAuthNotice {
+interface OAuthNotice {
   text: string;
   error: boolean;
 }
 
-export interface OAuthEmptyRenderProps {
+interface OAuthEmptyRenderProps {
   connecting: boolean;
   onConnect: () => void;
 }
@@ -67,7 +67,7 @@ type OAuthReauthProps =
       onReconnect?: undefined;
     };
 
-export type OAuthDestinationCardProps<P extends InstallProvider, N> = {
+type OAuthDestinationCardProps<P extends InstallProvider, N> = {
   provider: P;
   projectId: string;
   projectName: string;
