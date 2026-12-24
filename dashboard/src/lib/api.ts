@@ -173,7 +173,7 @@ export function handleAuthStatus(status: number): void {
   }
 }
 
-export interface RequestOpts {
+interface RequestOpts {
   redirects?: boolean;
 }
 
