@@ -20,6 +20,7 @@ import {
   missingJiraFields,
   parseJiraLabels,
   stopSendingConfirmationText,
+  syncsComments,
   syncsStatus,
 } from "../lib/integrations";
 import { useDestinationAction, type DestinationAction } from "../lib/use-destination-action";
@@ -161,12 +162,13 @@ function IssueSettings({
   const [bug, setBug] = useState(() => draftOf(saved?.bug, ["tellfix", "feedback"]));
   const [feature, setFeature] = useState(() => draftOf(saved?.feature, ["tellfix", "feature-request"]));
   const [syncStatus, setSyncStatus] = useState(syncsStatus(saved));
+  const [syncComments, setSyncComments] = useState(syncsComments(saved));
   const [enabled, setEnabled] = useState(destination?.enabled ?? true);
   const { busy, error, run } = useDestinationAction({ pending, setPending });
   // The test report, with the form as it stood when sent: once the form is
   // edited, "created" no longer describes what Save would do.
   const [sent, setSent] = useState<{ externalId: string; url: string; draft: string } | null>(null);
-  const draftKey = JSON.stringify([project, bug, feature, syncStatus]);
+  const draftKey = JSON.stringify([project, bug, feature, syncStatus, syncComments]);
 
   // Each picker loads from the one before: project, then its types, then each type's fields.
   const jiraProject = project?.id ?? "";
@@ -209,6 +211,7 @@ function IssueSettings({
       bug: kindInput(bug, bugType, bugInfo.data),
       feature: kindInput(feature, featureType, featureInfo.data),
       syncStatus,
+      syncComments,
     };
     void run("save", async () => {
       setSent(null);
@@ -276,6 +279,15 @@ function IssueSettings({
             <Checkbox checked={syncStatus} onChange={setSyncStatus} disabled={busy}>
               Sync status both ways: done in Jira resolves the report
             </Checkbox>
+            <div>
+              <Checkbox checked={syncComments} onChange={setSyncComments} disabled={busy}>
+                Sync comments both ways
+              </Checkbox>
+              <p className="mt-0.5 pl-6 text-xs text-muted">
+                Public replies sync to Jira and Jira comments appear here; internal comments, edits, and deletions stay
+                on the side where they were made.
+              </p>
+            </div>
           </div>
         }
         saved={Boolean(destination)}

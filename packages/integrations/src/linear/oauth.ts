@@ -7,11 +7,12 @@ export const LINEAR_AUTHORIZE_URL = "https://linear.app/oauth/authorize";
 
 /**
  * What a destination needs and no more: read teams, labels and states for the
- * pickers and an issue's state for sync, and create and update issues. No
- * `admin`: the webhook that reports state changes is the app's own, set in
- * its settings, so no workspace has to let Tellfix manage its webhooks.
+ * pickers and an issue's state for sync, create and update issues, and post
+ * comments when comment sync is enabled. No `admin`: the webhook that reports
+ * state and comment changes is the app's own, set in its settings, so no
+ * workspace has to let Tellfix manage its webhooks.
  */
-export const LINEAR_SCOPES = ["read", "issues:create"] as const;
+export const LINEAR_SCOPES = ["read", "issues:create", "comments:create"] as const;
 
 export interface LinearAppOptions {
   clientId: string;
@@ -107,6 +108,8 @@ export function linearApp(options: LinearAppOptions): LinearApp {
         actor: "app",
         // Always asks, so a second workspace can be picked.
         prompt: "consent",
+        // Existing installs reconnecting must receive newly added scopes (such as comments:create).
+        update_scopes_on_existing_token: "true",
       }).toString();
       return url.toString();
     },

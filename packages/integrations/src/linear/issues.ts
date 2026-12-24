@@ -161,6 +161,28 @@ export async function setLinearIssueState(options: IssueCallOptions & { stateId:
   }
 }
 
+const CREATE_COMMENT = `mutation CommentCreate($input: CommentCreateInput!) {
+  commentCreate(input: $input) { success comment { id } }
+}`;
+
+/** Posts a comment on one issue. Returns the created comment's id. Throws `LinearApiError`. */
+export async function createLinearIssueComment(options: IssueCallOptions & { body: string }): Promise<{ id: string }> {
+  const data = await linearGraphql({
+    query: CREATE_COMMENT,
+    variables: { input: { issueId: options.issueId, body: options.body } },
+    token: await resolveToken(options.token),
+    apiUrl: options.apiUrl,
+    fetch: options.fetch,
+  });
+  const created = isRecord(data.commentCreate) ? data.commentCreate : {};
+  const comment = isRecord(created.comment) ? created.comment : {};
+  const id = str(comment.id);
+  if (created.success !== true || !id) {
+    throw new LinearApiError(502, "Linear returned an unexpected comment body");
+  }
+  return { id };
+}
+
 /** The first state (in Linear's order) of the first of `types` the team has. */
 export function firstStateOf(
   states: readonly LinearWorkflowState[],

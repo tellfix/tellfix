@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef } from "react";
 import { useDismissLayer } from "../lib/use-dismiss-layer.ts";
 
-export interface DiscardStripProps {
+interface DiscardStripProps {
   /** Short question shown on the left of the strip. */
   message: string;
   /** Safe action that keeps the current draft and dismisses the strip. */
