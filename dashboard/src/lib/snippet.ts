@@ -48,10 +48,22 @@ function htmlOptionAttributes(options: WidgetSnippetOptions): string[] {
   return attrs;
 }
 
-function trailOptionEntries(options: WidgetSnippetOptions): string[] {
+function trailOptionEntries(options: WidgetSnippetOptions, quote: '"' | "'" = '"'): string[] {
   const entries: string[] = [];
   if (!options.network) entries.push("network: false");
-  if (options.console === "all") entries.push('console: "all"');
+  if (options.console === "all") entries.push(`console: ${quote}all${quote}`);
+  return entries;
+}
+
+function sdkOptionEntries(projectKey: string, endpoint: string, resolved: WidgetSnippetOptions): string[] {
+  const entries: string[] = [`projectKey: "${projectKey}"`];
+  if (endpoint !== CLOUD_ENDPOINT) entries.push(`endpoint: "${endpoint}"`);
+  if (resolved.position !== DEFAULT_WIDGET_OPTIONS.position) entries.push(`position: "${resolved.position}"`);
+  if (resolved.theme !== DEFAULT_WIDGET_OPTIONS.theme) entries.push(`theme: "${resolved.theme}"`);
+  if (resolved.trigger === "manual") entries.push('trigger: "manual"');
+  if (!resolved.featureRequests) entries.push("featureRequests: false");
+  const trail = trailOptionEntries(resolved);
+  if (trail.length > 0) entries.push(`trail: { ${trail.join(", ")} }`);
   return entries;
 }
 
@@ -104,41 +116,135 @@ export function reactSnippetFor(projectKey: string, endpoint: string, options?: 
   return ["// npm install @tellfix/web", 'import { Tellfix } from "@tellfix/web/react";', "", tag].join("\n");
 }
 
-/** Vue, Svelte & Vite snippet using `@tellfix/web`'s `init()`. */
-export function frameworkSnippetFor(
+/** Vue & Nuxt snippet using `@tellfix/web/vue`'s `<Tellfix>` component. */
+export function vueSnippetFor(projectKey: string, endpoint: string, options?: Partial<WidgetSnippetOptions>): string {
+  const resolved = resolveOptions(options);
+  const props: string[] = [`project-key="${projectKey}"`];
+  if (endpoint !== CLOUD_ENDPOINT) props.push(`endpoint="${endpoint}"`);
+  if (resolved.position !== DEFAULT_WIDGET_OPTIONS.position) props.push(`position="${resolved.position}"`);
+  if (resolved.theme !== DEFAULT_WIDGET_OPTIONS.theme) props.push(`theme="${resolved.theme}"`);
+  if (resolved.trigger === "manual") props.push('trigger="manual"');
+  if (!resolved.featureRequests) props.push(':feature-requests="false"');
+  const trail = trailOptionEntries(resolved, "'");
+  if (trail.length > 0) props.push(`:trail="{ ${trail.join(", ")} }"`);
+
+  const tag =
+    props.length <= 2
+      ? [`  <Tellfix ${props.join(" ")} />`]
+      : ["  <Tellfix", ...props.map((prop) => `    ${prop}`), "  />"];
+
+  if (resolved.trigger === "manual") {
+    return [
+      "<!-- npm install @tellfix/web -->",
+      "<!-- Add to your root component and keep what it renders, such as <NuxtPage /> in Nuxt. -->",
+      '<script setup lang="ts">',
+      'import { Tellfix, useTellfix } from "@tellfix/web/vue";',
+      "",
+      "const tellfix = useTellfix();",
+      "</script>",
+      "",
+      "<template>",
+      ...tag,
+      '  <button type="button" @click="tellfix.open()">Send feedback</button>',
+      "</template>",
+    ].join("\n");
+  }
+
+  return [
+    "<!-- npm install @tellfix/web -->",
+    "<!-- Add to your root component and keep what it renders, such as <NuxtPage /> in Nuxt. -->",
+    '<script setup lang="ts">',
+    'import { Tellfix } from "@tellfix/web/vue";',
+    "</script>",
+    "",
+    "<template>",
+    ...tag,
+    "</template>",
+  ].join("\n");
+}
+
+/** Svelte & SvelteKit snippet using `@tellfix/web/svelte`'s `initTellfix()`. */
+export function svelteSnippetFor(
   projectKey: string,
   endpoint: string,
   options?: Partial<WidgetSnippetOptions>,
 ): string {
   const resolved = resolveOptions(options);
-  const entries: string[] = [`projectKey: "${projectKey}"`];
-  if (endpoint !== CLOUD_ENDPOINT) entries.push(`endpoint: "${endpoint}"`);
-  if (resolved.position !== DEFAULT_WIDGET_OPTIONS.position) entries.push(`position: "${resolved.position}"`);
-  if (resolved.theme !== DEFAULT_WIDGET_OPTIONS.theme) entries.push(`theme: "${resolved.theme}"`);
-  if (resolved.trigger === "manual") entries.push('trigger: "manual"');
-  if (!resolved.featureRequests) entries.push("featureRequests: false");
-  const trail = trailOptionEntries(resolved);
-  if (trail.length > 0) entries.push(`trail: { ${trail.join(", ")} }`);
-
+  const entries = sdkOptionEntries(projectKey, endpoint, resolved);
   const call =
     entries.length === 1
-      ? `init({ ${entries[0]} });`
-      : ["init({", ...entries.map((entry) => `  ${entry},`), "});"].join("\n");
+      ? [`  initTellfix({ ${entries[0]} });`]
+      : ["  initTellfix({", ...entries.map((entry) => `    ${entry},`), "  });"];
 
-  const lines = ["// npm install @tellfix/web", 'import { init } from "@tellfix/web";', ""];
   if (resolved.trigger === "manual") {
-    lines.push(
-      `const tellfix = ${call}`,
-      'const button = document.createElement("button");',
-      'button.type = "button";',
-      'button.textContent = "Send feedback";',
-      'button.addEventListener("click", () => tellfix.open());',
-      "document.body.appendChild(button);",
-    );
-  } else {
-    lines.push(call);
+    return [
+      "<!-- npm install @tellfix/web -->",
+      "<!-- Add to your root component and keep what it renders: {@render children()} in SvelteKit. -->",
+      '<script lang="ts">',
+      '  import { initTellfix, useTellfix } from "@tellfix/web/svelte";',
+      "",
+      ...call,
+      "  const tellfix = useTellfix();",
+      "</script>",
+      "",
+      '<button type="button" onclick={() => tellfix.open()}>Send feedback</button>',
+    ].join("\n");
   }
-  return lines.join("\n");
+
+  return [
+    "<!-- npm install @tellfix/web -->",
+    "<!-- Add to your root component and keep what it renders: {@render children()} in SvelteKit. -->",
+    '<script lang="ts">',
+    '  import { initTellfix } from "@tellfix/web/svelte";',
+    "",
+    ...call,
+    "</script>",
+  ].join("\n");
+}
+
+/** Angular snippet using `@tellfix/web/angular`'s `provideTellfix()`. */
+export function angularSnippetFor(
+  projectKey: string,
+  endpoint: string,
+  options?: Partial<WidgetSnippetOptions>,
+): string {
+  const resolved = resolveOptions(options);
+  const entries = sdkOptionEntries(projectKey, endpoint, resolved);
+  const providers =
+    entries.length === 1
+      ? [`  providers: [provideTellfix({ ${entries[0]} })],`]
+      : ["  providers: [", "    provideTellfix({", ...entries.map((entry) => `      ${entry},`), "    }),", "  ],"];
+
+  const config = [
+    "// npm install @tellfix/web",
+    "// Add provideTellfix() to your app config, next to the providers it has.",
+    'import type { ApplicationConfig } from "@angular/core";',
+    'import { provideTellfix } from "@tellfix/web/angular";',
+    "",
+    "export const appConfig: ApplicationConfig = {",
+    ...providers,
+    "};",
+  ];
+
+  if (resolved.trigger === "manual") {
+    return [
+      ...config,
+      "",
+      "// In any component:",
+      'import { Component } from "@angular/core";',
+      'import { injectTellfix } from "@tellfix/web/angular";',
+      "",
+      "@Component({",
+      '  selector: "app-feedback-button",',
+      '  template: `<button type="button" (click)="tellfix.open()">Send feedback</button>`,',
+      "})",
+      "export class FeedbackButton {",
+      "  protected readonly tellfix = injectTellfix();",
+      "}",
+    ].join("\n");
+  }
+
+  return config.join("\n");
 }
 
 /** Where a customer can add Tellfix. Web channels ship first; native mobile
@@ -146,7 +252,9 @@ export function frameworkSnippetFor(
 export type InstallPlatform =
   | "web"
   | "react"
-  | "framework"
+  | "vue"
+  | "svelte"
+  | "angular"
   | "cli"
   | "cms"
   | "extension"
@@ -155,7 +263,7 @@ export type InstallPlatform =
   | "react-native"
   | "flutter";
 
-const NATIVE_PLATFORMS: ReadonlySet<InstallPlatform> = new Set(["ios", "android", "react-native", "flutter"]);
+export const NATIVE_PLATFORMS: ReadonlySet<InstallPlatform> = new Set(["ios", "android", "react-native", "flutter"]);
 
 /** The hosted service's ingest endpoint. Channels that only know this one
  *  (the WordPress plugin hard-codes it) are offered only when the dashboard
@@ -164,7 +272,7 @@ export const CLOUD_ENDPOINT = "https://app.tellfix.app/ingest";
 
 export type CmsProvider = "gtm" | "shopify" | "wordpress" | "segment";
 
-export interface CmsProviderTab {
+interface CmsProviderTab {
   id: CmsProvider;
   label: string;
   file: string;
@@ -335,12 +443,28 @@ const INSTALL_TABS: readonly InstallTab[] = [
     code: (projectKey, endpoint, _projectId, options) => reactSnippetFor(projectKey, endpoint, options),
   },
   {
-    platform: "framework",
-    label: "Vue, Svelte & Vite",
-    file: "src/main.ts",
+    platform: "vue",
+    label: "Vue & Nuxt",
+    file: "src/App.vue or app/app.vue",
     shipped: true,
     supportsOptions: true,
-    code: (projectKey, endpoint, _projectId, options) => frameworkSnippetFor(projectKey, endpoint, options),
+    code: (projectKey, endpoint, _projectId, options) => vueSnippetFor(projectKey, endpoint, options),
+  },
+  {
+    platform: "svelte",
+    label: "Svelte & SvelteKit",
+    file: "src/routes/+layout.svelte or src/App.svelte",
+    shipped: true,
+    supportsOptions: true,
+    code: (projectKey, endpoint, _projectId, options) => svelteSnippetFor(projectKey, endpoint, options),
+  },
+  {
+    platform: "angular",
+    label: "Angular",
+    file: "src/app/app.config.ts",
+    shipped: true,
+    supportsOptions: true,
+    code: (projectKey, endpoint, _projectId, options) => angularSnippetFor(projectKey, endpoint, options),
   },
   {
     platform: "cli",
@@ -403,6 +527,47 @@ const INSTALL_TABS: readonly InstallTab[] = [
         "))",
         "",
         "// In a button action, call Tellfix.open()",
+      ].join("\n"),
+  },
+  {
+    platform: "react-native",
+    label: "React Native & Expo",
+    file: "App.tsx",
+    shipped: true,
+    code: (projectKey, endpoint) =>
+      [
+        'import { Tellfix } from "@tellfix/react-native";',
+        "",
+        "Tellfix.start({",
+        `  projectKey: ${JSON.stringify(projectKey)},`,
+        `  endpoint: ${JSON.stringify(endpoint)},`,
+        '  trigger: "shake",',
+        "});",
+        "",
+        "// In a button handler, call Tellfix.open()",
+      ].join("\n"),
+  },
+  {
+    platform: "flutter",
+    label: "Flutter",
+    file: "lib/main.dart",
+    shipped: true,
+    code: (projectKey, endpoint) =>
+      [
+        "import 'package:flutter/widgets.dart';",
+        "import 'package:tellfix/tellfix.dart';",
+        "",
+        "Future<void> main() async {",
+        "  WidgetsFlutterBinding.ensureInitialized();",
+        "  await Tellfix.start(",
+        `    projectKey: ${JSON.stringify(projectKey).replaceAll("$", "\\$")},`,
+        `    endpoint: ${JSON.stringify(endpoint).replaceAll("$", "\\$")},`,
+        "    trigger: TellfixTrigger.shake,",
+        "  );",
+        "  runApp(TellfixScope(child: MyApp()));",
+        "}",
+        "",
+        "// In a button handler, call Tellfix.open()",
       ].join("\n"),
   },
 ];

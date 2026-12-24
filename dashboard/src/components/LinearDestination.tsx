@@ -11,17 +11,10 @@ import {
   linearInstallResult,
   linearOptions,
   stopSendingConfirmationText,
+  syncsComments,
 } from "../lib/integrations";
 import { useDestinationAction, type DestinationAction } from "../lib/use-destination-action";
-import {
-  Checkbox,
-  DESTINATION_SELECT_CLASS,
-  InlineConfirm,
-  SendTest,
-  SendToggle,
-  StopSending,
-  TestReportLink,
-} from "./DestinationControls";
+import { Checkbox, DESTINATION_SELECT_CLASS, DestinationSettingsFooter, SendToggle } from "./DestinationControls";
 import { OAuthDestinationCard } from "./OAuthDestinationCard";
 import { LinearMark } from "./ProviderMark";
 import { Button } from "./ui/button";
@@ -159,12 +152,13 @@ function TeamSettings({
   const [bug, setBug] = useState<KindDraft>(draftOf(saved?.bug));
   const [feature, setFeature] = useState<KindDraft>(draftOf(saved?.feature));
   const [syncStatus, setSyncStatus] = useState(saved?.syncStatus !== false);
+  const [syncComments, setSyncComments] = useState(syncsComments(saved));
   const [enabled, setEnabled] = useState(destination?.enabled ?? true);
   const { busy, error, run } = useDestinationAction({ pending, setPending });
   // The test report, with the form as it stood when sent: once the form is
   // edited, "filed" no longer describes what Save would do.
   const [sent, setSent] = useState<{ url: string; draft: string } | null>(null);
-  const draftKey = JSON.stringify([teamId, project, bug, feature]);
+  const draftKey = JSON.stringify([teamId, project, bug, feature, syncStatus, syncComments]);
 
   // Linear turned the token down just now: the card has more to say about
   // that than these pickers do.
@@ -231,6 +225,7 @@ function TeamSettings({
           bug: input(bug),
           feature: input(feature),
           syncStatus,
+          syncComments,
         },
         enabled,
       });
@@ -309,63 +304,54 @@ function TeamSettings({
         </div>
       ) : null}
 
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="space-y-2">
-          <SendToggle enabled={enabled} onChange={setEnabled} disabled={busy} />
-          <Checkbox checked={syncStatus} onChange={setSyncStatus} disabled={busy}>
-            Complete and reopen issues on both sides
-          </Checkbox>
-        </div>
-        <div className="flex items-center gap-2">
-          {destination && (
-            <>
-              <StopSending disabled={busy} onStop={onRequestStop} />
-              <SendTest
-                disabled={busy}
-                pending={pending === "test"}
-                onTest={() =>
-                  void run("test", async () => {
-                    const issue = await api.testDestination(projectId, "linear");
-                    setSent({ url: issue.url, draft: draftKey });
-                  })
-                }
-              />
-            </>
-          )}
-          <Button type="submit" variant="outline" size="sm" disabled={busy || !team}>
-            {pending === "save"
-              ? "Saving…"
-              : destination
-                ? "Save"
-                : team
-                  ? `File reports in ${team.name}`
-                  : "Choose a team"}
-          </Button>
-        </div>
-      </div>
-      {confirmingStop && destination && (
-        <InlineConfirm
-          message={stopSendingConfirmationText({ projectName, teamName, provider: "linear" })}
-          confirmLabel="Stop sending"
-          busyLabel="Stopping…"
-          busy={pending === "stop"}
-          onConfirm={() =>
-            void run("stop", async () => {
-              await api.deleteDestination(projectId, "linear");
-              onCancelStop();
-              onChanged();
-            })
-          }
-          onCancel={onCancelStop}
-        />
-      )}
-      {error && <p className="text-xs text-error">{error}</p>}
-      <TestReportLink
+      <DestinationSettingsFooter
+        flush
+        leading={
+          <div className="space-y-2">
+            <SendToggle enabled={enabled} onChange={setEnabled} disabled={busy} />
+            <Checkbox checked={syncStatus} onChange={setSyncStatus} disabled={busy}>
+              Complete and reopen issues on both sides
+            </Checkbox>
+            <div>
+              <Checkbox checked={syncComments} onChange={setSyncComments} disabled={busy}>
+                Sync comments both ways
+              </Checkbox>
+              <p className="mt-0.5 pl-6 text-xs text-muted">
+                Public replies sync to Linear and Linear comments appear here; internal comments, edits, and deletions
+                stay on the side where they were made. Existing Linear connections must reconnect to grant comment
+                permission.
+              </p>
+            </div>
+          </div>
+        }
+        saved={Boolean(destination)}
+        ready={Boolean(team)}
+        busy={busy}
+        pending={pending}
+        createLabel={team ? `File reports in ${team.name}` : "Choose a team"}
+        onTest={() =>
+          void run("test", async () => {
+            const issue = await api.testDestination(projectId, "linear");
+            setSent({ url: issue.url, draft: draftKey });
+          })
+        }
+        confirmingStop={confirmingStop}
+        stopMessage={stopSendingConfirmationText({ projectName, teamName, provider: "linear" })}
+        onRequestStop={onRequestStop}
+        onConfirmStop={() =>
+          void run("stop", async () => {
+            await api.deleteDestination(projectId, "linear");
+            onCancelStop();
+            onChanged();
+          })
+        }
+        onCancelStop={onCancelStop}
+        error={error}
         sent={sent}
         draftKey={draftKey}
-        prefix="Test report filed:"
-        linkText="see it in Linear"
-        suffix=". It's safe to delete."
+        testLinkPrefix="Test report filed:"
+        testLinkText="see it in Linear"
+        testLinkSuffix=". It's safe to delete."
       />
     </form>
   );
@@ -423,7 +409,10 @@ function KindSettings({
             aria-label={`${title}: labels`}
             className="mt-1 flex h-10 w-full min-w-0 items-center justify-between gap-2 rounded-lg border border-interactive px-3 text-left text-sm text-emphasis focus-ring disabled:opacity-50 data-[state=open]:ring-[3px] data-[state=open]:ring-focus"
           >
-            <span className="truncate">
+            <span
+              className="truncate"
+              title={labels.length === 0 ? "This team has no labels" : labelSummary(labels, draft.labelIds)}
+            >
               {labels.length === 0 ? "This team has no labels" : labelSummary(labels, draft.labelIds)}
             </span>
             <ChevronDown className="size-4 shrink-0 text-muted" aria-hidden />

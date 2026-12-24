@@ -3,20 +3,20 @@ import { useId, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { StatusBanner } from "./status-banner";
 
-export interface FormFieldControlProps {
+interface FormFieldControlProps {
   id: string;
   "aria-describedby"?: string;
   "aria-invalid"?: true;
 }
 
-export interface FormFieldIds {
+interface FormFieldIds {
   controlId: string;
   labelId: string;
   hintId: string;
   errorId: string;
 }
 
-export interface FormFieldProps {
+interface FormFieldProps {
   label: ReactNode;
   hideLabel?: boolean;
   hint?: ReactNode;
@@ -25,6 +25,8 @@ export interface FormFieldProps {
   className?: string;
   labelClassName?: string;
   hintClassName?: string;
+  /** Put the hint between the label and the control, not below it. */
+  hintAbove?: boolean;
   errorClassName?: string;
   children: (control: FormFieldControlProps, ids: FormFieldIds) => ReactNode;
 }
@@ -44,6 +46,7 @@ export function FormField({
   className,
   labelClassName,
   hintClassName,
+  hintAbove = false,
   errorClassName,
   children,
 }: FormFieldProps) {
@@ -66,6 +69,12 @@ export function FormField({
 
   const ids: FormFieldIds = { controlId, labelId, hintId, errorId };
 
+  const hintText = hasHint && (
+    <p id={hintId} className={cn("text-xs text-muted", hintAbove ? "mt-0.5" : "mt-1.5", hintClassName)}>
+      {hint}
+    </p>
+  );
+
   return (
     <div className={className}>
       <label
@@ -75,12 +84,9 @@ export function FormField({
       >
         {label}
       </label>
+      {hintAbove && hintText}
       {children(control, ids)}
-      {hasHint && (
-        <p id={hintId} className={cn("mt-1.5 text-xs text-muted", hintClassName)}>
-          {hint}
-        </p>
-      )}
+      {!hintAbove && hintText}
       {hasError && (
         <StatusBanner id={errorId} className={cn("mt-2 text-xs", errorClassName)}>
           {error}

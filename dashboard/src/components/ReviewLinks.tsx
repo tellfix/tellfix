@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { CreatedReviewLink, ReviewLink, ReviewLinks as ReviewLinksState } from "@tellfix/shared";
 
+import { useConfirm } from "./confirm-context";
 import { CopyButton } from "./CopyButton";
 import { Checkbox } from "./DestinationControls";
 import { Badge } from "./ui/badge";
@@ -50,7 +51,11 @@ function NewLinkShown({ link, allowedOrigins }: { link: CreatedReviewLink; allow
       />
       {wildcardHint && <p className="text-xs text-muted">Wildcard origins like *.myapp.com cannot be used directly.</p>}
       <div className="flex items-center justify-between gap-3 rounded-lg bg-interactive-hover px-3 py-2">
-        <code className={`truncate text-xs ${url ? "text-default" : "text-muted"}`} aria-label="New review link">
+        <code
+          className={`truncate text-xs ${url ? "text-default" : "text-muted"}`}
+          title={url ?? "Enter a concrete http:// or https:// page URL above to build the link."}
+          aria-label="New review link"
+        >
           {url ?? "Enter a concrete http:// or https:// page URL above to build the link."}
         </code>
         {url && <CopyButton text={url} label="Copy link" />}
@@ -155,6 +160,7 @@ export function ReviewLinks({
   allowedOrigins: string[];
   admin: boolean;
 }) {
+  const confirm = useConfirm();
   const [state, setState] = useState<ReviewLinksState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -197,24 +203,40 @@ export function ReviewLinks({
 
   function revoke(link: ReviewLink) {
     const isLastActive = Boolean(state?.required) && reviewLinkStatus(link) === "active" && countActive() === 1;
-    const message = isLastActive
-      ? `Revoke ${link.name}'s link? No active review links will remain, so the widget will be hidden for all visitors and all reports will be refused until you create a new link.`
-      : `Revoke ${link.name}'s link? It stops working at once.`;
-    if (!window.confirm(message)) return;
-    void act(link.id, async () => {
-      await api.revokeReviewLink(projectId, link.id);
+    const description = isLastActive
+      ? "No active review links will remain, so the widget will be hidden for all visitors and all reports will be refused until you create a new link."
+      : "It stops working at once.";
+    void confirm({
+      title: `Revoke ${link.name}'s link?`,
+      description,
+      confirmLabel: "Revoke link",
+      busyLabel: "Revoking…",
+      tone: "destructive",
+      onConfirm: async () => {
+        setActionError(null);
+        await api.revokeReviewLink(projectId, link.id);
+        setReload((n) => n + 1);
+      },
     });
   }
 
   /** Ticks at once, and goes back if the backend refuses. */
   function setRequired(required: boolean) {
-    if (
-      required &&
-      countActive() === 0 &&
-      !window.confirm(
-        "No active review links exist. Turning this on hides the widget for all visitors and refuses all reports until you create a link. Continue?",
-      )
-    ) {
+    if (required && countActive() === 0) {
+      void confirm({
+        title: "Enable link-only mode?",
+        description:
+          "No active review links exist. Turning this on hides the widget for all visitors and refuses all reports until you create a link.",
+        confirmLabel: "Enable link-only mode",
+        busyLabel: "Enabling…",
+        tone: "destructive",
+        onConfirm: async () => {
+          setActionError(null);
+          await api.setReviewLinksRequired(projectId, true);
+          setState((s) => s && { ...s, required: true });
+          setReload((n) => n + 1);
+        },
+      });
       return;
     }
     setState((s) => s && { ...s, required });
@@ -267,8 +289,12 @@ export function ReviewLinks({
               return (
                 <li key={link.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm text-emphasis">{link.name}</span>
-                    <span className="block truncate text-xs text-muted">{reviewLinkDetail(link)}</span>
+                    <span className="block truncate text-sm text-emphasis" title={link.name}>
+                      {link.name}
+                    </span>
+                    <span className="block truncate text-xs text-muted" title={reviewLinkDetail(link)}>
+                      {reviewLinkDetail(link)}
+                    </span>
                   </span>
                   <Badge variant={BADGE_VARIANTS[status]}>{REVIEW_STATUS_LABELS[status]}</Badge>
                   {admin && status !== "revoked" && (

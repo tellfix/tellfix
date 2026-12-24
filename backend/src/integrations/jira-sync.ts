@@ -2,18 +2,19 @@ import { getJiraIssueState, JiraApiError, parseJiraIssueUrl, transitionJiraIssue
 import type { IssueStatus } from "@tellfix/shared";
 
 import type { Deps } from "../deps.ts";
-import { UnreadableCredentialsError } from "../store/credentials.ts";
 import type { ConnectionRecord } from "../store/types.ts";
 import { closeReasonForResolution, jiraAccess, openJira, type JiraSettings } from "./jira.ts";
 import {
+  handleReadFailure,
   isDone,
+  openSyncCredentials,
   pullStatus,
   type SentItem,
   type StatusSync,
   type SyncTarget,
   type TrackerSide,
 } from "./status-sync.ts";
-import { reportUnreadableToken } from "./tokens.ts";
+import { markConnectionRejected } from "./tokens.ts";
 import type { IssueStatusMove } from "./webhook-events.ts";
 
 // Two-way status sync with Jira, on the rules in status-sync.ts. Jira's
@@ -31,20 +32,6 @@ export function jiraSide(issue: { category: string; resolution?: string }): Trac
   return closeReason ? { done: true, patch: { status: "closed", closeReason } } : { done: true };
 }
 
-/** A refused grant: marks the connection, for the credentials that were
- *  refused only, so a reconnect since isn't undone. */
-async function rejected(
-  deps: Deps,
-  conn: ConnectionRecord,
-  credentials: ConnectionRecord["credentials"],
-): Promise<void> {
-  try {
-    await deps.store.integrations?.setConnectionStatus(conn.id, "needs_reauth", { credentials });
-  } catch (err) {
-    console.error(`[integrations] could not mark connection ${conn.id} as needing a new sign-in:`, err);
-  }
-}
-
 /** How to call Jira about the issue a delivery filed, its token got first,
  *  or null (logged) to leave it alone: no link it can read, a connection
  *  that needs connecting again, a token that won't open or that Atlassian
@@ -57,29 +44,24 @@ async function callFor(deps: Deps, target: SyncTarget, { externalUrl }: SentItem
   if (externalUrl === null) return null;
   const ref = parseJiraIssueUrl(externalUrl);
   if (!ref) return null;
-  try {
-    const access = await jiraAccess(settings, store, connection);
-    return {
-      call: {
-        cloudId: connection.externalId,
-        key: ref.key,
-        token: access.token,
-        ...(settings.apiUrl && { apiUrl: settings.apiUrl }),
-      },
-      credentials: access.credentials,
-      url: externalUrl,
-    };
-  } catch (err) {
-    if (err instanceof UnreadableCredentialsError) {
-      reportUnreadableToken(connection, err);
-      return null;
-    }
-    if (err instanceof JiraApiError && err.status === 401) {
-      await rejected(deps, connection, connection.credentials);
-      return null;
-    }
-    throw err;
-  }
+  return openSyncCredentials(
+    deps,
+    connection,
+    async () => {
+      const access = await jiraAccess(settings, store, connection);
+      return {
+        call: {
+          cloudId: connection.externalId,
+          key: ref.key,
+          token: access.token,
+          ...(settings.apiUrl && { apiUrl: settings.apiUrl }),
+        },
+        credentials: access.credentials,
+        url: externalUrl,
+      };
+    },
+    (err) => err instanceof JiraApiError && err.status === 401,
+  );
 }
 
 export const jiraSync: StatusSync = {
@@ -93,13 +75,13 @@ export const jiraSync: StatusSync = {
       // Already on that side (moved there in Jira, or by an earlier push): no transition.
       const now = await getJiraIssueState(call);
       if (!now.ok) {
-        if (now.status === 401) await rejected(deps, target.connection, credentials);
+        if (now.status === 401) await markConnectionRejected(deps.store.integrations, target.connection, credentials);
         return { ok: false, error: now.error };
       }
       if ((now.issue.category === "done") === isDone(status)) return { ok: true };
       const moved = await transitionJiraIssue({ ...call, to: isDone(status) ? "done" : "open" });
       if (!moved.ok) {
-        if (moved.status === 401) await rejected(deps, target.connection, credentials);
+        if (moved.status === 401) await markConnectionRejected(deps.store.integrations, target.connection, credentials);
         return { ok: false, error: moved.error };
       }
       if (!moved.moved) {
@@ -118,33 +100,31 @@ export const jiraSync: StatusSync = {
     const now = await getJiraIssueState(found.call);
     if (now.ok) return jiraSide(now.issue);
     // Sending the event again won't bring back a grant or a deleted issue.
-    if (now.status === 401) {
-      await rejected(deps, target.connection, found.credentials);
-      return null;
-    }
-    if (now.status === 404 || now.status === 403) return null;
-    throw new JiraApiError(now.status ?? 502, null, `could not read ${found.url}: ${now.error}`);
+    return handleReadFailure(deps, target.connection, now, {
+      credentials: found.credentials,
+      permanent: "403-404",
+      toError: () => new JiraApiError(now.status ?? 502, null, `could not read ${found.url}: ${now.error}`),
+    });
   },
 };
 
 /** What a webhook delivery says about the issue: its key, and where it
  *  came from (`issue.self`). */
-interface JiraIssueEvent {
+export interface JiraIssueEvent {
   key: string;
   /** The issue's REST address: on the site (`https://acme.atlassian.net/rest/...`)
    *  or through the API gateway (`https://api.atlassian.com/ex/jira/<cloudId>/rest/...`). */
   self: string;
 }
 
-/**
- * A Jira issue Tellfix filed changed status: move the report to the side the
- * issue is on now, when its destination still syncs and the event came from
- * the site it was filed on (`pullStatus`). Returns the report's status
- * before and the report after when it moved, for the other trackers and its
- * `issue.status_changed` webhooks; null when nothing changed. Throws when
- * the store or Jira fails, so the route answers 500 and Jira sends it again.
- */
-export async function pullStatusFromJira(deps: Deps, event: JiraIssueEvent): Promise<IssueStatusMove | null> {
+/** Resolves the candidate browse URLs and connection matcher for a Jira webhook issue. */
+export async function jiraEventTarget(
+  deps: Deps,
+  event: JiraIssueEvent,
+): Promise<{
+  externalUrls: string[];
+  from: (conn: ConnectionRecord, destination: { provider: string; config: unknown }) => boolean;
+} | null> {
   const settings = deps.integrations.jira;
   if (!settings) return null;
   let self: URL;
@@ -164,14 +144,32 @@ export async function pullStatusFromJira(deps: Deps, event: JiraIssueEvent): Pro
   // when the event names the site by its cloud id.
   const sites = cloudId ? await sitesOf(deps, settings, cloudId) : [self.origin];
   if (sites.length === 0) return null;
-  return pullStatus(deps, jiraSync, {
+  return {
     externalUrls: sites.map((site) => `${site}/browse/${event.key}`),
     // The event has to come from the site the issue was filed on.
     from: (conn, destination) =>
       cloudId !== undefined
         ? conn.externalId === cloudId
-        : destination.provider === "jira" && destination.config.siteUrl === self.origin,
-  });
+        : destination.provider === "jira" &&
+          typeof destination.config === "object" &&
+          destination.config !== null &&
+          "siteUrl" in destination.config &&
+          destination.config.siteUrl === self.origin,
+  };
+}
+
+/**
+ * A Jira issue Tellfix filed changed status: move the report to the side the
+ * issue is on now, when its destination still syncs and the event came from
+ * the site it was filed on (`pullStatus`). Returns the report's status
+ * before and the report after when it moved, for the other trackers and its
+ * `issue.status_changed` webhooks; null when nothing changed. Throws when
+ * the store or Jira fails, so the route answers 500 and Jira sends it again.
+ */
+export async function pullStatusFromJira(deps: Deps, event: JiraIssueEvent): Promise<IssueStatusMove | null> {
+  const target = await jiraEventTarget(deps, event);
+  if (!target) return null;
+  return pullStatus(deps, jiraSync, target);
 }
 
 /** The addresses of the site with this cloud id, as its connections know it. */

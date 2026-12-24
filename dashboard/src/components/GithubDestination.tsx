@@ -2,20 +2,17 @@ import { useEffect, useState } from "react";
 import type { IntegrationRepo, ProjectDestination } from "@tellfix/shared";
 
 import { api, isAuthRedirect } from "../lib/api";
-import { installResult, parseLabels, stopSendingConfirmationText, syncsStatus } from "../lib/integrations";
-import type { DestinationAction } from "../lib/use-destination-action";
 import {
-  Checkbox,
-  DESTINATION_SELECT_CLASS,
-  InlineConfirm,
-  SendTest,
-  SendToggle,
-  StopSending,
-  TestReportLink,
-} from "./DestinationControls";
+  installResult,
+  parseLabels,
+  stopSendingConfirmationText,
+  syncsComments,
+  syncsStatus,
+} from "../lib/integrations";
+import type { DestinationAction } from "../lib/use-destination-action";
+import { Checkbox, DESTINATION_SELECT_CLASS, DestinationSettingsFooter, SendToggle } from "./DestinationControls";
 import { OAuthDestinationCard } from "./OAuthDestinationCard";
 import { GithubMark } from "./GithubMark";
-import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Select } from "./ui/select";
 import { Loading } from "./ui/loading";
@@ -117,10 +114,11 @@ function RepoSettings({
   const [featureLabels, setFeatureLabels] = useState((destination?.config.featureLabels ?? ["enhancement"]).join(", "));
   const [enabled, setEnabled] = useState(destination?.enabled ?? true);
   const [syncStatus, setSyncStatus] = useState(syncsStatus(destination?.config));
+  const [syncComments, setSyncComments] = useState(syncsComments(destination?.config));
   // The test report, with the form as it stood when sent: once any field is
   // edited or the account is switched, the confirmation link clears.
   const [sent, setSent] = useState<{ externalId: string; url: string; draft: string } | null>(null);
-  const draftKey = JSON.stringify([repo, labels, featureLabels, enabled, syncStatus]);
+  const draftKey = JSON.stringify([repo, labels, featureLabels, enabled, syncStatus, syncComments]);
 
   useEffect(() => {
     let cancelled = false;
@@ -153,6 +151,7 @@ function RepoSettings({
           labels: parseLabels(labels),
           featureLabels: parseLabels(featureLabels),
           syncStatus,
+          syncComments,
         },
         enabled,
       }),
@@ -214,60 +213,49 @@ function RepoSettings({
           />
         </label>
       </div>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="space-y-2">
-          <SendToggle enabled={enabled} onChange={setEnabled} disabled={busy} />
-          <Checkbox checked={syncStatus} onChange={setSyncStatus} disabled={busy}>
-            Close and reopen issues on both sides
-          </Checkbox>
-        </div>
-        <div className="flex items-center gap-2">
-          {destination && (
-            <>
-              <StopSending disabled={busy} onStop={onRequestStop} />
-              <SendTest
-                disabled={busy}
-                pending={pending === "test"}
-                onTest={() =>
-                  void run("test", async () => {
-                    setSent(null);
-                    const issue = await api.testDestination(projectId, "github");
-                    setSent({ ...issue, draft: draftKey });
-                  })
-                }
-              />
-            </>
-          )}
-          <Button type="submit" variant="outline" size="sm" disabled={busy || !picked}>
-            {pending === "save"
-              ? "Saving…"
-              : destination
-                ? "Save"
-                : picked
-                  ? `Send reports to ${picked.name}`
-                  : "Choose a repository"}
-          </Button>
-        </div>
-      </div>
-      {confirmingStop && destination && (
-        <InlineConfirm
-          message={stopSendingConfirmationText({ projectName, teamName, provider: "github" })}
-          confirmLabel="Stop sending"
-          busyLabel="Stopping…"
-          busy={pending === "stop"}
-          onConfirm={() => {
+      <DestinationSettingsFooter
+        flush
+        leading={
+          <div className="space-y-2">
+            <SendToggle enabled={enabled} onChange={setEnabled} disabled={busy} />
+            <Checkbox checked={syncStatus} onChange={setSyncStatus} disabled={busy}>
+              Close and reopen issues on both sides
+            </Checkbox>
+            <div>
+              <Checkbox checked={syncComments} onChange={setSyncComments} disabled={busy}>
+                Sync comments both ways
+              </Checkbox>
+              <p className="mt-0.5 pl-6 text-xs text-muted">
+                Public replies sync to GitHub and GitHub comments appear here; internal comments, edits, and deletions
+                stay on the side where they were made.
+              </p>
+            </div>
+          </div>
+        }
+        saved={Boolean(destination)}
+        ready={Boolean(picked)}
+        busy={busy}
+        pending={pending}
+        createLabel={picked ? `Send reports to ${picked.name}` : "Choose a repository"}
+        onTest={() =>
+          void run("test", async () => {
             setSent(null);
-            void run("stop", () => api.deleteDestination(projectId, "github"));
-          }}
-          onCancel={onCancelStop}
-        />
-      )}
-      <TestReportLink
+            const issue = await api.testDestination(projectId, "github");
+            setSent({ ...issue, draft: draftKey });
+          })
+        }
+        confirmingStop={confirmingStop}
+        stopMessage={stopSendingConfirmationText({ projectName, teamName, provider: "github" })}
+        onRequestStop={onRequestStop}
+        onConfirmStop={() => {
+          setSent(null);
+          void run("stop", () => api.deleteDestination(projectId, "github"));
+        }}
+        onCancelStop={onCancelStop}
+        error={null}
         sent={sent}
         draftKey={draftKey}
-        prefix="Test report created:"
-        linkText={sent?.externalId ? `issue #${sent.externalId}` : "see it on GitHub"}
-        suffix=". It's safe to close."
+        testLinkText={sent?.externalId ? `issue #${sent.externalId}` : "see it on GitHub"}
       />
     </form>
   );

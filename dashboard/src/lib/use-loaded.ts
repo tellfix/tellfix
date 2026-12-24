@@ -1,27 +1,107 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type Dispatch, type SetStateAction } from "react";
 
 import { isAuthRedirect } from "./api";
+import { requestGate } from "./latest";
+
+export interface LoadedResource<T> {
+  data: T | null;
+  loading: boolean;
+  error: string | null;
+  reload: () => void;
+  setData: Dispatch<SetStateAction<T | null>>;
+}
+
+interface LoadedState<T> {
+  load: () => Promise<T>;
+  data: T | null;
+  loading: boolean;
+  error: string | null;
+}
+
+function errorMessage(err: unknown): string {
+  if (err instanceof Error && err.message) return err.message;
+  if (typeof err === "string" && err) return err;
+  return "Request failed";
+}
 
 /**
- * The value `load` resolves to, fetched again whenever `load` changes (so wrap
- * it in useCallback or useMemo); null while loading or when `load` is null.
+ * Loads an async resource whenever `load` changes (wrap `load` in useCallback
+ * or useMemo; pass null to stay idle). Tracks `data`, `loading`, `error`,
+ * `reload`, and local `setData` updates while discarding stale responses with
+ * `requestGate` and ignoring auth redirects.
  */
-export function useLoaded<T>(load: (() => Promise<T>) | null): { data: T | null; error: string | null } {
-  const [result, setResult] = useState<{ load: () => Promise<T>; data: T | null; error: string | null } | null>(null);
+export function useLoaded<T>(load: (() => Promise<T>) | null): LoadedResource<T> {
+  const [gate] = useState(requestGate);
+  const [state, setState] = useState<LoadedState<T> | null>(null);
+
+  const run = useCallback(
+    (fn: () => Promise<T>, ticket: number) => {
+      fn().then(
+        (data) => {
+          if (gate.isCurrent(ticket)) {
+            setState({ load: fn, data, loading: false, error: null });
+          }
+        },
+        (err: unknown) => {
+          if (!gate.isCurrent(ticket) || isAuthRedirect(err)) return;
+          const message = errorMessage(err);
+          setState((prev) => ({
+            load: fn,
+            data: prev && prev.load === fn ? prev.data : null,
+            loading: false,
+            error: message,
+          }));
+        },
+      );
+    },
+    [gate],
+  );
+
   useEffect(() => {
+    if (!load) {
+      gate.invalidate();
+      return;
+    }
+    const ticket = gate.next();
+    run(load, ticket);
+    return () => gate.invalidate();
+  }, [load, gate, run]);
+
+  const reload = useCallback(() => {
     if (!load) return;
-    let cancelled = false;
-    load().then(
-      (data) => {
-        if (!cancelled) setResult({ load, data, error: null });
-      },
-      (e: Error) => {
-        if (!cancelled && !isAuthRedirect(e)) setResult({ load, data: null, error: e.message });
-      },
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, [load]);
-  return result && result.load === load ? result : { data: null, error: null };
+    const ticket = gate.next();
+    setState((prev) => ({
+      load,
+      data: prev && prev.load === load ? prev.data : null,
+      loading: true,
+      error: null,
+    }));
+    run(load, ticket);
+  }, [load, gate, run]);
+
+  const setData = useCallback<Dispatch<SetStateAction<T | null>>>(
+    (next) => {
+      if (!load) return;
+      gate.invalidate();
+      setState((prev) => {
+        const current = prev && prev.load === load ? prev.data : null;
+        const value = typeof next === "function" ? (next as (prev: T | null) => T | null)(current) : next;
+        return {
+          load,
+          data: value,
+          loading: false,
+          error: null,
+        };
+      });
+    },
+    [load, gate],
+  );
+
+  if (!load) {
+    return { data: null, loading: false, error: null, reload, setData };
+  }
+  if (state && state.load === load) {
+    return { data: state.data, loading: state.loading, error: state.error, reload, setData };
+  }
+  return { data: null, loading: true, error: null, reload, setData };
 }

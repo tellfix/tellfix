@@ -1,6 +1,8 @@
 name: Android SDK
 on:
+  # Only with the `ci` label (see ci.yml), so putting it on starts a run.
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
     paths: &paths
       - .github/workflows/android.yml
       - mobile/android/**
@@ -16,8 +18,15 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  # The label is in the group so that a push's run from before it was put on,
+  # which skips everything, can't cancel the run the label started.
+  group: android-${{ github.ref }}-${{ contains(github.event.pull_request.labels.*.name, 'ci') }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   android:
+    if: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci') }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:

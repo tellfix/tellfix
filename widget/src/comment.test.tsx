@@ -5,10 +5,12 @@ import type { Report, Transport } from "@tellfix/core";
 import { TellfixProvider } from "@tellfix/react";
 import { loadStoredDraft, saveStoredDraft } from "./lib/draft-storage.ts";
 import { saveReporterEmail, saveReporterName } from "./lib/email.ts";
+import { BUSY_ATTRIBUTE, TELLFIX_HOST_ID } from "./lib/shadow-host.ts";
 import { TellfixWidget } from "./widget.tsx";
 import { useTellfixWidget } from "./use-tellfix-widget.ts";
 import { CommentPins } from "./components/CommentPins.tsx";
 import type { CommentOverlayProps } from "./components/CommentOverlay.tsx";
+import { popoverFitClass } from "./lib/position.ts";
 
 // Comment mode end to end, through the widget as a host mounts it: pick
 // something on the live page, write about it, send it, find its pin.
@@ -125,7 +127,7 @@ async function commentOnBuy(text: string) {
   act(() => typeInto(inWidget("textarea") as HTMLTextAreaElement, text));
   act(() => findButton("Send comment")?.click());
   await settle();
-  act(() => findButton("Stop commenting")?.click());
+  act(() => findButton("Done commenting")?.click());
 }
 
 /** Scroll, and wait the frame the pins re-render on. */
@@ -219,9 +221,15 @@ describe("comment mode", () => {
     // the visitor isn't asked about agents: that is the site's setting
     expect(inWidget('input[type="checkbox"]')).toBeNull();
     expect(dialog?.textContent).not.toContain("agent");
-    expect(findButton("Send comment")?.disabled).toBe(true);
+    const sendComment = findButton("Send comment")!;
+    expect(sendComment.disabled).toBe(false);
+    act(() => sendComment.click());
+    expect(reports).toHaveLength(0);
+    expect(dialog?.textContent).toContain("Add a comment or record a voice note.");
+    expect(shadow()?.activeElement).toBe(inWidget("textarea"));
 
     act(() => typeInto(inWidget("textarea") as HTMLTextAreaElement, "  Should say Buy now  "));
+    expect(dialog?.textContent).not.toContain("Add a comment or record a voice note.");
     act(() => findButton("Send comment")?.click());
     await settle();
 
@@ -240,17 +248,24 @@ describe("comment mode", () => {
     expect(container.querySelector("output")?.textContent).toBe("open");
 
     // the next one is said, not typed
+    const busy = () => document.getElementById(TELLFIX_HOST_ID)?.hasAttribute(BUSY_ATTRIBUTE);
+    expect(busy()).toBe(false);
     act(() => page.querySelector<HTMLElement>("#total")?.click());
     await settle();
+    expect(busy()).toBe(true);
     expect(inWidget('[role="dialog"]')?.textContent).toContain("On “The total is today”");
     expect((inWidget("textarea") as HTMLTextAreaElement).value).toBe("");
-    expect(findButton("Send comment")?.disabled).toBe(true);
+    expect(findButton("Send comment")?.disabled).toBe(false);
     act(() => findButton("Record a voice note")?.click());
     await settle();
     // held while the user is still speaking
-    expect(findButton("Send comment")?.disabled).toBe(true);
+    expect(findButton("Send comment")?.disabled).toBe(false);
+    act(() => findButton("Send comment")?.click());
+    expect(reports).toHaveLength(1);
+    expect(inWidget('[role="dialog"]')?.textContent).toContain("Stop recording before sending.");
     act(() => findButton("Stop recording")?.click());
     await settle();
+    expect(inWidget('[role="dialog"]')?.textContent).not.toContain("Stop recording before sending.");
     expect(findButton("Send comment")?.disabled).toBe(false);
     act(() => findButton("Send comment")?.click());
     await settle();
@@ -262,7 +277,7 @@ describe("comment mode", () => {
     expect(shadow()?.textContent).toContain("2 comments sent.");
     expect(findButton("Comment 2: Voice note")).toBeDefined();
 
-    act(() => findButton("Stop commenting")?.click());
+    act(() => findButton("Done commenting")?.click());
     expect(container.querySelector("output")?.textContent).toBe("closed");
 
     // the pin stays once the widget is closed, at the element's top-right corner
@@ -492,7 +507,7 @@ describe("comment mode", () => {
     act(() => typeInto(inWidget("textarea") as HTMLTextAreaElement, "Pinned"));
     act(() => findButton("Send comment")?.click());
     await settle();
-    act(() => findButton("Stop commenting")?.click());
+    act(() => findButton("Done commenting")?.click());
     await settle();
     act(() => findButton("Comment 1:")?.click());
     await settle();
@@ -575,7 +590,7 @@ describe("comment mode", () => {
       });
       expect(stop).toHaveBeenCalledTimes(1);
 
-      act(() => findButton("Stop commenting")?.click());
+      act(() => findButton("Done commenting")?.click());
       await settle();
     };
 
@@ -622,7 +637,7 @@ describe("comment mode", () => {
       act(() => findButton("Send comment")?.click());
       await settle();
 
-      act(() => findButton("Stop commenting")?.click());
+      act(() => findButton("Done commenting")?.click());
       await settle();
 
       const pin = findButton("Comment 1:")!;
@@ -665,7 +680,9 @@ describe("comment mode", () => {
     };
 
     await startCommenting();
-    assertFocusRing(findButton("Stop commenting"), "PickBar X");
+    const stopBtn = findButton("Stop commenting");
+    assertFocusRing(stopBtn, "PickBar X");
+    expect(stopBtn?.getAttribute("aria-label")).toBe("Stop commenting");
 
     act(() => page.querySelector<HTMLButtonElement>("#buy")?.click());
     await settle();
@@ -675,9 +692,13 @@ describe("comment mode", () => {
     act(() => typeInto(inWidget("textarea") as HTMLTextAreaElement, "Ring check"));
     act(() => findButton("Send comment")?.click());
     await settle();
-    assertFocusRing(findButton("Stop commenting"), "PickBar Done");
+    const doneBtn = findButton("Done commenting");
+    assertFocusRing(doneBtn, "PickBar Done");
+    expect(doneBtn?.textContent?.trim()).toBe("Done");
+    // The name starts with the visible word, so saying "click Done" finds it.
+    expect(doneBtn?.getAttribute("aria-label")).toBe("Done commenting");
 
-    act(() => findButton("Stop commenting")?.click());
+    act(() => doneBtn?.click());
     await settle();
     const pin = findButton("Comment 1: Ring check");
     assertFocusRing(pin, "Pin button");
@@ -702,6 +723,124 @@ describe("comment mode", () => {
       expect(sessionStorage.getItem("tellfix:draft:default")).toBe(saved);
     } finally {
       sessionStorage.removeItem("tellfix:draft:default");
+    }
+  });
+
+  it("applies viewport fit and internal scroll classes to Popover and PinCard", async () => {
+    const expectedTokens = popoverFitClass().split(" ");
+
+    await startCommenting();
+    act(() => page.querySelector<HTMLButtonElement>("#buy")?.click());
+    await settle();
+
+    const popover = inWidget('[role="dialog"]')!;
+    expect(popover).not.toBeNull();
+    const popoverTokens = popover.className.split(/\s+/);
+    expect(popoverTokens).toContain("flex-col");
+    for (const token of expectedTokens) expect(popoverTokens).toContain(token);
+    const popoverScrollBody = popover.querySelector<HTMLElement>(".overflow-y-auto.overscroll-contain");
+    expect(popoverScrollBody).not.toBeNull();
+
+    act(() => typeInto(inWidget("textarea") as HTMLTextAreaElement, "Check scroll classes"));
+    act(() => findButton("Send comment")?.click());
+    await settle();
+    act(() => findButton("Done commenting")?.click());
+    await settle();
+
+    act(() => findButton("Comment 1: Check scroll classes")?.click());
+    await settle();
+
+    const pinCard = inWidget('[role="dialog"]')!;
+    expect(pinCard).not.toBeNull();
+    const pinCardTokens = pinCard.className.split(/\s+/);
+    for (const token of expectedTokens) expect(pinCardTokens).toContain(token);
+    expect(pinCardTokens).toContain("z-[2147483647]");
+
+    // Over the launcher too, which would cover the card's Remove button.
+    act(() =>
+      root.render(
+        <TellfixProvider transport={transport} loader={{ recorder: offline, rasteriser: offline }}>
+          <HostComment />
+          <TellfixWidget trigger="floating" />
+        </TellfixProvider>,
+      ),
+    );
+    await settle();
+    const launcher = findButton("Send feedback")!;
+    const card = inWidget('[role="dialog"]')!;
+    expect(launcher.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("re-measures Popover height when DiscardStrip toggles and when the viewport resizes", async () => {
+    const origInnerWidth = window.innerWidth;
+    const origInnerHeight = window.innerHeight;
+    Object.defineProperty(window, "innerWidth", { value: 800, configurable: true });
+    Object.defineProperty(window, "innerHeight", { value: 600, configurable: true });
+
+    const origGetRect = HTMLElement.prototype.getBoundingClientRect;
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      if (this.getAttribute("role") === "dialog") {
+        const hasDiscard = this.querySelector('[role="alertdialog"]') !== null;
+        const width = Math.min(320, window.innerWidth - 16);
+        const height = Math.min(hasDiscard ? 300 : 240, window.innerHeight - 16);
+        return {
+          left: 0,
+          top: 0,
+          width,
+          height,
+          right: width,
+          bottom: height,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        } as DOMRect;
+      }
+      return origGetRect.call(this);
+    };
+
+    try {
+      const buy = page.querySelector<HTMLButtonElement>("#buy")!;
+      buy.getBoundingClientRect = () =>
+        ({ left: 100, top: 400, width: 80, height: 30, right: 180, bottom: 430, x: 100, y: 400 }) as DOMRect;
+
+      await startCommenting();
+      act(() => buy.click());
+      await settle();
+
+      const popover = inWidget('[role="dialog"]')!;
+      // Placed above anchor: 400 - 8 - 240 = 152
+      expect(popover.style.top).toBe("152px");
+      expect(popover.style.left).toBe("100px");
+
+      // Record voice note and click Close to show DiscardStrip (height grows to 300)
+      act(() => findButton("Record a voice note")?.click());
+      await settle();
+      act(() => findButton("Pick something else")?.click());
+      await settle();
+      expect(inWidget('[role="alertdialog"]')).not.toBeNull();
+      // Re-measured above anchor: 400 - 8 - 300 = 92
+      expect(popover.style.top).toBe("92px");
+
+      // Dismiss DiscardStrip with Keep (height shrinks back to 240)
+      act(() => findButton("Keep")?.click());
+      await settle();
+      expect(inWidget('[role="alertdialog"]')).toBeNull();
+      expect(popover.style.top).toBe("152px");
+
+      // Resize viewport to 320x256 (400% zoom) and let useViewportTick fire
+      Object.defineProperty(window, "innerWidth", { value: 320, configurable: true });
+      Object.defineProperty(window, "innerHeight", { value: 256, configurable: true });
+      await act(async () => {
+        window.dispatchEvent(new Event("resize"));
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      });
+      // Width caps to 304 and height caps to 240, clamping left and top to 8px
+      expect(popover.style.left).toBe("8px");
+      expect(popover.style.top).toBe("8px");
+    } finally {
+      HTMLElement.prototype.getBoundingClientRect = origGetRect;
+      Object.defineProperty(window, "innerWidth", { value: origInnerWidth, configurable: true });
+      Object.defineProperty(window, "innerHeight", { value: origInnerHeight, configurable: true });
     }
   });
 });

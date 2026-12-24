@@ -1,3 +1,5 @@
+import type { IntegrationProvider } from "./integrations.ts";
+
 /** A normalized, project-scoped tag governed by team admins. */
 export interface ProjectTag {
   id: string;
@@ -24,19 +26,40 @@ export interface CommentUser {
   image?: string;
 }
 
-/** One internal discussion comment on a report. Nesting is limited to one
+/** Whether a comment stays internal to the team or is visible to reporters and guests. */
+export type CommentVisibility = "internal" | "public";
+
+/** GET /api/issues/:id/comments/audience: who a new public comment would reach
+ *  right now, for the composer to say before it is sent. A reply in a guest's
+ *  thread emails nobody, whatever `reporterEmail` says. */
+export interface PublicReplyAudience {
+  /** The reporter's address it is emailed to; null when they left no valid
+   *  email or unsubscribed. */
+  reporterEmail: string | null;
+  /** Whether a working share link shows the report's public comments. */
+  onShareLink: boolean;
+}
+
+/** One discussion comment on a report. Nesting is limited to one
  *  level: replies carry `parentCommentId` pointing to a root comment. */
 export interface IssueComment {
   id: string;
   issueId: string;
   authorId?: string;
   author?: CommentUser;
+  guestName?: string;
+  guestEmail?: string;
   parentCommentId?: string;
+  visibility: CommentVisibility;
   body: string;
   mentionedUserIds: string[];
   resolvedAt?: string;
   resolvedBy?: string;
   resolvedByUser?: CommentUser;
+  externalProvider?: IntegrationProvider;
+  externalDestinationId?: string;
+  externalCommentId?: string;
+  externalAuthorName?: string;
   createdAt: string;
   updatedAt: string;
 }

@@ -1,4 +1,4 @@
-import { integer, pgTable, primaryKey, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
+import { index, integer, pgTable, primaryKey, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
 import type { BillingPeriod, PlanId, SubscriptionStatus } from "@tellfix/shared";
 
 import { users } from "./auth-schema.ts";
@@ -102,8 +102,12 @@ export const usageAlerts = pgTable(
 // so the same event can arrive more than once; the id is the `webhook-id`
 // header. Inserting before processing turns a duplicate into a primary-key
 // conflict we can skip, which is what makes the handler idempotent.
-export const webhookEvents = pgTable("webhook_events", {
-  id: text("id").primaryKey(),
-  type: text("type").notNull(),
-  receivedAt: timestamp("received_at", { mode: "date", withTimezone: true }).notNull().defaultNow(),
-});
+export const webhookEvents = pgTable(
+  "webhook_events",
+  {
+    id: text("id").primaryKey(),
+    type: text("type").notNull(),
+    receivedAt: timestamp("received_at", { mode: "date", withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("webhook_events_received_at_idx").on(t.receivedAt)],
+);

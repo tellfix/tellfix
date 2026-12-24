@@ -2,7 +2,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter, Outlet, Route, Routes, useNavigate } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { CapturedMetadata, Issue, Project } from "@tellfix/shared";
+import type { CapturedMetadata, Issue, IssueComment, Project, TeamMember } from "@tellfix/shared";
 
 import { toast } from "sonner";
 import { api, ApiError } from "../lib/api";
@@ -10,6 +10,8 @@ import { cachedIssue, forgetIssue, prefetchIssue } from "../lib/issue-cache";
 import { pageLabel } from "../lib/issue";
 import { ALL_MODULES, EVERY_MODULE, ModulesContext } from "../lib/modules";
 import type { ProjectOutletContext } from "../lib/useProject";
+import { ConfirmProvider } from "./ConfirmProvider";
+import { LiveAnnouncerProvider } from "./ui/live-announcer";
 import { TooltipProvider } from "./ui/tooltip";
 import { IssueDetailPane } from "./IssueDetailPane";
 
@@ -53,6 +55,8 @@ const linkIds: string[] = [];
 
 beforeEach(() => {
   vi.spyOn(api, "listMergedIssues").mockResolvedValue([]);
+  vi.spyOn(api, "listDestinations").mockResolvedValue([]);
+  vi.spyOn(api, "listMembers").mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -118,6 +122,9 @@ const PROJECT: Project = {
   showFixedNotice: false,
   resolutionMessage: null,
   teamAlertEmails: [],
+  portalEnabled: false,
+  portalSlug: null,
+  portalShowDeclined: false,
   team: { id: "t1", name: "Team", role: "owner" },
   createdAt: "2026-07-01T00:00:00.000Z",
 };
@@ -133,18 +140,20 @@ const OUTLET: ProjectOutletContext = {
 function paneTree(issueId: string) {
   return (
     <ModulesContext value={TEST_MODULES}>
-      <TooltipProvider>
-        <MemoryRouter initialEntries={[`/projects/p1/issues/${issueId}`]}>
-          <Routes>
-            <Route element={<Outlet context={OUTLET} />}>
-              <Route
-                path="/projects/:projectId/issues/:issueId"
-                element={<IssueDetailPane issueId={issueId} projectId="p1" />}
-              />
-            </Route>
-          </Routes>
-        </MemoryRouter>
-      </TooltipProvider>
+      <ConfirmProvider>
+        <TooltipProvider>
+          <MemoryRouter initialEntries={[`/projects/p1/issues/${issueId}`]}>
+            <Routes>
+              <Route element={<Outlet context={OUTLET} />}>
+                <Route
+                  path="/projects/:projectId/issues/:issueId"
+                  element={<IssueDetailPane issueId={issueId} projectId="p1" />}
+                />
+              </Route>
+            </Routes>
+          </MemoryRouter>
+        </TooltipProvider>
+      </ConfirmProvider>
     </ModulesContext>
   );
 }
@@ -344,6 +353,17 @@ describe("IssueDetailPane Notify reporter", () => {
 });
 
 describe("IssueDetailPane replay and trail", () => {
+  it("asks the player for no marker row when nothing failed", async () => {
+    const issue = makeIssue("iss_calm", { session: { key: "s1", url: "/session.json" } });
+    vi.spyOn(api, "getIssueActivity").mockResolvedValue([]);
+    vi.spyOn(api, "getSimilarIssues").mockResolvedValue([]);
+    vi.spyOn(api, "getIssue").mockResolvedValue(issue);
+    renderPane("iss_calm");
+    await flush();
+    expect(replayControl.props?.onMeta).toBeDefined();
+    expect(replayControl.props?.markers).toBeUndefined();
+  });
+
   it("marks failed requests and console errors on the replay, and seeks it from a trail row", async () => {
     const T0 = 1_765_000_000_000;
     const issue = makeIssue("iss_sync", {
@@ -530,7 +550,7 @@ describe("IssueDetailPane permanent delete and triage gating", () => {
 
   function renderWithRole(
     issueId: string,
-    opts: { role?: "owner" | "admin" | "member"; modules?: typeof ALL_TEST_MODULES } = {},
+    opts: { role?: "owner" | "admin" | "member"; modules?: typeof ALL_TEST_MODULES; state?: unknown } = {},
   ) {
     const project: Project = {
       ...PROJECT,
@@ -544,7 +564,9 @@ describe("IssueDetailPane permanent delete and triage gating", () => {
       root.render(
         <ModulesContext value={opts.modules ?? ALL_TEST_MODULES}>
           <TooltipProvider>
-            <MemoryRouter initialEntries={["/previous", `/projects/p1/issues/${issueId}`]}>
+            <MemoryRouter
+              initialEntries={["/previous", { pathname: `/projects/p1/issues/${issueId}`, state: opts.state ?? null }]}
+            >
               <Back />
               <Routes>
                 <Route path="/previous" element={<div>Previous page</div>} />
@@ -610,6 +632,23 @@ describe("IssueDetailPane permanent delete and triage gating", () => {
     expect(host.querySelector('[data-testid="project-inbox"]')).not.toBeNull();
   });
 
+  it("goes back to the filtered Features board a request was opened from", async () => {
+    vi.spyOn(api, "getIssue").mockImplementation(async (id) => ({ ...makeIssue(id), kind: "feature" }));
+    vi.spyOn(api, "getIssueActivity").mockResolvedValue([]);
+    vi.spyOn(api, "getSimilarIssues").mockResolvedValue([]);
+    vi.spyOn(api, "listIssueComments").mockResolvedValue([]);
+    for (const [id, back, href] of [
+      ["iss_req_a", "/projects/p1/features?status=shipped", "/projects/p1/features?status=shipped"],
+      ["iss_req_b", "https://elsewhere.test/", "/projects/p1/features"],
+    ] as const) {
+      linkIds.push(id);
+      const host = renderWithRole(id, { state: { back } });
+      await flush();
+      const link = [...host.querySelectorAll("a")].find((a) => a.textContent?.trim() === "Features");
+      expect(link?.getAttribute("href")).toBe(href);
+    }
+  });
+
   it("invalidates the deleted report without navigating away after Back", async () => {
     const id = "iss_del_after_back";
     linkIds.push(id);
@@ -646,6 +685,84 @@ describe("IssueDetailPane permanent delete and triage gating", () => {
     expect(host.textContent).toContain("Previous page");
   });
 
+  it("loads the discussion again when a comment is posted before it has loaded", async () => {
+    const id = "iss_early_note";
+    linkIds.push(id);
+    vi.spyOn(api, "getIssue").mockResolvedValue(makeIssue(id));
+    vi.spyOn(api, "getSimilarIssues").mockResolvedValue([]);
+    vi.spyOn(api, "listMergedIssues").mockResolvedValue([]);
+    vi.spyOn(api, "listProjectTags").mockResolvedValue([]);
+    vi.spyOn(api, "listMembers").mockResolvedValue([]);
+    vi.spyOn(api, "getIssueActivity").mockResolvedValue([]);
+    const comment = (commentId: string, body: string): IssueComment => ({
+      id: commentId,
+      issueId: id,
+      author: { id: "u1", name: "Alex Rivera" },
+      visibility: "internal",
+      body,
+      mentionedUserIds: [],
+      createdAt: "2026-07-01T02:00:00.000Z",
+      updatedAt: "2026-07-01T02:00:00.000Z",
+    });
+    const older = comment("c1", "Seen on staging");
+    const mine = comment("c2", "Fixing it now");
+    const list = vi
+      .spyOn(api, "listIssueComments")
+      .mockReturnValueOnce(new Promise(() => {}))
+      .mockResolvedValueOnce([older, mine]);
+    vi.spyOn(api, "createIssueComment").mockResolvedValue(mine);
+    const host = renderWithRole(id, { role: "member" });
+    await flush();
+    const panel = host.querySelector('section[aria-label="Discussion and activity"]')!;
+    const note = panel.querySelector<HTMLTextAreaElement>('textarea[aria-label="New comment"]')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(note, mine.body);
+      note.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => note.form?.querySelector<HTMLButtonElement>('button[type="submit"]')?.click());
+    await flush();
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(panel.textContent).toContain(older.body);
+    expect(panel.textContent).toContain(mine.body);
+  });
+
+  it("loads the project's tags again when one is created before they have loaded", async () => {
+    const id = "iss_early_tag";
+    linkIds.push(id);
+    vi.spyOn(api, "getIssue").mockResolvedValue(makeIssue(id));
+    vi.spyOn(api, "getSimilarIssues").mockResolvedValue([]);
+    vi.spyOn(api, "listMergedIssues").mockResolvedValue([]);
+    vi.spyOn(api, "listIssueComments").mockResolvedValue([]);
+    vi.spyOn(api, "listMembers").mockResolvedValue([]);
+    vi.spyOn(api, "getIssueActivity").mockResolvedValue([]);
+    const tag = (tagId: string, name: string) => ({
+      id: tagId,
+      projectId: "p1",
+      name,
+      slug: name.toLowerCase(),
+      createdAt: "2026-07-01T00:00:00.000Z",
+    });
+    const list = vi
+      .spyOn(api, "listProjectTags")
+      .mockReturnValueOnce(new Promise(() => {}))
+      .mockResolvedValueOnce([tag("t1", "Billing"), tag("t2", "Mobile")]);
+    vi.spyOn(api, "createProjectTag").mockResolvedValue(tag("t2", "Mobile"));
+    vi.spyOn(api, "triageIssue").mockResolvedValue(makeIssue(id, { tags: [tag("t2", "Mobile")] }));
+    const host = renderWithRole(id, { role: "owner" });
+    await flush();
+    const button = (text: string) => [...host.querySelectorAll("button")].find((b) => b.textContent?.includes(text));
+    act(() => button("Add tags")?.click());
+    const search = host.querySelector<HTMLInputElement>('input[aria-label="Search or create project tag"]')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(search, "Mobile");
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => button('Create "Mobile"')?.click());
+    await flush();
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('[aria-label="Manage issue tags"]')?.textContent).toContain("Billing");
+  });
+
   it("posts the first internal comment inline and keeps Activity in chronological order", async () => {
     const id = "iss_internal_note";
     linkIds.push(id);
@@ -664,6 +781,7 @@ describe("IssueDetailPane permanent delete and triage gating", () => {
       id: "c1",
       issueId: id,
       author: { id: "u1", name: "Alex Rivera" },
+      visibility: "internal",
       body,
       mentionedUserIds: [],
       createdAt: "2026-07-01T02:00:00.000Z",
@@ -682,7 +800,7 @@ describe("IssueDetailPane permanent delete and triage gating", () => {
     });
     await act(async () => note.form?.querySelector<HTMLButtonElement>('button[type="submit"]')?.click());
     await flush();
-    expect(post).toHaveBeenCalledWith(id, { body, mentionedUserIds: undefined });
+    expect(post).toHaveBeenCalledWith(id, { body, visibility: "internal", mentionedUserIds: undefined });
     expect(selected()).toBe("Activity 4");
     expect(note.value).toBe("");
     const items = [...panel.querySelectorAll('ol[aria-label="Report activity"] > li')].map((item) => item.textContent);
@@ -734,6 +852,124 @@ describe("IssueDetailPane permanent delete and triage gating", () => {
     expect(host.textContent).not.toContain("Internal only");
     expect(host.querySelector('[aria-keyshortcuts="U"]')).toBeNull();
   });
+
+  it("supports switching to Public reply and labels public and guest comments in Discussion and Activity", async () => {
+    const id = "iss_public_reply";
+    linkIds.push(id);
+    const issue = makeIssue(id);
+    issue.metadata.identity = { email: "reporter@acme.test", name: "Pat" };
+    vi.spyOn(api, "getIssue").mockResolvedValue(issue);
+    vi.spyOn(api, "getSimilarIssues").mockResolvedValue([]);
+    vi.spyOn(api, "listMergedIssues").mockResolvedValue([]);
+    vi.spyOn(api, "listProjectTags").mockResolvedValue([]);
+    vi.spyOn(api, "listMembers").mockResolvedValue([
+      { userId: "u1", email: "alex.rivera@acme.test", name: "Alex Rivera", role: "member" } as TeamMember,
+    ]);
+    vi.spyOn(api, "getIssueActivity").mockResolvedValue([]);
+    vi.spyOn(api, "listIssueComments").mockResolvedValue([
+      {
+        id: "c_guest",
+        issueId: id,
+        visibility: "public",
+        guestName: "Pat Reporter",
+        guestEmail: "reporter@acme.test",
+        body: "Still broken after clearing cache",
+        mentionedUserIds: [],
+        createdAt: "2026-07-01T01:00:00.000Z",
+        updatedAt: "2026-07-01T01:00:00.000Z",
+      },
+    ]);
+    const audience = vi
+      .spyOn(api, "getPublicReplyAudience")
+      .mockResolvedValue({ reporterEmail: "reporter@acme.test", onShareLink: true });
+    const post = vi.spyOn(api, "createIssueComment").mockResolvedValue({
+      id: "c_pub",
+      issueId: id,
+      author: { id: "u1", name: "Alex Rivera" },
+      visibility: "public",
+      body: "We deployed a fix — can you try again?",
+      mentionedUserIds: [],
+      createdAt: "2026-07-01T02:00:00.000Z",
+      updatedAt: "2026-07-01T02:00:00.000Z",
+    });
+
+    const host = renderWithRole(id, { role: "member" });
+    await flush();
+    const panel = host.querySelector('section[aria-label="Discussion and activity"]')!;
+
+    // Existing guest comment is labeled Guest in Discussion tab.
+    expect(panel.textContent).toContain("Pat Reporter");
+    expect(panel.textContent).toContain("Guest");
+
+    // Default visibility is Internal; switch to Public reply.
+    const internalRadio = [...panel.querySelectorAll<HTMLButtonElement>('button[role="radio"]')].find(
+      (b) => b.textContent?.trim() === "Internal",
+    )!;
+    const publicRadio = [...panel.querySelectorAll<HTMLButtonElement>('button[role="radio"]')].find(
+      (b) => b.textContent?.trim() === "Public reply",
+    )!;
+    expect(internalRadio.getAttribute("aria-checked")).toBe("true");
+    expect(publicRadio.getAttribute("aria-checked")).toBe("false");
+
+    await act(async () => publicRadio.click());
+    expect(publicRadio.getAttribute("aria-checked")).toBe("true");
+    await flush();
+    const textarea = panel.querySelector<HTMLTextAreaElement>('textarea[aria-label="Public reply"]')!;
+    const hintOf = (field: Element) => document.getElementById(field.getAttribute("aria-describedby")!)?.textContent;
+    const typeIn = (field: HTMLTextAreaElement | HTMLInputElement, text: string) =>
+      act(() => {
+        const proto = field instanceof HTMLTextAreaElement ? HTMLTextAreaElement : HTMLInputElement;
+        Object.getOwnPropertyDescriptor(proto.prototype, "value")?.set?.call(field, text);
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    expect(hintOf(textarea)).toBe("Public. Emails reporter@acme.test. Shown on the share link.");
+
+    // The guest's thread is not the reporter's: it emails nobody, and still says so once text is typed.
+    const threadReply = panel.querySelector<HTMLInputElement>('input[aria-label="Reply publicly to thread"]')!;
+    typeIn(threadReply, "Thanks Pat");
+    expect(hintOf(threadReply)).toBe("Public. Emails neither the guest nor the reporter. Shown on the share link.");
+    expect(threadReply.form?.querySelector('button[type="submit"]')?.textContent).toBe("Send reply");
+
+    // Asked again on focus: the link may have been turned off, the reporter unsubscribed.
+    audience.mockResolvedValue({ reporterEmail: null, onShareLink: false });
+    await act(async () => textarea.focus());
+    await flush();
+    expect(hintOf(textarea)).toBe("Public. Does not email the reporter. Not shown on a share link yet.");
+    audience.mockRejectedValue(new Error("offline"));
+    await act(async () => threadReply.focus());
+    await flush();
+    expect(hintOf(textarea)).toBe("Public. Could not check who it reaches.");
+
+    // No @ list here: what it inserts is part of a teammate's email.
+    typeIn(textarea, "cc @al");
+    expect(panel.querySelector('ul[aria-label="Mention teammate"]')).toBeNull();
+    const internal = [...panel.querySelectorAll<HTMLButtonElement>('button[role="radio"]')][0]!;
+    await act(async () => internal.click());
+    expect(panel.querySelector('ul[aria-label="Mention teammate"]')).not.toBeNull();
+    await act(async () => publicRadio.click());
+
+    typeIn(textarea, "We deployed a fix — can you try again?");
+    await act(async () => textarea.form?.querySelector<HTMLButtonElement>('button[type="submit"]')?.click());
+    await flush();
+
+    expect(post).toHaveBeenCalledWith(id, {
+      body: "We deployed a fix — can you try again?",
+      visibility: "public",
+      mentionedUserIds: undefined,
+    });
+    // Visibility resets back to Internal after posting.
+    expect(internalRadio.getAttribute("aria-checked")).toBe("true");
+    expect(panel.textContent).toContain("Public reply");
+
+    // Switch to Activity tab and confirm labels for both Guest and Public reply.
+    const activityTab = [...panel.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((b) =>
+      b.textContent?.includes("Activity"),
+    )!;
+    await act(async () => activityTab.click());
+    const items = [...panel.querySelectorAll('ol[aria-label="Report activity"] > li')].map((li) => li.textContent);
+    expect(items.some((t) => t?.includes("Guest · Pat Reporter"))).toBe(true);
+    expect(items.some((t) => t?.includes("Public reply · Alex Rivera"))).toBe(true);
+  });
 });
 
 describe("IssueDetailPane Copy for AI", () => {
@@ -755,6 +991,7 @@ describe("IssueDetailPane Copy for AI", () => {
         id: "sh_ai",
         issueId: issue.id,
         includeReporter: false,
+        allowGuestComments: false,
         createdAt: "2026-12-18T10:00:00Z",
         token: "tfs_ai_token",
         url: "https://app.tellfix.dev/share/tfs_ai_token",
@@ -768,18 +1005,22 @@ describe("IssueDetailPane Copy for AI", () => {
     act(() => {
       root.render(
         <ModulesContext value={ALL_TEST_MODULES}>
-          <TooltipProvider>
-            <MemoryRouter initialEntries={[`/projects/p1/issues/${issue.id}`]}>
-              <Routes>
-                <Route element={<Outlet context={OUTLET} />}>
-                  <Route
-                    path="/projects/:projectId/issues/:issueId"
-                    element={<IssueDetailPane issueId={issue.id} projectId="p1" />}
-                  />
-                </Route>
-              </Routes>
-            </MemoryRouter>
-          </TooltipProvider>
+          <ConfirmProvider>
+            <LiveAnnouncerProvider>
+              <TooltipProvider>
+                <MemoryRouter initialEntries={[`/projects/p1/issues/${issue.id}`]}>
+                  <Routes>
+                    <Route element={<Outlet context={OUTLET} />}>
+                      <Route
+                        path="/projects/:projectId/issues/:issueId"
+                        element={<IssueDetailPane issueId={issue.id} projectId="p1" />}
+                      />
+                    </Route>
+                  </Routes>
+                </MemoryRouter>
+              </TooltipProvider>
+            </LiveAnnouncerProvider>
+          </ConfirmProvider>
         </ModulesContext>,
       );
     });
@@ -795,24 +1036,38 @@ describe("IssueDetailPane Copy for AI", () => {
     expect(copyAiBtn()).toBeDefined();
 
     // Before sharing: copies prompt with issue ID and get_issue, no share link.
+    const aiBtn = copyAiBtn();
     await act(async () => {
-      copyAiBtn().click();
+      aiBtn.focus();
+      aiBtn.click();
     });
     expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining("iss_ai_handoff"));
     expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining("get_issue"));
     expect(writeText).toHaveBeenLastCalledWith(expect.not.stringContaining("Share link:"));
+    expect(host.querySelector('[data-live-announcer="polite"]')?.textContent?.trim()).toBe(
+      "Copied for AI to clipboard",
+    );
+    expect(document.activeElement).toBe(aiBtn);
 
     // Enable share link through the Share popover.
     const shareBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Share")!;
     await act(async () => {
       shareBtn.click();
     });
-    const createBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.includes("Create link"))!;
+    const createBtn = Array.from(document.body.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Create link"),
+    )!;
     await act(async () => {
       createBtn.click();
     });
 
-    const liveShare = { id: "sh_ai", issueId: issue.id, includeReporter: false, createdAt: "2026-12-18T10:00:00Z" };
+    const liveShare = {
+      id: "sh_ai",
+      issueId: issue.id,
+      includeReporter: false,
+      allowGuestComments: false,
+      createdAt: "2026-12-18T10:00:00Z",
+    };
     getShare.mockResolvedValue({ share: liveShare });
     // While share link is active: Copy for AI includes it.
     await act(async () => {
@@ -834,9 +1089,19 @@ describe("IssueDetailPane Copy for AI", () => {
     expect(writeText).toHaveBeenLastCalledWith(expect.not.stringContaining("tfs_ai_token"));
 
     // After revoking: Copy for AI omits the revoked share link.
-    const revokeBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.includes("Revoke link"))!;
-    await act(async () => {
+    const revokeBtn = Array.from(document.body.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Revoke link"),
+    )!;
+    act(() => {
       revokeBtn.click();
+    });
+    const confirmRevokeBtn = Array.from(
+      host.querySelectorAll<HTMLButtonElement>('[role="dialog"][aria-modal="true"] button'),
+    ).find((b) => b.textContent === "Revoke link")!;
+    await act(async () => {
+      confirmRevokeBtn.click();
+      await Promise.resolve();
+      await Promise.resolve();
     });
     await act(async () => {
       Array.from(host.querySelectorAll("button"))
@@ -844,5 +1109,235 @@ describe("IssueDetailPane Copy for AI", () => {
         .click();
     });
     expect(writeText).toHaveBeenLastCalledWith(expect.not.stringContaining("tfs_ai_token"));
+  });
+});
+
+describe("IssueDetailPane secondary resource recovery and stale response protection", () => {
+  it("retries a failed secondary fetch without re-running unrelated secondary fetches", async () => {
+    const issue = makeIssue("iss_sec");
+    vi.spyOn(api, "getIssue").mockResolvedValue(issue);
+    vi.spyOn(api, "getSimilarIssues").mockResolvedValue([]);
+    const getActivity = vi
+      .spyOn(api, "getIssueActivity")
+      .mockRejectedValueOnce(new Error("Activity backend down"))
+      .mockResolvedValueOnce([
+        {
+          id: "ev_1",
+          issueId: "iss_sec",
+          kind: "status",
+          from: "new",
+          to: "open",
+          actor: { id: "u1", name: "Alex Rivera" },
+          createdAt: "2026-07-01T00:05:00.000Z",
+        },
+      ]);
+    const listComments = vi.spyOn(api, "listIssueComments").mockResolvedValue([]);
+    const listTags = vi.spyOn(api, "listProjectTags").mockResolvedValue([]);
+    const listMembers = vi.spyOn(api, "listMembers").mockResolvedValue([]);
+
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    act(() => {
+      root.render(
+        <ModulesContext value={ALL_TEST_MODULES}>
+          <TooltipProvider>
+            <MemoryRouter initialEntries={["/projects/p1/issues/iss_sec"]}>
+              <Routes>
+                <Route element={<Outlet context={OUTLET} />}>
+                  <Route
+                    path="/projects/:projectId/issues/:issueId"
+                    element={<IssueDetailPane issueId="iss_sec" projectId="p1" />}
+                  />
+                </Route>
+              </Routes>
+            </MemoryRouter>
+          </TooltipProvider>
+        </ModulesContext>,
+      );
+    });
+    await flush();
+
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Activity backend down");
+    const retry = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Retry");
+    expect(retry).toBeDefined();
+
+    await act(async () => {
+      retry?.click();
+    });
+    await flush();
+
+    expect(getActivity).toHaveBeenCalledTimes(2);
+    expect(listComments).toHaveBeenCalledTimes(1);
+    expect(listTags).toHaveBeenCalledTimes(1);
+    expect(listMembers).toHaveBeenCalledTimes(1);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.textContent).toContain("Alex Rivera");
+  });
+
+  it("discards stale comments from an earlier report when navigating rapidly between reports", async () => {
+    const issueA = makeIssue("iss_a", { text: "Report A" });
+    const issueB = makeIssue("iss_b", { text: "Report B" });
+    let resolveCommentsA!: (list: Awaited<ReturnType<typeof api.listIssueComments>>) => void;
+    const commentsAPromise = new Promise<Awaited<ReturnType<typeof api.listIssueComments>>>((res) => {
+      resolveCommentsA = res;
+    });
+
+    vi.spyOn(api, "getIssue").mockImplementation(async (id) => (id === "iss_a" ? issueA : issueB));
+    vi.spyOn(api, "getSimilarIssues").mockResolvedValue([]);
+    vi.spyOn(api, "getIssueActivity").mockResolvedValue([]);
+    vi.spyOn(api, "listProjectTags").mockResolvedValue([]);
+    vi.spyOn(api, "listIssueComments").mockImplementation((id) =>
+      id === "iss_a"
+        ? commentsAPromise
+        : Promise.resolve([
+            {
+              id: "c_b",
+              issueId: "iss_b",
+              authorId: "u1",
+              body: "Comment belonging to Report B",
+              visibility: "internal",
+              mentionedUserIds: [],
+              createdAt: "2026-07-01T01:00:00.000Z",
+              updatedAt: "2026-07-01T01:00:00.000Z",
+              author: { id: "u1", name: "Alex Rivera", email: "alex@acme.io" },
+            },
+          ]),
+    );
+
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    const renderFor = (id: string) => {
+      act(() => {
+        root.render(
+          <ModulesContext value={ALL_TEST_MODULES}>
+            <TooltipProvider>
+              <MemoryRouter initialEntries={[`/projects/p1/issues/${id}`]}>
+                <Routes>
+                  <Route element={<Outlet context={OUTLET} />}>
+                    <Route
+                      path="/projects/:projectId/issues/:issueId"
+                      element={<IssueDetailPane issueId={id} projectId="p1" />}
+                    />
+                  </Route>
+                </Routes>
+              </MemoryRouter>
+            </TooltipProvider>
+          </ModulesContext>,
+        );
+      });
+    };
+
+    renderFor("iss_a");
+    await flush();
+    expect(host.textContent).toContain("Report A");
+
+    // Rapidly navigate to Report B while Report A's comments are still in flight.
+    renderFor("iss_b");
+    await flush();
+    expect(host.textContent).toContain("Report B");
+    expect(host.textContent).toContain("Comment belonging to Report B");
+
+    // Late resolution of Report A's comments must not overwrite Report B.
+    await act(async () => {
+      resolveCommentsA([
+        {
+          id: "c_a",
+          issueId: "iss_a",
+          authorId: "u1",
+          body: "Stale comment from Report A",
+          visibility: "internal",
+          mentionedUserIds: [],
+          createdAt: "2026-07-01T01:00:00.000Z",
+          updatedAt: "2026-07-01T01:00:00.000Z",
+          author: { id: "u1", name: "Alex Rivera", email: "alex@acme.io" },
+        },
+      ]);
+    });
+    await flush();
+
+    expect(host.textContent).toContain("Comment belonging to Report B");
+    expect(host.textContent).not.toContain("Stale comment from Report A");
+  });
+});
+
+describe("IssueDetailPane screenshot sizing", () => {
+  it("holds the place of crop and full screenshots", async () => {
+    const id = "iss_shot_sized";
+    linkIds.push(id);
+    const issue = makeIssue(id, {
+      crop: { key: "crop", url: "https://cdn.example.com/crop.png" },
+      region: { x: 40, y: 80, width: 320, height: 180 },
+      screenshot: { key: "screenshot", url: "https://cdn.example.com/full.png" },
+    });
+    vi.spyOn(api, "getIssue").mockResolvedValue(issue);
+
+    const host = renderPane(id);
+    await flush();
+
+    const cropBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Enlarge highlighted region"]');
+    const cropImg = cropBtn?.querySelector<HTMLImageElement>("img");
+    expect(cropBtn?.classList.contains("bg-elevated")).toBe(true);
+    expect(cropImg?.getAttribute("width")).toBe("320");
+    expect(cropImg?.getAttribute("height")).toBe("180");
+
+    const fullBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Enlarge full screenshot"]');
+    const fullImg = fullBtn?.querySelector<HTMLImageElement>("img");
+    expect(fullBtn?.classList.contains("bg-elevated")).toBe(true);
+    expect(fullImg?.getAttribute("width")).toBe("1280");
+    expect(fullImg?.getAttribute("height")).toBe("720");
+  });
+
+  it("sizes a close-up as it is cut from the window, and lets go of a picture that fails", async () => {
+    const id = "iss_shot_tall";
+    linkIds.push(id);
+    vi.spyOn(api, "getIssue").mockResolvedValue(
+      makeIssue(id, {
+        crop: { key: "crop", url: "https://cdn.example.com/crop.png" },
+        // taller than the 1280x720 window, and starting above it
+        region: { x: 100, y: -1900, width: 1240, height: 3000 },
+      }),
+    );
+    const host = renderPane(id);
+    await flush();
+    const img = host.querySelector<HTMLImageElement>('button[aria-label="Enlarge highlighted region"] img')!;
+    expect([img.getAttribute("width"), img.getAttribute("height")]).toEqual(["1180", "720"]);
+    // the picture's own shape counts once it loads: nothing may pin the box
+    expect(img.className).toContain("h-auto");
+    expect(img.closest("button")?.getAttribute("style")).toBeNull();
+
+    act(() => {
+      img.dispatchEvent(new Event("error"));
+    });
+    expect(img.hasAttribute("width")).toBe(false);
+    expect(img.hasAttribute("height")).toBe(false);
+  });
+
+  it("holds no place when region is missing or viewport is zero", async () => {
+    const id = "iss_shot_unsized";
+    linkIds.push(id);
+    const base = makeIssue(id);
+    const issue = makeIssue(id, {
+      crop: { key: "crop", url: "https://cdn.example.com/crop.png" },
+      screenshot: { key: "screenshot", url: "https://cdn.example.com/full.png" },
+      metadata: { ...base.metadata, viewport: { width: 0, height: 0 } },
+    });
+    vi.spyOn(api, "getIssue").mockResolvedValue(issue);
+
+    const host = renderPane(id);
+    await flush();
+
+    const cropBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Enlarge highlighted region"]');
+    const cropImg = cropBtn?.querySelector<HTMLImageElement>("img");
+    expect(cropBtn?.classList.contains("bg-elevated")).toBe(true);
+    expect(cropImg?.getAttribute("width")).toBeNull();
+    expect(cropImg?.getAttribute("height")).toBeNull();
+
+    const fullBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Enlarge full screenshot"]');
+    const fullImg = fullBtn?.querySelector<HTMLImageElement>("img");
+    expect(fullBtn?.classList.contains("bg-elevated")).toBe(true);
+    expect(fullImg?.getAttribute("width")).toBeNull();
+    expect(fullImg?.getAttribute("height")).toBeNull();
   });
 });

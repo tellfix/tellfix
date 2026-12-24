@@ -456,7 +456,12 @@ describe("saving a Trello destination", () => {
     fakeTrello({ rejectAll: true });
     const { me, project, headers } = await setup();
     const conn = await makeTrelloConnection(me.id);
-    expect((await put(headers, project.id, conn.id, input)).status).toBe(409);
+    const res = await put(headers, project.id, conn.id, input);
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({
+      error: "Trello rejected the connection. Connect Trello again.",
+      code: "needs_reauth",
+    });
     expect((await getStore().integrations.getConnection(conn.id))?.status).toBe("needs_reauth");
   });
 });

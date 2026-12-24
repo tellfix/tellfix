@@ -1,6 +1,10 @@
 import {
+  BUSY_ATTRIBUTE,
   dataUrlToBlob,
   EXTENSION_GLOBAL,
+  OPEN_ATTRIBUTE,
+  TELLFIX_EXTENSION_HOST_ID,
+  TELLFIX_HOST_ID,
   type ExtensionOpenConfig,
   type StartMode,
 } from "@tellfix/widget/extension-bridge";
@@ -39,6 +43,7 @@ interface Saved {
 interface Session {
   login?: PendingLogin;
   loginError?: string;
+  projectsError?: string;
   /** By tab id (as a string): the project the tab's reports go to, and the
    *  key the widget there was opened with. */
   opened?: Record<string, OpenedTab>;
@@ -82,7 +87,17 @@ export const CAPTURES_PER_MINUTE = 10;
 /** Maximum tiles grouped under one full-page capture rate-limit event. */
 export const MAX_FULL_PAGE_TILES = 12;
 
+export const BUSY_MESSAGE = "A report is already in progress on this page. Finish or discard it first.";
+
 export const SIGNED_OUT_MESSAGE = "You're signed out of Tellfix. Click the Tellfix button to sign in again.";
+
+/** Tellfix refused the token, and this browser was signed out for it. */
+class SignedOutError extends Error {
+  constructor(cause: unknown) {
+    super(SIGNED_OUT_MESSAGE, { cause });
+    this.name = "SignedOutError";
+  }
+}
 
 export function createBackground({
   ext,
@@ -106,7 +121,8 @@ export function createBackground({
       "autoCaptureOrigins",
       "dashboard",
     ])) as Saved;
-  const current = async (): Promise<Session> => (await session.get(["login", "loginError", "opened"])) as Session;
+  const current = async (): Promise<Session> =>
+    (await session.get(["login", "loginError", "projectsError", "opened"])) as Session;
 
   /** The login this background is polling for, so a second wait for the
    *  same one (a resume racing a sign-in) doesn't start. */
@@ -121,7 +137,7 @@ export function createBackground({
     if ((await current()).login?.deviceCode === login.deviceCode) await session.remove(["login"]);
   }
 
-  const messageOf = (err: unknown, fallback: string) => (err instanceof Error ? err.message : fallback);
+  const messageOf = (err: unknown, fallback: string) => (err instanceof Error && err.message ? err.message : fallback);
 
   /** The badge on the toolbar button, for one tab. */
   const badge = (tabId: number, text: string) => ext.action.setBadgeText({ tabId, text }).catch(() => undefined);
@@ -229,7 +245,7 @@ export function createBackground({
       .then(stopAutoCapture)
       .catch(() => undefined);
     await local.remove(["token", "account", "projects", "destinations", "autoCaptureOrigins"]);
-    await session.remove(["opened"]);
+    await session.remove(["opened", "projectsError"]);
   }
 
   /** The signed-in token, or an error that says to sign in. */
@@ -239,35 +255,69 @@ export function createBackground({
     return t;
   }
 
-  /** Calls the API with the token, signing out here when Tellfix says the
-   *  token is no good (revoked in the dashboard, or unused for 90 days). */
-  async function withToken<T>(call: (t: string) => Promise<T>): Promise<T> {
+  /** Whether `t` is still the token signed in with. A request can outlive its
+   *  session: what it answers must not land in the next one. */
+  const isCurrent = async (t: string) => (await saved()).token === t;
+
+  /** Calls the API with `t`, signing out here when Tellfix says the token is
+   *  no good (revoked in the dashboard, or unused for 90 days). */
+  async function callWith<T>(t: string, call: (t: string) => Promise<T>): Promise<T> {
     try {
-      return await call(await token());
+      return await call(t);
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) {
+      if (err instanceof ApiError && err.status === 401 && (await isCurrent(t))) {
         await signOutLocally();
-        throw new Error(SIGNED_OUT_MESSAGE, { cause: err });
+        throw new SignedOutError(err);
       }
       throw err;
     }
   }
 
   async function refreshProjects(): Promise<ProjectSummary[]> {
-    const projects = await withToken((t) => api.projects(t));
-    await local.set({ projects });
-    await session.remove(["loginError"]);
-    return projects;
+    const t = await token();
+    try {
+      const projects = await callWith(t, (used) => api.projects(used));
+      if (await isCurrent(t)) {
+        await local.set({ projects });
+        await session.remove(["projectsError", "loginError"]);
+      }
+      return projects;
+    } catch (err) {
+      const { token: still, projects } = await saved();
+      if (still === t && projects === undefined) {
+        // Only what went wrong last is worth saying.
+        await session.remove(["loginError"]);
+        await session.set({ projectsError: messageOf(err, "Couldn't load your Tellfix projects. Try again.") });
+      }
+      throw err;
+    }
   }
 
-  /** Who the token belongs to, and their projects. A failure keeps the
-   *  token (signed in) and says what went wrong; the next popup tries again. */
-  async function loadAccount(): Promise<void> {
+  /** Loads what a signed-in popup needs and doesn't have: who the token
+   *  belongs to, then their projects. A failure keeps the token (signed in)
+   *  and says what went wrong; the next popup tries again. */
+  async function loadMissing(): Promise<void> {
+    const { token: t, account, projects } = await saved();
+    if (!t) return;
     try {
-      await local.set({ account: await withToken((t) => api.account(t)) });
+      if (!account) {
+        const loaded = await callWith(t, (used) => api.account(used));
+        if (!(await isCurrent(t))) return;
+        await local.set({ account: loaded });
+        await session.remove(["loginError"]);
+      }
+    } catch (err) {
+      await session.remove(["projectsError"]);
+      if (err instanceof SignedOutError || (await isCurrent(t)))
+        await session.set({ loginError: messageOf(err, "Couldn't load your Tellfix projects. Try again.") });
+      return;
+    }
+    if (projects !== undefined) return;
+    try {
       await refreshProjects();
     } catch (err) {
-      await session.set({ loginError: messageOf(err, "Couldn't load your Tellfix projects. Try again.") });
+      // Any other failure is in projectsError.
+      if (err instanceof SignedOutError) await session.set({ loginError: err.message });
     }
   }
 
@@ -282,7 +332,10 @@ export function createBackground({
         stillWanted: async () => (await current()).login?.deviceCode === login.deviceCode,
         // Written on every poll: an extension API call keeps Chrome's
         // service worker from being stopped while it waits.
-        onPolled: (next) => session.set({ login: next }),
+        onPolled: async (next) => {
+          // Cancelled during the poll: writing it would bring the sign-in back.
+          if ((await current()).login?.deviceCode === login.deviceCode) await session.set({ login: next });
+        },
       });
       if (outcome.kind === "cancelled") return;
       await forget(login);
@@ -290,7 +343,9 @@ export function createBackground({
         // Kept before anything else can fail: a token made and then dropped
         // would sit unused under API tokens.
         await local.set({ token: outcome.token, ...dashboardOf(login.verificationUrl) });
-        await loadAccount();
+        // Whoever was signed in before, this token may be someone else's.
+        await local.remove(["account", "projects"]);
+        await loadMissing();
         return;
       }
       const why = {
@@ -318,42 +373,60 @@ export function createBackground({
     return pickProject(projects, origin, memory)?.project ?? null;
   }
 
-  async function status(tabId: number): Promise<Status> {
+  async function status(tabId: number, load = true): Promise<Status> {
     // The popup is open, and says what a shortcut's "!" was about.
     void badge(tabId, "");
-    if ((await saved()).token && !(await saved()).account) await loadAccount();
-    const [{ token: t, account, projects = [] }, { login, loginError }] = await Promise.all([saved(), current()]);
+    if (load) await loadMissing();
+    const [{ token: t, account, projects, destinations = {}, dashboard }, { login, loginError, projectsError }] =
+      await Promise.all([saved(), current()]);
     const { url, origin } = await tabOrigin(tabId).catch(() => ({ url: undefined, origin: null }));
     const page = reportable(url);
-    const embedded = page.ok && (await probePageWidget(tabId));
-    const { destinations = {}, dashboard } = await saved();
+    const probed = page.ok ? await probePageWidget(tabId) : { hasPageWidget: false, openTarget: null };
     return {
       account: t ? (account ?? { email: "", name: null }) : null,
       login: login ? { userCode: login.userCode, verificationUrl: login.verificationUrl } : null,
       loginError: loginError ?? null,
-      projects,
+      projects: projects ?? [],
+      projectsLoaded: Boolean(t && projects !== undefined),
+      projectsError: t && projects === undefined ? (projectsError ?? null) : null,
       projectId: t ? ((await projectFor(origin))?.id ?? null) : null,
       page: page.ok ? { ok: true, origin } : page,
-      hasPageWidget: embedded,
+      hasPageWidget: probed.hasPageWidget,
+      openTarget: probed.openTarget,
       destination: t && origin ? (destinations[origin] ?? null) : null,
       autoCapture: t && page.ok && origin ? await autoCaptureFor(origin) : null,
       dashboardUrl: dashboard ?? dashboardUrl,
     };
   }
 
-  /** Whether the tab has its own Tellfix widget; false when the page can't
-   *  be scripted or doesn't answer in time. */
-  async function probePageWidget(tabId: number): Promise<boolean> {
+  /** Whether the tab has its own Tellfix widget, and which widget (if any) is
+   *  currently open on the tab; defaults to false/null when the page can't be
+   *  scripted or doesn't answer in time. */
+  async function probePageWidget(tabId: number): Promise<{ hasPageWidget: boolean; openTarget: OpenTarget | null }> {
     const probed = await inTime(
-      ext.scripting.executeScript({ target: { tabId }, world: "MAIN", func: hasPageWidget, args: [EXTENSION_GLOBAL] }),
+      Promise.all([
+        ext.scripting
+          .executeScript({ target: { tabId }, world: "MAIN", func: hasPageWidget, args: [TELLFIX_HOST_ID] })
+          .then(([result]) => result?.result === true)
+          .catch(() => false),
+        ext.scripting
+          .executeScript({
+            target: { tabId },
+            world: "MAIN",
+            func: openWidgetTarget,
+            args: [TELLFIX_HOST_ID, TELLFIX_EXTENSION_HOST_ID, OPEN_ATTRIBUTE],
+          })
+          .then(([result]) => (result?.result === "page" || result?.result === "extension" ? result.result : null))
+          .catch(() => null),
+      ]),
     );
-    return probed?.[0]?.result === true;
+    return probed ? { hasPageWidget: probed[0], openTarget: probed[1] } : { hasPageWidget: false, openTarget: null };
   }
 
   async function signIn(): Promise<void> {
     const login = await startLogin(api, clientName, now());
     await session.set({ login });
-    await session.remove(["loginError"]);
+    await session.remove(["loginError", "projectsError"]);
     await ext.tabs.create({ url: login.verificationUrl });
     void finishLogin(login);
   }
@@ -429,9 +502,10 @@ export function createBackground({
           target,
           world: "MAIN",
           func: pageWidgetOpened,
-          args: mode ? [EXTENSION_GLOBAL, mode] : [EXTENSION_GLOBAL],
+          args: [EXTENSION_GLOBAL, TELLFIX_HOST_ID, TELLFIX_EXTENSION_HOST_ID, BUSY_ATTRIBUTE, ...(mode ? [mode] : [])],
         }),
       );
+      if (own?.result === "busy") throw new Error(BUSY_MESSAGE);
       if (own?.result === true) return { opened: "page" };
       if (destination === "page") {
         const { token: t } = await saved();
@@ -446,9 +520,21 @@ export function createBackground({
     await token();
     const project = await projectFor(origin);
     if (!project) throw new Error("Choose a project to report to first.");
+    const { opened = {} } = await current();
+    // Before anything changes: a recording on the page ends when its widget
+    // closes, and so does ours when it is mounted afresh for another project.
+    const sameProject = opened[String(tabId)]?.projectId === project.id;
+    const [busy] = await inject(() =>
+      ext.scripting.executeScript({
+        target,
+        world: "MAIN",
+        func: anyWidgetBusy,
+        args: [BUSY_ATTRIBUTE, TELLFIX_HOST_ID, ...(sameProject ? [] : [TELLFIX_EXTENSION_HOST_ID])],
+      }),
+    );
+    if (busy?.result === true) throw new Error(BUSY_MESSAGE);
     // Remembered before the widget arrives, so its first request finds it.
     const key = crypto.randomUUID();
-    const { opened = {} } = await current();
     await session.set({ opened: { ...opened, [String(tabId)]: { projectId: project.id, key } } });
     await inject(async () => {
       await ext.scripting.executeScript({ target, files: ["content.js"] });
@@ -488,9 +574,11 @@ export function createBackground({
     try {
       const { origin } = await tabOrigin(tabId);
       const { destinations = {} } = await saved();
-      // As the popup: the page's own widget, when it has one, unless the
-      // person chose their own project for this site.
-      const target = origin && destinations[origin] === "extension" ? "extension" : undefined;
+      // As the popup: where the person chose to report on this site, else the
+      // widget that is open, else the page's own when it has one.
+      const chosen = origin ? destinations[origin] : undefined;
+      const wanted = chosen ?? (await probePageWidget(tabId)).openTarget;
+      const target = wanted === "extension" ? "extension" : undefined;
       await open(tabId, target, mode);
       await badge(tabId, "");
     } catch {
@@ -574,7 +662,7 @@ export function createBackground({
     const project = projects.find((p) => p.id === projectId);
     if (!project) throw new Error("That project is no longer in your list. Click the Tellfix button to choose again.");
     try {
-      return await withToken((t) => api.sendReport(t, reportForm(project.key, wire)));
+      return await callWith(await token(), (t) => api.sendReport(t, reportForm(project.key, wire)));
     } catch (err) {
       if (err instanceof ApiError && err.status === 404) {
         throw new Error(
@@ -602,7 +690,7 @@ export function createBackground({
       }
       switch (m.type) {
         case "status":
-          return status(m.tabId);
+          return status(m.tabId, m.load);
         case "sign-in":
           return signIn();
         case "cancel-sign-in":
@@ -684,24 +772,54 @@ export function reportForm(projectKey: string, wire: WireReport): FormData {
 // Run in the page's own world by scripting.executeScript, which sends each as
 // source text: they can use nothing from this file, only their arguments.
 
-/** Checks whether the page has its own mounted Tellfix widget (that isn't
- *  ours) without opening it. */
-function hasPageWidget(key: string): boolean {
+/** Checks whether the page has its own mounted Tellfix widget without
+ *  opening it. The extension widget uses `#tellfix-extension-widget`, so
+ *  checking `window.Tellfix.open` and `#tellfix-widget` stays accurate even
+ *  after the extension widget has been injected on the same tab. */
+export function hasPageWidget(hostId: string): boolean {
   const own = (window as unknown as { Tellfix?: { open?: () => void } }).Tellfix;
-  if (Reflect.has(window, Symbol.for(key)) || typeof own?.open !== "function") return false;
-  return Boolean(document.getElementById("tellfix-widget"));
+  if (typeof own?.open !== "function") return false;
+  return Boolean(document.getElementById(hostId));
 }
 
-/** Opens the page's own Tellfix widget, when it has one that isn't ours and
- *  that is on the page (a snippet missing its settings publishes
- *  window.Tellfix but mounts nothing), and says whether it did. */
-function pageWidgetOpened(key: string, mode?: StartMode): boolean {
+/** Opens the page's own Tellfix widget when it is mounted on the page (a
+ *  snippet missing its settings publishes window.Tellfix but mounts nothing),
+ *  closing the extension's first so the two never overlap. "busy" when that
+ *  would lose something, with both left as they are. */
+export function pageWidgetOpened(
+  key: string,
+  hostId: string,
+  extHostId: string,
+  busyAttribute: string,
+  mode?: StartMode,
+): boolean | "busy" {
   const own = (window as unknown as { Tellfix?: { open?: () => void; start?: (m: StartMode) => void } }).Tellfix;
-  if (Reflect.has(window, Symbol.for(key)) || typeof own?.open !== "function") return false;
-  if (!document.getElementById("tellfix-widget")) return false;
+  if (typeof own?.open !== "function") return false;
+  if (!document.getElementById(hostId)) return false;
+  if (document.getElementById(extHostId)?.hasAttribute(busyAttribute)) return "busy";
+  const ext = Reflect.get(window, Symbol.for(key)) as { close?: () => void } | undefined;
+  if (typeof ext?.close === "function") {
+    try {
+      ext.close();
+    } catch {
+      // Never block opening the site's widget if closing the extension panel fails.
+    }
+  }
   if (mode && typeof own.start === "function") own.start(mode);
   else own.open();
   return true;
+}
+
+/** Which widget has its panel open on the page: the extension's or its own. */
+export function openWidgetTarget(pageHostId: string, extHostId: string, openAttribute: string): OpenTarget | null {
+  const isOpen = (id: string) => document.getElementById(id)?.hasAttribute(openAttribute) === true;
+  if (isOpen(extHostId)) return "extension";
+  return isOpen(pageHostId) ? "page" : null;
+}
+
+/** Whether any of these widgets would lose something if it closed now. */
+export function anyWidgetBusy(busyAttribute: string, ...hostIds: string[]): boolean {
+  return hostIds.some((id) => document.getElementById(id)?.hasAttribute(busyAttribute) === true);
 }
 
 /** Stops the page's log (`startExtensionLog`) and drops what it kept. */

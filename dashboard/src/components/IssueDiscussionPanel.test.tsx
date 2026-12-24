@@ -1,18 +1,76 @@
-import { act } from "react";
+import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Issue, IssueComment, TeamMember } from "@tellfix/shared";
+import type { Issue, IssueComment, IssueEvent, TeamMember } from "@tellfix/shared";
 
+import { api } from "../lib/api";
+import { ConfirmProvider } from "./ConfirmProvider";
 import { IssueDiscussionPanel } from "./IssueDiscussionPanel";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const roots: Root[] = [];
+
 afterEach(() => {
-  act(() => roots.splice(0).forEach((r) => r.unmount()));
-  document.body.innerHTML = "";
+  act(() => {
+    for (const r of roots.splice(0)) r.unmount();
+  });
   vi.restoreAllMocks();
+  document.body.innerHTML = "";
 });
+
+function makeIssue(): Issue {
+  return {
+    id: "i1",
+    projectId: "p1",
+    createdAt: "2026-07-01T00:00:00.000Z",
+    status: "open",
+    priority: "medium",
+    kind: "bug",
+    text: "Broken checkout",
+    metadata: {
+      url: "https://app.example.com/checkout",
+      title: "Checkout",
+      viewport: { width: 1280, height: 720 },
+      devicePixelRatio: 2,
+      userAgent: "test",
+      language: "en-US",
+      timezone: "UTC",
+      consoleErrors: [],
+    },
+  };
+}
+
+const SAMPLE_COMMENT: IssueComment = {
+  id: "c1",
+  issueId: "i1",
+  authorId: "u1",
+  body: "Looking into this now.",
+  visibility: "internal",
+  mentionedUserIds: [],
+  createdAt: "2026-07-01T01:00:00.000Z",
+  updatedAt: "2026-07-01T01:00:00.000Z",
+  author: { id: "u1", name: "Alex Rivera", email: "alex@acme.io" },
+};
+
+const SAMPLE_EVENT: IssueEvent = {
+  id: "ev1",
+  issueId: "i1",
+  kind: "status",
+  from: "new",
+  to: "open",
+  actor: { id: "u1", name: "Alex Rivera" },
+  createdAt: "2026-07-01T00:30:00.000Z",
+};
+
+const SAMPLE_MEMBER: TeamMember = {
+  userId: "u2",
+  email: "sam@acme.io",
+  name: "Sam Lee",
+  image: null,
+  role: "member",
+  joinedAt: "2026-07-01T00:00:00.000Z",
+};
 
 const ISSUE: Issue = {
   id: "iss_1",
@@ -36,6 +94,58 @@ const ISSUE: Issue = {
 
 const MEMBERS: TeamMember[] = [
   {
+    userId: "u1",
+    name: "Alice Nguyen",
+    email: "alice@acme.io",
+    image: null,
+    role: "owner",
+    joinedAt: "2026-06-01T00:00:00.000Z",
+  },
+  {
+    userId: "u2",
+    name: "Bob Chen",
+    email: "bob@acme.io",
+    image: null,
+    role: "admin",
+    joinedAt: "2026-06-02T00:00:00.000Z",
+  },
+  {
+    userId: "u3",
+    name: "Cara Patel",
+    email: "cara@acme.io",
+    image: null,
+    role: "member",
+    joinedAt: "2026-06-03T00:00:00.000Z",
+  },
+];
+
+const ROOT_COMMENT: IssueComment = {
+  id: "c1",
+  issueId: ISSUE.id,
+  authorId: "u1",
+  author: { id: "u1", name: "Alice Nguyen", email: "alice@acme.io" },
+  visibility: "internal",
+  body: "Initial note",
+  mentionedUserIds: [],
+  createdAt: "2026-07-01T01:00:00.000Z",
+  updatedAt: "2026-07-01T01:00:00.000Z",
+};
+
+const REPLY_COMMENT: IssueComment = {
+  id: "c2",
+  issueId: ISSUE.id,
+  parentCommentId: "c1",
+  authorId: "u1",
+  author: { id: "u1", name: "Alice Nguyen", email: "alice@acme.io" },
+  visibility: "internal",
+  body: "Follow-up reply",
+  mentionedUserIds: [],
+  createdAt: "2026-07-01T02:00:00.000Z",
+  updatedAt: "2026-07-01T02:00:00.000Z",
+};
+
+const A11Y_MEMBERS: TeamMember[] = [
+  {
     userId: "u_alice",
     email: "alice@acme.test",
     name: "Alice Chen",
@@ -53,12 +163,13 @@ const MEMBERS: TeamMember[] = [
   },
 ];
 
-const COMMENTS: IssueComment[] = [
+const A11Y_COMMENTS: IssueComment[] = [
   {
     id: "c_root",
     issueId: "iss_1",
     authorId: "u_alice",
     author: { id: "u_alice", name: "Alice Chen", email: "alice@acme.test" },
+    visibility: "internal",
     body: "Root comment text",
     mentionedUserIds: [],
     createdAt: "2026-07-01T11:00:00.000Z",
@@ -70,10 +181,55 @@ const COMMENTS: IssueComment[] = [
     parentCommentId: "c_root",
     authorId: "u_alice",
     author: { id: "u_alice", name: "Alice Chen", email: "alice@acme.test" },
+    visibility: "internal",
     body: "Reply text",
     mentionedUserIds: [],
     createdAt: "2026-07-01T11:05:00.000Z",
     updatedAt: "2026-07-01T11:05:00.000Z",
+  },
+];
+
+function PanelHarness({ initialComments = [] }: { initialComments?: IssueComment[] }) {
+  const [comments, setComments] = useState<IssueComment[]>(initialComments);
+  return (
+    <ConfirmProvider>
+      <IssueDiscussionPanel
+        issue={ISSUE}
+        comments={comments}
+        events={[]}
+        members={MEMBERS}
+        currentUserId="u1"
+        teamAdmin
+        collaborationOn
+        onCommentsChange={setComments}
+      />
+    </ConfirmProvider>
+  );
+}
+
+function renderPanel(initialComments: IssueComment[] = []) {
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  roots.push(root);
+  act(() => {
+    root.render(<PanelHarness initialComments={initialComments} />);
+  });
+  return host;
+}
+
+const TWO_REPLY_COMMENTS: IssueComment[] = [
+  ...A11Y_COMMENTS,
+  {
+    id: "c_reply_2",
+    issueId: "iss_1",
+    parentCommentId: "c_root",
+    authorId: "u_alice",
+    author: { id: "u_alice", name: "Alice Chen", email: "alice@acme.test" },
+    visibility: "internal",
+    body: "Second reply",
+    mentionedUserIds: [],
+    createdAt: "2026-07-01T11:10:00.000Z",
+    updatedAt: "2026-07-01T11:10:00.000Z",
   },
 ];
 
@@ -83,31 +239,422 @@ function mount(over: Partial<React.ComponentProps<typeof IssueDiscussionPanel>> 
   roots.push(root);
   act(() => {
     root.render(
-      <IssueDiscussionPanel
-        issue={ISSUE}
-        comments={COMMENTS}
-        events={[]}
-        members={MEMBERS}
-        currentUserId="u_alice"
-        teamAdmin
-        collaborationOn
-        onCommentsChange={vi.fn()}
-        {...over}
-      />,
+      <ConfirmProvider>
+        <IssueDiscussionPanel
+          issue={ISSUE}
+          comments={A11Y_COMMENTS}
+          events={[]}
+          members={A11Y_MEMBERS}
+          currentUserId="u_alice"
+          teamAdmin
+          collaborationOn
+          onCommentsChange={vi.fn()}
+          {...over}
+        />
+      </ConfirmProvider>,
     );
   });
   return host;
 }
 
-function setTextareaValue(el: HTMLTextAreaElement, value: string) {
-  const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+function setFieldValue(field: HTMLTextAreaElement | HTMLInputElement, value: string) {
+  const proto = field instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
   act(() => {
-    setter?.call(el, value);
-    el.dispatchEvent(new Event("input", { bubbles: true }));
+    Object.getOwnPropertyDescriptor(proto, "value")?.set?.call(field, value);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
   });
 }
 
+describe("IssueDiscussionPanel confirmations", () => {
+  it("confirms before deleting a root thread and includes the reply count", async () => {
+    const deleteSpy = vi.spyOn(api, "deleteIssueComment").mockResolvedValue({ ok: true });
+    const onCommentsChange = vi.fn();
+    const host = mount({ comments: TWO_REPLY_COMMENTS, onCommentsChange });
+
+    const deleteThreadBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Delete thread"]')!;
+    act(() => deleteThreadBtn.click());
+
+    const dialog = host.querySelector<HTMLElement>('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog?.textContent).toContain("Delete this thread?");
+    expect(dialog?.textContent).toContain("2 replies");
+    expect(deleteSpy).not.toHaveBeenCalled();
+
+    // Cancelling keeps the thread
+    const cancelBtn = Array.from(dialog!.querySelectorAll<HTMLButtonElement>("button")).find(
+      (b) => b.textContent === "Cancel",
+    )!;
+    act(() => cancelBtn.click());
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+    expect(deleteSpy).not.toHaveBeenCalled();
+
+    // Confirming deletes the root comment and its replies
+    act(() => deleteThreadBtn.click());
+    const confirmBtn = Array.from(host.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find(
+      (b) => b.textContent === "Delete thread",
+    )!;
+    await act(async () => {
+      confirmBtn.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(deleteSpy).toHaveBeenCalledWith("iss_1", "c_root");
+    expect(onCommentsChange).toHaveBeenCalledWith([]);
+  });
+
+  it("clears an earlier error once a delete works", async () => {
+    vi.spyOn(api, "deleteIssueComment").mockResolvedValue({ ok: true });
+    vi.spyOn(api, "resolveIssueComment").mockRejectedValue(new Error("Couldn't resolve"));
+    const host = mount({ comments: TWO_REPLY_COMMENTS });
+    const resolve = host.querySelector<HTMLButtonElement>('button[aria-label="Resolve thread"]')!;
+    await act(async () => resolve.click());
+    expect(host.textContent).toContain("Couldn't resolve");
+    act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Delete thread"]')!.click());
+    const confirmBtn = [...host.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(
+      (b) => b.textContent === "Delete thread",
+    )!;
+    await act(async () => confirmBtn.click());
+    expect(host.textContent).not.toContain("Couldn't resolve");
+  });
+
+  it("confirms before deleting a reply", async () => {
+    const deleteSpy = vi.spyOn(api, "deleteIssueComment").mockResolvedValue({ ok: true });
+    const onCommentsChange = vi.fn();
+    const host = mount({ comments: TWO_REPLY_COMMENTS, onCommentsChange });
+
+    const deleteReplyBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Delete reply"]')!;
+    act(() => deleteReplyBtn.click());
+
+    const dialog = host.querySelector<HTMLElement>('[role="dialog"]');
+    expect(dialog?.textContent).toContain("Delete this reply?");
+    expect(deleteSpy).not.toHaveBeenCalled();
+
+    const confirmBtn = Array.from(dialog!.querySelectorAll<HTMLButtonElement>("button")).find(
+      (b) => b.textContent === "Delete reply",
+    )!;
+    await act(async () => {
+      confirmBtn.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(deleteSpy).toHaveBeenCalledWith("iss_1", "c_reply");
+    expect(onCommentsChange).toHaveBeenCalledWith([TWO_REPLY_COMMENTS[0], TWO_REPLY_COMMENTS[2]]);
+  });
+});
+
+function pressKey(target: HTMLElement, key: string, opts: KeyboardEventInit = {}) {
+  let event!: KeyboardEvent;
+  act(() => {
+    event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...opts });
+    target.dispatchEvent(event);
+  });
+  return event;
+}
+
+async function flush() {
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+}
+
+function activateTab(el: HTMLButtonElement | undefined) {
+  act(() => {
+    el?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
+  });
+}
+
+describe("IssueDiscussionPanel", () => {
+  it("omits tab counts, shows loading messages, and defers default-tab selection until comments resolve", () => {
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+
+    act(() => {
+      root.render(
+        <IssueDiscussionPanel
+          issue={makeIssue()}
+          comments={[]}
+          commentsLoading
+          events={[]}
+          eventsLoading
+          members={[]}
+          membersLoading
+          teamAdmin
+          collaborationOn
+          onCommentsChange={vi.fn()}
+        />,
+      );
+    });
+
+    const tabs = () => [...host.querySelectorAll('[role="tab"]')];
+    expect(tabs()[0]?.textContent?.trim()).toBe("Discussion");
+    expect(tabs()[1]?.textContent?.trim()).toBe("Activity");
+    expect(host.textContent).toContain("Loading activity...");
+    expect(host.textContent).toContain("Loading discussion...");
+    expect(host.textContent).not.toContain("No discussion yet");
+
+    // Once comments resolve with a thread, default tab switches to Discussion because reviewer hasn't picked a tab.
+    act(() => {
+      root.render(
+        <IssueDiscussionPanel
+          issue={makeIssue()}
+          comments={[SAMPLE_COMMENT]}
+          commentsLoading={false}
+          events={[SAMPLE_EVENT]}
+          eventsLoading={false}
+          members={[SAMPLE_MEMBER]}
+          membersLoading={false}
+          teamAdmin
+          collaborationOn
+          onCommentsChange={vi.fn()}
+        />,
+      );
+    });
+
+    expect(tabs()[0]?.getAttribute("aria-selected")).toBe("true");
+    expect(tabs()[0]?.textContent?.trim()).toBe("Discussion 1");
+    expect(tabs()[1]?.textContent?.trim()).toBe("Activity 3");
+    expect(host.textContent).toContain("Looking into this now.");
+  });
+
+  it("shows Loading discussion... on Discussion tab when clicked during load, and respects manual tab choice", () => {
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+
+    act(() => {
+      root.render(
+        <IssueDiscussionPanel
+          issue={makeIssue()}
+          comments={[]}
+          commentsLoading
+          events={[]}
+          eventsLoading={false}
+          members={[]}
+          teamAdmin
+          collaborationOn
+          onCommentsChange={vi.fn()}
+        />,
+      );
+    });
+
+    const tabs = () => [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+    activateTab(tabs()[0]);
+    expect(tabs()[0]?.getAttribute("aria-selected")).toBe("true");
+    expect(host.textContent).toContain("Loading discussion...");
+    expect(host.textContent).not.toContain("No discussion yet");
+
+    // Switching manually to Activity keeps Activity selected even after comments resolve with threads.
+    activateTab(tabs()[1]);
+    act(() => {
+      root.render(
+        <IssueDiscussionPanel
+          issue={makeIssue()}
+          comments={[SAMPLE_COMMENT]}
+          commentsLoading={false}
+          events={[]}
+          eventsLoading={false}
+          members={[]}
+          teamAdmin
+          collaborationOn
+          onCommentsChange={vi.fn()}
+        />,
+      );
+    });
+    expect(tabs()[1]?.getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("renders inline StatusBanner with Retry for failed comments and events instead of empty states", () => {
+    const onRetryComments = vi.fn();
+    const onRetryEvents = vi.fn();
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+
+    act(() => {
+      root.render(
+        <IssueDiscussionPanel
+          issue={makeIssue()}
+          comments={[]}
+          commentsError="Comments 500"
+          onRetryComments={onRetryComments}
+          events={[]}
+          eventsError="Activity 502"
+          onRetryEvents={onRetryEvents}
+          members={[]}
+          teamAdmin
+          collaborationOn
+          onCommentsChange={vi.fn()}
+        />,
+      );
+    });
+
+    const tabs = () => [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+    expect(tabs()[0]?.textContent?.trim()).toBe("Discussion");
+    expect(tabs()[1]?.textContent?.trim()).toBe("Activity");
+
+    const activityAlerts = [...host.querySelectorAll('[role="alert"]')].map((el) => el.textContent);
+    expect(activityAlerts.some((t) => t?.includes("Activity 502"))).toBe(true);
+
+    const retryButtons = [...host.querySelectorAll("button")].filter((b) => b.textContent?.trim() === "Retry");
+    expect(retryButtons.length).toBeGreaterThanOrEqual(1);
+    act(() => {
+      retryButtons[0]?.focus();
+      retryButtons[0]?.click();
+    });
+    expect(onRetryEvents).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(tabs()[1]);
+
+    // Switch to Discussion tab: shows inline retry banner, never "No discussion yet".
+    activateTab(tabs()[0]);
+    expect(host.textContent).not.toContain("No discussion yet");
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Comments 500");
+
+    const discussionRetry = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Retry");
+    act(() => {
+      discussionRetry?.click();
+    });
+    expect(onRetryComments).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the Activity count when a refresh fails with the older list still shown", () => {
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    act(() => {
+      root.render(
+        <IssueDiscussionPanel
+          issue={makeIssue()}
+          comments={[]}
+          events={[SAMPLE_EVENT]}
+          eventsError="Activity 502"
+          members={[]}
+          teamAdmin
+          collaborationOn
+          onCommentsChange={vi.fn()}
+        />,
+      );
+    });
+    expect(host.querySelectorAll('[role="tab"]')[1]?.textContent?.trim()).toBe("Activity 2");
+  });
+
+  it("shows loading and inline Retry states in @mention popover when members are pending or failed", () => {
+    const onRetryMembers = vi.fn();
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+
+    act(() => {
+      root.render(
+        <IssueDiscussionPanel
+          issue={makeIssue()}
+          comments={[]}
+          events={[]}
+          members={[]}
+          membersLoading
+          onRetryMembers={onRetryMembers}
+          teamAdmin
+          collaborationOn
+          onCommentsChange={vi.fn()}
+        />,
+      );
+    });
+
+    const textarea = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="New comment"]');
+    expect(textarea).not.toBeNull();
+    if (textarea) setFieldValue(textarea, "Hey @s");
+
+    expect(host.textContent).toContain("Loading teammates...");
+
+    act(() => {
+      root.render(
+        <IssueDiscussionPanel
+          issue={makeIssue()}
+          comments={[]}
+          events={[]}
+          members={[]}
+          membersLoading={false}
+          membersError="Members unavailable"
+          onRetryMembers={onRetryMembers}
+          teamAdmin
+          collaborationOn
+          onCommentsChange={vi.fn()}
+        />,
+      );
+    });
+
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Members unavailable");
+    const retry = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Retry");
+    expect(retry).toBeDefined();
+    act(() => {
+      retry?.focus();
+      retry?.click();
+    });
+    expect(onRetryMembers).toHaveBeenCalledTimes(1);
+    // On the page itself, the next letter typed would be a triage shortcut.
+    expect(document.activeElement).toBe(textarea);
+
+    const escape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    act(() => {
+      textarea?.dispatchEvent(escape);
+    });
+    expect(escape.defaultPrevented).toBe(true);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  });
+});
+
 describe("IssueDiscussionPanel accessibility", () => {
+  it("renders comment and reply Edit/Delete buttons with 24x24px minimum targets and gap-1 spacing", () => {
+    const host = mount();
+
+    const resolveBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Resolve thread"]');
+    const editCommentBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Edit comment"]');
+    const deleteThreadBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Delete thread"]');
+    const editReplyBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Edit reply"]');
+    const deleteReplyBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Delete reply"]');
+
+    expect(resolveBtn).not.toBeNull();
+    expect(resolveBtn?.className).toContain("min-h-6");
+
+    for (const btn of [editCommentBtn, deleteThreadBtn, editReplyBtn, deleteReplyBtn]) {
+      expect(btn).not.toBeNull();
+      expect(btn?.getAttribute("data-slot")).toBe("button");
+      expect(btn?.className).toContain("min-h-[24px]");
+      expect(btn?.className).toContain("min-w-[24px]");
+      expect(btn?.className).toContain("size-6");
+      expect(btn?.className).toContain("focus-ring");
+    }
+
+    expect(editCommentBtn?.parentElement?.className).toContain("gap-1");
+    expect(editReplyBtn?.parentElement?.className).toContain("gap-1");
+    expect(editReplyBtn?.parentElement?.className).not.toContain("gap-0.5");
+  });
+
+  it("preserves edit and delete actions on comments and replies", async () => {
+    const deleteSpy = vi.spyOn(api, "deleteIssueComment").mockResolvedValue({ ok: true });
+    const onCommentsChange = vi.fn();
+    const host = mount({ onCommentsChange });
+
+    const editReplyBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Edit reply"]');
+    act(() => editReplyBtn?.click());
+    const editArea = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Edit reply"]');
+    expect(editArea?.value).toBe("Reply text");
+
+    const deleteReplyBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Delete reply"]');
+    await act(async () => {
+      deleteReplyBtn?.click();
+      await Promise.resolve();
+    });
+
+    const confirmBtn = [...host.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(
+      (b) => b.textContent === "Delete reply",
+    )!;
+    await act(async () => confirmBtn.click());
+    expect(deleteSpy).toHaveBeenCalledWith("iss_1", "c_reply");
+    expect(onCommentsChange).toHaveBeenCalledWith([A11Y_COMMENTS[0]]);
+  });
+
   it("renders Discussion/Activity tabs with ARIA linkage, roving tabIndex, Arrow-key nav, and open count outside tablist", async () => {
     const host = mount();
 
@@ -160,7 +707,7 @@ describe("IssueDiscussionPanel accessibility", () => {
     expect(textarea.getAttribute("aria-activedescendant")).toBeNull();
 
     // Typing @ opens listbox with direct role="option" children and no nested buttons
-    setTextareaValue(textarea, "Hey @");
+    setFieldValue(textarea, "Hey @");
     const listbox = host.querySelector<HTMLElement>('[role="listbox"]');
     expect(listbox).not.toBeNull();
     expect(textarea.getAttribute("aria-controls")).toBe(listbox?.id);
@@ -189,7 +736,7 @@ describe("IssueDiscussionPanel accessibility", () => {
     expect(textarea.getAttribute("aria-controls")).toBeNull();
 
     // Typing @ again and pressing Escape dismisses without clearing draft
-    setTextareaValue(textarea, "Hey @bob and @");
+    setFieldValue(textarea, "Hey @bob and @");
     expect(host.querySelector('[role="listbox"]')).not.toBeNull();
     act(() => {
       textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
@@ -198,7 +745,7 @@ describe("IssueDiscussionPanel accessibility", () => {
     expect(textarea.value).toBe("Hey @bob and @");
 
     // Editing again re-opens; ArrowUp wraps to the last option, Tab inserts it
-    setTextareaValue(textarea, "Hey @bob and @a");
+    setFieldValue(textarea, "Hey @bob and @i");
     expect(host.querySelectorAll('[role="option"]')).toHaveLength(2);
     act(() => {
       textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true }));
@@ -220,7 +767,7 @@ describe("IssueDiscussionPanel accessibility", () => {
       return e.defaultPrevented;
     };
     const draft = "first line\ncc @al";
-    setTextareaValue(textarea, draft);
+    setFieldValue(textarea, draft);
     expect(host.querySelector('[role="listbox"]')).not.toBeNull();
 
     textarea.setSelectionRange(5, 5);
@@ -254,5 +801,328 @@ describe("IssueDiscussionPanel accessibility", () => {
     const replyTextarea = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Edit reply"]');
     expect(replyTextarea).not.toBeNull();
     expect(replyTextarea?.value).toBe("Reply text");
+  });
+});
+
+describe("IssueDiscussionPanel mention keyboard navigation", () => {
+  it("navigates with ArrowDown/ArrowUp, selects with Enter/Tab, dismisses with Escape, and restores focus", () => {
+    const host = renderPanel([ROOT_COMMENT]);
+    const composer = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="New comment"]')!;
+
+    act(() => composer.focus());
+    setFieldValue(composer, "Looping in @");
+
+    const listbox = () => host.querySelector<HTMLUListElement>('ul[role="listbox"]');
+    const options = () => [...(listbox()?.querySelectorAll<HTMLLIElement>('[role="option"]') ?? [])];
+
+    expect(listbox()).not.toBeNull();
+    expect(options()).toHaveLength(3);
+    expect(options()[0]?.getAttribute("aria-selected")).toBe("true");
+    expect(options()[0]?.className).toContain("bg-interactive-hover");
+    expect(composer.getAttribute("aria-activedescendant")).toBe(options()[0]?.id);
+
+    // ArrowDown advances and wraps; ArrowUp wraps backwards.
+    pressKey(composer, "ArrowDown");
+    expect(options()[1]?.getAttribute("aria-selected")).toBe("true");
+    expect(options()[1]?.className).toContain("bg-interactive-hover");
+    expect(composer.getAttribute("aria-activedescendant")).toBe(options()[1]?.id);
+
+    pressKey(composer, "ArrowUp");
+    expect(options()[0]?.getAttribute("aria-selected")).toBe("true");
+
+    pressKey(composer, "ArrowUp");
+    expect(options()[2]?.getAttribute("aria-selected")).toBe("true");
+    expect(composer.getAttribute("aria-activedescendant")).toBe(options()[2]?.id);
+
+    // Enter inserts the active option and keeps focus on the textarea.
+    pressKey(composer, "Enter");
+    expect(composer.value).toBe("Looping in @cara ");
+    expect(listbox()).toBeNull();
+    expect(composer.getAttribute("aria-activedescendant")).toBeNull();
+    expect(document.activeElement).toBe(composer);
+
+    // Escape dismisses the listbox; changing the @query reopens it at index 0.
+    setFieldValue(composer, "Looping in @cara @");
+    expect(listbox()).not.toBeNull();
+    pressKey(composer, "ArrowDown");
+    expect(options()[1]?.getAttribute("aria-selected")).toBe("true");
+
+    pressKey(composer, "Escape");
+    expect(listbox()).toBeNull();
+
+    setFieldValue(composer, "Looping in @cara @b");
+    expect(listbox()).not.toBeNull();
+    expect(options()).toHaveLength(1);
+    expect(options()[0]?.getAttribute("aria-selected")).toBe("true");
+
+    // Tab inserts the active suggestion and keeps focus on the textarea.
+    pressKey(composer, "Tab");
+    expect(composer.value).toBe("Looping in @cara @bob ");
+    expect(listbox()).toBeNull();
+    expect(document.activeElement).toBe(composer);
+  });
+
+  it("restores focus to the composer textarea after clicking a mention option", () => {
+    const host = renderPanel([ROOT_COMMENT]);
+    const composer = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="New comment"]')!;
+
+    setFieldValue(composer, "Check with @al");
+    const option = host.querySelector<HTMLLIElement>('ul[role="listbox"] [role="option"]')!;
+    act(() => {
+      option.focus();
+      option.click();
+    });
+
+    expect(composer.value).toBe("Check with @alice ");
+    expect(document.activeElement).toBe(composer);
+  });
+});
+
+describe("IssueDiscussionPanel thread reply mentions", () => {
+  it("supports keyboard @mention selection in thread replies and sends mentionedUserIds on submit", async () => {
+    const createComment = vi.spyOn(api, "createIssueComment").mockResolvedValue({
+      id: "c_reply_1",
+      issueId: ISSUE.id,
+      parentCommentId: ROOT_COMMENT.id,
+      authorId: "u1",
+      author: { id: "u1", name: "Alice Nguyen", email: "alice@acme.io" },
+      visibility: "internal",
+      body: "Can @bob take a look?",
+      mentionedUserIds: ["u2"],
+      createdAt: "2026-07-01T03:00:00.000Z",
+      updatedAt: "2026-07-01T03:00:00.000Z",
+    });
+
+    const host = renderPanel([ROOT_COMMENT]);
+    const replyInput = host.querySelector<HTMLInputElement>('input[aria-label="Reply to thread"]')!;
+    const replyForm = replyInput.form!;
+
+    act(() => replyInput.focus());
+    setFieldValue(replyInput, "Can @");
+
+    const options = [...replyForm.querySelectorAll<HTMLLIElement>('[role="option"]')];
+    expect(options).toHaveLength(3);
+    expect(replyInput.getAttribute("aria-activedescendant")).toBe(options[0]?.id);
+
+    pressKey(replyInput, "ArrowDown");
+    const enterEvent = pressKey(replyInput, "Enter");
+
+    // Enter while listbox is open inserts the mention and does not submit the form.
+    expect(enterEvent.defaultPrevented).toBe(true);
+    expect(createComment).not.toHaveBeenCalled();
+    expect(replyInput.value).toBe("Can @bob ");
+    expect(replyForm.querySelector('ul[role="listbox"]')).toBeNull();
+    expect(document.activeElement).toBe(replyInput);
+
+    // Finish typing and submit with Enter when listbox is closed.
+    setFieldValue(replyInput, "Can @bob take a look?");
+    const submitEnter = pressKey(replyInput, "Enter");
+    expect(submitEnter.defaultPrevented).toBe(false);
+    await act(async () => {
+      replyForm.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await flush();
+
+    expect(createComment).toHaveBeenCalledWith(ISSUE.id, {
+      body: "Can @bob take a look?",
+      parentCommentId: ROOT_COMMENT.id,
+      mentionedUserIds: ["u2"],
+    });
+    expect(replyInput.value).toBe("");
+  });
+
+  it("omits mentionedUserIds when a picked reply mention is deleted before sending", async () => {
+    const createComment = vi.spyOn(api, "createIssueComment").mockResolvedValue({
+      id: "c_reply_2",
+      issueId: ISSUE.id,
+      parentCommentId: ROOT_COMMENT.id,
+      authorId: "u1",
+      author: { id: "u1", name: "Alice Nguyen", email: "alice@acme.io" },
+      visibility: "internal",
+      body: "Never mind, fixed it",
+      mentionedUserIds: [],
+      createdAt: "2026-07-01T03:00:00.000Z",
+      updatedAt: "2026-07-01T03:00:00.000Z",
+    });
+
+    const host = renderPanel([ROOT_COMMENT]);
+    const replyInput = host.querySelector<HTMLInputElement>('input[aria-label="Reply to thread"]')!;
+    const replyForm = replyInput.form!;
+
+    setFieldValue(replyInput, "@bob");
+    pressKey(replyInput, "Enter");
+    expect(replyInput.value).toBe("@bob ");
+
+    setFieldValue(replyInput, "Never mind, fixed it");
+    await act(async () => {
+      replyForm.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await flush();
+
+    expect(createComment).toHaveBeenCalledWith(ISSUE.id, {
+      body: "Never mind, fixed it",
+      parentCommentId: ROOT_COMMENT.id,
+      mentionedUserIds: undefined,
+    });
+  });
+});
+
+describe("IssueDiscussionPanel mention matching", () => {
+  const member = (userId: string, name: string, email: string): TeamMember => ({
+    ...MEMBERS[0]!,
+    userId,
+    name,
+    email,
+  });
+  const people = [
+    member("u_lee", "Ann Lee", "annlee@acme.test"),
+    member("u_joann", "Jo", "joann@acme.test"),
+    member("u_ann", "Ann", "ann@acme.test"),
+  ];
+  const offered = (host: HTMLElement) =>
+    [...host.querySelectorAll('[role="option"]')].map((o) => o.lastElementChild?.textContent);
+
+  it("puts a handle typed in full first, and leaves out the email's domain", () => {
+    const host = mount({ members: people });
+    const reply = host.querySelector<HTMLInputElement>('input[aria-label="Reply to thread"]')!;
+    setFieldValue(reply, "@ann");
+    expect(offered(host)).toEqual(["ann@acme.test", "annlee@acme.test", "joann@acme.test"]);
+    setFieldValue(reply, "@acme");
+    expect(offered(host)).toEqual([]);
+    setFieldValue(reply, "@ann");
+    pressKey(reply, "Enter");
+    expect(reply.value).toBe("@ann ");
+  });
+
+  it("doesn't send a half-typed mention from a reply while the list shows", () => {
+    const host = mount({ members: people });
+    const reply = host.querySelector<HTMLInputElement>('input[aria-label="Reply to thread"]')!;
+    setFieldValue(reply, "cc @an");
+    expect(pressKey(reply, "Enter", { shiftKey: true }).defaultPrevented).toBe(true);
+    reply.setSelectionRange(2, 2);
+    expect(pressKey(reply, "Enter").defaultPrevented).toBe(true);
+    // Enter that ends an IME composition is the IME's
+    expect(pressKey(reply, "Enter", { keyCode: 229 }).defaultPrevented).toBe(false);
+    reply.setSelectionRange(6, 6);
+    pressKey(reply, "Escape");
+    expect(pressKey(reply, "Enter").defaultPrevented).toBe(false);
+  });
+});
+
+describe("IssueDiscussionPanel inline edit shortcuts", () => {
+  it("asks before Escape discards a changed edit, and ignores an IME's Escape", async () => {
+    const host = renderPanel([ROOT_COMMENT]);
+    const editBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Edit comment"]')!;
+    const editArea = () => host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Edit comment"]');
+    const dialogButton = (label: string) =>
+      [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((b) => b.textContent === label);
+    act(() => editBtn.click());
+    setFieldValue(editArea()!, "A much longer note");
+
+    pressKey(editArea()!, "Escape", { keyCode: 229 });
+    await flush();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+
+    pressKey(editArea()!, "Escape");
+    await flush();
+    await act(async () => dialogButton("Keep editing")?.click());
+    await flush();
+    expect(editArea()?.value).toBe("A much longer note");
+
+    pressKey(editArea()!, "Escape");
+    await flush();
+    await act(async () => {
+      dialogButton("Discard")?.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(editArea()).toBeNull();
+    expect(host.textContent).toContain("Initial note");
+    expect(document.activeElement).toBe(editBtn);
+  });
+
+  it("auto-focuses root edit textarea, saves on Cmd/Ctrl+Enter, guards empty/busy saves, and cancels on Escape", async () => {
+    let finishSave!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      finishSave = resolve;
+    });
+    const updateComment = vi.spyOn(api, "updateIssueComment").mockImplementation(async (_issueId, id, { body }) => {
+      await pending;
+      return { ...ROOT_COMMENT, id, body };
+    });
+
+    const host = renderPanel([ROOT_COMMENT]);
+    const editBtn = () => host.querySelector<HTMLButtonElement>('button[aria-label="Edit comment"]')!;
+
+    act(() => editBtn().click());
+    const editArea = () => host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Edit comment"]');
+    expect(editArea()).not.toBeNull();
+    expect(document.activeElement).toBe(editArea());
+
+    expect(editArea()?.selectionStart).toBe("Initial note".length);
+
+    // Escape closes an edit with nothing to lose, back to its Edit button.
+    pressKey(editArea()!, "Escape");
+    await flush();
+    expect(editArea()).toBeNull();
+    expect(document.activeElement).toBe(editBtn());
+    expect(updateComment).not.toHaveBeenCalled();
+
+    // Reopen edit: empty/whitespace Cmd+Enter does not save.
+    act(() => editBtn().click());
+    expect(editArea()?.value).toBe("Initial note");
+    setFieldValue(editArea()!, "   ");
+    pressKey(editArea()!, "Enter", { metaKey: true });
+    expect(updateComment).not.toHaveBeenCalled();
+
+    // Non-empty Ctrl+Enter triggers save once and ignores a second shortcut while busy.
+    setFieldValue(editArea()!, "Updated root note");
+    pressKey(editArea()!, "Enter", { ctrlKey: true });
+    pressKey(editArea()!, "Enter", { ctrlKey: true });
+    expect(updateComment).toHaveBeenCalledTimes(1);
+    expect(updateComment).toHaveBeenCalledWith(ISSUE.id, ROOT_COMMENT.id, { body: "Updated root note" });
+
+    // Nothing typed or pressed while it saves is taken, since the save would drop it.
+    expect(editArea()?.readOnly).toBe(true);
+    pressKey(editArea()!, "Escape");
+    await flush();
+    expect(editArea()).not.toBeNull();
+
+    finishSave();
+    await flush();
+    expect(editArea()).toBeNull();
+    expect(document.activeElement).toBe(editBtn());
+    expect(host.textContent).toContain("Updated root note");
+  });
+
+  it("auto-focuses reply edit textarea and supports Cmd/Ctrl+Enter and Escape", async () => {
+    const updateComment = vi.spyOn(api, "updateIssueComment").mockResolvedValue({
+      ...REPLY_COMMENT,
+      body: "Updated reply body",
+    });
+
+    const host = renderPanel([ROOT_COMMENT, REPLY_COMMENT]);
+    const editReplyBtn = () => host.querySelector<HTMLButtonElement>('button[aria-label="Edit reply"]')!;
+
+    act(() => editReplyBtn().click());
+    const editReplyArea = () => host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Edit reply"]');
+    expect(editReplyArea()).not.toBeNull();
+    expect(document.activeElement).toBe(editReplyArea());
+
+    pressKey(editReplyArea()!, "Escape");
+    await flush();
+    expect(editReplyArea()).toBeNull();
+
+    act(() => editReplyBtn().click());
+    setFieldValue(editReplyArea()!, "Updated reply body");
+    await act(async () => {
+      editReplyArea()!.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true, cancelable: true }),
+      );
+    });
+    await flush();
+
+    expect(updateComment).toHaveBeenCalledWith(ISSUE.id, REPLY_COMMENT.id, { body: "Updated reply body" });
+    expect(editReplyArea()).toBeNull();
+    expect(host.textContent).toContain("Updated reply body");
   });
 });

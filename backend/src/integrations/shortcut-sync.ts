@@ -9,12 +9,18 @@ import {
 import type { IssueStatus, ShortcutDestinationConfig } from "@tellfix/shared";
 
 import type { Deps } from "../deps.ts";
-import { UnreadableCredentialsError } from "../store/credentials.ts";
-import type { ConnectionRecord } from "../store/types.ts";
 import { apiUrlOf, openShortcut, shortcutCatalogFor, type ShortcutCredentials } from "./shortcut.ts";
-import { isDone, pullStatus, type SentItem, type StatusSync, type SyncTarget } from "./status-sync.ts";
+import {
+  handleReadFailure,
+  isDone,
+  openSyncCredentials,
+  pullStatus,
+  type SentItem,
+  type StatusSync,
+  type SyncTarget,
+} from "./status-sync.ts";
+import { markConnectionRejected } from "./tokens.ts";
 import type { IssueStatusMove } from "./webhook-events.ts";
-import { reportUnreadableToken } from "./tokens.ts";
 
 // Two-way status sync with Shortcut, on the rules in status-sync.ts. A story
 // is done when it is in a workflow state of type done, whatever the state is
@@ -38,25 +44,9 @@ async function opened(deps: Deps, target: SyncTarget, { externalUrl }: SentItem)
   if (!settings || destination.provider !== "shortcut" || connection.status === "needs_reauth") return null;
   const storyId = externalUrl === null ? null : parseShortcutStoryUrl(externalUrl);
   if (storyId === null) return null;
-  let creds: ShortcutCredentials;
-  try {
-    creds = await openShortcut(settings, connection);
-  } catch (err) {
-    if (!(err instanceof UnreadableCredentialsError)) throw err;
-    reportUnreadableToken(connection, err);
-    return null;
-  }
+  const creds = await openSyncCredentials(deps, connection, () => openShortcut(settings, connection));
+  if (!creds) return null;
   return { ref: { storyId, token: creds.token, apiUrl: apiUrlOf(settings) }, config: destination.config, creds };
-}
-
-/** A 401: the token was revoked. Marks the connection, unless it has been
- *  given a new token since. */
-async function rejected(deps: Deps, conn: ConnectionRecord): Promise<void> {
-  try {
-    await deps.store.integrations?.setConnectionStatus(conn.id, "needs_reauth", { credentials: conn.credentials });
-  } catch (err) {
-    console.error(`[integrations] could not mark connection ${conn.id} as needing a new token:`, err);
-  }
 }
 
 /** The state a story moves to so it is done (or not): the destination's own
@@ -81,7 +71,7 @@ export const shortcutSync: StatusSync = {
     return async (status: IssueStatus) => {
       const now = await getShortcutStory(o.ref);
       if (!now.ok) {
-        if (now.status === 401) await rejected(deps, target.connection);
+        if (now.status === 401) await markConnectionRejected(deps.store.integrations, target.connection);
         return { ok: false, error: now.error };
       }
       const done = isDone(status);
@@ -90,12 +80,13 @@ export const shortcutSync: StatusSync = {
       try {
         stateId = await stateFor(deps, o, now.story, done);
       } catch (err) {
-        if (err instanceof ShortcutApiError && err.status === 401) await rejected(deps, target.connection);
+        if (err instanceof ShortcutApiError && err.status === 401)
+          await markConnectionRejected(deps.store.integrations, target.connection);
         return { ok: false, error: err instanceof Error ? err.message : String(err) };
       }
       if (stateId === null) return { ok: false, error: `story ${o.ref.storyId}'s workflow has no state to move it to` };
       const moved = await setShortcutStoryState(o.ref, stateId);
-      if (!moved.ok && moved.status === 401) await rejected(deps, target.connection);
+      if (!moved.ok && moved.status === 401) await markConnectionRejected(deps.store.integrations, target.connection);
       return moved.ok ? { ok: true } : { ok: false, error: moved.error };
     };
   },
@@ -105,12 +96,10 @@ export const shortcutSync: StatusSync = {
     const now = await getShortcutStory(o.ref);
     if (now.ok) return { done: now.story.completed };
     // Sending the event again won't bring back a token or a deleted story.
-    if (now.status === 401) {
-      await rejected(deps, target.connection);
-      return null;
-    }
-    if (now.status === 404) return null;
-    throw new Error(`could not read story ${o.ref.storyId}: ${now.error}`);
+    return handleReadFailure(deps, target.connection, now, {
+      permanent: "404",
+      toError: () => new Error(`could not read story ${o.ref.storyId}: ${now.error}`),
+    });
   },
 };
 

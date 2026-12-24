@@ -2,7 +2,9 @@ import type { ApiToken, CreatedApiToken, DeviceAuthorization, DeviceGrant, Proje
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { app } from "../src/app.ts";
+import { markConnectionRejected } from "../src/integrations/tokens.ts";
 import { DEVICE_GRANT_TYPE } from "../src/routes/oauth.ts";
+import type { SealedCredentials } from "../src/store/credentials.ts";
 import { getStore } from "../src/store/index.ts";
 import { CLI_TOKEN_IDLE_MS, DEVICE_CODE_LIFETIME_MS, POLL_INTERVAL_MS } from "../src/store/token-rules.ts";
 import { addMember, authCookie, expireTrial, makeProject, makeToken, makeUser, teamOf } from "./helpers.ts";
@@ -428,5 +430,43 @@ describe("/api/tokens", () => {
     expect((await app.request(`/api/tokens/${mine.id}`, { method: "DELETE", headers: { cookie } })).status).toBe(200);
     expect((await app.request("/api/me", { headers: mine.headers })).status).toBe(401);
     expect((await app.request(`/api/tokens/${mine.id}`, { method: "DELETE", headers: { cookie } })).status).toBe(404);
+  });
+});
+
+describe("markConnectionRejected", () => {
+  const sealed = "enc:v1:sealed" as SealedCredentials;
+  const refreshed = "enc:v1:refreshed" as SealedCredentials;
+
+  it("marks the connection as needs_reauth with conn.credentials by default", async () => {
+    const setConnectionStatus = vi.fn().mockResolvedValue(undefined);
+    await markConnectionRejected({ setConnectionStatus }, { id: "conn-1", credentials: sealed });
+    expect(setConnectionStatus).toHaveBeenCalledWith("conn-1", "needs_reauth", { credentials: sealed });
+  });
+
+  it("uses an explicit credentials snapshot when provided, including null", async () => {
+    const setConnectionStatus = vi.fn().mockResolvedValue(undefined);
+    await markConnectionRejected({ setConnectionStatus }, { id: "conn-1", credentials: sealed }, refreshed);
+    expect(setConnectionStatus).toHaveBeenCalledWith("conn-1", "needs_reauth", { credentials: refreshed });
+
+    await markConnectionRejected({ setConnectionStatus }, { id: "conn-1", credentials: sealed }, null);
+    expect(setConnectionStatus).toHaveBeenCalledWith("conn-1", "needs_reauth", { credentials: null });
+  });
+
+  it("is a no-op when the integrations store is undefined", async () => {
+    await expect(markConnectionRejected(undefined, { id: "conn-1", credentials: sealed })).resolves.toBeUndefined();
+  });
+
+  it("logs and does not throw when setConnectionStatus rejects", async () => {
+    const err = new Error("db unavailable");
+    const setConnectionStatus = vi.fn().mockRejectedValue(err);
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await expect(
+        markConnectionRejected({ setConnectionStatus }, { id: "conn-1", credentials: sealed }),
+      ).resolves.toBeUndefined();
+      expect(spy).toHaveBeenCalledWith("[integrations] could not mark connection conn-1 as needing a new token:", err);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

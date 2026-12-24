@@ -903,6 +903,208 @@ describe("MarkupOverlay", () => {
     }
   });
 
+  it("returns focus to the colour toggle button inside a shadow root when a colour swatch is chosen", () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const shadow = host.attachShadow({ mode: "open" });
+    const mount = document.createElement("div");
+    shadow.appendChild(mount);
+    const shadowRoot = createRoot(mount);
+
+    try {
+      act(() => {
+        shadowRoot.render(<MarkupOverlay onDone={() => {}} onCancel={() => {}} />);
+      });
+      const colorBtn = shadow.querySelector<HTMLButtonElement>('button[aria-label^="Colour:"]');
+      if (!colorBtn) throw new Error("Colour button not found");
+
+      act(() => colorBtn.click());
+      expect(colorBtn.getAttribute("aria-expanded")).toBe("true");
+
+      const blueSwatch = shadow.querySelector<HTMLButtonElement>('button[aria-label="Blue"]');
+      if (!blueSwatch) throw new Error("Blue swatch button not found");
+      act(() => blueSwatch.focus());
+      expect(shadow.activeElement).toBe(blueSwatch);
+
+      act(() => blueSwatch.click());
+      expect(colorBtn.getAttribute("aria-expanded")).toBe("false");
+      expect(colorBtn.getAttribute("aria-label")).toBe("Colour: Blue");
+      expect(shadow.activeElement).toBe(colorBtn);
+    } finally {
+      act(() => shadowRoot.unmount());
+      host.remove();
+    }
+  });
+
+  it("returns focus to the open MarkTextInput when Keep editing or Escape dismisses DiscardStrip", () => {
+    act(() => {
+      root.render(<MarkupOverlay onDone={() => {}} onCancel={() => {}} />);
+    });
+
+    typeNote("unsaved note");
+    const noteInput = container.querySelector<HTMLInputElement>('input[aria-label="Annotation note"]');
+    if (!noteInput) throw new Error("MarkTextInput not found");
+
+    const cancelBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Cancel (Esc)"]');
+    if (!cancelBtn) throw new Error("Cancel button not found");
+
+    // Open DiscardStrip and dismiss via Keep editing button
+    act(() => cancelBtn.click());
+    const keepBtn = Array.from(container.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "Keep editing",
+    );
+    if (!keepBtn) throw new Error("Keep editing button not found");
+    expect(document.activeElement).toBe(keepBtn);
+
+    act(() => keepBtn.click());
+    expect(container.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(document.activeElement).toBe(noteInput);
+
+    // Reopen DiscardStrip and dismiss via Escape
+    act(() => cancelBtn.click());
+    expect(container.querySelector('[role="alertdialog"]')).not.toBeNull();
+    act(() => {
+      document.activeElement?.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true, composed: true }),
+      );
+    });
+    expect(container.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(document.activeElement).toBe(noteInput);
+  });
+
+  it("closes immediately on Cancel or Escape when re-editing unchanged initialMarks, and asks Discard your changes? once modified", () => {
+    const savedMarks: Mark[] = [{ kind: "box", id: "m1", color: "#dc2626", x: 20, y: 20, width: 100, height: 60 }];
+    const onCancel = vi.fn();
+    act(() => {
+      root.render(<MarkupOverlay initialMarks={savedMarks} onDone={() => {}} onCancel={onCancel} />);
+    });
+    const surface = container.firstElementChild as HTMLElement;
+    const button = (name: string) =>
+      Array.from(container.querySelectorAll("button")).find(
+        (b) => b.textContent?.trim() === name || b.getAttribute("aria-label") === name,
+      );
+    const question = () => container.querySelector('[role="alertdialog"]');
+
+    // Unchanged re-edit: Cancel and Escape close immediately with no prompt.
+    act(() => button("Cancel (Esc)")?.click());
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(question()).toBeNull();
+
+    act(() => {
+      surface.focus();
+      document.activeElement?.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, composed: true }),
+      );
+    });
+    expect(onCancel).toHaveBeenCalledTimes(2);
+    expect(question()).toBeNull();
+
+    // Draw a second box: Cancel asks "Discard your changes?"
+    const mouse = { id: 1, primary: true, kind: "mouse" };
+    pointerAs(surface, "pointerdown", mouse, 150, 20);
+    pointerAs(surface, "pointermove", mouse, 220, 80);
+    pointerAs(surface, "pointerup", mouse, 220, 80);
+
+    act(() => button("Cancel (Esc)")?.click());
+    expect(onCancel).toHaveBeenCalledTimes(2);
+    expect(question()?.textContent).toContain("Discard your changes?");
+
+    // Keep editing, undo back to initialMarks -> clean again, closes without prompt.
+    act(() => button("Keep editing")?.click());
+    expect(question()).toBeNull();
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "z", metaKey: true }));
+    });
+    act(() => button("Cancel (Esc)")?.click());
+    expect(onCancel).toHaveBeenCalledTimes(3);
+    expect(question()).toBeNull();
+
+    // Redo change and confirm Discard -> calls onCancel.
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "z", metaKey: true, shiftKey: true }));
+    });
+    act(() => button("Cancel (Esc)")?.click());
+    expect(question()?.textContent).toContain("Discard your changes?");
+    act(() => button("Discard")?.click());
+    expect(onCancel).toHaveBeenCalledTimes(4);
+  });
+
+  it("says how to remove the selected mark, in words that a click goes through", () => {
+    const savedMarks: Mark[] = [{ kind: "box", id: "m1", color: "#dc2626", x: 20, y: 20, width: 100, height: 60 }];
+    act(() => {
+      root.render(<MarkupOverlay initialMarks={savedMarks} onDone={() => {}} onCancel={() => {}} />);
+    });
+    const surface = container.firstElementChild as HTMLElement;
+    const dock = container.querySelector<HTMLElement>('[data-tellfix-dock="true"]');
+    expect(dock).not.toBeNull();
+
+    // Switch to Select tool and click the box edge.
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "v" }));
+    });
+    pointerAs(surface, "pointerdown", { id: 1, primary: true, kind: "mouse" }, 20, 50);
+
+    const expectedText = "Box 1 selected. Press Delete or Backspace to remove.";
+    // Visible in dock status bar (not only sr-only)
+    expect(dock?.textContent).toContain(expectedText);
+    // Still announced in sr-only status region
+    expect(container.querySelector('[role="status"]')?.textContent?.trim()).toBe(expectedText);
+
+    // Only words: a button here would lie over marks that were in reach before.
+    const said = [...dock!.querySelectorAll("span")].find((el) => el.textContent === expectedText)!;
+    expect(said.closest(".pointer-events-auto")).toBeNull();
+    expect(said.querySelector("button")).toBeNull();
+
+    // The toolbar's Delete goes disabled once it has worked: focus goes to the canvas.
+    const remove = [...dock!.querySelectorAll("button")].find((b) =>
+      b.getAttribute("aria-label")?.startsWith("Delete"),
+    )!;
+    act(() => {
+      remove.focus();
+      remove.click();
+    });
+    expect(surface.querySelectorAll(":scope > svg rect")).toHaveLength(0);
+    expect(dock?.textContent).not.toContain(expectedText);
+    expect(document.activeElement).toBe(surface);
+  });
+
+  it("moves focus into the colour picker, and back once a colour is picked", () => {
+    act(() => {
+      root.render(<MarkupOverlay onDone={() => {}} onCancel={() => {}} />);
+    });
+    const colour = container.querySelector<HTMLButtonElement>('button[aria-label^="Colour"]')!;
+    act(() => colour.click());
+    expect(document.activeElement?.getAttribute("aria-pressed")).toBe("true");
+    act(() => container.querySelector<HTMLButtonElement>('button[aria-label="Yellow"]')!.click());
+    expect(document.activeElement).toBe(colour);
+    expect(colour.getAttribute("aria-label")).toContain("Yellow");
+  });
+
+  it("replaces the dock secondary slot with open popovers so popovers never overlap hints or banners", () => {
+    act(() => {
+      root.render(<MarkupOverlay hint="Custom markup hint" onDone={() => {}} onCancel={() => {}} />);
+    });
+    const dock = container.querySelector<HTMLElement>('[data-tellfix-dock="true"]');
+    expect(dock?.textContent).toContain("Custom markup hint");
+
+    // Opening color picker replaces the hint in the secondary slot.
+    const colourBtn = container.querySelector<HTMLButtonElement>('button[aria-label^="Colour"]')!;
+    act(() => colourBtn.click());
+    expect(dock?.textContent).not.toContain("Custom markup hint");
+    expect(container.querySelector('button[aria-label="Yellow"]')).not.toBeNull();
+
+    // Opening shortcuts menu replaces color picker and keeps hint hidden.
+    const shortcutsBtn = container.querySelector<HTMLButtonElement>('button[aria-label^="Keyboard shortcuts"]')!;
+    act(() => shortcutsBtn.click());
+    expect(dock?.textContent).not.toContain("Custom markup hint");
+    expect(container.querySelector('[role="menu"][aria-label="Keyboard shortcuts"]')).not.toBeNull();
+    expect(container.querySelector('button[aria-label="Yellow"]')).toBeNull();
+
+    // Closing shortcuts menu restores the hint.
+    act(() => shortcutsBtn.click());
+    expect(dock?.textContent).toContain("Custom markup hint");
+  });
+
   it("supports crop tool drag, corner adjustment, undo/redo, and passes crop box to onDone", () => {
     const onDone = vi.fn();
     act(() => {

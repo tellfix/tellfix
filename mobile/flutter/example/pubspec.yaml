@@ -1,0 +1,25 @@
+name: tellfix_example
+description: Local Tellfix feedback demo for Android and iOS.
+publish_to: none
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  go_router: ^17.0.0
+  material_ui: ^1.1.0
+  tellfix:
+    path: ../
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+  integration_test:
+    sdk: flutter
+
+flutter:
+  uses-material-design: true

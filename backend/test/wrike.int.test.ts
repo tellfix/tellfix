@@ -224,6 +224,30 @@ describe("connecting Wrike", () => {
     });
   });
 
+  it("still makes the other destinations' webhooks again on reconnect when one can't be saved", async () => {
+    const wr = fakeWrike();
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { me, project, cookie, headers } = await setup();
+    const conn = await makeWrikeConnection(me.id);
+    const other = await makeProject(me.id);
+    for (const id of [project.id, other.id]) await put(headers, id, conn.id, { ...input, featureFolderId: undefined });
+    const { integrations } = getStore();
+    const [first, second] = await integrations.listDestinationsByConnection(conn.id);
+    wr.hooks.clear();
+    const save = integrations.saveDestination.bind(integrations);
+    vi.spyOn(integrations, "saveDestination").mockImplementation((dest) =>
+      dest.projectId === first!.projectId ? Promise.reject(new Error("database down")) : save(dest),
+    );
+
+    await callback(cookie, { code: "good-code", state: await stateFor(cookie, project.id) });
+    await vi.waitFor(async () => {
+      const dest = (await stored.destinations()).find((d) => d.id === second!.id);
+      const [hook] = (dest?.provider === "wrike" && dest.config.webhook?.hooks) || [];
+      expect(hook && wr.hooks.has(hook.id)).toBe(true);
+    });
+    expect(error).toHaveBeenCalledWith(expect.stringContaining(`destination ${first!.id}`), "database down");
+  });
+
   it("goes back to Settings saying how it ended", async () => {
     const { project, cookie } = await setup();
     const back = async (params: Record<string, string>) => {
@@ -499,6 +523,39 @@ describe("saving a Wrike destination", () => {
     expect(wr.hooks.size).toBe(0);
   });
 
+  it("removes the webhooks only once the destination or project is gone", async () => {
+    const wr = fakeWrike();
+    const { me, project, headers } = await setup();
+    const conn = await makeWrikeConnection(me.id);
+    const { integrations, projects } = getStore();
+    // A delete that fails keeps the row, so its webhooks have to be there still.
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await put(headers, project.id, conn.id, input);
+    vi.spyOn(integrations, "deleteDestination").mockRejectedValueOnce(new Error("database down"));
+    expect(
+      (await app.request(`/api/projects/${project.id}/destinations/wrike`, { method: "DELETE", headers })).status,
+    ).toBe(500);
+    expect(wr.hooks.size).toBe(2);
+
+    vi.spyOn(projects, "delete").mockRejectedValueOnce(new Error("database down"));
+    expect((await app.request(`/api/projects/${project.id}`, { method: "DELETE", headers })).status).toBe(500);
+    expect(wr.hooks.size).toBe(2);
+  });
+
+  it("disconnects a connection that needs reconnecting without calling Wrike", async () => {
+    const wr = fakeWrike();
+    const { me, project, headers } = await setup();
+    const conn = await makeWrikeConnection(me.id);
+    await put(headers, project.id, conn.id, input);
+    await getStore().integrations.setConnectionStatus(conn.id, "needs_reauth");
+    const calls = wr.calls.length;
+    expect((await app.request(`/api/integrations/connections/${conn.id}`, { method: "DELETE", headers })).status).toBe(
+      200,
+    );
+    expect(wr.calls.length).toBe(calls);
+    expect(await stored.destinations()).toEqual([]);
+  });
+
   it("removes the connection's webhooks when it is disconnected", async () => {
     const wr = fakeWrike();
     const { me, project, headers } = await setup();
@@ -616,13 +673,33 @@ describe("saving a Wrike destination", () => {
     expect(await stored.destinations()).toEqual([]);
   });
 
+  it("removes the webhooks it just made when the destination can't be saved", async () => {
+    const wr = fakeWrike();
+    const { me, project, headers } = await setup();
+    const conn = await makeWrikeConnection(me.id);
+    const failing = vi
+      .spyOn(getStore().integrations, "saveDestination")
+      .mockRejectedValueOnce(new Error("database went away"));
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const res = await put(headers, project.id, conn.id, input);
+    expect(res.status).toBe(500);
+    expect(wr.calls.some((c) => c.method === "POST" && c.path.endsWith("/webhooks"))).toBe(true);
+    expect(wr.calls.some((c) => c.method === "DELETE" && c.path.includes("/webhooks/"))).toBe(true);
+    expect(wr.hooks.size).toBe(0);
+    failing.mockRestore();
+    error.mockRestore();
+  });
+
   it("marks the connection when its token is rejected on save", async () => {
     fakeWrike({ rejectAll: true });
     const { me, project, headers } = await setup();
     const conn = await makeWrikeConnection(me.id);
     const res = await put(headers, project.id, conn.id, input);
     expect(res.status).toBe(409);
-    expect(await res.json()).toMatchObject({ code: "needs_reauth" });
+    expect(await res.json()).toEqual({
+      error: "Wrike rejected the connection. Connect Wrike again.",
+      code: "needs_reauth",
+    });
     expect((await getStore().integrations.getConnection(conn.id))?.status).toBe("needs_reauth");
   });
 });

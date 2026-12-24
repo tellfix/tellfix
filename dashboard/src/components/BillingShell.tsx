@@ -24,7 +24,11 @@ export function BillingShell({
         >
           <Wordmark link={showProjects} />
           <div className="flex min-w-0 items-center gap-4 sm:gap-6">
-            {email && <span className="truncate text-xs text-muted sm:text-sm">{email}</span>}
+            {email && (
+              <span className="truncate text-xs text-muted sm:text-sm" title={email}>
+                {email}
+              </span>
+            )}
             {showProjects && (
               <Link to="/" className="shrink-0 text-sm text-muted hover:text-emphasis">
                 Projects
@@ -33,7 +37,7 @@ export function BillingShell({
             <button
               type="button"
               onClick={() => void logout()}
-              className="shrink-0 text-sm text-muted hover:text-emphasis"
+              className="shrink-0 rounded-sm text-sm text-muted focus-ring hover:text-emphasis"
             >
               Log out
             </button>

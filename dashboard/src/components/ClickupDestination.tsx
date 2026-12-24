@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useEffectEvent, useState } from "react";
+import { useCallback, useState } from "react";
 import type { DestinationInputs, ProjectDestination } from "@tellfix/shared";
 
 import { api } from "../lib/api";
@@ -13,15 +13,8 @@ import {
   syncsStatus,
 } from "../lib/integrations";
 import { useDestinationAction, type DestinationAction } from "../lib/use-destination-action";
-import { usePick } from "../lib/use-pick";
-import {
-  Checkbox,
-  DESTINATION_SELECT_CLASS,
-  InlineConfirm,
-  SendTest,
-  StopSending,
-  TestReportLink,
-} from "./DestinationControls";
+import { usePick, usePickRejection } from "../lib/use-pick";
+import { Checkbox, DESTINATION_SELECT_CLASS, DestinationSettingsFooter } from "./DestinationControls";
 import { OAuthDestinationCard } from "./OAuthDestinationCard";
 import { ClickupMark } from "./ProviderMark";
 import { Button } from "./ui/button";
@@ -176,11 +169,7 @@ function TaskSettings({
 
   // ClickUp turned the token down just now: the card has more to say about
   // that than these lists do.
-  const onRejected = useEffectEvent(onChanged);
-  const rejected = [workspaces, spaces, lists, list].some((l) => l.rejected);
-  useEffect(() => {
-    if (rejected) onRejected();
-  }, [rejected]);
+  usePickRejection([workspaces, spaces, lists, list], onChanged);
 
   const statuses = list.data?.id === listId ? list.data.statuses : [];
   const startOptions = statuses.filter((s) => !isClickupDone(s));
@@ -329,7 +318,7 @@ function TaskSettings({
               disabled={busy}
               aria-pressed={picked.includes(t.name)}
               onClick={() => toggleTag(t.name)}
-              className={`rounded-md border border-default px-2 py-0.5 text-xs ${
+              className={`rounded-md border border-default px-2 py-0.5 text-xs focus-ring ${
                 picked.includes(t.name) ? "bg-interactive-hover text-emphasis" : "text-muted hover:text-emphasis"
               }`}
             >
@@ -356,53 +345,36 @@ function TaskSettings({
           ))}
       </div>
 
-      <div className="flex flex-wrap items-center justify-end gap-2 pt-3">
-        {destination && (
-          <>
-            <StopSending disabled={busy} onStop={onRequestStop} />
-            <SendTest
-              disabled={busy}
-              pending={pending === "test"}
-              onTest={() =>
-                void run("test", async () => {
-                  setSent(null);
-                  const task = await api.testDestination(projectId, "clickup");
-                  setSent({ url: task.url, draft: draftKey });
-                })
-              }
-            />
-          </>
-        )}
-        <Button type="submit" variant="outline" size="sm" disabled={busy || !ready}>
-          {pending === "save" ? "Saving…" : destination ? "Save" : "Send reports to ClickUp"}
-        </Button>
-      </div>
-      {confirmingStop && destination && (
-        <div className="pt-2">
-          <InlineConfirm
-            message={stopSendingConfirmationText({ projectName, teamName, provider: "clickup" })}
-            confirmLabel="Stop sending"
-            busyLabel="Stopping…"
-            busy={pending === "stop"}
-            onConfirm={() =>
-              void run("stop", async () => {
-                setSent(null);
-                await api.deleteDestination(projectId, "clickup");
-                onCancelStop();
-                onChanged();
-              })
-            }
-            onCancel={onCancelStop}
-          />
-        </div>
-      )}
-      {(error ?? loadError) && <p className="text-xs text-error">{error ?? loadError}</p>}
-      <TestReportLink
+      <DestinationSettingsFooter
+        saved={Boolean(destination)}
+        ready={ready}
+        busy={busy}
+        pending={pending}
+        createLabel="Send reports to ClickUp"
+        onTest={() =>
+          void run("test", async () => {
+            setSent(null);
+            const task = await api.testDestination(projectId, "clickup");
+            setSent({ url: task.url, draft: draftKey });
+          })
+        }
+        confirmingStop={confirmingStop}
+        stopMessage={stopSendingConfirmationText({ projectName, teamName, provider: "clickup" })}
+        onRequestStop={onRequestStop}
+        onConfirmStop={() =>
+          void run("stop", async () => {
+            setSent(null);
+            await api.deleteDestination(projectId, "clickup");
+            onCancelStop();
+            onChanged();
+          })
+        }
+        onCancelStop={onCancelStop}
+        error={error ?? loadError}
         sent={sent}
         draftKey={draftKey}
-        prefix="Test report created:"
-        linkText="see the task in ClickUp"
-        suffix=". It's safe to delete."
+        testLinkText="see the task in ClickUp"
+        testLinkSuffix=". It's safe to delete."
       />
     </form>
   );
