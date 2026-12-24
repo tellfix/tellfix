@@ -424,10 +424,6 @@ export function clock(ms: number): string {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
-export function stepLines(steps: readonly Step[]): string[] {
-  return steps.map((step) => `${clock(step.at)}  ${step.text}`);
-}
-
 // A native app sends its steps already named (the `events` part, an
 // `AppEventLog`): screens, taps, typing, scrolls, the app going to the
 // background, network changes and the host's own log lines. This reads them
