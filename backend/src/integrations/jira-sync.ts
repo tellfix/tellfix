@@ -2,6 +2,7 @@ import { getJiraIssueState, JiraApiError, parseJiraIssueUrl, transitionJiraIssue
 import type { IssueStatus } from "@tellfix/shared";
 
 import type { Deps } from "../deps.ts";
+import type { ConnectionRecord } from "../store/types.ts";
 import { closeReasonForResolution, jiraAccess, openJira, type JiraSettings } from "./jira.ts";
 import {
   handleReadFailure,
@@ -109,22 +110,21 @@ export const jiraSync: StatusSync = {
 
 /** What a webhook delivery says about the issue: its key, and where it
  *  came from (`issue.self`). */
-interface JiraIssueEvent {
+export interface JiraIssueEvent {
   key: string;
   /** The issue's REST address: on the site (`https://acme.atlassian.net/rest/...`)
    *  or through the API gateway (`https://api.atlassian.com/ex/jira/<cloudId>/rest/...`). */
   self: string;
 }
 
-/**
- * A Jira issue Tellfix filed changed status: move the report to the side the
- * issue is on now, when its destination still syncs and the event came from
- * the site it was filed on (`pullStatus`). Returns the report's status
- * before and the report after when it moved, for the other trackers and its
- * `issue.status_changed` webhooks; null when nothing changed. Throws when
- * the store or Jira fails, so the route answers 500 and Jira sends it again.
- */
-export async function pullStatusFromJira(deps: Deps, event: JiraIssueEvent): Promise<IssueStatusMove | null> {
+/** Resolves the candidate browse URLs and connection matcher for a Jira webhook issue. */
+export async function jiraEventTarget(
+  deps: Deps,
+  event: JiraIssueEvent,
+): Promise<{
+  externalUrls: string[];
+  from: (conn: ConnectionRecord, destination: { provider: string; config: unknown }) => boolean;
+} | null> {
   const settings = deps.integrations.jira;
   if (!settings) return null;
   let self: URL;
@@ -144,14 +144,32 @@ export async function pullStatusFromJira(deps: Deps, event: JiraIssueEvent): Pro
   // when the event names the site by its cloud id.
   const sites = cloudId ? await sitesOf(deps, settings, cloudId) : [self.origin];
   if (sites.length === 0) return null;
-  return pullStatus(deps, jiraSync, {
+  return {
     externalUrls: sites.map((site) => `${site}/browse/${event.key}`),
     // The event has to come from the site the issue was filed on.
     from: (conn, destination) =>
       cloudId !== undefined
         ? conn.externalId === cloudId
-        : destination.provider === "jira" && destination.config.siteUrl === self.origin,
-  });
+        : destination.provider === "jira" &&
+          typeof destination.config === "object" &&
+          destination.config !== null &&
+          "siteUrl" in destination.config &&
+          destination.config.siteUrl === self.origin,
+  };
+}
+
+/**
+ * A Jira issue Tellfix filed changed status: move the report to the side the
+ * issue is on now, when its destination still syncs and the event came from
+ * the site it was filed on (`pullStatus`). Returns the report's status
+ * before and the report after when it moved, for the other trackers and its
+ * `issue.status_changed` webhooks; null when nothing changed. Throws when
+ * the store or Jira fails, so the route answers 500 and Jira sends it again.
+ */
+export async function pullStatusFromJira(deps: Deps, event: JiraIssueEvent): Promise<IssueStatusMove | null> {
+  const target = await jiraEventTarget(deps, event);
+  if (!target) return null;
+  return pullStatus(deps, jiraSync, target);
 }
 
 /** The addresses of the site with this cloud id, as its connections know it. */

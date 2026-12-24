@@ -190,7 +190,7 @@ export function Checkbox({
 }
 
 /** For a destination that is saved: take it away. */
-export function StopSending({ disabled, onStop }: { disabled: boolean; onStop: () => void }) {
+function StopSending({ disabled, onStop }: { disabled: boolean; onStop: () => void }) {
   return (
     <Button type="button" variant="ghost" size="sm" disabled={disabled} onClick={onStop}>
       Stop sending

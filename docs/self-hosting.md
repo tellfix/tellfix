@@ -117,8 +117,8 @@ A Team installs your GitHub App (Settings → Destinations → Connect GitHub),
 and each project then opens an issue for every new report in the repository
 it picks. The app needs the **Issues (Read & write)** repository permission,
 and its webhook (`<publicUrl>/webhooks/github`, signed with
-`GITHUB_WEBHOOK_SECRET`) needs the **Issues** event as well as the
-installation events.
+`GITHUB_WEBHOOK_SECRET`) needs the **Issues** and **Issue comment** events as
+well as the installation events.
 
 Status syncs both ways while a project's GitHub destination has "Close and
 reopen issues on both sides" on (the default). Resolving or closing a report
@@ -128,6 +128,13 @@ won't fix or duplicate when GitHub was told not planned or duplicate; reopening
 it reopens the report. Changes within one side, such as resolved to closed,
 stay where they are. An app without the Issues event still files issues; only
 GitHub's side of the sync is missing.
+
+Comment sync is opt-in per destination ("Sync comments both ways", off by
+default). When enabled, new comments from GitHub appear on the linked report
+(requires the **Issue comment** webhook event; without it, inbound comment sync
+does nothing) and public comments posted in Tellfix sync to the linked GitHub
+issue (internal comments stay in Tellfix). Edits and deletions do not sync
+between Tellfix and GitHub.
 
 ## Azure DevOps
 
