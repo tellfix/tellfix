@@ -1,3 +1,4 @@
+import type { Options } from "modern-screenshot";
 import { defaultCaptureLoader, type CaptureLoader } from "./loader.ts";
 import { paintMarks, pixelateRegion, translateMark, type Box, type Mark } from "./marks.ts";
 import {
@@ -428,6 +429,139 @@ export async function withReadableFonts<T>(
   }
 }
 
+type Media = HTMLImageElement | HTMLVideoElement;
+
+/** Whether `media` is still on its way. A video that isn't fetching
+ *  (`preload="none"`, no source) has nothing to wait for but its poster. */
+function isLoading(media: Media): boolean {
+  if (media instanceof HTMLImageElement) return !media.complete;
+  if (media.networkState === HTMLMediaElement.NETWORK_LOADING) return media.readyState < 2;
+  return !media.currentSrc && !!media.poster;
+}
+
+/** Settles once `media` has loaded or failed. */
+function loadedOrFailed(media: Media): Promise<void> {
+  let target: Media = media;
+  if (media instanceof HTMLVideoElement && !media.currentSrc && media.poster) {
+    target = new Image();
+    target.src = media.poster;
+  }
+  return new Promise((resolve) => {
+    target.addEventListener(target instanceof HTMLVideoElement ? "loadeddata" : "load", () => resolve(), {
+      once: true,
+    });
+    target.addEventListener("error", () => resolve(), { once: true });
+  });
+}
+
+/** Waits, up to `timeout`, for the images and videos on screen that are still
+ *  loading, and returns the images that are not on screen. Those are not
+ *  waited for: a `loading="lazy"` image further down, or in a closed menu, does
+ *  not load until it is shown. The browser's own test for that is an
+ *  intersection, which also leaves out what a scroller clips. */
+async function mediaInView(timeout: number): Promise<HTMLImageElement[]> {
+  const loading = Array.from(document.querySelectorAll<Media>("img, video")).filter(isLoading);
+  // Without an observer there is no telling what is on screen: let the
+  // library's own wait, cut short below, be the only one.
+  if (loading.length === 0 || typeof IntersectionObserver === "undefined") return [];
+  const entries = await Promise.race([
+    new Promise<IntersectionObserverEntry[]>((resolve) => {
+      const observer = new IntersectionObserver(
+        (seen) => {
+          observer.disconnect();
+          resolve(seen);
+        },
+        // In a frame, what its own viewport shows, as the shot does: by default
+        // it is what the page around the frame leaves in view.
+        { root: document },
+      );
+      for (const media of loading) observer.observe(media);
+    }),
+    sleep(timeout).then(() => []),
+  ]);
+  const shown = entries.filter((entry) => entry.isIntersecting).map((entry) => entry.target as Media);
+  await Promise.race([Promise.all(shown.filter(isLoading).map(loadedOrFailed)), sleep(timeout)]);
+  return entries
+    .filter((entry) => !entry.isIntersecting)
+    .map((entry) => entry.target)
+    .filter((media) => media instanceof HTMLImageElement);
+}
+
+const BLANK_IMAGE = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+
+/** Empties the clones of `unseen` images that have still not loaded.
+ *  modern-screenshot fetches every image it cloned, and a hidden one is cloned
+ *  for its place in the layout: a slow one would hold up the shot. A clone is
+ *  told by the node that passed `filter` just before it, not by its address,
+ *  which an image that is shown (in a shadow root, say) can share. */
+function skipUnseenImages(unseen: HTMLImageElement[]): {
+  filtered: (node: Node) => void;
+  cloned: (clone: Node) => void;
+} {
+  const pending = new Set<Node>(unseen.filter((img) => !img.complete));
+  let source: Node | undefined;
+  return {
+    filtered(node) {
+      source = node;
+    },
+    cloned(clone) {
+      const skip = source !== undefined && pending.has(source);
+      source = undefined;
+      if (!skip || !(clone instanceof HTMLImageElement)) return;
+      clone.srcset = "";
+      clone.src = BLANK_IMAGE;
+    },
+  };
+}
+
+/** What `video` shows right now, as an image: its current frame, or else its
+ *  poster, or nothing. Undefined if the page may not read its pixels. */
+function videoStill(video: HTMLVideoElement): string | undefined {
+  const { videoWidth: width, videoHeight: height, offsetWidth, offsetHeight } = video;
+  if (video.readyState < 2 || !width || !height) return video.poster || BLANK_IMAGE;
+  if (!offsetWidth || !offsetHeight) return BLANK_IMAGE;
+  // no more pixels than it takes up on screen
+  const fit = Math.min(1, Math.max(offsetWidth / width, offsetHeight / height) * (window.devicePixelRatio || 1));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(width * fit));
+  canvas.height = Math.max(1, Math.round(height * fit));
+  try {
+    canvas.getContext("2d")?.drawImage(video, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL();
+  } catch {
+    return undefined;
+  }
+}
+
+/** Has modern-screenshot draw videos as stills. Left to itself it loads each
+ *  one again and waits for that with no time limit, so a video with no source
+ *  yet, `preload="none"`, a camera or a stalled server would hold up the shot
+ *  for good. Given a video with a poster and no source, it draws the poster:
+ *  `prepare` makes each video read as one until `restore`, which has to run as
+ *  soon as it is cloned: the page can't set its poster in between. A video whose
+ *  pixels can't be read is left as it is, since it has loaded once already. */
+function videoStills(): { prepare: (node: Node) => void; restore: () => void } {
+  const prepared: HTMLVideoElement[] = [];
+  return {
+    prepare(node) {
+      // by name: one in a same-origin frame is of that frame's own class
+      if (node.nodeName !== "VIDEO") return;
+      const video = node as HTMLVideoElement;
+      const poster = videoStill(video);
+      if (poster === undefined) return;
+      prepared.push(video);
+      Object.defineProperty(video, "currentSrc", { value: "", configurable: true });
+      Object.defineProperty(video, "poster", { value: poster, configurable: true });
+    },
+    restore() {
+      for (const video of prepared.splice(0)) {
+        Reflect.deleteProperty(video, "currentSrc");
+        Reflect.deleteProperty(video, "poster");
+      }
+    },
+  };
+}
+
 /** Render the current viewport to a canvas. */
 async function viewportCanvas({
   exclude,
@@ -436,8 +570,10 @@ async function viewportCanvas({
   assetTimeoutMs = ASSET_TIMEOUT_MS,
   loader = defaultCaptureLoader,
 }: CaptureViewportOptions): Promise<HTMLCanvasElement> {
-  const { domToCanvas } = await loader.rasteriser();
+  const { domToCanvas, createContext } = await loader.rasteriser();
   await afterPaint();
+  // A browser that can't tell what is on screen still gets its shot.
+  const unseen = createContext ? await mediaInView(assetTimeoutMs).catch(() => []) : [];
   // Measured from the live page as it is cloned, painted onto the canvas below.
   const covers = screenshotCovers(privacy, exclude);
   const vw = window.innerWidth;
@@ -449,14 +585,36 @@ async function viewportCanvas({
   const docHeight = Math.max(box.height, document.documentElement.scrollHeight, vh + scrollY);
   const scale = captureScale(window.devicePixelRatio, vw * vh, maxScale);
   const hooks = maskedCloneHooks(privacy, viewportFilter(exclude));
+  const skipUnseen = skipUnseenImages(unseen);
+  const stills = videoStills();
+  const render = async (options: Options) => {
+    if (!createContext) return domToCanvas(document.documentElement, options);
+    // Creating a context waits up to `timeout` for every image on the page.
+    // The ones in view have had their wait: don't give the rest one.
+    const context = await createContext(document.documentElement, { ...options, timeout: 1, autoDestruct: true });
+    context.timeout = assetTimeoutMs;
+    return domToCanvas(context);
+  };
   const canvas = await withReadableFonts(() =>
-    domToCanvas(document.documentElement, {
+    render({
       width: vw,
       height: vh,
       scale,
       timeout: assetTimeoutMs,
-      filter: hooks.filter,
-      onCloneEachNode: hooks.onCloneEachNode,
+      // called on each node just before it is cloned
+      filter: (node) => {
+        const kept = hooks.filter(node);
+        if (kept) {
+          skipUnseen.filtered(node);
+          stills.prepare(node);
+        }
+        return kept;
+      },
+      onCloneEachNode: (clone) => {
+        stills.restore();
+        hooks.onCloneEachNode?.(clone);
+        skipUnseen.cloned(clone);
+      },
       // Every @font-face in the host's CSS is fetched and inlined; on a
       // font-heavy page that dominates capture time. One modern format is
       // enough - a host serving only legacy formats falls back to system fonts
@@ -479,7 +637,7 @@ async function viewportCanvas({
         }
       },
     }),
-  );
+  ).finally(stills.restore);
   hooks.verify();
 
   const ctx = canvas.getContext("2d");

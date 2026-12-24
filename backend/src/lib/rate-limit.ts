@@ -8,7 +8,7 @@ import type { RateLimitStore } from "../store/types.ts";
 //   them. The store's `rateLimits` module keeps them in the database, so every
 //   instance shares one count and the limit holds however many there are.
 
-export const DEFAULT_MAX_RATE_LIMIT_ENTRIES = 10_000;
+const DEFAULT_MAX_RATE_LIMIT_ENTRIES = 10_000;
 
 /** How `clientIp()` finds who is asking.
  *  - `none` (default): ignore proxy headers and use the socket peer address.
@@ -136,7 +136,7 @@ export async function claimRateLimitBatch(
   };
 }
 
-export interface ClientIpContext {
+interface ClientIpContext {
   req: { header: (name: string) => string | undefined };
   env?: unknown;
   get?: (key: "deps") => { options: { proxyTrust: ProxyTrust } } | undefined;
