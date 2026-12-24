@@ -1741,6 +1741,41 @@ const KNOWN_SCOPE_GAPS: Record<string, string[]> = {
   frameworks: ["backend/**", "dashboard/**"],
 };
 
+describe("the browser tests' shards", () => {
+  const specs = readdirSync(new URL("e2e/tests/", ROOT)).filter((file) => file.endsWith(".spec.ts"));
+
+  it("run every spec file once between them, on the machines ci.yml starts", async () => {
+    const { shardFiles } = await import("../e2e/shards.ts");
+    const e2e =
+      read(".github/workflows/ci.yml")
+        .split("\n  e2e:\n")[1]
+        ?.split(/\n {2}\S/)[0] ?? "";
+    const shards = JSON.parse(/^ {8}shard: (\[.+\])$/m.exec(e2e)?.[1] ?? "[]") as string[];
+    expect(shards.length).toBeGreaterThan(1);
+    expect(shards).toEqual(shards.map((_, i) => `${i + 1}/${shards.length}`));
+    expect(e2e).toContain("E2E_SHARD: ${{ matrix.shard }}");
+    expect(shards.flatMap((shard) => shardFiles(shard)).toSorted()).toEqual(specs.toSorted());
+    // without a shard, as on a person's machine, they all run
+    expect(shardFiles(undefined)).toEqual(specs.toSorted());
+  });
+
+  it("keep a file nobody has timed, and refuse a shard that isn't there", async () => {
+    const { shardFiles, splitFiles } = await import("../e2e/shards.ts");
+    expect(splitFiles(["new.spec.ts", "slow.spec.ts", "a.spec.ts"], 2, { "slow.spec.ts": 40, "a.spec.ts": 2 })).toEqual(
+      [["slow.spec.ts"], ["a.spec.ts", "new.spec.ts"]],
+    );
+    for (const shard of ["0/4", "5/4", "4", "a/b", "1/4 "]) expect(() => shardFiles(shard), shard).toThrow("E2E_SHARD");
+    // more shards than files: an empty one would pass having run nothing
+    expect(() => shardFiles("3/3", ["a.spec.ts", "b.spec.ts"])).toThrow("names no spec files");
+  });
+
+  it("fail when a file they were given ran no test", async () => {
+    const { filesNotRun } = await import("../e2e/shards.ts");
+    expect(filesNotRun(["a.spec.ts", "b.spec.ts"], ["/r/e2e/tests/a.spec.ts"])).toEqual(["b.spec.ts"]);
+    expect(filesNotRun(["a.spec.ts"], ["/r/e2e/tests/a.spec.ts"])).toEqual([]);
+  });
+});
+
 describe("CI scope", () => {
   it("wires every paths filter to a job, and every job's condition to an output that exists", () => {
     const files = execFileSync("git", ["ls-files", ".github/workflows/*.yml"], {
