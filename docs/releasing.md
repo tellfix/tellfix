@@ -30,7 +30,9 @@ The pack step checks the MIT declaration and compares each archive's
 licences and update the notices before publishing.
 
 A bump to `packages/cli` also releases the standalone CLI at tellfix.app/cli
-(the `release-cli` job).
+(the `release-cli` job). Every push to main checks whether that version is live
+(`cli-pending`), so if a standalone CLI release fails, the next green run on
+main ships it.
 
 To see what would be published without publishing:
 `node scripts/publish-npm.mjs --dry-run`.

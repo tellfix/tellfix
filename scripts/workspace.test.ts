@@ -416,20 +416,20 @@ describe("steps that can't be taken back", () => {
 
   it("lets the deploy gate decide whether skipped framework tests allow a release", () => {
     const jobs = parseWorkflowWiring(read(".github/workflows/ci.yml"));
-    for (const [id, output] of [
-      ["deploy-app", "app"],
-      ["release-cli", "cli"],
+    for (const [id, gate, output] of [
+      ["deploy-app", "changes", "app"],
+      ["release-cli", "cli-pending", "pending"],
     ] as const) {
       const job = jobs.find((j) => j.id === id);
-      expect(job?.needs).toEqual(["deploy-gate", "changes"]);
+      expect(job?.needs).toEqual(["deploy-gate", gate]);
       // Without an explicit status function, Actions applies success() to the
       // entire dependency chain, including the optional frameworks job.
       const condition = job?.if?.match(/\$\{\{(.+)\}\}/s)?.[1]?.trim();
       expect(condition?.split(/\s*&&\s*/)).toEqual([
         "!cancelled()",
         "needs.deploy-gate.result == 'success'",
-        "needs.changes.result == 'success'",
-        `needs.changes.outputs.${output} == 'true'`,
+        `needs.${gate}.result == 'success'`,
+        `needs.${gate}.outputs.${output} == 'true'`,
         "vars.CLOUDFLARE_ACCOUNT_ID != ''",
       ]);
     }
@@ -443,6 +443,20 @@ describe("steps that can't be taken back", () => {
       "needs.npm-pending.outputs.pending == 'true'",
       "github.repository == 'tellfix/tellfix'",
     ]);
+  });
+
+  it("checks whether the standalone CLI version is pending on every push to main", () => {
+    const ci = read(".github/workflows/ci.yml");
+    const start = ci.indexOf("\n  cli-pending:\n");
+    expect(start).toBeGreaterThan(-1);
+    const rest = ci.slice(start + 1);
+    const end = rest.slice(1).search(/\n {2}[a-z-]+:\n/);
+    const body = end === -1 ? rest : rest.slice(0, end + 1);
+    expect(body).toContain("github.ref == 'refs/heads/main'");
+    expect(body).toContain("github.event_name != 'pull_request'");
+    expect(body).not.toContain("paths-filter");
+    expect(body).not.toContain("id-token");
+    expect(body).toContain("tellfix.app/cli/v$version/SHA256SUMS?run=$GITHUB_RUN_ID");
   });
 
   it("runs pr-gate on every labelled pull request and validates required and path-filtered job results", () => {
