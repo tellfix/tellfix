@@ -16,7 +16,7 @@ export const INVITE_LINK_EXPIRY_OPTIONS = [
 
 export const DEFAULT_INVITE_LINK_EXPIRY = "7";
 
-export type InviteLinkStatus = "active" | "revoked" | "expired" | "exhausted";
+type InviteLinkStatus = "active" | "revoked" | "expired" | "exhausted";
 
 export const INVITE_LINK_STATUS_LABELS: Record<InviteLinkStatus, string> = {
   active: "Active",

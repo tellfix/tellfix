@@ -5,7 +5,7 @@ import { ConfirmProvider } from "./ConfirmProvider";
 import { formatPageTitle, PageTitleContext, routeTitleFromMatches, type PageTitleController } from "../lib/page-title";
 
 /** Coordinates route-level `handle.title` metadata with page-level `usePageTitle` overrides. */
-export function PageTitleProvider({ children }: { children: ReactNode }) {
+function PageTitleProvider({ children }: { children: ReactNode }) {
   const matches = useMatches();
   const routeTitle = routeTitleFromMatches(matches);
   const routeTitleRef = useRef<string | null>(routeTitle);
