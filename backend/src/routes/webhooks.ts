@@ -17,6 +17,7 @@ import {
   wrikeStatusEvents,
   clickupTaskEvent,
   clickupTaskUrl,
+  extractJiraCommentText,
   shortcutStoriesMoved,
   shortcutStoryUrl,
   trelloCardEvent,
@@ -66,6 +67,7 @@ import {
 import { pullStatusFromTeamwork } from "../integrations/teamwork-sync.ts";
 import { appUrlOf as clickupAppUrlOf, openWebhookSecret } from "../integrations/clickup.ts";
 import { pullStatusFromClickup } from "../integrations/clickup-sync.ts";
+import { pullCommentFromGithub, pullCommentFromJira, pullCommentFromLinear } from "../integrations/comment-sync.ts";
 import { pullStatusFromGithub } from "../integrations/github-sync.ts";
 import { gitlabHookSecret } from "../integrations/gitlab.ts";
 import { pullStatusFromGitlab } from "../integrations/gitlab-sync.ts";
@@ -187,7 +189,8 @@ export const githubWebhook = new Hono<AppEnv>().post("/github", async (c) => {
     action?: string;
     installation?: { id?: number };
     issue?: { html_url?: string };
-    sender?: { login?: string };
+    comment?: { id?: number | string; body?: string; user?: { login?: string; type?: string } };
+    sender?: { login?: string; type?: string };
   };
   try {
     payload = JSON.parse(raw) as typeof payload;
@@ -217,6 +220,39 @@ export const githubWebhook = new Hono<AppEnv>().post("/github", async (c) => {
       return c.json({ received: true });
     } catch (err) {
       console.error(`[webhooks] failed to sync github issue status from ${JSON.stringify(issueUrl)}:`, err);
+      return c.json({ error: "Processing failed" }, 500);
+    }
+  }
+
+  if (type === "issue_comment") {
+    const issueUrl = payload.issue?.html_url;
+    const commentId = payload.comment?.id;
+    const body = payload.comment?.body?.trim();
+    const isBot =
+      payload.sender?.type === "Bot" ||
+      payload.comment?.user?.type === "Bot" ||
+      (github?.slug !== undefined && payload.sender?.login === `${github.slug}[bot]`);
+    if (
+      payload.action !== "created" ||
+      !issueUrl ||
+      commentId === undefined ||
+      !body ||
+      installationId === undefined ||
+      isBot
+    ) {
+      return c.json({ received: true });
+    }
+    try {
+      await pullCommentFromGithub(deps, {
+        installationId: String(installationId),
+        issueUrl,
+        externalCommentId: String(commentId),
+        body,
+        authorName: payload.comment?.user?.login ?? payload.sender?.login ?? "GitHub user",
+      });
+      return c.json({ received: true });
+    } catch (err) {
+      console.error(`[webhooks] failed to sync github comment from ${JSON.stringify(issueUrl)}:`, err);
       return c.json({ error: "Processing failed" }, 500);
     }
   }
@@ -307,7 +343,18 @@ const linearEvent = z.object({
   type: z.string(),
   action: z.string(),
   organizationId: z.string().optional(),
-  data: z.object({ id: z.string().optional() }).loose().optional(),
+  actor: z.object({ type: z.string().optional(), name: z.string().optional() }).loose().optional(),
+  data: z
+    .object({
+      id: z.string().optional(),
+      issueId: z.string().optional(),
+      body: z.string().optional(),
+      botActor: z.unknown().optional(),
+      issue: z.object({ id: z.string().optional() }).loose().optional(),
+      user: z.object({ name: z.string().optional(), isMe: z.boolean().optional() }).loose().optional(),
+    })
+    .loose()
+    .optional(),
   updatedFrom: z.record(z.string(), z.unknown()).optional(),
 });
 
@@ -360,6 +407,34 @@ export const linearWebhook = new Hono<AppEnv>().post("/linear", async (c) => {
     } catch (err) {
       console.error(
         `[webhooks] failed to sync linear issue ${JSON.stringify(issueId)}'s status:`,
+        err instanceof Error ? err.message : err,
+      );
+      return c.json({ error: "Processing failed" }, 500);
+    }
+  }
+
+  if (type === "Comment") {
+    const commentId = payload.data?.id;
+    const issueId = payload.data?.issueId ?? payload.data?.issue?.id;
+    const body = payload.data?.body?.trim();
+    const isBot =
+      payload.data?.botActor != null ||
+      payload.actor?.type === "application" ||
+      payload.actor?.type === "integration" ||
+      payload.data?.user?.isMe === true;
+    if (action !== "create" || !commentId || !issueId || !body || isBot) return c.json({ received: true });
+    try {
+      await pullCommentFromLinear(deps, {
+        organizationId,
+        issueId,
+        externalCommentId: commentId,
+        body,
+        authorName: payload.data?.user?.name ?? payload.actor?.name ?? "Linear user",
+      });
+      return c.json({ received: true });
+    } catch (err) {
+      console.error(
+        `[webhooks] failed to sync linear comment on issue ${JSON.stringify(issueId)}:`,
         err instanceof Error ? err.message : err,
       );
       return c.json({ error: "Processing failed" }, 500);
@@ -543,6 +618,22 @@ const jiraEvent = z.object({
   changelog: z
     .object({ items: z.array(z.object({ field: z.string().optional(), fieldId: z.string().optional() })).optional() })
     .optional(),
+  comment: z
+    .object({
+      id: z.union([z.string(), z.number()]).optional(),
+      body: z.unknown().optional(),
+      // Set when the comment is restricted to a Jira role or group.
+      visibility: z.unknown().optional(),
+      author: z
+        .object({
+          displayName: z.string().optional(),
+          accountType: z.string().optional(),
+        })
+        .loose()
+        .optional(),
+    })
+    .loose()
+    .optional(),
 });
 
 // Jira's dynamic webhook for our Atlassian app: an issue changed on a site
@@ -573,6 +664,26 @@ export const jiraWebhook = new Hono<AppEnv>().post("/jira", async (c) => {
     payload = parsed.data;
   } catch {
     return c.json({ error: "Invalid JSON" }, 400);
+  }
+  if (payload.webhookEvent === "comment_created") {
+    const commentId = payload.comment?.id;
+    const isBot = payload.comment?.author?.accountType === "app";
+    // A comment Jira shows only to a role or group is not for the whole Team.
+    const restricted = payload.comment?.visibility != null;
+    const body = extractJiraCommentText(payload.comment?.body);
+    if (!payload.issue || commentId === undefined || !body || isBot || restricted) return c.json({ received: true });
+    try {
+      await pullCommentFromJira(deps, {
+        issue: payload.issue,
+        externalCommentId: String(commentId),
+        body,
+        authorName: payload.comment?.author?.displayName ?? "Jira user",
+      });
+      return c.json({ received: true });
+    } catch (err) {
+      console.error(`[webhooks] failed to sync jira comment from ${JSON.stringify(payload.issue.key)}:`, err);
+      return c.json({ error: "Processing failed" }, 500);
+    }
   }
   const statusChanged = (payload.changelog?.items ?? []).some((i) => i.fieldId === "status" || i.field === "status");
   if (payload.webhookEvent !== "jira:issue_updated" || !statusChanged || !payload.issue)
