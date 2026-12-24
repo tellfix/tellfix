@@ -179,7 +179,7 @@ export function Composer({
       {/* Voice leads and is the only thing on screen by default - an empty
           textarea sitting above it made the panel look inert and buried the mic.
           Typing is one click away for whoever wants it. */}
-      <div className="overflow-hidden rounded-xl border border-default bg-background focus-within:border-interactive">
+      <div className="overflow-hidden rounded-xl border border-interactive bg-background focus-ring-within">
         {(!voiceDone || voiceClip) && (
           <VoiceNote
             key={draft.voiceKey}
@@ -204,7 +204,7 @@ export function Composer({
               {...block.field}
               onChange={(e) => handleTextChange(e.target.value)}
               placeholder={voiceDone ? "Anything to add?" : "Describe what went wrong"}
-              className="h-20 w-full resize-none bg-transparent p-3 text-sm text-default pointer-coarse:text-[16px] forced-focus-ring focus-ring-inset placeholder:text-muted"
+              className="h-20 w-full resize-none bg-transparent p-3 text-sm text-default pointer-coarse:text-[16px] focus-ring-none placeholder:text-muted"
             />
           </div>
         )}

@@ -203,7 +203,7 @@ export function MarkupToolbar({
                   dismissPicker();
                 }}
                 className={`flex h-7 w-7 items-center justify-center rounded-lg focus-ring hover:bg-interactive-hover ${
-                  c === color ? "bg-interactive-hover" : ""
+                  c === color ? "border-2 border-selected" : ""
                 }`}
               >
                 <span className="h-5 w-5 rounded-full border border-default" style={{ background: c }} />

@@ -113,7 +113,7 @@ export function FeatureComposer({
         else onSubmit(text, audio, importance);
       }}
     >
-      <div className="overflow-hidden rounded-xl border border-default bg-background focus-within:border-interactive">
+      <div className="overflow-hidden rounded-xl border border-interactive bg-background focus-ring-within">
         <textarea
           ref={textareaRef}
           value={text}
@@ -124,7 +124,7 @@ export function FeatureComposer({
           placeholder="What are you trying to do, and what's in the way?"
           aria-label="Your idea"
           {...block.field}
-          className="h-24 w-full resize-none bg-transparent p-3 text-sm text-default pointer-coarse:text-[16px] forced-focus-ring focus-ring-inset placeholder:text-muted"
+          className="h-24 w-full resize-none bg-transparent p-3 text-sm text-default pointer-coarse:text-[16px] focus-ring-none placeholder:text-muted"
         />
         <VoiceNote
           key={draft.voiceKey}
@@ -148,8 +148,8 @@ export function FeatureComposer({
             // hover, so a hovered option never looks chosen.
             className={`flex-1 rounded-lg border px-2 py-1.5 text-xs focus-ring ${
               importance === option.value
-                ? "border-interactive bg-interactive-hover text-emphasis"
-                : "border-default text-default hover:text-emphasis"
+                ? "border-transparent bg-brand text-on-brand"
+                : "border-interactive text-default hover:text-emphasis"
             }`}
           >
             {option.label}

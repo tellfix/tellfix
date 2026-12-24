@@ -567,7 +567,7 @@ function Popover({
             )
           )}
 
-          <div className="overflow-hidden rounded-xl border border-default bg-background focus-within:border-interactive">
+          <div className="overflow-hidden rounded-xl border border-interactive bg-background focus-ring-within">
             <textarea
               ref={textareaRef}
               value={text}
@@ -577,7 +577,7 @@ function Popover({
               {...block.field}
               onChange={(e) => onText(e.target.value)}
               placeholder="What should change here?"
-              className="h-20 w-full resize-none bg-transparent p-3 text-sm text-default pointer-coarse:text-[16px] forced-focus-ring focus-ring-inset placeholder:text-muted"
+              className="h-20 w-full resize-none bg-transparent p-3 text-sm text-default pointer-coarse:text-[16px] focus-ring-none placeholder:text-muted"
             />
             {/* Saying it instead of typing it, or as well. */}
             <VoiceNote key={voiceKey} onChange={onAudio} onPhaseChange={setVoice} prompt="Or say it" />

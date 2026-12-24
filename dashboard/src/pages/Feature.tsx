@@ -272,7 +272,7 @@ function FeatureView({ featureId, project }: { featureId: string; project: Proje
                 onChange={(e) => setDescription(e.target.value)}
                 maxLength={5000}
                 placeholder="What it does and why, in your words. One day your users will read this."
-                className="h-28 w-full resize-y rounded-lg border border-default bg-elevated p-3 text-sm text-default forced-focus-ring placeholder:text-muted focus:border-interactive aria-invalid:border-error"
+                className="h-28 w-full resize-y rounded-lg border border-interactive bg-elevated p-3 text-sm text-default focus-ring placeholder:text-muted aria-invalid:border-error"
               />
             )}
           </FormField>

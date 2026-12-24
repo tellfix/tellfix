@@ -408,11 +408,11 @@ function ToggleRow({
         disabled={disabled}
         aria-disabled={busy || undefined}
         onClick={() => !busy && onChange(!checked)}
-        className={`flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 focus-ring disabled:opacity-50 aria-disabled:opacity-50 ${
-          checked ? "justify-end bg-brand" : "justify-start bg-interactive-hover"
+        className={`flex h-5 w-9 shrink-0 items-center rounded-full border p-0.5 focus-ring disabled:opacity-50 aria-disabled:opacity-50 ${
+          checked ? "justify-end border-transparent bg-brand" : "justify-start border-interactive bg-background"
         }`}
       >
-        <span aria-hidden className={`block h-4 w-4 rounded-full ${checked ? "bg-background" : "bg-elevated"}`} />
+        <span aria-hidden className={`block size-3.5 rounded-full ${checked ? "bg-background" : "bg-control-thumb"}`} />
       </button>
     </div>
   );

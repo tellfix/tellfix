@@ -36,11 +36,13 @@
   /* borders */
   --border-default: var(--gray-3);
   --border-subtle: var(--gray-2);
-  --border-interactive: var(--gray-a3);
+  --border-interactive: var(--gray-9);
+  --border-selected: var(--gray-12);
 
   /* interactive (gray) */
   --bg-interactive: var(--gray-a2);
   --bg-interactive-hover: var(--gray-a3);
+  --bg-control-thumb: var(--gray-10);
   --ring-focus: var(--gray-a9);
 
   /* brand (primary button) */
@@ -51,7 +53,7 @@
   /* error (red) */
   --bg-error: var(--red-a3);
   --bg-error-hover: var(--red-a5);
-  --border-error: var(--red-a6);
+  --border-error: var(--red-a9);
   --border-error-subtle: var(--red-a4);
   --text-error: var(--red-a12);
   --ring-error: var(--red-a7);
@@ -108,6 +110,9 @@
 @utility border-interactive {
   border-color: var(--border-interactive);
 }
+@utility border-selected {
+  border-color: var(--border-selected);
+}
 
 /* ---- interactive (gray) ---- */
 @utility bg-interactive {
@@ -115,6 +120,9 @@
 }
 @utility bg-interactive-hover {
   background-color: var(--bg-interactive-hover);
+}
+@utility bg-control-thumb {
+  background-color: var(--bg-control-thumb);
 }
 @utility ring-focus {
   --tw-ring-color: var(--ring-focus);
