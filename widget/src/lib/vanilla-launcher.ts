@@ -26,7 +26,7 @@ const SR_ONLY =
   "clip:rect(0,0,0,0);white-space:nowrap;border-width:0";
 const SVG_NS = "http://www.w3.org/2000/svg";
 
-export interface VanillaLauncherOptions {
+interface VanillaLauncherOptions {
   container: HTMLElement;
   position: Position;
   draggable: boolean;

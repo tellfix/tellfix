@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import { IconButton } from "./Buttons.tsx";
 import { X } from "./icons.tsx";
 
-export interface PanelHeaderProps {
+interface PanelHeaderProps {
   title: ReactNode;
   titleId?: string;
   logoUrl?: string;
