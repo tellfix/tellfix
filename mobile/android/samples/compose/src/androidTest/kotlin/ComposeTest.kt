@@ -3,17 +3,31 @@ package app.tellfix.sample.compose
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.graphics.RectF
+import android.view.View
+import android.view.ViewGroup
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.ReusableContent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
@@ -104,6 +118,77 @@ class ComposeTest {
         } finally {
             compose.runOnIdle { Tellfix.setScreenshotProvider(null) }
         }
+    }
+
+    /** What a screenshot taken now would black out. */
+    private fun masks(): List<RectF> {
+        fun View.all(): List<RectF> =
+            (getTag(app.tellfix.R.id.tellfix_masks) as? Map<*, *>)?.values.orEmpty().map { RectF(it as RectF) } +
+                if (this is ViewGroup) (0 until childCount).flatMap { getChildAt(it).all() } else emptyList()
+        return compose.runOnIdle { compose.activity.window.decorView.all() }.filter { !it.isEmpty }
+    }
+
+    /** Every secret on screen has one mask, where the secret is now, and nothing else is masked. */
+    private fun assertMasksCoverSecrets() {
+        compose.waitForIdle()
+        val secrets = compose.onAllNodesWithTag("secret").fetchSemanticsNodes().map { it.boundsInWindow }
+            .map { RectF(it.left, it.top, it.right, it.bottom) }.filter { !it.isEmpty }
+        assertTrue(secrets.isNotEmpty())
+        val order = compareBy<RectF>({ it.top }, { it.left })
+        assertEquals(secrets.sortedWith(order), masks().sortedWith(order))
+    }
+
+    @Test fun masksFollowMovedResizedAndScrolledComposables() {
+        var gap by mutableStateOf(0.dp)
+        var height by mutableStateOf(60.dp)
+        val list = LazyListState()
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                Column(Modifier.safeDrawingPadding()) {
+                    Spacer(Modifier.height(gap))
+                    LazyColumn(Modifier.height(200.dp), list) {
+                        items(50, key = { it }) {
+                            Box(Modifier.size(100.dp, height).testTag("secret").tellfixMasked())
+                        }
+                    }
+                }
+            }
+        }
+        assertMasksCoverSecrets()
+        compose.runOnIdle { gap = 40.dp }
+        assertMasksCoverSecrets()
+        compose.runOnIdle { height = 80.dp }
+        assertMasksCoverSecrets()
+        compose.runOnIdle { list.dispatchRawDelta(37f) }
+        assertMasksCoverSecrets()
+        // Far enough that rows leave the screen and their nodes come back for other rows.
+        for (row in listOf(20, 23, 40, 0)) {
+            compose.runOnIdle { list.requestScrollToItem(row) }
+            assertMasksCoverSecrets()
+        }
+    }
+
+    @Test fun masksSurviveReuseInPlaceAndAChangedHostView() {
+        var key by mutableStateOf(0)
+        var host by mutableStateOf<View?>(null)
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                val view = LocalView.current
+                CompositionLocalProvider(LocalView provides (host ?: view)) {
+                    Box(Modifier.safeDrawingPadding()) {
+                        ReusableContent(key) { Box(Modifier.size(100.dp).testTag("secret").tellfixMasked()) }
+                    }
+                }
+            }
+        }
+        assertMasksCoverSecrets()
+        // Same size and place, so no layout pass puts the mask back.
+        compose.runOnIdle { key = 1 }
+        assertMasksCoverSecrets()
+        compose.runOnIdle { host = compose.activity.findViewById(android.R.id.content) }
+        assertMasksCoverSecrets()
+        compose.runOnIdle { host = null }
+        assertMasksCoverSecrets()
     }
 
     @Test fun ideaAndOptionalMic() {
