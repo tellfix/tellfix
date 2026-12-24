@@ -66,8 +66,9 @@ export function Select({
         aria-describedby={ariaDescribedBy}
         aria-invalid={ariaInvalid}
         className={cn(
-          "flex items-center justify-between gap-2 text-left focus-ring data-[placeholder]:text-muted [&>span]:truncate",
-          "aria-invalid:border-error disabled:cursor-not-allowed",
+          "flex items-center justify-between gap-2 text-left focus-ring open-ring data-[placeholder]:text-muted [&>span]:truncate",
+          "aria-invalid:border-error disabled:cursor-not-allowed disabled:opacity-50",
+          "enabled:hover:bg-interactive-hover enabled:active:bg-interactive-hover data-[state=open]:bg-interactive-hover",
           className,
         )}
       >
