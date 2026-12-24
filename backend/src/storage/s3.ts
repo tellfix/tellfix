@@ -2,7 +2,10 @@ import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } fro
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
 import { mimeForKey, safeStorageContentType } from "./mime.ts";
-import type { Storage } from "./types.ts";
+import { mapBounded, type Storage } from "./types.ts";
+
+/** Default maximum number of concurrent per-key DELETE requests in flight. */
+export const DELETE_CONCURRENCY = 20;
 
 export interface S3Options {
   bucket: string;
@@ -17,6 +20,9 @@ export interface S3Options {
   /** Send checksums only when an operation requires them. R2 rejects the
    *  CRC32 checksum the SDK adds by default since v3.729. */
   checksumsWhenRequired?: boolean;
+  /** Maximum number of concurrent per-key DELETE requests in flight.
+   *  Defaults to `DELETE_CONCURRENCY` when omitted or not a positive safe integer. */
+  deleteConcurrency?: number;
 }
 
 /** Any S3-compatible object store. Objects stay private; the dashboard gets
@@ -24,9 +30,16 @@ export interface S3Options {
 export class S3Storage implements Storage {
   private readonly client: S3Client;
   private readonly bucket: string;
+  private readonly deleteConcurrency: number;
 
   constructor(options: S3Options) {
     this.bucket = options.bucket;
+    this.deleteConcurrency =
+      options.deleteConcurrency !== undefined &&
+      Number.isSafeInteger(options.deleteConcurrency) &&
+      options.deleteConcurrency > 0
+        ? options.deleteConcurrency
+        : DELETE_CONCURRENCY;
     this.client = new S3Client({
       region: options.region,
       ...(options.endpoint && { endpoint: options.endpoint }),
@@ -64,10 +77,23 @@ export class S3Storage implements Storage {
 
   // One request per key: the batch DeleteObjects needs a checksum that R2
   // and some S3-compatible stores do not accept. S3 answers a missing key
-  // with success.
+  // with success. Requests run with bounded concurrency so bulk deletes and
+  // retention sweeps do not serialize round-trips or exhaust sockets.
   async delete(keys: readonly string[]): Promise<void> {
-    for (const key of keys) {
-      await this.client.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: key }));
-    }
+    const unique = [...new Set(keys)];
+    if (unique.length === 0) return;
+    // A failure starts no further deletes, and is thrown only once those in
+    // flight have settled: callers keep the reports when this throws, so
+    // nothing may go on removing their files afterwards.
+    const errors: unknown[] = [];
+    await mapBounded(unique, this.deleteConcurrency, async (key) => {
+      if (errors.length > 0) return;
+      try {
+        await this.client.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: key }));
+      } catch (err) {
+        errors.push(err);
+      }
+    });
+    if (errors.length > 0) throw errors[0];
   }
 }
