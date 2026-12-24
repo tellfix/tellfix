@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import type { LinearDestinationConfig, LinearTeam, LinearTeamSummary, ProjectDestination } from "@tellfix/shared";
 
@@ -19,6 +19,7 @@ import { OAuthDestinationCard } from "./OAuthDestinationCard";
 import { LinearMark } from "./ProviderMark";
 import { Button } from "./ui/button";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuTrigger } from "./ui/dropdown-menu";
+import { InlineRetryError } from "./ui/inline-retry-error";
 import { Loading } from "./ui/loading";
 import { Select } from "./ui/select";
 
@@ -147,7 +148,12 @@ function TeamSettings({
   // nothing stale while the next one loads.
   const [loadedTeam, setLoadedTeam] = useState<LinearTeam | null>(null);
   const team = loadedTeam?.id === teamId ? loadedTeam : null;
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [teamsError, setTeamsError] = useState<string | null>(null);
+  const [teamError, setTeamError] = useState<string | null>(null);
+  const [teamsAttempt, setTeamsAttempt] = useState(0);
+  const [teamAttempt, setTeamAttempt] = useState(0);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const loadError = teamsError ?? teamError;
   const [project, setProject] = useState(saved?.project?.id ?? NONE);
   const [bug, setBug] = useState<KindDraft>(draftOf(saved?.bug));
   const [feature, setFeature] = useState<KindDraft>(draftOf(saved?.feature));
@@ -163,9 +169,9 @@ function TeamSettings({
   // Linear turned the token down just now: the card has more to say about
   // that than these pickers do.
   const onRejected = useEffectEvent(onChanged);
-  const failed = useEffectEvent((e: Error) => {
+  const failed = useEffectEvent((e: Error, setErr: (message: string) => void) => {
     if (isAuthRedirect(e)) return;
-    setLoadError(e.message);
+    setErr(e.message);
     if (e instanceof ApiError && e.body.code === "needs_reauth") onRejected();
   });
 
@@ -176,15 +182,16 @@ function TeamSettings({
       .then((list) => {
         if (cancelled) return;
         setTeams(list);
+        setTeamsError(null);
         if (list.length === 1) setTeamId((current) => current || (list[0]?.id ?? ""));
       })
       .catch((e: Error) => {
-        if (!cancelled) failed(e);
+        if (!cancelled) failed(e, setTeamsError);
       });
     return () => {
       cancelled = true;
     };
-  }, [connectionId]);
+  }, [connectionId, teamsAttempt]);
 
   // A first setup on a new team starts from its Bug and Feature labels.
   const fresh = useEffectEvent((loaded: LinearTeam) => {
@@ -202,16 +209,28 @@ function TeamSettings({
       .then((loaded) => {
         if (cancelled) return;
         setLoadedTeam(loaded);
-        setLoadError(null);
+        setTeamError(null);
         fresh(loaded);
       })
       .catch((e: Error) => {
-        if (!cancelled) failed(e);
+        if (!cancelled) failed(e, setTeamError);
       });
     return () => {
       cancelled = true;
     };
-  }, [connectionId, teamId]);
+  }, [connectionId, teamId, teamAttempt]);
+
+  function retryLoad() {
+    containerRef.current?.focus();
+    if (teamsError) {
+      setTeamsError(null);
+      setTeamsAttempt((n) => n + 1);
+    }
+    if (teamError) {
+      setTeamError(null);
+      setTeamAttempt((n) => n + 1);
+    }
+  }
 
   function save() {
     if (!team) return;
@@ -233,127 +252,131 @@ function TeamSettings({
     });
   }
 
-  if (loadError) return <p className="text-xs text-error">{loadError}</p>;
-  if (!teams) return <Loading />;
-  if (teams.length === 0) {
-    return <p className="text-sm text-muted">Tellfix can't see any teams in this workspace.</p>;
-  }
-
-  const teamOptions = linearOptions(teams, [saved?.team]);
+  const teamOptions = teams ? linearOptions(teams, [saved?.team]) : [];
   const sameTeam = saved?.team.id === teamId;
 
   return (
-    <form
-      onSubmit={(e) => {
-        e.preventDefault();
-        save();
-      }}
-      className="space-y-3"
-    >
-      <div className="grid gap-3 sm:grid-cols-2">
-        <label className="block text-xs text-muted">
-          Team
-          <Select
-            aria-label="Team"
-            value={teamId}
-            onValueChange={setTeamId}
-            disabled={busy}
-            className={selectClass}
-            placeholder="Choose a team…"
-            options={teamOptions}
-          />
-        </label>
-        {team && (
-          <label className="block text-xs text-muted">
-            Project
-            <Select
-              aria-label="Project"
-              value={project}
-              onValueChange={setProject}
-              disabled={busy}
-              className={selectClass}
-              options={[
-                { value: NONE, label: "No project" },
-                ...linearOptions(team.projects, sameTeam ? [saved?.project] : []),
-              ]}
-            />
-          </label>
-        )}
-      </div>
-
-      {teamId && !team ? (
+    <div ref={containerRef} tabIndex={-1} className="focus-ring-none">
+      {loadError ? (
+        <InlineRetryError message={loadError} onRetry={retryLoad} />
+      ) : !teams ? (
         <Loading />
-      ) : team ? (
-        <div className="grid gap-3 sm:grid-cols-2">
-          <KindSettings
-            title="Bugs"
-            team={team}
-            draft={bug}
-            onChange={setBug}
-            disabled={busy}
-            saved={sameTeam ? saved?.bug : undefined}
-          />
-          <KindSettings
-            title="Feature requests"
-            team={team}
-            draft={feature}
-            onChange={setFeature}
-            disabled={busy}
-            saved={sameTeam ? saved?.feature : undefined}
-          />
-        </div>
-      ) : null}
-
-      <DestinationSettingsFooter
-        flush
-        leading={
-          <div className="space-y-2">
-            <SendToggle enabled={enabled} onChange={setEnabled} disabled={busy} />
-            <Checkbox checked={syncStatus} onChange={setSyncStatus} disabled={busy}>
-              Complete and reopen issues on both sides
-            </Checkbox>
-            <div>
-              <Checkbox checked={syncComments} onChange={setSyncComments} disabled={busy}>
-                Sync comments both ways
-              </Checkbox>
-              <p className="mt-0.5 pl-6 text-xs text-muted">
-                Public replies sync to Linear and Linear comments appear here; internal comments, edits, and deletions
-                stay on the side where they were made. Existing Linear connections must reconnect to grant comment
-                permission.
-              </p>
-            </div>
+      ) : teams.length === 0 ? (
+        <p className="text-sm text-muted">Tellfix can't see any teams in this workspace.</p>
+      ) : (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            save();
+          }}
+          className="space-y-3"
+        >
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="block text-xs text-muted">
+              Team
+              <Select
+                aria-label="Team"
+                value={teamId}
+                onValueChange={setTeamId}
+                disabled={busy}
+                className={selectClass}
+                placeholder="Choose a team…"
+                options={teamOptions}
+              />
+            </label>
+            {team && (
+              <label className="block text-xs text-muted">
+                Project
+                <Select
+                  aria-label="Project"
+                  value={project}
+                  onValueChange={setProject}
+                  disabled={busy}
+                  className={selectClass}
+                  options={[
+                    { value: NONE, label: "No project" },
+                    ...linearOptions(team.projects, sameTeam ? [saved?.project] : []),
+                  ]}
+                />
+              </label>
+            )}
           </div>
-        }
-        saved={Boolean(destination)}
-        ready={Boolean(team)}
-        busy={busy}
-        pending={pending}
-        createLabel={team ? `File reports in ${team.name}` : "Choose a team"}
-        onTest={() =>
-          void run("test", async () => {
-            const issue = await api.testDestination(projectId, "linear");
-            setSent({ url: issue.url, draft: draftKey });
-          })
-        }
-        confirmingStop={confirmingStop}
-        stopMessage={stopSendingConfirmationText({ projectName, teamName, provider: "linear" })}
-        onRequestStop={onRequestStop}
-        onConfirmStop={() =>
-          void run("stop", async () => {
-            await api.deleteDestination(projectId, "linear");
-            onCancelStop();
-            onChanged();
-          })
-        }
-        onCancelStop={onCancelStop}
-        error={error}
-        sent={sent}
-        draftKey={draftKey}
-        testLinkPrefix="Test report filed:"
-        testLinkText="see it in Linear"
-        testLinkSuffix=". It's safe to delete."
-      />
-    </form>
+
+          {teamId && !team ? (
+            <Loading />
+          ) : team ? (
+            <div className="grid gap-3 sm:grid-cols-2">
+              <KindSettings
+                title="Bugs"
+                team={team}
+                draft={bug}
+                onChange={setBug}
+                disabled={busy}
+                saved={sameTeam ? saved?.bug : undefined}
+              />
+              <KindSettings
+                title="Feature requests"
+                team={team}
+                draft={feature}
+                onChange={setFeature}
+                disabled={busy}
+                saved={sameTeam ? saved?.feature : undefined}
+              />
+            </div>
+          ) : null}
+
+          <DestinationSettingsFooter
+            flush
+            leading={
+              <div className="space-y-2">
+                <SendToggle enabled={enabled} onChange={setEnabled} disabled={busy} />
+                <Checkbox checked={syncStatus} onChange={setSyncStatus} disabled={busy}>
+                  Complete and reopen issues on both sides
+                </Checkbox>
+                <div>
+                  <Checkbox checked={syncComments} onChange={setSyncComments} disabled={busy}>
+                    Sync comments both ways
+                  </Checkbox>
+                  <p className="mt-0.5 pl-6 text-xs text-muted">
+                    Public replies sync to Linear and Linear comments appear here; internal comments, edits, and
+                    deletions stay on the side where they were made. Existing Linear connections must reconnect to grant
+                    comment permission.
+                  </p>
+                </div>
+              </div>
+            }
+            saved={Boolean(destination)}
+            ready={Boolean(team)}
+            busy={busy}
+            pending={pending}
+            createLabel={team ? `File reports in ${team.name}` : "Choose a team"}
+            onTest={() =>
+              void run("test", async () => {
+                const issue = await api.testDestination(projectId, "linear");
+                setSent({ url: issue.url, draft: draftKey });
+              })
+            }
+            confirmingStop={confirmingStop}
+            stopMessage={stopSendingConfirmationText({ projectName, teamName, provider: "linear" })}
+            onRequestStop={onRequestStop}
+            onConfirmStop={() =>
+              void run("stop", async () => {
+                await api.deleteDestination(projectId, "linear");
+                onCancelStop();
+                onChanged();
+              })
+            }
+            onCancelStop={onCancelStop}
+            error={error}
+            sent={sent}
+            draftKey={draftKey}
+            testLinkPrefix="Test report filed:"
+            testLinkText="see it in Linear"
+            testLinkSuffix=". It's safe to delete."
+          />
+        </form>
+      )}
+    </div>
   );
 }
 

@@ -8,6 +8,7 @@ import { useFlash } from "../lib/flash";
 import { useConfirm } from "./confirm-context";
 import { InlineConfirm } from "./InlineConfirm";
 import { Button } from "./ui/button";
+import { InlineRetryError } from "./ui/inline-retry-error";
 import { useLiveAnnouncer } from "./ui/live-announcer-context";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 import { Select } from "./ui/select";
@@ -51,12 +52,15 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
   const [allowGuestComments, setAllowGuestComments] = useState(false);
   const [expiry, setExpiry] = useState<string>(DEFAULT_EXPIRY);
   const [busy, setBusy] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [confirmReplace, setConfirmReplace] = useState(false);
   const [replacing, setReplacing] = useState(false);
   const [replaceError, setReplaceError] = useState<string | null>(null);
   // Which opening of the popover this is: an answer to an earlier one has no strip to show in.
   const opening = useRef(0);
+  const popoverRef = useRef<HTMLDivElement>(null);
   const urlRef = useRef<HTMLInputElement>(null);
   const replaced = useRef(false);
   const [copied, flashCopied] = useFlash(1500);
@@ -71,6 +75,7 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
       .getIssueShare(issueId)
       .then(({ share: current }) => {
         if (cancelled) return;
+        setLoadError(null);
         setError(null);
         setShare(current);
         setLoaded(true);
@@ -81,14 +86,21 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
       })
       .catch((err: Error) => {
         if (!cancelled && !isAuthRedirect(err)) {
-          setError(err.message);
+          setLoadError(err.message);
           setLoaded(false);
         }
       });
     return () => {
       cancelled = true;
     };
-  }, [open, issueId]);
+  }, [open, issueId, loadAttempt]);
+
+  /** Retry goes away as it is pressed; keep focus inside the popover. */
+  function retryLoad() {
+    popoverRef.current?.focus();
+    setLoadError(null);
+    setLoadAttempt((n) => n + 1);
+  }
 
   // The question went with the link it replaced; the new link takes the focus.
   useEffect(() => {
@@ -101,6 +113,7 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
     opening.current += 1;
     if (next) {
       setLoaded(false);
+      setLoadError(null);
       setError(null);
     }
     setConfirmReplace(false);
@@ -261,6 +274,7 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
       </PopoverTrigger>
 
       <PopoverContent
+        ref={popoverRef}
         align="end"
         sideOffset={8}
         aria-label="Guest share link"
@@ -287,7 +301,9 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
           </div>
 
           {!loaded ? (
-            error ? null : (
+            loadError ? (
+              <InlineRetryError message={loadError} onRetry={retryLoad} />
+            ) : (
               <p className="text-xs text-muted">Loading…</p>
             )
           ) : share ? (

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "react-router";
 import { MessageSquare } from "lucide-react";
 import type { SharedComment, SharedIssue } from "@tellfix/shared";
@@ -9,6 +9,7 @@ import { IssueTrail } from "../components/IssueTrail";
 import { Lightbox } from "../components/Lightbox";
 import { ReportEnvironment, ReportHeaderMeta, ReportMediaColumn, ReportTranscript } from "../components/ReportContent";
 import { Button } from "../components/ui/button";
+import { InlineRetryError } from "../components/ui/inline-retry-error";
 import { LoadError } from "../components/ui/load-error";
 import { Loading } from "../components/ui/loading";
 import { api, ApiError } from "../lib/api";
@@ -50,6 +51,8 @@ function GuestCommentsSection({ token }: { token: string }) {
   const [comments, setComments] = useState<SharedComment[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const sectionRef = useRef<HTMLElement>(null);
   const [guestName, setGuestName] = useState("");
   const [guestEmail, setGuestEmail] = useState("");
   const [body, setBody] = useState("");
@@ -74,7 +77,15 @@ function GuestCommentsSection({ token }: { token: string }) {
     return () => {
       cancelled = true;
     };
-  }, [token]);
+  }, [token, attempt]);
+
+  /** Retry goes away as it is pressed; keep focus on the comments section. */
+  function retryComments() {
+    sectionRef.current?.focus();
+    setLoadError(null);
+    setLoaded(false);
+    setAttempt((n) => n + 1);
+  }
 
   const threads = useMemo(() => {
     const roots = comments.filter((c) => !c.parentCommentId);
@@ -112,7 +123,7 @@ function GuestCommentsSection({ token }: { token: string }) {
   }
 
   return (
-    <section aria-label="Comments" className="space-y-4">
+    <section ref={sectionRef} tabIndex={-1} aria-label="Comments" className="space-y-4 focus-ring-none">
       <div className="flex items-baseline justify-between px-1">
         <Eyebrow as="h2">Comments</Eyebrow>
         {loaded && !loadError && <span className="text-xs text-muted tabular-nums">{comments.length}</span>}
@@ -121,9 +132,7 @@ function GuestCommentsSection({ token }: { token: string }) {
       {!loaded ? (
         <p className="px-1 text-xs text-muted">Loading comments…</p>
       ) : loadError ? (
-        <p role="alert" className="px-1 text-xs text-error">
-          {loadError}
-        </p>
+        <InlineRetryError className="px-1" message={loadError} onRetry={retryComments} />
       ) : threads.length === 0 ? (
         <div className="rounded-xl bg-elevated px-4 py-5 text-center">
           <MessageSquare className="mx-auto mb-1.5 size-4 text-muted" aria-hidden />

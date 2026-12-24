@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { ProjectDestination, SlackChannel } from "@tellfix/shared";
 
 import { api, ApiError, isAuthRedirect } from "../lib/api";
@@ -13,9 +13,9 @@ import { DESTINATION_SELECT_CLASS, DestinationSettingsFooter, SendToggle } from 
 import { OAuthDestinationCard } from "./OAuthDestinationCard";
 import { SlackMark } from "./ProviderMark";
 import { Button } from "./ui/button";
+import { InlineRetryError } from "./ui/inline-retry-error";
 import { Select } from "./ui/select";
 import { Loading } from "./ui/loading";
-import { StatusBanner } from "./ui/status-banner";
 
 type SlackDestinationRecord = Extract<ProjectDestination, { provider: "slack" }>;
 
@@ -126,6 +126,7 @@ function ChannelSettings({
   const [channels, setChannels] = useState<SlackChannel[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [refresh, setRefresh] = useState(0);
+  const containerRef = useRef<HTMLDivElement>(null);
   const [channel, setChannel] = useState(saved?.channel.id ?? "");
   const [featureChannel, setFeatureChannel] = useState(saved?.featureChannel?.id ?? SAME_CHANNEL);
   const [enabled, setEnabled] = useState(destination?.enabled ?? true);
@@ -172,90 +173,102 @@ function ChannelSettings({
     });
   }
 
-  if (loadError) return <StatusBanner className="text-xs">{loadError}</StatusBanner>;
-  if (!channels) return <Loading />;
+  function retryLoad() {
+    containerRef.current?.focus();
+    setChannels(null);
+    setLoadError(null);
+    setRefresh((n) => n + 1);
+  }
 
-  const options = slackChannelOptions(channels, [saved?.channel, saved?.featureChannel]);
+  const options = channels ? slackChannelOptions(channels, [saved?.channel, saved?.featureChannel]) : [];
   const picked = options.find((o) => o.value === channel);
 
   return (
-    <form
-      onSubmit={(e) => {
-        e.preventDefault();
-        save();
-      }}
-      className="space-y-3"
-    >
-      <div className="grid gap-3 sm:grid-cols-2">
-        <label className="block text-xs text-muted">
-          Channel
-          <Select
-            aria-label="Channel"
-            value={channel}
-            onValueChange={setChannel}
-            disabled={busy}
-            className={`${DESTINATION_SELECT_CLASS} mt-1`}
-            placeholder="Choose a channel…"
-            options={options}
-          />
-        </label>
-        <label className="block text-xs text-muted">
-          Feature requests
-          <Select
-            aria-label="Feature requests channel"
-            value={featureChannel}
-            onValueChange={setFeatureChannel}
-            disabled={busy}
-            className={`${DESTINATION_SELECT_CLASS} mt-1`}
-            options={[{ value: SAME_CHANNEL, label: "Same channel" }, ...options]}
-          />
-        </label>
-      </div>
-      <p className="text-sm text-muted">
-        Don't see a private channel? Invite Tellfix to it in Slack (type{" "}
-        <span className="text-default">/invite @Tellfix</span> in the channel), then{" "}
-        <button
-          type="button"
-          className="rounded-sm text-emphasis underline underline-offset-4 focus-ring disabled:opacity-50"
-          disabled={busy}
-          onClick={() => setRefresh((n) => n + 1)}
+    <div ref={containerRef} tabIndex={-1} className="focus-ring-none">
+      {loadError ? (
+        <InlineRetryError message={loadError} onRetry={retryLoad} />
+      ) : !channels ? (
+        <Loading />
+      ) : (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            save();
+          }}
+          className="space-y-3"
         >
-          refresh the list
-        </button>
-        .
-      </p>
-      <DestinationSettingsFooter
-        flush
-        leading={<SendToggle enabled={enabled} onChange={setEnabled} disabled={busy} />}
-        saved={Boolean(destination)}
-        ready={Boolean(picked)}
-        busy={busy}
-        pending={pending}
-        createLabel={picked ? `Send reports to ${picked.label}` : "Choose a channel"}
-        onTest={() =>
-          void run("test", async () => {
-            const message = await api.testDestination(projectId, "slack");
-            setSent({ url: message.url, draft: draftKey });
-          })
-        }
-        confirmingStop={confirmingStop}
-        stopMessage={stopSendingConfirmationText({ projectName, teamName, provider: "slack" })}
-        onRequestStop={onRequestStop}
-        onConfirmStop={() =>
-          void run("stop", async () => {
-            await api.deleteDestination(projectId, "slack");
-            onCancelStop();
-            onChanged();
-          })
-        }
-        onCancelStop={onCancelStop}
-        error={error}
-        sent={sent}
-        draftKey={draftKey}
-        testLinkPrefix="Test report posted:"
-        testLinkText="see it in Slack"
-        testLinkSuffix=". It's safe to delete."
-      />
-    </form>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="block text-xs text-muted">
+              Channel
+              <Select
+                aria-label="Channel"
+                value={channel}
+                onValueChange={setChannel}
+                disabled={busy}
+                className={`${DESTINATION_SELECT_CLASS} mt-1`}
+                placeholder="Choose a channel…"
+                options={options}
+              />
+            </label>
+            <label className="block text-xs text-muted">
+              Feature requests
+              <Select
+                aria-label="Feature requests channel"
+                value={featureChannel}
+                onValueChange={setFeatureChannel}
+                disabled={busy}
+                className={`${DESTINATION_SELECT_CLASS} mt-1`}
+                options={[{ value: SAME_CHANNEL, label: "Same channel" }, ...options]}
+              />
+            </label>
+          </div>
+          <p className="text-sm text-muted">
+            Don't see a private channel? Invite Tellfix to it in Slack (type{" "}
+            <span className="text-default">/invite @Tellfix</span> in the channel), then{" "}
+            <button
+              type="button"
+              className="rounded-sm text-emphasis underline underline-offset-4 focus-ring disabled:opacity-50"
+              disabled={busy}
+              onClick={() => setRefresh((n) => n + 1)}
+            >
+              refresh the list
+            </button>
+            .
+          </p>
+          <DestinationSettingsFooter
+            flush
+            leading={<SendToggle enabled={enabled} onChange={setEnabled} disabled={busy} />}
+            saved={Boolean(destination)}
+            ready={Boolean(picked)}
+            busy={busy}
+            pending={pending}
+            createLabel={picked ? `Send reports to ${picked.label}` : "Choose a channel"}
+            onTest={() =>
+              void run("test", async () => {
+                const message = await api.testDestination(projectId, "slack");
+                setSent({ url: message.url, draft: draftKey });
+              })
+            }
+            confirmingStop={confirmingStop}
+            stopMessage={stopSendingConfirmationText({ projectName, teamName, provider: "slack" })}
+            onRequestStop={onRequestStop}
+            onConfirmStop={() =>
+              void run("stop", async () => {
+                await api.deleteDestination(projectId, "slack");
+                onCancelStop();
+                onChanged();
+              })
+            }
+            onCancelStop={onCancelStop}
+            error={error}
+            sent={sent}
+            draftKey={draftKey}
+            testLinkPrefix="Test report posted:"
+            testLinkText="see it in Slack"
+            testLinkSuffix=". It's safe to delete."
+          />
+        </form>
+      )}
+    </div>
   );
 }
