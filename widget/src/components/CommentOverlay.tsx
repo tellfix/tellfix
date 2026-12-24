@@ -46,6 +46,8 @@ export interface CommentOverlayProps {
   showName?: boolean;
   /** Prefilled guest name remembered from an earlier report for this project. */
   defaultName?: string;
+  /** Called when the comment draft becomes dirty or clean (typed text or voice note). */
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 /** Events the page's own handlers don't get while the user is picking, so a
@@ -77,6 +79,7 @@ export function CommentOverlay({
   defaultEmail = "",
   showName = false,
   defaultName = "",
+  onDirtyChange,
 }: CommentOverlayProps) {
   const hidden = useContext(FormHiddenContext);
   const [picked, setPicked] = useState<{ target: CommentTarget; comment: PageComment } | null>(null);
@@ -85,13 +88,21 @@ export function CommentOverlay({
   const [audio, setAudio] = useState<Blob | null>(null);
   const [voiceBusy, setVoiceBusy] = useState(false);
   const [confirmDropVoice, setConfirmDropVoice] = useState(false);
+  const [confirmDiscardDraft, setConfirmDiscardDraft] = useState(false);
   const { email, setEmail, name, setName } = useReporterContact(defaultEmail, defaultName);
   const lastPickedRef = useRef<CommentTarget | null>(null);
   const pickBarButtonRef = useRef<HTMLButtonElement>(null);
   useViewportTick();
 
+  const hasText = text.trim().length > 0;
   const hasVoice = audio !== null || voiceBusy;
-  const confirmingDropVoice = confirmDropVoice && hasVoice;
+  const hasDraft = hasText || hasVoice;
+  const confirmingDropVoice = confirmDropVoice && hasVoice && !hidden;
+  const confirmingDiscardDraft = confirmDiscardDraft && hasDraft && !hidden;
+
+  useEffect(() => {
+    onDirtyChange?.(hasDraft);
+  }, [hasDraft, onDirtyChange]);
 
   const unpick = () => {
     if (picked) lastPickedRef.current = picked.target;
@@ -106,6 +117,11 @@ export function CommentOverlay({
   const requestUnpick = () => {
     if (hasVoice) setConfirmDropVoice(true);
     else unpick();
+  };
+
+  const requestCancel = () => {
+    if (hasDraft) setConfirmDiscardDraft(true);
+    else onCancel();
   };
 
   // App passes inline arrows: keep them out of the listeners' deps.
@@ -145,6 +161,7 @@ export function CommentOverlay({
       const comment = handlers.current.onPick(target);
       if (!comment) return;
       setHover(null);
+      setConfirmDiscardDraft(false);
       setPicked({ target, comment });
     };
     const hold = (e: Event) => {
@@ -204,7 +221,7 @@ export function CommentOverlay({
   return (
     <EnsureDismissLayerProvider>
       {/* Picking is page-wide, so Escape pressed on the page stops it too. */}
-      <CommentDismissLayer active={!hidden} onDismiss={onCancel} priority={10} />
+      <CommentDismissLayer active={!hidden} onDismiss={requestCancel} priority={10} />
       {outlined && <Outline rect={outlined} />}
       {picked ? (
         <Popover
@@ -237,7 +254,16 @@ export function CommentOverlay({
           }}
         />
       ) : (
-        <PickBar sent={sent} onCancel={onCancel} buttonRef={pickBarButtonRef} />
+        <PickBar
+          sent={sent}
+          hasDraft={hasDraft}
+          confirmDiscard={confirmingDiscardDraft}
+          hidden={hidden}
+          onCancel={requestCancel}
+          onKeepDraft={() => setConfirmDiscardDraft(false)}
+          onConfirmDiscard={onCancel}
+          buttonRef={pickBarButtonRef}
+        />
       )}
     </EnsureDismissLayerProvider>
   );
@@ -271,55 +297,97 @@ function Outline({ rect }: { rect: Rect }) {
 /** What to do, while picking. Bottom-centre, where the drawing bars sit. */
 function PickBar({
   sent,
+  hasDraft,
+  confirmDiscard,
+  hidden,
   onCancel,
+  onKeepDraft,
+  onConfirmDiscard,
   buttonRef,
 }: {
   sent: number;
+  hasDraft: boolean;
+  confirmDiscard: boolean;
+  hidden: boolean;
   onCancel: () => void;
+  onKeepDraft: () => void;
+  onConfirmDiscard: () => void;
   buttonRef: RefObject<HTMLButtonElement | null>;
 }) {
+  const wasConfirmingRef = useRef(false);
+  useLayoutEffect(() => {
+    if (wasConfirmingRef.current && !confirmDiscard && !hidden) {
+      buttonRef.current?.focus();
+    }
+    wasConfirmingRef.current = confirmDiscard;
+  }, [confirmDiscard, buttonRef, hidden]);
+
   return (
     <div className="pointer-events-none fixed inset-x-0 bottom-[calc(1.5rem+env(safe-area-inset-bottom,0px))] z-[2147483647] flex justify-center">
-      <div
-        role="status"
-        className="pointer-events-auto flex max-w-[calc(100%-1rem)] items-center gap-3 rounded-2xl bg-elevated px-4 py-2 shadow-3xl"
-      >
-        <MessageSquarePlus className="h-4 w-4 shrink-0 text-emphasis" />
-        {sent > 0 ? (
-          <span className="text-sm text-default">
-            <span className="text-emphasis">
-              {sent === 1 ? "Comment sent." : `${sent} comments sent.`} Pick the next thing,
-            </span>{" "}
-            <span className="text-muted">or press Done.</span>
-          </span>
-        ) : (
-          <span className="text-sm text-default">
-            <span className="text-emphasis">Click anything, or select text, to comment on it.</span>{" "}
-            <span className="text-muted">Or Tab to it and press Enter. Esc to stop.</span>
-          </span>
+      <div className="pointer-events-auto flex max-w-[calc(100%-1rem)] flex-col gap-2 rounded-2xl bg-elevated px-4 py-2 shadow-3xl">
+        {confirmDiscard && (
+          <DiscardStrip
+            message="Discard your comment draft?"
+            keepLabel="Keep draft"
+            discardLabel="Discard"
+            onKeep={onKeepDraft}
+            onDiscard={onConfirmDiscard}
+            dismissPriority={30}
+            className="w-full"
+          />
         )}
-        {sent > 0 ? (
-          <button
-            ref={buttonRef}
-            type="button"
-            onClick={onCancel}
-            aria-label="Done commenting"
-            className="shrink-0 rounded-xl bg-brand px-3 py-1.5 text-sm font-bold text-on-brand shadow-button focus-ring hover:bg-brand-hover"
-          >
-            Done
-          </button>
-        ) : (
-          <button
-            ref={buttonRef}
-            type="button"
-            onClick={onCancel}
-            aria-label="Stop commenting"
-            title="Stop commenting"
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-default focus-ring hover:bg-interactive-hover hover:text-emphasis"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        )}
+        <div role="status" className="flex items-center gap-3">
+          <MessageSquarePlus className="h-4 w-4 shrink-0 text-emphasis" />
+          {hasDraft ? (
+            sent > 0 ? (
+              <span className="text-sm text-default">
+                <span className="text-emphasis">
+                  Comment draft kept. {sent === 1 ? "1 comment sent." : `${sent} comments sent.`} Pick the next thing,
+                </span>{" "}
+                <span className="text-muted">or press Done.</span>
+              </span>
+            ) : (
+              <span className="text-sm text-default">
+                <span className="text-emphasis">Comment draft kept. Pick something to comment on it.</span>{" "}
+                <span className="text-muted">Or Tab to it and press Enter. Esc to stop.</span>
+              </span>
+            )
+          ) : sent > 0 ? (
+            <span className="text-sm text-default">
+              <span className="text-emphasis">
+                {sent === 1 ? "Comment sent." : `${sent} comments sent.`} Pick the next thing,
+              </span>{" "}
+              <span className="text-muted">or press Done.</span>
+            </span>
+          ) : (
+            <span className="text-sm text-default">
+              <span className="text-emphasis">Click anything, or select text, to comment on it.</span>{" "}
+              <span className="text-muted">Or Tab to it and press Enter. Esc to stop.</span>
+            </span>
+          )}
+          {sent > 0 ? (
+            <button
+              ref={buttonRef}
+              type="button"
+              onClick={onCancel}
+              aria-label="Done commenting"
+              className="shrink-0 rounded-xl bg-brand px-3 py-1.5 text-sm font-bold text-on-brand shadow-button focus-ring hover:bg-brand-hover"
+            >
+              Done
+            </button>
+          ) : (
+            <button
+              ref={buttonRef}
+              type="button"
+              onClick={onCancel}
+              aria-label="Stop commenting"
+              title="Stop commenting"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-default focus-ring hover:bg-interactive-hover hover:text-emphasis"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );

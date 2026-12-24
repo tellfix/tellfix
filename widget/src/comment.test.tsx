@@ -1,4 +1,4 @@
-import { act } from "react";
+import { act, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Report, Transport } from "@tellfix/core";
@@ -842,6 +842,202 @@ describe("comment mode", () => {
       Object.defineProperty(window, "innerWidth", { value: origInnerWidth, configurable: true });
       Object.defineProperty(window, "innerHeight", { value: origInnerHeight, configurable: true });
     }
+  });
+
+  it("guards PickBar Stop commenting and Escape with DiscardStrip when a typed draft is held", async () => {
+    await startCommenting();
+    // Without a draft, Stop commenting closes immediately with no prompt
+    act(() => findButton("Stop commenting")?.click());
+    expect(inWidget('[role="alertdialog"]')).toBeNull();
+    expect(container.querySelector("output")?.textContent).toBe("closed");
+
+    // Type a draft, then unpick back to PickBar
+    await startCommenting();
+    act(() => page.querySelector<HTMLButtonElement>("#buy")?.click());
+    await settle();
+    act(() => typeInto(inWidget("textarea") as HTMLTextAreaElement, "Fix the typo"));
+    act(() => findButton("Pick something else")?.click());
+    await settle();
+
+    expect(inWidget('[role="dialog"]')).toBeNull();
+    expect(inWidget('[role="status"]')?.textContent).toContain("Comment draft kept.");
+    expect(inWidget('[role="alertdialog"]')).toBeNull();
+
+    // Clicking Stop commenting opens DiscardStrip inside the bg-elevated container
+    act(() => findButton("Stop commenting")?.click());
+    await settle();
+    const strip = inWidget('[role="alertdialog"]');
+    expect(strip).not.toBeNull();
+    expect(strip?.textContent).toContain("Discard your comment draft?");
+    expect(strip?.closest(".bg-elevated")).not.toBeNull();
+    expect(shadow()?.activeElement).toBe(findButton("Keep draft"));
+    expect(container.querySelector("output")?.textContent).toBe("open");
+
+    // Clicking Keep draft closes DiscardStrip and restores focus to Stop commenting
+    act(() => findButton("Keep draft")?.click());
+    await settle();
+    expect(inWidget('[role="alertdialog"]')).toBeNull();
+    expect(shadow()?.activeElement).toBe(findButton("Stop commenting"));
+    expect(inWidget('[role="status"]')?.textContent).toContain("Comment draft kept.");
+
+    // Escape opens DiscardStrip; a second Escape cancels it and restores focus
+    await press(document.body, "Escape");
+    await settle();
+    expect(inWidget('[role="alertdialog"]')).not.toBeNull();
+    expect(shadow()?.activeElement).toBe(findButton("Keep draft"));
+
+    await press(document.body, "Escape");
+    await settle();
+    expect(inWidget('[role="alertdialog"]')).toBeNull();
+    expect(shadow()?.activeElement).toBe(findButton("Stop commenting"));
+    expect(container.querySelector("output")?.textContent).toBe("open");
+
+    // Confirming Discard closes comment mode
+    act(() => findButton("Stop commenting")?.click());
+    await settle();
+    act(() => findButton("Discard")?.click());
+    await settle();
+    expect(container.querySelector("output")?.textContent).toBe("closed");
+  });
+
+  it("handles three Escapes from Popover with typed text, clears DiscardStrip on new pick, and closes cleanly after send", async () => {
+    await startCommenting();
+    act(() => page.querySelector<HTMLButtonElement>("#buy")?.click());
+    await settle();
+    act(() => typeInto(inWidget("textarea") as HTMLTextAreaElement, "Align button"));
+
+    // 1st Escape unpicks to PickBar with draft kept
+    await press(document.body, "Escape");
+    await settle();
+    expect(inWidget('[role="dialog"]')).toBeNull();
+    expect(inWidget('[role="alertdialog"]')).toBeNull();
+    expect(inWidget('[role="status"]')?.textContent).toContain("Comment draft kept.");
+
+    // 2nd Escape opens DiscardStrip
+    await press(document.body, "Escape");
+    await settle();
+    expect(inWidget('[role="alertdialog"]')).not.toBeNull();
+    expect(shadow()?.activeElement).toBe(findButton("Keep draft"));
+
+    // 3rd Escape cancels DiscardStrip and restores focus to PickBar button
+    await press(document.body, "Escape");
+    await settle();
+    expect(inWidget('[role="alertdialog"]')).toBeNull();
+    expect(shadow()?.activeElement).toBe(findButton("Stop commenting"));
+
+    // Reopen DiscardStrip, then pick another element: strip clears and preserved text stays
+    await press(document.body, "Escape");
+    await settle();
+    expect(inWidget('[role="alertdialog"]')).not.toBeNull();
+    act(() => page.querySelector<HTMLElement>("#total")?.click());
+    await settle();
+    expect(inWidget('[role="alertdialog"]')).toBeNull();
+    expect(inWidget('[role="dialog"]')).not.toBeNull();
+    expect((inWidget("textarea") as HTMLTextAreaElement).value).toBe("Align button");
+
+    // Sending clears the draft so Done closes in one click with no prompt
+    act(() => findButton("Send comment")?.click());
+    await settle();
+    expect(reports).toHaveLength(1);
+    expect(inWidget('[role="status"]')?.textContent).not.toContain("Comment draft kept.");
+    act(() => findButton("Done commenting")?.click());
+    await settle();
+    expect(inWidget('[role="alertdialog"]')).toBeNull();
+    expect(container.querySelector("output")?.textContent).toBe("closed");
+  });
+
+  it("guards PickBar Done with DiscardStrip when a draft is held after sending a comment", async () => {
+    await startCommenting();
+    act(() => page.querySelector<HTMLButtonElement>("#buy")?.click());
+    await settle();
+    act(() => typeInto(inWidget("textarea") as HTMLTextAreaElement, "First comment"));
+    act(() => findButton("Send comment")?.click());
+    await settle();
+
+    // Start a second comment, type text, then unpick back to PickBar
+    act(() => page.querySelector<HTMLElement>("#total")?.click());
+    await settle();
+    act(() => typeInto(inWidget("textarea") as HTMLTextAreaElement, "Second draft"));
+    act(() => findButton("Pick something else")?.click());
+    await settle();
+
+    expect(inWidget('[role="status"]')?.textContent).toContain("Comment draft kept.");
+    expect(inWidget('[role="status"]')?.textContent).toContain("1 comment sent.");
+
+    // Done opens DiscardStrip; Keep draft restores focus to Done
+    act(() => findButton("Done commenting")?.click());
+    await settle();
+    expect(inWidget('[role="alertdialog"]')).not.toBeNull();
+    expect(shadow()?.activeElement).toBe(findButton("Keep draft"));
+    act(() => findButton("Keep draft")?.click());
+    await settle();
+    expect(inWidget('[role="alertdialog"]')).toBeNull();
+    expect(shadow()?.activeElement).toBe(findButton("Done commenting"));
+
+    // Discard leaves comment mode while keeping the sent pin
+    act(() => findButton("Done commenting")?.click());
+    await settle();
+    act(() => findButton("Discard")?.click());
+    await settle();
+    expect(container.querySelector("output")?.textContent).toBe("closed");
+    expect(findButton("Comment 1: First comment")).toBeDefined();
+  });
+
+  it("parks a dirty comment draft on host close() and restores it on open()", async () => {
+    let widgetControls: ReturnType<typeof useTellfixWidget> | null = null;
+    function HostControls() {
+      const controls = useTellfixWidget();
+      useEffect(() => {
+        widgetControls = controls;
+      });
+      return <output>{controls.isOpen ? "open" : "closed"}</output>;
+    }
+
+    act(() => {
+      root.render(
+        <TellfixProvider transport={transport} loader={{ recorder: offline, rasteriser: offline }}>
+          <HostControls />
+          <TellfixWidget trigger="manual" />
+        </TellfixProvider>,
+      );
+    });
+
+    // Clean comment mode: host close() resets completely
+    act(() => widgetControls?.start("comment"));
+    await uiReady();
+    expect(findButton("Stop commenting")).toBeDefined();
+    act(() => widgetControls?.close());
+    await settle();
+    expect(container.querySelector("output")?.textContent).toBe("closed");
+    act(() => widgetControls?.open());
+    await settle();
+    expect(findButton("Screenshot")).toBeDefined();
+    act(() => widgetControls?.close());
+    await settle();
+
+    // Dirty comment mode: host close() parks the draft and open() restores it
+    act(() => widgetControls?.start("comment"));
+    await settle();
+    act(() => page.querySelector<HTMLButtonElement>("#buy")?.click());
+    await settle();
+    act(() => typeInto(inWidget("textarea") as HTMLTextAreaElement, "Park this draft"));
+    act(() => findButton("Pick something else")?.click());
+    await settle();
+    expect(inWidget('[role="status"]')?.textContent).toContain("Comment draft kept.");
+
+    act(() => widgetControls?.close());
+    await settle();
+    expect(container.querySelector("output")?.textContent).toBe("closed");
+    expect(inWidget('[role="status"]')?.closest("[hidden]")).not.toBeNull();
+
+    act(() => widgetControls?.open());
+    await settle();
+    expect(container.querySelector("output")?.textContent).toBe("open");
+    expect(inWidget('[role="status"]')?.closest("[hidden]")).toBeNull();
+    expect(inWidget('[role="status"]')?.textContent).toContain("Comment draft kept.");
+    act(() => page.querySelector<HTMLButtonElement>("#buy")?.click());
+    await settle();
+    expect((inWidget("textarea") as HTMLTextAreaElement).value).toBe("Park this draft");
   });
 });
 
