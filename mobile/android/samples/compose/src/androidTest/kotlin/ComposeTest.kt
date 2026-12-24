@@ -128,14 +128,20 @@ class ComposeTest {
         return compose.runOnIdle { compose.activity.window.decorView.all() }.filter { !it.isEmpty }
     }
 
-    /** Every secret on screen has one mask, where the secret is now, and nothing else is masked. */
+    /**
+     * Every secret on screen is masked where it is now, and no mask outlives its composable. A list also
+     * keeps rows composed off screen: one it prefetched has no mask until it is placed, and one that just
+     * left may keep its last.
+     */
     private fun assertMasksCoverSecrets() {
         compose.waitForIdle()
-        val secrets = compose.onAllNodesWithTag("secret").fetchSemanticsNodes().map { it.boundsInWindow }
+        val composed = compose.onAllNodesWithTag("secret").fetchSemanticsNodes()
+        val secrets = composed.filter { it.layoutInfo.isPlaced }.map { it.boundsInWindow }
             .map { RectF(it.left, it.top, it.right, it.bottom) }.filter { !it.isEmpty }
+        val masks = masks()
         assertTrue(secrets.isNotEmpty())
-        val order = compareBy<RectF>({ it.top }, { it.left })
-        assertEquals(secrets.sortedWith(order), masks().sortedWith(order))
+        assertTrue("$secrets are not all in $masks", masks.containsAll(secrets))
+        assertTrue("$masks for ${composed.size} secrets", masks.size <= composed.size)
     }
 
     @Test fun masksFollowMovedResizedAndScrolledComposables() {
@@ -159,8 +165,11 @@ class ComposeTest {
         assertMasksCoverSecrets()
         compose.runOnIdle { height = 80.dp }
         assertMasksCoverSecrets()
-        compose.runOnIdle { list.dispatchRawDelta(37f) }
-        assertMasksCoverSecrets()
+        // Small steps, so a row the list prefetched into a recycled node comes on screen.
+        repeat(6) {
+            compose.runOnIdle { list.dispatchRawDelta(37f) }
+            assertMasksCoverSecrets()
+        }
         // Far enough that rows leave the screen and their nodes come back for other rows.
         for (row in listOf(20, 23, 40, 0)) {
             compose.runOnIdle { list.requestScrollToItem(row) }
