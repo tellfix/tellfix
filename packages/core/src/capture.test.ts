@@ -698,27 +698,38 @@ describe("captureViewport and bakeMarks", () => {
       expect(createContext).toHaveBeenCalledOnce();
     });
 
-    it("does not fetch one that is not on screen, unless it is drawn elsewhere", async () => {
-      const add = (src: string, img = pendingImage()) => {
-        img.src = src;
-        return img;
-      };
-      const [hidden, shared] = [add("https://acme.test/menu.png"), add("https://acme.test/logo.png")];
-      const shown = add("https://acme.test/logo.png", document.body.appendChild(document.createElement("img")));
-      Object.defineProperty(shown, "complete", { value: true });
+    it("does not fetch one that is not on screen, and still draws one that is from the same address", async () => {
+      const logo = "https://acme.test/logo.png";
+      const hidden = pendingImage();
+      hidden.src = logo;
+      // out of reach of `document.images`
+      const shadow = document.body.appendChild(document.createElement("div")).attachShadow({ mode: "open" });
+      const shown = shadow.appendChild(document.createElement("img"));
+      shown.src = logo;
       showOnly();
       const { loader, createContext } = contextLoader();
       await captureViewport({ loader });
-      const { onCloneEachNode } = createContext.mock.calls[0]![1] as { onCloneEachNode: (clone: Node) => void };
+      const { filter, onCloneEachNode } = createContext.mock.calls[0]![1] as {
+        filter: (node: Node) => boolean;
+        onCloneEachNode: (clone: Node) => void;
+      };
+      // As modern-screenshot does: `filter`, then the clone.
       const drawn = (img: HTMLImageElement) => {
+        expect(filter(img)).toBe(true);
         const clone = img.cloneNode(false) as HTMLImageElement;
         onCloneEachNode(clone);
         return clone.src;
       };
       expect(drawn(hidden)).toMatch(/^data:image\/gif/);
-      expect(drawn(shared)).toBe("https://acme.test/logo.png");
-      expect(drawn(shown)).toBe("https://acme.test/logo.png");
-      expect(hidden.src).toBe("https://acme.test/menu.png");
+      expect(drawn(shown)).toBe(logo);
+      expect(hidden.src).toBe(logo);
+      // A canvas is cloned as an image, after an image it falls back to.
+      filter(hidden);
+      onCloneEachNode(hidden.cloneNode(false));
+      const canvas = document.createElement("img");
+      canvas.src = "data:image/png;base64,canvas";
+      onCloneEachNode(canvas);
+      expect(canvas.src).toBe("data:image/png;base64,canvas");
     });
 
     it("waits for the poster of a video on screen that has nothing to play", async () => {
@@ -837,6 +848,24 @@ describe("captureViewport and bakeMarks", () => {
       const other = video(PLAYING);
       other.setAttribute("poster", "https://acme.test/poster.png");
       expect((await drawnAs(other))?.poster).toBe("https://acme.test/poster.png");
+    });
+
+    it("lets the page set a video's poster as soon as it is cloned, before the shot is done", async () => {
+      const el = video({});
+      const { loader, domToCanvas } = fakeLoader();
+      loader.rasteriser = async () => ({
+        domToCanvas: (async (
+          node: Node,
+          opts: { filter: (n: Node) => boolean; onCloneEachNode: (clone: Node) => void },
+        ) => {
+          opts.filter(el);
+          opts.onCloneEachNode(document.createElement("img"));
+          el.poster = "https://acme.test/next.png";
+          return domToCanvas(node, opts as never);
+        }) as never,
+      });
+      await captureViewport({ loader });
+      expect(el.getAttribute("poster")).toBe("https://acme.test/next.png");
     });
 
     it("puts the video back as it was when the shot fails", async () => {

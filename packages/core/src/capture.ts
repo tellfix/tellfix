@@ -488,20 +488,29 @@ async function mediaInView(timeout: number): Promise<HTMLImageElement[]> {
 }
 
 const BLANK_IMAGE = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
-const imageUrl = (img: HTMLImageElement) => img.currentSrc || img.src;
 
-/** A clone hook that empties the clones of `unseen` images that have still not
- *  loaded. modern-screenshot fetches every image it cloned, and a hidden one is
- *  cloned for its place in the layout: a slow one would hold up the shot. */
-function skipUnseenImages(unseen: HTMLImageElement[]): (clone: Node) => void {
-  const pending = new Set(unseen.filter((img) => !img.complete));
-  if (pending.size === 0) return () => {};
-  const urls = new Set(Array.from(pending, imageUrl));
-  for (const img of Array.from(document.images)) if (!pending.has(img)) urls.delete(imageUrl(img));
-  return (clone) => {
-    if (!(clone instanceof HTMLImageElement) || !urls.has(imageUrl(clone))) return;
-    clone.srcset = "";
-    clone.src = BLANK_IMAGE;
+/** Empties the clones of `unseen` images that have still not loaded.
+ *  modern-screenshot fetches every image it cloned, and a hidden one is cloned
+ *  for its place in the layout: a slow one would hold up the shot. A clone is
+ *  told by the node that passed `filter` just before it, not by its address,
+ *  which an image that is shown (in a shadow root, say) can share. */
+function skipUnseenImages(unseen: HTMLImageElement[]): {
+  filtered: (node: Node) => void;
+  cloned: (clone: Node) => void;
+} {
+  const pending = new Set<Node>(unseen.filter((img) => !img.complete));
+  let source: Node | undefined;
+  return {
+    filtered(node) {
+      source = node;
+    },
+    cloned(clone) {
+      const skip = source !== undefined && pending.has(source);
+      source = undefined;
+      if (!skip || !(clone instanceof HTMLImageElement)) return;
+      clone.srcset = "";
+      clone.src = BLANK_IMAGE;
+    },
   };
 }
 
@@ -528,7 +537,8 @@ function videoStill(video: HTMLVideoElement): string | undefined {
  *  one again and waits for that with no time limit, so a video with no source
  *  yet, `preload="none"`, a camera or a stalled server would hold up the shot
  *  for good. Given a video with a poster and no source, it draws the poster:
- *  `prepare` makes each video read as one while it is cloned. A video whose
+ *  `prepare` makes each video read as one until `restore`, which has to run as
+ *  soon as it is cloned: the page can't set its poster in between. A video whose
  *  pixels can't be read is left as it is, since it has loaded once already. */
 function videoStills(): { prepare: (node: Node) => void; restore: () => void } {
   const prepared: HTMLVideoElement[] = [];
@@ -594,12 +604,16 @@ async function viewportCanvas({
       // called on each node just before it is cloned
       filter: (node) => {
         const kept = hooks.filter(node);
-        if (kept) stills.prepare(node);
+        if (kept) {
+          skipUnseen.filtered(node);
+          stills.prepare(node);
+        }
         return kept;
       },
       onCloneEachNode: (clone) => {
+        stills.restore();
         hooks.onCloneEachNode?.(clone);
-        skipUnseen(clone);
+        skipUnseen.cloned(clone);
       },
       // Every @font-face in the host's CSS is fetched and inlined; on a
       // font-heavy page that dominates capture time. One modern format is
