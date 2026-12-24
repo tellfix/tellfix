@@ -1077,6 +1077,7 @@ describe("widget keyboard accessibility and live regions", () => {
       const barClasses = (bar?.className ?? "").split(/\s+/);
       expect(barClasses).toContain("pointer-fine:max-[24rem]:[&>button]:min-w-8");
       expect(barClasses).toContain("pointer-fine:max-[24rem]:[&>button[aria-label]]:w-8");
+      expect(barClasses).toContain("pointer-coarse:flex-wrap");
       expect(barClasses).not.toContain("max-[24rem]:[&>button]:min-w-8");
       expect(barClasses).not.toContain("max-[24rem]:[&>button[aria-label]]:w-8");
 

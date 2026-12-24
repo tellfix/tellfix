@@ -436,8 +436,9 @@ export function RecordOverlay({
           launcher, which sits in the customer's page; this doesn't. On a phone
           the bar is wider than the screen, so under 37rem it wraps onto two
           rows, without the gaps between groups, rather than pushing the clock
-          and Stop off the edges. Squared off, not a pill, since it holds words;
-          no border, its shadow sets it off the page. */}
+          and Stop off the edges. Under a finger its buttons are 44px, so there
+          it wraps at any width it doesn't fit. Squared off, not a pill, since it
+          holds words; no border, its shadow sets it off the page. */}
       <div className="pointer-events-none fixed inset-x-0 bottom-[calc(1.5rem+env(safe-area-inset-bottom,0px))] z-[2147483647] flex flex-col items-center gap-2">
         {confirmDiscard && onCancel && (
           <DiscardStrip
@@ -453,7 +454,7 @@ export function RecordOverlay({
         <div
           onPointerDown={(e) => e.stopPropagation()}
           ref={barRef}
-          className="pointer-events-auto flex items-center gap-1 rounded-2xl bg-elevated px-3 py-2 shadow-3xl max-[37rem]:max-w-[calc(100%-1rem)] max-[37rem]:flex-wrap max-[37rem]:justify-center"
+          className="pointer-events-auto flex items-center gap-1 rounded-2xl bg-elevated px-3 py-2 shadow-3xl max-[37rem]:max-w-[calc(100%-1rem)] max-[37rem]:flex-wrap max-[37rem]:justify-center pointer-coarse:max-w-[calc(100%-1rem)] pointer-coarse:flex-wrap pointer-coarse:justify-center"
         >
           {/* Capture status in one group: the dot, the clock and whether voice is
             going in all answer the same question - "what is being recorded right

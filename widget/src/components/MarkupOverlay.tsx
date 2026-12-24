@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ImageOff } from "./icons.tsx";
 import {
   boundsOf,
@@ -41,7 +41,8 @@ const KEY_TO_TOOL: Record<string, Tool> = {
 };
 
 const MIN_CROP_SIZE = 6;
-/** Room left under a full page, so its end scrolls clear of the toolbar. */
+/** The least room left under a full page, so its end scrolls clear of the
+ *  toolbar. A bar that wraps onto more rows is measured, and given more. */
 const TOOLBAR_CLEARANCE = 112;
 type CropCorner = "nw" | "ne" | "sw" | "se";
 
@@ -184,8 +185,10 @@ export function MarkupOverlay({
   const noteInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
-  /** Active pointer drag for drawing or resizing the crop box. */
-  const cropDragRef = useRef<{ pointerId: number; anchor: Point } | null>(null);
+  /** Active pointer drag for drawing or resizing the crop box. `grab` is how
+   *  far the dragged corner is from the pointer that took hold of it, kept for
+   *  the whole drag so the corner never jumps to the pointer. */
+  const cropDragRef = useRef<{ pointerId: number; anchor: Point; grab: Point } | null>(null);
   /** The fingers on a full page, by pointer id, and whether they scroll it. */
   const touchesRef = useRef(new Map<number, Point>());
   const panningRef = useRef(false);
@@ -368,13 +371,33 @@ export function MarkupOverlay({
     !blocked &&
     (tool === "box" || tool === "arrow" || tool === "text" || tool === "blur" || tool === "crop");
 
+  // The bar's rows depend on the window's width and on touch-sized buttons.
+  const [toolbarClearance, setToolbarClearance] = useState(TOOLBAR_CLEARANCE);
+  useLayoutEffect(() => {
+    const surface = surfaceRef.current;
+    const bar = surface?.querySelector("[data-tellfix-dock]")?.lastElementChild;
+    if (!fullPage || !surface || !bar) return;
+    const measure = () => {
+      const covered = Math.ceil(surface.getBoundingClientRect().bottom - bar.getBoundingClientRect().top);
+      setToolbarClearance(Math.max(TOOLBAR_CLEARANCE, covered));
+    };
+    measure();
+    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;
+    observer?.observe(bar);
+    window.addEventListener("resize", measure);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [fullPage]);
+
   /** The part of a full page on screen above the toolbar, in stage pixels. */
   const visiblePart = useCallback(() => {
     const scroller = scrollRef.current;
     if (!scroller) return null;
-    const height = Math.max(1, scroller.clientHeight - TOOLBAR_CLEARANCE);
+    const height = Math.max(1, scroller.clientHeight - toolbarClearance);
     return { x: scroller.scrollLeft, y: scroller.scrollTop, width: scroller.clientWidth, height };
-  }, []);
+  }, [toolbarClearance]);
 
   /** Where a note asked for at `point` can be typed: on the part of the page
    *  that is on screen, clear of the toolbar and what is above it. */
@@ -548,7 +571,7 @@ export function MarkupOverlay({
       // history keys are off with their buttons.
       if (typing || blocked || isTyping(e)) return;
       const scroller = scrollRef.current;
-      const page = scroller ? Math.max(1, scroller.clientHeight - TOOLBAR_CLEARANCE) : 0;
+      const page = scroller ? Math.max(1, scroller.clientHeight - toolbarClearance) : 0;
       const by: Record<string, number> = { PageDown: page, PageUp: -page, End: Infinity, Home: -Infinity };
       const step = by[e.key];
       if (scroller && step !== undefined && !e.metaKey && !e.ctrlKey && !e.altKey) {
@@ -587,7 +610,7 @@ export function MarkupOverlay({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [blocked, redo, removeSelected, selectTool, shortcutMode, typing, undo]);
+  }, [blocked, redo, removeSelected, selectTool, shortcutMode, toolbarClearance, typing, undo]);
 
   const beginCropHandleDrag = useCallback(
     (corner: CropCorner, e: React.PointerEvent) => {
@@ -597,7 +620,13 @@ export function MarkupOverlay({
       setConfirmDiscard(false);
       if (typing) commitTyping();
       const opposite = oppositeCorner(crop, corner);
-      cropDragRef.current = { pointerId: e.pointerId, anchor: opposite };
+      const at = toStagePoint(e);
+      const held = { x: 2 * crop.x + crop.width - opposite.x, y: 2 * crop.y + crop.height - opposite.y };
+      cropDragRef.current = {
+        pointerId: e.pointerId,
+        anchor: opposite,
+        grab: { x: held.x - at.x, y: held.y - at.y },
+      };
       setCropAnchor(null);
       setCropDraft(crop);
       try {
@@ -606,8 +635,14 @@ export function MarkupOverlay({
         /* continue without pointer capture */
       }
     },
-    [blocked, commitTyping, crop, reticle, typing],
+    [blocked, commitTyping, crop, reticle, toStagePoint, typing],
   );
+
+  /** Where the pointer has the crop corner it is dragging, kept on the stage. */
+  const cropCornerAt = (e: React.PointerEvent, grab: Point): Point => {
+    const p = toStagePoint(e);
+    return clampPointToStage({ x: p.x + grab.x, y: p.y + grab.y }, stageSize());
+  };
 
   const onPointerDown = (e: React.PointerEvent) => {
     // Ignore clicks on the vertical scrollbar track in full-page mode.
@@ -648,7 +683,7 @@ export function MarkupOverlay({
       if (e.button > 0) return;
       setSelected(null);
       const clamped = clampPointToStage(p, stageSize());
-      cropDragRef.current = { pointerId: e.pointerId, anchor: clamped };
+      cropDragRef.current = { pointerId: e.pointerId, anchor: clamped, grab: { x: 0, y: 0 } };
       setCropAnchor(null);
       setCropDraft(normalizeBox(clamped, clamped));
       try {
@@ -695,8 +730,7 @@ export function MarkupOverlay({
     }
     const activeCropDrag = cropDragRef.current;
     if (activeCropDrag && e.pointerId === activeCropDrag.pointerId) {
-      const clamped = clampPointToStage(toStagePoint(e), stageSize());
-      setCropDraft(normalizeBox(activeCropDrag.anchor, clamped));
+      setCropDraft(normalizeBox(activeCropDrag.anchor, cropCornerAt(e, activeCropDrag.grab)));
       return;
     }
     extend(e);
@@ -717,10 +751,10 @@ export function MarkupOverlay({
       } catch {
         /* ignore when capture was not held */
       }
-      const clamped = clampPointToStage(toStagePoint(e), stageSize());
-      const nextBox = normalizeBox(activeCropDrag.anchor, clamped);
+      const nextBox = normalizeBox(activeCropDrag.anchor, cropCornerAt(e, activeCropDrag.grab));
       setCropDraft(null);
-      if (e.type === "pointercancel") return;
+      // Let go where it was taken hold of: nothing to undo.
+      if (e.type === "pointercancel" || cropsEqual(nextBox, crop)) return;
       if (nextBox.width >= MIN_CROP_SIZE && nextBox.height >= MIN_CROP_SIZE) {
         commitCrop(nextBox);
         setStatusMessage("Crop area updated.");
@@ -1022,7 +1056,7 @@ export function MarkupOverlay({
             className={`absolute inset-0 overflow-y-auto overscroll-contain ${waiting ? "" : "bg-black/30"} ${
               pageWidth > window.innerWidth ? "overflow-x-auto" : "overflow-x-hidden"
             }`}
-            style={{ paddingBottom: stageHeight === null ? undefined : TOOLBAR_CLEARANCE }}
+            style={{ paddingBottom: stageHeight === null ? undefined : toolbarClearance }}
           >
             <div ref={stageRef} className="relative" style={{ width: pageWidth, height: stageHeight ?? "100%" }}>
               {stageContent}

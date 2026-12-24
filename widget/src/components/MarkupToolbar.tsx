@@ -177,8 +177,10 @@ export function MarkupToolbar({
     // the toolbar so panels never overlap on desktop or wrapped mobile rows.
     // On a phone under 32rem the bar breaks into two rows (drawing, then undo,
     // delete, shortcuts and Next), and under 24rem the nine first-row buttons
-    // drop their horizontal gap and narrow slightly to fit. Lifted by the safe
-    // area, so it clears the home indicator where the page draws under it.
+    // drop their horizontal gap and narrow slightly to fit. Under a finger the
+    // buttons keep their 44px, so there the bar wraps wherever they don't fit.
+    // Lifted by the safe area, so it clears the home indicator where the page
+    // draws under it.
     <div
       data-tellfix-dock="true"
       className="pointer-events-none absolute inset-x-0 bottom-[calc(1.5rem+env(safe-area-inset-bottom,0px))] flex flex-col items-center gap-2 px-2"
@@ -251,7 +253,7 @@ export function MarkupToolbar({
           capture-phase on `window`, so it still fires. */}
       <div
         onPointerDown={(e) => e.stopPropagation()}
-        className="pointer-events-auto flex max-w-full items-center gap-1 rounded-2xl bg-elevated p-1.5 shadow-3xl max-[32rem]:flex-wrap max-[32rem]:justify-center pointer-fine:max-[24rem]:gap-x-0 pointer-fine:max-[24rem]:[&>button]:min-w-8 pointer-fine:max-[24rem]:[&>button[aria-label]]:w-8"
+        className="pointer-events-auto flex max-w-full items-center gap-1 rounded-2xl bg-elevated p-1.5 shadow-3xl max-[32rem]:flex-wrap max-[32rem]:justify-center pointer-coarse:flex-wrap pointer-coarse:justify-center pointer-fine:max-[24rem]:gap-x-0 pointer-fine:max-[24rem]:[&>button]:min-w-8 pointer-fine:max-[24rem]:[&>button[aria-label]]:w-8"
       >
         {/* Leaving is a corner action, not something competing with the tools -
             so it's an icon on the far left, opposite the one button that moves
