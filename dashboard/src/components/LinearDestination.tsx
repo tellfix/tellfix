@@ -407,7 +407,7 @@ function KindSettings({
           <DropdownMenuTrigger
             disabled={disabled || labels.length === 0}
             aria-label={`${title}: labels`}
-            className="mt-1 flex h-10 w-full min-w-0 items-center justify-between gap-2 rounded-lg border border-interactive px-3 text-left text-sm text-emphasis focus-ring disabled:opacity-50 data-[state=open]:ring-[3px] data-[state=open]:ring-focus"
+            className="mt-1 flex h-10 w-full min-w-0 items-center justify-between gap-2 rounded-lg border border-interactive px-3 text-left text-sm text-emphasis focus-ring open-ring enabled:hover:bg-interactive-hover data-[state=open]:bg-interactive-hover disabled:cursor-not-allowed disabled:opacity-50"
           >
             <span
               className="truncate"
