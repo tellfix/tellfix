@@ -336,3 +336,8 @@ export function accountIdFrom(me: unknown): string | null {
   if (typeof token !== "object" || token === null || !("sub" in token)) return null;
   return typeof token.sub === "string" && token.sub ? token.sub : null;
 }
+
+/** For tests: swap in a fake client. */
+export function setAnalyticsClientForTest(fake: AnalyticsClient | null): void {
+  client = fake;
+}

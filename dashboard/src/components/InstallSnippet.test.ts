@@ -142,7 +142,6 @@ describe("InstallSnippet", () => {
       capture,
       identify: vi.fn(),
       reset: vi.fn(),
-      get_distinct_id: vi.fn(() => "anon"),
     });
     const writeText = vi.fn(() => Promise.resolve());
     Object.defineProperty(navigator, "clipboard", {
@@ -167,7 +166,7 @@ describe("InstallSnippet", () => {
         await Promise.resolve();
         await Promise.resolve();
       });
-      expect(capture).toHaveBeenCalledWith("install_snippet_copied", { platform }, undefined);
+      expect(capture).toHaveBeenCalledWith("install_snippet_copied", { platform }, false);
     }
   });
 
