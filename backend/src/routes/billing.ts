@@ -15,7 +15,7 @@ const checkoutSchema = z.object({
 });
 
 /** The most a spend cap may be: $10,000 a month. */
-export const MAX_SPEND_CAP_CENTS = 1_000_000;
+const MAX_SPEND_CAP_CENTS = 1_000_000;
 
 const spendCapSchema = z.object({
   spendCapCents: z.number().int().min(0).max(MAX_SPEND_CAP_CENTS).nullable(),

@@ -92,7 +92,7 @@ const RULES: Array<{ rule: string; pattern: RegExp; only?: (name: string) => boo
   {
     rule: "focus is a focus-ring outline",
     pattern:
-      /\boutline-none\b|\boutline-0\b|\[outline:\s*none\]|\b(?:focus|focus-visible|focus-within):(?:ring-(?!0\b)|shadow-)/g,
+      /\boutline-none\b|\boutline-0\b|\[outline:\s*none\]|\b(?:focus|focus-visible|focus-within):(?:ring-(?!0\b)|shadow-)|\bdata-\[state=open\]:ring-(?!0\b)/g,
   },
 ];
 
@@ -334,6 +334,22 @@ describe("semantic token contrast (WCAG 2.2 AA)", () => {
     const resolvedBg = rawBg.a < 1 ? composite(rawBg, colorOf(base ?? "--bg-background")) : rawBg;
     const ratio = contrastRatio(colorOf(fg), resolvedBg);
     expect(ratio).toBeGreaterThanOrEqual(4.5);
+  });
+
+  // A control's own shape needs 3:1 (SC 1.4.11): the off switch's track on what
+  // it sits on, and its thumb on the track.
+  it.each(
+    (["light", "dark"] as const).flatMap((theme) =>
+      [
+        ["--bg-control-off", "--bg-background"],
+        ["--bg-control-off", "--bg-elevated"],
+        ["--bg-background", "--bg-control-off"],
+      ].map(([fg, bg]) => [theme, fg!, bg!] as const),
+    ),
+  )("%s: %s on %s >= 3:1", (theme, fg, bg) => {
+    const tokens = parseTokenVars(TOKENS_CSS, theme);
+    const colorOf = (name: string) => parseColor(resolveVar(name, tokens, RADIX_PRIMITIVES[theme]));
+    expect(contrastRatio(colorOf(fg), colorOf(bg))).toBeGreaterThanOrEqual(3);
   });
 
   it.each(["light", "dark"] as const)(
