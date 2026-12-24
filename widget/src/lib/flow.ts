@@ -121,7 +121,9 @@ export function reduceFlow(flow: Flow, action: FlowAction): Flow {
 
   switch (action.type) {
     case "open":
-      return step.name === "idle" ? to({ name: "choosing" }) : flow;
+      if (step.name === "idle") return to({ name: "choosing" });
+      if (step.name === "error" && step.retry) return to(form(flow));
+      return flow;
     case "mark":
       if (step.name === "composing") return to({ name: "marking", fromComposing: true });
       if (step.name === "requesting" && action.reEdit) return to({ name: "marking", reEdit: true });

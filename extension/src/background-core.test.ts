@@ -576,7 +576,9 @@ describe("opening the widget", () => {
       "tellfix.extension",
       { projectId: "p-shop", projectName: "Shop", key },
     ]);
-    expect(t.session.data.get("opened")).toEqual({ "1": { projectId: "p-shop", key } });
+    expect(t.session.data.get("opened")).toEqual({
+      "1": { projectId: "p-shop", key, accountEmail: "ana@acme.test" },
+    });
 
     // a second click hands the widget a new key, and the old one stops working
     await t.popup({ type: "open", tabId: 1 });
@@ -800,11 +802,77 @@ describe("requests from the widget on a page", () => {
     expect((form.get("screenshot") as File).type).toBe("image/png");
   });
 
-  it("signs out and says so when the token was revoked", async () => {
-    const t = await opened();
+  it("signs out and says so when the token was revoked, preserving the tab handshake for same-account retry", async () => {
+    const t = await opened({ polls: [{ ok: true, token: "tfx_reauth" }] });
     t.api.sendReport.mockRejectedValueOnce(new ApiError("This token is not valid", 401));
     await expect(t.fromTab(t.shop, { type: "report", key: t.key, report: wire })).rejects.toThrow(SIGNED_OUT_MESSAGE);
     expect(t.local.data.has("token")).toBe(false);
+    expect(t.session.data.get("opened")).toEqual({
+      "1": { projectId: "p-shop", key: t.key, accountEmail: "ana@acme.test" },
+    });
+
+    // Retrying before signing back in returns SIGNED_OUT_MESSAGE, not a missing-project error
+    await expect(t.fromTab(t.shop, { type: "report", key: t.key, report: wire })).rejects.toThrow(SIGNED_OUT_MESSAGE);
+    // Signed-out capture is also blocked even though session.opened was preserved
+    await expect(t.fromTab(t.shop, { type: "capture", key: t.key })).rejects.toThrow(SIGNED_OUT_MESSAGE);
+    expect(t.captureVisibleTab).not.toHaveBeenCalled();
+
+    // Signing back in as the same account allows retrying with the original handshake key
+    await t.popup({ type: "sign-in" });
+    await settle();
+    expect(await t.fromTab(t.shop, { type: "report", key: t.key, report: wire })).toEqual({ id: "issue-1" });
+    expect(t.api.sendReport.mock.calls.at(-1)?.[0]).toBe("tfx_reauth");
+  });
+
+  it("rejects the old handshake key after explicit sign-out even if the same account signs back in", async () => {
+    const t = await opened({ polls: [{ ok: true, token: "tfx_again" }] });
+    await t.popup({ type: "sign-out" });
+    expect(t.session.data.has("opened")).toBe(false);
+
+    await t.popup({ type: "sign-in" });
+    await settle();
+    await expect(t.fromTab(t.shop, { type: "report", key: t.key, report: wire })).rejects.toThrow(
+      /Click the Tellfix button/,
+    );
+    expect(t.api.sendReport).not.toHaveBeenCalled();
+  });
+
+  it("prunes and rejects a preserved handshake when a different account signs in after 401", async () => {
+    const t = await opened({ polls: [{ ok: true, token: "tfx_bob" }] });
+    t.api.sendReport.mockRejectedValueOnce(new ApiError("This token is not valid", 401));
+    await expect(t.fromTab(t.shop, { type: "report", key: t.key, report: wire })).rejects.toThrow(SIGNED_OUT_MESSAGE);
+
+    t.api.account.mockResolvedValueOnce({ email: "bob@acme.test", name: "Bob" });
+    await t.popup({ type: "sign-in" });
+    await settle();
+    expect(t.session.data.has("opened")).toBe(false);
+    await expect(t.fromTab(t.shop, { type: "report", key: t.key, report: wire })).rejects.toThrow(
+      /Click the Tellfix button/,
+    );
+    expect(t.api.sendReport).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects and prunes a mismatched accountEmail in openedOn even if loadMissing did not run", async () => {
+    const t = await opened();
+    t.local.data.set("account", { email: "bob@acme.test", name: "Bob" });
+    await expect(t.fromTab(t.shop, { type: "report", key: t.key, report: wire })).rejects.toThrow(
+      /Click the Tellfix button/,
+    );
+    expect(t.session.data.has("opened")).toBe(false);
+    expect(t.api.sendReport).not.toHaveBeenCalled();
+  });
+
+  it("rejects retry after 401 when the re-authenticated account no longer has access to the tab's project", async () => {
+    const t = await opened({ polls: [{ ok: true, token: "tfx_reauth" }] });
+    t.api.sendReport.mockRejectedValueOnce(new ApiError("This token is not valid", 401));
+    await expect(t.fromTab(t.shop, { type: "report", key: t.key, report: wire })).rejects.toThrow(SIGNED_OUT_MESSAGE);
+
+    t.api.projects.mockResolvedValueOnce([STAGING]);
+    await t.popup({ type: "sign-in" });
+    await settle();
+    await expect(t.fromTab(t.shop, { type: "report", key: t.key, report: wire })).rejects.toThrow(
+      /project is no longer in your list/,
+    );
   });
 
   it("says so when the person lost access to the project", async () => {
