@@ -76,7 +76,7 @@ export function Chooser({
         <button
           onClick={onScreenshot}
           title={shortcuts ? `Screenshot (${shortcutHint("screenshot")})` : undefined}
-          className="flex w-full items-center gap-3 rounded-xl border border-default p-3 text-left focus-ring hover:bg-interactive-hover"
+          className="flex w-full items-center gap-3 rounded-xl border border-interactive p-3 text-left focus-ring hover:bg-interactive-hover"
         >
           <Camera className="h-5 w-5 shrink-0 text-emphasis" />
           <span>
@@ -89,7 +89,7 @@ export function Chooser({
           <button
             type="button"
             onClick={onFullPageScreenshot}
-            className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-default px-3 py-1.5 text-xs text-default focus-ring hover:bg-interactive-hover hover:text-emphasis"
+            className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-interactive px-3 py-1.5 text-xs text-default focus-ring hover:bg-interactive-hover hover:text-emphasis"
           >
             <Maximize2 className="h-3.5 w-3.5 shrink-0" />
             <span>Full page</span>
@@ -101,7 +101,7 @@ export function Chooser({
         <button
           onClick={onRecord}
           title={shortcuts ? `Record (${shortcutHint("record")})` : undefined}
-          className="mb-2 flex w-full items-center gap-3 rounded-xl border border-default p-3 text-left focus-ring hover:bg-interactive-hover"
+          className="mb-2 flex w-full items-center gap-3 rounded-xl border border-interactive p-3 text-left focus-ring hover:bg-interactive-hover"
         >
           <Video className="h-5 w-5 shrink-0 text-emphasis" />
           <span>
@@ -114,7 +114,7 @@ export function Chooser({
       {onAttachReplay && (
         <button
           onClick={onAttachReplay}
-          className="mb-2 flex w-full items-center gap-3 rounded-xl border border-default p-3 text-left focus-ring hover:bg-interactive-hover"
+          className="mb-2 flex w-full items-center gap-3 rounded-xl border border-interactive p-3 text-left focus-ring hover:bg-interactive-hover"
         >
           <RotateCcw className="h-5 w-5 shrink-0 text-emphasis" />
           <span>
@@ -127,7 +127,7 @@ export function Chooser({
       {onComment && (
         <button
           onClick={onComment}
-          className="mb-2 flex w-full items-center gap-3 rounded-xl border border-default p-3 text-left focus-ring hover:bg-interactive-hover"
+          className="mb-2 flex w-full items-center gap-3 rounded-xl border border-interactive p-3 text-left focus-ring hover:bg-interactive-hover"
         >
           <MessageSquarePlus className="h-5 w-5 shrink-0 text-emphasis" />
           <span>
@@ -140,7 +140,7 @@ export function Chooser({
       {onFeature && (
         <button
           onClick={onFeature}
-          className="flex w-full items-center gap-3 rounded-xl border border-default p-3 text-left focus-ring hover:bg-interactive-hover"
+          className="flex w-full items-center gap-3 rounded-xl border border-interactive p-3 text-left focus-ring hover:bg-interactive-hover"
         >
           <Lightbulb className="h-5 w-5 shrink-0 text-emphasis" />
           <span>

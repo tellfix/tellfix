@@ -156,7 +156,7 @@ export function NotificationsEditor({
             busy={anyPending}
             manual
             onValueChange={(emailCapture) => void patch(captureFeedback, { emailCapture })}
-            className="shrink-0 self-start rounded-lg border border-default bg-background p-1 sm:self-auto"
+            className="shrink-0 self-start rounded-lg border border-interactive bg-background p-1 sm:self-auto"
           >
             {CAPTURE_OPTIONS.map((option) => (
               <RadioGroupItem

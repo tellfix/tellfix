@@ -30,7 +30,7 @@
 
   /* borders, for controls that need an edge */
   --border-default: var(--gray-3);
-  --border-interactive: var(--gray-a3);
+  --border-interactive: var(--gray-a9);
   --ring-focus: var(--gray-a9);
 
   /* brand (primary button) */
@@ -41,7 +41,7 @@
   /* error (red) */
   --bg-error: var(--red-a3);
   --bg-error-hover: var(--red-a5);
-  --border-error: var(--red-a6);
+  --border-error: var(--red-a9);
   --text-error: var(--red-a12);
   --ring-error: var(--red-a7);
 }

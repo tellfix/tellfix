@@ -57,7 +57,7 @@ export function DiscardStrip({
           autoFocus
           data-autofocus=""
           onClick={onKeep}
-          className="rounded-lg border border-default bg-background px-2.5 py-1 text-xs font-bold text-emphasis focus-ring hover:bg-interactive-hover"
+          className="rounded-lg border border-interactive bg-background px-2.5 py-1 text-xs font-bold text-emphasis focus-ring hover:bg-interactive-hover"
         >
           {keepLabel}
         </button>

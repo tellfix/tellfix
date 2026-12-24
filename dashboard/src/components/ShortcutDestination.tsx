@@ -300,7 +300,7 @@ function StorySettings({
               disabled={busy}
               aria-pressed={picked.includes(l.name)}
               onClick={() => toggleLabel(l.name)}
-              className={`rounded-md border border-default px-2 py-0.5 text-xs focus-ring ${
+              className={`rounded-md border border-interactive px-2 py-0.5 text-xs focus-ring ${
                 picked.includes(l.name) ? "bg-interactive-hover text-emphasis" : "text-muted hover:text-emphasis"
               }`}
             >

@@ -567,7 +567,7 @@ function Popover({
             )
           )}
 
-          <div className="overflow-hidden rounded-xl border border-default bg-background focus-within:border-interactive">
+          <div className="overflow-hidden rounded-xl border border-interactive bg-background">
             <textarea
               ref={textareaRef}
               value={text}

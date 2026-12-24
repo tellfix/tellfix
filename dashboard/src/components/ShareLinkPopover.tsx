@@ -301,7 +301,7 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
                     value={url}
                     aria-label="Guest share link URL"
                     onFocus={(e) => e.currentTarget.select()}
-                    className="h-8 min-w-0 flex-1 rounded-md border border-default bg-background px-2.5 text-xs text-emphasis focus-ring"
+                    className="h-8 min-w-0 flex-1 rounded-md border border-interactive bg-background px-2.5 text-xs text-emphasis focus-ring"
                   />
                   <Button size="sm" onClick={() => void copyUrl()}>
                     {copied ? (
@@ -384,7 +384,7 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
               aria-checked={includeReporter}
               disabled={busy || !loaded}
               onClick={() => void handleToggleReporter()}
-              className={`flex h-5 w-9 shrink-0 items-center rounded-md border border-default p-0.5 focus-ring disabled:opacity-50 ${
+              className={`flex h-5 w-9 shrink-0 items-center rounded-md border border-interactive p-0.5 focus-ring disabled:opacity-50 ${
                 includeReporter ? "justify-end bg-brand" : "justify-start bg-background"
               }`}
             >
@@ -409,7 +409,7 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
               aria-checked={allowGuestComments}
               disabled={busy || !loaded}
               onClick={() => void handleToggleGuestComments()}
-              className={`flex h-5 w-9 shrink-0 items-center rounded-md border border-default p-0.5 focus-ring disabled:opacity-50 ${
+              className={`flex h-5 w-9 shrink-0 items-center rounded-md border border-interactive p-0.5 focus-ring disabled:opacity-50 ${
                 allowGuestComments ? "justify-end bg-brand" : "justify-start bg-background"
               }`}
             >
@@ -428,7 +428,7 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
               disabled={busy || !loaded}
               aria-label="Link expires"
               align="end"
-              className="h-8 w-28 rounded-md border border-default bg-background px-2.5 text-xs text-emphasis focus-ring"
+              className="h-8 w-28 rounded-md border border-interactive bg-background px-2.5 text-xs text-emphasis focus-ring"
               options={[...EXPIRY_OPTIONS]}
             />
           </div>

@@ -245,7 +245,7 @@ function WidgetOptionsPanel({
             value={options.position}
             options={POSITION_OPTIONS}
             onValueChange={(value) => onChange({ ...options, position: value as WidgetPosition })}
-            className="h-8 rounded-lg border border-default bg-background px-2 text-xs text-default focus-ring"
+            className="h-8 rounded-lg border border-interactive bg-background px-2 text-xs text-default focus-ring"
           />
         </div>
 
@@ -256,7 +256,7 @@ function WidgetOptionsPanel({
             value={options.theme}
             options={THEME_OPTIONS}
             onValueChange={(value) => onChange({ ...options, theme: value as WidgetThemeOption })}
-            className="h-8 rounded-lg border border-default bg-background px-2 text-xs text-default focus-ring"
+            className="h-8 rounded-lg border border-interactive bg-background px-2 text-xs text-default focus-ring"
           />
         </div>
 
@@ -267,7 +267,7 @@ function WidgetOptionsPanel({
             value={options.trigger}
             options={TRIGGER_OPTIONS}
             onValueChange={(value) => onChange({ ...options, trigger: value as WidgetTriggerMode })}
-            className="h-8 rounded-lg border border-default bg-background px-2 text-xs text-default focus-ring"
+            className="h-8 rounded-lg border border-interactive bg-background px-2 text-xs text-default focus-ring"
           />
         </div>
 
@@ -278,7 +278,7 @@ function WidgetOptionsPanel({
             value={options.console}
             options={CONSOLE_OPTIONS}
             onValueChange={(value) => onChange({ ...options, console: value as WidgetConsoleCapture })}
-            className="h-8 rounded-lg border border-default bg-background px-2 text-xs text-default focus-ring"
+            className="h-8 rounded-lg border border-interactive bg-background px-2 text-xs text-default focus-ring"
           />
         </div>
       </div>
@@ -290,7 +290,7 @@ function WidgetOptionsPanel({
             type="checkbox"
             checked={options.featureRequests}
             onChange={(e) => onChange({ ...options, featureRequests: e.target.checked })}
-            className="h-3.5 w-3.5 rounded border-default focus-ring"
+            className="h-3.5 w-3.5 rounded border-interactive focus-ring"
           />
           <span>Feature requests</span>
         </label>
@@ -301,7 +301,7 @@ function WidgetOptionsPanel({
             type="checkbox"
             checked={options.network}
             onChange={(e) => onChange({ ...options, network: e.target.checked })}
-            className="h-3.5 w-3.5 rounded border-default focus-ring"
+            className="h-3.5 w-3.5 rounded border-interactive focus-ring"
           />
           <span>Network capture</span>
         </label>

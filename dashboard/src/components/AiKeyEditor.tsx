@@ -65,7 +65,7 @@ export function AiKeyEditor({
               feedback.clear();
               setConfirmRemove(true);
             }}
-            className="flex h-8 items-center rounded-md border border-default px-3 text-sm text-default focus-ring hover:bg-interactive-hover hover:text-error"
+            className="flex h-8 items-center rounded-md border border-interactive px-3 text-sm text-default focus-ring hover:bg-interactive-hover hover:text-error"
           >
             Remove
           </button>
@@ -95,7 +95,7 @@ export function AiKeyEditor({
           <button
             type="submit"
             aria-disabled={feedback.pending || !input.trim()}
-            className="flex h-8 items-center rounded-md border border-default px-3 text-sm text-default focus-ring hover:bg-interactive-hover hover:text-emphasis aria-disabled:pointer-events-none aria-disabled:opacity-50"
+            className="flex h-8 items-center rounded-md border border-interactive px-3 text-sm text-default focus-ring hover:bg-interactive-hover hover:text-emphasis aria-disabled:pointer-events-none aria-disabled:opacity-50"
           >
             {feedback.pending ? "Saving…" : "Save"}
           </button>

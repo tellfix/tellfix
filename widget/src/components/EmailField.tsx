@@ -48,7 +48,7 @@ export function EmailField({ mode, value, onChange, showError = false, errorId, 
         onBlur={() => setTouched(true)}
         placeholder="you@company.com"
         className={`w-full rounded-xl border bg-background px-3 py-2 text-sm text-default pointer-coarse:text-[16px] forced-focus-ring placeholder:text-muted ${
-          invalid ? "border-error" : "border-default focus:border-interactive"
+          invalid ? "border-error" : "border-interactive"
         }`}
       />
       {invalid && (
@@ -82,7 +82,7 @@ export function NameField({ value, onChange }: NameFieldProps) {
         maxLength={MAX_NAME_LENGTH}
         onChange={(e) => onChange(e.target.value)}
         placeholder="Jane Doe"
-        className="w-full rounded-xl border border-default bg-background px-3 py-2 text-sm text-default pointer-coarse:text-[16px] forced-focus-ring focus:border-interactive placeholder:text-muted"
+        className="w-full rounded-xl border border-interactive bg-background px-3 py-2 text-sm text-default pointer-coarse:text-[16px] forced-focus-ring placeholder:text-muted"
       />
     </div>
   );

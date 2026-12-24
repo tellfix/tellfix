@@ -1085,7 +1085,7 @@ export function MarkupOverlay({
                 <button
                   type="button"
                   onClick={done}
-                  className="rounded-md border border-default bg-interactive px-3 py-1.5 text-xs text-default focus-ring hover:bg-interactive-hover hover:text-emphasis"
+                  className="rounded-md border border-interactive bg-interactive px-3 py-1.5 text-xs text-default focus-ring hover:bg-interactive-hover hover:text-emphasis"
                 >
                   Continue without screenshot
                 </button>
@@ -1193,7 +1193,7 @@ function CropHandles({
           aria-hidden="true"
           data-crop-handle={corner}
           onPointerDown={(e) => onCornerPointerDown(corner, e)}
-          className={`absolute h-[14px] w-[14px] rounded-sm border border-default bg-elevated shadow-3xl ${cursor}`}
+          className={`absolute h-[14px] w-[14px] rounded-sm border border-interactive bg-elevated shadow-3xl ${cursor}`}
           style={{
             left: Math.round(x(crop) - 7),
             top: Math.round(y(crop) - 7),

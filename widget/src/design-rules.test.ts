@@ -123,6 +123,13 @@ describe("the widget's design rules", () => {
     }
     expect(text("lib/launcher-css.ts")).toMatch(forced);
   });
+
+  it("maps interactive and error borders to Radix step 9 while keeping default hairline", () => {
+    const tokens = FILES.find((f) => f.name === "styles/tokens.css")?.lines.join("\n") ?? "";
+    expect(tokens).toMatch(/--border-default:\s*var\(--gray-3\);/);
+    expect(tokens).toMatch(/--border-interactive:\s*var\(--gray-a9\);/);
+    expect(tokens).toMatch(/--border-error:\s*var\(--red-a9\);/);
+  });
 });
 
 type Theme = "light" | "dark";

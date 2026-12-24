@@ -579,7 +579,7 @@ export function Billing() {
               aria-label="Billing period"
               value={period}
               onValueChange={(next) => dispatch({ type: "period", period: next })}
-              className="rounded-lg border border-default p-1"
+              className="rounded-lg border border-interactive p-1"
             >
               {PERIODS.map((p) => (
                 <RadioGroupItem
