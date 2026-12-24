@@ -4,7 +4,7 @@ import type { IssueSort } from "./api";
 
 /** Where a page ends: the API pages newest first by `createdAt`, then `id`,
  *  or priority-first by `priority`, then `createdAt`, then `id`. */
-export type PagePlace = Pick<IssueListItem, "createdAt" | "id"> & { priority?: IssuePriority };
+type PagePlace = Pick<IssueListItem, "createdAt" | "id"> & { priority?: IssuePriority };
 
 const PRIORITY_RANK: Record<IssuePriority, number> = {
   urgent: 0,

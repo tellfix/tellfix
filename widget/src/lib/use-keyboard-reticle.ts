@@ -21,7 +21,7 @@ function viewportCenter(): Point {
   });
 }
 
-export interface KeyboardReticleOptions {
+interface KeyboardReticleOptions {
   /** Whether the active tool supports keyboard reticle placement. */
   active: boolean;
   /** Optional stage bounds for clamping (defaults to viewport dimensions). */
@@ -35,7 +35,7 @@ export interface KeyboardReticleOptions {
   onActivate?: (point: Point) => void;
 }
 
-export interface KeyboardReticleState {
+interface KeyboardReticleState {
   position: Point;
   visible: boolean;
   /** Call on pointerdown on the canvas surface so mouse clicks do not flash the reticle. */
