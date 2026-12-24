@@ -20,6 +20,7 @@ import type { ImportOutcome } from "@tellfix/shared";
 
 import { api, isAuthRedirect } from "../lib/api";
 import { cn } from "../lib/utils";
+import { useConfirm } from "./confirm-context";
 import { Button } from "./ui/button";
 import { FormField } from "./ui/form-field";
 import { Input } from "./ui/input";
@@ -83,6 +84,8 @@ export interface CsvImported {
 export interface CsvImportWizardProps {
   projectId: string;
   admin: boolean;
+  /** Whether the Features module is enabled for this workspace. */
+  featuresEnabled?: boolean;
   /** Called when a run stops, finished or not, if it added any report. */
   onImported?: (added: CsvImported) => void;
   onRunningChange?: (running: boolean) => void;
@@ -120,14 +123,39 @@ async function readText(file: File): Promise<string> {
 /** Asks before leaving while an import runs: leaving stops it. */
 function LeaveGuard() {
   const blocker = useBlocker(true);
+  const confirm = useConfirm();
+  const blockerRef = useRef(blocker);
+  const askingRef = useRef(false);
+  const mountedRef = useRef(true);
+
   useEffect(() => {
-    if (blocker.state !== "blocked") return;
-    const leave = window.confirm(
-      "Stop the import? Reports already imported stay. To import the rest later, upload the same file again.",
-    );
-    if (leave) blocker.proceed();
-    else blocker.reset();
+    blockerRef.current = blocker;
   }, [blocker]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (blocker.state !== "blocked" || askingRef.current) return;
+    askingRef.current = true;
+    void confirm({
+      title: "Stop the import and leave?",
+      description: "Reports already imported stay. To import the rest later, upload the same file again.",
+      confirmLabel: "Stop and leave",
+      cancelLabel: "Keep importing",
+      tone: "neutral",
+    }).then((leave) => {
+      askingRef.current = false;
+      if (!mountedRef.current || blockerRef.current.state !== "blocked") return;
+      if (leave) blockerRef.current.proceed();
+      else blockerRef.current.reset();
+    });
+  }, [blocker.state, confirm]);
+
   useEffect(() => {
     const onBeforeUnload = (e: BeforeUnloadEvent) => e.preventDefault();
     window.addEventListener("beforeunload", onBeforeUnload);
@@ -139,6 +167,7 @@ function LeaveGuard() {
 export function CsvImportWizard({
   projectId,
   admin,
+  featuresEnabled = false,
   onImported,
   onRunningChange,
   onViewReports,
@@ -164,6 +193,8 @@ export function CsvImportWizard({
 
   // Step 4 state
   const [running, setRunning] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  const [stopped, setStopped] = useState(false);
   const [done, setDone] = useState(false);
   const [runError, setRunError] = useState<string | null>(null);
   const [totalBatches, setTotalBatches] = useState(0);
@@ -171,8 +202,11 @@ export function CsvImportWizard({
   const [processedItems, setProcessedItems] = useState(0);
   const [totalItems, setTotalItems] = useState(0);
   const [outcomes, setOutcomes] = useState<ImportOutcome[]>([]);
+  const [createdBugs, setCreatedBugs] = useState(0);
+  const [createdFeatures, setCreatedFeatures] = useState(0);
   const [nextBatchIndex, setNextBatchIndex] = useState(0);
   const [activeBatches, setActiveBatches] = useState<ReturnType<typeof chunkImportItems>>([]);
+  const stopRequestedRef = useRef(false);
 
   const headers = useMemo(() => rows?.[0] ?? [], [rows]);
   const bodyRows = useMemo(() => (rows ? rows.slice(1) : []), [rows]);
@@ -263,6 +297,9 @@ export function CsvImportWizard({
     setAssignments([]);
     setDeliver(false);
     setRunning(false);
+    setStopping(false);
+    setStopped(false);
+    stopRequestedRef.current = false;
     setDone(false);
     setRunError(null);
     setTotalBatches(0);
@@ -270,6 +307,8 @@ export function CsvImportWizard({
     setProcessedItems(0);
     setTotalItems(0);
     setOutcomes([]);
+    setCreatedBugs(0);
+    setCreatedFeatures(0);
     setNextBatchIndex(0);
     setActiveBatches([]);
     if (fileInputRef.current) fileInputRef.current.value = "";
@@ -310,8 +349,13 @@ export function CsvImportWizard({
       setSource(detected ?? "");
       setAssignments(defaultColumnAssignments(headerRow, nextFormat));
       setDone(false);
+      setStopped(false);
+      setStopping(false);
+      stopRequestedRef.current = false;
       setRunError(null);
       setOutcomes([]);
+      setCreatedBugs(0);
+      setCreatedFeatures(0);
     } catch (err) {
       const message = err instanceof ImportFileError ? err.message : "Could not read this CSV file.";
       setUploadError(message);
@@ -343,6 +387,12 @@ export function CsvImportWizard({
     );
   }
 
+  function requestStop() {
+    if (!running || stopRequestedRef.current) return;
+    stopRequestedRef.current = true;
+    setStopping(true);
+  }
+
   async function runBatches(
     batches: ReturnType<typeof chunkImportItems>,
     startAt: number,
@@ -350,10 +400,15 @@ export function CsvImportWizard({
     existingProcessed: number,
   ) {
     setRunning(true);
+    setStopping(false);
+    setStopped(false);
+    stopRequestedRef.current = false;
     onRunningChange?.(true);
     setRunError(null);
     const added: CsvImported = { created: 0, features: 0 };
     const stop = () => {
+      stopRequestedRef.current = false;
+      setStopping(false);
       setRunning(false);
       onRunningChange?.(false);
       if (added.created > 0) onImportedRef.current?.(added);
@@ -374,11 +429,20 @@ export function CsvImportWizard({
           items: batch,
           ...(deliver && { deliver: true }),
         });
+        let batchBugs = 0;
+        let batchFeatures = 0;
         for (const outcome of answer.results) {
           if (outcome.status !== "created") continue;
           added.created += 1;
-          if (batch[outcome.index]?.kind === "feature") added.features += 1;
+          if (batch[outcome.index]?.kind === "feature") {
+            added.features += 1;
+            batchFeatures += 1;
+          } else {
+            batchBugs += 1;
+          }
         }
+        if (batchBugs > 0) setCreatedBugs((prev) => prev + batchBugs);
+        if (batchFeatures > 0) setCreatedFeatures((prev) => prev + batchFeatures);
         const numbered = answer.results.map((outcome) => ({ ...outcome, index: outcome.index + batchOffset }));
         allOutcomes.push(...numbered);
         offset += batch.length;
@@ -388,6 +452,11 @@ export function CsvImportWizard({
         setProcessedItems(processed);
         setNextBatchIndex(batchIndex + 1);
         if (left.current) {
+          stop();
+          return;
+        }
+        if (stopRequestedRef.current && batchIndex + 1 < batches.length) {
+          setStopped(true);
           stop();
           return;
         }
@@ -416,7 +485,12 @@ export function CsvImportWizard({
     setProcessedItems(0);
     setTotalItems(parsed.items.length);
     setOutcomes([]);
+    setCreatedBugs(0);
+    setCreatedFeatures(0);
     setNextBatchIndex(0);
+    setStopped(false);
+    setStopping(false);
+    stopRequestedRef.current = false;
     setDone(false);
     setRunError(null);
     void runBatches(batches, 0, [], 0);
@@ -571,9 +645,18 @@ export function CsvImportWizard({
                   </FormField>
 
                   <FormField
-                    label="Source name"
+                    label={
+                      <>
+                        Source name <span className="text-muted">(required)</span>
+                      </>
+                    }
                     id="csv-import-source"
-                    hint="Short lowercase tool name (e.g. bugherd, markerio, jira) used to deduplicate re-imports."
+                    hint={
+                      normalizedSource === ""
+                        ? "Enter a short lowercase source name (for example, jira or spreadsheet) to enable Map columns."
+                        : "Short lowercase tool name (e.g. bugherd, markerio, jira) used to deduplicate re-imports."
+                    }
+                    hintClassName={normalizedSource === "" ? "text-default" : undefined}
                     error={
                       source !== "" && !sourceValid
                         ? "Use lowercase letters, numbers, dots, hyphens, or underscores (max 40 chars)."
@@ -583,6 +666,7 @@ export function CsvImportWizard({
                     {(control) => (
                       <Input
                         {...control}
+                        required
                         value={source}
                         onChange={(e) => setSource(e.target.value)}
                         placeholder="e.g. jira"
@@ -847,14 +931,16 @@ export function CsvImportWizard({
         {/* Step 4: Execute & Summary */}
         {step === 4 && (
           <div className="space-y-4">
-            <div className="space-y-2 rounded-xl bg-background p-4">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-bold text-emphasis">
+            <div className="space-y-3 rounded-xl bg-background p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="text-sm font-bold text-emphasis">
                   {running
                     ? `Importing batch ${Math.min(completedBatches + 1, totalBatches)} of ${totalBatches}…`
                     : done
                       ? "Import complete"
-                      : "Import paused"}
+                      : stopped
+                        ? "Import stopped"
+                        : "Import paused"}
                 </span>
                 <span className="text-muted">
                   {processedItems} / {totalItems} reports ({progressPct}%)
@@ -870,11 +956,37 @@ export function CsvImportWizard({
               >
                 <div className="h-full rounded-lg bg-brand" style={{ width: `${progressPct}%` }} />
               </div>
-              {totalBatches > 1 && (
+              {stopped && !running ? (
                 <p className="text-xs text-muted">
-                  Sent in sequential batches of up to {IMPORT_BATCH_MAX} reports ({completedBatches} of {totalBatches}{" "}
-                  batches completed).
+                  Stopped after batch {completedBatches} of {totalBatches}.
+                  {createdCount > 0
+                    ? ` ${createdCount} already imported ${createdCount === 1 ? "report is" : "reports are"} saved.`
+                    : ""}
                 </p>
+              ) : (
+                totalBatches > 1 && (
+                  <p className="text-xs text-muted">
+                    Sent in sequential batches of up to {IMPORT_BATCH_MAX} reports ({completedBatches} of {totalBatches}{" "}
+                    batches completed).
+                  </p>
+                )
+              )}
+              {running && (
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <Button type="button" variant="secondary" size="sm" disabled={stopping} onClick={requestStop}>
+                    {stopping ? "Stopping after batch" : "Stop import"}
+                  </Button>
+                </div>
+              )}
+              {stopped && !running && !done && !runError && (
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <Button type="button" size="sm" onClick={retryRemaining}>
+                    Resume remaining
+                  </Button>
+                  <Button type="button" variant="secondary" size="sm" onClick={resetAll}>
+                    Start over
+                  </Button>
+                </div>
               )}
             </div>
 
@@ -912,7 +1024,7 @@ export function CsvImportWizard({
               </div>
             )}
 
-            {done && totalFailedCount > 0 && (
+            {(done || (stopped && !running)) && totalFailedCount > 0 && (
               <div className="space-y-2 rounded-xl bg-background p-4">
                 <p className="text-xs font-bold text-error">Rows not imported ({totalFailedCount})</p>
                 <ul className="max-h-48 space-y-1 overflow-y-auto text-xs text-default">
@@ -931,20 +1043,40 @@ export function CsvImportWizard({
               </div>
             )}
 
-            {done && (
+            {(done || (stopped && createdCount > 0)) && !running && (
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <Button type="button" variant="secondary" onClick={resetAll}>
                   Import another file
                 </Button>
-                {onViewReports ? (
-                  <Button type="button" onClick={onViewReports}>
-                    View reports
-                  </Button>
-                ) : (
-                  <Button asChild>
-                    <Link to={`/projects/${projectId}?tab=all`}>View reports</Link>
-                  </Button>
-                )}
+                <div className="flex flex-wrap items-center gap-2">
+                  {featuresEnabled && createdFeatures > 0 && createdBugs === 0 ? (
+                    <>
+                      <span className="text-xs text-muted">
+                        {createdFeatures} {createdFeatures === 1 ? "feature request" : "feature requests"} ready
+                      </span>
+                      <Button asChild>
+                        <Link to={`/projects/${projectId}/features`}>View feature requests</Link>
+                      </Button>
+                    </>
+                  ) : (
+                    <>
+                      {featuresEnabled && createdFeatures > 0 && (
+                        <Button asChild variant="secondary">
+                          <Link to={`/projects/${projectId}/features`}>View feature requests</Link>
+                        </Button>
+                      )}
+                      {onViewReports ? (
+                        <Button type="button" onClick={onViewReports}>
+                          View reports
+                        </Button>
+                      ) : (
+                        <Button asChild>
+                          <Link to={`/projects/${projectId}?tab=all`}>View reports</Link>
+                        </Button>
+                      )}
+                    </>
+                  )}
+                </div>
               </div>
             )}
           </div>

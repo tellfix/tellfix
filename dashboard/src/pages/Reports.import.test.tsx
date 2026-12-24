@@ -5,6 +5,7 @@ import { RouterProvider } from "react-router/dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Project } from "@tellfix/shared";
 
+import { ConfirmProvider } from "../components/ConfirmProvider";
 import { TooltipProvider } from "../components/ui/tooltip";
 import { api } from "../lib/api";
 import { ALL_MODULES, ModulesContext } from "../lib/modules";
@@ -92,7 +93,15 @@ describe("importing a CSV into an empty project", () => {
       return <Outlet context={context} />;
     }
     const router = createMemoryRouter(
-      [{ element: <Layout />, children: [{ path: "/projects/:projectId", element: <Reports /> }] }],
+      [
+        {
+          element: <Layout />,
+          children: [
+            { path: "/projects/:projectId", element: <Reports /> },
+            { path: "/projects/:projectId/features", element: <p>Project feature requests</p> },
+          ],
+        },
+      ],
       { initialEntries: ["/projects/p1"] },
     );
     const host = document.body.appendChild(document.createElement("div"));
@@ -100,9 +109,11 @@ describe("importing a CSV into an empty project", () => {
     await act(async () =>
       root?.render(
         <ModulesContext value={new Set(ALL_MODULES)}>
-          <TooltipProvider>
-            <RouterProvider router={router} />
-          </TooltipProvider>
+          <ConfirmProvider>
+            <TooltipProvider>
+              <RouterProvider router={router} />
+            </TooltipProvider>
+          </ConfirmProvider>
         </ModulesContext>,
       ),
     );
@@ -139,5 +150,177 @@ describe("importing a CSV into an empty project", () => {
     await until(() => list.mock.calls.length > before, "the reports, asked for again");
     // All, not the Inbox or Open that an empty project opens on
     expect(list.mock.lastCall?.[1]?.status).toBeUndefined();
+  });
+
+  it("hands off feature-only imports directly to the project features page", async () => {
+    vi.spyOn(api, "getInstallStatus").mockResolvedValue({ allowedOrigins: [], lastOk: null, lastBlocked: null });
+    vi.spyOn(api, "issueCounts").mockResolvedValue({
+      byStatus: { new: 0, open: 0, in_progress: 0, resolved: 0, closed: 0 },
+      total: 0,
+    });
+    vi.spyOn(api, "listIssuesPage").mockResolvedValue({ issues: [], next: null, total: 0 });
+    vi.spyOn(api, "importIssues").mockResolvedValue({
+      created: 2,
+      skipped: 0,
+      failed: 0,
+      results: [
+        { index: 0, source: "bugherd", originalId: "1", status: "created", id: "f1" },
+        { index: 1, source: "bugherd", originalId: "2", status: "created", id: "f2" },
+      ],
+    });
+
+    function Layout() {
+      const [project, setProject] = useState(PROJECT);
+      const context: ProjectOutletContext = {
+        project,
+        projects: [project],
+        setProject: (next) => setProject((prev) => ({ ...prev, ...next })),
+        removeProject: vi.fn(),
+        setTeamName: vi.fn(),
+      };
+      return <Outlet context={context} />;
+    }
+    const router = createMemoryRouter(
+      [
+        {
+          element: <Layout />,
+          children: [
+            { path: "/projects/:projectId", element: <Reports /> },
+            { path: "/projects/:projectId/features", element: <p>Project feature requests</p> },
+          ],
+        },
+      ],
+      { initialEntries: ["/projects/p1"] },
+    );
+    const host = document.body.appendChild(document.createElement("div"));
+    root = createRoot(host);
+    await act(async () =>
+      root?.render(
+        <ModulesContext value={new Set(ALL_MODULES)}>
+          <ConfirmProvider>
+            <TooltipProvider>
+              <RouterProvider router={router} />
+            </TooltipProvider>
+          </ConfirmProvider>
+        </ModulesContext>,
+      ),
+    );
+    const click = async (text: string) => {
+      const button = await until(
+        () => [...host.querySelectorAll("button")].find((b) => !b.disabled && b.textContent?.includes(text)),
+        text,
+      );
+      await act(async () => button.click());
+    };
+
+    await click("Import from CSV");
+    const input = await until(() => host.querySelector<HTMLInputElement>('input[type="file"]'), "the file field");
+    const bytes = new TextEncoder().encode(
+      "Local Task ID,Description,Status,Type\n1,Dark mode,To Do,Feature\n2,Keyboard shortcuts,To Do,Feature\n",
+    );
+    const file = new File([bytes], "features.csv");
+    Object.defineProperty(file, "arrayBuffer", { value: async () => bytes.buffer });
+    Object.defineProperty(input, "files", { value: [file], configurable: true });
+    await act(async () => input.dispatchEvent(new Event("change", { bubbles: true })));
+    await click("Map columns");
+    await click("Preview import");
+    await click("Import 2 reports");
+
+    await until(() => host.textContent?.includes("Import complete"), "Import complete");
+    const featuresLink = await until(
+      () => [...host.querySelectorAll("a")].find((a) => a.textContent?.includes("View feature requests")),
+      "View feature requests link",
+    );
+    expect(featuresLink.getAttribute("href")).toBe("/projects/p1/features");
+
+    await act(async () => featuresLink.click());
+    expect(host.textContent).toContain("Project feature requests");
+    expect(host.textContent).not.toContain("Waiting for the first report");
+  });
+
+  it("keeps Back to setup enabled while importing and confirms via ConfirmProvider before leaving", async () => {
+    vi.spyOn(api, "getInstallStatus").mockResolvedValue({ allowedOrigins: [], lastOk: null, lastBlocked: null });
+    vi.spyOn(api, "issueCounts").mockResolvedValue({
+      byStatus: { new: 0, open: 0, in_progress: 0, resolved: 0, closed: 0 },
+      total: 0,
+    });
+    vi.spyOn(api, "listIssuesPage").mockResolvedValue({ issues: [], next: null, total: 0 });
+    let finishBatch = () => {};
+    vi.spyOn(api, "importIssues").mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finishBatch = () =>
+            resolve({
+              created: 1,
+              skipped: 0,
+              failed: 0,
+              results: [{ index: 0, source: "bugherd", originalId: "1", status: "created", id: "a" }],
+            });
+        }),
+    );
+
+    function Layout() {
+      const [project, setProject] = useState(PROJECT);
+      const context: ProjectOutletContext = {
+        project,
+        projects: [project],
+        setProject: (next) => setProject((prev) => ({ ...prev, ...next })),
+        removeProject: vi.fn(),
+        setTeamName: vi.fn(),
+      };
+      return <Outlet context={context} />;
+    }
+    const router = createMemoryRouter(
+      [{ element: <Layout />, children: [{ path: "/projects/:projectId", element: <Reports /> }] }],
+      { initialEntries: ["/projects/p1"] },
+    );
+    const host = document.body.appendChild(document.createElement("div"));
+    root = createRoot(host);
+    await act(async () =>
+      root?.render(
+        <ModulesContext value={new Set(ALL_MODULES)}>
+          <ConfirmProvider>
+            <TooltipProvider>
+              <RouterProvider router={router} />
+            </TooltipProvider>
+          </ConfirmProvider>
+        </ModulesContext>,
+      ),
+    );
+    const click = async (text: string) => {
+      const button = await until(
+        () => [...host.querySelectorAll("button")].find((b) => !b.disabled && b.textContent?.includes(text)),
+        text,
+      );
+      await act(async () => button.click());
+    };
+
+    await click("Import from CSV");
+    const input = await until(() => host.querySelector<HTMLInputElement>('input[type="file"]'), "the file field");
+    const bytes = new TextEncoder().encode("Local Task ID,Description,Status\n1,Logo is blurry,To Do\n");
+    const file = new File([bytes], "bugherd.csv");
+    Object.defineProperty(file, "arrayBuffer", { value: async () => bytes.buffer });
+    Object.defineProperty(input, "files", { value: [file], configurable: true });
+    await act(async () => input.dispatchEvent(new Event("change", { bubbles: true })));
+    await click("Map columns");
+    await click("Preview import");
+    await click("Import 1 report");
+
+    const backBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Back to setup"));
+    expect(backBtn).toBeTruthy();
+    expect(backBtn?.disabled).toBe(false);
+
+    // Clicking Back to setup opens ConfirmDialog; Keep importing stays in the wizard.
+    await act(async () => backBtn?.click());
+    expect(host.querySelector('[role="dialog"]')?.textContent).toContain("Stop the import and leave?");
+    await click("Keep importing");
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+    expect(host.textContent).toContain("Importing batch 1 of 1");
+
+    // Confirming Stop and leave closes the onboarding wizard.
+    await act(async () => backBtn?.click());
+    await click("Stop and leave");
+    expect(host.textContent).not.toContain("Importing batch 1 of 1");
+    await act(async () => finishBatch());
   });
 });
