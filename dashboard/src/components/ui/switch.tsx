@@ -1,59 +1,55 @@
-import type { ComponentProps } from "react";
+import type { ComponentProps, MouseEvent } from "react";
 
 import { cn } from "@/lib/utils";
 
-export interface SwitchProps extends Omit<ComponentProps<"button">, "type" | "role" | "aria-checked" | "onChange"> {
-  checked: boolean;
-  onCheckedChange: (checked: boolean) => void;
-  /** Visual style: "default" for rounded settings toggles, "square" for compact popover toggles. */
-  variant?: "default" | "square";
-  /** Refuses a change without `disabled`, which would drop keyboard focus. */
-  busy?: boolean;
-}
-
-export function Switch({
+/**
+ * A binary toggle switch backed by a native `<button role="switch">`.
+ * `busy` refuses changes without setting `disabled`, so keyboard focus stays
+ * on the switch while an in-flight save completes.
+ *
+ * Forced colors drop both backgrounds, so there the track gets an edge (1px,
+ * taken out of its padding) and the thumb a system colour.
+ */
+function Switch({
   checked,
   onCheckedChange,
-  variant = "default",
+  disabled = false,
   busy = false,
-  disabled,
   className,
   onClick,
-  "aria-disabled": ariaDisabled,
   ...props
-}: SwitchProps) {
-  const isSquare = variant === "square";
+}: Omit<ComponentProps<"button">, "type" | "role" | "aria-checked" | "onChange"> & {
+  checked: boolean;
+  onCheckedChange: (checked: boolean) => void;
+  /** Refuses a change without `disabled`, which would drop the focus. */
+  busy?: boolean;
+}) {
+  function handleClick(e: MouseEvent<HTMLButtonElement>) {
+    onClick?.(e);
+    if (e.defaultPrevented || disabled || busy) return;
+    onCheckedChange(!checked);
+  }
 
   return (
     <button
       type="button"
       role="switch"
+      data-slot="switch"
+      data-state={checked ? "checked" : "unchecked"}
       aria-checked={checked}
       disabled={disabled}
-      aria-disabled={busy || ariaDisabled || undefined}
-      onClick={(e) => {
-        onClick?.(e);
-        if (!e.defaultPrevented && !busy) onCheckedChange(!checked);
-      }}
+      aria-disabled={busy || undefined}
+      onClick={handleClick}
       className={cn(
-        "flex h-5 w-9 shrink-0 items-center p-0.5 focus-ring disabled:opacity-50 aria-disabled:opacity-50",
-        isSquare ? "hit-target-y rounded-md border border-default" : "hit-target-y-sm rounded-full",
-        checked
-          ? "justify-end bg-brand"
-          : isSquare
-            ? "justify-start bg-background"
-            : "justify-start bg-interactive-hover",
+        "hit-target-y-sm flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 focus-ring disabled:opacity-50 aria-disabled:opacity-50 forced-colors:border forced-colors:p-px",
+        checked ? "justify-end bg-brand" : "justify-start bg-control-off",
         className,
       )}
       {...props}
     >
-      <span
-        aria-hidden
-        className={cn(
-          isSquare ? "size-3.5 rounded" : "block h-4 w-4 rounded-full",
-          checked ? "bg-background" : isSquare ? "bg-interactive-hover" : "bg-elevated",
-        )}
-      />
+      <span aria-hidden className="block h-4 w-4 rounded-full bg-background forced-colors:bg-[ButtonText]" />
     </button>
   );
 }
+
+export { Switch };

@@ -51,7 +51,7 @@ function ToggleRow({
         <p className="text-sm text-emphasis">{label}</p>
         <p className="mt-0.5 text-xs text-muted">{description}</p>
       </div>
-      <Switch checked={checked} aria-label={label} disabled={disabled} onCheckedChange={onChange} />
+      <Switch checked={checked} disabled={disabled} aria-label={label} onCheckedChange={onChange} />
     </div>
   );
 }

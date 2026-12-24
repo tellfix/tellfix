@@ -379,7 +379,6 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
               </p>
             </div>
             <Switch
-              variant="square"
               aria-label="Include reporter details"
               checked={includeReporter}
               disabled={busy || !loaded}
@@ -395,7 +394,6 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
               </p>
             </div>
             <Switch
-              variant="square"
               aria-label="Allow guest comments"
               checked={allowGuestComments}
               disabled={busy || !loaded}
