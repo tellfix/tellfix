@@ -449,6 +449,50 @@ describe("saving a GitLab destination", () => {
     expect(await stored.destinations()).toEqual([]);
   });
 
+  it("removes the hook it just made when the destination can't be saved, while keeping an existing one", async () => {
+    const gl = fakeGitlab();
+    const { me, project, headers } = await setup();
+    const conn = await makeGitlabConnection(me.id);
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const failing = vi
+      .spyOn(getStore().integrations, "saveDestination")
+      .mockRejectedValueOnce(new Error("database went away"));
+    const res = await saveDestination(project.id, headers, { connectionId: conn.id, config: CONFIG_INPUT });
+    expect(res.status).toBe(500);
+    expect(gl.calls.some((c) => c.method === "POST" && c.path.endsWith("/hooks"))).toBe(true);
+    expect(gl.calls.some((c) => c.method === "DELETE" && c.path.includes("/hooks/"))).toBe(true);
+    expect(gl.hooks).toEqual([]);
+
+    // Updating an existing destination keeps its hook if saving the update fails.
+    expect((await saveDestination(project.id, headers, { connectionId: conn.id, config: CONFIG_INPUT })).status).toBe(
+      200,
+    );
+    expect(gl.hooks).toHaveLength(1);
+    const keptId = gl.hooks[0]!.id;
+    failing.mockRejectedValueOnce(new Error("database went away"));
+    const update = await saveDestination(project.id, headers, {
+      connectionId: conn.id,
+      config: { ...CONFIG_INPUT, confidential: true },
+    });
+    expect(update.status).toBe(500);
+    expect(gl.hooks.map((h) => h.id)).toEqual([keptId]);
+    failing.mockRestore();
+    error.mockRestore();
+  });
+
+  it("marks the connection when its token is rejected on save", async () => {
+    fakeGitlab({ rejectAll: true });
+    const { me, project, headers } = await setup();
+    const conn = await makeGitlabConnection(me.id);
+    const res = await saveDestination(project.id, headers, { connectionId: conn.id, config: CONFIG_INPUT });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({
+      error: "GitLab rejected the token. Connect GitLab again.",
+      code: "needs_reauth",
+    });
+    expect((await getStore().integrations.getConnection(conn.id))?.status).toBe("needs_reauth");
+  });
+
   it("removes the hook when the connection is disconnected", async () => {
     const gl = fakeGitlab();
     const { me, project, headers } = await setup();
