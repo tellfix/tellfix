@@ -4,7 +4,7 @@ import { isEmailReady } from "./email.ts";
 /** Why a composer submit attempt was blocked, checked in priority order. */
 export type SubmitBlocker = "voice" | "content" | "email";
 
-export interface SubmitValidationInput {
+interface SubmitValidationInput {
   voiceBusy: boolean;
   hasContent: boolean;
   emailMode: EmailCaptureMode;

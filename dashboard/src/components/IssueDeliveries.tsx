@@ -1,9 +1,15 @@
-import { useCallback, useRef, useState } from "react";
-import { ExternalLink, RotateCw } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ExternalLink, MessageSquare, RotateCw } from "lucide-react";
 import type { Delivery, IntegrationProvider, ProjectDestination } from "@tellfix/shared";
 
 import { api, isAuthRedirect } from "../lib/api";
-import { deliveryLabel, isDeliveryInFlight, PROVIDER_NAME, unsentDestinations } from "../lib/integrations";
+import {
+  deliveryLabel,
+  isDeliveryInFlight,
+  PROVIDER_NAME,
+  syncsComments,
+  unsentDestinations,
+} from "../lib/integrations";
 import { useLoaded } from "../lib/use-loaded";
 import { ProviderMark } from "./ProviderMark";
 import { Button } from "./ui/button";
@@ -18,11 +24,13 @@ export function IssueDeliveries({
   projectId,
   deliveries,
   onChange,
+  onDestinationsChange,
 }: {
   issueId: string;
   projectId: string;
   deliveries: Delivery[];
   onChange: (next: Delivery[]) => void;
+  onDestinationsChange?: (destinations: ProjectDestination[]) => void;
 }) {
   const loadDestinations = useCallback(() => api.listDestinations(projectId), [projectId]);
   const {
@@ -49,6 +57,9 @@ export function IssueDeliveries({
   const [error, setError] = useState<string | null>(null);
   // Not an error: a send already running, explained in the backend's words.
   const [notice, setNotice] = useState<string | null>(null);
+  useEffect(() => {
+    onDestinationsChange?.(loadedDestinations ?? EMPTY_DESTINATIONS);
+  }, [loadedDestinations, onDestinationsChange]);
 
   async function send(provider?: IntegrationProvider, destinationId?: string, fromButton = false) {
     setBusy(true);
@@ -83,6 +94,9 @@ export function IssueDeliveries({
     <div ref={rowRef} tabIndex={-1} className="mt-3 flex flex-wrap items-center gap-2 text-xs focus-ring">
       {deliveries.map((d) => {
         const label = deliveryLabel(d, endpointOf(d));
+        const dest = d.destinationId ? destinations.find((x) => x.id === d.destinationId) : undefined;
+        const commentsSynced =
+          d.status === "sent" && dest !== undefined && "syncComments" in dest.config && syncsComments(dest.config);
         return (
           <span key={d.id} className={`flex min-w-0 items-center gap-1.5 ${TONE[label.tone]}`}>
             <ProviderMark provider={d.provider} className="size-3.5 shrink-0" />
@@ -98,6 +112,15 @@ export function IssueDeliveries({
             ) : (
               <span className="truncate" title={label.text}>
                 {label.text}
+              </span>
+            )}
+            {commentsSynced && (
+              <span
+                className="inline-flex items-center gap-1 text-muted"
+                title={`Comments synced with ${PROVIDER_NAME[d.provider]}`}
+              >
+                <MessageSquare className="size-3 shrink-0" aria-hidden />
+                <span>Comments synced</span>
               </span>
             )}
             {/* One whose destination was removed has nowhere to go again. */}

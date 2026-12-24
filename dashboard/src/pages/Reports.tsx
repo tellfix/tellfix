@@ -2235,7 +2235,7 @@ export function Reports() {
                   value={assigneeFilter}
                   onValueChange={setAssigneeFilter}
                   align="end"
-                  className="gap-1 rounded-md px-2 py-1 text-xs text-emphasis focus-ring hover:bg-interactive-hover data-[state=open]:bg-interactive-hover"
+                  className="gap-1 rounded-md px-2 py-1 text-xs text-emphasis"
                   options={[
                     { value: "all", label: "All assignees" },
                     { value: "unassigned", label: "Unassigned" },
@@ -2249,7 +2249,7 @@ export function Reports() {
                   value={tagFilter}
                   onValueChange={setTagFilter}
                   align="end"
-                  className="gap-1 rounded-md px-2 py-1 text-xs text-emphasis focus-ring hover:bg-interactive-hover data-[state=open]:bg-interactive-hover"
+                  className="gap-1 rounded-md px-2 py-1 text-xs text-emphasis"
                   options={[
                     { value: "all", label: "All tags" },
                     ...projectTags.map((t) => ({ value: t.id, label: t.name })),
@@ -2309,7 +2309,7 @@ export function Reports() {
                   value={sort}
                   onValueChange={(v) => setSort(v === "priority" ? "priority" : "newest")}
                   align="end"
-                  className="gap-1 rounded-md px-1 py-0.5 text-emphasis focus-ring hover:bg-interactive-hover data-[state=open]:bg-interactive-hover"
+                  className="gap-1 rounded-md px-1 py-0.5 text-emphasis"
                   options={[
                     { value: "newest", label: "Newest" },
                     { value: "priority", label: "Priority" },
