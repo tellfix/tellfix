@@ -42,7 +42,7 @@ const SYNCS: readonly StatusSync[] = [
   teamworkSync,
 ];
 
-export interface PushStatusEverywhereOptions {
+interface PushStatusEverywhereOptions {
   /** The issue route also needs these deliveries to build its response. */
   deliveriesByIssue?: ReturnType<typeof deliveriesForIssues>;
 }
