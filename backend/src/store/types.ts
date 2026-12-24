@@ -104,7 +104,7 @@ export interface TeamInviteLinkRecord {
   createdAt: Date;
 }
 
-export type NewTeamInviteLink = Pick<
+type NewTeamInviteLink = Pick<
   TeamInviteLinkRecord,
   "teamId" | "tokenHash" | "role" | "createdBy" | "expiresAt" | "maxUses"
 >;
@@ -1394,7 +1394,7 @@ export interface ResolvedShareOwner {
 }
 
 /** Everything needed to serve or deny a guest share request in one round-trip. */
-export interface ResolvedIssueShare {
+interface ResolvedIssueShare {
   share: IssueShareRecord;
   issue: IssueRecord;
   project: ProjectRecord;
@@ -1451,6 +1451,10 @@ export interface IssueCommentRecord {
   mentionedUserIds: string[];
   resolvedAt: Date | null;
   resolvedBy: string | null;
+  externalProvider: IntegrationProvider | null;
+  externalDestinationId: string | null;
+  externalCommentId: string | null;
+  externalAuthorName: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -1503,6 +1507,29 @@ interface CollaborationStore {
     body: string;
     mentionedUserIds: readonly string[];
   }): Promise<IssueCommentRecord>;
+  /** Atomically inserts an inbound tracker comment as a root comment and records
+   *  its `(provider, destinationId, externalCommentId)` link. Returns null when
+   *  that external comment ID has already been recorded for this destination
+   *  (replay, outbound echo, or tombstone from a deleted comment). */
+  createSyncedComment(input: {
+    issueId: string;
+    body: string;
+    provider: IntegrationProvider;
+    destinationId: string;
+    externalCommentId: string;
+    externalAuthorName: string;
+  }): Promise<IssueCommentRecord | null>;
+  /** Records an outbound `(provider, destinationId, externalCommentId)` mapping
+   *  for a Tellfix comment so its inbound webhook is recognized as an echo.
+   *  Returns false if already recorded. */
+  recordExternalCommentLink(input: {
+    commentId: string;
+    provider: IntegrationProvider;
+    destinationId: string;
+    externalCommentId: string;
+  }): Promise<boolean>;
+  /** True when `(provider, destinationId, externalCommentId)` is already recorded. */
+  hasExternalComment(provider: IntegrationProvider, destinationId: string, externalCommentId: string): Promise<boolean>;
   /** Updates body, updatedAt, and replaces comment mentions. Null when missing. */
   updateComment(id: string, body: string, mentionedUserIds: readonly string[]): Promise<IssueCommentRecord | null>;
   /** Deletes a comment, its replies (if root), and their mentions. */

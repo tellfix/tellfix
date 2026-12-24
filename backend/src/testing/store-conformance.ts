@@ -4357,6 +4357,10 @@ function collaborationTests(get: () => StoreWith<"collaboration">) {
         "authorId",
         "body",
         "createdAt",
+        "externalAuthorName",
+        "externalCommentId",
+        "externalDestinationId",
+        "externalProvider",
         "guestEmail",
         "guestName",
         "id",
@@ -4450,5 +4454,187 @@ function collaborationTests(get: () => StoreWith<"collaboration">) {
     await store.projects.delete(project.id);
     expect(await store.collaboration.listTags(project.id)).toEqual([]);
     expect(await store.collaboration.listComments(issue.id)).toEqual([]);
+  });
+
+  it("syncs external comments, deduplicates by provider and destinationId, and preserves tombstones on comment delete", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const issue = await newIssue(store, project.id);
+    let ghDestId = "dest-gh";
+    let jiraDest1Id = "dest-jira-1";
+    let jiraDest2Id = "dest-jira-2";
+    if (store.integrations) {
+      const ghConn = await store.integrations.saveConnection({
+        teamId: project.teamId,
+        provider: "github",
+        externalId: `inst-${unique()}`,
+        label: "acme",
+        auth: "app",
+        credentials: null,
+      });
+      const ghDest = await store.integrations.saveDestination({
+        projectId: project.id,
+        connectionId: ghConn.id,
+        provider: "github",
+        config: { owner: "acme", repo: "web", labels: [], syncComments: true },
+        enabled: true,
+      });
+      ghDestId = ghDest.id;
+
+      const jiraConn1 = await store.integrations.saveConnection({
+        teamId: project.teamId,
+        provider: "jira",
+        externalId: `cloud-1-${unique()}`,
+        label: "site1.atlassian.net",
+        auth: "oauth",
+        credentials: null,
+      });
+      const jiraDest1 = await store.integrations.saveDestination({
+        projectId: project.id,
+        connectionId: jiraConn1.id,
+        provider: "jira",
+        config: {
+          siteUrl: "https://site1.atlassian.net",
+          project: { id: "10000", key: "WEB", name: "Web" },
+          bug: { issueType: { id: "10001", name: "Bug" }, labels: [], fields: [], environment: false },
+          feature: { issueType: { id: "10002", name: "Story" }, labels: [], fields: [], environment: false },
+          syncComments: true,
+        },
+        enabled: true,
+      });
+      jiraDest1Id = jiraDest1.id;
+
+      const project2 = await newProject(store);
+      const jiraConn2 = await store.integrations.saveConnection({
+        teamId: project2.teamId,
+        provider: "jira",
+        externalId: `cloud-2-${unique()}`,
+        label: "site2.atlassian.net",
+        auth: "oauth",
+        credentials: null,
+      });
+      const jiraDest2 = await store.integrations.saveDestination({
+        projectId: project2.id,
+        connectionId: jiraConn2.id,
+        provider: "jira",
+        config: {
+          siteUrl: "https://site2.atlassian.net",
+          project: { id: "20000", key: "APP", name: "App" },
+          bug: { issueType: { id: "20001", name: "Bug" }, labels: [], fields: [], environment: false },
+          feature: { issueType: { id: "20002", name: "Story" }, labels: [], fields: [], environment: false },
+          syncComments: true,
+        },
+        enabled: true,
+      });
+      jiraDest2Id = jiraDest2.id;
+    }
+
+    // Outbound comment linked to an external tracker
+    const local = await store.collaboration.createComment({
+      issueId: issue.id,
+      authorId: null,
+      parentCommentId: null,
+      body: "From Tellfix",
+      mentionedUserIds: [],
+    });
+    expect(await store.collaboration.hasExternalComment("github", ghDestId, "gh-100")).toBe(false);
+    await store.collaboration.recordExternalCommentLink({
+      commentId: local.id,
+      provider: "github",
+      destinationId: ghDestId,
+      externalCommentId: "gh-100",
+    });
+    // Recording the same link again is idempotent
+    await store.collaboration.recordExternalCommentLink({
+      commentId: local.id,
+      provider: "github",
+      destinationId: ghDestId,
+      externalCommentId: "gh-100",
+    });
+    expect(await store.collaboration.hasExternalComment("github", ghDestId, "gh-100")).toBe(true);
+    expect(await store.collaboration.hasExternalComment("jira", jiraDest1Id, "gh-100")).toBe(false);
+
+    // Inbound synced comment with the same (provider, destinationId, externalCommentId) is deduplicated
+    const echoed = await store.collaboration.createSyncedComment({
+      issueId: issue.id,
+      body: "Echoed back",
+      provider: "github",
+      destinationId: ghDestId,
+      externalCommentId: "gh-100",
+      externalAuthorName: "Alice",
+    });
+    expect(echoed).toBeNull();
+
+    // Two different Jira sites sharing the same site-local comment ID ("10001") do not collide
+    const jira1 = await store.collaboration.createSyncedComment({
+      issueId: issue.id,
+      body: "From Jira site 1",
+      provider: "jira",
+      destinationId: jiraDest1Id,
+      externalCommentId: "10001",
+      externalAuthorName: "Alice",
+    });
+    const jira2 = await store.collaboration.createSyncedComment({
+      issueId: issue.id,
+      body: "From Jira site 2",
+      provider: "jira",
+      destinationId: jiraDest2Id,
+      externalCommentId: "10001",
+      externalAuthorName: "Bob",
+    });
+    expect(jira1).not.toBeNull();
+    expect(jira2).not.toBeNull();
+    expect(await store.collaboration.hasExternalComment("jira", jiraDest1Id, "10001")).toBe(true);
+    expect(await store.collaboration.hasExternalComment("jira", jiraDest2Id, "10001")).toBe(true);
+
+    // Fresh inbound synced comment creates a root comment with external attribution
+    const inbound = await store.collaboration.createSyncedComment({
+      issueId: issue.id,
+      body: "From GitHub",
+      provider: "github",
+      destinationId: ghDestId,
+      externalCommentId: "gh-101",
+      externalAuthorName: "octocat",
+    });
+    expect(inbound).not.toBeNull();
+    expect(inbound?.parentCommentId).toBeNull();
+    expect(inbound?.authorId).toBeNull();
+    expect(inbound?.externalProvider).toBe("github");
+    expect(inbound?.externalDestinationId).toBe(ghDestId);
+    expect(inbound?.externalCommentId).toBe("gh-101");
+    expect(inbound?.externalAuthorName).toBe("octocat");
+    expect(await store.collaboration.hasExternalComment("github", ghDestId, "gh-101")).toBe(true);
+
+    // Replayed inbound webhook returns null and does not insert a duplicate row
+    const replay = await store.collaboration.createSyncedComment({
+      issueId: issue.id,
+      body: "From GitHub",
+      provider: "github",
+      destinationId: ghDestId,
+      externalCommentId: "gh-101",
+      externalAuthorName: "octocat",
+    });
+    expect(replay).toBeNull();
+    expect(await store.collaboration.listComments(issue.id)).toHaveLength(4);
+
+    // Deleting a synced comment preserves its link tombstone so redeliveries never resurrect it
+    if (!inbound) throw new Error("expected inbound comment");
+    await store.collaboration.deleteComment(inbound.id);
+    expect(await store.collaboration.hasExternalComment("github", ghDestId, "gh-101")).toBe(true);
+    const resurrected = await store.collaboration.createSyncedComment({
+      issueId: issue.id,
+      body: "From GitHub",
+      provider: "github",
+      destinationId: ghDestId,
+      externalCommentId: "gh-101",
+      externalAuthorName: "octocat",
+    });
+    expect(resurrected).toBeNull();
+
+    // Deleting the project cascades its destinations and comment links
+    await store.projects.delete(project.id);
+    expect(await store.collaboration.hasExternalComment("github", ghDestId, "gh-100")).toBe(false);
+    expect(await store.collaboration.hasExternalComment("github", ghDestId, "gh-101")).toBe(false);
+    expect(await store.collaboration.hasExternalComment("jira", jiraDest1Id, "10001")).toBe(false);
   });
 }

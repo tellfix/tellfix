@@ -660,6 +660,11 @@ export function syncsStatus(config: Pick<GithubDestinationConfig, "syncStatus"> 
   return config?.syncStatus !== false;
 }
 
+/** Whether a destination syncs comments both ways. Absent means off (opt-in). */
+export function syncsComments(config: { syncComments?: boolean } | undefined): boolean {
+  return config?.syncComments === true;
+}
+
 // Shortcut setup.
 
 /** Where a workflow's new stories start unless someone picks: Shortcut's own
