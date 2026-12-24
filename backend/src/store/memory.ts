@@ -1,3 +1,5 @@
+import type { IntegrationProvider } from "@tellfix/shared";
+
 import { cursorPriorityRank, issueFilter, noStatusCounts, priorityRank } from "../lib/issue-search.ts";
 import { transcriptTitleFrom } from "../lib/serialize.ts";
 import { PortalSlugConflictError } from "./portal-slug.ts";
@@ -33,6 +35,14 @@ export function createMemoryStore(): Store {
   const projectTags: ProjectTagRecord[] = [];
   const issueTagLinks: Array<{ issueId: string; tagId: string; createdAt: Date }> = [];
   const issueComments: IssueCommentRecord[] = [];
+  const issueCommentLinks: Array<{
+    commentId: string | null;
+    issueId: string;
+    provider: IntegrationProvider;
+    destinationId: string;
+    externalCommentId: string;
+    createdAt: Date;
+  }> = [];
   const features: FeatureRecord[] = [];
   const featureVotes: FeatureVoteRecord[] = [];
   // Idempotency keys: "<projectId> <key>" to the issue and when it was used.
@@ -193,6 +203,7 @@ export function createMemoryStore(): Store {
         remove(projectTags, (t) => t.projectId === id);
         remove(issueTagLinks, (l) => deletedIssueIds.has(l.issueId) || deletedTagIds.has(l.tagId));
         remove(issueComments, (c) => deletedIssueIds.has(c.issueId));
+        remove(issueCommentLinks, (l) => deletedIssueIds.has(l.issueId));
         remove(shares, (s) => deletedIssueIds.has(s.issueId));
         remove(featureVotes, (v) => v.projectId === id);
         remove(features, (f) => f.projectId === id);
@@ -594,11 +605,81 @@ export function createMemoryStore(): Store {
           mentionedUserIds: [...new Set(mentionedUserIds)],
           resolvedAt: null,
           resolvedBy: null,
+          externalProvider: null,
+          externalDestinationId: null,
+          externalCommentId: null,
+          externalAuthorName: null,
           createdAt: now,
           updatedAt: now,
         };
         issueComments.push(row);
         return copyComment(row);
+      },
+      async createSyncedComment({ issueId, body, provider, destinationId, externalCommentId, externalAuthorName }) {
+        if (
+          issueCommentLinks.some(
+            (l) =>
+              l.provider === provider && l.destinationId === destinationId && l.externalCommentId === externalCommentId,
+          )
+        ) {
+          return null;
+        }
+        const now = new Date();
+        const row: IssueCommentRecord = {
+          id: crypto.randomUUID(),
+          issueId,
+          authorId: null,
+          guestName: null,
+          guestEmail: null,
+          parentCommentId: null,
+          visibility: "internal",
+          body,
+          mentionedUserIds: [],
+          resolvedAt: null,
+          resolvedBy: null,
+          externalProvider: provider,
+          externalDestinationId: destinationId,
+          externalCommentId,
+          externalAuthorName,
+          createdAt: now,
+          updatedAt: now,
+        };
+        issueComments.push(row);
+        issueCommentLinks.push({
+          commentId: row.id,
+          issueId,
+          provider,
+          destinationId,
+          externalCommentId,
+          createdAt: now,
+        });
+        return copyComment(row);
+      },
+      async recordExternalCommentLink({ commentId, provider, destinationId, externalCommentId }) {
+        if (
+          issueCommentLinks.some(
+            (l) =>
+              l.provider === provider && l.destinationId === destinationId && l.externalCommentId === externalCommentId,
+          )
+        ) {
+          return false;
+        }
+        const issueId = issueComments.find((c) => c.id === commentId)?.issueId ?? "";
+        issueCommentLinks.push({
+          commentId,
+          issueId,
+          provider,
+          destinationId,
+          externalCommentId,
+          createdAt: new Date(),
+        });
+        return true;
+      },
+      async hasExternalComment(provider, destinationId, externalCommentId) {
+        return issueCommentLinks.some(
+          (l) =>
+            l.provider === provider && l.destinationId === destinationId && l.externalCommentId === externalCommentId,
+        );
       },
       async updateComment(id, body, mentionedUserIds) {
         const row = issueComments.find((c) => c.id === id);
@@ -612,7 +693,15 @@ export function createMemoryStore(): Store {
         const idx = issueComments.findIndex((c) => c.id === id);
         if (idx === -1) return false;
         issueComments.splice(idx, 1);
+        const removedIds = new Set([id]);
+        for (const c of issueComments) {
+          if (c.parentCommentId === id) removedIds.add(c.id);
+        }
         remove(issueComments, (c) => c.parentCommentId === id);
+        // Preserve tombstones so webhook redeliveries never recreate deleted comments.
+        for (const l of issueCommentLinks) {
+          if (l.commentId !== null && removedIds.has(l.commentId)) l.commentId = null;
+        }
         return true;
       },
       async setCommentResolved(id, resolved, actorId) {

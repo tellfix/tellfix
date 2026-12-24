@@ -75,7 +75,7 @@ const STEPS: ReadonlyArray<{ step: WizardStep; label: string }> = [
 const SAMPLE_PREVIEW_LIMIT = 10;
 
 /** The reports a run has just added, and how many of them are feature requests. */
-export interface CsvImported {
+interface CsvImported {
   created: number;
   features: number;
 }
