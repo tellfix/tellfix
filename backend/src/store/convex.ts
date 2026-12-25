@@ -796,8 +796,13 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
     },
 
     rateLimits: {
-      async hit(key, windowMs, now) {
-        const { count, resetAt } = await convex.mutation(api.rateLimits.hit, { key, windowMs, now: now.getTime() });
+      async hit(key, windowMs, now, amount) {
+        const { count, resetAt } = await convex.mutation(api.rateLimits.hit, {
+          key,
+          windowMs,
+          now: now.getTime(),
+          ...(amount !== undefined && { amount }),
+        });
         return { count, resetAt: new Date(resetAt) };
       },
     },

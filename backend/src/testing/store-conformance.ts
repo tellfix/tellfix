@@ -3489,6 +3489,14 @@ function rateLimitTests(get: () => StoreWith<"rateLimits">) {
     const hits = await Promise.all(Array.from({ length: 10 }, () => rateLimits.hit(key, 60_000, at(0))));
     expect(hits.map((h) => h.count).sort((x, y) => x - y)).toEqual(Array.from({ length: 10 }, (_, i) => i + 1));
   });
+
+  it("increments by a batched amount atomically and resets when the window ends", async () => {
+    const { rateLimits } = get();
+    const key = `batch-${unique()}`;
+    expect(await rateLimits.hit(key, 60_000, at(0), 3)).toEqual({ count: 3, resetAt: at(60_000) });
+    expect(await rateLimits.hit(key, 60_000, at(10_000), 4)).toEqual({ count: 7, resetAt: at(60_000) });
+    expect(await rateLimits.hit(key, 60_000, at(60_000), 2)).toEqual({ count: 2, resetAt: at(120_000) });
+  });
 }
 
 function tokenTests(get: () => StoreWith<"auth" | "tokens">) {
