@@ -1,7 +1,7 @@
 import { useId, useState, type Ref } from "react";
 import { isValidEmail, MAX_NAME_LENGTH } from "../lib/email.ts";
 
-export interface EmailFieldProps {
+interface EmailFieldProps {
   mode: "optional" | "required";
   value: string;
   onChange: (value: string) => void;
@@ -60,7 +60,7 @@ export function EmailField({ mode, value, onChange, showError = false, errorId, 
   );
 }
 
-export interface NameFieldProps {
+interface NameFieldProps {
   value: string;
   onChange: (value: string) => void;
 }

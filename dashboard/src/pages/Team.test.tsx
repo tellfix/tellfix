@@ -500,13 +500,232 @@ describe("Team page bulk invites and shareable links", () => {
     await act(async () => {
       revokeBtn?.click();
     });
+    expect(revokeLink).not.toHaveBeenCalled();
+
+    const confirmBtn = findButton(host, "Revoke link");
+    expect(confirmBtn).toBeDefined();
+    await act(async () => {
+      confirmBtn?.click();
+    });
     // The new link is listed first. Revoked, it is no longer offered to copy.
     expect(revokeLink).toHaveBeenCalledWith("team-1", "link-new");
-    await act(async () => {
-      await Promise.resolve();
-    });
+    await flush();
     expect(host.textContent).not.toContain("https://app.tellfix.test/join/tfi_secret");
     expect(host.textContent).toContain("Revoked");
+  });
+
+  it("renders Revoke only on active shareable invite links", async () => {
+    vi.spyOn(api, "listTeams").mockResolvedValue([TEAM]);
+    vi.spyOn(api, "listProjects").mockResolvedValue([]);
+    vi.spyOn(api, "listMembers").mockResolvedValue(MEMBERS);
+    vi.spyOn(api, "listInvites").mockResolvedValue([]);
+    const activeLink: TeamInviteLink = {
+      id: "link-active",
+      role: "member",
+      expiresAt: new Date(Date.now() + 7 * 86_400_000).toISOString(),
+      maxUses: 5,
+      useCount: 1,
+      revokedAt: null,
+      createdAt: "2026-12-20T00:00:00.000Z",
+    };
+    const expiredLink: TeamInviteLink = {
+      id: "link-expired",
+      role: "member",
+      expiresAt: "2020-01-01T00:00:00.000Z",
+      maxUses: null,
+      useCount: 2,
+      revokedAt: null,
+      createdAt: "2019-12-20T00:00:00.000Z",
+    };
+    const exhaustedLink: TeamInviteLink = {
+      id: "link-exhausted",
+      role: "member",
+      expiresAt: new Date(Date.now() + 7 * 86_400_000).toISOString(),
+      maxUses: 5,
+      useCount: 5,
+      revokedAt: null,
+      createdAt: "2026-12-20T00:00:00.000Z",
+    };
+    const revokedLink: TeamInviteLink = {
+      id: "link-revoked",
+      role: "member",
+      expiresAt: new Date(Date.now() + 7 * 86_400_000).toISOString(),
+      maxUses: null,
+      useCount: 0,
+      revokedAt: "2026-12-21T00:00:00.000Z",
+      createdAt: "2026-12-20T00:00:00.000Z",
+    };
+    vi.spyOn(api, "listTeamInviteLinks").mockResolvedValue([activeLink, expiredLink, exhaustedLink, revokedLink]);
+
+    const host = await renderTeam();
+    const linksSection = [...host.querySelectorAll("section")].find(
+      (s) => s.querySelector("h2")?.textContent === "Shareable invite links",
+    );
+    expect(linksSection).toBeDefined();
+
+    const rows = [...(linksSection?.querySelectorAll("li") ?? [])];
+    expect(rows).toHaveLength(4);
+    expect(rows[0]?.textContent).toContain("Active");
+    expect(rows[0]?.textContent).toContain("Revoke");
+    expect(rows[1]?.textContent).toContain("Expired");
+    expect(rows[1]?.querySelector("button")).toBeNull();
+    expect(rows[2]?.textContent).toContain("Limit reached");
+    expect(rows[2]?.querySelector("button")).toBeNull();
+    expect(rows[3]?.textContent).toContain("Revoked");
+    expect(rows[3]?.querySelector("button")).toBeNull();
+  });
+
+  it("confirms active shareable link revocation, keeps dialog open on error for retry, and scopes errors to the links section", async () => {
+    vi.spyOn(api, "listTeams").mockResolvedValue([TEAM]);
+    vi.spyOn(api, "listProjects").mockResolvedValue([]);
+    vi.spyOn(api, "listMembers").mockResolvedValue(MEMBERS);
+    vi.spyOn(api, "listInvites").mockResolvedValue([]);
+    const activeLink: TeamInviteLink = {
+      id: "link-active",
+      role: "member",
+      expiresAt: new Date(Date.now() + 7 * 86_400_000).toISOString(),
+      maxUses: 5,
+      useCount: 1,
+      revokedAt: null,
+      createdAt: "2026-12-20T00:00:00.000Z",
+    };
+    vi.spyOn(api, "listTeamInviteLinks").mockResolvedValue([activeLink]);
+    const revokeLink = vi.spyOn(api, "revokeTeamInviteLink");
+
+    const host = await renderTeam();
+    const linksSection = [...host.querySelectorAll("section")].find(
+      (s) => s.querySelector("h2")?.textContent === "Shareable invite links",
+    );
+    const membersSection = [...host.querySelectorAll("section")].find(
+      (s) => s.querySelector("h2")?.textContent === "Members",
+    );
+    expect(linksSection).toBeDefined();
+    expect(membersSection).toBeDefined();
+
+    const revokeBtn = linksSection ? findButton(linksSection, "Revoke") : undefined;
+    expect(revokeBtn).toBeDefined();
+    revokeBtn?.focus();
+
+    // Open dialog: does not revoke yet, focuses Cancel, shows link summary
+    await act(async () => revokeBtn?.click());
+    expect(revokeLink).not.toHaveBeenCalled();
+
+    const dialog = host.querySelector('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog?.textContent).toContain("Revoke shareable link?");
+    expect(dialog?.textContent).toContain("Member link");
+    expect(dialog?.textContent).toContain("1 / 5 uses");
+    expect(dialog?.textContent).toContain("Acme");
+
+    const cancelBtn = findButton(host, "Cancel");
+    expect(document.activeElement).toBe(cancelBtn);
+
+    // Cancel closes dialog without revoking and restores focus
+    await act(async () => cancelBtn?.click());
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+    expect(revokeLink).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(revokeBtn);
+
+    // Re-open and dismiss with Escape
+    await act(async () => revokeBtn?.click());
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+    expect(revokeLink).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(revokeBtn);
+
+    // Re-open and confirm with a failing request
+    await act(async () => revokeBtn?.click());
+    let rejectFirst: ((err: Error) => void) | null = null;
+    revokeLink.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectFirst = reject;
+        }),
+    );
+
+    const confirmBtn = findButton(host, "Revoke link");
+    const modalCancelBtn = findButton(host, "Cancel");
+    expect(confirmBtn).toBeDefined();
+
+    await act(async () => confirmBtn?.click());
+    expect(confirmBtn?.textContent?.trim()).toBe("Revoking…");
+    expect(confirmBtn?.disabled).toBe(true);
+    expect(modalCancelBtn?.disabled).toBe(true);
+
+    await act(async () => {
+      rejectFirst?.(new Error("Could not revoke invite link"));
+    });
+    expect(host.querySelector('[role="dialog"]')?.textContent).toContain("Could not revoke invite link");
+    expect(confirmBtn?.disabled).toBe(false);
+    expect(modalCancelBtn?.disabled).toBe(false);
+    expect(membersSection?.textContent).not.toContain("Could not revoke invite link");
+
+    // Dismissing after failure moves the error banner beneath the Shareable invite links card
+    await act(async () => modalCancelBtn?.click());
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+    expect(linksSection?.textContent).toContain("Could not revoke invite link");
+    expect(membersSection?.textContent).not.toContain("Could not revoke invite link");
+  });
+
+  it("renders Pending invites resend errors beneath the Pending invites card and leaves Members error-free", async () => {
+    vi.spyOn(api, "listTeams").mockResolvedValue([TEAM]);
+    vi.spyOn(api, "listProjects").mockResolvedValue([]);
+    vi.spyOn(api, "listMembers").mockResolvedValue(MEMBERS);
+    vi.spyOn(api, "listInvites").mockResolvedValue([EXISTING_INVITE]);
+    vi.spyOn(api, "listTeamInviteLinks").mockResolvedValue([]);
+    vi.spyOn(api, "createInvite").mockRejectedValue(new Error("Could not resend invite"));
+
+    const host = await renderTeam();
+    const invitesSection = [...host.querySelectorAll("section")].find(
+      (s) => s.querySelector("h2")?.textContent === "Pending invites",
+    );
+    const membersSection = [...host.querySelectorAll("section")].find(
+      (s) => s.querySelector("h2")?.textContent === "Members",
+    );
+    expect(invitesSection).toBeDefined();
+    expect(membersSection).toBeDefined();
+
+    const resendBtn = invitesSection ? findButton(invitesSection, "Resend") : undefined;
+    expect(resendBtn).toBeDefined();
+    await act(async () => {
+      resendBtn?.click();
+    });
+    await flush();
+
+    expect(invitesSection?.textContent).toContain("Could not resend invite");
+    expect(membersSection?.textContent).not.toContain("Could not resend invite");
+  });
+
+  it("clears a failed resend's error once an invite is revoked", async () => {
+    const other: TeamInvite = { ...EXISTING_INVITE, id: "invite-other", email: "other@example.com" };
+    vi.spyOn(api, "listTeams").mockResolvedValue([TEAM]);
+    vi.spyOn(api, "listProjects").mockResolvedValue([]);
+    vi.spyOn(api, "listMembers").mockResolvedValue(MEMBERS);
+    vi.spyOn(api, "listInvites").mockResolvedValueOnce([EXISTING_INVITE, other]).mockResolvedValue([other]);
+    vi.spyOn(api, "listTeamInviteLinks").mockResolvedValue([]);
+    vi.spyOn(api, "createInvite").mockRejectedValue(new Error("Could not resend invite"));
+    const revokeInvite = vi.spyOn(api, "revokeInvite").mockResolvedValue({ ok: true });
+
+    const host = await renderTeam();
+    const invitesSection = () =>
+      [...host.querySelectorAll("section")].find((s) => s.querySelector("h2")?.textContent === "Pending invites");
+    const click = async (within: HTMLElement | undefined, label: string) => {
+      const button = within ? findButton(within, label) : undefined;
+      expect(button).toBeDefined();
+      await act(async () => button?.click());
+      await flush();
+    };
+
+    await click(invitesSection(), "Resend");
+    expect(invitesSection()?.textContent).toContain("Could not resend invite");
+
+    await click(invitesSection(), "Revoke");
+    await click(host, "Revoke invite");
+    expect(revokeInvite).toHaveBeenCalledWith("team-1", EXISTING_INVITE.id);
+    expect(invitesSection()?.textContent).toContain("other@example.com");
+    expect(invitesSection()?.textContent).not.toContain("Could not resend invite");
   });
 
   it("keeps the members on the page when the links fail to load", async () => {

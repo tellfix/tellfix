@@ -4,11 +4,14 @@ import { useSession } from "@hono/auth-js/react";
 import { ArrowLeft, Check, ChevronDown, ChevronUp, GitMerge, Inbox, RotateCcw, Sparkles, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import type {
+  Delivery,
   DuplicateTarget,
+  IntegrationProvider,
   Issue,
   IssueComment,
   IssueEvent,
   IssueTriagePatch,
+  ProjectDestination,
   ProjectTag,
   TeamMember,
 } from "@tellfix/shared";
@@ -19,6 +22,7 @@ import { api, ApiError, isAuthRedirect } from "../lib/api";
 import { cachedShareUrl, formatAiHandoff, rememberShare } from "../lib/ai-handoff";
 import { consumeBootIssue, forgetIssueLists } from "../lib/boot-cache";
 import { useFlash } from "../lib/flash";
+import { syncsComments } from "../lib/integrations";
 import { cachedIssue, forgetIssue, prefetchIssue } from "../lib/issue-cache";
 import { formatAriaKeyShortcuts, formatShortcutHint, notForShortcuts, shortcutKey, useShortcutMode } from "../lib/keys";
 import { trailCursor, trailTimes } from "../lib/trail";
@@ -183,6 +187,7 @@ function forgetMerge(id: string, targetId: string): void {
   forgetIssueLists();
 }
 
+const EMPTY_DELIVERIES: Delivery[] = [];
 const EMPTY_EVENTS: readonly IssueEvent[] = [];
 const EMPTY_COMMENTS: readonly IssueComment[] = [];
 const EMPTY_TAGS: readonly ProjectTag[] = [];
@@ -200,6 +205,18 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
     hasIssueRef.current = issue !== null;
   }, [issue]);
   const [zoomUrl, setZoomUrl] = useState<string | null>(null);
+  const [destinations, setDestinations] = useState<ProjectDestination[]>([]);
+  const commentSyncProviders = useMemo(() => {
+    const providers: IntegrationProvider[] = [];
+    for (const d of issue?.deliveries ?? EMPTY_DELIVERIES) {
+      if (d.status !== "sent" || !d.destinationId) continue;
+      const dest = destinations.find((x) => x.id === d.destinationId);
+      if (dest && "syncComments" in dest.config && syncsComments(dest.config) && !providers.includes(d.provider)) {
+        providers.push(d.provider);
+      }
+    }
+    return providers;
+  }, [issue?.deliveries, destinations]);
   const { data: session } = useSession();
   const currentUserId = session?.user?.id;
   const [triage, setTriage] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null });
@@ -923,7 +940,7 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
                 type="button"
                 disabled={triage.busy}
                 onClick={() => void unmergeCurrent()}
-                className="shrink-0 rounded-sm text-xs text-muted focus-ring hover:text-emphasis disabled:opacity-50"
+                className="hit-target-y shrink-0 rounded-sm text-xs text-muted focus-ring hover:text-emphasis disabled:opacity-50"
               >
                 Unmerge
               </button>
@@ -941,8 +958,9 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
           <IssueDeliveries
             issueId={issue.id}
             projectId={projectId}
-            deliveries={issue.deliveries ?? []}
+            deliveries={issue.deliveries ?? EMPTY_DELIVERIES}
             onChange={(deliveries) => updateIssue((prev) => ({ ...prev, deliveries }))}
+            onDestinationsChange={setDestinations}
           />
         )}
       </header>
@@ -1018,6 +1036,7 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
             currentUserId={currentUserId}
             teamAdmin={teamAdmin}
             collaborationOn={triageOn && collaborationOn}
+            commentSyncProviders={commentSyncProviders}
             onCommentsChange={(next) => {
               // Not loaded yet: `next` holds only what was just posted. Ask again,
               // or it would pass for the whole discussion.

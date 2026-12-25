@@ -3,6 +3,7 @@ import {
   jira,
   jiraApp,
   JiraApiError,
+  JIRA_WEBHOOK_EVENTS,
   jiraLabels,
   jiraProjectsJql,
   refreshJiraWebhooks as refreshWebhooks,
@@ -66,6 +67,8 @@ export interface StoredJira extends OAuthTokenSet {
     id: string;
     /** What it watches: the synced projects (`jiraProjectsJql()`). */
     jql: string;
+    /** Events registered on this webhook; absent for webhooks registered before comment sync. */
+    events?: string[];
     /** Epoch milliseconds, as Jira last said. */
     expiresAt?: number;
   };
@@ -271,6 +274,7 @@ export async function prepareJiraDestination(
       bug,
       feature,
       ...(input.syncStatus !== undefined && { syncStatus: input.syncStatus }),
+      ...(input.syncComments !== undefined && { syncComments: input.syncComments }),
     },
   };
 }
@@ -348,7 +352,9 @@ export async function syncJiraWebhook(deps: Deps, connectionId: string): Promise
     if (!found || !store) return "skipped";
     const { settings, conn } = found;
     const projectIds = (await store.listDestinationsByConnection(conn.id)).flatMap((d) =>
-      d.provider === "jira" && d.config.syncStatus !== false ? [d.config.project.id] : [],
+      d.provider === "jira" && (d.config.syncStatus !== false || d.config.syncComments === true)
+        ? [d.config.project.id]
+        : [],
     );
     const jql = projectIds.length > 0 ? jiraProjectsJql(projectIds) : null;
     let access: FreshAccess<StoredJira>;
@@ -360,7 +366,13 @@ export async function syncJiraWebhook(deps: Deps, connectionId: string): Promise
       throw err;
     }
     const current = access.stored.webhook;
-    if ((current?.jql ?? null) === jql) return "unchanged";
+    const wantedEvents = [...JIRA_WEBHOOK_EVENTS];
+    const eventsMatch =
+      !jql ||
+      (current?.events !== undefined &&
+        current.events.length === wantedEvents.length &&
+        wantedEvents.every((e) => current.events?.includes(e)));
+    if ((current?.jql ?? null) === jql && eventsMatch) return "unchanged";
     const call = { cloudId: conn.externalId, token: access.token, ...(settings.apiUrl && { apiUrl: settings.apiUrl }) };
     if (current) {
       try {
@@ -374,6 +386,7 @@ export async function syncJiraWebhook(deps: Deps, connectionId: string): Promise
       ? {
           ...(await registerJiraWebhook({ ...call, url: jiraWebhookUrl(deps.options.publicUrl), jql })),
           jql,
+          events: wantedEvents,
           expiresAt: Date.now() + WEBHOOK_LIFETIME_MS,
         }
       : undefined;

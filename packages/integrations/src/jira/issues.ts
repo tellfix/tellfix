@@ -297,3 +297,90 @@ export function categoryOf(status: Record<string, unknown>): JiraStatusCategory 
   const id = idOf(cat.id);
   return id === "2" ? "new" : id === "4" ? "indeterminate" : id === "3" ? "done" : undefined;
 }
+
+/** Builds a minimal Atlassian Document Format (ADF) comment body. */
+function commentAdf(body: string, authorName?: string): Record<string, unknown> {
+  const content: Record<string, unknown>[] = [];
+  if (authorName) {
+    content.push({
+      type: "paragraph",
+      content: [
+        { type: "text", text: authorName, marks: [{ type: "strong" }] },
+        { type: "text", text: " (via Tellfix):" },
+      ],
+    });
+  }
+  const paragraphs = body.split(/\r?\n\r?\n/);
+  for (const para of paragraphs) {
+    const lines = para.split(/\r?\n/);
+    const nodes: Record<string, unknown>[] = [];
+    for (let i = 0; i < lines.length; i++) {
+      if (i > 0) nodes.push({ type: "hardBreak" });
+      const line = lines[i] ?? "";
+      if (line.length > 0) nodes.push({ type: "text", text: line });
+    }
+    if (nodes.length > 0) content.push({ type: "paragraph", content: nodes });
+  }
+  if (content.length === 0) {
+    content.push({ type: "paragraph", content: [{ type: "text", text: body }] });
+  }
+  return { version: 1, type: "doc", content };
+}
+
+/** Posts a comment on a Jira issue. Returns the created comment's id. */
+export async function createJiraIssueComment(
+  call: JiraIssueCall & { body: string; authorName?: string },
+): Promise<{ ok: true; id: string } | Failed> {
+  try {
+    const res = await jiraRequest({
+      method: "POST",
+      url: jiraUrl(call.apiUrl, call.cloudId, `issue/${encodeURIComponent(call.key)}/comment`),
+      token: call.token,
+      body: { body: commentAdf(call.body, call.authorName) },
+      fetch: call.fetch,
+    });
+    if (res.status !== 201 && res.status !== 200) {
+      return { ok: false, status: res.status, error: jiraErrorMessage(res.status, res.body) };
+    }
+    const id = isRecord(res.body) ? idOf(res.body.id) : undefined;
+    if (!id) return { ok: false, status: res.status, error: "Jira returned an unexpected comment body" };
+    return { ok: true, id };
+  } catch (err) {
+    return { ok: false, status: err instanceof JiraApiError ? err.status : undefined, error: errorMessage(err) };
+  }
+}
+
+/** Extracts plain text from a Jira webhook comment body (plain string or ADF document). */
+export function extractJiraCommentText(body: unknown): string {
+  if (typeof body === "string") return body.trim();
+  if (!isRecord(body)) return "";
+  const chunks: string[] = [];
+  const walk = (node: unknown) => {
+    if (!isRecord(node)) return;
+    if (node.type === "text" && typeof node.text === "string") {
+      chunks.push(node.text);
+      return;
+    }
+    if (node.type === "hardBreak") {
+      chunks.push("\n");
+      return;
+    }
+    if (node.type === "mention" && isRecord(node.attrs) && typeof node.attrs.text === "string") {
+      chunks.push(node.attrs.text);
+      return;
+    }
+    if (node.type === "inlineCard" && isRecord(node.attrs) && typeof node.attrs.url === "string") {
+      chunks.push(node.attrs.url);
+      return;
+    }
+    if (Array.isArray(node.content)) {
+      const isBlock = node.type === "paragraph" || node.type === "heading" || node.type === "listItem";
+      if (isBlock && chunks.length > 0 && !chunks[chunks.length - 1]?.endsWith("\n")) {
+        chunks.push("\n");
+      }
+      for (const child of node.content) walk(child);
+    }
+  };
+  walk(body);
+  return chunks.join("").trim();
+}
