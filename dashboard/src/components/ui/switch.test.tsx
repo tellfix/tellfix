@@ -85,7 +85,10 @@ describe("Switch", () => {
 
   it("keeps the track and thumb visible in forced colors", () => {
     const el = getSwitch(mount(<Switch checked={false} onCheckedChange={vi.fn()} aria-label="Toggle" />));
-    expect(el.className.split(/\s+/)).toEqual(expect.arrayContaining(["forced-colors:border", "forced-colors:p-px"]));
+    // The hit area starts inside the 1px edge, so it needs 3px a side to stay 24px tall.
+    expect(el.className.split(/\s+/)).toEqual(
+      expect.arrayContaining(["forced-colors:border", "forced-colors:p-px", "forced-colors:after:-inset-y-[3px]"]),
+    );
     expect(el.querySelector("span")?.className.split(/\s+/)).toContain("forced-colors:bg-[ButtonText]");
   });
 

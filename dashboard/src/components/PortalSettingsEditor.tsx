@@ -37,12 +37,15 @@ function ToggleRow({
   description,
   checked,
   disabled,
+  busy,
   onChange,
 }: {
   label: string;
   description: string;
   checked: boolean;
   disabled: boolean;
+  /** Refuses a change without `disabled`, which would drop the focus. */
+  busy: boolean;
   onChange: (next: boolean) => void;
 }) {
   return (
@@ -51,7 +54,7 @@ function ToggleRow({
         <p className="text-sm text-emphasis">{label}</p>
         <p className="mt-0.5 text-xs text-muted">{description}</p>
       </div>
-      <Switch checked={checked} disabled={disabled} aria-label={label} onCheckedChange={onChange} />
+      <Switch checked={checked} disabled={disabled} busy={busy} aria-label={label} onCheckedChange={onChange} />
     </div>
   );
 }
@@ -138,7 +141,8 @@ export function PortalSettingsEditor({
         label="Enable public voting portal"
         description="Publish a guest-accessible roadmap and upvote board for features you mark public."
         checked={project.portalEnabled}
-        disabled={!admin || saving}
+        disabled={!admin}
+        busy={saving}
         onChange={toggleEnabled}
       />
 
@@ -193,7 +197,8 @@ export function PortalSettingsEditor({
         label="Show declined features on portal"
         description="Off by default so the public roadmap focuses on open and shipped work."
         checked={project.portalShowDeclined}
-        disabled={!admin || saving}
+        disabled={!admin}
+        busy={saving}
         onChange={(portalShowDeclined) => void patch({ portalShowDeclined })}
       />
 
