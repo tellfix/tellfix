@@ -8,7 +8,8 @@ import { cn } from "@/lib/utils";
  * on the switch while an in-flight save completes.
  *
  * Forced colors drop both backgrounds, so there the track gets an edge (1px,
- * taken out of its padding) and the thumb a system colour.
+ * taken out of its padding) and the thumb a system colour. The hit area is
+ * measured from inside that edge, so it reaches 1px further there.
  */
 function Switch({
   checked,
@@ -41,7 +42,7 @@ function Switch({
       aria-disabled={busy || undefined}
       onClick={handleClick}
       className={cn(
-        "flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 focus-ring disabled:opacity-50 aria-disabled:opacity-50 forced-colors:border forced-colors:p-px",
+        "hit-target-y-sm flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 focus-ring disabled:opacity-50 aria-disabled:opacity-50 forced-colors:border forced-colors:p-px forced-colors:after:-inset-y-[3px]",
         checked ? "justify-end bg-brand" : "justify-start bg-control-off",
         className,
       )}

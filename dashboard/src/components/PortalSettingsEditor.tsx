@@ -37,12 +37,15 @@ function ToggleRow({
   description,
   checked,
   disabled,
+  busy,
   onChange,
 }: {
   label: string;
   description: string;
   checked: boolean;
   disabled: boolean;
+  /** Refuses a change without `disabled`, which would drop the focus. */
+  busy: boolean;
   onChange: (next: boolean) => void;
 }) {
   return (
@@ -51,7 +54,7 @@ function ToggleRow({
         <p className="text-sm text-emphasis">{label}</p>
         <p className="mt-0.5 text-xs text-muted">{description}</p>
       </div>
-      <Switch checked={checked} disabled={disabled} aria-label={label} onCheckedChange={onChange} />
+      <Switch checked={checked} disabled={disabled} busy={busy} aria-label={label} onCheckedChange={onChange} />
     </div>
   );
 }
@@ -144,7 +147,8 @@ export function PortalSettingsEditor({
         label="Enable public voting portal"
         description="Publish a guest-accessible roadmap and upvote board for features you mark public."
         checked={project.portalEnabled}
-        disabled={!admin || saving}
+        disabled={!admin}
+        busy={saving}
         onChange={toggleEnabled}
       />
 
@@ -187,7 +191,7 @@ export function PortalSettingsEditor({
               href={`/p/${encodeURIComponent(project.portalSlug ?? "")}/features`}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1 text-xs text-emphasis underline underline-offset-4 focus-ring"
+              className="hit-target-y inline-flex items-center gap-1 text-xs text-emphasis underline underline-offset-4 focus-ring"
             >
               Open <ExternalLink className="h-3.5 w-3.5" />
             </a>
@@ -199,7 +203,8 @@ export function PortalSettingsEditor({
         label="Show declined features on portal"
         description="Off by default so the public roadmap focuses on open and shipped work."
         checked={project.portalShowDeclined}
-        disabled={!admin || saving}
+        disabled={!admin}
+        busy={saving}
         onChange={(portalShowDeclined) => void patch({ portalShowDeclined })}
       />
 
@@ -207,7 +212,8 @@ export function PortalSettingsEditor({
         label="Allow guest idea submissions"
         description="Let visitors suggest new ideas on the public portal. Submissions stay in your private triage queue until an admin publishes them."
         checked={project.portalAllowSubmissions}
-        disabled={!admin || saving}
+        disabled={!admin}
+        busy={saving}
         onChange={(portalAllowSubmissions) => void patch({ portalAllowSubmissions })}
       />
 
@@ -215,7 +221,8 @@ export function PortalSettingsEditor({
         label="Allow public comments"
         description="Let visitors read and post threaded comments on public features."
         checked={project.portalAllowComments}
-        disabled={!admin || saving}
+        disabled={!admin}
+        busy={saving}
         onChange={(portalAllowComments) => void patch({ portalAllowComments })}
       />
 

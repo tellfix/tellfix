@@ -100,9 +100,9 @@ export const toggleVote = serverMutation({
       .unique();
     const voted = action === "vote" || (action === "toggle" && !mine);
     if (mine && !voted) {
-      await ctx.db.delete(mine._id);
+      await ctx.db.delete("featureVotes", mine._id);
     } else if (mine && email && !mine.voterEmail) {
-      await ctx.db.patch(mine._id, { voterEmail: email });
+      await ctx.db.patch("featureVotes", mine._id, { voterEmail: email });
     } else if (!mine && voted) {
       await ctx.db.insert("featureVotes", {
         id: crypto.randomUUID(),
@@ -159,7 +159,7 @@ export const claimVoteShippedEmail = serverMutation({
       if (!doc || doc.shippedEmailSentAt != null) return false;
       docs.push(doc);
     }
-    for (const doc of docs) await ctx.db.patch(doc._id, { shippedEmailSentAt: at });
+    for (const doc of docs) await ctx.db.patch("featureVotes", doc._id, { shippedEmailSentAt: at });
     return true;
   },
 });
@@ -173,7 +173,7 @@ export const releaseVoteShippedEmail = serverMutation({
         .withIndex("with_id", (q) => q.eq("id", id))
         .unique();
       if (doc && doc.shippedEmailSentAt === at) {
-        await ctx.db.patch(doc._id, { shippedEmailSentAt: null });
+        await ctx.db.patch("featureVotes", doc._id, { shippedEmailSentAt: null });
       }
     }
   },
@@ -216,8 +216,8 @@ export const update = serverMutation({
       .withIndex("with_id", (q) => q.eq("id", id))
       .unique();
     if (!row) return null;
-    await ctx.db.patch(row._id, { ...patch, updatedAt: Date.now() });
-    const updated = await ctx.db.get(row._id);
+    await ctx.db.patch("features", row._id, { ...patch, updatedAt: Date.now() });
+    const updated = await ctx.db.get("features", row._id);
     return updated && strip(updated);
   },
 });
@@ -228,7 +228,7 @@ async function moveRequests(db: DatabaseWriter, fromId: string, intoId: string |
     .query("issues")
     .withIndex("by_feature", (q) => q.eq("featureId", fromId))
     .collect();
-  for (const request of requests) await db.patch(request._id, { featureId: intoId });
+  for (const request of requests) await db.patch("issues", request._id, { featureId: intoId });
 }
 
 export const remove = serverMutation({
@@ -244,13 +244,13 @@ export const remove = serverMutation({
       .query("featureVotes")
       .withIndex("by_feature", (q) => q.eq("featureId", id))
       .collect();
-    for (const vote of votes) await ctx.db.delete(vote._id);
+    for (const vote of votes) await ctx.db.delete("featureVotes", vote._id);
     const comments = await ctx.db
       .query("featureComments")
       .withIndex("by_feature", (q) => q.eq("featureId", id))
       .collect();
-    for (const comment of comments) await ctx.db.delete(comment._id);
-    await ctx.db.delete(row._id);
+    for (const comment of comments) await ctx.db.delete("featureComments", comment._id);
+    await ctx.db.delete("features", row._id);
   },
 });
 
@@ -279,16 +279,16 @@ export const merge = serverMutation({
     ]);
     const voters = new Set(intoVotes.map((vote) => vote.voterHash));
     for (const vote of fromVotes) {
-      if (voters.has(vote.voterHash)) await ctx.db.delete(vote._id);
-      else await ctx.db.patch(vote._id, { featureId: intoId });
+      if (voters.has(vote.voterHash)) await ctx.db.delete("featureVotes", vote._id);
+      else await ctx.db.patch("featureVotes", vote._id, { featureId: intoId });
     }
     const fromComments = await ctx.db
       .query("featureComments")
       .withIndex("by_feature", (q) => q.eq("featureId", fromId))
       .collect();
-    for (const comment of fromComments) await ctx.db.patch(comment._id, { featureId: intoId });
-    await ctx.db.delete(from._id);
-    await ctx.db.patch(into._id, { updatedAt: Date.now() });
+    for (const comment of fromComments) await ctx.db.patch("featureComments", comment._id, { featureId: intoId });
+    await ctx.db.delete("features", from._id);
+    await ctx.db.patch("features", into._id, { updatedAt: Date.now() });
   },
 });
 
@@ -349,8 +349,8 @@ export const deleteComment = serverMutation({
       .query("featureComments")
       .withIndex("by_parent", (q) => q.eq("parentCommentId", id))
       .collect();
-    for (const reply of replies) await ctx.db.delete(reply._id);
-    await ctx.db.delete(row._id);
+    for (const reply of replies) await ctx.db.delete("featureComments", reply._id);
+    await ctx.db.delete("featureComments", row._id);
     return true;
   },
 });
