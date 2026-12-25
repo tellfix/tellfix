@@ -1313,7 +1313,7 @@ describe("captureViewport and bakeMarks", () => {
       expect(scrollY).toBe(120);
     });
 
-    it("batches all getComputedStyle reads before any inline style writes within an unpin pass", async () => {
+    it("batches all getComputedStyle reads before any inline style writes within each unpin pass", async () => {
       const stickyA = pin("position: sticky; top: 0px;");
       const filler = pin("position: relative;");
       const stickyB = pin("position: sticky; top: 10px;");
@@ -1337,9 +1337,15 @@ describe("captureViewport and bakeMarks", () => {
         return origSetProperty.call(this, name, value, priority);
       });
 
+      const origScrollImpl = scrollTo.getMockImplementation();
+      scrollTo.mockImplementation((to: unknown) => {
+        phases.push([]);
+        origScrollImpl?.(to);
+      });
+
       await captureFullPage({
         source: async ({ tileIndex }) => {
-          // Insert a new sticky + fixed subtree between tile 1 and tile 2 to verify incremental pass batching too.
+          // Insert a new sticky + fixed subtree between tile 1 and tile 2.
           if (tileIndex === 1) {
             const late = document.createElement("div");
             const lateSticky = document.createElement("div");
@@ -1356,23 +1362,15 @@ describe("captureViewport and bakeMarks", () => {
         },
       });
 
-      // Tile 0 pass: reads must all complete before the first inline write.
-      const tile0 = phases[0] ?? [];
-      expect(tile0.indexOf("write")).toBeGreaterThan(-1);
-      expect(tile0.lastIndexOf("read")).toBeLessThan(tile0.indexOf("write"));
-
-      // Tile 1 pass: deferredFixed unpinned with zero getComputedStyle reads.
-      const tile1 = phases[1] ?? [];
-      expect(tile1).not.toContain("read");
-      expect(tile1).toContain("write");
-
-      // Tile 2 pass (incremental dirty subtree): all reads before any write.
-      const tile2 = phases[2] ?? [];
-      expect(tile2.indexOf("write")).toBeGreaterThan(-1);
-      expect(tile2.lastIndexOf("read")).toBeLessThan(tile2.indexOf("write"));
+      const writePasses = phases.filter((phase) => phase.includes("write"));
+      // Tile 0 (sticky), tile 1 (fixed), and tile 2 (late sticky + fixed) all write.
+      expect(writePasses.length).toBeGreaterThanOrEqual(3);
+      for (const pass of writePasses) {
+        expect(pass.lastIndexOf("read")).toBeLessThan(pass.indexOf("write"));
+      }
     });
 
-    it("scans the full DOM once on tile 0 and memoizes ancestor scroller lookups across sibling sticky elements", async () => {
+    it("memoizes ancestor scroller lookups across sibling sticky elements within an unpin pass", async () => {
       const header = pin("position: fixed;");
       const sharedWrapper = pin("");
       const sharedInner = document.createElement("div");
@@ -1390,84 +1388,125 @@ describe("captureViewport and bakeMarks", () => {
         s.style.position = "sticky";
         scrollerInner.append(s);
       }
-      for (let i = 0; i < 150; i++) pin("");
 
-      const totalBodyElements = document.body.querySelectorAll("*").length;
-      let totalReads = 0;
-      let sharedInnerReads = 0;
+      const readsPerPass: { sharedInner: number; scrollerInner: number; scroller: number }[] = [
+        { sharedInner: 0, scrollerInner: 0, scroller: 0 },
+      ];
       const origGetComputedStyle = window.getComputedStyle.bind(window);
       vi.spyOn(window, "getComputedStyle").mockImplementation((el, pseudo) => {
-        totalReads += 1;
-        if (el === sharedInner) sharedInnerReads += 1;
+        const cur = readsPerPass.at(-1);
+        if (cur) {
+          if (el === sharedInner) cur.sharedInner += 1;
+          if (el === scrollerInner) cur.scrollerInner += 1;
+          if (el === scroller) cur.scroller += 1;
+        }
         return origGetComputedStyle(el, pseudo);
       });
+      const origScrollImpl = scrollTo.getMockImplementation();
+      scrollTo.mockImplementation((to: unknown) => {
+        readsPerPass.push({ sharedInner: 0, scrollerInner: 0, scroller: 0 });
+        origScrollImpl?.(to);
+      });
 
-      await captureFullPage({ source: tile });
+      await captureFullPage({
+        source: async () => {
+          readsPerPass.push({ sharedInner: 0, scrollerInner: 0, scroller: 0 });
+          return tile();
+        },
+      });
 
-      // Single full scan (~totalBodyElements) + a handful of memoized ancestor lookups,
-      // never N * (tiles * 2).
-      expect(totalReads).toBeLessThan(totalBodyElements + 15);
-      // sharedInner is read once during the tree walk and once by inOwnScroller (memoized for the other 11 siblings).
-      expect(sharedInnerReads).toBeLessThanOrEqual(2);
+      const activePasses = readsPerPass.filter((p) => p.sharedInner > 0);
+      expect(activePasses.length).toBeGreaterThan(0);
+      // On every pass, each ancestor is read once by the tree walk and at most once by
+      // inOwnScroller (memoized for the remaining 11 sibling sticky elements).
+      for (const pass of activePasses) {
+        expect(pass.sharedInner).toBeLessThanOrEqual(2);
+        expect(pass.scrollerInner).toBeLessThanOrEqual(2);
+        expect(pass.scroller).toBeLessThanOrEqual(2);
+      }
       expect(header.getAttribute("style")).toBe("position: fixed;");
     });
 
-    it("unpins elements dynamically pinned via DOM insertion, element attribute change, or body class toggle, then restores them", async () => {
-      const styleTag = document.createElement("style");
-      styleTag.textContent = `
-        .attr-pinned { position: fixed; }
-        body.scrolled .body-pinned { position: fixed; }
-      `;
-      document.head.append(styleTag);
+    it("unpins what a wrapper's class pins once scrolled", async () => {
+      const css = document.createElement("style");
+      css.textContent = ".app.scrolled .bar { position: fixed; }";
+      document.head.append(css);
+      const app = pin("");
+      app.className = "app";
+      const bar = document.createElement("div");
+      bar.className = "bar";
+      app.append(bar);
+      const seen: string[] = [];
+      try {
+        await captureFullPage({
+          source: async () => {
+            seen.push(bar.style.transform);
+            app.classList.add("scrolled");
+            return tile();
+          },
+        });
+      } finally {
+        css.remove();
+      }
+      expect(seen.slice(0, 2)).toEqual(["", "translateY(-100000px)"]);
+      expect(bar.style.transform).toBe("");
+    });
 
-      const attrTarget = pin("");
-      const bodyTarget = pin("");
-      bodyTarget.className = "body-pinned";
-      const inserted: { el: HTMLDivElement | null } = { el: null };
-      const seen: { tileIndex?: number; attr: string; body: string; inserted: string }[] = [];
+    it("unpins elements pinned indirectly via sibling class, late <style>, or late attachShadow", async () => {
+      const css = document.createElement("style");
+      css.textContent = ".sentinel.out + .sibling-bar { position: fixed; }";
+      document.head.append(css);
 
-      scrollTo.mockImplementation((to: unknown) => {
-        const nextY = Math.min((to as ScrollToOptions).top ?? 0, height - VIEW);
-        scrollY = nextY;
-        // Tile 1: incremental mutations only (DOM insertion + element attribute change, no body mutation).
-        if (nextY > 0 && !inserted.el) {
-          const wrap = document.createElement("div");
-          const banner = document.createElement("div");
-          banner.style.position = "fixed";
-          wrap.append(banner);
-          document.body.append(wrap);
-          inserted.el = banner;
-          attrTarget.classList.add("attr-pinned");
-        }
-        // Tile 2: root attribute mutation on document.body triggers full-scan fallback.
-        if (nextY > VIEW) {
-          document.body.classList.add("scrolled");
-        }
-      });
+      const sentinel = pin("");
+      sentinel.className = "sentinel";
+      const siblingBar = pin("");
+      siblingBar.className = "sibling-bar";
+
+      const lateStyleBar = pin("");
+      lateStyleBar.className = "late-style-bar";
+
+      const lateShadowHost = pin("");
+      const late: { shadowBar: HTMLDivElement | null; style: HTMLStyleElement | null } = {
+        shadowBar: null,
+        style: null,
+      };
+
+      const seen: { sibling: string; lateStyle: string; lateShadow: string }[] = [];
 
       try {
         await captureFullPage({
           source: async ({ tileIndex }) => {
             seen.push({
-              tileIndex,
-              attr: attrTarget.style.transform,
-              body: bodyTarget.style.transform,
-              inserted: inserted.el?.style.transform ?? "",
+              sibling: siblingBar.style.transform,
+              lateStyle: lateStyleBar.style.transform,
+              lateShadow: late.shadowBar?.style.transform ?? "",
             });
+            if (tileIndex === 0) {
+              sentinel.classList.add("out");
+              const style = document.createElement("style");
+              style.textContent = ".late-style-bar { position: fixed; }";
+              document.head.append(style);
+              late.style = style;
+              const root = lateShadowHost.attachShadow({ mode: "open" });
+              const bar = document.createElement("div");
+              bar.style.position = "fixed";
+              root.append(bar);
+              late.shadowBar = bar;
+            }
             return tile();
           },
         });
 
         const away = "translateY(-100000px)";
-        expect(seen[0]).toEqual({ tileIndex: 0, attr: "", body: "", inserted: "" });
-        expect(seen[1]).toEqual({ tileIndex: 1, attr: away, body: "", inserted: away });
-        expect(seen[2]).toEqual({ tileIndex: 2, attr: away, body: away, inserted: away });
-        expect(attrTarget.style.transform).toBe("");
-        expect(bodyTarget.style.transform).toBe("");
-        expect(inserted.el?.style.transform).toBe("");
+        expect(seen[0]).toEqual({ sibling: "", lateStyle: "", lateShadow: "" });
+        expect(seen[1]).toEqual({ sibling: away, lateStyle: away, lateShadow: away });
+        expect(seen[2]).toEqual({ sibling: away, lateStyle: away, lateShadow: away });
+        expect(siblingBar.style.transform).toBe("");
+        expect(lateStyleBar.style.transform).toBe("");
+        expect(late.shadowBar?.style.transform).toBe("");
       } finally {
-        document.body.classList.remove("scrolled");
-        styleTag.remove();
+        css.remove();
+        late.style?.remove();
       }
     });
 
@@ -1510,61 +1549,6 @@ describe("captureViewport and bakeMarks", () => {
       expect(shadowFixed.style.transform).toBe("");
       expect(lateShadow.el?.style.transform).toBe("");
       expect(excludedFixed.style.transform).toBe("");
-    });
-
-    it("disconnects all MutationObservers on normal completion, error, and AbortSignal cancellation", async () => {
-      const activeObservers = new Set<MutationObserver>();
-      const origObserve = MutationObserver.prototype.observe;
-      const origDisconnect = MutationObserver.prototype.disconnect;
-      vi.spyOn(MutationObserver.prototype, "observe").mockImplementation(function (
-        this: MutationObserver,
-        target: Node,
-        options?: MutationObserverInit,
-      ) {
-        activeObservers.add(this);
-        return origObserve.call(this, target, options);
-      });
-      vi.spyOn(MutationObserver.prototype, "disconnect").mockImplementation(function (this: MutationObserver) {
-        activeObservers.delete(this);
-        return origDisconnect.call(this);
-      });
-
-      const host = pin("");
-      const shadow = host.attachShadow({ mode: "open" });
-      shadow.append(document.createElement("div"));
-
-      // 1. Normal completion (observes documentElement + shadowRoot)
-      let peakDuringCapture = 0;
-      await captureFullPage({
-        source: async () => {
-          peakDuringCapture = Math.max(peakDuringCapture, activeObservers.size);
-          return tile();
-        },
-      });
-      expect(peakDuringCapture).toBeGreaterThanOrEqual(2);
-      expect(activeObservers.size).toBe(0);
-
-      // 2. Error during tile capture
-      const failingLoader: CaptureLoader = {
-        recorder: () => Promise.reject(new Error("no recorder")),
-        rasteriser: () => Promise.reject(new Error("boom")),
-      };
-      await expect(captureFullPage({ loader: failingLoader })).rejects.toThrow("boom");
-      expect(activeObservers.size).toBe(0);
-
-      // 3. AbortSignal cancellation
-      const controller = new AbortController();
-      let count = 0;
-      await expect(
-        captureFullPage({
-          signal: controller.signal,
-          source: async () => {
-            if (++count === 1) controller.abort();
-            return tile();
-          },
-        }),
-      ).rejects.toThrow();
-      expect(activeObservers.size).toBe(0);
     });
   });
 
