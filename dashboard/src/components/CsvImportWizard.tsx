@@ -28,6 +28,10 @@ import { StatusBanner } from "./ui/status-banner";
 
 type CsvFormat = "bugherd" | "markerio" | "csv";
 type WizardStep = 1 | 2 | 3 | 4;
+type FailedOutcome = Extract<ImportOutcome, { status: "failed" }>;
+
+/** The most batches sent at once, when their order doesn't matter. */
+const IMPORT_CONCURRENCY = 4;
 
 const FORMAT_LABELS: Record<CsvFormat, string> = {
   bugherd: "BugHerd",
@@ -170,8 +174,9 @@ export function CsvImportWizard({
   const [completedBatches, setCompletedBatches] = useState(0);
   const [processedItems, setProcessedItems] = useState(0);
   const [totalItems, setTotalItems] = useState(0);
-  const [outcomes, setOutcomes] = useState<ImportOutcome[]>([]);
-  const [nextBatchIndex, setNextBatchIndex] = useState(0);
+  const [counts, setCounts] = useState({ created: 0, skipped: 0 });
+  const [serverFailed, setServerFailed] = useState<FailedOutcome[]>([]);
+  const [pendingBatchIndices, setPendingBatchIndices] = useState<number[]>([]);
   const [activeBatches, setActiveBatches] = useState<ReturnType<typeof chunkImportItems>>([]);
 
   const headers = useMemo(() => rows?.[0] ?? [], [rows]);
@@ -221,13 +226,19 @@ export function CsvImportWizard({
     [parsed],
   );
 
+  // Sent one batch at a time, as the server goes by the order they reach it:
+  // it keeps the first row with an id, dates rows without a date as they
+  // arrive, and sends reports to the trackers batch by batch.
+  const inOrder = deliver || repeatedIds > 0 || (parsed?.items.some((item) => !item.createdAt) ?? false);
+
   // A run outlives a render, so it calls the handler the parent gave last.
   const onImportedRef = useRef(onImported);
   useEffect(() => {
     onImportedRef.current = onImported;
   }, [onImported]);
 
-  // Leaving the page stops a run after the batch it is on.
+  // Leaving the page stops a run after the batches it is on: the server
+  // finishes those either way, so they are waited for and counted.
   const left = useRef(false);
   useEffect(() => {
     left.current = false;
@@ -269,8 +280,9 @@ export function CsvImportWizard({
     setCompletedBatches(0);
     setProcessedItems(0);
     setTotalItems(0);
-    setOutcomes([]);
-    setNextBatchIndex(0);
+    setCounts({ created: 0, skipped: 0 });
+    setServerFailed([]);
+    setPendingBatchIndices([]);
     setActiveBatches([]);
     if (fileInputRef.current) fileInputRef.current.value = "";
   }
@@ -311,7 +323,9 @@ export function CsvImportWizard({
       setAssignments(defaultColumnAssignments(headerRow, nextFormat));
       setDone(false);
       setRunError(null);
-      setOutcomes([]);
+      setCounts({ created: 0, skipped: 0 });
+      setServerFailed([]);
+      setPendingBatchIndices([]);
     } catch (err) {
       const message = err instanceof ImportFileError ? err.message : "Could not read this CSV file.";
       setUploadError(message);
@@ -343,93 +357,100 @@ export function CsvImportWizard({
     );
   }
 
-  async function runBatches(
-    batches: ReturnType<typeof chunkImportItems>,
-    startAt: number,
-    existingOutcomes: ImportOutcome[],
-    existingProcessed: number,
-  ) {
+  async function runBatches(batches: ReturnType<typeof chunkImportItems>, batchIndices: readonly number[]) {
     setRunning(true);
     onRunningChange?.(true);
     setRunError(null);
+
     const added: CsvImported = { created: 0, features: 0 };
-    const stop = () => {
-      setRunning(false);
-      onRunningChange?.(false);
-      if (added.created > 0) onImportedRef.current?.(added);
-    };
-    const allOutcomes = [...existingOutcomes];
-    let processed = existingProcessed;
-    let offset = 0;
-    for (let i = 0; i < startAt; i++) {
-      offset += batches[i]?.length ?? 0;
+    const queue = [...batchIndices];
+    const unsent = new Set(batchIndices);
+    let redirected = false;
+    const failures: Array<{ batchIndex: number; message: string }> = [];
+
+    async function sendBatch(batchIndex: number) {
+      const batch = batches[batchIndex] ?? [];
+      const answer = await api.importIssues(projectId, { items: batch, ...(deliver && { deliver: true }) });
+      unsent.delete(batchIndex);
+
+      const offset = batches.slice(0, batchIndex).reduce((sum, earlier) => sum + earlier.length, 0);
+      const failed: FailedOutcome[] = [];
+      let created = 0;
+      for (const outcome of answer.results) {
+        if (outcome.status === "failed") failed.push({ ...outcome, index: outcome.index + offset });
+        if (outcome.status !== "created") continue;
+        created += 1;
+        if (batch[outcome.index]?.kind === "feature") added.features += 1;
+      }
+      added.created += created;
+      const skipped = answer.results.length - created - failed.length;
+      setCounts((prev) => ({ created: prev.created + created, skipped: prev.skipped + skipped }));
+      // Batches finish in any order; the rows are listed in the file's.
+      if (failed.length > 0) setServerFailed((prev) => [...prev, ...failed].sort((a, b) => a.index - b.index));
+      setCompletedBatches((prev) => prev + 1);
+      setProcessedItems((prev) => prev + batch.length);
     }
 
-    for (let batchIndex = startAt; batchIndex < batches.length; batchIndex++) {
-      const batch = batches[batchIndex];
-      if (!batch) continue;
-      const batchOffset = offset;
-      try {
-        const answer = await api.importIssues(projectId, {
-          items: batch,
-          ...(deliver && { deliver: true }),
-        });
-        for (const outcome of answer.results) {
-          if (outcome.status !== "created") continue;
-          added.created += 1;
-          if (batch[outcome.index]?.kind === "feature") added.features += 1;
+    async function worker() {
+      while (!left.current && !redirected && failures.length === 0) {
+        const batchIndex = queue.shift();
+        if (batchIndex === undefined) return;
+        try {
+          await sendBatch(batchIndex);
+        } catch (err) {
+          if (isAuthRedirect(err)) redirected = true;
+          else {
+            const message = err instanceof Error ? err.message : "Network error while importing batch.";
+            failures.push({ batchIndex, message });
+          }
         }
-        const numbered = answer.results.map((outcome) => ({ ...outcome, index: outcome.index + batchOffset }));
-        allOutcomes.push(...numbered);
-        offset += batch.length;
-        processed += batch.length;
-        setOutcomes([...allOutcomes]);
-        setCompletedBatches(batchIndex + 1);
-        setProcessedItems(processed);
-        setNextBatchIndex(batchIndex + 1);
-        if (left.current) {
-          stop();
-          return;
-        }
-      } catch (err) {
-        stop();
-        if (isAuthRedirect(err)) return;
-        const message = err instanceof Error ? err.message : "Network error while importing batch.";
-        setRunError(
-          `Batch ${batchIndex + 1} of ${batches.length} failed: ${message}. Click Retry remaining to continue without duplicating already imported reports.`,
-        );
-        return;
       }
     }
 
-    setDone(true);
-    stop();
+    const atOnce = inOrder ? 1 : IMPORT_CONCURRENCY;
+    await Promise.all(Array.from({ length: Math.min(atOnce, queue.length) }, worker));
+
+    setRunning(false);
+    onRunningChange?.(false);
+    if (added.created > 0) onImportedRef.current?.(added);
+    if (left.current || redirected) return;
+
+    setPendingBatchIndices([...unsent]);
+    const [failure] = failures;
+    if (failure) {
+      setRunError(
+        `Batch ${failure.batchIndex + 1} of ${batches.length} failed: ${failure.message}. Click Retry remaining to continue without duplicating already imported reports.`,
+      );
+    } else {
+      setDone(true);
+    }
   }
 
   function startImport() {
     if (!parsed || parsed.items.length === 0) return;
     const batches = chunkImportItems(parsed.items);
+    const allIndices = batches.map((_, i) => i);
     setStep(4);
     setActiveBatches(batches);
     setTotalBatches(batches.length);
     setCompletedBatches(0);
     setProcessedItems(0);
     setTotalItems(parsed.items.length);
-    setOutcomes([]);
-    setNextBatchIndex(0);
+    setCounts({ created: 0, skipped: 0 });
+    setServerFailed([]);
+    setPendingBatchIndices(allIndices);
     setDone(false);
     setRunError(null);
-    void runBatches(batches, 0, [], 0);
+    void runBatches(batches, allIndices);
   }
 
   function retryRemaining() {
-    if (running || activeBatches.length === 0 || nextBatchIndex >= activeBatches.length) return;
-    void runBatches(activeBatches, nextBatchIndex, outcomes, processedItems);
+    if (running || activeBatches.length === 0 || pendingBatchIndices.length === 0) return;
+    void runBatches(activeBatches, pendingBatchIndices);
   }
 
-  const createdCount = outcomes.filter((o) => o.status === "created").length;
-  const skippedCount = outcomes.filter((o) => o.status === "skipped").length;
-  const serverFailed = outcomes.filter((o): o is Extract<ImportOutcome, { status: "failed" }> => o.status === "failed");
+  const createdCount = counts.created;
+  const skippedCount = counts.skipped;
   const clientProblems: readonly Problem[] = parsed?.problems ?? [];
   const totalFailedCount = serverFailed.length + clientProblems.length;
 
@@ -875,8 +896,8 @@ export function CsvImportWizard({
               </div>
               {totalBatches > 1 && (
                 <p className="text-xs tabular-nums text-muted">
-                  Sent in sequential batches of up to {IMPORT_BATCH_MAX} reports ({completedBatches} of {totalBatches}{" "}
-                  batches completed).
+                  Sent in batches of up to {IMPORT_BATCH_MAX} reports ({completedBatches} of {totalBatches} batches
+                  completed).
                 </p>
               )}
             </div>
@@ -896,7 +917,7 @@ export function CsvImportWizard({
               </div>
             )}
 
-            {(done || outcomes.length > 0) && (
+            {(done || processedItems > 0) && (
               <div className="grid grid-cols-3 gap-3">
                 <div className="rounded-xl bg-background px-3.5 py-3">
                   <p className="text-xs text-muted">Created</p>
