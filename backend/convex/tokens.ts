@@ -69,7 +69,7 @@ export const touch = serverMutation({
       .query("apiTokens")
       .withIndex("with_id", (q) => q.eq("id", id))
       .unique();
-    if (token) await ctx.db.patch(token._id, { lastUsedAt, expiresAt });
+    if (token) await ctx.db.patch("apiTokens", token._id, { lastUsedAt, expiresAt });
   },
 });
 
@@ -92,7 +92,7 @@ export const revoke = serverMutation({
       .withIndex("with_id", (q) => q.eq("id", id))
       .unique();
     if (!token || token.userId !== userId) return false;
-    await ctx.db.delete(token._id);
+    await ctx.db.delete("apiTokens", token._id);
     return true;
   },
 });
@@ -102,7 +102,7 @@ export const revokeByHash = serverMutation({
   handler: async (ctx, { tokenHash }) => {
     const token = await tokenByHash(ctx.db, tokenHash);
     if (!token) return false;
-    await ctx.db.delete(token._id);
+    await ctx.db.delete("apiTokens", token._id);
     return true;
   },
 });
@@ -123,7 +123,7 @@ export const createGrant = serverMutation({
       .query("deviceGrants")
       .withIndex("by_expiry", (q) => q.lte("expiresAt", now))
       .collect();
-    for (const grant of expired) await ctx.db.delete(grant._id);
+    for (const grant of expired) await ctx.db.delete("deviceGrants", grant._id);
     if (await grantByCode(ctx.db, input.userCode)) return null;
     if (await grantByDeviceCode(ctx.db, input.deviceCodeHash)) return null;
     const record = {
@@ -164,7 +164,7 @@ export const decideGrant = serverMutation({
       decision.status === "approved"
         ? { status: "approved" as const, userId: decision.userId }
         : { status: "denied" as const };
-    await ctx.db.patch(grant._id, change);
+    await ctx.db.patch("deviceGrants", grant._id, change);
     return { ...strip(grant), ...change };
   },
 });
@@ -175,7 +175,7 @@ export const pollGrant = serverMutation({
   handler: async (ctx, { deviceCodeHash, now }) => {
     const grant = await grantByDeviceCode(ctx.db, deviceCodeHash);
     if (!grant) return null;
-    await ctx.db.patch(grant._id, { lastPolledAt: now });
+    await ctx.db.patch("deviceGrants", grant._id, { lastPolledAt: now });
     return strip(grant);
   },
 });
@@ -186,7 +186,7 @@ export const redeemGrant = serverMutation({
   handler: async (ctx, { deviceCodeHash, ...token }) => {
     const grant = await grantByDeviceCode(ctx.db, deviceCodeHash);
     if (!grant || grant.status !== "approved" || grant.userId === null) return null;
-    await ctx.db.delete(grant._id);
+    await ctx.db.delete("deviceGrants", grant._id);
     const record = {
       ...token,
       id: crypto.randomUUID(),

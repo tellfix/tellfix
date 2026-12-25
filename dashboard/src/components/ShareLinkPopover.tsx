@@ -442,7 +442,7 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
                 type="button"
                 disabled={busy}
                 onClick={handleRevoke}
-                className="rounded-sm text-xs text-error focus-ring hover:underline underline-offset-4 disabled:opacity-50"
+                className="hit-target-y rounded-sm text-xs text-error focus-ring hover:underline underline-offset-4 disabled:opacity-50"
               >
                 Revoke link
               </button>
