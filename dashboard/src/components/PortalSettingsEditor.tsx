@@ -7,6 +7,7 @@ import { savedFields, type ProjectChange } from "../lib/useProject";
 import { CopyButton } from "./CopyButton";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
+import { Switch } from "./ui/switch";
 
 // The backend's rule (backend/src/store/portal-slug.ts).
 const SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{0,48}[a-z0-9]$/;
@@ -36,12 +37,15 @@ function ToggleRow({
   description,
   checked,
   disabled,
+  busy,
   onChange,
 }: {
   label: string;
   description: string;
   checked: boolean;
   disabled: boolean;
+  /** Refuses a change without `disabled`, which would drop the focus. */
+  busy: boolean;
   onChange: (next: boolean) => void;
 }) {
   return (
@@ -50,19 +54,7 @@ function ToggleRow({
         <p className="text-sm text-emphasis">{label}</p>
         <p className="mt-0.5 text-xs text-muted">{description}</p>
       </div>
-      <button
-        type="button"
-        role="switch"
-        aria-checked={checked}
-        aria-label={label}
-        disabled={disabled}
-        onClick={() => onChange(!checked)}
-        className={`flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 focus-ring disabled:opacity-50 ${
-          checked ? "justify-end bg-brand" : "justify-start bg-interactive-hover"
-        }`}
-      >
-        <span aria-hidden className={`block h-4 w-4 rounded-full ${checked ? "bg-background" : "bg-elevated"}`} />
-      </button>
+      <Switch checked={checked} disabled={disabled} busy={busy} aria-label={label} onCheckedChange={onChange} />
     </div>
   );
 }
@@ -149,7 +141,8 @@ export function PortalSettingsEditor({
         label="Enable public voting portal"
         description="Publish a guest-accessible roadmap and upvote board for features you mark public."
         checked={project.portalEnabled}
-        disabled={!admin || saving}
+        disabled={!admin}
+        busy={saving}
         onChange={toggleEnabled}
       />
 
@@ -192,7 +185,7 @@ export function PortalSettingsEditor({
               href={`/p/${encodeURIComponent(project.portalSlug ?? "")}/features`}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1 text-xs text-emphasis underline underline-offset-4 focus-ring"
+              className="hit-target-y inline-flex items-center gap-1 text-xs text-emphasis underline underline-offset-4 focus-ring"
             >
               Open <ExternalLink className="h-3.5 w-3.5" />
             </a>
@@ -204,7 +197,8 @@ export function PortalSettingsEditor({
         label="Show declined features on portal"
         description="Off by default so the public roadmap focuses on open and shipped work."
         checked={project.portalShowDeclined}
-        disabled={!admin || saving}
+        disabled={!admin}
+        busy={saving}
         onChange={(portalShowDeclined) => void patch({ portalShowDeclined })}
       />
 
