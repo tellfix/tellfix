@@ -974,6 +974,127 @@ function issueTests(get: () => Store) {
     expect(byId.get(videoOnly.id)?.transcriptTitle).toBe(`${"x".repeat(79)}…`);
   });
 
+  it("projects lean feature requests with since filtering, newest-first id tie-breaking, and keyset paging", async () => {
+    const store = get();
+    if (!store.features) return;
+    const project = await newProject(store);
+    const feature = await store.features.create({ projectId: project.id, title: "CSV Export", description: null });
+    const otherFeature = await store.features.create({ projectId: project.id, title: "Other", description: null });
+
+    const oldTime = new Date("2026-01-01T00:00:00Z");
+    const tieTime = new Date("2026-01-02T00:00:00Z");
+    const newTime = new Date("2026-01-03T00:00:00Z");
+
+    const oldReq = await newIssue(store, project.id, {
+      id: "req_1_old",
+      createdAt: oldTime,
+      kind: "feature",
+      text: "Old request",
+      screenshotKey: null,
+    });
+    const tieA = await newIssue(store, project.id, {
+      id: "req_2_a",
+      createdAt: tieTime,
+      kind: "feature",
+      importance: "critical",
+      text: null,
+      screenshotKey: "p/i/screen.png",
+      audioKey: "p/i/audio.webm",
+      audioMime: "audio/webm",
+      region: { x: 1, y: 2, width: 3, height: 4, selector: "button" },
+      metadata: {
+        url: "https://app.example.com/export",
+        title: "Export",
+        viewport: { width: 1280, height: 800 },
+        devicePixelRatio: 2,
+        userAgent: "TestAgent",
+        language: "en-US",
+        timezone: "UTC",
+        consoleErrors: ["secret error"],
+        console: [{ at: 1, level: "log", text: "verbose log" }],
+        requests: [{ at: 1, method: "GET", url: "https://api.example.com/secret" }],
+        identity: { name: "Ada", email: "ada@example.com" },
+        fields: [{ label: "Plan", value: "Pro", highlight: true }],
+      },
+    });
+    await store.issues.setTranscript(tieA.id, "audio", { status: "done", text: "Spoken request" });
+    const tieB = await newIssue(store, project.id, {
+      id: "req_2_b",
+      createdAt: tieTime,
+      kind: "feature",
+      text: "Tie B",
+      screenshotKey: null,
+      videoKey: "p/i/video.webm",
+      videoMime: "video/webm",
+    });
+    await store.issues.setTranscript(tieB.id, "video", { status: "done", text: "Video transcript" });
+    const newest = await newIssue(store, project.id, {
+      id: "req_3_new",
+      createdAt: newTime,
+      kind: "feature",
+      text: "Newest",
+      screenshotKey: null,
+    });
+    const otherReq = await newIssue(store, project.id, {
+      id: "req_4_other",
+      createdAt: newTime,
+      kind: "feature",
+      text: "Other feature",
+      screenshotKey: null,
+    });
+
+    await store.features.attachMany([oldReq.id, tieA.id, tieB.id, newest.id], feature.id);
+    await store.features.attach(otherReq.id, otherFeature.id);
+
+    // Full ordering (newest first, higher id first on tie) and keyset paging 2 at a time
+    const page1 = await store.issues.listFeatureRequests(project.id, { featureId: feature.id, limit: 2 });
+    expect(page1.map((r) => r.id)).toEqual([newest.id, tieB.id]);
+
+    const page2 = await store.issues.listFeatureRequests(project.id, {
+      featureId: feature.id,
+      limit: 2,
+      after: page1.at(-1),
+    });
+    expect(page2.map((r) => r.id)).toEqual([tieA.id, oldReq.id]);
+
+    const page3 = await store.issues.listFeatureRequests(project.id, {
+      featureId: feature.id,
+      limit: 2,
+      after: page2.at(-1),
+    });
+    expect(page3).toEqual([]);
+
+    // Verify lean projection fields and omission of heavy fields
+    const projected = page2[0];
+    expect(projected).toBeDefined();
+    if (!projected) throw new Error("expected projected feature request");
+    expect(projected).toEqual({
+      id: tieA.id,
+      createdAt: tieTime,
+      importance: "critical",
+      text: null,
+      audioTranscript: "Spoken request",
+      videoTranscript: null,
+      hasAudio: true,
+      metadata: {
+        identity: { name: "Ada", email: "ada@example.com" },
+        fields: [{ label: "Plan", value: "Pro", highlight: true }],
+      },
+    });
+    expect("embedding" in projected).toBe(false);
+    expect("region" in projected).toBe(false);
+    expect("screenshotKey" in projected).toBe(false);
+    expect("consoleErrors" in projected.metadata).toBe(false);
+
+    // `since` excludes older requests
+    const recent = await store.issues.listFeatureRequests(project.id, {
+      featureId: feature.id,
+      since: tieTime.getTime(),
+      limit: 10,
+    });
+    expect(recent.map((r) => r.id)).toEqual([newest.id, tieB.id, tieA.id]);
+  });
+
   it("projects only the Comparable columns and JSONB subfields for similarity candidates and excludes merged duplicates", async () => {
     const store = get();
     const project = await newProject(store);
@@ -1177,6 +1298,34 @@ function issueTests(get: () => Store) {
     expect(await store.issues.findImported(project.id, "markerio", "123")).toBeNull();
     // one the widget sent is not imported
     expect(await newIssue(store, project.id)).toMatchObject({ importSource: null, importId: null });
+  });
+
+  it("finds many imported issues in one batch, ignoring missing, mismatched, and other-project refs", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const other = await newProject(store);
+    const bh1 = await newIssue(store, project.id, { importSource: "bugherd", importId: "1" });
+    const bh2 = await newIssue(store, project.id, { importSource: "bugherd", importId: "2" });
+    const mk1 = await newIssue(store, project.id, { importSource: "markerio", importId: "1" });
+    await newIssue(store, other.id, { importSource: "bugherd", importId: "99" });
+
+    expect(await store.issues.findImportedMany(project.id, [])).toEqual([]);
+
+    const found = await store.issues.findImportedMany(project.id, [
+      { source: "bugherd", importId: "1" },
+      { source: "bugherd", importId: "2" },
+      { source: "bugherd", importId: "1" }, // duplicate ref
+      { source: "bugherd", importId: "missing" },
+      { source: "bugherd", importId: "99" }, // belongs to another project
+      { source: "markerio", importId: "1" },
+      { source: "markerio", importId: "2" }, // mismatched source
+    ]);
+    const sorted = [...found].sort((a, b) => `${a.source}:${a.importId}`.localeCompare(`${b.source}:${b.importId}`));
+    expect(sorted).toEqual([
+      { source: "bugherd", importId: "1", id: bh1.id },
+      { source: "bugherd", importId: "2", id: bh2.id },
+      { source: "markerio", importId: "1", id: mk1.id },
+    ]);
   });
 
   it("imports an issue once per project, and the same one into another project", async () => {
@@ -3460,6 +3609,14 @@ function rateLimitTests(get: () => StoreWith<"rateLimits">) {
     const key = `burst-${unique()}`;
     const hits = await Promise.all(Array.from({ length: 10 }, () => rateLimits.hit(key, 60_000, at(0))));
     expect(hits.map((h) => h.count).sort((x, y) => x - y)).toEqual(Array.from({ length: 10 }, (_, i) => i + 1));
+  });
+
+  it("increments by a batched amount atomically and resets when the window ends", async () => {
+    const { rateLimits } = get();
+    const key = `batch-${unique()}`;
+    expect(await rateLimits.hit(key, 60_000, at(0), 3)).toEqual({ count: 3, resetAt: at(60_000) });
+    expect(await rateLimits.hit(key, 60_000, at(10_000), 4)).toEqual({ count: 7, resetAt: at(60_000) });
+    expect(await rateLimits.hit(key, 60_000, at(60_000), 2)).toEqual({ count: 2, resetAt: at(120_000) });
   });
 }
 

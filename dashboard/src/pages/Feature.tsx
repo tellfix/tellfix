@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { type BlockerFunction, Link, Navigate, useBlocker, useLocation, useNavigate, useParams } from "react-router";
 import { ArrowLeft, Globe, Lock } from "lucide-react";
-import type { Feature, FeatureDetail, Issue, Project } from "@tellfix/shared";
+import type { Feature, FeatureDetail, FeatureRequest, FeatureStatus, Project } from "@tellfix/shared";
 
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { Eyebrow } from "../components/Eyebrow";
@@ -20,8 +20,7 @@ import { useProject } from "../lib/useProject";
 import { usePageTitle } from "../lib/page-title";
 import { timeAgo } from "../lib/utils";
 
-const selectClass =
-  "h-9 min-w-0 rounded-lg border border-interactive px-3 text-sm text-emphasis focus-ring disabled:opacity-50 data-[state=open]:ring-[3px] data-[state=open]:ring-focus";
+const selectClass = "h-9 min-w-0 rounded-lg border border-interactive px-3 text-sm text-emphasis";
 
 /** One end-user's request, as evidence: who asked, how much it matters, and
  *  what they said. Private to the dashboard. */
@@ -31,7 +30,7 @@ function RequestRow({
   busy,
   onRemove,
 }: {
-  request: Issue;
+  request: FeatureRequest;
   projectId: string;
   busy: boolean;
   onRemove: () => void;
@@ -39,7 +38,7 @@ function RequestRow({
   const { name, email, phone } = cleanIdentity(request.metadata.identity);
   const who = name || email || phone || "Anonymous";
   const where = highlightLine(request.metadata.fields ?? []);
-  const said = request.text?.trim() || request.audio?.transcript?.trim() || request.video?.transcript?.trim();
+  const said = request.text?.trim() || request.audioTranscript?.trim() || request.videoTranscript?.trim();
   return (
     <div className="px-4 py-3">
       <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-xs">
@@ -51,7 +50,7 @@ function RequestRow({
       {said ? (
         <p className="mt-1.5 whitespace-pre-wrap text-sm leading-relaxed text-default">{said}</p>
       ) : (
-        <p className="mt-1.5 text-sm text-muted">{request.audio ? "Voice note" : "No words"}</p>
+        <p className="mt-1.5 text-sm text-muted">{request.hasAudio ? "Voice note" : "No words"}</p>
       )}
       <div className="mt-2 flex gap-3 text-xs">
         <Link to={`/projects/${projectId}/issues/${request.id}`} className="text-emphasis underline underline-offset-4">
@@ -90,6 +89,7 @@ function FeatureView({ featureId, project }: { featureId: string; project: Proje
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [mergeInto, setMergeInto] = useState("");
@@ -134,7 +134,6 @@ function FeatureView({ featureId, project }: { featureId: string; project: Proje
     },
     [featureId],
   );
-  const load = useCallback(() => fetchAll().then(show), [fetchAll, show]);
 
   useEffect(() => {
     let cancelled = false;
@@ -155,12 +154,89 @@ function FeatureView({ featureId, project }: { featureId: string; project: Proje
     setAttempt((n) => n + 1);
   };
 
-  async function act(change: () => Promise<unknown>, after: () => Promise<void> | void = load) {
+  async function saveFeature(patch: {
+    title?: string;
+    description?: string | null;
+    status?: FeatureStatus;
+    isPublic?: boolean;
+  }) {
+    if (!feature) return;
     setBusy(true);
     setError(null);
     try {
-      await change();
-      await after();
+      const updated = await api.updateFeature(feature.id, patch);
+      const before = synced.current;
+      const after = { title: updated.title, description: updated.description ?? "" };
+      synced.current = after;
+      // Not spread over `prev`: the API leaves out a cleared description, and
+      // the old one would show through.
+      setFeature((prev) => prev && { ...updated, requests: prev.requests, nextCursor: prev.nextCursor });
+      setTitle((draft) => syncDraft(draft, before.title, after.title));
+      setDescription((draft) => syncDraft(draft, before.description, after.description));
+    } catch (e) {
+      if (!isAuthRedirect(e)) setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function detachRequest(requestId: string) {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.setIssueFeature(requestId, null);
+      setFeature((prev) => {
+        if (!prev) return prev;
+        const nextRequests = prev.requests.filter((r) => r.id !== requestId);
+        const removed = nextRequests.length !== prev.requests.length;
+        return {
+          ...prev,
+          requests: nextRequests,
+          requestCount: removed ? Math.max(0, prev.requestCount - 1) : prev.requestCount,
+        };
+      });
+    } catch (e) {
+      if (!isAuthRedirect(e)) setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function loadMore() {
+    if (!feature?.nextCursor || loadingMore) return;
+    setLoadingMore(true);
+    setError(null);
+    try {
+      const page = await api.getFeature(featureId, { cursor: feature.nextCursor });
+      setFeature((prev) => {
+        if (!prev) return prev;
+        const seen = new Set(prev.requests.map((r) => r.id));
+        const added = page.requests.filter((r) => !seen.has(r.id));
+        const nextRequests = [...prev.requests, ...added];
+        return {
+          ...prev,
+          requestCount: Math.max(page.requestCount, nextRequests.length),
+          voteCount: page.voteCount,
+          updatedAt: page.updatedAt,
+          requests: nextRequests,
+          nextCursor: page.nextCursor,
+        };
+      });
+    } catch (e) {
+      if (!isAuthRedirect(e)) setError((e as Error).message);
+    } finally {
+      setLoadingMore(false);
+    }
+  }
+
+  async function deleteFeature() {
+    if (!feature) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.deleteFeature(feature.id);
+      allowNavigationRef.current = true;
+      navigate(backUrl);
     } catch (e) {
       if (!isAuthRedirect(e)) setError((e as Error).message);
     } finally {
@@ -186,7 +262,7 @@ function FeatureView({ featureId, project }: { featureId: string; project: Proje
   const saveTitle = () => {
     const next = title.trim();
     if (!next) return setTitle(feature.title);
-    if (next !== feature.title) void act(() => api.updateFeature(feature.id, { title: next }));
+    if (next !== feature.title) void saveFeature({ title: next });
   };
   const mergeTarget = others.find((f) => f.id === mergeInto) ?? null;
 
@@ -246,7 +322,7 @@ function FeatureView({ featureId, project }: { featureId: string; project: Proje
                 variant="ghost"
                 disabled={busy}
                 aria-pressed={feature.isPublic}
-                onClick={() => void act(() => api.updateFeature(feature.id, { isPublic: !feature.isPublic }))}
+                onClick={() => void saveFeature({ isPublic: !feature.isPublic })}
               >
                 {feature.isPublic ? <Globe /> : <Lock />}
                 {feature.isPublic ? "Public on portal" : "Private"}
@@ -261,7 +337,7 @@ function FeatureView({ featureId, project }: { featureId: string; project: Proje
                 align="end"
                 onValueChange={(v) => {
                   const status = FEATURE_STATUSES.find((s) => s.value === v)?.value;
-                  if (status) void act(() => api.updateFeature(feature.id, { status }));
+                  if (status) void saveFeature({ status });
                 }}
                 className={selectClass}
                 options={FEATURE_STATUSES}
@@ -299,9 +375,7 @@ function FeatureView({ featureId, project }: { featureId: string; project: Proje
               <Button
                 size="sm"
                 disabled={busy}
-                onClick={() =>
-                  void act(() => api.updateFeature(feature.id, { description: description.trim() || null }))
-                }
+                onClick={() => void saveFeature({ description: description.trim() || null })}
               >
                 Save description
               </Button>
@@ -319,25 +393,43 @@ function FeatureView({ featureId, project }: { featureId: string; project: Proje
 
         <section className="mt-8">
           <Eyebrow as="h2" className="block px-1 pb-2">
-            Requests · {feature.requests.length}
+            Requests · {feature.requestCount}
           </Eyebrow>
-          {feature.requests.length === 0 ? (
+          {feature.requests.length === 0 && !feature.nextCursor ? (
             <p className="rounded-xl bg-elevated px-4 py-6 text-center text-sm text-muted">
               No requests yet. Add them from the Features page as they come in.
             </p>
           ) : (
-            <ul className="overflow-hidden rounded-xl bg-elevated">
-              {feature.requests.map((request) => (
-                <li key={request.id}>
-                  <RequestRow
-                    request={request}
-                    projectId={projectId}
-                    busy={busy}
-                    onRemove={() => void act(() => api.setIssueFeature(request.id, null))}
-                  />
-                </li>
-              ))}
-            </ul>
+            feature.requests.length > 0 && (
+              <ul className="overflow-hidden rounded-xl bg-elevated">
+                {feature.requests.map((request) => (
+                  <li key={request.id}>
+                    <RequestRow
+                      request={request}
+                      projectId={projectId}
+                      busy={busy}
+                      onRemove={() => void detachRequest(request.id)}
+                    />
+                  </li>
+                ))}
+              </ul>
+            )
+          )}
+          {feature.nextCursor && (
+            <div className="mt-3 flex items-center justify-between px-0.5">
+              <p className="text-xs text-muted" role="status">
+                Showing {feature.requests.length} of {feature.requestCount} requests
+              </p>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                disabled={busy || loadingMore}
+                onClick={() => void loadMore()}
+              >
+                {loadingMore ? "Loading…" : "Load more"}
+              </Button>
+            </div>
           )}
         </section>
 
@@ -384,17 +476,7 @@ function FeatureView({ featureId, project }: { featureId: string; project: Proje
                 variant="outline"
                 className="text-error hover:text-error"
                 disabled={busy}
-                onClick={() =>
-                  confirmDelete
-                    ? void act(
-                        () => api.deleteFeature(feature.id),
-                        () => {
-                          allowNavigationRef.current = true;
-                          navigate(backUrl);
-                        },
-                      )
-                    : setConfirmDelete(true)
-                }
+                onClick={() => (confirmDelete ? void deleteFeature() : setConfirmDelete(true))}
               >
                 {confirmDelete ? "Delete feature" : "Delete"}
               </Button>
