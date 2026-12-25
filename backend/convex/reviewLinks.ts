@@ -74,7 +74,7 @@ export const revoke = serverMutation({
     const row = await linkById(ctx.db, id);
     if (!row || row.projectId !== projectId) return null;
     if (row.revokedAt !== null) return strip(row);
-    await ctx.db.patch(row._id, { revokedAt: at });
+    await ctx.db.patch("reviewLinks", row._id, { revokedAt: at });
     return { ...strip(row), revokedAt: at };
   },
 });
@@ -83,7 +83,7 @@ export const touch = serverMutation({
   args: { id: v.string(), at: v.number() },
   handler: async (ctx, { id, at }) => {
     const row = await linkById(ctx.db, id);
-    if (row) await ctx.db.patch(row._id, { lastUsedAt: at });
+    if (row) await ctx.db.patch("reviewLinks", row._id, { lastUsedAt: at });
   },
 });
 
@@ -99,6 +99,6 @@ export const setRequired = serverMutation({
   args: { projectId: v.string(), required: v.boolean() },
   handler: async (ctx, { projectId, required }) => {
     const project = await projectById(ctx.db, projectId);
-    if (project) await ctx.db.patch(project._id, { reviewLinksOnly: required });
+    if (project) await ctx.db.patch("projects", project._id, { reviewLinksOnly: required });
   },
 });
