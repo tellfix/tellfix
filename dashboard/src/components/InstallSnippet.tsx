@@ -282,7 +282,7 @@ function WidgetOptionsPanel({
           <button
             type="button"
             onClick={() => onChange({ ...DEFAULT_WIDGET_OPTIONS })}
-            className="text-xs text-muted underline underline-offset-4 hover:text-emphasis focus-ring"
+            className="hit-target-y text-xs text-muted underline underline-offset-4 hover:text-emphasis focus-ring"
           >
             Reset defaults
           </button>

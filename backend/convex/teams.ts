@@ -36,7 +36,7 @@ async function dropInvite(db: DatabaseWriter, teamId: string, userId: string): P
     .query("teamInvites")
     .withIndex("by_team_email", (q) => q.eq("teamId", teamId).eq("email", user.email.trim().toLowerCase()))
     .unique();
-  if (invite) await db.delete(invite._id);
+  if (invite) await db.delete("teamInvites", invite._id);
 }
 
 async function ownerCount(db: DatabaseReader, teamId: string): Promise<number> {
@@ -75,7 +75,7 @@ export const rename = serverMutation({
   handler: async (ctx, { id, name }) => {
     const row = await findTeam(ctx.db, id);
     if (!row) return null;
-    await ctx.db.patch(row._id, { name });
+    await ctx.db.patch("teams", row._id, { name });
     return { ...strip(row), name };
   },
 });
@@ -195,7 +195,7 @@ export const setRole = serverMutation({
       return "forbidden" as const;
     }
     if (leavesNoOwner(await ownerCount(ctx.db, teamId), member.role, role)) return "last_owner" as const;
-    await ctx.db.patch(member._id, { role });
+    await ctx.db.patch("teamMembers", member._id, { role });
     return "done" as const;
   },
 });
@@ -207,7 +207,7 @@ export const removeMember = serverMutation({
     if (!member) return "not_found" as const;
     if (!(await actorMay(ctx.db, teamId, { actorId, target: member.role }))) return "forbidden" as const;
     if (leavesNoOwner(await ownerCount(ctx.db, teamId), member.role, null)) return "last_owner" as const;
-    await ctx.db.delete(member._id);
+    await ctx.db.delete("teamMembers", member._id);
     await dropInvite(ctx.db, teamId, userId);
     // Someone put out must not walk back in with a link they saw.
     if (actorId !== undefined) {
@@ -216,7 +216,7 @@ export const removeMember = serverMutation({
         .withIndex("by_team", (q) => q.eq("teamId", teamId))
         .collect();
       for (const link of links) {
-        if (link.revokedAt === null) await ctx.db.patch(link._id, { revokedAt: Date.now() });
+        if (link.revokedAt === null) await ctx.db.patch("teamInviteLinks", link._id, { revokedAt: Date.now() });
       }
     }
     const teamProjects = await ctx.db
@@ -231,7 +231,7 @@ export const removeMember = serverMutation({
         .collect();
       for (const issue of assigned) {
         if (projectIds.has(issue.projectId)) {
-          await ctx.db.patch(issue._id, { assigneeId: null });
+          await ctx.db.patch("issues", issue._id, { assigneeId: null });
         }
       }
     }
@@ -253,7 +253,7 @@ export const createInvite = serverMutation({
       .query("teamInvites")
       .withIndex("by_team_email", (q) => q.eq("teamId", input.teamId).eq("email", input.email))
       .unique();
-    if (existing) await ctx.db.delete(existing._id);
+    if (existing) await ctx.db.delete("teamInvites", existing._id);
     const record = { ...input, id: crypto.randomUUID(), createdAt: Date.now() };
     await ctx.db.insert("teamInvites", record);
     return record;
@@ -300,7 +300,7 @@ export const revokeInvite = serverMutation({
       .query("teamInvites")
       .withIndex("with_id", (q) => q.eq("id", id))
       .unique();
-    if (row && row.teamId === teamId) await ctx.db.delete(row._id);
+    if (row && row.teamId === teamId) await ctx.db.delete("teamInvites", row._id);
   },
 });
 
@@ -313,7 +313,7 @@ export const acceptInvite = serverMutation({
       .unique();
     if (!invite) return { status: "not_found" as const };
     if (invite.expiresAt <= now) return { status: "expired" as const };
-    await ctx.db.delete(invite._id);
+    await ctx.db.delete("teamInvites", invite._id);
     if (!(await findMember(ctx.db, invite.teamId, userId))) {
       await ctx.db.insert("teamMembers", {
         teamId: invite.teamId,
@@ -379,7 +379,7 @@ export const revokeInviteLink = serverMutation({
       .unique();
     if (!row || row.teamId !== teamId) return null;
     if (row.revokedAt !== null) return strip(row);
-    await ctx.db.patch(row._id, { revokedAt: at });
+    await ctx.db.patch("teamInviteLinks", row._id, { revokedAt: at });
     return { ...strip(row), revokedAt: at };
   },
 });
@@ -400,7 +400,7 @@ export const acceptInviteLink = serverMutation({
     if (link.maxUses !== null && link.useCount >= link.maxUses) {
       return { status: "exhausted" as const };
     }
-    await ctx.db.patch(link._id, { useCount: link.useCount + 1 });
+    await ctx.db.patch("teamInviteLinks", link._id, { useCount: link.useCount + 1 });
     await ctx.db.insert("teamMembers", {
       teamId: link.teamId,
       userId,
