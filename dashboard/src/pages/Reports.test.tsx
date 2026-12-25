@@ -6,10 +6,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Issue, Project } from "@tellfix/shared";
 
 import { TooltipProvider } from "../components/ui/tooltip";
-import { api, ISSUE_PAGE_SIZE, type IssuePage, type ListIssuesPageOptions } from "../lib/api";
+import { api, AuthRedirectError, ISSUE_PAGE_SIZE, type IssuePage, type ListIssuesPageOptions } from "../lib/api";
 import * as csvDownload from "../lib/csv-download";
 import { clearBootCache, firstIssuesPage, prefetchIssuesPage } from "../lib/boot-cache";
 import * as issueLib from "../lib/issue";
+import * as triageLib from "../lib/triage";
 import * as issueCache from "../lib/issue-cache";
 import { ALL_MODULES, EVERY_MODULE, ModulesContext } from "../lib/modules";
 import { parseReportsParams } from "../lib/reports-params";
@@ -2406,5 +2407,456 @@ describe("Reports", () => {
       (a) => a.textContent?.trim() === "Invite teammates",
     );
     expect(memberInviteLink).toBeUndefined();
+  });
+
+  const makeDeferred = <T,>() => {
+    let resolve!: (value: T) => void;
+    let reject!: (reason: unknown) => void;
+    const promise = new Promise<T>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    return { promise, resolve, reject };
+  };
+
+  /** Batches of 10 rather than 100: five of them without drawing 500 rows,
+   *  which takes jsdom seconds. */
+  function smallBatches() {
+    const { chunkIds } = triageLib;
+    vi.spyOn(triageLib, "chunkIds").mockImplementation((ids) => chunkIds(ids, 10));
+  }
+
+  function openBulkStatusMenu(host: HTMLElement, label: string) {
+    const statusBtn = [...host.querySelectorAll("button")].find((b) => b.textContent.includes("Set status"));
+    act(() => {
+      statusBtn?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    const item = [...document.querySelectorAll('[role="menuitem"]')].find((el) => el.textContent.includes(label));
+    act(() => {
+      item?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+  }
+
+  function triggerBulkDeleteConfirm(host: HTMLElement) {
+    const deleteBtn = [...host.querySelectorAll<HTMLButtonElement>('[role="toolbar"] button')].find((b) =>
+      b.textContent.includes("Delete"),
+    );
+    act(() => {
+      deleteBtn?.click();
+    });
+    const confirmBtn = [...document.querySelectorAll("button")].find((b) =>
+      b.textContent.includes("Delete permanently"),
+    );
+    act(() => {
+      confirmBtn?.click();
+    });
+  }
+
+  it("dispatches multi-chunk bulk triage concurrently up to 4 batches at a time", async () => {
+    smallBatches();
+    const issues = Array.from({ length: 50 }, (_, i) => makeIssue(i, { id: `iss_${i}`, status: "new" }));
+    const gates: Array<{ ids: string[]; gate: ReturnType<typeof makeDeferred<Issue[]>> }> = [];
+    let inFlight = 0;
+    let maxInFlight = 0;
+
+    const triageSpy = vi.spyOn(api, "triageIssues").mockImplementation((ids) => {
+      const gate = makeDeferred<Issue[]>();
+      gates.push({ ids, gate });
+      inFlight++;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      return gate.promise.finally(() => {
+        inFlight--;
+      });
+    });
+
+    const { host } = await mountReports(issues);
+    expect(host.querySelectorAll("li[data-issue]").length).toBe(50);
+
+    act(() => {
+      [...host.querySelectorAll("button")].find((b) => b.textContent === "Select all")?.click();
+    });
+    openBulkStatusMenu(host, "Resolved");
+
+    // Fails immediately if execution reverts to sequential: 4 chunks must be in flight before any resolves.
+    expect(triageSpy).toHaveBeenCalledTimes(4);
+    expect(inFlight).toBe(4);
+    expect(maxInFlight).toBe(4);
+
+    // Resolving one chunk from wave 1 dispatches the 5th chunk in wave 2.
+    await act(async () => {
+      const first = gates[0];
+      if (first) {
+        first.gate.resolve(
+          issues.filter((i) => first.ids.includes(i.id)).map((i) => ({ ...i, status: "resolved" as const })),
+        );
+      }
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(triageSpy).toHaveBeenCalledTimes(5);
+    expect(inFlight).toBe(4);
+
+    // Resolve remaining chunks.
+    await act(async () => {
+      for (const entry of gates.slice(1)) {
+        entry.gate.resolve(
+          issues.filter((i) => entry.ids.includes(i.id)).map((i) => ({ ...i, status: "resolved" as const })),
+        );
+      }
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(maxInFlight).toBe(4);
+    const inbox = [...host.querySelectorAll("button")].find((b) => b.textContent.startsWith("Inbox"));
+    expect(inbox?.textContent).toContain("0");
+  });
+
+  it("dispatches heterogeneous bulk undo groups concurrently up to 4 batches at a time", async () => {
+    const issues = [
+      makeIssue(0, { id: "u0", status: "new", assigneeId: "a0" }),
+      makeIssue(1, { id: "u1", status: "new", assigneeId: "a1" }),
+      makeIssue(2, { id: "u2", status: "new", assigneeId: "a2" }),
+      makeIssue(3, { id: "u3", status: "new", assigneeId: "a3" }),
+      makeIssue(4, { id: "u4", status: "new", assigneeId: "a4" }),
+    ];
+    vi.spyOn(api, "listMembers").mockResolvedValue([
+      {
+        userId: "target",
+        email: "target@example.com",
+        name: "Target",
+        image: null,
+        role: "member",
+        joinedAt: "2026-07-01T00:00:00.000Z",
+      },
+    ]);
+    vi.spyOn(api, "listProjectTags").mockResolvedValue([]);
+
+    const undoGates: Array<{ ids: string[]; gate: ReturnType<typeof makeDeferred<Issue[]>> }> = [];
+    let undoInFlight = 0;
+    let maxUndoInFlight = 0;
+    let applyDone = false;
+
+    const triageSpy = vi.spyOn(api, "triageIssues").mockImplementation((ids, patch) => {
+      if (!applyDone) {
+        applyDone = true;
+        return Promise.resolve(
+          issues.filter((i) => ids.includes(i.id)).map((i) => ({ ...i, assigneeId: patch.assigneeId ?? undefined })),
+        );
+      }
+      const gate = makeDeferred<Issue[]>();
+      undoGates.push({ ids, gate });
+      undoInFlight++;
+      maxUndoInFlight = Math.max(maxUndoInFlight, undoInFlight);
+      return gate.promise.finally(() => {
+        undoInFlight--;
+      });
+    });
+
+    const { host } = await mountReports(issues, makeProject(), "/projects/p1?tab=all");
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    act(() => {
+      [...host.querySelectorAll("button")].find((b) => b.textContent === "Select all")?.click();
+    });
+    const assignBtn = [...host.querySelectorAll('[role="toolbar"] button')].find((b) =>
+      b.textContent.includes("Assign"),
+    );
+    act(() => {
+      assignBtn?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    const targetItem = [...document.querySelectorAll('[role="menuitem"]')].find((item) =>
+      item.textContent.includes("Target"),
+    );
+    await act(async () => {
+      targetItem?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      await Promise.resolve();
+    });
+
+    const activeToasts = toast.getToasts();
+    const lastToast = activeToasts[activeToasts.length - 1] as
+      | { action?: { label: string; onClick: () => void } }
+      | undefined;
+    expect(lastToast?.action?.label).toBe("Undo");
+
+    act(() => {
+      lastToast?.action?.onClick();
+    });
+
+    // 1 initial apply + 4 concurrent undo groups in wave 1.
+    expect(triageSpy).toHaveBeenCalledTimes(5);
+    expect(undoInFlight).toBe(4);
+    expect(maxUndoInFlight).toBe(4);
+
+    await act(async () => {
+      const first = undoGates[0];
+      if (first) first.gate.resolve(issues.filter((i) => first.ids.includes(i.id)));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(triageSpy).toHaveBeenCalledTimes(6);
+
+    await act(async () => {
+      for (const entry of undoGates.slice(1)) {
+        entry.gate.resolve(issues.filter((i) => entry.ids.includes(i.id)));
+      }
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(maxUndoInFlight).toBe(4);
+  });
+
+  it("dispatches multi-chunk bulk delete concurrently up to 4 batches at a time", async () => {
+    smallBatches();
+    const issues = [
+      ...Array.from({ length: 50 }, (_, i) => makeIssue(i, { id: `iss_${i}`, status: "new" })),
+      makeIssue(50, { id: "iss_open", status: "open" }),
+    ];
+    const gates: Array<{ ids: string[]; gate: ReturnType<typeof makeDeferred<{ ok: boolean; deleted: number }>> }> = [];
+    let inFlight = 0;
+    let maxInFlight = 0;
+
+    const deleteSpy = vi.spyOn(api, "deleteIssues").mockImplementation((ids) => {
+      const gate = makeDeferred<{ ok: boolean; deleted: number }>();
+      gates.push({ ids, gate });
+      inFlight++;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      return gate.promise.finally(() => {
+        inFlight--;
+      });
+    });
+
+    const { host } = await mountReports(issues);
+    expect(host.querySelectorAll("li[data-issue]").length).toBe(50);
+
+    act(() => {
+      [...host.querySelectorAll("button")].find((b) => b.textContent === "Select all")?.click();
+    });
+    triggerBulkDeleteConfirm(host);
+
+    expect(deleteSpy).toHaveBeenCalledTimes(4);
+    expect(inFlight).toBe(4);
+    expect(maxInFlight).toBe(4);
+
+    await act(async () => {
+      const first = gates[0];
+      if (first) first.gate.resolve({ ok: true, deleted: first.ids.length });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(deleteSpy).toHaveBeenCalledTimes(5);
+
+    await act(async () => {
+      for (const entry of gates.slice(1)) {
+        entry.gate.resolve({ ok: true, deleted: entry.ids.length });
+      }
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(maxInFlight).toBe(4);
+    expect(host.querySelectorAll("li[data-issue]").length).toBe(0);
+    const inbox = [...host.querySelectorAll("button")].find((b) => b.textContent.startsWith("Inbox"));
+    expect(inbox?.textContent).toContain("0");
+    expect((toast.getToasts().at(-1) as { title?: string } | undefined)?.title).toBe("Deleted 50 reports");
+  });
+
+  it("applies completed in-flight batches on partial failure and suppresses error on auth redirect in applyBulk", async () => {
+    smallBatches();
+    const issues = Array.from({ length: 50 }, (_, i) => makeIssue(i, { id: `iss_${i}`, status: "new" }));
+    const gates: Array<{ ids: string[]; gate: ReturnType<typeof makeDeferred<Issue[]>> }> = [];
+    const triageSpy = vi.spyOn(api, "triageIssues").mockImplementation((ids) => {
+      const gate = makeDeferred<Issue[]>();
+      gates.push({ ids, gate });
+      return gate.promise;
+    });
+    const forgetSpy = vi.spyOn(issueCache, "forgetIssue");
+    const { host } = await mountReports(issues);
+
+    act(() => {
+      [...host.querySelectorAll("button")].find((b) => b.textContent === "Select all")?.click();
+    });
+    openBulkStatusMenu(host, "Resolved");
+    expect(triageSpy).toHaveBeenCalledTimes(4);
+
+    // Chunk 1 rejects while chunks 0, 2, 3 succeed; queued chunk 4 must not start.
+    await act(async () => {
+      gates[1]?.gate.reject(new AuthRedirectError("Session expired"));
+      await Promise.resolve();
+      for (const idx of [0, 2, 3]) {
+        const entry = gates[idx];
+        if (entry) {
+          entry.gate.resolve(
+            issues.filter((i) => entry.ids.includes(i.id)).map((i) => ({ ...i, status: "resolved" as const })),
+          );
+        }
+      }
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(triageSpy).toHaveBeenCalledTimes(4);
+    expect(host.querySelectorAll("li[data-issue]").length).toBe(20);
+    const inbox = [...host.querySelectorAll("button")].find((b) => b.textContent.startsWith("Inbox"));
+    expect(inbox?.textContent).toContain("20");
+    expect(forgetSpy).toHaveBeenCalledTimes(30);
+    expect(host.textContent).not.toContain("Session expired");
+  });
+
+  it("restores completed in-flight undo groups on partial failure and suppresses toast on auth redirect", async () => {
+    const runPartialUndo = async (failure: Error) => {
+      const issues = [
+        makeIssue(0, { id: "u0", status: "new", assigneeId: "a0" }),
+        makeIssue(1, { id: "u1", status: "new", assigneeId: "a1" }),
+        makeIssue(2, { id: "u2", status: "new", assigneeId: "a2" }),
+        makeIssue(3, { id: "u3", status: "new", assigneeId: "a3" }),
+        makeIssue(4, { id: "u4", status: "new", assigneeId: "a4" }),
+      ];
+      vi.spyOn(api, "listMembers").mockResolvedValue([
+        {
+          userId: "target",
+          email: "target@example.com",
+          name: "Target",
+          image: null,
+          role: "member",
+          joinedAt: "2026-07-01T00:00:00.000Z",
+        },
+      ]);
+      vi.spyOn(api, "listProjectTags").mockResolvedValue([]);
+      const undoGates: Array<{ ids: string[]; gate: ReturnType<typeof makeDeferred<Issue[]>> }> = [];
+      let applyDone = false;
+      const triageSpy = vi.spyOn(api, "triageIssues").mockImplementation((ids, patch) => {
+        if (!applyDone) {
+          applyDone = true;
+          return Promise.resolve(
+            issues.filter((i) => ids.includes(i.id)).map((i) => ({ ...i, assigneeId: patch.assigneeId ?? undefined })),
+          );
+        }
+        const gate = makeDeferred<Issue[]>();
+        undoGates.push({ ids, gate });
+        return gate.promise;
+      });
+      const forgetSpy = vi.spyOn(issueCache, "forgetIssue");
+      const toastErrorSpy = vi.spyOn(toast, "error");
+
+      const { host } = await mountReports(issues, makeProject(), "/projects/p1?tab=all");
+      await act(async () => {
+        await Promise.resolve();
+      });
+      act(() => {
+        [...host.querySelectorAll("button")].find((b) => b.textContent === "Select all")?.click();
+      });
+      const assignBtn = [...host.querySelectorAll('[role="toolbar"] button')].find((b) =>
+        b.textContent.includes("Assign"),
+      );
+      act(() => {
+        assignBtn?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      });
+      const targetItem = [...document.querySelectorAll('[role="menuitem"]')].find((item) =>
+        item.textContent.includes("Target"),
+      );
+      await act(async () => {
+        targetItem?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+        await Promise.resolve();
+      });
+
+      const lastToast = toast.getToasts().at(-1) as { action?: { onClick: () => void } } | undefined;
+      forgetSpy.mockClear();
+      act(() => {
+        lastToast?.action?.onClick();
+      });
+      expect(triageSpy).toHaveBeenCalledTimes(5);
+
+      await act(async () => {
+        undoGates[1]?.gate.reject(failure);
+        await Promise.resolve();
+        for (const idx of [0, 2, 3]) {
+          const entry = undoGates[idx];
+          if (entry) entry.gate.resolve(issues.filter((i) => entry.ids.includes(i.id)));
+        }
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      // Queued 5th group was not started; 3 completed in-flight groups were restored and forgotten from cache.
+      expect(triageSpy).toHaveBeenCalledTimes(5);
+      expect(forgetSpy).toHaveBeenCalledTimes(3);
+      return { toastErrorSpy, host };
+    };
+
+    const { toastErrorSpy: errSpy } = await runPartialUndo(new Error("Undo failed"));
+    expect(errSpy).toHaveBeenCalledWith(
+      "Couldn't undo",
+      expect.objectContaining({
+        description: "Undo failed",
+        action: expect.objectContaining({ label: "Retry" }),
+      }),
+    );
+
+    act(() => {
+      for (const r of roots.splice(0)) r.unmount();
+    });
+    vi.restoreAllMocks();
+    document.body.innerHTML = "";
+
+    const { toastErrorSpy: authSpy } = await runPartialUndo(new AuthRedirectError("Session expired"));
+    expect(authSpy).not.toHaveBeenCalled();
+  });
+
+  async function runPartialDelete(failure: Error) {
+    smallBatches();
+    const issues = Array.from({ length: 41 }, (_, i) => makeIssue(i, { id: `iss_${i}`, status: "new" }));
+    const gates: Array<{ ids: string[]; gate: ReturnType<typeof makeDeferred<{ ok: boolean; deleted: number }>> }> = [];
+    const deleteSpy = vi.spyOn(api, "deleteIssues").mockImplementation((ids) => {
+      const gate = makeDeferred<{ ok: boolean; deleted: number }>();
+      gates.push({ ids, gate });
+      return gate.promise;
+    });
+    const forgetSpy = vi.spyOn(issueCache, "forgetIssue");
+
+    const { host } = await mountReports(issues);
+    act(() => {
+      [...host.querySelectorAll("button")].find((b) => b.textContent === "Select all")?.click();
+    });
+    triggerBulkDeleteConfirm(host);
+    expect(deleteSpy).toHaveBeenCalledTimes(4);
+
+    await act(async () => {
+      gates[2]?.gate.reject(failure);
+      await Promise.resolve();
+      for (const idx of [0, 1, 3]) {
+        const entry = gates[idx];
+        if (entry) entry.gate.resolve({ ok: true, deleted: entry.ids.length });
+      }
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Queued 5th chunk never started; 3 completed chunks (30 items) were dropped from list, counts, and cache.
+    expect(deleteSpy).toHaveBeenCalledTimes(4);
+    expect(host.querySelectorAll("li[data-issue]").length).toBe(11);
+    const inbox = [...host.querySelectorAll("button")].find((b) => b.textContent.startsWith("Inbox"));
+    expect(inbox?.textContent).toContain("11");
+    expect(forgetSpy).toHaveBeenCalledTimes(30);
+    return host;
+  }
+
+  it("drops completed in-flight chunks and shows the error on partial failure in deleteBulk", async () => {
+    const host = await runPartialDelete(new Error("Delete failed"));
+    expect(document.body.textContent).toContain("Delete failed");
+    expect(host.textContent).toContain("Delete failed");
+  });
+
+  it("drops completed in-flight chunks and suppresses the error on auth redirect in deleteBulk", async () => {
+    const host = await runPartialDelete(new AuthRedirectError("Session expired"));
+    expect(document.body.textContent).not.toContain("Session expired");
+    expect(host.textContent).not.toContain("Session expired");
   });
 });
