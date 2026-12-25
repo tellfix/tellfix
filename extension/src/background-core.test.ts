@@ -826,7 +826,10 @@ describe("requests from the widget on a page", () => {
     // Signing back in as the same account allows retrying with the original handshake key
     await t.popup({ type: "sign-in" });
     await settle();
-    expect(await t.fromTab(t.shop, { type: "report", key: t.key, report: wire })).toEqual({ id: "issue-1" });
+    expect(await t.fromTab(t.shop, { type: "report", key: t.key, report: wire })).toEqual({
+      id: "issue-1",
+      url: "https://app.tellfix.test/projects/p-shop/issues/issue-1",
+    });
     expect(t.api.sendReport.mock.calls.at(-1)?.[0]).toBe("tfx_reauth");
   });
 
