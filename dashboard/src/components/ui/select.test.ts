@@ -52,6 +52,7 @@ describe("select", () => {
     expect(trigger().getAttribute("role")).toBe("combobox");
     expect(trigger().getAttribute("aria-label")).toBe("Sort");
     expect(trigger().textContent).toBe("Priority");
+    expect(trigger().className).toContain("min-h-6");
   });
 
   it("opens our menu, marks the current one, and hands back the one picked", () => {
