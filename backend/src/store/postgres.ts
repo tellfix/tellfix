@@ -2762,15 +2762,16 @@ export function createPostgresStore(db: DB): FullStore {
     rateLimits: {
       // One upsert: the row is created, bumped, or restarted when its window
       // has ended, atomically, so hits arriving together are each counted.
-      async hit(key, windowMs, now) {
+      async hit(key, windowMs, now, amount = 1) {
+        const n = Math.max(1, Math.floor(amount));
         const ended = sql`${rateLimits.resetAt} <= ${now.toISOString()}::timestamptz`;
         const [row] = await db
           .insert(rateLimits)
-          .values({ key, count: 1, resetAt: new Date(now.getTime() + windowMs) })
+          .values({ key, count: n, resetAt: new Date(now.getTime() + windowMs) })
           .onConflictDoUpdate({
             target: rateLimits.key,
             set: {
-              count: sql`case when ${ended} then 1 else ${rateLimits.count} + 1 end`,
+              count: sql`case when ${ended} then excluded.count else ${rateLimits.count} + excluded.count end`,
               resetAt: sql`case when ${ended} then excluded.reset_at else ${rateLimits.resetAt} end`,
             },
           })
