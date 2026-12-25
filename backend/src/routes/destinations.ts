@@ -592,6 +592,65 @@ async function saveValidatedDestination<
   return c.json({ ...toDestination(row), ...(prepared.notice && { notice: prepared.notice }) });
 }
 
+type DeliveryTarget<P extends IntegrationProvider> = Awaited<ReturnType<typeof findDeliveryTarget<P>>>;
+
+async function saveWebhookSyncedDestination<
+  P extends ValidatedProvider,
+  TSettings,
+  TConfig extends Extract<NewDestination, { provider: P }>["config"],
+  TPrepared extends PreparedResult<TConfig>,
+  TObsolete,
+>(
+  c: Context<AppEnv>,
+  integrations: IntegrationStore,
+  conn: ConnectionRecord,
+  common: { projectId: string; connectionId: string; enabled: boolean },
+  prov: P,
+  settings: TSettings | null,
+  hooks: {
+    prepare: (settings: TSettings) => Promise<TPrepared>;
+    sync: (
+      settings: TSettings,
+      prepared: Extract<TPrepared, { ok: true }>,
+      previous: NonNullable<DeliveryTarget<P>> | null,
+    ) => Promise<{ config: TConfig; obsolete: TObsolete | null }>;
+    removeObsolete: (settings: TSettings, obsolete: TObsolete) => Promise<void>;
+    rollback: (settings: TSettings, config: TConfig, previous: DeliveryTarget<P>) => Promise<void>;
+    markReauth?: boolean;
+  },
+): Promise<Response> {
+  let previous: DeliveryTarget<P>;
+  let obsolete: TObsolete | null = null;
+  // The casts only bridge TypeScript not narrowing `Extract<NewDestination, { provider: P }>`
+  // by a generic `P`: callers already tie `TConfig` to `prov`.
+  return saveValidatedDestination(
+    c,
+    integrations,
+    conn,
+    common,
+    prov,
+    settings,
+    async (s) => {
+      const prepared = await hooks.prepare(s);
+      if (!prepared.ok) return prepared as PreparedResult<never>;
+      previous = await findDeliveryTarget(integrations, common.projectId, prov);
+      const synced = await hooks.sync(s, prepared as Extract<TPrepared, { ok: true }>, previous ?? null);
+      obsolete = synced.obsolete;
+      return { ok: true as const, config: synced.config as never };
+    },
+    {
+      ...(hooks.markReauth !== undefined && { markReauth: hooks.markReauth }),
+      saved: async (_config, s) => {
+        if (obsolete !== null) await hooks.removeObsolete(s, obsolete);
+      },
+      unsaved: async (config, s) => {
+        // Webhooks just made, that nothing stored names, would never be removed.
+        await hooks.rollback(s, config as TConfig, previous);
+      },
+    },
+  );
+}
+
 /** A project's destinations: /api/projects/:id/destinations. Mounted with the
  *  integrations module. */
 export const destinationsRoute = new Hono<AppEnv>()
@@ -697,79 +756,44 @@ export const destinationsRoute = new Hono<AppEnv>()
     }
     if (input.provider === "asana") {
       const publicUrl = deps.options.publicUrl;
-      let previous: Awaited<ReturnType<typeof findDeliveryTarget<"asana">>>;
-      let obsolete: Awaited<ReturnType<typeof syncAsanaWebhook>>["obsolete"] = null;
-      return saveValidatedDestination(
-        c,
-        integrations,
-        conn,
-        common,
-        "asana",
-        deps.integrations.asana,
-        async (s) => {
-          const prepared = await prepareAsanaDestination(s, integrations, publicUrl, conn, input.config);
-          if (!prepared.ok) return prepared;
-          previous = await findDeliveryTarget(integrations, access.project.id, "asana");
-          const synced = await syncAsanaWebhook(
+      return saveWebhookSyncedDestination(c, integrations, conn, common, "asana", deps.integrations.asana, {
+        // A rejected token or refresh token has marked the connection already.
+        markReauth: false,
+        prepare: (s) => prepareAsanaDestination(s, integrations, publicUrl, conn, input.config),
+        sync: (s, prepared, previous) =>
+          syncAsanaWebhook(
             s,
             publicUrl,
             { projectId: access.project.id, conn, config: prepared.config, token: prepared.token },
-            previous ?? null,
-          );
-          obsolete = synced.obsolete;
-          return { ok: true, config: synced.config };
+            previous,
+          ),
+        removeObsolete: (s, obsolete) =>
+          removeAsanaWebhook(s, integrations, publicUrl, obsolete.conn, obsolete.webhookId),
+        rollback: async (s, config, previous) => {
+          const made = config.webhook && config.webhook.id !== previous?.destination.config.webhook?.id;
+          if (made && config.webhook) await removeAsanaWebhook(s, integrations, publicUrl, conn, config.webhook.id);
         },
-        {
-          // A rejected token or refresh token has marked the connection already.
-          markReauth: false,
-          saved: async (_config, s) => {
-            if (obsolete) await removeAsanaWebhook(s, integrations, publicUrl, obsolete.conn, obsolete.webhookId);
-          },
-          unsaved: async (config, s) => {
-            // A webhook just made, that nothing stored names, would never be removed.
-            const made = config.webhook && config.webhook.id !== previous?.destination.config.webhook?.id;
-            if (made && config.webhook) await removeAsanaWebhook(s, integrations, publicUrl, conn, config.webhook.id);
-          },
-        },
-      );
+      });
     }
     // Zendesk's group is looked up, and with sync on, a webhook and the
     // trigger that calls it are made in the account (and the ones they
     // replace removed).
     if (input.provider === "zendesk") {
-      let previous: Awaited<ReturnType<typeof findDeliveryTarget<"zendesk">>>;
-      let obsolete: Awaited<ReturnType<typeof syncZendeskWebhook>>["obsolete"] = null;
-      return saveValidatedDestination(
-        c,
-        integrations,
-        conn,
-        common,
-        "zendesk",
-        deps.integrations.zendesk,
-        async (s) => {
-          const prepared = await prepareZendeskDestination(s, conn, input.config);
-          if (!prepared.ok) return prepared;
-          previous = await findDeliveryTarget(integrations, access.project.id, "zendesk");
-          const synced = await syncZendeskWebhook(
+      return saveWebhookSyncedDestination(c, integrations, conn, common, "zendesk", deps.integrations.zendesk, {
+        prepare: (s) => prepareZendeskDestination(s, conn, input.config),
+        sync: (s, prepared, previous) =>
+          syncZendeskWebhook(
             s,
             deps.options.publicUrl,
             { projectId: access.project.id, conn, config: prepared.config, token: prepared.token },
-            previous ?? null,
-          );
-          obsolete = synced.obsolete;
-          return { ok: true, config: synced.config };
+            previous,
+          ),
+        removeObsolete: (s, obsolete) => removeZendeskWebhook(s, obsolete.conn, obsolete.webhook),
+        rollback: async (s, config, previous) => {
+          const made = config.webhook && config.webhook.id !== previous?.destination.config.webhook?.id;
+          if (made && config.webhook) await removeZendeskWebhook(s, conn, config.webhook);
         },
-        {
-          saved: async (_config, s) => {
-            if (obsolete) await removeZendeskWebhook(s, obsolete.conn, obsolete.webhook);
-          },
-          unsaved: async (config, s) => {
-            // A webhook just made, that nothing stored names, would never be removed.
-            const made = config.webhook && config.webhook.id !== previous?.destination.config.webhook?.id;
-            if (made && config.webhook) await removeZendeskWebhook(s, conn, config.webhook);
-          },
-        },
-      );
+      });
     }
     // Intercom's team is looked up, and who the notes come from read again.
     if (input.provider === "intercom") {
@@ -792,107 +816,56 @@ export const destinationsRoute = new Hono<AppEnv>()
     }
     if (input.provider === "monday") {
       const publicUrl = deps.options.publicUrl;
-      let previous: Awaited<ReturnType<typeof findDeliveryTarget<"monday">>>;
-      let obsolete: Awaited<ReturnType<typeof syncMondayWebhook>>["obsolete"] = null;
-      return saveValidatedDestination(
-        c,
-        integrations,
-        conn,
-        common,
-        "monday",
-        deps.integrations.monday,
-        async (s) => {
-          const prepared = await prepareMondayDestination(s, integrations, publicUrl, conn, input.config);
-          if (!prepared.ok) return prepared;
-          previous = await findDeliveryTarget(integrations, access.project.id, "monday");
-          const synced = await syncMondayWebhook(
+      return saveWebhookSyncedDestination(c, integrations, conn, common, "monday", deps.integrations.monday, {
+        // A rejected token or refresh token has marked the connection already.
+        markReauth: false,
+        prepare: (s) => prepareMondayDestination(s, integrations, publicUrl, conn, input.config),
+        sync: (s, prepared, previous) =>
+          syncMondayWebhook(
             s,
             publicUrl,
             { projectId: access.project.id, conn, config: prepared.config, token: prepared.token },
-            previous ?? null,
-          );
-          obsolete = synced.obsolete;
-          return { ok: true, config: synced.config };
+            previous,
+          ),
+        removeObsolete: (s, obsolete) =>
+          removeMondayWebhook(s, integrations, publicUrl, obsolete.conn, obsolete.webhookId),
+        rollback: async (s, config, previous) => {
+          const made = config.webhook && config.webhook.id !== previous?.destination.config.webhook?.id;
+          if (made && config.webhook) await removeMondayWebhook(s, integrations, publicUrl, conn, config.webhook.id);
         },
-        {
-          // A rejected token or refresh token has marked the connection already.
-          markReauth: false,
-          saved: async (_config, s) => {
-            if (obsolete) await removeMondayWebhook(s, integrations, publicUrl, obsolete.conn, obsolete.webhookId);
-          },
-          unsaved: async (config, s) => {
-            // A webhook just made, that nothing stored names, would never be removed.
-            const made = config.webhook && config.webhook.id !== previous?.destination.config.webhook?.id;
-            if (made && config.webhook) await removeMondayWebhook(s, integrations, publicUrl, conn, config.webhook.id);
-          },
-        },
-      );
+      });
     }
     if (input.provider === "basecamp") {
       const publicUrl = deps.options.publicUrl;
-      let previous: Awaited<ReturnType<typeof findDeliveryTarget<"basecamp">>>;
-      let obsolete: Awaited<ReturnType<typeof syncBasecampWebhook>>["obsolete"] = null;
-      return saveValidatedDestination(
-        c,
-        integrations,
-        conn,
-        common,
-        "basecamp",
-        deps.integrations.basecamp,
-        async (s) => {
-          const prepared = await prepareBasecampDestination(s, integrations, publicUrl, conn, input.config);
-          if (!prepared.ok) return prepared;
-          previous = await findDeliveryTarget(integrations, access.project.id, "basecamp");
-          const synced = await syncBasecampWebhook(
+      return saveWebhookSyncedDestination(c, integrations, conn, common, "basecamp", deps.integrations.basecamp, {
+        // A rejected token or refresh token has marked the connection already.
+        markReauth: false,
+        prepare: (s) => prepareBasecampDestination(s, integrations, publicUrl, conn, input.config),
+        sync: (s, prepared, previous) =>
+          syncBasecampWebhook(
             s,
             publicUrl,
             { projectId: access.project.id, conn, config: prepared.config, token: prepared.token },
-            previous ?? null,
-          );
-          obsolete = synced.obsolete;
-          return { ok: true, config: synced.config };
+            previous,
+          ),
+        removeObsolete: (s, obsolete) =>
+          removeBasecampWebhook(s, integrations, publicUrl, obsolete.conn, obsolete.accountId, obsolete.webhookId),
+        rollback: async (s, config, previous) => {
+          const made = config.webhook && config.webhook.id !== previous?.destination.config.webhook?.id;
+          if (made && config.webhook) {
+            await removeBasecampWebhook(s, integrations, publicUrl, conn, config.account.id, config.webhook.id);
+          }
         },
-        {
-          // A rejected token or refresh token has marked the connection already.
-          markReauth: false,
-          saved: async (_config, s) => {
-            if (obsolete) {
-              await removeBasecampWebhook(
-                s,
-                integrations,
-                publicUrl,
-                obsolete.conn,
-                obsolete.accountId,
-                obsolete.webhookId,
-              );
-            }
-          },
-          unsaved: async (config, s) => {
-            // A webhook just made, that nothing stored names, would never be removed.
-            const made = config.webhook && config.webhook.id !== previous?.destination.config.webhook?.id;
-            if (made && config.webhook) {
-              await removeBasecampWebhook(s, integrations, publicUrl, conn, config.account.id, config.webhook.id);
-            }
-          },
-        },
-      );
+      });
     }
     if (input.provider === "wrike") {
       const publicUrl = deps.options.publicUrl;
-      let previous: Awaited<ReturnType<typeof findDeliveryTarget<"wrike">>>;
-      let obsolete: Awaited<ReturnType<typeof syncWrikeWebhook>>["obsolete"] = null;
-      return saveValidatedDestination(
-        c,
-        integrations,
-        conn,
-        common,
-        "wrike",
-        deps.integrations.wrike,
-        async (s) => {
-          const prepared = await prepareWrikeDestination(s, integrations, publicUrl, conn, input.config);
-          if (!prepared.ok) return prepared;
-          previous = await findDeliveryTarget(integrations, access.project.id, "wrike");
-          const synced = await syncWrikeWebhook(
+      return saveWebhookSyncedDestination(c, integrations, conn, common, "wrike", deps.integrations.wrike, {
+        // A rejected token or refresh token has marked the connection already.
+        markReauth: false,
+        prepare: (s) => prepareWrikeDestination(s, integrations, publicUrl, conn, input.config),
+        sync: (s, prepared, previous) =>
+          syncWrikeWebhook(
             s,
             publicUrl,
             {
@@ -902,99 +875,54 @@ export const destinationsRoute = new Hono<AppEnv>()
               grant: prepared.grant,
               folders: prepared.folders,
             },
-            previous ?? null,
-          );
-          obsolete = synced.obsolete;
-          return { ok: true, config: synced.config };
+            previous,
+          ),
+        removeObsolete: (s, obsolete) =>
+          removeWrikeWebhooks(s, integrations, publicUrl, obsolete.conn, obsolete.webhookIds),
+        rollback: async (s, config, previous) => {
+          const kept = new Set(previous?.destination.config.webhook?.hooks.map((h) => h.id));
+          const made = (config.webhook?.hooks ?? []).filter((h) => !kept.has(h.id)).map((h) => h.id);
+          await removeWrikeWebhooks(s, integrations, publicUrl, conn, made);
         },
-        {
-          // A rejected token or refresh token has marked the connection already.
-          markReauth: false,
-          saved: async (_config, s) => {
-            if (obsolete) await removeWrikeWebhooks(s, integrations, publicUrl, obsolete.conn, obsolete.webhookIds);
-          },
-          unsaved: async (config, s) => {
-            // Webhooks just made, that nothing stored names, would never be removed.
-            const kept = new Set(previous?.destination.config.webhook?.hooks.map((h) => h.id));
-            const made = (config.webhook?.hooks ?? []).filter((h) => !kept.has(h.id)).map((h) => h.id);
-            await removeWrikeWebhooks(s, integrations, publicUrl, conn, made);
-          },
-        },
-      );
+      });
     }
     if (input.provider === "teamwork") {
       const publicUrl = deps.options.publicUrl;
-      let previous: Awaited<ReturnType<typeof findDeliveryTarget<"teamwork">>>;
-      let obsolete: Awaited<ReturnType<typeof syncTeamworkWebhook>>["obsolete"] = null;
-      return saveValidatedDestination(
-        c,
-        integrations,
-        conn,
-        common,
-        "teamwork",
-        deps.integrations.teamwork,
-        async (s) => {
-          const prepared = await prepareTeamworkDestination(s, integrations, conn, input.config);
-          if (!prepared.ok) return prepared;
-          previous = await findDeliveryTarget(integrations, access.project.id, "teamwork");
-          const synced = await syncTeamworkWebhook(
+      return saveWebhookSyncedDestination(c, integrations, conn, common, "teamwork", deps.integrations.teamwork, {
+        // A rejected token or refresh token has marked the connection already.
+        markReauth: false,
+        prepare: (s) => prepareTeamworkDestination(s, integrations, conn, input.config),
+        sync: (s, prepared, previous) =>
+          syncTeamworkWebhook(
             s,
             publicUrl,
             { projectId: access.project.id, conn, config: prepared.config, grant: prepared.grant },
-            previous ?? null,
-          );
-          obsolete = synced.obsolete;
-          return { ok: true, config: synced.config };
+            previous,
+          ),
+        removeObsolete: (s, obsolete) => removeTeamworkWebhooks(s, obsolete.conn, obsolete.webhookIds),
+        rollback: async (s, config, previous) => {
+          const kept = new Set(previous?.destination.config.webhook?.ids);
+          const made = (config.webhook?.ids ?? []).filter((id) => !kept.has(id));
+          await removeTeamworkWebhooks(s, conn, made);
         },
-        {
-          // A rejected token or refresh token has marked the connection already.
-          markReauth: false,
-          saved: async (_config, s) => {
-            if (obsolete) await removeTeamworkWebhooks(s, obsolete.conn, obsolete.webhookIds);
-          },
-          unsaved: async (config, s) => {
-            // Webhooks just made, that nothing stored names, would never be removed.
-            const kept = new Set(previous?.destination.config.webhook?.ids);
-            const made = (config.webhook?.ids ?? []).filter((id) => !kept.has(id));
-            await removeTeamworkWebhooks(s, conn, made);
-          },
-        },
-      );
+      });
     }
     if (input.provider === "clickup") {
-      let previous: Awaited<ReturnType<typeof findDeliveryTarget<"clickup">>>;
-      let obsolete: Awaited<ReturnType<typeof syncWebhook>>["obsolete"] = null;
-      return saveValidatedDestination(
-        c,
-        integrations,
-        conn,
-        common,
-        "clickup",
-        deps.integrations.clickup,
-        async (s) => {
-          const prepared = await prepareClickupDestination(s, conn, input.config);
-          if (!prepared.ok) return prepared;
-          previous = await findDeliveryTarget(integrations, access.project.id, "clickup");
-          const synced = await syncWebhook(
+      return saveWebhookSyncedDestination(c, integrations, conn, common, "clickup", deps.integrations.clickup, {
+        prepare: (s) => prepareClickupDestination(s, conn, input.config),
+        sync: (s, prepared, previous) =>
+          syncWebhook(
             s,
             deps.options.publicUrl,
             { projectId: access.project.id, conn, config: prepared.config, token: prepared.token },
-            previous ?? null,
-          );
-          obsolete = synced.obsolete;
-          return { ok: true, config: synced.config };
+            previous,
+          ),
+        removeObsolete: (s, obsolete) => removeWebhook(s, obsolete.conn, obsolete.webhookId),
+        rollback: async (s, config, previous) => {
+          const made = config.webhook && config.webhook.id !== previous?.destination.config.webhook?.id;
+          if (made && config.webhook) await removeWebhook(s, conn, config.webhook.id);
         },
-        {
-          saved: async (_config, s) => {
-            if (obsolete) await removeWebhook(s, obsolete.conn, obsolete.webhookId);
-          },
-          unsaved: async (config, s) => {
-            // A webhook just made, that nothing stored names, would never be removed.
-            const made = config.webhook && config.webhook.id !== previous?.destination.config.webhook?.id;
-            if (made && config.webhook) await removeWebhook(s, conn, config.webhook.id);
-          },
-        },
-      );
+      });
     }
     if (input.provider === "slack") {
       return saveValidatedDestination(c, integrations, conn, common, "slack", deps.integrations.slack, (s) =>
