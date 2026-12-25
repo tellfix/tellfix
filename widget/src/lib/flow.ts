@@ -20,7 +20,7 @@ type Step =
   | { name: "commenting" }
   | { name: "requesting" }
   | { name: "submitting" }
-  | { name: "done"; issueId: string }
+  | { name: "done"; issueId: string; url?: string }
   /** `retry`: the form can be brought back as it was (a failed send). A
    *  recording that failed has nothing to go back to. */
   | { name: "error"; message: string; retry: boolean };
@@ -68,7 +68,7 @@ export type FlowAction =
   | { type: "attachReplay" }
   | { type: "attached"; run: number }
   | { type: "submit" }
-  | { type: "sent"; run: number; issueId: string }
+  | { type: "sent"; run: number; issueId: string; url?: string }
   | { type: "failed"; run: number; message: string; retry: boolean }
   /** Back from an error to the form, with what was in it. */
   | { type: "retry" }
@@ -162,7 +162,7 @@ export function reduceFlow(flow: Flow, action: FlowAction): Flow {
       // one go; its pin is what says it was sent.
       return flow.comment
         ? { ...to({ name: "commenting" }), commentsSent: (flow.commentsSent ?? 0) + 1 }
-        : to({ name: "done", issueId: action.issueId });
+        : to({ name: "done", issueId: action.issueId, ...(action.url ? { url: action.url } : {}) });
     case "failed":
       return step.name === "submitting" ||
         step.name === "recording" ||

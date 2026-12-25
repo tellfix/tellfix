@@ -7,6 +7,7 @@ import { loadStoredDraft, saveStoredDraft } from "./lib/draft-storage.ts";
 import { loadReporterEmail, loadReporterName, saveReporterEmail, saveReporterName } from "./lib/email.ts";
 import { TellfixWidget } from "./widget.tsx";
 import { useTellfixWidget } from "./use-tellfix-widget.ts";
+import { Result } from "./components/Result.tsx";
 import { BUSY_ATTRIBUTE, OPEN_ATTRIBUTE, TELLFIX_HOST_ID, isTellfixEvent } from "./lib/shadow-host.ts";
 
 // jsdom has no mic. A recording that caught voice opens the composer with
@@ -2605,5 +2606,174 @@ describe("TellfixWidget discard confirmation and local draft recovery", () => {
       URL.createObjectURL = origCreate;
       URL.revokeObjectURL = origRevoke;
     }
+  });
+
+  it("shows Copy link and Open report actions when transport returns a valid report URL", async () => {
+    const reportUrl = "https://app.tellfix.test/projects/p-1/issues/issue-42";
+    const writeText = vi.fn(async () => {});
+    const originalClipboard = navigator.clipboard;
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+
+    try {
+      act(() => {
+        root.render(
+          <TellfixProvider transport={{ send: vi.fn(async () => ({ id: "issue-42", url: reportUrl })) }}>
+            <TellfixWidget />
+          </TellfixProvider>,
+        );
+      });
+      await uiReady();
+      act(() => findButton("Send feedback")?.click());
+      await uiReady();
+      act(() => findButton("Suggest a feature")?.click());
+      await uiReady();
+      const textarea = shadow()?.querySelector<HTMLTextAreaElement>("textarea");
+      expect(textarea).not.toBeNull();
+      act(() => typeInto(textarea!, "Add instant share links"));
+      await act(async () => {
+        findButton("Send idea")?.click();
+        await Promise.resolve();
+      });
+
+      const copyBtn = findButton("Copy link");
+      expect(copyBtn).toBeDefined();
+      const openLink = shadow()?.querySelector<HTMLAnchorElement>("a");
+      expect(openLink).not.toBeNull();
+      expect(openLink!.textContent).toContain("Open report");
+      expect(openLink!.getAttribute("href")).toBe(reportUrl);
+      expect(openLink!.getAttribute("target")).toBe("_blank");
+      expect(openLink!.getAttribute("rel")).toBe("noopener noreferrer");
+      expect(findButton("Close")).toBeDefined();
+
+      await act(async () => {
+        copyBtn!.click();
+        await Promise.resolve();
+      });
+      expect(writeText).toHaveBeenCalledWith(reportUrl);
+      expect(findButton("Copied")).toBeDefined();
+      const liveRegions = [...(shadow()?.querySelectorAll('[aria-live="polite"]') ?? [])];
+      expect(liveRegions.some((el) => el.textContent?.includes("Link copied to clipboard."))).toBe(true);
+    } finally {
+      Object.defineProperty(navigator, "clipboard", {
+        value: originalClipboard,
+        configurable: true,
+      });
+    }
+  });
+
+  it("shows an inline fallback message when clipboard copy is blocked", async () => {
+    const reportUrl = "https://app.tellfix.test/projects/p-1/issues/issue-99";
+    const writeText = vi.fn(async () => {
+      throw new DOMException("Blocked by Permissions-Policy", "NotAllowedError");
+    });
+    const originalClipboard = navigator.clipboard;
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+
+    try {
+      act(() => {
+        root.render(
+          <TellfixProvider transport={{ send: vi.fn(async () => ({ id: "issue-99", url: reportUrl })) }}>
+            <TellfixWidget />
+          </TellfixProvider>,
+        );
+      });
+      await uiReady();
+      act(() => findButton("Send feedback")?.click());
+      await uiReady();
+      act(() => findButton("Suggest a feature")?.click());
+      await uiReady();
+      const textarea = shadow()?.querySelector<HTMLTextAreaElement>("textarea");
+      expect(textarea).not.toBeNull();
+      act(() => typeInto(textarea!, "Clipboard policy fallback"));
+      await act(async () => {
+        findButton("Send idea")?.click();
+        await Promise.resolve();
+      });
+
+      await act(async () => {
+        findButton("Copy link")?.click();
+        await Promise.resolve();
+      });
+
+      expect(writeText).toHaveBeenCalledWith(reportUrl);
+      expect(shadow()?.textContent).toContain("Couldn't copy link. Use Open report instead.");
+      expect(shadow()?.querySelector<HTMLAnchorElement>("a")?.getAttribute("href")).toBe(reportUrl);
+    } finally {
+      Object.defineProperty(navigator, "clipboard", {
+        value: originalClipboard,
+        configurable: true,
+      });
+    }
+  });
+
+  it("keeps a failed copy's message when an earlier copy's reset was due", async () => {
+    const writeText = vi
+      .fn<(text: string) => Promise<void>>()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new DOMException("Blocked", "NotAllowedError"));
+    const originalClipboard = navigator.clipboard;
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const resultRoot = createRoot(host);
+    vi.useFakeTimers();
+    try {
+      act(() => {
+        resultRoot.render(<Result kind="success" url="https://app.tellfix.test/r/1" position="bottom-right" />);
+      });
+      const copy = () => act(async () => host.querySelector("button")?.click());
+      await copy();
+      expect(host.textContent).toContain("Link copied to clipboard.");
+      act(() => void vi.advanceTimersByTime(1000));
+      await copy();
+      act(() => void vi.advanceTimersByTime(5000));
+      expect(host.textContent).toContain("Couldn't copy link. Use Open report instead.");
+    } finally {
+      vi.useRealTimers();
+      act(() => resultRoot.unmount());
+      host.remove();
+      Object.defineProperty(navigator, "clipboard", { value: originalClipboard, configurable: true });
+    }
+  });
+
+  it.each([
+    ["missing", undefined],
+    ["invalid protocol", "javascript:alert(1)"],
+    ["malformed", "not-a-valid-url"],
+  ])("hides link controls and shows only Close when report URL is %s", async (_, badUrl) => {
+    act(() => {
+      root.render(
+        <TellfixProvider
+          transport={{
+            send: vi.fn(async () => (badUrl === undefined ? { id: "issue-1" } : { id: "issue-1", url: badUrl })),
+          }}
+        >
+          <TellfixWidget />
+        </TellfixProvider>,
+      );
+    });
+    await uiReady();
+    act(() => findButton("Send feedback")?.click());
+    await uiReady();
+    act(() => findButton("Suggest a feature")?.click());
+    await uiReady();
+    const textarea = shadow()?.querySelector<HTMLTextAreaElement>("textarea");
+    expect(textarea).not.toBeNull();
+    act(() => typeInto(textarea!, "Embedded widget confirmation"));
+    await act(async () => {
+      findButton("Send idea")?.click();
+      await Promise.resolve();
+    });
+
+    expect(shadow()?.textContent).toContain("Thanks! Your idea was sent.");
+    expect(findButton("Copy link")).toBeUndefined();
+    expect(shadow()?.querySelector("a")).toBeNull();
+    expect(findButton("Close")).toBeDefined();
   });
 });
