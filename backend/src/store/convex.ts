@@ -262,6 +262,9 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
     },
 
     issues: {
+      // Every create rewrites its project's row (the report counts), so those
+      // for one project at the same time conflict, and Convex gives up on some.
+      createConcurrency: 1,
       async listForProject(projectId, options) {
         return (await readIssues(projectId, options)).rows;
       },
@@ -339,6 +342,13 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       },
       async findImported(projectId, source, importId) {
         return maybe(await convex.query(api.issues.findImported, { projectId, source, importId }), toIssue);
+      },
+      async findImportedMany(projectId, refs) {
+        if (refs.length === 0) return [];
+        return convex.query(api.issues.findImportedMany, {
+          projectId,
+          refs: refs.map(({ source, importId }) => ({ source, importId })),
+        });
       },
       async create({ createdAt, ...input }, once) {
         return convex.mutation(api.issues.create, {
@@ -509,6 +519,15 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
             mentionedUserIds: [...input.mentionedUserIds],
           }),
         );
+      },
+      async createSyncedComment(input) {
+        return maybe(await convex.mutation(api.collaboration.createSyncedComment, input), toIssueComment);
+      },
+      async recordExternalCommentLink(input) {
+        return convex.mutation(api.collaboration.recordExternalCommentLink, input);
+      },
+      async hasExternalComment(provider, destinationId, externalCommentId) {
+        return convex.query(api.collaboration.hasExternalComment, { provider, destinationId, externalCommentId });
       },
       async updateComment(id, body, mentionedUserIds) {
         return maybe(
@@ -780,8 +799,13 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
     },
 
     rateLimits: {
-      async hit(key, windowMs, now) {
-        const { count, resetAt } = await convex.mutation(api.rateLimits.hit, { key, windowMs, now: now.getTime() });
+      async hit(key, windowMs, now, amount) {
+        const { count, resetAt } = await convex.mutation(api.rateLimits.hit, {
+          key,
+          windowMs,
+          now: now.getTime(),
+          ...(amount !== undefined && { amount }),
+        });
         return { count, resetAt: new Date(resetAt) };
       },
     },
