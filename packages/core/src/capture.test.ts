@@ -610,6 +610,269 @@ describe("captureViewport and bakeMarks", () => {
     expect(shot.size).toBe(window.innerWidth * 2);
   });
 
+  describe("with images still loading", () => {
+    const pendingImage = () => {
+      const img = document.createElement("img");
+      Object.defineProperty(img, "complete", { value: false, configurable: true });
+      document.body.append(img);
+      return img;
+    };
+    /** Reports `shown` as on screen, and any other image as not. */
+    const showOnly = (...shown: Element[]) =>
+      vi.stubGlobal(
+        "IntersectionObserver",
+        class {
+          private readonly targets: Element[] = [];
+          private readonly done: (entries: unknown[]) => void;
+          constructor(done: (entries: unknown[]) => void, options?: { root?: unknown }) {
+            // Without it, a page in a frame is judged by what the page around it shows.
+            expect(options?.root).toBe(document);
+            this.done = done;
+          }
+          observe(target: Element) {
+            if (this.targets.push(target) > 1) return;
+            queueMicrotask(() =>
+              this.done(this.targets.map((t) => ({ target: t, isIntersecting: shown.includes(t) }))),
+            );
+          }
+          disconnect() {}
+        },
+      );
+    /** Settles once something waits for `event` on `el`, however busy the machine is. */
+    const listenedTo = (el: Element, event: string) =>
+      new Promise<void>((resolve) => {
+        const listen = el.addEventListener.bind(el);
+        el.addEventListener = (type: string, ...rest: [never, never]) => {
+          listen(type, ...rest);
+          if (type === event) resolve();
+        };
+      });
+    const contextLoader = () => {
+      const { loader, domToCanvas } = fakeLoader();
+      const createContext = vi.fn(async (node: Node, opts: object) => ({ node, ...opts }));
+      const draw = vi.fn(async (context: { node: Node; timeout: number }) =>
+        domToCanvas(context.node, context as never),
+      );
+      loader.rasteriser = async () => ({ domToCanvas: draw as never, createContext: createContext as never });
+      return { loader, createContext, draw };
+    };
+
+    afterEach(() => {
+      document.body.innerHTML = "";
+    });
+
+    it("does not wait for one that is not on screen", async () => {
+      pendingImage();
+      showOnly();
+      const { loader, createContext, draw } = contextLoader();
+      await captureViewport({ loader });
+      // The library's own wait, for every image on the page, is cut short, and
+      // what it fetches to draw the shot still gets the whole timeout.
+      expect(createContext).toHaveBeenCalledWith(
+        document.documentElement,
+        expect.objectContaining({
+          timeout: 1,
+          autoDestruct: true,
+          // what sizes the shot and masks it has to come along
+          width: window.innerWidth,
+          height: window.innerHeight,
+          scale: 2,
+          filter: expect.any(Function),
+          onCloneEachNode: expect.any(Function),
+        }),
+      );
+      expect(draw).toHaveBeenCalledWith(expect.objectContaining({ timeout: 6000 }));
+    });
+
+    it.each(["load", "error"])("waits for one on screen until its %s event", async (event) => {
+      pendingImage();
+      const img = pendingImage();
+      showOnly(img);
+      const { loader, createContext } = contextLoader();
+      const waiting = listenedTo(img, event);
+      const shot = captureViewport({ loader });
+      await waiting;
+      expect(createContext).not.toHaveBeenCalled();
+      img.dispatchEvent(new Event(event));
+      await shot;
+      expect(createContext).toHaveBeenCalledOnce();
+    });
+
+    it("does not fetch one that is not on screen, and still draws one that is from the same address", async () => {
+      const logo = "https://acme.test/logo.png";
+      const hidden = pendingImage();
+      hidden.src = logo;
+      // out of reach of `document.images`
+      const shadow = document.body.appendChild(document.createElement("div")).attachShadow({ mode: "open" });
+      const shown = shadow.appendChild(document.createElement("img"));
+      shown.src = logo;
+      showOnly();
+      const { loader, createContext } = contextLoader();
+      await captureViewport({ loader });
+      const { filter, onCloneEachNode } = createContext.mock.calls[0]![1] as {
+        filter: (node: Node) => boolean;
+        onCloneEachNode: (clone: Node) => void;
+      };
+      // As modern-screenshot does: `filter`, then the clone.
+      const drawn = (img: HTMLImageElement) => {
+        expect(filter(img)).toBe(true);
+        const clone = img.cloneNode(false) as HTMLImageElement;
+        onCloneEachNode(clone);
+        return clone.src;
+      };
+      expect(drawn(hidden)).toMatch(/^data:image\/gif/);
+      expect(drawn(shown)).toBe(logo);
+      expect(hidden.src).toBe(logo);
+      // A canvas is cloned as an image, after an image it falls back to.
+      filter(hidden);
+      onCloneEachNode(hidden.cloneNode(false));
+      const canvas = document.createElement("img");
+      canvas.src = "data:image/png;base64,canvas";
+      onCloneEachNode(canvas);
+      expect(canvas.src).toBe("data:image/png;base64,canvas");
+    });
+
+    it("waits for the poster of a video on screen that has nothing to play", async () => {
+      const poster = document.createElement("img");
+      vi.stubGlobal("Image", function () {
+        return poster;
+      });
+      const video = document.body.appendChild(document.createElement("video"));
+      video.poster = "https://acme.test/poster.png";
+      showOnly(video);
+      const { loader, createContext } = contextLoader();
+      const waiting = listenedTo(poster, "load");
+      const shot = captureViewport({ loader });
+      await waiting;
+      expect(poster.src).toBe("https://acme.test/poster.png");
+      expect(createContext).not.toHaveBeenCalled();
+      poster.dispatchEvent(new Event("load"));
+      await shot;
+      expect(createContext).toHaveBeenCalledOnce();
+    });
+
+    it("waits for a video on screen until it has a frame to show", async () => {
+      const video = document.body.appendChild(document.createElement("video"));
+      Object.defineProperty(video, "networkState", { value: HTMLMediaElement.NETWORK_LOADING });
+      Object.defineProperty(video, "currentSrc", { value: "https://acme.test/tour.mp4" });
+      showOnly(video);
+      const { loader, createContext } = contextLoader();
+      const waiting = listenedTo(video, "loadeddata");
+      const shot = captureViewport({ loader });
+      await waiting;
+      expect(createContext).not.toHaveBeenCalled();
+      video.dispatchEvent(new Event("loadeddata"));
+      await shot;
+      expect(createContext).toHaveBeenCalledOnce();
+    });
+
+    it("still draws where the observer refuses the page as its root", async () => {
+      pendingImage();
+      vi.stubGlobal(
+        "IntersectionObserver",
+        vi.fn(() => {
+          throw new TypeError("root is not an Element");
+        }),
+      );
+      const { loader, createContext } = contextLoader();
+      await captureViewport({ loader });
+      expect(createContext).toHaveBeenCalledOnce();
+    });
+
+    it("still draws where there is no IntersectionObserver", async () => {
+      pendingImage();
+      vi.stubGlobal("IntersectionObserver", undefined);
+      const { loader, createContext } = contextLoader();
+      await captureViewport({ loader });
+      expect(createContext).toHaveBeenCalledOnce();
+    });
+
+    it("gives up on one on screen after the asset timeout", async () => {
+      showOnly(pendingImage());
+      const { loader, createContext } = contextLoader();
+      await captureViewport({ loader, assetTimeoutMs: 30 });
+      expect(createContext).toHaveBeenCalledOnce();
+    });
+  });
+
+  describe("with a video on the page", () => {
+    /** Reads the video as modern-screenshot does: right after `filter` lets it through. */
+    const drawnAs = async (video: HTMLVideoElement, fail = false) => {
+      const { loader, domToCanvas } = fakeLoader();
+      let read: { currentSrc: string; poster: string } | undefined;
+      loader.rasteriser = async () => ({
+        domToCanvas: (async (node: Node, opts: { filter: (n: Node) => boolean }) => {
+          if (opts.filter(video)) read = { currentSrc: video.currentSrc, poster: video.poster };
+          if (fail) throw new Error("no shot");
+          return domToCanvas(node, opts as never);
+        }) as never,
+      });
+      const shot = captureViewport({ loader });
+      await (fail ? expect(shot).rejects.toThrow("no shot") : shot);
+      expect(Object.getOwnPropertyDescriptor(video, "currentSrc")).toBeUndefined();
+      expect(Object.getOwnPropertyDescriptor(video, "poster")).toBeUndefined();
+      return read;
+    };
+    const video = (props: Record<string, unknown>) => {
+      const el = document.body.appendChild(document.createElement("video"));
+      el.getBoundingClientRect = () => new DOMRect(0, 0, 200, 100);
+      for (const [name, value] of Object.entries(props)) {
+        Object.defineProperty(el, name, { value, configurable: true });
+      }
+      return el;
+    };
+    const PLAYING = { readyState: 4, videoWidth: 400, videoHeight: 200, offsetWidth: 200, offsetHeight: 100 };
+
+    afterEach(() => {
+      document.body.innerHTML = "";
+    });
+
+    it("draws one that has not loaded as its poster, or as nothing, instead of loading it again", async () => {
+      const bare = await drawnAs(video({}));
+      expect(bare).toEqual({ currentSrc: "", poster: expect.stringMatching(/^data:image\/gif/) });
+      const withPoster = video({});
+      withPoster.setAttribute("poster", "https://acme.test/poster.png");
+      expect(await drawnAs(withPoster)).toEqual({ currentSrc: "", poster: "https://acme.test/poster.png" });
+      expect(withPoster.poster).toBe("https://acme.test/poster.png");
+    });
+
+    it("draws one that is playing as the frame it shows", async () => {
+      vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue("data:image/png;base64,frame");
+      expect(await drawnAs(video(PLAYING))).toEqual({ currentSrc: "", poster: "data:image/png;base64,frame" });
+    });
+
+    it("leaves one whose pixels it may not read to the library", async () => {
+      vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockImplementation(() => {
+        throw new DOMException("tainted", "SecurityError");
+      });
+      const other = video(PLAYING);
+      other.setAttribute("poster", "https://acme.test/poster.png");
+      expect((await drawnAs(other))?.poster).toBe("https://acme.test/poster.png");
+    });
+
+    it("lets the page set a video's poster as soon as it is cloned, before the shot is done", async () => {
+      const el = video({});
+      const { loader, domToCanvas } = fakeLoader();
+      loader.rasteriser = async () => ({
+        domToCanvas: (async (
+          node: Node,
+          opts: { filter: (n: Node) => boolean; onCloneEachNode: (clone: Node) => void },
+        ) => {
+          opts.filter(el);
+          opts.onCloneEachNode(document.createElement("img"));
+          el.poster = "https://acme.test/next.png";
+          return domToCanvas(node, opts as never);
+        }) as never,
+      });
+      await captureViewport({ loader });
+      expect(el.getAttribute("poster")).toBe("https://acme.test/next.png");
+    });
+
+    it("puts the video back as it was when the shot fails", async () => {
+      expect(await drawnAs(video({}), true)).toBeDefined();
+    });
+  });
+
   it("scales from viewport area rather than full document area and sets SVG viewBox to scroll offset", async () => {
     const origScrollX = window.scrollX;
     const origScrollY = window.scrollY;
