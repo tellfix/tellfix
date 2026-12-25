@@ -35,7 +35,7 @@ export interface Api {
   pollLogin(deviceCode: string): Promise<PollResult>;
   account(token: string): Promise<Account>;
   projects(token: string): Promise<ProjectSummary[]>;
-  sendReport(token: string, body: FormData): Promise<{ id: string }>;
+  sendReport(token: string, body: FormData): Promise<{ id: string; url?: string }>;
   /** Ends the token. Answers the same whether or not it was still valid. */
   revoke(token: string): Promise<void>;
 }

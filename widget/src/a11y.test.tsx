@@ -929,6 +929,7 @@ describe("widget keyboard accessibility and live regions", () => {
               onSubmit={() => {}}
             />
             <Result kind="success" position="bottom-right" onClose={() => {}} />
+            <Result kind="success" url="https://app.test/projects/p/issues/i" position="bottom-right" />
             <Result kind="error" message="Failed" position="bottom-right" onRetry={() => {}} onClose={() => {}} />
             <VoiceNote clip={new Blob(["voice"])} onChange={() => {}} />
             <FixedNotice count={1} message={null} position="bottom-right" aboveLauncher={false} onClose={() => {}} />
@@ -950,6 +951,12 @@ describe("widget keyboard accessibility and live regions", () => {
       assertMinTarget24(byText("Add a screenshot"), "FeatureComposer Add a screenshot");
       assertMinTarget24(byText("Remove"), "FeatureComposer Remove");
       assertMinTarget24(byText("Close"), "Result Close");
+      assertMinTarget24(byText("Copy link"), "Result Copy link");
+      const openReport = container.querySelector<HTMLAnchorElement>('a[href="https://app.test/projects/p/issues/i"]');
+      expect(openReport?.className.split(/\s+/)).toEqual(
+        expect.arrayContaining(["min-h-[24px]", "min-w-[24px]", "focus-ring"]),
+      );
+      assertCoarseTarget44(openReport, "Result Open report");
       assertMinTarget24(byText("Try again"), "Result Try again");
       const dismissButtons = buttons.filter((b) => b.textContent?.trim() === "Dismiss");
       expect(dismissButtons).toHaveLength(2);
