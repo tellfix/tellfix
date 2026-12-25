@@ -57,7 +57,7 @@ export function reportLinks(deps: Deps, limited: boolean): FileLinks {
   return limited ? { presignGet: async (key) => `${deps.options.publicUrl}/api/files/${key}` } : deps.storage;
 }
 
-export interface ToIssuesOptions {
+interface ToIssuesOptions {
   /** The project's Sentry organization (or a per-row lookup for cross-project
    *  batches), for links to each report's Sentry ids. */
   sentryOrg?: string | null | ((row: IssueRow) => string | null | undefined);

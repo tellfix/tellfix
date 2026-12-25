@@ -95,6 +95,11 @@ export interface WidgetMessages {
   finishingRecording: string;
   attachingReplay: string;
   featureConfirmationMessage: string;
+  copyLink: string;
+  copied: string;
+  openReport: string;
+  linkCopiedAnnouncement: string;
+  copyLinkFailed: string;
   somethingWentWrong: string;
   tryAgain: string;
   recordingFailed: string;

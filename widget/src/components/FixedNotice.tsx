@@ -4,12 +4,9 @@ import { useWidgetMessages } from "../lib/i18n/context.ts";
 import { formatMessage } from "../lib/i18n/types.ts";
 import { panelClass, type Position } from "../lib/position.ts";
 
-/** What the notice says when the project wrote nothing of its own. */
-export const DEFAULT_FIXED_NOTICE = "Thanks for reporting it. The team has fixed it.";
-
 /** "Fixed since you reported it": shown once, on the visit after a bug
  *  report this browser sent was resolved, when the project turned it on. */
-export interface FixedNoticeProps {
+interface FixedNoticeProps {
   /** How many of this browser's reports were fixed. */
   count: number;
   /** The project's own words; the default when null. */

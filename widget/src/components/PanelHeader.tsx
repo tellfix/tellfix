@@ -3,7 +3,7 @@ import { IconButton } from "./Buttons.tsx";
 import { X } from "./icons.tsx";
 import { useWidgetMessages } from "../lib/i18n/context.ts";
 
-export interface PanelHeaderProps {
+interface PanelHeaderProps {
   title: ReactNode;
   titleId?: string;
   onClose: () => void;

@@ -33,9 +33,10 @@ export interface Report {
 }
 
 /** What a transport reports back. `id` is whatever the receiving side assigned,
- *  if it assigned anything; the UI shows it when present. */
+ *  if it assigned anything; `url`, when present, links to the saved report. */
 export interface SubmitResult {
   id?: string;
+  url?: string;
 }
 
 /** Where reports go. `tellfixTransport()` is the default; a host with its own

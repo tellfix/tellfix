@@ -1,9 +1,20 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { CompactActionButton } from "./Buttons.tsx";
-import { Check, X } from "./icons.tsx";
+import { ArrowUpRight, Check, Copy, X } from "./icons.tsx";
 import { DiscardStrip } from "./DiscardStrip.tsx";
 import { useWidgetMessages } from "../lib/i18n/context.ts";
 import { panelClass, type Position } from "../lib/position.ts";
+
+function validHttpUrl(value?: string): string | undefined {
+  if (!value) return undefined;
+  try {
+    const parsed = new URL(value);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") return parsed.href;
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
 
 /** After Send: sending, sent, or failed. Also what shows while a recording
  *  finishes. */
@@ -13,6 +24,9 @@ export interface ResultProps {
    *  it is no use to the person who sent it; the panel carries it as
    *  `data-report-id` for a host that wants to read it. */
   id?: string;
+  /** The dashboard URL for the sent report, when the transport returned one.
+   *  When present and valid (http/https), shows Copy link and Open report actions. */
+  url?: string;
   /** Why sending failed. On `loading`, what is under way: the built-in flow
    *  also shows this while a recording is finishing. Default "Sending…". */
   message?: string;
@@ -29,12 +43,25 @@ export interface ResultProps {
   onRetry?: () => void;
 }
 
-export function Result({ kind, id, message, thanks, position, onClose, onRetry }: ResultProps) {
+export function Result({ kind, id, url, message, thanks, position, onClose, onRetry }: ResultProps) {
   const m = useWidgetMessages();
   const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [copyFeedback, setCopyFeedback] = useState<{ url: string; state: "copied" | "error" } | null>(null);
   const tryAgainRef = useRef<HTMLButtonElement>(null);
   const wasConfirmingRef = useRef(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef = useRef(true);
   const confirming = kind === "error" && !!onRetry && confirmDiscard;
+  const safeUrl = validHttpUrl(url);
+  const copyState = safeUrl && copyFeedback?.url === safeUrl ? copyFeedback.state : "idle";
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   useLayoutEffect(() => {
     if (wasConfirmingRef.current && !confirming) {
@@ -46,6 +73,25 @@ export function Result({ kind, id, message, thanks, position, onClose, onRetry }
   const handleDismiss = () => {
     if (onRetry) setConfirmDiscard(true);
     else onClose?.();
+  };
+
+  const handleCopy = async () => {
+    if (!safeUrl) return;
+    // An earlier copy's reset must not wipe what this one says.
+    if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error("Clipboard unavailable");
+      await navigator.clipboard.writeText(safeUrl);
+      if (!mountedRef.current) return;
+      setCopyFeedback({ url: safeUrl, state: "copied" });
+      if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => {
+        if (mountedRef.current) setCopyFeedback(null);
+      }, 1800);
+    } catch {
+      if (!mountedRef.current) return;
+      setCopyFeedback({ url: safeUrl, state: "error" });
+    }
   };
 
   return (
@@ -67,9 +113,51 @@ export function Result({ kind, id, message, thanks, position, onClose, onRetry }
             <Check className="mt-0.5 h-4 w-4 shrink-0" />
             <span className="min-w-0 [overflow-wrap:anywhere]">{thanks ?? m.confirmationMessage}</span>
           </p>
-          <CompactActionButton onClick={onClose} className="mt-3 text-muted hover:text-emphasis">
-            {m.close}
-          </CompactActionButton>
+          {safeUrl ? (
+            <>
+              <div className="mt-4 flex items-center gap-3">
+                <CompactActionButton
+                  onClick={() => {
+                    void handleCopy();
+                  }}
+                  className="whitespace-nowrap rounded-lg bg-brand px-2.5 py-1.5 font-bold text-on-brand hover:bg-brand-hover"
+                >
+                  {copyState === "copied" ? (
+                    <Check className="h-3.5 w-3.5 shrink-0" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5 shrink-0" />
+                  )}
+                  <span>{copyState === "copied" ? m.copied : m.copyLink}</span>
+                </CompactActionButton>
+                <a
+                  href={safeUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex min-h-[24px] min-w-[24px] pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] items-center gap-0.5 whitespace-nowrap rounded-md text-xs font-bold text-emphasis hover:text-default focus-ring"
+                >
+                  <span>{m.openReport}</span>
+                  <ArrowUpRight className="h-3.5 w-3.5 shrink-0" />
+                </a>
+                <CompactActionButton
+                  onClick={onClose}
+                  className="ml-auto whitespace-nowrap text-muted hover:text-emphasis"
+                >
+                  {m.close}
+                </CompactActionButton>
+              </div>
+              <p
+                role="status"
+                aria-live="polite"
+                className={copyState === "error" ? "mt-2 text-xs text-muted" : "sr-only"}
+              >
+                {copyState === "copied" ? m.linkCopiedAnnouncement : copyState === "error" ? m.copyLinkFailed : ""}
+              </p>
+            </>
+          ) : (
+            <CompactActionButton onClick={onClose} className="mt-3 text-muted hover:text-emphasis">
+              {m.close}
+            </CompactActionButton>
+          )}
         </div>
       )}
 
