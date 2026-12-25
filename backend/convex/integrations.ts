@@ -81,13 +81,13 @@ export const saveConnection = serverMutation({
       )
       .unique();
     if (existing) {
-      await ctx.db.patch(existing._id, {
+      await ctx.db.patch("connections", existing._id, {
         label: input.label,
         auth: input.auth,
         credentials: input.credentials,
         status: "active",
       });
-      const updated = await ctx.db.get(existing._id);
+      const updated = await ctx.db.get("connections", existing._id);
       if (!updated) throw new Error("connection vanished during save");
       return strip(updated);
     }
@@ -110,7 +110,7 @@ export const setConnectionStatus = serverMutation({
     if (!row) return false;
     // Connections from before Azure DevOps have no credentials field: none.
     if (expectedCredentials !== undefined && (row.credentials ?? null) !== expectedCredentials) return false;
-    await ctx.db.patch(row._id, { status });
+    await ctx.db.patch("connections", row._id, { status });
     return true;
   },
 });
@@ -125,7 +125,7 @@ export const replaceCredentials = serverMutation({
       .withIndex("with_id", (q) => q.eq("id", id))
       .unique();
     if (!row || (row.credentials ?? null) !== expected) return false;
-    await ctx.db.patch(row._id, { credentials: next });
+    await ctx.db.patch("connections", row._id, { credentials: next });
     return true;
   },
 });
@@ -150,7 +150,7 @@ export const setConnectionLabel = serverMutation({
       .query("connections")
       .withIndex("with_id", (q) => q.eq("id", id))
       .unique();
-    if (row) await ctx.db.patch(row._id, { label });
+    if (row) await ctx.db.patch("connections", row._id, { label });
   },
 });
 
@@ -201,7 +201,7 @@ export const saveDestination = serverMutation({
     const existing = input.provider === "webhook" ? same.find((d) => d.connectionId === input.connectionId) : same[0];
     if (existing) {
       const health = savedWebhookHealth(healthOf(existing), input.enabled);
-      await ctx.db.patch(existing._id, {
+      await ctx.db.patch("destinations", existing._id, {
         connectionId: input.connectionId,
         config: input.config,
         enabled: input.enabled,
@@ -209,7 +209,7 @@ export const saveDestination = serverMutation({
         autoPaused: autoPauseDoc(health.autoPaused),
         updatedAt: now,
       });
-      const updated = await ctx.db.get(existing._id);
+      const updated = await ctx.db.get("destinations", existing._id);
       if (!updated) throw new Error("destination vanished during save");
       return strip(updated);
     }
@@ -350,7 +350,7 @@ export const claimDelivery = serverMutation({
         nextAttemptAt: existing.nextAttemptAt == null ? null : new Date(existing.nextAttemptAt),
       };
       if (!mayReclaimDelivery(current, new Date(now), { scheduled })) return null;
-      await ctx.db.patch(existing._id, {
+      await ctx.db.patch("deliveries", existing._id, {
         status: "pending",
         error: null,
         attempts: existing.attempts + 1,
@@ -358,7 +358,7 @@ export const claimDelivery = serverMutation({
         nextAttemptAt: null,
         updatedAt: now,
       });
-      const reset = await ctx.db.get(existing._id);
+      const reset = await ctx.db.get("deliveries", existing._id);
       return reset && strip(reset);
     }
     if (scheduled) return null;
@@ -440,14 +440,14 @@ export const finishDelivery = serverMutation({
       .unique();
     if (!row || row.status !== "pending") return null;
     if (attempts !== undefined && row.attempts !== attempts) return null;
-    await ctx.db.patch(row._id, {
+    await ctx.db.patch("deliveries", row._id, {
       status: outcome.ok ? "sent" : "failed",
       ...(outcome.ok && { externalId: outcome.externalId, externalUrl: outcome.url ?? null }),
       error: outcome.ok ? null : outcome.error,
       nextAttemptAt: outcome.ok ? null : (outcome.retryAt ?? null),
       updatedAt: Date.now(),
     });
-    const updated = await ctx.db.get(row._id);
+    const updated = await ctx.db.get("deliveries", row._id);
     return updated && strip(updated);
   },
 });
@@ -471,13 +471,13 @@ export const recordWebhookOutcome = serverMutation({
     const { paused, ...health } = nextWebhookHealth(before, outcome, { pauseAfter, now: new Date(now) });
     // Only a pause changes more than the count: most sends change nothing.
     if (!paused && health.failureStreak === before.failureStreak) return { ...strip(row), paused };
-    await ctx.db.patch(row._id, {
+    await ctx.db.patch("destinations", row._id, {
       enabled: health.enabled,
       failureStreak: health.failureStreak,
       autoPaused: autoPauseDoc(health.autoPaused),
       ...(paused && { updatedAt: now }),
     });
-    const updated = await ctx.db.get(row._id);
+    const updated = await ctx.db.get("destinations", row._id);
     return updated && { ...strip(updated), paused };
   },
 });
@@ -494,7 +494,7 @@ export const claimFailureAlert = serverMutation({
     if (!row) return false;
     const last = row.failureAlertAt ?? null;
     if (!mayAlertWebhookFailure(last === null ? null : new Date(last), new Date(now))) return false;
-    await ctx.db.patch(row._id, { failureAlertAt: now });
+    await ctx.db.patch("destinations", row._id, { failureAlertAt: now });
     return true;
   },
 });
