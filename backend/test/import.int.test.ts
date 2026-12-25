@@ -238,8 +238,108 @@ describe("POST /api/projects/:id/issues/import", () => {
     expect(body.results.map((r) => r.index)).toEqual(Array.from({ length: 100 }, (_, i) => i));
     expect(findImportedManyCalls).toBe(1);
     expect(findImportedCalls).toBe(0);
-    expect(maxInFlightCreates).toBeGreaterThan(1);
-    expect(maxInFlightCreates).toBeLessThanOrEqual(10);
+    // A store where creates conflict asks for fewer at once (Convex: one).
+    expect(maxInFlightCreates).toBe(baseStore.issues.createConcurrency ?? 10);
+  });
+
+  it("creates no more at once than the store takes", async () => {
+    const { project, headers } = await setup();
+    const baseStore = getStore();
+    let inFlight = 0;
+    let most = 0;
+    const oneAtATime = createApp({
+      ...options,
+      store: {
+        ...baseStore,
+        issues: {
+          ...baseStore.issues,
+          createConcurrency: 1,
+          create: async (...args: Parameters<typeof baseStore.issues.create>) => {
+            most = Math.max(most, ++inFlight);
+            try {
+              return await baseStore.issues.create(...args);
+            } finally {
+              inFlight--;
+            }
+          },
+        },
+      },
+    });
+    const items = Array.from({ length: 12 }, (_, i) => ({
+      source: "bugherd",
+      originalId: `${i}`,
+      text: `Report ${i}`,
+    }));
+    const res = await oneAtATime.request(`/api/projects/${project.id}/issues/import`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ items }),
+    });
+    expect(await res.json()).toMatchObject({ created: 12, skipped: 0, failed: 0 });
+    expect(most).toBe(1);
+  });
+
+  it("keeps undated reports in the order they were sent, however their creates finish", async () => {
+    const { project, headers } = await setup();
+    const baseStore = getStore();
+    const shuffled = createApp({
+      ...options,
+      store: {
+        ...baseStore,
+        issues: {
+          ...baseStore.issues,
+          create: async (...args: Parameters<typeof baseStore.issues.create>) => {
+            // The earlier in the batch, the later it is written.
+            await new Promise((done) => setTimeout(done, 40 - 4 * Number(args[0].importId)));
+            return baseStore.issues.create(...args);
+          },
+        },
+      },
+    });
+    const items = Array.from({ length: 10 }, (_, i) => ({
+      source: "bugherd",
+      originalId: `${i}`,
+      text: `Report ${i}`,
+    }));
+    await shuffled.request(`/api/projects/${project.id}/issues/import`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ items }),
+    });
+    const newestFirst = await baseStore.issues.listForProject(project.id);
+    expect(newestFirst.map((issue) => issue.importId)).toEqual(items.map((item) => item.originalId).reverse());
+  });
+
+  it("still takes each item by itself when the batched lookup fails", async () => {
+    const { project, headers } = await setup();
+    const item = (originalId: string) => ({ source: "bugherd", originalId, text: "Report" });
+    await importInto(project.id, headers, { items: [item("stored")] });
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    const baseStore = getStore();
+    const noLookup = createApp({
+      ...options,
+      store: {
+        ...baseStore,
+        issues: {
+          ...baseStore.issues,
+          findImportedMany: async () => {
+            throw new Error("lookup down");
+          },
+          create: async (...args: Parameters<typeof baseStore.issues.create>) => {
+            if (args[0].importId === "bad") throw new Error("can't be stored");
+            return baseStore.issues.create(...args);
+          },
+        },
+      },
+    });
+    const res = await noLookup.request(`/api/projects/${project.id}/issues/import`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ items: [item("stored"), item("bad"), item("new")] }),
+    });
+    const body = (await res.json()) as ImportResult;
+    expect(body.results.map((r) => r.status)).toEqual(["skipped", "failed", "created"]);
+    expect(quiet).toHaveBeenCalled();
   });
 
   it("falls back to findImported on a concurrent insert race and propagates the id to in-batch duplicates", async () => {

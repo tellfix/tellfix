@@ -262,6 +262,9 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
     },
 
     issues: {
+      // Every create rewrites its project's row (the report counts), so those
+      // for one project at the same time conflict, and Convex gives up on some.
+      createConcurrency: 1,
       async listForProject(projectId, options) {
         return (await readIssues(projectId, options)).rows;
       },
