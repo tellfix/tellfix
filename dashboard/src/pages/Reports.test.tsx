@@ -10,6 +10,7 @@ import { api, AuthRedirectError, ISSUE_PAGE_SIZE, type IssuePage, type ListIssue
 import * as csvDownload from "../lib/csv-download";
 import { clearBootCache, firstIssuesPage, prefetchIssuesPage } from "../lib/boot-cache";
 import * as issueLib from "../lib/issue";
+import * as triageLib from "../lib/triage";
 import * as issueCache from "../lib/issue-cache";
 import { ALL_MODULES, EVERY_MODULE, ModulesContext } from "../lib/modules";
 import { parseReportsParams } from "../lib/reports-params";
@@ -2416,16 +2417,11 @@ describe("Reports", () => {
     return { promise, resolve, reject };
   };
 
-  async function loadAllPages(host: HTMLElement) {
-    for (;;) {
-      const btn = [...host.querySelectorAll("button")].find((b) => b.textContent.includes("Load more"));
-      if (!btn) break;
-      await act(async () => {
-        btn.click();
-        await Promise.resolve();
-        await Promise.resolve();
-      });
-    }
+  /** Batches of 10 rather than 100: five of them without drawing 500 rows,
+   *  which takes jsdom seconds. */
+  function smallBatches() {
+    const { chunkIds } = triageLib;
+    vi.spyOn(triageLib, "chunkIds").mockImplementation((ids) => chunkIds(ids, 10));
   }
 
   function openBulkStatusMenu(host: HTMLElement, label: string) {
@@ -2455,7 +2451,8 @@ describe("Reports", () => {
   }
 
   it("dispatches multi-chunk bulk triage concurrently up to 4 batches at a time", async () => {
-    const issues = Array.from({ length: 500 }, (_, i) => makeIssue(i, { id: `iss_${i}`, status: "new" }));
+    smallBatches();
+    const issues = Array.from({ length: 50 }, (_, i) => makeIssue(i, { id: `iss_${i}`, status: "new" }));
     const gates: Array<{ ids: string[]; gate: ReturnType<typeof makeDeferred<Issue[]>> }> = [];
     let inFlight = 0;
     let maxInFlight = 0;
@@ -2471,8 +2468,7 @@ describe("Reports", () => {
     });
 
     const { host } = await mountReports(issues);
-    await loadAllPages(host);
-    expect(host.querySelectorAll("li[data-issue]").length).toBe(500);
+    expect(host.querySelectorAll("li[data-issue]").length).toBe(50);
 
     act(() => {
       [...host.querySelectorAll("button")].find((b) => b.textContent === "Select all")?.click();
@@ -2612,9 +2608,10 @@ describe("Reports", () => {
   });
 
   it("dispatches multi-chunk bulk delete concurrently up to 4 batches at a time", async () => {
+    smallBatches();
     const issues = [
-      ...Array.from({ length: 500 }, (_, i) => makeIssue(i, { id: `iss_${i}`, status: "new" })),
-      makeIssue(500, { id: "iss_open", status: "open" }),
+      ...Array.from({ length: 50 }, (_, i) => makeIssue(i, { id: `iss_${i}`, status: "new" })),
+      makeIssue(50, { id: "iss_open", status: "open" }),
     ];
     const gates: Array<{ ids: string[]; gate: ReturnType<typeof makeDeferred<{ ok: boolean; deleted: number }>> }> = [];
     let inFlight = 0;
@@ -2631,8 +2628,7 @@ describe("Reports", () => {
     });
 
     const { host } = await mountReports(issues);
-    await loadAllPages(host);
-    expect(host.querySelectorAll("li[data-issue]").length).toBe(500);
+    expect(host.querySelectorAll("li[data-issue]").length).toBe(50);
 
     act(() => {
       [...host.querySelectorAll("button")].find((b) => b.textContent === "Select all")?.click();
@@ -2664,11 +2660,12 @@ describe("Reports", () => {
     expect(host.querySelectorAll("li[data-issue]").length).toBe(0);
     const inbox = [...host.querySelectorAll("button")].find((b) => b.textContent.startsWith("Inbox"));
     expect(inbox?.textContent).toContain("0");
-    expect((toast.getToasts().at(-1) as { title?: string } | undefined)?.title).toBe("Deleted 500 reports");
+    expect((toast.getToasts().at(-1) as { title?: string } | undefined)?.title).toBe("Deleted 50 reports");
   });
 
   it("applies completed in-flight batches on partial failure and suppresses error on auth redirect in applyBulk", async () => {
-    const issues = Array.from({ length: 500 }, (_, i) => makeIssue(i, { id: `iss_${i}`, status: "new" }));
+    smallBatches();
+    const issues = Array.from({ length: 50 }, (_, i) => makeIssue(i, { id: `iss_${i}`, status: "new" }));
     const gates: Array<{ ids: string[]; gate: ReturnType<typeof makeDeferred<Issue[]>> }> = [];
     const triageSpy = vi.spyOn(api, "triageIssues").mockImplementation((ids) => {
       const gate = makeDeferred<Issue[]>();
@@ -2677,7 +2674,6 @@ describe("Reports", () => {
     });
     const forgetSpy = vi.spyOn(issueCache, "forgetIssue");
     const { host } = await mountReports(issues);
-    await loadAllPages(host);
 
     act(() => {
       [...host.querySelectorAll("button")].find((b) => b.textContent === "Select all")?.click();
@@ -2703,10 +2699,10 @@ describe("Reports", () => {
     });
 
     expect(triageSpy).toHaveBeenCalledTimes(4);
-    expect(host.querySelectorAll("li[data-issue]").length).toBe(200);
+    expect(host.querySelectorAll("li[data-issue]").length).toBe(20);
     const inbox = [...host.querySelectorAll("button")].find((b) => b.textContent.startsWith("Inbox"));
-    expect(inbox?.textContent).toContain("200");
-    expect(forgetSpy).toHaveBeenCalledTimes(300);
+    expect(inbox?.textContent).toContain("20");
+    expect(forgetSpy).toHaveBeenCalledTimes(30);
     expect(host.textContent).not.toContain("Session expired");
   });
 
@@ -2812,7 +2808,8 @@ describe("Reports", () => {
   });
 
   async function runPartialDelete(failure: Error) {
-    const issues = Array.from({ length: 401 }, (_, i) => makeIssue(i, { id: `iss_${i}`, status: "new" }));
+    smallBatches();
+    const issues = Array.from({ length: 41 }, (_, i) => makeIssue(i, { id: `iss_${i}`, status: "new" }));
     const gates: Array<{ ids: string[]; gate: ReturnType<typeof makeDeferred<{ ok: boolean; deleted: number }>> }> = [];
     const deleteSpy = vi.spyOn(api, "deleteIssues").mockImplementation((ids) => {
       const gate = makeDeferred<{ ok: boolean; deleted: number }>();
@@ -2822,7 +2819,6 @@ describe("Reports", () => {
     const forgetSpy = vi.spyOn(issueCache, "forgetIssue");
 
     const { host } = await mountReports(issues);
-    await loadAllPages(host);
     act(() => {
       [...host.querySelectorAll("button")].find((b) => b.textContent === "Select all")?.click();
     });
@@ -2841,12 +2837,12 @@ describe("Reports", () => {
       await Promise.resolve();
     });
 
-    // Queued 5th chunk never started; 3 completed chunks (300 items) were dropped from list, counts, and cache.
+    // Queued 5th chunk never started; 3 completed chunks (30 items) were dropped from list, counts, and cache.
     expect(deleteSpy).toHaveBeenCalledTimes(4);
-    expect(host.querySelectorAll("li[data-issue]").length).toBe(101);
+    expect(host.querySelectorAll("li[data-issue]").length).toBe(11);
     const inbox = [...host.querySelectorAll("button")].find((b) => b.textContent.startsWith("Inbox"));
-    expect(inbox?.textContent).toContain("101");
-    expect(forgetSpy).toHaveBeenCalledTimes(300);
+    expect(inbox?.textContent).toContain("11");
+    expect(forgetSpy).toHaveBeenCalledTimes(30);
     return host;
   }
 
