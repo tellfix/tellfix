@@ -58,12 +58,24 @@ const metadata = {
 };
 
 describe("asking the extension", () => {
-  it("sends a report through the extension and hands back its id", async () => {
-    const r = relay(() => ({ ok: true, result: { id: "issue-7" } }));
+  it("sends a report through the extension and hands back its id and url", async () => {
+    const r = relay(() => ({
+      ok: true,
+      result: { id: "issue-7", url: "https://app.tellfix.test/projects/p-1/issues/issue-7" },
+    }));
     stop = r.stop;
     const screenshot = new Blob(["png"], { type: "image/png" });
-    expect(await extensionTransport.send({ text: "broken", metadata, screenshot })).toEqual({ id: "issue-7" });
+    expect(await extensionTransport.send({ text: "broken", metadata, screenshot })).toEqual({
+      id: "issue-7",
+      url: "https://app.tellfix.test/projects/p-1/issues/issue-7",
+    });
     expect(r.asked[0]?.request).toEqual({ type: "report", report: { text: "broken", metadata, screenshot } });
+  });
+
+  it("omits url when the extension response only returns an id", async () => {
+    const r = relay(() => ({ ok: true, result: { id: "issue-8" } }));
+    stop = r.stop;
+    expect(await extensionTransport.send({ text: "broken", metadata })).toEqual({ id: "issue-8" });
   });
 
   it("fails with the extension's own words", async () => {
