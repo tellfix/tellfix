@@ -30,6 +30,7 @@ type CsvFormat = "bugherd" | "markerio" | "csv";
 type WizardStep = 1 | 2 | 3 | 4;
 type FailedOutcome = Extract<ImportOutcome, { status: "failed" }>;
 
+/** The most batches sent at once, when their order doesn't matter. */
 const IMPORT_CONCURRENCY = 4;
 
 const FORMAT_LABELS: Record<CsvFormat, string> = {
@@ -110,43 +111,6 @@ function countBy<T>(items: readonly T[], keyFn: (item: T) => string): Array<[str
   return [...counts.entries()];
 }
 
-function summarizeBatchResults(
-  batch: ReturnType<typeof chunkImportItems>[number],
-  results: readonly ImportOutcome[],
-  batchOffset: number,
-  added: CsvImported,
-) {
-  let created = 0;
-  let skipped = 0;
-  let failed = 0;
-  const failedInBatch: FailedOutcome[] = [];
-  const numbered: ImportOutcome[] = [];
-
-  for (const outcome of results) {
-    const globalIndex = outcome.index + batchOffset;
-    if (outcome.status === "failed") {
-      failed += 1;
-      const failedOutcome: FailedOutcome = { ...outcome, index: globalIndex };
-      numbered.push(failedOutcome);
-      failedInBatch.push(failedOutcome);
-    } else if (outcome.status === "created") {
-      created += 1;
-      added.created += 1;
-      if (batch[outcome.index]?.kind === "feature") added.features += 1;
-      numbered.push({ ...outcome, index: globalIndex });
-    } else {
-      skipped += 1;
-      numbered.push({ ...outcome, index: globalIndex });
-    }
-  }
-
-  if (failedInBatch.length > 1) {
-    failedInBatch.sort((a, b) => a.index - b.index);
-  }
-
-  return { created, skipped, failed, numbered, failedInBatch };
-}
-
 /** The file's text: UTF-8, or else what Excel on Windows saves a CSV in. */
 async function readText(file: File): Promise<string> {
   const bytes = await file.arrayBuffer();
@@ -210,13 +174,10 @@ export function CsvImportWizard({
   const [completedBatches, setCompletedBatches] = useState(0);
   const [processedItems, setProcessedItems] = useState(0);
   const [totalItems, setTotalItems] = useState(0);
-  const [counts, setCounts] = useState({ created: 0, skipped: 0, failed: 0 });
+  const [counts, setCounts] = useState({ created: 0, skipped: 0 });
   const [serverFailed, setServerFailed] = useState<FailedOutcome[]>([]);
   const [pendingBatchIndices, setPendingBatchIndices] = useState<number[]>([]);
   const [activeBatches, setActiveBatches] = useState<ReturnType<typeof chunkImportItems>>([]);
-  const batchOutcomesRef = useRef<Array<ImportOutcome[] | undefined>>([]);
-  const batchFailedRef = useRef<Array<FailedOutcome[] | undefined>>([]);
-  const abortRef = useRef<AbortController | null>(null);
 
   const headers = useMemo(() => rows?.[0] ?? [], [rows]);
   const bodyRows = useMemo(() => (rows ? rows.slice(1) : []), [rows]);
@@ -265,19 +226,24 @@ export function CsvImportWizard({
     [parsed],
   );
 
+  // Sent one batch at a time, as the server goes by the order they reach it:
+  // it keeps the first row with an id, dates rows without a date as they
+  // arrive, and sends reports to the trackers batch by batch.
+  const inOrder = deliver || repeatedIds > 0 || (parsed?.items.some((item) => !item.createdAt) ?? false);
+
   // A run outlives a render, so it calls the handler the parent gave last.
   const onImportedRef = useRef(onImported);
   useEffect(() => {
     onImportedRef.current = onImported;
   }, [onImported]);
 
-  // Leaving the page aborts in-flight requests and stops the run.
+  // Leaving the page stops a run after the batches it is on: the server
+  // finishes those either way, so they are waited for and counted.
   const left = useRef(false);
   useEffect(() => {
     left.current = false;
     return () => {
       left.current = true;
-      abortRef.current?.abort();
     };
   }, []);
 
@@ -314,14 +280,10 @@ export function CsvImportWizard({
     setCompletedBatches(0);
     setProcessedItems(0);
     setTotalItems(0);
-    setCounts({ created: 0, skipped: 0, failed: 0 });
+    setCounts({ created: 0, skipped: 0 });
     setServerFailed([]);
     setPendingBatchIndices([]);
     setActiveBatches([]);
-    batchOutcomesRef.current = [];
-    batchFailedRef.current = [];
-    abortRef.current?.abort();
-    abortRef.current = null;
     if (fileInputRef.current) fileInputRef.current.value = "";
   }
 
@@ -361,11 +323,9 @@ export function CsvImportWizard({
       setAssignments(defaultColumnAssignments(headerRow, nextFormat));
       setDone(false);
       setRunError(null);
-      setCounts({ created: 0, skipped: 0, failed: 0 });
+      setCounts({ created: 0, skipped: 0 });
       setServerFailed([]);
       setPendingBatchIndices([]);
-      batchOutcomesRef.current = [];
-      batchFailedRef.current = [];
     } catch (err) {
       const message = err instanceof ImportFileError ? err.message : "Could not read this CSV file.";
       setUploadError(message);
@@ -398,136 +358,85 @@ export function CsvImportWizard({
   }
 
   async function runBatches(batches: ReturnType<typeof chunkImportItems>, batchIndices: readonly number[]) {
-    const controller = new AbortController();
-    abortRef.current = controller;
     setRunning(true);
     onRunningChange?.(true);
     setRunError(null);
 
     const added: CsvImported = { created: 0, features: 0 };
-    const stop = () => {
-      if (abortRef.current === controller) abortRef.current = null;
-      if (!left.current) setRunning(false);
-      onRunningChange?.(false);
-      if (added.created > 0) onImportedRef.current?.(added);
-    };
+    const queue = [...batchIndices];
+    const unsent = new Set(batchIndices);
+    let redirected = false;
+    const failures: Array<{ batchIndex: number; message: string }> = [];
 
-    const offsets: number[] = [];
-    let runningOffset = 0;
-    for (const batch of batches) {
-      offsets.push(runningOffset);
-      runningOffset += batch.length;
+    async function sendBatch(batchIndex: number) {
+      const batch = batches[batchIndex] ?? [];
+      const answer = await api.importIssues(projectId, { items: batch, ...(deliver && { deliver: true }) });
+      unsent.delete(batchIndex);
+
+      const offset = batches.slice(0, batchIndex).reduce((sum, earlier) => sum + earlier.length, 0);
+      const failed: FailedOutcome[] = [];
+      let created = 0;
+      for (const outcome of answer.results) {
+        if (outcome.status === "failed") failed.push({ ...outcome, index: outcome.index + offset });
+        if (outcome.status !== "created") continue;
+        created += 1;
+        if (batch[outcome.index]?.kind === "feature") added.features += 1;
+      }
+      added.created += created;
+      const skipped = answer.results.length - created - failed.length;
+      setCounts((prev) => ({ created: prev.created + created, skipped: prev.skipped + skipped }));
+      // Batches finish in any order; the rows are listed in the file's.
+      if (failed.length > 0) setServerFailed((prev) => [...prev, ...failed].sort((a, b) => a.index - b.index));
+      setCompletedBatches((prev) => prev + 1);
+      setProcessedItems((prev) => prev + batch.length);
     }
 
-    const queue = [...batchIndices];
-    let queueCursor = 0;
-    const remaining = new Set<number>(batchIndices);
-    const runState: {
-      halted: boolean;
-      authRedirected: boolean;
-      firstFailure: { batchIndex: number; message: string } | null;
-    } = { halted: false, authRedirected: false, firstFailure: null };
-
-    const workerCount = Math.min(deliver ? 1 : IMPORT_CONCURRENCY, queue.length);
-
     async function worker() {
-      while (!runState.halted && !left.current && !controller.signal.aborted) {
-        const batchIndex = queue[queueCursor];
+      while (!left.current && !redirected && failures.length === 0) {
+        const batchIndex = queue.shift();
         if (batchIndex === undefined) return;
-        queueCursor += 1;
-        const batch = batches[batchIndex];
-        if (!batch) {
-          remaining.delete(batchIndex);
-          continue;
-        }
-        const batchOffset = offsets[batchIndex] ?? 0;
         try {
-          const answer = await api.importIssues(
-            projectId,
-            {
-              items: batch,
-              ...(deliver && { deliver: true }),
-            },
-            { signal: controller.signal },
-          );
-
-          remaining.delete(batchIndex);
-
-          const summary = summarizeBatchResults(batch, answer.results, batchOffset, added);
-          batchOutcomesRef.current[batchIndex] = summary.numbered;
-          batchFailedRef.current[batchIndex] = summary.failedInBatch;
-
-          if (!left.current) {
-            setCounts((prev) => ({
-              created: prev.created + summary.created,
-              skipped: prev.skipped + summary.skipped,
-              failed: prev.failed + summary.failed,
-            }));
-            setCompletedBatches((prev) => prev + 1);
-            setProcessedItems((prev) => prev + batch.length);
-          }
+          await sendBatch(batchIndex);
         } catch (err) {
-          if (isAuthRedirect(err)) {
-            runState.halted = true;
-            runState.authRedirected = true;
-            controller.abort();
-            return;
-          }
-          if (left.current || controller.signal.aborted) {
-            runState.halted = true;
-            return;
-          }
-          runState.halted = true;
-          if (!runState.firstFailure) {
+          if (isAuthRedirect(err)) redirected = true;
+          else {
             const message = err instanceof Error ? err.message : "Network error while importing batch.";
-            runState.firstFailure = { batchIndex, message };
+            failures.push({ batchIndex, message });
           }
-          return;
         }
       }
     }
 
-    await Promise.all(Array.from({ length: workerCount }, () => worker()));
+    const atOnce = inOrder ? 1 : IMPORT_CONCURRENCY;
+    await Promise.all(Array.from({ length: Math.min(atOnce, queue.length) }, worker));
 
-    if (left.current || runState.authRedirected) {
-      stop();
-      return;
-    }
+    setRunning(false);
+    onRunningChange?.(false);
+    if (added.created > 0) onImportedRef.current?.(added);
+    if (left.current || redirected) return;
 
-    if (runState.firstFailure) {
-      const remainingList = [...remaining].sort((a, b) => a - b);
-      setPendingBatchIndices(remainingList);
+    setPendingBatchIndices([...unsent]);
+    const [failure] = failures;
+    if (failure) {
       setRunError(
-        `Batch ${runState.firstFailure.batchIndex + 1} of ${batches.length} failed: ${runState.firstFailure.message}. Click Retry remaining to continue without duplicating already imported reports.`,
+        `Batch ${failure.batchIndex + 1} of ${batches.length} failed: ${failure.message}. Click Retry remaining to continue without duplicating already imported reports.`,
       );
-      stop();
-      return;
+    } else {
+      setDone(true);
     }
-
-    const orderedFailed: FailedOutcome[] = [];
-    for (let i = 0; i < batches.length; i++) {
-      const slot = batchFailedRef.current[i];
-      if (slot && slot.length > 0) orderedFailed.push(...slot);
-    }
-    setPendingBatchIndices([]);
-    setServerFailed(orderedFailed);
-    setDone(true);
-    stop();
   }
 
   function startImport() {
     if (!parsed || parsed.items.length === 0) return;
     const batches = chunkImportItems(parsed.items);
     const allIndices = batches.map((_, i) => i);
-    batchOutcomesRef.current = Array.from<ImportOutcome[] | undefined>({ length: batches.length });
-    batchFailedRef.current = Array.from<FailedOutcome[] | undefined>({ length: batches.length });
     setStep(4);
     setActiveBatches(batches);
     setTotalBatches(batches.length);
     setCompletedBatches(0);
     setProcessedItems(0);
     setTotalItems(parsed.items.length);
-    setCounts({ created: 0, skipped: 0, failed: 0 });
+    setCounts({ created: 0, skipped: 0 });
     setServerFailed([]);
     setPendingBatchIndices(allIndices);
     setDone(false);
@@ -543,7 +452,7 @@ export function CsvImportWizard({
   const createdCount = counts.created;
   const skippedCount = counts.skipped;
   const clientProblems: readonly Problem[] = parsed?.problems ?? [];
-  const totalFailedCount = counts.failed + clientProblems.length;
+  const totalFailedCount = serverFailed.length + clientProblems.length;
 
   const progressPct = totalItems > 0 ? Math.round((processedItems / totalItems) * 100) : 0;
 
