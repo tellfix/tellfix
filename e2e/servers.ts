@@ -13,7 +13,7 @@ mkdirSync(dirname(BACKEND_LOG), { recursive: true });
 
 export const backendServer = {
   // Logged to a file: the tests read sign-in codes from it.
-  command: `pnpm exec tsx scripts/reset-e2e-db.ts && pnpm exec tsx src/index.ts > "${BACKEND_LOG}" 2>&1`,
+  command: `pnpm exec tsx scripts/reset-e2e-db.ts && pnpm exec tsx scripts/e2e-backend.ts > "${BACKEND_LOG}" 2>&1`,
   cwd: "../backend",
   url: `${API_URL}/health`,
   env: backendEnv,
