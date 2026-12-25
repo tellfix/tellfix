@@ -130,6 +130,40 @@ function focusOffences(name: string, text: string): string[] {
   });
 }
 
+/** Every `role="switch"` using a 20px (`h-5`) track must expand its vertical
+ *  hit area to at least 24px via `hit-target-y-sm`, `hit-target-y`, or `min-h-6`. */
+function switchTargetOffences(name: string, text: string): string[] {
+  const expanded = /\b(?:hit-target-y-sm|hit-target-y|min-h-6)\b/;
+  return [...text.matchAll(OPENING_TAG)].flatMap((match) => {
+    const tag = match[1] ?? "";
+    if (text[match.index - 1] === "`" || !/\srole="switch"/.test(tag)) return [];
+    const classes = CLASS_NAME.exec(tag)?.[1] ?? "";
+    if (!/\bh-5\b/.test(classes) || expanded.test(classes)) return [];
+    const newlines = text.slice(0, match.index).match(/\n/g)?.length ?? 0;
+    return [`${name}:${newlines + 1}`];
+  });
+}
+
+/** Every `TabsTrigger` that overrides the default `h-7` with `h-auto` must keep
+ *  a >= 24px vertical pointer target via `min-h-6`+, `before:-inset-y-*`,
+ *  vertical padding (`py-1.5`+ / `pb-2`+), or `border-b-2` + `pb-1.5`. */
+function tabsTriggerTargetOffences(name: string, text: string): string[] {
+  const hasFloor = (classes: string) =>
+    /\bmin-h-(?:6|7|8|9|10|\[(?:2[4-9]|[3-9]\d)px\])\b/.test(classes) ||
+    /\bbefore:-inset-y-/.test(classes) ||
+    /\bpy-(?:1\.5|[2-9])\b/.test(classes) ||
+    /\bpb-(?:2|[3-9])\b/.test(classes) ||
+    (/\bborder-b-2\b/.test(classes) && /\bpb-1\.5\b/.test(classes));
+  return [...text.matchAll(OPENING_TAG)].flatMap((match) => {
+    const tag = match[1] ?? "";
+    if (!/^<TabsTrigger\b/.test(tag) || text[match.index - 1] === "`") return [];
+    const classes = CLASS_NAME.exec(tag)?.[1] ?? "";
+    if (!/\bh-auto\b/.test(classes) || hasFloor(classes)) return [];
+    const newlines = text.slice(0, match.index).match(/\n/g)?.length ?? 0;
+    return [`${name}:${newlines + 1}`];
+  });
+}
+
 describe("design rules", () => {
   it.each(RULES)("$rule", ({ pattern, only }) => {
     expect(offences(pattern, only)).toEqual([]);
@@ -171,6 +205,39 @@ describe("design rules", () => {
       <button disabled={busy} className="opacity-40">
       <Button onClick={save}>`;
     expect(focusOffences("s.tsx", sample)).toEqual(["s.tsx:2", "s.tsx:3", "s.tsx:7"]);
+  });
+
+  it("every h-5 switch expands its hit target to at least 24px", () => {
+    const found = FILES.filter((f) => f.name.endsWith(".tsx")).flatMap((f) => switchTargetOffences(f.name, f.text));
+    expect(found).toEqual([]);
+  });
+
+  it("finds an h-5 switch without hit-target expansion", () => {
+    const sample = `
+      <button type="button" role="switch" className="flex h-5 w-9 items-center">
+      <button type="button" role="switch" className="hit-target-y-sm flex h-5 w-9 items-center">
+      <button type="button" role="switch" className={cn("flex h-5 w-9 min-h-6")}>
+      <button type="button" role="switch" className="flex h-6 w-10 items-center">`;
+    expect(switchTargetOffences("s.tsx", sample)).toEqual(["s.tsx:2"]);
+  });
+
+  it("every h-auto TabsTrigger keeps at least a 24px vertical hit target", () => {
+    const found = FILES.filter((f) => f.name.endsWith(".tsx")).flatMap((f) =>
+      tabsTriggerTargetOffences(f.name, f.text),
+    );
+    expect(found).toEqual([]);
+  });
+
+  it("finds an h-auto TabsTrigger without a 24px target floor", () => {
+    const sample = `
+      <TabsTrigger value="a" className="h-auto px-0 pb-1 border-b-2 text-xs">
+      <TabsTrigger value="b" className="relative h-auto px-0 pb-1 border-b-2 text-xs before:absolute before:-inset-y-0.5 before:inset-x-0 before:content-['']">
+      <TabsTrigger value="c" className="h-auto px-2.5 py-1.5 border-b-2 text-sm">
+      <TabsTrigger value="d" className="h-auto px-0 pb-1.5 border-b-2 text-xs">
+      <TabsTrigger value="e" className="h-auto min-h-6 text-xs">
+      <TabsTrigger value="f" className="h-auto px-0 text-xs">
+      <TabsTrigger value="g">`;
+    expect(tabsTriggerTargetOffences("s.tsx", sample)).toEqual(["s.tsx:2", "s.tsx:7"]);
   });
 
   it("finds the source it checks", () => {
@@ -334,5 +401,21 @@ describe("semantic token contrast (WCAG 2.2 AA)", () => {
     const resolvedBg = rawBg.a < 1 ? composite(rawBg, colorOf(base ?? "--bg-background")) : rawBg;
     const ratio = contrastRatio(colorOf(fg), resolvedBg);
     expect(ratio).toBeGreaterThanOrEqual(4.5);
+  });
+
+  // A control's own shape needs 3:1 (SC 1.4.11): the off switch's track on what
+  // it sits on, and its thumb on the track.
+  it.each(
+    (["light", "dark"] as const).flatMap((theme) =>
+      [
+        ["--bg-control-off", "--bg-background"],
+        ["--bg-control-off", "--bg-elevated"],
+        ["--bg-background", "--bg-control-off"],
+      ].map(([fg, bg]) => [theme, fg!, bg!] as const),
+    ),
+  )("%s: %s on %s >= 3:1", (theme, fg, bg) => {
+    const tokens = parseTokenVars(TOKENS_CSS, theme);
+    const colorOf = (name: string) => parseColor(resolveVar(name, tokens, RADIX_PRIMITIVES[theme]));
+    expect(contrastRatio(colorOf(fg), colorOf(bg))).toBeGreaterThanOrEqual(3);
   });
 });
