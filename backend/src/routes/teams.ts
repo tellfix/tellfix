@@ -28,11 +28,13 @@ import {
   normalizeEmail,
 } from "../lib/teams.ts";
 import { sessionOnly } from "../middleware/apiAuth.ts";
+import { mapBounded } from "../storage/types.ts";
 import { requireModule } from "../store/modules.ts";
 import type { MembershipChange, TeamInviteRecord } from "../store/types.ts";
 import type { AppEnv } from "../types.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+/** Invites of one batch created and mailed at a time. */
 const BATCH_INVITE_CONCURRENCY = 5;
 
 const renameSchema = z.object({ name: z.string().trim().min(1).max(100) });
@@ -133,24 +135,6 @@ async function createAndSend(
   const team = await checkRateLimit(hitCounter, `invite:team:${access.team.id}`, INVITES_PER_TEAM, now);
   if (team.limited) return team;
   return createAndSendForAddress(c, access, email, role, now);
-}
-
-async function runWithConcurrency<T>(
-  items: readonly T[],
-  concurrency: number,
-  worker: (item: T) => Promise<void>,
-): Promise<void> {
-  if (items.length === 0) return;
-  let next = 0;
-  const workerCount = Math.min(concurrency, items.length);
-  await Promise.all(
-    Array.from({ length: workerCount }, async () => {
-      while (next < items.length) {
-        const current = items[next++];
-        if (current !== undefined) await worker(current);
-      }
-    }),
-  );
 }
 
 export const teamsRoute = new Hono<AppEnv>()
@@ -293,7 +277,7 @@ export const teamsRoute = new Hono<AppEnv>()
       for (const entry of eligible.slice(teamClaim.allowed)) {
         results[entry.index] = { email: entry.email, status: "limit_reached", error: TOO_MANY_EMAILS };
       }
-      await runWithConcurrency(toSend, BATCH_INVITE_CONCURRENCY, async ({ index, email }) => {
+      await mapBounded(toSend, BATCH_INVITE_CONCURRENCY, async ({ index, email }) => {
         // Others may have their email already, so one failure must not hide them.
         try {
           const sent = await createAndSendForAddress(c, access, email, parsed.data.role);
