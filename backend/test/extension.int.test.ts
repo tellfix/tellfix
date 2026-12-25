@@ -49,7 +49,10 @@ describe("POST /api/extension/reports", () => {
     // whatever the page claims, the report says who really sent it
     const res = await send(report(project.key, { identity: { email: "someone@else.test", name: "Mallory" } }), headers);
     expect(res.status).toBe(201);
-    const { id } = (await res.json()) as { id: string };
+    const { id, url } = (await res.json()) as { id: string; url: string };
+    expect(url).toBe(
+      `${fromEnv().options.dashboardOrigin.replace(/\/+$/, "")}/projects/${encodeURIComponent(project.id)}/issues/${encodeURIComponent(id)}`,
+    );
 
     const row = (await stored.issues(id))[0]!;
     expect(row.projectId).toBe(project.id);
@@ -208,6 +211,22 @@ describe("POST /api/extension/reports", () => {
     );
     expect(longMeta.status).toBe(201);
   });
+
+  it("normalizes a trailing slash on dashboardOrigin when building the report URL", async () => {
+    const user = await makeUser();
+    const project = await makeProject(user.id);
+    const { headers } = await makeToken(user.id);
+    const base = fromEnv();
+    const trailing = createApp({
+      ...base,
+      options: { ...base.options, dashboardOrigin: "https://app.acme.test/" },
+    });
+
+    const res = await send(report(project.key), headers, trailing);
+    expect(res.status).toBe(201);
+    const body = (await res.json()) as { id: string; url: string };
+    expect(body.url).toBe(`https://app.acme.test/projects/${project.id}/issues/${body.id}`);
+  });
 });
 
 describe("POST /ingest and the source field", () => {
@@ -217,7 +236,8 @@ describe("POST /ingest and the source field", () => {
 
     const res = await app.request("/ingest", { method: "POST", body: report(project.key, { source: "extension" }) });
     expect(res.status).toBe(201);
-    const { id } = (await res.json()) as { id: string };
-    expect((await stored.issues(id))[0]!.metadata.source).toBeUndefined();
+    const body = (await res.json()) as { id: string; url?: string };
+    expect(body.url).toBeUndefined();
+    expect((await stored.issues(body.id))[0]!.metadata.source).toBeUndefined();
   });
 });

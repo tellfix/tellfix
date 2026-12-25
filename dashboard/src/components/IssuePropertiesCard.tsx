@@ -299,7 +299,7 @@ export function IssuePropertiesCard({
                 <div className="mt-2 flex items-center justify-between px-1 pt-1">
                   <Link
                     to={`/projects/${projectId}/settings`}
-                    className="inline-flex items-center gap-1 text-xs text-muted hover:text-emphasis"
+                    className="hit-target-y inline-flex items-center gap-1 text-xs text-muted hover:text-emphasis"
                   >
                     <Settings2 className="size-3" aria-hidden />
                     Manage project tags
@@ -307,7 +307,7 @@ export function IssuePropertiesCard({
                   <button
                     type="button"
                     onClick={closePicker}
-                    className="rounded-sm text-xs text-muted focus-ring hover:text-emphasis"
+                    className="hit-target-y rounded-sm text-xs text-muted focus-ring hover:text-emphasis"
                   >
                     Done
                   </button>
