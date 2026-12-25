@@ -26,8 +26,8 @@ import type { AppEnv } from "../types.ts";
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** Length of the automatic one-time cardless free trial for new accounts. */
-export const TRIAL_DAYS = 14;
-export const TRIAL_DURATION_MS = TRIAL_DAYS * DAY_MS;
+const TRIAL_DAYS = 14;
+const TRIAL_DURATION_MS = TRIAL_DAYS * DAY_MS;
 
 /** Per-trial soft cap on Whisper transcriptions to limit abuse during cardless trials. */
 export const DEFAULT_TRIAL_TRANSCRIPTION_CAP = 100;
@@ -86,7 +86,7 @@ export function isExempt(billing: ResolvedBilling, email: string | null | undefi
   return billing.exemptEmails.includes(lower) || lower === billing.reviewerEmail;
 }
 
-export interface BillingStateOptions {
+interface BillingStateOptions {
   /** When true, starts the Account's one-time 14-day trial if eligible (see
    *  `mayStartTrial`). */
   ensureTrial?: boolean;
@@ -423,15 +423,6 @@ export async function teamsWithAccess(deps: Deps, teamIds: readonly string[], no
 }
 
 /**
- * Whether a Team may use the product: when one of its Owners may. The batched
- * check for one Team, so the two always agree. Always, without billing; and
- * without Teams, the paywall in front of the dashboard API is the only one.
- */
-export async function teamHasAccess(deps: Deps, teamId: string, now?: Date): Promise<boolean> {
-  return (await teamsWithAccess(deps, [teamId], now)).has(teamId);
-}
-
-/**
  * Resolve access and plan benefits from a Team's pre-fetched Owners at `now`,
  * using the same guard and benefit-combining rules as `benefitsForTeams`.
  */
@@ -452,7 +443,7 @@ export function teamBenefitsFromOwners(
 
 /** How `userCoveredByTeam` looks up a user's Teams and which of them have
  *  access. The paywall passes request-memoized versions (lib/access.ts). */
-export interface TeamCoverageLookups {
+interface TeamCoverageLookups {
   teamIdsOf(userId: string): Promise<readonly string[]>;
   teamsWithAccess(teamIds: readonly string[]): Promise<Set<string>>;
 }

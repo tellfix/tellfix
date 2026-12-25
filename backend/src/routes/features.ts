@@ -5,9 +5,10 @@ import type { Feature, FeatureDetail, TeamRole } from "@tellfix/shared";
 
 import { sendFeatureStatusEvent } from "../integrations/webhook-events.ts";
 import { projectAccess, inHistory } from "../lib/access.ts";
+import { readCursor, writeCursor } from "../lib/cursor.ts";
 import { sendFeatureShippedEmails } from "../lib/lifecycle-emails.ts";
 import { atLeast } from "../lib/teams.ts";
-import { reportLinks, toFeature, toIssues } from "../lib/serialize.ts";
+import { toFeature, toFeatureRequest } from "../lib/serialize.ts";
 import { runInBackground } from "../runtime/background.ts";
 import { requireModule } from "../store/modules.ts";
 import type { FeatureRecord, FeatureStore, IssueStore, ProjectRecord } from "../store/types.ts";
@@ -49,6 +50,25 @@ const updateSchema = z
   );
 
 const mergeSchema = z.object({ into: z.string().min(1) });
+
+const DEFAULT_REQUESTS_LIMIT = 50;
+const MAX_REQUESTS_LIMIT = 100;
+
+const detailQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(MAX_REQUESTS_LIMIT).optional(),
+  cursor: z
+    .string()
+    .max(200)
+    .transform((s, ctx) => {
+      const cursor = readCursor(s);
+      if (!cursor || cursor.priorityRank !== undefined) {
+        ctx.addIssue({ code: "custom", message: "not a cursor this API gave" });
+        return z.NEVER;
+      }
+      return cursor;
+    })
+    .optional(),
+});
 
 /** The feature and its project, if the caller is a member of its project's
  *  Team. Otherwise the response to send, as `projectAccess` decides it. */
@@ -137,19 +157,32 @@ export const featuresRoute = new Hono<AppEnv>()
     return c.json(await present(store.issues, features, feature, access.benefits.since), 201);
   })
   .get("/features/:id", async (c) => {
+    const query = detailQuerySchema.safeParse(c.req.query());
+    if (!query.success) return c.json({ error: "Invalid query", issues: query.error.issues }, 400);
+    const limit = query.data.limit ?? DEFAULT_REQUESTS_LIMIT;
+    const cursor = query.data.cursor;
     const store = c.get("store");
     const features = requireModule(store, "features");
     const access = await featureAccess(c, c.req.param("id"));
     if (access instanceof Response) return access;
     const { feature } = access;
-    const [rows, voteCount] = await Promise.all([
-      store.issues.listForProject(feature.projectId, { featureId: feature.id, since: access.since }),
+    const [read, requestCount, voteCount] = await Promise.all([
+      store.issues.listFeatureRequests(feature.projectId, {
+        featureId: feature.id,
+        since: access.since,
+        limit: limit + 1,
+        ...(cursor && { after: cursor }),
+      }),
+      store.issues.countForProject(feature.projectId, { featureId: feature.id, since: access.since }),
       features.countVotes(feature.id),
     ]);
-    const storage = reportLinks(c.get("deps"), access.since !== undefined);
+    const more = read.length > limit;
+    const rows = more ? read.slice(0, limit) : read;
+    const last = rows.at(-1);
     const detail: FeatureDetail = {
-      ...toFeature(feature, rows.length, voteCount),
-      requests: await toIssues(rows, storage),
+      ...toFeature(feature, Math.max(rows.length, requestCount), voteCount),
+      requests: rows.map(toFeatureRequest),
+      ...(more && last && { nextCursor: writeCursor(last) }),
     };
     return c.json(detail);
   })

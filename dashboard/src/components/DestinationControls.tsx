@@ -14,7 +14,7 @@ export { InlineConfirm };
 // Shared destination card primitives (GitHub, Azure DevOps, Linear, Shortcut, Slack, Webhook).
 
 export const DESTINATION_SELECT_CLASS =
-  "h-10 w-full min-w-0 rounded-lg border border-interactive px-3 text-sm text-emphasis focus-ring disabled:opacity-50 data-[state=open]:ring-[3px] data-[state=open]:ring-focus";
+  "h-10 w-full min-w-0 rounded-lg border border-interactive px-3 text-sm text-emphasis";
 
 export function DestinationStatusBadge({
   errorLabel,
