@@ -1179,6 +1179,34 @@ function issueTests(get: () => Store) {
     expect(await newIssue(store, project.id)).toMatchObject({ importSource: null, importId: null });
   });
 
+  it("finds many imported issues in one batch, ignoring missing, mismatched, and other-project refs", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const other = await newProject(store);
+    const bh1 = await newIssue(store, project.id, { importSource: "bugherd", importId: "1" });
+    const bh2 = await newIssue(store, project.id, { importSource: "bugherd", importId: "2" });
+    const mk1 = await newIssue(store, project.id, { importSource: "markerio", importId: "1" });
+    await newIssue(store, other.id, { importSource: "bugherd", importId: "99" });
+
+    expect(await store.issues.findImportedMany(project.id, [])).toEqual([]);
+
+    const found = await store.issues.findImportedMany(project.id, [
+      { source: "bugherd", importId: "1" },
+      { source: "bugherd", importId: "2" },
+      { source: "bugherd", importId: "1" }, // duplicate ref
+      { source: "bugherd", importId: "missing" },
+      { source: "bugherd", importId: "99" }, // belongs to another project
+      { source: "markerio", importId: "1" },
+      { source: "markerio", importId: "2" }, // mismatched source
+    ]);
+    const sorted = [...found].sort((a, b) => `${a.source}:${a.importId}`.localeCompare(`${b.source}:${b.importId}`));
+    expect(sorted).toEqual([
+      { source: "bugherd", importId: "1", id: bh1.id },
+      { source: "bugherd", importId: "2", id: bh2.id },
+      { source: "markerio", importId: "1", id: mk1.id },
+    ]);
+  });
+
   it("imports an issue once per project, and the same one into another project", async () => {
     const store = get();
     const project = await newProject(store);
@@ -3460,6 +3488,14 @@ function rateLimitTests(get: () => StoreWith<"rateLimits">) {
     const key = `burst-${unique()}`;
     const hits = await Promise.all(Array.from({ length: 10 }, () => rateLimits.hit(key, 60_000, at(0))));
     expect(hits.map((h) => h.count).sort((x, y) => x - y)).toEqual(Array.from({ length: 10 }, (_, i) => i + 1));
+  });
+
+  it("increments by a batched amount atomically and resets when the window ends", async () => {
+    const { rateLimits } = get();
+    const key = `batch-${unique()}`;
+    expect(await rateLimits.hit(key, 60_000, at(0), 3)).toEqual({ count: 3, resetAt: at(60_000) });
+    expect(await rateLimits.hit(key, 60_000, at(10_000), 4)).toEqual({ count: 7, resetAt: at(60_000) });
+    expect(await rateLimits.hit(key, 60_000, at(60_000), 2)).toEqual({ count: 2, resetAt: at(120_000) });
   });
 }
 

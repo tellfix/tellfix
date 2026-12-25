@@ -61,11 +61,12 @@ export function memoryHitCounter(maxEntries = DEFAULT_MAX_RATE_LIMIT_ENTRIES): H
   const cap = Math.max(1, Math.floor(maxEntries));
   const windows = new Map<string, { count: number; resetAt: number }>();
   return {
-    hit(key, windowMs, now) {
+    hit(key, windowMs, now, amount = 1) {
+      const n = Math.max(1, Math.floor(amount));
       const t = now.getTime();
       let entry = windows.get(key);
       if (entry && t < entry.resetAt) {
-        entry.count += 1;
+        entry.count += n;
         return Promise.resolve({ count: entry.count, resetAt: new Date(entry.resetAt) });
       }
       if (entry) {
@@ -74,7 +75,7 @@ export function memoryHitCounter(maxEntries = DEFAULT_MAX_RATE_LIMIT_ENTRIES): H
         const oldest = windows.keys().next().value;
         if (oldest !== undefined) windows.delete(oldest);
       }
-      entry = { count: 1, resetAt: t + windowMs };
+      entry = { count: n, resetAt: t + windowMs };
       windows.set(key, entry);
       return Promise.resolve({ count: entry.count, resetAt: new Date(entry.resetAt) });
     },
@@ -82,6 +83,10 @@ export function memoryHitCounter(maxEntries = DEFAULT_MAX_RATE_LIMIT_ENTRIES): H
 }
 
 export type RateCheck = { limited: false } | { limited: true; retryAfterSeconds: number };
+
+export type BatchRateClaim =
+  | { allowed: number; limited: false }
+  | { allowed: number; limited: true; retryAfterSeconds: number };
 
 /** Counts a hit on `key` against `rule`. Limited once the window has seen
  *  more than `rule.max`; `retryAfterSeconds` is when it ends, for a
@@ -97,6 +102,35 @@ export async function checkRateLimit(counter: HitCounter, key: string, rule: Rat
   }
   if (window.count <= rule.max) return { limited: false };
   return {
+    limited: true,
+    retryAfterSeconds: Math.max(1, Math.ceil((window.resetAt.getTime() - now.getTime()) / 1000)),
+  };
+}
+
+/** Claims `amount` hits on `key` against `rule` in one counter round-trip and
+ *  reports how many fit within `rule.max`. A counter that fails lets the whole
+ *  batch through (and logs it). */
+export async function claimRateLimitBatch(
+  counter: HitCounter,
+  key: string,
+  rule: RateRule,
+  now: Date,
+  amount: number,
+): Promise<BatchRateClaim> {
+  const requested = Math.floor(amount);
+  if (requested <= 0) return { allowed: 0, limited: false };
+  let window: { count: number; resetAt: Date };
+  try {
+    window = await counter.hit(key, rule.windowMs, now, requested);
+  } catch (err) {
+    console.error(`[rate-limit] counting ${key} failed, letting it through:`, err);
+    return { allowed: requested, limited: false };
+  }
+  if (window.count <= rule.max) return { allowed: requested, limited: false };
+  const previous = Math.max(0, window.count - requested);
+  const allowed = Math.max(0, Math.min(requested, rule.max - previous));
+  return {
+    allowed,
     limited: true,
     retryAfterSeconds: Math.max(1, Math.ceil((window.resetAt.getTime() - now.getTime()) / 1000)),
   };

@@ -323,6 +323,18 @@ export function createMemoryStore(): Store {
           copyIssue,
         );
       },
+      async findImportedMany(projectId, refs) {
+        if (refs.length === 0) return [];
+        const wanted = new Set(refs.map((r) => JSON.stringify([r.source, r.importId])));
+        const found: Array<{ source: string; importId: string; id: string }> = [];
+        for (const i of issues) {
+          if (i.projectId !== projectId || i.importSource === null || i.importId === null) continue;
+          if (wanted.has(JSON.stringify([i.importSource, i.importId]))) {
+            found.push({ source: i.importSource, importId: i.importId, id: i.id });
+          }
+        }
+        return found;
+      },
       async create({ createdAt, status, priority, closeReason, importSource, importId, ...input }, once) {
         if (!projects.some((p) => p.id === input.projectId)) throw new Error(`no project ${input.projectId}`);
         if (issues.some((i) => i.id === input.id)) throw new Error(`issue ${input.id} already exists`);
