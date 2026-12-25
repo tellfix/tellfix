@@ -56,6 +56,7 @@ import {
   partsBackendEnv,
 } from "./env.ts";
 import { backendServer, dashboardServer } from "./servers.ts";
+import { shardFiles } from "./shards.ts";
 
 // The real backend and dashboard over Postgres. The backend's database is
 // recreated on every run (backend/scripts/reset-e2e-db.ts), which also proves
@@ -64,16 +65,19 @@ import { backendServer, dashboardServer } from "./servers.ts";
 // person can follow.
 
 const slowMo = Number(process.env.SLOW_MO ?? 0);
+const shard = process.env.E2E_SHARD;
 
 export default defineConfig({
   testDir: "./tests",
-  // one database: tests share it, so they run one at a time
-  workers: 1,
+  testMatch: shardFiles(shard).map((file) => `**/${file}`),
+  // Files run two at a time over one database: each makes Teams of its own and
+  // looks up only its own reports in the fake trackers. A file's tests run in order.
+  workers: 2,
   fullyParallel: false,
   forbidOnly: Boolean(process.env.CI),
   timeout: 120_000,
   expect: { timeout: 15_000 },
-  reporter: [["list"], ["html", { open: "never" }]],
+  reporter: [["list"], ["html", { open: "never" }], ...(shard ? [["./shard-reporter.ts"] as const] : [])],
   use: {
     ...devices["Desktop Chrome"],
     baseURL: DASHBOARD_URL,
