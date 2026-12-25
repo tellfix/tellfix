@@ -21,6 +21,7 @@
   "slack.spec.ts": 12,
   "teams.spec.ts": 41,
   "teamwork.spec.ts": 19,
+  "touch-targets.spec.ts": 22,
   "trello.spec.ts": 17,
   "triage.spec.ts": 14,
   "webhook.spec.ts": 14,

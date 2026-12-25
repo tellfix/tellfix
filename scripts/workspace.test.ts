@@ -1742,7 +1742,11 @@ const KNOWN_SCOPE_GAPS: Record<string, string[]> = {
 };
 
 describe("the browser tests' shards", () => {
-  const specs = readdirSync(new URL("e2e/tests/", ROOT)).filter((file) => file.endsWith(".spec.ts"));
+  // Every file Playwright would take for a test by default, in folders too:
+  // one that e2e/shards.ts doesn't list would never run.
+  const specs = readdirSync(new URL("e2e/tests/", ROOT), { recursive: true, encoding: "utf8" }).filter((file) =>
+    /\.(spec|test)\.[cm]?[jt]sx?$/.test(file),
+  );
 
   it("run every spec file once between them, on the machines ci.yml starts", async () => {
     const { shardFiles } = await import("../e2e/shards.ts");
