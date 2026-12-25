@@ -11,6 +11,7 @@ import type {
   DestinationConfigs,
   DeviceGrantStatus,
   EmailCaptureMode,
+  FeatureRequestMetadata,
   FeatureStatus,
   Importance,
   InstallSignalOutcome,
@@ -302,6 +303,20 @@ export interface IssueSummaryRecord {
   crash: CrashSummary | null;
   consoleErrorCount: number;
   metadata: IssueSummaryMetadata;
+}
+
+/** Projected row returned by `IssueStore.listFeatureRequests`. Carries only
+ *  the fields rendered in a feature's request list, omitting embeddings,
+ *  region, diagnostic logs, and attachment keys. */
+export interface FeatureRequestRecord {
+  id: string;
+  createdAt: Date;
+  importance: Importance | null;
+  text: string | null;
+  audioTranscript: string | null;
+  videoTranscript: string | null;
+  hasAudio: boolean;
+  metadata: FeatureRequestMetadata;
 }
 
 /** Lean metadata projected for similarity matching (`IssueStore.listSimilarityCandidates`).
@@ -711,6 +726,13 @@ export interface IssueStore {
   /** Same ordering, filtering, and keyset paging as `listForProject`, but
    *  projects only the lean summary fields needed by the dashboard list. */
   listSummariesForProject(projectId: string, filter?: IssueFilter & IssuePage): Promise<IssueSummaryRecord[]>;
+  /** Newest first (with `id` tie-breaking) requests attached to `featureId`,
+   *  projecting only the lean columns and JSONB subfields shown on a feature
+   *  detail page. */
+  listFeatureRequests(
+    projectId: string,
+    filter: { featureId: string; since?: number } & Pick<IssuePage, "limit" | "after">,
+  ): Promise<FeatureRequestRecord[]>;
   /** Newest unmerged issues matching `status`/`kind` up to `limit`, projecting
    *  only the `Comparable` columns and JSONB subfields used for duplicate detection. */
   listSimilarityCandidates(
