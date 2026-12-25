@@ -255,6 +255,25 @@ function autoPausedColumns(autoPaused: WebhookAutoPause | null) {
 /** Record converters, also used by the test harness to read whole tables. */
 export const fromPostgres = { destination: toDestination };
 
+/** Deletes issues; activity, deliveries and the rest go with them (foreign
+ *  keys cascade). The reports merged into them lose that link, which writes
+ *  their rows too, so both are locked first, in id order: two batches deleted
+ *  at once, each with reports merged into the other's, would else deadlock. */
+async function removeIssues(db: DB, ids: readonly string[]): Promise<number> {
+  if (ids.length === 0) return 0;
+  const targets = [...ids];
+  return db.transaction(async (tx) => {
+    await tx
+      .select({ id: issues.id })
+      .from(issues)
+      .where(or(inArray(issues.id, targets), inArray(issues.duplicateOf, targets)))
+      .orderBy(asc(issues.id))
+      .for("update");
+    const gone = await tx.delete(issues).where(inArray(issues.id, targets)).returning({ id: issues.id });
+    return gone.length;
+  });
+}
+
 /** The Postgres store: Drizzle over postgres.js. Foreign keys do the cascades
  *  the `Store` contract describes. */
 /** How often a rate-limit hit also deletes the windows that have ended:
@@ -875,6 +894,30 @@ export function createPostgresStore(db: DB): FullStore {
           .limit(1);
         return row ?? null;
       },
+      async findImportedMany(projectId, refs) {
+        if (refs.length === 0) return [];
+        const bySource = new Map<string, Set<string>>();
+        for (const { source, importId } of refs) {
+          let ids = bySource.get(source);
+          if (!ids) {
+            ids = new Set();
+            bySource.set(source, ids);
+          }
+          ids.add(importId);
+        }
+        const perSource = [...bySource.entries()].map(([source, ids]) =>
+          and(eq(issues.importSource, source), inArray(issues.importId, [...ids])),
+        );
+        const rows = await db
+          .select({ id: issues.id, source: issues.importSource, importId: issues.importId })
+          .from(issues)
+          .where(and(eq(issues.projectId, projectId), perSource.length === 1 ? perSource[0] : or(...perSource)));
+        return rows.flatMap((row) =>
+          row.source !== null && row.importId !== null
+            ? [{ id: row.id, source: row.source, importId: row.importId }]
+            : [],
+        );
+      },
       async findByIdempotencyKey(projectId, once) {
         const [row] = await db
           .select({ issueId: ingestKeys.issueId })
@@ -1100,12 +1143,7 @@ export function createPostgresStore(db: DB): FullStore {
           .where(eq(issues.id, issueId));
       },
       async deleteIssues(ids) {
-        if (ids.length === 0) return 0;
-        const gone = await db
-          .delete(issues)
-          .where(inArray(issues.id, [...ids]))
-          .returning({ id: issues.id });
-        return gone.length;
+        return removeIssues(db, ids);
       },
     },
 
@@ -2309,13 +2347,7 @@ export function createPostgresStore(db: DB): FullStore {
         return db.select().from(issues).where(inArray(issues.id, ids));
       },
       async deleteIssues(ids) {
-        if (ids.length === 0) return 0;
-        // Activity and deliveries go with them (foreign keys cascade).
-        const gone = await db
-          .delete(issues)
-          .where(inArray(issues.id, [...ids]))
-          .returning({ id: issues.id });
-        return gone.length;
+        return removeIssues(db, ids);
       },
       async countWebhookEvents(before) {
         const [row] = await db.select({ n: count() }).from(webhookEvents).where(lt(webhookEvents.receivedAt, before));
