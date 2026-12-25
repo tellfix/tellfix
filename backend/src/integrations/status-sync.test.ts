@@ -167,7 +167,7 @@ describe("handleReadFailure", () => {
   });
 });
 
-describe("pullStatus with pre-resolved delivery and target", () => {
+describe("pullStatus with a delivery already looked up", () => {
   const delivery = {
     id: "del-1",
     issueId: "issue-1",
@@ -187,12 +187,10 @@ describe("pullStatus with pre-resolved delivery and target", () => {
     enabled: true,
   } as unknown as DestinationRecord;
 
-  const target: SyncTarget = { destination, connection: conn };
-
-  function makeSyncDeps(opts: { targets?: SyncTarget[] } = {}) {
+  function makeSyncDeps(target: SyncTarget) {
     const findSentDelivery = vi.fn();
     const findSentDeliveryByExternalId = vi.fn();
-    const deliveryTargets = vi.fn().mockResolvedValue(opts.targets ?? [target]);
+    const deliveryTargets = vi.fn().mockResolvedValue([target]);
     const getIssue = vi.fn().mockResolvedValue({ id: "issue-1", projectId: "proj-1", status: "new" });
     const apply = vi.fn().mockResolvedValue([{ id: "issue-1", projectId: "proj-1", status: "resolved" }]);
     const read = vi.fn().mockResolvedValue({ done: true });
@@ -212,46 +210,27 @@ describe("pullStatus with pre-resolved delivery and target", () => {
     return { deps, sync, findSentDelivery, findSentDeliveryByExternalId, deliveryTargets, read, apply };
   }
 
-  it("skips delivery and deliveryTargets queries when delivery and matching target are provided", async () => {
-    const { deps, sync, findSentDelivery, findSentDeliveryByExternalId, deliveryTargets, read, apply } = makeSyncDeps();
-    const moved = await pullStatus(deps, sync, {
-      delivery,
-      target,
-      from: (c) => c.id === "conn-1",
-    });
+  it("skips the delivery lookup but reads the destination and connection as they are now", async () => {
+    const t = makeSyncDeps({ destination, connection: conn });
+    const moved = await pullStatus(t.deps, t.sync, { delivery, from: (c) => c.id === "conn-1" });
     expect(moved).toEqual({ from: "new", issue: { id: "issue-1", projectId: "proj-1", status: "resolved" } });
-    expect(findSentDelivery).not.toHaveBeenCalled();
-    expect(findSentDeliveryByExternalId).not.toHaveBeenCalled();
-    expect(deliveryTargets).not.toHaveBeenCalled();
-    expect(read).toHaveBeenCalledTimes(1);
-    expect(apply).toHaveBeenCalledWith(["issue-1"], { status: "resolved" }, null);
+    expect(t.findSentDelivery).not.toHaveBeenCalled();
+    expect(t.findSentDeliveryByExternalId).not.toHaveBeenCalled();
+    expect(t.deliveryTargets).toHaveBeenCalledWith("proj-1", { includePaused: true });
+    expect(t.read).toHaveBeenCalledTimes(1);
+    expect(t.apply).toHaveBeenCalledWith(["issue-1"], { status: "resolved" }, null);
   });
 
-  it("still enforces syncStatus opt-out and from() checks when target is pre-fetched", async () => {
-    const optOutTarget: SyncTarget = {
+  it("still enforces the syncStatus opt-out and from()", async () => {
+    const off = makeSyncDeps({
       connection: conn,
       destination: { ...destination, config: { syncStatus: false } } as unknown as DestinationRecord,
-    };
-    const { deps, sync, deliveryTargets, read } = makeSyncDeps();
-    expect(await pullStatus(deps, sync, { delivery, target: optOutTarget, from: (c) => c.id === "conn-1" })).toBeNull();
-    expect(await pullStatus(deps, sync, { delivery, target, from: () => false })).toBeNull();
-    expect(deliveryTargets).not.toHaveBeenCalled();
-    expect(read).not.toHaveBeenCalled();
-  });
-
-  it("falls back to deliveryTargets when pre-fetched target is for a different destination", async () => {
-    const otherTarget: SyncTarget = {
-      connection: conn,
-      destination: { ...destination, id: "dest-other" },
-    };
-    const { deps, sync, deliveryTargets, read } = makeSyncDeps({ targets: [target] });
-    const moved = await pullStatus(deps, sync, {
-      delivery,
-      target: otherTarget,
-      from: (c) => c.id === "conn-1",
     });
-    expect(moved?.issue.status).toBe("resolved");
-    expect(deliveryTargets).toHaveBeenCalledWith("proj-1", { includePaused: true });
-    expect(read).toHaveBeenCalledTimes(1);
+    expect(await pullStatus(off.deps, off.sync, { delivery, from: () => true })).toBeNull();
+    expect(off.read).not.toHaveBeenCalled();
+
+    const on = makeSyncDeps({ destination, connection: conn });
+    expect(await pullStatus(on.deps, on.sync, { delivery, from: () => false })).toBeNull();
+    expect(on.read).not.toHaveBeenCalled();
   });
 });

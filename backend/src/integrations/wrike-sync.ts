@@ -117,10 +117,7 @@ export const wrikeSync: StatusSync = {
  *  null. Throws when the store or Wrike fails, so the route answers 500. */
 export function pullStatusFromWrike(
   deps: Deps,
-  event: { connectionId: string; destinationId: string; target?: SyncTarget } & (
-    | { taskId: string }
-    | { delivery: DeliveryRecord }
-  ),
+  event: { connectionId: string; destinationId: string } & ({ taskId: string } | { delivery: DeliveryRecord }),
 ): Promise<IssueStatusMove | null> {
   // By the task's id, which deliver() keeps, not its permalink: a task filed
   // under another address still counts.
@@ -128,7 +125,6 @@ export function pullStatusFromWrike(
     ...("delivery" in event
       ? { delivery: event.delivery }
       : { externalId: event.taskId, destinationId: event.destinationId }),
-    ...(event.target && { target: event.target }),
     from: (conn, dest) => conn.id === event.connectionId && dest.id === event.destinationId,
   });
 }

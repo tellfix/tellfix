@@ -101,11 +101,10 @@ export const asanaSync: StatusSync = {
  *  store or Asana fails, so the route answers 500. */
 export function pullStatusFromAsana(
   deps: Deps,
-  event: { connectionId: string; target?: SyncTarget } & ({ taskUrl: string } | { delivery: DeliveryRecord }),
+  event: { connectionId: string } & ({ taskUrl: string } | { delivery: DeliveryRecord }),
 ): Promise<IssueStatusMove | null> {
   return pullStatus(deps, asanaSync, {
     ...("delivery" in event ? { delivery: event.delivery } : { externalUrls: [event.taskUrl] }),
-    ...(event.target && { target: event.target }),
     from: (conn) => conn.id === event.connectionId,
   });
 }

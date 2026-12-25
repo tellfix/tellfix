@@ -212,7 +212,7 @@ describe("batched webhook delivery lookups and concurrency", () => {
     expect(await statusOf(olderIssue.id)).toBe("new");
   });
 
-  it("processes 20 matched Asana tasks concurrently (faster than sequential) without redundant deliveryTargets queries", async () => {
+  it("processes 20 matched Asana tasks concurrently (faster than sequential) after one delivery lookup", async () => {
     const { as, project, hook } = await setupAsana();
     const issues = await Promise.all(Array.from({ length: 20 }, () => makeIssue(project.id, { screenshotKey: null })));
     const taskGids: string[] = [];
@@ -243,7 +243,6 @@ describe("batched webhook delivery lookups and concurrency", () => {
     });
 
     const integrations = getStore().integrations;
-    const targetsSpy = vi.spyOn(integrations, "deliveryTargets");
     const batchSpy = vi.spyOn(integrations, "findSentDeliveries");
     const singleSpy = vi.spyOn(integrations, "findSentDelivery");
 
@@ -256,10 +255,6 @@ describe("batched webhook delivery lookups and concurrency", () => {
     expect(res.status).toBe(200);
     expect(batchSpy).toHaveBeenCalledTimes(1);
     expect(singleSpy).not.toHaveBeenCalled();
-    // Only the route's initial deliveryTargets({ includePaused: true }) lookup;
-    // none inside pullStatus (sendIssueStatusEvents runs in background with includePaused: false).
-    const includePausedCalls = targetsSpy.mock.calls.filter(([, opts]) => opts.includePaused);
-    expect(includePausedCalls).toHaveLength(1);
     expect(maxInFlight).toBeGreaterThan(1);
     expect(maxInFlight).toBeLessThanOrEqual(WEBHOOK_SYNC_CONCURRENCY);
     // Sequential 20 * 60ms = 1200ms; bounded concurrent pool (5) finishes in ~4 waves (~240ms + DB).
@@ -268,6 +263,75 @@ describe("batched webhook delivery lookups and concurrency", () => {
     for (const issue of issues) {
       expect(await statusOf(issue.id)).toBe("resolved");
     }
+  });
+
+  it("reads each task as the connection is now: later tasks use the token the first ones refreshed", async () => {
+    const { wr, me, project, hook } = await setupWrike();
+    const tasks = [];
+    const issues = await Promise.all(Array.from({ length: 12 }, () => makeIssue(project.id, { screenshotKey: null })));
+    for (const issue of issues) {
+      const [delivery] = await deliverIssue(testDeps, issue.id);
+      const task = must(wr.tasks.get(must(delivery?.externalId, "wrike delivery externalId")), "wrike task");
+      task.customStatusId = WR_STATUS.shipped;
+      tasks.push(task);
+    }
+    // The access token runs out before the batch arrives.
+    await makeWrikeConnection(me.id, { expiresAt: Date.now() - 1000 });
+
+    const res = await sendWrikeEvents(
+      hook,
+      tasks.map((task) => statusEvent(task, hook)),
+    );
+    expect(res.status).toBe(200);
+    for (const issue of issues) expect(await statusOf(issue.id)).toBe("resolved");
+    // Only tasks started alongside the refresh may ask for one too; a later
+    // one must not spend the refresh token it used up.
+    const reads = wr.calls.flatMap((call, i) =>
+      call.method === "GET" && call.path.startsWith("/api/v4/tasks/") ? [i] : [],
+    );
+    const lastRefresh = wr.calls.findLastIndex((call) => call.path === "/oauth2/token");
+    expect(wr.refreshes().length).toBeGreaterThan(0);
+    expect(lastRefresh).toBeLessThan(must(reads.slice(-issues.length)[WEBHOOK_SYNC_CONCURRENCY], "a later read"));
+  });
+
+  it("stops moving reports once status sync is turned off part way through a batch", async () => {
+    const { as, project, conn, hook } = await setupAsana();
+    const issues = await Promise.all(
+      Array.from({ length: WEBHOOK_SYNC_CONCURRENCY + 3 }, () => makeIssue(project.id, { screenshotKey: null })),
+    );
+    const taskGids: string[] = [];
+    for (const issue of issues) {
+      const [delivery] = await deliverIssue(testDeps, issue.id);
+      const gid = must(delivery?.externalId, "asana delivery externalId");
+      must(as.tasks.get(gid), "asana task").completed = true;
+      taskGids.push(gid);
+    }
+    const integrations = getStore().integrations;
+    const dest = must((await integrations.listDestinations(project.id))[0], "asana destination");
+    if (dest.provider !== "asana") throw new Error("expected an Asana destination");
+
+    const baseFetch = globalThis.fetch;
+    let turnedOff: Promise<unknown> | undefined;
+    vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      if ((init?.method ?? "GET") === "GET" && url.pathname.startsWith("/api/1.0/tasks/")) {
+        turnedOff ??= integrations.saveDestination({
+          projectId: project.id,
+          connectionId: conn.id,
+          provider: "asana",
+          config: { ...dest.config, syncStatus: false },
+          enabled: true,
+        });
+        await turnedOff;
+      }
+      return baseFetch(input, init);
+    });
+
+    const res = await sendAsanaEvent(hook, { events: taskGids.map((gid) => must(taskCompleted(gid).events[0])) });
+    expect(res.status).toBe(200);
+    // Only the reads already under way when it was turned off still count.
+    const statuses = await Promise.all(issues.map((issue) => statusOf(issue.id)));
+    expect(statuses.filter((status) => status === "resolved").length).toBeLessThanOrEqual(WEBHOOK_SYNC_CONCURRENCY);
   });
 
   it("returns HTTP 500 on a fast transient Wrike read failure before the 4-second budget", async () => {

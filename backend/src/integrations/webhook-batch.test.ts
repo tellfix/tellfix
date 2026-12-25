@@ -115,20 +115,25 @@ describe("runWebhookSyncBatch", () => {
     }
   });
 
-  it("returns late when budget expires, continues remaining items in background, and catches background errors", async () => {
+  it("returns late when budget expires, finishes in the background, and tries late failures again", async () => {
     const { c, waitUntil, pending } = makeContext();
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     const completed: number[] = [];
+    const tries = new Map<number, number>();
     try {
       const outcome = await runWebhookSyncBatch(c, dummyDeps, {
         provider: "shortcut",
         items: [1, 2, 3, 4],
         concurrency: 2,
         budgetMs: 25,
+        lateRetryMs: [5, 5],
         label: (id) => `shortcut story ${id}`,
         pull: async (id) => {
+          const attempt = (tries.get(id) ?? 0) + 1;
+          tries.set(id, attempt);
           await new Promise((resolve) => setTimeout(resolve, 50));
-          if (id === 3) throw new Error("late transient error");
+          // 3 recovers on its first retry; 4 never does.
+          if (id === 4 || (id === 3 && attempt === 1)) throw new Error("late transient error");
           completed.push(id);
           return makeMove(`issue-${id}`);
         },
@@ -136,9 +141,31 @@ describe("runWebhookSyncBatch", () => {
       expect(outcome).toBe("late");
       expect(waitUntil).toHaveBeenCalled();
       await Promise.all(pending);
-      expect(completed.sort((a, b) => a - b)).toEqual([1, 2, 4]);
+      expect(completed.sort((a, b) => a - b)).toEqual([1, 2, 3]);
+      expect(Object.fromEntries(tries)).toEqual({ 1: 1, 2: 1, 3: 2, 4: 3 });
       expect(pushStatusEverywhere).toHaveBeenCalledTimes(3);
       expect(errorSpy).toHaveBeenCalledWith("[webhooks] failed to sync shortcut story 3's status:", expect.any(Error));
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
+  it("does not retry in the background what the tracker will send again", async () => {
+    const { c, pending } = makeContext();
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const pull = vi.fn().mockRejectedValue(new Error("503 upstream"));
+    try {
+      const outcome = await runWebhookSyncBatch(c, dummyDeps, {
+        provider: "wrike",
+        items: [1, 2, 3],
+        concurrency: 1,
+        lateRetryMs: [1],
+        label: String,
+        pull,
+      });
+      expect(outcome).toBe("failed");
+      await Promise.all(pending);
+      expect(pull).toHaveBeenCalledTimes(1);
     } finally {
       errorSpy.mockRestore();
     }

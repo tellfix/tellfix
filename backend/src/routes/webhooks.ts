@@ -1017,7 +1017,7 @@ export const asanaWebhook = new Hono<AppEnv>().post("/asana/:connectionId/:proje
     provider: "asana",
     items: matched,
     label: ({ taskId }) => `asana task ${taskId}`,
-    pull: ({ delivery }) => pullStatusFromAsana(deps, { connectionId, delivery, target }),
+    pull: ({ delivery }) => pullStatusFromAsana(deps, { connectionId, delivery }),
   });
   if (outcome === "failed") return c.json({ error: "Processing failed" }, 500);
   return c.json({ received: true });
@@ -1304,7 +1304,6 @@ export const wrikeWebhook = new Hono<AppEnv>().post("/wrike/:connectionId/:proje
         connectionId,
         destinationId: target.destination.id,
         delivery,
-        target,
       }),
   });
   if (outcome === "failed") return c.json({ error: "Processing failed" }, 500);

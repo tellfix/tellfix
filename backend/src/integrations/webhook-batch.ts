@@ -14,6 +14,11 @@ export const WEBHOOK_SYNC_CONCURRENCY = 5;
  *  finishing the rest in the background. */
 export const WEBHOOK_RESPONSE_BUDGET_MS = 4_000;
 
+/** The waits before items that failed after the 200 are tried again. The
+ *  tracker won't send them again, so nothing else would. A Worker is stopped
+ *  30 seconds after it answers, so only the first two are sure to fit there. */
+export const WEBHOOK_LATE_RETRY_MS: readonly number[] = [5_000, 15_000, 60_000];
+
 export type WebhookBudgetOutcome = "ok" | "failed" | "late";
 
 /**
@@ -67,6 +72,7 @@ export async function answerWithinBudget(
  * - If work exceeds `budgetMs`, hands the remaining pool (and any side effects
  *   it triggers) to `runInBackground` and resolves `"late"` so the route
  *   answers HTTP 200 instead of tripping tracker webhook timeouts/suspension.
+ *   Items that fail from then on are tried again after `lateRetryMs`.
  * - All worker errors are caught and logged so background promises never cause
  *   unhandled rejections.
  */
@@ -80,6 +86,7 @@ export async function runWebhookSyncBatch<T>(
     label: (item: T) => string;
     concurrency?: number;
     budgetMs?: number;
+    lateRetryMs?: readonly number[];
   },
 ): Promise<WebhookBudgetOutcome> {
   const {
@@ -89,11 +96,10 @@ export async function runWebhookSyncBatch<T>(
     label,
     concurrency = WEBHOOK_SYNC_CONCURRENCY,
     budgetMs = WEBHOOK_RESPONSE_BUDGET_MS,
+    lateRetryMs = WEBHOOK_LATE_RETRY_MS,
   } = opts;
   if (items.length === 0) return "ok";
 
-  let nextIndex = 0;
-  let failed = false;
   let timedOut = false;
   const effects: Promise<void>[] = [];
   let resolveFirstFailure: (() => void) | undefined;
@@ -101,29 +107,37 @@ export async function runWebhookSyncBatch<T>(
     resolveFirstFailure = () => resolve("failed");
   });
 
-  const worker = async (): Promise<void> => {
-    while (nextIndex < items.length) {
-      if (failed && !timedOut) return;
-      const item = items[nextIndex];
-      nextIndex += 1;
-      if (item === undefined) return;
-      try {
-        const moved = await pull(item);
-        if (moved) {
-          effects.push(dispatchStatusMoveEffects(c, deps, provider, moved));
+  /** Works through `batch` and returns the items that failed. Before the
+   *  answer, one failure stops it: the tracker sends the whole event again. */
+  const run = async (batch: readonly T[]): Promise<T[]> => {
+    const failed: T[] = [];
+    const queue = batch.values();
+    const worker = async (): Promise<void> => {
+      for (const item of queue) {
+        try {
+          const moved = await pull(item);
+          if (moved) effects.push(dispatchStatusMoveEffects(c, deps, provider, moved));
+        } catch (err) {
+          console.error(`[webhooks] failed to sync ${label(item)}'s status:`, err);
+          failed.push(item);
+          resolveFirstFailure?.();
         }
-      } catch (err) {
-        console.error(`[webhooks] failed to sync ${label(item)}'s status:`, err);
-        failed = true;
-        resolveFirstFailure?.();
+        if (failed.length > 0 && !timedOut) return;
       }
-    }
+    };
+    await Promise.all(Array.from({ length: Math.min(Math.max(1, concurrency), batch.length) }, () => worker()));
+    return failed;
   };
 
-  const workerCount = Math.min(Math.max(1, concurrency), items.length);
-  const pool = Promise.all(Array.from({ length: workerCount }, () => worker())).then(() =>
-    failed ? ("failed" as const) : ("ok" as const),
-  );
+  const pool = (async (): Promise<"ok" | "failed"> => {
+    let failed = await run(items);
+    for (const wait of lateRetryMs) {
+      if (failed.length === 0 || !timedOut) break;
+      await new Promise((resolve) => setTimeout(resolve, wait));
+      failed = await run(failed);
+    }
+    return failed.length > 0 ? "failed" : "ok";
+  })();
   // Keep in-flight work and side effects registered on serverless runtimes when
   // the route responds early (on budget expiry or fast failure).
   const backgroundWork = pool.then(() => Promise.allSettled(effects)).catch(() => undefined);
