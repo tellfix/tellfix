@@ -2,16 +2,20 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter, Outlet, Route, Routes, useLocation } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Feature, FeatureDetail, Project } from "@tellfix/shared";
+import type { Feature, FeatureDetail, FeatureRequest, Project } from "@tellfix/shared";
 
 const getFeatureMock = vi.fn();
 const listFeaturesMock = vi.fn();
+const updateFeatureMock = vi.fn();
+const setIssueFeatureMock = vi.fn();
 const mergeFeatureMock = vi.fn();
 
 vi.mock("../lib/api", () => ({
   api: {
     getFeature: (...args: unknown[]) => getFeatureMock(...args),
     listFeatures: (...args: unknown[]) => listFeaturesMock(...args),
+    updateFeature: (...args: unknown[]) => updateFeatureMock(...args),
+    setIssueFeature: (...args: unknown[]) => setIssueFeatureMock(...args),
     mergeFeature: (...args: unknown[]) => mergeFeatureMock(...args),
   },
   isAuthRedirect: () => false,
@@ -92,9 +96,13 @@ function findButton(host: HTMLElement, label: string): HTMLButtonElement | undef
   return [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === label);
 }
 
-async function mountFeature() {
-  getFeatureMock.mockResolvedValue(SOURCE_FEATURE);
-  listFeaturesMock.mockResolvedValue([SOURCE_FEATURE, TARGET_FEATURE]);
+async function mountFeature(
+  detail: FeatureDetail = SOURCE_FEATURE,
+  project: Project = PROJECT,
+  allFeatures: Feature[] = [detail, TARGET_FEATURE],
+) {
+  getFeatureMock.mockResolvedValue(detail);
+  listFeaturesMock.mockResolvedValue(allFeatures);
 
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
@@ -102,8 +110,8 @@ async function mountFeature() {
   let pathname = "";
 
   const context: ProjectOutletContext = {
-    project: PROJECT,
-    projects: [PROJECT],
+    project,
+    projects: [project],
     setProject: vi.fn(),
     removeProject: vi.fn(),
     setTeamName: vi.fn(),
@@ -111,7 +119,7 @@ async function mountFeature() {
 
   act(() => {
     root.render(
-      <MemoryRouter initialEntries={["/projects/proj_1/features/feat_source"]}>
+      <MemoryRouter initialEntries={[`/projects/${project.id}/features/${detail.id}`]}>
         <PathProbe onPath={(p) => (pathname = p)} />
         <Routes>
           <Route path="/projects/:projectId" element={<Outlet context={context} />}>
@@ -147,6 +155,8 @@ afterEach(() => {
   document.body.innerHTML = "";
   getFeatureMock.mockReset();
   listFeaturesMock.mockReset();
+  updateFeatureMock.mockReset();
+  setIssueFeatureMock.mockReset();
   mergeFeatureMock.mockReset();
 });
 
@@ -224,5 +234,274 @@ describe("Feature merge confirmation", () => {
 
     expect(mergeFeatureMock).toHaveBeenLastCalledWith("feat_source", "feat_target");
     expect(pathname()).toBe("/projects/proj_1/features/feat_target");
+  });
+});
+
+describe("Feature requests projection, pagination, and inline updates", () => {
+  it("renders reporter identity, highlight fields, text/transcript fallbacks, Voice note vs No words, total requestCount, and Load more", async () => {
+    const page1Requests: FeatureRequest[] = [
+      {
+        id: "req_1",
+        createdAt: "2026-07-02T00:00:00.000Z",
+        importance: "critical",
+        text: "Please add dark mode",
+        audioTranscript: "Ignored because text exists",
+        hasAudio: true,
+        metadata: {
+          identity: { name: "Ada Lovelace", email: "ada@example.com" },
+          fields: [{ label: "Plan", value: "Enterprise", highlight: true }],
+        },
+      },
+      {
+        id: "req_2",
+        createdAt: "2026-07-01T12:00:00.000Z",
+        audioTranscript: "Spoken dark mode request",
+        videoTranscript: "Ignored because audioTranscript exists",
+        hasAudio: true,
+        metadata: {
+          identity: { email: "grace@example.com" },
+        },
+      },
+      {
+        id: "req_3",
+        createdAt: "2026-07-01T08:00:00.000Z",
+        videoTranscript: "Video transcript fallback",
+        hasAudio: false,
+        metadata: {},
+      },
+    ];
+    const page2Requests: FeatureRequest[] = [
+      {
+        id: "req_4",
+        createdAt: "2026-07-01T04:00:00.000Z",
+        hasAudio: true,
+        metadata: {},
+      },
+      {
+        id: "req_5",
+        createdAt: "2026-07-01T01:00:00.000Z",
+        hasAudio: false,
+        metadata: {},
+      },
+    ];
+
+    const page1: FeatureDetail = {
+      ...SOURCE_FEATURE,
+      requestCount: 5,
+      requests: page1Requests,
+      nextCursor: "cursor_page_2",
+    };
+    const page2: FeatureDetail = {
+      ...SOURCE_FEATURE,
+      requestCount: 5,
+      requests: page2Requests,
+    };
+
+    const { host } = await mountFeature(page1);
+
+    expect(host.textContent).toContain("Requests · 5");
+    expect(host.textContent).toContain("Ada Lovelace");
+    expect(host.textContent).toContain("Enterprise");
+    expect(host.textContent).toContain("Please add dark mode");
+    expect(host.textContent).not.toContain("Ignored because text exists");
+    expect(host.textContent).toContain("grace@example.com");
+    expect(host.textContent).toContain("Spoken dark mode request");
+    expect(host.textContent).toContain("Anonymous");
+    expect(host.textContent).toContain("Video transcript fallback");
+    expect(host.textContent).toContain("Showing 3 of 5 requests");
+
+    const loadMoreBtn = findButton(host, "Load more");
+    expect(loadMoreBtn).toBeDefined();
+
+    getFeatureMock.mockResolvedValueOnce(page2);
+    await act(async () => loadMoreBtn?.click());
+    await flush();
+
+    expect(getFeatureMock).toHaveBeenCalledTimes(2);
+    expect(getFeatureMock).toHaveBeenLastCalledWith("feat_source", { cursor: "cursor_page_2" });
+    expect(host.textContent).toContain("Voice note");
+    expect(host.textContent).toContain("No words");
+    expect(host.querySelectorAll("ul li")).toHaveLength(5);
+    expect(findButton(host, "Load more")).toBeUndefined();
+  });
+
+  it("applies inline title, description, status, and visibility edits directly without refetching getFeature", async () => {
+    const portalProject: Project = { ...PROJECT, portalEnabled: true };
+    const initial: FeatureDetail = {
+      ...SOURCE_FEATURE,
+      requestCount: 2,
+      requests: [
+        {
+          id: "req_a",
+          createdAt: "2026-07-02T00:00:00.000Z",
+          text: "Keep me visible",
+          hasAudio: false,
+          metadata: {},
+        },
+      ],
+      nextCursor: "cursor_next",
+    };
+
+    const { host } = await mountFeature(initial, portalProject);
+    expect(getFeatureMock).toHaveBeenCalledTimes(1);
+
+    const baseFeature: Feature = {
+      id: SOURCE_FEATURE.id,
+      projectId: SOURCE_FEATURE.projectId,
+      title: SOURCE_FEATURE.title,
+      description: SOURCE_FEATURE.description,
+      status: SOURCE_FEATURE.status,
+      isPublic: SOURCE_FEATURE.isPublic,
+      voteCount: SOURCE_FEATURE.voteCount,
+      requestCount: SOURCE_FEATURE.requestCount,
+      createdAt: SOURCE_FEATURE.createdAt,
+      updatedAt: SOURCE_FEATURE.updatedAt,
+    };
+    // 1. Title edit
+    const titleInput = host.querySelector<HTMLInputElement>('input[aria-label="Title"]')!;
+    updateFeatureMock.mockResolvedValueOnce({ ...baseFeature, title: "Dark theme" });
+    await act(async () => {
+      titleInput.focus();
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      setter?.call(titleInput, "Dark theme");
+      titleInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      titleInput.blur();
+    });
+    await flush();
+    expect(updateFeatureMock).toHaveBeenCalledWith("feat_source", { title: "Dark theme" });
+    expect(titleInput.value).toBe("Dark theme");
+
+    // 2. Description edit
+    const textarea = host.querySelector<HTMLTextAreaElement>("textarea")!;
+    updateFeatureMock.mockResolvedValueOnce({
+      ...baseFeature,
+      title: "Dark theme",
+      description: "Updated description",
+    });
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+      setter?.call(textarea, "Updated description");
+      textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const saveDescBtn = findButton(host, "Save description");
+    expect(saveDescBtn).toBeDefined();
+    await act(async () => saveDescBtn?.click());
+    await flush();
+    expect(updateFeatureMock).toHaveBeenCalledWith("feat_source", { description: "Updated description" });
+    expect(findButton(host, "Save description")).toBeUndefined();
+
+    // 3. Visibility toggle
+    const visibilityBtn = findButton(host, "Private");
+    expect(visibilityBtn).toBeDefined();
+    updateFeatureMock.mockResolvedValueOnce({
+      ...baseFeature,
+      title: "Dark theme",
+      description: "Updated description",
+      isPublic: true,
+    });
+    await act(async () => visibilityBtn?.click());
+    await flush();
+    expect(updateFeatureMock).toHaveBeenCalledWith("feat_source", { isPublic: true });
+    expect(findButton(host, "Public on portal")).toBeDefined();
+
+    // 4. Status change
+    const statusTrigger = host.querySelector<HTMLButtonElement>('button[aria-label="Status"]')!;
+    updateFeatureMock.mockResolvedValueOnce({
+      ...baseFeature,
+      title: "Dark theme",
+      description: "Updated description",
+      isPublic: true,
+      status: "planned",
+    });
+    await act(async () => {
+      statusTrigger.focus();
+      statusTrigger.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    const plannedOption = [...document.querySelectorAll('[role="option"]')].find(
+      (el) => el.textContent?.trim() === "Planned",
+    );
+    expect(plannedOption).toBeDefined();
+    await act(async () => {
+      plannedOption?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    await flush();
+    expect(updateFeatureMock).toHaveBeenCalledWith("feat_source", { status: "planned" });
+
+    // None of the four inline edits triggered a redundant GET /api/features/:id, and the request list stayed intact
+    expect(getFeatureMock).toHaveBeenCalledTimes(1);
+    expect(host.textContent).toContain("Keep me visible");
+  });
+
+  it("drops the old description once it is cleared and saved", async () => {
+    const initial: FeatureDetail = { ...SOURCE_FEATURE, description: "Old words" };
+    const { host } = await mountFeature(initial);
+    const textarea = host.querySelector<HTMLTextAreaElement>("textarea")!;
+    expect(textarea.value).toBe("Old words");
+
+    // As the API answers: a feature without a description has no such key.
+    const cleared: Feature = {
+      id: initial.id,
+      projectId: initial.projectId,
+      title: initial.title,
+      status: initial.status,
+      isPublic: initial.isPublic,
+      voteCount: initial.voteCount,
+      requestCount: initial.requestCount,
+      createdAt: initial.createdAt,
+      updatedAt: "2026-07-03T00:00:00.000Z",
+    };
+    updateFeatureMock.mockResolvedValueOnce(cleared);
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+      setter?.call(textarea, "");
+      textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => findButton(host, "Save description")?.click());
+    await flush();
+
+    expect(updateFeatureMock).toHaveBeenCalledWith("feat_source", { description: null });
+    expect(textarea.value).toBe("");
+    expect(findButton(host, "Save description")).toBeUndefined();
+  });
+
+  it("detaches a request locally and decrements requestCount without refetching getFeature", async () => {
+    const initial: FeatureDetail = {
+      ...SOURCE_FEATURE,
+      requestCount: 2,
+      requests: [
+        {
+          id: "req_detach",
+          createdAt: "2026-07-02T00:00:00.000Z",
+          text: "Wrong feature",
+          hasAudio: false,
+          metadata: {},
+        },
+        {
+          id: "req_keep",
+          createdAt: "2026-07-01T00:00:00.000Z",
+          text: "Right feature",
+          hasAudio: false,
+          metadata: {},
+        },
+      ],
+    };
+
+    const { host } = await mountFeature(initial);
+    setIssueFeatureMock.mockResolvedValueOnce({});
+
+    const removeButtons = [...host.querySelectorAll("button")].filter(
+      (b) => b.textContent?.trim() === "Not this feature",
+    );
+    expect(removeButtons).toHaveLength(2);
+    await act(async () => removeButtons[0]?.click());
+    await flush();
+
+    expect(setIssueFeatureMock).toHaveBeenCalledWith("req_detach", null);
+    expect(getFeatureMock).toHaveBeenCalledTimes(1);
+    expect(host.textContent).toContain("Requests · 1");
+    expect(host.textContent).not.toContain("Wrong feature");
+    expect(host.textContent).toContain("Right feature");
   });
 });
