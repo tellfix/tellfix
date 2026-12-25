@@ -101,7 +101,7 @@ export interface TeamInviteLinkRecord {
   createdAt: Date;
 }
 
-export type NewTeamInviteLink = Pick<
+type NewTeamInviteLink = Pick<
   TeamInviteLinkRecord,
   "teamId" | "tokenHash" | "role" | "createdBy" | "expiresAt" | "maxUses"
 >;
@@ -1286,11 +1286,11 @@ export interface ReviewLinkStore {
  *  this store (`lib/rate-limit.ts`). Fixed windows: a key's window opens with
  *  its first hit after the last one ended, and lasts `windowMs`. */
 export interface RateLimitStore {
-  /** Counts one hit on `key` at `now`, in one atomic step, so hits arriving
-   *  together are each counted. Returns the hits in the key's current window,
-   *  this one included, and when that window ends. May delete windows that
-   *  ended before `now`. */
-  hit(key: string, windowMs: number, now: Date): Promise<{ count: number; resetAt: Date }>;
+  /** Counts `amount` hits (default 1) on `key` at `now`, in one atomic step, so
+   *  hits arriving together are each counted. Returns the hits in the key's
+   *  current window, these included, and when that window ends. May delete
+   *  windows that ended before `now`. */
+  hit(key: string, windowMs: number, now: Date, amount?: number): Promise<{ count: number; resetAt: Date }>;
 }
 
 /** Deleting reports past a deployment's retention period (lib/retention.ts).
@@ -1354,7 +1354,7 @@ export interface ResolvedShareOwner {
 }
 
 /** Everything needed to serve or deny a guest share request in one round-trip. */
-export interface ResolvedIssueShare {
+interface ResolvedIssueShare {
   share: IssueShareRecord;
   issue: IssueRecord;
   project: ProjectRecord;
