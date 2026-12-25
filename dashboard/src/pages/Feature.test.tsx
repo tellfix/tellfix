@@ -434,6 +434,38 @@ describe("Feature requests projection, pagination, and inline updates", () => {
     expect(host.textContent).toContain("Keep me visible");
   });
 
+  it("drops the old description once it is cleared and saved", async () => {
+    const initial: FeatureDetail = { ...SOURCE_FEATURE, description: "Old words" };
+    const { host } = await mountFeature(initial);
+    const textarea = host.querySelector<HTMLTextAreaElement>("textarea")!;
+    expect(textarea.value).toBe("Old words");
+
+    // As the API answers: a feature without a description has no such key.
+    const cleared: Feature = {
+      id: initial.id,
+      projectId: initial.projectId,
+      title: initial.title,
+      status: initial.status,
+      isPublic: initial.isPublic,
+      voteCount: initial.voteCount,
+      requestCount: initial.requestCount,
+      createdAt: initial.createdAt,
+      updatedAt: "2026-07-03T00:00:00.000Z",
+    };
+    updateFeatureMock.mockResolvedValueOnce(cleared);
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+      setter?.call(textarea, "");
+      textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => findButton(host, "Save description")?.click());
+    await flush();
+
+    expect(updateFeatureMock).toHaveBeenCalledWith("feat_source", { description: null });
+    expect(textarea.value).toBe("");
+    expect(findButton(host, "Save description")).toBeUndefined();
+  });
+
   it("detaches a request locally and decrements requestCount without refetching getFeature", async () => {
     const initial: FeatureDetail = {
       ...SOURCE_FEATURE,

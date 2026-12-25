@@ -150,9 +150,9 @@ function FeatureView({ featureId, project }: { featureId: string; project: Proje
       const before = synced.current;
       const after = { title: updated.title, description: updated.description ?? "" };
       synced.current = after;
-      setFeature((prev) =>
-        prev ? { ...prev, ...updated, requests: prev.requests, nextCursor: prev.nextCursor } : prev,
-      );
+      // Not spread over `prev`: the API leaves out a cleared description, and
+      // the old one would show through.
+      setFeature((prev) => prev && { ...updated, requests: prev.requests, nextCursor: prev.nextCursor });
       setTitle((draft) => syncDraft(draft, before.title, after.title));
       setDescription((draft) => syncDraft(draft, before.description, after.description));
     } catch (e) {
