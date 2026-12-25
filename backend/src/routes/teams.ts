@@ -13,7 +13,7 @@ import { z } from "zod";
 import { hashToken } from "../auth/tokens.ts";
 import { teamInviteEmail } from "../email/templates/team-invite.ts";
 import { cachedTeamsWithAccess, teamAccess, teamsOf } from "../lib/access.ts";
-import { checkRateLimit } from "../lib/rate-limit.ts";
+import { checkRateLimit, claimRateLimitBatch } from "../lib/rate-limit.ts";
 import { toTeam, toTeamInvite, toTeamInviteLink, toTeamMember } from "../lib/serialize.ts";
 import {
   INVITE_TTL_MS,
@@ -28,11 +28,14 @@ import {
   normalizeEmail,
 } from "../lib/teams.ts";
 import { sessionOnly } from "../middleware/apiAuth.ts";
+import { mapBounded } from "../storage/types.ts";
 import { requireModule } from "../store/modules.ts";
 import type { MembershipChange, TeamInviteRecord } from "../store/types.ts";
 import type { AppEnv } from "../types.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+/** Invites of one batch created and mailed at a time. */
+const BATCH_INVITE_CONCURRENCY = 5;
 
 const renameSchema = z.object({ name: z.string().trim().min(1).max(100) });
 const roleSchema = z.object({ role: z.enum(["owner", "admin", "member"]) });
@@ -99,17 +102,15 @@ async function sendInviteEmail(c: Context<AppEnv>, teamName: string, invite: Tea
   }
 }
 
-/** Creates the invite and mails it, unless that is one email too many. */
-async function createAndSend(
+/** Checks the per-address rate limit, creates the invite, and mails it. */
+async function createAndSendForAddress(
   c: Context<AppEnv>,
   access: { team: { id: string; name: string }; uid: string },
   email: string,
   role: InviteRole,
+  now = new Date(),
 ): Promise<{ invite: TeamInviteRecord; emailed: boolean } | { retryAfterSeconds: number }> {
   const { hitCounter } = c.get("deps");
-  const now = new Date();
-  const team = await checkRateLimit(hitCounter, `invite:team:${access.team.id}`, INVITES_PER_TEAM, now);
-  if (team.limited) return team;
   const address = await checkRateLimit(hitCounter, `invite:to:${await hashToken(email)}`, INVITES_PER_ADDRESS, now);
   if (address.limited) return address;
   const invite = await modules(c).teams.createInvite({
@@ -122,34 +123,18 @@ async function createAndSend(
   return { invite, emailed: await sendInviteEmail(c, access.team.name, invite) };
 }
 
-async function processBatchEmail(
+/** Creates the invite and mails it, unless that is one email too many. */
+async function createAndSend(
   c: Context<AppEnv>,
   access: { team: { id: string; name: string }; uid: string },
-  raw: string,
+  email: string,
   role: InviteRole,
-  openEmails: Set<string>,
-): Promise<BatchInviteResult> {
-  const email = normalizeEmail(raw);
-  if (!emailSchema.safeParse(email).success) {
-    return { email: email || raw.trim(), status: "invalid", error: "Invalid email address" };
-  }
-  const { teams, auth } = modules(c);
-  const existing = await auth.adapter().getUserByEmail?.(email);
-  if (existing && (await teams.membership(access.team.id, existing.id))) {
-    return { email, status: "already_member" };
-  }
-  if (openEmails.size >= MAX_OPEN_INVITES && !openEmails.has(email)) {
-    return { email, status: "limit_reached", error: TOO_MANY_INVITES };
-  }
-  const sent = await createAndSend(c, access, email, role);
-  if ("retryAfterSeconds" in sent) return { email, status: "limit_reached", error: TOO_MANY_EMAILS };
-  openEmails.add(email);
-  return {
-    email,
-    status: "invited",
-    invite: toTeamInvite(sent.invite, c.get("deps").options.dashboardOrigin),
-    emailed: sent.emailed,
-  };
+): Promise<{ invite: TeamInviteRecord; emailed: boolean } | { retryAfterSeconds: number }> {
+  const { hitCounter } = c.get("deps");
+  const now = new Date();
+  const team = await checkRateLimit(hitCounter, `invite:team:${access.team.id}`, INVITES_PER_TEAM, now);
+  if (team.limited) return team;
+  return createAndSendForAddress(c, access, email, role, now);
 }
 
 export const teamsRoute = new Hono<AppEnv>()
@@ -247,22 +232,70 @@ export const teamsRoute = new Hono<AppEnv>()
     if (access instanceof Response) return access;
     const { teams } = modules(c);
     const now = new Date();
-    const openEmails = new Set(
-      (await teams.listInvites(access.team.id)).filter((i) => i.expiresAt > now).map((i) => i.email),
-    );
+    const [invites, members] = await Promise.all([teams.listInvites(access.team.id), teams.members(access.team.id)]);
+    const memberEmails = new Set(members.map((m) => normalizeEmail(m.email)));
+    const openEmails = new Set(invites.filter((i) => i.expiresAt > now).map((i) => normalizeEmail(i.email)));
+
     const seen = new Set<string>();
-    const results: BatchInviteResult[] = [];
+    const entries: Array<{ raw: string; email: string }> = [];
     for (const raw of parsed.data.emails) {
-      const key = normalizeEmail(raw);
-      if (key && seen.has(key)) continue;
-      if (key) seen.add(key);
-      // Others may have their email already, so one failure must not hide them.
-      try {
-        results.push(await processBatchEmail(c, access, raw, parsed.data.role, openEmails));
-      } catch (err) {
-        console.error("[teams] an invite in a batch failed:", err);
-        results.push({ email: key, status: "failed", error: "Something went wrong. Try this address again." });
+      const email = normalizeEmail(raw);
+      if (email && seen.has(email)) continue;
+      if (email) seen.add(email);
+      entries.push({ raw, email });
+    }
+
+    const results: BatchInviteResult[] = Array.from({ length: entries.length });
+    const eligible: Array<{ index: number; email: string }> = [];
+    for (const [index, { raw, email }] of entries.entries()) {
+      if (!emailSchema.safeParse(email).success) {
+        results[index] = { email: email || raw.trim(), status: "invalid", error: "Invalid email address" };
+        continue;
       }
+      if (memberEmails.has(email)) {
+        results[index] = { email, status: "already_member" };
+        continue;
+      }
+      if (openEmails.size >= MAX_OPEN_INVITES && !openEmails.has(email)) {
+        results[index] = { email, status: "limit_reached", error: TOO_MANY_INVITES };
+        continue;
+      }
+      openEmails.add(email);
+      eligible.push({ index, email });
+    }
+
+    if (eligible.length > 0) {
+      const { hitCounter, options } = c.get("deps");
+      const teamClaim = await claimRateLimitBatch(
+        hitCounter,
+        `invite:team:${access.team.id}`,
+        INVITES_PER_TEAM,
+        now,
+        eligible.length,
+      );
+      const toSend = eligible.slice(0, teamClaim.allowed);
+      for (const entry of eligible.slice(teamClaim.allowed)) {
+        results[entry.index] = { email: entry.email, status: "limit_reached", error: TOO_MANY_EMAILS };
+      }
+      await mapBounded(toSend, BATCH_INVITE_CONCURRENCY, async ({ index, email }) => {
+        // Others may have their email already, so one failure must not hide them.
+        try {
+          const sent = await createAndSendForAddress(c, access, email, parsed.data.role);
+          if ("retryAfterSeconds" in sent) {
+            results[index] = { email, status: "limit_reached", error: TOO_MANY_EMAILS };
+            return;
+          }
+          results[index] = {
+            email,
+            status: "invited",
+            invite: toTeamInvite(sent.invite, options.dashboardOrigin),
+            emailed: sent.emailed,
+          };
+        } catch (err) {
+          console.error("[teams] an invite in a batch failed:", err);
+          results[index] = { email, status: "failed", error: "Something went wrong. Try this address again." };
+        }
+      });
     }
     return c.json<BatchInviteResponse>({ results });
   })
