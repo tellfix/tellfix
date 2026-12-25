@@ -182,9 +182,9 @@ function isEmptyPatch(patch: IssueTriagePatch): boolean {
 }
 
 /** Max issues accepted by a single PATCH /api/issues call. */
-export const TRIAGE_BATCH_LIMIT = 100;
+const TRIAGE_BATCH_LIMIT = 100;
 
-export type TriageSnapshot = Pick<Issue, "status" | "priority" | "closeReason" | "duplicateOf" | "assigneeId" | "tags">;
+type TriageSnapshot = Pick<Issue, "status" | "priority" | "closeReason" | "duplicateOf" | "assigneeId" | "tags">;
 
 /** Captures the triage fields of an issue before a change, for `revertTriage` and `undoPatch`. */
 export function triageSnapshot(
