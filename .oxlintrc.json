@@ -869,6 +869,25 @@
               }
             ]
           }
+        ],
+        "no-restricted-syntax": [
+          "error",
+          {
+            "selector": "CallExpression[arguments.length=1][callee.type='MemberExpression'][callee.object.type='MemberExpression'][callee.object.object.name='ctx'][callee.object.property.name='db'][callee.property.name=/^(get|delete)$/]",
+            "message": "Pass the explicit table name as the first argument to ctx.db.get/delete (e.g. ctx.db.get(\"table\", id))."
+          },
+          {
+            "selector": "CallExpression[arguments.length=1][callee.type='MemberExpression'][callee.object.type='Identifier'][callee.object.name='db'][callee.property.name=/^(get|delete)$/]",
+            "message": "Pass the explicit table name as the first argument to db.get/delete (e.g. db.get(\"table\", id))."
+          },
+          {
+            "selector": "CallExpression[arguments.length=2][callee.type='MemberExpression'][callee.object.type='MemberExpression'][callee.object.object.name='ctx'][callee.object.property.name='db'][callee.property.name=/^(patch|replace)$/]",
+            "message": "Pass the explicit table name as the first argument to ctx.db.patch/replace (e.g. ctx.db.patch(\"table\", id, value))."
+          },
+          {
+            "selector": "CallExpression[arguments.length=2][callee.type='MemberExpression'][callee.object.type='Identifier'][callee.object.name='db'][callee.property.name=/^(patch|replace)$/]",
+            "message": "Pass the explicit table name as the first argument to db.patch/replace (e.g. db.patch(\"table\", id, value))."
+          }
         ]
       }
     },
