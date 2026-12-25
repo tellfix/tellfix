@@ -101,7 +101,7 @@ export interface TeamInviteLinkRecord {
   createdAt: Date;
 }
 
-export type NewTeamInviteLink = Pick<
+type NewTeamInviteLink = Pick<
   TeamInviteLinkRecord,
   "teamId" | "tokenHash" | "role" | "createdBy" | "expiresAt" | "maxUses"
 >;
@@ -1359,7 +1359,7 @@ export interface ResolvedShareOwner {
 }
 
 /** Everything needed to serve or deny a guest share request in one round-trip. */
-export interface ResolvedIssueShare {
+interface ResolvedIssueShare {
   share: IssueShareRecord;
   issue: IssueRecord;
   project: ProjectRecord;

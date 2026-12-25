@@ -195,7 +195,7 @@ export const update = serverMutation({
         throw new ConvexError({ code: "portal_slug_taken", slug: normalizedSlug });
       }
     }
-    await ctx.db.patch(row._id, {
+    await ctx.db.patch("projects", row._id, {
       ...(name !== undefined && { name }),
       ...(allowedOrigins !== undefined && { allowedOrigins }),
       ...(allowedApps !== undefined && { allowedApps }),
@@ -215,7 +215,7 @@ export const update = serverMutation({
       ...(normalizedSlug !== undefined && { portalSlug: normalizedSlug }),
       ...(portalShowDeclined !== undefined && { portalShowDeclined }),
     });
-    const updated = await ctx.db.get(row._id);
+    const updated = await ctx.db.get("projects", row._id);
     return updated && strip(updated);
   },
 });
@@ -259,6 +259,7 @@ export const recordInstallSignal = serverMutation({
       .unique();
     if (!row) return;
     await ctx.db.patch(
+      "projects",
       row._id,
       outcome === "ok"
         ? { installOkOrigin: origin, installOkAt: seenAt }
@@ -287,22 +288,22 @@ export const remove = serverMutation({
         .query("deliveries")
         .withIndex("by_issue_destination", (q) => q.eq("issueId", issue.id))
         .collect();
-      for (const delivery of deliveries) await ctx.db.delete(delivery._id);
+      for (const delivery of deliveries) await ctx.db.delete("deliveries", delivery._id);
       const events = await ctx.db
         .query("issueEvents")
         .withIndex("by_issue", (q) => q.eq("issueId", issue.id))
         .collect();
-      for (const event of events) await ctx.db.delete(event._id);
+      for (const event of events) await ctx.db.delete("issueEvents", event._id);
       const shares = await ctx.db
         .query("issueShares")
         .withIndex("by_issue", (q) => q.eq("issueId", issue.id))
         .collect();
-      for (const share of shares) await ctx.db.delete(share._id);
+      for (const share of shares) await ctx.db.delete("issueShares", share._id);
       const tags = await ctx.db
         .query("issueTags")
         .withIndex("by_issue", (q) => q.eq("issueId", issue.id))
         .collect();
-      for (const tag of tags) await ctx.db.delete(tag._id);
+      for (const tag of tags) await ctx.db.delete("issueTags", tag._id);
       const comments = await ctx.db
         .query("issueComments")
         .withIndex("by_issue", (q) => q.eq("issueId", issue.id))
@@ -312,17 +313,17 @@ export const remove = serverMutation({
           .query("commentMentions")
           .withIndex("by_comment", (q) => q.eq("commentId", comment.id))
           .collect();
-        for (const m of mentions) await ctx.db.delete(m._id);
+        for (const m of mentions) await ctx.db.delete("commentMentions", m._id);
         const links = await ctx.db
           .query("issueCommentLinks")
           .withIndex("by_comment", (q) => q.eq("commentId", comment.id))
           .collect();
-        for (const l of links) await ctx.db.delete(l._id);
-        await ctx.db.delete(comment._id);
+        for (const l of links) await ctx.db.delete("issueCommentLinks", l._id);
+        await ctx.db.delete("issueComments", comment._id);
       }
       await clearDuplicatesOf(ctx.db, issue.id);
       await deleteSearchEntry(ctx.db, issue._id);
-      await ctx.db.delete(issue._id);
+      await ctx.db.delete("issues", issue._id);
     }
 
     const projectTags = await ctx.db
@@ -334,21 +335,21 @@ export const remove = serverMutation({
         .query("issueTags")
         .withIndex("by_tag", (q) => q.eq("tagId", tag.id))
         .collect();
-      for (const link of links) await ctx.db.delete(link._id);
-      await ctx.db.delete(tag._id);
+      for (const link of links) await ctx.db.delete("issueTags", link._id);
+      await ctx.db.delete("projectTags", tag._id);
     }
 
     const featureVotes = await ctx.db
       .query("featureVotes")
       .withIndex("by_project", (q) => q.eq("projectId", id))
       .collect();
-    for (const vote of featureVotes) await ctx.db.delete(vote._id);
+    for (const vote of featureVotes) await ctx.db.delete("featureVotes", vote._id);
 
     const features = await ctx.db
       .query("features")
       .withIndex("by_project", (q) => q.eq("projectId", id))
       .collect();
-    for (const feature of features) await ctx.db.delete(feature._id);
+    for (const feature of features) await ctx.db.delete("features", feature._id);
 
     const destinations = await ctx.db
       .query("destinations")
@@ -360,19 +361,19 @@ export const remove = serverMutation({
       .query("ingestKeys")
       .withIndex("by_project_key", (q) => q.eq("projectId", id))
       .collect();
-    for (const key of keys) await ctx.db.delete(key._id);
+    for (const key of keys) await ctx.db.delete("ingestKeys", key._id);
     // A Shopify store reporting to it keeps its link, with no project.
     const shops = await ctx.db
       .query("shopifyShops")
       .withIndex("by_project", (q) => q.eq("projectId", id))
       .collect();
-    for (const shop of shops) await ctx.db.patch(shop._id, { projectId: null });
+    for (const shop of shops) await ctx.db.patch("shopifyShops", shop._id, { projectId: null });
     const reviewLinks = await ctx.db
       .query("reviewLinks")
       .withIndex("by_project", (q) => q.eq("projectId", id))
       .collect();
-    for (const link of reviewLinks) await ctx.db.delete(link._id);
+    for (const link of reviewLinks) await ctx.db.delete("reviewLinks", link._id);
 
-    await ctx.db.delete(row._id);
+    await ctx.db.delete("projects", row._id);
   },
 });

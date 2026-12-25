@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WidgetFormField } from "@tellfix/shared";
 import { Composer } from "./Composer.tsx";
 import { FeatureComposer } from "./FeatureComposer.tsx";
-import { draftStorageKey } from "../lib/draft-storage.ts";
+import { saveStoredDraft } from "../lib/draft-storage.ts";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -177,15 +177,11 @@ describe("CustomFormFields in Composer and FeatureComposer", () => {
 
   it("treats a saved answer as empty once its dropdown option or field is gone", () => {
     const scope = "pk_draft_gone";
-    window.sessionStorage.setItem(
-      draftStorageKey(scope),
-      JSON.stringify({
-        kind: "bug",
-        text: "",
-        page: window.location.pathname,
-        formValues: { fld_priority: "Urgent", fld_deleted: "old answer", fld_consent: true },
-      }),
-    );
+    saveStoredDraft(scope, {
+      kind: "bug",
+      text: "",
+      formValues: { fld_priority: "Urgent", fld_deleted: "old answer", fld_consent: true },
+    });
     const onSubmit = vi.fn();
     const onDirtyChange = vi.fn();
     const composer = (formFields: WidgetFormField[]) => (

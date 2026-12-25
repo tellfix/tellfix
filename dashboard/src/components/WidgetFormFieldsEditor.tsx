@@ -7,6 +7,7 @@ import { savedFields, type ProjectChange } from "../lib/useProject";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Select, type SelectOption } from "./ui/select";
+import { Switch } from "./ui/switch";
 
 const TYPE_OPTIONS: readonly SelectOption[] = [
   { value: "select", label: "Dropdown" },
@@ -324,22 +325,12 @@ export function WidgetFormFieldsEditor({
                     <span className={`text-xs ${field.required ? "font-bold text-emphasis" : "text-muted"}`}>
                       {field.required ? "Required" : "Optional"}
                     </span>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={field.required}
+                    <Switch
+                      checked={field.required}
                       aria-label={`Require ${field.label.trim() || `field ${index + 1}`}`}
-                      aria-disabled={saving}
-                      onClick={() => updateField(field.id, { required: !field.required })}
-                      className={`flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 focus-ring aria-disabled:opacity-50 ${
-                        field.required ? "justify-end bg-brand" : "justify-start bg-interactive-hover"
-                      }`}
-                    >
-                      <span
-                        aria-hidden="true"
-                        className={`block h-4 w-4 rounded-full ${field.required ? "bg-background" : "bg-elevated"}`}
-                      />
-                    </button>
+                      busy={saving}
+                      onCheckedChange={(required) => updateField(field.id, { required })}
+                    />
 
                     <div className="ml-1 flex items-center gap-0.5">
                       {fields.length > 1 && (
