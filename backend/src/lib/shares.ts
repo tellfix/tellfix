@@ -9,7 +9,7 @@ import type { IssueShareRecord } from "../store/types.ts";
 // Stores keep only the SHA-256 hash.
 
 /** Every guest share token starts with this, so a leaked one is recognisable. */
-export const SHARE_TOKEN_PREFIX = "tfs_";
+const SHARE_TOKEN_PREFIX = "tfs_";
 
 /** A new guest share token: the prefix and 256 random bits. */
 export function newShareToken(): string {
@@ -27,7 +27,7 @@ export function shareUrl(dashboardOrigin: string, token: string): string {
 }
 
 /** The files a guest may load from a shared report, one URL each. */
-export const SHARED_FILE_KINDS = ["screenshot", "crop", "video", "audio", "session", "events", "crash"] as const;
+const SHARED_FILE_KINDS = ["screenshot", "crop", "video", "audio", "session", "events", "crash"] as const;
 export type SharedFileKind = (typeof SHARED_FILE_KINDS)[number];
 
 export function isSharedFileKind(value: string): value is SharedFileKind {

@@ -3,20 +3,20 @@ import { useId, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { StatusBanner } from "./status-banner";
 
-export interface FormFieldControlProps {
+interface FormFieldControlProps {
   id: string;
   "aria-describedby"?: string;
   "aria-invalid"?: true;
 }
 
-export interface FormFieldIds {
+interface FormFieldIds {
   controlId: string;
   labelId: string;
   hintId: string;
   errorId: string;
 }
 
-export interface FormFieldProps {
+interface FormFieldProps {
   label: ReactNode;
   hideLabel?: boolean;
   hint?: ReactNode;

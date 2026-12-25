@@ -78,7 +78,7 @@ const PROGRESS_ANNOUNCE_INTERVAL_MS = 3_000;
 const PROGRESS_MILESTONE_STEP = 25;
 
 /** The reports a run has just added, and how many of them are feature requests. */
-export interface CsvImported {
+interface CsvImported {
   created: number;
   features: number;
 }
