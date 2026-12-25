@@ -7,6 +7,7 @@ import { loadStoredDraft, saveStoredDraft } from "./lib/draft-storage.ts";
 import { loadReporterEmail, loadReporterName, saveReporterEmail, saveReporterName } from "./lib/email.ts";
 import { TellfixWidget } from "./widget.tsx";
 import { useTellfixWidget } from "./use-tellfix-widget.ts";
+import { Result } from "./components/Result.tsx";
 import { BUSY_ATTRIBUTE, OPEN_ATTRIBUTE, TELLFIX_HOST_ID, isTellfixEvent } from "./lib/shadow-host.ts";
 
 // jsdom has no mic. A recording that caught voice opens the composer with
@@ -2708,6 +2709,36 @@ describe("TellfixWidget discard confirmation and local draft recovery", () => {
         value: originalClipboard,
         configurable: true,
       });
+    }
+  });
+
+  it("keeps a failed copy's message when an earlier copy's reset was due", async () => {
+    const writeText = vi
+      .fn<(text: string) => Promise<void>>()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new DOMException("Blocked", "NotAllowedError"));
+    const originalClipboard = navigator.clipboard;
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const resultRoot = createRoot(host);
+    vi.useFakeTimers();
+    try {
+      act(() => {
+        resultRoot.render(<Result kind="success" url="https://app.tellfix.test/r/1" position="bottom-right" />);
+      });
+      const copy = () => act(async () => host.querySelector("button")?.click());
+      await copy();
+      expect(host.textContent).toContain("Link copied to clipboard.");
+      act(() => void vi.advanceTimersByTime(1000));
+      await copy();
+      act(() => void vi.advanceTimersByTime(5000));
+      expect(host.textContent).toContain("Couldn't copy link. Use Open report instead.");
+    } finally {
+      vi.useRealTimers();
+      act(() => resultRoot.unmount());
+      host.remove();
+      Object.defineProperty(navigator, "clipboard", { value: originalClipboard, configurable: true });
     }
   });
 

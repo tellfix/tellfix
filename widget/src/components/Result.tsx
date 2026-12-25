@@ -84,6 +84,8 @@ export function Result({
 
   const handleCopy = async () => {
     if (!safeUrl) return;
+    // An earlier copy's reset must not wipe what this one says.
+    if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
     try {
       if (!navigator.clipboard?.writeText) throw new Error("Clipboard unavailable");
       await navigator.clipboard.writeText(safeUrl);
@@ -114,7 +116,7 @@ export function Result({
 
       {kind === "success" && (
         <div>
-          <p role="status" aria-live="polite" className="flex items-start gap-2 text-sm font-bold text-emphasis">
+          <p role="status" aria-live="polite" className="flex items-start gap-2 text-sm text-emphasis">
             <Check className="mt-0.5 h-4 w-4 shrink-0" />
             <span className="min-w-0 [overflow-wrap:anywhere]">{thanks}</span>
           </p>
@@ -138,7 +140,7 @@ export function Result({
                   href={safeUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex min-h-[24px] items-center gap-0.5 whitespace-nowrap rounded-md text-xs font-bold text-emphasis hover:text-default focus-ring"
+                  className="inline-flex min-h-[24px] min-w-[24px] pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] items-center gap-0.5 whitespace-nowrap rounded-md text-xs font-bold text-emphasis hover:text-default focus-ring"
                 >
                   <span>Open report</span>
                   <ArrowUpRight className="h-3.5 w-3.5 shrink-0" />
