@@ -7,6 +7,7 @@ import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 import { Select } from "./ui/select";
+import { Switch } from "./ui/switch";
 
 export interface SaveViewFormValues {
   name: string;
@@ -163,19 +164,7 @@ function SaveViewForm({
 
         <div className="flex items-center justify-between py-0.5">
           <span className="text-xs text-default">Pin to sidebar</span>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={pinned}
-            aria-label="Pin to sidebar"
-            onClick={() => setPinned((prev) => !prev)}
-            className={cn(
-              "flex h-5 w-9 items-center rounded-full p-0.5 focus-ring",
-              pinned ? "justify-end bg-brand" : "justify-start bg-interactive-hover",
-            )}
-          >
-            <span className={cn("block size-4 rounded-full", pinned ? "bg-background" : "bg-muted")} />
-          </button>
+          <Switch checked={pinned} onCheckedChange={setPinned} aria-label="Pin to sidebar" />
         </div>
 
         {error && (

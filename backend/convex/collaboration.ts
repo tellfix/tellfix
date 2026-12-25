@@ -790,7 +790,7 @@ export const updateSavedView = serverMutation({
       .withIndex("with_id", (q) => q.eq("id", id))
       .unique();
     if (!row) return null;
-    await ctx.db.patch(row._id, {
+    await ctx.db.patch("savedViews", row._id, {
       ...(name !== undefined && { name }),
       ...(visibility !== undefined && { visibility }),
       ...(teamId !== undefined && { teamId }),
@@ -798,7 +798,7 @@ export const updateSavedView = serverMutation({
       ...(filters !== undefined && { filters }),
       updatedAt: Date.now(),
     });
-    const updated = await ctx.db.get(row._id);
+    const updated = await ctx.db.get("savedViews", row._id);
     return updated ? strip(updated) : null;
   },
 });
@@ -811,7 +811,7 @@ export const deleteSavedView = serverMutation({
       .withIndex("with_id", (q) => q.eq("id", id))
       .unique();
     if (!row) return false;
-    await ctx.db.delete(row._id);
+    await ctx.db.delete("savedViews", row._id);
     return true;
   },
 });
