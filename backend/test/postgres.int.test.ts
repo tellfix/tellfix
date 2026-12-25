@@ -9,6 +9,7 @@ import { issues } from "../src/db/schema/index.ts";
 import { getStore } from "../src/store/index.ts";
 import { createPostgresStore } from "../src/store/postgres.ts";
 import { TEST_STORE, workerDatabaseUrl } from "./env.ts";
+import { resetStore } from "./harness.ts";
 import { makeIssue, makeProject, makeUser, REPORT_METADATA } from "./helpers.ts";
 
 // Postgres-only behaviour; the shared suite covers the store itself.
@@ -35,6 +36,24 @@ describe.skipIf(TEST_STORE !== "postgres")("Postgres store", () => {
       page = await getStore().issues.listForProject(project.id, { limit: 1, after: page.at(-1) });
     }
     expect(seen).toEqual(ids);
+  });
+
+  it("starts every test empty: a reset clears every table, whatever refers to what", async () => {
+    await makeIssue((await makeProject((await makeUser()).id)).id);
+    await getDb().insert(schema.webhookEvents).values({ id: "evt_reset", type: "test" });
+    const tables = await getDb().execute<{ name: string }>(
+      sql`select quote_ident(tablename) as name from pg_tables where schemaname = 'public'`,
+    );
+    const filled = async () => {
+      const names: string[] = [];
+      for (const { name } of tables) {
+        if ((await getDb().execute(sql.raw(`select 1 from ${name} limit 1`))).length > 0) names.push(name);
+      }
+      return names;
+    };
+    expect(await filled()).toEqual(expect.arrayContaining(["users", "teams", "projects", "issues", "webhook_events"]));
+    await resetStore();
+    expect(await filled()).toEqual([]);
   });
 
   it("has a valid index for each lookup across projects and teams", async () => {
