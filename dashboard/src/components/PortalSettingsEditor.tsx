@@ -282,7 +282,7 @@ export function PortalSettingsEditor({
                 href={`/p/${encodeURIComponent(project.portalSlug ?? "")}/features`}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-1 text-xs text-emphasis underline underline-offset-4 focus-ring"
+                className="hit-target-y inline-flex items-center gap-1 text-xs text-emphasis underline underline-offset-4 focus-ring"
               >
                 Open <ExternalLink className="h-3.5 w-3.5" />
               </a>
