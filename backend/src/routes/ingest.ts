@@ -232,7 +232,7 @@ ingest.post(
 );
 
 /** The most report ids one fixed check asks about; the widget keeps no more. */
-export const FIXED_QUERY_MAX = 20;
+const FIXED_QUERY_MAX = 20;
 
 const fixedSchema = z.object({
   projectKey: z.string().max(200),

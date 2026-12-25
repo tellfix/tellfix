@@ -7,7 +7,7 @@ import {
   type StorageStream,
 } from "../storage/types.ts";
 
-export type ParsedRange = { kind: "none" } | { kind: "range"; range: ByteRange } | { kind: "invalid" };
+type ParsedRange = { kind: "none" } | { kind: "range"; range: ByteRange } | { kind: "invalid" };
 
 /**
  * Parses a single-range HTTP `Range` header (`bytes=start-end`, `bytes=start-`,
@@ -60,7 +60,7 @@ export function parseRangeHeader(header: string | null | undefined): ParsedRange
   return { kind: "range", range: { start, end } };
 }
 
-export interface FileResponseOptions {
+interface FileResponseOptions {
   rangeHeader?: string | null;
   headers?: Record<string, string>;
 }

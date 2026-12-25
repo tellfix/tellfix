@@ -522,7 +522,7 @@ export function App({
       const trimmedEmail = effectiveEmailMode !== "off" ? input.email?.trim() : undefined;
       const trimmedName = effectiveNameCapture ? input.name?.trim() : undefined;
       try {
-        const { id } = await draft.submit({
+        const { id, url } = await draft.submit({
           ...input,
           ...(trimmedEmail ? { email: trimmedEmail } : { email: undefined }),
           ...(trimmedName ? { name: trimmedName } : { name: undefined }),
@@ -534,7 +534,7 @@ export function App({
         if (guest && effectiveEmailMode !== "off") saveReporterEmail(trimmedEmail ?? "", draftScope);
         if (guest && effectiveNameCapture) saveReporterName(trimmedName ?? "", draftScope);
         onSent?.(id ?? "");
-        dispatch({ type: "sent", run, issueId: id ?? "" });
+        dispatch({ type: "sent", run, issueId: id ?? "", ...(url ? { url } : {}) });
       } catch (e) {
         // Kept: the form, what is in it and the draft, for "Try again".
         dispatch({ type: "failed", run, message: reason(e, "Upload failed"), retry: true });
@@ -820,6 +820,7 @@ export function App({
         <Result
           kind="success"
           id={step.issueId}
+          url={step.url}
           thanks={kind === "feature" ? "Thanks! Your idea was sent." : undefined}
           position={corner}
           onClose={reset}
