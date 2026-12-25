@@ -1,6 +1,6 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MemoryRouter, Outlet, Route, Routes } from "react-router";
+import { MemoryRouter, Outlet, Route, Routes, useLocation, useParams } from "react-router";
 import { toast } from "sonner";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BackendModule, Issue, Project, SimilarIssue } from "@tellfix/shared";
@@ -111,6 +111,9 @@ async function flush() {
   });
 }
 
+const button = (host: HTMLElement, label: string) =>
+  [...host.querySelectorAll("button")].find((b) => b.textContent === label);
+
 describe("SimilarReports", () => {
   it("supports Merge here with Undo toast, inline Unmerge in Merged here, and refreshes activity", async () => {
     const parent = makeIssue({ id: "parent", text: "Checkout button stays disabled" });
@@ -184,8 +187,6 @@ describe("SimilarReports", () => {
     });
     return host;
   }
-  const button = (host: HTMLElement, label: string) =>
-    [...host.querySelectorAll("button")].find((b) => b.textContent === label);
 
   it("undoes Merge here back to the look-alike's own state and drops cached lists", async () => {
     const parent = makeIssue({ id: "parent" });
@@ -639,5 +640,117 @@ describe("IssueDetailPane duplicate grouping", () => {
     expect(triageSpy).toHaveBeenCalledWith("iss-status", { status: "closed", closeReason: "duplicate" });
     expect(host.querySelector('[role="dialog"]')).toBeNull();
     expect(host.querySelector("header")?.querySelector('[aria-label="Merged report"]')).toBeNull();
+  });
+
+  describe("merging a report opened from a list", () => {
+    const current = makeIssue({ id: "iss-cur", text: "Checkout button disabled after promo error", status: "new" });
+    const next = makeIssue({ id: "iss-next", text: "Chart labels overlap", status: "new" });
+    const target = makeIssue({ id: "iss-target", text: "Checkout form freezes on invalid coupon" });
+    const saved: Issue = { ...current, status: "closed", closeReason: "duplicate", duplicateOf: target.id };
+
+    function Pane() {
+      const { projectId = "", issueId = "" } = useParams();
+      return <IssueDetailPane key={issueId} issueId={issueId} projectId={projectId} />;
+    }
+    function Where() {
+      return <output>{useLocation().pathname}</output>;
+    }
+
+    /** Opens `current` from an Inbox holding `items`. */
+    async function openFromInbox(items: Issue[]) {
+      vi.spyOn(api, "getIssue").mockImplementation((id) => Promise.resolve(id === next.id ? next : current));
+      vi.spyOn(api, "getIssueActivity").mockResolvedValue([]);
+      vi.spyOn(api, "getSimilarIssues").mockResolvedValue([{ issue: target, score: 0.9, reasons: ["same_page"] }]);
+      vi.spyOn(api, "listMergedIssues").mockResolvedValue([]);
+      vi.spyOn(api, "listFeatures").mockResolvedValue([]);
+      vi.spyOn(api, "listIssueComments").mockResolvedValue([]);
+      vi.spyOn(api, "listProjectTags").mockResolvedValue([]);
+      vi.spyOn(api, "listMembers").mockResolvedValue([]);
+      const queue = {
+        items: items.map(({ id, projectId }) => ({ id, projectId })),
+        back: "/projects/p1",
+        tab: "inbox",
+      };
+      const host = document.body.appendChild(document.createElement("div"));
+      const root = createRoot(host);
+      roots.push(root);
+      await act(async () => {
+        root.render(
+          <ModulesContext value={DEFAULT_MODULES}>
+            <TooltipProvider>
+              <MemoryRouter initialEntries={[{ pathname: "/projects/p1/issues/iss-cur", state: { queue } }]}>
+                <Where />
+                <Routes>
+                  <Route path="/projects/:projectId" element={<Outlet context={OUTLET} />}>
+                    <Route index element={<p>The list</p>} />
+                    <Route path="issues/:issueId" element={<Pane />} />
+                  </Route>
+                </Routes>
+              </MemoryRouter>
+            </TooltipProvider>
+          </ModulesContext>,
+        );
+      });
+      await flush();
+      await act(async () => {
+        button(host, "Merge into it")?.click();
+        await Promise.resolve();
+      });
+      await flush();
+      return { host, at: () => host.querySelector("output")?.textContent };
+    }
+
+    it("moves on to the next report, and Undo puts the merge back and returns to it", async () => {
+      const triageSpy = vi.spyOn(api, "triageIssue").mockResolvedValueOnce(saved).mockResolvedValueOnce(current);
+      const { at } = await openFromInbox([current, next]);
+      expect(triageSpy).toHaveBeenCalledWith("iss-cur", { duplicateOf: "iss-target" });
+      expect(at()).toBe("/projects/p1/issues/iss-next");
+      expect(vi.mocked(toast).mock.calls.at(-1)?.[0]).toBe("Merged into report");
+
+      vi.mocked(forgetIssueLists).mockClear();
+      await pressUndo();
+      expect(triageSpy).toHaveBeenLastCalledWith("iss-cur", {
+        status: "new",
+        closeReason: undefined,
+        duplicateOf: null,
+      });
+      expect(at()).toBe("/projects/p1/issues/iss-cur");
+      // the report merged into changed too, and so did the lists both are on
+      expect(forgetIssueLists).toHaveBeenCalled();
+    });
+
+    it("offers a way back when the merge is refused after moving on", async () => {
+      vi.spyOn(api, "triageIssue").mockRejectedValue(new Error("Network down"));
+      const { at } = await openFromInbox([current, next]);
+      expect(at()).toBe("/projects/p1/issues/iss-next");
+      const [title, options] = vi.mocked(toast.error).mock.calls.at(-1) ?? [];
+      expect(title).toBe("Couldn't merge report");
+      expect(options?.description).toBe("Checkout form freezes on invalid coupon. Network down");
+      expect(options?.action).toMatchObject({ label: "Open" });
+    });
+
+    it("goes back to the list once the last report's merge has landed", async () => {
+      vi.spyOn(api, "triageIssue").mockResolvedValue(saved);
+      const { at } = await openFromInbox([current]);
+      expect(at()).toBe("/projects/p1");
+    });
+
+    it("stays on the last report, unmerged, when its merge is refused", async () => {
+      let refuse: (e: Error) => void = () => {};
+      vi.spyOn(api, "triageIssue").mockReturnValue(new Promise((_, reject) => (refuse = reject)));
+      const { host, at } = await openFromInbox([current]);
+      const banner = () => host.querySelector('[aria-label="Merged report"]');
+      // while it saves, the banner already names the report it went into
+      expect(banner()?.textContent).toContain("Checkout form freezes on invalid coupon");
+
+      await act(async () => {
+        refuse(new Error("Network down"));
+        await Promise.resolve();
+      });
+      await flush();
+      expect(at()).toBe("/projects/p1/issues/iss-cur");
+      expect(banner()).toBeNull();
+      expect(host.querySelector("header")?.textContent).toContain("Network down");
+    });
   });
 });

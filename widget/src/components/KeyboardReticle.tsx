@@ -1,6 +1,6 @@
 import type { Point } from "@tellfix/core";
 
-export interface KeyboardReticleProps {
+interface KeyboardReticleProps {
   /** Current reticle coordinates in viewport CSS pixels. */
   position: Point;
   /** Whether the keyboard crosshair reticle should be drawn. */

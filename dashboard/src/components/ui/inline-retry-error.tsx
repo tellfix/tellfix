@@ -2,7 +2,7 @@ import { cn } from "@/lib/utils";
 import { Button } from "./button";
 import { StatusBanner } from "./status-banner";
 
-export interface InlineRetryErrorProps {
+interface InlineRetryErrorProps {
   message: string;
   onRetry?: () => void;
   retryLabel?: string;

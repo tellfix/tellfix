@@ -101,7 +101,7 @@ export interface TeamInviteLinkRecord {
   createdAt: Date;
 }
 
-export type NewTeamInviteLink = Pick<
+type NewTeamInviteLink = Pick<
   TeamInviteLinkRecord,
   "teamId" | "tokenHash" | "role" | "createdBy" | "expiresAt" | "maxUses"
 >;
@@ -685,9 +685,22 @@ export interface IssueCursor {
   priority?: IssuePriority;
 }
 
+/** Where an imported issue came from: the tool, and its id there. */
+export interface ImportedRef {
+  source: string;
+  importId: string;
+}
+
+export interface ImportedMatch extends ImportedRef {
+  id: string;
+}
+
 /** Issues: the core of every store. Triage and features change an issue
  *  through their own modules; without them an issue stays as created. */
 export interface IssueStore {
+  /** The most `create` calls for one project to have in flight, for a store
+   *  where they get in each other's way. Unset: the caller's own limit. */
+  readonly createConcurrency?: number;
   /** Newest first, and of two created at once, the higher id first. With a
    *  filter, only the issues that match it; with a limit (a positive
    *  integer), only the first that many; with `after`, only those listed
@@ -718,6 +731,10 @@ export interface IssueStore {
   getMany(ids: readonly string[]): Promise<IssueRecord[]>;
   /** The project's issue imported from `source` with this id there. */
   findImported(projectId: string, source: string, importId: string): Promise<IssueRecord | null>;
+  /** Existing issues in `projectId` matching any `(source, importId)` in `refs`,
+   *  in no particular order. Missing pairs are omitted and repeated refs come
+   *  back once. */
+  findImportedMany(projectId: string, refs: readonly ImportedRef[]): Promise<ImportedMatch[]>;
   /** Returns the id of the issue the project's report now has. Throws when
    *  there is no such project, when the id is taken, and when the project
    *  already has an issue imported with the same (`importSource`,
@@ -1286,11 +1303,11 @@ export interface ReviewLinkStore {
  *  this store (`lib/rate-limit.ts`). Fixed windows: a key's window opens with
  *  its first hit after the last one ended, and lasts `windowMs`. */
 export interface RateLimitStore {
-  /** Counts one hit on `key` at `now`, in one atomic step, so hits arriving
-   *  together are each counted. Returns the hits in the key's current window,
-   *  this one included, and when that window ends. May delete windows that
-   *  ended before `now`. */
-  hit(key: string, windowMs: number, now: Date): Promise<{ count: number; resetAt: Date }>;
+  /** Counts `amount` hits (default 1) on `key` at `now`, in one atomic step, so
+   *  hits arriving together are each counted. Returns the hits in the key's
+   *  current window, these included, and when that window ends. May delete
+   *  windows that ended before `now`. */
+  hit(key: string, windowMs: number, now: Date, amount?: number): Promise<{ count: number; resetAt: Date }>;
 }
 
 /** Deleting reports past a deployment's retention period (lib/retention.ts).
@@ -1354,7 +1371,7 @@ export interface ResolvedShareOwner {
 }
 
 /** Everything needed to serve or deny a guest share request in one round-trip. */
-export interface ResolvedIssueShare {
+interface ResolvedIssueShare {
   share: IssueShareRecord;
   issue: IssueRecord;
   project: ProjectRecord;
@@ -1411,6 +1428,10 @@ export interface IssueCommentRecord {
   mentionedUserIds: string[];
   resolvedAt: Date | null;
   resolvedBy: string | null;
+  externalProvider: IntegrationProvider | null;
+  externalDestinationId: string | null;
+  externalCommentId: string | null;
+  externalAuthorName: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -1463,6 +1484,29 @@ interface CollaborationStore {
     body: string;
     mentionedUserIds: readonly string[];
   }): Promise<IssueCommentRecord>;
+  /** Atomically inserts an inbound tracker comment as a root comment and records
+   *  its `(provider, destinationId, externalCommentId)` link. Returns null when
+   *  that external comment ID has already been recorded for this destination
+   *  (replay, outbound echo, or tombstone from a deleted comment). */
+  createSyncedComment(input: {
+    issueId: string;
+    body: string;
+    provider: IntegrationProvider;
+    destinationId: string;
+    externalCommentId: string;
+    externalAuthorName: string;
+  }): Promise<IssueCommentRecord | null>;
+  /** Records an outbound `(provider, destinationId, externalCommentId)` mapping
+   *  for a Tellfix comment so its inbound webhook is recognized as an echo.
+   *  Returns false if already recorded. */
+  recordExternalCommentLink(input: {
+    commentId: string;
+    provider: IntegrationProvider;
+    destinationId: string;
+    externalCommentId: string;
+  }): Promise<boolean>;
+  /** True when `(provider, destinationId, externalCommentId)` is already recorded. */
+  hasExternalComment(provider: IntegrationProvider, destinationId: string, externalCommentId: string): Promise<boolean>;
   /** Updates body, updatedAt, and replaces comment mentions. Null when missing. */
   updateComment(id: string, body: string, mentionedUserIds: readonly string[]): Promise<IssueCommentRecord | null>;
   /** Deletes a comment, its replies (if root), and their mentions. */

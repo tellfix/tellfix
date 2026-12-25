@@ -2,7 +2,7 @@ import type { eventWithTime } from "rrweb";
 import { afterEach, expect, it, vi } from "vitest";
 import type { CaptureLoader } from "./loader.ts";
 import { EDITABLE } from "./privacy.ts";
-import { startReplayBuffer, type ReplayBuffer, type StartReplayBufferOptions } from "./replay-buffer.ts";
+import { roughChars, startReplayBuffer, type ReplayBuffer, type StartReplayBufferOptions } from "./replay-buffer.ts";
 
 // A stand-in for rrweb, to say exactly which events come when. How the buffer
 // gets on with the real one is in session.rrweb.test.ts.
@@ -136,4 +136,52 @@ it("leaves the page alone when rrweb can't be loaded", async () => {
   });
   await expect(kept.ready).rejects.toThrow("offline");
   expect(kept.hasEvents()).toBe(false);
+});
+
+it.each([
+  ["empty string", "", 3],
+  ["string", "hello", 8],
+  ["number", 42, 6],
+  ["boolean", true, 6],
+  ["undefined", undefined, 6],
+  ["null", null, 6],
+  ["empty array", [], 2],
+  ["empty object", {}, 2],
+])("estimates %s size with roughChars", (_label, value, expected) => {
+  expect(roughChars(value)).toBe(expected);
+});
+
+it("estimates nested arrays and plain objects close to JSON length", () => {
+  const snapshot = {
+    type: 2,
+    timestamp: 1_700_000_000_000,
+    data: {
+      node: {
+        type: 0,
+        id: 1,
+        childNodes: [
+          {
+            type: 2,
+            id: 2,
+            tagName: "div",
+            attributes: { class: "card", "data-id": "item-1" },
+            childNodes: [{ type: 3, id: 3, textContent: "Hello world" }, [1, "two", null, [true, { nested: "value" }]]],
+          },
+        ],
+      },
+    },
+  };
+  const estimated = roughChars(snapshot);
+  const actual = JSON.stringify(snapshot).length;
+  expect(estimated).toBeGreaterThanOrEqual(actual * 0.8);
+  expect(estimated).toBeLessThanOrEqual(actual * 1.5);
+});
+
+it("ignores inherited prototype properties and handles null-prototype objects in roughChars", () => {
+  const proto = { inherited: "x".repeat(10_000) };
+  const derived = Object.assign(Object.create(proto) as Record<string, unknown>, { own: "ok" });
+  expect(roughChars(derived)).toBe(roughChars({ own: "ok" }));
+
+  const nullProto = Object.assign(Object.create(null) as Record<string, unknown>, { own: "ok" });
+  expect(roughChars(nullProto)).toBe(roughChars({ own: "ok" }));
 });

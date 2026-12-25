@@ -6,24 +6,15 @@ import type { Issue, IssueListItem, IssueTriagePatch, SimilarIssue } from "@tell
 
 import { api, isAuthRedirect } from "../lib/api";
 import { issueTitle } from "../lib/issue";
-import { forgetIssueLists } from "../lib/boot-cache";
-import { forgetIssue } from "../lib/issue-cache";
+import { forgetMerge } from "../lib/issue-cache";
 import { reasonsLabel } from "../lib/similar";
-import { undoPatch } from "../lib/triage";
+import { triageSnapshot, undoPatch } from "../lib/triage";
 import { Eyebrow } from "./Eyebrow";
 import { MergeReportDialog } from "./MergeReportDialog";
 import { Button } from "./ui/button";
 import { StatusBanner } from "./ui/status-banner";
 
 const path = (issue: Pick<Issue, "id" | "projectId">) => `/projects/${issue.projectId}/issues/${issue.id}`;
-
-/** Drops what is cached of two reports a merge (or its undo) changed, and of
- *  the lists they are on, so the next screen to show them reads them again. */
-function forgetMerge(id: string, targetId: string): void {
-  forgetIssue(id);
-  forgetIssue(targetId);
-  forgetIssueLists();
-}
 
 /**
  * Open reports that look like the same problem (a suggestion, never acted on
@@ -100,35 +91,37 @@ export function SimilarReports({
     };
   }, [id, projectId, suggest, reloadTick]);
 
-  async function mergeHere(item: SimilarIssue) {
-    const other = item.issue;
-    const patch: IssueTriagePatch = { duplicateOf: id };
-    const before = {
-      status: other.status,
-      priority: other.priority,
-      closeReason: other.closeReason,
-      duplicateOf: other.duplicateOf,
-    };
+  async function runMergeAction({
+    other,
+    patch,
+    onSuccess,
+    toastTitle,
+    onUndo,
+  }: {
+    other: Issue;
+    patch: IssueTriagePatch;
+    onSuccess: (saved: Issue) => void;
+    toastTitle: (saved: Issue) => string;
+    onUndo: (saved: Issue) => void;
+  }) {
+    const before = triageSnapshot(other);
     const title = issueTitle(other);
     setMerging(true);
     setActionError(null);
     try {
       const saved = await api.triageIssue(other.id, patch);
       forgetMerge(other.id, id);
-      setSimilar((list) => list.filter((s) => s.issue.id !== other.id));
-      // the server merges into the end of a chain: list it here only if it is here
-      if (saved.duplicateOf === id) setMerged((list) => [saved, ...list.filter((m) => m.id !== saved.id)]);
+      onSuccess(saved);
       onActivityChange?.();
-      toast(saved.duplicateOf === id ? "Merged into this report" : "Merged", {
+      toast(toastTitle(saved), {
         description: title,
         action: {
           label: "Undo",
           onClick: () => {
             void api.triageIssue(other.id, undoPatch(before, patch)).then(
-              () => {
+              (undone) => {
                 forgetMerge(other.id, id);
-                setMerged((list) => list.filter((m) => m.id !== other.id));
-                setSimilar((list) => (list.some((s) => s.issue.id === other.id) ? list : [item, ...list]));
+                onUndo(undone);
                 onActivityChange?.();
               },
               (e: unknown) => {
@@ -145,52 +138,43 @@ export function SimilarReports({
     }
   }
 
+  async function mergeHere(item: SimilarIssue) {
+    const other = item.issue;
+    await runMergeAction({
+      other,
+      patch: { duplicateOf: id },
+      onSuccess: (saved) => {
+        setSimilar((list) => list.filter((s) => s.issue.id !== other.id));
+        // the server merges into the end of a chain: list it here only if it is here
+        if (saved.duplicateOf === id) setMerged((list) => [saved, ...list.filter((m) => m.id !== saved.id)]);
+      },
+      toastTitle: (saved) => (saved.duplicateOf === id ? "Merged into this report" : "Merged"),
+      onUndo: () => {
+        setMerged((list) => list.filter((m) => m.id !== other.id));
+        setSimilar((list) => (list.some((s) => s.issue.id === other.id) ? list : [item, ...list]));
+      },
+    });
+  }
+
   async function unmergeChild(other: Issue) {
-    const patch: IssueTriagePatch = { status: "open" };
-    const before = {
-      status: other.status,
-      priority: other.priority,
-      closeReason: other.closeReason,
-      duplicateOf: other.duplicateOf,
-    };
-    const title = issueTitle(other);
-    setMerging(true);
-    setActionError(null);
-    try {
-      await api.triageIssue(other.id, patch);
-      forgetMerge(other.id, id);
-      setMerged((list) => list.filter((m) => m.id !== other.id));
-      if (suggest) {
-        void api
-          .getSimilarIssues(id)
-          .then(setSimilar)
-          .catch(() => undefined);
-      }
-      onActivityChange?.();
-      toast("Unmerged report", {
-        description: title,
-        action: {
-          label: "Undo",
-          onClick: () => {
-            void api.triageIssue(other.id, undoPatch(before, patch)).then(
-              (saved) => {
-                forgetMerge(other.id, id);
-                setSimilar((list) => list.filter((s) => s.issue.id !== other.id));
-                setMerged((list) => [saved, ...list.filter((m) => m.id !== saved.id)]);
-                onActivityChange?.();
-              },
-              (e: unknown) => {
-                if (!isAuthRedirect(e)) toast.error("Couldn't undo", { description: (e as Error).message });
-              },
-            );
-          },
-        },
-      });
-    } catch (e) {
-      if (!isAuthRedirect(e)) setActionError((e as Error).message);
-    } finally {
-      setMerging(false);
-    }
+    await runMergeAction({
+      other,
+      patch: { status: "open" },
+      onSuccess: () => {
+        setMerged((list) => list.filter((m) => m.id !== other.id));
+        if (suggest) {
+          void api
+            .getSimilarIssues(id)
+            .then(setSimilar)
+            .catch(() => undefined);
+        }
+      },
+      toastTitle: () => "Unmerged report",
+      onUndo: (saved) => {
+        setSimilar((list) => list.filter((s) => s.issue.id !== other.id));
+        setMerged((list) => [saved, ...list.filter((m) => m.id !== saved.id)]);
+      },
+    });
   }
 
   const canPickDuplicate = suggest && canMerge && !issue.duplicateOf;
@@ -265,7 +249,7 @@ export function SimilarReports({
                     type="button"
                     disabled={disabled}
                     onClick={() => void unmergeChild(other)}
-                    className="shrink-0 rounded-sm text-xs text-muted focus-ring hover:text-emphasis disabled:opacity-50"
+                    className="hit-target-y shrink-0 rounded-sm text-xs text-muted focus-ring hover:text-emphasis disabled:opacity-50"
                   >
                     Unmerge
                   </button>
