@@ -172,6 +172,29 @@
   }
 }
 
+/* ---- hit targets ----
+   Expand pointer hit areas vertically to meet WCAG 2.2 SC 2.5.8 (24px min)
+   without changing visual layout. Do not pair with bold-width (which also
+   uses &::after). */
+@utility hit-target-y {
+  position: relative;
+  &::after {
+    content: "";
+    position: absolute;
+    inset-block: -4px;
+    inset-inline: 0;
+  }
+}
+@utility hit-target-y-sm {
+  position: relative;
+  &::after {
+    content: "";
+    position: absolute;
+    inset-block: -2px;
+    inset-inline: 0;
+  }
+}
+
 /* ---- brand ---- */
 @utility bg-brand {
   background-color: var(--bg-brand);
