@@ -698,6 +698,36 @@ describe("Team page bulk invites and shareable links", () => {
     expect(membersSection?.textContent).not.toContain("Could not resend invite");
   });
 
+  it("clears a failed resend's error once an invite is revoked", async () => {
+    const other: TeamInvite = { ...EXISTING_INVITE, id: "invite-other", email: "other@example.com" };
+    vi.spyOn(api, "listTeams").mockResolvedValue([TEAM]);
+    vi.spyOn(api, "listProjects").mockResolvedValue([]);
+    vi.spyOn(api, "listMembers").mockResolvedValue(MEMBERS);
+    vi.spyOn(api, "listInvites").mockResolvedValueOnce([EXISTING_INVITE, other]).mockResolvedValue([other]);
+    vi.spyOn(api, "listTeamInviteLinks").mockResolvedValue([]);
+    vi.spyOn(api, "createInvite").mockRejectedValue(new Error("Could not resend invite"));
+    const revokeInvite = vi.spyOn(api, "revokeInvite").mockResolvedValue({ ok: true });
+
+    const host = await renderTeam();
+    const invitesSection = () =>
+      [...host.querySelectorAll("section")].find((s) => s.querySelector("h2")?.textContent === "Pending invites");
+    const click = async (within: HTMLElement | undefined, label: string) => {
+      const button = within ? findButton(within, label) : undefined;
+      expect(button).toBeDefined();
+      await act(async () => button?.click());
+      await flush();
+    };
+
+    await click(invitesSection(), "Resend");
+    expect(invitesSection()?.textContent).toContain("Could not resend invite");
+
+    await click(invitesSection(), "Revoke");
+    await click(host, "Revoke invite");
+    expect(revokeInvite).toHaveBeenCalledWith("team-1", EXISTING_INVITE.id);
+    expect(invitesSection()?.textContent).toContain("other@example.com");
+    expect(invitesSection()?.textContent).not.toContain("Could not resend invite");
+  });
+
   it("keeps the members on the page when the links fail to load", async () => {
     vi.spyOn(api, "listTeams").mockResolvedValue([TEAM]);
     vi.spyOn(api, "listProjects").mockResolvedValue([]);

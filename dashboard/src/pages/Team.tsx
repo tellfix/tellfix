@@ -738,6 +738,7 @@ function TeamSettings({
     const target = pendingRevoke;
     setBusy(`revoke:${target.id}`);
     setRevokeError(null);
+    setSectionError("invites", null);
     try {
       await api.revokeInvite(teamId, target.id);
       setPendingRevoke(null);
@@ -763,7 +764,13 @@ function TeamSettings({
           label="Invite"
           hint={`Paste one or more addresses. They join when they sign in with the address you invite. ${ROLE_LABELS.member}: ${ROLE_HINTS.member.toLowerCase()}. ${ROLE_LABELS.admin}: ${ROLE_HINTS.admin.toLowerCase()}.`}
         >
-          <InviteForm teamId={teamId} onInvited={() => setReload((n) => n + 1)} />
+          <InviteForm
+            teamId={teamId}
+            onInvited={() => {
+              setSectionError("invites", null);
+              setReload((n) => n + 1);
+            }}
+          />
         </SettingsSection>
       )}
 
