@@ -27,7 +27,7 @@ function getSwitch(host: HTMLElement): HTMLButtonElement {
 }
 
 describe("Switch", () => {
-  it("renders unchecked state with high-contrast bg-control-off track and bg-background thumb", () => {
+  it("renders unchecked state with high-contrast bg-control-off track, hit-target-y-sm, and bg-background thumb", () => {
     const host = mount(<Switch checked={false} onCheckedChange={vi.fn()} aria-label="Include reporter details" />);
     const el = getSwitch(host);
     const thumb = el.querySelector("span");
@@ -42,7 +42,16 @@ describe("Switch", () => {
 
     const trackClasses = el.className.split(/\s+/);
     expect(trackClasses).toEqual(
-      expect.arrayContaining(["h-5", "w-9", "rounded-full", "p-0.5", "focus-ring", "justify-start", "bg-control-off"]),
+      expect.arrayContaining([
+        "hit-target-y-sm",
+        "h-5",
+        "w-9",
+        "rounded-full",
+        "p-0.5",
+        "focus-ring",
+        "justify-start",
+        "bg-control-off",
+      ]),
     );
     expect(trackClasses).not.toContain("bg-brand");
 
@@ -76,7 +85,10 @@ describe("Switch", () => {
 
   it("keeps the track and thumb visible in forced colors", () => {
     const el = getSwitch(mount(<Switch checked={false} onCheckedChange={vi.fn()} aria-label="Toggle" />));
-    expect(el.className.split(/\s+/)).toEqual(expect.arrayContaining(["forced-colors:border", "forced-colors:p-px"]));
+    // The hit area starts inside the 1px edge, so it needs 3px a side to stay 24px tall.
+    expect(el.className.split(/\s+/)).toEqual(
+      expect.arrayContaining(["forced-colors:border", "forced-colors:p-px", "forced-colors:after:-inset-y-[3px]"]),
+    );
     expect(el.querySelector("span")?.className.split(/\s+/)).toContain("forced-colors:bg-[ButtonText]");
   });
 
