@@ -9,9 +9,10 @@
 # checks that, and `verify` runs `composer lint` and `composer test` on PHP 7.4
 # and 8.4. Once all checks pass, the privileged `publish` job copies the plugin
 # into SVN's trunk (less what .distignore lists), copies trunk to
-# tags/<version>, and commits both in one go. Directory art (banners, icon,
-# screenshots) goes in integrations/wordpress/.wordpress-org/ and is synced to
-# SVN's assets/ when that folder exists.
+# tags/<version>, lists the shipped files' SHA-256 checksums in the run summary,
+# attests their build provenance, and commits trunk and the tag in one go. Art
+# (banners, icon, screenshots) goes in integrations/wordpress/.wordpress-org/
+# and is synced to SVN's assets/ when that folder exists.
 #
 # Credentials come from the `wordpress` environment (attached only to `publish`):
 # the WordPress.org username in the SVN_USERNAME variable and its SVN password
