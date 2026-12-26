@@ -6,7 +6,6 @@ import type {
   JiraIssueTypeInfo,
   JiraProject,
   JiraRef,
-  ProjectDestination,
 } from "@tellfix/shared";
 
 import { api } from "../lib/api";
@@ -19,23 +18,19 @@ import {
   jiraLabelsHaveSpaces,
   missingJiraFields,
   parseJiraLabels,
-  stopSendingConfirmationText,
   syncsComments,
   syncsStatus,
 } from "../lib/integrations";
-import { useDestinationAction, type DestinationAction } from "../lib/use-destination-action";
+import { useDestinationSettings } from "../lib/use-destination-settings";
 import { usePick, usePickRejection } from "../lib/use-pick";
 import { Checkbox, DESTINATION_SELECT_CLASS, DestinationSettingsFooter, SendToggle } from "./DestinationControls";
-import { OAuthDestinationCard } from "./OAuthDestinationCard";
+import { OAuthDestinationCard, type OAuthSettingsRenderProps } from "./OAuthDestinationCard";
 import { JiraMark } from "./ProviderMark";
-import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Select } from "./ui/select";
 import { Loading } from "./ui/loading";
 
 const selectClass = `${DESTINATION_SELECT_CLASS} mt-1`;
-
-type JiraDestinationRecord = Extract<ProjectDestination, { provider: "jira" }>;
 
 /** The project's default priority: no priority is sent. */
 const DEFAULT_PRIORITY = "";
@@ -57,6 +52,7 @@ export function JiraDestination({
     <OAuthDestinationCard
       provider="jira"
       projectId={projectId}
+      projectName={projectName}
       teamId={teamId}
       teamName={teamName}
       result={jiraInstallResult}
@@ -72,44 +68,11 @@ export function JiraDestination({
       selectLabel="Jira site"
       addLabel="Add site"
       showStatusBadge
-      renderReauth={({ connection, busy, connecting, onConnect }) => (
-        <div className="space-y-3">
-          <p className="text-sm text-error">
-            Jira no longer accepts Tellfix on {connection.label}: access was revoked, or it went unused for 90 days.
-            Reports aren't being filed. Connect Jira again; the settings you picked stay as they are.
-          </p>
-          <div className="flex justify-end">
-            <Button type="button" variant="outline" size="sm" disabled={busy || connecting} onClick={onConnect}>
-              <JiraMark className="size-4" /> {connecting ? "Connecting…" : "Reconnect Jira"}
-            </Button>
-          </div>
-        </div>
-      )}
-      renderSettings={({
-        connectionId,
-        destination,
-        pending,
-        setPending,
-        confirmingStop,
-        onRequestStop,
-        onCancelStop,
-        onChanged,
-      }) => (
-        <IssueSettings
-          key={connectionId}
-          projectId={projectId}
-          projectName={projectName}
-          teamName={teamName}
-          connectionId={connectionId}
-          destination={destination}
-          pending={pending}
-          setPending={setPending}
-          confirmingStop={confirmingStop}
-          onRequestStop={onRequestStop}
-          onCancelStop={onCancelStop}
-          onChanged={onChanged}
-        />
-      )}
+      reauthMessage={(label) =>
+        `Jira no longer accepts Tellfix on ${label}: access was revoked, or it went unused for 90 days. Reports aren't being filed. Connect Jira again; the settings you picked stay as they are.`
+      }
+      reauthLabel="Reconnect Jira"
+      renderSettings={(props) => <IssueSettings {...props} />}
     />
   );
 }
@@ -131,32 +94,9 @@ function draftOf(saved: JiraIssueConfig | undefined, labels: string[]): KindDraf
   };
 }
 
-function IssueSettings({
-  projectId,
-  projectName,
-  teamName,
-  connectionId: conn,
-  destination,
-  pending,
-  setPending,
-  confirmingStop,
-  onRequestStop,
-  onCancelStop,
-  onChanged,
-}: {
-  projectId: string;
-  projectName: string;
-  teamName: string;
-  connectionId: string;
-  destination: JiraDestinationRecord | null;
-  /** The card's: shared with its Disconnect. */
-  pending: DestinationAction | null;
-  setPending: (pending: DestinationAction | null) => void;
-  confirmingStop: boolean;
-  onRequestStop: () => void;
-  onCancelStop: () => void;
-  onChanged: () => void;
-}) {
+function IssueSettings(props: OAuthSettingsRenderProps<"jira">) {
+  const { connectionId: conn, destination, pending, onChanged } = props;
+  const busy = pending !== null;
   const saved = destination?.config;
   const [project, setProject] = useState<JiraProject | null>(saved?.project ?? null);
   const [bug, setBug] = useState(() => draftOf(saved?.bug, ["tellfix", "feedback"]));
@@ -164,10 +104,6 @@ function IssueSettings({
   const [syncStatus, setSyncStatus] = useState(syncsStatus(saved));
   const [syncComments, setSyncComments] = useState(syncsComments(saved));
   const [enabled, setEnabled] = useState(destination?.enabled ?? true);
-  const { busy, error, run } = useDestinationAction({ pending, setPending });
-  // The test report, with the form as it stood when sent: once the form is
-  // edited, "created" no longer describes what Save would do.
-  const [sent, setSent] = useState<{ externalId: string; url: string; draft: string } | null>(null);
   const draftKey = JSON.stringify([project, bug, feature, syncStatus, syncComments]);
 
   // Each picker loads from the one before: project, then its types, then each type's fields.
@@ -203,6 +139,33 @@ function IssueSettings({
     complete(bugInfo.data, bug) &&
     complete(featureInfo.data, feature)
   );
+  const { save: saveDestination, footerProps } = useDestinationSettings({
+    ...props,
+    provider: "jira",
+    ready,
+    draftKey,
+    enabled,
+    loadError,
+    leading: (
+      <div className="flex flex-col gap-2">
+        <SendToggle enabled={enabled} onChange={setEnabled} disabled={busy} />
+        <Checkbox checked={syncStatus} onChange={setSyncStatus} disabled={busy}>
+          Sync status both ways: done in Jira resolves the report
+        </Checkbox>
+        <div>
+          <Checkbox checked={syncComments} onChange={setSyncComments} disabled={busy}>
+            Sync comments both ways
+          </Checkbox>
+          <p className="mt-0.5 pl-6 text-xs text-muted">
+            Public replies sync to Jira and Jira comments appear here; internal comments, edits, and deletions stay on
+            the side where they were made.
+          </p>
+        </div>
+      </div>
+    ),
+    createLabel: project ? `Send reports to ${project.key}` : "Choose a project",
+    testLinkText: (externalId) => externalId,
+  });
 
   function save() {
     if (!project || !bugType || !featureType || !bugInfo.data || !featureInfo.data) return;
@@ -213,11 +176,7 @@ function IssueSettings({
       syncStatus,
       syncComments,
     };
-    void run("save", async () => {
-      setSent(null);
-      await api.saveDestination(projectId, "jira", { connectionId: conn, config, enabled });
-      onChanged();
-    });
+    saveDestination(config);
   }
 
   if (projects.error) return <p className="text-xs text-error">{projects.error}</p>;
@@ -272,53 +231,7 @@ function IssueSettings({
         />
       </div>
 
-      <DestinationSettingsFooter
-        leading={
-          <div className="flex flex-col gap-2">
-            <SendToggle enabled={enabled} onChange={setEnabled} disabled={busy} />
-            <Checkbox checked={syncStatus} onChange={setSyncStatus} disabled={busy}>
-              Sync status both ways: done in Jira resolves the report
-            </Checkbox>
-            <div>
-              <Checkbox checked={syncComments} onChange={setSyncComments} disabled={busy}>
-                Sync comments both ways
-              </Checkbox>
-              <p className="mt-0.5 pl-6 text-xs text-muted">
-                Public replies sync to Jira and Jira comments appear here; internal comments, edits, and deletions stay
-                on the side where they were made.
-              </p>
-            </div>
-          </div>
-        }
-        saved={Boolean(destination)}
-        ready={ready}
-        busy={busy}
-        pending={pending}
-        createLabel={project ? `Send reports to ${project.key}` : "Choose a project"}
-        onTest={() =>
-          void run("test", async () => {
-            setSent(null);
-            const issue = await api.testDestination(projectId, "jira");
-            setSent({ ...issue, draft: draftKey });
-          })
-        }
-        confirmingStop={confirmingStop}
-        stopMessage={stopSendingConfirmationText({ projectName, teamName, provider: "jira" })}
-        onRequestStop={onRequestStop}
-        onConfirmStop={() =>
-          void run("stop", async () => {
-            setSent(null);
-            await api.deleteDestination(projectId, "jira");
-            onCancelStop();
-            onChanged();
-          })
-        }
-        onCancelStop={onCancelStop}
-        error={error ?? loadError}
-        sent={sent}
-        draftKey={draftKey}
-        testLinkText={sent ? sent.externalId : ""}
-      />
+      <DestinationSettingsFooter {...footerProps} />
     </form>
   );
 }

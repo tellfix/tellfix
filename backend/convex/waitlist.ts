@@ -41,6 +41,7 @@ export const setEmailStatus = serverMutation({
       .unique();
     if (!row) return;
     await ctx.db.patch(
+      "waitlistSignups",
       row._id,
       outcome.status === "sent" ? { emailStatus: "sent" } : { emailStatus: "failed", emailError: outcome.error },
     );
