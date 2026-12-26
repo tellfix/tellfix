@@ -263,6 +263,39 @@ describe("Feature merge confirmation", () => {
   });
 });
 
+describe("Feature portal visibility and staging", () => {
+  it("lets admins stage a feature as Public (portal off) while the portal is disabled", async () => {
+    const staged: FeatureDetail = { ...SOURCE_FEATURE, isPublic: true };
+    updateFeatureMock.mockResolvedValueOnce(staged);
+
+    const { host } = await mountFeature({ ...SOURCE_FEATURE, isPublic: false }, { ...PROJECT, portalEnabled: false });
+
+    const toggle = findButton(host, "Private");
+    expect(toggle).toBeDefined();
+
+    await act(async () => toggle?.click());
+    await flush();
+
+    expect(updateFeatureMock).toHaveBeenCalledWith("feat_source", { isPublic: true });
+    expect(findButton(host, "Public (portal off)")).toBeDefined();
+    expect(host.textContent).toContain("public portal is currently off");
+    expect(host.querySelector('a[href="/projects/proj_1/settings"]')).not.toBeNull();
+  });
+
+  it("shows non-admin members a read-only Public indicator and muted live-portal note", async () => {
+    const { host } = await mountFeature(
+      { ...SOURCE_FEATURE, isPublic: true },
+      { ...PROJECT, portalEnabled: true, portalSlug: "acme", team: { ...PROJECT.team, role: "member" } },
+    );
+
+    const toggles = [...host.querySelectorAll("button")].filter((b) => /^(Public|Private)/.test(b.textContent ?? ""));
+    expect(toggles).toHaveLength(0);
+    expect(host.textContent).toContain("Public");
+    expect(host.textContent).toContain("Visible on the public portal.");
+    expect(host.textContent).toContain("Shipped emails voters");
+  });
+});
+
 describe("Feature unsaved description guard", () => {
   it("opens ConfirmDialog on dirty navigation, stays and preserves draft on Keep editing and Escape, and leaves on Discard changes", async () => {
     const { host, pathname } = await mountFeature();

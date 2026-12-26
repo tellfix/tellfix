@@ -417,7 +417,7 @@ export function Settings() {
               }
             >
               <PortalSettingsEditor
-                key={`portal:${project.id}:${project.portalSlug ?? ""}`}
+                key={`portal:${project.id}`}
                 project={project}
                 admin={admin}
                 onChange={setProject}
