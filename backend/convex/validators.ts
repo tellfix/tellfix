@@ -146,6 +146,55 @@ export const issuePriority = v.union(
   v.literal("high"),
   v.literal("urgent"),
 );
+export const triageRulePriority = v.union(
+  v.literal("low"),
+  v.literal("medium"),
+  v.literal("high"),
+  v.literal("urgent"),
+);
+export const reportPlatform = v.union(v.literal("web"), v.literal("ios"), v.literal("android"));
+export const triageRuleCondition = v.union(
+  v.object({
+    field: v.literal("kind"),
+    operator: v.union(v.literal("is"), v.literal("is_not")),
+    value: v.union(v.literal("bug"), v.literal("feature")),
+  }),
+  v.object({
+    field: v.literal("url"),
+    operator: v.union(v.literal("contains"), v.literal("starts_with"), v.literal("equals")),
+    value: v.string(),
+  }),
+  v.object({
+    field: v.literal("platform"),
+    operator: v.union(v.literal("is"), v.literal("is_not")),
+    value: reportPlatform,
+  }),
+  v.object({
+    field: v.literal("custom_field"),
+    label: v.string(),
+    operator: v.union(v.literal("equals"), v.literal("contains")),
+    value: v.string(),
+  }),
+  v.object({
+    field: v.literal("reporter_email"),
+    operator: v.union(v.literal("domain_is"), v.literal("contains")),
+    value: v.string(),
+  }),
+  v.object({
+    field: v.literal("console_errors"),
+    operator: v.union(v.literal("present"), v.literal("absent")),
+  }),
+);
+export const triageRuleActions = v.object({
+  assigneeId: v.optional(nullable(v.string())),
+  priority: v.optional(nullable(triageRulePriority)),
+  tagIds: v.optional(v.array(v.string())),
+});
+export const triageRuleDelivery = v.union(
+  v.object({ mode: v.literal("default") }),
+  v.object({ mode: v.literal("suppress") }),
+  v.object({ mode: v.literal("only"), destinationIds: v.array(v.string()) }),
+);
 export const issueCloseReason = v.union(
   v.literal("wont_fix"),
   v.literal("duplicate"),

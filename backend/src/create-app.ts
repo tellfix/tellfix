@@ -35,6 +35,7 @@ import { issueShareRoute, sharedRoute } from "./routes/shares.ts";
 import { signInOptions } from "./routes/sign-in-options.ts";
 import { teamsRoute } from "./routes/teams.ts";
 import { cliRoute, tokensRoute } from "./routes/tokens.ts";
+import { triageRulesRoute } from "./routes/triage-rules.ts";
 import { unsubscribeRoute } from "./routes/unsubscribe.ts";
 import { createWaitlistRoute } from "./routes/waitlist.ts";
 import {
@@ -202,7 +203,10 @@ export function createApp(input: AppDeps): Hono<AppEnv> {
     app.route("/api/projects", importRoute);
     app.route("/api/issues", issuesRoute);
     app.route("/api/files", filesRoute);
-    if (store.triage) app.route("/api/issues", triageRoute);
+    if (store.triage) {
+      app.route("/api/issues", triageRoute);
+      app.route("/api/projects", triageRulesRoute);
+    }
     if (store.collaboration) {
       app.route("/api/projects", projectTagsRoute);
       app.route("/api/issues", issueCommentsRoute);

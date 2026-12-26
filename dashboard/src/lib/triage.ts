@@ -328,7 +328,7 @@ export function describeBulkPatch(count: number, patch: IssueTriagePatch): strin
 /** One activity line, e.g. "Ada changed status from New to Resolved" or
  *  "Ada set the close reason to Duplicate". */
 export function describeEvent(event: IssueEvent): string {
-  const who = event.actor ? (event.actor.name ?? "Someone") : "Tellfix";
+  const who = event.actor ? (event.actor.name ?? "Someone") : event.ruleName ? `Rule "${event.ruleName}"` : "Tellfix";
   if (event.kind === "duplicate_of") {
     if (event.to === null) return `${who} unmerged it`;
     return `${who} merged it into ${event.targetTitle ?? "another report"}`;

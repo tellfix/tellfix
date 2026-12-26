@@ -51,6 +51,7 @@ import {
   teamInvites,
   teamMembers,
   teams,
+  triageRules,
   trials,
   billingSettings,
   usageAlerts,
@@ -1171,6 +1172,97 @@ export function createPostgresStore(db: DB): FullStore {
           .where(eq(issueEvents.issueId, issueId))
           .orderBy(asc(issueEvents.createdAt));
       },
+      async recordEvents(issueId, events, actorId) {
+        if (events.length === 0) return;
+        await db.insert(issueEvents).values(
+          events.map((e) => ({
+            issueId,
+            actorId,
+            kind: e.kind,
+            from: e.from,
+            to: e.to,
+            ruleName: e.ruleName ?? null,
+          })),
+        );
+      },
+      async listRules(projectId) {
+        return db
+          .select()
+          .from(triageRules)
+          .where(eq(triageRules.projectId, projectId))
+          .orderBy(asc(triageRules.position), asc(triageRules.createdAt), asc(triageRules.id));
+      },
+      async getRule(projectId, ruleId) {
+        const [row] = await db
+          .select()
+          .from(triageRules)
+          .where(and(eq(triageRules.projectId, projectId), eq(triageRules.id, ruleId)))
+          .limit(1);
+        return row ?? null;
+      },
+      async createRule(input) {
+        return db.transaction(async (tx) => {
+          const [maxRow] = await tx
+            .select({ maxPos: sql<number>`coalesce(max(${triageRules.position}), -1)::int` })
+            .from(triageRules)
+            .where(eq(triageRules.projectId, input.projectId));
+          const position = (maxRow?.maxPos ?? -1) + 1;
+          const [row] = await tx
+            .insert(triageRules)
+            .values({
+              projectId: input.projectId,
+              name: input.name,
+              enabled: input.enabled,
+              position,
+              conditions: input.conditions,
+              actions: input.actions,
+              delivery: input.delivery,
+              stopOnMatch: input.stopOnMatch,
+            })
+            .returning();
+          if (!row) throw new Error("triage rule insert returned no row");
+          return row;
+        });
+      },
+      async updateRule(projectId, ruleId, patch) {
+        const [row] = await db
+          .update(triageRules)
+          .set({
+            ...(patch.name !== undefined && { name: patch.name }),
+            ...(patch.enabled !== undefined && { enabled: patch.enabled }),
+            ...(patch.conditions !== undefined && { conditions: patch.conditions }),
+            ...(patch.actions !== undefined && { actions: patch.actions }),
+            ...(patch.delivery !== undefined && { delivery: patch.delivery }),
+            ...(patch.stopOnMatch !== undefined && { stopOnMatch: patch.stopOnMatch }),
+            updatedAt: new Date(),
+          })
+          .where(and(eq(triageRules.projectId, projectId), eq(triageRules.id, ruleId)))
+          .returning();
+        return row ?? null;
+      },
+      async deleteRule(projectId, ruleId) {
+        const deleted = await db
+          .delete(triageRules)
+          .where(and(eq(triageRules.projectId, projectId), eq(triageRules.id, ruleId)))
+          .returning({ id: triageRules.id });
+        return deleted.length > 0;
+      },
+      async reorderRules(projectId, ruleIds) {
+        return db.transaction(async (tx) => {
+          const now = new Date();
+          for (const [i, id] of ruleIds.entries()) {
+            await tx
+              .update(triageRules)
+              .set({ position: i, updatedAt: now })
+              .where(and(eq(triageRules.projectId, projectId), eq(triageRules.id, id)));
+          }
+          return tx
+            .select()
+            .from(triageRules)
+            .where(eq(triageRules.projectId, projectId))
+            .orderBy(asc(triageRules.position), asc(triageRules.createdAt), asc(triageRules.id));
+        });
+      },
       async setEmbedding(issueId, embedding) {
         await db
           .update(issues)
@@ -1237,7 +1329,7 @@ export function createPostgresStore(db: DB): FullStore {
         }
         return map;
       },
-      async setIssueTags(issueId, tagIds, actorId) {
+      async setIssueTags(issueId, tagIds, actorId, opts) {
         return db.transaction(async (tx) => {
           const unique = [...new Set(tagIds)];
           await lockIssues(tx, [issueId]);
@@ -1269,7 +1361,14 @@ export function createPostgresStore(db: DB): FullStore {
                   .orderBy(asc(projectTags.name), asc(projectTags.id));
           const fromVal = beforeRows.length > 0 ? beforeRows.map((r) => r.tag.name).join(", ") : null;
           const toVal = afterRows.length > 0 ? afterRows.map((r) => r.name).join(", ") : null;
-          await tx.insert(issueEvents).values({ issueId, actorId, kind: "tags", from: fromVal, to: toVal });
+          await tx.insert(issueEvents).values({
+            issueId,
+            actorId,
+            kind: "tags",
+            from: fromVal,
+            to: toVal,
+            ruleName: opts?.ruleName ?? null,
+          });
           return afterRows;
         });
       },

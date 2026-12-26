@@ -19,6 +19,9 @@ import {
   provider,
   subscriptionStatus,
   teamRole,
+  triageRuleActions,
+  triageRuleCondition,
+  triageRuleDelivery,
   waitlistEmailStatus,
   webhookAutoPause,
 } from "./validators.ts";
@@ -247,8 +250,26 @@ export default defineSchema({
     kind: issueEventKind,
     from: nullable(v.string()),
     to: nullable(v.string()),
+    ruleName: v.optional(nullable(v.string())),
     createdAt: v.number(),
   }).index("by_issue", ["issueId", "createdAt"]),
+
+  // Ordered per-project triage automation rules; removed with their project.
+  triageRules: defineTable({
+    id: v.string(),
+    projectId: v.string(),
+    name: v.string(),
+    enabled: v.boolean(),
+    position: v.number(),
+    conditions: v.array(triageRuleCondition),
+    actions: triageRuleActions,
+    delivery: triageRuleDelivery,
+    stopOnMatch: v.boolean(),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("with_id", ["id"])
+    .index("by_project", ["projectId", "position", "createdAt"]),
 
   // Normalized project-level tags governed by team admins.
   projectTags: defineTable({

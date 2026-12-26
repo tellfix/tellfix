@@ -22,6 +22,7 @@ import type {
   TeamInviteLink,
   TeamMember,
   TeamRole,
+  TriageRule,
 } from "@tellfix/shared";
 
 import { issueTitle as sharedIssueTitle } from "@tellfix/cli/src/title.ts";
@@ -49,6 +50,7 @@ import type {
   TeamInviteRecord as TeamInviteRow,
   TeamMemberProfile,
   TeamRecord as TeamRow,
+  TriageRuleRecord as TriageRuleRow,
 } from "../store/types.ts";
 import type { SharedFileKind } from "./shares.ts";
 import { inviteUrl } from "./teams.ts";
@@ -302,8 +304,25 @@ export function toIssueEvent(
     from: row.from,
     to: row.to,
     ...(targetTitle && { targetTitle }),
+    ...(row.ruleName && { ruleName: row.ruleName }),
     ...(row.actorId && { actor: { id: row.actorId, ...(name && { name }) } }),
     createdAt: row.createdAt.toISOString(),
+  };
+}
+
+export function toTriageRule(row: TriageRuleRow): TriageRule {
+  return {
+    id: row.id,
+    projectId: row.projectId,
+    name: row.name,
+    enabled: row.enabled,
+    position: row.position,
+    conditions: row.conditions,
+    actions: row.actions,
+    delivery: row.delivery,
+    stopOnMatch: row.stopOnMatch,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
   };
 }
 

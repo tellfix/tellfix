@@ -349,7 +349,7 @@ export function createMemoryStore(): Store {
         }
         return found;
       },
-      async create({ createdAt, status, priority, closeReason, importSource, importId, ...input }, once) {
+      async create({ createdAt, status, priority, closeReason, assigneeId, importSource, importId, ...input }, once) {
         if (!projects.some((p) => p.id === input.projectId)) throw new Error(`no project ${input.projectId}`);
         if (issues.some((i) => i.id === input.id)) throw new Error(`issue ${input.id} already exists`);
         if (
@@ -378,7 +378,7 @@ export function createMemoryStore(): Store {
           importId: importId ?? null,
           statusChangedAt: null,
           duplicateOf: null,
-          assigneeId: null,
+          assigneeId: assigneeId ?? null,
           embedding: null,
           featureId: null,
           audioTranscript: null,

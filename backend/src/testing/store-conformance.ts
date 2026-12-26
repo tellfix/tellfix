@@ -153,13 +153,14 @@ type Complete<T> = T extends Date | string | number | boolean
       ? { [K in keyof T]-?: Complete<NonNullable<T[K]>> }
       : T;
 
-function everyField(projectId: string): Complete<NewIssue> {
+function everyField(projectId: string, assigneeId: string): Complete<NewIssue> {
   return {
     id: crypto.randomUUID(),
     projectId,
     createdAt: new Date("2026-03-04T05:06:07.000Z"),
     status: "closed",
     priority: "high",
+    assigneeId,
     closeReason: "duplicate",
     kind: "feature",
     importance: "important",
@@ -523,7 +524,8 @@ function issueTests(get: () => Store) {
   it("keeps every field of a report, optional ones included, and gives them back as given", async () => {
     const store = get();
     const project = await newProject(store);
-    const input = everyField(project.id);
+    const assigneeId = store.auth ? (await newUser({ ...store, auth: store.auth })).id : `user-${unique()}`;
+    const input = everyField(project.id, assigneeId);
     await store.issues.create(input);
     const row = must(await store.issues.get(input.id));
     const { createdAt, ...given } = input;
