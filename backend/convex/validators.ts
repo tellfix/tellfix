@@ -518,6 +518,10 @@ export const featureFields = {
   description: nullable(v.string()),
   status: featureStatus,
   isPublic: v.optional(v.boolean()),
+  // Kept up to date by features.toggleVote and features.merge so listing and
+  // counting votes never scans featureVotes. Absent on features from before
+  // migrations:featureVoteCounts.
+  voteCount: v.optional(v.number()),
   createdAt: v.number(),
   updatedAt: v.number(),
 };

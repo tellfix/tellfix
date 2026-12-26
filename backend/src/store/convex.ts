@@ -1301,13 +1301,18 @@ function toIssueEvent(row: Stamped<IssueEventRecord, "createdAt">): IssueEventRe
 }
 
 function toFeature(
-  row: Omit<Stamped<FeatureRecord, "createdAt" | "updatedAt">, "isPublic"> & { isPublic?: boolean },
+  row: Omit<Stamped<FeatureRecord, "createdAt" | "updatedAt">, "isPublic"> & {
+    isPublic?: boolean;
+    voteCount?: number;
+  },
 ): FeatureRecord {
+  const { voteCount, ...rest } = row;
+  void voteCount;
   return {
-    ...row,
-    isPublic: row.isPublic ?? false,
-    createdAt: new Date(row.createdAt),
-    updatedAt: new Date(row.updatedAt),
+    ...rest,
+    isPublic: rest.isPublic ?? false,
+    createdAt: new Date(rest.createdAt),
+    updatedAt: new Date(rest.updatedAt),
   };
 }
 

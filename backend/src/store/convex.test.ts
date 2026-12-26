@@ -214,3 +214,299 @@ it("bounds bytes even for a small number of large filtered reports and merged co
     new Map([["parent", 30]]),
   );
 });
+
+it("backfills denormalized feature vote counts and serves large vote history within transaction limits", async () => {
+  const t = convexTest({ schema, modules, transactionLimits: true });
+  const client = caller(t);
+  const { projects, features } = createConvexStore(client);
+  const { id: projectId } = await projects.create({
+    teamId: "t",
+    name: "Popular portal",
+    key: generateProjectKey(),
+    allowedOrigins: [],
+  });
+  const now = Date.now();
+  // 6 features x 6,000 votes = 36,000 total votes, exceeding Convex's 32,000
+  // per-transaction document read limit if list queries scan featureVotes.
+  const featureIds = Array.from({ length: 6 }, (_, i) => `feat-large-${i}`);
+  const featureA = featureIds[0] as string;
+  await t.run(async ({ db }) => {
+    for (const [idx, id] of featureIds.entries()) {
+      await db.insert("features", {
+        id,
+        projectId,
+        title: `Feature ${idx}`,
+        description: null,
+        status: "planned",
+        isPublic: true,
+        createdAt: now + idx,
+        updatedAt: now + idx,
+      });
+    }
+  });
+
+  const voteTotal = 6000;
+  for (const featureId of featureIds) {
+    for (let start = 0; start < voteTotal; start += 1000) {
+      await t.run(async ({ db }) => {
+        for (let i = start; i < start + 1000; i++) {
+          await db.insert("featureVotes", {
+            id: `${featureId}-v-${i}`,
+            featureId,
+            projectId,
+            voterHash: featureId === featureA ? `voter-${i}` : `${featureId}-voter-${i}`,
+            voterEmail: null,
+            shippedEmailSentAt: null,
+            createdAt: now + i,
+          });
+        }
+      });
+    }
+  }
+
+  let cursor: string | null = null;
+  let totalUpdated = 0;
+  let batches = 0;
+  for (let i = 0; i < 20; i++) {
+    const res: { done: boolean; cursor: string | null; updated: number; skipped: number } = await client.mutation(
+      api.migrations.featureVoteCounts,
+      { cursor, batchSize: 2 },
+    );
+    totalUpdated += res.updated;
+    batches++;
+    cursor = res.cursor;
+    if (res.done) break;
+  }
+  expect(totalUpdated).toBe(featureIds.length);
+  expect(batches).toBeGreaterThanOrEqual(3);
+  expect(await client.mutation(api.migrations.featureVoteCounts, {})).toEqual({
+    done: true,
+    cursor: null,
+    updated: 0,
+    skipped: featureIds.length,
+  });
+
+  const expectedNewestFirst = [...featureIds].reverse();
+  const all = await features.listForProject(projectId);
+  expect(all.map((f) => ({ id: f.id, voteCount: f.voteCount }))).toEqual(
+    expectedNewestFirst.map((id) => ({ id, voteCount: voteTotal })),
+  );
+
+  const pubAnon = await features.listPublicForProject(projectId);
+  expect(pubAnon.map((f) => ({ id: f.id, voteCount: f.voteCount, voted: f.voted }))).toEqual(
+    expectedNewestFirst.map((id) => ({ id, voteCount: voteTotal, voted: false })),
+  );
+
+  const pubVoter = await features.listPublicForProject(projectId, "voter-0");
+  expect(pubVoter.map((f) => ({ id: f.id, voteCount: f.voteCount, voted: f.voted }))).toEqual(
+    expectedNewestFirst.map((id) => ({ id, voteCount: voteTotal, voted: id === featureA })),
+  );
+
+  expect(await features.countVotes(featureA)).toBe(voteTotal);
+  expect(
+    await features.toggleVote({
+      featureId: featureA,
+      projectId,
+      voterHash: "new-voter",
+      voterEmail: null,
+      action: "vote",
+    }),
+  ).toEqual({ voted: true, voteCount: voteTotal + 1 });
+  expect(
+    await features.toggleVote({
+      featureId: featureA,
+      projectId,
+      voterHash: "new-voter",
+      voterEmail: "ada@example.com",
+      action: "vote",
+    }),
+  ).toEqual({ voted: true, voteCount: voteTotal + 1 });
+  expect(
+    await features.toggleVote({
+      featureId: featureA,
+      projectId,
+      voterHash: "new-voter",
+      voterEmail: null,
+      action: "unvote",
+    }),
+  ).toEqual({ voted: false, voteCount: voteTotal });
+  expect(
+    await features.toggleVote({
+      featureId: featureA,
+      projectId,
+      voterHash: "new-voter",
+      voterEmail: null,
+      action: "unvote",
+    }),
+  ).toEqual({ voted: false, voteCount: voteTotal });
+
+  const fetched = await features.get(featureA);
+  expect(fetched).not.toBeNull();
+  expect("voteCount" in (fetched as object)).toBe(false);
+}, 30000);
+
+it("supports pre-backfill legacy features on read and self-heals voteCount on toggleVote and migration", async () => {
+  const t = convexTest({ schema, modules, transactionLimits: true });
+  const client = caller(t);
+  const { projects, features } = createConvexStore(client);
+  const { id: projectId } = await projects.create({
+    teamId: "t",
+    name: "Legacy portal",
+    key: generateProjectKey(),
+    allowedOrigins: [],
+  });
+  const now = Date.now();
+  const legacyA = "legacy-a";
+  const legacyB = "legacy-b";
+  await t.run(async ({ db }) => {
+    await db.insert("features", {
+      id: legacyA,
+      projectId,
+      title: "Legacy A",
+      description: null,
+      status: "under_review",
+      isPublic: true,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.insert("features", {
+      id: legacyB,
+      projectId,
+      title: "Legacy B",
+      description: null,
+      status: "under_review",
+      isPublic: true,
+      createdAt: now + 1,
+      updatedAt: now + 1,
+    });
+    for (const voterHash of ["v1", "v2", "v3"]) {
+      await db.insert("featureVotes", {
+        id: `a-${voterHash}`,
+        featureId: legacyA,
+        projectId,
+        voterHash,
+        voterEmail: null,
+        shippedEmailSentAt: null,
+        createdAt: now,
+      });
+    }
+    for (const voterHash of ["v1", "v2"]) {
+      await db.insert("featureVotes", {
+        id: `b-${voterHash}`,
+        featureId: legacyB,
+        projectId,
+        voterHash,
+        voterEmail: null,
+        shippedEmailSentAt: null,
+        createdAt: now,
+      });
+    }
+  });
+
+  expect((await features.listForProject(projectId)).map((f) => ({ id: f.id, voteCount: f.voteCount }))).toEqual([
+    { id: legacyB, voteCount: 2 },
+    { id: legacyA, voteCount: 3 },
+  ]);
+  expect(
+    (await features.listPublicForProject(projectId, "v3")).map((f) => ({
+      id: f.id,
+      voteCount: f.voteCount,
+      voted: f.voted,
+    })),
+  ).toEqual([
+    { id: legacyB, voteCount: 2, voted: false },
+    { id: legacyA, voteCount: 3, voted: true },
+  ]);
+  expect(await features.countVotes(legacyA)).toBe(3);
+  expect(await features.countVotes(legacyB)).toBe(2);
+
+  expect(
+    await features.toggleVote({
+      featureId: legacyA,
+      projectId,
+      voterHash: "v4",
+      voterEmail: null,
+      action: "vote",
+    }),
+  ).toEqual({ voted: true, voteCount: 4 });
+
+  const docsAfterToggle = await t.run(async ({ db }) => {
+    const a = await db
+      .query("features")
+      .withIndex("with_id", (q) => q.eq("id", legacyA))
+      .unique();
+    const b = await db
+      .query("features")
+      .withIndex("with_id", (q) => q.eq("id", legacyB))
+      .unique();
+    return { a: a?.voteCount, b: b?.voteCount };
+  });
+  expect(docsAfterToggle).toEqual({ a: 4, b: undefined });
+
+  expect(await client.mutation(api.migrations.featureVoteCounts, {})).toEqual({
+    done: true,
+    cursor: null,
+    updated: 1,
+    skipped: 1,
+  });
+  expect(await client.mutation(api.migrations.featureVoteCounts, {})).toEqual({
+    done: true,
+    cursor: null,
+    updated: 0,
+    skipped: 2,
+  });
+
+  const docBAfterMigration = await t.run(async ({ db }) => {
+    const b = await db
+      .query("features")
+      .withIndex("with_id", (q) => q.eq("id", legacyB))
+      .unique();
+    return b?.voteCount;
+  });
+  expect(docBAfterMigration).toBe(2);
+});
+
+it("updates denormalized voteCount accurately when merging features with overlapping voters", async () => {
+  const t = convexTest({ schema, modules, transactionLimits: true });
+  const { projects, features } = createConvexStore(caller(t));
+  const { id: projectId } = await projects.create({
+    teamId: "t",
+    name: "Merge portal",
+    key: generateProjectKey(),
+    allowedOrigins: [],
+  });
+  const from = await features.create({ projectId, title: "Duplicate", description: null, isPublic: true });
+  const into = await features.create({ projectId, title: "Primary", description: null, isPublic: true });
+  expect("voteCount" in from).toBe(false);
+
+  for (const voterHash of ["shared-1", "shared-2", "from-only"]) {
+    await features.toggleVote({ featureId: from.id, projectId, voterHash, voterEmail: null, action: "vote" });
+  }
+  for (const voterHash of ["shared-1", "shared-2", "into-only-1", "into-only-2"]) {
+    await features.toggleVote({ featureId: into.id, projectId, voterHash, voterEmail: null, action: "vote" });
+  }
+
+  await features.merge(from.id, into.id);
+
+  const survivingDoc = await t.run(async ({ db }) =>
+    db
+      .query("features")
+      .withIndex("with_id", (q) => q.eq("id", into.id))
+      .unique(),
+  );
+  expect(survivingDoc?.voteCount).toBe(5);
+  expect(await features.countVotes(into.id)).toBe(5);
+  expect(await features.listForProject(projectId)).toMatchObject([{ id: into.id, voteCount: 5 }]);
+  expect(await features.listPublicForProject(projectId, "from-only")).toMatchObject([
+    { id: into.id, voteCount: 5, voted: true },
+  ]);
+  expect(
+    await features.toggleVote({
+      featureId: into.id,
+      projectId,
+      voterHash: "from-only",
+      voterEmail: null,
+      action: "unvote",
+    }),
+  ).toEqual({ voted: false, voteCount: 4 });
+});
