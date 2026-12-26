@@ -778,7 +778,7 @@ export function Reports() {
   const [bulkDeleteError, setBulkDeleteError] = useState<string | null>(null);
   const [mergeOpen, setMergeOpen] = useState(false);
   const [bulkMergeError, setBulkMergeError] = useState<string | null>(null);
-  const [exporting, setExporting] = useState(false);
+  const [exporting, setExporting] = useState<"listed" | "ticked" | null>(null);
   const [debouncedQuery, setDebouncedQuery] = useState(() => params.q.trim());
   // keyed by (scope, tab, q) so switching projects, tabs, or searches reads as
   // loading rather than stale data
@@ -2035,9 +2035,16 @@ export function Reports() {
     toast(targetIds.length === 1 ? "Deleted 1 report" : `Deleted ${targetIds.length} reports`);
   }
 
+  // Known to list nothing: not while it is being read, nor when a project's
+  // reports couldn't be, which an export may still find.
+  const nothingListed =
+    visible !== null && visible.length === 0 && !undecided && !hasMore && failedProjects.length === 0;
+  const exportMatchCount = failedProjects.length > 0 ? null : (totalCount ?? (countable && visible?.length) ?? null);
+
   /** Downloads what the list holds, loaded or not, or only the ticked reports. */
   async function exportReports(what: "listed" | "ticked") {
-    if (exporting) return;
+    if (exporting !== null) return;
+    if (what === "listed" && nothingListed) return;
     const jobs = new Map<string, ExportIssuesCsvOptions>();
     if (what === "listed") {
       for (const p of visibleProjects) {
@@ -2061,23 +2068,32 @@ export function Reports() {
       for (const [id, picked] of ids) jobs.set(id, { ids: picked });
     }
     if (jobs.size === 0) return;
-    setExporting(true);
+    setExporting(what);
     try {
       const files: CsvExportResult[] = [];
       // one project after another, each being a read of its whole history
-      for (const [id, opts] of jobs) files.push(await api.exportIssuesCsv(id, opts));
+      for (const [id, opts] of jobs) {
+        const file = await api.exportIssuesCsv(id, opts);
+        if (file) files.push(file);
+      }
+      if (files.length === 0) {
+        toast("No matching reports to export");
+        return;
+      }
       const [only] = files;
       if (only && files.length === 1) {
         triggerCsvDownload(only.blob, only.filename);
+        toast("Exported CSV");
         return;
       }
       const merged = mergeCsvExports(await Promise.all(files.map((f) => readBlobText(f.blob))), sort);
       const date = new Date().toISOString().slice(0, 10);
       triggerCsvDownload(new Blob([merged], { type: "text/csv;charset=utf-8" }), `all-projects-issues-${date}.csv`);
+      toast("Exported CSV");
     } catch (err) {
       if (!isAuthRedirect(err)) toast.error("Couldn't export", { description: (err as Error).message });
     } finally {
-      setExporting(false);
+      setExporting(null);
     }
   }
 
@@ -2088,7 +2104,8 @@ export function Reports() {
     assigneeFilter !== "all" ||
     tagFilter !== "all" ||
     unresolvedOnly;
-  const hasActiveFilters = query.trim() !== "" || params.q !== "" || sort !== "newest" || hasOtherFilters;
+  const isNarrowed = query.trim() !== "" || params.q !== "" || hasOtherFilters;
+  const hasActiveFilters = isNarrowed || sort !== "newest";
 
   return (
     <div className="min-h-0 flex-1 lg:overflow-y-auto">
@@ -2190,12 +2207,25 @@ export function Reports() {
             <button
               type="button"
               // not `disabled`, which would drop the focus of whoever pressed it
-              aria-disabled={exporting}
+              aria-disabled={exporting !== null || nothingListed}
+              title={nothingListed ? "No matching reports to export" : undefined}
               onClick={() => void exportReports("listed")}
               className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs text-muted hover:bg-interactive-hover hover:text-emphasis focus-ring aria-disabled:opacity-50"
             >
               <Download className="size-3.5 shrink-0" aria-hidden />
-              {exporting ? "Exporting…" : "Export CSV"}
+              {exporting === "listed" ? (
+                "Exporting…"
+              ) : (
+                <span>
+                  {isNarrowed ? "Export filtered" : "Export listed"}
+                  {exportMatchCount !== null && exportMatchCount > 0 && (
+                    <>
+                      {" "}
+                      (<span className="tabular-nums">{exportMatchCount}</span>)
+                    </>
+                  )}
+                </span>
+              )}
             </button>
           )}
         </div>
@@ -2372,7 +2402,7 @@ export function Reports() {
               />
             </>
           )}
-          {visible && visible.length === 0 && !undecided && !hasMore && failedProjects.length === 0 && (
+          {nothingListed && (
             <div className="flex flex-col items-center gap-3 pb-4 pt-10 text-center">
               <p className="text-sm text-muted">
                 {!project && scoped && scoped.length === 0 && hiddenProjects.size > 0
@@ -2439,7 +2469,8 @@ export function Reports() {
               : undefined
           }
           onExport={() => void exportReports("ticked")}
-          exporting={exporting}
+          exporting={exporting === "ticked"}
+          exportDisabled={exporting !== null}
           onDelete={
             canDeleteTicked
               ? () => {
