@@ -21,6 +21,7 @@ import {
   teamRole,
   waitlistEmailStatus,
   webhookAutoPause,
+  widgetTargeting,
 } from "./validators.ts";
 
 const statusCounts = v.object({
@@ -136,6 +137,8 @@ export default defineSchema({
     allowedOrigins: v.array(v.string()),
     // Absent on projects from before app projects: any app.
     allowedApps: v.optional(v.array(v.string())),
+    // Client-side widget visibility rules (URL paths, devices, user segments).
+    widgetTargeting: v.optional(nullable(widgetTargeting)),
     // The Sentry organization's slug; absent or null when unset.
     sentryOrg: v.optional(v.union(v.string(), v.null())),
     // The project's own OpenAI key, sealed by the backend, for duplicate

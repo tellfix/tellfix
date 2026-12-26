@@ -323,6 +323,13 @@
       "when": 1797972561973,
       "tag": "0045_comment_sync",
       "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "7",
+      "when": 1798038000000,
+      "tag": "0046_widget_targeting",
+      "breakpoints": true
     }
   ]
 }

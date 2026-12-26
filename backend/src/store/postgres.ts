@@ -656,6 +656,7 @@ export function createPostgresStore(db: DB): FullStore {
               ...(patch.name !== undefined && { name: patch.name }),
               ...(patch.allowedOrigins !== undefined && { allowedOrigins: patch.allowedOrigins }),
               ...(patch.allowedApps !== undefined && { allowedApps: patch.allowedApps }),
+              ...(patch.widgetTargeting !== undefined && { widgetTargeting: patch.widgetTargeting }),
               ...(patch.sentryOrg !== undefined && { sentryOrg: patch.sentryOrg }),
               ...(patch.aiKey !== undefined && { aiKey: patch.aiKey }),
               ...(patch.emailCapture !== undefined && { emailCapture: patch.emailCapture }),

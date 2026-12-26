@@ -14,6 +14,32 @@ export type WidgetTheme = "dark" | "light" | "system";
 /** Whether the widget asks unauthenticated visitors for an email address. */
 export type EmailCaptureMode = "off" | "optional" | "required";
 
+/** Device classes supported by dashboard widget targeting rules. */
+export type WidgetTargetingDevice = "desktop" | "tablet" | "mobile";
+
+/** Comparison operators supported by user-segment targeting rules. */
+export type WidgetTargetingSegmentOperator = "equals" | "not_equals" | "contains";
+
+/** A single user-segment condition matched against `setFields()` labels and values. */
+export interface WidgetTargetingSegmentRule {
+  field: string;
+  operator: WidgetTargetingSegmentOperator;
+  value: string;
+}
+
+/** Client-side visibility rules for the floating launcher and page shortcuts.
+ *  Absent or empty fields mean no restriction on that dimension. */
+export interface WidgetTargeting {
+  /** URL path globs (`*`, `**`) where the widget may show; empty means all paths. */
+  includePaths?: string[];
+  /** URL path globs (`*`, `**`) where the widget is always hidden (overrides include). */
+  excludePaths?: string[];
+  /** Allowed viewport device classes; empty or all three means all devices. */
+  devices?: WidgetTargetingDevice[];
+  /** User-segment rules (AND-ed) matched against fields passed via `setFields()`. */
+  segments?: WidgetTargetingSegmentRule[];
+}
+
 /** A customer's project as rendered in the dashboard. */
 export interface Project {
   id: string;
@@ -25,6 +51,9 @@ export interface Project {
    *  app's ID is a string in the report, and anyone with the key can send
    *  any value. */
   allowedApps: string[];
+  /** Client-side widget visibility rules for URL paths, devices, and user segments.
+   *  Absent or null when unrestricted. */
+  widgetTargeting?: WidgetTargeting | null;
   /** The Sentry organization's slug (`acme` in acme.sentry.io), for links
    *  from a report to its Sentry event, replay and trace. Set in Settings, or
    *  by connecting Sentry. */

@@ -92,6 +92,7 @@ import type {
   TeamMember,
   TeamRole,
   WebhookEndpoint,
+  WidgetTargeting,
 } from "@tellfix/shared";
 
 import { API_URL } from "./authConfig";
@@ -423,6 +424,7 @@ export const api = {
       portalEnabled?: boolean;
       portalSlug?: string | null;
       portalShowDeclined?: boolean;
+      widgetTargeting?: WidgetTargeting | null;
     },
   ) => req<Project>(`/api/projects/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   deleteProject: (id: string) => req<{ ok: boolean }>(`/api/projects/${id}`, { method: "DELETE" }),
