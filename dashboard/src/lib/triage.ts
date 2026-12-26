@@ -187,7 +187,7 @@ const TRIAGE_BATCH_LIMIT = 100;
 /** Max bulk triage or delete batches kept in flight at once. */
 export const BULK_BATCH_CONCURRENCY = 4;
 
-export interface BatchRunResult<R> {
+interface BatchRunResult<R> {
   results: R[];
   error?: unknown;
 }

@@ -12,7 +12,7 @@ import {
  *  click: enough to ignore a finger rolling on a tap. */
 export const DRAG_THRESHOLD = 6;
 
-export interface LauncherPointerDownEvent {
+interface LauncherPointerDownEvent {
   isPrimary: boolean;
   button: number;
   pointerId: number;
@@ -21,24 +21,24 @@ export interface LauncherPointerDownEvent {
   currentTarget: EventTarget | null;
 }
 
-export interface LauncherPointerMoveEvent {
+interface LauncherPointerMoveEvent {
   pointerId: number;
   buttons: number;
   clientX: number;
   clientY: number;
 }
 
-export interface LauncherPointerUpEvent {
+interface LauncherPointerUpEvent {
   pointerId: number;
   clientX: number;
   clientY: number;
 }
 
-export interface LauncherLostPointerCaptureEvent {
+interface LauncherLostPointerCaptureEvent {
   pointerId: number;
 }
 
-export interface LauncherKeyDownEvent {
+interface LauncherKeyDownEvent {
   key: string;
   altKey: boolean;
   ctrlKey: boolean;
@@ -46,7 +46,7 @@ export interface LauncherKeyDownEvent {
   preventDefault(): void;
 }
 
-export interface LauncherDragOptions {
+interface LauncherDragOptions {
   isEnabled: () => boolean;
   getPosition: () => Position;
   onOffsetChange: (offset: { dx: number; dy: number } | null) => void;

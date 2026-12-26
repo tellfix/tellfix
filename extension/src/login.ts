@@ -18,7 +18,7 @@ export interface PendingLogin {
   expiresAt: number;
 }
 
-export type LoginOutcome =
+type LoginOutcome =
   | { kind: "token"; token: string }
   | { kind: "denied" }
   | { kind: "expired" }
@@ -26,7 +26,7 @@ export type LoginOutcome =
   | { kind: "cancelled" }
   | { kind: "failed"; message: string };
 
-export interface PollDeps {
+interface PollDeps {
   sleep(ms: number): Promise<void>;
   now(): number;
   /** Asked before every poll: false ends the wait. */
