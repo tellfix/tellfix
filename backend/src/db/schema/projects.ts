@@ -1,5 +1,5 @@
 import { boolean, index, jsonb, pgTable, primaryKey, text, timestamp } from "drizzle-orm/pg-core";
-import type { EmailCaptureMode, ProjectKey } from "@tellfix/shared";
+import type { EmailCaptureMode, ProjectKey, WidgetFormField } from "@tellfix/shared";
 
 import type { SealedCredentials } from "../../store/credentials.ts";
 
@@ -35,6 +35,8 @@ export const projects = pgTable(
     widgetBrand: text("widget_brand"),
     // Whether the widget asks unauthenticated visitors for an optional name.
     nameCapture: boolean("name_capture").notNull().default(false),
+    // Project-configured custom widget form fields (max 10).
+    widgetFormFields: jsonb("widget_form_fields").$type<WidgetFormField[]>().notNull().default([]),
     // Automated confirmation email sent to reporters who supply an email.
     sendReceiptEmail: boolean("send_receipt_email").notNull().default(false),
     // Automated resolution email sent to reporters when an issue is resolved.

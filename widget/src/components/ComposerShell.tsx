@@ -1,11 +1,18 @@
-import { useId, useRef, useState, type ReactNode } from "react";
+import { useCallback, useId, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import type { EmailCaptureMode } from "@tellfix/shared";
+import type { EmailCaptureMode, ReportField, WidgetFormField } from "@tellfix/shared";
+import { CustomFormFields } from "./CustomFormFields.tsx";
 import { DiscardStrip } from "./DiscardStrip.tsx";
 import { EmailField, NameField } from "./EmailField.tsx";
 import { Send } from "./icons.tsx";
 import { PanelHeader } from "./PanelHeader.tsx";
 import { focusInvalidEmail, isEmailReady } from "../lib/email.ts";
+import {
+  findFirstInvalidFormField,
+  focusInvalidFormField,
+  toReportFormFields,
+  type FormFieldValues,
+} from "../lib/form-fields.ts";
 import { panelClass, type Position } from "../lib/position.ts";
 import { useReporterContact } from "../lib/reporter-contact.ts";
 import { getSubmitBlocker, VOICE_BUSY_ERROR } from "../lib/submit-validation.ts";
@@ -22,6 +29,8 @@ export interface ComposerBaseProps {
   onCancel: () => void;
   /** Return to the markup overlay to adjust screenshot annotations. */
   onEditMarkup?: () => void;
+  /** Project-configured custom form fields. */
+  formFields?: WidgetFormField[];
   /** A line under the panel's title, such as which project reports go to.
    *  The browser extension sets it; a page's own widget has none. */
   caption?: string;
@@ -61,14 +70,20 @@ interface ComposerShellProps {
   defaultEmail?: string;
   showName?: boolean;
   defaultName?: string;
+  formFields?: WidgetFormField[];
+  formValues?: FormFieldValues;
+  onFormFieldChange?: (id: string, value: string | boolean) => void;
   draft: ComposerDraftState;
   canSend: boolean;
   /** Shared with the composer, which says under its text box what is missing. */
   block: SubmitBlock;
   onContentBlocked?: () => void;
-  onSubmit: (email: string | undefined, name: string | undefined) => void;
+  onSubmit: (email: string | undefined, name: string | undefined, formFields?: ReportField[]) => void;
   children: ReactNode;
 }
+
+const EMPTY_FORM_FIELDS: WidgetFormField[] = [];
+const EMPTY_FORM_VALUES: FormFieldValues = {};
 
 export function ComposerShell({
   title,
@@ -79,6 +94,9 @@ export function ComposerShell({
   defaultEmail = "",
   showName = false,
   defaultName = "",
+  formFields = EMPTY_FORM_FIELDS,
+  formValues = EMPTY_FORM_VALUES,
+  onFormFieldChange,
   draft,
   canSend,
   block,
@@ -88,7 +106,13 @@ export function ComposerShell({
 }: ComposerShellProps) {
   const { email, setEmail, name, setName } = useReporterContact(defaultEmail, defaultName);
   const [emailSubmitAttempted, setEmailSubmitAttempted] = useState(false);
+  const [formSubmitAttempted, setFormSubmitAttempted] = useState(false);
   const emailInputRef = useRef<HTMLInputElement>(null);
+  const formControlRefs = useRef(new Map<string, HTMLElement>());
+  const registerFormControl = useCallback((id: string, el: HTMLElement | null) => {
+    if (el) formControlRefs.current.set(id, el);
+    else formControlRefs.current.delete(id);
+  }, []);
   const emailErrorId = useId();
 
   const emailAlertActive = emailMode !== "off" && emailSubmitAttempted && !isEmailReady(emailMode, email);
@@ -116,13 +140,26 @@ export function ComposerShell({
       focusInvalidEmail(emailInputRef.current);
       return;
     }
+    const invalidFieldId = findFirstInvalidFormField(formFields, formValues);
+    if (invalidFieldId) {
+      flushSync(() => {
+        if (draft.showConfirm) draft.keepEditing();
+        block.set(null);
+        setEmailSubmitAttempted(false);
+        setFormSubmitAttempted(true);
+      });
+      focusInvalidFormField(formControlRefs.current.get(invalidFieldId) ?? null);
+      return;
+    }
     block.set(null);
     setEmailSubmitAttempted(false);
+    setFormSubmitAttempted(false);
     if (draft.showConfirm) draft.keepEditing();
     draft.dropMicRequest();
     const trimmedEmail = emailMode !== "off" ? email.trim() || undefined : undefined;
     const trimmedName = showName ? name.trim() || undefined : undefined;
-    onSubmit(trimmedEmail, trimmedName);
+    const reportFormFields = toReportFormFields(formFields, formValues);
+    onSubmit(trimmedEmail, trimmedName, reportFormFields.length > 0 ? reportFormFields : undefined);
   };
 
   return (
@@ -160,6 +197,15 @@ export function ComposerShell({
         />
       )}
       {showName && <NameField value={name} onChange={setName} />}
+      {onFormFieldChange && (
+        <CustomFormFields
+          fields={formFields}
+          values={formValues}
+          onChange={onFormFieldChange}
+          showErrors={formSubmitAttempted}
+          registerControl={registerFormControl}
+        />
+      )}
 
       {block.on === "voice" && (
         <p id={block.id} role="alert" aria-live="assertive" className="mt-2 text-xs text-error">
@@ -170,7 +216,9 @@ export function ComposerShell({
       <button
         type="button"
         onMouseDown={(e) => {
-          if (!isEmailReady(emailMode, email)) e.preventDefault();
+          if (!isEmailReady(emailMode, email) || findFirstInvalidFormField(formFields, formValues)) {
+            e.preventDefault();
+          }
         }}
         onClick={submit}
         aria-describedby={submitDescribedBy}

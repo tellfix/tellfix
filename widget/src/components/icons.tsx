@@ -48,6 +48,12 @@ export const Check = (props: IconProps) => (
   </Svg>
 );
 
+export const ChevronDown = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="m6 9 6 6 6-6" />
+  </Svg>
+);
+
 export const Copy = (props: IconProps) => (
   <Svg {...props}>
     <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />

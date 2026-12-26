@@ -661,6 +661,7 @@ export function createPostgresStore(db: DB): FullStore {
               ...(patch.emailCapture !== undefined && { emailCapture: patch.emailCapture }),
               ...(patch.widgetBrand !== undefined && { widgetBrand: patch.widgetBrand }),
               ...(patch.nameCapture !== undefined && { nameCapture: patch.nameCapture }),
+              ...(patch.widgetFormFields !== undefined && { widgetFormFields: patch.widgetFormFields }),
               ...(patch.sendReceiptEmail !== undefined && { sendReceiptEmail: patch.sendReceiptEmail }),
               ...(patch.sendResolutionEmail !== undefined && { sendResolutionEmail: patch.sendResolutionEmail }),
               ...(patch.replyToEmail !== undefined && { replyToEmail: patch.replyToEmail }),

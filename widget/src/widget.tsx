@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { canSessionRecord, captureShortcut, optInChoice, shortcutModePreference, takeOptInLink } from "@tellfix/core";
-import type { EmailCaptureMode, TriggerMode, WidgetTheme } from "@tellfix/shared";
+import type { EmailCaptureMode, TriggerMode, WidgetFormField, WidgetTheme } from "@tellfix/shared";
 import type { FixedReports, Tellfix } from "@tellfix/core";
 import { useTellfix } from "@tellfix/react";
 import { Launcher } from "./components/Launcher.tsx";
@@ -329,6 +329,7 @@ export function TellfixWidget({
                 caption={caption}
                 emailCapture={emailCapture ?? access.emailCapture ?? "off"}
                 nameCapture={nameCapture ?? access.nameCapture ?? false}
+                formFields={access.formFields}
                 widgetBrand={access.pending ? "" : access.widgetBrand}
                 accessPending={access.pending}
                 reviewerEmail={access.reviewerEmail}
@@ -353,6 +354,7 @@ function useAccess(tellfix: Tellfix | null): {
   pending?: boolean;
   emailCapture?: EmailCaptureMode;
   nameCapture?: boolean;
+  formFields?: WidgetFormField[];
   widgetBrand?: string;
   reviewerEmail?: string;
   reviewerName?: string;
@@ -362,6 +364,7 @@ function useAccess(tellfix: Tellfix | null): {
     show: boolean;
     emailCapture?: EmailCaptureMode;
     nameCapture?: boolean;
+    formFields?: WidgetFormField[];
     widgetBrand?: string;
     reviewerEmail?: string;
     reviewerName?: string;
@@ -369,13 +372,14 @@ function useAccess(tellfix: Tellfix | null): {
   useEffect(() => {
     if (!tellfix) return;
     let current = true;
-    void tellfix.access().then(({ show, emailCapture, nameCapture, widgetBrand, reviewer }) => {
+    void tellfix.access().then(({ show, emailCapture, nameCapture, formFields, widgetBrand, reviewer }) => {
       if (current) {
         setAnswer({
           for: tellfix,
           show,
           emailCapture,
           nameCapture,
+          formFields,
           widgetBrand,
           reviewerEmail: reviewer?.email,
           reviewerName: reviewer?.name,
@@ -392,6 +396,7 @@ function useAccess(tellfix: Tellfix | null): {
       show: answer.show,
       emailCapture: answer.emailCapture,
       nameCapture: answer.nameCapture,
+      formFields: answer.formFields,
       widgetBrand: answer.widgetBrand,
       reviewerEmail: answer.reviewerEmail,
       reviewerName: answer.reviewerName,

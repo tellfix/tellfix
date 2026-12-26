@@ -126,8 +126,9 @@ break. The fields:
 - `page {url, title}`. From an app, the screen: `title` is its name and
   `url` a deep link, or empty.
 - `reporter {id, name, email, phone}`
-- `fields`: the host app's `setFields()` values as a label-to-value object,
-  not an array.
+- `fields`: the host app's `setFields()` values and the reporter's answers to
+  the project's widget form fields, as a label-to-value object, not an array.
+  An answer whose label the host app also sends arrives as `"Label (form)"`.
 - `browser {userAgent, language, timezone, viewport, devicePixelRatio}`.
   Kept on a report from an app too, so a receiver built for web reports
   keeps working: `userAgent` is the SDK's own line, `viewport` the window

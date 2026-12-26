@@ -139,6 +139,16 @@ export const issueStatus = v.union(
   v.literal("closed"),
 );
 export const emailCaptureMode = v.union(v.literal("off"), v.literal("optional"), v.literal("required"));
+
+export const widgetFormField = v.object({
+  id: v.string(),
+  label: v.string(),
+  type: v.union(v.literal("select"), v.literal("text"), v.literal("textarea"), v.literal("checkbox")),
+  placeholder: v.optional(v.string()),
+  options: v.optional(v.array(v.string())),
+  required: v.boolean(),
+  appliesTo: v.union(v.literal("bug"), v.literal("feature"), v.literal("both")),
+});
 export const issuePriority = v.union(
   v.literal("none"),
   v.literal("low"),

@@ -6,6 +6,7 @@ import type {
   ProjectKey,
   Region,
   WidgetAccess,
+  WidgetFormField,
 } from "@tellfix/shared";
 import { forgetReviewToken, rememberLinkOnly, rememberedLinkOnly, takeReviewToken } from "./review.ts";
 import { fetchFixedReports, rememberReport, type FixedReports } from "./fixed.ts";
@@ -275,6 +276,7 @@ async function askAccess(
         ? answer.emailCapture
         : undefined;
     const nameCapture = typeof answer.nameCapture === "boolean" ? answer.nameCapture : undefined;
+    const formFields = parseFormFields(answer.formFields);
     return {
       show: answer.show,
       review: answer.review === "valid" || answer.review === "invalid" ? answer.review : "none",
@@ -282,10 +284,44 @@ async function askAccess(
       ...(emailCapture && { emailCapture }),
       ...(nameCapture && { nameCapture }),
       ...(typeof answer.widgetBrand === "string" && { widgetBrand: answer.widgetBrand }),
+      ...(formFields && formFields.length > 0 && { formFields }),
     };
   } catch {
     return null;
   }
+}
+
+function parseFormFields(raw: unknown): WidgetFormField[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const out: WidgetFormField[] = [];
+  for (const item of raw) {
+    if (out.length >= 10 || !item || typeof item !== "object") continue;
+    const f = item as Record<string, unknown>;
+    if (typeof f.id !== "string" || !f.id.trim()) continue;
+    if (typeof f.label !== "string" || !f.label.trim()) continue;
+    if (f.type !== "select" && f.type !== "text" && f.type !== "textarea" && f.type !== "checkbox") continue;
+    if (typeof f.required !== "boolean") continue;
+    if (f.appliesTo !== "bug" && f.appliesTo !== "feature" && f.appliesTo !== "both") continue;
+    const options =
+      f.type === "select" && Array.isArray(f.options)
+        ? f.options.filter((o): o is string => typeof o === "string" && o.trim().length > 0).slice(0, 20)
+        : undefined;
+    if (f.type === "select" && (!options || options.length === 0)) continue;
+    const placeholder =
+      (f.type === "text" || f.type === "textarea") && typeof f.placeholder === "string" && f.placeholder.trim()
+        ? f.placeholder.trim()
+        : undefined;
+    out.push({
+      id: f.id.trim(),
+      label: f.label.trim().slice(0, 60),
+      type: f.type,
+      ...(placeholder !== undefined && { placeholder }),
+      ...(options !== undefined && { options }),
+      required: f.required,
+      appliesTo: f.appliesTo,
+    });
+  }
+  return out.length > 0 ? out : undefined;
 }
 
 /** The backend turned the report away for now: too many came from this

@@ -627,6 +627,7 @@ describe("Settings page", () => {
       "Tags",
       "Domains",
       "Apps",
+      "Widget form fields",
       "Notifications",
       "Public portal",
       "Danger zone",

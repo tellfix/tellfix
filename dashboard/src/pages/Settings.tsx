@@ -12,6 +12,7 @@ import { LazyCsvImportWizard } from "../components/LazyCsvImportWizard";
 import { WidgetBrandingEditor } from "../components/WidgetBrandingEditor";
 import { NotificationsEditor } from "../components/NotificationsEditor";
 import { PortalSettingsEditor } from "../components/PortalSettingsEditor";
+import { WidgetFormFieldsEditor } from "../components/WidgetFormFieldsEditor";
 import { ProjectTagsSettings } from "../components/ProjectTagsSettings";
 import { ReviewLinks } from "../components/ReviewLinks";
 import { SentryOrgEditor } from "../components/SentryOrgEditor";
@@ -390,6 +391,22 @@ export function Settings() {
               <WidgetBrandingEditor key={project.id} project={project} admin={admin} onChange={setProject} />
             </SettingsSection>
           )}
+
+          <SettingsSection
+            label="Widget form fields"
+            hint={
+              admin
+                ? "Ask reporters for structured details in the widget's bug and feature forms. Answers appear on the report, webhook, and ticket. Comments, the browser extension, and mobile apps don't ask for them, so a report can still arrive without a required answer."
+                : "Ask reporters for structured details in the widget's bug and feature forms. Answers appear on the report, webhook, and ticket. Comments, the browser extension, and mobile apps don't ask for them, so a report can still arrive without a required answer. Team admins change settings."
+            }
+          >
+            <WidgetFormFieldsEditor
+              key={`form-fields:${project.id}`}
+              project={project}
+              admin={admin}
+              onChange={setProject}
+            />
+          </SettingsSection>
 
           <SettingsSection
             label="Notifications"

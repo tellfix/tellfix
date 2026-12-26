@@ -12,7 +12,7 @@ import {
   type SubmitInput,
 } from "@tellfix/core";
 import { useDraft } from "@tellfix/react";
-import type { EmailCaptureMode, TriggerMode } from "@tellfix/shared";
+import type { EmailCaptureMode, TriggerMode, WidgetFormField } from "@tellfix/shared";
 import { loadReporterEmail, loadReporterName, saveReporterEmail, saveReporterName } from "./lib/email.ts";
 import {
   canStart,
@@ -59,6 +59,7 @@ export function App({
   caption,
   emailCapture = "off",
   nameCapture = false,
+  formFields,
   widgetBrand,
   accessPending = false,
   reviewerEmail,
@@ -92,6 +93,8 @@ export function App({
   emailCapture?: EmailCaptureMode;
   /** Whether to ask unauthenticated visitors for an optional name. */
   nameCapture?: boolean;
+  /** Project-configured custom form fields for bug and feature composers. */
+  formFields?: WidgetFormField[];
   widgetBrand?: string;
   /** A pending review link may still identify the reporter. */
   accessPending?: boolean;
@@ -748,7 +751,10 @@ export function App({
                 position={corner}
                 onCancel={requestDismiss}
                 onEditMarkup={!report.hasSession ? editMarkup : undefined}
-                onSubmit={(text, audio, email, name) => void send({ text, audio, email, name })}
+                onSubmit={(text, audio, email, name, submittedFields) =>
+                  void send({ text, audio, email, name, ...(submittedFields && { formFields: submittedFields }) })
+                }
+                formFields={formFields}
                 onDirtyChange={setFormDirty}
                 draftScope={draftScope}
                 active={!parked}
@@ -777,9 +783,18 @@ export function App({
                 onEditMarkup={editMarkup}
                 onRemoveScreenshot={dropScreenshot}
                 onCancel={requestDismiss}
-                onSubmit={(text, audio, importance, email, name) =>
-                  void send({ text, audio, kind: "feature", importance, email, name })
+                onSubmit={(text, audio, importance, email, name, submittedFields) =>
+                  void send({
+                    text,
+                    audio,
+                    kind: "feature",
+                    importance,
+                    email,
+                    name,
+                    ...(submittedFields && { formFields: submittedFields }),
+                  })
                 }
+                formFields={formFields}
                 onDirtyChange={setFormDirty}
                 draftScope={draftScope}
                 active={!parked}

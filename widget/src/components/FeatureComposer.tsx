@@ -1,10 +1,12 @@
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import type { Importance } from "@tellfix/core";
+import type { ReportField } from "@tellfix/shared";
 import { CompactActionButton } from "./Buttons.tsx";
 import { type ComposerBaseProps, ComposerShell } from "./ComposerShell.tsx";
 import { Camera, ImageOff, Pencil } from "./icons.tsx";
 import { VoiceNote } from "./VoiceNote.tsx";
 import { loadStoredDraft, saveStoredDraft } from "../lib/draft-storage.ts";
+import { filterFormFields, hasAnyFormValues, type FormFieldValues } from "../lib/form-fields.ts";
 import { useComposerDraftState } from "../lib/use-composer-draft.ts";
 import { useSubmitBlock } from "../lib/use-submit-block.ts";
 import { ContentError } from "./ContentError.tsx";
@@ -33,6 +35,7 @@ export interface FeatureComposerProps extends ComposerBaseProps {
     importance: Importance | undefined,
     email?: string,
     name?: string,
+    formFields?: ReportField[],
   ) => void;
 }
 
@@ -48,6 +51,7 @@ export function FeatureComposer({
   onRemoveScreenshot,
   onCancel,
   onSubmit,
+  formFields,
   caption,
   emailMode,
   defaultEmail,
@@ -62,13 +66,19 @@ export function FeatureComposer({
 }: FeatureComposerProps) {
   const [restored] = useState(() => (draftScope === undefined ? null : loadStoredDraft(draftScope, "feature")));
   const [text, setText] = useState(restored?.text ?? "");
+  const [formValues, setFormValues] = useState<FormFieldValues>(() => restored?.formValues ?? {});
   const [audio, setAudio] = useState<Blob | null>(null);
   const [importance, setImportance] = useState<Importance | undefined>(restored?.importance);
+  const visibleFormFields = useMemo(() => filterFormFields(formFields, "feature"), [formFields]);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const hasShot = !!screenshotUrl || !!capturePending;
 
   const draft = useComposerDraftState({
-    hasContent: text.trim().length > 0 || audio !== null || importance !== undefined,
+    hasContent:
+      text.trim().length > 0 ||
+      audio !== null ||
+      importance !== undefined ||
+      hasAnyFormValues(visibleFormFields, formValues),
     hasStandaloneContent: hasShot,
     onDirtyChange,
     onCancel,
@@ -83,14 +93,21 @@ export function FeatureComposer({
   const handleTextChange = (next: string) => {
     setText(next);
     if (draft.showConfirm) draft.keepEditing();
-    if (draftScope !== undefined) saveStoredDraft(draftScope, { kind: "feature", text: next, importance });
+    if (draftScope !== undefined) saveStoredDraft(draftScope, { kind: "feature", text: next, importance, formValues });
   };
 
   const toggleImportance = (value: Importance) => {
     const next = importance === value ? undefined : value;
     setImportance(next);
     if (draft.showConfirm) draft.keepEditing();
-    if (draftScope !== undefined) saveStoredDraft(draftScope, { kind: "feature", text, importance: next });
+    if (draftScope !== undefined) saveStoredDraft(draftScope, { kind: "feature", text, importance: next, formValues });
+  };
+
+  const handleFormFieldChange = (id: string, value: string | boolean) => {
+    const next = { ...formValues, [id]: value };
+    setFormValues(next);
+    if (draft.showConfirm) draft.keepEditing();
+    if (draftScope !== undefined) saveStoredDraft(draftScope, { kind: "feature", text, importance, formValues: next });
   };
 
   return (
@@ -103,12 +120,16 @@ export function FeatureComposer({
       defaultEmail={defaultEmail}
       showName={showName}
       defaultName={defaultName}
+      formFields={visibleFormFields}
+      formValues={formValues}
+      onFormFieldChange={handleFormFieldChange}
       draft={draft}
       canSend={canSend}
       block={block}
       onContentBlocked={() => textareaRef.current?.focus()}
-      onSubmit={(trimmedEmail, trimmedName) => {
-        if (trimmedName) onSubmit(text, audio, importance, trimmedEmail, trimmedName);
+      onSubmit={(trimmedEmail, trimmedName, reportFormFields) => {
+        if (reportFormFields) onSubmit(text, audio, importance, trimmedEmail, trimmedName, reportFormFields);
+        else if (trimmedName) onSubmit(text, audio, importance, trimmedEmail, trimmedName);
         else if (trimmedEmail) onSubmit(text, audio, importance, trimmedEmail);
         else onSubmit(text, audio, importance);
       }}
