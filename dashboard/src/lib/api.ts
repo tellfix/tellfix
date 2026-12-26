@@ -496,7 +496,13 @@ export const api = {
     projectId: string,
     body: { title: string; description?: string; status?: FeatureStatus; isPublic?: boolean; requestIds?: string[] },
   ) => req<Feature>(`/api/projects/${projectId}/features`, { method: "POST", body: JSON.stringify(body) }),
-  getFeature: (id: string) => req<FeatureDetail>(`/api/features/${id}`),
+  getFeature: (id: string, opts?: { limit?: number; cursor?: string }) => {
+    const qs = new URLSearchParams();
+    if (opts?.limit !== undefined) qs.set("limit", String(opts.limit));
+    if (opts?.cursor) qs.set("cursor", opts.cursor);
+    const query = qs.toString();
+    return req<FeatureDetail>(`/api/features/${id}${query ? `?${query}` : ""}`);
+  },
   updateFeature: (
     id: string,
     body: { title?: string; description?: string | null; status?: FeatureStatus; isPublic?: boolean },
