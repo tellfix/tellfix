@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { fakeFetch } from "../test/fake-fetch.ts";
 import type { Ticket } from "../ticket.ts";
-import { slackMessages } from "./messages.ts";
+import { parseSlackExternalId, postSlackThreadReply, slackMessages, updateSlackMessage } from "./messages.ts";
 
 const ticket: Ticket = {
   id: "iss_1",
@@ -162,5 +162,85 @@ describe("slackMessages", () => {
     );
     const result = await slackMessages({ channel: "C111", token: "t", fetch, sleep: async () => {} }).deliver(ticket);
     expect(result).toMatchObject({ ok: true, url: link });
+  });
+
+  it("includes interactive actions by default and omits them when interactiveActions is false", async () => {
+    const withActions = fakeFetch(posted, permalink);
+    await slackMessages({ channel: "C111", token: "t", fetch: withActions }).deliver(ticket);
+    const blocksOn = (withActions.calls[0]!.body as { blocks: Array<{ type: string }> }).blocks;
+    expect(blocksOn.some((b) => b.type === "actions")).toBe(true);
+
+    const withoutActions = fakeFetch(posted, permalink);
+    await slackMessages({ channel: "C111", token: "t", interactiveActions: false, fetch: withoutActions }).deliver(
+      ticket,
+    );
+    const blocksOff = (withoutActions.calls[0]!.body as { blocks: Array<{ type: string }> }).blocks;
+    expect(blocksOff.some((b) => b.type === "actions")).toBe(false);
+    expect(JSON.stringify(blocksOff)).toContain("Status: New · Priority: None · Assignee: Unassigned");
+  });
+});
+
+describe("parseSlackExternalId", () => {
+  it("parses <channel>/<ts> and rejects invalid values", () => {
+    expect(parseSlackExternalId("C111/1733030000.000200")).toEqual({ channel: "C111", ts: "1733030000.000200" });
+    expect(parseSlackExternalId(null)).toBeNull();
+    expect(parseSlackExternalId("")).toBeNull();
+    expect(parseSlackExternalId("C111")).toBeNull();
+    expect(parseSlackExternalId("/123")).toBeNull();
+    expect(parseSlackExternalId("C111/")).toBeNull();
+    expect(parseSlackExternalId("C111/123/456")).toBeNull();
+  });
+});
+
+describe("updateSlackMessage", () => {
+  it("calls chat.update and retries without image blocks on invalid_blocks", async () => {
+    const fetch = fakeFetch({ status: 200, body: { ok: false, error: "invalid_blocks" } }, posted);
+    const res = await updateSlackMessage({
+      channel: "C111",
+      ts: "1733030000.000200",
+      text: "Updated",
+      blocks: [
+        { type: "header", text: { type: "plain_text", text: "Updated" } },
+        { type: "image", image_url: "https://files.internal/shot", alt_text: "Shot" },
+      ],
+      token: "xoxb-1",
+      fetch,
+    });
+    expect(res).toEqual({ ok: true });
+    expect(fetch.calls).toHaveLength(2);
+    expect(fetch.calls[0]!.url).toBe("https://slack.com/api/chat.update");
+    expect((fetch.calls[1]!.body as { blocks: Array<{ type: string }> }).blocks.map((b) => b.type)).toEqual(["header"]);
+  });
+});
+
+describe("postSlackThreadReply", () => {
+  it("posts an escaped verbatim thread reply with thread_ts", async () => {
+    const fetch = fakeFetch(posted);
+    const res = await postSlackThreadReply({
+      channel: "C111",
+      threadTs: "1733030000.000200",
+      text: "Maya commented: ping <!channel> & <@U1>",
+      token: "xoxb-1",
+      fetch,
+    });
+    expect(res).toEqual({ ok: true });
+    expect(fetch.calls[0]!.url).toBe("https://slack.com/api/chat.postMessage");
+    expect(fetch.calls[0]!.body).toEqual({
+      channel: "C111",
+      thread_ts: "1733030000.000200",
+      text: "Maya commented: ping &lt;!channel&gt; &amp; &lt;@U1&gt;",
+      blocks: [
+        {
+          type: "section",
+          text: {
+            type: "mrkdwn",
+            text: "Maya commented: ping &lt;!channel&gt; &amp; &lt;@U1&gt;",
+            verbatim: true,
+          },
+        },
+      ],
+      unfurl_links: false,
+      unfurl_media: false,
+    });
   });
 });

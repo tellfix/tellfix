@@ -809,6 +809,76 @@ describe("renderTicketBlocks", () => {
     // 25 errors: counted in full, though only 20 are kept for the other formats.
     expect(JSON.stringify(errors(Array.from({ length: 25 }, () => "e"))[0])).toContain("*25 console errors*");
   });
+
+  it("renders triage summary context and interactive actions when enabled", () => {
+    const { blocks } = renderTicketBlocks(
+      ticket({
+        status: "in_progress",
+        priority: "high",
+        assigneeName: "Maya <@U1> & Co",
+      }),
+      { interactiveActions: true, triageSummary: true },
+    );
+
+    const triageContext = blocks.find(
+      (b) => b.type === "context" && b.elements.some((e) => e.text.startsWith("Status:")),
+    );
+    expect(triageContext).toEqual({
+      type: "context",
+      elements: [md("Status: In progress · Priority: High · Assignee: Maya &lt;@U1&gt; &amp; Co")],
+    });
+
+    const actions = blocks.find((b) => b.type === "actions");
+    expect(actions).toEqual({
+      type: "actions",
+      block_id: "tellfix_triage_actions",
+      elements: [
+        {
+          type: "static_select",
+          action_id: "tellfix_set_status",
+          placeholder: { type: "plain_text", text: "Status" },
+          options: [
+            { text: { type: "plain_text", text: "New" }, value: "new" },
+            { text: { type: "plain_text", text: "Open" }, value: "open" },
+            { text: { type: "plain_text", text: "In progress" }, value: "in_progress" },
+            { text: { type: "plain_text", text: "Resolved" }, value: "resolved" },
+            { text: { type: "plain_text", text: "Closed" }, value: "closed" },
+          ],
+          initial_option: { text: { type: "plain_text", text: "In progress" }, value: "in_progress" },
+        },
+        {
+          type: "static_select",
+          action_id: "tellfix_set_priority",
+          placeholder: { type: "plain_text", text: "Priority" },
+          options: [
+            { text: { type: "plain_text", text: "None" }, value: "none" },
+            { text: { type: "plain_text", text: "Low" }, value: "low" },
+            { text: { type: "plain_text", text: "Medium" }, value: "medium" },
+            { text: { type: "plain_text", text: "High" }, value: "high" },
+            { text: { type: "plain_text", text: "Urgent" }, value: "urgent" },
+          ],
+          initial_option: { text: { type: "plain_text", text: "High" }, value: "high" },
+        },
+        {
+          type: "button",
+          action_id: "tellfix_open_dashboard",
+          text: { type: "plain_text", text: "Open in Tellfix" },
+          url: "https://app.tellfix.app/projects/p1/issues/iss_1",
+          style: "primary",
+        },
+      ],
+    });
+
+    // Triage summary without actions when interactiveActions is false.
+    const staticOnly = renderTicketBlocks(ticket(), { interactiveActions: false, triageSummary: true }).blocks;
+    expect(staticOnly.some((b) => b.type === "actions")).toBe(false);
+    expect(
+      staticOnly.find((b) => b.type === "context" && b.elements.some((e) => e.text.startsWith("Status:"))),
+    ).toEqual({
+      type: "context",
+      elements: [md("Status: New · Priority: None · Assignee: Unassigned")],
+    });
+  });
 });
 
 describe("renderTicketAdf", () => {

@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 
 import { pushCommentEverywhere } from "../integrations/comment-sync.ts";
+import { notifySlackComment } from "../integrations/slack-updates.ts";
 import { issueAccess, projectAccess } from "../lib/access.ts";
 import {
   reporterReplyAddress,
@@ -259,6 +260,16 @@ export const issueCommentsRoute = new Hono<AppEnv>()
       const externalAuthorName = author?.name?.trim() || "A teammate";
       runInBackground(c, pushCommentEverywhere(deps, access.issue, created, externalAuthorName));
     }
+    runInBackground(
+      c,
+      notifySlackComment(deps, {
+        issue: access.issue,
+        project: access.project,
+        commentBody: created.body,
+        authorName: author?.name ?? "A teammate",
+        members,
+      }),
+    );
 
     return c.json(toIssueComment(created, users), 201);
   })

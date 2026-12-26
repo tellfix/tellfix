@@ -6,7 +6,7 @@ import {
   type FetchLike,
   type TokenSource,
 } from "../destination.ts";
-import { renderTicketBlocks, type Ticket } from "../ticket.ts";
+import { escapeSlack, renderTicketBlocks, type SlackBlock, type Ticket } from "../ticket.ts";
 import { slackRequest, str, type SlackRequest } from "./client.ts";
 
 export interface SlackMessagesOptions {
@@ -15,6 +15,8 @@ export interface SlackMessagesOptions {
   channel: string;
   /** Where feature requests post instead. Default: `channel`. */
   featureChannel?: string;
+  /** Include interactive triage controls on posted alerts. Default: `true`. */
+  interactiveActions?: boolean;
   /** A bot token (`xoxb-...`) with `chat:write`, and `chat:write.public` to
    *  post in public channels the app hasn't been invited to. */
   token: TokenSource;
@@ -22,6 +24,41 @@ export interface SlackMessagesOptions {
   apiUrl?: string;
   /** Waits out a short rate limit. Replaced in tests. */
   sleep?: (ms: number) => Promise<void>;
+}
+
+export type SlackWriteResult = { ok: true } | { ok: false; status?: number; error: string };
+
+export interface SlackMessageUpdateOptions {
+  channel: string;
+  ts: string;
+  text: string;
+  blocks: SlackBlock[];
+  token: TokenSource;
+  fetch?: FetchLike;
+  apiUrl?: string;
+  sleep?: (ms: number) => Promise<void>;
+}
+
+export interface SlackThreadReplyOptions {
+  channel: string;
+  threadTs: string;
+  /** Plain text message; escaped for Slack and rendered with `verbatim: true`. */
+  text: string;
+  token: TokenSource;
+  fetch?: FetchLike;
+  apiUrl?: string;
+  sleep?: (ms: number) => Promise<void>;
+}
+
+/** Splits `<channel>/<ts>` stored as a Slack delivery's `externalId`. */
+export function parseSlackExternalId(externalId: string | null | undefined): { channel: string; ts: string } | null {
+  if (!externalId) return null;
+  const slash = externalId.indexOf("/");
+  if (slash <= 0 || slash === externalId.length - 1) return null;
+  const channel = externalId.slice(0, slash);
+  const ts = externalId.slice(slash + 1);
+  if (!channel || !ts || ts.includes("/")) return null;
+  return { channel, ts };
 }
 
 /**
@@ -33,7 +70,10 @@ export function slackMessages(options: SlackMessagesOptions): Destination {
   return {
     kind: "slack",
     async deliver(ticket: Ticket): Promise<DeliveryResult> {
-      const { text, blocks } = renderTicketBlocks(ticket);
+      const { text, blocks } = renderTicketBlocks(ticket, {
+        interactiveActions: options.interactiveActions !== false,
+        triageSummary: true,
+      });
       const channel = ticket.kind === "feature" ? options.featureChannel || options.channel : options.channel;
 
       let authorization: string;
@@ -79,6 +119,69 @@ export function slackMessages(options: SlackMessagesOptions): Destination {
       return { ok: true, externalId: `${postedIn}/${ts}`, url: await permalink(call, postedIn, ts) };
     },
   };
+}
+
+/** Updates an existing Slack report alert in place via `chat.update`. */
+export async function updateSlackMessage(options: SlackMessageUpdateOptions): Promise<SlackWriteResult> {
+  let authorization: string;
+  try {
+    authorization = `Bearer ${await resolveToken(options.token)}`;
+  } catch (err) {
+    return { ok: false, error: `token: ${errorMessage(err)}` };
+  }
+  const update = (list: SlackBlock[]) =>
+    slackRequest({
+      method: "chat.update",
+      authorization,
+      json: { channel: options.channel, ts: options.ts, text: options.text, blocks: list },
+      apiUrl: options.apiUrl,
+      fetch: options.fetch,
+      sleep: options.sleep,
+    });
+  try {
+    let res = await update(options.blocks);
+    const withoutImage = options.blocks.filter((b) => b.type !== "image");
+    if (!res.ok && res.code === "invalid_blocks" && withoutImage.length < options.blocks.length) {
+      res = await update(withoutImage);
+    }
+    return res.ok ? { ok: true } : { ok: false, status: res.status, error: res.error };
+  } catch (err) {
+    return { ok: false, error: errorMessage(err) };
+  }
+}
+
+/** Posts a threaded reply under an existing Slack alert via `chat.postMessage`.
+ *  Text is escaped and rendered with `verbatim: true` so `@channel` mentions
+ *  can never trigger. */
+export async function postSlackThreadReply(options: SlackThreadReplyOptions): Promise<SlackWriteResult> {
+  let authorization: string;
+  try {
+    authorization = `Bearer ${await resolveToken(options.token)}`;
+  } catch (err) {
+    return { ok: false, error: `token: ${errorMessage(err)}` };
+  }
+  const escaped = escapeSlack(options.text);
+  const blocks: SlackBlock[] = [{ type: "section", text: { type: "mrkdwn", text: escaped, verbatim: true } }];
+  try {
+    const res = await slackRequest({
+      method: "chat.postMessage",
+      authorization,
+      json: {
+        channel: options.channel,
+        thread_ts: options.threadTs,
+        text: escaped,
+        blocks,
+        unfurl_links: false,
+        unfurl_media: false,
+      },
+      apiUrl: options.apiUrl,
+      fetch: options.fetch,
+      sleep: options.sleep,
+    });
+    return res.ok ? { ok: true } : { ok: false, status: res.status, error: res.error };
+  } catch (err) {
+    return { ok: false, error: errorMessage(err) };
+  }
 }
 
 /**

@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { IssueStatus, IssueTriagePatch, SimilarIssue } from "@tellfix/shared";
 
 import { deliverIssue, takesNewReports } from "../integrations/dispatch.ts";
+import { notifySlackTriageBatch, notifySlackTriageUpdate } from "../integrations/slack-updates.ts";
 import { pushStatusBatch, pushStatusEverywhere } from "../integrations/syncs.ts";
 import { sendIssueStatusEvents } from "../integrations/webhook-events.ts";
 import { issueAccess, issuesAccess, getAccessCache, inHistory } from "../lib/access.ts";
@@ -308,6 +309,14 @@ export const triageRoute = new Hono<AppEnv>()
     runInBackground(c, pushStatusEverywhere(deps, access.issue.status, row, undefined, { deliveriesByIssue }));
     runInBackground(
       c,
+      notifySlackTriageUpdate(deps, access.issue, row, {
+        actorId: access.uid,
+        project: access.project,
+        deliveriesByIssue,
+      }),
+    );
+    runInBackground(
+      c,
       sendIssueStatusEvents(deps, [{ from: access.issue.status, issue: row }], { type: "user", id: access.uid }),
     );
     if (access.issue.status !== "resolved" && row.status === "resolved" && notifyReporter !== false) {
@@ -335,6 +344,7 @@ export const triageRoute = new Hono<AppEnv>()
     const access = await issuesAccess(c, unique);
     if (access instanceof Response) return access;
     const before = new Map<string, IssueStatus>();
+    const beforeIssues = new Map<string, IssueRecord>();
     const sentryOrgs = new Map<string, string | null>();
     const found: IssueRecord[] = [];
     const { notifyReporter, ...triageInput } = parsed.data.patch;
@@ -345,6 +355,7 @@ export const triageRoute = new Hono<AppEnv>()
       const error = triageError(issue, triageInput);
       if (error) return c.json({ error, id }, 400);
       before.set(id, issue.status);
+      beforeIssues.set(id, issue);
       const project = access.projects.get(issue.projectId);
       sentryOrgs.set(id, project?.sentryOrg ?? null);
       if (project) affectedProjects.push(project);
@@ -379,6 +390,14 @@ export const triageRoute = new Hono<AppEnv>()
       updated.map((row) => row.id),
     );
     runInBackground(c, pushStatusBatch(deps, moves, { deliveriesByIssue }));
+    runInBackground(
+      c,
+      notifySlackTriageBatch(
+        deps,
+        updated.map((row) => ({ before: beforeIssues.get(row.id) ?? row, after: row })),
+        { actorId: uid, deliveriesByIssue, projects: access.projects },
+      ),
+    );
     runInBackground(c, sendIssueStatusEvents(deps, moves, { type: "user", id: uid }));
     if (notifyReporter !== false) {
       const newlyResolved = updated.filter((row) => before.get(row.id) !== "resolved" && row.status === "resolved");
