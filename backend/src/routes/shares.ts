@@ -65,14 +65,14 @@ const updateSchema = z
 
 /** A guest's name on one line: it goes into an email subject. Control
  *  characters, line breaks and the marks that reverse text become spaces. */
-function singleLine(value: string): string {
+export function singleLine(value: string): string {
   return value
     .replace(/[\p{Cc}\p{Zl}\p{Zp}\u202A-\u202E\u2066-\u2069]/gu, " ")
     .replace(/\s+/g, " ")
     .trim();
 }
 
-const guestCommentSchema = z.object({
+export const guestCommentSchema = z.object({
   guestName: z.string().transform(singleLine).pipe(z.string().min(1).max(80)),
   guestEmail: z
     .string()
@@ -248,7 +248,7 @@ async function limitedByToken(c: Context<AppEnv>, tokenHash: string): Promise<Re
 }
 
 /** Loads display names (never emails) for team authors of public comments. */
-async function loadTeamDisplayNames(
+export async function loadTeamDisplayNames(
   store: AppEnv["Variables"]["store"],
   teamId: string,
   authorIds: Iterable<string | null>,

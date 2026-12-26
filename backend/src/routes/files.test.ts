@@ -32,6 +32,8 @@ const PROJECT_A: ProjectRecord = {
   portalEnabled: false,
   portalSlug: null,
   portalShowDeclined: false,
+  portalAllowSubmissions: false,
+  portalAllowComments: false,
   createdAt: new Date(0),
 };
 const PROJECT_B: ProjectRecord = {
@@ -54,6 +56,8 @@ const PROJECT_B: ProjectRecord = {
   portalEnabled: false,
   portalSlug: null,
   portalShowDeclined: false,
+  portalAllowSubmissions: false,
+  portalAllowComments: false,
   createdAt: new Date(0),
 };
 

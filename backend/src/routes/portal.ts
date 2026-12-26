@@ -1,15 +1,22 @@
-import type { PublicPortal, PublicVoteResult } from "@tellfix/shared";
+import type {
+  CapturedMetadata,
+  PublicFeatureComment,
+  PublicPortal,
+  PublicSubmissionResult,
+  PublicVoteResult,
+} from "@tellfix/shared";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 
 import { hashToken } from "../auth/tokens.ts";
 import { teamBenefits } from "../lib/access.ts";
-import { isValidEmail } from "../lib/email-validation.ts";
+import { isValidEmail, normalizeEmail } from "../lib/email-validation.ts";
 import { checkRateLimit, clientIp, ipNetwork, type RateRule } from "../lib/rate-limit.ts";
-import { toPublicFeature } from "../lib/serialize.ts";
+import { toPublicFeature, toPublicFeatureComment } from "../lib/serialize.ts";
 import { requireModule } from "../store/modules.ts";
 import type { AppEnv } from "../types.ts";
+import { guestCommentSchema, loadTeamDisplayNames, singleLine } from "./shares.ts";
 
 // Public per-project voting portal and roadmap, mounted at `/api/portal`
 // BEFORE `apiAuth()` (following `/api/shared`). Every request re-checks that
@@ -21,21 +28,49 @@ import type { AppEnv } from "../types.ts";
 // people, so what holds votes down is `newVotes`. The email a voter may leave
 // decides nothing here, and nothing in an answer depends on it.
 
-/** Per network (`ipNetwork`), except the two `Project` rules: a budget for
+const DAY_MS = 24 * 60 * 60_000;
+
+/** Per network (`ipNetwork`), except the `Project` rules: a budget for
  *  everyone together, spent only by requests the per-network rules let
  *  through, and too big for one network to use up. Requests with no known IP
  *  skip the per-network rules, as ingest's do. */
-export const PORTAL_RATE_LIMIT: Record<"readIp" | "readProject" | "voteIp" | "voteProject" | "newVotes", RateRule> = {
+export const PORTAL_RATE_LIMIT: Record<
+  | "readIp"
+  | "readProject"
+  | "voteIp"
+  | "voteProject"
+  | "newVotes"
+  | "submitIp"
+  | "submitProject"
+  | "submitProjectDay"
+  | "commentIp"
+  | "commentProject"
+  | "commentProjectDay",
+  RateRule
+> = {
   readIp: { max: 120, windowMs: 60_000 },
   readProject: { max: 600, windowMs: 60_000 },
   voteIp: { max: 30, windowMs: 60_000 },
   voteProject: { max: 300, windowMs: 60_000 },
   /** New votes on one feature. Room for an office behind one address. */
-  newVotes: { max: 20, windowMs: 24 * 60 * 60_000 },
+  newVotes: { max: 20, windowMs: DAY_MS },
+  submitIp: { max: 10, windowMs: 60_000 },
+  submitProject: { max: 30, windowMs: 60_000 },
+  submitProjectDay: { max: 100, windowMs: DAY_MS },
+  commentIp: { max: 10, windowMs: 60_000 },
+  commentProject: { max: 30, windowMs: 60_000 },
+  commentProjectDay: { max: 100, windowMs: DAY_MS },
 };
+
+/** Guest comments one public feature keeps; deleting some makes room. */
+export const MAX_PORTAL_FEATURE_COMMENTS = 200;
 
 /** A vote is an id, an email and an action: a few hundred bytes. */
 const MAX_VOTE_BYTES = 4096;
+/** Idea submission: title, description, optional name and email. */
+const MAX_SUBMISSION_BYTES = 16_384;
+/** Ample for a name, an email and 4,000 characters of comment, escaped. */
+const MAX_COMMENT_BYTES = 32_768;
 
 const GUEST_HEADERS = {
   "Cache-Control": "no-store",
@@ -58,6 +93,32 @@ const voteSchema = z.object({
     ])
     .optional(),
   action: z.enum(["toggle", "vote", "unvote"]).default("toggle"),
+});
+
+const submissionSchema = z.object({
+  title: z.string().transform(singleLine).pipe(z.string().min(1).max(200)),
+  description: z
+    .string()
+    .trim()
+    .max(4000)
+    .nullable()
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : null)),
+  guestName: z
+    .string()
+    .transform(singleLine)
+    .pipe(z.string().max(80))
+    .nullable()
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : null)),
+  guestEmail: z
+    .string()
+    .trim()
+    .max(254)
+    .nullable()
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : null))
+    .refine((v) => v === null || isValidEmail(v), { message: "Invalid email address" }),
 });
 
 async function rateLimit(c: Context<AppEnv>, key: string, rule: RateRule): Promise<Response | null> {
@@ -116,11 +177,190 @@ export const portalRoute = new Hono<AppEnv>()
       projectName: project.name,
       slug,
       showDeclined: project.portalShowDeclined,
+      allowSubmissions: project.portalAllowSubmissions,
+      allowComments: project.portalAllowComments,
       notifies: project.sendResolutionEmail,
       whiteLabel,
       features: visible.map((row) => toPublicFeature(row, row)),
     });
   })
+  .post(
+    "/:slug/submissions",
+    bodyLimit({ maxSize: MAX_SUBMISSION_BYTES, onError: (c) => c.json({ error: "Body too large" }, 413) }),
+    async (c) => {
+      const tooManyIp = await limitByNetwork(c, "submitIp", PORTAL_RATE_LIMIT.submitIp);
+      if (tooManyIp) return tooManyIp;
+
+      const live = await livePortal(c, c.req.param("slug"));
+      if (!live) return c.json({ error: "Not found" }, 404);
+      const { project } = live;
+
+      if (!project.portalAllowSubmissions) {
+        return c.json({ error: "Idea submissions are disabled for this portal" }, 403);
+      }
+
+      const projectMinute = await rateLimit(c, `portal:submitProject:${project.id}`, PORTAL_RATE_LIMIT.submitProject);
+      if (projectMinute) return projectMinute;
+      const projectDay = await rateLimit(
+        c,
+        `portal:submitProjectDay:${project.id}`,
+        PORTAL_RATE_LIMIT.submitProjectDay,
+      );
+      if (projectDay) return projectDay;
+
+      const parsed = submissionSchema.safeParse(await c.req.json().catch(() => null));
+      if (!parsed.success) return c.json({ error: "Invalid body", issues: parsed.error.issues }, 400);
+
+      const { title, description, guestName, guestEmail } = parsed.data;
+      const normalizedEmail = guestEmail ? normalizeEmail(guestEmail) : null;
+      const identity =
+        guestName || normalizedEmail
+          ? {
+              ...(normalizedEmail && { email: normalizedEmail }),
+              ...(guestName && { name: guestName }),
+            }
+          : undefined;
+
+      // Stored as an unattached feature request in the team's private triage queue.
+      // It stays off the public portal until an admin publishes or attaches it.
+      const portalUrl = `${c.get("deps").options.dashboardOrigin.replace(/\/$/, "")}/p/${encodeURIComponent(live.slug)}/features`;
+      const metadata: CapturedMetadata = {
+        url: portalUrl,
+        title: `${project.name} · Public portal`,
+        viewport: { width: 0, height: 0 },
+        devicePixelRatio: 1,
+        userAgent: c.req.header("user-agent") ?? "",
+        language: "",
+        timezone: "",
+        consoleErrors: [],
+        ...(identity && { identity }),
+      };
+      await c.get("store").issues.create({
+        id: crypto.randomUUID(),
+        projectId: project.id,
+        kind: "feature",
+        importance: null,
+        text: description ? `${title}\n\n${description}` : title,
+        screenshotKey: null,
+        cropKey: null,
+        videoKey: null,
+        videoMime: null,
+        videoTranscriptStatus: null,
+        sessionKey: null,
+        audioKey: null,
+        audioMime: null,
+        audioTranscriptStatus: null,
+        region: null,
+        metadata,
+      });
+
+      return c.json<PublicSubmissionResult>({ submitted: true }, 201);
+    },
+  )
+  .get("/:slug/features/:id/comments", async (c) => {
+    const tooMany = await limitByNetwork(c, "readIp", PORTAL_RATE_LIMIT.readIp);
+    if (tooMany) return tooMany;
+
+    const live = await livePortal(c, c.req.param("slug"));
+    if (!live) return c.json({ error: "Not found" }, 404);
+    const { project } = live;
+
+    if (!project.portalAllowComments) {
+      return c.json({ error: "Public comments are disabled for this portal" }, 403);
+    }
+
+    const projectLimited = await rateLimit(c, `portal:readProject:${project.id}`, PORTAL_RATE_LIMIT.readProject);
+    if (projectLimited) return projectLimited;
+
+    const store = c.get("store");
+    const features = requireModule(store, "features");
+    const feature = await features.get(c.req.param("id"));
+    if (
+      !feature ||
+      feature.projectId !== project.id ||
+      !feature.isPublic ||
+      (feature.status === "declined" && !project.portalShowDeclined)
+    ) {
+      return c.json({ error: "Not found" }, 404);
+    }
+
+    const rows = await features.listComments(feature.id);
+    const teamNames = await loadTeamDisplayNames(
+      store,
+      project.teamId,
+      rows.map((r) => r.authorId),
+    );
+    return c.json<PublicFeatureComment[]>(rows.map((r) => toPublicFeatureComment(r, teamNames)));
+  })
+  .post(
+    "/:slug/features/:id/comments",
+    bodyLimit({ maxSize: MAX_COMMENT_BYTES, onError: (c) => c.json({ error: "Body too large" }, 413) }),
+    async (c) => {
+      const tooManyIp = await limitByNetwork(c, "commentIp", PORTAL_RATE_LIMIT.commentIp);
+      if (tooManyIp) return tooManyIp;
+
+      const live = await livePortal(c, c.req.param("slug"));
+      if (!live) return c.json({ error: "Not found" }, 404);
+      const { project } = live;
+
+      if (!project.portalAllowComments) {
+        return c.json({ error: "Public comments are disabled for this portal" }, 403);
+      }
+
+      const projectMinute = await rateLimit(c, `portal:commentProject:${project.id}`, PORTAL_RATE_LIMIT.commentProject);
+      if (projectMinute) return projectMinute;
+      const projectDay = await rateLimit(
+        c,
+        `portal:commentProjectDay:${project.id}`,
+        PORTAL_RATE_LIMIT.commentProjectDay,
+      );
+      if (projectDay) return projectDay;
+
+      const store = c.get("store");
+      const features = requireModule(store, "features");
+      const feature = await features.get(c.req.param("id"));
+      if (
+        !feature ||
+        feature.projectId !== project.id ||
+        !feature.isPublic ||
+        (feature.status === "declined" && !project.portalShowDeclined)
+      ) {
+        return c.json({ error: "Not found" }, 404);
+      }
+
+      const parsed = guestCommentSchema.safeParse(await c.req.json().catch(() => null));
+      if (!parsed.success) return c.json({ error: "Invalid body", issues: parsed.error.issues }, 400);
+
+      const parentCommentId = parsed.data.parentCommentId ?? null;
+      if (parentCommentId !== null) {
+        const parent = await features.getComment(parentCommentId);
+        if (!parent || parent.featureId !== feature.id) {
+          return c.json({ error: "Parent comment not found" }, 404);
+        }
+        if (parent.parentCommentId !== null) {
+          return c.json({ error: "Replies cannot be nested more than one level" }, 400);
+        }
+      }
+
+      const existing = await features.listComments(feature.id);
+      if (existing.filter((row) => row.guestName !== null).length >= MAX_PORTAL_FEATURE_COMMENTS) {
+        return c.json({ error: "This feature can't take any more guest comments" }, 403);
+      }
+
+      const guestEmail = parsed.data.guestEmail ? normalizeEmail(parsed.data.guestEmail) : null;
+      const created = await features.createComment({
+        featureId: feature.id,
+        projectId: project.id,
+        authorId: null,
+        guestName: parsed.data.guestName,
+        guestEmail,
+        parentCommentId,
+        body: parsed.data.body,
+      });
+
+      return c.json<PublicFeatureComment>(toPublicFeatureComment(created, new Map()), 201);
+    },
+  )
   .post(
     "/:slug/features/:id/vote",
     bodyLimit({ maxSize: MAX_VOTE_BYTES, onError: (c) => c.json({ error: "Body too large" }, 413) }),

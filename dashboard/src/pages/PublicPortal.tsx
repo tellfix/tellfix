@@ -1,10 +1,16 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useParams } from "react-router";
-import { ChevronUp, Lightbulb } from "lucide-react";
-import type { FeatureStatus, PublicFeature, PublicPortal as PublicPortalData } from "@tellfix/shared";
+import { CheckCircle2, ChevronUp, Lightbulb, MessageSquare, X } from "lucide-react";
+import type {
+  FeatureStatus,
+  PublicFeature,
+  PublicFeatureComment,
+  PublicPortal as PublicPortalData,
+} from "@tellfix/shared";
 
 import { EmptyState } from "../components/EmptyState";
 import { FeatureStatusBadge } from "../components/FeatureStatusBadge";
+import { Button } from "../components/ui/button";
 import { FormField } from "../components/ui/form-field";
 import { Input } from "../components/ui/input";
 import { Loading } from "../components/ui/loading";
@@ -17,7 +23,10 @@ import { cn, timeAgo } from "../lib/utils";
 
 const VOTER_STORAGE_KEY = "tellfix:portal-voter";
 const EMAIL_STORAGE_KEY = "tellfix:portal-email";
+const NAME_STORAGE_KEY = "tellfix:portal-name";
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const FOCUSABLE =
+  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 type PortalView = "voting" | "roadmap";
 type SortMode = "demand" | "recent";
@@ -39,11 +48,20 @@ function getOrCreateVoterId(): string {
   return created;
 }
 
-function readStoredEmail(): string {
+function readStoredValue(key: string): string {
   try {
-    return localStorage.getItem(EMAIL_STORAGE_KEY) ?? "";
+    return localStorage.getItem(key) ?? "";
   } catch {
     return "";
+  }
+}
+
+function writeStoredValue(key: string, value: string) {
+  try {
+    if (value.trim()) localStorage.setItem(key, value);
+    else localStorage.removeItem(key);
+  } catch {
+    // Ignore storage errors in private browsing modes.
   }
 }
 
@@ -103,18 +121,38 @@ function UpvoteButton({
 function VotingRow({
   feature,
   pending,
+  allowComments,
+  selected,
   onVote,
+  onSelect,
 }: {
   feature: PublicFeature;
   pending: boolean;
+  allowComments: boolean;
+  selected: boolean;
   onVote: (feature: PublicFeature) => void;
+  onSelect: (feature: PublicFeature) => void;
 }) {
+  const commentLabel = `${feature.commentCount} ${feature.commentCount === 1 ? "comment" : "comments"}`;
   return (
-    <div className="flex items-start gap-4 px-4 py-3.5">
+    <div
+      className={cn("flex items-start gap-4 rounded-xl px-4 py-3.5", selected ? "bg-interactive-hover" : "bg-elevated")}
+    >
       <UpvoteButton feature={feature} pending={pending} onVote={onVote} />
       <div className="min-w-0 flex-1 pt-0.5">
-        <div className="flex flex-wrap items-center gap-2">
-          <h3 className="text-sm font-bold text-emphasis">{feature.title}</h3>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {allowComments ? (
+            <button
+              type="button"
+              onClick={() => onSelect(feature)}
+              aria-expanded={selected}
+              className="min-w-0 text-left focus-ring rounded-sm"
+            >
+              <h3 className="text-sm font-bold text-emphasis hover:underline underline-offset-4">{feature.title}</h3>
+            </button>
+          ) : (
+            <h3 className="text-sm font-bold text-emphasis">{feature.title}</h3>
+          )}
           <FeatureStatusBadge status={feature.status} />
         </div>
         {feature.description && (
@@ -122,7 +160,22 @@ function VotingRow({
             {feature.description}
           </p>
         )}
-        <p className="mt-1.5 text-xs text-muted">Updated {timeAgo(feature.updatedAt)}</p>
+        <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-muted">
+          <span>Updated {timeAgo(feature.updatedAt)}</span>
+          {allowComments && (
+            <>
+              <span aria-hidden>·</span>
+              <button
+                type="button"
+                onClick={() => onSelect(feature)}
+                className="inline-flex items-center gap-1 rounded-sm text-muted focus-ring hover:text-emphasis"
+              >
+                <MessageSquare className="h-3 w-3" aria-hidden />
+                <span className="tabular-nums">{commentLabel}</span>
+              </button>
+            </>
+          )}
+        </div>
       </div>
     </div>
   );
@@ -131,17 +184,35 @@ function VotingRow({
 function RoadmapCard({
   feature,
   pending,
+  allowComments,
+  selected,
   onVote,
+  onSelect,
 }: {
   feature: PublicFeature;
   pending: boolean;
+  allowComments: boolean;
+  selected: boolean;
   onVote: (feature: PublicFeature) => void;
+  onSelect: (feature: PublicFeature) => void;
 }) {
+  const commentLabel = `${feature.commentCount} ${feature.commentCount === 1 ? "comment" : "comments"}`;
   return (
-    <div className="flex items-start gap-3 rounded-xl bg-elevated p-3.5">
+    <div className={cn("flex items-start gap-3 rounded-xl p-3.5", selected ? "bg-interactive-hover" : "bg-elevated")}>
       <UpvoteButton feature={feature} pending={pending} onVote={onVote} />
       <div className="min-w-0 flex-1">
-        <h3 className="text-sm font-bold text-emphasis">{feature.title}</h3>
+        {allowComments ? (
+          <button
+            type="button"
+            onClick={() => onSelect(feature)}
+            aria-expanded={selected}
+            className="min-w-0 text-left focus-ring rounded-sm"
+          >
+            <h3 className="text-sm font-bold text-emphasis hover:underline underline-offset-4">{feature.title}</h3>
+          </button>
+        ) : (
+          <h3 className="text-sm font-bold text-emphasis">{feature.title}</h3>
+        )}
         {feature.description && (
           <p
             className="mt-1 line-clamp-3 wrap-anywhere text-xs leading-relaxed text-default"
@@ -150,7 +221,546 @@ function RoadmapCard({
             {feature.description}
           </p>
         )}
+        {allowComments && (
+          <button
+            type="button"
+            onClick={() => onSelect(feature)}
+            className="mt-2 inline-flex items-center gap-1 rounded-sm text-xs text-muted focus-ring hover:text-emphasis"
+          >
+            <MessageSquare className="h-3 w-3" aria-hidden />
+            <span className="tabular-nums">{commentLabel}</span>
+          </button>
+        )}
       </div>
+    </div>
+  );
+}
+
+function SuggestIdeaModal({
+  slug,
+  projectName,
+  initialEmail,
+  onClose,
+}: {
+  slug: string;
+  projectName: string;
+  initialEmail: string;
+  onClose: () => void;
+}) {
+  const titleId = useId();
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const titleInputRef = useRef<HTMLInputElement>(null);
+  const onCloseRef = useRef(onClose);
+  const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
+  const [guestName, setGuestName] = useState(() => readStoredValue(NAME_STORAGE_KEY));
+  const [guestEmail, setGuestEmail] = useState(initialEmail);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [submitted, setSubmitted] = useState(false);
+  const submittingRef = useRef(false);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+    submittingRef.current = submitting;
+  }, [onClose, submitting]);
+
+  useEffect(() => {
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    titleInputRef.current?.focus();
+
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!submittingRef.current) onCloseRef.current();
+        return;
+      }
+      if (e.key !== "Tab") return;
+      const dialog = dialogRef.current;
+      if (!dialog) return;
+      const focusables = Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE));
+      if (focusables.length === 0) {
+        e.preventDefault();
+        dialog.focus();
+        return;
+      }
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (!first || !last) return;
+      const active = document.activeElement;
+      if (e.shiftKey) {
+        if (active === first || !dialog.contains(active)) {
+          e.preventDefault();
+          last.focus();
+        }
+      } else if (active === last || !dialog.contains(active)) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+
+    window.addEventListener("keydown", onKey, true);
+    document.body.style.overflow = "hidden";
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      document.body.style.overflow = "";
+      if (previous && previous.isConnected) previous.focus();
+    };
+  }, []);
+
+  async function handleSubmit(e: React.SubmitEvent) {
+    e.preventDefault();
+    const cleanTitle = title.trim();
+    if (!cleanTitle) {
+      setError("Please enter a title for your idea.");
+      return;
+    }
+    const cleanEmail = guestEmail.trim().toLowerCase();
+    if (cleanEmail && !EMAIL_PATTERN.test(cleanEmail)) {
+      setError("Enter a valid email address or leave it blank.");
+      return;
+    }
+    setSubmitting(true);
+    setError(null);
+    try {
+      await api.submitPortalIdea(slug, {
+        title: cleanTitle,
+        description: description.trim() || null,
+        guestName: guestName.trim() || null,
+        guestEmail: cleanEmail || null,
+      });
+      if (guestName.trim()) writeStoredValue(NAME_STORAGE_KEY, guestName.trim());
+      setSubmitted(true);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 429) {
+        setError("Too many submissions right now. Please wait a moment and try again.");
+      } else {
+        setError((err as Error).message);
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 p-4"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget && !submitting) onClose();
+      }}
+    >
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        className="w-full max-w-lg rounded-xl bg-elevated p-6 shadow-3xl focus-ring-none"
+      >
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <h2 id={titleId} className="text-lg font-bold tracking-tight text-emphasis">
+              Suggest an idea
+            </h2>
+            <p className="mt-1 text-xs text-muted">Share a feature request with the {projectName} team.</p>
+          </div>
+          <button
+            type="button"
+            disabled={submitting}
+            onClick={onClose}
+            aria-label="Close modal"
+            className="rounded-md p-1 text-muted focus-ring hover:bg-interactive-hover hover:text-emphasis disabled:opacity-50"
+          >
+            <X className="h-4 w-4" aria-hidden />
+          </button>
+        </div>
+
+        {submitted ? (
+          <div className="mt-5 space-y-4">
+            <div className="flex items-start gap-3 rounded-lg bg-background p-4">
+              <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emphasis" aria-hidden />
+              <div>
+                <p className="text-sm font-bold text-emphasis">Thanks for your suggestion</p>
+                <p className="mt-1 text-xs leading-relaxed text-muted">
+                  Your idea has been sent to the {projectName} team. They will review it before publishing to the public
+                  roadmap.
+                </p>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setSubmitted(false);
+                  setTitle("");
+                  setDescription("");
+                  setError(null);
+                  setTimeout(() => titleInputRef.current?.focus(), 0);
+                }}
+              >
+                Suggest another
+              </Button>
+              <Button type="button" size="sm" onClick={onClose}>
+                Done
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <form onSubmit={handleSubmit} className="mt-5 space-y-4">
+            {error && <StatusBanner className="text-xs">{error}</StatusBanner>}
+            <div>
+              <label htmlFor="portal-idea-title" className="block text-xs font-bold text-emphasis">
+                Title
+              </label>
+              <Input
+                ref={titleInputRef}
+                id="portal-idea-title"
+                required
+                maxLength={200}
+                value={title}
+                disabled={submitting}
+                onChange={(e) => {
+                  setTitle(e.target.value);
+                  setError(null);
+                }}
+                placeholder="Short summary of your idea"
+                className="mt-1.5 w-full"
+              />
+            </div>
+            <div>
+              <label htmlFor="portal-idea-description" className="block text-xs font-bold text-emphasis">
+                Description <span className="font-normal text-muted">(optional)</span>
+              </label>
+              <textarea
+                id="portal-idea-description"
+                rows={4}
+                maxLength={4000}
+                value={description}
+                disabled={submitting}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="Describe the problem you're trying to solve and how it would help..."
+                className="mt-1.5 w-full resize-y rounded-lg border border-default bg-background p-2.5 text-sm text-default forced-focus-ring placeholder:text-muted focus:border-interactive"
+              />
+            </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label htmlFor="portal-idea-name" className="block text-xs font-bold text-emphasis">
+                  Your name <span className="font-normal text-muted">(optional)</span>
+                </label>
+                <Input
+                  id="portal-idea-name"
+                  maxLength={80}
+                  value={guestName}
+                  disabled={submitting}
+                  onChange={(e) => setGuestName(e.target.value)}
+                  placeholder="Alex"
+                  className="mt-1.5 w-full"
+                />
+              </div>
+              <div>
+                <label htmlFor="portal-idea-email" className="block text-xs font-bold text-emphasis">
+                  Email <span className="font-normal text-muted">(optional)</span>
+                </label>
+                <Input
+                  id="portal-idea-email"
+                  type="email"
+                  maxLength={254}
+                  value={guestEmail}
+                  disabled={submitting}
+                  onChange={(e) => {
+                    setGuestEmail(e.target.value);
+                    setError(null);
+                  }}
+                  placeholder="you@example.com"
+                  className="mt-1.5 w-full"
+                />
+              </div>
+            </div>
+            <p className="text-xs text-muted">
+              New ideas are reviewed privately by the team before appearing on the public board.
+            </p>
+            <div className="flex justify-end gap-2 pt-1">
+              <Button type="button" variant="ghost" size="sm" disabled={submitting} onClick={onClose}>
+                Cancel
+              </Button>
+              <Button type="submit" size="sm" disabled={submitting || !title.trim()}>
+                {submitting ? "Submitting…" : "Submit idea"}
+              </Button>
+            </div>
+          </form>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function FeatureDetailDrawer({
+  slug,
+  feature,
+  pendingVote,
+  onVote,
+  onClose,
+  onCommentAdded,
+  asDialog,
+}: {
+  slug: string;
+  feature: PublicFeature;
+  pendingVote: boolean;
+  onVote: (feature: PublicFeature) => void;
+  onClose: () => void;
+  onCommentAdded: (featureId: string) => void;
+  asDialog: boolean;
+}) {
+  const titleId = useId();
+  const [comments, setComments] = useState<PublicFeatureComment[] | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [guestName, setGuestName] = useState(() => readStoredValue(NAME_STORAGE_KEY));
+  const [body, setBody] = useState("");
+  const [replyTo, setReplyTo] = useState<PublicFeatureComment | null>(null);
+  const [posting, setPosting] = useState(false);
+  const [postError, setPostError] = useState<string | null>(null);
+  const bodyInputRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .listPublicFeatureComments(slug, feature.id)
+      .then((loaded) => {
+        if (!cancelled) setComments(loaded);
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        setLoadError(
+          err instanceof ApiError && err.status === 429
+            ? "Too many requests. Please wait a moment and try again."
+            : "Could not load comments right now.",
+        );
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [slug, feature.id]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  async function handleSubmit(e: React.SubmitEvent) {
+    e.preventDefault();
+    const cleanName = guestName.trim();
+    const cleanBody = body.trim();
+    if (!cleanName) {
+      setPostError("Please enter your name.");
+      return;
+    }
+    if (!cleanBody) {
+      setPostError("Please enter a comment.");
+      return;
+    }
+    setPosting(true);
+    setPostError(null);
+    try {
+      const created = await api.createPublicFeatureComment(slug, feature.id, {
+        guestName: cleanName,
+        body: cleanBody,
+        parentCommentId: replyTo?.id ?? null,
+      });
+      writeStoredValue(NAME_STORAGE_KEY, cleanName);
+      setComments((prev) => [...(prev ?? []), created]);
+      setBody("");
+      setReplyTo(null);
+      onCommentAdded(feature.id);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 429) {
+        setPostError("You are commenting too quickly. Please wait a moment and try again.");
+      } else {
+        setPostError((err as Error).message);
+      }
+    } finally {
+      setPosting(false);
+    }
+  }
+
+  const topLevel = (comments ?? []).filter((c) => !c.parentCommentId);
+  const count = comments ? comments.length : feature.commentCount;
+
+  const content = (
+    <aside
+      aria-labelledby={titleId}
+      role={asDialog ? "dialog" : "region"}
+      aria-modal={asDialog ? true : undefined}
+      className={cn(
+        "flex flex-col rounded-xl bg-elevated p-5",
+        asDialog ? "w-full max-w-[440px] max-h-[90vh] overflow-y-auto shadow-3xl" : "lg:sticky lg:top-6",
+      )}
+    >
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2">
+            <FeatureStatusBadge status={feature.status} />
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close feature details"
+              className="ml-auto rounded-md p-1 text-muted focus-ring hover:bg-interactive-hover hover:text-emphasis"
+            >
+              <X className="h-4 w-4" aria-hidden />
+            </button>
+          </div>
+          <h2 id={titleId} className="mt-2.5 text-lg font-bold tracking-tight text-emphasis">
+            {feature.title}
+          </h2>
+        </div>
+        <UpvoteButton feature={feature} pending={pendingVote} onVote={onVote} />
+      </div>
+
+      {feature.description && (
+        <p className="mt-3 whitespace-pre-wrap wrap-anywhere text-sm leading-relaxed text-default">
+          {feature.description}
+        </p>
+      )}
+
+      <div className="mt-6">
+        <h3 className="text-sm font-bold text-emphasis">
+          Comments (<span className="tabular-nums">{count}</span>)
+        </h3>
+
+        {loadError ? (
+          <StatusBanner className="mt-3 text-xs">{loadError}</StatusBanner>
+        ) : comments === null ? (
+          <div className="py-6">
+            <Loading />
+          </div>
+        ) : topLevel.length === 0 ? (
+          <p className="mt-3 text-xs text-muted">No comments yet. Share how you would use this feature.</p>
+        ) : (
+          <ul className="mt-4 space-y-4">
+            {topLevel.map((parent) => {
+              const replies = comments.filter((r) => r.parentCommentId === parent.id);
+              return (
+                <li key={parent.id} className="space-y-3">
+                  <div className={parent.authorKind === "team" ? "rounded-lg bg-background p-3" : undefined}>
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <span className="font-bold text-emphasis">{parent.authorName}</span>
+                      {parent.authorKind === "team" && (
+                        <span className="rounded-md bg-brand px-1.5 py-0.5 text-xs font-bold text-on-brand">Team</span>
+                      )}
+                      <span className="text-muted">· {timeAgo(parent.createdAt)}</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setReplyTo(parent);
+                          bodyInputRef.current?.focus();
+                        }}
+                        className="ml-auto rounded-sm text-xs text-muted focus-ring hover:text-emphasis"
+                      >
+                        Reply
+                      </button>
+                    </div>
+                    <p className="mt-1.5 whitespace-pre-wrap wrap-anywhere text-sm leading-relaxed text-default">
+                      {parent.body}
+                    </p>
+                  </div>
+
+                  {replies.length > 0 && (
+                    <ul className="ml-3 space-y-2.5 pl-3">
+                      {replies.map((reply) => (
+                        <li
+                          key={reply.id}
+                          className={reply.authorKind === "team" ? "rounded-lg bg-background p-3" : undefined}
+                        >
+                          <div className="flex flex-wrap items-center gap-2 text-xs">
+                            <span className="font-bold text-emphasis">{reply.authorName}</span>
+                            {reply.authorKind === "team" && (
+                              <span className="rounded-md bg-brand px-1.5 py-0.5 text-xs font-bold text-on-brand">
+                                Team
+                              </span>
+                            )}
+                            <span className="text-muted">· {timeAgo(reply.createdAt)}</span>
+                          </div>
+                          <p className="mt-1.5 whitespace-pre-wrap wrap-anywhere text-sm leading-relaxed text-default">
+                            {reply.body}
+                          </p>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+
+        <form onSubmit={handleSubmit} className="mt-5 space-y-2.5">
+          {postError && <StatusBanner className="text-xs">{postError}</StatusBanner>}
+          {replyTo && (
+            <div className="flex items-center justify-between text-xs text-muted">
+              <span>Replying to {replyTo.authorName}</span>
+              <button
+                type="button"
+                onClick={() => setReplyTo(null)}
+                className="rounded-sm text-emphasis underline underline-offset-4 focus-ring"
+              >
+                Cancel
+              </button>
+            </div>
+          )}
+          <Input
+            aria-label="Your name"
+            maxLength={80}
+            value={guestName}
+            disabled={posting}
+            onChange={(e) => {
+              setGuestName(e.target.value);
+              setPostError(null);
+            }}
+            placeholder="Your name"
+            className="w-full"
+          />
+          <textarea
+            ref={bodyInputRef}
+            aria-label="Comment"
+            rows={3}
+            maxLength={4000}
+            value={body}
+            disabled={posting}
+            onChange={(e) => {
+              setBody(e.target.value);
+              setPostError(null);
+            }}
+            placeholder={replyTo ? `Reply to ${replyTo.authorName}...` : "Share your use case..."}
+            className="w-full resize-y rounded-lg border border-default bg-background p-2.5 text-sm text-default forced-focus-ring placeholder:text-muted focus:border-interactive"
+          />
+          <div className="flex justify-end">
+            <Button type="submit" size="sm" disabled={posting || !guestName.trim() || !body.trim()}>
+              {posting ? "Posting…" : "Post comment"}
+            </Button>
+          </div>
+        </form>
+      </div>
+    </aside>
+  );
+
+  if (!asDialog) return content;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-end bg-background/80 p-4"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      {content}
     </div>
   );
 }
@@ -158,8 +768,8 @@ function RoadmapCard({
 /**
  * Unauthenticated guest voting portal and roadmap mounted at `/p/:slug/features`
  * outside `ProtectedRoute`. Reads only customer-authored public feature fields
- * from `GET /api/portal/:slug/features` and submits votes to
- * `POST /api/portal/:slug/features/:id/vote`.
+ * from `GET /api/portal/:slug/features` and submits votes, optional idea
+ * submissions, and optional comments when enabled by a project admin.
  */
 export function PublicPortal() {
   const { slug } = useParams<{ slug: string }>();
@@ -173,10 +783,12 @@ export function PublicPortal() {
   const [view, setView] = useState<PortalView>("voting");
   const [filter, setFilter] = useState<FeatureFilterKey>("open");
   const [sort, setSort] = useState<SortMode>("demand");
-  const [email, setEmail] = useState(readStoredEmail);
+  const [email, setEmail] = useState(() => readStoredValue(EMAIL_STORAGE_KEY));
   const [emailError, setEmailError] = useState<string | null>(null);
   const [voteError, setVoteError] = useState<string | null>(null);
   const [pendingId, setPendingId] = useState<string | null>(null);
+  const [suggestOpen, setSuggestOpen] = useState(false);
+  const [selectedFeatureId, setSelectedFeatureId] = useState<string | null>(null);
 
   const current = slug && result?.slug === slug ? result : null;
   const portal = current?.portal ?? null;
@@ -263,6 +875,21 @@ export function PublicPortal() {
     }
   }
 
+  function handleCommentAdded(featureId: string) {
+    setResult((prev) => {
+      if (!prev || prev.slug !== slug || !prev.portal) return prev;
+      return {
+        ...prev,
+        portal: {
+          ...prev.portal,
+          features: prev.portal.features.map((item) =>
+            item.id === featureId ? { ...item, commentCount: item.commentCount + 1 } : item,
+          ),
+        },
+      };
+    });
+  }
+
   if (unavailable) {
     return (
       <main id="main-content" tabIndex={-1} className="min-h-screen bg-background px-4 py-12 sm:px-6 focus-ring-none">
@@ -278,7 +905,7 @@ export function PublicPortal() {
     );
   }
 
-  if (!portal) {
+  if (!portal || !slug) {
     return (
       <main id="main-content" tabIndex={-1} className="min-h-screen bg-background px-4 py-8 sm:px-6 focus-ring-none">
         <PortalHead />
@@ -303,10 +930,14 @@ export function PublicPortal() {
     ? [...ROADMAP_STATUSES, { value: "declined", label: "Declined" }]
     : ROADMAP_STATUSES;
 
+  const selectedFeature = portal.allowComments
+    ? (portal.features.find((f) => f.id === selectedFeatureId) ?? null)
+    : null;
+
   return (
     <main id="main-content" tabIndex={-1} className="min-h-screen bg-background px-4 py-8 sm:px-6 focus-ring-none">
       <PortalHead />
-      <div className="mx-auto max-w-5xl">
+      <div className="mx-auto max-w-6xl">
         <PortalBrand projectName={portal.projectName} branded={branded} />
 
         <header className="flex flex-wrap items-end justify-between gap-4">
@@ -316,30 +947,37 @@ export function PublicPortal() {
               Upvote features you want next and follow what is planned, in progress, and shipped.
             </p>
           </div>
-          <nav aria-label="Portal views" className="flex items-center gap-1">
-            {(
-              [
-                { key: "voting", label: "Voting" },
-                { key: "roadmap", label: "Roadmap" },
-              ] as const
-            ).map((tab) => (
-              <button
-                key={tab.key}
-                type="button"
-                aria-current={view === tab.key ? "page" : undefined}
-                onClick={() => setView(tab.key)}
-                data-label={tab.label}
-                className={cn(
-                  "bold-width border-b-2 px-3 py-2 text-sm focus-ring",
-                  view === tab.key
-                    ? "border-current font-bold text-emphasis"
-                    : "border-transparent text-muted hover:text-emphasis",
-                )}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </nav>
+          <div className="flex flex-wrap items-center gap-3">
+            <nav aria-label="Portal views" className="flex items-center gap-1">
+              {(
+                [
+                  { key: "voting", label: "Voting" },
+                  { key: "roadmap", label: "Roadmap" },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.key}
+                  type="button"
+                  aria-current={view === tab.key ? "page" : undefined}
+                  onClick={() => setView(tab.key)}
+                  data-label={tab.label}
+                  className={cn(
+                    "bold-width border-b-2 px-3 py-2 text-sm focus-ring",
+                    view === tab.key
+                      ? "border-current font-bold text-emphasis"
+                      : "border-transparent text-muted hover:text-emphasis",
+                  )}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </nav>
+            {portal.allowSubmissions && (
+              <Button type="button" size="sm" onClick={() => setSuggestOpen(true)}>
+                Suggest an idea
+              </Button>
+            )}
+          </div>
         </header>
 
         {portal.notifies && (
@@ -362,12 +1000,7 @@ export function PublicPortal() {
                     const next = e.target.value;
                     setEmail(next);
                     setEmailError(null);
-                    try {
-                      if (next.trim()) localStorage.setItem(EMAIL_STORAGE_KEY, next);
-                      else localStorage.removeItem(EMAIL_STORAGE_KEY);
-                    } catch {
-                      // Ignore storage errors in private browsing modes.
-                    }
+                    writeStoredValue(EMAIL_STORAGE_KEY, next);
                   }}
                   placeholder="you@example.com"
                   className="w-full sm:w-64"
@@ -385,6 +1018,13 @@ export function PublicPortal() {
               <p className="mt-1 max-w-sm text-sm text-muted">
                 The {portal.projectName} team has not published any roadmap items yet. Check back soon.
               </p>
+              {portal.allowSubmissions && (
+                <div className="mt-4">
+                  <Button type="button" size="sm" onClick={() => setSuggestOpen(true)}>
+                    Suggest an idea
+                  </Button>
+                </div>
+              )}
             </EmptyState>
           </div>
         ) : view === "voting" ? (
@@ -417,13 +1057,38 @@ export function PublicPortal() {
             </div>
 
             {sortedFeatures.length > 0 ? (
-              <ul className="overflow-hidden rounded-xl bg-elevated">
-                {sortedFeatures.map((feature) => (
-                  <li key={feature.id}>
-                    <VotingRow feature={feature} pending={pendingId === feature.id} onVote={handleVote} />
-                  </li>
-                ))}
-              </ul>
+              <div
+                className={cn(
+                  selectedFeature && "grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_440px] lg:items-start",
+                )}
+              >
+                <ul className="space-y-3">
+                  {sortedFeatures.map((feature) => (
+                    <li key={feature.id}>
+                      <VotingRow
+                        feature={feature}
+                        pending={pendingId === feature.id}
+                        allowComments={portal.allowComments}
+                        selected={selectedFeature?.id === feature.id}
+                        onVote={handleVote}
+                        onSelect={(item) => setSelectedFeatureId((prev) => (prev === item.id ? null : item.id))}
+                      />
+                    </li>
+                  ))}
+                </ul>
+                {selectedFeature && (
+                  <FeatureDetailDrawer
+                    key={selectedFeature.id}
+                    slug={slug}
+                    feature={selectedFeature}
+                    pendingVote={pendingId === selectedFeature.id}
+                    onVote={handleVote}
+                    onClose={() => setSelectedFeatureId(null)}
+                    onCommentAdded={handleCommentAdded}
+                    asDialog={false}
+                  />
+                )}
+              </div>
             ) : (
               <p className="pb-4 pt-10 text-center text-sm text-muted">
                 No {activeFilter.label.toLowerCase()} features yet.
@@ -446,7 +1111,14 @@ export function PublicPortal() {
                     <ul className="space-y-2.5">
                       {items.map((feature) => (
                         <li key={feature.id}>
-                          <RoadmapCard feature={feature} pending={pendingId === feature.id} onVote={handleVote} />
+                          <RoadmapCard
+                            feature={feature}
+                            pending={pendingId === feature.id}
+                            allowComments={portal.allowComments}
+                            selected={selectedFeature?.id === feature.id}
+                            onVote={handleVote}
+                            onSelect={(item) => setSelectedFeatureId((prev) => (prev === item.id ? null : item.id))}
+                          />
                         </li>
                       ))}
                     </ul>
@@ -458,9 +1130,30 @@ export function PublicPortal() {
                 </div>
               );
             })}
+            {selectedFeature && (
+              <FeatureDetailDrawer
+                key={selectedFeature.id}
+                slug={slug}
+                feature={selectedFeature}
+                pendingVote={pendingId === selectedFeature.id}
+                onVote={handleVote}
+                onClose={() => setSelectedFeatureId(null)}
+                onCommentAdded={handleCommentAdded}
+                asDialog
+              />
+            )}
           </section>
         )}
       </div>
+
+      {portal.allowSubmissions && suggestOpen && (
+        <SuggestIdeaModal
+          slug={slug}
+          projectName={portal.projectName}
+          initialEmail={email}
+          onClose={() => setSuggestOpen(false)}
+        />
+      )}
     </main>
   );
 }

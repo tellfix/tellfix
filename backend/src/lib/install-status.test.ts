@@ -32,6 +32,8 @@ function makeProject(overrides: Partial<ProjectRecord> = {}): ProjectRecord {
     portalEnabled: false,
     portalSlug: null,
     portalShowDeclined: false,
+    portalAllowSubmissions: false,
+    portalAllowComments: false,
     createdAt: new Date("2026-01-01T00:00:00Z"),
     ...overrides,
   };

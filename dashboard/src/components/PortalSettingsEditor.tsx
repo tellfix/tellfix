@@ -85,7 +85,13 @@ export function PortalSettingsEditor({
     return (err as Error).message;
   }
 
-  async function patch(body: { portalEnabled?: boolean; portalSlug?: string | null; portalShowDeclined?: boolean }) {
+  async function patch(body: {
+    portalEnabled?: boolean;
+    portalSlug?: string | null;
+    portalShowDeclined?: boolean;
+    portalAllowSubmissions?: boolean;
+    portalAllowComments?: boolean;
+  }) {
     setSaving(true);
     setError(null);
     try {
@@ -200,6 +206,24 @@ export function PortalSettingsEditor({
         disabled={!admin}
         busy={saving}
         onChange={(portalShowDeclined) => void patch({ portalShowDeclined })}
+      />
+
+      <ToggleRow
+        label="Allow guest idea submissions"
+        description="Let visitors suggest new ideas on the public portal. Submissions stay in your private triage queue until an admin publishes them."
+        checked={project.portalAllowSubmissions}
+        disabled={!admin}
+        busy={saving}
+        onChange={(portalAllowSubmissions) => void patch({ portalAllowSubmissions })}
+      />
+
+      <ToggleRow
+        label="Allow public comments"
+        description="Let visitors read and post threaded comments on public features."
+        checked={project.portalAllowComments}
+        disabled={!admin}
+        busy={saving}
+        onChange={(portalAllowComments) => void patch({ portalAllowComments })}
       />
 
       {error && (

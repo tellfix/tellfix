@@ -53,7 +53,9 @@ import type {
   Project,
   ProjectInstallStatus,
   ProjectTag,
+  PublicFeatureComment,
   PublicPortal,
+  PublicSubmissionResult,
   PublicVoteResult,
   PublicReplyAudience,
   ReviewLink,
@@ -374,6 +376,39 @@ export const api = {
       },
       { redirects: false },
     ),
+  submitPortalIdea: (
+    slug: string,
+    body: { title: string; description?: string | null; guestName?: string | null; guestEmail?: string | null },
+  ) =>
+    req<PublicSubmissionResult>(
+      `/api/portal/${encodeURIComponent(slug)}/submissions`,
+      {
+        method: "POST",
+        credentials: "omit",
+        body: JSON.stringify(body),
+      },
+      { redirects: false },
+    ),
+  listPublicFeatureComments: (slug: string, featureId: string) =>
+    req<PublicFeatureComment[]>(
+      `/api/portal/${encodeURIComponent(slug)}/features/${encodeURIComponent(featureId)}/comments`,
+      { credentials: "omit" },
+      { redirects: false },
+    ),
+  createPublicFeatureComment: (
+    slug: string,
+    featureId: string,
+    body: { guestName: string; guestEmail?: string | null; body: string; parentCommentId?: string | null },
+  ) =>
+    req<PublicFeatureComment>(
+      `/api/portal/${encodeURIComponent(slug)}/features/${encodeURIComponent(featureId)}/comments`,
+      {
+        method: "POST",
+        credentials: "omit",
+        body: JSON.stringify(body),
+      },
+      { redirects: false },
+    ),
   /** Public comments on a shared report when guest comments are enabled. */
   getSharedComments: (token: string) =>
     req<SharedComment[]>(
@@ -423,6 +458,8 @@ export const api = {
       portalEnabled?: boolean;
       portalSlug?: string | null;
       portalShowDeclined?: boolean;
+      portalAllowSubmissions?: boolean;
+      portalAllowComments?: boolean;
     },
   ) => req<Project>(`/api/projects/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   deleteProject: (id: string) => req<{ ok: boolean }>(`/api/projects/${id}`, { method: "DELETE" }),
@@ -511,6 +548,11 @@ export const api = {
   /** Fold a duplicate into `into`; its requests move over and it is gone. */
   mergeFeature: (id: string, into: string) =>
     req<Feature>(`/api/features/${id}/merge`, { method: "POST", body: JSON.stringify({ into }) }),
+  listFeatureComments: (id: string) => req<PublicFeatureComment[]>(`/api/features/${id}/comments`),
+  createFeatureComment: (id: string, body: { body: string; parentCommentId?: string | null }) =>
+    req<PublicFeatureComment>(`/api/features/${id}/comments`, { method: "POST", body: JSON.stringify(body) }),
+  deleteFeatureComment: (id: string, commentId: string) =>
+    req<{ ok: boolean }>(`/api/features/${id}/comments/${commentId}`, { method: "DELETE" }),
 
   getIntegrations: (teamId: string) => req<IntegrationsState>(`/api/integrations?teamId=${encodeURIComponent(teamId)}`),
   /** Returns the GitHub App install url to send the browser to. */

@@ -125,6 +125,8 @@ const updateSchema = z
       ])
       .optional(),
     portalShowDeclined: z.boolean().optional(),
+    portalAllowSubmissions: z.boolean().optional(),
+    portalAllowComments: z.boolean().optional(),
   })
   .refine(
     (b) =>
@@ -144,7 +146,9 @@ const updateSchema = z
       b.teamAlertEmails !== undefined ||
       b.portalEnabled !== undefined ||
       b.portalSlug !== undefined ||
-      b.portalShowDeclined !== undefined,
+      b.portalShowDeclined !== undefined ||
+      b.portalAllowSubmissions !== undefined ||
+      b.portalAllowComments !== undefined,
     { message: "nothing to update" },
   );
 

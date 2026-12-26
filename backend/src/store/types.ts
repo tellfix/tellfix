@@ -166,6 +166,10 @@ export interface ProjectRecord {
   portalSlug: string | null;
   /** Whether declined features appear on the public roadmap. */
   portalShowDeclined: boolean;
+  /** Whether visitors can submit new feature ideas from the public portal. */
+  portalAllowSubmissions: boolean;
+  /** Whether visitors can read and post public comments on portal features. */
+  portalAllowComments: boolean;
   createdAt: Date;
   /** Whether the widget is only for visitors with a working review link, when
    *  the store reads it with the project (`reviewLinks.required` otherwise). */
@@ -207,6 +211,8 @@ type NewProject = Omit<
   | "portalEnabled"
   | "portalSlug"
   | "portalShowDeclined"
+  | "portalAllowSubmissions"
+  | "portalAllowComments"
   | "installOkOrigin"
   | "installOkAt"
   | "installBlockedOrigin"
@@ -224,6 +230,8 @@ type NewProject = Omit<
   portalEnabled?: boolean;
   portalSlug?: string | null;
   portalShowDeclined?: boolean;
+  portalAllowSubmissions?: boolean;
+  portalAllowComments?: boolean;
 };
 
 export interface IssueRecord {
@@ -417,6 +425,19 @@ export interface FeatureVoteRecord {
 }
 
 export type FeatureVoteAction = "toggle" | "vote" | "unvote";
+
+export interface FeatureCommentRecord {
+  id: string;
+  featureId: string;
+  projectId: string;
+  authorId: string | null;
+  guestName: string | null;
+  guestEmail: string | null;
+  parentCommentId: string | null;
+  body: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
 
 export interface ConnectionRecord {
   id: string;
@@ -624,6 +645,8 @@ interface ProjectStore {
       /** null clears it. */
       portalSlug?: string | null;
       portalShowDeclined?: boolean;
+      portalAllowSubmissions?: boolean;
+      portalAllowComments?: boolean;
     },
   ): Promise<ProjectRecord | null>;
   /** Whether `email` (matched case-insensitively) unsubscribed from automated
@@ -878,13 +901,13 @@ export interface FeatureStore {
     since?: number,
   ): Promise<Array<FeatureRecord & { requestCount: number; voteCount: number }>>;
   /** Public features for a project, newest first, with requestCount (of the
-   *  requests since `since`, as in `listForProject`), voteCount, and whether
-   *  `voterHash` currently has an active vote. */
+   *  requests since `since`, as in `listForProject`), voteCount, commentCount,
+   *  and whether `voterHash` currently has an active vote. */
   listPublicForProject(
     projectId: string,
     voterHash?: string | null,
     since?: number,
-  ): Promise<Array<FeatureRecord & { requestCount: number; voteCount: number; voted: boolean }>>;
+  ): Promise<Array<FeatureRecord & { requestCount: number; voteCount: number; commentCount: number; voted: boolean }>>;
   get(id: string): Promise<FeatureRecord | null>;
   /** Number of public votes currently recorded for a feature. */
   countVotes(featureId: string): Promise<number>;
@@ -933,6 +956,20 @@ export interface FeatureStore {
    *  notices when at least one of the requests does, so the caller checks the
    *  requests first, as for `attach`. */
   attachMany(issueIds: readonly string[], featureId: string | null): Promise<void>;
+  /** Public comments on a feature, oldest first. */
+  listComments(featureId: string): Promise<FeatureCommentRecord[]>;
+  getComment(id: string): Promise<FeatureCommentRecord | null>;
+  createComment(input: {
+    featureId: string;
+    projectId: string;
+    authorId: string | null;
+    guestName?: string | null;
+    guestEmail?: string | null;
+    parentCommentId: string | null;
+    body: string;
+  }): Promise<FeatureCommentRecord>;
+  /** Deletes a comment and any direct replies. Returns false if not found. */
+  deleteComment(id: string): Promise<boolean>;
 }
 
 interface ConnectionProjectRef {

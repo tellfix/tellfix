@@ -10,6 +10,9 @@ const updateFeatureMock = vi.fn();
 const setIssueFeatureMock = vi.fn();
 const mergeFeatureMock = vi.fn();
 const deleteFeatureMock = vi.fn();
+const listFeatureCommentsMock = vi.fn();
+const createFeatureCommentMock = vi.fn();
+const deleteFeatureCommentMock = vi.fn();
 
 vi.mock("../lib/api", () => ({
   api: {
@@ -19,6 +22,9 @@ vi.mock("../lib/api", () => ({
     setIssueFeature: (...args: unknown[]) => setIssueFeatureMock(...args),
     mergeFeature: (...args: unknown[]) => mergeFeatureMock(...args),
     deleteFeature: (...args: unknown[]) => deleteFeatureMock(...args),
+    listFeatureComments: (...args: unknown[]) => listFeatureCommentsMock(...args),
+    createFeatureComment: (...args: unknown[]) => createFeatureCommentMock(...args),
+    deleteFeatureComment: (...args: unknown[]) => deleteFeatureCommentMock(...args),
   },
   isAuthRedirect: () => false,
 }));
@@ -51,6 +57,8 @@ const PROJECT: Project = {
   portalEnabled: false,
   portalSlug: null,
   portalShowDeclined: false,
+  portalAllowSubmissions: false,
+  portalAllowComments: false,
   team: { id: "team_1", name: "Acme", role: "owner" },
   createdAt: "2026-07-01T00:00:00.000Z",
 };
@@ -105,6 +113,7 @@ async function mountFeature(
 ) {
   getFeatureMock.mockResolvedValue(detail);
   listFeaturesMock.mockResolvedValue(allFeatures);
+  listFeatureCommentsMock.mockResolvedValue([]);
 
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
@@ -260,6 +269,117 @@ describe("Feature merge confirmation", () => {
 
     expect(mergeFeatureMock).toHaveBeenLastCalledWith("feat_source", "feat_target");
     expect(pathname()).toBe("/projects/proj_1/features/feat_target");
+  });
+
+  it("lets team members read and reply to public comments and restricts delete to admins", async () => {
+    const guestComment = {
+      id: "c1",
+      body: "Any ETA on this?",
+      authorName: "Maya",
+      authorKind: "guest" as const,
+      createdAt: "2026-07-02T00:00:00.000Z",
+      updatedAt: "2026-07-02T00:00:00.000Z",
+    };
+    const teamReply = {
+      id: "c2",
+      parentCommentId: "c1",
+      body: "Shipping next sprint!",
+      authorName: "Alex",
+      authorKind: "team" as const,
+      createdAt: "2026-07-03T00:00:00.000Z",
+      updatedAt: "2026-07-03T00:00:00.000Z",
+    };
+
+    // Non-admin member can read and reply, but sees no Delete button
+    const memberProject: Project = {
+      ...PROJECT,
+      portalAllowComments: true,
+      team: { id: "team_1", name: "Acme", role: "member" },
+    };
+    getFeatureMock.mockResolvedValue(SOURCE_FEATURE);
+    listFeaturesMock.mockResolvedValue([SOURCE_FEATURE, TARGET_FEATURE]);
+    listFeatureCommentsMock.mockResolvedValueOnce([guestComment]);
+    createFeatureCommentMock.mockResolvedValueOnce(teamReply);
+
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    const ctx: ProjectOutletContext = {
+      project: memberProject,
+      projects: [memberProject],
+      setProject: vi.fn(),
+      removeProject: vi.fn(),
+      setTeamName: vi.fn(),
+    };
+    const memberRouter = createMemoryRouter(
+      [
+        {
+          path: "/projects/:projectId",
+          element: <Outlet context={ctx} />,
+          children: [{ path: "features/:featureId", element: <FeaturePage /> }],
+        },
+      ],
+      { initialEntries: ["/projects/proj_1/features/feat_source"] },
+    );
+    act(() => {
+      root.render(<RouterProvider router={memberRouter} />);
+    });
+    await flush();
+
+    expect(host.textContent).toContain("Any ETA on this?");
+    expect(host.querySelector('button[aria-label="Delete comment by Maya"]')).toBeNull();
+
+    await act(async () => findButton(host, "Reply")?.click());
+    const textarea = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Public team reply"]');
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+    act(() => {
+      setter?.call(textarea, "Shipping next sprint!");
+      textarea?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => findButton(host, "Post reply")?.click());
+    await flush();
+
+    expect(createFeatureCommentMock).toHaveBeenCalledWith("feat_source", {
+      body: "Shipping next sprint!",
+      parentCommentId: "c1",
+    });
+    expect(host.textContent).toContain("Shipping next sprint!");
+
+    // Admin sees Delete button and can remove a comment
+    const adminProject: Project = { ...PROJECT, portalAllowComments: true };
+    listFeatureCommentsMock.mockResolvedValueOnce([guestComment]);
+    deleteFeatureCommentMock.mockResolvedValueOnce({ ok: true });
+    const adminHost = document.body.appendChild(document.createElement("div"));
+    const adminRoot = createRoot(adminHost);
+    roots.push(adminRoot);
+    const adminCtx: ProjectOutletContext = {
+      project: adminProject,
+      projects: [adminProject],
+      setProject: vi.fn(),
+      removeProject: vi.fn(),
+      setTeamName: vi.fn(),
+    };
+    const adminRouter = createMemoryRouter(
+      [
+        {
+          path: "/projects/:projectId",
+          element: <Outlet context={adminCtx} />,
+          children: [{ path: "features/:featureId", element: <FeaturePage /> }],
+        },
+      ],
+      { initialEntries: ["/projects/proj_1/features/feat_source"] },
+    );
+    act(() => {
+      adminRoot.render(<RouterProvider router={adminRouter} />);
+    });
+    await flush();
+
+    const deleteBtn = adminHost.querySelector<HTMLButtonElement>('button[aria-label="Delete comment by Maya"]');
+    expect(deleteBtn).not.toBeNull();
+    await act(async () => deleteBtn?.click());
+    await flush();
+    expect(deleteFeatureCommentMock).toHaveBeenCalledWith("feat_source", "c1");
+    expect(adminHost.textContent).not.toContain("Any ETA on this?");
   });
 });
 

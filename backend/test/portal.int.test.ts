@@ -196,4 +196,91 @@ describe("public portal", () => {
     expect(((await (await read()).json()) as PublicPortal).features[0]).toMatchObject({ requestCount: 1 });
     expect((await (await vote()).json()) as PublicVoteResult).toMatchObject({ requestCount: 1, demandCount: 2 });
   });
+
+  it("enforces admin-only toggles and deletion while letting team members reply to public feature comments", async () => {
+    const owner = await makeUser("owner@acme.test", { name: "Alex Admin" });
+    const member = await makeUser("member@acme.test", { name: "Jordan Member" });
+    const { project, feature, slug } = await livePortal(owner.id);
+    await addMember(project.teamId, member.id, "member");
+    const guestReq = (method: string, path: string, body?: unknown) =>
+      app.request(path, {
+        method,
+        headers: { "content-type": "application/json" },
+        ...(body !== undefined && { body: JSON.stringify(body) }),
+      });
+
+    const asOwner = as(await authCookie(owner.id));
+    const asMember = as(await authCookie(member.id));
+
+    // Non-admin cannot toggle portalAllowSubmissions or portalAllowComments
+    expect((await asMember("PATCH", `/api/projects/${project.id}`, { portalAllowSubmissions: true })).status).toBe(403);
+    expect((await asMember("PATCH", `/api/projects/${project.id}`, { portalAllowComments: true })).status).toBe(403);
+
+    // Admin enables both
+    const enabled = await asOwner("PATCH", `/api/projects/${project.id}`, {
+      portalAllowSubmissions: true,
+      portalAllowComments: true,
+    });
+    expect(enabled.status).toBe(200);
+    expect(await enabled.json()).toMatchObject({
+      portalAllowSubmissions: true,
+      portalAllowComments: true,
+    });
+
+    // Guest submits an idea -> lands in private unattached feature triage queue
+    const submitRes = await guestReq("POST", `/api/portal/${slug}/submissions`, {
+      title: "Linear status sync",
+      description: "Mirror status changes automatically.",
+      guestName: "Maya",
+      guestEmail: "maya@customer.test",
+    });
+    expect(submitRes.status).toBe(201);
+    expect(await submitRes.json()).toEqual({ submitted: true });
+
+    const waitingRes = await asMember("GET", `/api/projects/${project.id}/issues?kind=feature&unattached=true`);
+    expect(waitingRes.status).toBe(200);
+    const waiting = (await waitingRes.json()) as Array<{ text?: string; metadata?: { identity?: { email?: string } } }>;
+    expect(waiting.some((i) => i.text?.includes("Linear status sync"))).toBe(true);
+
+    // Guest posts a comment on the public feature
+    const guestCommentRes = await guestReq("POST", `/api/portal/${slug}/features/${feature.id}/comments`, {
+      guestName: "Maya",
+      guestEmail: "maya@customer.test",
+      body: "Does this support multiple workspaces?",
+    });
+    expect(guestCommentRes.status).toBe(201);
+    const guestComment = (await guestCommentRes.json()) as { id: string };
+
+    // Team member reads and replies (with teammate email mention stripped)
+    const teamListRes = await asMember("GET", `/api/features/${feature.id}/comments`);
+    expect(teamListRes.status).toBe(200);
+    expect(((await teamListRes.json()) as Array<{ id: string }>).map((c) => c.id)).toEqual([guestComment.id]);
+
+    const replyRes = await asMember("POST", `/api/features/${feature.id}/comments`, {
+      parentCommentId: guestComment.id,
+      body: "Yes! CC @owner@acme.test for the rollout timeline.",
+    });
+    expect(replyRes.status).toBe(201);
+    const teamReply = (await replyRes.json()) as { id: string; authorKind: string; authorName: string; body: string };
+    expect(teamReply.authorKind).toBe("team");
+    expect(teamReply.authorName).toBe("Jordan Member");
+    expect(teamReply.body).not.toContain("owner@acme.test");
+
+    // Public comments endpoint shows both with no email leakage
+    const publicListRes = await guestReq("GET", `/api/portal/${slug}/features/${feature.id}/comments`);
+    expect(publicListRes.status).toBe(200);
+    const publicListText = await publicListRes.text();
+    expect(publicListText).toContain("Jordan Member");
+    expect(publicListText).not.toContain("maya@customer.test");
+    expect(publicListText).not.toContain("owner@acme.test");
+    expect(publicListText).not.toContain("member@acme.test");
+
+    // Non-admin member cannot delete a public comment
+    expect((await asMember("DELETE", `/api/features/${feature.id}/comments/${guestComment.id}`)).status).toBe(403);
+
+    // Admin deletes the comment (cascades reply)
+    expect((await asOwner("DELETE", `/api/features/${feature.id}/comments/${guestComment.id}`)).status).toBe(200);
+    const afterDelete = await guestReq("GET", `/api/portal/${slug}/features/${feature.id}/comments`);
+    expect(await afterDelete.json()).toEqual([]);
+  });
 });

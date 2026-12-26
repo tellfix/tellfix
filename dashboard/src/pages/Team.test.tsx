@@ -61,6 +61,8 @@ const PROJECT: Project = {
   portalEnabled: false,
   portalSlug: null,
   portalShowDeclined: false,
+  portalAllowSubmissions: false,
+  portalAllowComments: false,
   team: { id: "team_1", name: "Acme Team", role: "owner" },
   createdAt: "2026-07-01T00:00:00.000Z",
 };
@@ -134,6 +136,8 @@ function makeProject(overrides: Partial<Project> = {}): Project {
     portalEnabled: false,
     portalSlug: null,
     portalShowDeclined: false,
+    portalAllowSubmissions: false,
+    portalAllowComments: false,
     team: { id: "t1", name: "Acme Corp", role: "owner" },
     createdAt: "2026-01-01T00:00:00Z",
     ...overrides,

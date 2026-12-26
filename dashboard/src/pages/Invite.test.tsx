@@ -99,6 +99,8 @@ describe("JoinTeam (/join/:token)", () => {
         portalEnabled: false,
         portalSlug: null,
         portalShowDeclined: false,
+        portalAllowSubmissions: false,
+        portalAllowComments: false,
         team: { id: "team-1", name: "Acme", role: "member" },
         createdAt: "2026-07-01T00:00:00.000Z",
       },
