@@ -175,11 +175,15 @@ internal class Journal(val app: Application, key: String, endpoint: String) {
     }
     fun flush(trail: Trail) { worker.launch { save(trail) } }
 
-    @Suppress("DEPRECATION")
     private fun save(trail: Trail) {
         runCatching {
-            val info = app.packageManager.getPackageInfo(app.packageName, 0)
-            val build = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
+            val info = app.packageManager.packageInfoCompat(app.packageName, 0)
+            val build = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                info.longVersionCode
+            } else {
+                @Suppress("DEPRECATION")
+                info.versionCode.toLong()
+            }
             val data = trail.checkpoint(info.versionName?.clip(50)?.ifBlank { "0" } ?: "0", build.toString(),
                 System.currentTimeMillis()).toString().toByteArray()
             if (written?.contentEquals(data) == true) return
