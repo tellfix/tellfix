@@ -150,4 +150,51 @@ describe("InlineConfirm", () => {
     expect(onConfirm).not.toHaveBeenCalled();
     expect(onCancel).toHaveBeenCalledTimes(1);
   });
+
+  it("restores focus to returnFocusRef on unmount even when document.body was active on mount", () => {
+    const trigger = document.body.appendChild(document.createElement("button"));
+    trigger.textContent = "Disconnect";
+    // Simulate Safari where mouse-clicking a button leaves document.activeElement on document.body
+    expect(document.activeElement).toBe(document.body);
+
+    const returnFocusRef = { current: trigger };
+    const { host, root } = mount(
+      <InlineConfirm
+        message="Disconnect?"
+        confirmLabel="Disconnect from team"
+        busyLabel="Disconnecting…"
+        busy={false}
+        onConfirm={vi.fn()}
+        onCancel={vi.fn()}
+        returnFocusRef={returnFocusRef}
+      />,
+    );
+
+    const cancelBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Cancel");
+    expect(document.activeElement).toBe(cancelBtn);
+
+    act(() => root.unmount());
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it("does not steal focus to returnFocusRef when focus moved elsewhere before unmount", () => {
+    const trigger = document.body.appendChild(document.createElement("button"));
+    const field = document.body.appendChild(document.createElement("input"));
+    const returnFocusRef = { current: trigger };
+    const { root } = mount(
+      <InlineConfirm
+        message="Disconnect?"
+        confirmLabel="Disconnect from team"
+        busyLabel="Disconnecting…"
+        busy={false}
+        onConfirm={vi.fn()}
+        onCancel={vi.fn()}
+        returnFocusRef={returnFocusRef}
+      />,
+    );
+
+    act(() => field.focus());
+    act(() => root.unmount());
+    expect(document.activeElement).toBe(field);
+  });
 });

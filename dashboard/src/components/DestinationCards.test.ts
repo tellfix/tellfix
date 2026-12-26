@@ -50,6 +50,19 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
+const TABBABLE_SELECTOR = [
+  "a[href]",
+  "button:not(:disabled)",
+  "input:not(:disabled)",
+  "select:not(:disabled)",
+  "textarea:not(:disabled)",
+  '[tabindex]:not([tabindex="-1"])',
+].join(", ");
+
+function tabbableDescendants(root: Element): HTMLElement[] {
+  return [...root.querySelectorAll<HTMLElement>(TABBABLE_SELECTOR)].filter((el) => el.closest("[inert]") === null);
+}
+
 function mount(node: React.ReactElement) {
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
@@ -579,13 +592,30 @@ describe("destination card inline confirmations and per-action busy state", () =
     );
     await flush();
 
+    expect(button("Save").closest("[inert]")).toBeNull();
     await click("Remove");
     expect(deleteConn).not.toHaveBeenCalled();
     expect(host.querySelector('[role="alert"]')?.textContent).toContain("endpoint URL and signing secret");
+    const inertBody = button("Save").closest("[inert]");
+    expect(inertBody).not.toBeNull();
+    expect(inertBody?.getAttribute("aria-hidden")).toBeNull();
+    expect(tabbableDescendants(inertBody!)).toHaveLength(0);
+    expect(document.activeElement).toBe(button("Cancel"));
 
     await click("Cancel");
     expect(deleteConn).not.toHaveBeenCalled();
     expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(button("Save").closest("[inert]")).toBeNull();
+    expect(document.activeElement).toBe(button("Remove"));
+
+    // Escape also cancels and restores focus to Remove
+    await click("Remove");
+    expect(document.activeElement).toBe(button("Cancel"));
+    await act(async () => {
+      document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(document.activeElement).toBe(button("Remove"));
 
     await click("Remove");
     await click("Remove webhook");
@@ -760,12 +790,17 @@ describe("destination card inline confirmations and per-action busy state", () =
     await flush();
 
     // Clicking Disconnect opens inline confirmation without calling API, and
-    // hides the settings below it (the logo's svg is aria-hidden throughout)
-    expect(button("Save").closest('[aria-hidden="true"]')).toBeNull();
+    // marks the settings below it inert (no aria-hidden on focusable controls)
+    expect(button("Save").closest("[inert]")).toBeNull();
     await click("Disconnect");
     expect(deleteConn).not.toHaveBeenCalled();
     expect(host.querySelector('[role="alert"]')?.textContent).toContain("2 projects (Web App, Mobile)");
-    expect(button("Save").closest('[aria-hidden="true"]')).not.toBeNull();
+    const inertBody = button("Save").closest("[inert]");
+    expect(inertBody).not.toBeNull();
+    expect(inertBody?.getAttribute("aria-hidden")).toBeNull();
+    expect(button("Save").closest('[aria-hidden="true"]')).toBeNull();
+    expect(tabbableDescendants(inertBody!)).toHaveLength(0);
+    expect(document.activeElement).toBe(button("Cancel"));
 
     // Switching workspace closes the inline confirmation
     await act(async () => {
@@ -794,9 +829,11 @@ describe("destination card inline confirmations and per-action busy state", () =
     await flush();
 
     await click("Disconnect");
+    expect(document.activeElement).toBe(button("Cancel"));
     await click("Cancel");
     expect(deleteConn).not.toHaveBeenCalled();
     expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(document.activeElement).toBe(button("Disconnect"));
 
     await click("Disconnect");
     await click("Disconnect from team");
@@ -993,17 +1030,21 @@ describe("destination card inline confirmations and per-action busy state", () =
     await flush();
     expect(host.querySelector('a[href="https://app.shortcut.com/acme/story/42"]')?.textContent).toContain("story #42");
 
-    // Disconnect opens inline confirmation and dims body; Change token clears confirmation and opens token form
+    // Disconnect opens inline confirmation and inerts body; Change token clears confirmation and opens token form
     await click("Disconnect");
     expect(deleteConn).not.toHaveBeenCalled();
     const alertText = host.querySelector('[role="alert"]')?.textContent ?? "";
     expect(alertText).toContain("2 projects (Web App, Mobile)");
     expect(alertText).toContain("API token and story settings");
-    expect(host.querySelector('div[aria-hidden="true"]')).not.toBeNull();
+    const inertBody = host.querySelector("div[inert]");
+    expect(inertBody).not.toBeNull();
+    expect(inertBody?.getAttribute("aria-hidden")).toBeNull();
+    expect(tabbableDescendants(inertBody!)).toHaveLength(0);
+    expect(document.activeElement).toBe(button("Cancel"));
 
     await click("Change token");
     expect(host.querySelector('[role="alert"]')).toBeNull();
-    expect(host.querySelector('div[aria-hidden="true"]')).toBeNull();
+    expect(host.querySelector("div[inert]")).toBeNull();
     expect(findButton("Cancel")).not.toBeNull();
     expect(host.textContent).toContain("API token");
 
@@ -1013,9 +1054,11 @@ describe("destination card inline confirmations and per-action busy state", () =
     expect(host.querySelector('[role="alert"]')).not.toBeNull();
     expect(host.querySelector('input[type="password"]')).toBeNull();
     expect(findButton("Reconnect")).toBeNull();
+    expect(document.activeElement).toBe(button("Cancel"));
 
     await click("Cancel");
     expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(document.activeElement).toBe(button("Disconnect"));
 
     // Stop sending confirmation shows Stopping… while Save stays Save and disabled
     await click("Stop sending");
@@ -1224,13 +1267,16 @@ describe("destination card inline confirmations and per-action busy state", () =
     await flush();
 
     expect(findButton("Add Workspace")).not.toBeNull();
-    expect(button("Save").closest('[aria-hidden="true"]')).toBeNull();
+    expect(button("Save").closest("[inert]")).toBeNull();
 
-    // Clicking Disconnect opens inline confirmation and dims settings
+    // Clicking Disconnect opens inline confirmation and inerts settings
     await click("Disconnect");
     expect(deleteConn).not.toHaveBeenCalled();
     expect(host.querySelector('[role="alert"]')?.textContent).toContain("2 projects (Web App, Mobile)");
-    expect(button("Save").closest('[aria-hidden="true"]')).not.toBeNull();
+    const inertBody = button("Save").closest("[inert]");
+    expect(inertBody).not.toBeNull();
+    expect(inertBody?.getAttribute("aria-hidden")).toBeNull();
+    expect(tabbableDescendants(inertBody!)).toHaveLength(0);
 
     // Switching account closes confirmation
     await act(async () => {
@@ -1385,17 +1431,22 @@ describe("destination card inline confirmations and per-action busy state", () =
 
     // Trello sets showAdd={false}, so Add account is never shown
     expect(findButton("Add account")).toBeNull();
-    expect(button("Save").closest('[aria-hidden="true"]')).toBeNull();
+    expect(button("Save").closest("[inert]")).toBeNull();
 
-    // Disconnect confirmation opens, dims settings, and cancels cleanly
+    // Disconnect confirmation opens, inerts settings, and cancels cleanly
     await click("Disconnect");
     expect(deleteConn).not.toHaveBeenCalled();
     expect(host.querySelector('[role="alert"]')?.textContent).toContain("2 projects (Web App, Mobile)");
-    expect(button("Save").closest('[aria-hidden="true"]')).not.toBeNull();
+    const inertBody = button("Save").closest("[inert]");
+    expect(inertBody).not.toBeNull();
+    expect(inertBody?.getAttribute("aria-hidden")).toBeNull();
+    expect(tabbableDescendants(inertBody!)).toHaveLength(0);
+    expect(document.activeElement).toBe(button("Cancel"));
 
     await click("Cancel");
     expect(host.querySelector('[role="alert"]')).toBeNull();
-    expect(button("Save").closest('[aria-hidden="true"]')).toBeNull();
+    expect(button("Save").closest("[inert]")).toBeNull();
+    expect(document.activeElement).toBe(button("Disconnect"));
 
     // Stop sending confirmation and busy state
     await click("Stop sending");
@@ -1737,10 +1788,16 @@ describe("migrated OAuth destination cards", () => {
     await click("Disconnect");
     expect(deleteConn).not.toHaveBeenCalled();
     expect(host.querySelector('[role="alert"]')?.textContent).toContain("2 projects (Web App, Mobile)");
-    expect(host.querySelector('[aria-hidden="true"]')).not.toBeNull();
+    const inertBody = host.querySelector("div[inert]");
+    expect(inertBody).not.toBeNull();
+    expect(inertBody?.getAttribute("aria-hidden")).toBeNull();
+    expect(tabbableDescendants(inertBody!)).toHaveLength(0);
+    expect(document.activeElement).toBe(findButton("Cancel"));
 
     await click("Cancel");
     expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.querySelector("div[inert]")).toBeNull();
+    expect(document.activeElement).toBe(findButton("Disconnect"));
 
     await click("Disconnect");
     await click("Disconnect from team");
