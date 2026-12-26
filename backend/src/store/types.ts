@@ -11,6 +11,7 @@ import type {
   DestinationConfigs,
   DeviceGrantStatus,
   EmailCaptureMode,
+  FeatureRequestMetadata,
   FeatureStatus,
   Importance,
   InstallSignalOutcome,
@@ -302,6 +303,20 @@ export interface IssueSummaryRecord {
   crash: CrashSummary | null;
   consoleErrorCount: number;
   metadata: IssueSummaryMetadata;
+}
+
+/** Projected row returned by `IssueStore.listFeatureRequests`. Carries only
+ *  the fields rendered in a feature's request list, omitting embeddings,
+ *  region, diagnostic logs, and attachment keys. */
+export interface FeatureRequestRecord {
+  id: string;
+  createdAt: Date;
+  importance: Importance | null;
+  text: string | null;
+  audioTranscript: string | null;
+  videoTranscript: string | null;
+  hasAudio: boolean;
+  metadata: FeatureRequestMetadata;
 }
 
 /** Lean metadata projected for similarity matching (`IssueStore.listSimilarityCandidates`).
@@ -711,6 +726,13 @@ export interface IssueStore {
   /** Same ordering, filtering, and keyset paging as `listForProject`, but
    *  projects only the lean summary fields needed by the dashboard list. */
   listSummariesForProject(projectId: string, filter?: IssueFilter & IssuePage): Promise<IssueSummaryRecord[]>;
+  /** Newest first (with `id` tie-breaking) requests attached to `featureId`,
+   *  projecting only the lean columns and JSONB subfields shown on a feature
+   *  detail page. */
+  listFeatureRequests(
+    projectId: string,
+    filter: { featureId: string; since?: number } & Pick<IssuePage, "limit" | "after">,
+  ): Promise<FeatureRequestRecord[]>;
   /** Newest unmerged issues matching `status`/`kind` up to `limit`, projecting
    *  only the `Comparable` columns and JSONB subfields used for duplicate detection. */
   listSimilarityCandidates(
@@ -979,6 +1001,9 @@ export interface IntegrationStore {
   /** The sent delivery whose ticket lives at `externalUrl`, such as the
    *  GitHub issue a webhook is about. Null when none was sent there. */
   findSentDelivery(provider: IntegrationProvider, externalUrl: string): Promise<DeliveryRecord | null>;
+  /** All sent deliveries for `provider` whose ticket lives at one of
+   *  `externalUrls`, in no particular order. */
+  findSentDeliveries(provider: IntegrationProvider, externalUrls: readonly string[]): Promise<DeliveryRecord[]>;
   /** The same, by the id the tool gave the ticket (a Linear issue's id, which
    *  outlives its URL when it is renamed or moves team). `destinationId`
    *  keeps to one destination's, for a tool whose ids are only unique within
@@ -988,6 +1013,13 @@ export interface IntegrationStore {
     externalId: string,
     destinationId?: string,
   ): Promise<DeliveryRecord | null>;
+  /** All sent deliveries for `provider` whose ticket has one of `externalIds`,
+   *  of `destinationId`'s when given, in no particular order. */
+  findSentDeliveriesByExternalIds(
+    provider: IntegrationProvider,
+    externalIds: readonly string[],
+    destinationId?: string,
+  ): Promise<DeliveryRecord[]>;
   /**
    * Start one attempt at a delivery: `pending`, counted in `attempts`, and
    * stamped `now`. Returns null when this (issue, destination) already has
