@@ -33,6 +33,7 @@ import {
   featureVotes,
   ingestKeys,
   integrationConnections,
+  issueCommentLinks,
   issueComments,
   issueEvents,
   issues,
@@ -74,6 +75,7 @@ import {
 } from "./webhook-health.ts";
 import type {
   DestinationRecord,
+  FeatureRequestRecord,
   FullStore,
   InviteAcceptance,
   InviteLinkAcceptance,
@@ -253,6 +255,25 @@ function autoPausedColumns(autoPaused: WebhookAutoPause | null) {
 
 /** Record converters, also used by the test harness to read whole tables. */
 export const fromPostgres = { destination: toDestination };
+
+/** Deletes issues; activity, deliveries and the rest go with them (foreign
+ *  keys cascade). The reports merged into them lose that link, which writes
+ *  their rows too, so both are locked first, in id order: two batches deleted
+ *  at once, each with reports merged into the other's, would else deadlock. */
+async function removeIssues(db: DB, ids: readonly string[]): Promise<number> {
+  if (ids.length === 0) return 0;
+  const targets = [...ids];
+  return db.transaction(async (tx) => {
+    await tx
+      .select({ id: issues.id })
+      .from(issues)
+      .where(or(inArray(issues.id, targets), inArray(issues.duplicateOf, targets)))
+      .orderBy(asc(issues.id))
+      .for("update");
+    const gone = await tx.delete(issues).where(inArray(issues.id, targets)).returning({ id: issues.id });
+    return gone.length;
+  });
+}
 
 /** The Postgres store: Drizzle over postgres.js. Foreign keys do the cascades
  *  the `Store` contract describes. */
@@ -790,6 +811,40 @@ export function createPostgresStore(db: DB): FullStore {
           }),
         );
       },
+      async listFeatureRequests(projectId, { featureId, since, limit, after }) {
+        const start = issuesAfter(projectId, after);
+        const query = db
+          .select({
+            id: issues.id,
+            createdAt: issues.createdAt,
+            importance: issues.importance,
+            text: issues.text,
+            audioTranscript: issues.audioTranscript,
+            videoTranscript: issues.videoTranscript,
+            hasAudio: sql<boolean>`${issues.audioKey} is not null`,
+            metaIdentity: sql<Identity | null>`${issues.metadata}->'identity'`,
+            metaFields: sql<ReportField[] | null>`${issues.metadata}->'fields'`,
+          })
+          .from(issues)
+          .where(and(issuesWhere(projectId, { featureId, since }), start))
+          .orderBy(desc(issues.createdAt), desc(issues.id));
+        const rows = await (limit === undefined ? query : query.limit(limit));
+        return rows.map(
+          (r): FeatureRequestRecord => ({
+            id: r.id,
+            createdAt: r.createdAt,
+            importance: r.importance,
+            text: r.text,
+            audioTranscript: r.audioTranscript,
+            videoTranscript: r.videoTranscript,
+            hasAudio: r.hasAudio,
+            metadata: {
+              ...(r.metaIdentity !== null && { identity: r.metaIdentity }),
+              ...(r.metaFields !== null && { fields: r.metaFields }),
+            },
+          }),
+        );
+      },
       async listSimilarityCandidates(projectId, { status, kind, limit, since } = {}) {
         const query = db
           .select({
@@ -873,6 +928,30 @@ export function createPostgresStore(db: DB): FullStore {
           .where(and(eq(issues.projectId, projectId), eq(issues.importSource, source), eq(issues.importId, importId)))
           .limit(1);
         return row ?? null;
+      },
+      async findImportedMany(projectId, refs) {
+        if (refs.length === 0) return [];
+        const bySource = new Map<string, Set<string>>();
+        for (const { source, importId } of refs) {
+          let ids = bySource.get(source);
+          if (!ids) {
+            ids = new Set();
+            bySource.set(source, ids);
+          }
+          ids.add(importId);
+        }
+        const perSource = [...bySource.entries()].map(([source, ids]) =>
+          and(eq(issues.importSource, source), inArray(issues.importId, [...ids])),
+        );
+        const rows = await db
+          .select({ id: issues.id, source: issues.importSource, importId: issues.importId })
+          .from(issues)
+          .where(and(eq(issues.projectId, projectId), perSource.length === 1 ? perSource[0] : or(...perSource)));
+        return rows.flatMap((row) =>
+          row.source !== null && row.importId !== null
+            ? [{ id: row.id, source: row.source, importId: row.importId }]
+            : [],
+        );
       },
       async findByIdempotencyKey(projectId, once) {
         const [row] = await db
@@ -1099,12 +1178,7 @@ export function createPostgresStore(db: DB): FullStore {
           .where(eq(issues.id, issueId));
       },
       async deleteIssues(ids) {
-        if (ids.length === 0) return 0;
-        const gone = await db
-          .delete(issues)
-          .where(inArray(issues.id, [...ids]))
-          .returning({ id: issues.id });
-        return gone.length;
+        return removeIssues(db, ids);
       },
     },
 
@@ -1430,6 +1504,71 @@ export function createPostgresStore(db: DB): FullStore {
           }
           return { ...row, mentionedUserIds: uniqueMentions };
         });
+      },
+      async createSyncedComment({ issueId, body, provider, destinationId, externalCommentId, externalAuthorName }) {
+        return db.transaction(async (tx) => {
+          const [existing] = await tx
+            .select({ commentId: issueCommentLinks.commentId })
+            .from(issueCommentLinks)
+            .where(
+              and(
+                eq(issueCommentLinks.provider, provider),
+                eq(issueCommentLinks.destinationId, destinationId),
+                eq(issueCommentLinks.externalCommentId, externalCommentId),
+              ),
+            )
+            .limit(1);
+          if (existing) return null;
+          const now = new Date();
+          const [row] = await tx
+            .insert(issueComments)
+            .values({
+              issueId,
+              authorId: null,
+              parentCommentId: null,
+              body,
+              externalProvider: provider,
+              externalDestinationId: destinationId,
+              externalCommentId,
+              externalAuthorName,
+              createdAt: now,
+              updatedAt: now,
+            })
+            .returning();
+          if (!row) throw new Error("synced comment insert returned no row");
+          const inserted = await tx
+            .insert(issueCommentLinks)
+            .values({ commentId: row.id, provider, destinationId, externalCommentId, createdAt: now })
+            .onConflictDoNothing()
+            .returning({ commentId: issueCommentLinks.commentId });
+          if (inserted.length === 0) {
+            await tx.delete(issueComments).where(eq(issueComments.id, row.id));
+            return null;
+          }
+          return { ...row, mentionedUserIds: [] };
+        });
+      },
+      async recordExternalCommentLink({ commentId, provider, destinationId, externalCommentId }) {
+        const inserted = await db
+          .insert(issueCommentLinks)
+          .values({ commentId, provider, destinationId, externalCommentId, createdAt: new Date() })
+          .onConflictDoNothing()
+          .returning({ commentId: issueCommentLinks.commentId });
+        return inserted.length > 0;
+      },
+      async hasExternalComment(provider, destinationId, externalCommentId) {
+        const [existing] = await db
+          .select({ externalCommentId: issueCommentLinks.externalCommentId })
+          .from(issueCommentLinks)
+          .where(
+            and(
+              eq(issueCommentLinks.provider, provider),
+              eq(issueCommentLinks.destinationId, destinationId),
+              eq(issueCommentLinks.externalCommentId, externalCommentId),
+            ),
+          )
+          .limit(1);
+        return Boolean(existing);
       },
       async updateComment(id, body, mentionedUserIds) {
         return db.transaction(async (tx) => {
@@ -1866,6 +2005,20 @@ export function createPostgresStore(db: DB): FullStore {
           .limit(1);
         return row ?? null;
       },
+      async findSentDeliveries(provider, externalUrls) {
+        const unique = [...new Set(externalUrls)];
+        if (unique.length === 0) return [];
+        return db
+          .select()
+          .from(deliveries)
+          .where(
+            and(
+              eq(deliveries.provider, provider),
+              inArray(deliveries.externalUrl, unique),
+              eq(deliveries.status, "sent"),
+            ),
+          );
+      },
       async findSentDeliveryByExternalId(provider, externalId, destinationId) {
         const [row] = await db
           .select()
@@ -1880,6 +2033,21 @@ export function createPostgresStore(db: DB): FullStore {
           )
           .limit(1);
         return row ?? null;
+      },
+      async findSentDeliveriesByExternalIds(provider, externalIds, destinationId) {
+        const unique = [...new Set(externalIds)];
+        if (unique.length === 0) return [];
+        return db
+          .select()
+          .from(deliveries)
+          .where(
+            and(
+              eq(deliveries.provider, provider),
+              inArray(deliveries.externalId, unique),
+              eq(deliveries.status, "sent"),
+              destinationId === undefined ? undefined : eq(deliveries.destinationId, destinationId),
+            ),
+          );
       },
       async claimDelivery({ issueId, destinationId, provider, retry, scheduled, now }) {
         // The WHERE of both is mayReclaimDelivery (store/delivery-rules.ts),
@@ -2243,13 +2411,7 @@ export function createPostgresStore(db: DB): FullStore {
         return db.select().from(issues).where(inArray(issues.id, ids));
       },
       async deleteIssues(ids) {
-        if (ids.length === 0) return 0;
-        // Activity and deliveries go with them (foreign keys cascade).
-        const gone = await db
-          .delete(issues)
-          .where(inArray(issues.id, [...ids]))
-          .returning({ id: issues.id });
-        return gone.length;
+        return removeIssues(db, ids);
       },
       async countWebhookEvents(before) {
         const [row] = await db.select({ n: count() }).from(webhookEvents).where(lt(webhookEvents.receivedAt, before));
@@ -2646,15 +2808,16 @@ export function createPostgresStore(db: DB): FullStore {
     rateLimits: {
       // One upsert: the row is created, bumped, or restarted when its window
       // has ended, atomically, so hits arriving together are each counted.
-      async hit(key, windowMs, now) {
+      async hit(key, windowMs, now, amount = 1) {
+        const n = Math.max(1, Math.floor(amount));
         const ended = sql`${rateLimits.resetAt} <= ${now.toISOString()}::timestamptz`;
         const [row] = await db
           .insert(rateLimits)
-          .values({ key, count: 1, resetAt: new Date(now.getTime() + windowMs) })
+          .values({ key, count: n, resetAt: new Date(now.getTime() + windowMs) })
           .onConflictDoUpdate({
             target: rateLimits.key,
             set: {
-              count: sql`case when ${ended} then 1 else ${rateLimits.count} + 1 end`,
+              count: sql`case when ${ended} then excluded.count else ${rateLimits.count} + excluded.count end`,
               resetAt: sql`case when ${ended} then excluded.reset_at else ${rateLimits.resetAt} end`,
             },
           })

@@ -19,6 +19,7 @@ import type {
   IssueCommentRecord,
   IssueEventRecord,
   FeatureRecord,
+  FeatureRequestRecord,
   FeatureVoteRecord,
   IssueFilter,
   IssuePage,
@@ -262,6 +263,9 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
     },
 
     issues: {
+      // Every create rewrites its project's row (the report counts), so those
+      // for one project at the same time conflict, and Convex gives up on some.
+      createConcurrency: 1,
       async listForProject(projectId, options) {
         return (await readIssues(projectId, options)).rows;
       },
@@ -303,6 +307,24 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
           }),
         );
       },
+      async listFeatureRequests(projectId, { featureId, since, limit, after }) {
+        const { rows } = await readIssues(projectId, { featureId, since, limit, after });
+        return rows.map(
+          (i): FeatureRequestRecord => ({
+            id: i.id,
+            createdAt: i.createdAt,
+            importance: i.importance,
+            text: i.text,
+            audioTranscript: i.audioTranscript,
+            videoTranscript: i.videoTranscript,
+            hasAudio: i.audioKey !== null,
+            metadata: {
+              ...(i.metadata.identity !== undefined && { identity: i.metadata.identity }),
+              ...(i.metadata.fields !== undefined && { fields: i.metadata.fields }),
+            },
+          }),
+        );
+      },
       async listSimilarityCandidates(projectId, options) {
         const { rows } = await readIssues(projectId, options, { unmergedOnly: true });
         return rows.map(
@@ -339,6 +361,13 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       },
       async findImported(projectId, source, importId) {
         return maybe(await convex.query(api.issues.findImported, { projectId, source, importId }), toIssue);
+      },
+      async findImportedMany(projectId, refs) {
+        if (refs.length === 0) return [];
+        return convex.query(api.issues.findImportedMany, {
+          projectId,
+          refs: refs.map(({ source, importId }) => ({ source, importId })),
+        });
       },
       async create({ createdAt, ...input }, once) {
         return convex.mutation(api.issues.create, {
@@ -510,6 +539,15 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
           }),
         );
       },
+      async createSyncedComment(input) {
+        return maybe(await convex.mutation(api.collaboration.createSyncedComment, input), toIssueComment);
+      },
+      async recordExternalCommentLink(input) {
+        return convex.mutation(api.collaboration.recordExternalCommentLink, input);
+      },
+      async hasExternalComment(provider, destinationId, externalCommentId) {
+        return convex.query(api.collaboration.hasExternalComment, { provider, destinationId, externalCommentId });
+      },
       async updateComment(id, body, mentionedUserIds) {
         return maybe(
           await convex.mutation(api.collaboration.updateComment, { id, body, mentionedUserIds: [...mentionedUserIds] }),
@@ -672,6 +710,13 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       async findSentDelivery(provider, externalUrl) {
         return maybe(await convex.query(api.integrations.findSentDelivery, { provider, externalUrl }), toDelivery);
       },
+      async findSentDeliveries(provider, externalUrls) {
+        const unique = [...new Set(externalUrls)];
+        if (unique.length === 0) return [];
+        return (await convex.query(api.integrations.findSentDeliveries, { provider, externalUrls: unique })).map(
+          toDelivery,
+        );
+      },
       async findSentDeliveryByExternalId(provider, externalId, destinationId) {
         return maybe(
           await convex.query(api.integrations.findSentDeliveryByExternalId, {
@@ -681,6 +726,17 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
           }),
           toDelivery,
         );
+      },
+      async findSentDeliveriesByExternalIds(provider, externalIds, destinationId) {
+        const unique = [...new Set(externalIds)];
+        if (unique.length === 0) return [];
+        return (
+          await convex.query(api.integrations.findSentDeliveriesByExternalIds, {
+            provider,
+            externalIds: unique,
+            ...(destinationId !== undefined && { destinationId }),
+          })
+        ).map(toDelivery);
       },
       async claimDelivery({ now, ...input }) {
         return maybe(
@@ -780,8 +836,13 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
     },
 
     rateLimits: {
-      async hit(key, windowMs, now) {
-        const { count, resetAt } = await convex.mutation(api.rateLimits.hit, { key, windowMs, now: now.getTime() });
+      async hit(key, windowMs, now, amount) {
+        const { count, resetAt } = await convex.mutation(api.rateLimits.hit, {
+          key,
+          windowMs,
+          now: now.getTime(),
+          ...(amount !== undefined && { amount }),
+        });
         return { count, resetAt: new Date(resetAt) };
       },
     },

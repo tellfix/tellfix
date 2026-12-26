@@ -156,15 +156,15 @@ describe("DestinationsList unconfigured card dismissal", () => {
     vi.spyOn(api, "getIntegrations").mockResolvedValue(state);
     vi.spyOn(api, "listDestinations").mockResolvedValue([]);
 
-    const { button, group } = mountList({ initialExpanded: "linear" });
+    const { findButton, group } = mountList({ initialExpanded: "linear" });
     await flush();
 
-    const card = group("Linear");
-    expect(card).not.toBeNull();
-    expect(card?.textContent).toContain("Linear isn't set up on this deployment.");
+    const card = await waitFor(() => group("Linear"));
+    const cancelButton = await waitFor(() => findButton("Cancel", card));
+    expect(card.textContent).toContain("Linear isn't set up on this deployment.");
 
     await act(async () => {
-      button("Cancel", card ?? undefined).click();
+      cancelButton.click();
     });
     await flush();
 
@@ -183,14 +183,14 @@ describe("DestinationsList unconfigured card dismissal", () => {
       button("Webhook").click();
     });
     await flush();
-    const webhookCard = group("Webhook");
-    expect(webhookCard).not.toBeNull();
+    const webhookCard = await waitFor(() => group("Webhook"));
+    const addWebhookBtn = await waitFor(() => findButton("Add webhook", webhookCard));
     await act(async () => {
-      button("Add webhook", webhookCard ?? undefined).click();
+      addWebhookBtn.click();
     });
-    expect(webhookCard?.querySelector('input[type="url"]')).not.toBeNull();
+    expect(webhookCard.querySelector('input[type="url"]')).not.toBeNull();
     await act(async () => {
-      button("Cancel", webhookCard ?? undefined).click();
+      button("Cancel", webhookCard).click();
     });
     await flush();
     expect(group("Webhook")).toBeNull();
@@ -201,14 +201,14 @@ describe("DestinationsList unconfigured card dismissal", () => {
       button("Discord").click();
     });
     await flush();
-    const discordCard = group("Discord");
-    expect(discordCard).not.toBeNull();
+    const discordCard = await waitFor(() => group("Discord"));
+    const addDiscordBtn = await waitFor(() => findButton("Add Discord", discordCard));
     await act(async () => {
-      button("Add Discord", discordCard ?? undefined).click();
+      addDiscordBtn.click();
     });
-    expect(discordCard?.querySelector('input[type="url"]')).not.toBeNull();
+    expect(discordCard.querySelector('input[type="url"]')).not.toBeNull();
     await act(async () => {
-      button("Cancel", discordCard ?? undefined).click();
+      button("Cancel", discordCard).click();
     });
     await flush();
     expect(group("Discord")).toBeNull();
@@ -219,14 +219,14 @@ describe("DestinationsList unconfigured card dismissal", () => {
       button("Microsoft Teams").click();
     });
     await flush();
-    const teamsCard = group("Microsoft Teams");
-    expect(teamsCard).not.toBeNull();
+    const teamsCard = await waitFor(() => group("Microsoft Teams"));
+    const addTeamsBtn = await waitFor(() => findButton("Add Microsoft Teams", teamsCard));
     await act(async () => {
-      button("Add Microsoft Teams", teamsCard ?? undefined).click();
+      addTeamsBtn.click();
     });
-    expect(teamsCard?.querySelector('input[type="url"]')).not.toBeNull();
+    expect(teamsCard.querySelector('input[type="url"]')).not.toBeNull();
     await act(async () => {
-      button("Cancel", teamsCard ?? undefined).click();
+      button("Cancel", teamsCard).click();
     });
     await flush();
     expect(group("Microsoft Teams")).toBeNull();
@@ -259,24 +259,24 @@ describe("DestinationsList unconfigured card dismissal", () => {
     const { button, findButton, group } = mountList();
     await flush();
 
-    const webhookCard = group("Webhook");
-    expect(webhookCard).not.toBeNull();
-    expect(findButton("Cancel", webhookCard ?? undefined)).toBeNull();
+    const webhookCard = await waitFor(() => group("Webhook"));
+    const addAnotherBtn = await waitFor(() => findButton("Add another webhook", webhookCard));
+    expect(findButton("Cancel", webhookCard)).toBeNull();
 
     await act(async () => {
-      button("Add another webhook", webhookCard ?? undefined).click();
+      addAnotherBtn.click();
     });
-    expect(webhookCard?.querySelector('input[type="url"]')).not.toBeNull();
+    expect(webhookCard.querySelector('input[type="url"]')).not.toBeNull();
 
     await act(async () => {
-      button("Cancel", webhookCard ?? undefined).click();
+      button("Cancel", webhookCard).click();
     });
     await flush();
 
     // Card remains mounted, inline form collapsed back to Add another webhook
     expect(group("Webhook")).not.toBeNull();
-    expect(webhookCard?.querySelector('input[type="url"]')).toBeNull();
-    expect(findButton("Add another webhook", webhookCard ?? undefined)).not.toBeNull();
+    expect(webhookCard.querySelector('input[type="url"]')).toBeNull();
+    expect(findButton("Add another webhook", webhookCard)).not.toBeNull();
   });
 
   it("does not render an unconfigured dismiss Cancel button on configured cards", async () => {

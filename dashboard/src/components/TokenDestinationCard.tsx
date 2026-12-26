@@ -11,9 +11,9 @@ import { Button } from "./ui/button";
 import { LoadError } from "./ui/load-error";
 import { Loading } from "./ui/loading";
 
-export type TokenDestinationProvider = "shortcut" | "azure-devops";
+type TokenDestinationProvider = "shortcut" | "azure-devops";
 
-export interface TokenDestinationSettingsProps<P extends TokenDestinationProvider> {
+interface TokenDestinationSettingsProps<P extends TokenDestinationProvider> {
   connection: IntegrationConnection;
   destination: Extract<ProjectDestination, { provider: P }> | null;
   /** The card's: shared with its Change token and Disconnect. */

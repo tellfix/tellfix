@@ -1,19 +1,18 @@
 import { useCallback, useRef, useState } from "react";
-import type { DestinationInputs, ProjectDestination } from "@tellfix/shared";
+import type { DestinationInputs } from "@tellfix/shared";
 
 import { api } from "../lib/api";
 import {
   ZENDESK_INSTALL_NOTICE,
-  stopSendingConfirmationText,
   syncsStatus,
   zendeskInstallResult,
   zendeskSubdomain,
   zendeskTags,
 } from "../lib/integrations";
-import { useDestinationAction, type DestinationAction } from "../lib/use-destination-action";
+import { useDestinationSettings } from "../lib/use-destination-settings";
 import { usePick, usePickRejection } from "../lib/use-pick";
 import { Checkbox, DESTINATION_SELECT_CLASS, DestinationSettingsFooter } from "./DestinationControls";
-import { OAuthDestinationCard } from "./OAuthDestinationCard";
+import { OAuthDestinationCard, type OAuthSettingsRenderProps } from "./OAuthDestinationCard";
 import { ZendeskMark } from "./ProviderMark";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
@@ -22,8 +21,6 @@ import { StatusBanner } from "./ui/status-banner";
 import { Select } from "./ui/select";
 
 const selectClass = `${DESTINATION_SELECT_CLASS} mt-1`;
-
-type ZendeskDestinationRecord = Extract<ProjectDestination, { provider: "zendesk" }>;
 
 /** No group: Zendesk's default routing. */
 const NO_GROUP = "";
@@ -49,6 +46,7 @@ export function ZendeskDestination({
     <OAuthDestinationCard
       provider="zendesk"
       projectId={projectId}
+      projectName={projectName}
       teamId={teamId}
       teamName={teamName}
       result={zendeskInstallResult}
@@ -72,53 +70,15 @@ export function ZendeskDestination({
       // A sign-in needs the account's address first, which "Add account" doesn't ask for.
       showAdd={false}
       showStatusBadge
-      renderReauth={({ connection, busy, connecting, onConnect }) => (
-        <div className="space-y-3">
-          <p className="text-sm text-error">
-            Zendesk no longer accepts Tellfix for {connection.label}: its access was revoked. Reports aren't being sent.
-            Connect Zendesk again; the group and tags you picked stay as they are.
-          </p>
-          <div className="flex justify-end">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={busy || connecting}
-              onClick={() => {
-                target.current = connection.externalId;
-                onConnect();
-              }}
-            >
-              <ZendeskMark className="size-4" /> {connecting ? "Connecting…" : "Reconnect Zendesk"}
-            </Button>
-          </div>
-        </div>
-      )}
-      renderSettings={({
-        connectionId,
-        destination,
-        pending,
-        setPending,
-        confirmingStop,
-        onRequestStop,
-        onCancelStop,
-        onChanged,
-      }) => (
-        <TicketSettings
-          key={connectionId}
-          projectId={projectId}
-          projectName={projectName}
-          teamName={teamName}
-          connectionId={connectionId}
-          destination={destination}
-          pending={pending}
-          setPending={setPending}
-          confirmingStop={confirmingStop}
-          onRequestStop={onRequestStop}
-          onCancelStop={onCancelStop}
-          onChanged={onChanged}
-        />
-      )}
+      reauthMessage={(label) =>
+        `Zendesk no longer accepts Tellfix for ${label}: its access was revoked. Reports aren't being sent. Connect Zendesk again; the group and tags you picked stay as they are.`
+      }
+      reauthLabel="Reconnect Zendesk"
+      reauthIcon={<ZendeskMark className="size-4" />}
+      onReconnect={(connection) => {
+        target.current = connection.externalId;
+      }}
+      renderSettings={(props) => <TicketSettings {...props} />}
     />
   );
 }
@@ -176,39 +136,12 @@ function ConnectAccount({
   );
 }
 
-function TicketSettings({
-  projectId,
-  projectName,
-  teamName,
-  connectionId: conn,
-  destination,
-  pending,
-  setPending,
-  confirmingStop,
-  onRequestStop,
-  onCancelStop,
-  onChanged,
-}: {
-  projectId: string;
-  projectName: string;
-  teamName: string;
-  connectionId: string;
-  destination: ZendeskDestinationRecord | null;
-  /** The card's: shared with its Disconnect. */
-  pending: DestinationAction | null;
-  setPending: (pending: DestinationAction | null) => void;
-  confirmingStop: boolean;
-  onRequestStop: () => void;
-  onCancelStop: () => void;
-  onChanged: () => void;
-}) {
+function TicketSettings(props: OAuthSettingsRenderProps<"zendesk">) {
+  const { connectionId: conn, destination, onChanged } = props;
   const saved = destination?.config;
   const [groupId, setGroupId] = useState(saved?.group?.id ?? NO_GROUP);
   const [tags, setTags] = useState(saved?.tags.join(" ") ?? "");
   const [syncStatus, setSyncStatus] = useState(syncsStatus(saved));
-  const { busy, error, run } = useDestinationAction({ pending, setPending });
-  // The test report, with the form as it stood when sent.
-  const [sent, setSent] = useState<{ url: string; draft: string } | null>(null);
 
   const groups = usePick(useCallback(() => api.zendeskGroups(conn), [conn]));
   usePickRejection([groups], onChanged);
@@ -219,6 +152,19 @@ function TicketSettings({
   // Until the groups load, a saved group can't be told from none.
   const ready = !!groups.data;
   const webhookMissing = !!destination && syncsStatus(saved) && !saved?.webhook;
+  const {
+    busy,
+    save: saveDestination,
+    footerProps,
+  } = useDestinationSettings({
+    ...props,
+    provider: "zendesk",
+    ready,
+    draftKey,
+    createLabel: "Send reports to Zendesk",
+    testLinkText: "see the ticket in Zendesk",
+    testLinkSuffix: ". It's safe to delete.",
+  });
 
   function save() {
     if (!ready) return;
@@ -227,11 +173,7 @@ function TicketSettings({
       tags: picked,
       syncStatus,
     };
-    void run("save", async () => {
-      setSent(null);
-      await api.saveDestination(projectId, "zendesk", { connectionId: conn, config, enabled: true });
-      onChanged();
-    });
+    saveDestination(config);
   }
 
   if (groups.error) return <StatusBanner className="text-xs">{groups.error}</StatusBanner>;
@@ -295,37 +237,7 @@ function TicketSettings({
         )}
       </div>
 
-      <DestinationSettingsFooter
-        saved={Boolean(destination)}
-        ready={ready}
-        busy={busy}
-        pending={pending}
-        createLabel="Send reports to Zendesk"
-        onTest={() =>
-          void run("test", async () => {
-            setSent(null);
-            const ticket = await api.testDestination(projectId, "zendesk");
-            setSent({ url: ticket.url, draft: draftKey });
-          })
-        }
-        confirmingStop={confirmingStop}
-        stopMessage={stopSendingConfirmationText({ projectName, teamName, provider: "zendesk" })}
-        onRequestStop={onRequestStop}
-        onConfirmStop={() =>
-          void run("stop", async () => {
-            setSent(null);
-            await api.deleteDestination(projectId, "zendesk");
-            onCancelStop();
-            onChanged();
-          })
-        }
-        onCancelStop={onCancelStop}
-        error={error}
-        sent={sent}
-        draftKey={draftKey}
-        testLinkText="see the ticket in Zendesk"
-        testLinkSuffix=". It's safe to delete."
-      />
+      <DestinationSettingsFooter {...footerProps} />
     </form>
   );
 }

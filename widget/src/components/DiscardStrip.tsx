@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef } from "react";
 import { useDismissLayer } from "../lib/use-dismiss-layer.ts";
 
-export interface DiscardStripProps {
+interface DiscardStripProps {
   /** Short question shown on the left of the strip. */
   message: string;
   /** Safe action that keeps the current draft and dismisses the strip. */
@@ -57,14 +57,14 @@ export function DiscardStrip({
           autoFocus
           data-autofocus=""
           onClick={onKeep}
-          className="rounded-lg border border-default bg-background px-2.5 py-1 text-xs font-bold text-emphasis focus-ring hover:bg-interactive-hover"
+          className="inline-flex min-h-[24px] min-w-[24px] pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] items-center justify-center rounded-lg border border-default bg-background px-2.5 py-1 text-xs font-bold text-emphasis focus-ring hover:bg-interactive-hover"
         >
           {keepLabel}
         </button>
         <button
           type="button"
           onClick={onDiscard}
-          className="rounded-lg px-2.5 py-1 text-xs font-bold text-error focus-ring hover:bg-error-hover"
+          className="inline-flex min-h-[24px] min-w-[24px] pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] items-center justify-center rounded-lg px-2.5 py-1 text-xs font-bold text-error focus-ring hover:bg-error-hover"
         >
           {discardLabel}
         </button>
