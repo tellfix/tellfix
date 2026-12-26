@@ -15,8 +15,6 @@ import type {
   ProjectTag,
   TeamMember,
 } from "@tellfix/shared";
-import type { SessionReplayHandle, SessionReplayMarker, SessionReplayMeta } from "@tellfix/replay";
-import { requestAddress, requestFailed } from "@tellfix/cli/src/timeline.ts";
 
 import { api, ApiError, isAuthRedirect } from "../lib/api";
 import { cachedShareUrl, formatAiHandoff, rememberShare } from "../lib/ai-handoff";
@@ -25,7 +23,6 @@ import { useFlash } from "../lib/flash";
 import { syncsComments } from "../lib/integrations";
 import { cachedIssue, forgetIssue, forgetMerge, prefetchIssue } from "../lib/issue-cache";
 import { formatAriaKeyShortcuts, formatShortcutHint, notForShortcuts, shortcutKey, useShortcutMode } from "../lib/keys";
-import { trailCursor, trailTimes } from "../lib/trail";
 import { getReportNoteDisplay, issueTitle } from "../lib/issue";
 import { requestGate } from "../lib/latest";
 import { readFeaturesBack } from "../lib/feature";
@@ -38,6 +35,7 @@ import { cn } from "../lib/utils";
 import { useModules } from "../lib/modules";
 import { useAppEvents } from "../lib/use-app-events";
 import { useLoaded } from "../lib/use-loaded";
+import { useReplayTrailSync } from "../lib/use-replay-trail-sync";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { IssueDeliveries } from "./IssueDeliveries";
 import { IssueDiscussionPanel } from "./IssueDiscussionPanel";
@@ -252,70 +250,8 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
   // brings a fresh link to the same file.
   const appEvents = useAppEvents(issue?.events);
 
-  const replayRef = useRef<SessionReplayHandle>(null);
-  const [replayState, setReplayState] = useState<{
-    issueId: string;
-    meta: SessionReplayMeta | null;
-    time: number;
-  }>({ issueId, meta: null, time: 0 });
-  const replayMeta = replayState.issueId === issueId ? replayState.meta : null;
-  const replayTime = replayState.issueId === issueId ? replayState.time : 0;
-
-  // Playback reports its clock every frame; the trail only needs to hear when
-  // the clock passes one of its entries, so only that is kept in state.
-  const replayTrailTimes = useMemo(() => (issue ? trailTimes(issue.metadata) : []), [issue]);
-  const handleReplayMeta = useCallback(
-    (meta: SessionReplayMeta) => {
-      setReplayState((prev) => ({
-        issueId,
-        meta,
-        time: trailCursor(replayTrailTimes, meta.startTime, prev.issueId === issueId ? prev.time : 0),
-      }));
-    },
-    [issueId, replayTrailTimes],
-  );
-  const handleReplayTime = useCallback(
-    (time: number) => {
-      setReplayState((prev) => {
-        const meta = prev.issueId === issueId ? prev.meta : null;
-        const next = meta ? trailCursor(replayTrailTimes, meta.startTime, time) : time;
-        if (prev.issueId === issueId && prev.time === next) return prev;
-        return { issueId, meta, time: next };
-      });
-    },
-    [issueId, replayTrailTimes],
-  );
-
-  // None at all when nothing failed; an empty list until the recording says
-  // when it began, so the player keeps their row from the start.
-  const replayMarkers = useMemo<SessionReplayMarker[] | undefined>(() => {
-    if (!issue) return undefined;
-    const meta = issue.metadata;
-    const failures = [
-      ...(meta.requests ?? []).filter(requestFailed).map((req) => ({
-        at: req.at,
-        label: `${req.method} ${requestAddress(req.url, meta.url)} (${req.status ?? `failed: ${req.failed}`})`,
-      })),
-      ...(meta.console ?? [])
-        .filter((entry) => entry.level === "error")
-        .map((entry) => ({ at: entry.at, label: entry.text.slice(0, 120) })),
-    ];
-    if (failures.length === 0) return undefined;
-    if (!replayMeta) return [];
-    return failures.map(({ at, label }) => ({
-      at: Math.max(0, Math.min(at - replayMeta.startTime, replayMeta.totalTime)),
-      label,
-      tone: "error",
-    }));
-  }, [issue, replayMeta]);
-
-  const seekReplayTo = useCallback(
-    (atEpochMs: number) => {
-      if (!replayMeta) return;
-      replayRef.current?.seek(Math.max(0, atEpochMs - replayMeta.startTime));
-    },
-    [replayMeta],
-  );
+  const { replayRef, replayMeta, replayTime, replayMarkers, handleReplayMeta, handleReplayTime, seekReplayTo } =
+    useReplayTrailSync(issueId, issue?.metadata);
 
   const navigate = useNavigate();
   const state = useLocation().state;

@@ -1,6 +1,7 @@
-import { act, createElement } from "react";
+import { act, createElement, useEffect, useImperativeHandle, type Ref } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MemoryRouter, Route, Routes } from "react-router";
+import { MemoryRouter, Route, Routes, useNavigate } from "react-router";
+import type { SessionReplayHandle, SessionReplayMarker, SessionReplayMeta } from "@tellfix/replay";
 import type { SharedComment, SharedIssue } from "@tellfix/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -8,13 +9,28 @@ const getSharedIssueMock = vi.fn<(token: string) => Promise<SharedIssue>>();
 const getSharedCommentsMock = vi.fn<(token: string) => Promise<SharedComment[]>>();
 const createSharedCommentMock =
   vi.fn<(token: string, input: { guestName: string; guestEmail?: string; body: string }) => Promise<SharedComment>>();
+const seekReplayMock = vi.fn<(ms: number) => void>();
 let capturedReplayCredentials: RequestCredentials | undefined;
+let capturedReplayMarkers: readonly SessionReplayMarker[] | undefined;
+let capturedOnReplayMeta: ((meta: SessionReplayMeta) => void) | undefined;
+let capturedOnReplayTimeChange: ((ms: number) => void) | undefined;
 let replayError: Error | null = null;
 
 vi.mock("@tellfix/replay", () => ({
-  SessionReplay: (props: { url: string; credentials?: RequestCredentials }) => {
+  SessionReplay: (props: {
+    ref?: Ref<SessionReplayHandle>;
+    url: string;
+    credentials?: RequestCredentials;
+    onMeta?: (meta: SessionReplayMeta) => void;
+    onTimeChange?: (ms: number) => void;
+    markers?: readonly SessionReplayMarker[];
+  }) => {
+    useImperativeHandle(props.ref, () => ({ seek: seekReplayMock }), []);
     if (replayError) throw replayError;
     capturedReplayCredentials = props.credentials;
+    capturedReplayMarkers = props.markers;
+    capturedOnReplayMeta = props.onMeta;
+    capturedOnReplayTimeChange = props.onTimeChange;
     return createElement("div", { "data-testid": "session-replay", "data-url": props.url });
   },
 }));
@@ -56,7 +72,11 @@ beforeEach(() => {
   getSharedIssueMock.mockReset();
   getSharedCommentsMock.mockReset();
   createSharedCommentMock.mockReset();
+  seekReplayMock.mockReset();
   capturedReplayCredentials = undefined;
+  capturedReplayMarkers = undefined;
+  capturedOnReplayMeta = undefined;
+  capturedOnReplayTimeChange = undefined;
   replayError = null;
 });
 
@@ -635,5 +655,200 @@ describe("SharedReport screenshot sizing", () => {
     expect(fullBtn?.classList.contains("bg-elevated")).toBe(true);
     expect(fullImg?.getAttribute("width")).toBeNull();
     expect(fullImg?.getAttribute("height")).toBeNull();
+  });
+});
+
+describe("SharedReport replay and trail sync", () => {
+  const START = Date.parse("2026-12-15T10:41:28Z");
+
+  function syncedIssue(overrides: Partial<SharedIssue> = {}): SharedIssue {
+    return {
+      id: "iss_sync",
+      projectName: "Acme Web",
+      createdAt: "2026-12-15T10:42:00Z",
+      status: "open",
+      priority: "high",
+      kind: "bug",
+      allowGuestComments: false,
+      text: "Checkout button freezes after applying promo code",
+      session: { key: "session", url: "http://localhost:8787/api/shared/tfs_sync/files/session" },
+      metadata: {
+        url: "https://app.acme.com/checkout",
+        title: "Checkout",
+        viewport: { width: 1440, height: 900 },
+        devicePixelRatio: 2,
+        userAgent: "Mozilla/5.0",
+        language: "en-US",
+        timezone: "UTC",
+        consoleErrors: [],
+        actions: [{ at: START + 8_000, type: "click", label: "Apply promo", target: "button#apply" }],
+        requests: [
+          {
+            at: START + 14_000,
+            method: "POST",
+            url: "https://app.acme.com/api/promo",
+            status: 500,
+            ms: 1200,
+          },
+        ],
+        console: [
+          {
+            at: START + 15_000,
+            level: "error",
+            text: "TypeError: Cannot read properties of undefined (reading 'applyDiscount')",
+          },
+        ],
+        slowInteractions: [{ at: START + 19_000, type: "click", target: "button.checkout-submit", ms: 480 }],
+      },
+      ...overrides,
+    };
+  }
+
+  it("renders red failure markers, syncs active trail rows on playback, and seeks on row click", async () => {
+    getSharedIssueMock.mockResolvedValue(syncedIssue());
+
+    const host = renderAt("/share/tfs_sync");
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(capturedReplayCredentials).toBe("omit");
+    expect(capturedReplayMarkers).toEqual([]);
+    expect(capturedOnReplayMeta).toBeDefined();
+    expect(capturedOnReplayTimeChange).toBeDefined();
+
+    // Once replay metadata loads, red failure markers and relative clocks appear.
+    act(() => {
+      capturedOnReplayMeta?.({ startTime: START, totalTime: 32_000 });
+    });
+
+    expect(capturedReplayMarkers).toEqual([
+      { at: 14_000, label: "POST /api/promo (500)", tone: "error" },
+      {
+        at: 15_000,
+        label: "TypeError: Cannot read properties of undefined (reading 'applyDiscount')",
+        tone: "error",
+      },
+    ]);
+    expect(host.textContent).toContain("0:08");
+    expect(host.textContent).toContain("0:14");
+    expect(host.textContent).toContain("0:15");
+    expect(host.textContent).toContain("0:19");
+
+    // Advancing playback highlights the latest trail row at or before the clock.
+    act(() => {
+      capturedOnReplayTimeChange?.(14_500);
+    });
+    const activeAt14 = host.querySelector('li[data-active="true"]');
+    expect(activeAt14?.textContent).toContain("POST /api/promo");
+
+    act(() => {
+      capturedOnReplayTimeChange?.(19_500);
+    });
+    const activeAt19 = host.querySelector('li[data-active="true"]');
+    expect(activeAt19?.textContent).toContain("button.checkout-submit");
+
+    // Clicking any timestamped trail row seeks the replay to that exact offset.
+    const consoleErrorButton = [...host.querySelectorAll<HTMLButtonElement>("aside button")].find((btn) =>
+      btn.textContent?.includes("applyDiscount"),
+    );
+    expect(consoleErrorButton).toBeDefined();
+    act(() => {
+      consoleErrorButton?.click();
+    });
+    expect(seekReplayMock).toHaveBeenCalledWith(15_000);
+
+    const actionButton = [...host.querySelectorAll<HTMLButtonElement>("aside button")].find((btn) =>
+      btn.textContent?.includes("Apply promo"),
+    );
+    expect(actionButton).toBeDefined();
+    act(() => {
+      actionButton?.click();
+    });
+    expect(seekReplayMock).toHaveBeenLastCalledWith(8_000);
+  });
+
+  it("shows relative before timestamps on action and slow rows when no session replay exists", async () => {
+    getSharedIssueMock.mockResolvedValue(
+      syncedIssue({
+        id: "iss_no_replay",
+        session: undefined,
+      }),
+    );
+
+    const host = renderAt("/share/tfs_no_replay");
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // START is 32s before createdAt; action at START+8s is 24s before, slow at START+19s is 13s before.
+    expect(host.textContent).toContain("24 s before");
+    expect(host.textContent).toContain("13 s before");
+
+    // Action and slow rows render as non-interactive divs without seek buttons.
+    const actionItem = [...host.querySelectorAll("aside li")].find((li) => li.textContent?.includes("Apply promo"));
+    expect(actionItem?.querySelector("button")).toBeNull();
+    const slowItem = [...host.querySelectorAll("aside li")].find((li) =>
+      li.textContent?.includes("button.checkout-submit"),
+    );
+    expect(slowItem?.querySelector("button")).toBeNull();
+  });
+
+  it("resets replay metadata and active trail state when navigating to a different share token", async () => {
+    getSharedIssueMock
+      .mockResolvedValueOnce(syncedIssue({ id: "iss_first" }))
+      .mockResolvedValueOnce(syncedIssue({ id: "iss_second" }));
+
+    let go!: (to: string) => void;
+    function NavCapture({ onReady }: { onReady: (navigate: (to: string) => void) => void }) {
+      const navigate = useNavigate();
+      useEffect(() => {
+        onReady((to) => {
+          void navigate(to);
+        });
+      }, [navigate, onReady]);
+      return null;
+    }
+
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    roots.push(root);
+    act(() => {
+      root.render(
+        createElement(
+          MemoryRouter,
+          { initialEntries: ["/share/tfs_first"] },
+          createElement(NavCapture, {
+            onReady: (navigate) => {
+              go = navigate;
+            },
+          }),
+          createElement(
+            Routes,
+            null,
+            createElement(Route, { path: "/share/:token", element: createElement(SharedReport) }),
+          ),
+        ),
+      );
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    act(() => {
+      capturedOnReplayMeta?.({ startTime: START, totalTime: 32_000 });
+      capturedOnReplayTimeChange?.(14_500);
+    });
+    expect(host.querySelector('li[data-active="true"]')).not.toBeNull();
+
+    await act(async () => {
+      go("/share/tfs_second");
+      await Promise.resolve();
+    });
+
+    // Before the second report's SessionReplay emits onMeta, markers are empty and no row is active.
+    expect(capturedReplayMarkers).toEqual([]);
+    expect(host.querySelector('li[data-active="true"]')).toBeNull();
   });
 });
