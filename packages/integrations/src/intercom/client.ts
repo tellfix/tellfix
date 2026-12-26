@@ -16,7 +16,7 @@ export const INTERCOM_APP_URL = "https://app.intercom.com";
 /** The API version every request is written against. */
 export const INTERCOM_VERSION = "2.11";
 
-export interface IntercomRequest {
+interface IntercomRequest {
   method: "GET" | "POST" | "PUT" | "DELETE";
   /** From the host on: `/me`. */
   path: string;
@@ -26,7 +26,7 @@ export interface IntercomRequest {
   fetch?: FetchLike;
 }
 
-export interface IntercomResponse {
+interface IntercomResponse {
   status: number;
   body: unknown;
 }

@@ -5,7 +5,7 @@ import { checkWebhookAddress, checkWebhookUrl, type HostResolver, type WebhookUr
 // at, checked like a webhook's before each send (it is the Customer's input,
 // and settings can change), then one JSON POST with a timeout and one retry.
 
-export interface ChatPostOptions {
+interface ChatPostOptions {
   /** "Microsoft Teams", "Discord": who answered, in errors. */
   name: string;
   fetch: FetchLike;
@@ -13,7 +13,7 @@ export interface ChatPostOptions {
   sleep: (ms: number) => Promise<void>;
 }
 
-export type ChatPostResult =
+type ChatPostResult =
   | { ok: true; status: number; text: string }
   | { ok: false; status?: number; error: string; text?: string };
 

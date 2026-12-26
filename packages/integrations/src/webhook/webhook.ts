@@ -210,7 +210,7 @@ export interface WebhookIssue {
 }
 
 /** A report's Sentry side. Every key is always there, null when unknown. */
-export interface WebhookSentry {
+interface WebhookSentry {
   eventId: string | null;
   replayId: string | null;
   traceId: string | null;

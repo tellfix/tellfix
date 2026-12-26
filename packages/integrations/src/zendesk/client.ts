@@ -23,7 +23,7 @@ export function zendeskBaseUrl(subdomain: string, url?: string): string {
   return url ?? `https://${subdomain}.zendesk.com`;
 }
 
-export interface ZendeskRequest {
+interface ZendeskRequest {
   method: "GET" | "POST" | "PUT" | "DELETE";
   /** From the host on: `/api/v2/users/me`. */
   path: string;
@@ -38,7 +38,7 @@ export interface ZendeskRequest {
   fetch?: FetchLike;
 }
 
-export interface ZendeskResponse {
+interface ZendeskResponse {
   status: number;
   body: unknown;
 }

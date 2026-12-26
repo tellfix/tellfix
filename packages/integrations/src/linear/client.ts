@@ -23,7 +23,7 @@ export class LinearApiError extends Error {
   }
 }
 
-export interface LinearGraphqlRequest {
+interface LinearGraphqlRequest {
   query: string;
   variables?: Record<string, unknown>;
   /** An OAuth access token: sent as a Bearer token. */
