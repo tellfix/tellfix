@@ -295,8 +295,8 @@ export interface CsvExportResult {
   filename: string;
 }
 
-/** A project's reports as a CSV file. */
-async function exportIssuesCsv(id: string, opts: ExportIssuesCsvOptions = {}): Promise<CsvExportResult> {
+/** A project's reports as a CSV file, or null when no rows match. */
+async function exportIssuesCsv(id: string, opts: ExportIssuesCsvOptions = {}): Promise<CsvExportResult | null> {
   const path = `/api/projects/${id}/issues/export.csv`;
   const headers = { Accept: "text/csv" };
   let res: Response;
@@ -320,6 +320,7 @@ async function exportIssuesCsv(id: string, opts: ExportIssuesCsvOptions = {}): P
     if (opts.sort) query.set("sort", opts.sort);
     res = await send(`${path}${query.size > 0 ? `?${query.toString()}` : ""}`, { headers });
   }
+  if (res.status === 204) return null;
   const fallback = `issues-${new Date().toISOString().slice(0, 10)}.csv`;
   const filename = parseFilenameFromDisposition(res.headers.get("Content-Disposition"), fallback);
   // The file is read from the database as it downloads, so it can break off.
