@@ -52,6 +52,7 @@ export interface LauncherDragOptions {
   onOffsetChange: (offset: { dx: number; dy: number } | null) => void;
   onMove: (corner: Position) => void;
   onAnnounce: (message: string) => void;
+  formatAnnouncement?: (corner: Position) => string;
 }
 
 export interface LauncherDragController {
@@ -105,6 +106,7 @@ export function createLauncherDragController({
   onOffsetChange,
   onMove,
   onAnnounce,
+  formatAnnouncement,
 }: LauncherDragOptions): LauncherDragController {
   let drag: DragState | null = null;
   // The click that ends a drag is not a request to open.
@@ -183,7 +185,7 @@ export function createLauncherDragController({
       const current = getPosition();
       const next = adjacentCorner(current, e.key);
       if (next === current) return;
-      onAnnounce(`Feedback button moved to ${POSITION_LABELS[next]}`);
+      onAnnounce(formatAnnouncement ? formatAnnouncement(next) : `Feedback button moved to ${POSITION_LABELS[next]}`);
       onMove(next);
     },
 

@@ -30,6 +30,8 @@ import type {
   SubscriptionStatus,
   TeamRole,
   TranscriptStatus,
+  WidgetCopyOverrides,
+  WidgetLocaleSetting,
 } from "@tellfix/shared";
 
 import type { SealedCredentials } from "./credentials.ts";
@@ -146,6 +148,10 @@ export interface ProjectRecord {
   nameCapture: boolean;
   /** Null for Tellfix, empty to hide, otherwise a plain-text brand name. */
   widgetBrand?: string | null;
+  /** Project default widget language (`"auto"` or a built-in locale). */
+  widgetLocale?: WidgetLocaleSetting;
+  /** Optional plain-text overrides for key widget labels. */
+  widgetCopy?: WidgetCopyOverrides;
   /** Send an automated confirmation email to reporters who supply an email. */
   sendReceiptEmail: boolean;
   /** Send an automated update email to reporters when their issue resolves. */
@@ -197,6 +203,8 @@ type NewProject = Omit<
   | "aiKey"
   | "emailCapture"
   | "widgetBrand"
+  | "widgetLocale"
+  | "widgetCopy"
   | "nameCapture"
   | "sendReceiptEmail"
   | "sendResolutionEmail"
@@ -612,6 +620,8 @@ interface ProjectStore {
       emailCapture?: EmailCaptureMode;
       nameCapture?: boolean;
       widgetBrand?: string | null;
+      widgetLocale?: WidgetLocaleSetting;
+      widgetCopy?: WidgetCopyOverrides;
       sendReceiptEmail?: boolean;
       sendResolutionEmail?: boolean;
       /** null clears it. */

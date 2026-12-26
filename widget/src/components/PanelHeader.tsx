@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { IconButton } from "./Buttons.tsx";
 import { X } from "./icons.tsx";
+import { useWidgetMessages } from "../lib/i18n/context.ts";
 
 interface PanelHeaderProps {
   title: ReactNode;
@@ -16,10 +17,11 @@ export function PanelHeader({
   title,
   titleId,
   onClose,
-  closeLabel = "Close",
+  closeLabel,
   closeAutoFocus,
   className = "mb-3",
 }: PanelHeaderProps) {
+  const m = useWidgetMessages();
   return (
     <div className={`${className} flex items-center justify-between gap-2`}>
       <h2 id={titleId} className="text-sm font-bold text-emphasis">
@@ -27,7 +29,7 @@ export function PanelHeader({
       </h2>
       <IconButton
         onClick={onClose}
-        aria-label={closeLabel}
+        aria-label={closeLabel ?? m.close}
         autoFocus={closeAutoFocus}
         className="-mr-1 text-muted hover:text-emphasis"
       >

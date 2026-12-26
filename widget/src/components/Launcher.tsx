@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { MessageSquarePlus } from "./launcher-icon.tsx";
+import { useWidgetMessages } from "../lib/i18n/context.ts";
+import { formatMessage } from "../lib/i18n/types.ts";
 import { createLauncherDragController, type LauncherDragController } from "../lib/launcher-drag.ts";
 import { posClass, type Position } from "../lib/position.ts";
 import { useStatus } from "../lib/use-status.ts";
@@ -26,10 +28,11 @@ export function Launcher({
 }: LauncherProps & { onIntent?: () => void; busy?: boolean }) {
   const [offset, setOffset] = useState<{ dx: number; dy: number } | null>(null);
   const [status, say] = useStatus();
+  const m = useWidgetMessages();
 
-  const latest = useRef({ position, onMove });
+  const latest = useRef({ position, onMove, m });
   useEffect(() => {
-    latest.current = { position, onMove };
+    latest.current = { position, onMove, m };
   });
 
   const dragRef = useRef<LauncherDragController | null>(null);
@@ -40,6 +43,8 @@ export function Launcher({
       onOffsetChange: setOffset,
       onMove: (corner) => latest.current.onMove?.(corner),
       onAnnounce: say,
+      formatAnnouncement: (corner) =>
+        formatMessage(latest.current.m.launcherMoved, { corner: latest.current.m.corners[corner] }),
     });
     return dragRef.current;
   };
@@ -59,7 +64,7 @@ export function Launcher({
         onPointerUp={(e) => getDrag().onPointerUp(e)}
         onPointerCancel={() => getDrag().onPointerCancel()}
         onLostPointerCapture={(e) => getDrag().onLostPointerCapture(e)}
-        aria-label="Send feedback"
+        aria-label={m.launcherLabel}
         aria-busy={busy ? "true" : undefined}
         aria-keyshortcuts={onMove ? "ArrowUp ArrowDown ArrowLeft ArrowRight" : undefined}
         data-tellfix-launcher=""

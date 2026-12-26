@@ -379,4 +379,61 @@ describe("tellfixTransport", () => {
       vi.useRealTimers();
     }
   });
+
+  it("parses widgetLocale and widgetCopy from /access responses and ignores invalid values", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              show: true,
+              review: "none",
+              widgetLocale: "es",
+              widgetCopy: {
+                panelTitle: "Ayuda",
+                screenshotLabel: "Captura",
+                submitLabel: "Mandar",
+                confirmationMessage: "¡Listo!",
+                unknownKey: "ignored",
+              },
+            }),
+            { status: 200 },
+          ),
+      ),
+    );
+    const t1 = tellfixTransport({ endpoint: "http://x/ingest", projectKey: "pk_1" });
+    const access = await t1.access?.();
+    expect(access).toMatchObject({
+      show: true,
+      review: "none",
+      widgetLocale: "es",
+      widgetCopy: {
+        panelTitle: "Ayuda",
+        screenshotLabel: "Captura",
+        submitLabel: "Mandar",
+        confirmationMessage: "¡Listo!",
+      },
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              show: true,
+              review: "none",
+              widgetLocale: "xx",
+              widgetCopy: { panelTitle: "   ", submitLabel: 123 },
+            }),
+            { status: 200 },
+          ),
+      ),
+    );
+    const t2 = tellfixTransport({ endpoint: "http://x/ingest", projectKey: "pk_2" });
+    const fallbackAccess = await t2.access?.();
+    expect(fallbackAccess?.widgetLocale).toBeUndefined();
+    expect(fallbackAccess?.widgetCopy).toBeUndefined();
+  });
 });

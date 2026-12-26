@@ -1179,6 +1179,8 @@ function toProject(
     emailCapture: row.emailCapture ?? "off",
     nameCapture: row.nameCapture ?? false,
     widgetBrand: row.widgetBrand ?? null,
+    widgetLocale: row.widgetLocale ?? "en",
+    widgetCopy: row.widgetCopy ?? {},
     sendReceiptEmail: row.sendReceiptEmail ?? false,
     sendResolutionEmail: row.sendResolutionEmail ?? false,
     replyToEmail: row.replyToEmail ?? null,

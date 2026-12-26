@@ -26,18 +26,20 @@ import {
   type Tool,
 } from "@tellfix/core";
 import { useDismissLayer } from "../lib/use-dismiss-layer.ts";
+import { useWidgetMessages } from "../lib/i18n/context.ts";
+import { formatMessage } from "../lib/i18n/types.ts";
 import { useShortcutMode } from "../lib/shortcut-mode.ts";
 
 /** Single-key shortcuts, the way every markup tool does it. Shown in the
  *  tooltip so they're discoverable without a legend. */
-const TOOLS: { tool: Tool; label: string; key: string; Icon: typeof Square }[] = [
-  { tool: "select", label: "Select", key: "v", Icon: MousePointer2 },
-  { tool: "box", label: "Box", key: "r", Icon: Square },
-  { tool: "arrow", label: "Arrow", key: "a", Icon: ArrowUpRight },
-  { tool: "pen", label: "Draw", key: "p", Icon: Pencil },
-  { tool: "text", label: "Text", key: "t", Icon: Type },
-  { tool: "blur", label: "Blur", key: "b", Icon: Grid3x3 },
-  { tool: "crop", label: "Crop", key: "x", Icon: Crop },
+const TOOLS: { tool: Tool; key: string; Icon: typeof Square }[] = [
+  { tool: "select", key: "v", Icon: MousePointer2 },
+  { tool: "box", key: "r", Icon: Square },
+  { tool: "arrow", key: "a", Icon: ArrowUpRight },
+  { tool: "pen", key: "p", Icon: Pencil },
+  { tool: "text", key: "t", Icon: Type },
+  { tool: "blur", key: "b", Icon: Grid3x3 },
+  { tool: "crop", key: "x", Icon: Crop },
 ];
 
 /** The markup step's tools, colour, undo, redo and Next. Controlled: it holds
@@ -93,6 +95,16 @@ export function MarkupToolbar({
   doneDisabled = false,
   onDone,
 }: MarkupToolbarProps) {
+  const m = useWidgetMessages();
+  const toolLabels: Record<Tool, string> = {
+    select: m.toolSelect,
+    box: m.toolBox,
+    arrow: m.toolArrow,
+    pen: m.toolDraw,
+    text: m.toolText,
+    blur: m.toolBlur,
+    crop: m.toolCrop,
+  };
   const [storedMode, setStoredMode, hostOff] = useShortcutMode();
   // The host's off wins over a mode handed in, and leaves no choice to show.
   const shortcutMode = hostOff ? "off" : (controlledShortcutMode ?? storedMode);
@@ -166,7 +178,8 @@ export function MarkupToolbar({
   }, [showPicker, shortcutsOpen]);
 
   const colorHint = formatShortcutHint("c", shortcutMode);
-  const shortcutsLabel = `Keyboard shortcuts: ${SHORTCUT_MODE_LABELS[shortcutMode]}`;
+  const colorTitle = formatMessage(m.colorLabel, { color: colorName(color) });
+  const shortcutsLabel = formatMessage(m.shortcutsLabel, { mode: SHORTCUT_MODE_LABELS[shortcutMode] });
 
   return (
     // Centred with flex rather than `left-1/2 -translate-x-1/2`: transforms are
@@ -218,7 +231,7 @@ export function MarkupToolbar({
           ref={shortcutsMenuRef}
           role="menu"
           tabIndex={-1}
-          aria-label="Keyboard shortcuts"
+          aria-label={m.keyboardShortcuts}
           onPointerDown={(e) => e.stopPropagation()}
           onKeyDown={moveInShortcutsMenu}
           className="pointer-events-auto flex min-w-36 max-w-full flex-col gap-0.5 rounded-xl bg-elevated p-1.5 shadow-3xl"
@@ -259,7 +272,7 @@ export function MarkupToolbar({
             so it's an icon on the far left, opposite the one button that moves
             the flow forward. */}
         <IconButton
-          label="Cancel (Esc)"
+          label={m.cancelEsc}
           autoFocusTarget
           onClick={() => {
             setPickerOpen(false);
@@ -272,7 +285,8 @@ export function MarkupToolbar({
 
         <Gap />
 
-        {TOOLS.map(({ tool: t, label, key, Icon }) => {
+        {TOOLS.map(({ tool: t, key, Icon }) => {
+          const label = toolLabels[t];
           const hint = formatShortcutHint(key, shortcutMode);
           return (
             <button
@@ -302,8 +316,8 @@ export function MarkupToolbar({
         <button
           ref={toggleRef}
           type="button"
-          title={colorHint ? `Colour: ${colorName(color)} (${colorHint})` : `Colour: ${colorName(color)}`}
-          aria-label={`Colour: ${colorName(color)}`}
+          title={colorHint ? `${colorTitle} (${colorHint})` : colorTitle}
+          aria-label={colorTitle}
           aria-keyshortcuts={formatAriaKeyShortcuts("c", shortcutMode)}
           aria-expanded={showPicker}
           disabled={disabled}
@@ -320,13 +334,13 @@ export function MarkupToolbar({
         {/* The row break under 32rem: a full-width, zero-height flex item. */}
         <span aria-hidden="true" className="hidden basis-full max-[32rem]:block" />
 
-        <IconButton label="Undo (⌘Z)" disabled={disabled || !canUndo} onClick={onUndo}>
+        <IconButton label={m.undo} disabled={disabled || !canUndo} onClick={onUndo}>
           <Undo2 className="h-4 w-4" />
         </IconButton>
-        <IconButton label="Redo (⇧⌘Z)" disabled={disabled || !canRedo || !onRedo} onClick={() => onRedo?.()}>
+        <IconButton label={m.redo} disabled={disabled || !canRedo || !onRedo} onClick={() => onRedo?.()}>
           <Redo2 className="h-4 w-4" />
         </IconButton>
-        <IconButton label="Delete (⌫)" disabled={disabled || !canDelete} onClick={onDelete}>
+        <IconButton label={m.delete} disabled={disabled || !canDelete} onClick={onDelete}>
           <Trash2 className="h-4 w-4" />
         </IconButton>
 
@@ -368,7 +382,7 @@ export function MarkupToolbar({
           onClick={onDone}
           className="flex h-9 pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] items-center gap-1.5 rounded-xl bg-brand px-4 text-sm font-bold text-on-brand shadow-button focus-ring hover:bg-brand-hover disabled:opacity-30 disabled:hover:bg-brand"
         >
-          Next
+          {m.next}
         </button>
       </div>
     </div>

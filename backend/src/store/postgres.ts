@@ -660,6 +660,8 @@ export function createPostgresStore(db: DB): FullStore {
               ...(patch.aiKey !== undefined && { aiKey: patch.aiKey }),
               ...(patch.emailCapture !== undefined && { emailCapture: patch.emailCapture }),
               ...(patch.widgetBrand !== undefined && { widgetBrand: patch.widgetBrand }),
+              ...(patch.widgetLocale !== undefined && { widgetLocale: patch.widgetLocale }),
+              ...(patch.widgetCopy !== undefined && { widgetCopy: patch.widgetCopy }),
               ...(patch.nameCapture !== undefined && { nameCapture: patch.nameCapture }),
               ...(patch.sendReceiptEmail !== undefined && { sendReceiptEmail: patch.sendReceiptEmail }),
               ...(patch.sendResolutionEmail !== undefined && { sendResolutionEmail: patch.sendResolutionEmail }),

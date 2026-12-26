@@ -1,7 +1,13 @@
 import { lazy, Suspense, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { canSessionRecord, captureShortcut, optInChoice, shortcutModePreference, takeOptInLink } from "@tellfix/core";
-import type { EmailCaptureMode, TriggerMode, WidgetTheme } from "@tellfix/shared";
+import type {
+  EmailCaptureMode,
+  TriggerMode,
+  WidgetCopyOverrides,
+  WidgetLocaleSetting,
+  WidgetTheme,
+} from "@tellfix/shared";
 import type { FixedReports, Tellfix } from "@tellfix/core";
 import { useTellfix } from "@tellfix/react";
 import { Launcher } from "./components/Launcher.tsx";
@@ -78,6 +84,8 @@ export interface TellfixWidgetProps {
   emailCapture?: EmailCaptureMode;
   /** Override whether to show the optional guest name field. */
   nameCapture?: boolean;
+  /** Override the project's widget locale (`"auto"` or a built-in locale like `"fr"`). */
+  locale?: string;
 }
 
 /**
@@ -101,6 +109,7 @@ export function TellfixWidget({
   caption,
   emailCapture,
   nameCapture,
+  locale,
 }: TellfixWidgetProps) {
   const tellfix = useTellfix();
   const handoff = useContext(LoaderHandoffContext);
@@ -330,6 +339,8 @@ export function TellfixWidget({
                 emailCapture={emailCapture ?? access.emailCapture ?? "off"}
                 nameCapture={nameCapture ?? access.nameCapture ?? false}
                 widgetBrand={access.pending ? "" : access.widgetBrand}
+                locale={locale ?? access.widgetLocale}
+                copy={access.widgetCopy}
                 accessPending={access.pending}
                 reviewerEmail={access.reviewerEmail}
                 reviewerName={access.reviewerName}
@@ -354,6 +365,8 @@ function useAccess(tellfix: Tellfix | null): {
   emailCapture?: EmailCaptureMode;
   nameCapture?: boolean;
   widgetBrand?: string;
+  widgetLocale?: WidgetLocaleSetting;
+  widgetCopy?: WidgetCopyOverrides;
   reviewerEmail?: string;
   reviewerName?: string;
 } {
@@ -363,25 +376,31 @@ function useAccess(tellfix: Tellfix | null): {
     emailCapture?: EmailCaptureMode;
     nameCapture?: boolean;
     widgetBrand?: string;
+    widgetLocale?: WidgetLocaleSetting;
+    widgetCopy?: WidgetCopyOverrides;
     reviewerEmail?: string;
     reviewerName?: string;
   } | null>(null);
   useEffect(() => {
     if (!tellfix) return;
     let current = true;
-    void tellfix.access().then(({ show, emailCapture, nameCapture, widgetBrand, reviewer }) => {
-      if (current) {
-        setAnswer({
-          for: tellfix,
-          show,
-          emailCapture,
-          nameCapture,
-          widgetBrand,
-          reviewerEmail: reviewer?.email,
-          reviewerName: reviewer?.name,
-        });
-      }
-    });
+    void tellfix
+      .access()
+      .then(({ show, emailCapture, nameCapture, widgetBrand, widgetLocale, widgetCopy, reviewer }) => {
+        if (current) {
+          setAnswer({
+            for: tellfix,
+            show,
+            emailCapture,
+            nameCapture,
+            widgetBrand,
+            widgetLocale,
+            widgetCopy,
+            reviewerEmail: reviewer?.email,
+            reviewerName: reviewer?.name,
+          });
+        }
+      });
     return () => {
       current = false;
     };
@@ -393,6 +412,8 @@ function useAccess(tellfix: Tellfix | null): {
       emailCapture: answer.emailCapture,
       nameCapture: answer.nameCapture,
       widgetBrand: answer.widgetBrand,
+      widgetLocale: answer.widgetLocale,
+      widgetCopy: answer.widgetCopy,
       reviewerEmail: answer.reviewerEmail,
       reviewerName: answer.reviewerName,
     };

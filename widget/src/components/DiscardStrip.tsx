@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef } from "react";
+import { useWidgetMessages } from "../lib/i18n/context.ts";
 import { useDismissLayer } from "../lib/use-dismiss-layer.ts";
 
 interface DiscardStripProps {
@@ -24,13 +25,16 @@ interface DiscardStripProps {
  */
 export function DiscardStrip({
   message,
-  keepLabel = "Keep editing",
-  discardLabel = "Discard",
+  keepLabel,
+  discardLabel,
   onKeep,
   onDiscard,
   dismissPriority = 30,
   className = "mb-3",
 }: DiscardStripProps) {
+  const m = useWidgetMessages();
+  const resolvedKeepLabel = keepLabel ?? m.keepEditing;
+  const resolvedDiscardLabel = discardLabel ?? m.discard;
   const titleId = useId();
   const keepRef = useRef<HTMLButtonElement>(null);
 
@@ -59,14 +63,14 @@ export function DiscardStrip({
           onClick={onKeep}
           className="inline-flex min-h-[24px] min-w-[24px] pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] items-center justify-center rounded-lg border border-default bg-background px-2.5 py-1 text-xs font-bold text-emphasis focus-ring hover:bg-interactive-hover"
         >
-          {keepLabel}
+          {resolvedKeepLabel}
         </button>
         <button
           type="button"
           onClick={onDiscard}
           className="inline-flex min-h-[24px] min-w-[24px] pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] items-center justify-center rounded-lg px-2.5 py-1 text-xs font-bold text-error focus-ring hover:bg-error-hover"
         >
-          {discardLabel}
+          {resolvedDiscardLabel}
         </button>
       </div>
     </div>

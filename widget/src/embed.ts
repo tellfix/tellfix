@@ -121,6 +121,7 @@ function ensureApp(): void {
           shortcuts: config.shortcuts,
           emailCapture: config.emailCapture,
           nameCapture: config.nameCapture,
+          locale: config.locale,
           consoleErrors: listening?.errors ?? true,
           trail: listening?.trail ?? { network: config.network, console: config.console, actions: config.actions },
           // The built widget-app.js fetches modern-screenshot and rrweb as

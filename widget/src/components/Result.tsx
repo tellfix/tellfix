@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { CompactActionButton } from "./Buttons.tsx";
 import { ArrowUpRight, Check, Copy, X } from "./icons.tsx";
 import { DiscardStrip } from "./DiscardStrip.tsx";
+import { useWidgetMessages } from "../lib/i18n/context.ts";
 import { panelClass, type Position } from "../lib/position.ts";
 
 function validHttpUrl(value?: string): string | undefined {
@@ -42,16 +43,8 @@ export interface ResultProps {
   onRetry?: () => void;
 }
 
-export function Result({
-  kind,
-  id,
-  url,
-  message,
-  thanks = "Thanks! Feedback sent.",
-  position,
-  onClose,
-  onRetry,
-}: ResultProps) {
+export function Result({ kind, id, url, message, thanks, position, onClose, onRetry }: ResultProps) {
+  const m = useWidgetMessages();
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [copyFeedback, setCopyFeedback] = useState<{ url: string; state: "copied" | "error" } | null>(null);
   const tryAgainRef = useRef<HTMLButtonElement>(null);
@@ -110,7 +103,7 @@ export function Result({
       {/* Static words, not a spinner: the ellipsis says it is under way. */}
       {kind === "loading" && (
         <p role="status" aria-live="polite" className="text-sm text-default [overflow-wrap:anywhere]">
-          {message ?? "Sending…"}
+          {message ?? m.sending}
         </p>
       )}
 
@@ -118,7 +111,7 @@ export function Result({
         <div>
           <p role="status" aria-live="polite" className="flex items-start gap-2 text-sm text-emphasis">
             <Check className="mt-0.5 h-4 w-4 shrink-0" />
-            <span className="min-w-0 [overflow-wrap:anywhere]">{thanks}</span>
+            <span className="min-w-0 [overflow-wrap:anywhere]">{thanks ?? m.confirmationMessage}</span>
           </p>
           {safeUrl ? (
             <>
@@ -134,7 +127,7 @@ export function Result({
                   ) : (
                     <Copy className="h-3.5 w-3.5 shrink-0" />
                   )}
-                  <span>{copyState === "copied" ? "Copied" : "Copy link"}</span>
+                  <span>{copyState === "copied" ? m.copied : m.copyLink}</span>
                 </CompactActionButton>
                 <a
                   href={safeUrl}
@@ -142,14 +135,14 @@ export function Result({
                   rel="noopener noreferrer"
                   className="inline-flex min-h-[24px] min-w-[24px] pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] items-center gap-0.5 whitespace-nowrap rounded-md text-xs font-bold text-emphasis hover:text-default focus-ring"
                 >
-                  <span>Open report</span>
+                  <span>{m.openReport}</span>
                   <ArrowUpRight className="h-3.5 w-3.5 shrink-0" />
                 </a>
                 <CompactActionButton
                   onClick={onClose}
                   className="ml-auto whitespace-nowrap text-muted hover:text-emphasis"
                 >
-                  Close
+                  {m.close}
                 </CompactActionButton>
               </div>
               <p
@@ -157,16 +150,12 @@ export function Result({
                 aria-live="polite"
                 className={copyState === "error" ? "mt-2 text-xs text-muted" : "sr-only"}
               >
-                {copyState === "copied"
-                  ? "Link copied to clipboard."
-                  : copyState === "error"
-                    ? "Couldn't copy link. Use Open report instead."
-                    : ""}
+                {copyState === "copied" ? m.linkCopiedAnnouncement : copyState === "error" ? m.copyLinkFailed : ""}
               </p>
             </>
           ) : (
             <CompactActionButton onClick={onClose} className="mt-3 text-muted hover:text-emphasis">
-              Close
+              {m.close}
             </CompactActionButton>
           )}
         </div>
@@ -179,11 +168,11 @@ export function Result({
               keeps its size beside it. */}
           <p role="alert" aria-live="assertive" className="flex items-start gap-2 text-sm text-error">
             <X className="mt-0.5 h-4 w-4 shrink-0" />
-            <span className="min-w-0 [overflow-wrap:anywhere]">{message ?? "Something went wrong"}</span>
+            <span className="min-w-0 [overflow-wrap:anywhere]">{message ?? m.somethingWentWrong}</span>
           </p>
           {confirming ? (
             <DiscardStrip
-              message="Discard this draft?"
+              message={m.discardDraft}
               onKeep={() => setConfirmDiscard(false)}
               onDiscard={() => {
                 setConfirmDiscard(false);
@@ -195,11 +184,11 @@ export function Result({
             <div className="mt-3 flex gap-3">
               {onRetry && (
                 <CompactActionButton ref={tryAgainRef} onClick={onRetry} className="text-emphasis hover:text-default">
-                  Try again
+                  {m.tryAgain}
                 </CompactActionButton>
               )}
               <CompactActionButton onClick={handleDismiss} className="text-muted hover:text-emphasis">
-                Dismiss
+                {m.dismiss}
               </CompactActionButton>
             </div>
           )}

@@ -62,6 +62,37 @@ const alertEmail = z.string().trim().toLowerCase().refine(isValidEmail, "must be
 /** The longest `resolutionMessage` a project may set, in characters. */
 export const RESOLUTION_MESSAGE_MAX = 1000;
 
+const WIDGET_LOCALE_SETTINGS = ["auto", "en", "es", "fr", "de", "pt", "ja", "nl", "it"] as const;
+
+const copyOverrideField = (max: number) =>
+  z
+    .string()
+    .max(max)
+    .nullable()
+    .transform((v) => {
+      if (v === null) return undefined;
+      const cleaned = v.replace(/[\r\n\t]+/g, " ").trim();
+      return cleaned.length > 0 ? cleaned : undefined;
+    })
+    .optional();
+
+const widgetCopySchema = z
+  .object({
+    panelTitle: copyOverrideField(60),
+    screenshotLabel: copyOverrideField(40),
+    submitLabel: copyOverrideField(30),
+    confirmationMessage: copyOverrideField(120),
+  })
+  .strict()
+  .transform((obj) => {
+    const out: Partial<Record<"panelTitle" | "screenshotLabel" | "submitLabel" | "confirmationMessage", string>> = {};
+    if (obj.panelTitle) out.panelTitle = obj.panelTitle;
+    if (obj.screenshotLabel) out.screenshotLabel = obj.screenshotLabel;
+    if (obj.submitLabel) out.submitLabel = obj.submitLabel;
+    if (obj.confirmationMessage) out.confirmationMessage = obj.confirmationMessage;
+    return out;
+  });
+
 const updateSchema = z
   .object({
     name: z.string().min(1).max(100).optional(),
@@ -84,6 +115,8 @@ const updateSchema = z
     emailCapture: z.enum(["off", "optional", "required"]).optional(),
     nameCapture: z.boolean().optional(),
     widgetBrand: z.string().trim().max(60).nullable().optional(),
+    widgetLocale: z.enum(WIDGET_LOCALE_SETTINGS).optional(),
+    widgetCopy: widgetCopySchema.optional(),
     sendReceiptEmail: z.boolean().optional(),
     sendResolutionEmail: z.boolean().optional(),
     /** Optional Reply-To email address for automated reporter emails; blank or null clears it. */
@@ -136,6 +169,8 @@ const updateSchema = z
       b.emailCapture !== undefined ||
       b.nameCapture !== undefined ||
       b.widgetBrand !== undefined ||
+      b.widgetLocale !== undefined ||
+      b.widgetCopy !== undefined ||
       b.sendReceiptEmail !== undefined ||
       b.sendResolutionEmail !== undefined ||
       b.replyToEmail !== undefined ||

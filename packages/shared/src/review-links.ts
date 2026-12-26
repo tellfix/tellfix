@@ -1,4 +1,5 @@
 import type { EmailCaptureMode } from "./project.ts";
+import type { WidgetCopyOverrides, WidgetLocaleSetting } from "./widget-locale.ts";
 
 // Review links: a project's way to let someone without an account, such as an
 // agency's client, send reports as themselves. Each link is a secret made for
@@ -64,4 +65,8 @@ export interface WidgetAccess {
   nameCapture?: boolean;
   /** Omitted for Tellfix attribution, empty for no footer, otherwise plain text. */
   widgetBrand?: string;
+  /** Project default widget locale when non-English (`"auto"` or a built-in locale). */
+  widgetLocale?: WidgetLocaleSetting;
+  /** Non-empty plain-text overrides for key widget labels. */
+  widgetCopy?: WidgetCopyOverrides;
 }
