@@ -18,6 +18,7 @@ import { StatusBanner } from "../components/ui/status-banner";
 import { api, ApiError } from "../lib/api";
 import { getReportNoteDisplay, issueTitle } from "../lib/issue";
 import { useAppEvents } from "../lib/use-app-events";
+import { useReplayTrailSync } from "../lib/use-replay-trail-sync";
 import { usePageTitle } from "../lib/page-title";
 import { cn, timeAgo } from "../lib/utils";
 
@@ -275,6 +276,8 @@ export function SharedReport() {
   usePageTitle(issue ? issueTitle(issue) : unavailable ? "Report unavailable" : null);
 
   const appEvents = useAppEvents(issue?.events, "omit");
+  const { replayRef, replayMeta, replayTime, replayMarkers, handleReplayMeta, handleReplayTime, seekReplayTo } =
+    useReplayTrailSync(token && issue ? `${token}:${issue.id}` : token, issue?.metadata);
 
   useEffect(() => {
     if (!token) return;
@@ -370,7 +373,16 @@ export function SharedReport() {
         </header>
 
         <div className="mt-6 grid gap-8 p-4 pt-6 sm:p-6 lg:grid-cols-[minmax(0,1.75fr)_minmax(260px,1fr)]">
-          <ReportMediaColumn issue={issue} appEvents={appEvents} onZoom={setZoomUrl} replayCredentials="omit">
+          <ReportMediaColumn
+            issue={issue}
+            appEvents={appEvents}
+            onZoom={setZoomUrl}
+            replayCredentials="omit"
+            replayRef={replayRef}
+            onReplayMeta={handleReplayMeta}
+            onReplayTimeChange={handleReplayTime}
+            replayMarkers={replayMarkers}
+          >
             {issue.allowGuestComments && token && <GuestCommentsSection token={token} />}
           </ReportMediaColumn>
 
@@ -383,7 +395,13 @@ export function SharedReport() {
 
             <ReportEnvironment issue={issue} wrap />
 
-            <IssueTrail metadata={m} />
+            <IssueTrail
+              metadata={m}
+              reportedAt={issue.createdAt}
+              replayStart={replayMeta?.startTime}
+              replayTime={replayMeta ? replayTime : undefined}
+              onSeek={replayMeta ? seekReplayTo : undefined}
+            />
           </aside>
         </div>
 
