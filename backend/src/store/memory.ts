@@ -182,6 +182,14 @@ export function createMemoryStore(): Store {
       async isEmailUnsubscribed(projectId, email) {
         return unsubscribes.has(unsubKey(projectId, email));
       },
+      async listUnsubscribedEmails(projectId, emails) {
+        const result = new Set<string>();
+        for (const email of emails) {
+          const normalized = email.trim().toLowerCase();
+          if (unsubscribes.has(unsubKey(projectId, normalized))) result.add(normalized);
+        }
+        return result;
+      },
       async unsubscribeEmail(projectId, email) {
         unsubscribes.add(unsubKey(projectId, email));
       },

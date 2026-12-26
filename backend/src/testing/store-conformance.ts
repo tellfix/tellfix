@@ -386,6 +386,36 @@ function projectTests(get: () => Store) {
     expect(await store.projects.listForTeams([])).toEqual([]);
   });
 
+  it("batches unsubscribe lookups case-insensitively, scoped per project, and across chunks", async () => {
+    const store = get();
+    const projectA = await newProject(store);
+    const projectB = await newProject(store);
+
+    expect(await store.projects.listUnsubscribedEmails(projectA.id, [])).toEqual(new Set());
+
+    await store.projects.unsubscribeEmail(projectA.id, "  Alice@Example.com ");
+    await store.projects.unsubscribeEmail(projectA.id, "bob@example.com");
+    await store.projects.unsubscribeEmail(projectB.id, "carol@example.com");
+
+    const found = await store.projects.listUnsubscribedEmails(projectA.id, [
+      "ALICE@example.com",
+      " alice@example.com ",
+      "carol@example.com",
+      "dave@example.com",
+    ]);
+    expect(found).toEqual(new Set(["alice@example.com"]));
+
+    // Crosses the 500-address chunk boundary in Postgres and Convex stores.
+    const bulk = Array.from({ length: 520 }, (_, i) => `user${i}@example.com`);
+    await store.projects.unsubscribeEmail(projectA.id, "user515@example.com");
+    const bulkFound = await store.projects.listUnsubscribedEmails(projectA.id, [
+      "  USER515@EXAMPLE.COM  ",
+      ...bulk,
+      "BOB@EXAMPLE.COM",
+    ]);
+    expect(bulkFound).toEqual(new Set(["bob@example.com", "user515@example.com"]));
+  });
+
   it("deletes a project with its issues", async () => {
     const store = get();
     const project = await newProject(store);
