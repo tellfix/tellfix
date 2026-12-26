@@ -1,8 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { Deps } from "../deps.ts";
 import type { DeliveryRecord, TeamMemberProfile } from "../store/types.ts";
-import { deliveriesForIssues, resolveMentionedUserIds, withoutMemberEmails } from "./collaboration.ts";
+import {
+  deliveriesForIssues,
+  resolveMentionedUserIds,
+  resolveTeamUsers,
+  withoutMemberEmails,
+} from "./collaboration.ts";
 
 function member(userId: string, email: string, name: string | null = null): TeamMemberProfile {
   return { teamId: "t", userId, role: "member", createdAt: new Date(0), email, name, image: null };
@@ -81,5 +86,113 @@ describe("withoutMemberEmails", () => {
     const text = "@bobby @bob.b @bob+x help@bob";
     expect(withoutMemberEmails(text, members)).toBe(text);
     expect(withoutMemberEmails("@bob stone", [bob, stone])).toBe("@Bob Stone stone");
+  });
+});
+
+describe("resolveTeamUsers", () => {
+  it("returns an empty map immediately with zero store calls when no non-null user IDs exist", async () => {
+    const membersFn = vi.fn(async () => []);
+    const getUser = vi.fn(async () => null);
+    const store = {
+      teams: { members: membersFn },
+      auth: { adapter: () => ({ getUser }) },
+    } as unknown as Deps["store"];
+
+    const result = await resolveTeamUsers(store, ["t1"], [null, undefined, ""]);
+
+    expect(result.size).toBe(0);
+    expect(membersFn).not.toHaveBeenCalled();
+    expect(getUser).not.toHaveBeenCalled();
+  });
+
+  it("deduplicates teams and user IDs, fetches teams once in parallel, and skips getUser for current members", async () => {
+    const teamMembers: Record<string, TeamMemberProfile[]> = {
+      t1: [
+        {
+          teamId: "t1",
+          userId: "u1",
+          role: "owner",
+          createdAt: new Date(0),
+          email: "u1@acme.test",
+          name: "Alice",
+          image: "https://img/1",
+        },
+      ],
+      t2: [
+        {
+          teamId: "t2",
+          userId: "u2",
+          role: "member",
+          createdAt: new Date(0),
+          email: "u2@acme.test",
+          name: null,
+          image: null,
+        },
+      ],
+    };
+    const membersFn = vi.fn(async (tid: string) => teamMembers[tid] ?? []);
+    const getUser = vi.fn(async () => null);
+    const store = {
+      teams: { members: membersFn },
+      auth: { adapter: () => ({ getUser }) },
+    } as unknown as Deps["store"];
+
+    const result = await resolveTeamUsers(store, ["t1", "t2", "t1"], ["u1", "u2", "u1", null]);
+
+    expect(membersFn).toHaveBeenCalledTimes(2);
+    expect(getUser).not.toHaveBeenCalled();
+    expect(result.get("u1")).toEqual({ id: "u1", email: "u1@acme.test", name: "Alice", image: "https://img/1" });
+    expect(result.get("u2")).toEqual({ id: "u2", email: "u2@acme.test", name: null, image: null });
+  });
+
+  it("falls back to bounded-concurrency getUser lookups for former members and omits deleted users", async () => {
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const formerIds = Array.from({ length: 25 }, (_, i) => `former_${i}`);
+    const getUser = vi.fn(async (id: string) => {
+      inFlight++;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((r) => setTimeout(r, 2));
+      inFlight--;
+      if (id === "deleted_user") return null;
+      return { id, email: `${id}@acme.test`, emailVerified: null, name: `Former ${id}`, image: null };
+    });
+    const store = {
+      teams: { members: vi.fn(async () => [bob]) },
+      auth: { adapter: () => ({ getUser }) },
+    } as unknown as Deps["store"];
+
+    const result = await resolveTeamUsers(store, ["t"], [bob.userId, ...formerIds, "deleted_user", "former_0"]);
+
+    expect(getUser).toHaveBeenCalledTimes(26);
+    expect(maxInFlight).toBeGreaterThan(1);
+    expect(maxInFlight).toBeLessThanOrEqual(10);
+    expect(result.get(bob.userId)).toEqual({ id: bob.userId, email: bob.email, name: bob.name, image: null });
+    expect(result.get("former_24")).toEqual({
+      id: "former_24",
+      email: "former_24@acme.test",
+      name: "Former former_24",
+      image: null,
+    });
+    expect(result.has("deleted_user")).toBe(false);
+  });
+
+  it("skips team lookup and resolves unique users via bounded getUser when store.teams is undefined", async () => {
+    const getUser = vi.fn(async (id: string) => ({
+      id,
+      email: `${id}@acme.test`,
+      emailVerified: null,
+      name: `User ${id}`,
+      image: null,
+    }));
+    const store = {
+      auth: { adapter: () => ({ getUser }) },
+    } as unknown as Deps["store"];
+
+    const result = await resolveTeamUsers(store, ["t1"], ["u1", "u2", "u1"]);
+
+    expect(getUser).toHaveBeenCalledTimes(2);
+    expect(result.get("u1")?.name).toBe("User u1");
+    expect(result.get("u2")?.name).toBe("User u2");
   });
 });

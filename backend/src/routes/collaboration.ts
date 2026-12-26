@@ -7,6 +7,7 @@ import { issueAccess, projectAccess } from "../lib/access.ts";
 import {
   reporterReplyAddress,
   resolveMentionedUserIds,
+  resolveTeamUsers,
   sendMentionEmails,
   sendReporterReplyEmail,
   slugifyTag,
@@ -118,40 +119,15 @@ async function loadCommentUsers(
   teamId: string,
   userIds: Iterable<string | null>,
 ): Promise<Map<string, CommentUser>> {
+  const users = await resolveTeamUsers(store, [teamId], userIds);
   const map = new Map<string, CommentUser>();
-  const wanted = new Set<string>();
-  for (const id of userIds) if (id) wanted.add(id);
-  if (wanted.size === 0) return map;
-
-  if (store.teams) {
-    const members = await store.teams.members(teamId);
-    for (const m of members) {
-      if (wanted.has(m.userId)) {
-        map.set(m.userId, {
-          id: m.userId,
-          email: m.email,
-          ...(m.name && { name: m.name }),
-          ...(m.image && { image: m.image }),
-        });
-      }
-    }
-  }
-  const missing = [...wanted].filter((id) => !map.has(id));
-  if (missing.length > 0 && store.auth) {
-    const adapter = store.auth.adapter();
-    await Promise.all(
-      missing.map(async (id) => {
-        const user = await adapter.getUser?.(id);
-        if (user) {
-          map.set(id, {
-            id: user.id,
-            email: user.email,
-            ...(user.name && { name: user.name }),
-            ...(user.image && { image: user.image }),
-          });
-        }
-      }),
-    );
+  for (const [id, user] of users) {
+    map.set(id, {
+      id: user.id,
+      email: user.email,
+      ...(user.name && { name: user.name }),
+      ...(user.image && { image: user.image }),
+    });
   }
   return map;
 }
