@@ -462,6 +462,14 @@ export const crashSummary = v.object({
   stackLines: v.number(),
 });
 
+export const storedAttachment = v.object({
+  id: v.string(),
+  key: v.string(),
+  filename: v.string(),
+  mime: v.string(),
+  sizeBytes: v.number(),
+});
+
 export const issueFields = {
   id: v.string(),
   projectId: v.string(),
@@ -501,6 +509,8 @@ export const issueFields = {
   audioMime: nullable(v.string()),
   audioTranscript: nullable(v.string()),
   audioTranscriptStatus: nullable(transcriptStatus),
+  // Optional: issues stored before file attachments lack this field.
+  attachments: v.optional(nullable(v.array(storedAttachment))),
   region: nullable(region),
   metadata: capturedMetadata,
   // An imported issue's tool and its id there. Optional: issues stored

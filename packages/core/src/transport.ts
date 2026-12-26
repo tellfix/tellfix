@@ -28,6 +28,8 @@ export interface Report {
   session?: Blob;
   /** Voice note, or the mic track of a recording. */
   audio?: Blob;
+  /** Supporting files attached by the reporter. */
+  attachments?: File[];
 }
 
 /** What a transport reports back. `id` is whatever the receiving side assigned,
@@ -164,6 +166,11 @@ export function tellfixTransport({
         }
         if (report.audio && report.audio.size > 0) {
           fd.append("audio", report.audio, audioFilename(report.audio.type));
+        }
+        if (report.attachments) {
+          for (const attachment of report.attachments) {
+            fd.append("attachments", attachment, attachment.name);
+          }
         }
         return { method: "POST", body: fd, mode: "cors", credentials, headers: requestHeaders, signal };
       };

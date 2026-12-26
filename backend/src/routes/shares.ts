@@ -17,6 +17,7 @@ import {
   formatSharedIssueMarkdown,
   isSharedFileKind,
   newShareToken,
+  sharedAttachmentUrl,
   sharedFileUrl,
   type SharedFileKind,
   shareUrl,
@@ -321,13 +322,16 @@ export const sharedRoute = new Hono<AppEnv>()
     const live = await liveShare(c, c.req.param("token"));
     if (!live) return c.json({ error: "Not found" }, 404);
     const { options } = c.get("deps");
-    const fileUrl = (kind: SharedFileKind) => sharedFileUrl(options.publicUrl, c.req.param("token"), kind);
+    const token = c.req.param("token");
+    const fileUrl = (kind: SharedFileKind) => sharedFileUrl(options.publicUrl, token, kind);
+    const attachmentUrl = (attachmentId: string) => sharedAttachmentUrl(options.publicUrl, token, attachmentId);
     const shared = toSharedIssue(
       live.issue,
       live.project,
       fileUrl,
       live.share.includeReporter,
       live.share.allowGuestComments,
+      attachmentUrl,
     );
     if (wantsMarkdown(c.req.query("format"), c.req.header("accept"))) {
       return c.text(formatSharedIssueMarkdown(shared), 200, { "Content-Type": "text/markdown; charset=utf-8" });
@@ -413,6 +417,16 @@ export const sharedRoute = new Hono<AppEnv>()
       return c.json<SharedComment>(toSharedComment(created, new Map()), 201);
     },
   )
+  .get("/:token/files/attachments/:attachmentId", async (c) => {
+    const tooMany = await limited(c, "files");
+    if (tooMany) return tooMany;
+    const live = await liveShare(c, c.req.param("token"));
+    const attachmentId = c.req.param("attachmentId");
+    const attachment = live?.issue.attachments?.find((a) => a.id === attachmentId);
+    const key = attachment?.key;
+    if (!key || !isValidStorageKey(key)) return c.json({ error: "Not found" }, 404);
+    return protectedFile(c.get("deps").storage, key, c.req.header("range"), GUEST_HEADERS);
+  })
   .get("/:token/files/:kind", async (c) => {
     const tooMany = await limited(c, "files");
     if (tooMany) return tooMany;

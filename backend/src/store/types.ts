@@ -27,6 +27,7 @@ import type {
   PlanId,
   ProjectKey,
   Region,
+  StoredAttachment,
   SubscriptionStatus,
   TeamRole,
   TranscriptStatus,
@@ -265,6 +266,8 @@ export interface IssueRecord {
   audioMime: string | null;
   audioTranscript: string | null;
   audioTranscriptStatus: TranscriptStatus | null;
+  /** User-uploaded supporting file attachments; null when none were attached. */
+  attachments: StoredAttachment[] | null;
   region: Region | null;
   metadata: CapturedMetadata;
   /** For an issue imported from another tool: the tool, and the issue's id
@@ -355,6 +358,7 @@ export type NewIssue = Omit<
   | "eventsKey"
   | "crashKey"
   | "crash"
+  | "attachments"
   | "duplicateOf"
   | "assigneeId"
   | "embedding"
@@ -366,7 +370,15 @@ export type NewIssue = Omit<
   Partial<
     Pick<
       IssueRecord,
-      "status" | "priority" | "closeReason" | "importSource" | "importId" | "eventsKey" | "crashKey" | "crash"
+      | "status"
+      | "priority"
+      | "closeReason"
+      | "importSource"
+      | "importId"
+      | "eventsKey"
+      | "crashKey"
+      | "crash"
+      | "attachments"
     >
   > & {
     createdAt?: Date;

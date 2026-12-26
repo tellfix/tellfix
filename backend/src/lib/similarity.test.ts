@@ -48,6 +48,7 @@ function report(over: Partial<IssueRecord> & { url?: string; errors?: string[]; 
     audioMime: null,
     audioTranscript: null,
     audioTranscriptStatus: null,
+    attachments: null,
     region: null,
     receiptEmailSentAt: null,
     resolutionEmailSentAt: null,

@@ -1211,6 +1211,7 @@ type IssueDoc = Omit<
   | "eventsKey"
   | "crashKey"
   | "crash"
+  | "attachments"
   | "duplicateOf"
   | "assigneeId"
   | "embedding"
@@ -1230,6 +1231,7 @@ type IssueDoc = Omit<
     eventsKey?: string | null;
     crashKey?: string | null;
     crash?: IssueRecord["crash"];
+    attachments?: IssueRecord["attachments"];
     receiptEmailSentAt?: number | null;
     resolutionEmailSentAt?: number | null;
   };
@@ -1262,6 +1264,7 @@ function toIssue({
     eventsKey: row.eventsKey ?? null,
     crashKey: row.crashKey ?? null,
     crash: row.crash ?? null,
+    attachments: row.attachments ?? null,
     status: status ?? "open",
     priority: priority ?? "none",
     closeReason: closeReason ?? null,

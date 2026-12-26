@@ -13,6 +13,21 @@ export interface StoredFile {
   url?: string;
 }
 
+/** Metadata for a user-uploaded supporting file stored on an issue. */
+export interface StoredAttachment {
+  id: string;
+  key: string;
+  filename: string;
+  mime: string;
+  sizeBytes: number;
+}
+
+/** A user-uploaded file attachment returned on an `Issue` or `SharedIssue`,
+ *  with its optional short-lived signed download URL. */
+export interface IssueAttachment extends StoredAttachment {
+  url?: string;
+}
+
 /** Lifecycle of the voice-note transcription. Absent when transcription is
  *  disabled or the issue has no audio. */
 export type TranscriptStatus = "pending" | "done" | "failed";
@@ -176,6 +191,8 @@ export interface Issue {
     transcript?: string;
     transcriptStatus?: TranscriptStatus;
   };
+  /** Supporting files uploaded with the report (optional, up to 5 files). */
+  attachments?: IssueAttachment[];
   /** The highlighted area - only for screenshot submissions. */
   region?: Region;
   metadata: CapturedMetadata;

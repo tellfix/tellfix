@@ -9,6 +9,7 @@ export {
   type IngestLimits,
   type IngestRejection,
   type IngestResult,
+  type ParsedAttachment,
   type RasterImageMime,
 } from "./ingest.ts";
 export {

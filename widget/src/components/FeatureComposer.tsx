@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import type { Importance } from "@tellfix/core";
+import { AttachmentPicker } from "./AttachmentPicker.tsx";
 import { CompactActionButton } from "./Buttons.tsx";
 import { type ComposerBaseProps, ComposerShell } from "./ComposerShell.tsx";
 import { Camera, ImageOff, Pencil } from "./icons.tsx";
@@ -33,6 +34,7 @@ export interface FeatureComposerProps extends ComposerBaseProps {
     importance: Importance | undefined,
     email?: string,
     name?: string,
+    attachments?: File[],
   ) => void;
 }
 
@@ -64,11 +66,12 @@ export function FeatureComposer({
   const [text, setText] = useState(restored?.text ?? "");
   const [audio, setAudio] = useState<Blob | null>(null);
   const [importance, setImportance] = useState<Importance | undefined>(restored?.importance);
+  const [attachments, setAttachments] = useState<File[]>([]);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const hasShot = !!screenshotUrl || !!capturePending;
 
   const draft = useComposerDraftState({
-    hasContent: text.trim().length > 0 || audio !== null || importance !== undefined,
+    hasContent: text.trim().length > 0 || audio !== null || importance !== undefined || attachments.length > 0,
     hasStandaloneContent: hasShot,
     onDirtyChange,
     onCancel,
@@ -108,7 +111,8 @@ export function FeatureComposer({
       block={block}
       onContentBlocked={() => textareaRef.current?.focus()}
       onSubmit={(trimmedEmail, trimmedName) => {
-        if (trimmedName) onSubmit(text, audio, importance, trimmedEmail, trimmedName);
+        if (attachments.length > 0) onSubmit(text, audio, importance, trimmedEmail, trimmedName, attachments);
+        else if (trimmedName) onSubmit(text, audio, importance, trimmedEmail, trimmedName);
         else if (trimmedEmail) onSubmit(text, audio, importance, trimmedEmail);
         else onSubmit(text, audio, importance);
       }}
@@ -199,6 +203,14 @@ export function FeatureComposer({
           <Camera className="h-3.5 w-3.5" /> Add a screenshot
         </CompactActionButton>
       )}
+
+      <AttachmentPicker
+        files={attachments}
+        onChange={(next) => {
+          setAttachments(next);
+          if (draft.showConfirm) draft.keepEditing();
+        }}
+      />
     </ComposerShell>
   );
 }

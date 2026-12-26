@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ConvexCaller } from "../convex-caller.ts";
 import { ConvexStorage } from "./convex.ts";
-import { mimeForKey, safeStorageContentType } from "./mime.ts";
+import { contentDispositionForKey, isAttachmentKey, mimeForKey, safeStorageContentType } from "./mime.ts";
 
 describe("storage mime helpers", () => {
   afterEach(() => {
@@ -13,11 +13,20 @@ describe("storage mime helpers", () => {
     expect(safeStorageContentType("image/png")).toBe("image/png");
     expect(safeStorageContentType("image/jpeg")).toBe("image/jpeg");
     expect(safeStorageContentType("image/webp")).toBe("image/webp");
+    expect(safeStorageContentType("image/gif")).toBe("image/gif");
     expect(safeStorageContentType("IMAGE/PNG; charset=binary")).toBe("image/png");
     expect(safeStorageContentType("video/webm; codecs=vp8,opus")).toBe("video/webm");
     expect(safeStorageContentType("audio/webm;codecs=opus")).toBe("audio/webm");
     expect(safeStorageContentType("application/json")).toBe("application/json");
     expect(safeStorageContentType("application/gzip")).toBe("application/gzip");
+    expect(safeStorageContentType("application/pdf")).toBe("application/pdf");
+    expect(safeStorageContentType("text/plain")).toBe("text/plain");
+    expect(safeStorageContentType("text/csv")).toBe("text/csv");
+    expect(safeStorageContentType("application/zip")).toBe("application/zip");
+    expect(safeStorageContentType("application/msword")).toBe("application/msword");
+    expect(safeStorageContentType("application/vnd.openxmlformats-officedocument.wordprocessingml.document")).toBe(
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    );
     // Every audio and video type ingest takes keeps its type, for playback.
     expect(safeStorageContentType("audio/3gpp")).toBe("audio/3gpp");
     expect(safeStorageContentType("audio/x-wav")).toBe("audio/x-wav");
@@ -34,12 +43,39 @@ describe("storage mime helpers", () => {
     expect(safeStorageContentType("audio/<script>")).toBe("application/octet-stream");
   });
 
-  it("never maps svg or html extensions in mimeForKey", () => {
+  it("never maps svg or html extensions in mimeForKey and maps safe attachment extensions", () => {
     expect(mimeForKey("p/i/screenshot.png")).toBe("image/png");
     expect(mimeForKey("p/i/screenshot.jpg")).toBe("image/jpeg");
     expect(mimeForKey("p/i/screenshot.webp")).toBe("image/webp");
+    expect(mimeForKey("p/i/attachments/a.gif")).toBe("image/gif");
+    expect(mimeForKey("p/i/attachments/a.pdf")).toBe("application/pdf");
+    expect(mimeForKey("p/i/attachments/a.har")).toBe("application/json");
+    expect(mimeForKey("p/i/attachments/a.log")).toBe("text/plain");
+    expect(mimeForKey("p/i/attachments/a.csv")).toBe("text/csv");
+    expect(mimeForKey("p/i/attachments/a.zip")).toBe("application/zip");
     expect(mimeForKey("p/i/screenshot.svg")).toBe("application/octet-stream");
     expect(mimeForKey("p/i/page.html")).toBe("application/octet-stream");
+  });
+
+  it("forces Content-Disposition: attachment on non-image attachments only", () => {
+    expect(isAttachmentKey("p/i/attachments/a1.pdf")).toBe(true);
+    expect(isAttachmentKey("p/i/screenshot.png")).toBe(false);
+
+    expect(contentDispositionForKey("p/i/attachments/a1.pdf")).toBe("attachment");
+    expect(contentDispositionForKey("p/i/attachments/a1.har")).toBe("attachment");
+    expect(contentDispositionForKey("p/i/attachments/a1.txt")).toBe("attachment");
+    expect(contentDispositionForKey("p/i/attachments/a1.zip")).toBe("attachment");
+    expect(contentDispositionForKey("p/i/attachments/a1.mp4")).toBe("attachment");
+
+    // Raster image attachments can render inline (thumbnails/lightbox)
+    expect(contentDispositionForKey("p/i/attachments/a1.png")).toBeUndefined();
+    expect(contentDispositionForKey("p/i/attachments/a1.jpg")).toBeUndefined();
+    expect(contentDispositionForKey("p/i/attachments/a1.webp")).toBeUndefined();
+    expect(contentDispositionForKey("p/i/attachments/a1.gif")).toBeUndefined();
+
+    // Built-in capture artifacts stay inline
+    expect(contentDispositionForKey("p/i/screenshot.png")).toBeUndefined();
+    expect(contentDispositionForKey("p/i/session.json.gz")).toBeUndefined();
   });
 
   it("coerces active Content-Type headers in ConvexStorage.put", async () => {

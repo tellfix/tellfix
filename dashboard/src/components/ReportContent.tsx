@@ -1,6 +1,6 @@
 import { useState, type ReactNode, type Ref } from "react";
-import { ExternalLink, Lightbulb, ZoomIn } from "lucide-react";
-import type { Issue, Region } from "@tellfix/shared";
+import { Download, ExternalLink, FileText, Lightbulb, ZoomIn } from "lucide-react";
+import type { Issue, IssueAttachment, Region } from "@tellfix/shared";
 import {
   SessionReplay,
   type SessionReplayHandle,
@@ -40,6 +40,7 @@ type ReportIssue = Pick<
   | "session"
   | "crash"
   | "audio"
+  | "attachments"
   | "region"
   | "metadata"
   | "imported"
@@ -269,8 +270,110 @@ export function ReportMediaColumn({
           </audio>
         </Figure>
       )}
+      {issue.attachments && issue.attachments.length > 0 && (
+        <AttachmentsFigure attachments={issue.attachments} onZoom={onZoom} />
+      )}
       {children}
     </div>
+  );
+}
+
+const RASTER_IMAGE_MIMES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+
+function formatAttachmentSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) {
+    const kb = bytes / 1024;
+    return `${kb >= 100 ? Math.round(kb) : Number(kb.toFixed(1))} KB`;
+  }
+  const mb = bytes / (1024 * 1024);
+  return `${mb >= 100 ? Math.round(mb) : Number(mb.toFixed(1))} MB`;
+}
+
+function attachmentBadge(filename: string, mime: string): string {
+  const dot = filename.lastIndexOf(".");
+  if (dot > 0 && dot < filename.length - 1) {
+    return filename.slice(dot + 1).toUpperCase();
+  }
+  const sub = mime.split("/")[1]?.split(";")[0]?.trim();
+  return (sub || "FILE").toUpperCase();
+}
+
+function AttachmentsFigure({
+  attachments,
+  onZoom,
+}: {
+  attachments: readonly IssueAttachment[];
+  onZoom: (url: string) => void;
+}) {
+  const count = attachments.length;
+  return (
+    <Figure label="Attachments" aside={`${count} ${count === 1 ? "file" : "files"}`}>
+      <ul className="space-y-2 rounded-xl bg-elevated p-3">
+        {attachments.map((att) => {
+          const isImage = RASTER_IMAGE_MIMES.has(att.mime.toLowerCase());
+          const badge = attachmentBadge(att.filename, att.mime);
+          const sizeLabel = formatAttachmentSize(att.sizeBytes);
+          return (
+            <li key={att.id} className="flex items-center justify-between gap-3 rounded-lg bg-background px-3 py-2">
+              <div className="flex min-w-0 flex-1 items-center gap-3">
+                {isImage && att.url ? (
+                  <button
+                    type="button"
+                    onClick={() => onZoom(att.url as string)}
+                    aria-label={`Preview ${att.filename}`}
+                    className="group relative flex min-w-0 flex-1 items-center gap-3 rounded-md text-left focus-ring"
+                  >
+                    <img
+                      src={att.url}
+                      alt={att.filename}
+                      className="h-10 w-10 shrink-0 rounded-md bg-elevated object-cover"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <span className="block truncate text-sm text-emphasis group-hover:underline" title={att.filename}>
+                        {att.filename}
+                      </span>
+                      <span className="mt-0.5 flex items-center gap-2 text-xs text-muted">
+                        <span className="rounded-md bg-elevated px-1.5 py-0.5 text-xs text-default">{badge}</span>
+                        <span>{sizeLabel}</span>
+                      </span>
+                    </div>
+                  </button>
+                ) : (
+                  <div className="flex min-w-0 flex-1 items-center gap-3">
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-elevated text-muted">
+                      <FileText className="h-4 w-4" aria-hidden />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <span className="block truncate text-sm text-emphasis" title={att.filename}>
+                        {att.filename}
+                      </span>
+                      <span className="mt-0.5 flex items-center gap-2 text-xs text-muted">
+                        <span className="rounded-md bg-elevated px-1.5 py-0.5 text-xs text-default">{badge}</span>
+                        <span>{sizeLabel}</span>
+                      </span>
+                    </div>
+                  </div>
+                )}
+              </div>
+              {att.url && (
+                <a
+                  href={att.url}
+                  download={att.filename}
+                  target="_blank"
+                  rel="noreferrer"
+                  aria-label={`Download ${att.filename}`}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-elevated px-2.5 py-1.5 text-xs text-emphasis focus-ring hover:bg-interactive-hover"
+                >
+                  <Download className="h-3.5 w-3.5" aria-hidden />
+                  <span>Download</span>
+                </a>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </Figure>
   );
 }
 

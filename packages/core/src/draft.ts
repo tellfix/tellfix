@@ -189,6 +189,8 @@ export interface SubmitInput {
   /** Reporter name captured by the widget when the host app did not identify
    *  the visitor with a name. Never overwrites a host identity name. */
   name?: string;
+  /** Supporting files attached by the reporter. */
+  attachments?: File[];
 }
 
 /** What a draft borrows from its `Tellfix` instance. */
@@ -410,7 +412,7 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
 
   /** Build the report and hand it to the transport. */
   const send = async (
-    { text, audio, kind = "bug", importance, forAgent, email, name }: SubmitInput,
+    { text, audio, kind = "bug", importance, forAgent, email, name, attachments }: SubmitInput,
     signal: AbortSignal,
   ): Promise<SubmitResult> => {
     // A sign-in during capture must not link the guest's contact fields to a new account.
@@ -456,6 +458,7 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
       screenshot: screenshot ?? undefined,
       session: session ?? undefined,
       audio: voiceNote,
+      ...(attachments && attachments.length > 0 && { attachments }),
     };
     // The host's last word: scrub what it may not send, or drop the report.
     const outgoing = ctx.beforeSend ? await ctx.beforeSend(report) : report;

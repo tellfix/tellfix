@@ -54,6 +54,21 @@ describe("tellfixTransport", () => {
     expect(body?.get("screenshot")).toBeInstanceOf(File);
     expect(body?.get("audio")).toBeNull();
     expect(body?.get("session")).toBeNull();
+    expect(body?.getAll("attachments")).toEqual([]);
+  });
+
+  it("appends each attachment as a multipart attachments field", async () => {
+    const sent = stubFetch(new Response(JSON.stringify({ id: "att" }), { status: 201 }));
+    const logFile = new File(["error line\n"], "app.log", { type: "text/plain" });
+    const pdfFile = new File(["%PDF-1.7"], "invoice.pdf", { type: "application/pdf" });
+
+    await transport.send({ ...report, attachments: [logFile, pdfFile] });
+
+    const parts = sent()?.getAll("attachments") as File[];
+    expect(parts).toHaveLength(2);
+    expect(parts[0]).toBeInstanceOf(File);
+    expect(parts[0]?.name).toBe("app.log");
+    expect(parts[1]?.name).toBe("invoice.pdf");
   });
 
   it("sends a feature request's kind and importance in the json part", async () => {

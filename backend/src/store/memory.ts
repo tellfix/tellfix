@@ -369,6 +369,7 @@ export function createMemoryStore(): Store {
           eventsKey: null,
           crashKey: null,
           crash: null,
+          attachments: null,
           ...structuredClone(input),
           createdAt: createdAt ?? new Date(),
           status: status ?? "new",
