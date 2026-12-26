@@ -55,6 +55,8 @@ export interface Status {
   projectsLoaded: boolean;
   /** Why the last project fetch failed while projects are unloaded. */
   projectsError: string | null;
+  /** Why the last keyboard shortcut on this tab failed, consumed when the popup opens. */
+  commandError: string | null;
   /** The project this tab's reports go to, if there is one yet. */
   projectId: string | null;
   page: { ok: true; origin: string | null } | { ok: false; reason: string };

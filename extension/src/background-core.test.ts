@@ -147,6 +147,7 @@ function setup({
       setBadgeText: async ({ tabId, text }) => {
         badges.set(tabId, text);
       },
+      getBadgeText: async ({ tabId }) => badges.get(tabId) ?? "",
     },
     permissions,
     commands: {
@@ -166,7 +167,10 @@ function setup({
     pollLogin: vi.fn(async () => answers.shift() ?? { ok: false as const, error: "authorization_pending" as const }),
     account: vi.fn(async () => ({ email: "ana@acme.test", name: "Ana" })),
     projects: vi.fn(async () => [SHOP, STAGING]),
-    sendReport: vi.fn<(token: string, body: FormData) => Promise<{ id: string }>>(async () => ({ id: "issue-1" })),
+    sendReport: vi.fn<(token: string, body: FormData) => Promise<{ id: string; url?: string }>>(async () => ({
+      id: "issue-1",
+      url: "https://app.tellfix.test/projects/p-shop/issues/issue-1",
+    })),
     revoke: vi.fn(async () => {}),
   } satisfies Api;
   if (signedIn) {
@@ -792,7 +796,10 @@ describe("requests from the widget on a page", () => {
 
   it("uploads the report with the token, to the project picked in the popup", async () => {
     const t = await opened();
-    expect(await t.fromTab(t.shop, { type: "report", key: t.key, report: wire })).toEqual({ id: "issue-1" });
+    expect(await t.fromTab(t.shop, { type: "report", key: t.key, report: wire })).toEqual({
+      id: "issue-1",
+      url: "https://app.tellfix.test/projects/p-shop/issues/issue-1",
+    });
     const [token, form] = t.api.sendReport.mock.calls[0]!;
     expect(token).toBe("tfx_secret");
     const json = JSON.parse(form.get("json") as string) as { projectKey: string; text: string };
@@ -1138,6 +1145,83 @@ describe("a shortcut", () => {
     t.local.data.set("token", "tfx_secret");
     await t.background.handleCommand(EXTENSION_COMMANDS.openChooser, shop);
     expect(t.badges.get(1)).toBe("");
+  });
+
+  it("persists per-tab shortcut errors in session storage across restarts and consumes them once on status", async () => {
+    const first = tab(1, `${SITE}/doc.pdf`);
+    const second = tab(2, `${SITE}/other`);
+    const t = setup({ tabs: [first, second], page: { pageWidgetOpened: false, hasExtensionWidget: true } });
+    t.ext.scripting.executeScript = async (injection) => {
+      if (injection.target.tabId === 1) throw new Error("Cannot access contents of the page");
+      return [{ result: "func" in injection && injection.func.name === "anyWidgetBusy" }];
+    };
+
+    await t.background.handleCommand(EXTENSION_COMMANDS.startScreenshot, first);
+    await t.background.handleCommand(EXTENSION_COMMANDS.startRecording, second);
+    expect(t.session.data.get("commandErrors")).toEqual({
+      "1": "Tellfix can't run on this page. Browsers keep extensions off some pages, such as PDFs.",
+      "2": BUSY_MESSAGE,
+    });
+
+    // A fresh background instance (MV3 service worker restart) reads the same session storage.
+    const restarted = createBackground({ ext: t.ext, api: t.api, clientName: "Tellfix for Chrome" });
+    const askRestarted = (message: unknown) =>
+      restarted.handle(message, { id: "ext-id", url: "chrome-extension://ext-id/popup.html" });
+
+    // Opening the popup on tab 1 consumes only tab 1's error and leaves tab 2's intact.
+    const firstStatus = (await askRestarted({ type: "status", tabId: 1 })) as Status;
+    expect(firstStatus.commandError).toBe(
+      "Tellfix can't run on this page. Browsers keep extensions off some pages, such as PDFs.",
+    );
+    expect(t.session.data.get("commandErrors")).toEqual({ "2": BUSY_MESSAGE });
+
+    // Reading status on tab 1 again returns null (one-time consumption).
+    expect(((await askRestarted({ type: "status", tabId: 1 })) as Status).commandError).toBeNull();
+
+    // Tab 2 still receives its own error, then clears commandErrors completely.
+    expect(((await askRestarted({ type: "status", tabId: 2 })) as Status).commandError).toBe(BUSY_MESSAGE);
+    expect(t.session.data.has("commandErrors")).toBe(false);
+  });
+
+  it("drops a shortcut's error once the tab has navigated, which takes its badge off", async () => {
+    const shop = tab(1, `${SITE}/doc.pdf`);
+    const t = setup({ tabs: [shop], page: { pageWidgetOpened: false, anyWidgetBusy: true } });
+    await t.background.handleCommand(EXTENSION_COMMANDS.openChooser, shop);
+    expect(t.session.data.get("commandErrors")).toEqual({ "1": BUSY_MESSAGE });
+
+    // The browser forgets a tab's own badge when the tab goes to another page.
+    t.badges.delete(1);
+    expect(((await t.popup({ type: "status", tabId: 1 })) as Status).commandError).toBeNull();
+    expect(t.session.data.has("commandErrors")).toBe(false);
+  });
+
+  it("clears stored shortcut errors on retry success, popup open, and sign-out, and falls back for blank errors", async () => {
+    const shop = tab(1, `${SITE}/`);
+    const t = setup({ tabs: [shop], page: { pageWidgetOpened: false, hasExtensionWidget: true } });
+
+    // Blank error message uses the fallback copy.
+    const origGet = t.ext.tabs.get;
+    t.ext.tabs.get = async () => {
+      throw Object.assign(new Error("blank"), { message: "" });
+    };
+    await t.background.handleCommand(EXTENSION_COMMANDS.openChooser, shop);
+    expect(t.session.data.get("commandErrors")).toEqual({ "1": "Couldn't open Tellfix. Try again." });
+    t.ext.tabs.get = origGet;
+
+    // A successful shortcut retry clears the stored error before status() is ever read.
+    await t.background.handleCommand(EXTENSION_COMMANDS.openChooser, shop);
+    expect(t.session.data.has("commandErrors")).toBe(false);
+    expect(((await t.popup({ type: "status", tabId: 1 })) as Status).commandError).toBeNull();
+
+    // A successful popup open() also clears a stored shortcut error.
+    await t.session.set({ commandErrors: { "1": BUSY_MESSAGE } });
+    await t.popup({ type: "open", tabId: 1 });
+    expect(t.session.data.has("commandErrors")).toBe(false);
+
+    // Signing out clears all stored shortcut errors.
+    await t.session.set({ commandErrors: { "1": BUSY_MESSAGE, "2": SIGNED_OUT_MESSAGE } });
+    await t.popup({ type: "sign-out" });
+    expect(t.session.data.has("commandErrors")).toBe(false);
   });
 });
 
