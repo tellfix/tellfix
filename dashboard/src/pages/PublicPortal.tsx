@@ -82,12 +82,17 @@ function UpvoteButton({
   pending: boolean;
   onVote: (feature: PublicFeature) => void;
 }) {
+  const countLabel = feature.demandCount === 1 ? "vote" : "votes";
   return (
     <button
       type="button"
       disabled={pending}
       aria-pressed={feature.voted}
-      aria-label={feature.voted ? `Remove vote for ${feature.title}` : `Upvote ${feature.title}`}
+      aria-label={
+        feature.voted
+          ? `${feature.demandCount} ${countLabel}, remove vote for ${feature.title}`
+          : `${feature.demandCount} ${countLabel}, upvote ${feature.title}`
+      }
       onClick={() => onVote(feature)}
       className={cn(
         "flex w-14 shrink-0 flex-col items-center justify-center rounded-lg py-1.5 text-xs focus-ring disabled:opacity-50",
