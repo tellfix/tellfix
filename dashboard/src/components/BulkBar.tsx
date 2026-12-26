@@ -26,6 +26,7 @@ export function BulkBar({
   onApply,
   onExport,
   exporting = false,
+  exportDisabled = false,
   onDelete,
   onSelectAll,
   onClear,
@@ -43,6 +44,8 @@ export function BulkBar({
   /** Export only the selected reports as CSV. */
   onExport?: () => void;
   exporting?: boolean;
+  /** Disable export clicks without changing the button label (e.g. while another export runs). */
+  exportDisabled?: boolean;
   /** Permanent bulk deletion for team admins and owners. */
   onDelete?: () => void;
   onSelectAll?: () => void;
@@ -111,14 +114,20 @@ export function BulkBar({
           {onExport && (
             <button
               type="button"
-              onClick={onExport}
+              onClick={exporting || exportDisabled ? undefined : onExport}
               disabled={busy || !open}
               // not `disabled`, which would drop the focus of whoever pressed it
-              aria-disabled={exporting}
+              aria-disabled={exporting || exportDisabled}
               className="flex h-7 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-xs text-emphasis focus-ring enabled:hover:bg-interactive-hover disabled:cursor-not-allowed disabled:text-muted aria-disabled:cursor-not-allowed aria-disabled:text-muted aria-disabled:hover:bg-transparent"
             >
               <Download aria-hidden className="size-3.5 shrink-0" />
-              {exporting ? "Exporting…" : "Export CSV"}
+              {exporting ? (
+                "Exporting…"
+              ) : (
+                <span>
+                  Export <span className="tabular-nums">{shown}</span> selected
+                </span>
+              )}
             </button>
           )}
           {onDelete && (
