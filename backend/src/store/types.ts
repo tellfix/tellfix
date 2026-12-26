@@ -629,6 +629,9 @@ interface ProjectStore {
   /** Whether `email` (matched case-insensitively) unsubscribed from automated
    *  reporter emails for this project. */
   isEmailUnsubscribed(projectId: string, email: string): Promise<boolean>;
+  /** Which addresses in `emails` (matched case-insensitively) unsubscribed from
+   *  automated reporter emails for this project, returned trimmed and lowercased. */
+  listUnsubscribedEmails(projectId: string, emails: readonly string[]): Promise<Set<string>>;
   /** Records that `email` unsubscribed from automated reporter emails for this
    *  project. Idempotent. */
   unsubscribeEmail(projectId: string, email: string): Promise<void>;
