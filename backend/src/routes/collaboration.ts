@@ -1,10 +1,11 @@
-import type { CommentUser, PublicReplyAudience } from "@tellfix/shared";
+import type { PublicReplyAudience } from "@tellfix/shared";
 import { Hono } from "hono";
 import { z } from "zod";
 
 import { pushCommentEverywhere } from "../integrations/comment-sync.ts";
 import { issueAccess, projectAccess } from "../lib/access.ts";
 import {
+  loadCollaborationUsers,
   reporterReplyAddress,
   resolveMentionedUserIds,
   sendMentionEmails,
@@ -113,49 +114,6 @@ export const projectTagsRoute = new Hono<AppEnv>()
     return c.json({ ok: true });
   });
 
-async function loadCommentUsers(
-  store: AppEnv["Variables"]["store"],
-  teamId: string,
-  userIds: Iterable<string | null>,
-): Promise<Map<string, CommentUser>> {
-  const map = new Map<string, CommentUser>();
-  const wanted = new Set<string>();
-  for (const id of userIds) if (id) wanted.add(id);
-  if (wanted.size === 0) return map;
-
-  if (store.teams) {
-    const members = await store.teams.members(teamId);
-    for (const m of members) {
-      if (wanted.has(m.userId)) {
-        map.set(m.userId, {
-          id: m.userId,
-          email: m.email,
-          ...(m.name && { name: m.name }),
-          ...(m.image && { image: m.image }),
-        });
-      }
-    }
-  }
-  const missing = [...wanted].filter((id) => !map.has(id));
-  if (missing.length > 0 && store.auth) {
-    const adapter = store.auth.adapter();
-    await Promise.all(
-      missing.map(async (id) => {
-        const user = await adapter.getUser?.(id);
-        if (user) {
-          map.set(id, {
-            id: user.id,
-            email: user.email,
-            ...(user.name && { name: user.name }),
-            ...(user.image && { image: user.image }),
-          });
-        }
-      }),
-    );
-  }
-  return map;
-}
-
 /** Threaded discussion comments, internal and public: mounted under `/api/issues`. */
 export const issueCommentsRoute = new Hono<AppEnv>()
   .get("/:id/comments", async (c) => {
@@ -164,10 +122,10 @@ export const issueCommentsRoute = new Hono<AppEnv>()
     const store = c.get("store");
     const collab = requireModule(store, "collaboration");
     const rows = await collab.listComments(access.issue.id);
-    const users = await loadCommentUsers(
+    const users = await loadCollaborationUsers(
       store,
-      access.project.teamId,
       rows.flatMap((r) => [r.authorId, r.resolvedBy]),
+      [access.project.teamId],
     );
     return c.json(rows.map((r) => toIssueComment(r, users)));
   })
@@ -224,7 +182,7 @@ export const issueCommentsRoute = new Hono<AppEnv>()
       mentionedUserIds,
     });
 
-    const users = await loadCommentUsers(store, access.project.teamId, [created.authorId]);
+    const users = await loadCollaborationUsers(store, [created.authorId], [access.project.teamId]);
     const author = users.get(access.uid);
     const authorName = author?.name ?? author?.email ?? "A teammate";
     const mentionedSet = new Set(mentionedUserIds);
@@ -283,7 +241,7 @@ export const issueCommentsRoute = new Hono<AppEnv>()
     const body = existing.visibility === "public" ? withoutMemberEmails(parsed.data.body, members) : parsed.data.body;
     const updated = await collab.updateComment(existing.id, body, mentionedUserIds);
     if (!updated) return c.json({ error: "Comment not found" }, 404);
-    const users = await loadCommentUsers(store, access.project.teamId, [updated.authorId, updated.resolvedBy]);
+    const users = await loadCollaborationUsers(store, [updated.authorId, updated.resolvedBy], [access.project.teamId]);
     // an edit tells only the teammates it newly mentions; the rest were told when it was posted
     const before = new Set(existing.mentionedUserIds);
     const newlyMentioned = members.filter((m) => mentionedUserIds.includes(m.userId) && !before.has(m.userId));
@@ -338,6 +296,6 @@ export const issueCommentsRoute = new Hono<AppEnv>()
     const nextResolved = parsed.data.resolved ?? existing.resolvedAt === null;
     const updated = await collab.setCommentResolved(existing.id, nextResolved, access.uid);
     if (!updated) return c.json({ error: "Comment not found" }, 404);
-    const users = await loadCommentUsers(store, access.project.teamId, [updated.authorId, updated.resolvedBy]);
+    const users = await loadCollaborationUsers(store, [updated.authorId, updated.resolvedBy], [access.project.teamId]);
     return c.json(toIssueComment(updated, users));
   });
