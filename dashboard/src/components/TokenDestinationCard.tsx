@@ -9,6 +9,7 @@ import { DestinationStatusBadge, DisconnectButton, InlineConfirm } from "./Desti
 import { Button } from "./ui/button";
 import { LoadError } from "./ui/load-error";
 import { Loading } from "./ui/loading";
+import { StatusBanner } from "./ui/status-banner";
 
 type TokenDestinationProvider = "shortcut" | "azure-devops";
 
@@ -131,7 +132,7 @@ export function TokenDestinationCard<P extends TokenDestinationProvider>({
         </div>
       )}
 
-      {disconnectError && <p className="mt-2 text-xs text-error">{disconnectError}</p>}
+      {disconnectError && <StatusBanner className="mt-2 text-xs">{disconnectError}</StatusBanner>}
 
       <div
         className={`mt-3 ${confirmAction === "disconnect" ? "pointer-events-none select-none opacity-40" : ""}`}

@@ -29,6 +29,7 @@ import { JiraMark } from "./ProviderMark";
 import { Input } from "./ui/input";
 import { Select } from "./ui/select";
 import { Loading } from "./ui/loading";
+import { StatusBanner } from "./ui/status-banner";
 
 const selectClass = `${DESTINATION_SELECT_CLASS} mt-1`;
 
@@ -179,7 +180,7 @@ function IssueSettings(props: OAuthSettingsRenderProps<"jira">) {
     saveDestination(config);
   }
 
-  if (projects.error) return <p className="text-xs text-error">{projects.error}</p>;
+  if (projects.error) return <StatusBanner className="text-xs">{projects.error}</StatusBanner>;
   if (!projects.data) return <Loading />;
 
   return (

@@ -15,6 +15,7 @@ import { OAuthDestinationCard, type OAuthSettingsRenderProps } from "./OAuthDest
 import { BasecampMark } from "./ProviderMark";
 import { Loading } from "./ui/loading";
 import { Select } from "./ui/select";
+import { StatusBanner } from "./ui/status-banner";
 
 const selectClass = `${DESTINATION_SELECT_CLASS} mt-1`;
 
@@ -147,7 +148,7 @@ function TodoSettings(props: OAuthSettingsRenderProps<"basecamp">) {
     saveDestination(config);
   }
 
-  if (accounts.error) return <p className="text-xs text-error">{accounts.error}</p>;
+  if (accounts.error) return <StatusBanner className="text-xs">{accounts.error}</StatusBanner>;
   if (!accounts.data) return <Loading />;
   if (accounts.data.length === 0) {
     return (

@@ -25,6 +25,7 @@ import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { LoadError } from "./ui/load-error";
 import { Loading } from "./ui/loading";
+import { StatusBanner } from "./ui/status-banner";
 
 type WebhookDestinationRecord = Extract<ProjectDestination, { provider: "webhook" }>;
 
@@ -196,7 +197,7 @@ function AddWebhook({
           {busy ? "Adding…" : "Send reports here"}
         </Button>
       </div>
-      {error && <p className="text-xs text-error">{error}</p>}
+      {error && <StatusBanner className="text-xs">{error}</StatusBanner>}
     </form>
   );
 }
@@ -434,12 +435,12 @@ function EndpointSettings({
         </form>
         {events.length === 0 && <p className="text-xs text-error">Pick at least one event.</p>}
       </div>
-      {error && <p className="text-xs text-error">{error}</p>}
+      {error && <StatusBanner className="text-xs">{error}</StatusBanner>}
       {sent && (
-        <p className="text-xs text-default">
+        <StatusBanner variant="status" className="text-xs">
           Test report sent as <span className="text-emphasis">{sent}</span>. Your automation can use it as sample data;
           it has <span className="text-emphasis">"test": true</span>.
-        </p>
+        </StatusBanner>
       )}
     </div>
   );

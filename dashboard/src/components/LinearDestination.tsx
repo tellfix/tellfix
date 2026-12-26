@@ -19,6 +19,7 @@ import { LinearMark } from "./ProviderMark";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { Loading } from "./ui/loading";
 import { Select } from "./ui/select";
+import { StatusBanner } from "./ui/status-banner";
 
 const selectClass = `${DESTINATION_SELECT_CLASS} mt-1`;
 
@@ -192,7 +193,7 @@ function TeamSettings(props: OAuthSettingsRenderProps<"linear">) {
     });
   }
 
-  if (loadError) return <p className="text-xs text-error">{loadError}</p>;
+  if (loadError) return <StatusBanner className="text-xs">{loadError}</StatusBanner>;
   if (!teams) return <Loading />;
   if (teams.length === 0) {
     return <p className="text-sm text-muted">Tellfix can't see any teams in this workspace.</p>;
