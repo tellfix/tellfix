@@ -1342,6 +1342,25 @@ describe("MarkupOverlay", () => {
       expect(onDone.mock.calls[0]?.[0]).toHaveLength(1);
       expect(onDone.mock.calls[0]?.[0][0]).toMatchObject({ kind: "box", width: 100, height: 100 });
     });
+
+    it("clears a pending crop anchor when a two-finger scroll starts", () => {
+      const { surface, scroller } = mountPage();
+      const one = { id: 1, primary: true, kind: "touch" };
+      const two = { id: 2, primary: false, kind: "touch" };
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "x" }));
+      });
+      pointerAs(surface, "pointerdown", one, 100, 100);
+      pointerAs(surface, "pointerup", one, 100, 100);
+      expect(surface.querySelector('[data-tellfix-anchor="true"]')).not.toBeNull();
+
+      scroller.scrollTop = 200;
+      pointerAs(surface, "pointerdown", one, 150, 300);
+      pointerAs(surface, "pointerdown", two, 250, 300);
+      expect(surface.querySelector('[data-tellfix-anchor="true"]')).toBeNull();
+      pointerAs(surface, "pointerup", one, 150, 300);
+      pointerAs(surface, "pointerup", two, 250, 300);
+    });
   });
 
   it("drops a crop whose pointer was cancelled", () => {
@@ -1360,5 +1379,222 @@ describe("MarkupOverlay", () => {
     pointerAs(surface, "pointercancel", mouse, 220, 180);
     act(() => next()?.click());
     expect(onDone).toHaveBeenCalledWith([]);
+  });
+
+  it("supports two-click crop creation with hover preview, degenerate guard, and undo/redo", () => {
+    const onDone = vi.fn();
+    act(() => {
+      root.render(<MarkupOverlay onDone={onDone} onCancel={() => {}} />);
+    });
+    const surface = container.firstElementChild as HTMLElement | null;
+    if (!surface) throw new Error("surface missing");
+    const mouse = { id: 1, primary: true, kind: "mouse" };
+    const cropBox = () => {
+      const rect = surface.querySelector('g[data-tellfix-crop-box="true"] rect');
+      return rect ? ["x", "y", "width", "height"].map((a) => Number(rect.getAttribute(a))) : null;
+    };
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "x" }));
+    });
+    expect(surface.getAttribute("aria-label")).toContain("Click or drag");
+
+    // First click sets start corner anchor without committing.
+    pointerAs(surface, "pointerdown", mouse, 40, 50);
+    pointerAs(surface, "pointerup", mouse, 40, 50);
+    expect(surface.querySelector('[data-tellfix-anchor="true"]')).not.toBeNull();
+    expect(container.querySelector('[role="status"]')?.textContent?.trim()).toBe(
+      "Crop start corner set. Move to opposite corner and click or press Enter to finish, or Escape to cancel.",
+    );
+
+    // Hover move previews crop rectangle without holding button down.
+    pointerAs(surface, "pointermove", mouse, 240, 200);
+    expect(cropBox()).toEqual([40, 50, 200, 150]);
+
+    // Clicking too close (< MIN_CROP_SIZE) keeps anchor active and does not commit.
+    pointerAs(surface, "pointerdown", mouse, 42, 52);
+    pointerAs(surface, "pointerup", mouse, 42, 52);
+    expect(surface.querySelector('[data-tellfix-anchor="true"]')).not.toBeNull();
+
+    // Second click commits crop and clears anchor.
+    pointerAs(surface, "pointerdown", mouse, 240, 200);
+    pointerAs(surface, "pointerup", mouse, 240, 200);
+    expect(surface.querySelector('[data-tellfix-anchor="true"]')).toBeNull();
+    expect(cropBox()).toEqual([40, 50, 200, 150]);
+    expect(container.querySelector('[role="status"]')?.textContent?.trim()).toBe("Crop area updated.");
+
+    // Undo removes the committed crop (only one undo step was pushed).
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "z", metaKey: true }));
+    });
+    expect(cropBox()).toBeNull();
+
+    // Redo restores the crop.
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "z", metaKey: true, shiftKey: true }));
+    });
+    act(() => next()?.click());
+    expect(onDone).toHaveBeenCalledWith([], { x: 40, y: 50, width: 200, height: 150 });
+  });
+
+  it("supports two-click corner resize across tools with hover preview and no stray mark", () => {
+    const onDone = vi.fn();
+    act(() => {
+      root.render(
+        <MarkupOverlay initialCrop={{ x: 100, y: 100, width: 200, height: 150 }} onDone={onDone} onCancel={() => {}} />,
+      );
+    });
+    const surface = container.firstElementChild as HTMLElement | null;
+    if (!surface) throw new Error("surface missing");
+    const mouse = { id: 1, primary: true, kind: "mouse" };
+    const cropBox = () => {
+      const rect = surface.querySelector('g[data-tellfix-crop-box="true"] rect');
+      return rect ? ["x", "y", "width", "height"].map((a) => Number(rect.getAttribute(a))) : null;
+    };
+
+    // Default tool is "box". Tap bottom-right crop handle without dragging.
+    const seHandle = surface.querySelector('[data-crop-handle="se"]');
+    if (!seHandle) throw new Error("se handle missing");
+    pointerAs(seHandle, "pointerdown", mouse, 300, 250);
+    pointerAs(surface, "pointerup", mouse, 300, 250);
+
+    // Opposite corner (nw: 100, 100) is anchored, handles stay mounted until preview moves, no undo entry yet.
+    expect(surface.querySelector('[data-tellfix-anchor="true"]')).not.toBeNull();
+    expect(surface.querySelector('[data-crop-handle="se"]')).not.toBeNull();
+    expect(container.querySelector('[role="status"]')?.textContent?.trim()).toBe(
+      "Crop corner selected. Move to new position and click or press Enter to resize, or Escape to cancel.",
+    );
+
+    // Hover move previews the resized crop and hides handles while previewing.
+    pointerAs(surface, "pointermove", mouse, 360, 290);
+    expect(cropBox()).toEqual([100, 100, 260, 190]);
+    expect(surface.querySelector('[data-crop-handle="se"]')).toBeNull();
+
+    // Clicking too close to the opposite corner does not commit a degenerate crop.
+    pointerAs(surface, "pointerdown", mouse, 102, 102);
+    pointerAs(surface, "pointerup", mouse, 102, 102);
+    expect(surface.querySelector('[data-tellfix-anchor="true"]')).not.toBeNull();
+    expect(cropBox()).toEqual([100, 100, 200, 150]);
+
+    // Clicking the new corner position commits the resize without drawing a box mark.
+    pointerAs(surface, "pointerdown", mouse, 360, 290);
+    pointerAs(surface, "pointerup", mouse, 360, 290);
+    expect(surface.querySelector('[data-tellfix-anchor="true"]')).toBeNull();
+    expect(cropBox()).toEqual([100, 100, 260, 190]);
+    expect(container.querySelector('[aria-label="Committed marks"]')).toBeNull();
+
+    // Also works when Select tool is active.
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "v" }));
+    });
+    const nwHandle = surface.querySelector('[data-crop-handle="nw"]');
+    if (!nwHandle) throw new Error("nw handle missing");
+    pointerAs(nwHandle, "pointerdown", mouse, 100, 100);
+    pointerAs(surface, "pointerup", mouse, 100, 100);
+    pointerAs(surface, "pointerdown", mouse, 60, 70);
+    pointerAs(surface, "pointerup", mouse, 60, 70);
+    expect(cropBox()).toEqual([60, 70, 300, 220]);
+
+    act(() => next()?.click());
+    expect(onDone).toHaveBeenCalledWith([], { x: 60, y: 70, width: 300, height: 220 });
+  });
+
+  it("cancels pending crop creation and corner resize anchors on Escape without closing overlay", () => {
+    const onCancel = vi.fn();
+    act(() => {
+      root.render(
+        <MarkupOverlay
+          initialCrop={{ x: 100, y: 100, width: 200, height: 150 }}
+          onDone={() => {}}
+          onCancel={onCancel}
+        />,
+      );
+    });
+    const surface = container.firstElementChild as HTMLElement | null;
+    if (!surface) throw new Error("surface missing");
+    const mouse = { id: 1, primary: true, kind: "mouse" };
+    const cropBox = () => {
+      const rect = surface.querySelector('g[data-tellfix-crop-box="true"] rect');
+      return rect ? ["x", "y", "width", "height"].map((a) => Number(rect.getAttribute(a))) : null;
+    };
+
+    // Anchor a corner resize, hover to preview, then press Escape.
+    const seHandle = surface.querySelector('[data-crop-handle="se"]');
+    if (!seHandle) throw new Error("se handle missing");
+    pointerAs(seHandle, "pointerdown", mouse, 300, 250);
+    pointerAs(surface, "pointerup", mouse, 300, 250);
+    pointerAs(surface, "pointermove", mouse, 380, 310);
+    expect(cropBox()).toEqual([100, 100, 280, 210]);
+
+    act(() => {
+      surface.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, composed: true }));
+    });
+    expect(onCancel).not.toHaveBeenCalled();
+    expect(surface.querySelector('[data-tellfix-anchor="true"]')).toBeNull();
+    expect(cropBox()).toEqual([100, 100, 200, 150]);
+    expect(surface.querySelector('[data-crop-handle="se"]')).not.toBeNull();
+
+    // Switch to crop tool, anchor a new crop start corner, then press Escape.
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "x" }));
+    });
+    pointerAs(surface, "pointerdown", mouse, 20, 20);
+    pointerAs(surface, "pointerup", mouse, 20, 20);
+    expect(surface.querySelector('[data-tellfix-anchor="true"]')).not.toBeNull();
+
+    act(() => {
+      surface.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, composed: true }));
+    });
+    expect(onCancel).not.toHaveBeenCalled();
+    expect(surface.querySelector('[data-tellfix-anchor="true"]')).toBeNull();
+    expect(cropBox()).toEqual([100, 100, 200, 150]);
+  });
+
+  it("lets a drag override a pending crop anchor and clears pending anchor on tool switch or Next", () => {
+    const onDone = vi.fn();
+    act(() => {
+      root.render(<MarkupOverlay onDone={onDone} onCancel={() => {}} />);
+    });
+    const surface = container.firstElementChild as HTMLElement | null;
+    if (!surface) throw new Error("surface missing");
+    const mouse = { id: 1, primary: true, kind: "mouse" };
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "x" }));
+    });
+
+    // Click to anchor at (20, 20), then press at (100, 100) and drag to (250, 220).
+    pointerAs(surface, "pointerdown", mouse, 20, 20);
+    pointerAs(surface, "pointerup", mouse, 20, 20);
+    expect(surface.querySelector('[data-tellfix-anchor="true"]')).not.toBeNull();
+
+    pointerAs(surface, "pointerdown", mouse, 100, 100);
+    pointerAs(surface, "pointermove", mouse, 250, 220);
+    expect(surface.querySelector('[data-tellfix-anchor="true"]')).toBeNull();
+    pointerAs(surface, "pointerup", mouse, 250, 220);
+
+    // Anchor a corner resize, then switch tool -> anchor is cleared.
+    const seHandle = surface.querySelector('[data-crop-handle="se"]');
+    if (!seHandle) throw new Error("se handle missing");
+    pointerAs(seHandle, "pointerdown", mouse, 250, 220);
+    pointerAs(surface, "pointerup", mouse, 250, 220);
+    expect(surface.querySelector('[data-tellfix-anchor="true"]')).not.toBeNull();
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "r" }));
+    });
+    expect(surface.querySelector('[data-tellfix-anchor="true"]')).toBeNull();
+
+    // Anchor again and click Next -> clears pending anchor and passes the committed crop.
+    const seHandleAgain = surface.querySelector('[data-crop-handle="se"]');
+    if (!seHandleAgain) throw new Error("se handle missing");
+    pointerAs(seHandleAgain, "pointerdown", mouse, 250, 220);
+    pointerAs(surface, "pointerup", mouse, 250, 220);
+    pointerAs(surface, "pointermove", mouse, 320, 280);
+    expect(surface.querySelector('[data-tellfix-anchor="true"]')).not.toBeNull();
+
+    act(() => next()?.click());
+    expect(onDone).toHaveBeenCalledWith([], { x: 100, y: 100, width: 150, height: 120 });
+    expect(surface.querySelector('[data-tellfix-anchor="true"]')).toBeNull();
   });
 });
