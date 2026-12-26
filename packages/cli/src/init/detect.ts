@@ -6,7 +6,7 @@ import type { Io } from "../io.ts";
 // folder is built with, the file the widget goes in, and the package manager
 // that installs it. All of it from the folder's own files: nothing is run.
 
-export type PackageManager = "npm" | "pnpm" | "yarn" | "bun";
+type PackageManager = "npm" | "pnpm" | "yarn" | "bun";
 
 /** Where the widget goes, as `init` can do it itself. */
 export type Setup =

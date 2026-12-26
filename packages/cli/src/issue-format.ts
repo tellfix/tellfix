@@ -28,7 +28,7 @@ export function indent(body: string): string[] {
   return body.split("\n").map((line) => `  ${line}`.trimEnd());
 }
 
-export interface IssueFormatOptions {
+interface IssueFormatOptions {
   /** Steps from the session replay (or an app's events); `null` when there
    *  is one but it couldn't be read. */
   steps?: readonly Step[] | null | undefined;
