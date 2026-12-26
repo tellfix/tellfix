@@ -78,8 +78,8 @@ export const updateUser = serverMutation({
   handler: async (ctx, { id, ...patch }) => {
     const row = await userById(ctx, id);
     if (!row) throw new Error(`no user ${id}`);
-    await ctx.db.patch(row._id, patch);
-    const updated = await ctx.db.get(row._id);
+    await ctx.db.patch("users", row._id, patch);
+    const updated = await ctx.db.get("users", row._id);
     if (!updated) throw new Error(`user ${id} vanished during update`);
     return strip(updated);
   },
@@ -106,7 +106,7 @@ export const linkAccount = serverMutation({
         q.eq("provider", account.provider).eq("providerAccountId", account.providerAccountId),
       )
       .unique();
-    if (existing) await ctx.db.replace(existing._id, account);
+    if (existing) await ctx.db.replace("authAccounts", existing._id, account);
     else await ctx.db.insert("authAccounts", account);
   },
 });
@@ -127,7 +127,7 @@ export const useVerificationToken = serverMutation({
       .withIndex("by_identifier_token", (q) => q.eq("identifier", identifier).eq("token", token))
       .unique();
     if (!row) return null;
-    await ctx.db.delete(row._id);
+    await ctx.db.delete("verificationTokens", row._id);
     return strip(row);
   },
 });
