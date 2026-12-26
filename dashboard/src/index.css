@@ -43,6 +43,17 @@
   [role="button"] {
     touch-action: manipulation;
   }
+  /* Links share the focus-ring token by default; utilities (focus-ring-none,
+     forced-focus-ring, focus-ring-inset) live in @layer utilities and win. */
+  a:focus-visible {
+    outline: var(--focus-ring-width, 3px) solid var(--ring-focus);
+    outline-offset: var(--focus-ring-offset, 0px);
+  }
+  @media (forced-colors: active) {
+    a:focus-visible {
+      outline-color: Highlight;
+    }
+  }
   body {
     background: var(--bg-background);
     color: var(--text-emphasis);
