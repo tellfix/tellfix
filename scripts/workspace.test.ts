@@ -970,13 +970,15 @@ function findDockerImageDigestOffences(file: string, content: string): { refs: s
     const trimmed = text.trim();
     if (trimmed === "" || trimmed.startsWith("#")) continue;
 
-    const imageMatch = /^\s*image:\s*(.+)$/.exec(text);
+    // `container: node:24` is the short form of a job's `container.image`.
+    const imageMatch = /^\s*(?:image|container):\s*(.+)$/.exec(text);
     if (imageMatch?.[1]) {
       checkImage(lineNo, imageMatch[1]);
       continue;
     }
 
-    const runMatch = /(?:^|(?:&&|\|\||[;|(`]|\$\()\s*)docker\s+run\s+(.*)$/.exec(trimmed);
+    const command = trimmed.replace(/^(?:-\s+)?run:\s*["']?/, "");
+    const runMatch = /(?:^|(?:&&|\|\||[;|(`!]|\$\(|\b(?:if|then|do|else))\s*)docker\s+run\s+(.*)$/.exec(command);
     if (!runMatch?.[1]) continue;
     const image = extractDockerRunImage(runMatch[1]);
     if (image) checkImage(lineNo, image);
@@ -1065,6 +1067,7 @@ describe("GitHub Actions", () => {
       [
         "ls-files",
         "Dockerfile",
+        "**/Dockerfile",
         "compose*.yml",
         "compose*.yaml",
         "**/docker-compose*.yml",
@@ -1100,6 +1103,7 @@ describe("GitHub Actions", () => {
     expect(refs.length).toBeGreaterThanOrEqual(8);
     expect(offences).toEqual([]);
 
+    // Dependabot updates only the compose files' digest: copy it to the others.
     const postgresRefs = refs.filter((ref) => ref.startsWith("postgres:17-alpine@"));
     expect(postgresRefs.length).toBeGreaterThanOrEqual(4);
     expect(new Set(postgresRefs).size).toBe(1);
@@ -1125,12 +1129,43 @@ describe("GitHub Actions", () => {
       findDockerImageDigestOffences(".github/workflows/test.yml", 'docker run --rm "${docker_args[@]}" alpine:3 sh')
         .offences,
     ).toEqual(['.github/workflows/test.yml:1: unpinned Docker image "alpine:3"']);
+    for (const line of [
+      "      - run: docker run --rm alpine:3 sh",
+      "        run: docker run --rm alpine:3 sh",
+      "          if ! docker run --rm alpine:3 true; then",
+      "    container: alpine:3",
+      "          (docker run -d --name x \\\n            alpine:3 sleep 1 &)",
+    ]) {
+      expect(findDockerImageDigestOffences(".github/workflows/test.yml", line).offences).toEqual([
+        '.github/workflows/test.yml:1: unpinned Docker image "alpine:3"',
+      ]);
+    }
     expect(
       findDockerImageDigestOffences(
         ".github/workflows/test.yml",
         `docker run --rm --network ci -e FOO=1 tellfix-ci-api:test\ndocker run --rm alpine:3@${validDigest} sh`,
       ).offences,
     ).toEqual([]);
+  });
+
+  it("lets Dependabot update the pinned Docker images, but never to a new major", () => {
+    const updates = read(".github/dependabot.yml")
+      .replace(/^\s*#.*\n/gm, "")
+      .split(/^ {2}- (?=package-ecosystem: )/m)
+      .slice(1);
+    const update = (ecosystem: string) => {
+      const found = updates.filter((u) => u.startsWith(`package-ecosystem: ${ecosystem}\n`));
+      expect(found).toHaveLength(1);
+      return found[0] ?? "";
+    };
+    // `docker` fails on a directory with no Dockerfile and never reads a compose file.
+    expect(update("docker")).toContain("\n    directory: /\n");
+    expect(update("docker-compose")).toContain("\n    directories:\n      - /\n      - /backend\n");
+    for (const ecosystem of ["docker", "docker-compose"]) {
+      expect(update(ecosystem)).toContain(
+        '\n    ignore:\n      - dependency-name: "*"\n        update-types:\n          - version-update:semver-major\n',
+      );
+    }
   });
 
   it("sets a positive integer timeout-minutes on every runnable workflow job", () => {

@@ -9,13 +9,37 @@ updates:
         patterns:
           - "*"
 
+  # The Dockerfile's base images. Majors are left out: a new Node major is a
+  # deliberate move that every package makes together.
   - package-ecosystem: docker
-    directories:
-      - /
-      - /backend
+    directory: /
     schedule:
       interval: weekly
     groups:
       docker:
         patterns:
           - "*"
+    ignore:
+      - dependency-name: "*"
+        update-types:
+          - version-update:semver-major
+
+  # The compose files' images, which the docker ecosystem doesn't read. A new
+  # Postgres major can't open the old one's data directory, so never offer it.
+  # Dependabot can't see the images in `docker run`: copy a new Postgres digest
+  # to .github/actions/postgres/action.yml and .github/workflows/ci.yml too
+  # (`pnpm test:repo` fails until they match).
+  - package-ecosystem: docker-compose
+    directories:
+      - /
+      - /backend
+    schedule:
+      interval: weekly
+    groups:
+      docker-compose:
+        patterns:
+          - "*"
+    ignore:
+      - dependency-name: "*"
+        update-types:
+          - version-update:semver-major
