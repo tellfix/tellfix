@@ -2,8 +2,9 @@
 # then run: packages/cli/scripts/smoke.sh (macOS, Linux, Alpine) and
 # smoke.ps1 (Windows, in PowerShell 7 and Windows PowerShell 5.1).
 #
-# On a pull request that touches the CLI or its installers, from a fresh
-# release build served the way tellfix.app serves one. With `site`, from that
+# On a pull request that touches the CLI, its installers or what its build
+# uses (the packages bundled into it, root config, the setup action), from a
+# fresh release build served the way tellfix.app serves one. With `site`, from that
 # site instead: ci.yml calls it with https://tellfix.app after release-cli,
 # and Actions → CLI install → Run workflow checks the live install by hand.
 #
@@ -19,6 +20,12 @@ on:
     paths:
       - packages/cli/**
       - packages/import/**
+      - packages/shared/**
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - tsconfig.base.json
+      - .github/actions/setup/**
       - .github/workflows/cli-install.yml
   workflow_dispatch:
     inputs:
@@ -37,7 +44,7 @@ on:
 concurrency:
   # The label is in the group so that a push's run from before it was put on,
   # which skips everything, can't cancel the run the label started.
-  group: cli-install-${{ github.ref }}-${{ contains(github.event.pull_request.labels.*.name, 'ci') }}
+  group: cli-install-${{ github.ref }}-${{ contains(github.event.pull_request.labels.*.name, 'ci') && (github.event.action != 'labeled' || github.event.label.name == 'ci') }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -46,7 +53,11 @@ permissions:
 jobs:
   # A release, as release-cli builds it, laid out as tellfix.app serves it.
   build:
-    if: ${{ inputs.site == '' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci')) }}
+    # An expression, because GitHub never evaluates a skipped job's name. Adding
+    # another label skips this job, and that check would hide this commit's real
+    # result if both were called `build`.
+    name: ${{ github.event_name && 'build' }}
+    if: ${{ inputs.site == '' && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'ci') && (github.event.action != 'labeled' || github.event.label.name == 'ci'))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -72,7 +83,7 @@ jobs:
 
   install:
     needs: build
-    if: ${{ !cancelled() && (needs.build.result == 'success' || needs.build.result == 'skipped') && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci')) }}
+    if: ${{ !cancelled() && (needs.build.result == 'success' || needs.build.result == 'skipped') && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'ci') && (github.event.action != 'labeled' || github.event.label.name == 'ci'))) }}
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
