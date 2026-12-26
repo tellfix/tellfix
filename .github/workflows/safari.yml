@@ -39,12 +39,16 @@ permissions:
 concurrency:
   # The label is in the group so that a push's run from before it was put on,
   # which skips everything, can't cancel the run the label started.
-  group: safari-${{ github.ref }}-${{ contains(github.event.pull_request.labels.*.name, 'ci') }}
-  cancel-in-progress: true
+  group: safari-${{ github.ref }}-${{ contains(github.event.pull_request.labels.*.name, 'ci') && (github.event.action != 'labeled' || github.event.label.name == 'ci') }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   safari:
-    if: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci') }}
+    # An expression, because GitHub never evaluates a skipped job's name. Adding
+    # another label skips this job, and that check would hide this commit's real
+    # result if both were called `safari`.
+    name: ${{ github.event_name && 'safari' }}
+    if: ${{ github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'ci') && (github.event.action != 'labeled' || github.event.label.name == 'ci')) }}
     runs-on: macos-26
     timeout-minutes: 15
     steps:
