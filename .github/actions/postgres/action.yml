@@ -17,7 +17,7 @@ runs:
         (docker run -d --name postgres -p 5432:5432 \
           -e POSTGRES_USER=tellfix -e POSTGRES_PASSWORD=tellfix -e POSTGRES_DB=tellfix \
           --tmpfs /var/lib/postgresql/data \
-          postgres:17-alpine -c fsync=off -c synchronous_commit=off -c full_page_writes=off \
+          postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325 -c fsync=off -c synchronous_commit=off -c full_page_writes=off \
           > "$RUNNER_TEMP/postgres.log" 2>&1 &)
     - if: inputs.wait == 'true'
       shell: bash

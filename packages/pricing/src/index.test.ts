@@ -4,9 +4,12 @@ import {
   AGENCY,
   ALL_PLANS,
   annualMonthsFree,
+  annualSavingsLabel,
   billableReportLimit,
+  DEFAULT_BILLING_PERIOD,
   displayPriceCents,
   entryPlan,
+  FEATURED_PLAN_LABEL,
   formatUsd,
   FOUNDING,
   hasOverage,
@@ -64,8 +67,13 @@ describe("the tiers (issue #422)", () => {
     }
   });
 
-  it("offers two months free on annual", () => {
-    for (const plan of TIERS) expect(annualMonthsFree(plan)).toBe(2);
+  it("offers two months free on annual and exposes canonical cross-surface defaults", () => {
+    expect(DEFAULT_BILLING_PERIOD).toBe("monthly");
+    expect(FEATURED_PLAN_LABEL).toBe("Recommended");
+    for (const plan of TIERS) {
+      expect(annualMonthsFree(plan)).toBe(2);
+      expect(annualSavingsLabel(plan)).toBe("2 months free");
+    }
   });
 
   it("lists all three tiers publicly with Team featured and describes widget branding", () => {
@@ -101,6 +109,12 @@ describe("helpers", () => {
   it("scales the allowance to the cycle", () => {
     expect(reportsPerPeriod(TEAM, "monthly")).toBe(5_000);
     expect(reportsPerPeriod(TEAM, "annual")).toBe(60_000);
+    expect(reportsLabel(STARTER, "monthly")).toBe("1,000 reports a month, then $0.05 each");
+    expect(reportsLabel(STARTER, "annual")).toBe("12,000 reports a year, then $0.05 each");
+    expect(planHighlights(STARTER, "monthly")).toContain("1,000 reports a month, then $0.05 each");
+    expect(planHighlights(STARTER, "annual")).toContain("12,000 reports a year, then $0.05 each");
+    expect(planHighlights(TEAM, "annual")).toContain("60,000 reports a year, then $0.04 each");
+    expect(planHighlights(AGENCY, "annual")).toContain("180,000 reports a year, then $0.03 each");
   });
 
   it("nudges past the project cap and suggests the tier that fits", () => {
@@ -138,6 +152,7 @@ describe("plans without overage (Founding and legacy Business)", () => {
 
   it("quote no overage price", () => {
     expect(reportsLabel(FOUNDING)).toBe("1,000 reports a month");
+    expect(reportsLabel(FOUNDING, "annual")).toBe("12,000 reports a year");
     expect(planHighlights(business).join(" ")).not.toMatch(/\$0\.0|each/);
     expect(reportsLabel(STARTER)).toBe("1,000 reports a month, then $0.05 each");
   });
