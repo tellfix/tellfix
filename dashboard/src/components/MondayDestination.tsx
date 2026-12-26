@@ -283,21 +283,21 @@ function ItemSettings(props: OAuthSettingsRenderProps<"monday">) {
 
       {column !== NO_COLUMN && (
         <div className="pt-3">
-          <Checkbox checked={syncStatus} onChange={setSyncStatus} disabled={busy}>
+          <Checkbox
+            checked={syncStatus}
+            onChange={setSyncStatus}
+            disabled={busy}
+            description={
+              syncStatus && webhookMissing
+                ? "Monday.com didn't let Tellfix add the webhook that tells it when an item's status changes, so that side doesn't sync yet. Save again to retry."
+                : syncStatus
+                  ? "Tellfix adds a webhook to the board, so Monday.com tells it when an item's status changes."
+                  : "Items and reports stay as they are on each side."
+            }
+            descriptionClassName={syncStatus && webhookMissing ? "mt-2 text-xs text-error" : "mt-2 text-xs text-muted"}
+          >
             Mark items and reports done, and not done, on both sides
           </Checkbox>
-          {syncStatus && webhookMissing ? (
-            <p className="mt-2 text-xs text-error">
-              Monday.com didn't let Tellfix add the webhook that tells it when an item's status changes, so that side
-              doesn't sync yet. Save again to retry.
-            </p>
-          ) : (
-            <p className="mt-2 text-xs text-muted">
-              {syncStatus
-                ? "Tellfix adds a webhook to the board, so Monday.com tells it when an item's status changes."
-                : "Items and reports stay as they are on each side."}
-            </p>
-          )}
         </div>
       )}
 

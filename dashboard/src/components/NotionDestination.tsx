@@ -306,21 +306,21 @@ function PageSettings(props: OAuthSettingsRenderProps<"notion">) {
 
       {mapping && mapping.statusId !== NONE && (
         <div className="pt-3">
-          <Checkbox checked={syncStatus} onChange={setSyncStatus} disabled={busy}>
+          <Checkbox
+            checked={syncStatus}
+            onChange={setSyncStatus}
+            disabled={busy}
+            description={
+              syncStatus && !hearsNotion
+                ? "This deployment has no Notion webhook set up (NOTION_WEBHOOK_TOKEN), so a page changed in Notion doesn't move its report yet. Reports still move their pages."
+                : syncStatus
+                  ? "When the page's status changes in Notion, Tellfix hears within a few minutes: Notion gathers edits for about a minute before it says."
+                  : "Pages and reports stay as they are on each side."
+            }
+            descriptionClassName={syncStatus && !hearsNotion ? "mt-2 text-xs text-error" : "mt-2 text-xs text-muted"}
+          >
             Mark pages and reports done, and not done, on both sides
           </Checkbox>
-          {syncStatus && !hearsNotion ? (
-            <p className="mt-2 text-xs text-error">
-              This deployment has no Notion webhook set up (NOTION_WEBHOOK_TOKEN), so a page changed in Notion doesn't
-              move its report yet. Reports still move their pages.
-            </p>
-          ) : (
-            <p className="mt-2 text-xs text-muted">
-              {syncStatus
-                ? "When the page's status changes in Notion, Tellfix hears within a few minutes: Notion gathers edits for about a minute before it says."
-                : "Pages and reports stay as they are on each side."}
-            </p>
-          )}
         </div>
       )}
 

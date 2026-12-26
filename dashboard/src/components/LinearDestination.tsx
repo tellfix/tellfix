@@ -109,15 +109,14 @@ function TeamSettings(props: OAuthSettingsRenderProps<"linear">) {
         <Checkbox checked={syncStatus} onChange={setSyncStatus} disabled={busy}>
           Complete and reopen issues on both sides
         </Checkbox>
-        <div>
-          <Checkbox checked={syncComments} onChange={setSyncComments} disabled={busy}>
-            Sync comments both ways
-          </Checkbox>
-          <p className="mt-0.5 pl-6 text-xs text-muted">
-            Public replies sync to Linear and Linear comments appear here; internal comments, edits, and deletions stay
-            on the side where they were made. Existing Linear connections must reconnect to grant comment permission.
-          </p>
-        </div>
+        <Checkbox
+          checked={syncComments}
+          onChange={setSyncComments}
+          disabled={busy}
+          description="Public replies sync to Linear and Linear comments appear here; internal comments, edits, and deletions stay on the side where they were made. Existing Linear connections must reconnect to grant comment permission."
+        >
+          Sync comments both ways
+        </Checkbox>
       </div>
     ),
     createLabel: team ? `File reports in ${team.name}` : "Choose a team",

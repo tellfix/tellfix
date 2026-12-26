@@ -152,15 +152,14 @@ function IssueSettings(props: OAuthSettingsRenderProps<"jira">) {
         <Checkbox checked={syncStatus} onChange={setSyncStatus} disabled={busy}>
           Sync status both ways: done in Jira resolves the report
         </Checkbox>
-        <div>
-          <Checkbox checked={syncComments} onChange={setSyncComments} disabled={busy}>
-            Sync comments both ways
-          </Checkbox>
-          <p className="mt-0.5 pl-6 text-xs text-muted">
-            Public replies sync to Jira and Jira comments appear here; internal comments, edits, and deletions stay on
-            the side where they were made.
-          </p>
-        </div>
+        <Checkbox
+          checked={syncComments}
+          onChange={setSyncComments}
+          disabled={busy}
+          description="Public replies sync to Jira and Jira comments appear here; internal comments, edits, and deletions stay on the side where they were made."
+        >
+          Sync comments both ways
+        </Checkbox>
       </div>
     ),
     createLabel: project ? `Send reports to ${project.key}` : "Choose a project",

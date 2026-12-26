@@ -126,14 +126,19 @@ function ConversationSettings(props: OAuthSettingsRenderProps<"intercom">) {
       </p>
 
       <div className="pt-3">
-        <Checkbox checked={syncStatus} onChange={setSyncStatus} disabled={busy}>
+        <Checkbox
+          checked={syncStatus}
+          onChange={setSyncStatus}
+          disabled={busy}
+          description={
+            syncStatus
+              ? "Intercom tells Tellfix when a conversation is closed or reopened, or the customer replies."
+              : "Conversations and reports stay where they are on each side."
+          }
+          descriptionClassName="mt-2 text-xs text-muted"
+        >
           Close conversations and resolve reports together, and reopen them together
         </Checkbox>
-        <p className="mt-2 text-xs text-muted">
-          {syncStatus
-            ? "Intercom tells Tellfix when a conversation is closed or reopened, or the customer replies."
-            : "Conversations and reports stay where they are on each side."}
-        </p>
       </div>
 
       <DestinationSettingsFooter {...footerProps} />
