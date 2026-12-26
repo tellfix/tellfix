@@ -11,6 +11,7 @@ import type {
   DestinationConfigs,
   DeviceGrantStatus,
   EmailCaptureMode,
+  FeatureRequestMetadata,
   FeatureStatus,
   Importance,
   InstallSignalOutcome,
@@ -302,6 +303,20 @@ export interface IssueSummaryRecord {
   crash: CrashSummary | null;
   consoleErrorCount: number;
   metadata: IssueSummaryMetadata;
+}
+
+/** Projected row returned by `IssueStore.listFeatureRequests`. Carries only
+ *  the fields rendered in a feature's request list, omitting embeddings,
+ *  region, diagnostic logs, and attachment keys. */
+export interface FeatureRequestRecord {
+  id: string;
+  createdAt: Date;
+  importance: Importance | null;
+  text: string | null;
+  audioTranscript: string | null;
+  videoTranscript: string | null;
+  hasAudio: boolean;
+  metadata: FeatureRequestMetadata;
 }
 
 /** Lean metadata projected for similarity matching (`IssueStore.listSimilarityCandidates`).
@@ -685,9 +700,22 @@ export interface IssueCursor {
   priority?: IssuePriority;
 }
 
+/** Where an imported issue came from: the tool, and its id there. */
+export interface ImportedRef {
+  source: string;
+  importId: string;
+}
+
+export interface ImportedMatch extends ImportedRef {
+  id: string;
+}
+
 /** Issues: the core of every store. Triage and features change an issue
  *  through their own modules; without them an issue stays as created. */
 export interface IssueStore {
+  /** The most `create` calls for one project to have in flight, for a store
+   *  where they get in each other's way. Unset: the caller's own limit. */
+  readonly createConcurrency?: number;
   /** Newest first, and of two created at once, the higher id first. With a
    *  filter, only the issues that match it; with a limit (a positive
    *  integer), only the first that many; with `after`, only those listed
@@ -698,6 +726,13 @@ export interface IssueStore {
   /** Same ordering, filtering, and keyset paging as `listForProject`, but
    *  projects only the lean summary fields needed by the dashboard list. */
   listSummariesForProject(projectId: string, filter?: IssueFilter & IssuePage): Promise<IssueSummaryRecord[]>;
+  /** Newest first (with `id` tie-breaking) requests attached to `featureId`,
+   *  projecting only the lean columns and JSONB subfields shown on a feature
+   *  detail page. */
+  listFeatureRequests(
+    projectId: string,
+    filter: { featureId: string; since?: number } & Pick<IssuePage, "limit" | "after">,
+  ): Promise<FeatureRequestRecord[]>;
   /** Newest unmerged issues matching `status`/`kind` up to `limit`, projecting
    *  only the `Comparable` columns and JSONB subfields used for duplicate detection. */
   listSimilarityCandidates(
@@ -718,6 +753,10 @@ export interface IssueStore {
   getMany(ids: readonly string[]): Promise<IssueRecord[]>;
   /** The project's issue imported from `source` with this id there. */
   findImported(projectId: string, source: string, importId: string): Promise<IssueRecord | null>;
+  /** Existing issues in `projectId` matching any `(source, importId)` in `refs`,
+   *  in no particular order. Missing pairs are omitted and repeated refs come
+   *  back once. */
+  findImportedMany(projectId: string, refs: readonly ImportedRef[]): Promise<ImportedMatch[]>;
   /** Returns the id of the issue the project's report now has. Throws when
    *  there is no such project, when the id is taken, and when the project
    *  already has an issue imported with the same (`importSource`,
@@ -962,6 +1001,9 @@ export interface IntegrationStore {
   /** The sent delivery whose ticket lives at `externalUrl`, such as the
    *  GitHub issue a webhook is about. Null when none was sent there. */
   findSentDelivery(provider: IntegrationProvider, externalUrl: string): Promise<DeliveryRecord | null>;
+  /** All sent deliveries for `provider` whose ticket lives at one of
+   *  `externalUrls`, in no particular order. */
+  findSentDeliveries(provider: IntegrationProvider, externalUrls: readonly string[]): Promise<DeliveryRecord[]>;
   /** The same, by the id the tool gave the ticket (a Linear issue's id, which
    *  outlives its URL when it is renamed or moves team). `destinationId`
    *  keeps to one destination's, for a tool whose ids are only unique within
@@ -971,6 +1013,13 @@ export interface IntegrationStore {
     externalId: string,
     destinationId?: string,
   ): Promise<DeliveryRecord | null>;
+  /** All sent deliveries for `provider` whose ticket has one of `externalIds`,
+   *  of `destinationId`'s when given, in no particular order. */
+  findSentDeliveriesByExternalIds(
+    provider: IntegrationProvider,
+    externalIds: readonly string[],
+    destinationId?: string,
+  ): Promise<DeliveryRecord[]>;
   /**
    * Start one attempt at a delivery: `pending`, counted in `attempts`, and
    * stamped `now`. Returns null when this (issue, destination) already has

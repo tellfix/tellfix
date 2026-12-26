@@ -44,6 +44,10 @@ interface Session {
   login?: PendingLogin;
   loginError?: string;
   projectsError?: string;
+  /** By tab id (as a string): why the last keyboard shortcut failed on that
+   *  tab, until the popup reads it or open() succeeds. Only good while the
+   *  tab's "!" is on: the browser takes that off when the tab navigates. */
+  commandErrors?: Record<string, string>;
   /** By tab id (as a string): the project the tab's reports go to, and the
    *  key the widget there was opened with. */
   opened?: Record<string, OpenedTab>;
@@ -125,7 +129,7 @@ export function createBackground({
       "dashboard",
     ])) as Saved;
   const current = async (): Promise<Session> =>
-    (await session.get(["login", "loginError", "projectsError", "opened"])) as Session;
+    (await session.get(["login", "loginError", "projectsError", "commandErrors", "opened"])) as Session;
 
   /** The login this background is polling for, so a second wait for the
    *  same one (a resume racing a sign-in) doesn't start. */
@@ -144,6 +148,21 @@ export function createBackground({
 
   /** The badge on the toolbar button, for one tab. */
   const badge = (tabId: number, text: string) => ext.action.setBadgeText({ tabId, text }).catch(() => undefined);
+
+  async function setCommandError(tabId: number, message: string): Promise<void> {
+    const { commandErrors = {} } = await current();
+    await session.set({ commandErrors: { ...commandErrors, [String(tabId)]: message } });
+  }
+
+  async function clearCommandError(tabId: number): Promise<void> {
+    const { commandErrors } = await current();
+    const key = String(tabId);
+    if (!commandErrors || !(key in commandErrors)) return;
+    const next = { ...commandErrors };
+    delete next[key];
+    if (Object.keys(next).length === 0) await session.remove(["commandErrors"]);
+    else await session.set({ commandErrors: next });
+  }
 
   /** `answer`, or undefined when the page doesn't give it in time or can't. */
   async function inTime<T>(answer: Promise<T>): Promise<T | undefined> {
@@ -248,7 +267,9 @@ export function createBackground({
       .then(stopAutoCapture)
       .catch(() => undefined);
     await local.remove(["token", "account", "projects", "destinations", "autoCaptureOrigins"]);
-    await session.remove(options?.keepOpened ? ["projectsError"] : ["opened", "projectsError"]);
+    await session.remove(
+      options?.keepOpened ? ["projectsError", "commandErrors"] : ["opened", "projectsError", "commandErrors"],
+    );
   }
 
   /** Drops preserved tab handshakes that belong to a different account. */
@@ -393,11 +414,20 @@ export function createBackground({
   }
 
   async function status(tabId: number, load = true): Promise<Status> {
-    // The popup is open, and says what a shortcut's "!" was about.
+    // The popup is open, and says what a shortcut's "!" was about. With the
+    // "!" gone the tab has navigated since, and the error was the last page's.
+    const marked = await ext.action.getBadgeText({ tabId }).then(
+      (text) => text !== "",
+      () => true,
+    );
     void badge(tabId, "");
     if (load) await loadMissing();
-    const [{ token: t, account, projects, destinations = {}, dashboard }, { login, loginError, projectsError }] =
-      await Promise.all([saved(), current()]);
+    const [
+      { token: t, account, projects, destinations = {}, dashboard },
+      { login, loginError, projectsError, commandErrors },
+    ] = await Promise.all([saved(), current()]);
+    const commandError = (marked && commandErrors?.[String(tabId)]) || null;
+    await clearCommandError(tabId);
     const { url, origin } = await tabOrigin(tabId).catch(() => ({ url: undefined, origin: null }));
     const page = reportable(url);
     const probed = page.ok ? await probePageWidget(tabId) : { hasPageWidget: false, openTarget: null };
@@ -408,6 +438,7 @@ export function createBackground({
       projects: projects ?? [],
       projectsLoaded: Boolean(t && projects !== undefined),
       projectsError: t && projects === undefined ? (projectsError ?? null) : null,
+      commandError,
       projectId: t ? ((await projectFor(origin))?.id ?? null) : null,
       page: page.ok ? { ok: true, origin } : page,
       hasPageWidget: probed.hasPageWidget,
@@ -525,7 +556,10 @@ export function createBackground({
         }),
       );
       if (own?.result === "busy") throw new Error(BUSY_MESSAGE);
-      if (own?.result === true) return { opened: "page" };
+      if (own?.result === true) {
+        await clearCommandError(tabId);
+        return { opened: "page" };
+      }
       if (destination === "page") {
         const { token: t } = await saved();
         throw new Error(
@@ -584,6 +618,7 @@ export function createBackground({
         args: [EXTENSION_GLOBAL, config],
       });
     });
+    await clearCommandError(tabId);
     return { opened: "extension" };
   }
 
@@ -606,9 +641,10 @@ export function createBackground({
       const target = wanted === "extension" ? "extension" : undefined;
       await open(tabId, target, mode);
       await badge(tabId, "");
-    } catch {
+    } catch (err) {
       // Signed out, no project yet, a page that can't be reported on: a key
-      // press has nowhere to say so, and the popup does.
+      // press has nowhere to say so, so save it for the popup to surface.
+      await setCommandError(tabId, messageOf(err, "Couldn't open Tellfix. Try again."));
       await badge(tabId, "!");
     }
   }
