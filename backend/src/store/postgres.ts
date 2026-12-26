@@ -2005,6 +2005,20 @@ export function createPostgresStore(db: DB): FullStore {
           .limit(1);
         return row ?? null;
       },
+      async findSentDeliveries(provider, externalUrls) {
+        const unique = [...new Set(externalUrls)];
+        if (unique.length === 0) return [];
+        return db
+          .select()
+          .from(deliveries)
+          .where(
+            and(
+              eq(deliveries.provider, provider),
+              inArray(deliveries.externalUrl, unique),
+              eq(deliveries.status, "sent"),
+            ),
+          );
+      },
       async findSentDeliveryByExternalId(provider, externalId, destinationId) {
         const [row] = await db
           .select()
@@ -2019,6 +2033,21 @@ export function createPostgresStore(db: DB): FullStore {
           )
           .limit(1);
         return row ?? null;
+      },
+      async findSentDeliveriesByExternalIds(provider, externalIds, destinationId) {
+        const unique = [...new Set(externalIds)];
+        if (unique.length === 0) return [];
+        return db
+          .select()
+          .from(deliveries)
+          .where(
+            and(
+              eq(deliveries.provider, provider),
+              inArray(deliveries.externalId, unique),
+              eq(deliveries.status, "sent"),
+              destinationId === undefined ? undefined : eq(deliveries.destinationId, destinationId),
+            ),
+          );
       },
       async claimDelivery({ issueId, destinationId, provider, retry, scheduled, now }) {
         // The WHERE of both is mayReclaimDelivery (store/delivery-rules.ts),
