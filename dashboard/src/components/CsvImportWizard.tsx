@@ -24,6 +24,7 @@ import { useConfirm } from "./confirm-context";
 import { Button } from "./ui/button";
 import { FormField } from "./ui/form-field";
 import { Input } from "./ui/input";
+import { useLiveAnnouncer } from "./ui/live-announcer-context";
 import { Select, type SelectOption } from "./ui/select";
 import { StatusBanner } from "./ui/status-banner";
 
@@ -78,6 +79,8 @@ const STEPS: ReadonlyArray<{ step: WizardStep; label: string }> = [
 ];
 
 const SAMPLE_PREVIEW_LIMIT = 10;
+const PROGRESS_ANNOUNCE_INTERVAL_MS = 3_000;
+const PROGRESS_MILESTONE_STEP = 25;
 
 /** The reports a run has just added, and how many of them are feature requests. */
 interface CsvImported {
@@ -176,6 +179,7 @@ export function CsvImportWizard({
   onRunningChange,
   onViewReports,
 }: CsvImportWizardProps) {
+  const { announce } = useLiveAnnouncer();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const [step, setStep] = useState<WizardStep>(1);
@@ -401,7 +405,11 @@ export function CsvImportWizard({
     setStopping(true);
   }
 
-  async function runBatches(batches: ReturnType<typeof chunkImportItems>, batchIndices: readonly number[]) {
+  async function runBatches(
+    batches: ReturnType<typeof chunkImportItems>,
+    batchIndices: readonly number[],
+    initialTotals: { created: number; skipped: number; serverFailed: number },
+  ) {
     setRunning(true);
     setStopping(false);
     setStopped(false);
@@ -414,6 +422,19 @@ export function CsvImportWizard({
     const unsent = new Set(batchIndices);
     let redirected = false;
     const failures: Array<{ batchIndex: number; message: string }> = [];
+
+    const totalBatchItems = batches.reduce((sum, batch) => sum + batch.length, 0);
+    const pendingItems = batchIndices.reduce((sum, idx) => sum + (batches[idx]?.length ?? 0), 0);
+    let completed = batches.length - batchIndices.length;
+    let processed = totalBatchItems - pendingItems;
+    let runCreated = initialTotals.created;
+    let runSkipped = initialTotals.skipped;
+    let runServerFailed = initialTotals.serverFailed;
+    let lastAnnouncedAt = Date.now();
+    let lastAnnouncedMilestone =
+      totalBatchItems > 0 ? Math.floor((processed / totalBatchItems) * (100 / PROGRESS_MILESTONE_STEP)) : 0;
+
+    announce(`Importing batch ${Math.min(completed + 1, batches.length)} of ${batches.length}…`, "polite");
 
     async function sendBatch(batchIndex: number) {
       const batch = batches[batchIndex] ?? [];
@@ -438,6 +459,12 @@ export function CsvImportWizard({
       }
       added.created += created;
       const skipped = answer.results.length - created - failed.length;
+      runCreated += created;
+      runSkipped += skipped;
+      runServerFailed += failed.length;
+      completed += 1;
+      processed += batch.length;
+
       setCounts((prev) => ({
         created: prev.created + created,
         skipped: prev.skipped + skipped,
@@ -448,6 +475,17 @@ export function CsvImportWizard({
       if (failed.length > 0) setServerFailed((prev) => [...prev, ...failed].sort((a, b) => a.index - b.index));
       setCompletedBatches((prev) => prev + 1);
       setProcessedItems((prev) => prev + batch.length);
+
+      if (!left.current && !redirected && failures.length === 0 && completed < batches.length) {
+        const now = Date.now();
+        const pct = totalBatchItems > 0 ? Math.round((processed / totalBatchItems) * 100) : 0;
+        const milestone = Math.floor(pct / PROGRESS_MILESTONE_STEP);
+        if (milestone > lastAnnouncedMilestone || now - lastAnnouncedAt >= PROGRESS_ANNOUNCE_INTERVAL_MS) {
+          lastAnnouncedAt = now;
+          lastAnnouncedMilestone = milestone;
+          announce(`Imported ${completed} of ${batches.length} batches (${pct}%).`, "polite");
+        }
+      }
     }
 
     async function worker() {
@@ -487,7 +525,9 @@ export function CsvImportWizard({
     } else if (wasStopRequested && remaining.length > 0) {
       setStopped(true);
     } else {
+      const totalFailed = runServerFailed + (parsed?.problems.length ?? 0);
       setDone(true);
+      announce(`Import complete: ${runCreated} created, ${runSkipped} skipped, ${totalFailed} failed.`, "polite");
     }
   }
 
@@ -509,12 +549,18 @@ export function CsvImportWizard({
     stopRequestedRef.current = false;
     setDone(false);
     setRunError(null);
-    void runBatches(batches, allIndices);
+    void runBatches(batches, allIndices, { created: 0, skipped: 0, serverFailed: 0 });
   }
 
   function retryRemaining() {
     if (running || activeBatches.length === 0 || pendingBatchIndices.length === 0) return;
-    void runBatches(activeBatches, pendingBatchIndices);
+    // The button goes away with the error: keep the keyboard here.
+    panelRef.current?.focus();
+    void runBatches(activeBatches, pendingBatchIndices, {
+      created: counts.created,
+      skipped: counts.skipped,
+      serverFailed: serverFailed.length,
+    });
   }
 
   const createdCount = counts.created;

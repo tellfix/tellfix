@@ -91,6 +91,7 @@ import {
   groupUndoPatches,
   PRIORITIES,
   priorityLabel,
+  runBatches,
   statusLabel,
   TRIAGE_TABS,
   type TriageTabKey,
@@ -1907,15 +1908,15 @@ export function Reports() {
       setResult(change);
       setUnfiltered(change);
     };
-    try {
-      for (const chunk of chunkIds(targetIds)) {
-        for (const item of await api.triageIssues(chunk, patch)) {
-          updated.set(item.id, item);
-        }
+    const { results, error } = await runBatches(chunkIds(targetIds), (chunk) => api.triageIssues(chunk, patch));
+    for (const batch of results) {
+      for (const item of batch) {
+        updated.set(item.id, item);
       }
-    } catch (e) {
+    }
+    if (error !== undefined) {
       showUpdated();
-      setBulk({ scope: applyScope, busy: false, error: isAuthRedirect(e) ? null : (e as Error).message });
+      setBulk({ scope: applyScope, busy: false, error: isAuthRedirect(error) ? null : (error as Error).message });
       return;
     }
     for (const id of targetIds) forgetIssue(id);
@@ -1932,15 +1933,18 @@ export function Reports() {
       undoing = true;
       const restored = new Map<string, Issue>();
       try {
-        for (const group of groupUndoPatches(snapshots, patch)) {
-          for (const item of await api.triageIssues(group.ids, group.patch)) {
+        const { results: undoResults, error: undoError } = await runBatches(
+          groupUndoPatches(snapshots, patch),
+          (group) => api.triageIssues(group.ids, group.patch),
+        );
+        for (const batch of undoResults) {
+          for (const item of batch) {
             restored.set(item.id, item);
           }
         }
-      } catch (e) {
-        if (!isAuthRedirect(e)) {
+        if (undoError !== undefined && !isAuthRedirect(undoError)) {
           toast.error("Couldn't undo", {
-            description: (e as Error).message,
+            description: (undoError as Error).message,
             action: { label: "Retry", onClick: () => void undo() },
           });
         }
@@ -1998,14 +2002,16 @@ export function Reports() {
       setResult(drop);
       setUnfiltered(drop);
     };
-    try {
-      for (const chunk of chunkIds(targetIds)) {
-        await api.deleteIssues(chunk);
-        for (const id of chunk) deleted.add(id);
-      }
-    } catch (e) {
+    const { results, error } = await runBatches(chunkIds(targetIds), async (chunk) => {
+      await api.deleteIssues(chunk);
+      return chunk;
+    });
+    for (const chunk of results) {
+      for (const id of chunk) deleted.add(id);
+    }
+    if (error !== undefined) {
       dropDeleted();
-      const msg = isAuthRedirect(e) ? null : (e as Error).message;
+      const msg = isAuthRedirect(error) ? null : (error as Error).message;
       setBulk({ scope: applyScope, busy: false, error: msg });
       setBulkDeleteError(msg);
       return;
