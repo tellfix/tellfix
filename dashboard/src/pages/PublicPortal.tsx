@@ -6,6 +6,7 @@ import type { FeatureStatus, PublicFeature, PublicPortal as PublicPortalData, Pu
 import { EmptyState } from "../components/EmptyState";
 import { FeatureStatusBadge } from "../components/FeatureStatusBadge";
 import { Button } from "../components/ui/button";
+import { FormField } from "../components/ui/form-field";
 import { Input } from "../components/ui/input";
 import { LoadError } from "../components/ui/load-error";
 import { Loading } from "../components/ui/loading";
@@ -268,6 +269,7 @@ export function PublicPortal() {
     return EMAIL_PATTERN.test(initial) ? initial : "";
   });
   const [savingEmail, setSavingEmail] = useState(false);
+  const [emailError, setEmailError] = useState<string | null>(null);
   const [voteError, setVoteError] = useState<string | null>(null);
   const [pendingId, setPendingId] = useState<string | null>(null);
 
@@ -342,10 +344,12 @@ export function PublicPortal() {
     const action = feature.voted ? "unvote" : "vote";
     const trimmedEmail = action === "vote" && portal.notifies ? email.trim().toLowerCase() : "";
     if (action === "vote" && trimmedEmail && !EMAIL_PATTERN.test(trimmedEmail)) {
-      setVoteError("Enter a valid email address or leave it blank to vote anonymously.");
+      setEmailError("Enter a valid email address or leave it blank to vote anonymously.");
+      setVoteError(null);
       return;
     }
     setPendingId(feature.id);
+    setEmailError(null);
     setVoteError(null);
     try {
       const updated = await api.votePublicFeature(slug, feature.id, {
@@ -370,10 +374,12 @@ export function PublicPortal() {
     if (!slug || !portal || !portal.notifies) return;
     const trimmed = email.trim().toLowerCase();
     if (!trimmed || !EMAIL_PATTERN.test(trimmed)) {
-      setVoteError("Enter a valid email address.");
+      setEmailError("Enter a valid email address.");
+      setVoteError(null);
       return;
     }
     setSavingEmail(true);
+    setEmailError(null);
     setVoteError(null);
     try {
       const votedFeatures = portal.features.filter((f) => f.voted);
@@ -401,6 +407,7 @@ export function PublicPortal() {
     writeStoredEmail("");
     setEmail("");
     setSavedEmail("");
+    setEmailError(null);
     setVoteError(null);
   }
 
@@ -500,51 +507,58 @@ export function PublicPortal() {
 
         {portal.notifies && (
           <section className="mt-6 rounded-xl bg-elevated px-4 py-3.5">
-            <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-              <div className="min-w-0">
-                <label htmlFor="portal-voter-email" className="block text-sm font-bold text-emphasis">
-                  Get notified when features ship
-                </label>
-                {hasSavedEmail ? (
-                  <p role="status" className="mt-0.5 text-xs text-default">
+            <FormField
+              id="portal-voter-email"
+              layout="inline"
+              label="Get notified when features ship"
+              labelClassName="font-bold"
+              hint={
+                hasSavedEmail ? (
+                  <span role="status" className="text-default">
                     Notifications enabled for {savedEmail} ·{" "}
                     {votedCount > 0
                       ? `Applied to your ${votedCount} upvoted ${votedCount === 1 ? "feature" : "features"}`
                       : "We will email you when features you upvote ship."}
-                  </p>
+                  </span>
                 ) : (
-                  <p className="mt-0.5 text-xs text-muted">
-                    Optional. Add your email and save to receive a one-time update when upvoted features ship.
-                  </p>
-                )}
-              </div>
-              <form
-                onSubmit={handleSaveEmail}
-                noValidate
-                className="flex flex-wrap items-center gap-2 sm:flex-nowrap shrink-0"
-              >
-                <Input
-                  id="portal-voter-email"
-                  type="email"
-                  value={email}
-                  disabled={savingEmail}
-                  onChange={(e) => {
-                    setEmail(e.target.value);
-                    setVoteError(null);
-                  }}
-                  placeholder="you@example.com"
-                  className="w-full sm:w-64 bg-background"
-                />
-                <Button type="submit" disabled={savingEmail}>
-                  Save
-                </Button>
-                {(email.length > 0 || savedEmail.length > 0) && (
-                  <Button type="button" variant="ghost" disabled={savingEmail} onClick={handleClearEmail}>
-                    Clear
+                  "Optional. Add your email before upvoting or save to receive a one-time update when upvoted features ship."
+                )
+              }
+              error={emailError}
+            >
+              {(control) => (
+                <form
+                  onSubmit={handleSaveEmail}
+                  noValidate
+                  className="flex shrink-0 flex-wrap items-center gap-2 sm:flex-nowrap"
+                >
+                  <Input
+                    {...control}
+                    type="email"
+                    autoComplete="email"
+                    value={email}
+                    disabled={savingEmail}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      setEmail(next);
+                      setEmailError(null);
+                      setVoteError(null);
+                      writeStoredEmail(next.trim() ? next : "");
+                    }}
+                    placeholder="you@example.com"
+                    className="w-full sm:w-64 bg-background"
+                  />
+                  <Button type="submit" disabled={savingEmail}>
+                    Save
                   </Button>
-                )}
-              </form>
-            </div>
+                  {(email.length > 0 || savedEmail.length > 0) && (
+                    <Button type="button" variant="ghost" disabled={savingEmail} onClick={handleClearEmail}>
+                      Clear
+                    </Button>
+                  )}
+                </form>
+              )}
+            </FormField>
           </section>
         )}
 
