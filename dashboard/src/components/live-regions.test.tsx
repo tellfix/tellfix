@@ -1652,7 +1652,7 @@ describe("dashboard live regions", () => {
         await new Promise((done) => setTimeout(done, 0));
       });
 
-      const alert = cardHost.querySelector('p[role="alert"]');
+      const alert = cardHost.querySelector('[role="alert"]');
       expect([
         provider,
         alert?.getAttribute("aria-live"),

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react-router";
 import { Download, ExternalLink, Globe, Lightbulb, Lock, Plus } from "lucide-react";
+import { toast } from "sonner";
 import type { Feature, IssueListItem, Project } from "@tellfix/shared";
 
 import { EmptyState } from "../components/EmptyState";
@@ -327,16 +328,25 @@ function FeaturesBoard({ project }: { project: Project }) {
     }
   }
 
+  const hasRequests =
+    data !== null &&
+    !loadError &&
+    (data.waiting.length > 0 || data.waitingNext !== null || data.features.some((f) => f.requestCount > 0));
+
   /** The requests themselves, not the features they are grouped into. */
   async function exportRequests() {
-    if (exporting) return;
+    if (exporting || !hasRequests) return;
     setExporting(true);
-    setError(null);
     try {
-      const { blob, filename } = await api.exportIssuesCsv(projectId, { kind: "feature" });
-      triggerCsvDownload(blob, filename);
+      const file = await api.exportIssuesCsv(projectId, { kind: "feature" });
+      if (!file) {
+        toast("No feature requests to export");
+        return;
+      }
+      triggerCsvDownload(file.blob, file.filename);
+      toast("Exported CSV");
     } catch (e) {
-      if (!isAuthRedirect(e)) setError((e as Error).message);
+      if (!isAuthRedirect(e)) toast.error("Couldn't export", { description: (e as Error).message });
     } finally {
       setExporting(false);
     }
@@ -362,9 +372,17 @@ function FeaturesBoard({ project }: { project: Project }) {
                 </a>
               </Button>
             )}
-            <Button size="sm" variant="ghost" aria-disabled={exporting} onClick={() => void exportRequests()}>
-              <Download /> {exporting ? "Exporting…" : "Export requests"}
-            </Button>
+            {hasRequests && (
+              <Button
+                size="sm"
+                variant="ghost"
+                aria-disabled={exporting}
+                title="Export all feature requests across all statuses as CSV"
+                onClick={() => void exportRequests()}
+              >
+                <Download /> {exporting ? "Exporting…" : "Export all requests"}
+              </Button>
+            )}
             <Button
               size="sm"
               variant="secondary"
