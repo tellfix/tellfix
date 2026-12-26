@@ -20,6 +20,7 @@ import type { ImportOutcome } from "@tellfix/shared";
 
 import { api, isAuthRedirect } from "../lib/api";
 import { cn } from "../lib/utils";
+import { ScrollRegion } from "./ScrollRegion";
 import { Button } from "./ui/button";
 import { FormField } from "./ui/form-field";
 import { Input } from "./ui/input";
@@ -808,7 +809,7 @@ export function CsvImportWizard({
                 <p className="text-xs font-bold text-emphasis">
                   Sample rows ({Math.min(parsed.items.length, SAMPLE_PREVIEW_LIMIT)} of {parsed.items.length})
                 </p>
-                <div className="overflow-x-auto rounded-xl bg-background p-2">
+                <ScrollRegion label="Sample rows" className="overflow-x-auto rounded-xl bg-background p-2">
                   <table className="w-full text-left text-xs">
                     <thead>
                       <tr className="text-muted">
@@ -838,7 +839,7 @@ export function CsvImportWizard({
                       ))}
                     </tbody>
                   </table>
-                </div>
+                </ScrollRegion>
               </div>
             )}
 
@@ -873,13 +874,15 @@ export function CsvImportWizard({
                     (1-based spreadsheet row numbers)
                   </span>
                 </div>
-                <ul className="max-h-40 space-y-1 overflow-y-auto text-xs text-default">
-                  {parsed.problems.map((problem) => (
-                    <li key={`${problem.row}:${problem.error}`}>
-                      <span className="font-bold text-emphasis">Row {problem.row}:</span> {problem.error}
-                    </li>
-                  ))}
-                </ul>
+                <ScrollRegion label="Rows that cannot be imported" className="max-h-40 overflow-y-auto">
+                  <ul className="space-y-1 text-xs text-default">
+                    {parsed.problems.map((problem) => (
+                      <li key={`${problem.row}:${problem.error}`}>
+                        <span className="font-bold text-emphasis">Row {problem.row}:</span> {problem.error}
+                      </li>
+                    ))}
+                  </ul>
+                </ScrollRegion>
               </div>
             )}
 
@@ -982,19 +985,21 @@ export function CsvImportWizard({
             {done && totalFailedCount > 0 && (
               <div className="space-y-2 rounded-xl bg-background p-4">
                 <p className="text-xs font-bold text-error">Rows not imported ({totalFailedCount})</p>
-                <ul className="max-h-48 space-y-1 overflow-y-auto text-xs text-default">
-                  {clientProblems.map((problem) => (
-                    <li key={`client-${problem.row}-${problem.error}`}>
-                      <span className="font-bold text-emphasis">Row {problem.row}:</span> {problem.error}
-                    </li>
-                  ))}
-                  {serverFailed.map((item) => (
-                    <li key={`server-${item.index}-${item.error}`}>
-                      <span className="font-bold text-emphasis">{item.originalId ?? `#${item.index + 1}`}:</span>{" "}
-                      {item.error}
-                    </li>
-                  ))}
-                </ul>
+                <ScrollRegion label="Rows not imported" className="max-h-48 overflow-y-auto">
+                  <ul className="space-y-1 text-xs text-default">
+                    {clientProblems.map((problem) => (
+                      <li key={`client-${problem.row}-${problem.error}`}>
+                        <span className="font-bold text-emphasis">Row {problem.row}:</span> {problem.error}
+                      </li>
+                    ))}
+                    {serverFailed.map((item) => (
+                      <li key={`server-${item.index}-${item.error}`}>
+                        <span className="font-bold text-emphasis">{item.originalId ?? `#${item.index + 1}`}:</span>{" "}
+                        {item.error}
+                      </li>
+                    ))}
+                  </ul>
+                </ScrollRegion>
               </div>
             )}
 
