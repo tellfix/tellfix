@@ -771,12 +771,15 @@ export function CsvImportWizard({
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               <div className="rounded-xl bg-background px-3.5 py-3">
                 <p className="text-xs text-muted">Valid rows</p>
-                <p className="mt-1 text-lg font-bold text-emphasis">{parsed.items.length}</p>
+                <p className="mt-1 text-lg font-bold tabular-nums text-emphasis">{parsed.items.length}</p>
               </div>
               <div className="rounded-xl bg-background px-3.5 py-3">
                 <p className="text-xs text-muted">Row problems</p>
                 <p
-                  className={cn("mt-1 text-lg font-bold", parsed.problems.length > 0 ? "text-error" : "text-emphasis")}
+                  className={cn(
+                    "mt-1 text-lg font-bold tabular-nums",
+                    parsed.problems.length > 0 ? "text-error" : "text-emphasis",
+                  )}
                 >
                   {parsed.problems.length}
                 </p>
@@ -822,7 +825,7 @@ export function CsvImportWizard({
                     <tbody>
                       {parsed.items.slice(0, SAMPLE_PREVIEW_LIMIT).map((item, idx) => (
                         <tr key={`${idx}:${item.originalId}`}>
-                          <td className="whitespace-nowrap px-3 py-2 text-emphasis">{item.originalId}</td>
+                          <td className="whitespace-nowrap px-3 py-2 tabular-nums text-emphasis">{item.originalId}</td>
                           <td className="whitespace-nowrap px-3 py-2 text-default">{item.kind ?? "bug"}</td>
                           <td className="whitespace-nowrap px-3 py-2 text-default">
                             {(item.status ?? "new").replace("_", " ")}
@@ -916,14 +919,14 @@ export function CsvImportWizard({
           <div className="space-y-4">
             <div className="space-y-2 rounded-xl bg-background p-4">
               <div className="flex items-center justify-between text-xs">
-                <span className="font-bold text-emphasis">
+                <span className="font-bold tabular-nums text-emphasis">
                   {running
                     ? `Importing batch ${Math.min(completedBatches + 1, totalBatches)} of ${totalBatches}…`
                     : done
                       ? "Import complete"
                       : "Import paused"}
                 </span>
-                <span className="text-muted">
+                <span className="tabular-nums text-muted">
                   {processedItems} / {totalItems} reports ({progressPct}%)
                 </span>
               </div>
@@ -938,7 +941,7 @@ export function CsvImportWizard({
                 <div className="h-full rounded-lg bg-brand" style={{ width: `${progressPct}%` }} />
               </div>
               {totalBatches > 1 && (
-                <p className="text-xs text-muted">
+                <p className="text-xs tabular-nums text-muted">
                   Sent in batches of up to {IMPORT_BATCH_MAX} reports ({completedBatches} of {totalBatches} batches
                   completed).
                 </p>
@@ -964,15 +967,20 @@ export function CsvImportWizard({
               <div className="grid grid-cols-3 gap-3">
                 <div className="rounded-xl bg-background px-3.5 py-3">
                   <p className="text-xs text-muted">Created</p>
-                  <p className="mt-1 text-lg font-bold text-emphasis">{createdCount}</p>
+                  <p className="mt-1 text-lg font-bold tabular-nums text-emphasis">{createdCount}</p>
                 </div>
                 <div className="rounded-xl bg-background px-3.5 py-3">
                   <p className="text-xs text-muted">Skipped</p>
-                  <p className="mt-1 text-lg font-bold text-emphasis">{skippedCount}</p>
+                  <p className="mt-1 text-lg font-bold tabular-nums text-emphasis">{skippedCount}</p>
                 </div>
                 <div className="rounded-xl bg-background px-3.5 py-3">
                   <p className="text-xs text-muted">Failed</p>
-                  <p className={cn("mt-1 text-lg font-bold", totalFailedCount > 0 ? "text-error" : "text-emphasis")}>
+                  <p
+                    className={cn(
+                      "mt-1 text-lg font-bold tabular-nums",
+                      totalFailedCount > 0 ? "text-error" : "text-emphasis",
+                    )}
+                  >
                     {totalFailedCount}
                   </p>
                 </div>
