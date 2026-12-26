@@ -98,6 +98,8 @@ export interface IssueEvent {
   to: string | null;
   /** Display title of `to` on a `duplicate_of` event, when the target still exists. */
   targetTitle?: string;
+  /** Name of the triage rule that triggered this automated change, when applicable. */
+  ruleName?: string;
   actor?: { id: string; name?: string };
   createdAt: string;
 }

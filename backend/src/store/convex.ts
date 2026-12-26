@@ -37,6 +37,7 @@ import type {
   TeamInviteRecord,
   TeamMemberRecord,
   TeamRecord,
+  TriageRuleRecord,
   TrialRecord,
   WaitlistSignupRecord,
 } from "./types.ts";
@@ -464,6 +465,39 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       async listEvents(issueId) {
         return (await convex.query(api.issues.listEvents, { issueId })).map(toIssueEvent);
       },
+      async recordEvents(issueId, events, actorId) {
+        if (events.length === 0) return;
+        await convex.mutation(api.issues.recordEvents, {
+          issueId,
+          actorId,
+          events: events.map((e) => ({
+            kind: e.kind,
+            from: e.from,
+            to: e.to,
+            ...(e.ruleName !== undefined && { ruleName: e.ruleName }),
+          })),
+        });
+      },
+      async listRules(projectId) {
+        return (await convex.query(api.issues.listTriageRules, { projectId })).map(toTriageRule);
+      },
+      async getRule(projectId, ruleId) {
+        return maybe(await convex.query(api.issues.getTriageRule, { projectId, ruleId }), toTriageRule);
+      },
+      async createRule(input) {
+        return toTriageRule(await convex.mutation(api.issues.createTriageRule, input));
+      },
+      async updateRule(projectId, ruleId, patch) {
+        return maybe(await convex.mutation(api.issues.updateTriageRule, { projectId, ruleId, ...patch }), toTriageRule);
+      },
+      async deleteRule(projectId, ruleId) {
+        return convex.mutation(api.issues.deleteTriageRule, { projectId, ruleId });
+      },
+      async reorderRules(projectId, ruleIds) {
+        return (await convex.mutation(api.issues.reorderTriageRules, { projectId, ruleIds: [...ruleIds] })).map(
+          toTriageRule,
+        );
+      },
       async setEmbedding(issueId, embedding) {
         await convex.mutation(api.issues.setEmbedding, { id: issueId, embedding: [...embedding] });
       },
@@ -494,10 +528,15 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
         const rows = await convex.query(api.collaboration.tagsForIssues, { issueIds: [...issueIds] });
         return new Map(rows.map((r) => [r.issueId, r.tags.map(toProjectTag)]));
       },
-      async setIssueTags(issueId, tagIds, actorId) {
-        return (await convex.mutation(api.collaboration.setIssueTags, { issueId, tagIds: [...tagIds], actorId })).map(
-          toProjectTag,
-        );
+      async setIssueTags(issueId, tagIds, actorId, opts) {
+        return (
+          await convex.mutation(api.collaboration.setIssueTags, {
+            issueId,
+            tagIds: [...tagIds],
+            actorId,
+            ...(opts?.ruleName !== undefined && { ruleName: opts.ruleName }),
+          })
+        ).map(toProjectTag);
       },
       async bulkSetIssueTags(issueIds, tagIds, actorId) {
         await convex.mutation(api.collaboration.bulkSetIssueTags, {
@@ -1298,6 +1337,14 @@ function toIssueComment(
 
 function toIssueEvent(row: Stamped<IssueEventRecord, "createdAt">): IssueEventRecord {
   return { ...row, createdAt: new Date(row.createdAt) };
+}
+
+function toTriageRule(row: Stamped<TriageRuleRecord, "createdAt" | "updatedAt">): TriageRuleRecord {
+  return {
+    ...row,
+    createdAt: new Date(row.createdAt),
+    updatedAt: new Date(row.updatedAt),
+  };
 }
 
 function toFeature(

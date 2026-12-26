@@ -143,6 +143,7 @@ export const issueEvents = pgTable(
     kind: text("kind").$type<IssueEvent["kind"]>().notNull(),
     from: text("from"),
     to: text("to"),
+    ruleName: text("rule_name"),
     createdAt: timestamp("created_at", { mode: "date", withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("issue_events_issue_idx").on(t.issueId, t.createdAt)],

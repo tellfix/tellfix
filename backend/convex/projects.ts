@@ -368,6 +368,12 @@ export const remove = serverMutation({
       .collect();
     for (const link of reviewLinks) await ctx.db.delete("reviewLinks", link._id);
 
+    const rules = await ctx.db
+      .query("triageRules")
+      .withIndex("by_project", (q) => q.eq("projectId", id))
+      .collect();
+    for (const rule of rules) await ctx.db.delete("triageRules", rule._id);
+
     await ctx.db.delete("projects", row._id);
   },
 });

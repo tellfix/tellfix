@@ -10,6 +10,7 @@ import type {
   BillingPeriod,
   BillingState,
   CommentVisibility,
+  CreateTriageRuleInput,
   CreatedApiToken,
   CreatedInvite,
   CreatedIssueShare,
@@ -56,6 +57,7 @@ import type {
   PublicPortal,
   PublicVoteResult,
   PublicReplyAudience,
+  ReorderTriageRulesInput,
   ReviewLink,
   ReviewLinks,
   SharedComment,
@@ -86,8 +88,10 @@ import type {
   ShortcutWorkflow,
   SimilarIssue,
   SlackChannel,
+  TriageRule,
   Team,
   TeamInvite,
+  UpdateTriageRuleInput,
   TeamInviteLink,
   TeamMember,
   TeamRole,
@@ -462,6 +466,21 @@ export const api = {
     req<ProjectTag>(`/api/projects/${projectId}/tags/${tagId}`, { method: "PATCH", body: JSON.stringify(body) }),
   deleteProjectTag: (projectId: string, tagId: string) =>
     req<{ ok: boolean }>(`/api/projects/${projectId}/tags/${tagId}`, { method: "DELETE" }),
+  listTriageRules: (projectId: string) => req<TriageRule[]>(`/api/projects/${projectId}/triage-rules`),
+  createTriageRule: (projectId: string, body: CreateTriageRuleInput) =>
+    req<TriageRule>(`/api/projects/${projectId}/triage-rules`, { method: "POST", body: JSON.stringify(body) }),
+  updateTriageRule: (projectId: string, ruleId: string, body: UpdateTriageRuleInput) =>
+    req<TriageRule>(`/api/projects/${projectId}/triage-rules/${ruleId}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  deleteTriageRule: (projectId: string, ruleId: string) =>
+    req<{ ok: boolean }>(`/api/projects/${projectId}/triage-rules/${ruleId}`, { method: "DELETE" }),
+  reorderTriageRules: (projectId: string, body: ReorderTriageRulesInput) =>
+    req<TriageRule[]>(`/api/projects/${projectId}/triage-rules/reorder`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
   listIssueComments: (issueId: string) => req<IssueComment[]>(`/api/issues/${issueId}/comments`),
   /** Who a public comment on this report would reach if it were sent now. */
   getPublicReplyAudience: (issueId: string) => req<PublicReplyAudience>(`/api/issues/${issueId}/comments/audience`),

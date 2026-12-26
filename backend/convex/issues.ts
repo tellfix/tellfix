@@ -18,11 +18,15 @@ import {
   type IssueDoc,
   issueCloseReason,
   issueContentFilter,
+  issueEventKind,
   issueFields,
   issueKind,
   issuePriority,
   issueStatus,
   nullable,
+  triageRuleActions,
+  triageRuleCondition,
+  triageRuleDelivery,
 } from "./validators.ts";
 
 // Store.issues. See src/store/types.ts for the contract.
@@ -391,11 +395,15 @@ export const create = serverMutation({
     status: v.optional(issueStatus),
     priority: v.optional(issuePriority),
     closeReason: v.optional(nullable(issueCloseReason)),
+    assigneeId: v.optional(nullable(v.string())),
     importSource: v.optional(nullable(v.string())),
     importId: v.optional(nullable(v.string())),
     once: v.optional(idempotencyKey),
   },
-  handler: async (ctx, { createdAt, status, priority, closeReason, importSource, importId, once, ...input }) => {
+  handler: async (
+    ctx,
+    { createdAt, status, priority, closeReason, assigneeId, importSource, importId, once, ...input },
+  ) => {
     const project = await ctx.db
       .query("projects")
       .withIndex("with_id", (q) => q.eq("id", input.projectId))
@@ -439,7 +447,7 @@ export const create = serverMutation({
       videoTranscript: null,
       featureId: null,
       duplicateOf: null,
-      assigneeId: null,
+      assigneeId: assigneeId ?? null,
       embedding: null,
     };
     const issue = await ctx.db.insert("issues", row);
@@ -673,6 +681,163 @@ export const listEvents = serverQuery({
       .withIndex("by_issue", (q) => q.eq("issueId", issueId))
       .collect();
     return rows.map(strip);
+  },
+});
+
+export const recordEvents = serverMutation({
+  args: {
+    issueId: v.string(),
+    actorId: nullable(v.string()),
+    events: v.array(
+      v.object({
+        kind: issueEventKind,
+        from: nullable(v.string()),
+        to: nullable(v.string()),
+        ruleName: v.optional(nullable(v.string())),
+      }),
+    ),
+  },
+  handler: async (ctx, { issueId, actorId, events }) => {
+    const now = Date.now();
+    for (const event of events) {
+      await ctx.db.insert("issueEvents", {
+        id: crypto.randomUUID(),
+        issueId,
+        actorId,
+        kind: event.kind,
+        from: event.from,
+        to: event.to,
+        ...(event.ruleName != null && { ruleName: event.ruleName }),
+        createdAt: now,
+      });
+    }
+  },
+});
+
+export const listTriageRules = serverQuery({
+  args: { projectId: v.string() },
+  handler: async (ctx, { projectId }) => {
+    const rows = await ctx.db
+      .query("triageRules")
+      .withIndex("by_project", (q) => q.eq("projectId", projectId))
+      .collect();
+    rows.sort((a, b) => a.position - b.position || a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+    return rows.map(strip);
+  },
+});
+
+export const getTriageRule = serverQuery({
+  args: { projectId: v.string(), ruleId: v.string() },
+  handler: async (ctx, { projectId, ruleId }) => {
+    const row = await ctx.db
+      .query("triageRules")
+      .withIndex("with_id", (q) => q.eq("id", ruleId))
+      .unique();
+    if (!row || row.projectId !== projectId) return null;
+    return strip(row);
+  },
+});
+
+export const createTriageRule = serverMutation({
+  args: {
+    projectId: v.string(),
+    name: v.string(),
+    enabled: v.boolean(),
+    conditions: v.array(triageRuleCondition),
+    actions: triageRuleActions,
+    delivery: triageRuleDelivery,
+    stopOnMatch: v.boolean(),
+  },
+  handler: async (ctx, input) => {
+    const existing = await ctx.db
+      .query("triageRules")
+      .withIndex("by_project", (q) => q.eq("projectId", input.projectId))
+      .collect();
+    const maxPosition = existing.reduce((max, r) => Math.max(max, r.position), -1);
+    const now = Date.now();
+    const doc = {
+      id: crypto.randomUUID(),
+      projectId: input.projectId,
+      name: input.name,
+      enabled: input.enabled,
+      position: maxPosition + 1,
+      conditions: input.conditions,
+      actions: input.actions,
+      delivery: input.delivery,
+      stopOnMatch: input.stopOnMatch,
+      createdAt: now,
+      updatedAt: now,
+    };
+    await ctx.db.insert("triageRules", doc);
+    return doc;
+  },
+});
+
+export const updateTriageRule = serverMutation({
+  args: {
+    projectId: v.string(),
+    ruleId: v.string(),
+    name: v.optional(v.string()),
+    enabled: v.optional(v.boolean()),
+    conditions: v.optional(v.array(triageRuleCondition)),
+    actions: v.optional(triageRuleActions),
+    delivery: v.optional(triageRuleDelivery),
+    stopOnMatch: v.optional(v.boolean()),
+  },
+  handler: async (ctx, { projectId, ruleId, ...patch }) => {
+    const row = await ctx.db
+      .query("triageRules")
+      .withIndex("with_id", (q) => q.eq("id", ruleId))
+      .unique();
+    if (!row || row.projectId !== projectId) return null;
+    await ctx.db.patch("triageRules", row._id, {
+      ...(patch.name !== undefined && { name: patch.name }),
+      ...(patch.enabled !== undefined && { enabled: patch.enabled }),
+      ...(patch.conditions !== undefined && { conditions: patch.conditions }),
+      ...(patch.actions !== undefined && { actions: patch.actions }),
+      ...(patch.delivery !== undefined && { delivery: patch.delivery }),
+      ...(patch.stopOnMatch !== undefined && { stopOnMatch: patch.stopOnMatch }),
+      updatedAt: Date.now(),
+    });
+    const updated = await ctx.db.get("triageRules", row._id);
+    return updated && strip(updated);
+  },
+});
+
+export const deleteTriageRule = serverMutation({
+  args: { projectId: v.string(), ruleId: v.string() },
+  handler: async (ctx, { projectId, ruleId }) => {
+    const row = await ctx.db
+      .query("triageRules")
+      .withIndex("with_id", (q) => q.eq("id", ruleId))
+      .unique();
+    if (!row || row.projectId !== projectId) return false;
+    await ctx.db.delete("triageRules", row._id);
+    return true;
+  },
+});
+
+export const reorderTriageRules = serverMutation({
+  args: { projectId: v.string(), ruleIds: v.array(v.string()) },
+  handler: async (ctx, { projectId, ruleIds }) => {
+    const existing = await ctx.db
+      .query("triageRules")
+      .withIndex("by_project", (q) => q.eq("projectId", projectId))
+      .collect();
+    const byId = new Map(existing.map((r) => [r.id, r]));
+    const now = Date.now();
+    for (const [i, id] of ruleIds.entries()) {
+      const row = byId.get(id);
+      if (row) {
+        await ctx.db.patch("triageRules", row._id, { position: i, updatedAt: now });
+      }
+    }
+    const updated = await ctx.db
+      .query("triageRules")
+      .withIndex("by_project", (q) => q.eq("projectId", projectId))
+      .collect();
+    updated.sort((a, b) => a.position - b.position || a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+    return updated.map(strip);
   },
 });
 

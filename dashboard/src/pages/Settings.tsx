@@ -16,6 +16,7 @@ import { ProjectTagsSettings } from "../components/ProjectTagsSettings";
 import { ReviewLinks } from "../components/ReviewLinks";
 import { SentryOrgEditor } from "../components/SentryOrgEditor";
 import { SettingsPage, SettingsSection } from "../components/SettingsLayout";
+import { TriageRulesSettings } from "../components/TriageRulesSettings";
 import { VerifyInstallPanel } from "../components/VerifyInstallPanel";
 import { Button } from "../components/ui/button";
 import { FormField } from "../components/ui/form-field";
@@ -35,7 +36,7 @@ import { saveLabel, useSaveFeedback } from "../lib/use-save-feedback";
 import { usePageTitle } from "../lib/page-title";
 import { cn } from "../lib/utils";
 
-type SettingsTab = "general" | "install" | "destinations" | "tools";
+type SettingsTab = "general" | "install" | "automations" | "destinations" | "tools";
 
 function ProjectName({
   project,
@@ -231,6 +232,7 @@ export function Settings() {
   const { has } = useModules();
   const [searchParams, setSearchParams] = useSearchParams();
   const integrationsOn = has("integrations");
+  const triageOn = has("triage");
   // Back from a tool's OAuth screen (`?github=connected`): read once, when
   // the list mounts, to open that tool's form. The card clears the param.
   const oauthFromUrl = integrationsOn ? oauthCallbackProvider(searchParams) : null;
@@ -242,6 +244,7 @@ export function Settings() {
   const tabs: Array<{ key: SettingsTab; label: string }> = [
     { key: "general", label: "General" },
     { key: "install", label: "Install" },
+    ...(triageOn ? [{ key: "automations" as const, label: "Automations" }] : []),
     ...(integrationsOn ? [{ key: "destinations" as const, label: "Destinations" }] : []),
     { key: "tools", label: "Tools" },
   ];
@@ -272,8 +275,12 @@ export function Settings() {
       title="Settings"
       subtitle={
         integrationsOn
-          ? `Project basics, install code, and report destinations for ${project.name}.`
-          : `Project basics, install code, and tools for ${project.name}.`
+          ? triageOn
+            ? `Project basics, install code, automations, and report destinations for ${project.name}.`
+            : `Project basics, install code, and report destinations for ${project.name}.`
+          : triageOn
+            ? `Project basics, install code, automations, and tools for ${project.name}.`
+            : `Project basics, install code, and tools for ${project.name}.`
       }
     >
       <nav aria-label="Settings sections" className="mb-8 flex flex-wrap items-center gap-1">
@@ -487,6 +494,19 @@ export function Settings() {
           )}
 
           {has("reviewLinks") && <ReviewLinksSection project={project} admin={admin} />}
+        </div>
+      )}
+
+      {activeTab === "automations" && triageOn && (
+        <div>
+          <TriageRulesSettings
+            key={`triage-rules:${project.id}`}
+            projectId={project.id}
+            teamId={project.team.id}
+            canManage={admin}
+            integrationsEnabled={integrationsOn}
+            collaborationEnabled={has("collaboration")}
+          />
         </div>
       )}
 

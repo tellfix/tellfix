@@ -154,6 +154,25 @@ describe("describeEvent", () => {
     delete system.actor;
     expect(describeEvent(system)).toBe("Tellfix changed status from New to Resolved");
   });
+
+  it("names the triage rule when an automated rule triggered the change", () => {
+    const automated: IssueEvent = {
+      id: "e2",
+      issueId: "i1",
+      kind: "priority",
+      from: "none",
+      to: "urgent",
+      ruleName: "Checkout bugs",
+      createdAt: "2026-04-12T10:00:00Z",
+    };
+    expect(describeEvent(automated)).toBe('Rule "Checkout bugs" changed priority from No priority to Urgent');
+    expect(describeEvent({ ...automated, kind: "assignee", from: null, to: "Maya Lin" })).toBe(
+      'Rule "Checkout bugs" assigned it to Maya Lin',
+    );
+    expect(describeEvent({ ...automated, kind: "tags", from: null, to: "Checkout" })).toBe(
+      'Rule "Checkout bugs" set tags to Checkout',
+    );
+  });
 });
 
 describe("merging", () => {
