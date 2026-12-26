@@ -58,12 +58,24 @@ const metadata = {
 };
 
 describe("asking the extension", () => {
-  it("sends a report through the extension and hands back its id", async () => {
-    const r = relay(() => ({ ok: true, result: { id: "issue-7" } }));
+  it("sends a report through the extension and hands back its id and url", async () => {
+    const r = relay(() => ({
+      ok: true,
+      result: { id: "issue-7", url: "https://app.tellfix.test/projects/p-1/issues/issue-7" },
+    }));
     stop = r.stop;
     const screenshot = new Blob(["png"], { type: "image/png" });
-    expect(await extensionTransport.send({ text: "broken", metadata, screenshot })).toEqual({ id: "issue-7" });
+    expect(await extensionTransport.send({ text: "broken", metadata, screenshot })).toEqual({
+      id: "issue-7",
+      url: "https://app.tellfix.test/projects/p-1/issues/issue-7",
+    });
     expect(r.asked[0]?.request).toEqual({ type: "report", report: { text: "broken", metadata, screenshot } });
+  });
+
+  it("omits url when the extension response only returns an id", async () => {
+    const r = relay(() => ({ ok: true, result: { id: "issue-8" } }));
+    stop = r.stop;
+    expect(await extensionTransport.send({ text: "broken", metadata })).toEqual({ id: "issue-8" });
   });
 
   it("fails with the extension's own words", async () => {
@@ -261,5 +273,64 @@ describe("open", () => {
     await vi.waitFor(() => {
       expect(r.asked.some((a) => a.request.type === "capture")).toBe(true);
     });
+  });
+
+  it("recovers from a retryable submit error when reopened for the same project", async () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    let calls = 0;
+    const r = relay((asked) => {
+      if (asked.request.type === "report") {
+        calls += 1;
+        if (calls === 1) return { ok: false, error: "You're signed out of Tellfix." };
+        return { ok: true, result: { id: "issue-recovered" } };
+      }
+      return { ok: true, result: { dataUrl: `data:image/png;base64,${btoa("shot")}` } };
+    });
+    stop = r.stop;
+
+    try {
+      act(() => open({ projectId: "p-reopen", projectName: "Reopen", key: "k-old" }));
+      await ready();
+
+      const featureBtn = [...(shadow()?.querySelectorAll("button") ?? [])].find((b) =>
+        b.textContent?.includes("Suggest a feature"),
+      );
+      expect(featureBtn).toBeDefined();
+      act(() => featureBtn?.click());
+      await ready();
+
+      const textarea = shadow()?.querySelector("textarea");
+      expect(textarea).not.toBeNull();
+      act(() => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+        setter?.call(textarea, "Preserved after 401");
+        textarea?.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+
+      const findSend = () =>
+        [...(shadow()?.querySelectorAll("button") ?? [])].find((b) => b.textContent?.includes("Send"));
+      const submitBtn = findSend();
+      expect(submitBtn).toBeDefined();
+      act(() => submitBtn?.click());
+
+      await vi.waitFor(() => {
+        expect(shadow()?.textContent).toContain("You're signed out of Tellfix.");
+      });
+      expect(shadow()?.querySelector("textarea")?.closest("[hidden]")).not.toBeNull();
+
+      // Reopening from the extension popup returns to the form with the draft and fresh key
+      act(() => open({ projectId: "p-reopen", projectName: "Reopen", key: "k-new" }));
+      await ready();
+      expect(shadow()?.querySelector("textarea")?.closest("[hidden]")).toBeNull();
+      expect(shadow()?.querySelector("textarea")?.value).toBe("Preserved after 401");
+
+      act(() => findSend()?.click());
+      await vi.waitFor(() => {
+        expect(r.asked.filter((a) => a.request.type === "report")).toHaveLength(2);
+      });
+      expect(r.asked.filter((a) => a.request.type === "report")[1]?.key).toBe("k-new");
+    } finally {
+      act(() => close());
+    }
   });
 });
