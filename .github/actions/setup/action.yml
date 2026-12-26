@@ -1,7 +1,8 @@
 # Node, pnpm and the workspace's node_modules. node_modules itself is cached,
 # keyed on the lockfile. `pnpm install --frozen-lockfile` runs even on a hit:
 # it takes seconds then, and it is what fails a package.json or
-# pnpm-workspace.yaml the lockfile doesn't match.
+# pnpm-workspace.yaml the lockfile doesn't match. The pnpm store isn't cached:
+# an install over a node_modules hit leaves it empty, so there is nothing to save.
 name: Setup
 description: Node 24, pnpm and node_modules from cache
 runs:
@@ -11,8 +12,6 @@ runs:
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
       with:
         node-version: 24
-        cache: pnpm
-        cache-dependency-path: pnpm-lock.yaml
     - id: modules
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
       with:
@@ -26,4 +25,4 @@ runs:
         restore-keys: |
           node-modules-${{ runner.os }}-${{ runner.arch }}-node24-
     - shell: bash
-      run: pnpm install --frozen-lockfile --prefer-offline
+      run: pnpm install --frozen-lockfile

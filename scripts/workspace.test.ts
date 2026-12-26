@@ -1600,32 +1600,19 @@ jobs:
     }
   });
 
-  it("caches the pnpm store and validates pnpm-lock.yaml on every CI setup run", () => {
-    const stepsSection = read(".github/actions/setup/action.yml").split("\n  steps:\n")[1];
-    expect(stepsSection).toBeDefined();
+  it("checks pnpm-lock.yaml on every CI setup run, even when node_modules comes from cache", () => {
+    const steps = read(".github/actions/setup/action.yml")
+      .split(/^ {4}- /m)
+      .slice(1);
+    const installs = steps.filter((step) => /\brun:.*\bpnpm install\b/.test(step));
+    expect(installs).toHaveLength(1);
+    expect(installs[0]).toMatch(/^\s*run: pnpm install --frozen-lockfile$/m);
+    expect(installs[0]).not.toMatch(/^\s*if:/m);
 
-    const steps: string[] = [];
-    let current: string[] | undefined;
-    for (const line of (stepsSection ?? "").split("\n")) {
-      if (/^ {4}- /.test(line)) {
-        if (current) steps.push(current.join("\n"));
-        current = [line];
-      } else if (current) {
-        current.push(line);
-      }
-    }
-    if (current) steps.push(current.join("\n"));
-
-    const setupNodeStep = steps.find((step) => /uses:\s*actions\/setup-node@/.test(step));
-    expect(setupNodeStep).toBeDefined();
-    expect(setupNodeStep).toMatch(/^\s*cache:\s*pnpm\s*(?:#.*)?$/m);
-    expect(setupNodeStep).toMatch(/^\s*cache-dependency-path:\s*pnpm-lock\.yaml\s*(?:#.*)?$/m);
-
-    const installStep = steps.find((step) => /^\s*run:\s*pnpm install\b/m.test(step));
-    expect(installStep).toBeDefined();
-    expect(installStep).toMatch(/^\s*run:\s*pnpm install --frozen-lockfile --prefer-offline\s*(?:#.*)?$/m);
-    expect(installStep).not.toMatch(/^\s*(?:-\s+)?if:/m);
-    expect(installStep).not.toContain("cache-hit");
+    // After a node_modules hit the store is empty, and setup-node would save it that way.
+    const setupNode = steps.find((step) => step.includes("actions/setup-node@"));
+    expect(setupNode).toBeDefined();
+    expect(setupNode).not.toMatch(/^\s*cache:/m);
   });
 });
 
