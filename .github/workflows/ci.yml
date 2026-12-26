@@ -79,6 +79,8 @@ jobs:
       # in `changes`: against the commit main was at before the push.
       - if: github.event_name == 'push'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - id: filter
         if: github.event_name != 'workflow_dispatch'
         uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4
@@ -220,6 +222,7 @@ jobs:
           filter: blob:none
           # HEAD^1, the main a pull request merges into, for pnpm to diff against
           fetch-depth: 2
+          persist-credentials: false
       - uses: ./.github/actions/setup
       - name: Format, lint, repo rules and typecheck
         env:
@@ -245,6 +248,7 @@ jobs:
         with:
           filter: blob:none
           fetch-depth: 2
+          persist-credentials: false
       # The backend's tests run against Postgres; they create tellfix_test in here.
       - uses: ./.github/actions/postgres
       - uses: ./.github/actions/setup
@@ -267,6 +271,7 @@ jobs:
         with:
           filter: blob:none
           fetch-depth: 2
+          persist-credentials: false
       - uses: ./.github/actions/setup
       # @tellfix/web bundles core, react, shared and the widget from their
       # builds, so when it builds they build first, changed or not.
@@ -297,6 +302,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           filter: blob:none
+          persist-credentials: false
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Validate Compose configuration
         run: |
@@ -413,6 +419,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           filter: blob:none
+          persist-credentials: false
       - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
         with:
           php-version: ${{ matrix.php }}
@@ -446,6 +453,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           filter: blob:none
+          persist-credentials: false
       # The browser tests' backend recreates its own database in here on every run.
       - uses: ./.github/actions/postgres
       - uses: ./.github/actions/setup
@@ -492,6 +500,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           filter: blob:none
+          persist-credentials: false
       - uses: ./.github/actions/postgres
       - uses: ./.github/actions/setup
       - id: playwright
@@ -580,6 +589,8 @@ jobs:
       cli: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.cli == 'true' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - id: filter
         if: github.event_name == 'push'
         uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4
@@ -652,6 +663,8 @@ jobs:
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup
       # Migrations run before the code that needs them goes live, and a failed
       # one stops the deploy, so the Worker never runs against a schema behind
@@ -700,6 +713,8 @@ jobs:
       new: ${{ steps.version.outputs.new }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       # Whether tellfix.app already serves this version, before the release.
       - id: version
         run: |
@@ -782,6 +797,8 @@ jobs:
       pending: ${{ steps.pending.outputs.pending }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 24
@@ -814,6 +831,8 @@ jobs:
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup
       # Trusted publishing needs npm 11.5.1 or later; Node 24's own npm may be older.
       - name: npm 11.5.1 or later
