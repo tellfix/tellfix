@@ -5,6 +5,7 @@ import { RouterProvider } from "react-router/dom";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { api, AuthRedirectError } from "../lib/api";
+import { ConfirmProvider } from "./ConfirmProvider";
 import { CsvImportWizard, type CsvImportWizardProps } from "./CsvImportWizard";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -31,9 +32,16 @@ async function renderWizard(props: Partial<CsvImportWizardProps> = {}) {
   // A data router, as in the app: leaving mid-import is held by a blocker.
   const router = createMemoryRouter([
     { path: "/", element: <CsvImportWizard projectId="p1" admin {...props} onImported={onImported} /> },
+    { path: "/projects/:projectId/features", element: <p>Feature requests page</p> },
     { path: "/elsewhere", element: <p>Elsewhere</p> },
   ]);
-  await act(async () => root.render(<RouterProvider router={router} />));
+  await act(async () =>
+    root.render(
+      <ConfirmProvider>
+        <RouterProvider router={router} />
+      </ConfirmProvider>,
+    ),
+  );
   return { host, root, onImported, router };
 }
 
@@ -162,14 +170,18 @@ describe("CsvImportWizard", () => {
     await uploadCsv(host, "custom.csv", csv);
 
     expect(host.textContent).toContain("Custom CSV");
+    expect(host.textContent).toContain("Source name (required)");
+    expect(host.textContent).toContain("Enter a short lowercase source name");
     const mapBtn = buttonByText(host, "Map columns");
     expect(mapBtn?.disabled).toBe(true);
 
     const sourceInput = host.querySelector<HTMLInputElement>("#csv-import-source");
     expect(sourceInput).toBeTruthy();
+    expect(sourceInput?.required).toBe(true);
     await act(async () => {
       if (sourceInput) setInputValue(sourceInput, "Jira");
     });
+    expect(host.textContent).not.toContain("Enter a short lowercase source name");
     expect(buttonByText(host, "Map columns")?.disabled).toBe(false);
 
     await act(async () => buttonByText(host, "Map columns")?.click());
@@ -314,12 +326,12 @@ describe("CsvImportWizard", () => {
     await act(async () => buttonByText(host, "Preview import")?.click());
   }
 
-  it("asks before leaving mid-import, and stops after the batches it is on when told to", async () => {
+  it("asks via ConfirmProvider before leaving mid-import, and stops after the batches it is on when confirmed", async () => {
     const answers: Array<() => void> = [];
     const importSpy = vi
       .spyOn(api, "importIssues")
       .mockImplementation((_id, body) => new Promise((resolve) => answers.push(() => resolve(allCreated(body.items)))));
-    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+    const nativeConfirm = vi.spyOn(window, "confirm");
     const { host, router, onImported } = await renderWizard();
     await uploadCsv(host, "marker-export.csv", markerRows(600));
     await toPreview(host);
@@ -329,15 +341,34 @@ describe("CsvImportWizard", () => {
     expect(unload.defaultPrevented).toBe(true);
     expect(importSpy).toHaveBeenCalledTimes(4);
 
-    await act(async () => router.navigate("/elsewhere"));
-    expect(confirm).toHaveBeenCalledTimes(1);
+    // First navigation attempt: opens shared ConfirmDialog; Escape cancels navigation.
+    await act(async () => {
+      void router.navigate("/elsewhere");
+      await Promise.resolve();
+    });
+    expect(nativeConfirm).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="dialog"]')?.textContent).toContain("Stop the import and leave?");
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      await Promise.resolve();
+    });
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
     expect(host.textContent).toContain("Importing batch 1 of 6");
 
     // One batch done sends the next: 2 to 5 are on their way, 6 waits.
     await act(async () => answers[0]?.());
     expect(importSpy).toHaveBeenCalledTimes(5);
 
-    await act(async () => router.navigate("/elsewhere"));
+    // Second navigation attempt: clicking Stop and leave proceeds and halts after active batch.
+    await act(async () => {
+      void router.navigate("/elsewhere");
+      await Promise.resolve();
+    });
+    expect(host.querySelector('[role="dialog"]')?.textContent).toContain("Stop the import and leave?");
+    await act(async () => {
+      buttonByText(host, "Stop and leave")?.click();
+      await Promise.resolve();
+    });
     expect(host.textContent).toBe("Elsewhere");
     expect(onImported).not.toHaveBeenCalled();
     await act(async () => {
@@ -345,6 +376,119 @@ describe("CsvImportWizard", () => {
     });
     expect(importSpy).toHaveBeenCalledTimes(5);
     expect(onImported).toHaveBeenCalledExactlyOnceWith({ created: 500, features: 0 });
+  });
+
+  it("stops cooperatively after active batches and resumes remaining batches without duplicating", async () => {
+    const resolvers: Array<() => void> = [];
+    const importSpy = vi.spyOn(api, "importIssues").mockImplementation(
+      (_id, body) =>
+        new Promise((resolve) => {
+          resolvers.push(() => resolve(allCreated(body.items)));
+        }),
+    );
+    const { host, onImported } = await renderWizard();
+    await uploadCsv(host, "marker-export.csv", markerRows(600));
+    await toPreview(host);
+    await act(async () => buttonByText(host, "Import 600 reports")?.click());
+    expect(importSpy).toHaveBeenCalledTimes(4);
+
+    const stopBtn = buttonByText(host, "Stop import");
+    expect(stopBtn).toBeTruthy();
+    expect(stopBtn?.disabled).toBe(false);
+
+    // Request stop while batches 1-4 are in flight (batches 5-6 queued)
+    await act(async () => stopBtn?.click());
+    const stoppingBtn = buttonByText(host, "Stopping after batch");
+    expect(stoppingBtn).toBeTruthy();
+    expect(stoppingBtn?.disabled).toBe(true);
+
+    // Finish the 4 active batches: wizard halts before batches 5-6 and reports created items
+    await act(async () => {
+      while (resolvers.length > 0) resolvers.shift()?.();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(importSpy).toHaveBeenCalledTimes(4);
+    expect(host.textContent).toContain("Import stopped");
+    expect(host.textContent).toContain("Stopped after batch 4 of 6. 400 already imported reports are saved.");
+    expect(onImported).toHaveBeenCalledExactlyOnceWith({ created: 400, features: 0 });
+    expect(buttonByText(host, "Resume remaining")).toBeTruthy();
+    expect(buttonByText(host, "Start over")).toBeTruthy();
+
+    // Resume remaining sends batches 5 and 6 only
+    await act(async () => buttonByText(host, "Resume remaining")?.click());
+    expect(importSpy).toHaveBeenCalledTimes(6);
+    expect(importSpy.mock.calls[4]?.[1].items[0]?.originalId).toBe("MK-401");
+    expect(importSpy.mock.calls[5]?.[1].items[0]?.originalId).toBe("MK-501");
+
+    await act(async () => {
+      while (resolvers.length > 0) resolvers.shift()?.();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(host.textContent).toContain("Import complete");
+    expect(onImported).toHaveBeenCalledTimes(2);
+    expect(onImported).toHaveBeenLastCalledWith({ created: 200, features: 0 });
+  });
+
+  it("shows result-aware handoff links for feature-only and mixed imports when features are enabled", async () => {
+    vi.spyOn(api, "importIssues").mockImplementation(async (_id, body) => ({
+      created: body.items.length,
+      skipped: 0,
+      failed: 0,
+      results: body.items.map((item, index) => ({
+        index,
+        source: item.source,
+        originalId: item.originalId,
+        status: "created" as const,
+        id: `id-${item.originalId}`,
+      })),
+    }));
+
+    // Feature-only import with featuresEnabled: primary action links to /projects/p1/features
+    const featureCsv = [
+      "Local Task ID,Description,Status,Type",
+      "1,Dark mode,To Do,Feature",
+      "2,Export to PDF,To Do,Feature",
+    ].join("\n");
+    const featureRun = await renderWizard({ featuresEnabled: true });
+    await uploadCsv(featureRun.host, "features.csv", featureCsv);
+    await toPreview(featureRun.host);
+    await act(async () => {
+      buttonByText(featureRun.host, "Import 2 reports")?.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(featureRun.host.textContent).toContain("2 feature requests ready");
+    const featuresLink = [...featureRun.host.querySelectorAll("a")].find((a) =>
+      a.textContent?.includes("View feature requests"),
+    );
+    expect(featuresLink?.getAttribute("href")).toBe("/projects/p1/features");
+    expect(buttonByText(featureRun.host, "View reports")).toBeUndefined();
+
+    // Mixed import with featuresEnabled: shows both View reports and View feature requests
+    const mixedCsv = [
+      "Local Task ID,Description,Status,Type",
+      "1,Login crash,To Do,Bug",
+      "2,Dark mode,To Do,Feature",
+    ].join("\n");
+    const mixedRun = await renderWizard({ featuresEnabled: true });
+    await uploadCsv(mixedRun.host, "mixed.csv", mixedCsv);
+    await toPreview(mixedRun.host);
+    await act(async () => {
+      buttonByText(mixedRun.host, "Import 2 reports")?.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const links = [...mixedRun.host.querySelectorAll("a")];
+    expect(
+      links.some((a) => a.textContent?.includes("View reports") && a.getAttribute("href") === "/projects/p1?tab=all"),
+    ).toBe(true);
+    expect(
+      links.some(
+        (a) => a.textContent?.includes("View feature requests") && a.getAttribute("href") === "/projects/p1/features",
+      ),
+    ).toBe(true);
   });
 
   it("tells the page what a run added before it failed, then only what the retry adds", async () => {
