@@ -284,6 +284,9 @@ const CONVEX_ONLY: Record<string, string[]> = {
   // ownerId: rows from before Teams, which migrations:teams moves over.
   // The counts: Convex keeps them up to date rather than counting issues.
   projects: ["ownerId", "issueCount", "featureRequestCount", "issueIndex"],
+  // Kept up to date by features.toggleVote and features.merge so listing and
+  // counting votes never scans featureVotes; Postgres aggregates with COUNT.
+  features: ["voteCount"],
   connections: ["ownerId"],
   // The issue's project, for an index of a project's open threads (the
   // unresolved filter in convex/issues.ts); Postgres joins issues instead.
