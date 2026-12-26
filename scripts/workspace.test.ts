@@ -416,20 +416,20 @@ describe("steps that can't be taken back", () => {
 
   it("lets the deploy gate decide whether skipped framework tests allow a release", () => {
     const jobs = parseWorkflowWiring(read(".github/workflows/ci.yml"));
-    for (const [id, output] of [
-      ["deploy-app", "app"],
-      ["release-cli", "cli"],
+    for (const [id, gate, output] of [
+      ["deploy-app", "changes", "app"],
+      ["release-cli", "cli-pending", "pending"],
     ] as const) {
       const job = jobs.find((j) => j.id === id);
-      expect(job?.needs).toEqual(["deploy-gate", "changes"]);
+      expect(job?.needs).toEqual(["deploy-gate", gate]);
       // Without an explicit status function, Actions applies success() to the
       // entire dependency chain, including the optional frameworks job.
       const condition = job?.if?.match(/\$\{\{(.+)\}\}/s)?.[1]?.trim();
       expect(condition?.split(/\s*&&\s*/)).toEqual([
         "!cancelled()",
         "needs.deploy-gate.result == 'success'",
-        "needs.changes.result == 'success'",
-        `needs.changes.outputs.${output} == 'true'`,
+        `needs.${gate}.result == 'success'`,
+        `needs.${gate}.outputs.${output} == 'true'`,
         "vars.CLOUDFLARE_ACCOUNT_ID != ''",
       ]);
     }
@@ -445,6 +445,62 @@ describe("steps that can't be taken back", () => {
     ]);
   });
 
+  it("checks whether the standalone CLI version is pending on every push to main", () => {
+    const job = parseWorkflowWiring(read(".github/workflows/ci.yml")).find((j) => j.id === "cli-pending");
+    expect(job?.if).toBe("github.event_name != 'pull_request' && github.ref == 'refs/heads/main'");
+    expect(job?.text).not.toMatch(/paths-filter|id-token|secrets\./);
+
+    const script = job?.steps.find((step) => step.run)?.run?.replace(/^[|>][+-]?\n/, "") ?? "";
+    expect(script.trim()).not.toBe("");
+    const { version } = manifest("packages/cli");
+    const dir = mkdtempSync(join(tmpdir(), "tellfix-cli-pending-"));
+    try {
+      // tellfix.app, as curl sees it: SHA256SUMS' status, and what /cli/latest says ("" is an error).
+      writeFileSync(
+        join(dir, "curl"),
+        `#!/bin/sh
+for url; do :; done
+case "$url" in
+  "https://tellfix.app/cli/v${version}/SHA256SUMS?run=7") printf '%s' "$SUMS" ;;
+  "https://tellfix.app/cli/latest?run=7") [ -n "$LATEST" ] || exit 22; echo "$LATEST" ;;
+  *) echo "unexpected $url" >&2; exit 2 ;;
+esac
+`,
+        { mode: 0o755 },
+      );
+      const output = join(dir, "output");
+      const probe = (event: string, sums: string, latest: string) => {
+        writeFileSync(output, "");
+        // Actions runs a step's script with `bash -e`
+        const ran = spawnSync("bash", ["-e", "-c", script], {
+          cwd: fileURLToPath(ROOT),
+          env: {
+            PATH: `${dir}:${process.env.PATH}`,
+            EVENT_NAME: event,
+            GITHUB_OUTPUT: output,
+            GITHUB_RUN_ID: "7",
+            SUMS: sums,
+            LATEST: latest,
+          },
+          encoding: "utf8",
+        });
+        return ran.status === 0 ? readFileSync(output, "utf8").trim() : "failed";
+      };
+      expect(probe("push", "404", "0.0.1")).toBe("pending=true");
+      expect(probe("push", "200", version)).toBe("pending=false");
+      // a rerun of an older release
+      expect(probe("push", "200", "999.0.0")).toBe("pending=false");
+      // uploaded, but the release stopped before it moved latest
+      expect(probe("push", "200", "0.0.1")).toBe("pending=true");
+      // tellfix.app not answering is not an answer
+      expect(probe("push", "503", version)).toBe("failed");
+      expect(probe("push", "200", "")).toBe("failed");
+      expect(probe("workflow_dispatch", "200", version)).toBe("pending=true");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("runs pr-gate on every labelled pull request and validates required and path-filtered job results", () => {
     const jobs = parseWorkflowWiring(read(".github/workflows/ci.yml"));
     const prGate = jobs.find((j) => j.id === "pr-gate");
@@ -458,6 +514,7 @@ describe("steps that can't be taken back", () => {
       "!cancelled()",
       "github.event_name == 'pull_request'",
       "contains(github.event.pull_request.labels.*.name, 'ci')",
+      "(github.event.action != 'labeled' || github.event.label.name == 'ci')",
     ]);
 
     // Lightweight gate: one script step, no checkout or external actions.
@@ -506,9 +563,10 @@ describe("steps that can't be taken back", () => {
   });
 
   it("runs nothing on a pull request without the ci label", () => {
-    const labelled = "contains(github.event.pull_request.labels.*.name, 'ci')";
+    const labelled =
+      "contains(github.event.pull_request.labels.*.name, 'ci') && (github.event.action != 'labeled' || github.event.label.name == 'ci')";
     const cancelsOlderRuns =
-      /^concurrency:\n(?: {2}#.*\n)* {2}group: .*github\.ref \}\}.*labels\.\*\.name, 'ci'\) \}\}\n {2}cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}$/m;
+      /^concurrency:\n(?: {2}#.*\n)* {2}group: .*github\.ref \}\}-\$\{\{ contains\(github\.event\.pull_request\.labels\.\*\.name, 'ci'\) && \(github\.event\.action != 'labeled' \|\| github\.event\.label\.name == 'ci'\) \}\}\n {2}cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}$/m;
     const files = execFileSync("git", ["ls-files", ".github/workflows/*.yml", ".github/workflows/*.yaml"], {
       cwd: fileURLToPath(ROOT),
       encoding: "utf8",
@@ -536,6 +594,16 @@ describe("steps that can't be taken back", () => {
             )
           : needed.some(waits);
       };
+      // A job that another label skips still reports a check on the commit, and
+      // the newest check of a name is the one shown: a failure would read as
+      // skipped. GitHub never evaluates a skipped job's name, so one written as
+      // an expression only reads as the job's name when the job ran. A matrix
+      // job's checks differ already: skipped, it is never expanded.
+      const hidesResult = (job: WorkflowJobWiring): boolean =>
+        (job.if ?? "").includes(labelled) &&
+        job.id !== "scope" && // pr-gate fails with it
+        !/^ {4}strategy:/m.test(job.text) &&
+        !job.text.includes(`    name: \${{ github.event_name && '${job.id}' }}`);
       return [
         // Without `labeled`, putting the label on would start nothing.
         ...(/^ {2}pull_request:\n {4}types: \[opened, synchronize, reopened, labeled\]$/m.test(source)
@@ -546,6 +614,7 @@ describe("steps that can't be taken back", () => {
         // and skip everything itself.
         ...(cancelsOlderRuns.test(source) ? [] : [`${file}: concurrency`]),
         ...jobs.filter((job) => !waits(job)).map((job) => `${file}: jobs.${job.id}`),
+        ...jobs.filter(hidesResult).map((job) => `${file}: jobs.${job.id} name`),
       ];
     });
     expect(offences).toEqual([]);
@@ -1056,6 +1125,23 @@ jobs:
     // Only the step that publishes can.
     expect(steps.flatMap((step, i) => (step.env.has("PUBLISH_TOKEN") ? [i] : []))).toEqual([at[3]]);
     // And only this job can attest.
+    expect(text).toContain("attestations: write");
+    expect(jobs.filter((job) => job.text.includes(": write")).map((job) => job.id)).toEqual(["publish"]);
+  });
+
+  it("hashes and attests staged WordPress plugin files before committing to SVN", () => {
+    const jobs = parseWorkflowWiring(read(".github/workflows/wordpress.yml"));
+    const { steps = [], text = "" } = jobs.find((job) => job.id === "publish") ?? {};
+    const order = ["rsync", "sha256sum", "actions/attest-build-provenance@", "svn commit"];
+    const at = order.map((part) => steps.findIndex((step) => `${step.uses ?? ""} ${step.run ?? ""}`.includes(part)));
+    expect(at).not.toContain(-1);
+    expect(at).toEqual([...at].sort((a, b) => a - b));
+    const readyAt = steps.findIndex((step) => step.id === "ready");
+    expect(readyAt).toBeGreaterThanOrEqual(0);
+    // Only the credential check and commit step can read SVN_PASSWORD.
+    expect(steps.flatMap((step, i) => (step.env.has("SVN_PASSWORD") ? [i] : []))).toEqual([readyAt, at[3]]);
+    // Only publish gets write permissions, for provenance attestation.
+    expect(text).toContain("id-token: write");
     expect(text).toContain("attestations: write");
     expect(jobs.filter((job) => job.text.includes(": write")).map((job) => job.id)).toEqual(["publish"]);
   });
@@ -1874,5 +1960,44 @@ ${pick}
     expect(scopeOffences(extra).offences).toEqual([
       "scope's backend filter lists deploy/nothing/**, which nothing in backend reads",
     ]);
+  });
+
+  it("triggers cli-install.yml on transitive CLI workspace dependencies, root configs, and setup action", () => {
+    const dirOf = new Map([...PUBLISHED, ...PRIVATE].map((dir) => [manifest(dir).name, dir]));
+    const workspaceDeps = new Set(["packages/cli", "packages/import"]);
+    for (const dir of workspaceDeps) {
+      const m = manifest(dir);
+      for (const [name, spec] of Object.entries({ ...m.dependencies, ...m.devDependencies, ...m.peerDependencies })) {
+        if (!spec.startsWith("workspace:")) continue;
+        const dep = dirOf.get(name);
+        if (dep !== undefined) workspaceDeps.add(dep);
+      }
+    }
+    const required = [
+      ...[...workspaceDeps].map((dir) => `${dir}/**`),
+      "package.json",
+      "pnpm-lock.yaml",
+      "pnpm-workspace.yaml",
+      "tsconfig.base.json",
+      ".github/actions/setup/**",
+      ".github/workflows/cli-install.yml",
+    ];
+    const missingPaths = (source: string) => {
+      const lines = source.split(/\r?\n/).filter((line) => !/^\s*#/.test(line));
+      const on = linesUnder(lines, /^on:\s*$/) ?? [];
+      const pr = linesUnder(on, /^\s*pull_request:\s*$/) ?? [];
+      const paths = (linesUnder(pr, /^\s*paths:\s*$/) ?? [])
+        .map((line) => /^\s*-\s+(.+)$/.exec(line)?.[1])
+        .filter((item): item is string => item !== undefined)
+        .map((item) => item.replace(/\s+#.*$/, "").replace(/^(["'])(.*)\1$/, "$2"));
+      return required.filter((path) => !paths.includes(path));
+    };
+
+    const workflow = read(".github/workflows/cli-install.yml");
+    expect(missingPaths(workflow)).toEqual([]);
+
+    const withoutShared = workflow.replace("      - packages/shared/**\n", "");
+    expect(withoutShared).not.toBe(workflow);
+    expect(missingPaths(withoutShared)).toEqual(["packages/shared/**"]);
   });
 });

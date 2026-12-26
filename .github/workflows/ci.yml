@@ -43,7 +43,7 @@ on:
 concurrency:
   # The label is in the group so that a push's run from before it was put on,
   # which skips everything, can't cancel the run the label started.
-  group: ci-${{ github.ref }}-${{ contains(github.event.pull_request.labels.*.name, 'ci') }}
+  group: ci-${{ github.ref }}-${{ contains(github.event.pull_request.labels.*.name, 'ci') && (github.event.action != 'labeled' || github.event.label.name == 'ci') }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -55,7 +55,7 @@ jobs:
   # all. A push to main, or a manual run, checks everything, but for the
   # frameworks test: a push runs it only when the push changed its files.
   scope:
-    if: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci') }}
+    if: ${{ github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'ci') && (github.event.action != 'labeled' || github.event.label.name == 'ci')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     # paths-filter lists a pull request's files through the API
@@ -528,11 +528,15 @@ jobs:
 
   # Pull request gate: wait for every PR verification job and report a single
   # check on a pull request with the `ci` label, so docs-only PRs don't stall
-  # when path-filtered jobs skip. Without the label it is skipped, which GitHub
-  # counts as passing: requiring `pr-gate` would not make anyone run CI.
+  # when path-filtered jobs skip. Without the label it is skipped, and no
+  # check called `pr-gate` is reported.
   pr-gate:
+    # An expression, because GitHub never evaluates a skipped job's name. Adding
+    # another label skips this job, and that check would hide this commit's real
+    # result if both were called `pr-gate`.
+    name: ${{ github.event_name && 'pr-gate' }}
     needs: [scope, checks, test, build, docker, wordpress, e2e, frameworks]
-    if: ${{ !cancelled() && github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci') }}
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci') && (github.event.action != 'labeled' || github.event.label.name == 'ci') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -569,15 +573,14 @@ jobs:
           fi
           echo "All PR gate checks passed (scope=$SCOPE, checks=$CHECKS, test=$TEST, build=$BUILD, docker=$DOCKER, wordpress=$WORDPRESS, e2e=$E2E, frameworks=$FRAMEWORKS)."
 
-  # What a push to main changed, so the app deploys and the CLI releases only
-  # when they have to. A manual run on main does both.
+  # What a push to main changed, so the app deploys only when it has to.
+  # A manual run on main deploys it too.
   changes:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       app: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.app == 'true' }}
-      cli: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.cli == 'true' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - id: filter
@@ -594,10 +597,40 @@ jobs:
               - packages/**
               - package.json
               - pnpm-lock.yaml
-            # the standalone CLI at tellfix.app/cli: released when its version is new
-            cli:
-              - .github/workflows/**
-              - packages/cli/**
+
+  # Whether tellfix.app lacks packages/cli's version, asked on every push to
+  # main rather than only on one that bumps it: a bump whose own run failed
+  # then goes out with the next green run. So does one that uploaded the version
+  # but stopped before moving /cli/latest to it. Cheap, and holds no secret.
+  cli-pending:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      pending: ${{ steps.pending.outputs.pending }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - id: pending
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT_NAME" = workflow_dispatch ]; then
+            echo "pending=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          version=$(node -p "require('./packages/cli/package.json').version")
+          status=$(curl --silent --output /dev/null --write-out '%{http_code}' --retry 3 --retry-all-errors "https://tellfix.app/cli/v$version/SHA256SUMS?run=$GITHUB_RUN_ID")
+          if [ "$status" = 404 ]; then
+            echo "pending=true" >> "$GITHUB_OUTPUT"
+          elif [ "$status" = 200 ]; then
+            # Uploaded. Released once latest names this version, or a newer one.
+            latest=$(curl --fail --silent --show-error --retry 3 --retry-all-errors "https://tellfix.app/cli/latest?run=$GITHUB_RUN_ID")
+            newest=$(printf '%s\n%s\n' "$version" "$latest" | sort -V | tail -n 1)
+            if [ "$newest" = "$latest" ]; then echo "pending=false" >> "$GITHUB_OUTPUT"; else echo "pending=true" >> "$GITHUB_OUTPUT"; fi
+          else
+            echo "::error::Unexpected HTTP status $status checking https://tellfix.app/cli/v$version/SHA256SUMS"
+            exit 1
+          fi
 
   # Production deploy gate: wait for the four core verification jobs to pass,
   # plus `frameworks` whenever it ran (accepting `skipped` when its files did
@@ -679,10 +712,10 @@ jobs:
   # release artifacts, then point /cli/latest at it
   # (packages/cli/scripts/release.mjs). A version already there is left alone.
   release-cli:
-    needs: [deploy-gate, changes]
+    needs: [deploy-gate, cli-pending]
     if: >-
-      ${{ !cancelled() && needs.deploy-gate.result == 'success' && needs.changes.result == 'success'
-      && needs.changes.outputs.cli == 'true' && vars.CLOUDFLARE_ACCOUNT_ID != '' }}
+      ${{ !cancelled() && needs.deploy-gate.result == 'success' && needs.cli-pending.result == 'success'
+      && needs.cli-pending.outputs.pending == 'true' && vars.CLOUDFLARE_ACCOUNT_ID != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

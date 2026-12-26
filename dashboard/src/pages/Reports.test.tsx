@@ -906,6 +906,8 @@ describe("Reports", () => {
       if (projectId === "p1") return { issues: [], next: null, total: 0 };
       throw new Error("503 Service Unavailable");
     });
+    // Unmocked, this is a real request, and the export button waits for it to fail.
+    vi.spyOn(api, "issueCounts").mockRejectedValue(new Error("503 Service Unavailable"));
 
     const outletCtx: ProjectOutletContext = {
       project: null,
