@@ -862,6 +862,23 @@ describe("requests from the widget on a page", () => {
     expect(t.api.sendReport).toHaveBeenCalledTimes(1);
   });
 
+  it("drops a handshake on 401 when the account was never loaded, so nobody else can resume it", async () => {
+    const t = setup({ tabs: [tab(1, "https://shop.acme.test/cart")], polls: [{ ok: true, token: "tfx_bob" }] });
+    t.local.data.delete("account");
+    await t.popup({ type: "open", tabId: 1 });
+    const { key } = (t.session.data.get("opened") as Record<string, { key: string }>)["1"]!;
+    const shop = tab(1, "https://shop.acme.test/cart");
+    t.api.sendReport.mockRejectedValueOnce(new ApiError("This token is not valid", 401));
+    await expect(t.fromTab(shop, { type: "report", key, report: wire })).rejects.toThrow(SIGNED_OUT_MESSAGE);
+    expect(t.session.data.has("opened")).toBe(false);
+
+    t.api.account.mockResolvedValueOnce({ email: "bob@acme.test", name: "Bob" });
+    await t.popup({ type: "sign-in" });
+    await settle();
+    await expect(t.fromTab(shop, { type: "report", key, report: wire })).rejects.toThrow(/Click the Tellfix button/);
+    expect(t.api.sendReport).toHaveBeenCalledTimes(1);
+  });
+
   it("rejects and prunes a mismatched accountEmail in openedOn even if loadMissing did not run", async () => {
     const t = await opened();
     t.local.data.set("account", { email: "bob@acme.test", name: "Bob" });

@@ -267,25 +267,27 @@ export function createBackground({
       .then(stopAutoCapture)
       .catch(() => undefined);
     await local.remove(["token", "account", "projects", "destinations", "autoCaptureOrigins"]);
-    await session.remove(
-      options?.keepOpened ? ["projectsError", "commandErrors"] : ["opened", "projectsError", "commandErrors"],
-    );
+    await session.remove(["projectsError", "commandErrors"]);
+    // One opened before the account had loaded names nobody, so whoever signs
+    // in next could resume it: it goes too.
+    if (options?.keepOpened) await keepOpenedWhere((entry) => Boolean(entry.accountEmail));
+    else await session.remove(["opened"]);
+  }
+
+  /** Drops the tab handshakes that don't pass `keep`. */
+  async function keepOpenedWhere(keep: (entry: OpenedTab) => boolean): Promise<void> {
+    const { opened } = await current();
+    if (!opened) return;
+    const all = Object.entries(opened);
+    const kept = all.filter(([, entry]) => keep(entry));
+    if (kept.length === all.length) return;
+    if (kept.length === 0) await session.remove(["opened"]);
+    else await session.set({ opened: Object.fromEntries(kept) });
   }
 
   /** Drops preserved tab handshakes that belong to a different account. */
-  async function pruneOpenedFor(email: string | undefined): Promise<void> {
-    const { opened } = await current();
-    if (!opened) return;
-    const kept: Record<string, OpenedTab> = {};
-    let changed = false;
-    for (const [id, entry] of Object.entries(opened)) {
-      if (entry.accountEmail && entry.accountEmail !== email) changed = true;
-      else kept[id] = entry;
-    }
-    if (!changed) return;
-    if (Object.keys(kept).length === 0) await session.remove(["opened"]);
-    else await session.set({ opened: kept });
-  }
+  const pruneOpenedFor = (email: string) =>
+    keepOpenedWhere((entry) => !entry.accountEmail || entry.accountEmail === email);
 
   /** The signed-in token, or an error that says to sign in. */
   async function token(): Promise<string> {
