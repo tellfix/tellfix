@@ -166,7 +166,10 @@ function setup({
     pollLogin: vi.fn(async () => answers.shift() ?? { ok: false as const, error: "authorization_pending" as const }),
     account: vi.fn(async () => ({ email: "ana@acme.test", name: "Ana" })),
     projects: vi.fn(async () => [SHOP, STAGING]),
-    sendReport: vi.fn<(token: string, body: FormData) => Promise<{ id: string }>>(async () => ({ id: "issue-1" })),
+    sendReport: vi.fn<(token: string, body: FormData) => Promise<{ id: string; url?: string }>>(async () => ({
+      id: "issue-1",
+      url: "https://app.tellfix.test/projects/p-shop/issues/issue-1",
+    })),
     revoke: vi.fn(async () => {}),
   } satisfies Api;
   if (signedIn) {
@@ -792,7 +795,10 @@ describe("requests from the widget on a page", () => {
 
   it("uploads the report with the token, to the project picked in the popup", async () => {
     const t = await opened();
-    expect(await t.fromTab(t.shop, { type: "report", key: t.key, report: wire })).toEqual({ id: "issue-1" });
+    expect(await t.fromTab(t.shop, { type: "report", key: t.key, report: wire })).toEqual({
+      id: "issue-1",
+      url: "https://app.tellfix.test/projects/p-shop/issues/issue-1",
+    });
     const [token, form] = t.api.sendReport.mock.calls[0]!;
     expect(token).toBe("tfx_secret");
     const json = JSON.parse(form.get("json") as string) as { projectKey: string; text: string };

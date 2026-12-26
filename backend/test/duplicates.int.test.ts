@@ -146,6 +146,28 @@ describe("merging duplicate reports", () => {
     expect(afterEvent?.targetTitle).toBeUndefined();
   });
 
+  // The dashboard deletes a large selection as several requests at once.
+  // Clearing the links to a deleted report writes rows another request may be
+  // deleting, so batches merged into each other both ways could deadlock.
+  it("deletes batches at once when reports in each were merged into the others", async () => {
+    const { project, cookie } = await signedIn();
+    for (let round = 0; round < 3; round++) {
+      const made = await Promise.all(Array.from({ length: 200 }, () => makeIssue(project.id)));
+      const batches = [0, 1, 2, 3].map((n) => made.slice(n * 50, (n + 1) * 50).map((i) => i.id));
+      // The second half of every batch was merged into the first half of the next one.
+      for (const [n, ids] of batches.entries()) {
+        const into = batches[(n + 1) % batches.length] ?? [];
+        await Promise.all(
+          ids.slice(25).map((id, i) => getStore().triage.apply([id], { duplicateOf: into[i] ?? null }, null)),
+        );
+      }
+
+      const replies = await Promise.all(batches.map((ids) => send("DELETE", "/api/issues", cookie, { ids })));
+      expect(replies.map((r) => r.status)).toEqual([200, 200, 200, 200]);
+      expect(await getStore().issues.getMany(made.map((i) => i.id))).toEqual([]);
+    }
+  });
+
   it("counts merged reports in bounded reads on a list with no limit", async () => {
     const { project, cookie } = await signedIn();
     const kept = await makeIssue(project.id);

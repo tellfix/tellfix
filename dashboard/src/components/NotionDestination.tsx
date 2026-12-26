@@ -1,32 +1,17 @@
 import { useCallback, useState } from "react";
-import type {
-  DestinationInputs,
-  NotionDestinationConfig,
-  NotionProperty,
-  NotionSchema,
-  ProjectDestination,
-} from "@tellfix/shared";
+import type { DestinationInputs, NotionDestinationConfig, NotionProperty, NotionSchema } from "@tellfix/shared";
 
 import { api } from "../lib/api";
-import {
-  NOTION_INSTALL_NOTICE,
-  notionInstallResult,
-  notionSuggestedMapping,
-  stopSendingConfirmationText,
-  syncsStatus,
-} from "../lib/integrations";
-import { useDestinationAction, type DestinationAction } from "../lib/use-destination-action";
+import { NOTION_INSTALL_NOTICE, notionInstallResult, notionSuggestedMapping, syncsStatus } from "../lib/integrations";
+import { useDestinationSettings } from "../lib/use-destination-settings";
 import { usePick, usePickRejection } from "../lib/use-pick";
 import { Checkbox, DESTINATION_SELECT_CLASS, DestinationSettingsFooter } from "./DestinationControls";
-import { OAuthDestinationCard } from "./OAuthDestinationCard";
+import { OAuthDestinationCard, type OAuthSettingsRenderProps } from "./OAuthDestinationCard";
 import { NotionMark } from "./ProviderMark";
-import { Button } from "./ui/button";
 import { Loading } from "./ui/loading";
 import { Select } from "./ui/select";
 
 const selectClass = `${DESTINATION_SELECT_CLASS} mt-1`;
-
-type NotionDestinationRecord = Extract<ProjectDestination, { provider: "notion" }>;
 
 /** No property (or option) picked. */
 const NONE = "";
@@ -51,6 +36,7 @@ export function NotionDestination({
     <OAuthDestinationCard
       provider="notion"
       projectId={projectId}
+      projectName={projectName}
       teamId={teamId}
       teamName={teamName}
       result={notionInstallResult}
@@ -67,47 +53,11 @@ export function NotionDestination({
       addLabel="Add account"
       showAdd={false}
       showStatusBadge
-      renderReauth={({ connection, busy, connecting, onConnect }) => (
-        <div className="space-y-3">
-          <p className="text-sm text-error">
-            Notion no longer accepts Tellfix for {connection.label}: the connection was removed in Notion, or its access
-            lapsed. Reports aren't being sent. Connect Notion again; the database and mapping you picked stay as they
-            are.
-          </p>
-          <div className="flex justify-end">
-            <Button type="button" variant="outline" size="sm" disabled={busy || connecting} onClick={onConnect}>
-              <NotionMark className="size-4" /> {connecting ? "Connecting…" : "Reconnect Notion"}
-            </Button>
-          </div>
-        </div>
-      )}
-      renderSettings={({
-        state,
-        connectionId,
-        destination,
-        pending,
-        setPending,
-        confirmingStop,
-        onRequestStop,
-        onCancelStop,
-        onChanged,
-      }) => (
-        <PageSettings
-          key={connectionId}
-          projectId={projectId}
-          projectName={projectName}
-          teamName={teamName}
-          connectionId={connectionId}
-          destination={destination}
-          hearsNotion={state.notion?.webhooks !== false}
-          pending={pending}
-          setPending={setPending}
-          confirmingStop={confirmingStop}
-          onRequestStop={onRequestStop}
-          onCancelStop={onCancelStop}
-          onChanged={onChanged}
-        />
-      )}
+      reauthMessage={(label) =>
+        `Notion no longer accepts Tellfix for ${label}: the connection was removed in Notion, or its access lapsed. Reports aren't being sent. Connect Notion again; the database and mapping you picked stay as they are.`
+      }
+      reauthLabel="Reconnect Notion"
+      renderSettings={(props) => <PageSettings {...props} />}
     />
   );
 }
@@ -152,42 +102,14 @@ function fitted(m: Mapping, schema: NotionSchema): Mapping & { status?: NotionPr
   };
 }
 
-function PageSettings({
-  projectId,
-  projectName,
-  teamName,
-  connectionId: conn,
-  destination,
-  hearsNotion,
-  pending,
-  setPending,
-  confirmingStop,
-  onRequestStop,
-  onCancelStop,
-  onChanged,
-}: {
-  projectId: string;
-  projectName: string;
-  teamName: string;
-  connectionId: string;
-  destination: NotionDestinationRecord | null;
-  hearsNotion: boolean;
-  /** The card's: shared with its Disconnect. */
-  pending: DestinationAction | null;
-  setPending: (pending: DestinationAction | null) => void;
-  confirmingStop: boolean;
-  onRequestStop: () => void;
-  onCancelStop: () => void;
-  onChanged: () => void;
-}) {
+function PageSettings(props: OAuthSettingsRenderProps<"notion">) {
+  const { state, connectionId: conn, destination, onChanged } = props;
+  const hearsNotion = state.notion?.webhooks !== false;
   const saved = destination?.config;
   const [dataSourceId, setDataSourceId] = useState(saved?.dataSource.id ?? "");
   // Null until someone changes a pick: then the saved mapping, or one suggested from the schema.
   const [picked, setPicked] = useState<Mapping | null>(null);
   const [syncStatus, setSyncStatus] = useState(syncsStatus(saved));
-  const { busy, error, run } = useDestinationAction({ pending, setPending });
-  // The test report, with the form as it stood when sent.
-  const [sent, setSent] = useState<{ url: string; draft: string } | null>(null);
 
   const sources = usePick(useCallback(() => api.notionDataSources(conn), [conn]));
   // Only one database shared: nothing to choose.
@@ -221,6 +143,20 @@ function PageSettings({
         mapping.doneId !== mapping.openId));
   const draftKey = JSON.stringify([source, mapping, syncStatus]);
   const loadError = sources.error ?? schema.error;
+  const {
+    busy,
+    save: saveDestination,
+    footerProps,
+  } = useDestinationSettings({
+    ...props,
+    provider: "notion",
+    ready,
+    draftKey,
+    loadError,
+    createLabel: "Send reports to Notion",
+    testLinkText: "see the page in Notion",
+    testLinkSuffix: ". It's safe to delete.",
+  });
 
   function change(patch: Partial<Mapping>) {
     if (mapping) setPicked({ ...mapping, ...patch });
@@ -242,12 +178,8 @@ function PageSettings({
       ...(mapping.importanceId !== NONE && { importancePropertyId: mapping.importanceId }),
       syncStatus,
     };
-    void run("save", async () => {
-      setSent(null);
-      // Every new report is sent once saved: there's no paused state here.
-      await api.saveDestination(projectId, "notion", { connectionId: conn, config, enabled: true });
-      onChanged();
-    });
+    // Every new report is sent once saved: there's no paused state here.
+    saveDestination(config);
   }
 
   if (sources.error) return <p className="text-xs text-error">{sources.error}</p>;
@@ -392,37 +324,7 @@ function PageSettings({
         </div>
       )}
 
-      <DestinationSettingsFooter
-        saved={Boolean(destination)}
-        ready={ready}
-        busy={busy}
-        pending={pending}
-        createLabel="Send reports to Notion"
-        onTest={() =>
-          void run("test", async () => {
-            setSent(null);
-            const page = await api.testDestination(projectId, "notion");
-            setSent({ url: page.url, draft: draftKey });
-          })
-        }
-        confirmingStop={confirmingStop}
-        stopMessage={stopSendingConfirmationText({ projectName, teamName, provider: "notion" })}
-        onRequestStop={onRequestStop}
-        onConfirmStop={() =>
-          void run("stop", async () => {
-            setSent(null);
-            await api.deleteDestination(projectId, "notion");
-            onCancelStop();
-            onChanged();
-          })
-        }
-        onCancelStop={onCancelStop}
-        error={error ?? loadError}
-        sent={sent}
-        draftKey={draftKey}
-        testLinkText="see the page in Notion"
-        testLinkSuffix=". It's safe to delete."
-      />
+      <DestinationSettingsFooter {...footerProps} />
     </form>
   );
 }

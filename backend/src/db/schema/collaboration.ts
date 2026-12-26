@@ -1,7 +1,8 @@
-import type { CommentVisibility } from "@tellfix/shared";
+import type { CommentVisibility, IntegrationProvider } from "@tellfix/shared";
 import { index, pgTable, primaryKey, text, timestamp, uniqueIndex, type AnyPgColumn } from "drizzle-orm/pg-core";
 
 import { users } from "./auth-schema.ts";
+import { projectDestinations } from "./integrations.ts";
 import { issues } from "./issues.ts";
 import { projects } from "./projects.ts";
 
@@ -62,12 +63,45 @@ export const issueComments = pgTable(
     body: text("body").notNull(),
     resolvedAt: timestamp("resolved_at", { mode: "date", withTimezone: true }),
     resolvedBy: text("resolved_by").references(() => users.id, { onDelete: "set null" }),
+    externalProvider: text("external_provider").$type<IntegrationProvider>(),
+    externalDestinationId: text("external_destination_id").references(() => projectDestinations.id, {
+      onDelete: "set null",
+    }),
+    externalCommentId: text("external_comment_id"),
+    externalAuthorName: text("external_author_name"),
     createdAt: timestamp("created_at", { mode: "date", withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { mode: "date", withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     index("issue_comments_issue_created_idx").on(t.issueId, t.createdAt),
     index("issue_comments_parent_idx").on(t.parentCommentId),
+  ],
+);
+
+// Deduplication and mapping between Tellfix comments and external tracker comments.
+// `commentId` is nullable with `onDelete: "set null"` so deleting a synced comment
+// leaves a tombstone that prevents webhook redeliveries from recreating it.
+// Scoped by `(provider, destinationId, externalCommentId)` so providers with
+// site-local comment IDs (such as Jira) never collide across Teams or sites.
+export const issueCommentLinks = pgTable(
+  "issue_comment_links",
+  {
+    commentId: text("comment_id").references(() => issueComments.id, { onDelete: "set null" }),
+    provider: text("provider").$type<IntegrationProvider>().notNull(),
+    destinationId: text("destination_id")
+      .notNull()
+      .references(() => projectDestinations.id, { onDelete: "cascade" }),
+    externalCommentId: text("external_comment_id").notNull(),
+    createdAt: timestamp("created_at", { mode: "date", withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("issue_comment_links_provider_dest_external_id_idx").on(
+      t.provider,
+      t.destinationId,
+      t.externalCommentId,
+    ),
+    index("issue_comment_links_comment_idx").on(t.commentId),
+    index("issue_comment_links_destination_idx").on(t.destinationId),
   ],
 );
 

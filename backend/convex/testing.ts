@@ -27,6 +27,7 @@ const TABLES: TableNames[] = [
   "projectTags",
   "issueTags",
   "issueComments",
+  "issueCommentLinks",
   "commentMentions",
   "ingestKeys",
   "features",
@@ -56,7 +57,7 @@ export const reset = serverMutation({
     assertTestDeployment();
     for (const file of await ctx.db.query("files").collect()) await ctx.storage.delete(file.storageId);
     for (const table of TABLES) {
-      for (const doc of await ctx.db.query(table).collect()) await ctx.db.delete(doc._id);
+      for (const doc of await ctx.db.query(table).collect()) await ctx.db.delete(table, doc._id);
     }
   },
 });

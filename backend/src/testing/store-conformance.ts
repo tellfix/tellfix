@@ -974,6 +974,127 @@ function issueTests(get: () => Store) {
     expect(byId.get(videoOnly.id)?.transcriptTitle).toBe(`${"x".repeat(79)}…`);
   });
 
+  it("projects lean feature requests with since filtering, newest-first id tie-breaking, and keyset paging", async () => {
+    const store = get();
+    if (!store.features) return;
+    const project = await newProject(store);
+    const feature = await store.features.create({ projectId: project.id, title: "CSV Export", description: null });
+    const otherFeature = await store.features.create({ projectId: project.id, title: "Other", description: null });
+
+    const oldTime = new Date("2026-01-01T00:00:00Z");
+    const tieTime = new Date("2026-01-02T00:00:00Z");
+    const newTime = new Date("2026-01-03T00:00:00Z");
+
+    const oldReq = await newIssue(store, project.id, {
+      id: "req_1_old",
+      createdAt: oldTime,
+      kind: "feature",
+      text: "Old request",
+      screenshotKey: null,
+    });
+    const tieA = await newIssue(store, project.id, {
+      id: "req_2_a",
+      createdAt: tieTime,
+      kind: "feature",
+      importance: "critical",
+      text: null,
+      screenshotKey: "p/i/screen.png",
+      audioKey: "p/i/audio.webm",
+      audioMime: "audio/webm",
+      region: { x: 1, y: 2, width: 3, height: 4, selector: "button" },
+      metadata: {
+        url: "https://app.example.com/export",
+        title: "Export",
+        viewport: { width: 1280, height: 800 },
+        devicePixelRatio: 2,
+        userAgent: "TestAgent",
+        language: "en-US",
+        timezone: "UTC",
+        consoleErrors: ["secret error"],
+        console: [{ at: 1, level: "log", text: "verbose log" }],
+        requests: [{ at: 1, method: "GET", url: "https://api.example.com/secret" }],
+        identity: { name: "Ada", email: "ada@example.com" },
+        fields: [{ label: "Plan", value: "Pro", highlight: true }],
+      },
+    });
+    await store.issues.setTranscript(tieA.id, "audio", { status: "done", text: "Spoken request" });
+    const tieB = await newIssue(store, project.id, {
+      id: "req_2_b",
+      createdAt: tieTime,
+      kind: "feature",
+      text: "Tie B",
+      screenshotKey: null,
+      videoKey: "p/i/video.webm",
+      videoMime: "video/webm",
+    });
+    await store.issues.setTranscript(tieB.id, "video", { status: "done", text: "Video transcript" });
+    const newest = await newIssue(store, project.id, {
+      id: "req_3_new",
+      createdAt: newTime,
+      kind: "feature",
+      text: "Newest",
+      screenshotKey: null,
+    });
+    const otherReq = await newIssue(store, project.id, {
+      id: "req_4_other",
+      createdAt: newTime,
+      kind: "feature",
+      text: "Other feature",
+      screenshotKey: null,
+    });
+
+    await store.features.attachMany([oldReq.id, tieA.id, tieB.id, newest.id], feature.id);
+    await store.features.attach(otherReq.id, otherFeature.id);
+
+    // Full ordering (newest first, higher id first on tie) and keyset paging 2 at a time
+    const page1 = await store.issues.listFeatureRequests(project.id, { featureId: feature.id, limit: 2 });
+    expect(page1.map((r) => r.id)).toEqual([newest.id, tieB.id]);
+
+    const page2 = await store.issues.listFeatureRequests(project.id, {
+      featureId: feature.id,
+      limit: 2,
+      after: page1.at(-1),
+    });
+    expect(page2.map((r) => r.id)).toEqual([tieA.id, oldReq.id]);
+
+    const page3 = await store.issues.listFeatureRequests(project.id, {
+      featureId: feature.id,
+      limit: 2,
+      after: page2.at(-1),
+    });
+    expect(page3).toEqual([]);
+
+    // Verify lean projection fields and omission of heavy fields
+    const projected = page2[0];
+    expect(projected).toBeDefined();
+    if (!projected) throw new Error("expected projected feature request");
+    expect(projected).toEqual({
+      id: tieA.id,
+      createdAt: tieTime,
+      importance: "critical",
+      text: null,
+      audioTranscript: "Spoken request",
+      videoTranscript: null,
+      hasAudio: true,
+      metadata: {
+        identity: { name: "Ada", email: "ada@example.com" },
+        fields: [{ label: "Plan", value: "Pro", highlight: true }],
+      },
+    });
+    expect("embedding" in projected).toBe(false);
+    expect("region" in projected).toBe(false);
+    expect("screenshotKey" in projected).toBe(false);
+    expect("consoleErrors" in projected.metadata).toBe(false);
+
+    // `since` excludes older requests
+    const recent = await store.issues.listFeatureRequests(project.id, {
+      featureId: feature.id,
+      since: tieTime.getTime(),
+      limit: 10,
+    });
+    expect(recent.map((r) => r.id)).toEqual([newest.id, tieB.id, tieA.id]);
+  });
+
   it("projects only the Comparable columns and JSONB subfields for similarity candidates and excludes merged duplicates", async () => {
     const store = get();
     const project = await newProject(store);
@@ -1177,6 +1298,34 @@ function issueTests(get: () => Store) {
     expect(await store.issues.findImported(project.id, "markerio", "123")).toBeNull();
     // one the widget sent is not imported
     expect(await newIssue(store, project.id)).toMatchObject({ importSource: null, importId: null });
+  });
+
+  it("finds many imported issues in one batch, ignoring missing, mismatched, and other-project refs", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const other = await newProject(store);
+    const bh1 = await newIssue(store, project.id, { importSource: "bugherd", importId: "1" });
+    const bh2 = await newIssue(store, project.id, { importSource: "bugherd", importId: "2" });
+    const mk1 = await newIssue(store, project.id, { importSource: "markerio", importId: "1" });
+    await newIssue(store, other.id, { importSource: "bugherd", importId: "99" });
+
+    expect(await store.issues.findImportedMany(project.id, [])).toEqual([]);
+
+    const found = await store.issues.findImportedMany(project.id, [
+      { source: "bugherd", importId: "1" },
+      { source: "bugherd", importId: "2" },
+      { source: "bugherd", importId: "1" }, // duplicate ref
+      { source: "bugherd", importId: "missing" },
+      { source: "bugherd", importId: "99" }, // belongs to another project
+      { source: "markerio", importId: "1" },
+      { source: "markerio", importId: "2" }, // mismatched source
+    ]);
+    const sorted = [...found].sort((a, b) => `${a.source}:${a.importId}`.localeCompare(`${b.source}:${b.importId}`));
+    expect(sorted).toEqual([
+      { source: "bugherd", importId: "1", id: bh1.id },
+      { source: "bugherd", importId: "2", id: bh2.id },
+      { source: "markerio", importId: "1", id: mk1.id },
+    ]);
   });
 
   it("imports an issue once per project, and the same one into another project", async () => {
@@ -2813,6 +2962,73 @@ function integrationTests(get: () => StoreWith<"integrations">) {
     expect(await store.integrations.findSentDeliveryByExternalId("github", externalId, crypto.randomUUID())).toBeNull();
   });
 
+  it("finds sent deliveries in batches by external URLs with empty, partial, and provider isolation", async () => {
+    const store = get();
+    expect(await store.integrations.findSentDeliveries("github", [])).toEqual([]);
+
+    const first = await delivering(store);
+    const second = await delivering(store);
+    const pending = await delivering(store);
+    const urlA = `https://github.com/acme/web/issues/${unique()}`;
+    const urlB = `https://github.com/acme/web/issues/${unique()}`;
+    const urlPending = `https://github.com/acme/web/issues/${unique()}`;
+    const urlMissing = `https://github.com/acme/web/issues/${unique()}`;
+
+    const rowA = must(await store.integrations.claimDelivery({ ...first.claim, retry: false, now: new Date() }));
+    const sentA = must(await store.integrations.finishDelivery(rowA, { ok: true, externalId: "1", url: urlA }));
+    const rowB = must(await store.integrations.claimDelivery({ ...second.claim, retry: false, now: new Date() }));
+    const sentB = must(await store.integrations.finishDelivery(rowB, { ok: true, externalId: "2", url: urlB }));
+    const rowPending = must(
+      await store.integrations.claimDelivery({ ...pending.claim, retry: false, now: new Date() }),
+    );
+    await store.integrations.finishDelivery(rowPending, { ok: false, error: "boom" });
+
+    // Partial match with duplicates and missing/failed URLs.
+    const found = await store.integrations.findSentDeliveries("github", [urlA, urlMissing, urlB, urlPending, urlA]);
+    expect(found).toHaveLength(2);
+    expect(found).toEqual(expect.arrayContaining([sentA, sentB]));
+
+    // Provider isolation: another provider returns nothing for these URLs.
+    expect(await store.integrations.findSentDeliveries("azure-devops", [urlA, urlB])).toEqual([]);
+    expect(await store.integrations.findSentDeliveries("github", [urlMissing])).toEqual([]);
+  });
+
+  it("finds sent deliveries in batches by external IDs with destinationId filtering and provider isolation", async () => {
+    const store = get();
+    expect(await store.integrations.findSentDeliveriesByExternalIds("github", [])).toEqual([]);
+
+    const first = await delivering(store);
+    const second = await delivering(store);
+    const idA = `wrike-task-${unique()}`;
+    const idB = `wrike-task-${unique()}`;
+    const idMissing = `wrike-task-${unique()}`;
+
+    const rowA = must(await store.integrations.claimDelivery({ ...first.claim, retry: false, now: new Date() }));
+    const sentA = must(
+      await store.integrations.finishDelivery(rowA, { ok: true, externalId: idA, url: `https://wrike.com/${idA}` }),
+    );
+    const rowB = must(await store.integrations.claimDelivery({ ...second.claim, retry: false, now: new Date() }));
+    const sentB = must(
+      await store.integrations.finishDelivery(rowB, { ok: true, externalId: idB, url: `https://wrike.com/${idB}` }),
+    );
+
+    // Without destinationId: returns both matching deliveries, ignoring missing and duplicates.
+    const all = await store.integrations.findSentDeliveriesByExternalIds("github", [idA, idMissing, idB, idA]);
+    expect(all).toHaveLength(2);
+    expect(all).toEqual(expect.arrayContaining([sentA, sentB]));
+
+    // With destinationId: returns only deliveries belonging to that destination.
+    expect(
+      await store.integrations.findSentDeliveriesByExternalIds("github", [idA, idB], first.claim.destinationId),
+    ).toEqual([sentA]);
+    expect(await store.integrations.findSentDeliveriesByExternalIds("github", [idA, idB], crypto.randomUUID())).toEqual(
+      [],
+    );
+
+    // Provider isolation.
+    expect(await store.integrations.findSentDeliveriesByExternalIds("azure-devops", [idA, idB])).toEqual([]);
+  });
+
   it("swaps refreshed credentials in only over the ones they replace", async () => {
     const store = get();
     const teamId = await newTeamId(store);
@@ -3460,6 +3676,14 @@ function rateLimitTests(get: () => StoreWith<"rateLimits">) {
     const key = `burst-${unique()}`;
     const hits = await Promise.all(Array.from({ length: 10 }, () => rateLimits.hit(key, 60_000, at(0))));
     expect(hits.map((h) => h.count).sort((x, y) => x - y)).toEqual(Array.from({ length: 10 }, (_, i) => i + 1));
+  });
+
+  it("increments by a batched amount atomically and resets when the window ends", async () => {
+    const { rateLimits } = get();
+    const key = `batch-${unique()}`;
+    expect(await rateLimits.hit(key, 60_000, at(0), 3)).toEqual({ count: 3, resetAt: at(60_000) });
+    expect(await rateLimits.hit(key, 60_000, at(10_000), 4)).toEqual({ count: 7, resetAt: at(60_000) });
+    expect(await rateLimits.hit(key, 60_000, at(60_000), 2)).toEqual({ count: 2, resetAt: at(120_000) });
   });
 }
 
@@ -4251,6 +4475,10 @@ function collaborationTests(get: () => StoreWith<"collaboration">) {
         "authorId",
         "body",
         "createdAt",
+        "externalAuthorName",
+        "externalCommentId",
+        "externalDestinationId",
+        "externalProvider",
         "guestEmail",
         "guestName",
         "id",
@@ -4344,5 +4572,187 @@ function collaborationTests(get: () => StoreWith<"collaboration">) {
     await store.projects.delete(project.id);
     expect(await store.collaboration.listTags(project.id)).toEqual([]);
     expect(await store.collaboration.listComments(issue.id)).toEqual([]);
+  });
+
+  it("syncs external comments, deduplicates by provider and destinationId, and preserves tombstones on comment delete", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const issue = await newIssue(store, project.id);
+    let ghDestId = "dest-gh";
+    let jiraDest1Id = "dest-jira-1";
+    let jiraDest2Id = "dest-jira-2";
+    if (store.integrations) {
+      const ghConn = await store.integrations.saveConnection({
+        teamId: project.teamId,
+        provider: "github",
+        externalId: `inst-${unique()}`,
+        label: "acme",
+        auth: "app",
+        credentials: null,
+      });
+      const ghDest = await store.integrations.saveDestination({
+        projectId: project.id,
+        connectionId: ghConn.id,
+        provider: "github",
+        config: { owner: "acme", repo: "web", labels: [], syncComments: true },
+        enabled: true,
+      });
+      ghDestId = ghDest.id;
+
+      const jiraConn1 = await store.integrations.saveConnection({
+        teamId: project.teamId,
+        provider: "jira",
+        externalId: `cloud-1-${unique()}`,
+        label: "site1.atlassian.net",
+        auth: "oauth",
+        credentials: null,
+      });
+      const jiraDest1 = await store.integrations.saveDestination({
+        projectId: project.id,
+        connectionId: jiraConn1.id,
+        provider: "jira",
+        config: {
+          siteUrl: "https://site1.atlassian.net",
+          project: { id: "10000", key: "WEB", name: "Web" },
+          bug: { issueType: { id: "10001", name: "Bug" }, labels: [], fields: [], environment: false },
+          feature: { issueType: { id: "10002", name: "Story" }, labels: [], fields: [], environment: false },
+          syncComments: true,
+        },
+        enabled: true,
+      });
+      jiraDest1Id = jiraDest1.id;
+
+      const project2 = await newProject(store);
+      const jiraConn2 = await store.integrations.saveConnection({
+        teamId: project2.teamId,
+        provider: "jira",
+        externalId: `cloud-2-${unique()}`,
+        label: "site2.atlassian.net",
+        auth: "oauth",
+        credentials: null,
+      });
+      const jiraDest2 = await store.integrations.saveDestination({
+        projectId: project2.id,
+        connectionId: jiraConn2.id,
+        provider: "jira",
+        config: {
+          siteUrl: "https://site2.atlassian.net",
+          project: { id: "20000", key: "APP", name: "App" },
+          bug: { issueType: { id: "20001", name: "Bug" }, labels: [], fields: [], environment: false },
+          feature: { issueType: { id: "20002", name: "Story" }, labels: [], fields: [], environment: false },
+          syncComments: true,
+        },
+        enabled: true,
+      });
+      jiraDest2Id = jiraDest2.id;
+    }
+
+    // Outbound comment linked to an external tracker
+    const local = await store.collaboration.createComment({
+      issueId: issue.id,
+      authorId: null,
+      parentCommentId: null,
+      body: "From Tellfix",
+      mentionedUserIds: [],
+    });
+    expect(await store.collaboration.hasExternalComment("github", ghDestId, "gh-100")).toBe(false);
+    await store.collaboration.recordExternalCommentLink({
+      commentId: local.id,
+      provider: "github",
+      destinationId: ghDestId,
+      externalCommentId: "gh-100",
+    });
+    // Recording the same link again is idempotent
+    await store.collaboration.recordExternalCommentLink({
+      commentId: local.id,
+      provider: "github",
+      destinationId: ghDestId,
+      externalCommentId: "gh-100",
+    });
+    expect(await store.collaboration.hasExternalComment("github", ghDestId, "gh-100")).toBe(true);
+    expect(await store.collaboration.hasExternalComment("jira", jiraDest1Id, "gh-100")).toBe(false);
+
+    // Inbound synced comment with the same (provider, destinationId, externalCommentId) is deduplicated
+    const echoed = await store.collaboration.createSyncedComment({
+      issueId: issue.id,
+      body: "Echoed back",
+      provider: "github",
+      destinationId: ghDestId,
+      externalCommentId: "gh-100",
+      externalAuthorName: "Alice",
+    });
+    expect(echoed).toBeNull();
+
+    // Two different Jira sites sharing the same site-local comment ID ("10001") do not collide
+    const jira1 = await store.collaboration.createSyncedComment({
+      issueId: issue.id,
+      body: "From Jira site 1",
+      provider: "jira",
+      destinationId: jiraDest1Id,
+      externalCommentId: "10001",
+      externalAuthorName: "Alice",
+    });
+    const jira2 = await store.collaboration.createSyncedComment({
+      issueId: issue.id,
+      body: "From Jira site 2",
+      provider: "jira",
+      destinationId: jiraDest2Id,
+      externalCommentId: "10001",
+      externalAuthorName: "Bob",
+    });
+    expect(jira1).not.toBeNull();
+    expect(jira2).not.toBeNull();
+    expect(await store.collaboration.hasExternalComment("jira", jiraDest1Id, "10001")).toBe(true);
+    expect(await store.collaboration.hasExternalComment("jira", jiraDest2Id, "10001")).toBe(true);
+
+    // Fresh inbound synced comment creates a root comment with external attribution
+    const inbound = await store.collaboration.createSyncedComment({
+      issueId: issue.id,
+      body: "From GitHub",
+      provider: "github",
+      destinationId: ghDestId,
+      externalCommentId: "gh-101",
+      externalAuthorName: "octocat",
+    });
+    expect(inbound).not.toBeNull();
+    expect(inbound?.parentCommentId).toBeNull();
+    expect(inbound?.authorId).toBeNull();
+    expect(inbound?.externalProvider).toBe("github");
+    expect(inbound?.externalDestinationId).toBe(ghDestId);
+    expect(inbound?.externalCommentId).toBe("gh-101");
+    expect(inbound?.externalAuthorName).toBe("octocat");
+    expect(await store.collaboration.hasExternalComment("github", ghDestId, "gh-101")).toBe(true);
+
+    // Replayed inbound webhook returns null and does not insert a duplicate row
+    const replay = await store.collaboration.createSyncedComment({
+      issueId: issue.id,
+      body: "From GitHub",
+      provider: "github",
+      destinationId: ghDestId,
+      externalCommentId: "gh-101",
+      externalAuthorName: "octocat",
+    });
+    expect(replay).toBeNull();
+    expect(await store.collaboration.listComments(issue.id)).toHaveLength(4);
+
+    // Deleting a synced comment preserves its link tombstone so redeliveries never resurrect it
+    if (!inbound) throw new Error("expected inbound comment");
+    await store.collaboration.deleteComment(inbound.id);
+    expect(await store.collaboration.hasExternalComment("github", ghDestId, "gh-101")).toBe(true);
+    const resurrected = await store.collaboration.createSyncedComment({
+      issueId: issue.id,
+      body: "From GitHub",
+      provider: "github",
+      destinationId: ghDestId,
+      externalCommentId: "gh-101",
+      externalAuthorName: "octocat",
+    });
+    expect(resurrected).toBeNull();
+
+    // Deleting the project cascades its destinations and comment links
+    await store.projects.delete(project.id);
+    expect(await store.collaboration.hasExternalComment("github", ghDestId, "gh-100")).toBe(false);
+    expect(await store.collaboration.hasExternalComment("github", ghDestId, "gh-101")).toBe(false);
+    expect(await store.collaboration.hasExternalComment("jira", jiraDest1Id, "10001")).toBe(false);
   });
 }

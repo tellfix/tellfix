@@ -684,7 +684,7 @@ export function createBackground({
     return { dataUrl };
   }
 
-  async function report(sender: MessageSender, key: string, wire: WireReport): Promise<{ id: string }> {
+  async function report(sender: MessageSender, key: string, wire: WireReport): Promise<{ id: string; url?: string }> {
     const { projectId } = await openedOn(sender, key);
     const { projects = [] } = await saved();
     const project = projects.find((p) => p.id === projectId);
