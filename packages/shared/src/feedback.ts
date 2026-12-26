@@ -4,7 +4,8 @@ import type { Region } from "./region.ts";
 
 /** What a report is about: something broken (`bug`), or something the
  *  end-user wants the app to do (`feature`). */
-export type IssueKind = "bug" | "feature";
+export const ISSUE_KINDS = ["bug", "feature"] as const;
+export type IssueKind = (typeof ISSUE_KINDS)[number];
 
 /** How much a requested feature matters to the end-user who asked for it. */
 export type Importance = "nice" | "important" | "critical";

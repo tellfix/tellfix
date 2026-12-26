@@ -114,7 +114,7 @@ describe("publishing", () => {
 });
 
 describe("what each library may depend on", () => {
-  it("shared is types only and depends on nothing", () => {
+  it("shared has zero runtime dependencies", () => {
     expect(deps("packages/shared")).toEqual([]);
   });
 
@@ -195,8 +195,8 @@ describe("what each library may depend on", () => {
     ]);
   });
 
-  it("cli and integrations have no runtime dependencies beyond shared's types and the CLI's timeline, environment, crash and Sentry links", () => {
-    // The CLI is published, so shared (types only, erased by tsc) is a dev dependency.
+  it("cli and integrations have no runtime dependencies beyond shared and the CLI's timeline, environment, crash and Sentry links", () => {
+    // The CLI is published, so shared (bundled into dist/bin.js) is a dev dependency.
     expect(deps("packages/cli")).toEqual([]);
     expect(deps("packages/integrations").toSorted()).toEqual(["@tellfix/cli", "@tellfix/shared"]);
     // Integrations takes four Node-free modules from the CLI, so a ticket words a
@@ -239,7 +239,7 @@ describe("what each library may depend on", () => {
     ]);
   });
 
-  it("cli imports only bundled @tellfix/import at runtime and shared as types, so the published CLI never needs them", () => {
+  it("cli imports only bundled @tellfix/import and @tellfix/shared at runtime, so the published CLI never needs them", () => {
     const files = execFileSync("git", ["ls-files", "packages/cli/src/*.ts"], {
       cwd: fileURLToPath(ROOT),
       encoding: "utf8",
@@ -249,7 +249,7 @@ describe("what each library may depend on", () => {
     expect(files.length).toBeGreaterThan(10);
     const valueImports = files.flatMap((file) =>
       [...read(file).matchAll(/^(import|export)(?! type)[^;]*from "(@tellfix\/[^"]+)"/gm)]
-        .filter((m) => m[2] !== "@tellfix/import")
+        .filter((m) => m[2] !== "@tellfix/import" && m[2] !== "@tellfix/shared")
         .map((m) => `${file}: ${m[0]}`),
     );
     expect(valueImports).toEqual([]);
