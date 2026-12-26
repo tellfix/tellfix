@@ -1,4 +1,5 @@
-import type { Issue } from "./issue.ts";
+import type { Importance } from "./feedback.ts";
+import type { Identity, ReportField } from "./metadata.ts";
 
 /**
  * Where a feature stands, as the customer tells their users. A public board
@@ -35,9 +36,31 @@ export interface Feature {
   updatedAt: string; // ISO 8601
 }
 
+/** Minimal reporter metadata projected for feature request rows. */
+export interface FeatureRequestMetadata {
+  identity?: Identity;
+  fields?: ReportField[];
+}
+
+/** Lean projection of a feature-request issue attached to a Feature,
+ *  returned by `GET /api/features/:id`. Omits embeddings, region,
+ *  diagnostic logs, and media attachment URLs. */
+export interface FeatureRequest {
+  id: string;
+  createdAt: string; // ISO 8601
+  importance?: Importance;
+  text?: string;
+  audioTranscript?: string;
+  videoTranscript?: string;
+  hasAudio: boolean;
+  metadata: FeatureRequestMetadata;
+}
+
 /** A feature with its requests, newest first. */
 export interface FeatureDetail extends Feature {
-  requests: Issue[];
+  requests: FeatureRequest[];
+  /** Opaque cursor for the next page of older requests, present when more follow. */
+  nextCursor?: string;
 }
 
 /**

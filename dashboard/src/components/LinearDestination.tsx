@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { ChevronDown } from "lucide-react";
-import type { LinearDestinationConfig, LinearTeam, LinearTeamSummary, ProjectDestination } from "@tellfix/shared";
+import type { LinearDestinationConfig, LinearTeam, LinearTeamSummary } from "@tellfix/shared";
 
 import { api, ApiError, isAuthRedirect } from "../lib/api";
 import {
@@ -10,22 +10,18 @@ import {
   LINEAR_INSTALL_NOTICE,
   linearInstallResult,
   linearOptions,
-  stopSendingConfirmationText,
   syncsComments,
 } from "../lib/integrations";
-import { useDestinationAction, type DestinationAction } from "../lib/use-destination-action";
+import { useDestinationSettings } from "../lib/use-destination-settings";
 import { Checkbox, DESTINATION_SELECT_CLASS, DestinationSettingsFooter, SendToggle } from "./DestinationControls";
-import { OAuthDestinationCard } from "./OAuthDestinationCard";
+import { OAuthDestinationCard, type OAuthSettingsRenderProps } from "./OAuthDestinationCard";
 import { LinearMark } from "./ProviderMark";
-import { Button } from "./ui/button";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { InlineRetryError } from "./ui/inline-retry-error";
 import { Loading } from "./ui/loading";
 import { Select } from "./ui/select";
 
 const selectClass = `${DESTINATION_SELECT_CLASS} mt-1`;
-
-type LinearDestinationRecord = Extract<ProjectDestination, { provider: "linear" }>;
 
 /** The team's default state, or no project. */
 const NONE = "";
@@ -48,6 +44,7 @@ export function LinearDestination({
     <OAuthDestinationCard
       provider="linear"
       projectId={projectId}
+      projectName={projectName}
       teamId={teamId}
       teamName={teamName}
       result={linearInstallResult}
@@ -63,44 +60,11 @@ export function LinearDestination({
       selectLabel="Linear workspace"
       addLabel="Add workspace"
       showStatusBadge
-      renderReauth={({ connection, busy, connecting, onConnect }) => (
-        <div className="space-y-3">
-          <p className="text-sm text-error">
-            Linear no longer accepts Tellfix in {connection.label}: its access was revoked, or has expired. Reports
-            aren't being filed. Connect Linear again; the team and labels you picked stay as they are.
-          </p>
-          <div className="flex justify-end">
-            <Button type="button" variant="outline" size="sm" disabled={busy || connecting} onClick={onConnect}>
-              <LinearMark className="size-4" /> {connecting ? "Connecting…" : "Reconnect Linear"}
-            </Button>
-          </div>
-        </div>
-      )}
-      renderSettings={({
-        connectionId,
-        destination,
-        pending,
-        setPending,
-        confirmingStop,
-        onRequestStop,
-        onCancelStop,
-        onChanged,
-      }) => (
-        <TeamSettings
-          key={connectionId}
-          projectId={projectId}
-          projectName={projectName}
-          teamName={teamName}
-          connectionId={connectionId}
-          destination={destination}
-          pending={pending}
-          setPending={setPending}
-          confirmingStop={confirmingStop}
-          onRequestStop={onRequestStop}
-          onCancelStop={onCancelStop}
-          onChanged={onChanged}
-        />
-      )}
+      reauthMessage={(label) =>
+        `Linear no longer accepts Tellfix in ${label}: its access was revoked, or has expired. Reports aren't being filed. Connect Linear again; the team and labels you picked stay as they are.`
+      }
+      reauthLabel="Reconnect Linear"
+      renderSettings={(props) => <TeamSettings {...props} />}
     />
   );
 }
@@ -115,32 +79,9 @@ function draftOf(config: LinearDestinationConfig["bug"] | undefined): KindDraft 
   return { labelIds: config?.labels.map((l) => l.id) ?? [], stateId: config?.state?.id ?? NONE };
 }
 
-function TeamSettings({
-  projectId,
-  projectName,
-  teamName,
-  connectionId,
-  destination,
-  pending,
-  setPending,
-  confirmingStop,
-  onRequestStop,
-  onCancelStop,
-  onChanged,
-}: {
-  projectId: string;
-  projectName: string;
-  teamName: string;
-  connectionId: string;
-  destination: LinearDestinationRecord | null;
-  /** The card's: shared with its Disconnect. */
-  pending: DestinationAction | null;
-  setPending: (pending: DestinationAction | null) => void;
-  confirmingStop: boolean;
-  onRequestStop: () => void;
-  onCancelStop: () => void;
-  onChanged: () => void;
-}) {
+function TeamSettings(props: OAuthSettingsRenderProps<"linear">) {
+  const { connectionId, destination, pending, onChanged } = props;
+  const busy = pending !== null;
   const saved = destination?.config;
   const [teams, setTeams] = useState<LinearTeamSummary[] | null>(null);
   const [teamId, setTeamId] = useState(saved?.team.id ?? "");
@@ -160,11 +101,36 @@ function TeamSettings({
   const [syncStatus, setSyncStatus] = useState(saved?.syncStatus !== false);
   const [syncComments, setSyncComments] = useState(syncsComments(saved));
   const [enabled, setEnabled] = useState(destination?.enabled ?? true);
-  const { busy, error, run } = useDestinationAction({ pending, setPending });
-  // The test report, with the form as it stood when sent: once the form is
-  // edited, "filed" no longer describes what Save would do.
-  const [sent, setSent] = useState<{ url: string; draft: string } | null>(null);
   const draftKey = JSON.stringify([teamId, project, bug, feature, syncStatus, syncComments]);
+  const { save: saveDestination, footerProps } = useDestinationSettings({
+    ...props,
+    provider: "linear",
+    ready: Boolean(team),
+    draftKey,
+    enabled,
+    flush: true,
+    leading: (
+      <div className="space-y-2">
+        <SendToggle enabled={enabled} onChange={setEnabled} disabled={busy} />
+        <Checkbox checked={syncStatus} onChange={setSyncStatus} disabled={busy}>
+          Complete and reopen issues on both sides
+        </Checkbox>
+        <div>
+          <Checkbox checked={syncComments} onChange={setSyncComments} disabled={busy}>
+            Sync comments both ways
+          </Checkbox>
+          <p className="mt-0.5 pl-6 text-xs text-muted">
+            Public replies sync to Linear and Linear comments appear here; internal comments, edits, and deletions stay
+            on the side where they were made. Existing Linear connections must reconnect to grant comment permission.
+          </p>
+        </div>
+      </div>
+    ),
+    createLabel: team ? `File reports in ${team.name}` : "Choose a team",
+    testLinkPrefix: "Test report filed:",
+    testLinkText: "see it in Linear",
+    testLinkSuffix: ". It's safe to delete.",
+  });
 
   // Linear turned the token down just now: the card has more to say about
   // that than these pickers do.
@@ -235,20 +201,13 @@ function TeamSettings({
   function save() {
     if (!team) return;
     const input = (d: KindDraft) => ({ labelIds: d.labelIds, ...(d.stateId !== NONE && { stateId: d.stateId }) });
-    void run("save", async () => {
-      await api.saveDestination(projectId, "linear", {
-        connectionId,
-        config: {
-          teamId: team.id,
-          ...(project !== NONE && { projectId: project }),
-          bug: input(bug),
-          feature: input(feature),
-          syncStatus,
-          syncComments,
-        },
-        enabled,
-      });
-      onChanged();
+    saveDestination({
+      teamId: team.id,
+      ...(project !== NONE && { projectId: project }),
+      bug: input(bug),
+      feature: input(feature),
+      syncStatus,
+      syncComments,
     });
   }
 
@@ -325,55 +284,7 @@ function TeamSettings({
             </div>
           ) : null}
 
-          <DestinationSettingsFooter
-            flush
-            leading={
-              <div className="space-y-2">
-                <SendToggle enabled={enabled} onChange={setEnabled} disabled={busy} />
-                <Checkbox checked={syncStatus} onChange={setSyncStatus} disabled={busy}>
-                  Complete and reopen issues on both sides
-                </Checkbox>
-                <div>
-                  <Checkbox checked={syncComments} onChange={setSyncComments} disabled={busy}>
-                    Sync comments both ways
-                  </Checkbox>
-                  <p className="mt-0.5 pl-6 text-xs text-muted">
-                    Public replies sync to Linear and Linear comments appear here; internal comments, edits, and
-                    deletions stay on the side where they were made. Existing Linear connections must reconnect to grant
-                    comment permission.
-                  </p>
-                </div>
-              </div>
-            }
-            saved={Boolean(destination)}
-            ready={Boolean(team)}
-            busy={busy}
-            pending={pending}
-            createLabel={team ? `File reports in ${team.name}` : "Choose a team"}
-            onTest={() =>
-              void run("test", async () => {
-                const issue = await api.testDestination(projectId, "linear");
-                setSent({ url: issue.url, draft: draftKey });
-              })
-            }
-            confirmingStop={confirmingStop}
-            stopMessage={stopSendingConfirmationText({ projectName, teamName, provider: "linear" })}
-            onRequestStop={onRequestStop}
-            onConfirmStop={() =>
-              void run("stop", async () => {
-                await api.deleteDestination(projectId, "linear");
-                onCancelStop();
-                onChanged();
-              })
-            }
-            onCancelStop={onCancelStop}
-            error={error}
-            sent={sent}
-            draftKey={draftKey}
-            testLinkPrefix="Test report filed:"
-            testLinkText="see it in Linear"
-            testLinkSuffix=". It's safe to delete."
-          />
+          <DestinationSettingsFooter {...footerProps} />
         </form>
       )}
     </div>
