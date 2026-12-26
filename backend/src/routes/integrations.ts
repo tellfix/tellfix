@@ -395,9 +395,6 @@ const clickupCatalog = catalogConfig({
   }),
 });
 
-/** How a Trello sign-in ended, as the dashboard is told in `?trello=`. */
-type TrelloInstallResult = "connected" | "cancelled" | "error";
-
 const TRELLO_UNAVAILABLE = "Trello is not configured on this deployment";
 const TRELLO_REJECTED = "Trello rejected the connection. Connect Trello again.";
 
@@ -415,9 +412,6 @@ const trelloCatalog = catalogConfig({
     return { client: trelloCatalogFor(settings, fresh.token), credentials: fresh.credentials };
   },
 });
-
-/** How an Asana sign-in ended, as the dashboard is told in `?asana=`. */
-type AsanaInstallResult = "connected" | "cancelled" | "error";
 
 const ASANA_UNAVAILABLE = "Asana is not configured on this deployment";
 const ASANA_REJECTED = "Asana rejected the connection. Connect Asana again.";
@@ -437,12 +431,6 @@ const asanaCatalog = catalogConfig({
   },
 });
 
-/** How a Zendesk sign-in ended, as the dashboard is told in `?zendesk=`. */
-type ZendeskInstallResult = "connected" | "cancelled" | "error";
-
-/** How an Intercom install ended, as the dashboard is told in `?intercom=`. */
-type IntercomInstallResult = "connected" | "cancelled" | "error";
-
 const ZENDESK_UNAVAILABLE = "Zendesk is not configured on this deployment";
 const ZENDESK_REJECTED = "Zendesk rejected the token. Connect Zendesk again.";
 const INTERCOM_UNAVAILABLE = "Intercom is not configured on this deployment";
@@ -457,9 +445,6 @@ const zendeskInstallSchema = installSchema.extend({
     .transform((s) => zendeskSubdomainOf(s) ?? "")
     .refine((s) => s !== "", "Not a Zendesk subdomain"),
 });
-
-/** How a Notion sign-in ended, as the dashboard is told in `?notion=`. */
-type NotionInstallResult = "connected" | "cancelled" | "error";
 
 const NOTION_UNAVAILABLE = "Notion is not configured on this deployment";
 const NOTION_REJECTED = "Notion rejected the connection. Connect Notion again.";
@@ -479,9 +464,6 @@ const notionCatalog = catalogConfig({
     return { client: notionCatalogFor(settings, fresh.token), credentials: fresh.credentials };
   },
 });
-
-/** How a monday.com sign-in ended, as the dashboard is told in `?monday=`. */
-type MondayInstallResult = "connected" | "cancelled" | "error";
 
 const MONDAY_UNAVAILABLE = "Monday.com is not configured on this deployment";
 const MONDAY_REJECTED = "Monday.com rejected the connection. Connect Monday.com again.";
@@ -539,9 +521,6 @@ const basecampCatalog = catalogConfig({
   },
 });
 
-/** How a Wrike sign-in ended, as the dashboard is told in `?wrike=`. */
-type WrikeInstallResult = "connected" | "cancelled" | "error";
-
 const WRIKE_UNAVAILABLE = "Wrike is not configured on this deployment";
 const WRIKE_REJECTED = "Wrike rejected the connection. Connect Wrike again.";
 
@@ -559,9 +538,6 @@ const wrikeCatalog = catalogConfig({
     return { client: wrikeCatalogFor(grant), credentials: grant.credentials };
   },
 });
-
-/** How a Teamwork sign-in ended, as the dashboard is told in `?teamwork=`. */
-type TeamworkInstallResult = "connected" | "cancelled" | "error";
 
 const TEAMWORK_UNAVAILABLE = "Teamwork is not configured on this deployment";
 const TEAMWORK_REJECTED = "Teamwork rejected the connection. Connect Teamwork again.";
@@ -718,28 +694,25 @@ const jiraCatalog = catalogConfig({
   },
 });
 
-/** How a Linear install ended, as the dashboard is told in `?linear=`. */
-type LinearInstallResult = "connected" | "cancelled" | "error";
-
-/** How a gitlab.com sign-in ended, as the dashboard is told in `?gitlab=`. */
-type GitlabInstallResult = "connected" | "cancelled" | "error";
+/** How a standard OAuth sign-in or install ended, as the dashboard is told in `?<provider>=`. */
+type StandardInstallResult = "connected" | "cancelled" | "error";
 
 interface CallbackResultMap {
   github: "connected" | "error";
   slack: SlackInstallResult;
   jira: JiraInstallResult;
-  linear: LinearInstallResult;
+  linear: StandardInstallResult;
   clickup: ClickupInstallResult;
-  trello: TrelloInstallResult;
-  gitlab: GitlabInstallResult;
-  asana: AsanaInstallResult;
-  notion: NotionInstallResult;
-  zendesk: ZendeskInstallResult;
-  intercom: IntercomInstallResult;
-  monday: MondayInstallResult;
+  trello: StandardInstallResult;
+  gitlab: StandardInstallResult;
+  asana: StandardInstallResult;
+  notion: StandardInstallResult;
+  zendesk: StandardInstallResult;
+  intercom: StandardInstallResult;
+  monday: StandardInstallResult;
   basecamp: BasecampInstallResult;
-  wrike: WrikeInstallResult;
-  teamwork: TeamworkInstallResult;
+  wrike: StandardInstallResult;
+  teamwork: StandardInstallResult;
 }
 
 type CallbackResult<P extends InstallProvider> = CallbackResultMap[P];
@@ -793,6 +766,103 @@ async function oauthCallback<P extends InstallProvider, TSettings = true>(
   if ((await teamAccess(c, state.teamId, "admin")) instanceof Response) return back("error" as CallbackResult<P>);
 
   return { deps, state, stateToken, code, settings, back };
+}
+
+/** Shared OAuth install handler: checks provider availability and any extra
+ *  readiness guard, mints signed state, optionally derives a PKCE challenge,
+ *  and returns the provider's authorize URL as JSON. */
+async function oauthInstall<TSettings, TReady extends TSettings = TSettings>(
+  c: Context<AppEnv>,
+  opts: {
+    provider: InstallProvider;
+    settings: (deps: AppEnv["Variables"]["deps"]) => TSettings | null;
+    unavailable: string;
+    ready?: (settings: TSettings) => settings is TReady;
+    notReady?: string;
+  } & (
+    | {
+        pkce?: undefined;
+        app: (settings: TReady, publicUrl: string) => { authorizeUrl: (params: { state: string }) => string };
+      }
+    | {
+        pkce: (secret: string, state: string) => Promise<{ challenge: string }>;
+        app: (
+          settings: TReady,
+          publicUrl: string,
+        ) => { authorizeUrl: (params: { state: string; codeChallenge: string }) => string };
+      }
+  ),
+): Promise<Response> {
+  const deps = c.get("deps");
+  const raw = opts.settings(deps);
+  if (!raw) return c.json({ error: opts.unavailable }, 503);
+  if (opts.ready && !opts.ready(raw)) return c.json({ error: opts.notReady ?? opts.unavailable }, 503);
+  const settings = raw as TReady;
+  const state = await installState(c, opts.provider);
+  if (state instanceof Response) return state;
+  if (opts.pkce) {
+    const { challenge } = await opts.pkce(deps.options.secret, state);
+    return c.json({
+      url: opts.app(settings, deps.options.publicUrl).authorizeUrl({ state, codeChallenge: challenge }),
+    });
+  }
+  return c.json({ url: opts.app(settings, deps.options.publicUrl).authorizeUrl({ state }) });
+}
+
+/** Shared single-connection OAuth callback handler: runs `oauthCallback`,
+ *  optional pre-exchange guard, `try/catch` token exchange and save, safe
+ *  error logging, optional background webhook resync, and final redirect. */
+async function oauthSingleCallback<P extends InstallProvider, TSettings>(
+  c: Context<AppEnv>,
+  provider: P,
+  opts: {
+    settings: (deps: AppEnv["Variables"]["deps"]) => TSettings | null;
+    onRefusedLog: string;
+    onFailedLog: string;
+    guard?: (cb: {
+      deps: AppEnv["Variables"]["deps"];
+      state: z.infer<typeof stateSchema>;
+      settings: TSettings;
+    }) => boolean;
+    formatError: (err: unknown) => unknown;
+    resync?: (
+      settings: TSettings,
+      store: IntegrationStore,
+      publicUrl: string,
+      row: ConnectionRecord,
+    ) => Promise<unknown>;
+    connect: (cb: {
+      deps: AppEnv["Variables"]["deps"];
+      state: z.infer<typeof stateSchema>;
+      stateToken: string;
+      code: string;
+      settings: TSettings;
+      store: IntegrationStore;
+      back: (result: CallbackResult<P>) => Response;
+    }) => Promise<ConnectionRecord | Response>;
+  },
+): Promise<Response> {
+  const cb = await oauthCallback(c, provider, {
+    settings: opts.settings,
+    onRefusedLog: opts.onRefusedLog,
+  });
+  if (cb instanceof Response) return cb;
+  if (opts.guard && !opts.guard(cb)) return cb.back("error" as CallbackResult<P>);
+
+  const store = requireModule(cb.deps.store, "integrations");
+  let row: ConnectionRecord;
+  try {
+    const result = await opts.connect({ ...cb, store });
+    if (result instanceof Response) return result;
+    row = result;
+  } catch (err) {
+    console.error(opts.onFailedLog, opts.formatError(err));
+    return cb.back("error" as CallbackResult<P>);
+  }
+  if (opts.resync) {
+    runInBackground(c, opts.resync(cb.settings, store, cb.deps.options.publicUrl, row));
+  }
+  return cb.back("connected" as CallbackResult<P>);
 }
 
 const LINEAR_UNAVAILABLE = "Linear is not configured on this deployment";
@@ -904,63 +974,59 @@ export const integrationsRoute = new Hono<AppEnv>()
   })
   // Where to send the browser to add our Slack app to a workspace. The state
   // ties what comes back to the person, Team and project that started it.
-  .post("/slack/install", async (c) => {
-    const { integrations, options } = c.get("deps");
-    if (!integrations.slack) return c.json({ error: SLACK_UNAVAILABLE }, 503);
-    const state = await installState(c, "slack");
-    if (state instanceof Response) return state;
-    return c.json({ url: slackAppFor(integrations.slack, options.publicUrl).authorizeUrl({ state }) });
-  })
+  .post("/slack/install", (c) =>
+    oauthInstall(c, {
+      provider: "slack",
+      settings: (d) => d.integrations.slack,
+      unavailable: SLACK_UNAVAILABLE,
+      app: slackAppFor,
+    }),
+  )
   // Slack redirects the browser here once someone approves the app, or
   // declines (`?error=access_denied`). The code is only worth anything with
   // our client secret; the state proves the redirect is the answer to an
   // install this person started. Connecting a workspace again replaces its
   // token and makes the connection active.
-  .get("/slack/callback", async (c) => {
-    const cb = await oauthCallback(c, "slack", {
+  .get("/slack/callback", (c) =>
+    oauthSingleCallback(c, "slack", {
       settings: (d) => d.integrations.slack,
       onRefusedLog: "[integrations] Slack sent the install back with an error:",
-    });
-    if (cb instanceof Response) return cb;
-    const { deps, state, code, settings: slack, back } = cb;
-
-    try {
-      const install = await slackAppFor(slack, deps.options.publicUrl).exchangeCode(code);
-      // An org-wide install covers many workspaces and names none.
-      if (install.enterpriseInstall || !install.team) return back("org_install");
-      if (install.expiresIn !== undefined) {
-        // The token would stop working in 12 hours, and nothing here renews it.
-        console.error(
-          "[integrations] the Slack app has token rotation turned on, which Tellfix does not support, and Slack " +
-            "does not let it be turned off: create a Slack app without it (docs/self-hosting.md).",
-        );
-        return back("error");
-      }
-      const identity = { teamId: state.teamId, provider: "slack" as const, externalId: install.team.id };
-      await requireModule(deps.store, "integrations").saveConnection({
-        ...identity,
-        label: install.team.name,
-        auth: "oauth",
-        credentials: await sealToken(slack.encryptionKey, identity, install.accessToken),
-      });
-    } catch (err) {
+      onFailedLog: "[integrations] Slack install callback failed:",
       // Slack's code and message only: never the token or the client secret.
-      const reason = err instanceof SlackApiError ? `${err.code}: ${err.message}` : err;
-      console.error("[integrations] Slack install callback failed:", reason);
-      return back("error");
-    }
-    return back("connected");
-  })
+      formatError: (err) => (err instanceof SlackApiError ? `${err.code}: ${err.message}` : err),
+      connect: async ({ deps, state, code, settings: slack, store, back }) => {
+        const install = await slackAppFor(slack, deps.options.publicUrl).exchangeCode(code);
+        // An org-wide install covers many workspaces and names none.
+        if (install.enterpriseInstall || !install.team) return back("org_install");
+        if (install.expiresIn !== undefined) {
+          // The token would stop working in 12 hours, and nothing here renews it.
+          console.error(
+            "[integrations] the Slack app has token rotation turned on, which Tellfix does not support, and Slack " +
+              "does not let it be turned off: create a Slack app without it (docs/self-hosting.md).",
+          );
+          return back("error");
+        }
+        const identity = { teamId: state.teamId, provider: "slack" as const, externalId: install.team.id };
+        return store.saveConnection({
+          ...identity,
+          label: install.team.name,
+          auth: "oauth",
+          credentials: await sealToken(slack.encryptionKey, identity, install.accessToken),
+        });
+      },
+    }),
+  )
   // Where to send the browser to let our Atlassian app into the person's
   // Jira sites. The state ties what comes back to the person, Team and
   // project that started it.
-  .post("/jira/install", async (c) => {
-    const { integrations, options } = c.get("deps");
-    if (!integrations.jira) return c.json({ error: JIRA_UNAVAILABLE }, 503);
-    const state = await installState(c, "jira");
-    if (state instanceof Response) return state;
-    return c.json({ url: jiraAppFor(integrations.jira, options.publicUrl).authorizeUrl({ state }) });
-  })
+  .post("/jira/install", (c) =>
+    oauthInstall(c, {
+      provider: "jira",
+      settings: (d) => d.integrations.jira,
+      unavailable: JIRA_UNAVAILABLE,
+      app: jiraAppFor,
+    }),
+  )
   // Atlassian sends the browser here once someone approves the app, or
   // declines (`?error=access_denied`). One grant can reach several sites:
   // each gets a connection of its own, holding the same tokens. Connecting a
@@ -1020,87 +1086,77 @@ export const integrationsRoute = new Hono<AppEnv>()
   })
   // Where to send the browser to approve our Linear app for a workspace. The
   // state ties what comes back to the person, Team and project that started it.
-  .post("/linear/install", async (c) => {
-    const { integrations, options } = c.get("deps");
-    if (!integrations.linear) return c.json({ error: LINEAR_UNAVAILABLE }, 503);
-    const state = await installState(c, "linear");
-    if (state instanceof Response) return state;
-    return c.json({ url: linearAppFor(integrations.linear, options.publicUrl).authorizeUrl({ state }) });
-  })
+  .post("/linear/install", (c) =>
+    oauthInstall(c, {
+      provider: "linear",
+      settings: (d) => d.integrations.linear,
+      unavailable: LINEAR_UNAVAILABLE,
+      app: linearAppFor,
+    }),
+  )
   // Linear redirects the browser here once someone approves the app, or
   // declines (`?error=access_denied`). The code is only worth anything with
   // our client secret; the state proves the redirect is the answer to an
   // install this person started. Connecting a workspace again replaces its
   // tokens and makes the connection active.
-  .get("/linear/callback", async (c) => {
-    const cb = await oauthCallback(c, "linear", {
+  .get("/linear/callback", (c) =>
+    oauthSingleCallback(c, "linear", {
       settings: (d) => d.integrations.linear,
       onRefusedLog: "[integrations] Linear sent the install back with an error:",
-    });
-    if (cb instanceof Response) return cb;
-    const { deps, state, code, settings, back } = cb;
-
-    try {
-      const tokens = await linearAppFor(settings, deps.options.publicUrl).exchangeCode(code);
-      const org = await linearCatalogFor(settings, tokens.accessToken).organization();
-      const identity = { teamId: state.teamId, provider: "linear" as const, externalId: org.id };
-      await requireModule(deps.store, "integrations").saveConnection({
-        ...identity,
-        label: org.name,
-        auth: "oauth",
-        credentials: await sealLinearTokens(settings, identity, tokens),
-      });
-    } catch (err) {
+      onFailedLog: "[integrations] Linear install callback failed:",
       // Linear's message only: never a token or the client secret.
-      const reason = err instanceof LinearApiError ? `${err.status}: ${err.message}` : err;
-      console.error("[integrations] Linear install callback failed:", reason);
-      return back("error");
-    }
-    return back("connected");
-  })
+      formatError: (err) => (err instanceof LinearApiError ? `${err.status}: ${err.message}` : err),
+      connect: async ({ deps, state, code, settings, store }) => {
+        const tokens = await linearAppFor(settings, deps.options.publicUrl).exchangeCode(code);
+        const org = await linearCatalogFor(settings, tokens.accessToken).organization();
+        const identity = { teamId: state.teamId, provider: "linear" as const, externalId: org.id };
+        return store.saveConnection({
+          ...identity,
+          label: org.name,
+          auth: "oauth",
+          credentials: await sealLinearTokens(settings, identity, tokens),
+        });
+      },
+    }),
+  )
   // Where to send the browser to approve our ClickUp app. The state ties
   // what comes back to the person, Team and project that started it.
-  .post("/clickup/install", async (c) => {
-    const { integrations, options } = c.get("deps");
-    if (!integrations.clickup) return c.json({ error: CLICKUP_UNAVAILABLE }, 503);
-    const state = await installState(c, "clickup");
-    if (state instanceof Response) return state;
-    return c.json({ url: clickupAppFor(integrations.clickup, options.publicUrl).authorizeUrl({ state }) });
-  })
+  .post("/clickup/install", (c) =>
+    oauthInstall(c, {
+      provider: "clickup",
+      settings: (d) => d.integrations.clickup,
+      unavailable: CLICKUP_UNAVAILABLE,
+      app: clickupAppFor,
+    }),
+  )
   // ClickUp redirects the browser here once someone approves the app for
   // the Workspaces they pick. The code is only worth anything with our
   // client secret; the state proves the redirect is the answer to a sign-in
   // this person started. The connection is the ClickUp user: approving
   // again (a revoked token, or another Workspace allowed) replaces its
   // token and makes it active.
-  .get("/clickup/callback", async (c) => {
-    const cb = await oauthCallback(c, "clickup", {
+  .get("/clickup/callback", (c) =>
+    oauthSingleCallback(c, "clickup", {
       settings: (d) => d.integrations.clickup,
       onRefusedLog: "[integrations] ClickUp sent the sign-in back with an error:",
-    });
-    if (cb instanceof Response) return cb;
-    const { deps, state, code, settings, back } = cb;
-
-    try {
-      const token = await clickupAppFor(settings, deps.options.publicUrl).exchangeCode(code);
-      const catalog = clickupCatalogFor(settings, token);
-      const [user, workspaces] = await Promise.all([catalog.user(), catalog.workspaces()]);
-      if (workspaces.length === 0) return back("no_workspace");
-      const identity = { teamId: state.teamId, provider: "clickup" as const, externalId: user.id };
-      await requireModule(deps.store, "integrations").saveConnection({
-        ...identity,
-        label: workspaces.map((w) => w.name).join(", "),
-        auth: "oauth",
-        credentials: await sealToken(settings.encryptionKey, identity, token),
-      });
-    } catch (err) {
+      onFailedLog: "[integrations] ClickUp sign-in callback failed:",
       // ClickUp's message only: never the token or the client secret.
-      const reason = err instanceof ClickupApiError ? err.message : err;
-      console.error("[integrations] ClickUp sign-in callback failed:", reason);
-      return back("error");
-    }
-    return back("connected");
-  })
+      formatError: (err) => (err instanceof ClickupApiError ? err.message : err),
+      connect: async ({ deps, state, code, settings, store, back }) => {
+        const token = await clickupAppFor(settings, deps.options.publicUrl).exchangeCode(code);
+        const catalog = clickupCatalogFor(settings, token);
+        const [user, workspaces] = await Promise.all([catalog.user(), catalog.workspaces()]);
+        if (workspaces.length === 0) return back("no_workspace");
+        const identity = { teamId: state.teamId, provider: "clickup" as const, externalId: user.id };
+        return store.saveConnection({
+          ...identity,
+          label: workspaces.map((w) => w.name).join(", "),
+          auth: "oauth",
+          credentials: await sealToken(settings.encryptionKey, identity, token),
+        });
+      },
+    }),
+  )
   // What a ClickUp connection offers the destination pickers: the
   // Workspaces it was allowed, their spaces, a space's lists (in folders or
   // not) and tags, and one list's statuses.
@@ -1122,48 +1178,41 @@ export const integrationsRoute = new Hono<AppEnv>()
   // Where to send the browser to approve our Trello app, on Atlassian's
   // sign-in. The state ties what comes back to the person, Team and project
   // that started it; the PKCE challenge is worked out from it (trelloPkce).
-  .post("/trello/install", async (c) => {
-    const { integrations, options } = c.get("deps");
-    if (!integrations.trello) return c.json({ error: TRELLO_UNAVAILABLE }, 503);
-    const state = await installState(c, "trello");
-    if (state instanceof Response) return state;
-    const { challenge } = await trelloPkce(options.secret, state);
-    return c.json({
-      url: trelloAppFor(integrations.trello, options.publicUrl).authorizeUrl({ state, codeChallenge: challenge }),
-    });
-  })
+  .post("/trello/install", (c) =>
+    oauthInstall(c, {
+      provider: "trello",
+      settings: (d) => d.integrations.trello,
+      unavailable: TRELLO_UNAVAILABLE,
+      pkce: trelloPkce,
+      app: trelloAppFor,
+    }),
+  )
   // Atlassian redirects the browser here once someone approves the app. The
   // code is only worth anything with our client secret and the PKCE verifier,
   // which only this backend can make from the state. The connection is the
   // Trello member: approving again (a revoked grant) replaces its tokens and
   // makes it active.
-  .get("/trello/callback", async (c) => {
-    const cb = await oauthCallback(c, "trello", {
+  .get("/trello/callback", (c) =>
+    oauthSingleCallback(c, "trello", {
       settings: (d) => d.integrations.trello,
       onRefusedLog: "[integrations] Trello sent the sign-in back with an error:",
-    });
-    if (cb instanceof Response) return cb;
-    const { deps, state, stateToken, code, settings, back } = cb;
-
-    try {
-      const { verifier } = await trelloPkce(deps.options.secret, stateToken);
-      const tokens = await trelloAppFor(settings, deps.options.publicUrl).exchangeCode(code, verifier);
-      const member = await trelloCatalogFor(settings, tokens.accessToken).me();
-      const identity = { teamId: state.teamId, provider: "trello" as const, externalId: member.id };
-      await requireModule(deps.store, "integrations").saveConnection({
-        ...identity,
-        label: member.name,
-        auth: "oauth",
-        credentials: await sealTrelloTokens(settings, identity, tokens),
-      });
-    } catch (err) {
+      onFailedLog: "[integrations] Trello sign-in callback failed:",
       // The tool's message only: never a token or the client secret.
-      const reason = err instanceof OAuth2Error || err instanceof TrelloApiError ? err.message : err;
-      console.error("[integrations] Trello sign-in callback failed:", reason);
-      return back("error");
-    }
-    return back("connected");
-  })
+      formatError: (err) => (err instanceof OAuth2Error || err instanceof TrelloApiError ? err.message : err),
+      connect: async ({ deps, state, stateToken, code, settings, store }) => {
+        const { verifier } = await trelloPkce(deps.options.secret, stateToken);
+        const tokens = await trelloAppFor(settings, deps.options.publicUrl).exchangeCode(code, verifier);
+        const member = await trelloCatalogFor(settings, tokens.accessToken).me();
+        const identity = { teamId: state.teamId, provider: "trello" as const, externalId: member.id };
+        return store.saveConnection({
+          ...identity,
+          label: member.name,
+          auth: "oauth",
+          credentials: await sealTrelloTokens(settings, identity, tokens),
+        });
+      },
+    }),
+  )
   // What a Trello connection offers the destination pickers: the member's
   // open boards, and a board's open lists and labels.
   .get("/connections/:id/trello-boards", (c) => catalogLookup(c, trelloCatalog, (catalog) => catalog.boards()))
@@ -1176,52 +1225,43 @@ export const integrationsRoute = new Hono<AppEnv>()
   // Where to send the browser to approve our Asana app. The state ties what
   // comes back to the person, Team and project that started it; the PKCE
   // challenge is worked out from it (asanaPkce).
-  .post("/asana/install", async (c) => {
-    const { integrations, options } = c.get("deps");
-    if (!integrations.asana) return c.json({ error: ASANA_UNAVAILABLE }, 503);
-    const state = await installState(c, "asana");
-    if (state instanceof Response) return state;
-    const { challenge } = await asanaPkce(options.secret, state);
-    return c.json({
-      url: asanaAppFor(integrations.asana, options.publicUrl).authorizeUrl({ state, codeChallenge: challenge }),
-    });
-  })
+  .post("/asana/install", (c) =>
+    oauthInstall(c, {
+      provider: "asana",
+      settings: (d) => d.integrations.asana,
+      unavailable: ASANA_UNAVAILABLE,
+      pkce: asanaPkce,
+      app: asanaAppFor,
+    }),
+  )
   // Asana redirects the browser here once someone approves the app. The code
   // is only worth anything with our client secret and the PKCE verifier,
   // which only this backend can make from the state. The connection is the
   // Asana user: approving again (a revoked grant) replaces its tokens and
   // makes it active.
-  .get("/asana/callback", async (c) => {
-    const cb = await oauthCallback(c, "asana", {
+  .get("/asana/callback", (c) =>
+    oauthSingleCallback(c, "asana", {
       settings: (d) => d.integrations.asana,
       onRefusedLog: "[integrations] Asana sent the sign-in back with an error:",
-    });
-    if (cb instanceof Response) return cb;
-    const { deps, state, stateToken, code, settings, back } = cb;
-
-    const store = requireModule(deps.store, "integrations");
-    let row;
-    try {
-      const { verifier } = await asanaPkce(deps.options.secret, stateToken);
-      const tokens = await asanaAppFor(settings, deps.options.publicUrl).exchangeCode(code, verifier);
-      const user = await asanaCatalogFor(settings, tokens.accessToken).me();
-      const identity = { teamId: state.teamId, provider: "asana" as const, externalId: user.id };
-      row = await store.saveConnection({
-        ...identity,
-        label: user.name,
-        auth: "oauth",
-        credentials: await sealAsanaTokens(settings, identity, tokens),
-      });
-    } catch (err) {
+      onFailedLog: "[integrations] Asana sign-in callback failed:",
       // The tool's message only: never a token or the client secret.
-      const reason = err instanceof OAuth2Error || err instanceof AsanaApiError ? err.message : err;
-      console.error("[integrations] Asana sign-in callback failed:", reason);
-      return back("error");
-    }
-    // Connected again: the old grant's webhooks may have gone with its token.
-    runInBackground(c, resyncAsanaWebhooks(settings, store, deps.options.publicUrl, row));
-    return back("connected");
-  })
+      formatError: (err) => (err instanceof OAuth2Error || err instanceof AsanaApiError ? err.message : err),
+      // Connected again: the old grant's webhooks may have gone with its token.
+      resync: resyncAsanaWebhooks,
+      connect: async ({ deps, state, stateToken, code, settings, store }) => {
+        const { verifier } = await asanaPkce(deps.options.secret, stateToken);
+        const tokens = await asanaAppFor(settings, deps.options.publicUrl).exchangeCode(code, verifier);
+        const user = await asanaCatalogFor(settings, tokens.accessToken).me();
+        const identity = { teamId: state.teamId, provider: "asana" as const, externalId: user.id };
+        return store.saveConnection({
+          ...identity,
+          label: user.name,
+          auth: "oauth",
+          credentials: await sealAsanaTokens(settings, identity, tokens),
+        });
+      },
+    }),
+  )
   // What an Asana connection offers the destination pickers: the user's
   // workspaces, a workspace's projects, and a project's sections.
   .get("/connections/:id/asana-workspaces", (c) => catalogLookup(c, asanaCatalog, (catalog) => catalog.workspaces()))
@@ -1263,46 +1303,38 @@ export const integrationsRoute = new Hono<AppEnv>()
   // our client secret and the PKCE verifier, at the account the state names.
   // The connection is the Zendesk account: allowing again (a revoked token)
   // replaces its token and makes it active.
-  .get("/zendesk/callback", async (c) => {
-    const cb = await oauthCallback(c, "zendesk", {
+  .get("/zendesk/callback", (c) =>
+    oauthSingleCallback(c, "zendesk", {
       settings: (d) => d.integrations.zendesk,
       onRefusedLog: "[integrations] Zendesk sent the sign-in back with an error:",
-    });
-    if (cb instanceof Response) return cb;
-    const { deps, state, stateToken, code, settings, back } = cb;
-    // Signed by us, so it was checked when the sign-in started; checked again all the same.
-    const subdomain = state.subdomain;
-    if (!subdomain || !isZendeskSubdomain(subdomain)) return back("error");
-
-    const store = requireModule(deps.store, "integrations");
-    let row;
-    try {
-      const { verifier } = await zendeskPkce(deps.options.secret, stateToken);
-      const baseUrl = zendeskBaseUrlOf(settings, subdomain);
-      const token = await zendeskAppFor(settings, deps.options.publicUrl).exchangeCode({
-        baseUrl,
-        code,
-        codeVerifier: verifier,
-      });
-      // Proves the token works on that account.
-      await zendeskCatalogFor(settings, subdomain, token).me();
-      const identity = { teamId: state.teamId, provider: "zendesk" as const, externalId: subdomain };
-      row = await store.saveConnection({
-        ...identity,
-        label: `${subdomain}.zendesk.com`,
-        auth: "oauth",
-        credentials: await sealToken(settings.encryptionKey, identity, token),
-      });
-    } catch (err) {
+      onFailedLog: "[integrations] Zendesk sign-in callback failed:",
+      // Signed by us, so it was checked when the sign-in started; checked again all the same.
+      guard: ({ state }) => Boolean(state.subdomain && isZendeskSubdomain(state.subdomain)),
       // Zendesk's message only: never the token or the client secret.
-      const reason = err instanceof ZendeskApiError ? err.message : err;
-      console.error("[integrations] Zendesk sign-in callback failed:", reason);
-      return back("error");
-    }
-    // Connected again: a webhook or trigger removed or turned off meanwhile is made again.
-    runInBackground(c, resyncConnectionZendeskWebhooks(settings, store, deps.options.publicUrl, row));
-    return back("connected");
-  })
+      formatError: (err) => (err instanceof ZendeskApiError ? err.message : err),
+      // Connected again: a webhook or trigger removed or turned off meanwhile is made again.
+      resync: resyncConnectionZendeskWebhooks,
+      connect: async ({ deps, state, stateToken, code, settings, store }) => {
+        const subdomain = state.subdomain ?? "";
+        const { verifier } = await zendeskPkce(deps.options.secret, stateToken);
+        const baseUrl = zendeskBaseUrlOf(settings, subdomain);
+        const token = await zendeskAppFor(settings, deps.options.publicUrl).exchangeCode({
+          baseUrl,
+          code,
+          codeVerifier: verifier,
+        });
+        // Proves the token works on that account.
+        await zendeskCatalogFor(settings, subdomain, token).me();
+        const identity = { teamId: state.teamId, provider: "zendesk" as const, externalId: subdomain };
+        return store.saveConnection({
+          ...identity,
+          label: `${subdomain}.zendesk.com`,
+          auth: "oauth",
+          credentials: await sealToken(settings.encryptionKey, identity, token),
+        });
+      },
+    }),
+  )
   // What a Zendesk connection offers the destination picker: the groups
   // tickets can be assigned to.
   .get("/connections/:id/zendesk-groups", (c) =>
@@ -1324,59 +1356,54 @@ export const integrationsRoute = new Hono<AppEnv>()
   )
   // Where to send the browser to install our Intercom app. The state ties
   // what comes back to the person, Team and project that started it.
-  .post("/intercom/install", async (c) => {
-    const { integrations, options } = c.get("deps");
-    if (!integrations.intercom) return c.json({ error: INTERCOM_UNAVAILABLE }, 503);
-    const state = await installState(c, "intercom");
-    if (state instanceof Response) return state;
-    return c.json({ url: intercomAppFor(integrations.intercom, options.publicUrl).authorizeUrl({ state }) });
-  })
+  .post("/intercom/install", (c) =>
+    oauthInstall(c, {
+      provider: "intercom",
+      settings: (d) => d.integrations.intercom,
+      unavailable: INTERCOM_UNAVAILABLE,
+      app: intercomAppFor,
+    }),
+  )
   // Intercom redirects the browser here once someone installs the app in a
   // workspace. The code is only worth anything with our client secret; the
   // state proves the redirect is the answer to an install this person
   // started. The connection is the workspace: installing again (after the
   // app was removed) replaces its token and makes it active. Intercom's app
   // webhook is the app's own, so there is nothing to make again.
-  .get("/intercom/callback", async (c) => {
-    const cb = await oauthCallback(c, "intercom", {
+  .get("/intercom/callback", (c) =>
+    oauthSingleCallback(c, "intercom", {
       settings: (d) => d.integrations.intercom,
       onRefusedLog: "[integrations] Intercom sent the install back with an error:",
-    });
-    if (cb instanceof Response) return cb;
-    const { deps, state, code, settings, back } = cb;
-
-    if (!canInstall(settings, state.teamId)) return back("error");
-    try {
-      const token = await intercomAppFor(settings, deps.options.publicUrl).exchangeCode(code);
-      const me = await intercomCatalogFor(settings, token).me();
-      const identity = { teamId: state.teamId, provider: "intercom" as const, externalId: me.workspace.id };
-      const integrations = requireModule(deps.store, "integrations");
-      const conn = await integrations.saveConnection({
-        ...identity,
-        label: me.workspace.name,
-        auth: "oauth",
-        credentials: await sealToken(settings.encryptionKey, identity, token),
-      });
-      // Notes, assignments and status changes go as whoever installed it now:
-      // the teammate who did before may have left the workspace.
-      for (const d of await integrations.listDestinationsByConnection(conn.id)) {
-        if (d.provider !== "intercom" || d.config.admin.id === me.admin.id) continue;
-        await integrations.saveDestination({
-          projectId: d.projectId,
-          connectionId: d.connectionId,
-          enabled: d.enabled,
-          provider: "intercom",
-          config: { ...d.config, admin: me.admin },
-        });
-      }
-    } catch (err) {
+      onFailedLog: "[integrations] Intercom install callback failed:",
+      guard: ({ settings, state }) => canInstall(settings, state.teamId),
       // Intercom's message only: never the token or the client secret.
-      const reason = err instanceof IntercomApiError ? err.message : err;
-      console.error("[integrations] Intercom install callback failed:", reason);
-      return back("error");
-    }
-    return back("connected");
-  })
+      formatError: (err) => (err instanceof IntercomApiError ? err.message : err),
+      connect: async ({ deps, state, code, settings, store }) => {
+        const token = await intercomAppFor(settings, deps.options.publicUrl).exchangeCode(code);
+        const me = await intercomCatalogFor(settings, token).me();
+        const identity = { teamId: state.teamId, provider: "intercom" as const, externalId: me.workspace.id };
+        const conn = await store.saveConnection({
+          ...identity,
+          label: me.workspace.name,
+          auth: "oauth",
+          credentials: await sealToken(settings.encryptionKey, identity, token),
+        });
+        // Notes, assignments and status changes go as whoever installed it now:
+        // the teammate who did before may have left the workspace.
+        for (const d of await store.listDestinationsByConnection(conn.id)) {
+          if (d.provider !== "intercom" || d.config.admin.id === me.admin.id) continue;
+          await store.saveDestination({
+            projectId: d.projectId,
+            connectionId: d.connectionId,
+            enabled: d.enabled,
+            provider: "intercom",
+            config: { ...d.config, admin: me.admin },
+          });
+        }
+        return conn;
+      },
+    }),
+  )
   // What an Intercom connection offers the destination picker: the
   // workspace's teams, to assign new conversations to.
   .get("/connections/:id/intercom-teams", (c) =>
@@ -1399,45 +1426,40 @@ export const integrationsRoute = new Hono<AppEnv>()
   // Where to send the browser to approve our Notion integration. Notion has
   // no PKCE: the code is only worth anything with our client secret. The
   // state ties what comes back to the person, Team and project that started it.
-  .post("/notion/install", async (c) => {
-    const { integrations, options } = c.get("deps");
-    if (!integrations.notion) return c.json({ error: NOTION_UNAVAILABLE }, 503);
-    const state = await installState(c, "notion");
-    if (state instanceof Response) return state;
-    return c.json({ url: notionAppFor(integrations.notion, options.publicUrl).authorizeUrl({ state }) });
-  })
+  .post("/notion/install", (c) =>
+    oauthInstall(c, {
+      provider: "notion",
+      settings: (d) => d.integrations.notion,
+      unavailable: NOTION_UNAVAILABLE,
+      app: notionAppFor,
+    }),
+  )
   // Notion redirects the browser here once someone approves the integration
   // and picks the pages and databases it may use. The connection is the
   // Notion workspace: approving again (a removed connection, or to share
   // more databases) replaces its tokens and makes it active.
-  .get("/notion/callback", async (c) => {
-    const cb = await oauthCallback(c, "notion", {
+  .get("/notion/callback", (c) =>
+    oauthSingleCallback(c, "notion", {
       settings: (d) => d.integrations.notion,
       onRefusedLog: "[integrations] Notion sent the sign-in back with an error:",
-    });
-    if (cb instanceof Response) return cb;
-    const { deps, state, code, settings, back } = cb;
-
-    try {
-      const tokens = await notionAppFor(settings, deps.options.publicUrl).exchangeCode(code);
-      const workspaceId = typeof tokens.details?.workspace_id === "string" ? tokens.details.workspace_id : "";
-      if (!workspaceId) throw new Error("Notion's token response named no workspace");
-      const name = typeof tokens.details?.workspace_name === "string" && tokens.details.workspace_name.trim();
-      const identity = { teamId: state.teamId, provider: "notion" as const, externalId: workspaceId };
-      await requireModule(deps.store, "integrations").saveConnection({
-        ...identity,
-        label: name || "Notion workspace",
-        auth: "oauth",
-        credentials: await sealNotionTokens(settings, identity, tokens),
-      });
-    } catch (err) {
+      onFailedLog: "[integrations] Notion sign-in callback failed:",
       // The tool's message only: never a token or the client secret.
-      const reason = err instanceof OAuth2Error || err instanceof Error ? err.message : err;
-      console.error("[integrations] Notion sign-in callback failed:", reason);
-      return back("error");
-    }
-    return back("connected");
-  })
+      formatError: (err) => (err instanceof OAuth2Error || err instanceof Error ? err.message : err),
+      connect: async ({ deps, state, code, settings, store }) => {
+        const tokens = await notionAppFor(settings, deps.options.publicUrl).exchangeCode(code);
+        const workspaceId = typeof tokens.details?.workspace_id === "string" ? tokens.details.workspace_id : "";
+        if (!workspaceId) throw new Error("Notion's token response named no workspace");
+        const name = typeof tokens.details?.workspace_name === "string" && tokens.details.workspace_name.trim();
+        const identity = { teamId: state.teamId, provider: "notion" as const, externalId: workspaceId };
+        return store.saveConnection({
+          ...identity,
+          label: name || "Notion workspace",
+          auth: "oauth",
+          credentials: await sealNotionTokens(settings, identity, tokens),
+        });
+      },
+    }),
+  )
   // What a Notion connection offers the destination pickers: the data
   // sources shared with it, and one's properties for the mapping step.
   .get("/connections/:id/notion-data-sources", (c) =>
@@ -1450,52 +1472,43 @@ export const integrationsRoute = new Hono<AppEnv>()
   // which requires PKCE). The state ties what comes back to the person, Team
   // and project that started it, and mondayPkce works the PKCE challenge
   // out from that state.
-  .post("/monday/install", async (c) => {
-    const { integrations, options } = c.get("deps");
-    if (!integrations.monday) return c.json({ error: MONDAY_UNAVAILABLE }, 503);
-    const state = await installState(c, "monday");
-    if (state instanceof Response) return state;
-    const { challenge } = await mondayPkce(options.secret, state);
-    return c.json({
-      url: mondayAppFor(integrations.monday, options.publicUrl).authorizeUrl({ state, codeChallenge: challenge }),
-    });
-  })
+  .post("/monday/install", (c) =>
+    oauthInstall(c, {
+      provider: "monday",
+      settings: (d) => d.integrations.monday,
+      unavailable: MONDAY_UNAVAILABLE,
+      pkce: mondayPkce,
+      app: mondayAppFor,
+    }),
+  )
   // monday redirects the browser here once someone approves the app. The
   // code is only worth anything with our client secret and the PKCE
   // verifier, which only this backend can make from the state. The
   // connection is the monday account: approving again (a revoked grant, or
   // someone else in the account) replaces its tokens and makes it active.
-  .get("/monday/callback", async (c) => {
-    const cb = await oauthCallback(c, "monday", {
+  .get("/monday/callback", (c) =>
+    oauthSingleCallback(c, "monday", {
       settings: (d) => d.integrations.monday,
       onRefusedLog: "[integrations] monday.com sent the sign-in back with an error:",
-    });
-    if (cb instanceof Response) return cb;
-    const { deps, state, stateToken, code, settings, back } = cb;
-
-    const store = requireModule(deps.store, "integrations");
-    let row;
-    try {
-      const { verifier } = await mondayPkce(deps.options.secret, stateToken);
-      const tokens = await mondayAppFor(settings, deps.options.publicUrl).exchangeCode(code, verifier);
-      const me = await mondayCatalogFor(settings, tokens.accessToken).me();
-      const identity = { teamId: state.teamId, provider: "monday" as const, externalId: me.account.id };
-      row = await store.saveConnection({
-        ...identity,
-        label: me.account.name,
-        auth: "oauth",
-        credentials: await sealMondayTokens(settings, identity, tokens),
-      });
-    } catch (err) {
+      onFailedLog: "[integrations] monday.com sign-in callback failed:",
       // The tool's message only: never a token or the client secret.
-      const reason = err instanceof OAuth2Error || err instanceof MondayApiError ? err.message : err;
-      console.error("[integrations] monday.com sign-in callback failed:", reason);
-      return back("error");
-    }
-    // Connected again: an app installed again comes without its old webhooks.
-    runInBackground(c, resyncMondayWebhooks(settings, store, deps.options.publicUrl, row));
-    return back("connected");
-  })
+      formatError: (err) => (err instanceof OAuth2Error || err instanceof MondayApiError ? err.message : err),
+      // Connected again: an app installed again comes without its old webhooks.
+      resync: resyncMondayWebhooks,
+      connect: async ({ deps, state, stateToken, code, settings, store }) => {
+        const { verifier } = await mondayPkce(deps.options.secret, stateToken);
+        const tokens = await mondayAppFor(settings, deps.options.publicUrl).exchangeCode(code, verifier);
+        const me = await mondayCatalogFor(settings, tokens.accessToken).me();
+        const identity = { teamId: state.teamId, provider: "monday" as const, externalId: me.account.id };
+        return store.saveConnection({
+          ...identity,
+          label: me.account.name,
+          auth: "oauth",
+          credentials: await sealMondayTokens(settings, identity, tokens),
+        });
+      },
+    }),
+  )
   // What a monday connection offers the destination pickers: its boards, and
   // one board's groups and status columns (with their labels).
   .get("/connections/:id/monday-boards", (c) => catalogLookup(c, mondayCatalog, (catalog) => catalog.boards()))
@@ -1505,96 +1518,85 @@ export const integrationsRoute = new Hono<AppEnv>()
   // Where to send the browser to approve our Basecamp app on 37signals
   // Launchpad (no scopes, no PKCE). The state ties what comes back to the
   // person, Team and project that started it.
-  .post("/basecamp/install", async (c) => {
-    const { integrations, options } = c.get("deps");
-    if (!integrations.basecamp) return c.json({ error: BASECAMP_UNAVAILABLE }, 503);
-    const state = await installState(c, "basecamp");
-    if (state instanceof Response) return state;
-    return c.json({ url: basecampAppFor(integrations.basecamp, options.publicUrl).authorizeUrl({ state }) });
-  })
+  .post("/basecamp/install", (c) =>
+    oauthInstall(c, {
+      provider: "basecamp",
+      settings: (d) => d.integrations.basecamp,
+      unavailable: BASECAMP_UNAVAILABLE,
+      app: basecampAppFor,
+    }),
+  )
   // Launchpad redirects the browser here once someone approves the app. The
   // code is only worth anything with our client secret. The connection is
   // the 37signals identity, reaching each of its Basecamp 4 accounts:
   // approving again (a lapsed or revoked grant) replaces its tokens and
   // makes it active. Someone with no Basecamp 4 account isn't connected.
-  .get("/basecamp/callback", async (c) => {
-    const cb = await oauthCallback(c, "basecamp", {
+  .get("/basecamp/callback", (c) =>
+    oauthSingleCallback(c, "basecamp", {
       settings: (d) => d.integrations.basecamp,
       onRefusedLog: "[integrations] Basecamp sent the sign-in back with an error:",
-    });
-    if (cb instanceof Response) return cb;
-    const { deps, state, code, settings, back } = cb;
-
-    const store = requireModule(deps.store, "integrations");
-    let row;
-    try {
-      const tokens = await basecampAppFor(settings, deps.options.publicUrl).exchangeCode(code);
-      const who = await basecampAuthorizationFor(settings, tokens.accessToken);
-      if (who.accounts.length === 0) return back("no_account");
-      const identity = { teamId: state.teamId, provider: "basecamp" as const, externalId: who.identity.id };
-      row = await store.saveConnection({
-        ...identity,
-        label: who.identity.name,
-        auth: "oauth",
-        credentials: await sealBasecampTokens(settings, identity, tokens),
-      });
-    } catch (err) {
+      onFailedLog: "[integrations] Basecamp sign-in callback failed:",
       // The tool's message only: never a token or the client secret.
-      const reason = err instanceof OAuth2Error || err instanceof BasecampApiError ? err.message : err;
-      console.error("[integrations] Basecamp sign-in callback failed:", reason);
-      return back("error");
-    }
-    // Connected again: a grant revoked and approved again may have lost its
-    // webhooks, or Basecamp turned them off while the token was refused.
-    runInBackground(c, resyncBasecampWebhooks(settings, store, deps.options.publicUrl, row));
-    return back("connected");
-  })
+      formatError: (err) => (err instanceof OAuth2Error || err instanceof BasecampApiError ? err.message : err),
+      // Connected again: a grant revoked and approved again may have lost its
+      // webhooks, or Basecamp turned them off while the token was refused.
+      resync: resyncBasecampWebhooks,
+      connect: async ({ deps, state, code, settings, store, back }) => {
+        const tokens = await basecampAppFor(settings, deps.options.publicUrl).exchangeCode(code);
+        const who = await basecampAuthorizationFor(settings, tokens.accessToken);
+        if (who.accounts.length === 0) return back("no_account");
+        const identity = { teamId: state.teamId, provider: "basecamp" as const, externalId: who.identity.id };
+        return store.saveConnection({
+          ...identity,
+          label: who.identity.name,
+          auth: "oauth",
+          credentials: await sealBasecampTokens(settings, identity, tokens),
+        });
+      },
+    }),
+  )
   // Where to send the browser to approve our Wrike app (the Default scope,
   // no PKCE). The state ties what comes back to the person, Team and
   // project that started it.
-  .post("/wrike/install", async (c) => {
-    const { integrations, options } = c.get("deps");
-    if (!integrations.wrike) return c.json({ error: WRIKE_UNAVAILABLE }, 503);
-    const state = await installState(c, "wrike");
-    if (state instanceof Response) return state;
-    return c.json({ url: wrikeAppFor(integrations.wrike, options.publicUrl).authorizeUrl({ state }) });
-  })
+  .post("/wrike/install", (c) =>
+    oauthInstall(c, {
+      provider: "wrike",
+      settings: (d) => d.integrations.wrike,
+      unavailable: WRIKE_UNAVAILABLE,
+      app: wrikeAppFor,
+    }),
+  )
   // Wrike redirects the browser here once someone approves the app. The code
   // is only worth anything with our client secret. The connection is the
   // Wrike user in the account they chose, with the data centre the token
   // names (`host`, checked to be Wrike's own): approving again (a lapsed or
   // revoked grant) replaces its tokens and makes it active.
-  .get("/wrike/callback", async (c) => {
-    const cb = await oauthCallback(c, "wrike", {
+  .get("/wrike/callback", (c) =>
+    oauthSingleCallback(c, "wrike", {
       settings: (d) => d.integrations.wrike,
       onRefusedLog: "[integrations] Wrike sent the sign-in back with an error:",
-    });
-    if (cb instanceof Response) return cb;
-    const { deps, state, code, settings, back } = cb;
-
-    const store = requireModule(deps.store, "integrations");
-    let row;
-    try {
-      const tokens = await wrikeAppFor(settings, deps.options.publicUrl).exchangeCode(code);
-      const who = await wrikeIdentityFor({ token: tokens.accessToken, apiBase: wrikeApiBaseOf(settings, tokens.host) });
-      const identity = { teamId: state.teamId, provider: "wrike" as const, externalId: wrikeExternalId(who) };
-      row = await store.saveConnection({
-        ...identity,
-        label: `${who.name} (${who.accountName})`,
-        auth: "oauth",
-        credentials: await sealWrikeTokens(settings, identity, tokens),
-      });
-    } catch (err) {
+      onFailedLog: "[integrations] Wrike sign-in callback failed:",
       // The tool's message only: never a token or the client secret.
-      const reason = err instanceof Error ? err.message : err;
-      console.error("[integrations] Wrike sign-in callback failed:", reason);
-      return back("error");
-    }
-    // Connected again: a grant revoked and approved again may have lost its
-    // webhooks, or Wrike suspended them while the token was refused.
-    runInBackground(c, resyncWrikeWebhooks(settings, store, deps.options.publicUrl, row));
-    return back("connected");
-  })
+      formatError: (err) => (err instanceof Error ? err.message : err),
+      // Connected again: a grant revoked and approved again may have lost its
+      // webhooks, or Wrike suspended them while the token was refused.
+      resync: resyncWrikeWebhooks,
+      connect: async ({ deps, state, code, settings, store }) => {
+        const tokens = await wrikeAppFor(settings, deps.options.publicUrl).exchangeCode(code);
+        const who = await wrikeIdentityFor({
+          token: tokens.accessToken,
+          apiBase: wrikeApiBaseOf(settings, tokens.host),
+        });
+        const identity = { teamId: state.teamId, provider: "wrike" as const, externalId: wrikeExternalId(who) };
+        return store.saveConnection({
+          ...identity,
+          label: `${who.name} (${who.accountName})`,
+          auth: "oauth",
+          credentials: await sealWrikeTokens(settings, identity, tokens),
+        });
+      },
+    }),
+  )
   // What a Wrike connection offers the destination pickers: its spaces, and
   // a space's folders and projects.
   .get("/connections/:id/wrike-spaces", (c) => catalogLookup(c, wrikeCatalog, (catalog) => catalog.spaces()))
@@ -1604,55 +1606,48 @@ export const integrationsRoute = new Hono<AppEnv>()
   // Where to send the browser to sign in to Teamwork and approve our app.
   // The state ties what comes back to the person, Team and project that
   // started it.
-  .post("/teamwork/install", async (c) => {
-    const { integrations, options } = c.get("deps");
-    if (!integrations.teamwork) return c.json({ error: TEAMWORK_UNAVAILABLE }, 503);
-    const state = await installState(c, "teamwork");
-    if (state instanceof Response) return state;
-    return c.json({ url: teamworkAppFor(integrations.teamwork, options.publicUrl).authorizeUrl({ state }) });
-  })
+  .post("/teamwork/install", (c) =>
+    oauthInstall(c, {
+      provider: "teamwork",
+      settings: (d) => d.integrations.teamwork,
+      unavailable: TEAMWORK_UNAVAILABLE,
+      app: teamworkAppFor,
+    }),
+  )
   // Teamwork redirects the browser here once someone approves the app. The
   // code is only worth anything with our client secret. The connection is
   // the Teamwork user on the site they chose, with that site's API base
   // (`installation.apiEndPoint`, checked to be on Teamwork's own domains): approving
   // again (a revoked token) replaces its token and makes it active.
-  .get("/teamwork/callback", async (c) => {
-    const cb = await oauthCallback(c, "teamwork", {
+  .get("/teamwork/callback", (c) =>
+    oauthSingleCallback(c, "teamwork", {
       settings: (d) => d.integrations.teamwork,
       onRefusedLog: "[integrations] Teamwork sent the sign-in back with an error:",
-    });
-    if (cb instanceof Response) return cb;
-    const { deps, state, code, settings, back } = cb;
-
-    if (!canInstall(settings, state.teamId)) return back("error");
-    const store = requireModule(deps.store, "integrations");
-    let row;
-    try {
-      const signedIn = await teamworkAppFor(settings, deps.options.publicUrl).exchangeCode(code);
-      const grant = { token: signedIn.accessToken, apiBase: signedIn.apiBase };
-      const who = await teamworkIdentityFor(grant);
-      const identity = {
-        teamId: state.teamId,
-        provider: "teamwork" as const,
-        externalId: teamworkExternalId(signedIn.installation.id, who.userId),
-      };
-      row = await store.saveConnection({
-        ...identity,
-        label: `${who.name} (${signedIn.installation.name})`,
-        auth: "oauth",
-        credentials: await sealTeamworkGrant(settings.encryptionKey, identity, grant),
-      });
-    } catch (err) {
+      onFailedLog: "[integrations] Teamwork sign-in callback failed:",
+      guard: ({ settings, state }) => canInstall(settings, state.teamId),
       // The tool's message only: never a token or the client secret.
-      const reason = err instanceof Error ? err.message : err;
-      console.error("[integrations] Teamwork sign-in callback failed:", reason);
-      return back("error");
-    }
-    // Connected again: an app removed and approved again may have lost its
-    // webhooks, or Teamwork turned them off while the token was refused.
-    runInBackground(c, resyncTeamworkWebhooks(settings, store, deps.options.publicUrl, row));
-    return back("connected");
-  })
+      formatError: (err) => (err instanceof Error ? err.message : err),
+      // Connected again: an app removed and approved again may have lost its
+      // webhooks, or Teamwork turned them off while the token was refused.
+      resync: resyncTeamworkWebhooks,
+      connect: async ({ deps, state, code, settings, store }) => {
+        const signedIn = await teamworkAppFor(settings, deps.options.publicUrl).exchangeCode(code);
+        const grant = { token: signedIn.accessToken, apiBase: signedIn.apiBase };
+        const who = await teamworkIdentityFor(grant);
+        const identity = {
+          teamId: state.teamId,
+          provider: "teamwork" as const,
+          externalId: teamworkExternalId(signedIn.installation.id, who.userId),
+        };
+        return store.saveConnection({
+          ...identity,
+          label: `${who.name} (${signedIn.installation.name})`,
+          auth: "oauth",
+          credentials: await sealTeamworkGrant(settings.encryptionKey, identity, grant),
+        });
+      },
+    }),
+  )
   // What a Teamwork connection offers the destination pickers: its
   // projects, and a project's task lists.
   .get("/connections/:id/teamwork-projects", (c) => catalogLookup(c, teamworkCatalog, (catalog) => catalog.projects()))
@@ -1684,53 +1679,48 @@ export const integrationsRoute = new Hono<AppEnv>()
   // Where to send the browser to sign in to gitlab.com with our OAuth app.
   // The state ties what comes back to the person, Team and project that
   // started it; the PKCE challenge is worked out from it (gitlabPkce).
-  .post("/gitlab/install", async (c) => {
-    const { integrations, options } = c.get("deps");
-    const settings = integrations.gitlab;
-    if (!settings) return c.json({ error: GITLAB_UNAVAILABLE }, 503);
-    if (!hasGitlabOauth(settings)) return c.json({ error: GITLAB_OAUTH_UNAVAILABLE }, 503);
-    const state = await installState(c, "gitlab");
-    if (state instanceof Response) return state;
-    const { challenge } = await gitlabPkce(options.secret, state);
-    return c.json({ url: gitlabAppFor(settings, options.publicUrl).authorizeUrl({ state, codeChallenge: challenge }) });
-  })
+  .post("/gitlab/install", (c) =>
+    oauthInstall(c, {
+      provider: "gitlab",
+      settings: (d) => d.integrations.gitlab,
+      unavailable: GITLAB_UNAVAILABLE,
+      ready: hasGitlabOauth,
+      notReady: GITLAB_OAUTH_UNAVAILABLE,
+      pkce: gitlabPkce,
+      app: gitlabAppFor,
+    }),
+  )
   // GitLab redirects the browser here once someone approves the app, or
   // declines (`?error=access_denied`). The code is only worth anything with
   // our client secret and the PKCE verifier; the state proves the redirect is
   // the answer to a sign-in this person started. Connecting the same user
   // again replaces the tokens and makes the connection active.
-  .get("/gitlab/callback", async (c) => {
-    const cb = await oauthCallback(c, "gitlab", {
+  .get("/gitlab/callback", (c) =>
+    oauthSingleCallback(c, "gitlab", {
       settings: (d) => (d.integrations.gitlab && hasGitlabOauth(d.integrations.gitlab) ? d.integrations.gitlab : null),
       onRefusedLog: "[integrations] GitLab sent the sign-in back with an error:",
-    });
-    if (cb instanceof Response) return cb;
-    const { deps, state, stateToken, code, settings, back } = cb;
-
-    try {
-      const { verifier } = await gitlabPkce(deps.options.secret, stateToken);
-      const tokens = await gitlabAppFor(settings, deps.options.publicUrl).exchangeCode(code, verifier);
-      const server = gitlabOauthServer(settings);
-      const user = await gitlabCatalogFor(settings, server, tokens.accessToken).user();
-      const identity = {
-        teamId: state.teamId,
-        provider: "gitlab" as const,
-        externalId: gitlabExternalId(server, user.id),
-      };
-      await requireModule(deps.store, "integrations").saveConnection({
-        ...identity,
-        label: gitlabLabel(server, user.username),
-        auth: "oauth",
-        credentials: await sealGitlabCredentials(settings, identity, server, tokens),
-      });
-    } catch (err) {
+      onFailedLog: "[integrations] GitLab sign-in callback failed:",
       // GitLab's message only: never a token or the client secret.
-      const reason = err instanceof GitlabApiError ? `${err.status}: ${err.message}` : err;
-      console.error("[integrations] GitLab sign-in callback failed:", reason);
-      return back("error");
-    }
-    return back("connected");
-  })
+      formatError: (err) => (err instanceof GitlabApiError ? `${err.status}: ${err.message}` : err),
+      connect: async ({ deps, state, stateToken, code, settings, store }) => {
+        const { verifier } = await gitlabPkce(deps.options.secret, stateToken);
+        const tokens = await gitlabAppFor(settings, deps.options.publicUrl).exchangeCode(code, verifier);
+        const server = gitlabOauthServer(settings);
+        const user = await gitlabCatalogFor(settings, server, tokens.accessToken).user();
+        const identity = {
+          teamId: state.teamId,
+          provider: "gitlab" as const,
+          externalId: gitlabExternalId(server, user.id),
+        };
+        return store.saveConnection({
+          ...identity,
+          label: gitlabLabel(server, user.username),
+          auth: "oauth",
+          credentials: await sealGitlabCredentials(settings, identity, server, tokens),
+        });
+      },
+    }),
+  )
   // Connect (or reconnect) a GitLab server of the Team's own with an access
   // token: personal, project or group, with the api scope. The address is
   // held to what a webhook's is (https, public), and the token is tried
