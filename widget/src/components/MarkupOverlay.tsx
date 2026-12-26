@@ -41,10 +41,20 @@ const KEY_TO_TOOL: Record<string, Tool> = {
 };
 
 const MIN_CROP_SIZE = 6;
+const CROP_START_STATUS =
+  "Crop start corner set. Move to opposite corner and click or press Enter to finish, or Escape to cancel.";
+const CROP_RESIZE_STATUS =
+  "Crop corner selected. Move to new position and click or press Enter to resize, or Escape to cancel.";
 /** The least room left under a full page, so its end scrolls clear of the
  *  toolbar. A bar that wraps onto more rows is measured, and given more. */
 const TOOLBAR_CLEARANCE = 112;
 type CropCorner = "nw" | "ne" | "sw" | "se";
+type CropInteractionMode = "create" | "resize";
+
+interface CropAnchorState {
+  point: Point;
+  mode: CropInteractionMode;
+}
 
 interface MarkupSnapshot {
   marks: Mark[];
@@ -82,7 +92,7 @@ function canvasAriaLabel(tool: Tool): string {
     case "blur":
       return "Markup canvas, Blur tool. Use arrow keys to move reticle, Enter or Space to place corners, Escape to cancel.";
     case "crop":
-      return "Markup canvas, Crop tool. Drag or use arrow keys with Enter or Space to set crop corners, Escape to cancel.";
+      return "Markup canvas, Crop tool. Click or drag, or use arrow keys with Enter or Space to set crop corners, Escape to cancel.";
     case "pen":
       return "Markup canvas, Draw tool.";
     case "select":
@@ -170,7 +180,7 @@ export function MarkupOverlay({
   const [marks, setMarks] = useState<Mark[]>(() => initialMarks ?? []);
   const [crop, setCrop] = useState<Box | null>(() => initialCrop ?? null);
   const [cropDraft, setCropDraft] = useState<Box | null>(null);
-  const [cropAnchor, setCropAnchor] = useState<Point | null>(null);
+  const [cropAnchor, setCropAnchor] = useState<CropAnchorState | null>(null);
   const [past, setPast] = useState<MarkupSnapshot[]>([]);
   const [future, setFuture] = useState<MarkupSnapshot[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
@@ -188,7 +198,10 @@ export function MarkupOverlay({
   /** Active pointer drag for drawing or resizing the crop box. `grab` is how
    *  far the dragged corner is from the pointer that took hold of it, kept for
    *  the whole drag so the corner never jumps to the pointer. */
-  const cropDragRef = useRef<{ pointerId: number; anchor: Point; grab: Point } | null>(null);
+  const cropDragRef = useRef<{ pointerId: number; anchor: Point; grab: Point; mode: CropInteractionMode } | null>(null);
+  /** The active crop anchor while a second press is down: a click finishes
+   *  from this anchor, while a fresh drag past MIN_CROP_SIZE replaces it. */
+  const cropPendingRef = useRef<CropAnchorState | null>(null);
   /** The fingers on a full page, by pointer id, and whether they scroll it. */
   const touchesRef = useRef(new Map<number, Point>());
   const panningRef = useRef(false);
@@ -258,6 +271,7 @@ export function MarkupOverlay({
       setCropDraft(null);
       setCropAnchor(null);
       cropDragRef.current = null;
+      cropPendingRef.current = null;
       setSelected(null);
       if (focusedMarkId && !snapshot.marks.some((m) => m.id === focusedMarkId)) {
         setFocusedMarkId(null);
@@ -341,6 +355,7 @@ export function MarkupOverlay({
 
   const cancelCropInteraction = useCallback(() => {
     cropDragRef.current = null;
+    cropPendingRef.current = null;
     setCropAnchor(null);
     setCropDraft(null);
   }, []);
@@ -430,9 +445,9 @@ export function MarkupOverlay({
         if (point.x < seen.x + margin) scroller.scrollLeft = point.x - margin;
         else if (point.x > seen.x + seen.width - margin) scroller.scrollLeft = point.x - seen.width + margin;
       }
-      if (tool === "crop" && cropAnchor) {
+      if (cropAnchor && (tool === "crop" || cropAnchor.mode === "resize")) {
         const clamped = clampPointToStage(point, stageSize());
-        setCropDraft(normalizeBox(cropAnchor, clamped));
+        setCropDraft(normalizeBox(cropAnchor.point, clamped));
         return;
       }
       previewTo(point);
@@ -443,6 +458,19 @@ export function MarkupOverlay({
   const handleReticleActivate = useCallback(
     (point: Point) => {
       if (typing) return;
+      if (cropAnchor?.mode === "resize") {
+        const clamped = clampPointToStage(point, stageSize());
+        const nextBox = normalizeBox(cropAnchor.point, clamped);
+        if (nextBox.width >= MIN_CROP_SIZE && nextBox.height >= MIN_CROP_SIZE) {
+          if (!cropsEqual(nextBox, crop)) {
+            commitCrop(nextBox);
+            setStatusMessage("Crop area updated.");
+          }
+          setCropAnchor(null);
+          setCropDraft(null);
+        }
+        return;
+      }
       if (tool === "text") {
         typedByKeyboard.current = true;
         setTyping({ ...noteAt(point), value: "" });
@@ -452,19 +480,19 @@ export function MarkupOverlay({
       if (tool === "crop") {
         const clamped = clampPointToStage(point, stageSize());
         if (!cropAnchor) {
-          setCropAnchor(clamped);
+          setCropAnchor({ point: clamped, mode: "create" });
           setCropDraft(normalizeBox(clamped, clamped));
-          setStatusMessage(
-            "Crop start corner set. Move to opposite corner and press Enter to finish, or Escape to cancel.",
-          );
+          setStatusMessage(CROP_START_STATUS);
           return;
         }
-        const nextBox = normalizeBox(cropAnchor, clamped);
+        const nextBox = normalizeBox(cropAnchor.point, clamped);
         if (nextBox.width >= MIN_CROP_SIZE && nextBox.height >= MIN_CROP_SIZE) {
-          commitCrop(nextBox);
+          if (!cropsEqual(nextBox, crop)) {
+            commitCrop(nextBox);
+            setStatusMessage("Crop area updated.");
+          }
           setCropAnchor(null);
           setCropDraft(null);
-          setStatusMessage("Crop area updated.");
         }
         return;
       }
@@ -473,7 +501,7 @@ export function MarkupOverlay({
         placePoint(tool, point);
       }
     },
-    [commitCrop, cropAnchor, noteAt, placePoint, setStatusMessage, stageSize, tool, typing],
+    [commitCrop, crop, cropAnchor, noteAt, placePoint, setStatusMessage, stageSize, tool, typing],
   );
 
   const reticleBounds = useMemo(
@@ -622,10 +650,12 @@ export function MarkupOverlay({
       const opposite = oppositeCorner(crop, corner);
       const at = toStagePoint(e);
       const held = { x: 2 * crop.x + crop.width - opposite.x, y: 2 * crop.y + crop.height - opposite.y };
+      cropPendingRef.current = null;
       cropDragRef.current = {
         pointerId: e.pointerId,
         anchor: opposite,
         grab: { x: held.x - at.x, y: held.y - at.y },
+        mode: "resize",
       };
       setCropAnchor(null);
       setCropDraft(crop);
@@ -666,7 +696,7 @@ export function MarkupOverlay({
         cancelCropInteraction();
         return;
       }
-      panningRef.current = tool === "select";
+      panningRef.current = tool === "select" && cropAnchor?.mode !== "resize";
     }
     reticle.markPointerInteraction();
     // Back on the canvas: the user chose to keep going.
@@ -678,14 +708,34 @@ export function MarkupOverlay({
     }
     if (blocked) return;
     const p = toStagePoint(e);
+    if (cropAnchor?.mode === "resize") {
+      if (e.button > 0) return;
+      setSelected(null);
+      const clamped = clampPointToStage(p, stageSize());
+      cropPendingRef.current = cropAnchor;
+      cropDragRef.current = { pointerId: e.pointerId, anchor: cropAnchor.point, grab: { x: 0, y: 0 }, mode: "resize" };
+      setCropDraft(normalizeBox(cropAnchor.point, clamped));
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        /* continue without pointer capture */
+      }
+      return;
+    }
     if (tool === "crop") {
       // A right click opens a menu, and its release may never come.
       if (e.button > 0) return;
       setSelected(null);
       const clamped = clampPointToStage(p, stageSize());
-      cropDragRef.current = { pointerId: e.pointerId, anchor: clamped, grab: { x: 0, y: 0 } };
-      setCropAnchor(null);
-      setCropDraft(normalizeBox(clamped, clamped));
+      const prior = cropAnchor?.mode === "create" ? cropAnchor : null;
+      cropPendingRef.current = prior;
+      cropDragRef.current = { pointerId: e.pointerId, anchor: clamped, grab: { x: 0, y: 0 }, mode: "create" };
+      if (prior) {
+        setCropDraft(normalizeBox(prior.point, clamped));
+      } else {
+        setCropAnchor(null);
+        setCropDraft(normalizeBox(clamped, clamped));
+      }
       try {
         e.currentTarget.setPointerCapture(e.pointerId);
       } catch {
@@ -730,7 +780,25 @@ export function MarkupOverlay({
     }
     const activeCropDrag = cropDragRef.current;
     if (activeCropDrag && e.pointerId === activeCropDrag.pointerId) {
-      setCropDraft(normalizeBox(activeCropDrag.anchor, cropCornerAt(e, activeCropDrag.grab)));
+      const corner = cropCornerAt(e, activeCropDrag.grab);
+      const dragBox = normalizeBox(activeCropDrag.anchor, corner);
+      const pendingAnchor = cropPendingRef.current;
+      if (pendingAnchor) {
+        if (activeCropDrag.mode === "create" && dragBox.width >= MIN_CROP_SIZE && dragBox.height >= MIN_CROP_SIZE) {
+          cropPendingRef.current = null;
+          setCropAnchor(null);
+          setCropDraft(dragBox);
+        } else {
+          setCropDraft(normalizeBox(pendingAnchor.point, corner));
+        }
+      } else {
+        setCropDraft(dragBox);
+      }
+      return;
+    }
+    if (!blocked && cropAnchor) {
+      const clamped = clampPointToStage(toStagePoint(e), stageSize());
+      setCropDraft(normalizeBox(cropAnchor.point, clamped));
       return;
     }
     extend(e);
@@ -746,16 +814,70 @@ export function MarkupOverlay({
     const activeCropDrag = cropDragRef.current;
     if (activeCropDrag && e.pointerId === activeCropDrag.pointerId) {
       cropDragRef.current = null;
+      const pendingAnchor = cropPendingRef.current;
+      cropPendingRef.current = null;
       try {
         e.currentTarget.releasePointerCapture(e.pointerId);
       } catch {
         /* ignore when capture was not held */
       }
-      const nextBox = normalizeBox(activeCropDrag.anchor, cropCornerAt(e, activeCropDrag.grab));
+      const corner = cropCornerAt(e, activeCropDrag.grab);
+      const nextBox = normalizeBox(activeCropDrag.anchor, corner);
+      const isValidBox = nextBox.width >= MIN_CROP_SIZE && nextBox.height >= MIN_CROP_SIZE;
+
+      if (e.type === "pointercancel") {
+        if (pendingAnchor) {
+          setCropAnchor(pendingAnchor);
+          setCropDraft(pendingAnchor.mode === "resize" ? null : normalizeBox(pendingAnchor.point, pendingAnchor.point));
+        } else {
+          setCropDraft(null);
+        }
+        return;
+      }
+
+      if (pendingAnchor) {
+        if (activeCropDrag.mode === "create" && isValidBox) {
+          setCropAnchor(null);
+          setCropDraft(null);
+          if (!cropsEqual(nextBox, crop)) {
+            commitCrop(nextBox);
+            setStatusMessage("Crop area updated.");
+          }
+          return;
+        }
+        const anchoredBox = normalizeBox(pendingAnchor.point, corner);
+        if (anchoredBox.width >= MIN_CROP_SIZE && anchoredBox.height >= MIN_CROP_SIZE) {
+          setCropAnchor(null);
+          setCropDraft(null);
+          if (!cropsEqual(anchoredBox, crop)) {
+            commitCrop(anchoredBox);
+            setStatusMessage("Crop area updated.");
+          }
+          return;
+        }
+        setCropAnchor(pendingAnchor);
+        setCropDraft(pendingAnchor.mode === "resize" ? null : anchoredBox);
+        return;
+      }
+
+      if (activeCropDrag.mode === "resize" && cropsEqual(nextBox, crop)) {
+        setCropAnchor({ point: activeCropDrag.anchor, mode: "resize" });
+        setCropDraft(null);
+        setStatusMessage(CROP_RESIZE_STATUS);
+        return;
+      }
+
+      if (activeCropDrag.mode === "create" && !isValidBox) {
+        setCropAnchor({ point: activeCropDrag.anchor, mode: "create" });
+        setCropDraft(normalizeBox(activeCropDrag.anchor, activeCropDrag.anchor));
+        setStatusMessage(CROP_START_STATUS);
+        return;
+      }
+
+      setCropAnchor(null);
       setCropDraft(null);
-      // Let go where it was taken hold of: nothing to undo.
-      if (e.type === "pointercancel" || cropsEqual(nextBox, crop)) return;
-      if (nextBox.width >= MIN_CROP_SIZE && nextBox.height >= MIN_CROP_SIZE) {
+      if (cropsEqual(nextBox, crop)) return;
+      if (isValidBox) {
         commitCrop(nextBox);
         setStatusMessage("Crop area updated.");
       }
@@ -849,6 +971,8 @@ export function MarkupOverlay({
   // has to be folded in here or it's silently dropped. The marks go on even
   // without a screenshot: they are still the report's region.
   const done = () => {
+    cancelDrawing();
+    cancelCropInteraction();
     const mark = typedMark();
     setTyping(null);
     const finalMarks = mark ? [...marks, mark] : marks;
@@ -880,8 +1004,17 @@ export function MarkupOverlay({
     else surfaceRef.current?.focus();
   }, [noteOpen]);
 
-  const cursor = blocked || tool === "select" ? "cursor-default" : tool === "text" ? "cursor-text" : "cursor-crosshair";
+  const cursor = blocked
+    ? "cursor-default"
+    : cropAnchor?.mode === "resize"
+      ? "cursor-crosshair"
+      : tool === "select"
+        ? "cursor-default"
+        : tool === "text"
+          ? "cursor-text"
+          : "cursor-crosshair";
 
+  const activeCropAnchor = captureFailed ? null : cropAnchor;
   const visibleCrop = captureFailed ? crop : (cropDraft ?? crop);
   const currentStage = { width: pageWidth ?? window.innerWidth, height: stageHeight ?? window.innerHeight };
 
@@ -918,7 +1051,7 @@ export function MarkupOverlay({
         <KeyboardReticle
           position={reticle.position}
           visible={reticle.visible}
-          anchor={anchor ?? cropAnchor}
+          anchor={anchor ?? activeCropAnchor?.point ?? null}
           color={color}
         />
         {focusedBounds && (
@@ -970,7 +1103,9 @@ export function MarkupOverlay({
         )}
       </svg>
 
-      {crop && !cropDraft && !captureFailed && <CropHandles crop={crop} onCornerPointerDown={beginCropHandleDrag} />}
+      {crop && (!cropDraft || cropsEqual(cropDraft, crop)) && !captureFailed && (
+        <CropHandles crop={crop} onCornerPointerDown={beginCropHandleDrag} />
+      )}
 
       {labeledMarks.length > 0 && (
         <div role="group" aria-label="Committed marks" className="pointer-events-none absolute inset-0">
@@ -1030,7 +1165,7 @@ export function MarkupOverlay({
   return (
     <EnsureDismissLayerProvider>
       <MarkupDismissLayer onCancel={requestCancel} />
-      <AnchorDismissLayer active={anchor !== null || cropAnchor !== null} onDismiss={cancelAnchor} />
+      <AnchorDismissLayer active={anchor !== null || activeCropAnchor !== null} onDismiss={cancelAnchor} />
       <div
         ref={surfaceRef}
         role="application"
@@ -1110,7 +1245,10 @@ export function MarkupOverlay({
                 {onRetryCapture && (
                   <button
                     type="button"
-                    onClick={onRetryCapture}
+                    onClick={() => {
+                      cancelCropInteraction();
+                      onRetryCapture();
+                    }}
                     className="rounded-md bg-brand px-3 py-1.5 text-xs font-bold text-on-brand focus-ring hover:bg-brand-hover"
                   >
                     Retry capture
