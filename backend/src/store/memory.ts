@@ -1,5 +1,6 @@
 import type { IntegrationProvider } from "@tellfix/shared";
 
+import { computeAnalyticsFromRows, resolveAnalyticsWindow, type AnalyticsIssueRow } from "../lib/analytics.ts";
 import { cursorPriorityRank, issueFilter, noStatusCounts, priorityRank } from "../lib/issue-search.ts";
 import { transcriptTitleFrom } from "../lib/serialize.ts";
 import { PortalSlugConflictError } from "./portal-slug.ts";
@@ -297,6 +298,44 @@ export function createMemoryStore(): Store {
         const counts = noStatusCounts();
         for (const row of matchingIssues(projectId, filter)) counts[row.status] += 1;
         return counts;
+      },
+      async getAnalytics(projectId, query) {
+        const window = resolveAnalyticsWindow(query.range, query.now ?? new Date(), query.since);
+        const minMs = Math.min(window.previousStart.getTime(), window.windowStart.getTime());
+        const maxMs = window.windowEnd.getTime();
+        const tagIdsByIssue = new Map<string, string[]>();
+        for (const link of issueTagLinks) {
+          let list = tagIdsByIssue.get(link.issueId);
+          if (!list) {
+            list = [];
+            tagIdsByIssue.set(link.issueId, list);
+          }
+          list.push(link.tagId);
+        }
+        const rows: AnalyticsIssueRow[] = [];
+        for (const issue of issues) {
+          if (issue.projectId !== projectId) continue;
+          const createdAt = issue.createdAt.getTime();
+          if (createdAt < minMs || createdAt > maxMs) continue;
+          if (query.kind !== undefined && issue.kind !== query.kind) continue;
+          rows.push({
+            id: issue.id,
+            createdAt,
+            status: issue.status,
+            priority: issue.priority,
+            kind: issue.kind,
+            statusChangedAt: issue.statusChangedAt ? issue.statusChangedAt.getTime() : null,
+            assigneeId: issue.assigneeId,
+            url: issue.metadata.url,
+            platform: issue.metadata.platform ?? null,
+            source: issue.metadata.source ?? null,
+            tagIds: tagIdsByIssue.get(issue.id) ?? [],
+          });
+        }
+        const tags = projectTags
+          .filter((t) => t.projectId === projectId)
+          .map((t) => ({ id: t.id, name: t.name, slug: t.slug }));
+        return computeAnalyticsFromRows(rows, tags, window, query.kind ?? null);
       },
       async countForProject(projectId, filter) {
         return matchingIssues(projectId, filter).length;

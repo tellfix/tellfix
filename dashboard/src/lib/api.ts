@@ -1,4 +1,5 @@
 import type {
+  AnalyticsRange,
   ApiToken,
   AzureDevopsProject,
   AzureDevopsTeam,
@@ -51,6 +52,7 @@ import type {
   Me,
   PlanId,
   Project,
+  ProjectAnalytics,
   ProjectInstallStatus,
   ProjectTag,
   PublicPortal,
@@ -491,6 +493,19 @@ export const api = {
     req<Issue>(`/api/issues/${id}/feature`, { method: "PUT", body: JSON.stringify({ featureId }) }),
 
   listFeatures: (projectId: string) => req<Feature[]>(`/api/projects/${projectId}/features`),
+  getProjectAnalytics: (
+    projectId: string,
+    opts?: { range?: AnalyticsRange; kind?: Issue["kind"]; signal?: AbortSignal },
+  ) => {
+    const qs = new URLSearchParams();
+    if (opts?.range) qs.set("range", opts.range);
+    if (opts?.kind) qs.set("kind", opts.kind);
+    const query = qs.toString();
+    return req<ProjectAnalytics>(
+      `/api/projects/${projectId}/analytics${query ? `?${query}` : ""}`,
+      opts?.signal ? { signal: opts.signal } : undefined,
+    );
+  },
   createFeature: (
     projectId: string,
     body: { title: string; description?: string; status?: FeatureStatus; isPublic?: boolean; requestIds?: string[] },

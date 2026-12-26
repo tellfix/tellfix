@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, Outlet, useLocation, useParams } from "react-router";
-import { LayoutGrid, LifeBuoy, Lightbulb, Settings, Users } from "lucide-react";
+import { BarChart3, LayoutGrid, LifeBuoy, Lightbulb, Settings, Users } from "lucide-react";
 import type { BillingState, Project, Team } from "@tellfix/shared";
 
 import { api, isAuthRedirect } from "../lib/api";
@@ -199,8 +199,9 @@ export function ProjectLayout() {
   const base = `/projects/${project?.id ?? ALL_PROJECTS}`;
   const isSettings = location.pathname.endsWith("/settings");
   const isTeam = location.pathname.endsWith("/team");
+  const isAnalytics = location.pathname.endsWith("/analytics");
   const isFeatures = location.pathname.startsWith(`${base}/features`);
-  const isReports = !isSettings && !isTeam && !isFeatures;
+  const isReports = !isSettings && !isTeam && !isFeatures && !isAnalytics;
   // Feature requests count under Features, not Reports, when there is one.
   const bugCount = (p: Project) => (p.issueCount ?? 0) - (has("features") ? (p.featureRequestCount ?? 0) : 0);
   const reportCount = project ? bugCount(project) : projects.reduce((n, p) => n + bugCount(p), 0);
@@ -238,6 +239,15 @@ export function ProjectLayout() {
             count={reportCount}
             preload="Reports"
           />
+          {project && (
+            <NavItem
+              to={`${base}/analytics`}
+              active={isAnalytics}
+              icon={<BarChart3 />}
+              label="Analytics"
+              preload="Analytics"
+            />
+          )}
           {project && has("features") && (
             <NavItem
               to={`${base}/features`}
@@ -292,6 +302,9 @@ export function ProjectLayout() {
               className="flex min-w-0 gap-1 overflow-x-auto overscroll-x-contain [scrollbar-width:none]"
             >
               <MobileTab to={base} active={isReports} label="Reports" preload="Reports" />
+              {project && (
+                <MobileTab to={`${base}/analytics`} active={isAnalytics} label="Analytics" preload="Analytics" />
+              )}
               {project && has("features") && (
                 <MobileTab to={`${base}/features`} active={isFeatures} label="Features" preload="Features" />
               )}

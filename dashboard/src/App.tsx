@@ -231,6 +231,11 @@ export const appRoutes: RouteObject[] = [
                     shouldRevalidate: onPathnameChange,
                   },
                   {
+                    path: "analytics",
+                    handle: title("Analytics"),
+                    lazy: () => pages.Analytics().then((m) => ({ Component: m.Analytics })),
+                  },
+                  {
                     element: <RequireModule module="features" />,
                     children: [
                       {

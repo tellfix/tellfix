@@ -843,3 +843,90 @@ export const removeMany = serverMutation({
     return removed;
   },
 });
+
+/** Bounded page of lean analytics rows for a project's `[minCreatedAt, maxCreatedAt]`
+ *  window, scanned via `by_project_created` so large projects stay within Convex
+ *  document and byte limits. */
+export const analyticsPage = serverQuery({
+  args: {
+    projectId: v.string(),
+    minCreatedAt: v.number(),
+    maxCreatedAt: v.number(),
+    kind: v.optional(issueKind),
+    after: v.optional(v.object({ createdAt: v.number(), id: v.string() })),
+    includeTags: v.optional(v.boolean()),
+  },
+  handler: async (ctx, { projectId, minCreatedAt, maxCreatedAt, kind, after, includeTags }) => {
+    const projectTags = includeTags
+      ? (
+          await ctx.db
+            .query("projectTags")
+            .withIndex("by_project", (q) => q.eq("projectId", projectId))
+            .collect()
+        ).map((t) => ({ id: t.id, name: t.name, slug: t.slug }))
+      : [];
+
+    const source = ctx.db
+      .query("issues")
+      .withIndex("by_project_created", (q) => {
+        const base = q.eq("projectId", projectId).gte("createdAt", minCreatedAt);
+        if (after) return base.lte("createdAt", after.createdAt);
+        return base.lte("createdAt", maxCreatedAt);
+      })
+      .order("desc");
+
+    const rows: Array<{
+      id: string;
+      createdAt: number;
+      status: "new" | "open" | "in_progress" | "resolved" | "closed";
+      priority: "urgent" | "high" | "medium" | "low" | "none";
+      kind: "bug" | "feature";
+      statusChangedAt: number | null;
+      assigneeId: string | null;
+      url: string;
+      platform: string | null;
+      source: string | null;
+      tagIds: string[];
+    }> = [];
+
+    let read = 0;
+    let bytes = 0;
+    for await (const row of source) {
+      read++;
+      bytes += getDocumentSize(row);
+      if (after && row.createdAt === after.createdAt && row.id >= after.id) {
+        continue;
+      }
+      const rowKind = row.kind ?? "bug";
+      if (kind === undefined || rowKind === kind) {
+        const tagLinks = await ctx.db
+          .query("issueTags")
+          .withIndex("by_issue", (q) => q.eq("issueId", row.id))
+          .collect();
+        for (const link of tagLinks) bytes += getDocumentSize(link);
+        rows.push({
+          id: row.id,
+          createdAt: row.createdAt,
+          status: row.status ?? "open",
+          priority: row.priority ?? "none",
+          kind: rowKind,
+          statusChangedAt: row.statusChangedAt ?? null,
+          assigneeId: row.assigneeId ?? null,
+          url: row.metadata.url,
+          platform: row.metadata.platform ?? null,
+          source: row.metadata.source ?? null,
+          tagIds: tagLinks.map((l) => l.tagId),
+        });
+      }
+      if (read >= 256 || bytes >= 4 * 1024 * 1024) {
+        return {
+          rows,
+          projectTags,
+          next: { createdAt: row.createdAt, id: row.id },
+        };
+      }
+    }
+
+    return { rows, projectTags, next: null };
+  },
+});

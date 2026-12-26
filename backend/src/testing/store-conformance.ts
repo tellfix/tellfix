@@ -623,6 +623,123 @@ function issueTests(get: () => Store) {
     expect(await store.issues.countByStatus(crypto.randomUUID())).toEqual(none);
   });
 
+  it("computes project analytics rollups identically across stores and respects retention clamping", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const other = await newProject(store);
+    const now = new Date("2026-06-15T12:00:00.000Z");
+    const baseMeta = issueInput(project.id).metadata;
+
+    // Two current-window issues (within 7d of 2026-06-15) and one prior-window issue.
+    const bug = await newIssue(store, project.id, {
+      createdAt: new Date("2026-06-13T08:00:00.000Z"),
+      status: "open",
+      priority: "urgent",
+      kind: "bug",
+      metadata: {
+        ...baseMeta,
+        url: "https://app.example.com/checkout?token=secret#step1",
+        platform: "web",
+        source: "extension",
+      },
+    });
+    const feature = await newIssue(store, project.id, {
+      createdAt: new Date("2026-06-14T10:00:00.000Z"),
+      status: "new",
+      priority: "high",
+      kind: "feature",
+      importance: "nice",
+      metadata: {
+        ...baseMeta,
+        url: "https://app.example.com/checkout/?utm=abc",
+        platform: "ios",
+      },
+    });
+    await newIssue(store, project.id, {
+      createdAt: new Date("2026-06-05T10:00:00.000Z"),
+      status: "open",
+      priority: "low",
+      kind: "bug",
+      metadata: { ...baseMeta, url: "https://app.example.com/login" },
+    });
+    // Noise in another project must never bleed in.
+    await newIssue(store, other.id, {
+      createdAt: new Date("2026-06-14T10:00:00.000Z"),
+      priority: "urgent",
+      metadata: { ...baseMeta, url: "https://other.example.com/secret" },
+    });
+
+    const tag = store.collaboration
+      ? await store.collaboration.createTag({
+          projectId: project.id,
+          name: "Checkout",
+          slug: "checkout",
+          description: null,
+        })
+      : null;
+    if (tag && store.collaboration) {
+      await store.collaboration.setIssueTags(bug.id, [tag.id], null);
+      await store.collaboration.setIssueTags(feature.id, [tag.id], null);
+    }
+
+    const all = await store.issues.getAnalytics(project.id, { range: "7d", now });
+    expect(all.range).toBe("7d");
+    expect(all.kind).toBeNull();
+    expect(all.granularity).toBe("day");
+    expect(all.clampedByRetention).toBe(false);
+    expect(all.kpis.totalFeedback).toEqual({ value: 2, previous: 1, deltaPct: 100 });
+    expect(all.kpis.requiringAction).toEqual({ value: 2, previous: 1, deltaPct: 100 });
+    expect(all.kpis.medianResolutionMs).toEqual({ value: null, previous: null, deltaPct: null });
+    expect(all.kpis.resolutionRate).toEqual({ value: 0, previous: 0, deltaPct: null });
+    expect(all.series).toHaveLength(7);
+    expect(all.series.reduce((sum, p) => sum + p.created, 0)).toBe(2);
+    expect(all.breakdowns.byStatus).toEqual([
+      { status: "new", count: 1 },
+      { status: "open", count: 1 },
+      { status: "in_progress", count: 0 },
+      { status: "resolved", count: 0 },
+      { status: "closed", count: 0 },
+    ]);
+    expect(all.breakdowns.byPriority).toEqual([
+      { priority: "urgent", count: 1 },
+      { priority: "high", count: 1 },
+      { priority: "medium", count: 0 },
+      { priority: "low", count: 0 },
+      { priority: "none", count: 0 },
+    ]);
+    expect(all.breakdowns.byKind).toEqual([
+      { kind: "bug", count: 1 },
+      { kind: "feature", count: 1 },
+    ]);
+    expect(all.breakdowns.topPages).toEqual([{ path: "https://app.example.com/checkout", count: 2 }]);
+    expect(all.breakdowns.byPlatform).toEqual([
+      { platform: "ios", source: "widget", count: 1 },
+      { platform: "web", source: "extension", count: 1 },
+    ]);
+    if (tag) {
+      expect(all.breakdowns.byTag).toEqual([{ tagId: tag.id, name: "Checkout", slug: "checkout", count: 2 }]);
+    }
+
+    // Kind filter
+    const bugsOnly = await store.issues.getAnalytics(project.id, { range: "7d", kind: "bug", now });
+    expect(bugsOnly.kind).toBe("bug");
+    expect(bugsOnly.kpis.totalFeedback.value).toBe(1);
+    expect(bugsOnly.breakdowns.byKind).toEqual([
+      { kind: "bug", count: 1 },
+      { kind: "feature", count: 0 },
+    ]);
+
+    // Retention clamping: since = 2026-06-14T00:00:00.000Z excludes the June 13 bug and previous window
+    const clamped = await store.issues.getAnalytics(project.id, {
+      range: "12m",
+      since: Date.parse("2026-06-14T00:00:00.000Z"),
+      now,
+    });
+    expect(clamped.clampedByRetention).toBe(true);
+    expect(clamped.windowStart).toBe("2026-06-14T00:00:00.000Z");
+    expect(clamped.kpis.totalFeedback).toEqual({ value: 1, previous: 0, deltaPct: null });
+  });
+
   it("searches the reporter's phone, the host's fields, a crash and the app's name", async () => {
     const store = get();
     const project = await newProject(store);
