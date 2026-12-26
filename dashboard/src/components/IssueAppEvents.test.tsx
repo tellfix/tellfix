@@ -1,6 +1,6 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { AppSteps, CrashBlock, VideoWithTaps } from "./IssueAppEvents";
 
@@ -65,4 +65,125 @@ it("shows the crash and steps, then overlays the current screen and unmasked tap
     act(() => root.unmount());
     vi.unstubAllGlobals();
   }
+});
+
+describe("VideoWithTaps sizing and event lifecycle", () => {
+  it("sets guarded width and height for landscape and portrait viewports and uses responsive classes", () => {
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    try {
+      act(() =>
+        root.render(<VideoWithTaps url="https://files.test/landscape.mp4" viewport={{ width: 1280, height: 720 }} />),
+      );
+      const video = host.querySelector("video");
+      if (!video) throw new Error("Missing recording");
+      expect(video.getAttribute("width")).toBe("1280");
+      expect(video.getAttribute("height")).toBe("720");
+      expect(video.className).toBe("block h-auto w-full rounded-xl bg-elevated");
+
+      act(() =>
+        root.render(<VideoWithTaps url="https://files.test/portrait.mp4" viewport={{ width: 390, height: 844 }} />),
+      );
+      expect(video.getAttribute("width")).toBe("390");
+      expect(video.getAttribute("height")).toBe("844");
+    } finally {
+      act(() => root.unmount());
+    }
+  });
+
+  it("omits width and height when viewport is zero", () => {
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    try {
+      act(() => root.render(<VideoWithTaps url="https://files.test/clip.mp4" viewport={{ width: 0, height: 0 }} />));
+      const video = host.querySelector("video");
+      if (!video) throw new Error("Missing recording");
+      expect(video.hasAttribute("width")).toBe(false);
+      expect(video.hasAttribute("height")).toBe(false);
+    } finally {
+      act(() => root.unmount());
+    }
+  });
+
+  it("releases width and height on error and restores them if url changes", () => {
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    try {
+      act(() =>
+        root.render(<VideoWithTaps url="https://files.test/broken.mp4" viewport={{ width: 1280, height: 720 }} />),
+      );
+      const video = host.querySelector("video");
+      if (!video) throw new Error("Missing recording");
+      expect(video.getAttribute("width")).toBe("1280");
+      expect(video.getAttribute("height")).toBe("720");
+
+      act(() => {
+        video.dispatchEvent(new Event("error"));
+      });
+      expect(video.hasAttribute("width")).toBe(false);
+      expect(video.hasAttribute("height")).toBe(false);
+
+      act(() =>
+        root.render(<VideoWithTaps url="https://files.test/next.mp4" viewport={{ width: 1280, height: 720 }} />),
+      );
+      expect(video.getAttribute("width")).toBe("1280");
+      expect(video.getAttribute("height")).toBe("720");
+    } finally {
+      act(() => root.unmount());
+    }
+  });
+
+  it("skips playback tracking without events and keeps the same video node when events arrive", () => {
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    const raf = vi.fn((callback: FrameRequestCallback) => {
+      tick = callback;
+      return 1;
+    });
+    let tick: FrameRequestCallback | undefined;
+    vi.stubGlobal("requestAnimationFrame", raf);
+    vi.stubGlobal("cancelAnimationFrame", () => {});
+    try {
+      act(() =>
+        root.render(
+          <VideoWithTaps url="https://files.test/clip.mp4" events={[]} viewport={{ width: 390, height: 844 }} />,
+        ),
+      );
+      const initialVideo = host.querySelector("video");
+      if (!initialVideo) throw new Error("Missing recording");
+      Object.defineProperty(initialVideo, "duration", { value: 30, configurable: true });
+      initialVideo.currentTime = 18.2;
+
+      act(() => {
+        initialVideo.dispatchEvent(new Event("play"));
+        initialVideo.dispatchEvent(new Event("seeked"));
+      });
+      expect(raf).not.toHaveBeenCalled();
+
+      const events = [
+        { type: "screen", name: "Cart", at: 11900 },
+        { type: "tap", x: 195, y: 422, at: 12000, id: "pay" },
+      ];
+      act(() =>
+        root.render(
+          <VideoWithTaps url="https://files.test/clip.mp4" events={events} viewport={{ width: 390, height: 844 }} />,
+        ),
+      );
+      expect(host.querySelector("video")).toBe(initialVideo);
+      expect(initialVideo.currentTime).toBe(18.2);
+      expect(initialVideo.parentElement?.textContent).toBe("Cart");
+      expect(initialVideo.parentElement?.querySelector("span[aria-hidden]")?.getAttribute("style")).toContain(
+        "left: 50%",
+      );
+
+      act(() => {
+        initialVideo.dispatchEvent(new Event("seeked"));
+        tick?.(0);
+      });
+      expect(raf).toHaveBeenCalled();
+    } finally {
+      act(() => root.unmount());
+      vi.unstubAllGlobals();
+    }
+  });
 });
