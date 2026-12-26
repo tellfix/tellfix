@@ -26,9 +26,10 @@ concurrency:
 
 jobs:
   android:
-    # Another label skips this job. Under its own name, the skipped check would
-    # hide this commit's real result.
-    name: ${{ (github.event.action != 'labeled' || github.event.label.name == 'ci') && 'android' || 'android (other label)' }}
+    # An expression, because GitHub never evaluates a skipped job's name. Adding
+    # another label skips this job, and that check would hide this commit's real
+    # result if both were called `android`.
+    name: ${{ github.event_name && 'android' }}
     if: ${{ github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'ci') && (github.event.action != 'labeled' || github.event.label.name == 'ci')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 35

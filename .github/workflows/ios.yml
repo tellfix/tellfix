@@ -26,9 +26,10 @@ concurrency:
 
 jobs:
   ios:
-    # Another label skips this job. Under its own name, the skipped check would
-    # hide this commit's real result.
-    name: ${{ (github.event.action != 'labeled' || github.event.label.name == 'ci') && 'ios' || 'ios (other label)' }}
+    # An expression, because GitHub never evaluates a skipped job's name. Adding
+    # another label skips this job, and that check would hide this commit's real
+    # result if both were called `ios`.
+    name: ${{ github.event_name && 'ios' }}
     if: ${{ github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'ci') && (github.event.action != 'labeled' || github.event.label.name == 'ci')) }}
     runs-on: macos-15
     timeout-minutes: 30

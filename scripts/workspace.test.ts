@@ -538,17 +538,16 @@ describe("steps that can't be taken back", () => {
             )
           : needed.some(waits);
       };
-      // A job that another label skips reports a check on the same commit, and
-      // GitHub shows the newest check of a name: a failure would read as
-      // skipped, which counts as passing. So it takes another name then. A
-      // matrix's skipped check already has one: it is never expanded.
+      // A job that another label skips still reports a check on the commit, and
+      // the newest check of a name is the one shown: a failure would read as
+      // skipped. GitHub never evaluates a skipped job's name, so one written as
+      // an expression only reads as the job's name when the job ran. A matrix
+      // job's checks differ already: skipped, it is never expanded.
       const hidesResult = (job: WorkflowJobWiring): boolean =>
         (job.if ?? "").includes(labelled) &&
         job.id !== "scope" && // pr-gate fails with it
         !/^ {4}strategy:/m.test(job.text) &&
-        !job.text.includes(
-          `    name: \${{ (github.event.action != 'labeled' || github.event.label.name == 'ci') && '${job.id}' || '${job.id} (other label)' }}`,
-        );
+        !job.text.includes(`    name: \${{ github.event_name && '${job.id}' }}`);
       return [
         // Without `labeled`, putting the label on would start nothing.
         ...(/^ {2}pull_request:\n {4}types: \[opened, synchronize, reopened, labeled\]$/m.test(source)

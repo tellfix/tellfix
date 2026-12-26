@@ -528,12 +528,13 @@ jobs:
 
   # Pull request gate: wait for every PR verification job and report a single
   # check on a pull request with the `ci` label, so docs-only PRs don't stall
-  # when path-filtered jobs skip. Without the label it is skipped, which GitHub
-  # counts as passing: requiring `pr-gate` would not make anyone run CI.
+  # when path-filtered jobs skip. Without the label it is skipped, and no
+  # check called `pr-gate` is reported.
   pr-gate:
-    # Another label skips this job. Under its own name, the skipped check would
-    # hide this commit's real result.
-    name: ${{ (github.event.action != 'labeled' || github.event.label.name == 'ci') && 'pr-gate' || 'pr-gate (other label)' }}
+    # An expression, because GitHub never evaluates a skipped job's name. Adding
+    # another label skips this job, and that check would hide this commit's real
+    # result if both were called `pr-gate`.
+    name: ${{ github.event_name && 'pr-gate' }}
     needs: [scope, checks, test, build, docker, wordpress, e2e, frameworks]
     if: ${{ !cancelled() && github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci') && (github.event.action != 'labeled' || github.event.label.name == 'ci') }}
     runs-on: ubuntu-latest
