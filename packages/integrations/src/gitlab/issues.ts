@@ -6,7 +6,8 @@ import {
   type FetchLike,
   type TokenSource,
 } from "../destination.ts";
-import { renderTicket, type Ticket, type TicketFile, type UploadedFiles } from "../ticket.ts";
+import { renderTicket, type Ticket, type TicketFile, type TicketFiles, type UploadedFiles } from "../ticket.ts";
+import { uploadTicketFiles } from "../uploads.ts";
 import { GITLAB_URL, GitlabApiError, gitlabRequest, int, isRecord, projectRef, str } from "./client.ts";
 
 export interface GitlabIssuesOptions {
@@ -32,7 +33,7 @@ const UPLOAD_TIMEOUT_MS = 60_000;
 
 /** The files GitLab keeps its own copy of: the images the body shows. A
  *  voice note or recording stays a link to Tellfix. */
-const UPLOADED = ["screenshot", "crop"] as const;
+const UPLOADED = ["screenshot", "crop"] as const satisfies ReadonlyArray<keyof TicketFiles>;
 
 /**
  * Files one GitLab issue per ticket, with the same Markdown GitHub gets. The
@@ -59,10 +60,14 @@ export function gitlabIssues(options: GitlabIssuesOptions): Destination {
         };
       }
 
+      const settled = await uploadTicketFiles({
+        files: ticket.files,
+        keys: UPLOADED,
+        upload: ({ file, bytes }) => upload(options, baseUrl, token, file, bytes),
+      });
       const uploaded: UploadedFiles = {};
-      for (const key of UPLOADED) {
-        const url = await upload(options, baseUrl, token, ticket.files?.[key]);
-        if (url) uploaded[key] = url;
+      for (const entry of settled) {
+        if (entry.ok && entry.value) uploaded[entry.key] = entry.value;
       }
       const { title, body } = renderTicket(ticket, uploaded);
       const labels = ticket.kind === "feature" ? (options.featureLabels ?? options.labels) : options.labels;
@@ -94,32 +99,28 @@ export function gitlabIssues(options: GitlabIssuesOptions): Destination {
 }
 
 /** Uploads one file to the project, and answers the path the issue shows it
- *  from (`/uploads/<hash>/<name>`). Null when there is none, or it won't
- *  upload: not fatal, the file falls back to its public link. */
+ *  from (`/uploads/<hash>/<name>`). Null when it won't upload: not fatal, the
+ *  file falls back to its public link. */
 async function upload(
   options: GitlabIssuesOptions,
   baseUrl: string,
   token: string,
-  file: TicketFile | undefined,
+  file: TicketFile,
+  bytes: Uint8Array,
 ): Promise<string | null> {
-  if (!file) return null;
-  try {
-    const raw = multipart(file.name, file.contentType, await file.load());
-    const body = await gitlabRequest({
-      method: "POST",
-      baseUrl,
-      path: `/projects/${projectRef(options.projectId)}/uploads`,
-      token,
-      raw,
-      timeoutMs: UPLOAD_TIMEOUT_MS,
-      fetch: options.fetch,
-    });
-    const url = isRecord(body) ? str(body.url) : undefined;
-    // Only a path on the server itself: the body links to it as it is.
-    return url?.startsWith("/uploads/") ? url : null;
-  } catch {
-    return null;
-  }
+  const raw = multipart(file.name, file.contentType, bytes);
+  const body = await gitlabRequest({
+    method: "POST",
+    baseUrl,
+    path: `/projects/${projectRef(options.projectId)}/uploads`,
+    token,
+    raw,
+    timeoutMs: UPLOAD_TIMEOUT_MS,
+    fetch: options.fetch,
+  });
+  const url = isRecord(body) ? str(body.url) : undefined;
+  // Only a path on the server itself: the body links to it as it is.
+  return url?.startsWith("/uploads/") ? url : null;
 }
 
 /** A `multipart/form-data` body with one file in the field `file`, built by

@@ -1,6 +1,7 @@
 import { errorMessage, type DeliveryResult, type Destination, type FetchLike } from "../destination.ts";
 import { isRecord } from "../json.ts";
 import { renderTicketMonday, type Ticket, type TicketFiles } from "../ticket.ts";
+import { uploadTicketFiles } from "../uploads.ts";
 import { arrayOf, failure, idOf, mondayErrorMessage, mondayRequest, mondayUpload, unreachable } from "./client.ts";
 
 export interface MondayItemsOptions {
@@ -109,27 +110,36 @@ async function attach(
   ticket: Ticket,
   keys: ReadonlyArray<keyof TicketFiles>,
 ): Promise<Array<keyof TicketFiles>> {
-  const missing: Array<keyof TicketFiles> = [];
-  for (const key of keys) {
-    const file = ticket.files?.[key];
-    if (!file) continue;
-    try {
+  const settled = await uploadTicketFiles({
+    files: ticket.files,
+    keys,
+    upload: async ({ file, bytes }) => {
       const res = await mondayUpload({
         // The update's id is ours, from monday: safe to write into the document.
         query: `mutation ($file: File!) { add_file_to_update(update_id: ${JSON.stringify(updateId)}, file: $file) { id } }`,
-        file: { bytes: await file.load(), name: file.name, contentType: file.contentType },
+        file: { bytes, name: file.name, contentType: file.contentType },
         ...via(options),
       });
       const failed = failure(res);
       if (failed || !isRecord(res.data?.add_file_to_update)) {
-        console.error(
-          `[integrations] monday.com would not take ${key} for update ${updateId}: ${failed?.error ?? "no asset"}`,
-        );
-        missing.push(key);
+        return { ok: false as const, reason: failed?.error ?? "no asset" };
       }
-    } catch (err) {
-      console.error(`[integrations] monday.com would not take ${key} for update ${updateId}:`, errorMessage(err));
-      missing.push(key);
+      return { ok: true as const };
+    },
+  });
+  const missing: Array<keyof TicketFiles> = [];
+  for (const entry of settled) {
+    if (!entry.ok) {
+      console.error(
+        `[integrations] monday.com would not take ${entry.key} for update ${updateId}:`,
+        errorMessage(entry.error),
+      );
+      missing.push(entry.key);
+    } else if (!entry.value.ok) {
+      console.error(
+        `[integrations] monday.com would not take ${entry.key} for update ${updateId}: ${entry.value.reason}`,
+      );
+      missing.push(entry.key);
     }
   }
   return missing;

@@ -1,5 +1,6 @@
 import { errorMessage, type DeliveryResult, type Destination, type FetchLike } from "../destination.ts";
 import { renderTicket, renderTicketHtml, type Ticket, type TicketFiles, type UploadedFiles } from "../ticket.ts";
+import { uploadTicketFiles } from "../uploads.ts";
 import { ZENDESK_TAG } from "./catalog.ts";
 import { UPLOAD_TIMEOUT_MS, idOf, isRecord, seg, str, zendeskErrorMessage, zendeskRequest } from "./client.ts";
 
@@ -83,17 +84,15 @@ async function upload(
   options: ZendeskTicketsOptions,
   ticket: Ticket,
 ): Promise<{ tokens: string[]; urls: UploadedFiles }> {
-  const tokens: string[] = [];
-  const urls: UploadedFiles = {};
-  for (const key of UPLOADS) {
-    const file = ticket.files?.[key];
-    if (!file) continue;
-    try {
+  const settled = await uploadTicketFiles({
+    files: ticket.files,
+    keys: UPLOADS,
+    upload: async ({ file, bytes }) => {
       const res = await zendeskRequest({
         method: "POST",
         path: `/api/v2/uploads?filename=${seg(file.name)}`,
         token: options.token,
-        body: await file.load(),
+        body: bytes,
         contentType: file.contentType,
         baseUrl: options.baseUrl,
         timeoutMs: UPLOAD_TIMEOUT_MS,
@@ -104,13 +103,17 @@ async function upload(
           ? res.body.upload
           : null;
       const token = str(up?.token);
-      if (!token) continue;
-      tokens.push(token);
+      if (!token) return null;
       const url = isRecord(up?.attachment) ? str(up.attachment.content_url) : undefined;
-      if (url) urls[key] = url;
-    } catch {
-      // Keeps the public link.
-    }
+      return { token, url };
+    },
+  });
+  const tokens: string[] = [];
+  const urls: UploadedFiles = {};
+  for (const entry of settled) {
+    if (!entry.ok || !entry.value) continue;
+    tokens.push(entry.value.token);
+    if (entry.value.url) urls[entry.key] = entry.value.url;
   }
   return { tokens, urls };
 }
