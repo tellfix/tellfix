@@ -94,6 +94,12 @@ const RULES: Array<{ rule: string; pattern: RegExp; only?: (name: string) => boo
     pattern:
       /\boutline-none\b|\boutline-0\b|\[outline:\s*none\]|\b(?:focus|focus-visible|focus-within):(?:ring-(?!0\b)|shadow-)|\bdata-\[state=open\]:ring-(?!0\b)/g,
   },
+  // disabled controls use full-opacity semantic tokens rather than element alpha,
+  // which drops text and switch contrast below WCAG 2.2 AA thresholds
+  {
+    rule: "disabled states use semantic tokens, not opacity",
+    pattern: /\b(?:disabled|aria-disabled|data-\[disabled\]):opacity-/g,
+  },
 ];
 
 /** A braced JSX attribute: braces nest up to five deep. */
@@ -411,6 +417,7 @@ describe("semantic token contrast (WCAG 2.2 AA)", () => {
         ["--bg-control-off", "--bg-background"],
         ["--bg-control-off", "--bg-elevated"],
         ["--bg-background", "--bg-control-off"],
+        ["--bg-elevated", "--bg-control-off"],
       ].map(([fg, bg]) => [theme, fg!, bg!] as const),
     ),
   )("%s: %s on %s >= 3:1", (theme, fg, bg) => {

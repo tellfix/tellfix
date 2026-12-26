@@ -28,4 +28,25 @@ describe("Button interactive states", () => {
     expect(classes).toEqual(expect.arrayContaining(["text-error", "hover:text-error"]));
     expect(classes.filter((name) => name.startsWith("active:text-"))).toEqual([]);
   });
+
+  it.each([
+    [
+      "default",
+      [
+        "disabled:border",
+        "disabled:border-default",
+        "disabled:bg-elevated",
+        "disabled:text-muted",
+        "disabled:shadow-none",
+      ],
+    ],
+    ["secondary", ["disabled:border-default", "disabled:bg-elevated", "disabled:text-muted"]],
+    ["ghost", ["disabled:bg-transparent", "disabled:text-muted"]],
+    ["outline", ["disabled:border-default", "disabled:bg-elevated", "disabled:text-muted"]],
+    ["link", ["disabled:text-muted", "disabled:no-underline"]],
+  ] as const)("uses full-opacity semantic tokens when %s is disabled", (variant, expected) => {
+    const classes = classesOf(<Button variant={variant}>Action</Button>);
+    expect(classes).toEqual(expect.arrayContaining([...expected]));
+    expect(classes.filter((name) => /^(?:disabled|aria-disabled):opacity-/.test(name))).toEqual([]);
+  });
 });

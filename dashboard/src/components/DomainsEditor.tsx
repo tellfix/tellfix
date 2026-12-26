@@ -158,12 +158,12 @@ export function DomainsEditor({
                   }}
                   placeholder="myapp.com or *.myapp.com"
                   disabled={saving}
-                  className="h-8 min-w-0 flex-1 rounded-md border border-interactive px-3 text-sm text-emphasis placeholder:text-muted focus-ring aria-invalid:border-error disabled:opacity-50 sm:w-56 sm:flex-none"
+                  className="h-8 min-w-0 flex-1 rounded-md border border-interactive px-3 text-sm text-emphasis placeholder:text-muted focus-ring aria-invalid:border-error disabled:cursor-not-allowed disabled:border-default disabled:bg-elevated disabled:text-muted sm:w-56 sm:flex-none"
                 />
                 <button
                   type="submit"
                   disabled={saving || !input.trim()}
-                  className="flex h-8 items-center gap-1.5 rounded-md border border-default px-3 text-sm text-default focus-ring enabled:hover:bg-interactive-hover enabled:hover:text-emphasis disabled:opacity-50"
+                  className="flex h-8 items-center gap-1.5 rounded-md border border-default px-3 text-sm text-default focus-ring enabled:hover:bg-interactive-hover enabled:hover:text-emphasis disabled:cursor-not-allowed disabled:border-default disabled:bg-elevated disabled:text-muted"
                 >
                   <Plus className="h-3.5 w-3.5" /> Add
                 </button>

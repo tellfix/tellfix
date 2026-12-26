@@ -134,7 +134,7 @@ export function TokenDestinationCard<P extends TokenDestinationProvider>({
       {disconnectError && <p className="mt-2 text-xs text-error">{disconnectError}</p>}
 
       <div
-        className={`mt-3 ${confirmAction === "disconnect" ? "pointer-events-none select-none opacity-40" : ""}`}
+        className={`mt-3 ${confirmAction === "disconnect" ? "pointer-events-none select-none text-muted" : ""}`}
         aria-hidden={confirmAction === "disconnect" || undefined}
       >
         {error ? (
