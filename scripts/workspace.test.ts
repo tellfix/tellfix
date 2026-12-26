@@ -458,6 +458,7 @@ describe("steps that can't be taken back", () => {
       "!cancelled()",
       "github.event_name == 'pull_request'",
       "contains(github.event.pull_request.labels.*.name, 'ci')",
+      "(github.event.action != 'labeled' || github.event.label.name == 'ci')",
     ]);
 
     // Lightweight gate: one script step, no checkout or external actions.
@@ -506,9 +507,10 @@ describe("steps that can't be taken back", () => {
   });
 
   it("runs nothing on a pull request without the ci label", () => {
-    const labelled = "contains(github.event.pull_request.labels.*.name, 'ci')";
+    const labelled =
+      "contains(github.event.pull_request.labels.*.name, 'ci') && (github.event.action != 'labeled' || github.event.label.name == 'ci')";
     const cancelsOlderRuns =
-      /^concurrency:\n(?: {2}#.*\n)* {2}group: .*github\.ref \}\}.*labels\.\*\.name, 'ci'\) \}\}\n {2}cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}$/m;
+      /^concurrency:\n(?: {2}#.*\n)* {2}group: .*github\.ref \}\}-\$\{\{ contains\(github\.event\.pull_request\.labels\.\*\.name, 'ci'\) && \(github\.event\.action != 'labeled' \|\| github\.event\.label\.name == 'ci'\) \}\}\n {2}cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}$/m;
     const files = execFileSync("git", ["ls-files", ".github/workflows/*.yml", ".github/workflows/*.yaml"], {
       cwd: fileURLToPath(ROOT),
       encoding: "utf8",
@@ -536,6 +538,16 @@ describe("steps that can't be taken back", () => {
             )
           : needed.some(waits);
       };
+      // A job that another label skips still reports a check on the commit, and
+      // the newest check of a name is the one shown: a failure would read as
+      // skipped. GitHub never evaluates a skipped job's name, so one written as
+      // an expression only reads as the job's name when the job ran. A matrix
+      // job's checks differ already: skipped, it is never expanded.
+      const hidesResult = (job: WorkflowJobWiring): boolean =>
+        (job.if ?? "").includes(labelled) &&
+        job.id !== "scope" && // pr-gate fails with it
+        !/^ {4}strategy:/m.test(job.text) &&
+        !job.text.includes(`    name: \${{ github.event_name && '${job.id}' }}`);
       return [
         // Without `labeled`, putting the label on would start nothing.
         ...(/^ {2}pull_request:\n {4}types: \[opened, synchronize, reopened, labeled\]$/m.test(source)
@@ -546,6 +558,7 @@ describe("steps that can't be taken back", () => {
         // and skip everything itself.
         ...(cancelsOlderRuns.test(source) ? [] : [`${file}: concurrency`]),
         ...jobs.filter((job) => !waits(job)).map((job) => `${file}: jobs.${job.id}`),
+        ...jobs.filter(hidesResult).map((job) => `${file}: jobs.${job.id} name`),
       ];
     });
     expect(offences).toEqual([]);
