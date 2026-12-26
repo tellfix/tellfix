@@ -1,12 +1,11 @@
-import type { PostHog, PostHogConfig } from "posthog-js";
-
 import { trimTrailingSlashes } from "./utils";
 
 /**
  * Product analytics for the hosted dashboard: which steps of the way in
  * (sign in, first project, install snippet, checkout) people reach. PostHog,
  * and only when VITE_POSTHOG_KEY is set, so local dev, tests and self-hosted
- * builds send nothing. The script is a separate chunk, fetched only then.
+ * builds send nothing. Events are posted directly to PostHog's `/capture/`
+ * HTTP endpoint without bundling the full `posthog-js` SDK.
  *
  * What it may see is kept narrow on purpose: the dashboard shows Customers'
  * reports, so there is no autocapture, no session recording, no surveys or
@@ -114,45 +113,195 @@ export function scrubEvent<T extends Captured>(event: T | null): T | null {
   return scrubbed;
 }
 
-/** Everything off but the events we send ourselves. */
-export function posthogOptions(host: string): Partial<PostHogConfig> {
+const STORAGE_KEY = "tellfix:analytics";
+
+interface StoredIdentity {
+  anonId: string;
+  userId: string | null;
+}
+
+function newUuid(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  const bytes = new Uint8Array(16);
+  if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x40;
+  bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+function readStorage(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function saveIdentity(identity: StoredIdentity): void {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(identity));
+  } catch {
+    // Private browsing or disabled storage: fall back to in-memory identity.
+  }
+}
+
+function parseJsonObject(raw: string | null): Record<string, unknown> | null {
+  if (!raw) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return typeof parsed === "object" && parsed !== null ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+function loadIdentity(apiKey: string): StoredIdentity {
+  const stored = parseJsonObject(readStorage(STORAGE_KEY));
+  if (stored && typeof stored.anonId === "string" && stored.anonId) {
+    return {
+      anonId: stored.anonId,
+      userId: typeof stored.userId === "string" && stored.userId ? stored.userId : null,
+    };
+  }
+
+  // One-time seed from legacy posthog-js persistence so existing visitors keep their distinct_id.
+  const legacy = parseJsonObject(readStorage(`ph_${apiKey}_posthog`));
+  if (legacy && typeof legacy.distinct_id === "string" && legacy.distinct_id) {
+    const seeded: StoredIdentity =
+      legacy.$user_state === "identified"
+        ? {
+            anonId: typeof legacy.$device_id === "string" && legacy.$device_id ? legacy.$device_id : newUuid(),
+            userId: legacy.distinct_id,
+          }
+        : { anonId: legacy.distinct_id, userId: null };
+    saveIdentity(seeded);
+    return seeded;
+  }
+
+  const fresh: StoredIdentity = { anonId: newUuid(), userId: null };
+  saveIdentity(fresh);
+  return fresh;
+}
+
+function pageProperties(): Props {
+  const props: Props = {};
+  if (typeof window !== "undefined") {
+    if (window.location.href) props.$current_url = window.location.href;
+    if (window.location.pathname) props.$pathname = window.location.pathname;
+    if (window.location.host) props.$host = window.location.host;
+  }
+  if (typeof document !== "undefined" && document.referrer) {
+    try {
+      const host = new URL(document.referrer).host;
+      if (host) props.$referring_domain = host;
+    } catch {
+      // Ignore malformed referrer URLs.
+    }
+  }
+  return props;
+}
+
+function sendPayload(url: string, payload: Record<string, unknown>, leaving: boolean): void {
+  const body = JSON.stringify(payload);
+  // Use text/plain Blob on sendBeacon (and keepalive fallback) to avoid CORS preflight during navigation.
+  if (leaving && typeof navigator !== "undefined" && typeof navigator.sendBeacon === "function") {
+    try {
+      if (navigator.sendBeacon(url, new Blob([body], { type: "text/plain" }))) return;
+    } catch {
+      // Fall through to keepalive fetch below.
+    }
+  }
+  if (typeof fetch !== "function") return;
+  try {
+    void fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": leaving ? "text/plain" : "application/json" },
+      body,
+      ...(leaving ? { keepalive: true } : {}),
+    }).catch(() => {
+      // Analytics never gets in the way: swallow network errors silently.
+    });
+  } catch {
+    // Analytics never gets in the way: swallow synchronous fetch errors silently.
+  }
+}
+
+interface AnalyticsClient {
+  capture: (eventName: string, properties?: Props, leaving?: boolean) => void;
+  identify: (accountId: string) => void;
+  reset: () => void;
+}
+
+function createClient(config: AnalyticsConfig): AnalyticsClient {
+  const captureUrl = `${config.host}/capture/`;
+  let identity = loadIdentity(config.key);
+
+  function send(eventName: string, distinctId: string, properties: Props, leaving: boolean): void {
+    const scrubbed = scrubEvent({ event: eventName, properties });
+    if (!scrubbed) return;
+    sendPayload(
+      captureUrl,
+      {
+        api_key: config.key,
+        event: scrubbed.event,
+        distinct_id: distinctId,
+        properties: scrubbed.properties,
+        timestamp: new Date().toISOString(),
+      },
+      leaving,
+    );
+  }
+
   return {
-    api_host: host,
-    // Only people who signed in get a profile; before that, events are anonymous.
-    person_profiles: "identified_only",
-    persistence: "localStorage",
-    autocapture: false,
-    capture_pageview: false,
-    capture_pageleave: false,
-    rageclick: false,
-    capture_dead_clicks: false,
-    capture_heatmaps: false,
-    capture_exceptions: false,
-    disable_session_recording: true,
-    disable_surveys: true,
-    disable_product_tours: true,
-    disable_conversations: true,
-    disable_web_experiments: true,
-    advanced_disable_flags: true,
-    disable_external_dependency_loading: true,
-    mask_all_text: true,
-    save_referrer: false,
-    before_send: (event) => scrubEvent(event),
+    capture(eventName, properties, leaving = false) {
+      const isAnonymous = identity.userId === null;
+      const distinctId = identity.userId ?? identity.anonId;
+      send(
+        eventName,
+        distinctId,
+        {
+          ...pageProperties(),
+          ...properties,
+          // Only people who signed in get a profile; before that, events are anonymous.
+          ...(isAnonymous ? { $process_person_profile: false } : {}),
+        },
+        leaving,
+      );
+    },
+    identify(accountId) {
+      if (!accountId || identity.userId === accountId) return;
+      const previousAnonId = identity.userId === null ? identity.anonId : null;
+      identity = { anonId: identity.anonId, userId: accountId };
+      saveIdentity(identity);
+      send(
+        "$identify",
+        accountId,
+        {
+          ...pageProperties(),
+          ...(previousAnonId ? { $anon_distinct_id: previousAnonId } : {}),
+        },
+        false,
+      );
+    },
+    reset() {
+      identity = { anonId: newUuid(), userId: null };
+      saveIdentity(identity);
+    },
   };
 }
 
-let client: Promise<PostHog | null> = Promise.resolve(null);
+let client: AnalyticsClient | null = null;
 
 /** Starts PostHog when it is configured. Call once, before rendering. */
 export function initAnalytics(config: AnalyticsConfig | null = analyticsConfig(import.meta.env)): void {
-  if (!config) return;
-  client = import("posthog-js")
-    .then(({ default: posthog }) => {
-      posthog.init(config.key, posthogOptions(config.host));
-      return posthog;
-    })
-    // Analytics never gets in the way: blocked by an extension, it's just off.
-    .catch(() => null);
+  client = config ? createClient(config) : null;
 }
 
 /** `leaving`: the page is about to navigate away (to checkout), so send now
@@ -162,27 +311,22 @@ export function track(
   properties?: Record<string, string | number | boolean>,
   { leaving = false }: { leaving?: boolean } = {},
 ): void {
-  void client.then((posthog) =>
-    posthog?.capture(event, properties, leaving ? { send_instantly: true, transport: "sendBeacon" } : undefined),
-  );
+  client?.capture(event, properties, leaving);
 }
 
 /** A screen view, by route only (see `redactPath`). */
 export function trackPageview(): void {
-  void client.then((posthog) => posthog?.capture("$pageview"));
+  client?.capture("$pageview");
 }
 
 /** Ties this browser's events to the signed-in Account. */
 export function identify(accountId: string): void {
-  void client.then((posthog) => {
-    if (posthog && posthog.get_distinct_id() !== accountId) posthog.identify(accountId);
-  });
+  client?.identify(accountId);
 }
 
 /** On sign-out: the next person on this browser starts anonymous. */
 export async function resetAnalytics(): Promise<void> {
-  const posthog = await client;
-  posthog?.reset();
+  client?.reset();
 }
 
 /** The Account id in an `/api/me` answer (Auth.js's token subject). */
@@ -194,8 +338,6 @@ export function accountIdFrom(me: unknown): string | null {
 }
 
 /** For tests: swap in a fake client. */
-export function setAnalyticsClientForTest(
-  fake: Pick<PostHog, "capture" | "identify" | "reset" | "get_distinct_id"> | null,
-): void {
-  client = Promise.resolve(fake as PostHog | null);
+export function setAnalyticsClientForTest(fake: AnalyticsClient | null): void {
+  client = fake;
 }
