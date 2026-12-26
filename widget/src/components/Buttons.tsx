@@ -2,15 +2,22 @@ import type { ComponentProps } from "react";
 
 type IconButtonProps = ComponentProps<"button">;
 
+const DISABLED_CLASSES =
+  "disabled:cursor-not-allowed disabled:bg-transparent disabled:text-muted disabled:hover:bg-transparent disabled:hover:text-muted";
+
+function defaultRadius(className?: string): string {
+  return className && /\brounded(?:-[\w[\]-]+)?\b/.test(className) ? "" : " rounded-md";
+}
+
 /** Shared icon-only button enforcing a 24x24 CSS px minimum hit target
  *  (WCAG 2.2 SC 2.5.8 / Technique C42). */
 export function IconButton({ type = "button", className, ...props }: IconButtonProps) {
   return (
     <button
       type={type}
-      className={`inline-flex min-h-[24px] min-w-[24px] pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] shrink-0 items-center justify-center rounded-md focus-ring${
-        className ? ` ${className}` : ""
-      }`}
+      className={`inline-flex min-h-[24px] min-w-[24px] pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] shrink-0 items-center justify-center${defaultRadius(
+        className,
+      )} focus-ring ${DISABLED_CLASSES}${className ? ` ${className}` : ""}`}
       {...props}
     />
   );
@@ -24,9 +31,9 @@ export function CompactActionButton({ type = "button", className, ...props }: Co
   return (
     <button
       type={type}
-      className={`inline-flex min-h-[24px] min-w-[24px] pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] items-center justify-center gap-1.5 rounded-md text-xs focus-ring${
-        className ? ` ${className}` : ""
-      }`}
+      className={`inline-flex min-h-[24px] min-w-[24px] pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] items-center justify-center gap-1.5${defaultRadius(
+        className,
+      )} text-xs focus-ring ${DISABLED_CLASSES}${className ? ` ${className}` : ""}`}
       {...props}
     />
   );

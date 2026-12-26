@@ -22,6 +22,7 @@ import { useKeyboardReticle } from "../lib/use-keyboard-reticle.ts";
 import { describeMark } from "../lib/mark-label.ts";
 import { useStatus } from "../lib/use-status.ts";
 import { fmtDuration } from "../lib/time.ts";
+import { IconButton } from "./Buttons.tsx";
 import { DiscardStrip } from "./DiscardStrip.tsx";
 import { KeyboardReticle } from "./KeyboardReticle.tsx";
 import { useLiveAnnouncer } from "../lib/live-announcer-context.ts";
@@ -493,7 +494,7 @@ export function RecordOverlay({
                   : "Voice on - click to mute"
             }
             aria-pressed={!muted && micOn}
-            className={`flex h-8 pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] items-center gap-1.5 rounded-md px-2.5 text-xs focus-ring disabled:opacity-40 ${
+            className={`flex h-8 pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] items-center gap-1.5 rounded-md px-2.5 text-xs focus-ring disabled:cursor-not-allowed disabled:bg-transparent disabled:text-muted disabled:hover:bg-transparent disabled:hover:text-muted ${
               micOn && !muted
                 ? "bg-interactive-hover text-emphasis"
                 : "text-muted hover:bg-interactive-hover hover:text-emphasis"
@@ -544,10 +545,22 @@ export function RecordOverlay({
             <span className="h-4 w-4 rounded-full border border-default" style={{ background: color }} />
           </button>
 
-          <IconButton label="Undo last mark" disabled={onPage === 0} onClick={undo}>
+          <IconButton
+            title="Undo last mark"
+            aria-label="Undo last mark"
+            disabled={onPage === 0}
+            onClick={undo}
+            className="h-8 w-8 rounded-full text-default hover:bg-interactive-hover hover:text-emphasis"
+          >
             <Undo2 className="h-4 w-4" />
           </IconButton>
-          <IconButton label="Clear all marks" disabled={onPage === 0} onClick={clearAll}>
+          <IconButton
+            title="Clear all marks"
+            aria-label="Clear all marks"
+            disabled={onPage === 0}
+            onClick={clearAll}
+            className="h-8 w-8 rounded-full text-default hover:bg-interactive-hover hover:text-emphasis"
+          >
             <Trash2 className="h-4 w-4" />
           </IconButton>
 
@@ -619,31 +632,6 @@ function ToolButton({
       className={`flex h-8 w-8 pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] items-center justify-center rounded-full focus-ring ${
         active ? "bg-brand text-on-brand" : "text-default hover:bg-interactive-hover hover:text-emphasis"
       }`}
-    >
-      {children}
-    </button>
-  );
-}
-
-function IconButton({
-  label,
-  disabled,
-  onClick,
-  children,
-}: {
-  label: string;
-  disabled: boolean;
-  onClick: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      title={label}
-      aria-label={label}
-      disabled={disabled}
-      onClick={onClick}
-      className="flex h-8 w-8 pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] items-center justify-center rounded-full text-default focus-ring hover:bg-interactive-hover hover:text-emphasis disabled:opacity-30 disabled:hover:bg-transparent"
     >
       {children}
     </button>
