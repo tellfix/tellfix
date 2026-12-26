@@ -18,7 +18,7 @@ vi.mock("../src/lib/dodo.ts", async (importOriginal) => {
 });
 
 // Work a request left running after its response (usage metering,
-// transcription, delivery). The next test's reset truncates the tables it
+// transcription, delivery). The next test's reset empties the tables it
 // reads, so it settles first: otherwise the two can deadlock in Postgres.
 const background = new Set<Promise<unknown>>();
 vi.mock("../src/runtime/background.ts", async (importOriginal) => {

@@ -3,7 +3,7 @@
 
 import { escapeHtml, renderCtaButton, renderEmailLayout, type RenderedEmail } from "./layout.ts";
 
-export interface GuestCommentEmailInput {
+interface GuestCommentEmailInput {
   guestName: string;
   guestEmail?: string | null;
   projectName: string;

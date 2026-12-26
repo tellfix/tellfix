@@ -1,26 +1,22 @@
 import { useCallback, useState } from "react";
-import type { DestinationInputs, ProjectDestination } from "@tellfix/shared";
+import type { DestinationInputs } from "@tellfix/shared";
 
 import { api } from "../lib/api";
 import {
-  stopSendingConfirmationText,
   syncsStatus,
   TEAMWORK_INSTALL_NOTICE,
   teamworkFeatureTasklist,
   teamworkInstallResult,
 } from "../lib/integrations";
-import { useDestinationAction, type DestinationAction } from "../lib/use-destination-action";
+import { useDestinationSettings } from "../lib/use-destination-settings";
 import { usePick, usePickRejection } from "../lib/use-pick";
 import { Checkbox, DESTINATION_SELECT_CLASS, DestinationSettingsFooter } from "./DestinationControls";
-import { OAuthDestinationCard } from "./OAuthDestinationCard";
+import { OAuthDestinationCard, type OAuthSettingsRenderProps } from "./OAuthDestinationCard";
 import { TeamworkMark } from "./ProviderMark";
-import { Button } from "./ui/button";
 import { Loading } from "./ui/loading";
 import { Select } from "./ui/select";
 
 const selectClass = `${DESTINATION_SELECT_CLASS} mt-1`;
-
-type TeamworkDestinationRecord = Extract<ProjectDestination, { provider: "teamwork" }>;
 
 /** No task list picked for feature requests: they go where bugs go. */
 const SAME_LIST = "";
@@ -44,6 +40,7 @@ export function TeamworkDestination({
     <OAuthDestinationCard
       provider="teamwork"
       projectId={projectId}
+      projectName={projectName}
       teamId={teamId}
       teamName={teamName}
       result={teamworkInstallResult}
@@ -60,74 +57,17 @@ export function TeamworkDestination({
       addLabel="Add account"
       showAdd={false}
       showStatusBadge
-      renderReauth={({ connection, busy, connecting, onConnect }) => (
-        <div className="space-y-3">
-          <p className="text-sm text-error">
-            Teamwork no longer accepts Tellfix for {connection.label}: its access was revoked or has lapsed. Reports
-            aren't being sent. Connect Teamwork again; the project and task lists you picked stay as they are.
-          </p>
-          <div className="flex justify-end">
-            <Button type="button" variant="outline" size="sm" disabled={busy || connecting} onClick={onConnect}>
-              <TeamworkMark className="size-4" /> {connecting ? "Connecting…" : "Reconnect Teamwork"}
-            </Button>
-          </div>
-        </div>
-      )}
-      renderSettings={({
-        connectionId,
-        destination,
-        pending,
-        setPending,
-        confirmingStop,
-        onRequestStop,
-        onCancelStop,
-        onChanged,
-      }) => (
-        <TaskSettings
-          key={connectionId}
-          projectId={projectId}
-          projectName={projectName}
-          teamName={teamName}
-          connectionId={connectionId}
-          destination={destination}
-          pending={pending}
-          setPending={setPending}
-          confirmingStop={confirmingStop}
-          onRequestStop={onRequestStop}
-          onCancelStop={onCancelStop}
-          onChanged={onChanged}
-        />
-      )}
+      reauthMessage={(label) =>
+        `Teamwork no longer accepts Tellfix for ${label}: its access was revoked or has lapsed. Reports aren't being sent. Connect Teamwork again; the project and task lists you picked stay as they are.`
+      }
+      reauthLabel="Reconnect Teamwork"
+      renderSettings={(props) => <TaskSettings {...props} />}
     />
   );
 }
 
-function TaskSettings({
-  projectId,
-  projectName,
-  teamName,
-  connectionId: conn,
-  destination,
-  pending,
-  setPending,
-  confirmingStop,
-  onRequestStop,
-  onCancelStop,
-  onChanged,
-}: {
-  projectId: string;
-  projectName: string;
-  teamName: string;
-  connectionId: string;
-  destination: TeamworkDestinationRecord | null;
-  /** The card's: shared with its Disconnect. */
-  pending: DestinationAction | null;
-  setPending: (pending: DestinationAction | null) => void;
-  confirmingStop: boolean;
-  onRequestStop: () => void;
-  onCancelStop: () => void;
-  onChanged: () => void;
-}) {
+function TaskSettings(props: OAuthSettingsRenderProps<"teamwork">) {
+  const { connectionId: conn, destination, onChanged } = props;
   const saved = destination?.config;
   const [twProjectId, setTwProjectId] = useState(saved?.project.id ?? "");
   const [tasklistId, setTasklistId] = useState(saved?.tasklist.id ?? "");
@@ -136,10 +76,6 @@ function TaskSettings({
     saved ? (saved.featureTasklist?.id ?? SAME_LIST) : null,
   );
   const [syncStatus, setSyncStatus] = useState(syncsStatus(saved));
-  const { busy, error, run } = useDestinationAction({ pending, setPending });
-  // The test report, with the form as it stood when sent: once the form is
-  // edited, "created" no longer describes what Save would do.
-  const [sent, setSent] = useState<{ url: string; draft: string } | null>(null);
 
   const projects = usePick(useCallback(() => api.teamworkProjects(conn), [conn]));
   // The project picked, while the sign-in still reaches it; only one
@@ -171,6 +107,20 @@ function TaskSettings({
   const loadError = projects.error ?? tasklists.error;
   // Saved to sync, but Teamwork wouldn't add the webhooks that say when a task changes.
   const webhookMissing = !!destination && syncsStatus(saved) && !saved?.webhook;
+  const {
+    busy,
+    save: saveDestination,
+    footerProps,
+  } = useDestinationSettings({
+    ...props,
+    provider: "teamwork",
+    ready,
+    draftKey,
+    loadError,
+    createLabel: "Send reports to Teamwork",
+    testLinkText: "see the task in Teamwork",
+    testLinkSuffix: ". It's safe to delete.",
+  });
 
   function save() {
     if (!ready) return;
@@ -180,12 +130,8 @@ function TaskSettings({
       ...(featureTasklist !== SAME_LIST && featureTasklist !== tasklist && { featureTasklistId: featureTasklist }),
       syncStatus,
     };
-    void run("save", async () => {
-      setSent(null);
-      // Every new report is sent once saved: there's no paused state here.
-      await api.saveDestination(projectId, "teamwork", { connectionId: conn, config, enabled: true });
-      onChanged();
-    });
+    // Every new report is sent once saved: there's no paused state here.
+    saveDestination(config);
   }
 
   if (projects.error) return <p className="text-xs text-error">{projects.error}</p>;
@@ -272,37 +218,7 @@ function TaskSettings({
         )}
       </div>
 
-      <DestinationSettingsFooter
-        saved={Boolean(destination)}
-        ready={ready}
-        busy={busy}
-        pending={pending}
-        createLabel="Send reports to Teamwork"
-        onTest={() =>
-          void run("test", async () => {
-            setSent(null);
-            const task = await api.testDestination(projectId, "teamwork");
-            setSent({ url: task.url, draft: draftKey });
-          })
-        }
-        confirmingStop={confirmingStop}
-        stopMessage={stopSendingConfirmationText({ projectName, teamName, provider: "teamwork" })}
-        onRequestStop={onRequestStop}
-        onConfirmStop={() =>
-          void run("stop", async () => {
-            setSent(null);
-            await api.deleteDestination(projectId, "teamwork");
-            onCancelStop();
-            onChanged();
-          })
-        }
-        onCancelStop={onCancelStop}
-        error={error ?? loadError}
-        sent={sent}
-        draftKey={draftKey}
-        testLinkText="see the task in Teamwork"
-        testLinkSuffix=". It's safe to delete."
-      />
+      <DestinationSettingsFooter {...footerProps} />
     </form>
   );
 }

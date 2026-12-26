@@ -42,11 +42,6 @@ export function consoleRows(metadata: CapturedMetadata): { errors: ConsoleRow[];
   };
 }
 
-/** "Console warnings" when that's all there is, else "Console messages". */
-export function othersLabel(others: readonly ConsoleRow[]): string {
-  return others.every((row) => row.level === "warn") ? "Console warnings" : "Console messages";
-}
-
 export interface RequestRow {
   /** Epoch milliseconds when the request started. */
   at: number;

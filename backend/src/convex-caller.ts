@@ -17,8 +17,29 @@ export function createConvexCaller(url: string, secret: string): ConvexCaller {
   return {
     query: (fn, args) => client.query(fn, withSecret(fn, args, secret)),
     // skipQueue: requests from different users must not wait on each other.
-    mutation: (fn, args) => client.mutation(fn, withSecret(fn, args, secret), { skipQueue: true }),
+    mutation: (fn, args) =>
+      retryConflicts(() => client.mutation(fn, withSecret(fn, args, secret), { skipQueue: true })),
   };
+}
+
+/** How many more times a mutation that lost to others is sent. */
+const CONFLICT_RETRIES = 8;
+
+/** Runs a mutation again when others kept changing what it read, as reports
+ *  created at once in one project do (each rewrites the project's row).
+ *  Convex retries a few times itself, then answers with this error; nothing
+ *  was written, so sending it again is safe. */
+async function retryConflicts<T>(run: () => Promise<T>): Promise<T> {
+  for (let retry = 0; ; retry++) {
+    try {
+      return await run();
+    } catch (error) {
+      const conflict = error instanceof Error && error.message.includes('"OptimisticConcurrencyControlFailure"');
+      if (!conflict || retry === CONFLICT_RETRIES) throw error;
+      // A random wait, so those that collided don't collide again.
+      await new Promise((done) => setTimeout(done, Math.random() * Math.min(50 * 2 ** retry, 1000)));
+    }
+  }
 }
 
 /** The full arguments: TypeScript cannot see that `Omit<A, "secret">` plus the

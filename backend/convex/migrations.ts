@@ -38,10 +38,12 @@ export const teams = serverMutation({
     }
 
     for (const row of projects) {
-      if (row.ownerId !== undefined) await ctx.db.patch(row._id, { teamId: row.ownerId, ownerId: undefined });
+      if (row.ownerId !== undefined)
+        await ctx.db.patch("projects", row._id, { teamId: row.ownerId, ownerId: undefined });
     }
     for (const row of connections) {
-      if (row.ownerId !== undefined) await ctx.db.patch(row._id, { teamId: row.ownerId, ownerId: undefined });
+      if (row.ownerId !== undefined)
+        await ctx.db.patch("connections", row._id, { teamId: row.ownerId, ownerId: undefined });
     }
     return { teams: owners.size, projects: projects.length, connections: connections.length };
   },
@@ -71,7 +73,7 @@ export const issueIndex = serverMutation({
       added++;
     }
     index.cursor = page.isDone ? null : page.continueCursor;
-    await ctx.db.patch(project._id, { issueIndex: index });
+    await ctx.db.patch("projects", project._id, { issueIndex: index });
     return { done: page.isDone, added };
   },
 });

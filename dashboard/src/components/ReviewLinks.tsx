@@ -24,8 +24,7 @@ import {
 } from "../lib/review-links";
 import { expiresInDays } from "../lib/tokens";
 
-const SELECT_CLASS =
-  "h-10 rounded-lg border border-interactive px-3 text-sm text-emphasis focus-ring data-[state=open]:ring-[3px] data-[state=open]:ring-focus sm:w-36";
+const SELECT_CLASS = "h-10 rounded-lg border border-interactive px-3 text-sm text-emphasis sm:w-36";
 
 /** Expired in red, as expired tokens and invites are; revoked keeps its
  *  stronger text so it doesn't read as active. */

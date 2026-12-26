@@ -1,14 +1,7 @@
 import { launcherCss } from "./launcher-css.ts";
 import { loadCorner, saveCorner } from "./launcher-corner.ts";
-import {
-  adjacentCorner,
-  clampOffset,
-  isArrowDirection,
-  nearestCorner,
-  POSITION_LABELS,
-  type Insets,
-  type Position,
-} from "./position.ts";
+import { createLauncherDragController } from "./launcher-drag.ts";
+import type { Position } from "./position.ts";
 import { createVanillaStatusPopover, type LauncherStatus } from "./vanilla-status.ts";
 
 export type { LauncherStatus };
@@ -17,7 +10,6 @@ export type { LauncherStatus };
 // the Shadow DOM host before `widget-app.js` is ever fetched. Visual appearance,
 // drag-to-corner persistence, and accessibility match `components/Launcher.tsx`.
 
-const DRAG_THRESHOLD = 6;
 /** Tailwind's `sr-only`: this launcher's CSS has no Tailwind. */
 const SR_ONLY =
   "position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;" +
@@ -38,15 +30,6 @@ export interface VanillaLauncherHandle {
   show(): void;
   hide(): void;
   destroy(): void;
-}
-
-interface DragState {
-  pointerId: number;
-  startX: number;
-  startY: number;
-  rect: DOMRect;
-  insets: Insets;
-  moved: boolean;
 }
 
 function createIcon(): SVGSVGElement {
@@ -73,27 +56,6 @@ function createIcon(): SVGSVGElement {
   return svg;
 }
 
-function safeInsets(el: Element): Insets {
-  const parent = el.parentNode;
-  if (!parent) return { top: 0, right: 0, bottom: 0, left: 0 };
-  const probe = document.createElement("div");
-  probe.style.cssText =
-    "position:fixed;visibility:hidden;pointer-events:none;" +
-    "padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) " +
-    "env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px)";
-  parent.appendChild(probe);
-  const style = getComputedStyle(probe);
-  const px = (v: string) => Number(v.replace(/px$/, "")) || 0;
-  const insets = {
-    top: px(style.paddingTop),
-    right: px(style.paddingRight),
-    bottom: px(style.paddingBottom),
-    left: px(style.paddingLeft),
-  };
-  probe.remove();
-  return insets;
-}
-
 export function createVanillaLauncher({
   container,
   position,
@@ -114,19 +76,6 @@ export function createVanillaLauncher({
     aboveLauncher: false,
   });
 
-  let drag: DragState | null = null;
-  let swallowClick = false;
-
-  const viewport = () => ({ width: window.innerWidth, height: window.innerHeight });
-
-  const endDrag = () => {
-    drag = null;
-    if (buttonEl) {
-      buttonEl.style.transform = "";
-      buttonEl.removeAttribute("data-dragging");
-    }
-  };
-
   const moveTo = (next: Position) => {
     moved = next === position ? null : next;
     saveCorner(moved);
@@ -134,6 +83,26 @@ export function createVanillaLauncher({
     buttonEl?.setAttribute("data-position", corner);
     popover.setPosition(corner);
   };
+
+  const drag = createLauncherDragController({
+    isEnabled: () => draggable,
+    getPosition: activePosition,
+    onOffsetChange(offset) {
+      if (!buttonEl) return;
+      if (offset) {
+        buttonEl.style.transform = `translate(${offset.dx}px, ${offset.dy}px)`;
+        buttonEl.setAttribute("data-dragging", "true");
+      } else {
+        buttonEl.style.transform = "";
+        buttonEl.removeAttribute("data-dragging");
+      }
+    },
+    onMove: moveTo,
+    onAnnounce(message) {
+      // Each move lands on another corner, so the words always change.
+      if (statusEl) statusEl.textContent = message;
+    },
+  });
 
   const ensureElements = () => {
     if (!styleEl) {
@@ -152,77 +121,19 @@ export function createVanillaLauncher({
       btn.appendChild(createIcon());
 
       btn.addEventListener("click", () => {
-        if (swallowClick) {
-          swallowClick = false;
-          return;
-        }
+        if (drag.shouldSwallowClick()) return;
         onClick();
       });
 
       if (draggable) {
-        btn.addEventListener("pointerdown", (e) => {
-          if (!e.isPrimary || e.button !== 0) return;
-          drag = {
-            pointerId: e.pointerId,
-            startX: e.clientX,
-            startY: e.clientY,
-            rect: btn.getBoundingClientRect(),
-            insets: safeInsets(btn),
-            moved: false,
-          };
-          swallowClick = false;
-          btn.setPointerCapture?.(e.pointerId);
-        });
-
-        btn.addEventListener("pointermove", (e) => {
-          if (!drag || e.pointerId !== drag.pointerId) return;
-          if ((e.buttons & 1) === 0) {
-            endDrag();
-            return;
-          }
-          const dx = e.clientX - drag.startX;
-          const dy = e.clientY - drag.startY;
-          if (!drag.moved) {
-            if (Math.hypot(dx, dy) < DRAG_THRESHOLD) return;
-            drag.moved = true;
-          }
-          const offset = clampOffset(drag.rect, dx, dy, viewport(), drag.insets);
-          btn.style.transform = `translate(${offset.dx}px, ${offset.dy}px)`;
-          btn.setAttribute("data-dragging", "true");
-        });
-
-        btn.addEventListener("pointerup", (e) => {
-          const d = drag;
-          if (!d || e.pointerId !== d.pointerId) return;
-          endDrag();
-          if (!d.moved) return;
-          swallowClick = true;
-          setTimeout(() => {
-            swallowClick = false;
-          }, 0);
-          const { dx, dy } = clampOffset(d.rect, e.clientX - d.startX, e.clientY - d.startY, viewport(), d.insets);
-          const x = (d.rect.left + d.rect.right) / 2 + dx;
-          const y = (d.rect.top + d.rect.bottom) / 2 + dy;
-          moveTo(nearestCorner(x, y, viewport(), d.insets));
-        });
-
+        btn.addEventListener("pointerdown", drag.onPointerDown);
+        btn.addEventListener("pointermove", drag.onPointerMove);
+        btn.addEventListener("pointerup", drag.onPointerUp);
+        btn.addEventListener("pointercancel", drag.onPointerCancel);
+        btn.addEventListener("lostpointercapture", drag.onLostPointerCapture);
         // Arrow keys move it a corner at a time, as the React launcher does.
         btn.setAttribute("aria-keyshortcuts", "ArrowUp ArrowDown ArrowLeft ArrowRight");
-        btn.addEventListener("keydown", (e) => {
-          if (e.altKey || e.ctrlKey || e.metaKey || !isArrowDirection(e.key)) return;
-          e.preventDefault();
-          const current = moved ?? position;
-          const next = adjacentCorner(current, e.key);
-          if (next === current) return;
-          moveTo(next);
-          // Each move lands on another corner, so the words always change.
-          if (statusEl) statusEl.textContent = `Feedback button moved to ${POSITION_LABELS[next]}`;
-        });
-
-        btn.addEventListener("pointercancel", endDrag);
-        btn.addEventListener("lostpointercapture", (e) => {
-          if (drag?.pointerId === e.pointerId) endDrag();
-        });
+        btn.addEventListener("keydown", drag.onKeyDown);
       }
 
       buttonEl = btn;
@@ -258,7 +169,7 @@ export function createVanillaLauncher({
     },
     hide() {
       if (!visible) return;
-      endDrag();
+      drag.cancel();
       buttonEl?.remove();
       statusEl?.remove();
       if (!popover.isShown()) styleEl?.remove();
@@ -269,7 +180,7 @@ export function createVanillaLauncher({
       if (destroyed) return;
       destroyed = true;
       busy = false;
-      endDrag();
+      drag.cancel();
       popover.destroy();
       buttonEl?.remove();
       statusEl?.remove();

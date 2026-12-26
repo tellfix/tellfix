@@ -59,3 +59,28 @@ describe("PortalSettingsEditor slugs", () => {
     }
   });
 });
+
+describe("PortalSettingsEditor switches", () => {
+  it("keep the focus while a save is in flight, and refuse a second change", async () => {
+    const { host, save } = mount("Acme");
+    let finish = () => {};
+    save.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ id: "p1", portalShowDeclined: true } as Project);
+        }),
+    );
+    const declined = host.querySelector<HTMLButtonElement>('[aria-label="Show declined features on portal"]');
+    if (!declined) throw new Error("no switch");
+    declined.focus();
+    await act(async () => declined.click());
+    expect(declined.disabled).toBe(false);
+    expect(declined.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(declined);
+    await act(async () => declined.click());
+    expect(save).toHaveBeenCalledTimes(1);
+    await act(async () => finish());
+    expect(declined.getAttribute("aria-disabled")).toBeNull();
+    expect(document.activeElement).toBe(declined);
+  });
+});

@@ -11,6 +11,7 @@ import { Button } from "./ui/button";
 import { useLiveAnnouncer } from "./ui/live-announcer-context";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 import { Select } from "./ui/select";
+import { Switch } from "./ui/switch";
 
 const EXPIRY_OPTIONS = [
   { value: "7", label: "7 days" },
@@ -377,22 +378,12 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
                 Their identity, custom fields, and request headers and bodies. Hidden by default.
               </p>
             </div>
-            <button
-              type="button"
-              role="switch"
+            <Switch
               aria-label="Include reporter details"
-              aria-checked={includeReporter}
+              checked={includeReporter}
               disabled={busy || !loaded}
-              onClick={() => void handleToggleReporter()}
-              className={`flex h-5 w-9 shrink-0 items-center rounded-md border border-default p-0.5 focus-ring disabled:opacity-50 ${
-                includeReporter ? "justify-end bg-brand" : "justify-start bg-background"
-              }`}
-            >
-              <span
-                aria-hidden
-                className={`size-3.5 rounded ${includeReporter ? "bg-background" : "bg-interactive-hover"}`}
-              />
-            </button>
+              onCheckedChange={() => void handleToggleReporter()}
+            />
           </div>
 
           <div className="flex items-start justify-between gap-3">
@@ -402,22 +393,12 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
                 Let anyone with this link read public replies and post comments. Off by default.
               </p>
             </div>
-            <button
-              type="button"
-              role="switch"
+            <Switch
               aria-label="Allow guest comments"
-              aria-checked={allowGuestComments}
+              checked={allowGuestComments}
               disabled={busy || !loaded}
-              onClick={() => void handleToggleGuestComments()}
-              className={`flex h-5 w-9 shrink-0 items-center rounded-md border border-default p-0.5 focus-ring disabled:opacity-50 ${
-                allowGuestComments ? "justify-end bg-brand" : "justify-start bg-background"
-              }`}
-            >
-              <span
-                aria-hidden
-                className={`size-3.5 rounded ${allowGuestComments ? "bg-background" : "bg-interactive-hover"}`}
-              />
-            </button>
+              onCheckedChange={() => void handleToggleGuestComments()}
+            />
           </div>
 
           <div className="flex items-center justify-between gap-3">
@@ -445,7 +426,7 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
                 type="button"
                 disabled={busy}
                 onClick={handleRevoke}
-                className="rounded-sm text-xs text-error focus-ring hover:underline underline-offset-4 disabled:opacity-50"
+                className="hit-target-y rounded-sm text-xs text-error focus-ring hover:underline underline-offset-4 disabled:opacity-50"
               >
                 Revoke link
               </button>

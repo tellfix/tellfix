@@ -42,7 +42,7 @@ export const install = serverMutation({
   handler: async (ctx, { shop, credentials, scopes, installedAt }) => {
     const row = await find(ctx.db, shop);
     if (row) {
-      await ctx.db.patch(row._id, { credentials, scopes, installedAt, uninstalledAt: null });
+      await ctx.db.patch("shopifyShops", row._id, { credentials, scopes, installedAt, uninstalledAt: null });
     } else {
       await ctx.db.insert("shopifyShops", {
         shop,
@@ -71,8 +71,8 @@ export const update = serverMutation({
   handler: async (ctx, { shop, ...patch }) => {
     const row = await find(ctx.db, shop);
     if (!row) return null;
-    await ctx.db.patch(row._id, patch);
-    const updated = await ctx.db.get(row._id);
+    await ctx.db.patch("shopifyShops", row._id, patch);
+    const updated = await ctx.db.get("shopifyShops", row._id);
     return updated && strip(updated);
   },
 });
@@ -81,7 +81,7 @@ export const remove = serverMutation({
   args: { shop: v.string() },
   handler: async (ctx, { shop }) => {
     const row = await find(ctx.db, shop);
-    if (row) await ctx.db.delete(row._id);
+    if (row) await ctx.db.delete("shopifyShops", row._id);
   },
 });
 

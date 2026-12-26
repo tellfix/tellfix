@@ -44,6 +44,10 @@ interface Session {
   login?: PendingLogin;
   loginError?: string;
   projectsError?: string;
+  /** By tab id (as a string): why the last keyboard shortcut failed on that
+   *  tab, until the popup reads it or open() succeeds. Only good while the
+   *  tab's "!" is on: the browser takes that off when the tab navigates. */
+  commandErrors?: Record<string, string>;
   /** By tab id (as a string): the project the tab's reports go to, and the
    *  key the widget there was opened with. */
   opened?: Record<string, OpenedTab>;
@@ -56,6 +60,9 @@ interface OpenedTab {
    *  can't stop a page that sets out to read it, but a script that merely
    *  knows the message format gets nothing. */
   key: string;
+  /** Email of the signed-in account when the widget was opened, so a handshake
+   *  preserved across a 401 sign-out can only be resumed by the same account. */
+  accountEmail?: string;
 }
 
 export interface BackgroundDeps {
@@ -122,7 +129,7 @@ export function createBackground({
       "dashboard",
     ])) as Saved;
   const current = async (): Promise<Session> =>
-    (await session.get(["login", "loginError", "projectsError", "opened"])) as Session;
+    (await session.get(["login", "loginError", "projectsError", "commandErrors", "opened"])) as Session;
 
   /** The login this background is polling for, so a second wait for the
    *  same one (a resume racing a sign-in) doesn't start. */
@@ -141,6 +148,21 @@ export function createBackground({
 
   /** The badge on the toolbar button, for one tab. */
   const badge = (tabId: number, text: string) => ext.action.setBadgeText({ tabId, text }).catch(() => undefined);
+
+  async function setCommandError(tabId: number, message: string): Promise<void> {
+    const { commandErrors = {} } = await current();
+    await session.set({ commandErrors: { ...commandErrors, [String(tabId)]: message } });
+  }
+
+  async function clearCommandError(tabId: number): Promise<void> {
+    const { commandErrors } = await current();
+    const key = String(tabId);
+    if (!commandErrors || !(key in commandErrors)) return;
+    const next = { ...commandErrors };
+    delete next[key];
+    if (Object.keys(next).length === 0) await session.remove(["commandErrors"]);
+    else await session.set({ commandErrors: next });
+  }
 
   /** `answer`, or undefined when the page doesn't give it in time or can't. */
   async function inTime<T>(answer: Promise<T>): Promise<T | undefined> {
@@ -239,14 +261,33 @@ export function createBackground({
     }
   }
 
-  async function signOutLocally(): Promise<void> {
+  async function signOutLocally(options?: { keepOpened?: boolean }): Promise<void> {
     // Whatever the browser makes of it, the token below still has to go.
     await autoCaptureOrigins()
       .then(stopAutoCapture)
       .catch(() => undefined);
     await local.remove(["token", "account", "projects", "destinations", "autoCaptureOrigins"]);
-    await session.remove(["opened", "projectsError"]);
+    await session.remove(["projectsError", "commandErrors"]);
+    // One opened before the account had loaded names nobody, so whoever signs
+    // in next could resume it: it goes too.
+    if (options?.keepOpened) await keepOpenedWhere((entry) => Boolean(entry.accountEmail));
+    else await session.remove(["opened"]);
   }
+
+  /** Drops the tab handshakes that don't pass `keep`. */
+  async function keepOpenedWhere(keep: (entry: OpenedTab) => boolean): Promise<void> {
+    const { opened } = await current();
+    if (!opened) return;
+    const all = Object.entries(opened);
+    const kept = all.filter(([, entry]) => keep(entry));
+    if (kept.length === all.length) return;
+    if (kept.length === 0) await session.remove(["opened"]);
+    else await session.set({ opened: Object.fromEntries(kept) });
+  }
+
+  /** Drops preserved tab handshakes that belong to a different account. */
+  const pruneOpenedFor = (email: string) =>
+    keepOpenedWhere((entry) => !entry.accountEmail || entry.accountEmail === email);
 
   /** The signed-in token, or an error that says to sign in. */
   async function token(): Promise<string> {
@@ -266,7 +307,7 @@ export function createBackground({
       return await call(t);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401 && (await isCurrent(t))) {
-        await signOutLocally();
+        await signOutLocally({ keepOpened: true });
         throw new SignedOutError(err);
       }
       throw err;
@@ -304,6 +345,7 @@ export function createBackground({
         const loaded = await callWith(t, (used) => api.account(used));
         if (!(await isCurrent(t))) return;
         await local.set({ account: loaded });
+        await pruneOpenedFor(loaded.email);
         await session.remove(["loginError"]);
       }
     } catch (err) {
@@ -374,11 +416,20 @@ export function createBackground({
   }
 
   async function status(tabId: number, load = true): Promise<Status> {
-    // The popup is open, and says what a shortcut's "!" was about.
+    // The popup is open, and says what a shortcut's "!" was about. With the
+    // "!" gone the tab has navigated since, and the error was the last page's.
+    const marked = await ext.action.getBadgeText({ tabId }).then(
+      (text) => text !== "",
+      () => true,
+    );
     void badge(tabId, "");
     if (load) await loadMissing();
-    const [{ token: t, account, projects, destinations = {}, dashboard }, { login, loginError, projectsError }] =
-      await Promise.all([saved(), current()]);
+    const [
+      { token: t, account, projects, destinations = {}, dashboard },
+      { login, loginError, projectsError, commandErrors },
+    ] = await Promise.all([saved(), current()]);
+    const commandError = (marked && commandErrors?.[String(tabId)]) || null;
+    await clearCommandError(tabId);
     const { url, origin } = await tabOrigin(tabId).catch(() => ({ url: undefined, origin: null }));
     const page = reportable(url);
     const probed = page.ok ? await probePageWidget(tabId) : { hasPageWidget: false, openTarget: null };
@@ -389,6 +440,7 @@ export function createBackground({
       projects: projects ?? [],
       projectsLoaded: Boolean(t && projects !== undefined),
       projectsError: t && projects === undefined ? (projectsError ?? null) : null,
+      commandError,
       projectId: t ? ((await projectFor(origin))?.id ?? null) : null,
       page: page.ok ? { ok: true, origin } : page,
       hasPageWidget: probed.hasPageWidget,
@@ -506,7 +558,10 @@ export function createBackground({
         }),
       );
       if (own?.result === "busy") throw new Error(BUSY_MESSAGE);
-      if (own?.result === true) return { opened: "page" };
+      if (own?.result === true) {
+        await clearCommandError(tabId);
+        return { opened: "page" };
+      }
       if (destination === "page") {
         const { token: t } = await saved();
         throw new Error(
@@ -535,7 +590,13 @@ export function createBackground({
     if (busy?.result === true) throw new Error(BUSY_MESSAGE);
     // Remembered before the widget arrives, so its first request finds it.
     const key = crypto.randomUUID();
-    await session.set({ opened: { ...opened, [String(tabId)]: { projectId: project.id, key } } });
+    const { account } = await saved();
+    await session.set({
+      opened: {
+        ...opened,
+        [String(tabId)]: { projectId: project.id, key, ...(account?.email && { accountEmail: account.email }) },
+      },
+    });
     await inject(async () => {
       await ext.scripting.executeScript({ target, files: ["content.js"] });
       const [loaded] = await ext.scripting.executeScript({
@@ -559,6 +620,7 @@ export function createBackground({
         args: [EXTENSION_GLOBAL, config],
       });
     });
+    await clearCommandError(tabId);
     return { opened: "extension" };
   }
 
@@ -581,9 +643,10 @@ export function createBackground({
       const target = wanted === "extension" ? "extension" : undefined;
       await open(tabId, target, mode);
       await badge(tabId, "");
-    } catch {
+    } catch (err) {
       // Signed out, no project yet, a page that can't be reported on: a key
-      // press has nowhere to say so, and the popup does.
+      // press has nowhere to say so, so save it for the popup to surface.
+      await setCommandError(tabId, messageOf(err, "Couldn't open Tellfix. Try again."));
       await badge(tabId, "!");
     }
   }
@@ -599,6 +662,13 @@ export function createBackground({
     if (!tab || tab.id === undefined || !opened || opened.key !== key) {
       throw new Error("Click the Tellfix button to report on this page.");
     }
+    if (opened.accountEmail) {
+      const { account } = await saved();
+      if (account?.email !== opened.accountEmail) {
+        if (account?.email) await pruneOpenedFor(account.email);
+        throw new Error("Click the Tellfix button to report on this page.");
+      }
+    }
     return { tab: { ...tab, id: tab.id }, projectId: opened.projectId };
   }
 
@@ -607,6 +677,7 @@ export function createBackground({
     key: string,
     options?: { captureId?: string; tileIndex?: number },
   ): Promise<{ dataUrl: string }> {
+    await token();
     const { tab } = await openedOn(sender, key);
     if (!tab.active) throw new Error("Switch back to the tab to take its screenshot.");
     // A rejected source tells the widget to render the viewport from the DOM.
@@ -656,13 +727,14 @@ export function createBackground({
     return { dataUrl };
   }
 
-  async function report(sender: MessageSender, key: string, wire: WireReport): Promise<{ id: string }> {
+  async function report(sender: MessageSender, key: string, wire: WireReport): Promise<{ id: string; url?: string }> {
+    const t = await token();
     const { projectId } = await openedOn(sender, key);
     const { projects = [] } = await saved();
     const project = projects.find((p) => p.id === projectId);
     if (!project) throw new Error("That project is no longer in your list. Click the Tellfix button to choose again.");
     try {
-      return await callWith(await token(), (t) => api.sendReport(t, reportForm(project.key, wire)));
+      return await callWith(t, (used) => api.sendReport(used, reportForm(project.key, wire)));
     } catch (err) {
       if (err instanceof ApiError && err.status === 404) {
         throw new Error(

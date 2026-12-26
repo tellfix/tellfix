@@ -41,8 +41,8 @@ export interface BridgeReport {
 export interface BridgeResults {
   /** The visible tab as a PNG `data:` URL. */
   capture: { dataUrl: string };
-  /** The new report's id. */
-  report: { id: string };
+  /** The new report's id, and its dashboard URL when returned. */
+  report: { id: string; url?: string };
 }
 
 /** A request, page to extension. */

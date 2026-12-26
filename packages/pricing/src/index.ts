@@ -74,6 +74,12 @@ function integrationNames(syncing: boolean): string[] {
 /** The tiers anyone can buy today. */
 export type TierId = "starter" | "team" | "agency";
 
+/** The billing period shown first on both the marketing page and dashboard picker. */
+export const DEFAULT_BILLING_PERIOD: BillingPeriod = "monthly";
+
+/** The label shown on the featured tier across marketing and dashboard surfaces. */
+export const FEATURED_PLAN_LABEL = "Recommended";
+
 /** How the widget is branded on a plan. */
 export type Branding = NonNullable<Project["widgetBranding"]>;
 
@@ -259,6 +265,12 @@ export function annualMonthsFree(plan: Plan): number {
   return Math.floor((plan.monthlyCents * 12 - plan.annualCents) / plan.monthlyCents);
 }
 
+/** The annual saving as a short label, e.g. "2 months free". */
+export function annualSavingsLabel(plan: Plan): string {
+  const months = annualMonthsFree(plan);
+  return `${months} ${months === 1 ? "month" : "months"} free`;
+}
+
 /** The annual saving as a whole percentage. */
 export function annualSavingsPercent(plan: Plan): number {
   return Math.round((1 - plan.annualCents / (plan.monthlyCents * 12)) * 100);
@@ -290,10 +302,12 @@ export function hasOverage(plan: Plan): plan is MeteredPlan {
   return plan.overageCentsPerReport !== null;
 }
 
-/** "1,000 reports a month, then $0.05 each"; "1,000 reports a month" on a
- *  plan without overage. */
-export function reportsLabel(plan: Plan): string {
-  const included = `${plan.reportsPerMonth.toLocaleString("en-US")} reports a month`;
+/** "1,000 reports a month, then $0.05 each" (or "12,000 reports a year, then
+ *  $0.05 each" on annual); omits the overage price on plans without overage. */
+export function reportsLabel(plan: Plan, period: BillingPeriod = "monthly"): string {
+  const count = reportsPerPeriod(plan, period).toLocaleString("en-US");
+  const unit = period === "annual" ? "year" : "month";
+  const included = `${count} reports a ${unit}`;
   return hasOverage(plan) ? `${included}, then ${formatUsd(plan.overageCentsPerReport)} each` : included;
 }
 
@@ -307,8 +321,8 @@ export function brandingLabel(plan: Plan): string {
 }
 
 /** The plan's own lines, before what every plan includes. */
-export function planHighlights(plan: Plan): string[] {
-  return [projectsLabel(plan), reportsLabel(plan), historyLabel(plan), brandingLabel(plan), plan.support];
+export function planHighlights(plan: Plan, period: BillingPeriod = "monthly"): string[] {
+  return [projectsLabel(plan), reportsLabel(plan, period), historyLabel(plan), brandingLabel(plan), plan.support];
 }
 
 /** Whether `projects` is past the plan's cap: a nudge, never a block. */

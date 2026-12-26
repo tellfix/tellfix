@@ -5,7 +5,7 @@ import type { IntegrationProvider } from "@tellfix/shared";
 import type { ConnectionRecord, DestinationRecord, IntegrationStore, NewDestination, Store } from "../store/types.ts";
 
 /** One provider's narrowed destination record. */
-export type ProviderDestination<P extends IntegrationProvider> = Extract<DestinationRecord, { provider: P }>;
+type ProviderDestination<P extends IntegrationProvider> = Extract<DestinationRecord, { provider: P }>;
 
 const HEX_64 = /^[0-9a-f]{64}$/;
 const NOOP_REMOVER = async () => {};
@@ -26,7 +26,7 @@ export function webhookKeyHash(key: string): string {
  * - `"hex64-hash"`: the stored hash is a 32-byte lowercase hex string and the
  *   key is a bounded-length timestamped key (Wrike, Teamwork).
  */
-export type WebhookKeyMatchMode = "hex64-key" | "hex64-hash";
+type WebhookKeyMatchMode = "hex64-key" | "hex64-hash";
 
 /** Whether `key` matches the stored SHA-256 `keyHash` under `mode`. */
 export function webhookKeyMatches(key: string, keyHash: string | undefined, mode: WebhookKeyMatchMode): boolean {
@@ -41,7 +41,7 @@ export function webhookKeyMatches(key: string, keyHash: string | undefined, mode
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-export interface ProjectWebhookRemoverOptions<P extends IntegrationProvider, TSettings> {
+interface ProjectWebhookRemoverOptions<P extends IntegrationProvider, TSettings> {
   store: Store;
   settings: TSettings | null | undefined;
   provider: P;
@@ -84,14 +84,14 @@ export async function createProjectWebhookRemover<P extends IntegrationProvider,
   );
 }
 
-export interface ResyncSaveGuard<P extends IntegrationProvider> {
+interface ResyncSaveGuard<P extends IntegrationProvider> {
   /** Called before `saveDestination`; returning `false` triggers `rollback` and skips saving. */
   shouldSave: (destination: ProviderDestination<P>, config: ProviderDestination<P>["config"]) => Promise<boolean>;
   /** Called when `shouldSave` returns `false` or `saveDestination` throws. */
   rollback: (destination: ProviderDestination<P>, config: ProviderDestination<P>["config"]) => Promise<void>;
 }
 
-export interface ResyncStoredConnectionWebhooksOptions<P extends IntegrationProvider, TContext, TObsolete> {
+interface ResyncStoredConnectionWebhooksOptions<P extends IntegrationProvider, TContext, TObsolete> {
   provider: P;
   store: Pick<IntegrationStore, "listDestinationsByConnection" | "saveDestination">;
   conn: ConnectionRecord;
@@ -181,7 +181,7 @@ type RemoveStoredBaseOptions<P extends IntegrationProvider, TItem, TContext> = {
   connectionErrorMessage: string;
 };
 
-export type RemoveStoredConnectionWebhooksOptions<
+type RemoveStoredConnectionWebhooksOptions<
   P extends IntegrationProvider,
   TItem,
   TContext = undefined,

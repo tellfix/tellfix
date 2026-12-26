@@ -9,6 +9,7 @@ import { issues } from "../src/db/schema/index.ts";
 import { getStore } from "../src/store/index.ts";
 import { createPostgresStore } from "../src/store/postgres.ts";
 import { TEST_STORE, workerDatabaseUrl } from "./env.ts";
+import { resetStore } from "./harness.ts";
 import { makeIssue, makeProject, makeUser, REPORT_METADATA } from "./helpers.ts";
 
 // Postgres-only behaviour; the shared suite covers the store itself.
@@ -35,6 +36,24 @@ describe.skipIf(TEST_STORE !== "postgres")("Postgres store", () => {
       page = await getStore().issues.listForProject(project.id, { limit: 1, after: page.at(-1) });
     }
     expect(seen).toEqual(ids);
+  });
+
+  it("starts every test empty: a reset clears every table, whatever refers to what", async () => {
+    await makeIssue((await makeProject((await makeUser()).id)).id);
+    await getDb().insert(schema.webhookEvents).values({ id: "evt_reset", type: "test" });
+    const tables = await getDb().execute<{ name: string }>(
+      sql`select quote_ident(tablename) as name from pg_tables where schemaname = 'public'`,
+    );
+    const filled = async () => {
+      const names: string[] = [];
+      for (const { name } of tables) {
+        if ((await getDb().execute(sql.raw(`select 1 from ${name} limit 1`))).length > 0) names.push(name);
+      }
+      return names;
+    };
+    expect(await filled()).toEqual(expect.arrayContaining(["users", "teams", "projects", "issues", "webhook_events"]));
+    await resetStore();
+    expect(await filled()).toEqual([]);
   });
 
   it("has a valid index for each lookup across projects and teams", async () => {
@@ -70,6 +89,46 @@ describe.skipIf(TEST_STORE !== "postgres")("Postgres store", () => {
     });
     const found = await getStore().issues.listSummariesForProject(project.id, { filter: "errors" });
     expect(found.map((r) => r.id)).toEqual([id]);
+  });
+
+  it("listFeatureRequests selects only lean columns and applies LIMIT in SQL", async () => {
+    const user = await makeUser("lean-feature-sql@pg.test");
+    const project = await makeProject(user.id);
+    const feature = await getStore().features.create({ projectId: project.id, title: "Lean SQL", description: null });
+    const req = await makeIssue(project.id, { kind: "feature", text: "Need lean projection", screenshotKey: null });
+    await getStore().features.attach(req.id, feature.id);
+
+    const queries: string[] = [];
+    const client = postgres(workerDatabaseUrl());
+    const loggedDb = drizzle(client, {
+      schema,
+      logger: {
+        logQuery(query) {
+          queries.push(query);
+        },
+      },
+    });
+    const store = createPostgresStore(loggedDb);
+
+    try {
+      const rows = await store.issues.listFeatureRequests(project.id, { featureId: feature.id, limit: 10 });
+      expect(rows.map((r) => r.id)).toEqual([req.id]);
+      expect(queries).toHaveLength(1);
+      const sqlText = queries[0]!.toLowerCase();
+      expect(sqlText).toContain("limit");
+      expect(sqlText).not.toContain('"embedding"');
+      expect(sqlText).not.toContain('"region"');
+      expect(sqlText).not.toContain('"crash"');
+      expect(sqlText).not.toContain('"screenshot_key"');
+      expect(sqlText).not.toContain('"crop_key"');
+      expect(sqlText).not.toContain('"video_key"');
+      expect(sqlText).not.toContain('"session_key"');
+      expect(sqlText).not.toContain('"events_key"');
+      expect(sqlText).not.toContain('"crash_key"');
+      expect(sqlText).not.toContain("select *");
+    } finally {
+      await client.end();
+    }
   });
 
   it("runs a constant number of queries for bulk tag replacement and removal across 100 issues and 50 tags", async () => {

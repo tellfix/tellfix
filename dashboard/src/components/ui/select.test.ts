@@ -22,12 +22,14 @@ const SORTS: SelectOption[] = [
   { value: "priority", label: "Priority" },
 ];
 
-function mount(value: string, options: SelectOption[], placeholder?: string) {
+function mount(value: string, options: SelectOption[], placeholder?: string, disabled?: boolean) {
   const onValueChange = vi.fn();
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
   roots.push(root);
-  act(() => root.render(createElement(Select, { value, options, placeholder, onValueChange, "aria-label": "Sort" })));
+  act(() =>
+    root.render(createElement(Select, { value, options, placeholder, disabled, onValueChange, "aria-label": "Sort" })),
+  );
   const trigger = () => {
     const el = host.querySelector("button");
     if (!el) throw new Error("no trigger");
@@ -50,6 +52,7 @@ describe("select", () => {
     expect(trigger().getAttribute("role")).toBe("combobox");
     expect(trigger().getAttribute("aria-label")).toBe("Sort");
     expect(trigger().textContent).toBe("Priority");
+    expect(trigger().className).toContain("min-h-6");
   });
 
   it("opens our menu, marks the current one, and hands back the one picked", () => {
@@ -141,5 +144,34 @@ describe("select", () => {
 
     const label = host.querySelector<HTMLLabelElement>('label[for="sort-select"]');
     expect(label?.control).toBe(trigger);
+  });
+
+  it("applies shared interactive, disabled, and open state classes on the trigger", () => {
+    const { trigger, open } = mount("newest", SORTS);
+    const classes = trigger().className.split(/\s+/);
+    expect(classes).toEqual(
+      expect.arrayContaining([
+        "focus-ring",
+        "open-ring",
+        "disabled:cursor-not-allowed",
+        "disabled:opacity-50",
+        "enabled:hover:bg-interactive-hover",
+        "enabled:active:bg-interactive-hover",
+        "data-[state=open]:bg-interactive-hover",
+      ]),
+    );
+    expect(trigger().getAttribute("data-state")).toBe("closed");
+    open();
+    expect(trigger().getAttribute("data-state")).toBe("open");
+  });
+
+  it("exposes the disabled attribute on disabled triggers and keeps the menu closed", () => {
+    const { trigger, open } = mount("newest", SORTS, undefined, true);
+    expect(trigger().disabled).toBe(true);
+    expect(trigger().hasAttribute("disabled")).toBe(true);
+    expect(trigger().hasAttribute("data-disabled")).toBe(true);
+    open();
+    expect(trigger().getAttribute("data-state")).toBe("closed");
+    expect(document.querySelectorAll('[role="option"]')).toHaveLength(0);
   });
 });

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   checkRateLimit,
+  claimRateLimitBatch,
   clientIp,
   createRateLimit,
   ipNetwork,
@@ -113,6 +114,13 @@ describe("memoryHitCounter", () => {
     expect(await counter.hit("b", 60_000, at(3_000))).toEqual({ count: 2, resetAt: at(61_000) });
     expect(await counter.hit("a", 60_000, at(4_000))).toEqual({ count: 1, resetAt: at(64_000) });
   });
+
+  it("increments by a batched amount within a window and resets when it ends", async () => {
+    const counter = memoryHitCounter();
+    expect(await counter.hit("a", 60_000, at(0), 3)).toEqual({ count: 3, resetAt: at(60_000) });
+    expect(await counter.hit("a", 60_000, at(10_000), 4)).toEqual({ count: 7, resetAt: at(60_000) });
+    expect(await counter.hit("a", 60_000, at(60_000), 2)).toEqual({ count: 2, resetAt: at(120_000) });
+  });
 });
 
 describe("clientIp", () => {
@@ -220,6 +228,44 @@ describe("checkRateLimit", () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     const counter: HitCounter = { hit: () => Promise.reject(new Error("db down")) };
     expect(await checkRateLimit(counter, "k", rule, at(0))).toEqual({ limited: false });
+    expect(error).toHaveBeenCalledOnce();
+  });
+});
+
+describe("claimRateLimitBatch", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("allows a full batch when within max and splits partial quota when crossing max", async () => {
+    const counter = memoryHitCounter();
+    const batchRule = { max: 5, windowMs: 60_000 };
+
+    expect(await claimRateLimitBatch(counter, "k", batchRule, at(0), 3)).toEqual({ allowed: 3, limited: false });
+    expect(await claimRateLimitBatch(counter, "k", batchRule, at(1_500), 4)).toEqual({
+      allowed: 2,
+      limited: true,
+      retryAfterSeconds: 59,
+    });
+    expect(await claimRateLimitBatch(counter, "k", batchRule, at(2_000), 3)).toEqual({
+      allowed: 0,
+      limited: true,
+      retryAfterSeconds: 58,
+    });
+    // Window reset starts fresh.
+    expect(await claimRateLimitBatch(counter, "k", batchRule, at(60_000), 5)).toEqual({ allowed: 5, limited: false });
+  });
+
+  it("does not hit the counter when amount is zero or negative", async () => {
+    const hit = vi.fn();
+    const counter: HitCounter = { hit };
+    expect(await claimRateLimitBatch(counter, "k", rule, at(0), 0)).toEqual({ allowed: 0, limited: false });
+    expect(await claimRateLimitBatch(counter, "k", rule, at(0), -2)).toEqual({ allowed: 0, limited: false });
+    expect(hit).not.toHaveBeenCalled();
+  });
+
+  it("fails open and allows the full batch when the counter fails", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const counter: HitCounter = { hit: () => Promise.reject(new Error("db down")) };
+    expect(await claimRateLimitBatch(counter, "k", rule, at(0), 5)).toEqual({ allowed: 5, limited: false });
     expect(error).toHaveBeenCalledOnce();
   });
 });

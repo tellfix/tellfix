@@ -75,12 +75,21 @@ interface Generation {
   snapshotChars: number;
 }
 
+const hasOwn = Object.prototype.hasOwnProperty;
+
 /** Roughly how long `value` is as JSON, without building it. */
-function roughChars(value: unknown): number {
+export function roughChars(value: unknown): number {
   if (typeof value === "string") return value.length + 3;
   if (typeof value !== "object" || value === null) return 6;
   let chars = 2;
-  for (const key of Object.keys(value)) chars += key.length + 4 + roughChars((value as Record<string, unknown>)[key]);
+  if (Array.isArray(value)) {
+    for (let i = 0, len = value.length; i < len; i++) chars += 1 + roughChars(value[i]);
+    return chars;
+  }
+  const record = value as Record<string, unknown>;
+  for (const key in record) {
+    if (hasOwn.call(record, key)) chars += key.length + 4 + roughChars(record[key]);
+  }
   return chars;
 }
 

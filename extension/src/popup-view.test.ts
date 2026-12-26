@@ -11,6 +11,7 @@ const signedOut: Status = {
   projects: [],
   projectsLoaded: false,
   projectsError: null,
+  commandError: null,
   projectId: null,
   page: { ok: true, origin: "https://a.test" },
   hasPageWidget: false,
@@ -42,6 +43,7 @@ function draw(status: Status | null, state: string | null | PopupViewState = nul
     chooseDestination: vi.fn(),
     toggleAutoCapture: vi.fn(),
     openDashboard: vi.fn(),
+    dismissCommandError: vi.fn(),
   };
   drawPopup(root, status, actions, state);
   const buttonNamed = (name: string) => [...root.querySelectorAll("button")].find((b) => b.textContent === name);
@@ -482,6 +484,57 @@ describe("the popup", () => {
     expect(linkRule(forTouch)).toMatch(/min-height:\s*44px;/);
   });
 
+  it("keeps disabled footer links at full opacity with no underline for contrast", () => {
+    const css = readFileSync(join(import.meta.dirname, "popup.css"), "utf8");
+    const disabledRules = [...css.matchAll(/([^{}]*button\.link:disabled[^{}]*)\{([^}]*)\}/g)];
+    expect(disabledRules.length).toBeGreaterThan(0);
+    for (const [, , body = ""] of disabledRules) {
+      expect(body).not.toMatch(/opacity\s*:/);
+    }
+    const dedicatedRule = css.match(/button\.link:disabled\s*\{[^}]*\}/)?.[0] ?? "";
+    expect(dedicatedRule).toMatch(/text-decoration:\s*none;/);
+    expect(dedicatedRule).toMatch(/cursor:\s*default;/);
+  });
+
+  it("keeps every focus-visible outline in the Highlight colour under forced colors", () => {
+    const css = readFileSync(join(import.meta.dirname, "popup.css"), "utf8");
+    const [normal = "", forced = ""] = css.split("@media (forced-colors: active)");
+    const selectors = [
+      "h1:focus-visible",
+      ".radio-option:has(input:focus-visible)",
+      "select:focus-visible",
+      "button.primary:focus-visible",
+      "button.secondary:focus-visible",
+      "button.link:focus-visible",
+      ".check-row input:focus-visible",
+    ];
+    for (const selector of selectors) {
+      const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const rule = `${escaped}[^{}]*\\{[^}]*`;
+      expect(normal, selector).toMatch(new RegExp(`${rule}outline:\\s*2px solid`));
+      expect(forced, selector).toMatch(new RegExp(`${rule}outline-color:\\s*Highlight`));
+    }
+  });
+
+  it("gates every hover rule behind @media (hover: hover)", () => {
+    const css = readFileSync(join(import.meta.dirname, "popup.css"), "utf8");
+    const hoverMediaBlocks = [...css.matchAll(/@media\s*\(hover:\s*hover\)\s*\{(?:[^{}]*\{[^}]*\})*[^{}]*\}/g)].map(
+      (m) => m[0],
+    );
+    const gatedCss = hoverMediaBlocks.join("\n");
+    const ungatedCss = hoverMediaBlocks.reduce((rest, block) => rest.replace(block, ""), css);
+
+    expect(ungatedCss).not.toMatch(/:hover\b/);
+    for (const selector of [
+      ".radio-option:hover:not(.is-selected):not(.is-disabled)",
+      "button.primary:hover:not(:disabled)",
+      "button.secondary:hover:not(:disabled)",
+      "button.link:hover:not(:disabled)",
+    ]) {
+      expect(gatedCss).toContain(selector);
+    }
+  });
+
   it("renders initial loading markup in popup.html and loading view mode when status is null", () => {
     const html = readFileSync(join(import.meta.dirname, "popup.html"), "utf8");
     const parsed = new DOMParser().parseFromString(html, "text/html");
@@ -580,5 +633,76 @@ describe("the popup", () => {
 
     expect(checkbox(draw({ ...signedIn, projectId: "p1", autoCapture: true }).root)!.checked).toBe(true);
     expect(checkbox(draw({ ...signedIn, projectId: "p1", autoCapture: null }).root)).toBeNull();
+  });
+
+  it("renders a dismissible shortcut error banner above the view and restores focus on dismiss", () => {
+    const message = "<script>alert(1)</script> A report is already in progress on this page.";
+    const { root, actions } = draw({ ...signedIn, projectId: "p1", commandError: message });
+    document.body.append(root);
+    try {
+      const banner = root.querySelector<HTMLElement>(".command-error")!;
+      const view = root.querySelector<HTMLElement>(".view")!;
+      expect(banner).not.toBeNull();
+      expect(banner.getAttribute("role")).toBe("alert");
+      expect(banner.nextElementSibling).toBe(view);
+      expect(banner.querySelector(".command-error-title")?.textContent).toBe("Shortcut failed");
+      expect(banner.querySelector(".command-error-message")?.textContent).toBe(message);
+      expect(banner.querySelector("script")).toBeNull();
+
+      const dismiss = banner.querySelector<HTMLButtonElement>(".command-error-dismiss")!;
+      expect(dismiss.textContent).toBe("Dismiss");
+      dismiss.focus();
+      dismiss.click();
+      expect(actions.dismissCommandError).toHaveBeenCalledTimes(1);
+
+      // Re-drawing with commandError: null removes the banner and moves focus to #project.
+      drawPopup(root, { ...signedIn, projectId: "p1", commandError: message }, actions, { commandError: null });
+      expect(root.querySelector(".command-error")).toBeNull();
+      expect(document.activeElement).toBe(root.querySelector("#project"));
+    } finally {
+      root.remove();
+    }
+  });
+
+  it("deduplicates commandError against loginError, projectsError, page.reason, and local action error", () => {
+    const sameAsLogin = draw({ ...signedOut, loginError: "Signed out.", commandError: "Signed out." });
+    expect(sameAsLogin.root.querySelector(".command-error")).toBeNull();
+    expect(sameAsLogin.root.querySelector(".error")?.textContent).toBe("Signed out.");
+
+    const sameAsProjects = draw({
+      ...signedIn,
+      projects: [],
+      projectsLoaded: false,
+      projectsError: "Offline",
+      commandError: "Offline",
+    });
+    expect(sameAsProjects.root.querySelector(".command-error")).toBeNull();
+    expect(sameAsProjects.root.querySelector(".error")?.textContent).toBe("Offline");
+
+    const sameAsPageReason = draw({
+      ...signedIn,
+      projectId: "p1",
+      page: { ok: false, reason: "Browsers don't let extensions run on their own pages." },
+      commandError: "Browsers don't let extensions run on their own pages.",
+    });
+    expect(sameAsPageReason.root.querySelector(".command-error")).toBeNull();
+
+    const sameAsActionError = draw(
+      { ...signedIn, projectId: "p1", commandError: "Busy" },
+      { error: "Busy", commandError: "Busy" },
+    );
+    expect(sameAsActionError.root.querySelector(".command-error")).toBeNull();
+    expect(sameAsActionError.root.querySelector(".error")?.textContent).toBe("Busy");
+  });
+
+  it("styles the shortcut error banner with zero CSS transitions and font weights 400 and 700", () => {
+    const css = readFileSync(join(import.meta.dirname, "popup.css"), "utf8");
+    const bannerRules = css.match(/\.command-error[^{]*\{[^}]*\}/g) ?? [];
+    expect(bannerRules.length).toBeGreaterThanOrEqual(4);
+    for (const rule of bannerRules) {
+      expect(rule).not.toMatch(/transition\s*:/);
+      const weights = [...rule.matchAll(/font-weight:\s*(\d+)/g)].map((m) => m[1]);
+      for (const weight of weights) expect(["400", "700"]).toContain(weight);
+    }
   });
 });

@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import type { DestinationInputs, ProjectDestination } from "@tellfix/shared";
+import type { DestinationInputs } from "@tellfix/shared";
 
 import { api } from "../lib/api";
 import {
@@ -7,21 +7,17 @@ import {
   mondayFeatureGroup,
   mondayInstallResult,
   mondaySuggestedStatus,
-  stopSendingConfirmationText,
   syncsStatus,
 } from "../lib/integrations";
-import { useDestinationAction, type DestinationAction } from "../lib/use-destination-action";
+import { useDestinationSettings } from "../lib/use-destination-settings";
 import { usePick, usePickRejection } from "../lib/use-pick";
 import { Checkbox, DESTINATION_SELECT_CLASS, DestinationSettingsFooter } from "./DestinationControls";
-import { OAuthDestinationCard } from "./OAuthDestinationCard";
+import { OAuthDestinationCard, type OAuthSettingsRenderProps } from "./OAuthDestinationCard";
 import { MondayMark } from "./ProviderMark";
-import { Button } from "./ui/button";
 import { Loading } from "./ui/loading";
 import { Select } from "./ui/select";
 
 const selectClass = `${DESTINATION_SELECT_CLASS} mt-1`;
-
-type MondayDestinationRecord = Extract<ProjectDestination, { provider: "monday" }>;
 
 /** No group picked: bugs go to the board's top group, feature requests where bugs go. */
 const NO_GROUP = "";
@@ -49,6 +45,7 @@ export function MondayDestination({
     <OAuthDestinationCard
       provider="monday"
       projectId={projectId}
+      projectName={projectName}
       teamId={teamId}
       teamName={teamName}
       result={mondayInstallResult}
@@ -65,74 +62,17 @@ export function MondayDestination({
       addLabel="Add account"
       showAdd={false}
       showStatusBadge
-      renderReauth={({ connection, busy, connecting, onConnect }) => (
-        <div className="space-y-3">
-          <p className="text-sm text-error">
-            Monday.com no longer accepts Tellfix for {connection.label}: its access was revoked or has lapsed. Reports
-            aren't being sent. Connect Monday.com again; the board and what you picked on it stay as they are.
-          </p>
-          <div className="flex justify-end">
-            <Button type="button" variant="outline" size="sm" disabled={busy || connecting} onClick={onConnect}>
-              <MondayMark className="size-4" /> {connecting ? "Connecting…" : "Reconnect Monday.com"}
-            </Button>
-          </div>
-        </div>
-      )}
-      renderSettings={({
-        connectionId,
-        destination,
-        pending,
-        setPending,
-        confirmingStop,
-        onRequestStop,
-        onCancelStop,
-        onChanged,
-      }) => (
-        <ItemSettings
-          key={connectionId}
-          projectId={projectId}
-          projectName={projectName}
-          teamName={teamName}
-          connectionId={connectionId}
-          destination={destination}
-          pending={pending}
-          setPending={setPending}
-          confirmingStop={confirmingStop}
-          onRequestStop={onRequestStop}
-          onCancelStop={onCancelStop}
-          onChanged={onChanged}
-        />
-      )}
+      reauthMessage={(label) =>
+        `Monday.com no longer accepts Tellfix for ${label}: its access was revoked or has lapsed. Reports aren't being sent. Connect Monday.com again; the board and what you picked on it stay as they are.`
+      }
+      reauthLabel="Reconnect Monday.com"
+      renderSettings={(props) => <ItemSettings {...props} />}
     />
   );
 }
 
-function ItemSettings({
-  projectId,
-  projectName,
-  teamName,
-  connectionId: conn,
-  destination,
-  pending,
-  setPending,
-  confirmingStop,
-  onRequestStop,
-  onCancelStop,
-  onChanged,
-}: {
-  projectId: string;
-  projectName: string;
-  teamName: string;
-  connectionId: string;
-  destination: MondayDestinationRecord | null;
-  /** The card's: shared with its Disconnect. */
-  pending: DestinationAction | null;
-  setPending: (pending: DestinationAction | null) => void;
-  confirmingStop: boolean;
-  onRequestStop: () => void;
-  onCancelStop: () => void;
-  onChanged: () => void;
-}) {
+function ItemSettings(props: OAuthSettingsRenderProps<"monday">) {
+  const { connectionId: conn, destination, onChanged } = props;
   const saved = destination?.config;
   const [boardId, setBoardId] = useState(saved?.board.id ?? "");
   const [groupId, setGroupId] = useState(saved?.group?.id ?? NO_GROUP);
@@ -148,10 +88,6 @@ function ItemSettings({
     saved?.status ? (saved.status.open ? String(saved.status.open.id) : NO_LABEL) : null,
   );
   const [syncStatus, setSyncStatus] = useState(syncsStatus(saved));
-  const { busy, error, run } = useDestinationAction({ pending, setPending });
-  // The test report, with the form as it stood when sent: once the form is
-  // edited, "created" no longer describes what Save would do.
-  const [sent, setSent] = useState<{ url: string; draft: string } | null>(null);
 
   const boards = usePick(useCallback(() => api.mondayBoards(conn), [conn]));
   // The saved board stays pickable even past the pages the list reads.
@@ -197,6 +133,20 @@ function ItemSettings({
   const loadError = boards.error ?? detail.error;
   // Saved to sync, but monday wouldn't add the webhook that says when an item changes.
   const webhookMissing = !!destination && !!saved?.status && syncsStatus(saved) && !saved.webhook;
+  const {
+    busy,
+    save: saveDestination,
+    footerProps,
+  } = useDestinationSettings({
+    ...props,
+    provider: "monday",
+    ready,
+    draftKey,
+    loadError,
+    createLabel: "Send reports to Monday.com",
+    testLinkText: "see the item in Monday.com",
+    testLinkSuffix: ". It's safe to delete.",
+  });
 
   function save() {
     if (!ready) return;
@@ -213,12 +163,8 @@ function ItemSettings({
       }),
       syncStatus,
     };
-    void run("save", async () => {
-      setSent(null);
-      // Every new report is sent once saved: there's no paused state here.
-      await api.saveDestination(projectId, "monday", { connectionId: conn, config, enabled: true });
-      onChanged();
-    });
+    // Every new report is sent once saved: there's no paused state here.
+    saveDestination(config);
   }
 
   if (boards.error) return <p className="text-xs text-error">{boards.error}</p>;
@@ -355,37 +301,7 @@ function ItemSettings({
         </div>
       )}
 
-      <DestinationSettingsFooter
-        saved={Boolean(destination)}
-        ready={ready}
-        busy={busy}
-        pending={pending}
-        createLabel="Send reports to Monday.com"
-        onTest={() =>
-          void run("test", async () => {
-            setSent(null);
-            const item = await api.testDestination(projectId, "monday");
-            setSent({ url: item.url, draft: draftKey });
-          })
-        }
-        confirmingStop={confirmingStop}
-        stopMessage={stopSendingConfirmationText({ projectName, teamName, provider: "monday" })}
-        onRequestStop={onRequestStop}
-        onConfirmStop={() =>
-          void run("stop", async () => {
-            setSent(null);
-            await api.deleteDestination(projectId, "monday");
-            onCancelStop();
-            onChanged();
-          })
-        }
-        onCancelStop={onCancelStop}
-        error={error ?? loadError}
-        sent={sent}
-        draftKey={draftKey}
-        testLinkText="see the item in Monday.com"
-        testLinkSuffix=". It's safe to delete."
-      />
+      <DestinationSettingsFooter {...footerProps} />
     </form>
   );
 }

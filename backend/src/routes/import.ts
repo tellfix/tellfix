@@ -6,6 +6,7 @@ import { z } from "zod";
 import { deliverIssue } from "../integrations/dispatch.ts";
 import { projectAccess } from "../lib/access.ts";
 import { runInBackground } from "../runtime/background.ts";
+import { mapBounded } from "../storage/types.ts";
 import { triageError } from "../store/issue-triage.ts";
 import type { NewIssue, Store } from "../store/types.ts";
 import type { AppEnv } from "../types.ts";
@@ -25,6 +26,10 @@ import type { AppEnv } from "../types.ts";
 
 /** The most items one request takes. */
 const IMPORT_BATCH_MAX = 100;
+/** The most reports one request creates at once, so a full batch doesn't hold
+ *  every database connection. A store may ask for fewer
+ *  (`IssueStore.createConcurrency`). */
+const IMPORT_CREATE_CONCURRENCY = 10;
 /** The most bytes one request may send: room for a full batch of long items,
  *  so a body that is mostly not reports is refused before it is read in full. */
 export const IMPORT_BODY_MAX = 15 * 1024 * 1024;
@@ -134,26 +139,45 @@ function why(error: z.ZodError): string {
     .join("; ");
 }
 
+/** Normalized key for deduplicating (source, originalId) pairs within a batch. */
+function importKey(source: string, importId: string): string {
+  return JSON.stringify([source, importId]);
+}
+
 /** The report with this (source, id) already in the project, if any. */
 async function existing(store: Store, projectId: string, item: ParsedItem): Promise<string | null> {
   return (await store.issues.findImported(projectId, item.source, item.originalId))?.id ?? null;
 }
 
-/** Imports one item; never throws. */
-async function importOne(store: Store, projectId: string, raw: unknown, index: number): Promise<ImportOutcome> {
+interface ValidEntry {
+  index: number;
+  item: ParsedItem;
+  status: NonNullable<NewIssue["status"]>;
+  createdAt: Date;
+}
+
+/** Validates one raw item; returns either a failed outcome or a parsed entry.
+ *  `undatedAt` is when an item that doesn't say was reported. */
+function validateItem(
+  raw: unknown,
+  index: number,
+  undatedAt: Date,
+): { ok: true; entry: ValidEntry } | { ok: false; outcome: ImportOutcome } {
   const parsed = itemSchema.safeParse(raw);
   if (!parsed.success) {
     const named = typeof raw === "object" && raw !== null ? (raw as Partial<ImportItem>) : {};
     return {
-      index,
-      ...(typeof named.source === "string" && { source: named.source }),
-      ...(typeof named.originalId === "string" && { originalId: named.originalId }),
-      status: "failed",
-      error: why(parsed.error),
+      ok: false,
+      outcome: {
+        index,
+        ...(typeof named.source === "string" && { source: named.source }),
+        ...(typeof named.originalId === "string" && { originalId: named.originalId }),
+        status: "failed",
+        error: why(parsed.error),
+      },
     };
   }
   const item = parsed.data;
-  const named = { index, source: item.source, originalId: item.originalId };
   const status = item.status ?? (item.closeReason ? "closed" : "new");
   const refused = triageError(
     { id: "", status: "new", priority: "none", closeReason: null },
@@ -162,11 +186,25 @@ async function importOne(store: Store, projectId: string, raw: unknown, index: n
       ...(item.closeReason && { closeReason: item.closeReason }),
     },
   );
-  if (refused) return { ...named, status: "failed", error: refused };
+  if (refused) {
+    return {
+      ok: false,
+      outcome: { index, source: item.source, originalId: item.originalId, status: "failed", error: refused },
+    };
+  }
+  const createdAt = item.createdAt ? new Date(item.createdAt) : undatedAt;
+  return { ok: true, entry: { index, item, status, createdAt } };
+}
 
+/** Creates one validated item (falling back to findImported on a concurrent
+ *  insert race); never throws. */
+async function createEntry(
+  store: Store,
+  projectId: string,
+  { index, item, status, createdAt }: ValidEntry,
+): Promise<ImportOutcome> {
+  const named = { index, source: item.source, originalId: item.originalId };
   try {
-    const already = await existing(store, projectId, item);
-    if (already) return { ...named, status: "skipped", id: already };
     const id = crypto.randomUUID();
     const issue: NewIssue = {
       id,
@@ -190,7 +228,7 @@ async function importOne(store: Store, projectId: string, raw: unknown, index: n
       closeReason: item.closeReason ?? null,
       importSource: item.source,
       importId: item.originalId,
-      ...(item.createdAt && { createdAt: new Date(item.createdAt) }),
+      createdAt,
     };
     try {
       await store.issues.create(issue);
@@ -205,6 +243,49 @@ async function importOne(store: Store, projectId: string, raw: unknown, index: n
   } catch (error) {
     console.error(`[import] ${item.source}:${item.originalId} failed:`, error);
     return { ...named, status: "failed", error: "Could not save this report; try again" };
+  }
+}
+
+/** Imports every item with one (source, originalId), in batch order: once one
+ *  is stored, the later ones are skipped with its id. One that fails leaves the
+ *  next to try. */
+async function importGroup(
+  store: Store,
+  projectId: string,
+  group: readonly ValidEntry[],
+  alreadyId: string | undefined,
+  results: ImportOutcome[],
+): Promise<void> {
+  let storedId = alreadyId;
+  for (const entry of group) {
+    const { index, item } = entry;
+    if (storedId !== undefined) {
+      results[index] = { index, source: item.source, originalId: item.originalId, status: "skipped", id: storedId };
+      continue;
+    }
+    const outcome = await createEntry(store, projectId, entry);
+    results[index] = outcome;
+    if (outcome.status !== "failed") storedId = outcome.id;
+  }
+}
+
+/** The ids of the groups already in the project, by key. When the lookup fails
+ *  (one id the database can't take fails it for all), none: the store refuses a
+ *  second copy, so each item is still skipped, created or failed by itself. */
+async function storedIds(
+  store: Store,
+  projectId: string,
+  groups: ReadonlyMap<string, readonly ValidEntry[]>,
+): Promise<Map<string, string>> {
+  const refs = [...groups.values()].flatMap(([first]) =>
+    first ? [{ source: first.item.source, importId: first.item.originalId }] : [],
+  );
+  try {
+    const matches = await store.issues.findImportedMany(projectId, refs);
+    return new Map(matches.map((match) => [importKey(match.source, match.importId), match.id]));
+  } catch (error) {
+    console.error("[import] lookup failed, trying each report by itself:", error);
+    return new Map();
   }
 }
 
@@ -233,12 +314,33 @@ export const importRoute = new Hono<AppEnv>().post(
     const deps = c.get("deps");
     const projectId = access.project.id;
 
-    // One at a time: a later duplicate of an earlier item in the same batch is
-    // then found and skipped.
+    const { items } = parsed.data;
+    const received = Date.now();
     const results: ImportOutcome[] = [];
-    for (const [index, raw] of parsed.data.items.entries()) {
-      results.push(await importOne(deps.store, projectId, raw, index));
+    const groups = new Map<string, ValidEntry[]>();
+    for (const [index, raw] of items.entries()) {
+      // Creates finish in any order, so undated reports are dated a
+      // millisecond apart to stay in the order they were sent.
+      const checked = validateItem(raw, index, new Date(received - items.length + index));
+      if (!checked.ok) {
+        results[index] = checked.outcome;
+        continue;
+      }
+      const { source, originalId } = checked.entry.item;
+      const key = importKey(source, originalId);
+      const group = groups.get(key);
+      if (group) group.push(checked.entry);
+      else groups.set(key, [checked.entry]);
     }
+
+    const stored = await storedIds(deps.store, projectId, groups);
+    const atOnce = Math.min(
+      IMPORT_CREATE_CONCURRENCY,
+      deps.store.issues.createConcurrency ?? IMPORT_CREATE_CONCURRENCY,
+    );
+    await mapBounded([...groups], atOnce, ([key, group]) =>
+      importGroup(deps.store, projectId, group, stored.get(key), results),
+    );
 
     const created = results.flatMap((r) => (r.status === "created" ? [r.id] : []));
     if (parsed.data.deliver && deps.store.integrations && created.length > 0) {

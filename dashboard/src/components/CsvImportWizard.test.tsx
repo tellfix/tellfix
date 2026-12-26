@@ -4,7 +4,7 @@ import { createMemoryRouter } from "react-router";
 import { RouterProvider } from "react-router/dom";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { api } from "../lib/api";
+import { api, AuthRedirectError } from "../lib/api";
 import { CsvImportWizard, type CsvImportWizardProps } from "./CsvImportWizard";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -293,7 +293,10 @@ describe("CsvImportWizard", () => {
   });
 
   const markerRows = (count: number) =>
-    ["Issue ID,Title", ...Array.from({ length: count }, (_, i) => `MK-${i + 1},Issue ${i + 1}`)].join("\n");
+    [
+      "Issue ID,Title,Created At",
+      ...Array.from({ length: count }, (_, i) => `MK-${i + 1},Issue ${i + 1},2026-01-02`),
+    ].join("\n");
   const allCreated = (items: ReadonlyArray<{ originalId: string }>) => ({
     created: items.length,
     skipped: 0,
@@ -311,32 +314,37 @@ describe("CsvImportWizard", () => {
     await act(async () => buttonByText(host, "Preview import")?.click());
   }
 
-  it("asks before leaving mid-import, and stops after the batch it is on when told to", async () => {
-    let answer = () => {};
-    const importSpy = vi.spyOn(api, "importIssues").mockImplementation(
-      (_id, body) =>
-        new Promise((resolve) => {
-          answer = () => resolve(allCreated(body.items));
-        }),
-    );
+  it("asks before leaving mid-import, and stops after the batches it is on when told to", async () => {
+    const answers: Array<() => void> = [];
+    const importSpy = vi
+      .spyOn(api, "importIssues")
+      .mockImplementation((_id, body) => new Promise((resolve) => answers.push(() => resolve(allCreated(body.items)))));
     const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
     const { host, router, onImported } = await renderWizard();
-    await uploadCsv(host, "marker-export.csv", markerRows(250));
+    await uploadCsv(host, "marker-export.csv", markerRows(600));
     await toPreview(host);
-    await act(async () => buttonByText(host, "Import 250 reports")?.click());
+    await act(async () => buttonByText(host, "Import 600 reports")?.click());
     const unload = new Event("beforeunload", { cancelable: true });
     window.dispatchEvent(unload);
     expect(unload.defaultPrevented).toBe(true);
+    expect(importSpy).toHaveBeenCalledTimes(4);
 
     await act(async () => router.navigate("/elsewhere"));
     expect(confirm).toHaveBeenCalledTimes(1);
-    expect(host.textContent).toContain("Importing batch 1 of 3");
+    expect(host.textContent).toContain("Importing batch 1 of 6");
+
+    // One batch done sends the next: 2 to 5 are on their way, 6 waits.
+    await act(async () => answers[0]?.());
+    expect(importSpy).toHaveBeenCalledTimes(5);
 
     await act(async () => router.navigate("/elsewhere"));
     expect(host.textContent).toBe("Elsewhere");
-    await act(async () => answer());
-    expect(importSpy).toHaveBeenCalledTimes(1);
-    expect(onImported).toHaveBeenCalledExactlyOnceWith({ created: 100, features: 0 });
+    expect(onImported).not.toHaveBeenCalled();
+    await act(async () => {
+      for (const answer of answers) answer();
+    });
+    expect(importSpy).toHaveBeenCalledTimes(5);
+    expect(onImported).toHaveBeenCalledExactlyOnceWith({ created: 500, features: 0 });
   });
 
   it("tells the page what a run added before it failed, then only what the retry adds", async () => {
@@ -408,5 +416,228 @@ describe("CsvImportWizard", () => {
     await uploadCsv(other.host, "semicolons.csv", "Issue ID;Title\nA;One\n");
     expect(other.host.querySelector('[role="alert"]')?.textContent).toContain("semicolons or tabs");
     expect(buttonByText(other.host, "Map columns")?.disabled).toBe(true);
+  });
+
+  it("sends a 5,000-row file at most four batches at a time", async () => {
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const importSpy = vi.spyOn(api, "importIssues").mockImplementation(async (_id, body) => {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      inFlight -= 1;
+      return allCreated(body.items);
+    });
+
+    let finishImport = () => {};
+    const finished = new Promise<void>((resolve) => {
+      finishImport = resolve;
+    });
+    const { host, onImported } = await renderWizard({
+      onRunningChange: (running) => {
+        if (!running) finishImport();
+      },
+    });
+    await uploadCsv(host, "marker-5000.csv", markerRows(5000));
+    await toPreview(host);
+
+    await act(async () => {
+      buttonByText(host, "Import 5000 reports")?.click();
+      await finished;
+    });
+
+    expect(importSpy).toHaveBeenCalledTimes(50);
+    expect(maxInFlight).toBe(4);
+    expect(host.textContent).toContain("Sent in batches of up to 100 reports (50 of 50 batches completed).");
+    expect(onImported).toHaveBeenCalledExactlyOnceWith({ created: 5000, features: 0 });
+  });
+
+  const inFileOrder: Array<{ why: string; csv: string; deliver?: boolean }> = [
+    { why: "reports go to the trackers", csv: markerRows(250), deliver: true },
+    // The server keeps the row that reaches it first, and the preview promises that is the first in the file.
+    { why: "an ID repeats", csv: `${markerRows(249)}\nMK-1,Same again,2026-01-02` },
+    // The server dates it on arrival.
+    { why: "a row has no date", csv: `${markerRows(249)}\nMK-250,Undated,` },
+  ];
+  it.each(inFileOrder)("sends one batch at a time, in file order, when $why", async ({ csv, deliver = false }) => {
+    const answers: Array<() => void> = [];
+    const importSpy = vi
+      .spyOn(api, "importIssues")
+      .mockImplementation((_id, body) => new Promise((resolve) => answers.push(() => resolve(allCreated(body.items)))));
+    const { host } = await renderWizard();
+    await uploadCsv(host, "marker-export.csv", csv);
+    await toPreview(host);
+    if (deliver) await act(async () => host.querySelector<HTMLInputElement>('input[type="checkbox"]')?.click());
+    await act(async () => buttonByText(host, "Import 250 reports")?.click());
+
+    for (const sent of [1, 2, 3]) {
+      expect(importSpy).toHaveBeenCalledTimes(sent);
+      await act(async () => answers[sent - 1]?.());
+    }
+    expect(importSpy.mock.calls.map(([, body]) => body.items[0]?.originalId)).toEqual(["MK-1", "MK-101", "MK-201"]);
+    expect(importSpy.mock.calls.every(([, body]) => (body.deliver ?? false) === deliver)).toBe(true);
+    expect(host.textContent).toContain("Import complete");
+  });
+
+  it("retries only failed and unstarted batches (2, 4, and 5) when batch 2 of 5 fails while batches 1 and 3 succeed", async () => {
+    const firstRunDeferred: Array<{
+      firstId: string;
+      resolve: () => void;
+      reject: (err: Error) => void;
+    }> = [];
+    let retryPhase = false;
+    const retriedFirstIds: string[] = [];
+
+    const importSpy = vi.spyOn(api, "importIssues").mockImplementation((_id, body) => {
+      const firstId = body.items[0]?.originalId ?? "";
+      if (retryPhase) {
+        retriedFirstIds.push(firstId);
+        return Promise.resolve(allCreated(body.items));
+      }
+      return new Promise((resolve, reject) => {
+        firstRunDeferred.push({
+          firstId,
+          resolve: () => resolve(allCreated(body.items)),
+          reject,
+        });
+      });
+    });
+
+    const { host, onImported } = await renderWizard();
+    await uploadCsv(host, "marker-500.csv", markerRows(500));
+    await toPreview(host);
+
+    await act(async () => {
+      buttonByText(host, "Import 500 reports")?.click();
+    });
+
+    // Batches 1, 2, 3, 4 are in flight; batch 5 is still queued.
+    expect(importSpy).toHaveBeenCalledTimes(4);
+    expect(firstRunDeferred.map((d) => d.firstId)).toEqual(["MK-1", "MK-101", "MK-201", "MK-301"]);
+
+    // Batch 2 fails first (halts dispatching batch 5), batches 1 & 3 succeed, batch 4 also fails.
+    await act(async () => {
+      firstRunDeferred[1]?.reject(new Error("Connection reset"));
+      firstRunDeferred[0]?.resolve();
+      firstRunDeferred[2]?.resolve();
+      firstRunDeferred[3]?.reject(new Error("Gateway timeout"));
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Batch 5 was never dispatched during run 1.
+    expect(importSpy).toHaveBeenCalledTimes(4);
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Batch 2 of 5 failed: Connection reset");
+    expect(onImported).toHaveBeenLastCalledWith({ created: 200, features: 0 });
+
+    // Retry remaining should send ONLY batches 2 (MK-101), 4 (MK-301), and 5 (MK-401).
+    retryPhase = true;
+    await act(async () => {
+      buttonByText(host, "Retry remaining")?.click();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(retriedFirstIds).toEqual(["MK-101", "MK-301", "MK-401"]);
+    expect(importSpy).toHaveBeenCalledTimes(7);
+    expect(host.textContent).toContain("Import complete");
+    expect(onImported).toHaveBeenLastCalledWith({ created: 300, features: 0 });
+    expect(onImported).toHaveBeenCalledTimes(2);
+  });
+
+  it("renders server-side failed rows in ascending CSV row order even when later batches resolve first", async () => {
+    const deferred: Array<{ resolve: () => void }> = [];
+
+    vi.spyOn(api, "importIssues").mockImplementation((_id, body) => {
+      const batchNumber = deferred.length + 1;
+      const failLocalIndex = 49;
+      return new Promise((resolve) => {
+        deferred.push({
+          resolve: () =>
+            resolve({
+              created: body.items.length - 1,
+              skipped: 0,
+              failed: 1,
+              results: body.items.map(({ originalId }, index) =>
+                index === failLocalIndex
+                  ? {
+                      index,
+                      source: "markerio",
+                      originalId,
+                      status: "failed" as const,
+                      error: `server error batch ${batchNumber}`,
+                    }
+                  : {
+                      index,
+                      source: "markerio",
+                      originalId,
+                      status: "created" as const,
+                      id: `id-${originalId}`,
+                    },
+              ),
+            }),
+        });
+      });
+    });
+
+    const { host } = await renderWizard();
+    await uploadCsv(host, "marker-400.csv", markerRows(400));
+    await toPreview(host);
+
+    await act(async () => {
+      buttonByText(host, "Import 400 reports")?.click();
+    });
+    expect(deferred).toHaveLength(4);
+
+    // Resolve batches in reverse order: 4 -> 3 -> 2 -> 1
+    await act(async () => {
+      deferred[3]?.resolve();
+      await Promise.resolve();
+      deferred[2]?.resolve();
+      await Promise.resolve();
+      deferred[1]?.resolve();
+      await Promise.resolve();
+      deferred[0]?.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(host.textContent).toContain("Import complete");
+    expect(host.textContent).toContain("Rows not imported (4)");
+    const failedItems = [...host.querySelectorAll("ul li")].map((li) => li.textContent?.trim());
+    expect(failedItems).toEqual([
+      "MK-50: server error batch 1",
+      "MK-150: server error batch 2",
+      "MK-250: server error batch 3",
+      "MK-350: server error batch 4",
+    ]);
+  });
+
+  it("sends no more batches once the session is gone, and still reports what went in", async () => {
+    const requests: Array<{ answer: () => void; refuse: (err: Error) => void }> = [];
+    const importSpy = vi.spyOn(api, "importIssues").mockImplementation(
+      (_id, body) =>
+        new Promise((resolve, reject) => {
+          requests.push({ answer: () => resolve(allCreated(body.items)), refuse: reject });
+        }),
+    );
+    const { host, onImported } = await renderWizard();
+    await uploadCsv(host, "marker-600.csv", markerRows(600));
+    await toPreview(host);
+    await act(async () => buttonByText(host, "Import 600 reports")?.click());
+    expect(requests).toHaveLength(4);
+
+    await act(async () => {
+      requests[0]?.refuse(new AuthRedirectError("Unauthorized"));
+      requests[1]?.answer();
+      requests[2]?.refuse(new AuthRedirectError("Unauthorized"));
+      requests[3]?.refuse(new AuthRedirectError("Unauthorized"));
+    });
+
+    expect(importSpy).toHaveBeenCalledTimes(4);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(onImported).toHaveBeenCalledExactlyOnceWith({ created: 100, features: 0 });
   });
 });

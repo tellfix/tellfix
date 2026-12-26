@@ -9,8 +9,12 @@ import { IssueTrail } from "../components/IssueTrail";
 import { Lightbox } from "../components/Lightbox";
 import { ReportEnvironment, ReportHeaderMeta, ReportMediaColumn, ReportTranscript } from "../components/ReportContent";
 import { Button } from "../components/ui/button";
+import { FormField } from "../components/ui/form-field";
+import { Input } from "../components/ui/input";
+import { useLiveAnnouncer } from "../components/ui/live-announcer-context";
 import { LoadError } from "../components/ui/load-error";
 import { Loading } from "../components/ui/loading";
+import { StatusBanner } from "../components/ui/status-banner";
 import { api, ApiError } from "../lib/api";
 import { getReportNoteDisplay, issueTitle } from "../lib/issue";
 import { useAppEvents } from "../lib/use-app-events";
@@ -47,6 +51,7 @@ function GuestHead() {
 }
 
 function GuestCommentsSection({ token }: { token: string }) {
+  const { announce } = useLiveAnnouncer();
   const [comments, setComments] = useState<SharedComment[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -104,6 +109,7 @@ function GuestCommentsSection({ token }: { token: string }) {
       });
       setComments((prev) => [...prev, created]);
       setBody("");
+      announce("Comment posted.", "polite");
     } catch (err) {
       setSubmitError((err as Error).message);
     } finally {
@@ -119,11 +125,9 @@ function GuestCommentsSection({ token }: { token: string }) {
       </div>
 
       {!loaded ? (
-        <p className="px-1 text-xs text-muted">Loading comments…</p>
+        <Loading label="Loading comments…" className="block px-1 text-xs" />
       ) : loadError ? (
-        <p role="alert" className="px-1 text-xs text-error">
-          {loadError}
-        </p>
+        <StatusBanner className="px-1 text-xs">{loadError}</StatusBanner>
       ) : threads.length === 0 ? (
         <div className="rounded-xl bg-elevated px-4 py-5 text-center">
           <MessageSquare className="mx-auto mb-1.5 size-4 text-muted" aria-hidden />
@@ -178,37 +182,47 @@ function GuestCommentsSection({ token }: { token: string }) {
 
       <form onSubmit={(e) => void handleSubmit(e)} className="rounded-xl bg-elevated p-4 space-y-3">
         <div className="grid gap-3 sm:grid-cols-2">
-          <div className="space-y-1">
-            <label htmlFor="guest-comment-name" className="block text-xs text-muted">
-              Your name
-            </label>
-            <input
-              id="guest-comment-name"
-              type="text"
-              required
-              maxLength={80}
-              value={guestName}
-              onChange={(e) => setGuestName(e.target.value)}
-              disabled={busy}
-              placeholder="Jane Doe"
-              className="h-8 w-full rounded-md border border-interactive bg-background px-2.5 text-xs text-emphasis focus-ring placeholder:text-muted"
-            />
-          </div>
-          <div className="space-y-1">
-            <label htmlFor="guest-comment-email" className="block text-xs text-muted">
-              Email (optional)
-            </label>
-            <input
-              id="guest-comment-email"
-              type="email"
-              maxLength={254}
-              value={guestEmail}
-              onChange={(e) => setGuestEmail(e.target.value)}
-              disabled={busy}
-              placeholder="jane@example.com"
-              className="h-8 w-full rounded-md border border-interactive bg-background px-2.5 text-xs text-emphasis focus-ring placeholder:text-muted"
-            />
-          </div>
+          <FormField
+            id="guest-comment-name"
+            label="Your name"
+            className="space-y-1"
+            labelClassName="text-xs text-muted"
+          >
+            {(control) => (
+              <Input
+                {...control}
+                type="text"
+                required
+                autoComplete="name"
+                maxLength={80}
+                value={guestName}
+                onChange={(e) => setGuestName(e.target.value)}
+                disabled={busy}
+                placeholder="Jane Doe"
+                className="h-8 rounded-md bg-background px-2.5 text-xs"
+              />
+            )}
+          </FormField>
+          <FormField
+            id="guest-comment-email"
+            label="Email (optional)"
+            className="space-y-1"
+            labelClassName="text-xs text-muted"
+          >
+            {(control) => (
+              <Input
+                {...control}
+                type="email"
+                autoComplete="email"
+                maxLength={254}
+                value={guestEmail}
+                onChange={(e) => setGuestEmail(e.target.value)}
+                disabled={busy}
+                placeholder="jane@example.com"
+                className="h-8 rounded-md bg-background px-2.5 text-xs"
+              />
+            )}
+          </FormField>
         </div>
         <div className="space-y-1">
           <label htmlFor="guest-comment-body" className="block text-xs text-muted">
@@ -226,11 +240,7 @@ function GuestCommentsSection({ token }: { token: string }) {
             className="w-full resize-y rounded-lg border border-interactive bg-background p-2.5 text-sm text-emphasis focus-ring placeholder:text-muted"
           />
         </div>
-        {submitError && (
-          <p role="alert" className="text-xs text-error">
-            {submitError}
-          </p>
-        )}
+        {submitError && <StatusBanner className="text-xs">{submitError}</StatusBanner>}
         <div className="flex items-center justify-between gap-2">
           <span className="text-xs text-muted">Visible to anyone with this share link</span>
           <Button type="submit" size="sm" disabled={busy || !guestName.trim() || !body.trim()}>
