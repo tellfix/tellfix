@@ -7,7 +7,7 @@ import { drawPopup, showPopupError, type PendingAction, type PopupActions } from
 // inline status feedback. Written against callbacks so tests can drive it
 // without a browser; popup.ts wires it to the real WebExtension APIs.
 
-export interface PopupControllerDeps {
+interface PopupControllerDeps {
   root: HTMLElement;
   tabId: number;
   send: <T>(message: PopupMessage) => Promise<T>;

@@ -19,8 +19,8 @@ export interface RecordLib {
 }
 
 /** Sibling script filenames. */
-export const SCREENSHOT_FILE = "widget-capture-screenshot.js";
-export const RECORD_FILE = "widget-capture-record.js";
+const SCREENSHOT_FILE = "widget-capture-screenshot.js";
+const RECORD_FILE = "widget-capture-record.js";
 
 /** Where each capture sibling publishes itself. */
 export const SCREENSHOT_GLOBAL = "__tellfixCaptureScreenshot";
