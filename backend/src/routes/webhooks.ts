@@ -40,11 +40,7 @@ import { Webhook } from "standardwebhooks";
 import { z } from "zod";
 import type { SubscriptionStatus } from "@tellfix/shared";
 
-import {
-  appUrlOf as asanaAppUrlOf,
-  openWebhookSecret as openAsanaWebhookSecret,
-  staleWebhookKey,
-} from "../integrations/asana.ts";
+import { appUrlOf as asanaAppUrlOf, staleWebhookKey } from "../integrations/asana.ts";
 import { pullStatusFromAsana } from "../integrations/asana-sync.ts";
 import { pullStatusFromNotion } from "../integrations/notion-sync.ts";
 import { openAdoWebhookSecret } from "../integrations/azure-devops.ts";
@@ -65,7 +61,7 @@ import {
   webhookKeyMatches as teamworkWebhookKeyMatches,
 } from "../integrations/teamwork.ts";
 import { pullStatusFromTeamwork } from "../integrations/teamwork-sync.ts";
-import { appUrlOf as clickupAppUrlOf, openWebhookSecret } from "../integrations/clickup.ts";
+import { appUrlOf as clickupAppUrlOf } from "../integrations/clickup.ts";
 import { pullStatusFromClickup } from "../integrations/clickup-sync.ts";
 import { pullCommentFromGithub, pullCommentFromJira, pullCommentFromLinear } from "../integrations/comment-sync.ts";
 import { pullStatusFromGithub } from "../integrations/github-sync.ts";
@@ -76,13 +72,12 @@ import { pullStatusFromLinear } from "../integrations/linear-sync.ts";
 import { appUrlOf, openShortcut, type ShortcutCredentials } from "../integrations/shortcut.ts";
 import { pullStatusFromShortcut } from "../integrations/shortcut-sync.ts";
 import { pushStatusEverywhere } from "../integrations/syncs.ts";
-import { reportUnreadableToken } from "../integrations/tokens.ts";
+import { openWebhookSecret, reportUnreadableToken } from "../integrations/tokens.ts";
 import { trelloWebhookUrl } from "../integrations/trello.ts";
 import { cardSync, pullStatusFromTrello, staleCard } from "../integrations/trello-sync.ts";
 import { answerWithinBudget, dispatchStatusMoveEffects, runWebhookSyncBatch } from "../integrations/webhook-batch.ts";
 import { sendIssueStatusEvents } from "../integrations/webhook-events.ts";
 import { pullStatusFromIntercom } from "../integrations/intercom-sync.ts";
-import { openWebhookSecret as openZendeskSecret } from "../integrations/zendesk.ts";
 import { pullStatusFromZendesk } from "../integrations/zendesk-sync.ts";
 import { UnreadableCredentialsError } from "../store/credentials.ts";
 import { planForProductId, type DodoSettings } from "../lib/dodo.ts";
@@ -971,7 +966,7 @@ export const asanaWebhook = new Hono<AppEnv>().post("/asana/:connectionId/:proje
   }
   let secret: string;
   try {
-    secret = await openAsanaWebhookSecret(settings, target.connection, projectId, config.webhook);
+    secret = await openWebhookSecret(settings, target.connection, projectId, config.webhook);
   } catch (err) {
     if (!(err instanceof UnreadableCredentialsError)) throw err;
     // 500 so Asana sends it again once the key is put back.
@@ -1057,7 +1052,7 @@ export const zendeskWebhook = new Hono<AppEnv>().post("/zendesk/:connectionId/:p
   if (webhookId !== undefined && webhookId !== config.webhook.id) return c.json({ received: true });
   let secret: string;
   try {
-    secret = await openZendeskSecret(settings, target.connection, projectId, config.webhook);
+    secret = await openWebhookSecret(settings, target.connection, projectId, config.webhook);
   } catch (err) {
     if (!(err instanceof UnreadableCredentialsError)) throw err;
     // 500 so Zendesk sends it again once the key is put back.
