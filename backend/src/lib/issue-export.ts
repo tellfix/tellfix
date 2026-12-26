@@ -98,22 +98,23 @@ async function* toCsv(c: Context<AppEnv>, project: ProjectRecord, batches: Batch
         .join("");
     head = "";
   }
-  if (head) yield head;
 }
 
 /**
  * The file, read from the store only as fast as it is downloaded, and no
  * further once the download is given up. The first rows are read before this
- * returns, so a store that is down is an error, not half a file.
+ * returns, so a store that is down is an error, not half a file. Returns null
+ * when no rows match.
  */
 export async function streamExport(
   c: Context<AppEnv>,
   project: ProjectRecord,
   batches: Batches,
-): Promise<ReadableStream<Uint8Array>> {
+): Promise<ReadableStream<Uint8Array> | null> {
   const encoder = new TextEncoder();
   const csv = toCsv(c, project, batches);
   let next: IteratorResult<string> | null = await csv.next();
+  if (next.done) return null;
   return new ReadableStream<Uint8Array>(
     {
       async pull(controller) {

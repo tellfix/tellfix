@@ -44,7 +44,9 @@ const pageOf = (from: number, size = 100) => Array.from({ length: size }, (_, i)
 describe("streamExport", () => {
   it("reads on only as the file is downloaded, and stops when the download is given up", async () => {
     const { c, store, listExportRows } = reading(pageOf(0), pageOf(100), pageOf(200), pageOf(300, 5));
-    const reader = (await streamExport(c, project, exportMatching(store, "p1", {}))).getReader();
+    const stream = await streamExport(c, project, exportMatching(store, "p1", {}));
+    expect(stream).not.toBeNull();
+    const reader = stream!.getReader();
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(listExportRows).toHaveBeenCalledTimes(1);
     await reader.read();
@@ -62,15 +64,15 @@ describe("streamExport", () => {
 
     const later = reading(pageOf(0));
     later.listExportRows.mockResolvedValueOnce(pageOf(0)).mockRejectedValueOnce(new Error("lost"));
-    const file = new Response(await streamExport(later.c, project, exportMatching(later.store, "p1", {})));
+    const stream = await streamExport(later.c, project, exportMatching(later.store, "p1", {}));
+    expect(stream).not.toBeNull();
+    const file = new Response(stream);
     await expect(file.text()).rejects.toThrow("lost");
   });
 
-  it("is a header alone when nothing matches", async () => {
+  it("returns null when nothing matches", async () => {
     const { c, store } = reading();
-    const text = await new Response(await streamExport(c, project, exportMatching(store, "p1", {}))).text();
-    expect(text.trim().split("\r\n")).toHaveLength(1);
-    expect(text).toContain("report_url");
+    expect(await streamExport(c, project, exportMatching(store, "p1", {}))).toBeNull();
   });
 });
 
