@@ -86,6 +86,31 @@ describe("reduceFlow", () => {
     expect(failed.step.name).toBe("error");
     expect(formMounted(failed)).toBe(false);
     expect(reduceFlow(failed, { type: "retry" })).toBe(failed);
+    expect(reduceFlow(failed, { type: "open" })).toBe(failed);
+  });
+
+  it("recovers a retryable error back to its form on open", () => {
+    const bugFailed = run([
+      { type: "mark" },
+      { type: "marked" },
+      { type: "submit" },
+      { type: "failed", run: 0, message: "Signed out", retry: true },
+    ]);
+    expect(reduceFlow(bugFailed, { type: "open" }).step.name).toBe("composing");
+
+    const featureFailed = run([
+      { type: "feature" },
+      { type: "submit" },
+      { type: "failed", run: 0, message: "Signed out", retry: true },
+    ]);
+    expect(reduceFlow(featureFailed, { type: "open" }).step.name).toBe("requesting");
+
+    const commentFailed = run([
+      { type: "comment" },
+      { type: "submit" },
+      { type: "failed", run: 0, message: "Signed out", retry: true },
+    ]);
+    expect(reduceFlow(commentFailed, { type: "open" }).step.name).toBe("commenting");
   });
 
   it("sends only from the form its kind uses", () => {
