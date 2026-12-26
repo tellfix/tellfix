@@ -17,7 +17,7 @@ export function SettingsPage({
   children?: ReactNode;
 }) {
   return (
-    <div className="min-h-0 flex-1 lg:overflow-y-auto">
+    <div className="min-h-0 flex-1 lg:overflow-y-auto lg:scrollbar-gutter-stable">
       <div className="mx-auto w-full max-w-2xl px-4 py-8 sm:px-6 sm:py-10">
         <h1 className="text-lg font-bold tracking-tight text-emphasis">{title}</h1>
         <p className="mt-1 text-sm text-muted">{subtitle}</p>
@@ -29,9 +29,9 @@ export function SettingsPage({
 
 export function StandaloneSettingsShell({ children }: { children?: ReactNode }) {
   return (
-    <div className="flex min-h-dvh flex-col bg-background">
+    <div className="flex min-h-dvh flex-col bg-background lg:h-dvh lg:overflow-hidden">
       <SkipLink />
-      <header>
+      <header className="shrink-0 lg:overflow-y-auto lg:scrollbar-gutter-stable">
         <div className="mx-auto flex h-14 w-full max-w-2xl items-center justify-between px-4 sm:px-6">
           <Wordmark />
           <Link to="/" className="text-sm text-muted hover:text-emphasis">

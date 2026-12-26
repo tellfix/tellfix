@@ -35,6 +35,7 @@ describe("SettingsPage", () => {
     expect(outer?.className).toContain("min-h-0");
     expect(outer?.className).toContain("flex-1");
     expect(outer?.className).toContain("lg:overflow-y-auto");
+    expect(outer?.className).toContain("lg:scrollbar-gutter-stable");
 
     const container = outer?.firstElementChild;
     expect(container?.className).toContain("max-w-2xl");
@@ -68,6 +69,8 @@ describe("StandaloneSettingsShell", () => {
 
     const header = host.querySelector("header");
     expect(header).not.toBeNull();
+    expect(header?.className).toContain("lg:overflow-y-auto");
+    expect(header?.className).toContain("lg:scrollbar-gutter-stable");
     expect(header?.firstElementChild?.className).toContain("h-14");
     expect(header?.textContent).toContain("tellfix");
 

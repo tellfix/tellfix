@@ -195,6 +195,13 @@
   }
 }
 
+/* ---- scroll ----
+   Reserve the classic scrollbar track on desktop scroll panes so centered
+   content does not shift horizontally when filtering or switching routes. */
+@utility scrollbar-gutter-stable {
+  scrollbar-gutter: stable;
+}
+
 /* ---- brand ---- */
 @utility bg-brand {
   background-color: var(--bg-brand);

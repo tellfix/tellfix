@@ -264,7 +264,7 @@ function FeatureView({ featureId, project }: { featureId: string; project: Proje
   }
 
   return (
-    <div className="min-h-0 flex-1 lg:overflow-y-auto">
+    <div className="min-h-0 flex-1 lg:overflow-y-auto lg:scrollbar-gutter-stable">
       <article className="mx-auto w-full max-w-4xl p-4 sm:p-6">
         {back}
         <div className="flex flex-wrap items-start gap-4">
