@@ -40,6 +40,7 @@ export interface WidgetMessages {
   grabbingScreenshotAnnounce: string;
   captureFailedBug: string;
   recordingPreviewAlt: string;
+  replayPreviewAlt: string;
   capturedScreenshotAlt: string;
   editMarkup: string;
   additionalDetailsLabel: string;
@@ -50,6 +51,7 @@ export interface WidgetMessages {
   preferToType: string;
   sessionRecorded: string;
   sessionRecordedWithVoice: string;
+  replayAttached: string;
   voicePrompt: string;
   voiceBusyError: string;
 

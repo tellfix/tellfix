@@ -4,6 +4,8 @@ import { MemoryRouter } from "react-router";
 import type { BillingState } from "@tellfix/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { EVERY_PLAN_INCLUDES } from "../lib/plans";
+
 const sessionMock = { data: { user: { email: "dev@tellfix.io", name: "Dev User" } } };
 const logoutMock = vi.fn().mockResolvedValue(undefined);
 const getBillingStateMock = vi.fn<() => Promise<BillingState>>();
@@ -106,19 +108,47 @@ describe("Billing page", () => {
     const buttons = Array.from(host.querySelectorAll("button")).map((b) => b.textContent);
     expect(buttons).toEqual(expect.arrayContaining(["Choose Starter", "Choose Team", "Choose Agency"]));
     expect(buttons).not.toContain("Choose Founding");
+    expect(host.textContent).toContain("Recommended");
+    expect(host.textContent).not.toContain("Most popular");
+    expect(host.textContent).toContain("Billed monthly");
     expect(host.textContent).toContain("3 projects1,000 reports a month, then $0.05 each12 months of history");
     expect(host.textContent).toContain("15 projects5,000 reports a month, then $0.04 each24 months of history");
     expect(host.textContent).toContain("50 projects15,000 reports a month, then $0.03 each");
     expect(host.textContent).toContain("Remove “Powered by Tellfix”");
     expect(host.textContent).toContain("Custom widget branding");
     expect(host.textContent).not.toContain("(coming soon)");
-    expect(host.textContent).toContain("MCP server, CLI & agent install");
+
+    const sharedSection = host.querySelector("section.bg-interactive-hover");
+    expect(sharedSection?.textContent).toContain("Every plan includes");
+    const listItems = Array.from(host.querySelectorAll("li")).map((li) => li.textContent);
+    for (const feature of EVERY_PLAN_INCLUDES) {
+      expect(listItems.filter((item) => item === feature)).toHaveLength(1);
+    }
 
     await act(async () => {
       logOutBtn?.click();
       await Promise.resolve();
     });
     expect(logoutMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows yearly pooled report limits and 2 months free when Annual is selected", async () => {
+    getBillingStateMock.mockResolvedValue({
+      subscription: null,
+      trial: null,
+      exempt: false,
+      coveredByTeam: false,
+      hasAccess: false,
+    });
+    const host = await renderBilling("/billing?period=annual");
+
+    expect(host.textContent).toContain("$190 billed yearly, 2 months free");
+    expect(host.textContent).toContain("$490 billed yearly, 2 months free");
+    expect(host.textContent).toContain("$990 billed yearly, 2 months free");
+    expect(host.textContent).not.toContain("save 17%");
+    expect(host.textContent).toContain("12,000 reports a year, then $0.05 each");
+    expect(host.textContent).toContain("60,000 reports a year, then $0.04 each");
+    expect(host.textContent).toContain("180,000 reports a year, then $0.03 each");
   });
 
   it("shows account header with email and Log out while loading without Projects link", async () => {
@@ -570,15 +600,19 @@ describe("Billing page", () => {
     expect(group).not.toBeNull();
     const radios = [...(group?.querySelectorAll<HTMLButtonElement>('[role="radio"]') ?? [])];
     expect(radios.map((r) => r.textContent)).toEqual(["Monthly", "Annual"]);
-    expect(radios.map((r) => r.getAttribute("aria-checked"))).toEqual(["false", "true"]);
-    expect(radios.map((r) => r.tabIndex)).toEqual([-1, 0]);
-
-    act(() => radios[1]?.focus());
-    act(() => {
-      radios[1]?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
-    });
-    expect(document.activeElement).toBe(radios[0]);
     expect(radios.map((r) => r.getAttribute("aria-checked"))).toEqual(["true", "false"]);
     expect(radios.map((r) => r.tabIndex)).toEqual([0, -1]);
+
+    act(() => radios[0]?.focus());
+    act(() => {
+      radios[0]?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+    });
+    expect(document.activeElement).toBe(radios[1]);
+    expect(radios.map((r) => r.getAttribute("aria-checked"))).toEqual(["false", "true"]);
+    expect(radios.map((r) => r.tabIndex)).toEqual([-1, 0]);
+    expect(host.textContent).toContain("12,000 reports a year, then $0.05 each");
+    expect(host.textContent).toContain("60,000 reports a year, then $0.04 each");
+    expect(host.textContent).toContain("180,000 reports a year, then $0.03 each");
+    expect(host.textContent).toContain("$190 billed yearly, 2 months free");
   });
 });

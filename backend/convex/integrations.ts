@@ -302,6 +302,26 @@ export const findSentDelivery = serverQuery({
   },
 });
 
+/** All sent deliveries for `provider` whose ticket lives at one of `externalUrls`. */
+export const findSentDeliveries = serverQuery({
+  args: { provider, externalUrls: v.array(v.string()) },
+  handler: async (ctx, { provider, externalUrls }) => {
+    const unique = [...new Set(externalUrls)];
+    const groups = await Promise.all(
+      unique.map((externalUrl) =>
+        ctx.db
+          .query("deliveries")
+          .withIndex("by_provider_url", (q) => q.eq("provider", provider).eq("externalUrl", externalUrl))
+          .collect(),
+      ),
+    );
+    return groups
+      .flat()
+      .filter((r) => r.status === "sent")
+      .map(strip);
+  },
+});
+
 /** The sent delivery the tool knows as `externalId`, of `destinationId`'s
  *  when given; null when none. */
 export const findSentDeliveryByExternalId = serverQuery({
@@ -315,6 +335,27 @@ export const findSentDeliveryByExternalId = serverQuery({
       (r) => r.status === "sent" && (destinationId === undefined || r.destinationId === destinationId),
     );
     return sent ? strip(sent) : null;
+  },
+});
+
+/** All sent deliveries for `provider` whose ticket has one of `externalIds`,
+ *  of `destinationId`'s when given. */
+export const findSentDeliveriesByExternalIds = serverQuery({
+  args: { provider, externalIds: v.array(v.string()), destinationId: v.optional(v.string()) },
+  handler: async (ctx, { provider, externalIds, destinationId }) => {
+    const unique = [...new Set(externalIds)];
+    const groups = await Promise.all(
+      unique.map((externalId) =>
+        ctx.db
+          .query("deliveries")
+          .withIndex("by_provider_external_id", (q) => q.eq("provider", provider).eq("externalId", externalId))
+          .collect(),
+      ),
+    );
+    return groups
+      .flat()
+      .filter((r) => r.status === "sent" && (destinationId === undefined || r.destinationId === destinationId))
+      .map(strip);
   },
 });
 

@@ -39,6 +39,7 @@ export const EN_MESSAGES: WidgetMessages = {
   grabbingScreenshotAnnounce: "Grabbing the screenshot...",
   captureFailedBug: "Couldn't grab the screenshot - your note still gets through.",
   recordingPreviewAlt: "Recording preview",
+  replayPreviewAlt: "Replay preview",
   capturedScreenshotAlt: "Captured screenshot",
   editMarkup: "Edit markup",
   additionalDetailsLabel: "Additional details",
@@ -49,6 +50,7 @@ export const EN_MESSAGES: WidgetMessages = {
   preferToType: "Prefer to type?",
   sessionRecorded: "✓ Session recorded - it will replay in the dashboard.",
   sessionRecordedWithVoice: "✓ Session recorded with voice - it will replay in the dashboard.",
+  replayAttached: "✓ Replay attached - it will replay in the dashboard.",
   voicePrompt: "Say what went wrong",
   voiceBusyError: "Stop recording before sending.",
 
