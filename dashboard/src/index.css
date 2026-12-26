@@ -3,6 +3,16 @@
 @import "./styles/tokens.css";
 
 @custom-variant dark (&:is(.dark *));
+/* Hover is for a mouse or trackpad. Tailwind's own hover: checks only
+   (hover: hover), which some Android phones claim, so a tapped control kept its
+   hover look until the next tap. */
+@custom-variant hover {
+  @media (hover: hover) and (pointer: fine) {
+    &:hover {
+      @slot;
+    }
+  }
+}
 
 /* ============================================================
    TELLFIX - two-layer tokens: Radix primitives (primitives.css)
