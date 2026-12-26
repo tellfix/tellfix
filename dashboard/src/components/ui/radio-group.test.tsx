@@ -208,4 +208,31 @@ describe("RadioGroup", () => {
     act(() => radios[1]?.click());
     expect(onChange).not.toHaveBeenCalled();
   });
+
+  it("defines state-scoped pressed states without overriding checked brand surfaces", () => {
+    const host = mount(
+      <RadioGroup aria-label="Plan" value="pro" onValueChange={() => {}}>
+        <RadioGroupItem value="pro" className="data-[state=checked]:bg-brand data-[state=checked]:text-on-brand">
+          Pro
+        </RadioGroupItem>
+        <RadioGroupItem value="free" className="data-[state=checked]:bg-brand data-[state=checked]:text-on-brand">
+          Free
+        </RadioGroupItem>
+      </RadioGroup>,
+    );
+
+    const radios = [...host.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
+    expect(radios).toHaveLength(2);
+    for (const radio of radios) {
+      const classes = radio.className.split(/\s+/);
+      expect(classes).toEqual(
+        expect.arrayContaining([
+          "data-[state=unchecked]:active:bg-interactive-hover",
+          "data-[state=checked]:active:opacity-80",
+          "data-[state=checked]:bg-brand",
+        ]),
+      );
+      expect(classes.filter((name) => name.startsWith("active:bg-"))).toEqual([]);
+    }
+  });
 });

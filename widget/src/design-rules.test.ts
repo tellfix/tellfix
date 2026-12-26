@@ -46,6 +46,28 @@ function badTokens(pattern: RegExp, allowed: (token: string) => boolean): string
 const FOCUS_HIDDEN =
   /\boutline-none\b|\boutline-0\b|\[outline:\s*none\]|\b(?:focus|focus-visible|focus-within):(?:ring-(?!0\b)|shadow-)/;
 
+/** A braced JSX attribute: braces nest up to five deep. */
+const BRACED = Array.from({ length: 4 }).reduce<string>(
+  (inner) => String.raw`\{(?:[^{}]|${inner})*\}`,
+  String.raw`\{[^{}]*\}`,
+);
+/** A JSX opening tag. Looked ahead for, so one inside another's attribute is found too. */
+const OPENING_TAG = new RegExp(String.raw`(?=(<[A-Za-z][\w.]*(?=[\s>])(?:[^<>{}"]|"[^"]*"|${BRACED})*>))`, "g");
+const CLASS_NAME = new RegExp(String.raw`\sclassName=("[^"]*"|${BRACED})`);
+
+/** Every `<button>` that defines a `hover:` state must also define an `active:`
+ *  pressed state, because `.bb-root` suppresses `-webkit-tap-highlight-color`. */
+function pressedStateOffences(name: string, text: string): string[] {
+  return [...text.matchAll(OPENING_TAG)].flatMap((match) => {
+    const tag = match[1] ?? "";
+    if (!/^<button\b/.test(tag) || text[match.index - 1] === "`" || /\sdisabled(?=[\s>])/.test(tag)) return [];
+    const classes = CLASS_NAME.exec(tag)?.[1] ?? "";
+    if (!/\bhover:/.test(classes) || /\bactive:/.test(classes)) return [];
+    const newlines = text.slice(0, match.index).match(/\n/g)?.length ?? 0;
+    return [`${name}:${newlines + 1}`];
+  });
+}
+
 describe("the widget's design rules", () => {
   it("finds the source it checks", () => {
     expect(FILES.map((f) => f.name)).toContain("components/Composer.tsx");
@@ -122,6 +144,24 @@ describe("the widget's design rules", () => {
       expect(block, utility).toMatch(forced);
     }
     expect(text("lib/launcher-css.ts")).toMatch(forced);
+  });
+
+  it("gives every hoverable button a semantic active: pressed state", () => {
+    const found = FILES.filter((f) => f.name.endsWith(".tsx")).flatMap((f) =>
+      pressedStateOffences(f.name, f.lines.join("\n")),
+    );
+    expect(found).toEqual([]);
+  });
+
+  it("finds a hoverable button missing an active: pressed state", () => {
+    const sample = `
+      <button type="button" className="hover:bg-interactive-hover">
+      <button type="button" className="hover:bg-interactive-hover active:bg-interactive-hover">
+      <button type="button" className={\`\${on ? "bg-brand" : "hover:text-emphasis"}\`}>
+      <button type="button" className={\`\${on ? "bg-brand active:bg-brand-hover" : "hover:text-emphasis active:text-emphasis"}\`}>
+      <button type="button" disabled className="hover:bg-interactive-hover">
+      <button type="button" className="bg-transparent">`;
+    expect(pressedStateOffences("s.tsx", sample)).toEqual(["s.tsx:2", "s.tsx:4"]);
   });
 });
 

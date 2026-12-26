@@ -96,3 +96,30 @@ it("focuses a clicked tab without asking for the keyboard's focus ring", () => {
     host.remove();
   }
 });
+
+it("defines semantic pressed states on unselected and active tabs", () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  try {
+    act(() =>
+      root.render(
+        <Tabs defaultValue="one">
+          <TabsList aria-label="Demo">
+            <TabsTrigger value="one">First</TabsTrigger>
+            <TabsTrigger value="two">Second</TabsTrigger>
+          </TabsList>
+        </Tabs>,
+      ),
+    );
+    const tabs = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+    for (const tab of tabs) {
+      const classes = tab.className.split(/\s+/);
+      expect(classes).toEqual(
+        expect.arrayContaining(["active:bg-interactive-hover", "data-[state=active]:active:opacity-80"]),
+      );
+    }
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});

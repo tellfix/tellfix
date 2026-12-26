@@ -148,8 +148,8 @@ export function FeatureComposer({
             // hover, so a hovered option never looks chosen.
             className={`flex-1 rounded-lg border px-2 py-1.5 text-xs focus-ring ${
               importance === option.value
-                ? "border-interactive bg-interactive-hover text-emphasis"
-                : "border-default text-default hover:text-emphasis"
+                ? "border-interactive bg-interactive-hover text-emphasis active:opacity-80"
+                : "border-default text-default hover:text-emphasis active:bg-interactive-hover active:text-emphasis"
             }`}
           >
             {option.label}
