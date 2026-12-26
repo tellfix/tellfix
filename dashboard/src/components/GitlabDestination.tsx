@@ -13,6 +13,7 @@ import {
   stopSendingConfirmationText,
   syncsStatus,
 } from "../lib/integrations";
+import { useDestinationDismiss } from "../lib/use-destination-dismiss";
 import { useInstallCard } from "../lib/use-install-card";
 import {
   Checkbox,
@@ -51,6 +52,7 @@ export function GitlabDestination({
   teamId: string;
   teamName: string;
 }) {
+  const onDismiss = useDestinationDismiss();
   const { notice, loaded, error, connecting, connectError, connect, changed, retry } = useInstallCard({
     provider: "gitlab",
     projectId,
@@ -82,7 +84,14 @@ export function GitlabDestination({
       ) : !loaded ? (
         <Loading />
       ) : !gitlab?.available ? (
-        <p className="text-sm text-muted">GitLab isn't set up on this deployment.</p>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="text-sm text-muted">GitLab isn't set up on this deployment.</p>
+          {onDismiss && (
+            <Button type="button" variant="ghost" size="sm" data-dismiss-card onClick={onDismiss}>
+              Cancel
+            </Button>
+          )}
+        </div>
       ) : loaded.connections.length === 0 ? (
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -90,6 +99,18 @@ export function GitlabDestination({
               <GitlabMark className="size-4 shrink-0" /> GitLab: open an issue for every report.
             </p>
             <div className="flex items-center gap-2">
+              {onDismiss && !addingServer && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  data-dismiss-card
+                  disabled={connecting}
+                  onClick={onDismiss}
+                >
+                  Cancel
+                </Button>
+              )}
               {oauth && (
                 <Button type="button" variant="outline" size="sm" disabled={connecting} onClick={connect}>
                   <GitlabMark className="size-4" /> {connecting ? "Connecting…" : `Connect ${host}`}
@@ -99,7 +120,13 @@ export function GitlabDestination({
                 type="button"
                 variant={oauth ? "ghost" : "outline"}
                 size="sm"
-                onClick={() => setAddingServer((v) => !v)}
+                onClick={() => {
+                  if (addingServer && onDismiss) {
+                    onDismiss();
+                  } else {
+                    setAddingServer((v) => !v);
+                  }
+                }}
               >
                 {addingServer ? "Cancel" : oauth ? "Use your own GitLab server" : "Connect GitLab"}
               </Button>

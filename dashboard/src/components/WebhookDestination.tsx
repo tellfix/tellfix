@@ -12,6 +12,7 @@ import {
 } from "../lib/integrations";
 import { useDestinationAction } from "../lib/use-destination-action";
 import { useDestinationData } from "../lib/use-destination-data";
+import { useDestinationDismiss } from "../lib/use-destination-dismiss";
 import { CopyButton } from "./CopyButton";
 import {
   Checkbox,
@@ -42,6 +43,7 @@ export function WebhookDestination({
   projectName: string;
   teamId: string;
 }) {
+  const onDismiss = useDestinationDismiss();
   const { data, error, reload, retry } = useDestinationData(teamId, projectId);
   // The endpoint just added, so its secret shows without another click.
   const [added, setAdded] = useState<{ connectionId: string; endpoint: WebhookEndpoint } | null>(null);
@@ -63,7 +65,14 @@ export function WebhookDestination({
       ) : !data ? (
         <Loading />
       ) : !available ? (
-        <p className="text-sm text-muted">Webhooks aren't set up on this deployment.</p>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="text-sm text-muted">Webhooks aren't set up on this deployment.</p>
+          {onDismiss && (
+            <Button type="button" variant="ghost" size="sm" data-dismiss-card onClick={onDismiss}>
+              Cancel
+            </Button>
+          )}
+        </div>
       ) : (
         <div className="space-y-6">
           {endpoints.map(({ destination, connection }) => (
@@ -87,6 +96,7 @@ export function WebhookDestination({
                 projectId={projectId}
                 teamId={teamId}
                 another={endpoints.length > 0}
+                onDismiss={endpoints.length === 0 ? onDismiss : undefined}
                 onAdded={(connectionId, endpoint) => {
                   setAdded({ connectionId, endpoint });
                   reload();
@@ -108,12 +118,14 @@ function AddWebhook({
   projectId,
   teamId,
   another,
+  onDismiss,
   onAdded,
 }: {
   projectId: string;
   teamId: string;
   /** The project already sends to one. */
   another: boolean;
+  onDismiss?: () => void;
   onAdded: (connectionId: string, endpoint: WebhookEndpoint) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -149,14 +161,21 @@ function AddWebhook({
         <Webhook className="size-4" aria-hidden /> Add another webhook
       </Button>
     ) : (
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="flex min-w-0 items-center gap-2 text-sm text-default">
           <Webhook className="size-4 shrink-0" aria-hidden /> Webhook: send every report to Zapier, n8n, Make or your
           own server.
         </p>
-        <Button type="button" variant="outline" size="sm" onClick={() => setOpen(true)}>
-          <Webhook className="size-4" aria-hidden /> Add webhook
-        </Button>
+        <div className="flex shrink-0 items-center gap-2">
+          {onDismiss && (
+            <Button type="button" variant="ghost" size="sm" data-dismiss-card onClick={onDismiss}>
+              Cancel
+            </Button>
+          )}
+          <Button type="button" variant="outline" size="sm" onClick={() => setOpen(true)}>
+            <Webhook className="size-4" aria-hidden /> Add webhook
+          </Button>
+        </div>
       </div>
     );
   }
@@ -189,7 +208,19 @@ function AddWebhook({
         />
       </label>
       <div className="flex items-center justify-end gap-2">
-        <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => setOpen(false)}>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          disabled={busy}
+          onClick={() => {
+            if (!another && onDismiss) {
+              onDismiss();
+            } else {
+              setOpen(false);
+            }
+          }}
+        >
           Cancel
         </Button>
         <Button type="submit" variant="outline" size="sm" disabled={busy || !url.trim()}>

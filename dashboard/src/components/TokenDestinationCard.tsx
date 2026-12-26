@@ -5,6 +5,7 @@ import { api } from "../lib/api";
 import { disconnectConfirmationText } from "../lib/integrations";
 import { useDestinationAction, type DestinationAction } from "../lib/use-destination-action";
 import { useDestinationData } from "../lib/use-destination-data";
+import { useDestinationDismiss } from "../lib/use-destination-dismiss";
 import { DestinationStatusBadge, DisconnectButton, InlineConfirm } from "./DestinationControls";
 import { Button } from "./ui/button";
 import { LoadError } from "./ui/load-error";
@@ -50,6 +51,7 @@ export function TokenDestinationCard<P extends TokenDestinationProvider>({
   renderTokenForm: (args: { connection: IntegrationConnection | undefined; onConnected: () => void }) => ReactNode;
   renderSettings: (props: TokenDestinationSettingsProps<P>) => ReactNode;
 }) {
+  const onDismiss = useDestinationDismiss();
   const { data, error, reload, retry } = useDestinationData(teamId, projectId);
   const [changingToken, setChangingToken] = useState(false);
   // One action for the whole card: a disconnect and a save or test below must
@@ -79,7 +81,7 @@ export function TokenDestinationCard<P extends TokenDestinationProvider>({
             enabled={destination?.enabled ?? true}
           />
         </div>
-        {connection && (
+        {connection ? (
           <div className="flex items-center gap-1">
             <span className="mr-1 text-xs text-muted">{connection.label} · token</span>
             <Button
@@ -103,6 +105,12 @@ export function TokenDestinationCard<P extends TokenDestinationProvider>({
               }}
             />
           </div>
+        ) : (
+          onDismiss && (
+            <Button type="button" variant="ghost" size="sm" data-dismiss-card onClick={onDismiss}>
+              Cancel
+            </Button>
+          )
         )}
       </div>
 
