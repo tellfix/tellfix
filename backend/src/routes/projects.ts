@@ -1,4 +1,4 @@
-import type { CapturedMetadata, IssueCounts, ProjectTeam } from "@tellfix/shared";
+import type { CapturedMetadata, IssueCounts, ProjectAnalytics, ProjectTeam } from "@tellfix/shared";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 
@@ -215,6 +215,11 @@ const issueBaseQuerySchema = z.object({
 });
 
 const issueCountsQuerySchema = issueBaseQuerySchema.omit({ limit: true, cursor: true, view: true, sort: true });
+
+const analyticsQuerySchema = z.object({
+  range: z.enum(["7d", "14d", "30d", "3m", "6m", "12m"]).default("30d"),
+  kind: z.enum(["bug", "feature"]).optional(),
+});
 
 const exportQuerySchema = issueBaseQuerySchema.omit({ limit: true, cursor: true, view: true });
 
@@ -475,6 +480,33 @@ export const projectsRoute = new Hono<AppEnv>()
     const byStatus = await c.get("deps").store.issues.countByStatus(access.project.id, filter);
     const total = Object.values(byStatus).reduce((sum, n) => sum + n, 0);
     return c.json({ byStatus, total } satisfies IssueCounts);
+  })
+  // On-demand feedback analytics rollups for the project, clamped to the
+  // team's plan retention window (`access.benefits.since`).
+  .get("/:id/analytics", async (c) => {
+    const access = await projectAccess(c, c.req.param("id"), "member");
+    if (access instanceof Response) return access;
+    const query = analyticsQuerySchema.safeParse(c.req.query());
+    if (!query.success) return c.json({ error: "Invalid query", issues: query.error.issues }, 400);
+    const { store } = c.get("deps");
+    const analytics = await store.issues.getAnalytics(access.project.id, {
+      range: query.data.range,
+      kind: query.data.kind,
+      since: access.benefits.since,
+    });
+    if (store.teams && analytics.breakdowns.byAssignee.some((entry) => entry.assigneeId !== null)) {
+      const members = await store.teams.members(access.project.teamId);
+      const memberById = new Map(members.map((m) => [m.userId, m]));
+      for (const entry of analytics.breakdowns.byAssignee) {
+        if (!entry.assigneeId) continue;
+        const member = memberById.get(entry.assigneeId);
+        if (member) {
+          entry.name = member.name;
+          entry.email = member.email;
+        }
+      }
+    }
+    return c.json(analytics satisfies ProjectAnalytics);
   })
   // Every report the list's filters match, in its order, as a CSV file.
   .get("/:id/issues/export.csv", async (c) => {

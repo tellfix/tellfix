@@ -1,5 +1,6 @@
 import type { Adapter } from "@auth/core/adapters";
 import type {
+  AnalyticsRange,
   ApiTokenKind,
   BillingPeriod,
   CapturedMetadata,
@@ -25,6 +26,7 @@ import type {
   IssueTriagePatch,
   IssueKind,
   PlanId,
+  ProjectAnalytics,
   ProjectKey,
   Region,
   SubscriptionStatus,
@@ -744,6 +746,12 @@ export interface IssueStore {
   /** How many of the project's issues that match the filter are in each
    *  status (every status listed, 0 for none): one read, not one per status. */
   countByStatus(projectId: string, filter?: IssueFilter): Promise<Record<IssueStatus, number>>;
+  /** On-demand feedback analytics rollups for a single project, clamped to
+   *  `query.since` when provided. */
+  getAnalytics(
+    projectId: string,
+    query: { range: AnalyticsRange; kind?: IssueKind; since?: number; now?: Date },
+  ): Promise<ProjectAnalytics>;
   /** How many of the project's issues are merged into each of `ids`
    *  (`duplicateOf`). Ids with zero merged duplicates may be omitted. */
   mergedCounts(projectId: string, ids: readonly string[], since?: number): Promise<Map<string, number>>;

@@ -60,6 +60,17 @@ import {
   webhookEvents,
   rateLimits,
 } from "../db/schema/index.ts";
+import {
+  ANALYTICS_KIND_ORDER,
+  ANALYTICS_PRIORITY_ORDER,
+  ANALYTICS_STATUS_ORDER,
+  buildTimeBuckets,
+  computeDeltaPct,
+  computeResolutionRate,
+  formatBucketLabel,
+  resolveAnalyticsWindow,
+  sortAndLimitTopPages,
+} from "../lib/analytics.ts";
 import { cursorPriorityRank, noStatusCounts, priorityRank, searchTerms } from "../lib/issue-search.ts";
 import { leaseCutoff, SCHEDULED_RETRIES } from "./delivery-rules.ts";
 import { InvalidAssigneeError, planTriageWrite } from "./issue-triage.ts";
@@ -895,6 +906,190 @@ export function createPostgresStore(db: DB): FullStore {
         const counts = noStatusCounts();
         for (const { status, n } of rows) counts[status] += n;
         return counts;
+      },
+      async getAnalytics(projectId, query) {
+        const window = resolveAnalyticsWindow(query.range, query.now ?? new Date(), query.since);
+        const hasPrevWindow = window.previousEnd.getTime() > window.previousStart.getTime();
+        const kindCond = query.kind !== undefined ? [eq(issues.kind, query.kind)] : [];
+        const curWhere = and(
+          eq(issues.projectId, projectId),
+          gte(issues.createdAt, window.windowStart),
+          lte(issues.createdAt, window.windowEnd),
+          ...kindCond,
+        );
+        const prevWhere = and(
+          eq(issues.projectId, projectId),
+          gte(issues.createdAt, window.previousStart),
+          lt(issues.createdAt, window.previousEnd),
+          ...kindCond,
+        );
+
+        const truncUnit =
+          window.granularity === "day"
+            ? sql.raw("'day'")
+            : window.granularity === "week"
+              ? sql.raw("'week'")
+              : sql.raw("'month'");
+        const createdBucketExpr = sql<string>`to_char(date_trunc(${truncUnit}, ${issues.createdAt} AT TIME ZONE 'UTC'), 'YYYY-MM-DD"T"00:00:00.000"Z"')`;
+        const resolvedBucketExpr = sql<string>`to_char(date_trunc(${truncUnit}, ${issues.statusChangedAt} AT TIME ZONE 'UTC'), 'YYYY-MM-DD"T"00:00:00.000"Z"')`;
+        const platformExpr = sql<string>`coalesce(nullif(${issues.metadata}->>'platform', ''), 'web')`;
+        const sourceExpr = sql<string>`coalesce(nullif(${issues.metadata}->>'source', ''), 'widget')`;
+        const urlExpr = sql<string | null>`nullif(${issues.metadata}->>'url', '')`;
+
+        const kpiSelect = {
+          total: count(),
+          requiringAction: sql<number>`count(*) filter (where ${issues.status} in ('new', 'open', 'in_progress'))::int`,
+          resolvedCount: sql<number>`count(*) filter (where ${issues.status} in ('resolved', 'closed'))::int`,
+          medianMs: sql<
+            string | null
+          >`percentile_cont(0.5) within group (order by extract(epoch from (${issues.statusChangedAt} - ${issues.createdAt})) * 1000) filter (where ${issues.status} in ('resolved', 'closed') and ${issues.statusChangedAt} is not null and ${issues.statusChangedAt} >= ${issues.createdAt})`,
+        };
+
+        const [
+          curKpiRows,
+          prevKpiRows,
+          createdSeriesRows,
+          resolvedSeriesRows,
+          statusRows,
+          priorityRows,
+          kindRows,
+          assigneeRows,
+          tagRows,
+          platformRows,
+          urlRows,
+        ] = await Promise.all([
+          db.select(kpiSelect).from(issues).where(curWhere),
+          hasPrevWindow ? db.select(kpiSelect).from(issues).where(prevWhere) : Promise.resolve([]),
+          db.select({ bucket: createdBucketExpr, n: count() }).from(issues).where(curWhere).groupBy(createdBucketExpr),
+          db
+            .select({ bucket: resolvedBucketExpr, n: count() })
+            .from(issues)
+            .where(
+              and(
+                curWhere,
+                inArray(issues.status, ["resolved", "closed"]),
+                isNotNull(issues.statusChangedAt),
+                gte(issues.statusChangedAt, window.windowStart),
+                lte(issues.statusChangedAt, window.windowEnd),
+              ),
+            )
+            .groupBy(resolvedBucketExpr),
+          db.select({ status: issues.status, n: count() }).from(issues).where(curWhere).groupBy(issues.status),
+          db.select({ priority: issues.priority, n: count() }).from(issues).where(curWhere).groupBy(issues.priority),
+          db.select({ kind: issues.kind, n: count() }).from(issues).where(curWhere).groupBy(issues.kind),
+          db
+            .select({ assigneeId: issues.assigneeId, n: count() })
+            .from(issues)
+            .where(curWhere)
+            .groupBy(issues.assigneeId),
+          db
+            .select({ tagId: projectTags.id, name: projectTags.name, slug: projectTags.slug, n: count() })
+            .from(issueTags)
+            .innerJoin(projectTags, eq(projectTags.id, issueTags.tagId))
+            .innerJoin(issues, eq(issues.id, issueTags.issueId))
+            .where(curWhere)
+            .groupBy(projectTags.id, projectTags.name, projectTags.slug),
+          db
+            .select({ platform: platformExpr, source: sourceExpr, n: count() })
+            .from(issues)
+            .where(curWhere)
+            .groupBy(platformExpr, sourceExpr),
+          db
+            .select({ url: urlExpr, n: count() })
+            .from(issues)
+            .where(and(curWhere, isNotNull(urlExpr)))
+            .groupBy(urlExpr),
+        ]);
+
+        const cur = curKpiRows[0];
+        const prev = prevKpiRows[0];
+        const curTotal = cur?.total ?? 0;
+        const prevTotal = hasPrevWindow ? (prev?.total ?? 0) : 0;
+        const curRequiring = cur?.requiringAction ?? 0;
+        const prevRequiring = hasPrevWindow ? (prev?.requiringAction ?? 0) : 0;
+        const curResolved = cur?.resolvedCount ?? 0;
+        const prevResolved = hasPrevWindow ? (prev?.resolvedCount ?? 0) : 0;
+        const curMedian = cur?.medianMs != null ? Math.round(Number(cur.medianMs)) : null;
+        const prevMedian = hasPrevWindow && prev?.medianMs != null ? Math.round(Number(prev.medianMs)) : null;
+        const curRate = computeResolutionRate(curResolved, curTotal);
+        const prevRate = hasPrevWindow ? computeResolutionRate(prevResolved, prevTotal) : null;
+
+        const createdByBucket = new Map(createdSeriesRows.map((r) => [r.bucket, r.n]));
+        const resolvedByBucket = new Map(resolvedSeriesRows.map((r) => [r.bucket, r.n]));
+        const buckets = buildTimeBuckets(window.windowStart, window.windowEnd, window.granularity);
+        const series = buckets.map((bucketStartMs) => {
+          const iso = new Date(bucketStartMs).toISOString();
+          return {
+            bucketStart: iso,
+            label: formatBucketLabel(bucketStartMs, window.granularity),
+            created: createdByBucket.get(iso) ?? 0,
+            resolved: resolvedByBucket.get(iso) ?? 0,
+          };
+        });
+
+        const statusMap = new Map(statusRows.map((r) => [r.status, r.n]));
+        const priorityMap = new Map(priorityRows.map((r) => [r.priority, r.n]));
+        const kindMap = new Map(kindRows.map((r) => [r.kind, r.n]));
+        const urlMap = new Map<string, number>();
+        for (const row of urlRows) {
+          if (row.url) urlMap.set(row.url, row.n);
+        }
+
+        return {
+          range: window.range,
+          kind: query.kind ?? null,
+          granularity: window.granularity,
+          windowStart: window.windowStart.toISOString(),
+          windowEnd: window.windowEnd.toISOString(),
+          clampedByRetention: window.clampedByRetention,
+          retentionSince: window.retentionSince,
+          kpis: {
+            totalFeedback: {
+              value: curTotal,
+              previous: prevTotal,
+              deltaPct: hasPrevWindow ? computeDeltaPct(curTotal, prevTotal) : null,
+            },
+            requiringAction: {
+              value: curRequiring,
+              previous: prevRequiring,
+              deltaPct: hasPrevWindow ? computeDeltaPct(curRequiring, prevRequiring) : null,
+            },
+            medianResolutionMs: {
+              value: curMedian,
+              previous: prevMedian,
+              deltaPct: hasPrevWindow ? computeDeltaPct(curMedian, prevMedian) : null,
+            },
+            resolutionRate: {
+              value: curRate,
+              previous: prevRate,
+              deltaPct: hasPrevWindow ? computeDeltaPct(curRate, prevRate) : null,
+            },
+          },
+          series,
+          breakdowns: {
+            byStatus: ANALYTICS_STATUS_ORDER.map((status) => ({ status, count: statusMap.get(status) ?? 0 })),
+            byPriority: ANALYTICS_PRIORITY_ORDER.map((priority) => ({
+              priority,
+              count: priorityMap.get(priority) ?? 0,
+            })),
+            byKind: ANALYTICS_KIND_ORDER.map((k) => ({ kind: k, count: kindMap.get(k) ?? 0 })),
+            byAssignee: assigneeRows
+              .filter((r) => r.n > 0)
+              .map((r) => ({ assigneeId: r.assigneeId, name: null, email: null, count: r.n }))
+              .sort((a, b) => b.count - a.count || (a.assigneeId ?? "").localeCompare(b.assigneeId ?? "")),
+            byTag: tagRows
+              .filter((r) => r.n > 0)
+              .map((r) => ({ tagId: r.tagId, name: r.name, slug: r.slug, count: r.n }))
+              .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)),
+            byPlatform: platformRows
+              .filter((r) => r.n > 0)
+              .map((r) => ({ platform: r.platform, source: r.source, count: r.n }))
+              .sort(
+                (a, b) => b.count - a.count || a.platform.localeCompare(b.platform) || a.source.localeCompare(b.source),
+              ),
+            topPages: sortAndLimitTopPages(urlMap),
+          },
+        };
       },
       async mergedCounts(projectId, ids, since) {
         const counts = new Map<string, number>();
