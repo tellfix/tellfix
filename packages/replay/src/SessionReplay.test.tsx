@@ -376,6 +376,62 @@ describe("SessionReplay", () => {
       },
     );
 
+    it.each([240, 263, 400, 1003])(
+      "keeps targets 44px or wider, apart, and over their own ticks at %ipx on coarse pointers",
+      async (width) => {
+        vi.stubGlobal(
+          "matchMedia",
+          vi.fn((query: string) => ({
+            matches: query === "(pointer: coarse)",
+            media: query,
+            addEventListener: vi.fn(),
+            removeEventListener: vi.fn(),
+          })),
+        );
+        const times = [0, 1, 60, 110, 260, 500, 519, 640, 760, 761, 999, 1000];
+        await show(
+          times.map((ms) => at(ms, `at ${ms}`)),
+          width,
+        );
+        const boxes = buttons().map(box);
+        for (const [i, b] of boxes.entries()) {
+          expect(b.right - b.left).toBeGreaterThanOrEqual(44);
+          expect(b.left).toBeGreaterThanOrEqual((boxes[i - 1]?.right ?? -22) - 0.001);
+        }
+        for (const ms of times) {
+          const px = (ms / 1000) * width;
+          const over = buttons().filter((b) => box(b).left <= px && box(b).right >= px);
+          expect(over.some((b) => b.title.split("\n").includes(`at ${ms}`))).toBe(true);
+        }
+      },
+    );
+
+    it("updates marker target widths when pointer coarseness changes", async () => {
+      const listeners = new Set<(e: MediaQueryListEvent) => void>();
+      let matches = false;
+      vi.stubGlobal(
+        "matchMedia",
+        vi.fn((query: string) => ({
+          get matches() {
+            return query === "(pointer: coarse)" ? matches : false;
+          },
+          media: query,
+          addEventListener: (_type: string, cb: (e: MediaQueryListEvent) => void) => listeners.add(cb),
+          removeEventListener: (_type: string, cb: (e: MediaQueryListEvent) => void) => listeners.delete(cb),
+        })),
+      );
+      await show([at(250, "First"), at(320, "Second")], 400);
+      expect(buttons()).toHaveLength(2);
+      expect(buttons().every((b) => box(b).right - box(b).left >= 24)).toBe(true);
+
+      matches = true;
+      act(() => {
+        for (const cb of listeners) cb({ matches: true } as MediaQueryListEvent);
+      });
+      expect(buttons()).toHaveLength(1);
+      expect(box(buttons()[0]!).right - box(buttons()[0]!).left).toBeGreaterThanOrEqual(44);
+    });
+
     it("names the first few of many, and keeps the row only when markers may come", async () => {
       await show(Array.from({ length: 9 }, (_, i) => at(500, `Error ${i + 1}`)));
       expect(buttons().map((b) => b.title)).toEqual(["Error 1\nError 2\nError 3\nError 4\nError 5\n+4 more"]);
