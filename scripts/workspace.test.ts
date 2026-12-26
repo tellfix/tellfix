@@ -446,17 +446,59 @@ describe("steps that can't be taken back", () => {
   });
 
   it("checks whether the standalone CLI version is pending on every push to main", () => {
-    const ci = read(".github/workflows/ci.yml");
-    const start = ci.indexOf("\n  cli-pending:\n");
-    expect(start).toBeGreaterThan(-1);
-    const rest = ci.slice(start + 1);
-    const end = rest.slice(1).search(/\n {2}[a-z-]+:\n/);
-    const body = end === -1 ? rest : rest.slice(0, end + 1);
-    expect(body).toContain("github.ref == 'refs/heads/main'");
-    expect(body).toContain("github.event_name != 'pull_request'");
-    expect(body).not.toContain("paths-filter");
-    expect(body).not.toContain("id-token");
-    expect(body).toContain("tellfix.app/cli/v$version/SHA256SUMS?run=$GITHUB_RUN_ID");
+    const job = parseWorkflowWiring(read(".github/workflows/ci.yml")).find((j) => j.id === "cli-pending");
+    expect(job?.if).toBe("github.event_name != 'pull_request' && github.ref == 'refs/heads/main'");
+    expect(job?.text).not.toMatch(/paths-filter|id-token|secrets\./);
+
+    const script = job?.steps.find((step) => step.run)?.run?.replace(/^[|>][+-]?\n/, "") ?? "";
+    expect(script.trim()).not.toBe("");
+    const { version } = manifest("packages/cli");
+    const dir = mkdtempSync(join(tmpdir(), "tellfix-cli-pending-"));
+    try {
+      // tellfix.app, as curl sees it: SHA256SUMS' status, and what /cli/latest says ("" is an error).
+      writeFileSync(
+        join(dir, "curl"),
+        `#!/bin/sh
+for url; do :; done
+case "$url" in
+  "https://tellfix.app/cli/v${version}/SHA256SUMS?run=7") printf '%s' "$SUMS" ;;
+  "https://tellfix.app/cli/latest?run=7") [ -n "$LATEST" ] || exit 22; echo "$LATEST" ;;
+  *) echo "unexpected $url" >&2; exit 2 ;;
+esac
+`,
+        { mode: 0o755 },
+      );
+      const output = join(dir, "output");
+      const probe = (event: string, sums: string, latest: string) => {
+        writeFileSync(output, "");
+        // Actions runs a step's script with `bash -e`
+        const ran = spawnSync("bash", ["-e", "-c", script], {
+          cwd: fileURLToPath(ROOT),
+          env: {
+            PATH: `${dir}:${process.env.PATH}`,
+            EVENT_NAME: event,
+            GITHUB_OUTPUT: output,
+            GITHUB_RUN_ID: "7",
+            SUMS: sums,
+            LATEST: latest,
+          },
+          encoding: "utf8",
+        });
+        return ran.status === 0 ? readFileSync(output, "utf8").trim() : "failed";
+      };
+      expect(probe("push", "404", "0.0.1")).toBe("pending=true");
+      expect(probe("push", "200", version)).toBe("pending=false");
+      // a rerun of an older release
+      expect(probe("push", "200", "999.0.0")).toBe("pending=false");
+      // uploaded, but the release stopped before it moved latest
+      expect(probe("push", "200", "0.0.1")).toBe("pending=true");
+      // tellfix.app not answering is not an answer
+      expect(probe("push", "503", version)).toBe("failed");
+      expect(probe("push", "200", "")).toBe("failed");
+      expect(probe("workflow_dispatch", "200", version)).toBe("pending=true");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("runs pr-gate on every labelled pull request and validates required and path-filtered job results", () => {

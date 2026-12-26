@@ -600,7 +600,8 @@ jobs:
 
   # Whether tellfix.app lacks packages/cli's version, asked on every push to
   # main rather than only on one that bumps it: a bump whose own run failed
-  # then goes out with the next green run. Cheap, and holds no secret.
+  # then goes out with the next green run. So does one that uploaded the version
+  # but stopped before moving /cli/latest to it. Cheap, and holds no secret.
   cli-pending:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
@@ -622,7 +623,10 @@ jobs:
           if [ "$status" = 404 ]; then
             echo "pending=true" >> "$GITHUB_OUTPUT"
           elif [ "$status" = 200 ]; then
-            echo "pending=false" >> "$GITHUB_OUTPUT"
+            # Uploaded. Released once latest names this version, or a newer one.
+            latest=$(curl --fail --silent --show-error --retry 3 --retry-all-errors "https://tellfix.app/cli/latest?run=$GITHUB_RUN_ID")
+            newest=$(printf '%s\n%s\n' "$version" "$latest" | sort -V | tail -n 1)
+            if [ "$newest" = "$latest" ]; then echo "pending=false" >> "$GITHUB_OUTPUT"; else echo "pending=true" >> "$GITHUB_OUTPUT"; fi
           else
             echo "::error::Unexpected HTTP status $status checking https://tellfix.app/cli/v$version/SHA256SUMS"
             exit 1
