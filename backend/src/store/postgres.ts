@@ -34,6 +34,7 @@ import {
   ingestKeys,
   integrationConnections,
   issueCommentLinks,
+  issueCommentSyncs,
   issueComments,
   issueEvents,
   issues,
@@ -74,6 +75,7 @@ import {
   type WebhookAutoPause,
 } from "./webhook-health.ts";
 import type {
+  CommentSyncRecord,
   DestinationRecord,
   FeatureRequestRecord,
   FullStore,
@@ -1569,6 +1571,59 @@ export function createPostgresStore(db: DB): FullStore {
           )
           .limit(1);
         return Boolean(existing);
+      },
+      async recordCommentSync({
+        commentId,
+        destinationId,
+        provider,
+        status,
+        error,
+        errorCode = null,
+        incrementAttempt = false,
+      }) {
+        const now = new Date();
+        const [row] = await db
+          .insert(issueCommentSyncs)
+          .values({
+            commentId,
+            destinationId,
+            provider,
+            status,
+            error,
+            errorCode,
+            attempts: 1,
+            updatedAt: now,
+          })
+          .onConflictDoUpdate({
+            target: [issueCommentSyncs.commentId, issueCommentSyncs.destinationId],
+            set: {
+              provider,
+              status,
+              error,
+              errorCode,
+              updatedAt: now,
+              ...(incrementAttempt && { attempts: sql`${issueCommentSyncs.attempts} + 1` }),
+            },
+          })
+          .returning();
+        if (!row) throw new Error("comment sync upsert returned no row");
+        return row;
+      },
+      async listCommentSyncs(commentIds) {
+        const unique = [...new Set(commentIds)];
+        const out = new Map<string, CommentSyncRecord[]>();
+        if (unique.length === 0) return out;
+        const rows = await db
+          .select()
+          .from(issueCommentSyncs)
+          .where(inArray(issueCommentSyncs.commentId, unique))
+          .orderBy(asc(issueCommentSyncs.destinationId));
+        for (const row of rows) {
+          const list = out.get(row.commentId) ?? [];
+          list.push(row);
+          out.set(row.commentId, list);
+        }
+        return out;
       },
       async updateComment(id, body, mentionedUserIds) {
         return db.transaction(async (tx) => {

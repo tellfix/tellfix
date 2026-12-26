@@ -198,12 +198,20 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
   }, [issue]);
   const [zoomUrl, setZoomUrl] = useState<string | null>(null);
   const [destinations, setDestinations] = useState<ProjectDestination[]>([]);
+  const [destinationsRefreshKey, setDestinationsRefreshKey] = useState(0);
+  const [commentSyncPollRemaining, setCommentSyncPollRemaining] = useState(0);
   const commentSyncProviders = useMemo(() => {
     const providers: IntegrationProvider[] = [];
     for (const d of issue?.deliveries ?? EMPTY_DELIVERIES) {
       if (d.status !== "sent" || !d.destinationId) continue;
       const dest = destinations.find((x) => x.id === d.destinationId);
-      if (dest && "syncComments" in dest.config && syncsComments(dest.config) && !providers.includes(d.provider)) {
+      if (
+        dest &&
+        dest.connectionStatus !== "needs_reauth" &&
+        "syncComments" in dest.config &&
+        syncsComments(dest.config) &&
+        !providers.includes(d.provider)
+      ) {
         providers.push(d.provider);
       }
     }
@@ -737,6 +745,38 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
     };
   }, [issue, issueId, issueGate, pollRetry]);
 
+  // Refresh comments silently while outbound tracker comment syncs are pending
+  // or immediately after posting a public comment to a synced tracker.
+  const setCommentsData = commentsResource.setData;
+  const hasPendingCommentSync = useMemo(
+    () => comments.some((c) => c.outboundSyncs?.some((s) => s.status === "pending")),
+    [comments],
+  );
+  useEffect(() => {
+    if (!collaborationOn || (!hasPendingCommentSync && commentSyncPollRemaining <= 0)) return;
+    let cancelled = false;
+    const t = setTimeout(() => {
+      api
+        .listIssueComments(issueId)
+        .then((next) => {
+          if (cancelled) return;
+          setCommentsData(next);
+          const stillPending = next.some((c) => c.outboundSyncs?.some((s) => s.status === "pending"));
+          if (next.some((c) => c.outboundSyncs?.some((s) => s.errorCode === "needs_reauth"))) {
+            setDestinationsRefreshKey((n) => n + 1);
+          }
+          setCommentSyncPollRemaining((n) => (stillPending ? Math.max(0, n - 1) : 0));
+        })
+        .catch(() => {
+          if (!cancelled) setCommentSyncPollRemaining(0);
+        });
+    }, 1_500);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+  }, [collaborationOn, hasPendingCommentSync, commentSyncPollRemaining, issueId, setCommentsData]);
+
   // a feature request is reached from, and goes back to, Features
   const fromFeatures = issue?.kind === "feature";
   const back = (
@@ -918,6 +958,8 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
             issueId={issue.id}
             projectId={projectId}
             deliveries={issue.deliveries ?? EMPTY_DELIVERIES}
+            comments={comments}
+            refreshKey={destinationsRefreshKey}
             onChange={(deliveries) => updateIssue((prev) => ({ ...prev, deliveries }))}
             onDestinationsChange={setDestinations}
           />
@@ -996,12 +1038,26 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
             teamAdmin={teamAdmin}
             collaborationOn={triageOn && collaborationOn}
             commentSyncProviders={commentSyncProviders}
+            destinations={destinations}
+            onSyncRetried={() => setDestinationsRefreshKey((n) => n + 1)}
             onCommentsChange={(next) => {
               // Not loaded yet: `next` holds only what was just posted. Ask again,
               // or it would pass for the whole discussion.
               const loaded = commentsResource.data !== null;
+              const addedPublic =
+                next.length > comments.length &&
+                next.some(
+                  (c) =>
+                    c.visibility === "public" &&
+                    !c.guestName &&
+                    !c.externalProvider &&
+                    !comments.some((prev) => prev.id === c.id),
+                );
               if (loaded) commentsResource.setData(next);
               else commentsResource.reload();
+              if (addedPublic && commentSyncProviders.length > 0) {
+                setCommentSyncPollRemaining(4);
+              }
               const unresolved = next.filter((c) => !c.parentCommentId && !c.resolvedAt).length;
               updateIssue((prev) => ({
                 ...prev,

@@ -835,6 +835,8 @@ export type ProjectDestination = {
     config: DestinationConfigs[P];
     enabled: boolean;
     label?: string;
+    /** Status of the underlying integration connection (`active` or `needs_reauth`). */
+    connectionStatus?: ConnectionStatus;
     /** Set while a webhook is paused because its reports kept failing:
      *  when, after how many in a row, and the last one's error. Resume
      *  (saving it `enabled`) clears it. */

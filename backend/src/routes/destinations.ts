@@ -659,7 +659,11 @@ export const destinationsRoute = new Hono<AppEnv>()
     const integrations = requireModule(c.get("store"), "integrations");
     const rows = await integrations.deliveryTargets(access.project.id, { includePaused: true });
     return c.json(
-      rows.map(({ destination, connection }) => ({ ...toDestination(destination), label: connection.label })),
+      rows.map(({ destination, connection }) => ({
+        ...toDestination(destination),
+        label: connection.label,
+        connectionStatus: connection.status,
+      })),
     );
   })
   // Azure DevOps destinations are proved before they are saved: each kind of

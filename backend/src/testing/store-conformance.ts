@@ -4755,4 +4755,160 @@ function collaborationTests(get: () => StoreWith<"collaboration">) {
     expect(await store.collaboration.hasExternalComment("github", ghDestId, "gh-101")).toBe(false);
     expect(await store.collaboration.hasExternalComment("jira", jiraDest1Id, "10001")).toBe(false);
   });
+
+  it("tracks per-comment outbound sync state and cascades on comment or destination delete", async () => {
+    const store = get();
+    if (!store.collaboration || !store.integrations) return;
+    const project = await newProject(store);
+    const issue = await newIssue(store, project.id);
+
+    const ghConn = await store.integrations.saveConnection({
+      teamId: project.teamId,
+      provider: "github",
+      auth: "app",
+      externalId: `inst-sync-state-${unique()}`,
+      label: "acme",
+      credentials: null,
+    });
+    const ghDest = await store.integrations.saveDestination({
+      projectId: project.id,
+      connectionId: ghConn.id,
+      provider: "github",
+      enabled: true,
+      config: { owner: "acme", repo: "web", labels: [], syncComments: true },
+    });
+    const linConn = await store.integrations.saveConnection({
+      teamId: project.teamId,
+      provider: "linear",
+      auth: "oauth",
+      externalId: `org-sync-state-${unique()}`,
+      label: "Acme",
+      credentials: null,
+    });
+    const linDest = await store.integrations.saveDestination({
+      projectId: project.id,
+      connectionId: linConn.id,
+      provider: "linear",
+      enabled: true,
+      config: {
+        team: { id: "t1", name: "Eng", key: "ENG" },
+        bug: { labels: [] },
+        feature: { labels: [] },
+        syncComments: true,
+      },
+    });
+
+    const c1 = await store.collaboration.createComment({
+      issueId: issue.id,
+      authorId: null,
+      parentCommentId: null,
+      visibility: "public",
+      body: "Checking on this",
+      mentionedUserIds: [],
+    });
+    const c2 = await store.collaboration.createComment({
+      issueId: issue.id,
+      authorId: null,
+      parentCommentId: null,
+      visibility: "public",
+      body: "Follow-up",
+      mentionedUserIds: [],
+    });
+
+    // Empty input returns empty map
+    expect((await store.collaboration.listCommentSyncs([])).size).toBe(0);
+
+    // pending -> failed -> retry pending (increments attempts) -> synced (clears error)
+    const pending1 = await store.collaboration.recordCommentSync({
+      commentId: c1.id,
+      destinationId: linDest.id,
+      provider: "linear",
+      status: "pending",
+      error: null,
+      incrementAttempt: true,
+    });
+    expect(pending1).toMatchObject({
+      commentId: c1.id,
+      destinationId: linDest.id,
+      provider: "linear",
+      status: "pending",
+      attempts: 1,
+      error: null,
+      errorCode: null,
+    });
+
+    const failed1 = await store.collaboration.recordCommentSync({
+      commentId: c1.id,
+      destinationId: linDest.id,
+      provider: "linear",
+      status: "failed",
+      error: "Reconnect Linear to grant comment access",
+      errorCode: "needs_reauth",
+    });
+    expect(failed1).toMatchObject({
+      status: "failed",
+      attempts: 1,
+      error: "Reconnect Linear to grant comment access",
+      errorCode: "needs_reauth",
+    });
+
+    const pending2 = await store.collaboration.recordCommentSync({
+      commentId: c1.id,
+      destinationId: linDest.id,
+      provider: "linear",
+      status: "pending",
+      error: null,
+      incrementAttempt: true,
+    });
+    expect(pending2).toMatchObject({
+      status: "pending",
+      attempts: 2,
+      error: null,
+      errorCode: null,
+    });
+
+    const synced1 = await store.collaboration.recordCommentSync({
+      commentId: c1.id,
+      destinationId: linDest.id,
+      provider: "linear",
+      status: "synced",
+      error: null,
+    });
+    expect(synced1).toMatchObject({
+      status: "synced",
+      attempts: 2,
+      error: null,
+      errorCode: null,
+    });
+
+    await store.collaboration.recordCommentSync({
+      commentId: c1.id,
+      destinationId: ghDest.id,
+      provider: "github",
+      status: "failed",
+      error: "GitHub returned 502",
+    });
+    await store.collaboration.recordCommentSync({
+      commentId: c2.id,
+      destinationId: ghDest.id,
+      provider: "github",
+      status: "synced",
+      error: null,
+    });
+
+    const listed = await store.collaboration.listCommentSyncs([c1.id, c2.id]);
+    expect(listed.get(c1.id)).toHaveLength(2);
+    expect(listed.get(c2.id)).toHaveLength(1);
+
+    // Deleting a destination cascades its sync rows
+    await store.integrations.deleteDestination(project.id, "github", ghDest.id);
+    const afterDestDelete = await store.collaboration.listCommentSyncs([c1.id, c2.id]);
+    expect(afterDestDelete.get(c1.id)).toHaveLength(1);
+    expect(afterDestDelete.get(c1.id)?.[0]?.destinationId).toBe(linDest.id);
+    expect(afterDestDelete.get(c2.id) ?? []).toHaveLength(0);
+
+    // Deleting a comment cascades its sync rows
+    await store.collaboration.deleteComment(c1.id);
+    expect((await store.collaboration.listCommentSyncs([c1.id])).size).toBe(0);
+  });
 }

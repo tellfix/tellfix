@@ -2,7 +2,7 @@ import { v } from "convex/values";
 
 import type { Doc } from "./_generated/dataModel";
 import { serverMutation, serverQuery, strip } from "./lib/server.ts";
-import { nullable, provider } from "./validators.ts";
+import { commentSyncErrorCode, commentSyncStatus, nullable, provider } from "./validators.ts";
 
 // Store.collaboration. See src/store/types.ts for the contract.
 
@@ -572,6 +572,71 @@ export const hasExternalComment = serverQuery({
   },
 });
 
+export const recordCommentSync = serverMutation({
+  args: {
+    commentId: v.string(),
+    destinationId: v.string(),
+    provider,
+    status: commentSyncStatus,
+    error: nullable(v.string()),
+    errorCode: nullable(commentSyncErrorCode),
+    incrementAttempt: v.optional(v.boolean()),
+  },
+  handler: async (
+    ctx,
+    { commentId, destinationId, provider: extProvider, status, error, errorCode, incrementAttempt },
+  ) => {
+    const now = Date.now();
+    const existing = await ctx.db
+      .query("issueCommentSyncs")
+      .withIndex("by_comment_dest", (q) => q.eq("commentId", commentId).eq("destinationId", destinationId))
+      .unique();
+    if (existing) {
+      const attempts = incrementAttempt ? existing.attempts + 1 : existing.attempts;
+      await ctx.db.patch("issueCommentSyncs", existing._id, {
+        provider: extProvider,
+        status,
+        error,
+        errorCode,
+        attempts,
+        updatedAt: now,
+      });
+      const updated = await ctx.db.get("issueCommentSyncs", existing._id);
+      if (!updated) throw new Error("comment sync vanished during update");
+      return strip(updated);
+    }
+    const record = {
+      commentId,
+      destinationId,
+      provider: extProvider,
+      status,
+      error,
+      errorCode,
+      attempts: 1,
+      updatedAt: now,
+    };
+    await ctx.db.insert("issueCommentSyncs", record);
+    return record;
+  },
+});
+
+export const listCommentSyncs = serverQuery({
+  args: { commentIds: v.array(v.string()) },
+  handler: async (ctx, { commentIds }) => {
+    const unique = [...new Set(commentIds)];
+    const out = [];
+    for (const commentId of unique) {
+      const rows = await ctx.db
+        .query("issueCommentSyncs")
+        .withIndex("by_comment", (q) => q.eq("commentId", commentId))
+        .collect();
+      rows.sort((a, b) => a.destinationId.localeCompare(b.destinationId));
+      for (const row of rows) out.push(strip(row));
+    }
+    return out;
+  },
+});
+
 export const updateComment = serverMutation({
   args: {
     id: v.string(),
@@ -624,6 +689,11 @@ export const deleteComment = serverMutation({
         .withIndex("by_comment", (q) => q.eq("commentId", reply.id))
         .collect();
       for (const l of replyLinks) await ctx.db.patch("issueCommentLinks", l._id, { commentId: null });
+      const replySyncs = await ctx.db
+        .query("issueCommentSyncs")
+        .withIndex("by_comment", (q) => q.eq("commentId", reply.id))
+        .collect();
+      for (const s of replySyncs) await ctx.db.delete("issueCommentSyncs", s._id);
       await ctx.db.delete("issueComments", reply._id);
     }
     const mentions = await ctx.db
@@ -637,6 +707,11 @@ export const deleteComment = serverMutation({
       .collect();
     // Preserve tombstones so webhook redeliveries never recreate deleted comments.
     for (const l of links) await ctx.db.patch("issueCommentLinks", l._id, { commentId: null });
+    const syncs = await ctx.db
+      .query("issueCommentSyncs")
+      .withIndex("by_comment", (q) => q.eq("commentId", id))
+      .collect();
+    for (const s of syncs) await ctx.db.delete("issueCommentSyncs", s._id);
     await ctx.db.delete("issueComments", row._id);
     return true;
   },

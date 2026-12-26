@@ -527,3 +527,5 @@ export type IssueDoc = Infer<typeof issueDoc>;
 
 export const teamRole = v.union(v.literal("owner"), v.literal("admin"), v.literal("member"));
 export const inviteRole = v.union(v.literal("admin"), v.literal("member"));
+export const commentSyncStatus = v.union(v.literal("pending"), v.literal("synced"), v.literal("failed"));
+export const commentSyncErrorCode = v.literal("needs_reauth");

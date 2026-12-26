@@ -29,6 +29,23 @@ export interface CommentUser {
 /** Whether a comment stays internal to the team or is visible to reporters and guests. */
 export type CommentVisibility = "internal" | "public";
 
+/** Delivery state of an outbound public comment push to a linked tracker. */
+export type CommentSyncStatus = "pending" | "synced" | "failed";
+
+/** Machine-readable reason an outbound comment sync failed. */
+export type CommentSyncErrorCode = "needs_reauth";
+
+/** Per-destination outbound sync state for a public Tellfix comment. */
+export interface CommentSyncState {
+  destinationId: string;
+  provider: IntegrationProvider;
+  status: CommentSyncStatus;
+  error?: string;
+  errorCode?: CommentSyncErrorCode;
+  attempts: number;
+  updatedAt: string;
+}
+
 /** GET /api/issues/:id/comments/audience: who a new public comment would reach
  *  right now, for the composer to say before it is sent. A reply in a guest's
  *  thread emails nobody, whatever `reporterEmail` says. */
@@ -60,6 +77,7 @@ export interface IssueComment {
   externalDestinationId?: string;
   externalCommentId?: string;
   externalAuthorName?: string;
+  outboundSyncs?: CommentSyncState[];
   createdAt: string;
   updatedAt: string;
 }

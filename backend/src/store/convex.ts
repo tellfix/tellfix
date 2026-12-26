@@ -12,6 +12,7 @@ import { PortalSlugConflictError } from "./portal-slug.ts";
 import { TagConflictError } from "./tag-conflict.ts";
 import type {
   ApiTokenRecord,
+  CommentSyncRecord,
   ConnectionRecord,
   DeliveryRecord,
   DestinationRecord,
@@ -547,6 +548,30 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       },
       async hasExternalComment(provider, destinationId, externalCommentId) {
         return convex.query(api.collaboration.hasExternalComment, { provider, destinationId, externalCommentId });
+      },
+      async recordCommentSync(input) {
+        const row = await convex.mutation(api.collaboration.recordCommentSync, {
+          commentId: input.commentId,
+          destinationId: input.destinationId,
+          provider: input.provider,
+          status: input.status,
+          error: input.error ?? null,
+          errorCode: input.errorCode ?? null,
+          ...(input.incrementAttempt !== undefined && { incrementAttempt: input.incrementAttempt }),
+        });
+        return { ...row, updatedAt: new Date(row.updatedAt) };
+      },
+      async listCommentSyncs(commentIds) {
+        const unique = [...new Set(commentIds)];
+        const out = new Map<string, CommentSyncRecord[]>();
+        if (unique.length === 0) return out;
+        const rows = await convex.query(api.collaboration.listCommentSyncs, { commentIds: unique });
+        for (const row of rows) {
+          const list = out.get(row.commentId) ?? [];
+          list.push({ ...row, updatedAt: new Date(row.updatedAt) });
+          out.set(row.commentId, list);
+        }
+        return out;
       },
       async updateComment(id, body, mentionedUserIds) {
         return maybe(

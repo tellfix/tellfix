@@ -1,5 +1,14 @@
-import type { CommentVisibility, IntegrationProvider } from "@tellfix/shared";
-import { index, pgTable, primaryKey, text, timestamp, uniqueIndex, type AnyPgColumn } from "drizzle-orm/pg-core";
+import type { CommentSyncErrorCode, CommentSyncStatus, CommentVisibility, IntegrationProvider } from "@tellfix/shared";
+import {
+  index,
+  integer,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+  uniqueIndex,
+  type AnyPgColumn,
+} from "drizzle-orm/pg-core";
 
 import { users } from "./auth-schema.ts";
 import { projectDestinations } from "./integrations.ts";
@@ -102,6 +111,31 @@ export const issueCommentLinks = pgTable(
     ),
     index("issue_comment_links_comment_idx").on(t.commentId),
     index("issue_comment_links_destination_idx").on(t.destinationId),
+  ],
+);
+
+// Per-destination outbound sync status for public Tellfix comments, enabling
+// inline failure notices and idempotent manual retry. Separate from
+// `issue_comment_links` so deduplication tombstones stay intact on delete.
+export const issueCommentSyncs = pgTable(
+  "issue_comment_syncs",
+  {
+    commentId: text("comment_id")
+      .notNull()
+      .references(() => issueComments.id, { onDelete: "cascade" }),
+    destinationId: text("destination_id")
+      .notNull()
+      .references(() => projectDestinations.id, { onDelete: "cascade" }),
+    provider: text("provider").$type<IntegrationProvider>().notNull(),
+    status: text("status").$type<CommentSyncStatus>().notNull(),
+    error: text("error"),
+    errorCode: text("error_code").$type<CommentSyncErrorCode>(),
+    attempts: integer("attempts").notNull().default(1),
+    updatedAt: timestamp("updated_at", { mode: "date", withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.commentId, t.destinationId] }),
+    index("issue_comment_syncs_destination_idx").on(t.destinationId),
   ],
 );
 

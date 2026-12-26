@@ -486,6 +486,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ resolved }),
     }),
+  retryIssueCommentSync: (issueId: string, commentId: string, destinationId?: string) =>
+    req<IssueComment>(`/api/issues/${issueId}/comments/${commentId}/retry-sync`, {
+      method: "POST",
+      body: JSON.stringify(destinationId ? { destinationId } : {}),
+    }),
   /** Attach a feature request to a feature, or send it back to waiting with null. */
   setIssueFeature: (id: string, featureId: string | null) =>
     req<Issue>(`/api/issues/${id}/feature`, { method: "PUT", body: JSON.stringify({ featureId }) }),

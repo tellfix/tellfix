@@ -28,6 +28,7 @@ const TABLES: TableNames[] = [
   "issueTags",
   "issueComments",
   "issueCommentLinks",
+  "issueCommentSyncs",
   "commentMentions",
   "ingestKeys",
   "features",
