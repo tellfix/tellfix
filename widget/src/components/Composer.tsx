@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { CompactActionButton } from "./Buttons.tsx";
 import { type ComposerBaseProps, ComposerShell } from "./ComposerShell.tsx";
-import { ImageOff, Pencil, Play } from "./icons.tsx";
+import { ImageOff, Pencil } from "./icons.tsx";
 import { useLiveAnnouncer } from "../lib/live-announcer-context.ts";
 import { VoiceNote, type VoiceNoteErrorKind } from "./VoiceNote.tsx";
 import { loadStoredDraft, saveStoredDraft } from "../lib/draft-storage.ts";
@@ -18,6 +18,8 @@ export interface ComposerProps extends ComposerBaseProps {
   capturePending?: boolean;
   /** A session recording is attached. */
   sessionReady?: boolean;
+  /** How the session was captured: live recording or attached rolling replay. */
+  sessionSource?: "recording" | "replay";
   /** The recording caught the user's voice, so the composer needn't ask for it. */
   voiceCaptured?: boolean;
   /** That voice, played back in the form so the user can hear what goes out,
@@ -34,6 +36,7 @@ export interface ComposerProps extends ComposerBaseProps {
 export function Composer({
   screenshotUrl,
   sessionReady,
+  sessionSource,
   voiceCaptured,
   voiceClip,
   onDeleteVoice,
@@ -147,17 +150,16 @@ export function Composer({
         </p>
       ) : sessionReady && screenshotUrl ? (
         <>
-          <div className="relative mb-3 overflow-hidden rounded-lg">
-            <img src={screenshotUrl} alt="Recording preview" className="max-h-44 w-full bg-background object-contain" />
-            <span className="absolute inset-0 flex items-center justify-center">
-              <span className="flex h-10 w-10 items-center justify-center rounded-full bg-brand">
-                <Play className="h-4 w-4 text-on-brand" />
-              </span>
-            </span>
+          <div className="mb-3 overflow-hidden rounded-lg">
+            <img
+              src={screenshotUrl}
+              alt={sessionSource === "replay" ? "Replay preview" : "Recording preview"}
+              className="max-h-44 w-full bg-background object-contain"
+            />
           </div>
           {/* What was captured, voice included, is said in the body rather
               than in a caption laid over the preview. */}
-          <SessionNote voice={voiceCaptured} />
+          <SessionNote voice={voiceCaptured} source={sessionSource} />
         </>
       ) : screenshotUrl ? (
         <div className="relative mb-3 overflow-hidden rounded-lg">
@@ -173,7 +175,7 @@ export function Composer({
           )}
         </div>
       ) : sessionReady ? (
-        <SessionNote voice={voiceCaptured} />
+        <SessionNote voice={voiceCaptured} source={sessionSource} />
       ) : null}
 
       {/* Voice leads and is the only thing on screen by default - an empty
@@ -221,11 +223,13 @@ export function Composer({
   );
 }
 
-/** What a recording attached, in the panel's own words. */
-function SessionNote({ voice }: { voice?: boolean }) {
+/** What a recording or replay attached, in the panel's own words. */
+function SessionNote({ voice, source }: { voice?: boolean; source?: "recording" | "replay" }) {
   return (
     <p className="mb-3 text-sm text-default">
-      ✓ Session recorded{voice ? " with voice" : ""} - it will replay in the dashboard.
+      {source === "replay"
+        ? "✓ Replay attached - it will replay in the dashboard."
+        : `✓ Session recorded${voice ? " with voice" : ""} - it will replay in the dashboard.`}
     </p>
   );
 }

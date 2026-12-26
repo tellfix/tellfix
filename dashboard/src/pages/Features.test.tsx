@@ -111,19 +111,22 @@ async function board(project: Project, { feature = FEATURE, path = "/projects/p1
     removeProject: vi.fn(),
     setTeamName: vi.fn(),
   };
+  const router = createMemoryRouter(
+    [
+      {
+        element: <Outlet context={context} />,
+        children: [
+          { path: "/projects/:projectId/features", element: <Features /> },
+          { path: "/projects/:projectId/features/:featureId", element: <FeaturePage /> },
+        ],
+      },
+    ],
+    { initialEntries: [path] },
+  );
   const host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
   await act(async () => {
-    root?.render(
-      <MemoryRouter initialEntries={[path]}>
-        <Routes>
-          <Route element={<Outlet context={context} />}>
-            <Route path="/projects/:projectId/features" element={<Features />} />
-            <Route path="/projects/:projectId/features/:featureId" element={<FeaturePage />} />
-          </Route>
-        </Routes>
-      </MemoryRouter>,
-    );
+    root?.render(<RouterProvider router={router} />);
   });
   return host;
 }

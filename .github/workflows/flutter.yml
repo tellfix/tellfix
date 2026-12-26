@@ -20,12 +20,12 @@ permissions:
 concurrency:
   # The label is in the group so that a push's run from before it was put on,
   # which skips everything, can't cancel the run the label started.
-  group: flutter-${{ github.ref }}-${{ contains(github.event.pull_request.labels.*.name, 'ci') }}
+  group: flutter-${{ github.ref }}-${{ contains(github.event.pull_request.labels.*.name, 'ci') && (github.event.action != 'labeled' || github.event.label.name == 'ci') }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   example:
-    if: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci') }}
+    if: ${{ github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'ci') && (github.event.action != 'labeled' || github.event.label.name == 'ci')) }}
     strategy:
       fail-fast: false
       matrix:
@@ -56,10 +56,26 @@ jobs:
           if [ "$RUNNER_OS" = Linux ]; then tar -xJf sdk; else unzip -q sdk; fi
           rm sdk
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
-      - name: Check bindings, Dart tests and package contents
+      # Not the Flutter SDK: both archives would take 3.7 GB of the repository's
+      # 10 GB of caches, and push out ones that save more, for a minute's download.
+      - name: Restore Pub cache
+        id: pub-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.pub-cache
+          key: flutter-pub-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mobile/flutter/pubspec.yaml', 'mobile/flutter/example/pubspec.yaml') }}
+      - name: Set up Gradle cache
+        if: runner.os == 'Linux'
+        uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+      - name: Prepare native sources and fetch Dart dependencies
         run: |
           sh tool/prepare.sh
           flutter pub get
+      - name: Check bindings, Dart tests and package contents
+        if: runner.os == 'Linux'
+        run: |
           sh tool/generate.sh
           git diff --exit-code -- lib android/src ios/tellfix/Sources
           dart format --output=none --set-exit-if-changed lib test pigeons example/lib example/test example/integration_test
@@ -117,3 +133,9 @@ jobs:
           cd "$RUNNER_TEMP/pod_host"
           flutter pub add tellfix --path "$plugin"
           flutter build ios --simulator --no-codesign
+      - name: Save Pub cache
+        if: github.ref == 'refs/heads/main' && steps.pub-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.pub-cache
+          key: ${{ steps.pub-cache.outputs.cache-primary-key }}
