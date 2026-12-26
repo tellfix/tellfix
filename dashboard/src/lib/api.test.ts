@@ -393,9 +393,10 @@ describe("exportIssuesCsv", () => {
       sort: "priority",
     });
 
-    expect(result.filename).toBe("acme-issues-2026-07-04.csv");
-    expect([...new Uint8Array(await result.blob.arrayBuffer()).slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
-    expect(await result.blob.text()).toBe("id,title\r\ni1,Checkout\r\n");
+    expect(result).not.toBeNull();
+    expect(result!.filename).toBe("acme-issues-2026-07-04.csv");
+    expect([...new Uint8Array(await result!.blob.arrayBuffer()).slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
+    expect(await result!.blob.text()).toBe("id,title\r\ni1,Checkout\r\n");
     const call = fetch.mock.calls[0];
     expect(call).toBeDefined();
     const url = new URL(call?.[0] ?? "");
@@ -436,6 +437,15 @@ describe("exportIssuesCsv", () => {
     );
     const { api } = await freshApi();
     await expect(api.exportIssuesCsv("p1")).rejects.toThrow("The export stopped before the end. Try again.");
+  });
+
+  it("returns null on 204 No Content when zero rows match", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(null, { status: 204 })),
+    );
+    const { api } = await freshApi();
+    expect(await api.exportIssuesCsv("p1", { kind: "feature" })).toBeNull();
   });
 
   it("redirects to /login on 401 and throws ApiError on 500", async () => {
