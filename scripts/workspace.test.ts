@@ -1082,6 +1082,34 @@ jobs:
       expect(cacheStep?.with.has("restore-keys")).toBe(false);
     }
   });
+
+  it("caches the pnpm store and validates pnpm-lock.yaml on every CI setup run", () => {
+    const stepsSection = read(".github/actions/setup/action.yml").split("\n  steps:\n")[1];
+    expect(stepsSection).toBeDefined();
+
+    const steps: string[] = [];
+    let current: string[] | undefined;
+    for (const line of (stepsSection ?? "").split("\n")) {
+      if (/^ {4}- /.test(line)) {
+        if (current) steps.push(current.join("\n"));
+        current = [line];
+      } else if (current) {
+        current.push(line);
+      }
+    }
+    if (current) steps.push(current.join("\n"));
+
+    const setupNodeStep = steps.find((step) => /uses:\s*actions\/setup-node@/.test(step));
+    expect(setupNodeStep).toBeDefined();
+    expect(setupNodeStep).toMatch(/^\s*cache:\s*pnpm\s*(?:#.*)?$/m);
+    expect(setupNodeStep).toMatch(/^\s*cache-dependency-path:\s*pnpm-lock\.yaml\s*(?:#.*)?$/m);
+
+    const installStep = steps.find((step) => /^\s*run:\s*pnpm install\b/m.test(step));
+    expect(installStep).toBeDefined();
+    expect(installStep).toMatch(/^\s*run:\s*pnpm install --frozen-lockfile --prefer-offline\s*(?:#.*)?$/m);
+    expect(installStep).not.toMatch(/^\s*(?:-\s+)?if:/m);
+    expect(installStep).not.toContain("cache-hit");
+  });
 });
 
 describe("typecheck", () => {
