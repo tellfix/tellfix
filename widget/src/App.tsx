@@ -461,7 +461,10 @@ export function App({
       const mode = ui.takeStart();
       // The last report is sent, and only its thanks are still up.
       if (flowRef.current.step.name === "done") clear();
-      if (!mode) return void dispatch({ type: "open" });
+      if (!mode) {
+        if (flowRef.current.step.name === "error" && flowRef.current.step.retry) setConfirmingDiscard(false);
+        return void dispatch({ type: "open" });
+      }
       if (!canStart(flowRef.current)) return;
       if (mode === "screenshot") startMarkup();
       else if (mode === "feature") startFeature();
@@ -735,6 +738,7 @@ export function App({
                 key={components.Composer ? reporterScope : draftScope}
                 screenshotUrl={report.screenshotUrl ?? undefined}
                 sessionReady={report.hasSession}
+                sessionSource={flow.sessionSource}
                 voiceCaptured={report.hasVoice}
                 voiceClip={report.voice ?? undefined}
                 onDeleteVoice={clearVoice}
