@@ -67,9 +67,175 @@ describe("S3Storage", () => {
         checksumsWhenRequired: true,
       });
       await storage.delete(["p/i/screenshot.png", "p/i/audio.webm"]);
-      expect(requests.map((r) => r.split("?")[0])).toEqual([
-        "DELETE /feedback/p/i/screenshot.png",
+      expect(requests.map((r) => r.split("?")[0]).sort()).toEqual([
         "DELETE /feedback/p/i/audio.webm",
+        "DELETE /feedback/p/i/screenshot.png",
+      ]);
+    } finally {
+      server.close();
+    }
+  });
+
+  it("deletes objects concurrently without exceeding deleteConcurrency", async () => {
+    const requests: string[] = [];
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const limit = 4;
+    const keys = Array.from({ length: 12 }, (_, i) => `p/i/file-${i}.png`);
+
+    const server = createServer((req, res) => {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      requests.push(`${req.method} ${req.url}`);
+      setTimeout(() => {
+        inFlight -= 1;
+        res.writeHead(204).end();
+      }, 25);
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const { port } = server.address() as AddressInfo;
+      const storage = new S3Storage({
+        bucket: "feedback",
+        region: "auto",
+        endpoint: `http://127.0.0.1:${port}`,
+        credentials,
+        forcePathStyle: true,
+        checksumsWhenRequired: true,
+        deleteConcurrency: limit,
+      });
+      await storage.delete(keys);
+      expect(maxInFlight).toBeGreaterThan(1);
+      expect(maxInFlight).toBeLessThanOrEqual(limit);
+      expect(requests.map((r) => r.split("?")[0]).sort()).toEqual(keys.map((key) => `DELETE /feedback/${key}`).sort());
+    } finally {
+      server.close();
+    }
+  });
+
+  it("deduplicates keys and skips network calls for an empty list", async () => {
+    const requests: string[] = [];
+    const server = createServer((req, res) => {
+      requests.push(`${req.method} ${req.url}`);
+      res.writeHead(204).end();
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const { port } = server.address() as AddressInfo;
+      const storage = new S3Storage({
+        bucket: "feedback",
+        region: "auto",
+        endpoint: `http://127.0.0.1:${port}`,
+        credentials,
+        forcePathStyle: true,
+        checksumsWhenRequired: true,
+      });
+
+      await storage.delete([]);
+      expect(requests).toEqual([]);
+
+      await storage.delete(["p/i/screenshot.png", "p/i/audio.webm", "p/i/screenshot.png", "p/i/audio.webm"]);
+      expect(requests.map((r) => r.split("?")[0]).sort()).toEqual([
+        "DELETE /feedback/p/i/audio.webm",
+        "DELETE /feedback/p/i/screenshot.png",
+      ]);
+    } finally {
+      server.close();
+    }
+  });
+
+  it("propagates DeleteObjectCommand errors instead of swallowing them", async () => {
+    const server = createServer((req, res) => {
+      if (req.url?.includes("forbidden.png")) {
+        res
+          .writeHead(403, { "Content-Type": "application/xml" })
+          .end("<Error><Code>AccessDenied</Code><Message>Access Denied</Message></Error>");
+        return;
+      }
+      res.writeHead(204).end();
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const { port } = server.address() as AddressInfo;
+      const storage = new S3Storage({
+        bucket: "feedback",
+        region: "auto",
+        endpoint: `http://127.0.0.1:${port}`,
+        credentials,
+        forcePathStyle: true,
+        checksumsWhenRequired: true,
+        deleteConcurrency: 3,
+      });
+
+      await expect(storage.delete(["p/i/ok-1.png", "p/i/forbidden.png", "p/i/ok-2.png"])).rejects.toThrow();
+    } finally {
+      server.close();
+    }
+  });
+
+  it("starts no deletes after a failure, and waits for those in flight before throwing", async () => {
+    const started: string[] = [];
+    let inFlight = 0;
+    const server = createServer((req, res) => {
+      started.push(req.url ?? "");
+      inFlight += 1;
+      const forbidden = req.url?.includes("forbidden.png");
+      // The one that fails answers first, while the other is still running.
+      setTimeout(
+        () => {
+          inFlight -= 1;
+          res.writeHead(forbidden ? 403 : 204).end();
+        },
+        forbidden ? 0 : 100,
+      );
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const { port } = server.address() as AddressInfo;
+      const storage = new S3Storage({
+        bucket: "feedback",
+        region: "auto",
+        endpoint: `http://127.0.0.1:${port}`,
+        credentials,
+        forcePathStyle: true,
+        checksumsWhenRequired: true,
+        deleteConcurrency: 2,
+      });
+
+      const rest = Array.from({ length: 10 }, (_, i) => `p/i/later-${i}.png`);
+      await expect(storage.delete(["p/i/forbidden.png", "p/i/slow.png", ...rest])).rejects.toThrow();
+      expect(inFlight).toBe(0);
+      expect(started).toHaveLength(2);
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      expect(started).toHaveLength(2);
+    } finally {
+      server.close();
+    }
+  });
+
+  it("falls back to the default concurrency when deleteConcurrency is not a positive safe integer", async () => {
+    const requests: string[] = [];
+    const server = createServer((req, res) => {
+      requests.push(`${req.method} ${req.url}`);
+      res.writeHead(204).end();
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const { port } = server.address() as AddressInfo;
+      const storage = new S3Storage({
+        bucket: "feedback",
+        region: "auto",
+        endpoint: `http://127.0.0.1:${port}`,
+        credentials,
+        forcePathStyle: true,
+        checksumsWhenRequired: true,
+        deleteConcurrency: 0,
+      });
+
+      await storage.delete(["p/i/a.png", "p/i/b.png"]);
+      expect(requests.map((r) => r.split("?")[0]).sort()).toEqual([
+        "DELETE /feedback/p/i/a.png",
+        "DELETE /feedback/p/i/b.png",
       ]);
     } finally {
       server.close();
