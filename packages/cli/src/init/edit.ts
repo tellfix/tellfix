@@ -6,7 +6,7 @@ import type { Setup } from "./detect.ts";
 // anchor isn't there the edit gives up and the snippet is printed instead:
 // a guess would break the app.
 
-export const CLOUD = "https://app.tellfix.app";
+const CLOUD = "https://app.tellfix.app";
 
 /** The project the widget reports to, and the server it reports to. */
 export interface Widget {
@@ -17,7 +17,7 @@ export interface Widget {
 
 export type Snippet = "component" | "init" | "tag";
 
-export type Change = { ok: true; after: string; snippet: Snippet } | { ok: false; why: string; snippet: Snippet };
+type Change = { ok: true; after: string; snippet: Snippet } | { ok: false; why: string; snippet: Snippet };
 
 function attr(value: string): string {
   return value.replaceAll("&", "&amp;").replaceAll('"', "&quot;");
@@ -29,18 +29,18 @@ function endpoint(widget: Widget): string | null {
   return widget.server === CLOUD ? null : `${widget.server}/ingest`;
 }
 
-export function component(widget: Widget): string {
+function component(widget: Widget): string {
   const to = endpoint(widget);
   return `<Tellfix projectKey="${attr(widget.key)}"${to ? ` endpoint="${attr(to)}"` : ""} />`;
 }
 
-export function initCall(widget: Widget, quote = '"', semi = ";"): string {
+function initCall(widget: Widget, quote = '"', semi = ";"): string {
   const string = (value: string) => `${quote}${value.replaceAll("\\", "\\\\").replaceAll(quote, `\\${quote}`)}${quote}`;
   const to = endpoint(widget);
   return `init({ projectKey: ${string(widget.key)}${to ? `, endpoint: ${string(to)}` : ""} })${semi}`;
 }
 
-export function scriptTag(widget: Widget): string {
+function scriptTag(widget: Widget): string {
   return `<script src="${attr(`${widget.server}/widget.js`)}" data-project="${attr(widget.key)}" data-endpoint="${attr(`${widget.server}/ingest`)}"></script>`;
 }
 

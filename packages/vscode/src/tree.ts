@@ -7,7 +7,7 @@ import type { Api } from "./api.ts";
 // tests read the nodes as they are. A report's words are shown as plain text
 // in a label, never as Markdown or HTML.
 
-export type Group = "new" | "open";
+type Group = "new" | "open";
 
 export type Node =
   | { kind: "project"; project: Project; expanded: boolean }
@@ -39,7 +39,7 @@ export function saidIn(issue: Issue): string {
 }
 
 /** One line, cut to `max` characters. */
-export function oneLine(text: string, max: number): string {
+function oneLine(text: string, max: number): string {
   const flat = text.replace(/\s+/g, " ").trim();
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 }
@@ -69,7 +69,7 @@ export function reportLabel(issue: Issue): { label: string; description: string;
 }
 
 /** The choices "Change status" offers, each with the change it makes. */
-export const STATUS_CHOICES: readonly { label: string; patch: IssueTriagePatch }[] = [
+const STATUS_CHOICES: readonly { label: string; patch: IssueTriagePatch }[] = [
   { label: "Open", patch: { status: "open" } },
   { label: "In progress", patch: { status: "in_progress" } },
   { label: "Resolved", patch: { status: "resolved" } },
