@@ -486,6 +486,8 @@ export function CsvImportWizard({
 
   function retryRemaining() {
     if (running || activeBatches.length === 0 || pendingBatchIndices.length === 0) return;
+    // The button goes away with the error: keep the keyboard here.
+    panelRef.current?.focus();
     void runBatches(activeBatches, pendingBatchIndices, {
       created: counts.created,
       skipped: counts.skipped,

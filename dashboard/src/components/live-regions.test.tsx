@@ -760,12 +760,15 @@ describe("dashboard live regions", () => {
     expect(assertiveRegion.textContent?.trim()).toBe("");
 
     await act(async () => {
+      buttonByText("Retry remaining")?.focus();
       buttonByText("Retry remaining")?.click();
       await Promise.resolve();
       await Promise.resolve();
     });
 
     expect(politeRegion.textContent?.trim()).toBe("Import complete: 125 created, 0 skipped, 0 failed.");
+    // The retry button is gone: focus is on the step, not lost to the page
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Step 4 of 4: Import");
   });
 
   it("renders SharedReport guest comments Loading role=status, StatusBanner errors, and polite post announcement without moving focus", async () => {
