@@ -63,6 +63,7 @@ export function createExtensionRoute() {
       },
     };
     const { id } = await acceptReport(c, project, parsed);
-    return c.json({ id }, 201);
+    const url = `${deps.options.dashboardOrigin.replace(/\/+$/, "")}/projects/${encodeURIComponent(project.id)}/issues/${encodeURIComponent(id)}`;
+    return c.json({ id, url }, 201);
   });
 }

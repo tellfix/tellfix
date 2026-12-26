@@ -1,26 +1,17 @@
 import { useCallback, useState } from "react";
-import type { DestinationInputs, ProjectDestination } from "@tellfix/shared";
+import type { DestinationInputs } from "@tellfix/shared";
 
 import { api } from "../lib/api";
-import {
-  ASANA_INSTALL_NOTICE,
-  asanaFeatureSection,
-  asanaInstallResult,
-  stopSendingConfirmationText,
-  syncsStatus,
-} from "../lib/integrations";
-import { useDestinationAction, type DestinationAction } from "../lib/use-destination-action";
+import { ASANA_INSTALL_NOTICE, asanaFeatureSection, asanaInstallResult, syncsStatus } from "../lib/integrations";
+import { useDestinationSettings } from "../lib/use-destination-settings";
 import { usePick, usePickRejection } from "../lib/use-pick";
 import { Checkbox, DESTINATION_SELECT_CLASS, DestinationSettingsFooter } from "./DestinationControls";
-import { OAuthDestinationCard } from "./OAuthDestinationCard";
+import { OAuthDestinationCard, type OAuthSettingsRenderProps } from "./OAuthDestinationCard";
 import { AsanaMark } from "./ProviderMark";
-import { Button } from "./ui/button";
 import { Loading } from "./ui/loading";
 import { Select } from "./ui/select";
 
 const selectClass = `${DESTINATION_SELECT_CLASS} mt-1`;
-
-type AsanaDestinationRecord = Extract<ProjectDestination, { provider: "asana" }>;
 
 /** No section picked: bugs go to the project's first, feature requests where bugs go. */
 const NO_SECTION = "";
@@ -43,6 +34,7 @@ export function AsanaDestination({
     <OAuthDestinationCard
       provider="asana"
       projectId={projectId}
+      projectName={projectName}
       teamId={teamId}
       teamName={teamName}
       result={asanaInstallResult}
@@ -59,74 +51,17 @@ export function AsanaDestination({
       addLabel="Add account"
       showAdd={false}
       showStatusBadge
-      renderReauth={({ connection, busy, connecting, onConnect }) => (
-        <div className="space-y-3">
-          <p className="text-sm text-error">
-            Asana no longer accepts Tellfix for {connection.label}: its access was revoked or has lapsed. Reports aren't
-            being sent. Connect Asana again; the project and sections you picked stay as they are.
-          </p>
-          <div className="flex justify-end">
-            <Button type="button" variant="outline" size="sm" disabled={busy || connecting} onClick={onConnect}>
-              <AsanaMark className="size-4" /> {connecting ? "Connecting…" : "Reconnect Asana"}
-            </Button>
-          </div>
-        </div>
-      )}
-      renderSettings={({
-        connectionId,
-        destination,
-        pending,
-        setPending,
-        confirmingStop,
-        onRequestStop,
-        onCancelStop,
-        onChanged,
-      }) => (
-        <TaskSettings
-          key={connectionId}
-          projectId={projectId}
-          projectName={projectName}
-          teamName={teamName}
-          connectionId={connectionId}
-          destination={destination}
-          pending={pending}
-          setPending={setPending}
-          confirmingStop={confirmingStop}
-          onRequestStop={onRequestStop}
-          onCancelStop={onCancelStop}
-          onChanged={onChanged}
-        />
-      )}
+      reauthMessage={(label) =>
+        `Asana no longer accepts Tellfix for ${label}: its access was revoked or has lapsed. Reports aren't being sent. Connect Asana again; the project and sections you picked stay as they are.`
+      }
+      reauthLabel="Reconnect Asana"
+      renderSettings={(props) => <TaskSettings {...props} />}
     />
   );
 }
 
-function TaskSettings({
-  projectId,
-  projectName,
-  teamName,
-  connectionId: conn,
-  destination,
-  pending,
-  setPending,
-  confirmingStop,
-  onRequestStop,
-  onCancelStop,
-  onChanged,
-}: {
-  projectId: string;
-  projectName: string;
-  teamName: string;
-  connectionId: string;
-  destination: AsanaDestinationRecord | null;
-  /** The card's: shared with its Disconnect. */
-  pending: DestinationAction | null;
-  setPending: (pending: DestinationAction | null) => void;
-  confirmingStop: boolean;
-  onRequestStop: () => void;
-  onCancelStop: () => void;
-  onChanged: () => void;
-}) {
+function TaskSettings(props: OAuthSettingsRenderProps<"asana">) {
+  const { connectionId: conn, destination, onChanged } = props;
   const saved = destination?.config;
   const [workspaceId, setWorkspaceId] = useState(saved?.workspace.id ?? "");
   const [asanaProjectId, setAsanaProjectId] = useState(saved?.project.id ?? "");
@@ -136,10 +71,6 @@ function TaskSettings({
     saved ? (saved.featureSection?.id ?? NO_SECTION) : null,
   );
   const [syncStatus, setSyncStatus] = useState(syncsStatus(saved));
-  const { busy, error, run } = useDestinationAction({ pending, setPending });
-  // The test report, with the form as it stood when sent: once the form is
-  // edited, "created" no longer describes what Save would do.
-  const [sent, setSent] = useState<{ url: string; draft: string } | null>(null);
 
   const workspaces = usePick(useCallback(() => api.asanaWorkspaces(conn), [conn]));
   // Only one workspace: nothing to choose.
@@ -172,6 +103,20 @@ function TaskSettings({
   const draftKey = JSON.stringify([workspace, project, section, featureSection, syncStatus]);
   const loadError = workspaces.error ?? projects.error ?? sections.error;
   const webhookMissing = !!destination && syncsStatus(saved) && !saved?.webhook;
+  const {
+    busy,
+    save: saveDestination,
+    footerProps,
+  } = useDestinationSettings({
+    ...props,
+    provider: "asana",
+    ready,
+    draftKey,
+    loadError,
+    createLabel: "Send reports to Asana",
+    testLinkText: "see the task in Asana",
+    testLinkSuffix: ". It's safe to delete.",
+  });
 
   function save() {
     if (!ready) return;
@@ -182,12 +127,8 @@ function TaskSettings({
       ...(featureSection !== NO_SECTION && { featureSectionId: featureSection }),
       syncStatus,
     };
-    void run("save", async () => {
-      setSent(null);
-      // Every new report is sent once saved: there's no paused state here.
-      await api.saveDestination(projectId, "asana", { connectionId: conn, config, enabled: true });
-      onChanged();
-    });
+    // Every new report is sent once saved: there's no paused state here.
+    saveDestination(config);
   }
 
   if (workspaces.error) return <p className="text-xs text-error">{workspaces.error}</p>;
@@ -294,37 +235,7 @@ function TaskSettings({
         )}
       </div>
 
-      <DestinationSettingsFooter
-        saved={Boolean(destination)}
-        ready={ready}
-        busy={busy}
-        pending={pending}
-        createLabel="Send reports to Asana"
-        onTest={() =>
-          void run("test", async () => {
-            setSent(null);
-            const task = await api.testDestination(projectId, "asana");
-            setSent({ url: task.url, draft: draftKey });
-          })
-        }
-        confirmingStop={confirmingStop}
-        stopMessage={stopSendingConfirmationText({ projectName, teamName, provider: "asana" })}
-        onRequestStop={onRequestStop}
-        onConfirmStop={() =>
-          void run("stop", async () => {
-            setSent(null);
-            await api.deleteDestination(projectId, "asana");
-            onCancelStop();
-            onChanged();
-          })
-        }
-        onCancelStop={onCancelStop}
-        error={error ?? loadError}
-        sent={sent}
-        draftKey={draftKey}
-        testLinkText="see the task in Asana"
-        testLinkSuffix=". It's safe to delete."
-      />
+      <DestinationSettingsFooter {...footerProps} />
     </form>
   );
 }

@@ -23,7 +23,7 @@ concurrency:
   # The label is in the group so that a push's run from before it was put on,
   # which skips everything, can't cancel the run the label started.
   # So is the event, so that a merge to main can't replace a waiting publish.
-  group: jetbrains-${{ github.event_name }}-${{ github.ref }}-${{ contains(github.event.pull_request.labels.*.name, 'ci') }}
+  group: jetbrains-${{ github.event_name }}-${{ github.ref }}-${{ contains(github.event.pull_request.labels.*.name, 'ci') && (github.event.action != 'labeled' || github.event.label.name == 'ci') }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
@@ -32,7 +32,7 @@ defaults:
 
 jobs:
   check:
-    if: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci') }}
+    if: ${{ github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'ci') && (github.event.action != 'labeled' || github.event.label.name == 'ci')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:

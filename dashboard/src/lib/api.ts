@@ -171,7 +171,7 @@ export function handleAuthStatus(status: number): void {
   }
 }
 
-export interface RequestOpts {
+interface RequestOpts {
   redirects?: boolean;
 }
 
@@ -295,8 +295,8 @@ export interface CsvExportResult {
   filename: string;
 }
 
-/** A project's reports as a CSV file. */
-async function exportIssuesCsv(id: string, opts: ExportIssuesCsvOptions = {}): Promise<CsvExportResult> {
+/** A project's reports as a CSV file, or null when no rows match. */
+async function exportIssuesCsv(id: string, opts: ExportIssuesCsvOptions = {}): Promise<CsvExportResult | null> {
   const path = `/api/projects/${id}/issues/export.csv`;
   const headers = { Accept: "text/csv" };
   let res: Response;
@@ -320,6 +320,7 @@ async function exportIssuesCsv(id: string, opts: ExportIssuesCsvOptions = {}): P
     if (opts.sort) query.set("sort", opts.sort);
     res = await send(`${path}${query.size > 0 ? `?${query.toString()}` : ""}`, { headers });
   }
+  if (res.status === 204) return null;
   const fallback = `issues-${new Date().toISOString().slice(0, 10)}.csv`;
   const filename = parseFilenameFromDisposition(res.headers.get("Content-Disposition"), fallback);
   // The file is read from the database as it downloads, so it can break off.
@@ -495,7 +496,13 @@ export const api = {
     projectId: string,
     body: { title: string; description?: string; status?: FeatureStatus; isPublic?: boolean; requestIds?: string[] },
   ) => req<Feature>(`/api/projects/${projectId}/features`, { method: "POST", body: JSON.stringify(body) }),
-  getFeature: (id: string) => req<FeatureDetail>(`/api/features/${id}`),
+  getFeature: (id: string, opts?: { limit?: number; cursor?: string }) => {
+    const qs = new URLSearchParams();
+    if (opts?.limit !== undefined) qs.set("limit", String(opts.limit));
+    if (opts?.cursor) qs.set("cursor", opts.cursor);
+    const query = qs.toString();
+    return req<FeatureDetail>(`/api/features/${id}${query ? `?${query}` : ""}`);
+  },
   updateFeature: (
     id: string,
     body: { title?: string; description?: string | null; status?: FeatureStatus; isPublic?: boolean },
