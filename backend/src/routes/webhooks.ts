@@ -75,20 +75,16 @@ import { pullStatusFromJira } from "../integrations/jira-sync.ts";
 import { pullStatusFromLinear } from "../integrations/linear-sync.ts";
 import { appUrlOf, openShortcut, type ShortcutCredentials } from "../integrations/shortcut.ts";
 import { pullStatusFromShortcut } from "../integrations/shortcut-sync.ts";
-import { pushStatusEverywhere } from "../integrations/syncs.ts";
 import { reportUnreadableToken } from "../integrations/tokens.ts";
 import { trelloWebhookUrl } from "../integrations/trello.ts";
 import { cardSync, pullStatusFromTrello, staleCard } from "../integrations/trello-sync.ts";
 import { answerWithinBudget, dispatchStatusMoveEffects, runWebhookSyncBatch } from "../integrations/webhook-batch.ts";
-import { sendIssueStatusEvents } from "../integrations/webhook-events.ts";
 import { pullStatusFromIntercom } from "../integrations/intercom-sync.ts";
 import { openWebhookSecret as openZendeskSecret } from "../integrations/zendesk.ts";
 import { pullStatusFromZendesk } from "../integrations/zendesk-sync.ts";
 import { UnreadableCredentialsError } from "../store/credentials.ts";
 import { planForProductId, type DodoSettings } from "../lib/dodo.ts";
 import { requireBilling } from "../lib/billing.ts";
-import { sendResolutionEmailsForMoves } from "../lib/lifecycle-emails.ts";
-import { runInBackground } from "../runtime/background.ts";
 import { requireModule } from "../store/modules.ts";
 import type { DeliveryRecord, DestinationRecord, SubscriptionChange } from "../store/types.ts";
 import type { AppEnv } from "../types.ts";
@@ -213,11 +209,7 @@ export const githubWebhook = new Hono<AppEnv>().post("/github", async (c) => {
     try {
       const moved = await pullStatusFromGithub(deps, { issueUrl, installationId: String(installationId) });
       // After the answer: GitHub gives up on a webhook that takes 10 seconds.
-      if (moved) {
-        runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "github"));
-        runInBackground(c, sendIssueStatusEvents(deps, [moved], { type: "github" }));
-        runInBackground(c, sendResolutionEmailsForMoves(deps, [moved]));
-      }
+      if (moved) void dispatchStatusMoveEffects(c, deps, "github", moved);
       return c.json({ received: true });
     } catch (err) {
       console.error(`[webhooks] failed to sync github issue status from ${JSON.stringify(issueUrl)}:`, err);
@@ -399,11 +391,7 @@ export const linearWebhook = new Hono<AppEnv>().post("/linear", async (c) => {
     try {
       const moved = await pullStatusFromLinear(deps, { organizationId, issueId });
       // After the answer: Linear wants one within five seconds.
-      if (moved) {
-        runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "linear"));
-        runInBackground(c, sendIssueStatusEvents(deps, [moved], { type: "linear" }));
-        runInBackground(c, sendResolutionEmailsForMoves(deps, [moved]));
-      }
+      if (moved) void dispatchStatusMoveEffects(c, deps, "linear", moved);
       return c.json({ received: true });
     } catch (err) {
       console.error(
@@ -618,11 +606,7 @@ export const azureDevopsWebhook = new Hono<AppEnv>().post("/azure-devops/:projec
   if (!stateChanged || workItemId === undefined) return c.json({ received: true });
   try {
     const moved = await pullStatusFromAzureDevops(deps, { destination: dest, workItemId });
-    if (moved) {
-      runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "azure-devops"));
-      runInBackground(c, sendIssueStatusEvents(deps, [moved], { type: "azure-devops" }));
-      runInBackground(c, sendResolutionEmailsForMoves(deps, [moved]));
-    }
+    if (moved) void dispatchStatusMoveEffects(c, deps, "azure-devops", moved);
     return c.json({ received: true });
   } catch (err) {
     console.error(
@@ -712,11 +696,7 @@ export const jiraWebhook = new Hono<AppEnv>().post("/jira", async (c) => {
   try {
     const moved = await pullStatusFromJira(deps, payload.issue);
     // After the answer, as for GitHub: Jira gives up on a slow webhook.
-    if (moved) {
-      runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "jira"));
-      runInBackground(c, sendIssueStatusEvents(deps, [moved], { type: "jira" }));
-      runInBackground(c, sendResolutionEmailsForMoves(deps, [moved]));
-    }
+    if (moved) void dispatchStatusMoveEffects(c, deps, "jira", moved);
     return c.json({ received: true });
   } catch (err) {
     console.error(`[webhooks] failed to sync jira issue status from ${JSON.stringify(payload.issue.key)}:`, err);
@@ -776,11 +756,7 @@ export const gitlabWebhook = new Hono<AppEnv>().post("/gitlab/:connectionId", as
   try {
     const moved = await pullStatusFromGitlab(deps, { connection: conn, projectId: payload.project.id, iid });
     // After the answer: GitLab wants one within ten seconds.
-    if (moved) {
-      runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "gitlab"));
-      runInBackground(c, sendIssueStatusEvents(deps, [moved], { type: "gitlab" }));
-      runInBackground(c, sendResolutionEmailsForMoves(deps, [moved]));
-    }
+    if (moved) void dispatchStatusMoveEffects(c, deps, "gitlab", moved);
     return c.json({ received: true });
   } catch (err) {
     console.error(
@@ -847,11 +823,7 @@ export const clickupWebhook = new Hono<AppEnv>().post("/clickup/:connectionId/:p
       taskUrl: clickupTaskUrl(event.taskId, clickupAppUrlOf(settings)),
     });
     // After the answer: ClickUp gives up on a slow webhook.
-    if (moved) {
-      runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "clickup"));
-      runInBackground(c, sendIssueStatusEvents(deps, [moved], { type: "clickup" }));
-      runInBackground(c, sendResolutionEmailsForMoves(deps, [moved]));
-    }
+    if (moved) void dispatchStatusMoveEffects(c, deps, "clickup", moved);
   } catch (err) {
     console.error(`[webhooks] failed to sync clickup task ${event.taskId}'s status:`, err);
     return c.json({ error: "Processing failed" }, 500);
@@ -912,11 +884,7 @@ export const trelloWebhook = new Hono<AppEnv>()
       if (sync === "paused") return c.json({ received: true });
       const moved = await pullStatusFromTrello(deps, card);
       // After the answer: Trello gives up on a webhook slower than 30 seconds.
-      if (moved) {
-        runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "trello"));
-        runInBackground(c, sendIssueStatusEvents(deps, [moved], { type: "trello" }));
-        runInBackground(c, sendResolutionEmailsForMoves(deps, [moved]));
-      }
+      if (moved) void dispatchStatusMoveEffects(c, deps, "trello", moved);
     } catch (err) {
       console.error(`[webhooks] failed to sync trello card ${event.shortLink}'s status:`, err);
       return c.json({ error: "Processing failed" }, 500);
@@ -1084,11 +1052,7 @@ export const zendeskWebhook = new Hono<AppEnv>().post("/zendesk/:connectionId/:p
       ticketId: event.ticketId,
     });
     // After the answer: Zendesk gives up on a webhook slower than 12 seconds.
-    if (moved) {
-      runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "zendesk"));
-      runInBackground(c, sendIssueStatusEvents(deps, [moved], { type: "zendesk" }));
-      runInBackground(c, sendResolutionEmailsForMoves(deps, [moved]));
-    }
+    if (moved) void dispatchStatusMoveEffects(c, deps, "zendesk", moved);
   } catch (err) {
     console.error(`[webhooks] failed to sync zendesk ticket ${event.ticketId}'s status:`, err);
     return c.json({ error: "Processing failed" }, 500);
@@ -1132,11 +1096,7 @@ export const intercomWebhook = new Hono<AppEnv>()
     try {
       const moved = await pullStatusFromIntercom(deps, event);
       // After the answer: Intercom gives up on a webhook slower than 5 seconds.
-      if (moved) {
-        runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "intercom"));
-        runInBackground(c, sendIssueStatusEvents(deps, [moved], { type: "intercom" }));
-        runInBackground(c, sendResolutionEmailsForMoves(deps, [moved]));
-      }
+      if (moved) void dispatchStatusMoveEffects(c, deps, "intercom", moved);
     } catch (err) {
       console.error(`[webhooks] failed to sync intercom conversation ${event.conversationId}'s status:`, err);
       return c.json({ error: "Processing failed" }, 500);
@@ -1190,11 +1150,7 @@ export const basecampWebhook = new Hono<AppEnv>().post("/basecamp/:connectionId/
       destinationId: target.destination.id,
       todoId: event.todoId,
     });
-    if (moved) {
-      runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "basecamp"));
-      runInBackground(c, sendIssueStatusEvents(deps, [moved], { type: "basecamp" }));
-      runInBackground(c, sendResolutionEmailsForMoves(deps, [moved]));
-    }
+    if (moved) void dispatchStatusMoveEffects(c, deps, "basecamp", moved);
   } catch (err) {
     console.error(`[webhooks] failed to sync Basecamp to-do ${event.todoId}'s status:`, err);
     return c.json({ error: "Processing failed" }, 500);
@@ -1490,11 +1446,7 @@ export const notionWebhook = new Hono<AppEnv>().post("/notion", async (c) => {
   if (!event) return c.json({ received: true });
   try {
     const moved = await pullStatusFromNotion(deps, event);
-    if (moved) {
-      runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "notion"));
-      runInBackground(c, sendIssueStatusEvents(deps, [moved], { type: "notion" }));
-      runInBackground(c, sendResolutionEmailsForMoves(deps, [moved]));
-    }
+    if (moved) void dispatchStatusMoveEffects(c, deps, "notion", moved);
   } catch (err) {
     console.error(`[webhooks] failed to sync notion page ${event.pageId}'s status:`, err);
     return c.json({ error: "Processing failed" }, 500);
@@ -1568,11 +1520,7 @@ export const mondayWebhook = new Hono<AppEnv>().post("/monday/:connectionId/:pro
       destinationId: target.destination.id,
       itemId: event.itemId,
     });
-    if (moved) {
-      runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "monday"));
-      runInBackground(c, sendIssueStatusEvents(deps, [moved], { type: "monday" }));
-      runInBackground(c, sendResolutionEmailsForMoves(deps, [moved]));
-    }
+    if (moved) void dispatchStatusMoveEffects(c, deps, "monday", moved);
   } catch (err) {
     console.error(`[webhooks] failed to sync monday.com item ${event.itemId}'s status:`, err);
     return c.json({ error: "Processing failed" }, 500);

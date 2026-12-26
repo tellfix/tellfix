@@ -12,7 +12,7 @@ vi.mock("./syncs.ts", () => ({ pushStatusEverywhere }));
 vi.mock("./webhook-events.ts", () => ({ sendIssueStatusEvents }));
 vi.mock("../lib/lifecycle-emails.ts", () => ({ sendResolutionEmailsForMoves }));
 
-const { answerWithinBudget, runWebhookSyncBatch } = await import("./webhook-batch.ts");
+const { answerWithinBudget, dispatchStatusMoveEffects, runWebhookSyncBatch } = await import("./webhook-batch.ts");
 
 function makeContext() {
   const pending: Promise<unknown>[] = [];
@@ -34,6 +34,50 @@ function makeMove(id: string): IssueStatusMove {
 
 afterEach(() => {
   vi.clearAllMocks();
+});
+
+describe("dispatchStatusMoveEffects", () => {
+  it("invokes all three side effects in order and registers each with runInBackground", async () => {
+    const { c, waitUntil } = makeContext();
+    const moved = makeMove("issue-42");
+    const order: string[] = [];
+    const pushPromise = Promise.resolve();
+    const eventsPromise = Promise.resolve();
+    const emailPromise = Promise.resolve();
+
+    pushStatusEverywhere.mockImplementationOnce(() => {
+      order.push("push");
+      return pushPromise;
+    });
+    sendIssueStatusEvents.mockImplementationOnce(() => {
+      order.push("events");
+      return eventsPromise;
+    });
+    sendResolutionEmailsForMoves.mockImplementationOnce(() => {
+      order.push("emails");
+      return emailPromise;
+    });
+
+    await expect(dispatchStatusMoveEffects(c, dummyDeps, "github", moved)).resolves.toBeUndefined();
+
+    expect(order).toEqual(["push", "events", "emails"]);
+    expect(pushStatusEverywhere).toHaveBeenCalledWith(dummyDeps, moved.from, moved.issue, "github");
+    expect(sendIssueStatusEvents).toHaveBeenCalledWith(dummyDeps, [moved], { type: "github" });
+    expect(sendResolutionEmailsForMoves).toHaveBeenCalledWith(dummyDeps, [moved]);
+    expect(waitUntil).toHaveBeenCalledTimes(3);
+    expect(waitUntil.mock.calls.map(([task]) => task)).toEqual([pushPromise, eventsPromise, emailPromise]);
+  });
+
+  it("settles without rejecting when a background task rejects", async () => {
+    const { c, waitUntil } = makeContext();
+    const moved = makeMove("issue-99");
+    pushStatusEverywhere.mockRejectedValueOnce(new Error("downstream sync failed"));
+    sendIssueStatusEvents.mockResolvedValueOnce(undefined);
+    sendResolutionEmailsForMoves.mockRejectedValueOnce(new Error("email provider down"));
+
+    await expect(dispatchStatusMoveEffects(c, dummyDeps, "azure-devops", moved)).resolves.toBeUndefined();
+    expect(waitUntil).toHaveBeenCalledTimes(3);
+  });
 });
 
 describe("answerWithinBudget", () => {
