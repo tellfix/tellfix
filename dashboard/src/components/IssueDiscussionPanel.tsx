@@ -19,6 +19,7 @@ import { useConfirm } from "./confirm-context";
 import { ProviderMark } from "./ProviderMark";
 import { Button } from "./ui/button";
 import { InlineRetryError } from "./ui/inline-retry-error";
+import { useLiveAnnouncer } from "./ui/live-announcer-context";
 import { RadioGroup, RadioGroupItem } from "./ui/radio-group";
 import { StatusBanner } from "./ui/status-banner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
@@ -227,9 +228,13 @@ function MentionPopover({
   if (menu.query === null || menu.dismissed) return null;
   if (membersLoading && membersEmpty) {
     return (
-      <div className="rounded-lg border border-default bg-background px-2.5 py-2 text-xs text-muted">
+      <StatusBanner
+        variant="status"
+        as="div"
+        className="rounded-lg border border-default bg-background px-2.5 py-2 text-xs text-muted"
+      >
         Loading teammates...
-      </div>
+      </StatusBanner>
     );
   }
   if (membersError && membersEmpty) {
@@ -336,6 +341,7 @@ export function IssueDiscussionPanel({
   onCommentsChange: (next: IssueComment[]) => void;
 }) {
   const confirm = useConfirm();
+  const { announce } = useLiveAnnouncer();
   const baseId = useId();
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const tabsRef = useRef<HTMLDivElement>(null);
@@ -601,6 +607,7 @@ export function IssueDiscussionPanel({
       setMentionedIds([]);
       setComposerMentionState(INITIAL_MENTION_STATE);
       setVisibility("internal");
+      announce(visibility === "public" ? "Public reply posted" : "Comment posted", "polite");
     } catch (err) {
       if (!isAuthRedirect(err)) setError((err as Error).message);
     } finally {
@@ -624,6 +631,7 @@ export function IssueDiscussionPanel({
       setReplyDrafts((prev) => ({ ...prev, [parentId]: "" }));
       setReplyMentionedIds((prev) => ({ ...prev, [parentId]: [] }));
       setReplyMentionState((prev) => ({ ...prev, [parentId]: INITIAL_MENTION_STATE }));
+      announce(created.visibility === "public" ? "Public reply posted" : "Reply posted", "polite");
     } catch (err) {
       if (!isAuthRedirect(err)) setError((err as Error).message);
     } finally {
@@ -636,8 +644,10 @@ export function IssueDiscussionPanel({
     setBusy(true);
     setError(null);
     try {
-      const updated = await api.resolveIssueComment(issue.id, comment.id, !comment.resolvedAt);
+      const nextResolved = !comment.resolvedAt;
+      const updated = await api.resolveIssueComment(issue.id, comment.id, nextResolved);
       onCommentsChange(comments.map((c) => (c.id === updated.id ? updated : c)));
+      announce(nextResolved ? "Thread resolved" : "Thread reopened", "polite");
     } catch (err) {
       if (!isAuthRedirect(err)) setError((err as Error).message);
     } finally {
@@ -653,6 +663,8 @@ export function IssueDiscussionPanel({
     try {
       const updated = await api.updateIssueComment(issue.id, commentId, { body });
       onCommentsChange(comments.map((c) => (c.id === updated.id ? updated : c)));
+      const isReply = Boolean(updated.parentCommentId ?? comments.find((c) => c.id === commentId)?.parentCommentId);
+      announce(isReply ? "Reply updated" : "Comment updated", "polite");
       // Unless they have gone on to something else while it saved.
       const stayed = document.activeElement === document.body || editorRef.current?.contains(document.activeElement);
       closeEdit();
@@ -688,6 +700,7 @@ export function IssueDiscussionPanel({
           setEditingId(null);
           setEditBody("");
         }
+        announce(isReply ? "Reply deleted" : replyCount > 0 ? "Thread deleted" : "Comment deleted", "polite");
       },
     });
   }
@@ -720,7 +733,9 @@ export function IssueDiscussionPanel({
         {collaborationOn && (
           <TabsContent value="discussion" className="space-y-3">
             {commentsLoading && comments.length === 0 ? (
-              <p className="px-1 py-2 text-xs text-muted">Loading discussion...</p>
+              <StatusBanner variant="status" className="px-1 py-2 text-xs text-muted">
+                Loading discussion...
+              </StatusBanner>
             ) : commentsError && comments.length === 0 ? (
               <div className="rounded-xl bg-elevated px-4 py-3">
                 <InlineRetryError
@@ -1109,7 +1124,11 @@ export function IssueDiscussionPanel({
               ),
             )}
           </ol>
-          {eventsLoading && events.length === 0 && <p className="px-1 text-xs text-muted">Loading activity...</p>}
+          {eventsLoading && events.length === 0 && (
+            <StatusBanner variant="status" className="px-1 text-xs text-muted">
+              Loading activity...
+            </StatusBanner>
+          )}
           {eventsError && (
             <InlineRetryError
               message={`Couldn't load activity: ${eventsError}`}
@@ -1118,7 +1137,9 @@ export function IssueDiscussionPanel({
             />
           )}
           {collaborationOn && commentsLoading && comments.length === 0 && (
-            <p className="px-1 text-xs text-muted">Loading discussion...</p>
+            <StatusBanner variant="status" className="px-1 text-xs text-muted">
+              Loading discussion...
+            </StatusBanner>
           )}
           {collaborationOn && commentsError && (
             <InlineRetryError

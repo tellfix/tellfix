@@ -6,6 +6,7 @@ import type { Issue, IssueComment, IssueEvent, TeamMember } from "@tellfix/share
 import { api } from "../lib/api";
 import { ConfirmProvider } from "./ConfirmProvider";
 import { IssueDiscussionPanel } from "./IssueDiscussionPanel";
+import { LiveAnnouncerProvider } from "./ui/live-announcer";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -1124,5 +1125,298 @@ describe("IssueDiscussionPanel inline edit shortcuts", () => {
     expect(updateComment).toHaveBeenCalledWith(ISSUE.id, REPLY_COMMENT.id, { body: "Updated reply body" });
     expect(editReplyArea()).toBeNull();
     expect(host.textContent).toContain("Updated reply body");
+  });
+});
+
+function LivePanelHarness({ initialComments = [] }: { initialComments?: IssueComment[] }) {
+  const [comments, setComments] = useState<IssueComment[]>(initialComments);
+  return (
+    <LiveAnnouncerProvider>
+      <ConfirmProvider>
+        <IssueDiscussionPanel
+          issue={ISSUE}
+          comments={comments}
+          events={[]}
+          members={MEMBERS}
+          currentUserId="u1"
+          teamAdmin
+          collaborationOn
+          onCommentsChange={setComments}
+        />
+      </ConfirmProvider>
+    </LiveAnnouncerProvider>
+  );
+}
+
+describe("IssueDiscussionPanel live-region announcements", () => {
+  it("announces comment post, public reply, thread reply, resolve/reopen, edit, and delete politely without stealing focus", async () => {
+    vi.spyOn(api, "getPublicReplyAudience").mockResolvedValue({
+      reporterEmail: "user@example.com",
+      onShareLink: false,
+    });
+    const createComment = vi
+      .spyOn(api, "createIssueComment")
+      .mockResolvedValueOnce({
+        ...ROOT_COMMENT,
+        id: "c_new_internal",
+        body: "Investigating now",
+        visibility: "internal",
+      })
+      .mockResolvedValueOnce({
+        ...ROOT_COMMENT,
+        id: "c_new_public",
+        body: "We are looking into this",
+        visibility: "public",
+      })
+      .mockResolvedValueOnce({
+        ...REPLY_COMMENT,
+        id: "c_new_reply",
+        parentCommentId: "c_new_internal",
+        body: "Found the root cause",
+        visibility: "internal",
+      });
+    vi.spyOn(api, "resolveIssueComment")
+      .mockResolvedValueOnce({
+        ...ROOT_COMMENT,
+        id: "c_new_internal",
+        body: "Investigating now",
+        resolvedAt: "2026-07-01T04:00:00.000Z",
+      })
+      .mockResolvedValueOnce({
+        ...ROOT_COMMENT,
+        id: "c_new_internal",
+        body: "Investigating now",
+        resolvedAt: undefined,
+      });
+    vi.spyOn(api, "updateIssueComment")
+      .mockResolvedValueOnce({
+        ...ROOT_COMMENT,
+        id: "c_new_internal",
+        body: "Updated root",
+      })
+      .mockResolvedValueOnce({
+        ...REPLY_COMMENT,
+        id: "c_new_reply",
+        parentCommentId: "c_new_internal",
+        body: "Updated reply",
+      });
+    vi.spyOn(api, "deleteIssueComment").mockResolvedValue({ ok: true });
+
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    act(() => {
+      root.render(<LivePanelHarness />);
+    });
+
+    const polite = () => host.querySelector('[data-live-announcer="polite"]')?.textContent?.trim() ?? "";
+
+    // Post internal root comment
+    const composer = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="New comment"]');
+    expect(composer).not.toBeNull();
+    if (!composer || !composer.form) throw new Error("Composer missing");
+    act(() => composer.focus());
+    setFieldValue(composer, "Investigating now");
+    await act(async () => {
+      composer.form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await flush();
+    expect(polite()).toBe("Comment posted");
+    expect(document.activeElement).toBe(composer);
+
+    // Switch to Discussion tab so threads are visible
+    const discussionTab = host.querySelectorAll<HTMLButtonElement>('[role="tab"]')[0];
+    activateTab(discussionTab);
+
+    // Post public root reply
+    const publicRadio = [...host.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(
+      (r) => r.textContent?.trim() === "Public reply",
+    );
+    expect(publicRadio).toBeDefined();
+    act(() => publicRadio?.click());
+    await flush();
+    const publicComposer = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Public reply"]');
+    expect(publicComposer).not.toBeNull();
+    if (!publicComposer || !publicComposer.form) throw new Error("Public composer missing");
+    setFieldValue(publicComposer, "We are looking into this");
+    await act(async () => {
+      publicComposer.form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await flush();
+    expect(polite()).toBe("Public reply posted");
+
+    // Post internal reply
+    const replyInput = host.querySelector<HTMLInputElement>('input[aria-label="Reply to thread"]');
+    expect(replyInput).not.toBeNull();
+    if (!replyInput || !replyInput.form) throw new Error("Reply input missing");
+    act(() => replyInput.focus());
+    setFieldValue(replyInput, "Found the root cause");
+    await act(async () => {
+      replyInput.form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await flush();
+    expect(polite()).toBe("Reply posted");
+    expect(document.activeElement).toBe(replyInput);
+    expect(createComment).toHaveBeenCalledTimes(3);
+
+    // Resolve and reopen thread
+    const resolveBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Resolve thread"]');
+    expect(resolveBtn).not.toBeNull();
+    await act(async () => {
+      resolveBtn?.click();
+    });
+    await flush();
+    expect(polite()).toBe("Thread resolved");
+
+    const reopenBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Reopen thread"]');
+    expect(reopenBtn).not.toBeNull();
+    await act(async () => {
+      reopenBtn?.click();
+    });
+    await flush();
+    expect(polite()).toBe("Thread reopened");
+
+    // Edit root comment
+    const editCommentBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Edit comment"]');
+    act(() => editCommentBtn?.click());
+    const editCommentArea = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Edit comment"]');
+    expect(editCommentArea).not.toBeNull();
+    if (editCommentArea) setFieldValue(editCommentArea, "Updated root");
+    const saveCommentBtn = [...host.querySelectorAll<HTMLButtonElement>("button")].find(
+      (b) => b.textContent?.trim() === "Save",
+    );
+    await act(async () => {
+      saveCommentBtn?.click();
+    });
+    await flush();
+    expect(polite()).toBe("Comment updated");
+
+    // Edit reply
+    const editReplyBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Edit reply"]');
+    act(() => editReplyBtn?.click());
+    const editReplyArea = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Edit reply"]');
+    expect(editReplyArea).not.toBeNull();
+    if (editReplyArea) setFieldValue(editReplyArea, "Updated reply");
+    const saveReplyBtn = [...host.querySelectorAll<HTMLButtonElement>("button")].find(
+      (b) => b.textContent?.trim() === "Save",
+    );
+    await act(async () => {
+      saveReplyBtn?.click();
+    });
+    await flush();
+    expect(polite()).toBe("Reply updated");
+
+    // Delete reply
+    const deleteReplyBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Delete reply"]');
+    act(() => deleteReplyBtn?.click());
+    const confirmDeleteReply = [...host.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(
+      (b) => b.textContent === "Delete reply",
+    );
+    await act(async () => {
+      confirmDeleteReply?.click();
+    });
+    await flush();
+    expect(polite()).toBe("Reply deleted");
+
+    // Delete standalone comment (now has 0 replies)
+    const deleteCommentBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Delete thread"]');
+    act(() => deleteCommentBtn?.click());
+    const confirmDeleteComment = [...host.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(
+      (b) => b.textContent === "Delete comment",
+    );
+    await act(async () => {
+      confirmDeleteComment?.click();
+    });
+    await flush();
+    expect(polite()).toBe("Comment deleted");
+  });
+
+  it("announces Thread deleted when deleting a root comment with replies, and does not announce politely on failure", async () => {
+    vi.spyOn(api, "resolveIssueComment").mockRejectedValueOnce(new Error("Resolve failed"));
+    vi.spyOn(api, "deleteIssueComment").mockResolvedValueOnce({ ok: true });
+
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    act(() => {
+      root.render(<LivePanelHarness initialComments={[ROOT_COMMENT, REPLY_COMMENT]} />);
+    });
+
+    const polite = () => host.querySelector('[data-live-announcer="polite"]')?.textContent?.trim() ?? "";
+
+    // Failed resolve shows role="alert" error banner without duplicate polite announcement
+    const resolveBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Resolve thread"]');
+    await act(async () => {
+      resolveBtn?.click();
+    });
+    await flush();
+    expect(host.querySelector('[role="alert"]:not([data-live-announcer])')?.textContent).toContain("Resolve failed");
+    expect(polite()).toBe("");
+
+    // Deleting root comment with a reply announces "Thread deleted"
+    const deleteThreadBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Delete thread"]');
+    act(() => deleteThreadBtn?.click());
+    const confirmDeleteThread = [...host.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(
+      (b) => b.textContent === "Delete thread",
+    );
+    await act(async () => {
+      confirmDeleteThread?.click();
+    });
+    await flush();
+    expect(polite()).toBe("Thread deleted");
+  });
+
+  it("renders inline loading notices with role='status' and aria-live='polite' without moving focus", () => {
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+
+    act(() => {
+      root.render(
+        <LiveAnnouncerProvider>
+          <IssueDiscussionPanel
+            issue={makeIssue()}
+            comments={[]}
+            commentsLoading
+            events={[]}
+            eventsLoading
+            members={[]}
+            membersLoading
+            teamAdmin
+            collaborationOn
+            onCommentsChange={vi.fn()}
+          />
+        </LiveAnnouncerProvider>,
+      );
+    });
+
+    const inlineStatuses = () => [...host.querySelectorAll('[role="status"]:not([data-live-announcer])')];
+    const activityStatuses = inlineStatuses();
+    expect(activityStatuses.map((el) => el.textContent?.trim())).toEqual([
+      "Loading activity...",
+      "Loading discussion...",
+    ]);
+    for (const el of activityStatuses) {
+      expect(el.getAttribute("aria-live")).toBe("polite");
+    }
+
+    // Trigger @mention loading notice while keeping focus on composer textarea
+    const textarea = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="New comment"]');
+    expect(textarea).not.toBeNull();
+    if (textarea) {
+      act(() => textarea.focus());
+      setFieldValue(textarea, "Hey @s");
+    }
+    const mentionStatus = inlineStatuses().find((el) => el.textContent?.trim() === "Loading teammates...");
+    expect(mentionStatus).toBeDefined();
+    expect(mentionStatus?.getAttribute("aria-live")).toBe("polite");
+    expect(document.activeElement).toBe(textarea);
+
+    // Switch to Discussion tab and verify its Loading discussion... banner
+    const discussionTab = host.querySelectorAll<HTMLButtonElement>('[role="tab"]')[0];
+    activateTab(discussionTab);
+    const discussionStatus = inlineStatuses().find((el) => el.textContent?.trim() === "Loading discussion...");
+    expect(discussionStatus).toBeDefined();
+    expect(discussionStatus?.getAttribute("aria-live")).toBe("polite");
   });
 });
