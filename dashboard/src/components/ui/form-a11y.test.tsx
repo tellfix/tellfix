@@ -1,6 +1,6 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MemoryRouter, Outlet, Route, Routes } from "react-router";
+import { createMemoryRouter, MemoryRouter, Outlet, Route, RouterProvider, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BackendModule, FeatureDetail, Issue, Project } from "@tellfix/shared";
 
@@ -361,16 +361,18 @@ describe("dashboard form accessibility", () => {
     };
 
     const { host, root } = mountHost();
+    const router = createMemoryRouter(
+      [
+        {
+          path: "/projects/:projectId",
+          element: <Outlet context={context} />,
+          children: [{ path: "features/:featureId", element: <FeaturePage /> }],
+        },
+      ],
+      { initialEntries: ["/projects/p1/features/f1"] },
+    );
     act(() => {
-      root.render(
-        <MemoryRouter initialEntries={["/projects/p1/features/f1"]}>
-          <Routes>
-            <Route path="/projects/:projectId" element={<Outlet context={context} />}>
-              <Route path="features/:featureId" element={<FeaturePage />} />
-            </Route>
-          </Routes>
-        </MemoryRouter>,
-      );
+      root.render(<RouterProvider router={router} />);
     });
     await flush();
 

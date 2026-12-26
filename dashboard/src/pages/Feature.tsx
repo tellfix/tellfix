@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router";
+import { type BlockerFunction, Link, Navigate, useBlocker, useLocation, useNavigate, useParams } from "react-router";
 import { ArrowLeft, Globe, Lock, MessageSquare, Trash2 } from "lucide-react";
 import type {
   Feature,
@@ -111,6 +111,29 @@ function FeatureView({ featureId, project }: { featureId: string; project: Proje
   // The saved title and description the drafts were last synced to, so a
   // reload can tell an edited draft (kept) from an untouched one (updated).
   const synced = useRef({ title: "", description: "" });
+  const allowNavigationRef = useRef(false);
+  const descriptionDirty = feature !== null && description.trim() !== (feature.description ?? "");
+
+  const shouldBlock = useCallback<BlockerFunction>(
+    ({ currentLocation, nextLocation }) =>
+      descriptionDirty &&
+      !allowNavigationRef.current &&
+      (currentLocation.pathname !== nextLocation.pathname || currentLocation.search !== nextLocation.search),
+    [descriptionDirty],
+  );
+  const blocker = useBlocker(shouldBlock);
+
+  // A save that lands while the dialog is up leaves nothing to discard: carry on.
+  useEffect(() => {
+    if (blocker.state === "blocked" && !descriptionDirty) blocker.proceed();
+  }, [blocker, descriptionDirty]);
+
+  useEffect(() => {
+    if (!descriptionDirty) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [descriptionDirty]);
 
   const fetchAll = useCallback(
     () => Promise.all([api.getFeature(featureId), api.listFeatures(projectId)]),
@@ -287,6 +310,7 @@ function FeatureView({ featureId, project }: { featureId: string; project: Proje
     setError(null);
     try {
       await api.deleteFeature(feature.id);
+      allowNavigationRef.current = true;
       navigate(backUrl);
     } catch (e) {
       if (!isAuthRedirect(e)) setError((e as Error).message);
@@ -315,7 +339,6 @@ function FeatureView({ featureId, project }: { featureId: string; project: Proje
     if (!next) return setTitle(feature.title);
     if (next !== feature.title) void saveFeature({ title: next });
   };
-  const descriptionDirty = description.trim() !== (feature.description ?? "");
   const mergeTarget = others.find((f) => f.id === mergeInto) ?? null;
 
   async function handleConfirmMerge() {
@@ -325,6 +348,7 @@ function FeatureView({ featureId, project }: { featureId: string; project: Proje
     try {
       await api.mergeFeature(feature.id, mergeTarget.id);
       setConfirmMerge(false);
+      allowNavigationRef.current = true;
       navigate(`/projects/${projectId}/features/${mergeTarget.id}`, { state: { back: backUrl } });
     } catch (e) {
       if (!isAuthRedirect(e)) setMergeError((e as Error).message);
@@ -701,6 +725,21 @@ function FeatureView({ featureId, project }: { featureId: string; project: Proje
           setMergeError(null);
         }}
         onConfirm={() => void handleConfirmMerge()}
+      />
+      <ConfirmDialog
+        open={blocker.state === "blocked"}
+        title="Discard unsaved description?"
+        description="Your edits to the feature description have not been saved. Leaving this page will discard them."
+        confirmLabel="Discard changes"
+        cancelLabel="Keep editing"
+        tone="destructive"
+        busy={false}
+        onCancel={() => {
+          if (blocker.state === "blocked") blocker.reset();
+        }}
+        onConfirm={() => {
+          if (blocker.state === "blocked") blocker.proceed();
+        }}
       />
     </div>
   );
