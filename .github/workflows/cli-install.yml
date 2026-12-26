@@ -165,7 +165,7 @@ jobs:
           if cosign_bin="$(command -v cosign)"; then
             docker_args+=(-v "$cosign_bin:/usr/local/bin/cosign:ro")
           fi
-          docker run "${docker_args[@]}" alpine:3 \
+          docker run "${docker_args[@]}" alpine:3@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e \
             sh -c 'apk add --quiet curl libstdc++ && sh /scripts/smoke.sh "$0"' "$SITE"
       - if: runner.os == 'Windows'
         shell: pwsh
