@@ -1,26 +1,63 @@
-import { useEffect, useState } from "react";
-import { useParams } from "react-router";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useParams, useSearchParams } from "react-router";
 import { ChevronUp, Lightbulb } from "lucide-react";
-import type { FeatureStatus, PublicFeature, PublicPortal as PublicPortalData } from "@tellfix/shared";
+import type { FeatureStatus, PublicFeature, PublicPortal as PublicPortalData, PublicVoteResult } from "@tellfix/shared";
 
 import { EmptyState } from "../components/EmptyState";
 import { FeatureStatusBadge } from "../components/FeatureStatusBadge";
+import { Button } from "../components/ui/button";
 import { FormField } from "../components/ui/form-field";
 import { Input } from "../components/ui/input";
+import { LoadError } from "../components/ui/load-error";
 import { Loading } from "../components/ui/loading";
 import { StatusBanner } from "../components/ui/status-banner";
 import { FilterToggleGroup, FilterToggleItem } from "../components/ui/toggle-group";
 import { ApiError, api } from "../lib/api";
-import { FEATURE_FILTERS, type FeatureFilterKey, ROADMAP_STATUSES } from "../lib/feature";
+import {
+  FEATURE_FILTERS,
+  type FeatureFilterKey,
+  parseFeatureFilter,
+  ROADMAP_STATUSES,
+  updateFeatureFilter,
+} from "../lib/feature";
 import { usePageTitle } from "../lib/page-title";
 import { cn, timeAgo } from "../lib/utils";
 
 const VOTER_STORAGE_KEY = "tellfix:portal-voter";
 const EMAIL_STORAGE_KEY = "tellfix:portal-email";
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const ROADMAP_DESCRIPTION_CLAMP_LENGTH = 75;
 
 type PortalView = "voting" | "roadmap";
 type SortMode = "demand" | "recent";
+
+function parsePortalView(params: URLSearchParams): PortalView {
+  return params.get("view") === "roadmap" ? "roadmap" : "voting";
+}
+
+function parseSortMode(params: URLSearchParams): SortMode {
+  return params.get("sort") === "recent" ? "recent" : "demand";
+}
+
+function isLongDescription(description: string): boolean {
+  return description.length > ROADMAP_DESCRIPTION_CLAMP_LENGTH || description.includes("\n");
+}
+
+function writeStoredEmail(value: string) {
+  try {
+    if (value) localStorage.setItem(EMAIL_STORAGE_KEY, value);
+    else localStorage.removeItem(EMAIL_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors in private browsing modes.
+  }
+}
+
+function formatVoteError(err: unknown): string {
+  if (err instanceof ApiError && err.status === 429 && err.body.code !== "vote_cap") {
+    return "You are voting too quickly. Please wait a moment and try again.";
+  }
+  return (err as Error).message;
+}
 
 /** This browser's voter id. Where storage is blocked it is a new one, kept
  *  for as long as the page is open: never one other visitors share. */
@@ -137,6 +174,9 @@ function RoadmapCard({
   pending: boolean;
   onVote: (feature: PublicFeature) => void;
 }) {
+  const [expanded, setExpanded] = useState(false);
+  const collapsible = Boolean(feature.description && isLongDescription(feature.description));
+
   return (
     <div className="flex items-start gap-3 rounded-xl bg-elevated p-3.5">
       <UpvoteButton feature={feature} pending={pending} onVote={onVote} />
@@ -144,11 +184,24 @@ function RoadmapCard({
         <h3 className="text-sm font-bold text-emphasis">{feature.title}</h3>
         {feature.description && (
           <p
-            className="mt-1 line-clamp-3 wrap-anywhere text-xs leading-relaxed text-default"
-            title={feature.description}
+            className={cn(
+              "mt-1 wrap-anywhere text-xs leading-relaxed text-default",
+              expanded ? "whitespace-pre-wrap" : "line-clamp-3",
+            )}
+            title={expanded ? undefined : feature.description}
           >
             {feature.description}
           </p>
+        )}
+        {collapsible && (
+          <button
+            type="button"
+            aria-expanded={expanded}
+            onClick={() => setExpanded((prev) => !prev)}
+            className="mt-1.5 text-xs text-emphasis underline underline-offset-4 hover:text-default focus-ring"
+          >
+            {expanded ? "Show less" : "Show more"}
+          </button>
         )}
       </div>
     </div>
@@ -163,22 +216,64 @@ function RoadmapCard({
  */
 export function PublicPortal() {
   const { slug } = useParams<{ slug: string }>();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [voterId] = useState(getOrCreateVoterId);
+  const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<{
     slug: string;
+    attempt: number;
     portal: PublicPortalData | null;
     unavailable: boolean;
     error: string | null;
   } | null>(null);
-  const [view, setView] = useState<PortalView>("voting");
-  const [filter, setFilter] = useState<FeatureFilterKey>("open");
-  const [sort, setSort] = useState<SortMode>("demand");
+  const view = parsePortalView(searchParams);
+  const filter = parseFeatureFilter(searchParams);
+  const sort = parseSortMode(searchParams);
+  const setView = useCallback(
+    (nextView: PortalView) => {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          if (nextView !== "voting") next.set("view", nextView);
+          else next.delete("view");
+          return next;
+        },
+        { replace: true },
+      );
+    },
+    [setSearchParams],
+  );
+  const setFilter = useCallback(
+    (nextFilter: FeatureFilterKey) => {
+      setSearchParams((prev) => updateFeatureFilter(prev, nextFilter), { replace: true });
+    },
+    [setSearchParams],
+  );
+  const setSort = useCallback(
+    (nextSort: SortMode) => {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          if (nextSort !== "demand") next.set("sort", nextSort);
+          else next.delete("sort");
+          return next;
+        },
+        { replace: true },
+      );
+    },
+    [setSearchParams],
+  );
   const [email, setEmail] = useState(readStoredEmail);
+  const [savedEmail, setSavedEmail] = useState(() => {
+    const initial = readStoredEmail().trim().toLowerCase();
+    return EMAIL_PATTERN.test(initial) ? initial : "";
+  });
+  const [savingEmail, setSavingEmail] = useState(false);
   const [emailError, setEmailError] = useState<string | null>(null);
   const [voteError, setVoteError] = useState<string | null>(null);
   const [pendingId, setPendingId] = useState<string | null>(null);
 
-  const current = slug && result?.slug === slug ? result : null;
+  const current = slug && result?.slug === slug && result.attempt === attempt ? result : null;
   const portal = current?.portal ?? null;
   const unavailable = !slug || (current?.unavailable ?? false);
   const loadError = current?.error ?? null;
@@ -197,29 +292,58 @@ export function PublicPortal() {
     api
       .getPublicPortal(slug, voterId)
       .then((loaded) => {
-        if (!cancelled) setResult({ slug, portal: loaded, unavailable: false, error: null });
+        if (!cancelled) setResult({ slug, attempt, portal: loaded, unavailable: false, error: null });
       })
       .catch((err: unknown) => {
         if (cancelled) return;
         if (err instanceof ApiError && err.status === 404) {
-          setResult({ slug, portal: null, unavailable: true, error: null });
+          setResult({ slug, attempt, portal: null, unavailable: true, error: null });
           return;
         }
         const message =
           err instanceof ApiError && err.status === 429
             ? "Too many requests. Please wait a moment and try again."
             : "Could not load this roadmap right now.";
-        setResult({ slug, portal: null, unavailable: false, error: message });
+        setResult({ slug, attempt, portal: null, unavailable: false, error: message });
       });
     return () => {
       cancelled = true;
     };
-  }, [slug, voterId]);
+  }, [slug, voterId, attempt]);
+
+  /** The button goes away with the error: focus moves to the page, not nowhere. */
+  const retry = () => {
+    document.querySelector<HTMLElement>("#main-content")?.focus();
+    setAttempt((n) => n + 1);
+  };
+
+  function applyVoteUpdates(targetSlug: string, updates: ReadonlyMap<string, PublicVoteResult>) {
+    setResult((prev) => {
+      if (!prev || prev.slug !== targetSlug || !prev.portal) return prev;
+      return {
+        ...prev,
+        portal: {
+          ...prev.portal,
+          features: prev.portal.features.map((item) => {
+            const updated = updates.get(item.id);
+            if (!updated) return item;
+            return {
+              ...item,
+              voted: updated.voted,
+              voteCount: updated.voteCount,
+              demandCount: updated.demandCount,
+            };
+          }),
+        },
+      };
+    });
+  }
 
   async function handleVote(feature: PublicFeature) {
     if (!slug || !portal) return;
-    const trimmedEmail = portal.notifies ? email.trim().toLowerCase() : "";
-    if (trimmedEmail && !EMAIL_PATTERN.test(trimmedEmail)) {
+    const action = feature.voted ? "unvote" : "vote";
+    const trimmedEmail = action === "vote" && portal.notifies ? email.trim().toLowerCase() : "";
+    if (action === "vote" && trimmedEmail && !EMAIL_PATTERN.test(trimmedEmail)) {
       setEmailError("Enter a valid email address or leave it blank to vote anonymously.");
       setVoteError(null);
       return;
@@ -231,36 +355,60 @@ export function PublicPortal() {
       const updated = await api.votePublicFeature(slug, feature.id, {
         voterId,
         ...(trimmedEmail ? { email: trimmedEmail } : {}),
-        action: "toggle",
+        action,
       });
-      setResult((prev) => {
-        if (!prev || prev.slug !== slug || !prev.portal) return prev;
-        return {
-          ...prev,
-          portal: {
-            ...prev.portal,
-            features: prev.portal.features.map((item) =>
-              item.id === feature.id
-                ? {
-                    ...item,
-                    voted: updated.voted,
-                    voteCount: updated.voteCount,
-                    demandCount: updated.demandCount,
-                  }
-                : item,
-            ),
-          },
-        };
-      });
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 429 && err.body.code !== "vote_cap") {
-        setVoteError("You are voting too quickly. Please wait a moment and try again.");
-      } else {
-        setVoteError((err as Error).message);
+      applyVoteUpdates(slug, new Map([[feature.id, updated]]));
+      if (action === "vote" && trimmedEmail) {
+        writeStoredEmail(trimmedEmail);
+        setSavedEmail(trimmedEmail);
       }
+    } catch (err) {
+      setVoteError(formatVoteError(err));
     } finally {
       setPendingId(null);
     }
+  }
+
+  async function handleSaveEmail(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!slug || !portal || !portal.notifies) return;
+    const trimmed = email.trim().toLowerCase();
+    if (!trimmed || !EMAIL_PATTERN.test(trimmed)) {
+      setEmailError("Enter a valid email address.");
+      setVoteError(null);
+      return;
+    }
+    setSavingEmail(true);
+    setEmailError(null);
+    setVoteError(null);
+    try {
+      const votedFeatures = portal.features.filter((f) => f.voted);
+      const updates = new Map<string, PublicVoteResult>();
+      for (const feature of votedFeatures) {
+        const updated = await api.votePublicFeature(slug, feature.id, {
+          voterId,
+          email: trimmed,
+          action: "vote",
+        });
+        updates.set(feature.id, updated);
+      }
+      if (updates.size > 0) applyVoteUpdates(slug, updates);
+      writeStoredEmail(trimmed);
+      setEmail(trimmed);
+      setSavedEmail(trimmed);
+    } catch (err) {
+      setVoteError(formatVoteError(err));
+    } finally {
+      setSavingEmail(false);
+    }
+  }
+
+  function handleClearEmail() {
+    writeStoredEmail("");
+    setEmail("");
+    setSavedEmail("");
+    setEmailError(null);
+    setVoteError(null);
   }
 
   if (unavailable) {
@@ -278,13 +426,25 @@ export function PublicPortal() {
     );
   }
 
+  if (loadError) {
+    return (
+      <main id="main-content" tabIndex={-1} className="min-h-screen bg-background px-4 py-12 sm:px-6 focus-ring-none">
+        <PortalHead />
+        <div className="mx-auto max-w-lg rounded-xl bg-elevated p-6">
+          <PortalBrand branded={branded} />
+          <LoadError variant="section" message={loadError} onRetry={retry} />
+        </div>
+      </main>
+    );
+  }
+
   if (!portal) {
     return (
       <main id="main-content" tabIndex={-1} className="min-h-screen bg-background px-4 py-8 sm:px-6 focus-ring-none">
         <PortalHead />
         <div className="mx-auto max-w-5xl">
           <PortalBrand branded={branded} />
-          {loadError ? <StatusBanner className="text-sm">{loadError}</StatusBanner> : <Loading />}
+          <Loading />
         </div>
       </main>
     );
@@ -298,6 +458,9 @@ export function PublicPortal() {
       ? b.demandCount - a.demandCount || b.updatedAt.localeCompare(a.updatedAt)
       : b.updatedAt.localeCompare(a.updatedAt) || b.demandCount - a.demandCount,
   );
+
+  const votedCount = portal.features.filter((f) => f.voted).length;
+  const hasSavedEmail = Boolean(savedEmail) && email.trim().toLowerCase() === savedEmail;
 
   const roadmapStages: ReadonlyArray<{ value: FeatureStatus; label: string }> = portal.showDeclined
     ? [...ROADMAP_STATUSES, { value: "declined", label: "Declined" }]
@@ -349,29 +512,51 @@ export function PublicPortal() {
               layout="inline"
               label="Get notified when features ship"
               labelClassName="font-bold"
-              hint="Optional. Add your email before upvoting to receive a one-time update when that feature ships."
+              hint={
+                hasSavedEmail ? (
+                  <span role="status" className="text-default">
+                    Notifications enabled for {savedEmail} ·{" "}
+                    {votedCount > 0
+                      ? `Applied to your ${votedCount} upvoted ${votedCount === 1 ? "feature" : "features"}`
+                      : "We will email you when features you upvote ship."}
+                  </span>
+                ) : (
+                  "Optional. Add your email before upvoting or save to receive a one-time update when upvoted features ship."
+                )
+              }
               error={emailError}
             >
               {(control) => (
-                <Input
-                  {...control}
-                  type="email"
-                  autoComplete="email"
-                  value={email}
-                  onChange={(e) => {
-                    const next = e.target.value;
-                    setEmail(next);
-                    setEmailError(null);
-                    try {
-                      if (next.trim()) localStorage.setItem(EMAIL_STORAGE_KEY, next);
-                      else localStorage.removeItem(EMAIL_STORAGE_KEY);
-                    } catch {
-                      // Ignore storage errors in private browsing modes.
-                    }
-                  }}
-                  placeholder="you@example.com"
-                  className="w-full sm:w-64"
-                />
+                <form
+                  onSubmit={handleSaveEmail}
+                  noValidate
+                  className="flex shrink-0 flex-wrap items-center gap-2 sm:flex-nowrap"
+                >
+                  <Input
+                    {...control}
+                    type="email"
+                    autoComplete="email"
+                    value={email}
+                    disabled={savingEmail}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      setEmail(next);
+                      setEmailError(null);
+                      setVoteError(null);
+                      writeStoredEmail(next.trim() ? next : "");
+                    }}
+                    placeholder="you@example.com"
+                    className="w-full sm:w-64 bg-background"
+                  />
+                  <Button type="submit" disabled={savingEmail}>
+                    Save
+                  </Button>
+                  {(email.length > 0 || savedEmail.length > 0) && (
+                    <Button type="button" variant="ghost" disabled={savingEmail} onClick={handleClearEmail}>
+                      Clear
+                    </Button>
+                  )}
+                </form>
               )}
             </FormField>
           </section>
