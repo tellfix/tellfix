@@ -27,6 +27,8 @@ import type {
   PlanId,
   ProjectKey,
   Region,
+  SavedViewFilters,
+  SavedViewVisibility,
   SubscriptionStatus,
   TeamRole,
   TranscriptStatus,
@@ -1468,6 +1470,20 @@ export interface IssueCommentRecord {
   updatedAt: Date;
 }
 
+/** A named personal or team saved report filter view. */
+export interface SavedViewRecord {
+  id: string;
+  projectId: string | null;
+  teamId: string | null;
+  createdBy: string;
+  name: string;
+  visibility: SavedViewVisibility;
+  pinned: boolean;
+  filters: SavedViewFilters;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
 /** Normalized project tags, issue tag links, and one-level threaded comments
  *  with @mentions. */
 interface CollaborationStore {
@@ -1547,6 +1563,36 @@ interface CollaborationStore {
   setCommentResolved(id: string, resolved: boolean, actorId: string | null): Promise<IssueCommentRecord | null>;
   /** Batch-fetch count of unresolved root threads for a list of issues. */
   unresolvedThreadCounts(issueIds: readonly string[]): Promise<Map<string, number>>;
+
+  /** Lists saved views visible to `userId` in a project scope or All-projects scope (`projectId: null`). */
+  listSavedViews(scope: {
+    projectId: string | null;
+    userId: string;
+    teamIds?: readonly string[];
+  }): Promise<SavedViewRecord[]>;
+  getSavedView(id: string): Promise<SavedViewRecord | null>;
+  /** Counts saved views in a scope for enforcing the per-scope cap. */
+  countSavedViews(scope: { projectId: string | null; userId: string; teamId: string | null }): Promise<number>;
+  createSavedView(input: {
+    projectId: string | null;
+    teamId: string | null;
+    createdBy: string;
+    name: string;
+    visibility: SavedViewVisibility;
+    pinned: boolean;
+    filters: SavedViewFilters;
+  }): Promise<SavedViewRecord>;
+  updateSavedView(
+    id: string,
+    patch: {
+      name?: string;
+      visibility?: SavedViewVisibility;
+      teamId?: string | null;
+      pinned?: boolean;
+      filters?: SavedViewFilters;
+    },
+  ): Promise<SavedViewRecord | null>;
+  deleteSavedView(id: string): Promise<boolean>;
 }
 
 /** The parts a store may leave out. Each is all or nothing, and the backend

@@ -1,11 +1,24 @@
-import { useEffect, useState } from "react";
-import { Link, Outlet, useLocation, useParams } from "react-router";
-import { LayoutGrid, LifeBuoy, Lightbulb, Settings, Users } from "lucide-react";
-import type { BillingState, Project, Team } from "@tellfix/shared";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Link, Outlet, useLocation, useNavigate, useParams } from "react-router";
+import {
+  Bookmark,
+  ChevronDown,
+  ChevronRight,
+  LayoutGrid,
+  LifeBuoy,
+  Lightbulb,
+  Plus,
+  Settings,
+  User,
+  Users,
+  Zap,
+} from "lucide-react";
+import type { BillingState, Project, SavedView, Team } from "@tellfix/shared";
 
 import { api, isAuthRedirect } from "../lib/api";
 import { cachedProjects, loadProjects, setCachedProjects } from "../lib/boot-cache";
 import { useModules } from "../lib/modules";
+import { savedViewFiltersToSearchParams } from "../lib/reports-params";
 import { type PageKey, preloadPage, scheduleIdlePreload } from "../lib/route-preload";
 import { SUPPORT_URL } from "../lib/support";
 import { ALL_PROJECTS, LAST_PROJECT_KEY, type ProjectOutletContext } from "../lib/useProject";
@@ -71,20 +84,34 @@ function MobileTab({ to, active, label, preload }: { to: string; active: boolean
   );
 }
 
+function SavedViewIcon({ view }: { view: SavedView }) {
+  if (view.filters.filter === "crash") return <Zap className="size-3.5 shrink-0" aria-hidden />;
+  if (view.visibility === "team") return <Users className="size-3.5 shrink-0" aria-hidden />;
+  if (view.visibility === "personal") return <User className="size-3.5 shrink-0" aria-hidden />;
+  return <Bookmark className="size-3.5 shrink-0" aria-hidden />;
+}
+
 /** Sidebar shell for everything inside one project. Fetches the project list
  *  once and hands the current project to child routes via outlet context. */
 export function ProjectLayout() {
   const { projectId } = useParams<{ projectId: string }>();
   const location = useLocation();
+  const navigate = useNavigate();
   const [projects, setProjects] = useState<Project[] | null>(() => cachedProjects());
   const [teams, setTeams] = useState<Team[]>([]);
   const [billing, setBilling] = useState<BillingState | null>(null);
+  const [viewsState, setViewsState] = useState<{ scope: string; items: SavedView[] } | null>(null);
+  const [viewsOpen, setViewsOpen] = useState(true);
+  const [saveViewRequestId, setSaveViewRequestId] = useState(0);
+  const [lastReportsSearch, setLastReportsSearch] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const { has } = useModules();
   const billingOn = has("billing");
   const teamsOn = has("teams");
   const featuresOn = has("features");
+  const collaborationOn = has("collaboration");
+  const scope = projectId ?? ALL_PROJECTS;
 
   useEffect(() => {
     const coreRoutes: PageKey[] = featuresOn ? ["Reports", "Report", "Features", "Feature"] : ["Reports", "Report"];
@@ -153,6 +180,71 @@ export function ProjectLayout() {
     if (projectId) localStorage.setItem(LAST_PROJECT_KEY, projectId);
   }, [projectId]);
 
+  useEffect(() => {
+    if (!collaborationOn || !projectId) return;
+    let cancelled = false;
+    api
+      .listSavedViews(projectId)
+      .then((items) => {
+        if (!cancelled) setViewsState({ scope: projectId, items });
+      })
+      .catch(() => {
+        // Non-fatal: the sidebar still renders without saved views.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [collaborationOn, projectId, attempt]);
+
+  const savedViews = useMemo(() => (viewsState?.scope === scope ? viewsState.items : []), [viewsState, scope]);
+  const pinnedViews = useMemo(() => savedViews.filter((v) => v.pinned), [savedViews]);
+
+  const sortViews = useCallback(
+    (items: SavedView[]) =>
+      [...items].sort(
+        (a, b) =>
+          Number(b.pinned) - Number(a.pinned) ||
+          a.name.localeCompare(b.name) ||
+          a.createdAt.localeCompare(b.createdAt) ||
+          a.id.localeCompare(b.id),
+      ),
+    [],
+  );
+
+  const addSavedView = useCallback(
+    (next: SavedView) => {
+      setViewsState((prev) => {
+        const list = prev?.scope === scope ? prev.items.filter((v) => v.id !== next.id) : [];
+        return { scope, items: sortViews([...list, next]) };
+      });
+    },
+    [scope, sortViews],
+  );
+
+  const updateSavedView = useCallback(
+    (next: SavedView) => {
+      setViewsState((prev) => {
+        const list = prev?.scope === scope ? prev.items : [];
+        const exists = list.some((v) => v.id === next.id);
+        return {
+          scope,
+          items: sortViews(exists ? list.map((v) => (v.id === next.id ? next : v)) : [...list, next]),
+        };
+      });
+    },
+    [scope, sortViews],
+  );
+
+  const removeSavedView = useCallback(
+    (id: string) => {
+      setViewsState((prev) => {
+        if (!prev || prev.scope !== scope) return prev;
+        return { scope, items: prev.items.filter((v) => v.id !== id) };
+      });
+    },
+    [scope],
+  );
+
   if (error) {
     return (
       <main id="main-content" tabIndex={-1} className="focus-ring-none">
@@ -201,6 +293,21 @@ export function ProjectLayout() {
   const isTeam = location.pathname.endsWith("/team");
   const isFeatures = location.pathname.startsWith(`${base}/features`);
   const isReports = !isSettings && !isTeam && !isFeatures;
+  const isReportsList = location.pathname === base;
+  const activeViewId = isReportsList ? new URLSearchParams(location.search).get("view") : null;
+  if (isReportsList && lastReportsSearch[scope] !== location.search) {
+    setLastReportsSearch((prev) => ({ ...prev, [scope]: location.search }));
+  }
+  const rememberedSearch = isReportsList ? location.search : (lastReportsSearch[scope] ?? "");
+  // Clicking Reports from another section preserves active triage filters/view;
+  // clicking Reports while already on a saved view clearly exits the view.
+  const reportsTo = isReportsList && activeViewId ? base : `${base}${rememberedSearch}`;
+  const openNewView = () => {
+    if (!isReportsList) {
+      void navigate(`${base}${rememberedSearch}`);
+    }
+    setSaveViewRequestId((n) => n + 1);
+  };
   // Feature requests count under Features, not Reports, when there is one.
   const bugCount = (p: Project) => (p.issueCount ?? 0) - (has("features") ? (p.featureRequestCount ?? 0) : 0);
   const reportCount = project ? bugCount(project) : projects.reduce((n, p) => n + bugCount(p), 0);
@@ -217,6 +324,11 @@ export function ProjectLayout() {
       );
       setTeams((prev) => prev.map((t) => (t.id === teamId ? { ...t, name } : t)));
     },
+    savedViews,
+    addSavedView,
+    updateSavedView,
+    removeSavedView,
+    saveViewRequestId,
   };
 
   return (
@@ -231,13 +343,72 @@ export function ProjectLayout() {
         </div>
         <nav aria-label="Project navigation" className="mt-4 flex flex-col gap-0.5 px-3">
           <NavItem
-            to={base}
-            active={isReports}
+            to={reportsTo}
+            active={isReports && !activeViewId}
             icon={<LayoutGrid />}
             label="Reports"
             count={reportCount}
             preload="Reports"
           />
+          {collaborationOn && (
+            <div className="mb-1 mt-2">
+              <div className="flex items-center justify-between py-1 pl-2 pr-1">
+                <button
+                  type="button"
+                  aria-expanded={viewsOpen}
+                  onClick={() => setViewsOpen((open) => !open)}
+                  className="flex items-center gap-1 rounded text-xs text-muted hover:text-emphasis focus-ring"
+                >
+                  {viewsOpen ? (
+                    <ChevronDown className="size-3 shrink-0" aria-hidden />
+                  ) : (
+                    <ChevronRight className="size-3 shrink-0" aria-hidden />
+                  )}
+                  <span>Views</span>
+                </button>
+                <button
+                  type="button"
+                  aria-label="New view"
+                  onClick={openNewView}
+                  className="rounded p-0.5 text-muted hover:bg-interactive-hover hover:text-emphasis focus-ring"
+                >
+                  <Plus className="size-3.5" aria-hidden />
+                </button>
+              </div>
+              {viewsOpen && pinnedViews.length > 0 && (
+                <div className="mt-0.5 flex flex-col gap-0.5 pl-2">
+                  {pinnedViews.map((view) => {
+                    const viewParams = savedViewFiltersToSearchParams(view.filters, view.id).toString();
+                    const viewTo = viewParams ? `${base}?${viewParams}` : `${base}?view=${view.id}`;
+                    const viewActive = isReportsList && activeViewId === view.id;
+                    return (
+                      <Link
+                        key={view.id}
+                        to={viewTo}
+                        aria-current={viewActive ? "page" : undefined}
+                        className={cn(
+                          "flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-sm focus-ring",
+                          viewActive
+                            ? "bg-interactive-hover text-emphasis"
+                            : "text-muted hover:bg-interactive-hover/60 hover:text-emphasis",
+                        )}
+                      >
+                        <span className="flex min-w-0 items-center gap-2">
+                          <SavedViewIcon view={view} />
+                          <span className="truncate" title={view.name}>
+                            {view.name}
+                          </span>
+                        </span>
+                        <span className="shrink-0 text-xs text-muted">
+                          {view.visibility === "team" ? "Team" : "Personal"}
+                        </span>
+                      </Link>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
           {project && has("features") && (
             <NavItem
               to={`${base}/features`}
@@ -291,7 +462,7 @@ export function ProjectLayout() {
               aria-label="Mobile project navigation"
               className="flex min-w-0 gap-1 overflow-x-auto overscroll-x-contain [scrollbar-width:none]"
             >
-              <MobileTab to={base} active={isReports} label="Reports" preload="Reports" />
+              <MobileTab to={reportsTo} active={isReports} label="Reports" preload="Reports" />
               {project && has("features") && (
                 <MobileTab to={`${base}/features`} active={isFeatures} label="Features" preload="Features" />
               )}

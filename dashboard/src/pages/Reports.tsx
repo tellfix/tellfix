@@ -1,7 +1,9 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import {
+  Bookmark,
   Camera,
+  Check,
   ChevronDown,
   CircleAlert,
   Copy,
@@ -9,11 +11,17 @@ import {
   GitMerge,
   MessageSquare,
   Mic,
+  MoreHorizontal,
+  Pencil,
+  Pin,
+  PinOff,
   Play,
   Search,
   Tag,
+  Trash2,
   Upload,
   User,
+  Users,
   Video,
   X,
 } from "lucide-react";
@@ -26,6 +34,7 @@ import type {
   IssueStatus,
   IssueTriagePatch,
   ProjectTag,
+  SavedView,
   TeamMember,
 } from "@tellfix/shared";
 
@@ -35,6 +44,7 @@ import { EmptyState } from "../components/EmptyState";
 import { InstallSnippet } from "../components/InstallSnippet";
 import { LazyCsvImportWizard } from "../components/LazyCsvImportWizard";
 import { PreviewCapturePanel } from "../components/PreviewCapturePanel";
+import { SaveViewPopover, type SaveViewFormValues } from "../components/SaveViewPopover";
 import { VerifyInstallPanel } from "../components/VerifyInstallPanel";
 import { PriorityIcon, StatusDot } from "../components/TriageControls";
 import { Button } from "../components/ui/button";
@@ -43,8 +53,11 @@ import {
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuTrigger,
 } from "../components/ui/dropdown-menu";
+import { Input } from "../components/ui/input";
+import { Popover, PopoverContent, PopoverTrigger } from "../components/ui/popover";
 import { Select } from "../components/ui/select";
 import { FilterToggleGroup, FilterToggleItem } from "../components/ui/toggle-group";
 import { LoadError } from "../components/ui/load-error";
@@ -81,6 +94,9 @@ import {
   parseReportsParams,
   priorityFilterLabel,
   type ReportSortKey,
+  reportsStateMatchesFilters,
+  savedViewFiltersFromState,
+  savedViewFiltersToSearchParams,
   updateReportsParams,
 } from "../lib/reports-params";
 import {
@@ -735,7 +751,17 @@ function olderThanMonths(createdAt: string, months: number): boolean {
 }
 
 export function Reports() {
-  const { project, projects, setProject } = useProject();
+  const {
+    project,
+    projects,
+    teams = [],
+    setProject,
+    savedViews: layoutSavedViews,
+    addSavedView: layoutAddSavedView,
+    updateSavedView: layoutUpdateSavedView,
+    removeSavedView: layoutRemoveSavedView,
+    saveViewRequestId = 0,
+  } = useProject();
   usePageTitle(project ? `Reports · ${project.name}` : "All reports");
   const { has } = useModules();
   // Without triage every report stays as it arrived: one list, no tabs.
@@ -744,6 +770,15 @@ export function Reports() {
   const featuresOn = has("features");
   const collaborationOn = has("collaboration");
   const teamsOn = has("teams");
+  const [localViewsState, setLocalViewsState] = useState<{ scope: string; items: SavedView[] } | null>(null);
+  const [saveViewOpen, setSaveViewOpen] = useState(false);
+  const [saveViewDefaultName, setSaveViewDefaultName] = useState("");
+  const [renameOpen, setRenameOpen] = useState(false);
+  const [renameValue, setRenameValue] = useState("");
+  const [viewBusy, setViewBusy] = useState(false);
+  const [confirmDeleteView, setConfirmDeleteView] = useState(false);
+  const [deleteViewError, setDeleteViewError] = useState<string | null>(null);
+  const lastSaveRequestId = useRef(saveViewRequestId);
   // null for a list that couldn't be read: a filter naming one of its ids stays.
   const [collabData, setCollabData] = useState<{
     scope: string;
@@ -900,17 +935,21 @@ export function Reports() {
   const resetFilters = useCallback(() => {
     clearSearchText(false);
     setDebouncedQuery("");
-    updateParams({
-      filter: "all",
-      priorities: EMPTY_PRIORITIES,
-      sort: "newest",
-      q: "",
-      hide: EMPTY_SET,
-      assignee: "all",
-      tag: "all",
-      unresolved: false,
+    editParams((prev) => {
+      const next = updateReportsParams(prev, {
+        filter: "all",
+        priorities: EMPTY_PRIORITIES,
+        sort: "newest",
+        q: "",
+        hide: EMPTY_SET,
+        assignee: "all",
+        tag: "all",
+        unresolved: false,
+      });
+      next.delete("view");
+      return next;
     });
-  }, [clearSearchText, updateParams]);
+  }, [clearSearchText, editParams]);
   const prevUrlQuery = useRef(params.q);
   useEffect(() => {
     if (params.q === prevUrlQuery.current) return;
@@ -1239,6 +1278,265 @@ export function Reports() {
       cancelled = true;
     };
   }, [project, teamsOn, collaborationOn]);
+
+  // Fallback fetch when Reports is mounted standalone without ProjectLayout's savedViews
+  useEffect(() => {
+    if (!collaborationOn || layoutSavedViews !== undefined) return;
+    let cancelled = false;
+    api
+      .listSavedViews(scope)
+      .then((items) => {
+        if (!cancelled) setLocalViewsState({ scope, items });
+      })
+      .catch(() => {
+        // Non-fatal: toolbar still works without preloaded views.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [collaborationOn, layoutSavedViews, scope]);
+
+  // Open Save view popover when user clicks "+" in the sidebar Views header
+  useEffect(() => {
+    if (saveViewRequestId === lastSaveRequestId.current) return;
+    lastSaveRequestId.current = saveViewRequestId;
+    setSaveViewDefaultName("");
+    setSaveViewOpen(true);
+  }, [saveViewRequestId]);
+
+  const savedViews = useMemo(
+    () => layoutSavedViews ?? (localViewsState?.scope === scope ? localViewsState.items : []),
+    [layoutSavedViews, localViewsState, scope],
+  );
+  const teamViews = useMemo(() => savedViews.filter((v) => v.visibility === "team"), [savedViews]);
+  const personalViews = useMemo(() => savedViews.filter((v) => v.visibility === "personal"), [savedViews]);
+  const activeViewId = searchParams.get("view");
+  const activeView = useMemo(
+    () => (activeViewId ? (savedViews.find((v) => v.id === activeViewId) ?? null) : null),
+    [activeViewId, savedViews],
+  );
+
+  const validMemberIds = useMemo(
+    () => (membersKnown ? new Set(members.map((m) => m.userId)) : null),
+    [membersKnown, members],
+  );
+  const validTagIds = useMemo(
+    () => (tagsKnown ? new Set(projectTags.map((t) => t.id)) : null),
+    [tagsKnown, projectTags],
+  );
+
+  const currentViewState = useMemo(
+    () => ({
+      tab: triageOn ? activeTab : null,
+      filter,
+      priorities: activePriorities,
+      sort,
+      q: query,
+      hide: hiddenProjects,
+      assignee: assigneeFilter,
+      tag: tagFilter,
+      unresolved: unresolvedOnly,
+    }),
+    [
+      triageOn,
+      activeTab,
+      filter,
+      activePriorities,
+      sort,
+      query,
+      hiddenProjects,
+      assigneeFilter,
+      tagFilter,
+      unresolvedOnly,
+    ],
+  );
+
+  const isViewModified = useMemo(() => {
+    if (!activeView) return false;
+    return !reportsStateMatchesFilters(currentViewState, activeView.filters, {
+      isAllProjects: !project,
+      validProjectIds: projectIds,
+      validMemberIds,
+      validTagIds,
+      triageOn,
+      collaborationOn,
+    });
+  }, [activeView, currentViewState, project, projectIds, validMemberIds, validTagIds, triageOn, collaborationOn]);
+
+  const addViewToState = useCallback(
+    (created: SavedView) => {
+      if (layoutAddSavedView) {
+        layoutAddSavedView(created);
+      } else {
+        setLocalViewsState((prev) => {
+          const list = prev?.scope === scope ? prev.items.filter((v) => v.id !== created.id) : [];
+          return { scope, items: [...list, created] };
+        });
+      }
+    },
+    [layoutAddSavedView, scope],
+  );
+
+  const updateViewInState = useCallback(
+    (updated: SavedView) => {
+      if (layoutUpdateSavedView) {
+        layoutUpdateSavedView(updated);
+      } else {
+        setLocalViewsState((prev) => {
+          const list = prev?.scope === scope ? prev.items : [];
+          return { scope, items: list.map((v) => (v.id === updated.id ? updated : v)) };
+        });
+      }
+    },
+    [layoutUpdateSavedView, scope],
+  );
+
+  const removeViewFromState = useCallback(
+    (id: string) => {
+      if (layoutRemoveSavedView) {
+        layoutRemoveSavedView(id);
+      } else {
+        setLocalViewsState((prev) => {
+          if (!prev || prev.scope !== scope) return prev;
+          return { scope, items: prev.items.filter((v) => v.id !== id) };
+        });
+      }
+    },
+    [layoutRemoveSavedView, scope],
+  );
+
+  const openSavedView = useCallback(
+    (view: SavedView) => {
+      const next = savedViewFiltersToSearchParams(view.filters, view.id);
+      setSearchParams(next, { replace: false, state: stateRef.current });
+    },
+    [setSearchParams],
+  );
+
+  const exitSavedView = useCallback(() => {
+    editParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.delete("view");
+      return next;
+    });
+  }, [editParams]);
+
+  const handleSaveView = useCallback(
+    async (values: SaveViewFormValues) => {
+      const filters = savedViewFiltersFromState(currentViewState);
+      const created = await api.createSavedView(scope, {
+        name: values.name,
+        visibility: values.visibility,
+        pinned: values.pinned,
+        ...(values.teamId ? { teamId: values.teamId } : {}),
+        filters,
+      });
+      addViewToState(created);
+      const next = savedViewFiltersToSearchParams(created.filters, created.id);
+      setSearchParams(next, { replace: true, state: stateRef.current });
+      toast.success(`Saved view "${created.name}"`);
+    },
+    [currentViewState, scope, addViewToState, setSearchParams],
+  );
+
+  const handleUpdateActiveView = useCallback(async () => {
+    if (!activeView || viewBusy) return;
+    setViewBusy(true);
+    try {
+      const updated = await api.updateSavedView(scope, activeView.id, {
+        filters: savedViewFiltersFromState(currentViewState),
+      });
+      updateViewInState(updated);
+      toast.success(`Updated "${updated.name}"`);
+    } catch (err) {
+      if (!isAuthRedirect(err)) {
+        toast.error(err instanceof Error ? err.message : "Could not update view");
+      }
+    } finally {
+      setViewBusy(false);
+    }
+  }, [activeView, viewBusy, scope, currentViewState, updateViewInState]);
+
+  const handleTogglePinActiveView = useCallback(async () => {
+    if (!activeView || viewBusy) return;
+    setViewBusy(true);
+    try {
+      const updated = await api.updateSavedView(scope, activeView.id, { pinned: !activeView.pinned });
+      updateViewInState(updated);
+      toast.success(updated.pinned ? "Pinned to sidebar" : "Unpinned from sidebar");
+    } catch (err) {
+      if (!isAuthRedirect(err)) {
+        toast.error(err instanceof Error ? err.message : "Could not update view");
+      }
+    } finally {
+      setViewBusy(false);
+    }
+  }, [activeView, viewBusy, scope, updateViewInState]);
+
+  const handleRenameActiveView = useCallback(
+    async (e: React.FormEvent) => {
+      e.preventDefault();
+      if (!activeView || viewBusy) return;
+      const trimmed = renameValue.trim();
+      if (!trimmed) return;
+      setViewBusy(true);
+      try {
+        const updated = await api.updateSavedView(scope, activeView.id, { name: trimmed });
+        updateViewInState(updated);
+        setRenameOpen(false);
+        toast.success(`Renamed to "${updated.name}"`);
+      } catch (err) {
+        if (!isAuthRedirect(err)) {
+          toast.error(err instanceof Error ? err.message : "Could not rename view");
+        }
+      } finally {
+        setViewBusy(false);
+      }
+    },
+    [activeView, viewBusy, renameValue, scope, updateViewInState],
+  );
+
+  const handleDuplicateActiveView = useCallback(async () => {
+    if (!activeView || viewBusy) return;
+    setViewBusy(true);
+    try {
+      const copyName = `${activeView.name} (copy)`.slice(0, 80);
+      const created = await api.createSavedView(scope, {
+        name: copyName,
+        visibility: "personal",
+        pinned: false,
+        filters: savedViewFiltersFromState(currentViewState),
+      });
+      addViewToState(created);
+      openSavedView(created);
+      toast.success(`Duplicated as "${created.name}"`);
+    } catch (err) {
+      if (!isAuthRedirect(err)) {
+        toast.error(err instanceof Error ? err.message : "Could not duplicate view");
+      }
+    } finally {
+      setViewBusy(false);
+    }
+  }, [activeView, viewBusy, scope, currentViewState, addViewToState, openSavedView]);
+
+  const handleDeleteActiveView = useCallback(async () => {
+    if (!activeView || viewBusy) return;
+    setViewBusy(true);
+    setDeleteViewError(null);
+    try {
+      await api.deleteSavedView(scope, activeView.id);
+      removeViewFromState(activeView.id);
+      setConfirmDeleteView(false);
+      exitSavedView();
+      toast.success(`Deleted "${activeView.name}"`);
+    } catch (err) {
+      if (!isAuthRedirect(err)) {
+        setDeleteViewError(err instanceof Error ? err.message : "Could not delete view");
+      }
+    } finally {
+      setViewBusy(false);
+    }
+  }, [activeView, viewBusy, scope, removeViewFromState, exitSavedView]);
 
   const setAssigneeFilter = useCallback((assignee: string) => updateParams({ assignee }), [updateParams]);
   const setTagFilter = useCallback((tag: string) => updateParams({ tag }), [updateParams]);
@@ -2091,6 +2389,64 @@ export function Reports() {
               {project?.historyMonths && ` · Last ${project.historyMonths} months`}
             </span>
           </div>
+          {collaborationOn && savedViews.length > 0 && (
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                aria-label="Saved views"
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-md border border-default px-2.5 py-1 text-xs focus-ring",
+                  activeView
+                    ? "bg-interactive-hover text-emphasis"
+                    : "text-muted hover:bg-interactive-hover hover:text-emphasis data-[state=open]:bg-interactive-hover data-[state=open]:text-emphasis",
+                )}
+              >
+                <Bookmark className="size-3.5 shrink-0" aria-hidden />
+                <span className="max-w-36 truncate" title={activeView ? activeView.name : undefined}>
+                  {activeView ? activeView.name : "Views"}
+                </span>
+                <ChevronDown className="size-3 text-muted" aria-hidden />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="min-w-56">
+                {teamViews.length > 0 && (
+                  <>
+                    <DropdownMenuLabel>Team views</DropdownMenuLabel>
+                    {teamViews.map((view) => (
+                      <DropdownMenuItem key={view.id} onSelect={() => openSavedView(view)} className="gap-2">
+                        <Users className="size-3.5 shrink-0 text-muted" aria-hidden />
+                        <span className="min-w-0 flex-1 truncate" title={view.name}>
+                          {view.name}
+                        </span>
+                        {view.pinned && <Pin className="size-3 shrink-0 text-muted" aria-hidden />}
+                        {activeView?.id === view.id && <Check className="size-3.5 shrink-0" aria-hidden />}
+                      </DropdownMenuItem>
+                    ))}
+                  </>
+                )}
+                {personalViews.length > 0 && (
+                  <>
+                    <DropdownMenuLabel className={teamViews.length > 0 ? "mt-1" : undefined}>
+                      Personal views
+                    </DropdownMenuLabel>
+                    {personalViews.map((view) => (
+                      <DropdownMenuItem key={view.id} onSelect={() => openSavedView(view)} className="gap-2">
+                        <User className="size-3.5 shrink-0 text-muted" aria-hidden />
+                        <span className="min-w-0 flex-1 truncate" title={view.name}>
+                          {view.name}
+                        </span>
+                        {view.pinned && <Pin className="size-3 shrink-0 text-muted" aria-hidden />}
+                        {activeView?.id === view.id && <Check className="size-3.5 shrink-0" aria-hidden />}
+                      </DropdownMenuItem>
+                    ))}
+                  </>
+                )}
+                {activeView && (
+                  <DropdownMenuItem onSelect={exitSavedView} className="mt-1 text-muted">
+                    Clear active view
+                  </DropdownMenuItem>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
           {hasReports && (
             <div className="flex min-w-40 flex-1 items-center gap-2 rounded-lg border border-interactive px-2.5 py-1.5 text-muted focus-ring-within sm:max-w-xs">
               <Search className="h-3.5 w-3.5 shrink-0" aria-hidden />
@@ -2149,6 +2505,19 @@ export function Reports() {
                   Reset
                 </button>
               )}
+              {collaborationOn && (
+                <SaveViewPopover
+                  open={saveViewOpen}
+                  onOpenChange={(nextOpen) => {
+                    if (nextOpen) setSaveViewDefaultName("");
+                    setSaveViewOpen(nextOpen);
+                  }}
+                  onSave={handleSaveView}
+                  defaultName={saveViewDefaultName}
+                  isAllProjects={!project}
+                  teams={teams}
+                />
+              )}
               {/* last in the right-aligned row: its right edge stays put while
                   button widths change, so the open menu doesn't jump around */}
               {!project && (
@@ -2202,6 +2571,148 @@ export function Reports() {
             </button>
           )}
         </div>
+
+        {collaborationOn && activeView && (
+          <div
+            data-testid="active-view-bar"
+            className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-default bg-elevated/60 px-3 py-1.5 text-xs"
+          >
+            <Bookmark className="size-3.5 shrink-0 text-muted" aria-hidden />
+            <span className="font-bold text-emphasis">{activeView.name}</span>
+            <span className="rounded bg-interactive-hover px-1.5 py-0.5 text-xs text-muted">
+              {activeView.visibility === "team" ? "Team" : "Personal"}
+            </span>
+            {isViewModified && (
+              <span className="inline-flex items-center gap-1 rounded bg-interactive-hover px-2 py-0.5 text-xs text-emphasis">
+                <span className="size-1.5 rounded-full bg-brand" aria-hidden />
+                Modified
+              </span>
+            )}
+            <div className="ml-auto flex flex-wrap items-center gap-1.5">
+              {isViewModified && activeView.canEdit && (
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={viewBusy}
+                  onClick={() => void handleUpdateActiveView()}
+                  className="h-6 px-2 text-xs"
+                >
+                  Update view
+                </Button>
+              )}
+              {isViewModified && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  disabled={viewBusy}
+                  onClick={() => {
+                    setSaveViewDefaultName(`${activeView.name} copy`.slice(0, 80));
+                    setSaveViewOpen(true);
+                  }}
+                  className="h-6 px-2 text-xs"
+                >
+                  Save as new
+                </Button>
+              )}
+              {activeView.canEdit && (
+                <Popover
+                  open={renameOpen}
+                  onOpenChange={(open) => {
+                    if (open) setRenameValue(activeView.name);
+                    setRenameOpen(open);
+                  }}
+                >
+                  <PopoverTrigger asChild>
+                    <span className="sr-only" aria-hidden />
+                  </PopoverTrigger>
+                  <PopoverContent align="end" className="w-64 p-3">
+                    <form onSubmit={(e) => void handleRenameActiveView(e)} className="flex flex-col gap-2.5">
+                      <label className="text-xs text-muted">
+                        Rename view
+                        <Input
+                          value={renameValue}
+                          onChange={(e) => setRenameValue(e.target.value)}
+                          maxLength={80}
+                          autoFocus
+                          className="mt-1 h-8 text-sm"
+                        />
+                      </label>
+                      <div className="flex justify-end gap-1.5">
+                        <Button type="button" variant="secondary" size="sm" onClick={() => setRenameOpen(false)}>
+                          Cancel
+                        </Button>
+                        <Button type="submit" size="sm" disabled={!renameValue.trim() || viewBusy}>
+                          Save
+                        </Button>
+                      </div>
+                    </form>
+                  </PopoverContent>
+                </Popover>
+              )}
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  aria-label="View actions"
+                  className="rounded-md p-1 text-muted hover:bg-interactive-hover hover:text-emphasis focus-ring"
+                >
+                  <MoreHorizontal className="size-3.5" aria-hidden />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  {activeView.canEdit && (
+                    <DropdownMenuItem
+                      onSelect={() => {
+                        setRenameValue(activeView.name);
+                        setRenameOpen(true);
+                      }}
+                    >
+                      <Pencil className="size-3.5" aria-hidden />
+                      Rename
+                    </DropdownMenuItem>
+                  )}
+                  {activeView.canEdit && (
+                    <DropdownMenuItem onSelect={() => void handleTogglePinActiveView()}>
+                      {activeView.pinned ? (
+                        <>
+                          <PinOff className="size-3.5" aria-hidden />
+                          Unpin from sidebar
+                        </>
+                      ) : (
+                        <>
+                          <Pin className="size-3.5" aria-hidden />
+                          Pin to sidebar
+                        </>
+                      )}
+                    </DropdownMenuItem>
+                  )}
+                  <DropdownMenuItem onSelect={() => void handleDuplicateActiveView()}>
+                    <Copy className="size-3.5" aria-hidden />
+                    Duplicate
+                  </DropdownMenuItem>
+                  {activeView.canEdit && (
+                    <DropdownMenuItem
+                      onSelect={() => {
+                        setDeleteViewError(null);
+                        setConfirmDeleteView(true);
+                      }}
+                      className="mt-1 text-error focus:text-error"
+                    >
+                      <Trash2 className="size-3.5" aria-hidden />
+                      Delete
+                    </DropdownMenuItem>
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
+              <button
+                type="button"
+                aria-label="Exit saved view"
+                onClick={exitSavedView}
+                className="rounded-md p-1 text-muted hover:bg-interactive-hover hover:text-emphasis focus-ring"
+              >
+                <X className="size-3.5" aria-hidden />
+              </button>
+            </div>
+          </div>
+        )}
 
         {failedProjects.length > 0 && (
           <LoadError
@@ -2463,6 +2974,25 @@ export function Reports() {
           setBulkDeleteError(null);
         }}
         onConfirm={() => void deleteBulk()}
+      />
+      <ConfirmDialog
+        open={confirmDeleteView && activeView !== null}
+        title={activeView ? `Delete "${activeView.name}"?` : "Delete view?"}
+        description={
+          activeView?.visibility === "team"
+            ? "This removes the shared team view for everyone in the project. Reports themselves are not affected."
+            : "This permanently removes your saved view. Reports themselves are not affected."
+        }
+        confirmLabel="Delete view"
+        busyLabel="Deleting…"
+        tone="destructive"
+        busy={viewBusy}
+        error={deleteViewError}
+        onCancel={() => {
+          setConfirmDeleteView(false);
+          setDeleteViewError(null);
+        }}
+        onConfirm={() => void handleDeleteActiveView()}
       />
     </div>
   );

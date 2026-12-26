@@ -1,4 +1,5 @@
 import type { IntegrationProvider } from "./integrations.ts";
+import type { IssuePriority } from "./issue.ts";
 
 /** A normalized, project-scoped tag governed by team admins. */
 export interface ProjectTag {
@@ -62,4 +63,65 @@ export interface IssueComment {
   externalAuthorName?: string;
   createdAt: string;
   updatedAt: string;
+}
+
+/** Whether a saved view is private to its creator or shared with the team. */
+export type SavedViewVisibility = "personal" | "team";
+
+/** Triage tab stored in a saved view. */
+export type SavedViewTab = "inbox" | "open" | "done" | "all";
+
+/** Content filter stored in a saved view. */
+export type SavedViewContentFilter = "all" | "replay" | "video" | "errors" | "crash" | "failed_delivery";
+
+/** Sort order stored in a saved view. */
+export type SavedViewSort = "newest" | "priority";
+
+/** Serializable filter payload matching ReportsQueryState (all nine fields). */
+export interface SavedViewFilters {
+  tab?: SavedViewTab | null;
+  filter?: SavedViewContentFilter;
+  priorities?: IssuePriority[];
+  sort?: SavedViewSort;
+  q?: string;
+  hide?: string[];
+  assignee?: string;
+  tag?: string;
+  unresolved?: boolean;
+}
+
+/** A named report filter preset persisted in the database. */
+export interface SavedView {
+  id: string;
+  /** Null when scoped to All projects. */
+  projectId: string | null;
+  /** Owning team id (set for project-scoped views and team all-projects views). */
+  teamId: string | null;
+  createdBy: string;
+  name: string;
+  visibility: SavedViewVisibility;
+  pinned: boolean;
+  filters: SavedViewFilters;
+  /** Whether the requesting user may update, rename, pin/unpin, or delete this view. */
+  canEdit: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** Request body for POST /api/projects/:id/views. */
+export interface CreateSavedViewInput {
+  name: string;
+  visibility?: SavedViewVisibility;
+  pinned?: boolean;
+  /** Only used when creating a Team view in the All-projects scope. */
+  teamId?: string;
+  filters: SavedViewFilters;
+}
+
+/** Request body for PATCH /api/projects/:id/views/:viewId. */
+export interface UpdateSavedViewInput {
+  name?: string;
+  visibility?: SavedViewVisibility;
+  pinned?: boolean;
+  filters?: SavedViewFilters;
 }
