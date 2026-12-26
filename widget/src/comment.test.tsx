@@ -110,8 +110,29 @@ function render(forAgent: boolean) {
   });
 }
 
+/** The host's own handle on the widget, for `close()` and `open()` from code. */
+let widgetControls: ReturnType<typeof useTellfixWidget> | null = null;
+function HostControls() {
+  const controls = useTellfixWidget();
+  useEffect(() => {
+    widgetControls = controls;
+  });
+  return <output>{controls.isOpen ? "open" : "closed"}</output>;
+}
+function renderWithControls() {
+  act(() => {
+    root.render(
+      <TellfixProvider transport={transport} loader={{ recorder: offline, rasteriser: offline }}>
+        <HostControls />
+        <TellfixWidget trigger="manual" />
+      </TellfixProvider>,
+    );
+  });
+}
+
 afterEach(() => {
   startAudioImpl = defaultStartAudio;
+  widgetControls = null;
   act(() => root.unmount());
   container.remove();
   page.remove();
@@ -984,23 +1005,7 @@ describe("comment mode", () => {
   });
 
   it("parks a dirty comment draft on host close() and restores it on open()", async () => {
-    let widgetControls: ReturnType<typeof useTellfixWidget> | null = null;
-    function HostControls() {
-      const controls = useTellfixWidget();
-      useEffect(() => {
-        widgetControls = controls;
-      });
-      return <output>{controls.isOpen ? "open" : "closed"}</output>;
-    }
-
-    act(() => {
-      root.render(
-        <TellfixProvider transport={transport} loader={{ recorder: offline, rasteriser: offline }}>
-          <HostControls />
-          <TellfixWidget trigger="manual" />
-        </TellfixProvider>,
-      );
-    });
+    renderWithControls();
 
     // Clean comment mode: host close() resets completely
     act(() => widgetControls?.start("comment"));
@@ -1038,6 +1043,62 @@ describe("comment mode", () => {
     act(() => page.querySelector<HTMLButtonElement>("#buy")?.click());
     await settle();
     expect((inWidget("textarea") as HTMLTextAreaElement).value).toBe("Park this draft");
+
+    // Put away with the discard prompt up: the draft comes back without it
+    act(() => findButton("Pick something else")?.click());
+    await settle();
+    act(() => findButton("Stop commenting")?.click());
+    await settle();
+    expect(inWidget('[role="alertdialog"]')).not.toBeNull();
+    act(() => widgetControls?.close());
+    await settle();
+    act(() => widgetControls?.open());
+    await settle();
+    expect(inWidget('[role="alertdialog"]')).toBeNull();
+    expect(inWidget('[role="status"]')?.textContent).toContain("Comment draft kept.");
+  });
+
+  it("lets go of the mic when host close() parks a comment being recorded, and keeps the voice note", async () => {
+    const stop = vi.fn(async () => new Blob(["voice"], { type: "audio/webm" }));
+    startAudioImpl = async () => ({ stream: { getAudioTracks: () => [], getTracks: () => [] }, stop });
+    renderWithControls();
+    act(() => widgetControls?.start("comment"));
+    await uiReady();
+    act(() => page.querySelector<HTMLButtonElement>("#buy")?.click());
+    await settle();
+    act(() => findButton("Record a voice note")?.click());
+    await settle();
+    expect(stop).not.toHaveBeenCalled();
+
+    act(() => widgetControls?.close());
+    await settle();
+    expect(stop).toHaveBeenCalledTimes(1);
+
+    act(() => widgetControls?.open());
+    await settle();
+    act(() => findButton("Send comment")?.click());
+    await settle();
+    expect(reports).toHaveLength(1);
+    expect(reports[0]?.audio).toBeInstanceOf(Blob);
+  });
+
+  it("lets go of a mic granted after host close() parks a typed comment", async () => {
+    let grant!: (rec: Awaited<ReturnType<typeof defaultStartAudio>>) => void;
+    const stop = vi.fn(async () => new Blob(["late"], { type: "audio/webm" }));
+    startAudioImpl = () => new Promise((resolve) => (grant = resolve));
+    renderWithControls();
+    act(() => widgetControls?.start("comment"));
+    await uiReady();
+    act(() => page.querySelector<HTMLButtonElement>("#buy")?.click());
+    await settle();
+    act(() => findButton("Record a voice note")?.click());
+    act(() => typeInto(inWidget("textarea") as HTMLTextAreaElement, "Typed"));
+    await settle();
+
+    act(() => widgetControls?.close());
+    await settle();
+    await act(async () => grant({ stream: { getAudioTracks: () => [], getTracks: () => [] }, stop }));
+    expect(stop).toHaveBeenCalledTimes(1);
   });
 });
 

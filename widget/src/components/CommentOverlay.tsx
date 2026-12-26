@@ -104,6 +104,11 @@ export function CommentOverlay({
     onDirtyChange?.(hasDraft);
   }, [hasDraft, onDirtyChange]);
 
+  // Put away by the host: it comes back as the draft, not as a question about
+  // throwing it out.
+  if (hidden && confirmDropVoice) setConfirmDropVoice(false);
+  if (hidden && confirmDiscardDraft) setConfirmDiscardDraft(false);
+
   const unpick = () => {
     if (picked) lastPickedRef.current = picked.target;
     setPicked(null);
@@ -648,7 +653,7 @@ function Popover({
               className="h-20 w-full resize-none bg-transparent p-3 text-sm text-default pointer-coarse:text-[16px] forced-focus-ring focus-ring-inset placeholder:text-muted"
             />
             {/* Saying it instead of typing it, or as well. */}
-            <VoiceNote key={voiceKey} onChange={onAudio} onPhaseChange={setVoice} prompt="Or say it" />
+            <VoiceNote key={voiceKey} onChange={onAudio} onPhaseChange={setVoice} prompt="Or say it" active={!hidden} />
           </div>
           <ContentError block={block} message="Add a comment or record a voice note." />
 
