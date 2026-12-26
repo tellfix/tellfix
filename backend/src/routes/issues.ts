@@ -6,7 +6,7 @@ import { deliverIssue, takesNewReports } from "../integrations/dispatch.ts";
 import { pushStatusBatch, pushStatusEverywhere } from "../integrations/syncs.ts";
 import { sendIssueStatusEvents } from "../integrations/webhook-events.ts";
 import { issueAccess, issuesAccess, getAccessCache, inHistory } from "../lib/access.ts";
-import { deliveriesForIssues, enrichIssues } from "../lib/collaboration.ts";
+import { deliveriesForIssues, enrichIssues, resolveTeamUsers } from "../lib/collaboration.ts";
 import { sendResolutionEmail } from "../lib/lifecycle-emails.ts";
 import { issueFileKeys } from "../lib/retention.ts";
 import { runInBackground } from "../runtime/background.ts";
@@ -412,7 +412,6 @@ export const triageRoute = new Hono<AppEnv>()
     if (access instanceof Response) return access;
     const store = c.get("store");
     const events = await requireModule(store, "triage").listEvents(access.issue.id);
-    const adapter = requireModule(store, "auth").adapter();
     const userIds = new Set<string>();
     for (const e of events) {
       if (e.actorId) userIds.add(e.actorId);
@@ -421,14 +420,16 @@ export const triageRoute = new Hono<AppEnv>()
         if (e.to) userIds.add(e.to);
       }
     }
+    const targetIds = [...new Set(events.flatMap((e) => (e.kind === "duplicate_of" && e.to ? [e.to] : [])))];
+    const [users, targetRows] = await Promise.all([
+      resolveTeamUsers(store, [access.project.teamId], userIds),
+      targetIds.length > 0 ? store.issues.getMany(targetIds) : Promise.resolve([]),
+    ]);
     const names = new Map<string, string>();
-    for (const userId of userIds) {
-      const user = await adapter.getUser?.(userId);
-      const name = user?.name ?? user?.email;
+    for (const [userId, user] of users) {
+      const name = user.name ?? user.email;
       if (name) names.set(userId, name);
     }
-    const targetIds = [...new Set(events.flatMap((e) => (e.kind === "duplicate_of" && e.to ? [e.to] : [])))];
-    const targetRows = targetIds.length > 0 ? await store.issues.getMany(targetIds) : [];
     const targetTitles = new Map(
       targetRows
         .filter((t) => t.projectId === access.issue.projectId && inHistory(t, access.benefits.since))
