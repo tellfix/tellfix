@@ -39,6 +39,7 @@ export function createPopupController({
   let status: Status | null = null;
   let error: string | null = null;
   let errorSeq = 0;
+  let commandError: string | null = null;
   let pending: PendingAction | null = null;
   let notice: string | null = null;
   let destination: OpenTarget | undefined;
@@ -57,7 +58,7 @@ export function createPopupController({
       return;
     }
     const current = status;
-    const snapshot = JSON.stringify({ status: current, error, errorSeq, pending, notice, destination });
+    const snapshot = JSON.stringify({ status: current, error, errorSeq, commandError, pending, notice, destination });
     if (snapshot === lastSnapshot) return;
     lastSnapshot = snapshot;
 
@@ -116,6 +117,7 @@ export function createPopupController({
         if (pending !== null) return;
         destination = next;
         error = null;
+        commandError = null;
         render();
         root.querySelector<HTMLInputElement>(`input[name="destination"][value="${next}"]`)?.focus();
         // Kept for this site, so the next popup starts on the same choice.
@@ -162,8 +164,13 @@ export function createPopupController({
           },
           { reload: false, closeAfter: true },
         ),
+      dismissCommandError: () => {
+        if (commandError === null) return;
+        commandError = null;
+        render();
+      },
     };
-    drawPopup(root, current, actions, { error, pending, notice, destination, errorSeq });
+    drawPopup(root, current, actions, { error, commandError, pending, notice, destination, errorSeq });
   }
 
   function schedulePoll(): void {
@@ -189,6 +196,7 @@ export function createPopupController({
       lastSnapshot = null;
       // After an action (including sign-out) the previous account and controls may be stale.
       status = null;
+      commandError = null;
       notice = null;
       showPopupError(
         root,
@@ -199,6 +207,7 @@ export function createPopupController({
     }
     if (ask !== asked) return;
     status = next;
+    if (next.commandError) commandError = next.commandError;
     if (!status.hasPageWidget || !status.page.ok) {
       destination = undefined;
     }
@@ -219,6 +228,7 @@ export function createPopupController({
     asked++;
     pending = action;
     error = null;
+    commandError = null;
     notice = null;
     render();
     try {

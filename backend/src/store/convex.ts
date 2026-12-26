@@ -734,6 +734,13 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       async findSentDelivery(provider, externalUrl) {
         return maybe(await convex.query(api.integrations.findSentDelivery, { provider, externalUrl }), toDelivery);
       },
+      async findSentDeliveries(provider, externalUrls) {
+        const unique = [...new Set(externalUrls)];
+        if (unique.length === 0) return [];
+        return (await convex.query(api.integrations.findSentDeliveries, { provider, externalUrls: unique })).map(
+          toDelivery,
+        );
+      },
       async findSentDeliveryByExternalId(provider, externalId, destinationId) {
         return maybe(
           await convex.query(api.integrations.findSentDeliveryByExternalId, {
@@ -743,6 +750,17 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
           }),
           toDelivery,
         );
+      },
+      async findSentDeliveriesByExternalIds(provider, externalIds, destinationId) {
+        const unique = [...new Set(externalIds)];
+        if (unique.length === 0) return [];
+        return (
+          await convex.query(api.integrations.findSentDeliveriesByExternalIds, {
+            provider,
+            externalIds: unique,
+            ...(destinationId !== undefined && { destinationId }),
+          })
+        ).map(toDelivery);
       },
       async claimDelivery({ now, ...input }) {
         return maybe(

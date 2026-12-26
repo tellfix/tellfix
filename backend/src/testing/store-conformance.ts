@@ -3029,6 +3029,73 @@ function integrationTests(get: () => StoreWith<"integrations">) {
     expect(await store.integrations.findSentDeliveryByExternalId("github", externalId, crypto.randomUUID())).toBeNull();
   });
 
+  it("finds sent deliveries in batches by external URLs with empty, partial, and provider isolation", async () => {
+    const store = get();
+    expect(await store.integrations.findSentDeliveries("github", [])).toEqual([]);
+
+    const first = await delivering(store);
+    const second = await delivering(store);
+    const pending = await delivering(store);
+    const urlA = `https://github.com/acme/web/issues/${unique()}`;
+    const urlB = `https://github.com/acme/web/issues/${unique()}`;
+    const urlPending = `https://github.com/acme/web/issues/${unique()}`;
+    const urlMissing = `https://github.com/acme/web/issues/${unique()}`;
+
+    const rowA = must(await store.integrations.claimDelivery({ ...first.claim, retry: false, now: new Date() }));
+    const sentA = must(await store.integrations.finishDelivery(rowA, { ok: true, externalId: "1", url: urlA }));
+    const rowB = must(await store.integrations.claimDelivery({ ...second.claim, retry: false, now: new Date() }));
+    const sentB = must(await store.integrations.finishDelivery(rowB, { ok: true, externalId: "2", url: urlB }));
+    const rowPending = must(
+      await store.integrations.claimDelivery({ ...pending.claim, retry: false, now: new Date() }),
+    );
+    await store.integrations.finishDelivery(rowPending, { ok: false, error: "boom" });
+
+    // Partial match with duplicates and missing/failed URLs.
+    const found = await store.integrations.findSentDeliveries("github", [urlA, urlMissing, urlB, urlPending, urlA]);
+    expect(found).toHaveLength(2);
+    expect(found).toEqual(expect.arrayContaining([sentA, sentB]));
+
+    // Provider isolation: another provider returns nothing for these URLs.
+    expect(await store.integrations.findSentDeliveries("azure-devops", [urlA, urlB])).toEqual([]);
+    expect(await store.integrations.findSentDeliveries("github", [urlMissing])).toEqual([]);
+  });
+
+  it("finds sent deliveries in batches by external IDs with destinationId filtering and provider isolation", async () => {
+    const store = get();
+    expect(await store.integrations.findSentDeliveriesByExternalIds("github", [])).toEqual([]);
+
+    const first = await delivering(store);
+    const second = await delivering(store);
+    const idA = `wrike-task-${unique()}`;
+    const idB = `wrike-task-${unique()}`;
+    const idMissing = `wrike-task-${unique()}`;
+
+    const rowA = must(await store.integrations.claimDelivery({ ...first.claim, retry: false, now: new Date() }));
+    const sentA = must(
+      await store.integrations.finishDelivery(rowA, { ok: true, externalId: idA, url: `https://wrike.com/${idA}` }),
+    );
+    const rowB = must(await store.integrations.claimDelivery({ ...second.claim, retry: false, now: new Date() }));
+    const sentB = must(
+      await store.integrations.finishDelivery(rowB, { ok: true, externalId: idB, url: `https://wrike.com/${idB}` }),
+    );
+
+    // Without destinationId: returns both matching deliveries, ignoring missing and duplicates.
+    const all = await store.integrations.findSentDeliveriesByExternalIds("github", [idA, idMissing, idB, idA]);
+    expect(all).toHaveLength(2);
+    expect(all).toEqual(expect.arrayContaining([sentA, sentB]));
+
+    // With destinationId: returns only deliveries belonging to that destination.
+    expect(
+      await store.integrations.findSentDeliveriesByExternalIds("github", [idA, idB], first.claim.destinationId),
+    ).toEqual([sentA]);
+    expect(await store.integrations.findSentDeliveriesByExternalIds("github", [idA, idB], crypto.randomUUID())).toEqual(
+      [],
+    );
+
+    // Provider isolation.
+    expect(await store.integrations.findSentDeliveriesByExternalIds("azure-devops", [idA, idB])).toEqual([]);
+  });
+
   it("swaps refreshed credentials in only over the ones they replace", async () => {
     const store = get();
     const teamId = await newTeamId(store);

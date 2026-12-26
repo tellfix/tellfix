@@ -1,28 +1,24 @@
 import { useCallback, useState } from "react";
-import type { DestinationInputs, ProjectDestination } from "@tellfix/shared";
+import type { DestinationInputs } from "@tellfix/shared";
 
 import { api } from "../lib/api";
 import {
   TRELLO_INSTALL_NOTICE,
-  stopSendingConfirmationText,
   syncsStatus,
   trelloDoneList,
   trelloInstallResult,
   trelloLabelName,
 } from "../lib/integrations";
-import { useDestinationAction, type DestinationAction } from "../lib/use-destination-action";
+import { useDestinationSettings } from "../lib/use-destination-settings";
 import { usePick, usePickRejection } from "../lib/use-pick";
 import { Checkbox, DESTINATION_SELECT_CLASS, DestinationSettingsFooter } from "./DestinationControls";
-import { OAuthDestinationCard } from "./OAuthDestinationCard";
+import { OAuthDestinationCard, type OAuthSettingsRenderProps } from "./OAuthDestinationCard";
 import { TrelloMark } from "./ProviderMark";
-import { Button } from "./ui/button";
 import { Loading } from "./ui/loading";
 import { Select } from "./ui/select";
 import { StatusBanner } from "./ui/status-banner";
 
 const selectClass = `${DESTINATION_SELECT_CLASS} mt-1`;
-
-type TrelloDestinationRecord = Extract<ProjectDestination, { provider: "trello" }>;
 
 /** No done list: resolved reports leave their card where it is, and nothing syncs. */
 const NO_DONE_LIST = "";
@@ -45,6 +41,7 @@ export function TrelloDestination({
     <OAuthDestinationCard
       provider="trello"
       projectId={projectId}
+      projectName={projectName}
       teamId={teamId}
       teamName={teamName}
       result={trelloInstallResult}
@@ -61,74 +58,17 @@ export function TrelloDestination({
       addLabel="Add account"
       showAdd={false}
       showStatusBadge
-      renderReauth={({ connection, busy, connecting, onConnect }) => (
-        <div className="space-y-3">
-          <p className="text-sm text-error">
-            Trello no longer accepts Tellfix for {connection.label}: its access was revoked or has lapsed. Reports
-            aren't being sent. Connect Trello again; the board and lists you picked stay as they are.
-          </p>
-          <div className="flex justify-end">
-            <Button type="button" variant="outline" size="sm" disabled={busy || connecting} onClick={onConnect}>
-              <TrelloMark className="size-4" /> {connecting ? "Connecting…" : "Reconnect Trello"}
-            </Button>
-          </div>
-        </div>
-      )}
-      renderSettings={({
-        connectionId,
-        destination,
-        pending,
-        setPending,
-        confirmingStop,
-        onRequestStop,
-        onCancelStop,
-        onChanged,
-      }) => (
-        <CardSettings
-          key={connectionId}
-          projectId={projectId}
-          projectName={projectName}
-          teamName={teamName}
-          connectionId={connectionId}
-          destination={destination}
-          pending={pending}
-          setPending={setPending}
-          confirmingStop={confirmingStop}
-          onRequestStop={onRequestStop}
-          onCancelStop={onCancelStop}
-          onChanged={onChanged}
-        />
-      )}
+      reauthMessage={(label) =>
+        `Trello no longer accepts Tellfix for ${label}: its access was revoked or has lapsed. Reports aren't being sent. Connect Trello again; the board and lists you picked stay as they are.`
+      }
+      reauthLabel="Reconnect Trello"
+      renderSettings={(props) => <CardSettings {...props} />}
     />
   );
 }
 
-function CardSettings({
-  projectId,
-  projectName,
-  teamName,
-  connectionId: conn,
-  destination,
-  pending,
-  setPending,
-  confirmingStop,
-  onRequestStop,
-  onCancelStop,
-  onChanged,
-}: {
-  projectId: string;
-  projectName: string;
-  teamName: string;
-  connectionId: string;
-  destination: TrelloDestinationRecord | null;
-  /** The card's: shared with its Disconnect. */
-  pending: DestinationAction | null;
-  setPending: (pending: DestinationAction | null) => void;
-  confirmingStop: boolean;
-  onRequestStop: () => void;
-  onCancelStop: () => void;
-  onChanged: () => void;
-}) {
+function CardSettings(props: OAuthSettingsRenderProps<"trello">) {
+  const { connectionId: conn, destination, onChanged } = props;
   const saved = destination?.config;
   const [boardId, setBoardId] = useState(saved?.board.id ?? "");
   const [listId, setListId] = useState(saved?.list.id ?? "");
@@ -136,10 +76,6 @@ function CardSettings({
   const [doneListId, setDoneListId] = useState<string | null>(saved ? (saved.doneList?.id ?? NO_DONE_LIST) : null);
   const [labelIds, setLabelIds] = useState<string[]>(saved?.labels.map((l) => l.id) ?? []);
   const [syncStatus, setSyncStatus] = useState(syncsStatus(saved));
-  const { busy, error, run } = useDestinationAction({ pending, setPending });
-  // The test report, with the form as it stood when sent: once the form is
-  // edited, "created" no longer describes what Save would do.
-  const [sent, setSent] = useState<{ url: string; draft: string } | null>(null);
 
   const boards = usePick(useCallback(() => api.trelloBoards(conn), [conn]));
   // Only one board: nothing to choose.
@@ -172,6 +108,20 @@ function CardSettings({
   const ready = !!(board && start && labels.data);
   const draftKey = JSON.stringify([board, start, done, pickedLabels, syncStatus]);
   const loadError = boards.error ?? lists.error ?? labels.error;
+  const {
+    busy,
+    save: saveDestination,
+    footerProps,
+  } = useDestinationSettings({
+    ...props,
+    provider: "trello",
+    ready,
+    draftKey,
+    loadError,
+    createLabel: "Send reports to Trello",
+    testLinkText: "see the card in Trello",
+    testLinkSuffix: ". It's safe to delete.",
+  });
 
   function save() {
     if (!ready) return;
@@ -182,12 +132,8 @@ function CardSettings({
       labelIds: pickedLabels,
       syncStatus,
     };
-    void run("save", async () => {
-      setSent(null);
-      // Every new report is sent once saved: there's no paused state here.
-      await api.saveDestination(projectId, "trello", { connectionId: conn, config, enabled: true });
-      onChanged();
-    });
+    // Every new report is sent once saved: there's no paused state here.
+    saveDestination(config);
   }
 
   function toggleLabel(id: string) {
@@ -296,37 +242,7 @@ function CardSettings({
         </p>
       </div>
 
-      <DestinationSettingsFooter
-        saved={Boolean(destination)}
-        ready={ready}
-        busy={busy}
-        pending={pending}
-        createLabel="Send reports to Trello"
-        onTest={() =>
-          void run("test", async () => {
-            setSent(null);
-            const card = await api.testDestination(projectId, "trello");
-            setSent({ url: card.url, draft: draftKey });
-          })
-        }
-        confirmingStop={confirmingStop}
-        stopMessage={stopSendingConfirmationText({ projectName, teamName, provider: "trello" })}
-        onRequestStop={onRequestStop}
-        onConfirmStop={() =>
-          void run("stop", async () => {
-            setSent(null);
-            await api.deleteDestination(projectId, "trello");
-            onCancelStop();
-            onChanged();
-          })
-        }
-        onCancelStop={onCancelStop}
-        error={error ?? loadError}
-        sent={sent}
-        draftKey={draftKey}
-        testLinkText="see the card in Trello"
-        testLinkSuffix=". It's safe to delete."
-      />
+      <DestinationSettingsFooter {...footerProps} />
     </form>
   );
 }
