@@ -2,8 +2,9 @@
 # then run: packages/cli/scripts/smoke.sh (macOS, Linux, Alpine) and
 # smoke.ps1 (Windows, in PowerShell 7 and Windows PowerShell 5.1).
 #
-# On a pull request that touches the CLI or its installers, from a fresh
-# release build served the way tellfix.app serves one. With `site`, from that
+# On a pull request that touches the CLI, its installers or what its build
+# uses (the packages bundled into it, root config, the setup action), from a
+# fresh release build served the way tellfix.app serves one. With `site`, from that
 # site instead: ci.yml calls it with https://tellfix.app after release-cli,
 # and Actions → CLI install → Run workflow checks the live install by hand.
 #
@@ -19,6 +20,12 @@ on:
     paths:
       - packages/cli/**
       - packages/import/**
+      - packages/shared/**
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - tsconfig.base.json
+      - .github/actions/setup/**
       - .github/workflows/cli-install.yml
   workflow_dispatch:
     inputs:
