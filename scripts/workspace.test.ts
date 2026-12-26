@@ -1290,19 +1290,68 @@ describe("GitHub Actions", () => {
     expect([constant, stable]).toEqual([header, header]);
   });
 
-  it("keeps the token out of git config in the WordPress release, whose publish job holds the SVN password", () => {
-    const lines = read(".github/workflows/wordpress.yml").split("\n");
-    const checkouts = lines.flatMap((line, i) => (/^\s*-\s+uses:\s*actions\/checkout@/.test(line) ? [i] : []));
-    expect(checkouts.length).toBe(3);
-    for (const at of checkouts) {
-      const indent = (/^\s*/.exec(lines[at] ?? "")?.[0].length ?? 0) + 2;
-      const step: string[] = [];
-      for (const line of lines.slice(at + 1)) {
-        if (line.trim() !== "" && (/^\s*/.exec(line)?.[0].length ?? 0) < indent) break;
-        step.push(line);
-      }
-      expect(step.some((line) => /^\s*persist-credentials:\s*false\s*$/.test(line))).toBe(true);
+  it("sets persist-credentials: false on every workflow actions/checkout step", () => {
+    const files = execFileSync("git", ["ls-files", ".github/workflows/*.yml", ".github/workflows/*.yaml"], {
+      cwd: fileURLToPath(ROOT),
+      encoding: "utf8",
+    })
+      .split("\n")
+      .filter((file) => file !== "");
+    expect(files.length).toBeGreaterThanOrEqual(3);
+    const checked: string[] = [];
+    const offences: string[] = [];
+    for (const file of files) {
+      const result = findWorkflowCheckoutCredentialOffences(file, read(file));
+      checked.push(...result.checked);
+      offences.push(...result.offences);
     }
+    // Named jobs, not a count: proves the parser reads each workflow without
+    // breaking whenever a job is added or removed.
+    expect(checked).toEqual(
+      expect.arrayContaining([
+        ".github/workflows/ci.yml: jobs.scope",
+        ".github/workflows/ci.yml: jobs.deploy-app",
+        ".github/workflows/ci.yml: jobs.release-cli",
+        ".github/workflows/ci.yml: jobs.publish-npm",
+        ".github/workflows/cli-install.yml: jobs.build",
+        ".github/workflows/cli-install.yml: jobs.install",
+        ".github/workflows/wordpress.yml: jobs.publish",
+        ".github/workflows/jetbrains.yml: jobs.publish",
+      ]),
+    );
+    expect(offences).toEqual([]);
+  });
+
+  it("checks persist-credentials on actions/checkout steps even when another key precedes uses", () => {
+    const missing = findWorkflowCheckoutCredentialOffences(
+      "test.yml",
+      `
+jobs:
+  scope:
+    runs-on: ubuntu-latest
+    steps:
+      - if: github.event_name == 'push'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+`,
+    );
+    expect(missing.checked).toEqual(["test.yml: jobs.scope"]);
+    expect(missing.offences).toEqual(["test.yml: jobs.scope (persist-credentials: missing)"]);
+
+    const configured = findWorkflowCheckoutCredentialOffences(
+      "test.yml",
+      `
+jobs:
+  scope:
+    runs-on: ubuntu-latest
+    steps:
+      - if: github.event_name == 'push'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false # keep token out of .git/config
+`,
+    );
+    expect(configured.checked).toEqual(["test.yml: jobs.scope"]);
+    expect(configured.offences).toEqual([]);
   });
 
   it("ignores reusable workflow callers, step-level timeouts, and block scalars when parsing workflow jobs", () => {
@@ -1877,6 +1926,26 @@ function parseWorkflowWiring(source: string): WorkflowJobWiring[] {
     });
   }
   return jobs;
+}
+
+function findWorkflowCheckoutCredentialOffences(
+  file: string,
+  source: string,
+): { checked: string[]; offences: string[] } {
+  const checked: string[] = [];
+  const offences: string[] = [];
+  for (const job of parseWorkflowWiring(source)) {
+    for (const step of job.steps) {
+      if (!step.uses?.startsWith("actions/checkout@")) continue;
+      checked.push(`${file}: jobs.${job.id}`);
+      const raw = step.with.get("persist-credentials");
+      const value = raw?.replace(/\s+#.*$/, "").trim();
+      if (value !== "false") {
+        offences.push(`${file}: jobs.${job.id} (persist-credentials: ${value || "missing"})`);
+      }
+    }
+  }
+  return { checked, offences };
 }
 
 /** What a step writes to its outputs, when this can tell: a paths filter's
