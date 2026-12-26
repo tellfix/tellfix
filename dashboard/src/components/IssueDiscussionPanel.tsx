@@ -1,9 +1,9 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useInRouterContext } from "react-router";
 import {
-  AlertCircle,
   Check,
-  CheckCircle2,
+  CircleAlert,
+  CircleCheck,
   MessageSquare,
   Pencil,
   RotateCcw,
@@ -105,7 +105,7 @@ function CommentSyncFailures({
         return (
           <div key={sync.destinationId} className="flex items-start justify-between gap-2 text-xs text-error">
             <span className="flex min-w-0 flex-1 items-start gap-1.5 wrap-anywhere">
-              <AlertCircle className="mt-0.5 size-3 shrink-0" aria-hidden />
+              <CircleAlert className="mt-0.5 size-3 shrink-0" aria-hidden />
               <span className="min-w-0">
                 Failed to sync to {providerName}
                 {sync.error ? `: ${sync.error}` : ""}
@@ -927,7 +927,7 @@ export function IssueDiscussionPanel({
                               </>
                             ) : (
                               <>
-                                <CheckCircle2 className="size-3" aria-hidden />
+                                <CircleCheck className="size-3" aria-hidden />
                                 Resolve
                               </>
                             )}

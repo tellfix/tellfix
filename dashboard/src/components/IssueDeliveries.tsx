@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useInRouterContext } from "react-router";
-import { AlertCircle, ExternalLink, MessageSquare, RotateCw } from "lucide-react";
+import { CircleAlert, ExternalLink, MessageSquare, RotateCw } from "lucide-react";
 import type { Delivery, IntegrationProvider, IssueComment, ProjectDestination } from "@tellfix/shared";
 
 import { api, isAuthRedirect } from "../lib/api";
@@ -152,7 +152,7 @@ export function IssueDeliveries({
                 className="inline-flex items-center gap-1 text-error"
                 title={`${PROVIDER_NAME[d.provider]} needs reconnection to sync comments`}
               >
-                <AlertCircle className="size-3 shrink-0" aria-hidden />
+                <CircleAlert className="size-3 shrink-0" aria-hidden />
                 <SettingsLink
                   to={`/projects/${projectId}/settings?tab=destinations`}
                   className="underline underline-offset-4 focus-ring"
@@ -166,7 +166,7 @@ export function IssueDeliveries({
                 className="inline-flex items-center gap-1 text-error"
                 title={`One or more public replies failed to sync to ${PROVIDER_NAME[d.provider]}`}
               >
-                <AlertCircle className="size-3 shrink-0" aria-hidden />
+                <CircleAlert className="size-3 shrink-0" aria-hidden />
                 <span>Comment sync failed</span>
               </span>
             )}
