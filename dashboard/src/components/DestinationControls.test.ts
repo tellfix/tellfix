@@ -1,4 +1,4 @@
-import { act, createElement } from "react";
+import { act, createElement, createRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { IntegrationConnection } from "@tellfix/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -9,6 +9,7 @@ import {
   DestinationSettingsFooter,
   DestinationStatusBadge,
   DisconnectButton,
+  InertDimmedSection,
   OAuthConnectionHeader,
   TestReportLink,
 } from "./DestinationControls";
@@ -45,10 +46,41 @@ describe("DestinationControls primitives", () => {
     expect(render(createElement(DestinationStatusBadge, { active: false })).textContent).toBe("");
   });
 
-  it("renders DisconnectButton with default and custom labels", () => {
+  it("renders InertDimmedSection with native inert and visual dimming only when inactive", () => {
+    const active = render(
+      createElement(
+        InertDimmedSection,
+        { inactive: false, className: "mt-3" },
+        createElement("button", { type: "button" }, "Save"),
+      ),
+    );
+    const activeDiv = active.firstElementChild as HTMLDivElement;
+    expect(activeDiv.hasAttribute("inert")).toBe(false);
+    expect(activeDiv.getAttribute("aria-hidden")).toBeNull();
+    expect(activeDiv.className).toBe("mt-3");
+
+    const inactive = render(
+      createElement(
+        InertDimmedSection,
+        { inactive: true, className: "mt-3" },
+        createElement("button", { type: "button" }, "Save"),
+      ),
+    );
+    const inactiveDiv = inactive.firstElementChild as HTMLDivElement;
+    expect(inactiveDiv.hasAttribute("inert")).toBe(true);
+    expect(inactiveDiv.getAttribute("aria-hidden")).toBeNull();
+    expect(inactiveDiv.className).toContain("mt-3");
+    expect(inactiveDiv.className).toContain("select-none");
+    expect(inactiveDiv.className).toContain("opacity-40");
+    expect(inactiveDiv.className).not.toContain("pointer-events-none");
+  });
+
+  it("renders DisconnectButton with default and custom labels and forwards its button ref", () => {
     const onDisconnect = vi.fn();
-    const host = render(createElement(DisconnectButton, { disabled: false, onDisconnect, label: "Remove" }));
+    const ref = createRef<HTMLButtonElement>();
+    const host = render(createElement(DisconnectButton, { ref, disabled: false, onDisconnect, label: "Remove" }));
     const button = host.querySelector("button");
+    expect(ref.current).toBe(button);
     expect(button?.textContent).toBe("Remove");
     act(() => button?.click());
     expect(onDisconnect).toHaveBeenCalledTimes(1);
@@ -79,6 +111,7 @@ describe("DestinationControls primitives", () => {
         createdAt: "2026-07-01T00:00:00Z",
       },
     ];
+    const disconnectRef = createRef<HTMLButtonElement>();
     const singleHost = render(
       createElement(OAuthConnectionHeader, {
         icon: createElement("span", null, "icon"),
@@ -91,11 +124,13 @@ describe("DestinationControls primitives", () => {
         connecting: false,
         onConnect: vi.fn(),
         onDisconnect: vi.fn(),
+        disconnectRef,
       }),
     );
     expect(singleHost.textContent).toContain("Acme");
     expect(singleHost.textContent).toContain("Add workspace");
     expect(singleHost.textContent).toContain("Disconnect");
+    expect(disconnectRef.current?.textContent?.trim()).toBe("Disconnect");
 
     const multiHost = render(
       createElement(OAuthConnectionHeader, {

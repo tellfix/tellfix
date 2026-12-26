@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 import { ExternalLink } from "lucide-react";
 import type { IntegrationConnection } from "@tellfix/shared";
 
@@ -29,12 +29,31 @@ export function DestinationStatusBadge({
   return active ? <span className="text-xs text-default">{enabled ? "Sending" : "Paused"}</span> : null;
 }
 
+/** Wraps a destination card's settings body so confirmation dims and inerts it together. */
+export function InertDimmedSection({
+  inactive,
+  className,
+  children,
+}: {
+  inactive: boolean;
+  className?: string;
+  children?: ReactNode;
+}) {
+  return (
+    <div className={cn(className, inactive && "select-none opacity-40") || undefined} inert={inactive}>
+      {children}
+    </div>
+  );
+}
+
 export function DisconnectButton({
+  ref,
   disabled,
   onDisconnect,
   label = "Disconnect",
   armed = false,
 }: {
+  ref?: Ref<HTMLButtonElement>;
   disabled: boolean;
   onDisconnect: () => void;
   label?: string;
@@ -43,6 +62,7 @@ export function DisconnectButton({
 }) {
   return (
     <Button
+      ref={ref}
       type="button"
       variant="ghost"
       size="sm"
@@ -69,6 +89,7 @@ export function OAuthConnectionHeader({
   onConnect,
   onDisconnect,
   disconnectArmed = false,
+  disconnectRef,
   wrap = true,
 }: {
   icon: ReactNode;
@@ -85,6 +106,7 @@ export function OAuthConnectionHeader({
   onDisconnect: () => void;
   /** Disconnect's confirmation is open. */
   disconnectArmed?: boolean;
+  disconnectRef?: Ref<HTMLButtonElement>;
   /** Whether the row may wrap; GitHub's header never did. */
   wrap?: boolean;
 }) {
@@ -111,7 +133,12 @@ export function OAuthConnectionHeader({
           {addLabel}
         </Button>
       )}
-      <DisconnectButton disabled={busy || !connection} onDisconnect={onDisconnect} armed={disconnectArmed} />
+      <DisconnectButton
+        ref={disconnectRef}
+        disabled={busy || !connection}
+        onDisconnect={onDisconnect}
+        armed={disconnectArmed}
+      />
     </div>
   );
 }
