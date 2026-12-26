@@ -861,14 +861,14 @@ function DiscardConfirmPanel({
           autoFocus
           data-autofocus=""
           onClick={onKeep}
-          className="rounded-lg border border-default px-3 py-1.5 text-xs text-emphasis focus-ring hover:bg-interactive-hover"
+          className="rounded-lg border border-default px-3 py-1.5 text-xs text-emphasis focus-ring hover:bg-interactive-hover active:bg-interactive-hover"
         >
           Keep editing
         </button>
         <button
           type="button"
           onClick={onDiscard}
-          className="rounded-lg bg-brand px-3 py-1.5 text-xs font-bold text-on-brand shadow-button focus-ring hover:bg-brand-hover"
+          className="rounded-lg bg-brand px-3 py-1.5 text-xs font-bold text-on-brand shadow-button focus-ring hover:bg-brand-hover active:bg-brand-hover"
         >
           Discard
         </button>

@@ -11,7 +11,7 @@ export const launcherCss = `:host,.dark{--bg-brand:#000000;--bg-brand-hover:rgba
 .dark{--bg-brand:#ffffff;--bg-brand-hover:#eeeeee;--text-on-brand:#000000;--bg-elevated:#191919;--text-emphasis:#eeeeee;--text-default:#b4b4b4;--text-muted:#909090;--text-error:#ff9592;--ring-focus:#ffffff64}
 .bb-root{direction:ltr;-webkit-tap-highlight-color:transparent}
 [data-tellfix-launcher]{position:fixed;z-index:2147483647;display:flex;width:3rem;height:3rem;align-items:center;justify-content:center;border-radius:9999px;border:0;padding:0;margin:0;box-sizing:border-box;background-color:var(--bg-brand);color:var(--text-on-brand);box-shadow:var(--shadow-button);outline:none;cursor:pointer;touch-action:manipulation;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
-[data-tellfix-launcher]:hover{background-color:var(--bg-brand-hover)}
+[data-tellfix-launcher]:hover,[data-tellfix-launcher]:active{background-color:var(--bg-brand-hover)}
 [data-tellfix-launcher]:focus-visible{outline:3px solid var(--ring-focus);outline-offset:0}
 [data-tellfix-launcher][data-draggable="true"]{touch-action:none}
 [data-tellfix-launcher][data-dragging="true"]{cursor:grabbing}
@@ -33,9 +33,9 @@ export const launcherCss = `:host,.dark{--bg-brand:#000000;--bg-brand-hover:rgba
 [data-tellfix-status] [data-tellfix-status-actions]{margin-top:0.75rem;display:flex;align-items:center;gap:1rem}
 [data-tellfix-status] button{display:inline-flex;min-height:24px;min-width:24px;align-items:center;justify-content:center;padding:0;margin:0;border:0;border-radius:0.375rem;background:transparent;font-family:inherit;font-size:14px;font-weight:400;line-height:1.4;cursor:pointer;outline:none;touch-action:manipulation;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 [data-tellfix-status] button[data-tellfix-action="retry"]{font-weight:700;color:var(--text-emphasis)}
-[data-tellfix-status] button[data-tellfix-action="retry"]:hover{color:var(--text-default)}
+[data-tellfix-status] button[data-tellfix-action="retry"]:hover,[data-tellfix-status] button[data-tellfix-action="retry"]:active{color:var(--text-default)}
 [data-tellfix-status] button[data-tellfix-action="dismiss"]{font-weight:400;color:var(--text-muted)}
-[data-tellfix-status] button[data-tellfix-action="dismiss"]:hover{color:var(--text-emphasis)}
+[data-tellfix-status] button[data-tellfix-action="dismiss"]:hover,[data-tellfix-status] button[data-tellfix-action="dismiss"]:active{color:var(--text-emphasis)}
 [data-tellfix-status] button:focus-visible{outline:3px solid var(--ring-focus);outline-offset:0}
 @media (forced-colors:active){[data-tellfix-launcher]:focus-visible,[data-tellfix-status] button:focus-visible{outline-color:Highlight}}
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}`;

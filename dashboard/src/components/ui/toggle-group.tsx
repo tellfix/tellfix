@@ -18,8 +18,8 @@ function ToggleGroupItem({ className, ...props }: React.ComponentProps<typeof To
     <ToggleGroupPrimitive.Item
       data-slot="toggle-group-item"
       className={cn(
-        "rounded-md px-3 py-1 text-xs text-muted focus-ring hover:text-emphasis",
-        "data-[state=on]:bg-interactive-hover data-[state=on]:text-emphasis",
+        "rounded-md px-3 py-1 text-xs text-muted focus-ring hover:text-emphasis active:bg-interactive-hover active:text-emphasis",
+        "data-[state=on]:bg-interactive-hover data-[state=on]:text-emphasis data-[state=on]:active:opacity-80",
         "disabled:pointer-events-none disabled:opacity-50",
         className,
       )}

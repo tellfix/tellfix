@@ -168,7 +168,7 @@ export function Composer({
             <button
               type="button"
               onClick={onEditMarkup}
-              className="absolute bottom-2 right-2 flex items-center gap-1 rounded-md border border-default bg-elevated px-2 py-1 text-xs text-emphasis shadow-3xl focus-ring hover:bg-interactive-hover"
+              className="absolute bottom-2 right-2 flex items-center gap-1 rounded-md border border-default bg-elevated px-2 py-1 text-xs text-emphasis shadow-3xl focus-ring hover:bg-interactive-hover active:bg-interactive-hover"
             >
               <Pencil className="h-3 w-3" /> Edit markup
             </button>

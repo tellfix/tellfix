@@ -174,7 +174,7 @@ export function ComposerShell({
         }}
         onClick={submit}
         aria-describedby={submitDescribedBy}
-        className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-brand py-2 text-sm font-bold text-on-brand shadow-button focus-ring hover:bg-brand-hover"
+        className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-brand py-2 text-sm font-bold text-on-brand shadow-button focus-ring hover:bg-brand-hover active:bg-brand-hover"
       >
         <Send className="h-4 w-4" /> {submitLabel}
       </button>

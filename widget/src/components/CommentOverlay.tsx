@@ -376,7 +376,7 @@ function PickBar({
               type="button"
               onClick={onCancel}
               aria-label="Done commenting"
-              className="shrink-0 rounded-xl bg-brand px-3 py-1.5 text-sm font-bold text-on-brand shadow-button focus-ring hover:bg-brand-hover"
+              className="shrink-0 rounded-xl bg-brand px-3 py-1.5 text-sm font-bold text-on-brand shadow-button focus-ring hover:bg-brand-hover active:bg-brand-hover"
             >
               Done
             </button>
@@ -387,7 +387,7 @@ function PickBar({
               onClick={onCancel}
               aria-label="Stop commenting"
               title="Stop commenting"
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-default focus-ring hover:bg-interactive-hover hover:text-emphasis"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-default focus-ring hover:bg-interactive-hover hover:text-emphasis active:bg-interactive-hover active:text-emphasis"
             >
               <X className="h-4 w-4" />
             </button>
@@ -683,7 +683,7 @@ function Popover({
           }}
           onClick={submit}
           aria-describedby={submitDescribedBy}
-          className="mt-3 flex w-full shrink-0 items-center justify-center gap-2 rounded-xl bg-brand py-2 text-sm font-bold text-on-brand shadow-button focus-ring hover:bg-brand-hover"
+          className="mt-3 flex w-full shrink-0 items-center justify-center gap-2 rounded-xl bg-brand py-2 text-sm font-bold text-on-brand shadow-button focus-ring hover:bg-brand-hover active:bg-brand-hover"
         >
           <Send className="h-4 w-4" /> Send comment
         </button>

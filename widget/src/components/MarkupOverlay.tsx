@@ -1111,7 +1111,7 @@ export function MarkupOverlay({
                   <button
                     type="button"
                     onClick={onRetryCapture}
-                    className="rounded-md bg-brand px-3 py-1.5 text-xs font-bold text-on-brand focus-ring hover:bg-brand-hover"
+                    className="rounded-md bg-brand px-3 py-1.5 text-xs font-bold text-on-brand focus-ring hover:bg-brand-hover active:bg-brand-hover"
                   >
                     Retry capture
                   </button>
@@ -1119,7 +1119,7 @@ export function MarkupOverlay({
                 <button
                   type="button"
                   onClick={done}
-                  className="rounded-md border border-default bg-interactive px-3 py-1.5 text-xs text-default focus-ring hover:bg-interactive-hover hover:text-emphasis"
+                  className="rounded-md border border-default bg-interactive px-3 py-1.5 text-xs text-default focus-ring hover:bg-interactive-hover hover:text-emphasis active:bg-interactive-hover active:text-emphasis"
                 >
                   Continue without screenshot
                 </button>
