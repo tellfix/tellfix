@@ -31,6 +31,7 @@ import type {
 
 import { BulkBar } from "../components/BulkBar";
 import { ConfirmDialog } from "../components/ConfirmDialog";
+import { EmptyFilteredState } from "../components/EmptyFilteredState";
 import { EmptyState } from "../components/EmptyState";
 import { InstallSnippet } from "../components/InstallSnippet";
 import { LazyCsvImportWizard } from "../components/LazyCsvImportWizard";
@@ -2346,9 +2347,9 @@ export function Reports() {
             </>
           )}
           {visible && visible.length === 0 && !undecided && !hasMore && failedProjects.length === 0 && (
-            <div className="flex flex-col items-center gap-3 pb-4 pt-10 text-center">
-              <p className="text-sm text-muted">
-                {!project && scoped && scoped.length === 0 && hiddenProjects.size > 0
+            <EmptyFilteredState
+              message={
+                !project && scoped && scoped.length === 0 && hiddenProjects.size > 0
                   ? "No projects ticked - pick some in the Projects filter."
                   : query.trim()
                     ? hasOtherFilters
@@ -2356,14 +2357,10 @@ export function Reports() {
                       : `No reports match "${query.trim()}".`
                     : activeTab === "inbox" && !hasOtherFilters
                       ? "Inbox zero. New reports land here until someone triages them."
-                      : `No ${filter === "all" ? "" : `${active.label.toLowerCase()} `}reports${hasCollabFilter ? " matching current filters" : activePriorities.size > 0 ? " with that priority" : ""} in ${tabDef.label} ${project ? "in this project" : "across your projects"}.`}
-              </p>
-              {hasActiveFilters && (
-                <Button type="button" variant="secondary" size="sm" onClick={resetFilters}>
-                  Clear filters
-                </Button>
-              )}
-            </div>
+                      : `No ${filter === "all" ? "" : `${active.label.toLowerCase()} `}reports${hasCollabFilter ? " matching current filters" : activePriorities.size > 0 ? " with that priority" : ""} in ${tabDef.label} ${project ? "in this project" : "across your projects"}.`
+              }
+              onReset={hasActiveFilters ? resetFilters : undefined}
+            />
           )}
           {visible && hasMore && (
             <div className="flex flex-col items-center gap-2 pt-4">

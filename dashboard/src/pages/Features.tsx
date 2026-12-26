@@ -3,6 +3,7 @@ import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react
 import { Download, ExternalLink, Globe, Lightbulb, Lock, Plus } from "lucide-react";
 import type { Feature, IssueListItem, Project } from "@tellfix/shared";
 
+import { EmptyFilteredState } from "../components/EmptyFilteredState";
 import { EmptyState } from "../components/EmptyState";
 import { FeatureStatusBadge } from "../components/FeatureStatusBadge";
 import { Button } from "../components/ui/button";
@@ -509,7 +510,11 @@ function FeaturesBoard({ project }: { project: Project }) {
                 ))}
               </ul>
             ) : (
-              <p className="pb-4 pt-10 text-center text-sm text-muted">No {active.label.toLowerCase()} features.</p>
+              <EmptyFilteredState
+                message={`No ${active.label.toLowerCase()} features.`}
+                onReset={filter !== "all" ? () => setFilter("all") : undefined}
+                resetLabel="Show all features"
+              />
             )}
           </section>
         )}

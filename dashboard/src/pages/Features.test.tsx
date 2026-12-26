@@ -501,3 +501,29 @@ describe("Features CSV export", () => {
     expect(host.textContent).toContain("Export timed out");
   });
 });
+
+describe("Features empty filtered state", () => {
+  it("renders a reset button when the active status filter matches no features and resets to all", async () => {
+    const shipped = makeFeature({ id: "f1", title: "Dark mode", status: "shipped" });
+    vi.spyOn(api, "listFeatures").mockResolvedValue([shipped]);
+    vi.spyOn(api, "listIssuesPage").mockResolvedValue({ issues: [], next: null, total: 0 });
+
+    const { host, router } = mountApp(["/projects/p1/features"]);
+    await flush();
+
+    expect(findPill(host, "Open")?.getAttribute("aria-pressed")).toBe("true");
+    expect(host.textContent).toContain("No open features.");
+    expect(host.textContent).not.toContain("Dark mode");
+
+    const resetBtn = [...host.querySelectorAll<HTMLButtonElement>("button")].find(
+      (b) => b.textContent?.trim() === "Show all features",
+    );
+    expect(resetBtn).toBeDefined();
+
+    clickElement(resetBtn);
+
+    expect(router.state.location.search).toBe("?status=all");
+    expect(findPill(host, "All")?.getAttribute("aria-pressed")).toBe("true");
+    expect(host.textContent).toContain("Dark mode");
+  });
+});
