@@ -1126,3 +1126,102 @@ describe("IssueDiscussionPanel inline edit shortcuts", () => {
     expect(host.textContent).toContain("Updated reply body");
   });
 });
+
+describe("IssueDiscussionPanel outbound comment sync failures", () => {
+  it("shows inline failure notices with Reconnect link and Retry button on root comments and replies", async () => {
+    const failedRoot: IssueComment = {
+      ...ROOT_COMMENT,
+      id: "c_pub_root",
+      visibility: "public",
+      body: "Deployed fix to staging",
+      outboundSyncs: [
+        {
+          destinationId: "dest-lin",
+          provider: "linear",
+          status: "failed",
+          error: "Reconnect Linear to grant comment access",
+          errorCode: "needs_reauth",
+          attempts: 1,
+          updatedAt: "2026-07-01T11:00:00.000Z",
+        },
+      ],
+    };
+    const failedReply: IssueComment = {
+      ...REPLY_COMMENT,
+      id: "c_pub_reply",
+      parentCommentId: failedRoot.id,
+      visibility: "public",
+      body: "Also verified on Safari",
+      outboundSyncs: [
+        {
+          destinationId: "dest-gh",
+          provider: "github",
+          status: "failed",
+          error: "GitHub returned 502",
+          attempts: 1,
+          updatedAt: "2026-07-01T11:05:00.000Z",
+        },
+      ],
+    };
+
+    const retryMock = vi.spyOn(api, "retryIssueCommentSync").mockResolvedValue({
+      ...failedReply,
+      outboundSyncs: [
+        {
+          destinationId: "dest-gh",
+          provider: "github",
+          status: "synced",
+          attempts: 2,
+          updatedAt: "2026-07-01T11:06:00.000Z",
+        },
+      ],
+    });
+    const onSyncRetried = vi.fn();
+
+    function Harness() {
+      const [comments, setComments] = useState<IssueComment[]>([failedRoot, failedReply]);
+      return (
+        <ConfirmProvider>
+          <IssueDiscussionPanel
+            issue={ISSUE}
+            comments={comments}
+            events={[]}
+            members={MEMBERS}
+            currentUserId="u1"
+            teamAdmin
+            collaborationOn
+            onCommentsChange={setComments}
+            onSyncRetried={onSyncRetried}
+          />
+        </ConfirmProvider>
+      );
+    }
+
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    act(() => root.render(<Harness />));
+
+    // Root comment shows Linear failure + Reconnect Linear link
+    expect(host.textContent).toContain("Failed to sync to Linear: Reconnect Linear to grant comment access");
+    const reconnect = [...host.querySelectorAll("a")].find((a) => a.textContent?.trim() === "Reconnect Linear");
+    expect(reconnect?.getAttribute("href")).toBe(`/projects/${ISSUE.projectId}/settings?tab=destinations`);
+
+    // Reply shows GitHub failure without Reconnect link
+    expect(host.textContent).toContain("Failed to sync to GitHub: GitHub returned 502");
+    expect([...host.querySelectorAll("a")].some((a) => a.textContent?.includes("Reconnect GitHub"))).toBe(false);
+
+    // Clicking Retry on the GitHub reply calls retryIssueCommentSync and clears the error
+    const ghRetry = host.querySelector<HTMLButtonElement>('button[aria-label="Retry syncing comment to GitHub"]')!;
+    expect(ghRetry).not.toBeNull();
+    await act(async () => {
+      ghRetry.click();
+    });
+    await flush();
+
+    expect(retryMock).toHaveBeenCalledWith(ISSUE.id, failedReply.id, "dest-gh");
+    expect(onSyncRetried).toHaveBeenCalledTimes(1);
+    expect(host.textContent).not.toContain("Failed to sync to GitHub");
+    expect(host.textContent).toContain("Failed to sync to Linear");
+  });
+});

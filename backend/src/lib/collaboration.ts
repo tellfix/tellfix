@@ -1,4 +1,5 @@
 import type {
+  CommentSyncState,
   CommentUser,
   DuplicateTarget,
   Issue,
@@ -13,6 +14,7 @@ import { guestCommentEmail } from "../email/templates/guest-comment.ts";
 import { commentMentionEmail } from "../email/templates/mention.ts";
 import { reporterReplyEmail } from "../email/templates/reporter-reply.ts";
 import type {
+  CommentSyncRecord,
   DeliveryRecord,
   IssueCommentRecord,
   IssueRecord,
@@ -46,7 +48,23 @@ export function toProjectTag(row: ProjectTagRecord): ProjectTag {
   };
 }
 
-export function toIssueComment(row: IssueCommentRecord, users: ReadonlyMap<string, CommentUser>): IssueComment {
+function toCommentSyncState(row: CommentSyncRecord): CommentSyncState {
+  return {
+    destinationId: row.destinationId,
+    provider: row.provider,
+    status: row.status,
+    ...(row.error !== null && { error: row.error }),
+    ...(row.errorCode !== null && { errorCode: row.errorCode }),
+    attempts: row.attempts,
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+export function toIssueComment(
+  row: IssueCommentRecord,
+  users: ReadonlyMap<string, CommentUser>,
+  syncs?: readonly CommentSyncRecord[],
+): IssueComment {
   const author = row.authorId ? users.get(row.authorId) : undefined;
   const resolvedByUser = row.resolvedBy ? users.get(row.resolvedBy) : undefined;
   return {
@@ -67,6 +85,7 @@ export function toIssueComment(row: IssueCommentRecord, users: ReadonlyMap<strin
     ...(row.externalDestinationId && { externalDestinationId: row.externalDestinationId }),
     ...(row.externalCommentId && { externalCommentId: row.externalCommentId }),
     ...(row.externalAuthorName && { externalAuthorName: row.externalAuthorName }),
+    ...(syncs && syncs.length > 0 && { outboundSyncs: syncs.map(toCommentSyncState) }),
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };

@@ -1952,4 +1952,48 @@ describe("migrated OAuth destination cards", () => {
     expect(startZendesk).toHaveBeenCalledWith("p1", "acme");
     expect(findButton("Connecting…")).not.toBeNull();
   });
+
+  it("LinearDestination shows an explicit comment sync reconnect notice when needs_reauth and syncComments is enabled", async () => {
+    const conn: IntegrationConnection = {
+      id: "lin-1",
+      provider: "linear",
+      externalId: "org-1",
+      label: "Acme Linear",
+      auth: "oauth",
+      status: "needs_reauth",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      usedByProjects: [{ id: "p1", name: "Web App" }],
+    };
+    const dest: ProjectDestination = {
+      id: "d-lin",
+      projectId: "p1",
+      connectionId: "lin-1",
+      provider: "linear",
+      connectionStatus: "needs_reauth",
+      config: {
+        team: { id: "t1", name: "Engineering", key: "ENG" },
+        bug: { labels: [] },
+        feature: { labels: [] },
+        syncComments: true,
+      },
+      enabled: true,
+      createdAt: "2026-01-01T00:00:00.000Z",
+    };
+
+    vi.spyOn(api, "getIntegrations").mockResolvedValue(makeState([conn]));
+    vi.spyOn(api, "listDestinations").mockResolvedValue([dest]);
+
+    const { host } = mount(
+      createElement(LinearDestination, {
+        projectId: "p1",
+        projectName: "Web App",
+        teamId: "t1",
+        teamName: "Acme Team",
+      }),
+    );
+    await flush();
+    await flush();
+
+    expect(host.textContent).toContain("Reconnect Linear to grant comment permission");
+  });
 });

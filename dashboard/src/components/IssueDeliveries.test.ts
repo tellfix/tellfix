@@ -378,4 +378,104 @@ describe("IssueDeliveries", () => {
     expect(host.querySelector('[role="alert"]')).toBeNull();
     expect(host.textContent).toContain("Send to GitHub");
   });
+
+  it("shows reconnect warning for needs_reauth and failed status when a comment sync failed instead of Comments synced", async () => {
+    const destinations: ProjectDestination[] = [
+      {
+        id: "dest-lin",
+        projectId: "p1",
+        connectionId: "c-lin",
+        provider: "linear",
+        connectionStatus: "needs_reauth",
+        config: {
+          team: { id: "t1", name: "Eng", key: "ENG" },
+          bug: { labels: [] },
+          feature: { labels: [] },
+          syncComments: true,
+        },
+        enabled: true,
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
+      {
+        id: "dest-gh",
+        projectId: "p1",
+        connectionId: "c-gh",
+        provider: "github",
+        connectionStatus: "active",
+        config: { owner: "acme", repo: "web", labels: [], syncComments: true },
+        enabled: true,
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
+    ];
+    const deliveries: Delivery[] = [
+      {
+        id: "d-lin",
+        issueId: "i1",
+        destinationId: "dest-lin",
+        provider: "linear",
+        status: "sent",
+        externalId: "ENG-42",
+        url: "https://linear.app/acme/issue/ENG-42",
+        attempts: 1,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      },
+      {
+        id: "d-gh",
+        issueId: "i1",
+        destinationId: "dest-gh",
+        provider: "github",
+        status: "sent",
+        externalId: "99",
+        url: "https://github.com/acme/web/issues/99",
+        attempts: 1,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      },
+    ];
+    const comments = [
+      {
+        id: "c1",
+        issueId: "i1",
+        authorId: "u1",
+        body: "Investigating now",
+        visibility: "public" as const,
+        mentionedUserIds: [],
+        createdAt: "2026-01-01T01:00:00.000Z",
+        updatedAt: "2026-01-01T01:00:00.000Z",
+        outboundSyncs: [
+          {
+            destinationId: "dest-gh",
+            provider: "github" as const,
+            status: "failed" as const,
+            error: "GitHub returned 502",
+            attempts: 1,
+            updatedAt: "2026-01-01T01:00:01.000Z",
+          },
+        ],
+      },
+    ];
+    vi.spyOn(api, "listDestinations").mockResolvedValue(destinations);
+
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    act(() =>
+      root.render(
+        createElement(IssueDeliveries, { issueId: "i1", projectId: "p1", deliveries, comments, onChange: vi.fn() }),
+      ),
+    );
+    await flush();
+
+    // Linear destination is needs_reauth -> shows reconnect link, not "Comments synced"
+    const reconnectLink = [...host.querySelectorAll("a")].find((a) =>
+      a.textContent?.includes("Reconnect Linear for comment sync"),
+    );
+    expect(reconnectLink).toBeDefined();
+    expect(reconnectLink?.getAttribute("href")).toBe("/projects/p1/settings?tab=destinations");
+
+    // GitHub destination has a failed comment sync -> shows "Comment sync failed"
+    expect(host.textContent).toContain("Comment sync failed");
+    expect(host.textContent).not.toContain("Comments synced");
+  });
 });

@@ -1,11 +1,24 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { Check, CheckCircle2, MessageSquare, Pencil, RotateCcw, Send, Trash2 } from "lucide-react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { Link, useInRouterContext } from "react-router";
+import {
+  AlertCircle,
+  Check,
+  CheckCircle2,
+  MessageSquare,
+  Pencil,
+  RotateCcw,
+  RotateCw,
+  Send,
+  Trash2,
+} from "lucide-react";
 import type {
+  CommentSyncState,
   CommentVisibility,
   IntegrationProvider,
   Issue,
   IssueComment,
   IssueEvent,
+  ProjectDestination,
   PublicReplyAudience,
   TeamMember,
 } from "@tellfix/shared";
@@ -45,6 +58,86 @@ function CommentBody({ body }: { body: string }) {
         ),
       )}
     </p>
+  );
+}
+
+/** Renders a link to project destination settings, falling back to a plain anchor outside a router (e.g. unit tests). */
+function SettingsLink({ to, className, children }: { to: string; className: string; children: ReactNode }) {
+  const inRouter = useInRouterContext();
+  return inRouter ? (
+    <Link to={to} className={className}>
+      {children}
+    </Link>
+  ) : (
+    <a href={to} className={className}>
+      {children}
+    </a>
+  );
+}
+
+/** Inline failure notices for outbound tracker comment syncs, with reconnect and retry controls. */
+function CommentSyncFailures({
+  comment,
+  projectId,
+  destinations,
+  retryingSyncKey,
+  disabled,
+  onRetry,
+}: {
+  comment: IssueComment;
+  projectId: string;
+  destinations: readonly ProjectDestination[];
+  retryingSyncKey: string | null;
+  disabled: boolean;
+  onRetry: (commentId: string, destinationId: string) => void;
+}) {
+  const failed = comment.outboundSyncs?.filter((s): s is CommentSyncState => s.status === "failed") ?? [];
+  if (failed.length === 0) return null;
+  const settingsPath = `/projects/${projectId}/settings?tab=destinations`;
+  return (
+    <div className="space-y-1 pt-0.5">
+      {failed.map((sync) => {
+        const dest = destinations.find((d) => d.id === sync.destinationId);
+        const needsReauth = sync.errorCode === "needs_reauth" || dest?.connectionStatus === "needs_reauth";
+        const providerName = PROVIDER_NAME[sync.provider];
+        const key = `${comment.id}:${sync.destinationId}`;
+        const retrying = retryingSyncKey === key;
+        return (
+          <div key={sync.destinationId} className="flex items-start justify-between gap-2 text-xs text-error">
+            <span className="flex min-w-0 flex-1 items-start gap-1.5 wrap-anywhere">
+              <AlertCircle className="mt-0.5 size-3 shrink-0" aria-hidden />
+              <span className="min-w-0">
+                Failed to sync to {providerName}
+                {sync.error ? `: ${sync.error}` : ""}
+                {needsReauth && (
+                  <>
+                    {" "}
+                    <SettingsLink
+                      to={settingsPath}
+                      className="font-bold underline underline-offset-2 focus-ring hover:text-emphasis"
+                    >
+                      Reconnect {providerName}
+                    </SettingsLink>
+                  </>
+                )}
+              </span>
+            </span>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={disabled || retryingSyncKey !== null}
+              onClick={() => onRetry(comment.id, sync.destinationId)}
+              aria-label={`Retry syncing comment to ${providerName}`}
+              className="h-6 shrink-0 px-2 text-xs text-default hover:text-emphasis"
+            >
+              <RotateCw className="size-3" aria-hidden />
+              {retrying ? "Retrying…" : "Retry"}
+            </Button>
+          </div>
+        );
+      })}
+    </div>
   );
 }
 
@@ -312,7 +405,9 @@ export function IssueDiscussionPanel({
   teamAdmin,
   collaborationOn,
   commentSyncProviders = [],
+  destinations = [],
   onCommentsChange,
+  onSyncRetried,
 }: {
   issue: Issue;
   comments: readonly IssueComment[];
@@ -333,7 +428,11 @@ export function IssueDiscussionPanel({
   collaborationOn: boolean;
   /** Trackers linked to this report with comment sync enabled. */
   commentSyncProviders?: readonly IntegrationProvider[];
+  /** Project destinations with connection status, used to surface reconnect links on failed syncs. */
+  destinations?: readonly ProjectDestination[];
   onCommentsChange: (next: IssueComment[]) => void;
+  /** Called after an inline comment sync retry completes so destination health can refresh. */
+  onSyncRetried?: () => void;
 }) {
   const confirm = useConfirm();
   const baseId = useId();
@@ -359,6 +458,7 @@ export function IssueDiscussionPanel({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editBody, setEditBody] = useState("");
   const [busy, setBusy] = useState(false);
+  const [retryingSyncKey, setRetryingSyncKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const [audience, setAudience] = useState<Audience>(undefined);
@@ -664,6 +764,22 @@ export function IssueDiscussionPanel({
     }
   }
 
+  async function retryCommentSync(commentId: string, destinationId: string) {
+    if (busy || retryingSyncKey !== null) return;
+    const key = `${commentId}:${destinationId}`;
+    setRetryingSyncKey(key);
+    setError(null);
+    try {
+      const updated = await api.retryIssueCommentSync(issue.id, commentId, destinationId);
+      onCommentsChange(comments.map((c) => (c.id === updated.id ? updated : c)));
+      onSyncRetried?.();
+    } catch (err) {
+      if (!isAuthRedirect(err)) setError((err as Error).message);
+    } finally {
+      setRetryingSyncKey(null);
+    }
+  }
+
   function requestDeleteComment(comment: IssueComment, replyCount = 0) {
     if (busy) return;
     const isReply = Boolean(comment.parentCommentId);
@@ -869,7 +985,17 @@ export function IssueDiscussionPanel({
                           </div>
                         </div>
                       ) : (
-                        <CommentBody body={root.body} />
+                        <>
+                          <CommentBody body={root.body} />
+                          <CommentSyncFailures
+                            comment={root}
+                            projectId={issue.projectId}
+                            destinations={destinations}
+                            retryingSyncKey={retryingSyncKey}
+                            disabled={busy}
+                            onRetry={(commentId, destinationId) => void retryCommentSync(commentId, destinationId)}
+                          />
+                        </>
                       )}
 
                       {resolved && (
@@ -955,7 +1081,19 @@ export function IssueDiscussionPanel({
                                     </div>
                                   </div>
                                 ) : (
-                                  <CommentBody body={reply.body} />
+                                  <>
+                                    <CommentBody body={reply.body} />
+                                    <CommentSyncFailures
+                                      comment={reply}
+                                      projectId={issue.projectId}
+                                      destinations={destinations}
+                                      retryingSyncKey={retryingSyncKey}
+                                      disabled={busy}
+                                      onRetry={(commentId, destinationId) =>
+                                        void retryCommentSync(commentId, destinationId)
+                                      }
+                                    />
+                                  </>
                                 )}
                               </div>
                             );

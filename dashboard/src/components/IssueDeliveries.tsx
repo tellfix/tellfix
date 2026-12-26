@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ExternalLink, MessageSquare, RotateCw } from "lucide-react";
-import type { Delivery, IntegrationProvider, ProjectDestination } from "@tellfix/shared";
+import { Link, useInRouterContext } from "react-router";
+import { AlertCircle, ExternalLink, MessageSquare, RotateCw } from "lucide-react";
+import type { Delivery, IntegrationProvider, IssueComment, ProjectDestination } from "@tellfix/shared";
 
 import { api, isAuthRedirect } from "../lib/api";
 import {
@@ -18,17 +19,38 @@ import { StatusBanner } from "./ui/status-banner";
 
 const TONE = { ok: "text-default", error: "text-error", muted: "text-muted" } as const;
 const EMPTY_DESTINATIONS: ProjectDestination[] = [];
+const EMPTY_COMMENTS: readonly IssueComment[] = [];
+
+function SettingsLink({ to, className, children }: { to: string; className: string; children: React.ReactNode }) {
+  const inRouter = useInRouterContext();
+  if (inRouter) {
+    return (
+      <Link to={to} className={className}>
+        {children}
+      </Link>
+    );
+  }
+  return (
+    <a href={to} className={className}>
+      {children}
+    </a>
+  );
+}
 
 export function IssueDeliveries({
   issueId,
   projectId,
   deliveries,
+  comments = EMPTY_COMMENTS,
+  refreshKey = 0,
   onChange,
   onDestinationsChange,
 }: {
   issueId: string;
   projectId: string;
   deliveries: Delivery[];
+  comments?: readonly IssueComment[];
+  refreshKey?: number;
   onChange: (next: Delivery[]) => void;
   onDestinationsChange?: (destinations: ProjectDestination[]) => void;
 }) {
@@ -39,6 +61,12 @@ export function IssueDeliveries({
     error: loadError,
     reload: reloadDestinations,
   } = useLoaded(loadDestinations);
+  const initialRefresh = useRef(refreshKey);
+  useEffect(() => {
+    if (refreshKey === initialRefresh.current) return;
+    initialRefresh.current = refreshKey;
+    reloadDestinations();
+  }, [refreshKey, reloadDestinations]);
   const destinations = loadedDestinations ?? EMPTY_DESTINATIONS;
   const rowRef = useRef<HTMLDivElement>(null);
   // Said only once Retry is pressed: most projects send nowhere, and a line
@@ -95,8 +123,13 @@ export function IssueDeliveries({
       {deliveries.map((d) => {
         const label = deliveryLabel(d, endpointOf(d));
         const dest = d.destinationId ? destinations.find((x) => x.id === d.destinationId) : undefined;
-        const commentsSynced =
+        const commentSyncEnabled =
           d.status === "sent" && dest !== undefined && "syncComments" in dest.config && syncsComments(dest.config);
+        const commentSyncNeedsReauth = commentSyncEnabled && dest.connectionStatus === "needs_reauth";
+        const commentSyncFailed =
+          commentSyncEnabled &&
+          comments.some((c) => c.outboundSyncs?.some((s) => s.destinationId === dest.id && s.status === "failed"));
+        const commentsSynced = commentSyncEnabled && !commentSyncNeedsReauth && !commentSyncFailed;
         return (
           <span key={d.id} className={`flex min-w-0 items-center gap-1.5 ${TONE[label.tone]}`}>
             <ProviderMark provider={d.provider} className="size-3.5 shrink-0" />
@@ -112,6 +145,29 @@ export function IssueDeliveries({
             ) : (
               <span className="truncate" title={label.text}>
                 {label.text}
+              </span>
+            )}
+            {commentSyncNeedsReauth && (
+              <span
+                className="inline-flex items-center gap-1 text-error"
+                title={`${PROVIDER_NAME[d.provider]} needs reconnection to sync comments`}
+              >
+                <AlertCircle className="size-3 shrink-0" aria-hidden />
+                <SettingsLink
+                  to={`/projects/${projectId}/settings?tab=destinations`}
+                  className="underline underline-offset-4 focus-ring"
+                >
+                  Reconnect {PROVIDER_NAME[d.provider]} for comment sync
+                </SettingsLink>
+              </span>
+            )}
+            {!commentSyncNeedsReauth && commentSyncFailed && (
+              <span
+                className="inline-flex items-center gap-1 text-error"
+                title={`One or more public replies failed to sync to ${PROVIDER_NAME[d.provider]}`}
+              >
+                <AlertCircle className="size-3 shrink-0" aria-hidden />
+                <span>Comment sync failed</span>
               </span>
             )}
             {commentsSynced && (

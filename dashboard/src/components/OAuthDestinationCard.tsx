@@ -1,5 +1,5 @@
 import { Fragment, useState, type ReactNode } from "react";
-import type { IntegrationConnection, IntegrationsState, ProjectDestination } from "@tellfix/shared";
+import type { ConnectionStatus, IntegrationConnection, IntegrationsState, ProjectDestination } from "@tellfix/shared";
 
 import { api } from "../lib/api";
 import { disconnectConfirmationText, pickConnectionId } from "../lib/integrations";
@@ -27,6 +27,7 @@ export interface OAuthSettingsRenderProps<P extends InstallProvider> {
   teamName: string;
   state: IntegrationsState;
   connectionId: string;
+  connectionStatus?: ConnectionStatus;
   destination: Extract<ProjectDestination, { provider: P }> | null;
   pending: DestinationAction | null;
   setPending: (pending: DestinationAction | null) => void;
@@ -53,9 +54,9 @@ type OAuthEmptyProps =
       connectLabel: string;
     };
 
-type OAuthReauthProps =
+type OAuthReauthProps<P extends InstallProvider> =
   | {
-      reauthMessage: (label: string) => ReactNode;
+      reauthMessage: (label: string, destination: Extract<ProjectDestination, { provider: P }> | null) => ReactNode;
       reauthLabel: string;
       reauthIcon?: ReactNode;
       onReconnect?: (connection: IntegrationConnection) => void;
@@ -86,7 +87,7 @@ type OAuthDestinationCardProps<P extends InstallProvider, N> = {
   showStatusBadge?: boolean;
   renderSettings: (props: OAuthSettingsRenderProps<P>) => ReactNode;
 } & OAuthEmptyProps &
-  OAuthReauthProps;
+  OAuthReauthProps<P>;
 
 /** Shared outer card and connection shell for OAuth-backed destination cards. */
 export function OAuthDestinationCard<P extends InstallProvider, N>({
@@ -223,7 +224,7 @@ function OAuthConnectionShell<P extends InstallProvider>({
   addLabel: string;
   showAdd: boolean;
   showStatusBadge: boolean;
-  reauthMessage?: (label: string) => ReactNode;
+  reauthMessage?: (label: string, destination: Extract<ProjectDestination, { provider: P }> | null) => ReactNode;
   reauthLabel?: string;
   reauthIcon?: ReactNode;
   onReconnect?: (connection: IntegrationConnection) => void;
@@ -303,7 +304,7 @@ function OAuthConnectionShell<P extends InstallProvider>({
       >
         {rejected && connection && reauthMessage ? (
           <div className="space-y-3">
-            <p className="text-sm text-error">{reauthMessage(connection.label)}</p>
+            <p className="text-sm text-error">{reauthMessage(connection.label, saved)}</p>
             <div className="flex justify-end">
               <Button
                 type="button"
@@ -327,6 +328,7 @@ function OAuthConnectionShell<P extends InstallProvider>({
               teamName,
               state,
               connectionId,
+              connectionStatus: connection?.status,
               destination: saved,
               pending,
               setPending,

@@ -3,6 +3,8 @@ import type {
   ApiTokenKind,
   BillingPeriod,
   CapturedMetadata,
+  CommentSyncErrorCode,
+  CommentSyncStatus,
   CommentVisibility,
   ConnectionAuth,
   ConnectionStatus,
@@ -1468,6 +1470,18 @@ export interface IssueCommentRecord {
   updatedAt: Date;
 }
 
+/** Per-destination outbound sync state for a public comment. */
+export interface CommentSyncRecord {
+  commentId: string;
+  destinationId: string;
+  provider: IntegrationProvider;
+  status: CommentSyncStatus;
+  error: string | null;
+  errorCode: CommentSyncErrorCode | null;
+  attempts: number;
+  updatedAt: Date;
+}
+
 /** Normalized project tags, issue tag links, and one-level threaded comments
  *  with @mentions. */
 interface CollaborationStore {
@@ -1539,6 +1553,19 @@ interface CollaborationStore {
   }): Promise<boolean>;
   /** True when `(provider, destinationId, externalCommentId)` is already recorded. */
   hasExternalComment(provider: IntegrationProvider, destinationId: string, externalCommentId: string): Promise<boolean>;
+  /** Inserts or updates the outbound sync state for `(commentId, destinationId)`.
+   *  When `incrementAttempt` is true (default when inserting), increments `attempts`. */
+  recordCommentSync(input: {
+    commentId: string;
+    destinationId: string;
+    provider: IntegrationProvider;
+    status: CommentSyncStatus;
+    error: string | null;
+    errorCode?: CommentSyncErrorCode | null;
+    incrementAttempt?: boolean;
+  }): Promise<CommentSyncRecord>;
+  /** Batch-fetch outbound sync states for a list of comment IDs (no N+1). */
+  listCommentSyncs(commentIds: readonly string[]): Promise<Map<string, CommentSyncRecord[]>>;
   /** Updates body, updatedAt, and replaces comment mentions. Null when missing. */
   updateComment(id: string, body: string, mentionedUserIds: readonly string[]): Promise<IssueCommentRecord | null>;
   /** Deletes a comment, its replies (if root), and their mentions. */

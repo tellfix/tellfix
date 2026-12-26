@@ -812,6 +812,11 @@ export const removeMany = serverMutation({
           .withIndex("by_comment", (q) => q.eq("commentId", comment.id))
           .collect();
         for (const l of links) await ctx.db.delete("issueCommentLinks", l._id);
+        const syncs = await ctx.db
+          .query("issueCommentSyncs")
+          .withIndex("by_comment", (q) => q.eq("commentId", comment.id))
+          .collect();
+        for (const s of syncs) await ctx.db.delete("issueCommentSyncs", s._id);
         await ctx.db.delete("issueComments", comment._id);
       }
       const ingestKeyRows = await ctx.db

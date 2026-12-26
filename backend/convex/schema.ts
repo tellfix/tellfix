@@ -4,6 +4,8 @@ import { v } from "convex/values";
 import {
   apiTokenKind,
   billingPeriod,
+  commentSyncErrorCode,
+  commentSyncStatus,
   connectionAuth,
   connectionStatus,
   deliveryStatus,
@@ -309,6 +311,21 @@ export default defineSchema({
   })
     .index("by_provider_dest_external_id", ["provider", "destinationId", "externalCommentId"])
     .index("by_comment", ["commentId"])
+    .index("by_destination", ["destinationId"]),
+
+  // Per-destination outbound sync status for public Tellfix comments.
+  issueCommentSyncs: defineTable({
+    commentId: v.string(),
+    destinationId: v.string(),
+    provider,
+    status: commentSyncStatus,
+    error: nullable(v.string()),
+    errorCode: nullable(commentSyncErrorCode),
+    attempts: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_comment", ["commentId"])
+    .index("by_comment_dest", ["commentId", "destinationId"])
     .index("by_destination", ["destinationId"]),
 
   // Teammates @mentioned in comments.

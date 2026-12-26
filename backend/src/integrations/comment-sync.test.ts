@@ -173,7 +173,7 @@ async function seedProjectAndIssue(store: Store) {
   });
   const issue = await store.issues.get(issueId);
   if (!issue) throw new Error("seeded issue missing");
-  return { team, project, issue };
+  return { user, team, project, issue };
 }
 
 async function markSent(
@@ -1279,5 +1279,218 @@ describe("bidirectional comment sync", () => {
     expect(await collab.listComments(issue.id)).toHaveLength(1);
     expect(await collab.hasExternalComment("jira", jiraDest.id, "jira-echo-77")).toBe(true);
     expect(await collab.hasExternalComment("linear", linDest.id, "lin-echo-77")).toBe(true);
+  });
+
+  it("persists per-comment sync state, marks Linear needs_reauth on 401/403, and retries only failed destinations without duplicating synced ones", async () => {
+    const { store, deps } = makeTestEnv();
+    const { user, team, project, issue } = await seedProjectAndIssue(store);
+    const integrations = store.integrations!;
+    const collab = store.collaboration!;
+
+    const ghConn = await integrations.saveConnection({
+      teamId: team.id,
+      provider: "github",
+      auth: "app",
+      externalId: "inst-retry",
+      label: "acme",
+      credentials: null,
+    });
+    const ghDest = await integrations.saveDestination({
+      projectId: project.id,
+      connectionId: ghConn.id,
+      provider: "github",
+      enabled: true,
+      config: { owner: "acme", repo: "web", labels: [], syncComments: true },
+    });
+    await markSent(integrations, {
+      issueId: issue.id,
+      destinationId: ghDest.id,
+      provider: "github",
+      externalId: "101",
+      externalUrl: "https://github.com/acme/web/issues/101",
+    });
+
+    const linCreds = await sealCredentials(
+      JSON.stringify({ accessToken: "lin-token", expiresAt: Date.now() + 3_600_000 }),
+      { key: ENC_KEY, context: connectionContext({ teamId: team.id, provider: "linear", externalId: "org-retry" }) },
+    );
+    const linConn = await integrations.saveConnection({
+      teamId: team.id,
+      provider: "linear",
+      auth: "oauth",
+      externalId: "org-retry",
+      label: "Acme",
+      credentials: linCreds,
+    });
+    const linDest = await integrations.saveDestination({
+      projectId: project.id,
+      connectionId: linConn.id,
+      provider: "linear",
+      enabled: true,
+      config: makeLinearConfig(true),
+    });
+    await markSent(integrations, {
+      issueId: issue.id,
+      destinationId: linDest.id,
+      provider: "linear",
+      externalId: "lin-issue-retry",
+      externalUrl: "https://linear.app/acme/issue/ENG-9",
+    });
+
+    let ghCalls = 0;
+    let linCalls = 0;
+    let linearStatus = 403;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes("api.github.com")) {
+        ghCalls++;
+        return new Response(JSON.stringify({ id: 5000 + ghCalls }), {
+          status: 201,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (url.includes("linear.test")) {
+        linCalls++;
+        if (linearStatus === 403 || linearStatus === 401) {
+          return new Response(JSON.stringify({ errors: [{ message: "Missing comments:create scope" }] }), {
+            status: linearStatus,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        return new Response(
+          JSON.stringify({ data: { commentCreate: { success: true, comment: { id: `lin-cmt-${linCalls}` } } } }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      throw new Error(`Unexpected fetch URL: ${url}`);
+    });
+
+    const apiApp = new Hono<AppEnv>();
+    apiApp.use("*", async (c, next) => {
+      c.set("deps", deps);
+      c.set("store", store);
+      c.set("authUser", { token: { sub: user.id } } as never);
+      await next();
+    });
+    apiApp.route("/api/issues", issueCommentsRoute);
+
+    // 1. Initial push: GitHub succeeds, Linear returns 403 -> marks Linear needs_reauth
+    const localComment = await collab.createComment({
+      issueId: issue.id,
+      authorId: user.id,
+      parentCommentId: null,
+      visibility: "public",
+      body: "Deployed fix to staging",
+      mentionedUserIds: [],
+    });
+    await pushCommentEverywhere(deps, issue, localComment, "Alice");
+
+    expect(ghCalls).toBe(1);
+    expect(linCalls).toBe(1);
+    expect((await integrations.getConnection(linConn.id))?.status).toBe("needs_reauth");
+
+    const listRes = await apiApp.request(`/api/issues/${issue.id}/comments`);
+    expect(listRes.status).toBe(200);
+    const listed = (await listRes.json()) as Array<{
+      id: string;
+      outboundSyncs?: Array<{
+        destinationId: string;
+        provider: string;
+        status: string;
+        error?: string;
+        errorCode?: string;
+        attempts: number;
+      }>;
+    }>;
+    const syncs = listed[0]?.outboundSyncs ?? [];
+    expect(syncs).toHaveLength(2);
+    expect(syncs.find((s) => s.destinationId === ghDest.id)).toMatchObject({
+      provider: "github",
+      status: "synced",
+      attempts: 1,
+    });
+    expect(syncs.find((s) => s.destinationId === linDest.id)).toMatchObject({
+      provider: "linear",
+      status: "failed",
+      errorCode: "needs_reauth",
+      attempts: 1,
+    });
+
+    // 2. Also verify 401 marks needs_reauth
+    await integrations.setConnectionStatus(linConn.id, "active");
+    linearStatus = 401;
+    const retry401 = await apiApp.request(`/api/issues/${issue.id}/comments/${localComment.id}/retry-sync`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ destinationId: linDest.id }),
+    });
+    expect(retry401.status).toBe(200);
+    expect((await integrations.getConnection(linConn.id))?.status).toBe("needs_reauth");
+    expect(ghCalls).toBe(1); // GitHub was NOT reposted!
+    expect(linCalls).toBe(2);
+
+    // 3. Reconnect Linear (now returns 200) and retry without specifying destinationId:
+    //    Linear succeeds; GitHub is already synced and is NOT reposted.
+    await integrations.setConnectionStatus(linConn.id, "active");
+    linearStatus = 200;
+    const retryOk = await apiApp.request(`/api/issues/${issue.id}/comments/${localComment.id}/retry-sync`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    expect(retryOk.status).toBe(200);
+    expect(ghCalls).toBe(1);
+    expect(linCalls).toBe(3);
+    const updatedComment = (await retryOk.json()) as {
+      outboundSyncs?: Array<{ destinationId: string; status: string; attempts: number; error?: string }>;
+    };
+    const linSyncAfter = updatedComment.outboundSyncs?.find((s) => s.destinationId === linDest.id);
+    expect(linSyncAfter).toMatchObject({ status: "synced", attempts: 3 });
+    expect(linSyncAfter?.error).toBeUndefined();
+
+    // 4. Rejects non-eligible comments (internal, guest, guest-thread reply, external)
+    const internalComment = await collab.createComment({
+      issueId: issue.id,
+      authorId: user.id,
+      parentCommentId: null,
+      visibility: "internal",
+      body: "Internal note",
+      mentionedUserIds: [],
+    });
+    const guestRoot = await collab.createComment({
+      issueId: issue.id,
+      authorId: null,
+      guestName: "Guest",
+      guestEmail: "guest@example.com",
+      parentCommentId: null,
+      visibility: "public",
+      body: "Guest note",
+      mentionedUserIds: [],
+    });
+    const guestReply = await collab.createComment({
+      issueId: issue.id,
+      authorId: user.id,
+      parentCommentId: guestRoot.id,
+      visibility: "public",
+      body: "Reply to guest",
+      mentionedUserIds: [],
+    });
+    const externalComment = await collab.createSyncedComment({
+      issueId: issue.id,
+      body: "From GitHub",
+      provider: "github",
+      destinationId: ghDest.id,
+      externalCommentId: "gh-ext-retry-test",
+      externalAuthorName: "octocat",
+    });
+
+    for (const ineligible of [internalComment, guestRoot, guestReply, externalComment!]) {
+      const res = await apiApp.request(`/api/issues/${issue.id}/comments/${ineligible.id}/retry-sync`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      expect(res.status).toBe(400);
+    }
   });
 });

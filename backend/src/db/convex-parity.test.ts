@@ -5,6 +5,8 @@ import type {
   AzureDevopsDestinationConfig,
   CapturedMetadata,
   ClickupDestinationConfig,
+  CommentSyncErrorCode,
+  CommentSyncStatus,
   ConnectionAuth,
   ConnectionStatus,
   FeatureStatus,
@@ -47,6 +49,8 @@ import {
   azureDevopsConfig,
   capturedMetadata,
   clickupConfig,
+  commentSyncErrorCode,
+  commentSyncStatus,
   connectionAuth,
   connectionStatus,
   featureStatus,
@@ -398,5 +402,7 @@ const sameTypes: Array<true> = [
   true satisfies Same<Infer<typeof provider>, IntegrationProvider>,
   true satisfies Same<Infer<typeof connectionAuth>, ConnectionAuth>,
   true satisfies Same<Infer<typeof connectionStatus>, ConnectionStatus>,
+  true satisfies Same<Infer<typeof commentSyncStatus>, CommentSyncStatus>,
+  true satisfies Same<Infer<typeof commentSyncErrorCode>, CommentSyncErrorCode>,
 ];
 void sameTypes;
