@@ -2,15 +2,16 @@ import { useSession } from "@hono/auth-js/react";
 import { ExternalLink } from "lucide-react";
 import { useEffect, useReducer, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
-import type { BillingPeriod, PlanId, Subscription } from "@tellfix/shared";
+import type { BillingPeriod, BillingState, PlanId, Subscription } from "@tellfix/shared";
 
+import { BillingPeriodToggle } from "../components/BillingPeriodToggle";
 import { BillingShell } from "../components/BillingShell";
 import { Eyebrow } from "../components/Eyebrow";
+import { PlanSwitcher, type PlanSwitcherHandle } from "../components/PlanSwitcher";
 
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { Loading } from "../components/ui/loading";
-import { RadioGroup, RadioGroupItem } from "../components/ui/radio-group";
 import { track } from "../lib/analytics";
 import { api, isAuthRedirect } from "../lib/api";
 import {
@@ -50,11 +51,6 @@ import {
   tierForProjects,
   type PlanOption,
 } from "../lib/plans";
-
-const PERIODS: { value: BillingPeriod; label: string }[] = [
-  { value: "monthly", label: "Monthly" },
-  { value: "annual", label: "Annual" },
-];
 
 function isPeriod(v: string | null): v is BillingPeriod {
   return v === "monthly" || v === "annual";
@@ -131,7 +127,14 @@ function useBillingPortal() {
   return { busy, error, open };
 }
 
-function ActiveBilling({ subscription }: { subscription: Subscription }) {
+function ActiveBilling({
+  subscription,
+  onStateUpdated,
+}: {
+  subscription: Subscription;
+  onStateUpdated: (state: BillingState) => void;
+}) {
+  const switcher = useRef<PlanSwitcherHandle | null>(null);
   const portal = useBillingPortal();
 
   const periodLabel = subscription.period === "annual" ? "Annual" : "Monthly";
@@ -244,19 +247,28 @@ function ActiveBilling({ subscription }: { subscription: Subscription }) {
           </div>
         </section>
 
-        <ProjectsSection subscription={subscription} />
+        <ProjectsSection subscription={subscription} onUpgrade={(plan) => switcher.current?.choose(plan)} />
 
         {/* Founding and legacy Business bill nothing past the allowance, so
             there is nothing to cap. */}
         {subscription.overageCentsPerTicket !== null && <SpendCapSection subscription={subscription} />}
+
+        <PlanSwitcher ref={switcher} subscription={subscription} onStateUpdated={onStateUpdated} />
       </div>
     </main>
   );
 }
 
-function ProjectsSection({ subscription }: { subscription: Subscription }) {
+function ProjectsSection({
+  subscription,
+  onUpgrade,
+}: {
+  subscription: Subscription;
+  onUpgrade: (plan: PlanOption) => void;
+}) {
   const { projectsUsed, projectLimit } = subscription;
-  const nudge = projectNudge(subscription, tierForProjects(projectsUsed));
+  const nextTier = tierForProjects(projectsUsed);
+  const nudge = projectNudge(subscription, nextTier);
   return (
     <section>
       <Eyebrow className="block">Projects</Eyebrow>
@@ -269,8 +281,13 @@ function ProjectsSection({ subscription }: { subscription: Subscription }) {
         {projectLimit === null && <p className="mt-1 text-sm text-muted">Unlimited on your plan.</p>}
         {nudge && (
           <p role="status" className="mt-3 text-sm text-default">
-            {nudge} Change plans from &ldquo;Manage billing&rdquo; above.
+            {nudge}
           </p>
+        )}
+        {nudge && nextTier && (
+          <Button className="mt-3" variant="secondary" size="sm" onClick={() => onUpgrade(nextTier)}>
+            Move to {nextTier.name}
+          </Button>
         )}
       </div>
     </section>
@@ -480,7 +497,10 @@ export function Billing() {
   if (state.subscription?.hasAccess) {
     return (
       <BillingShell email={email} showProjects={state.hasAccess}>
-        <ActiveBilling subscription={state.subscription} />
+        <ActiveBilling
+          subscription={state.subscription}
+          onStateUpdated={(next) => dispatch({ type: "loaded", state: next })}
+        />
       </BillingShell>
     );
   }
@@ -578,22 +598,7 @@ export function Billing() {
           </div>
 
           <div className="mt-8 flex flex-col items-center gap-3">
-            <RadioGroup
-              aria-label="Billing period"
-              value={period}
-              onValueChange={(next) => dispatch({ type: "period", period: next })}
-              className="rounded-lg border border-default p-1"
-            >
-              {PERIODS.map((p) => (
-                <RadioGroupItem
-                  key={p.value}
-                  value={p.value}
-                  className="rounded-md px-5 py-1.5 text-sm text-muted hover:text-emphasis data-[state=checked]:bg-brand data-[state=checked]:text-on-brand data-[state=checked]:hover:text-on-brand"
-                >
-                  {p.label}
-                </RadioGroupItem>
-              ))}
-            </RadioGroup>
+            <BillingPeriodToggle period={period} onChange={(next) => dispatch({ type: "period", period: next })} />
           </div>
 
           <div className="mt-8 grid gap-5 md:grid-cols-3">

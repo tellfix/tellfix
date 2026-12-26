@@ -202,6 +202,12 @@ async function send(path: string, init?: RequestInit, { redirects = true } = {})
   return res;
 }
 
+/** An amount Dodo would charge, in the currency's smallest unit. */
+export interface PlanCharge {
+  amount: number;
+  currency: string;
+}
+
 /** How many reports one request reads: the most the API serves at once. */
 export const ISSUE_PAGE_SIZE = 100;
 
@@ -924,6 +930,19 @@ export const api = {
     req<{ spendCapCents: number | null }>("/api/billing/spend-cap", {
       method: "PUT",
       body: JSON.stringify({ spendCapCents }),
+    }),
+  /** What moving an active subscription to `plan` would charge now. */
+  previewPlanChange: (plan: PlanId, period: BillingPeriod) =>
+    req<{ charge: PlanCharge }>("/api/billing/change-plan/preview", {
+      method: "POST",
+      body: JSON.stringify({ plan, period }),
+    }),
+  /** Asks for the move. The plan changes once the charge goes through, so
+   *  `getBillingState` may still name the old one for a while. */
+  changePlan: (plan: PlanId, period: BillingPeriod) =>
+    req<{ plan: PlanId; period: BillingPeriod }>("/api/billing/change-plan", {
+      method: "POST",
+      body: JSON.stringify({ plan, period }),
     }),
   /** Returns the hosted Dodo Customer Portal url to send the browser to. */
   openBillingPortal: () => req<{ portalUrl: string }>("/api/billing/portal", { method: "POST" }),

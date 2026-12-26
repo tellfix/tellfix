@@ -10,6 +10,7 @@ const sessionMock = { data: { user: { email: "dev@tellfix.io", name: "Dev User" 
 const logoutMock = vi.fn().mockResolvedValue(undefined);
 const getBillingStateMock = vi.fn<() => Promise<BillingState>>();
 const startCheckoutMock = vi.fn();
+const previewPlanChangeMock = vi.fn<() => Promise<{ charge: { amount: number; currency: string } }>>();
 const openBillingPortalMock = vi.fn<() => Promise<{ portalUrl: string }>>();
 const setSpendCapMock = vi.fn<(cents: number | null) => Promise<{ spendCapCents: number | null }>>();
 
@@ -29,6 +30,7 @@ vi.mock("../lib/api", () => ({
   api: {
     getBillingState: getBillingStateMock,
     startCheckout: startCheckoutMock,
+    previewPlanChange: previewPlanChangeMock,
     openBillingPortal: openBillingPortalMock,
     setSpendCap: setSpendCapMock,
   },
@@ -335,7 +337,7 @@ describe("Billing page", () => {
     expect(host.textContent).toContain("Your launch price and unlimited projects stay locked");
     // Founding has no overage: no price, no usage emails, no spend cap.
     expect(host.textContent).toContain("and your plan never charges for reports past it.");
-    expect(host.textContent).not.toMatch(/\$0\.0\d|each report past it costs|We email you at 80%/);
+    expect(host.textContent).not.toMatch(/each report past it costs|We email you at 80%/);
     expect(host.textContent).not.toMatch(/spend cap|No cap/i);
     expect(host.querySelector("input")).toBeNull();
     expect(host.textContent).toContain("Unlimited on your plan.");
@@ -476,6 +478,16 @@ describe("Billing page", () => {
     );
     expect(host.textContent).toContain("Overage stops being billed at $20 a month.");
     expect((host.querySelector("input") as HTMLInputElement).value).toBe("20");
+
+    // The nudge's own button opens the confirmation further down the page.
+    previewPlanChangeMock.mockResolvedValue({ charge: { amount: 3_150, currency: "USD" } });
+    const move = Array.from(host.querySelectorAll("button")).find((b) => b.textContent === "Move to Team");
+    await act(async () => {
+      move?.click();
+      await Promise.resolve();
+    });
+    expect(previewPlanChangeMock).toHaveBeenCalledWith("team", "monthly");
+    expect(host.textContent).toContain("$31.50 is due now.");
   });
 
   it("says an annual plan's spend cap is spent over the billing year, not each month", async () => {

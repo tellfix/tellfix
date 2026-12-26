@@ -1,6 +1,7 @@
 import type { BillingState, PlanId, Subscription, SubscriptionStatus } from "@tellfix/shared";
 
-import { planOption } from "./plans";
+import type { PlanCharge } from "./api";
+import { formatUsd, planOption, type PlanOption } from "./plans";
 
 /** Plain-language display name for a plan ID: `pro` reads "Founding", the
  *  plan every subscriber from before the tiers keeps. */
@@ -84,4 +85,41 @@ export function projectNudge(
   if (!nextTier) return `${have} ${keep} Contact us for more.`;
   const up = nextTier.projectLimit === null ? "unlimited projects" : `up to ${nextTier.projectLimit}`;
   return `${have} ${keep} Move to ${nextTier.name} for ${up}.`;
+}
+
+/** What an Account gives up, or starts paying for, by moving to `to`. Said
+ *  before it confirms; empty for a plain upgrade. */
+export function planChangeEffects(sub: Pick<Subscription, "plan" | "projectsUsed">, to: PlanOption): string[] {
+  const from = planOption(sub.plan);
+  if (!from) return [];
+  const effects: string[] = [];
+  if (!from.onSale) effects.push(`${from.name} is no longer sold, so you can't move back to it.`);
+  if (to.projectLimit !== null && (from.projectLimit === null || from.projectLimit > to.projectLimit)) {
+    effects.push(
+      `Projects go from ${from.projectLimit ?? "unlimited"} to ${to.projectLimit}. You have ${sub.projectsUsed}.`,
+    );
+  }
+  if (to.historyMonths !== null && (from.historyMonths === null || from.historyMonths > to.historyMonths)) {
+    effects.push(`Reports older than ${to.historyMonths} months are hidden.`);
+  }
+  if (from.branding !== to.branding) {
+    if (to.branding === "powered-by") effects.push("“Powered by Tellfix” shows on your widget again.");
+    else if (from.branding === "white-label") effects.push("Your own branding comes off the widget.");
+  }
+  if (from.overageCentsPerReport === null && to.overageCentsPerReport !== null) {
+    effects.push(
+      `Reports past your allowance cost ${formatUsd(to.overageCentsPerReport)} each, unless you set a spend cap.`,
+    );
+  }
+  return effects;
+}
+
+/** What confirming a plan change does to their card and billing period. */
+export function planChangeCharge({ amount, currency }: PlanCharge): string {
+  if (amount <= 0) {
+    return "Nothing is due now. A new billing period starts today. What is left of your current one becomes credit for your next payments, not a refund.";
+  }
+  const format = new Intl.NumberFormat("en-US", { style: "currency", currency });
+  const due = format.format(amount / 10 ** (format.resolvedOptions().maximumFractionDigits ?? 2));
+  return `${due} is due now. A new billing period starts today, and the unused part of your current one is already taken off.`;
 }

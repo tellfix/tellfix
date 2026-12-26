@@ -4,11 +4,14 @@ import { describe, expect, it } from "vitest";
 import {
   accessSummary,
   lapsedHeading,
+  planChangeCharge,
+  planChangeEffects,
   planDisplayName,
   planPitchCopy,
   projectNudge,
   subscriptionStatusMessage,
 } from "./billing-copy";
+import { AGENCY, STARTER, TEAM } from "@tellfix/pricing";
 
 const ALL_STATUSES: SubscriptionStatus[] = ["pending", "active", "on_hold", "cancelled", "expired"];
 const ALL_PLANS: PlanId[] = ["starter", "team", "agency", "pro", "business"];
@@ -122,5 +125,45 @@ describe("projectNudge", () => {
   it("points past the largest tier to us", () => {
     const nudge = projectNudge({ plan: "agency", projectsUsed: 51, projectLimit: 50 }, null);
     expect(nudge).toContain("Contact us");
+  });
+});
+
+describe("planChangeEffects", () => {
+  it("has nothing to warn about on an upgrade", () => {
+    expect(planChangeEffects({ plan: "starter", projectsUsed: 2 }, AGENCY)).toEqual([]);
+  });
+
+  it("names each thing a downgrade takes away", () => {
+    expect(planChangeEffects({ plan: "agency", projectsUsed: 9 }, STARTER)).toEqual([
+      "Projects go from 50 to 3. You have 9.",
+      "Reports older than 12 months are hidden.",
+      "“Powered by Tellfix” shows on your widget again.",
+    ]);
+    expect(planChangeEffects({ plan: "agency", projectsUsed: 9 }, TEAM)).toEqual([
+      "Projects go from 50 to 15. You have 9.",
+      "Your own branding comes off the widget.",
+    ]);
+  });
+
+  it("says leaving Founding is for good, and that overage starts", () => {
+    expect(planChangeEffects({ plan: "pro", projectsUsed: 9 }, TEAM)).toEqual([
+      "Founding is no longer sold, so you can't move back to it.",
+      "Projects go from unlimited to 15. You have 9.",
+      "Reports older than 24 months are hidden.",
+      "Reports past your allowance cost $0.04 each, unless you set a spend cap.",
+    ]);
+  });
+});
+
+describe("planChangeCharge", () => {
+  it("reads the amount in the currency's own smallest unit", () => {
+    expect(planChangeCharge({ amount: 46_850, currency: "USD" })).toContain("$468.50 is due now.");
+    expect(planChangeCharge({ amount: 4_685, currency: "JPY" })).toContain("¥4,685 is due now.");
+  });
+
+  it("says a downgrade leaves credit, not a refund", () => {
+    for (const amount of [0, -47_600]) {
+      expect(planChangeCharge({ amount, currency: "USD" })).toMatch(/^Nothing is due now\..*not a refund\.$/);
+    }
   });
 });

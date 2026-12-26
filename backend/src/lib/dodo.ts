@@ -97,6 +97,17 @@ export function planForProductId(
 // timeout. Dodo's docs put their per-request ceiling at 30s; we give up sooner.
 const REQUEST_TIMEOUT_MS = 15_000;
 
+/** Dodo answered, and refused. Any other failure (a timeout, a dropped
+ *  connection, a 5xx) leaves it unknown whether the request took effect. */
+export class DodoRefusedError extends Error {
+  readonly status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "DodoRefusedError";
+    this.status = status;
+  }
+}
+
 async function dodoFetch(dodo: DodoSettings, path: string, init: RequestInit): Promise<unknown> {
   let res: Response;
   try {
@@ -119,7 +130,8 @@ async function dodoFetch(dodo: DodoSettings, path: string, init: RequestInit): P
   if (!res.ok) {
     // Include the status and body: Dodo returns actionable 422s naming the
     // offending field, and losing that turns every failure into a guess.
-    throw new Error(`Dodo ${init.method ?? "GET"} ${path} -> ${res.status}: ${body}`);
+    const message = `Dodo ${init.method ?? "GET"} ${path} -> ${res.status}: ${body}`;
+    throw res.status < 500 ? new DodoRefusedError(message, res.status) : new Error(message);
   }
   return body ? (JSON.parse(body) as unknown) : null;
 }
@@ -189,6 +201,89 @@ export async function createCustomerPortalSession(
     throw new Error(`Dodo customer portal returned no link: ${JSON.stringify(json)}`);
   }
   return { portalUrl: json.link };
+}
+
+/** What a plan change needs to know that our own row doesn't hold. */
+interface LiveSubscription {
+  productId: string;
+  status: string;
+  /** Cancelled in the portal, and running until the period ends. */
+  cancelling: boolean;
+  /** Another change is already booked for the next billing date. */
+  changeScheduled: boolean;
+}
+
+/** The subscription as Dodo has it now, ahead of any webhook. */
+export async function getSubscription(dodo: DodoSettings, subscriptionId: string): Promise<LiveSubscription> {
+  const json = (await dodoFetch(dodo, `/subscriptions/${encodeURIComponent(subscriptionId)}`, { method: "GET" })) as {
+    product_id?: string;
+    status?: string;
+    cancel_at_next_billing_date?: boolean;
+    scheduled_change?: unknown;
+  } | null;
+  if (!json?.product_id || !json.status) throw new Error("Dodo returned no subscription");
+  return {
+    productId: json.product_id,
+    status: json.status,
+    cancelling: json.cancel_at_next_billing_date === true,
+    changeScheduled: Boolean(json.scheduled_change),
+  };
+}
+
+interface PlanChange {
+  subscriptionId: string;
+  productId: string;
+}
+
+/** One body for the preview and the change, so the amount shown is worked out
+ *  by the rules that charge it: a full new period now, less the unused part
+ *  of the old one. Until that is paid the customer keeps the plan they have
+ *  (`prevent_change`); Dodo's default can move them first and then put the
+ *  subscription on hold, which would lock a paying customer out. */
+function planChangeRequest(change: PlanChange): RequestInit {
+  return {
+    method: "POST",
+    body: JSON.stringify({
+      product_id: change.productId,
+      quantity: 1,
+      proration_billing_mode: "prorated_immediately",
+      on_payment_failure: "prevent_change",
+    }),
+  };
+}
+
+export interface ChargePreview {
+  /** In the currency's smallest unit. */
+  amount: number;
+  /** ISO 4217, such as `USD`. */
+  currency: string;
+}
+
+/** What changing plan would charge now. Changes nothing. */
+export async function previewPlanChange(dodo: DodoSettings, change: PlanChange): Promise<ChargePreview> {
+  const json = (await dodoFetch(
+    dodo,
+    `/subscriptions/${encodeURIComponent(change.subscriptionId)}/change-plan/preview`,
+    planChangeRequest(change),
+  )) as { immediate_charge?: { summary?: { total_amount?: number; currency?: string } } } | null;
+  const summary = json?.immediate_charge?.summary;
+  if (typeof summary?.total_amount !== "number" || !summary.currency) {
+    throw new Error("Dodo's plan change preview named no amount");
+  }
+  return { amount: summary.total_amount, currency: summary.currency };
+}
+
+/**
+ * Asks Dodo to move an active subscription to another product (tier or
+ * billing period). Returning means the request was taken, not that it was
+ * paid: the `subscription.plan_changed` webhook updates our row once it is.
+ */
+export async function changeSubscriptionPlan(dodo: DodoSettings, change: PlanChange): Promise<void> {
+  await dodoFetch(
+    dodo,
+    `/subscriptions/${encodeURIComponent(change.subscriptionId)}/change-plan`,
+    planChangeRequest(change),
+  );
 }
 
 /**
