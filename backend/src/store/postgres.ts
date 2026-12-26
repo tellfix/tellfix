@@ -75,6 +75,7 @@ import {
 } from "./webhook-health.ts";
 import type {
   DestinationRecord,
+  FeatureRequestRecord,
   FullStore,
   InviteAcceptance,
   InviteLinkAcceptance,
@@ -806,6 +807,40 @@ export function createPostgresStore(db: DB): FullStore {
               ...(r.metaApp !== null && { app: r.metaApp }),
               ...(r.metaDevice !== null && { device: r.metaDevice }),
               ...(r.metaForAgent === true && { forAgent: true }),
+            },
+          }),
+        );
+      },
+      async listFeatureRequests(projectId, { featureId, since, limit, after }) {
+        const start = issuesAfter(projectId, after);
+        const query = db
+          .select({
+            id: issues.id,
+            createdAt: issues.createdAt,
+            importance: issues.importance,
+            text: issues.text,
+            audioTranscript: issues.audioTranscript,
+            videoTranscript: issues.videoTranscript,
+            hasAudio: sql<boolean>`${issues.audioKey} is not null`,
+            metaIdentity: sql<Identity | null>`${issues.metadata}->'identity'`,
+            metaFields: sql<ReportField[] | null>`${issues.metadata}->'fields'`,
+          })
+          .from(issues)
+          .where(and(issuesWhere(projectId, { featureId, since }), start))
+          .orderBy(desc(issues.createdAt), desc(issues.id));
+        const rows = await (limit === undefined ? query : query.limit(limit));
+        return rows.map(
+          (r): FeatureRequestRecord => ({
+            id: r.id,
+            createdAt: r.createdAt,
+            importance: r.importance,
+            text: r.text,
+            audioTranscript: r.audioTranscript,
+            videoTranscript: r.videoTranscript,
+            hasAudio: r.hasAudio,
+            metadata: {
+              ...(r.metaIdentity !== null && { identity: r.metaIdentity }),
+              ...(r.metaFields !== null && { fields: r.metaFields }),
             },
           }),
         );
@@ -1970,6 +2005,20 @@ export function createPostgresStore(db: DB): FullStore {
           .limit(1);
         return row ?? null;
       },
+      async findSentDeliveries(provider, externalUrls) {
+        const unique = [...new Set(externalUrls)];
+        if (unique.length === 0) return [];
+        return db
+          .select()
+          .from(deliveries)
+          .where(
+            and(
+              eq(deliveries.provider, provider),
+              inArray(deliveries.externalUrl, unique),
+              eq(deliveries.status, "sent"),
+            ),
+          );
+      },
       async findSentDeliveryByExternalId(provider, externalId, destinationId) {
         const [row] = await db
           .select()
@@ -1984,6 +2033,21 @@ export function createPostgresStore(db: DB): FullStore {
           )
           .limit(1);
         return row ?? null;
+      },
+      async findSentDeliveriesByExternalIds(provider, externalIds, destinationId) {
+        const unique = [...new Set(externalIds)];
+        if (unique.length === 0) return [];
+        return db
+          .select()
+          .from(deliveries)
+          .where(
+            and(
+              eq(deliveries.provider, provider),
+              inArray(deliveries.externalId, unique),
+              eq(deliveries.status, "sent"),
+              destinationId === undefined ? undefined : eq(deliveries.destinationId, destinationId),
+            ),
+          );
       },
       async claimDelivery({ issueId, destinationId, provider, retry, scheduled, now }) {
         // The WHERE of both is mayReclaimDelivery (store/delivery-rules.ts),
