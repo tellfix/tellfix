@@ -320,6 +320,48 @@
   outline-offset: 2px;
 }
 
+@media (pointer: coarse) {
+  .bb-replay__bar {
+    flex-wrap: wrap;
+    gap: 4px 8px;
+  }
+
+  .bb-replay__bar--markers {
+    padding-top: 8px;
+  }
+
+  .bb-replay__btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .bb-replay__text-btn {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 10px;
+  }
+
+  .bb-replay__range {
+    min-height: 44px;
+  }
+
+  .bb-replay__markers {
+    position: relative;
+    inset: auto;
+    height: 44px;
+  }
+
+  .bb-replay__marker {
+    height: 44px;
+  }
+
+  .bb-replay__retry {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 10px 16px;
+  }
+}
+
 @media (forced-colors: active) {
   .bb-replay:focus-visible,
   .bb-replay__btn:focus-visible,

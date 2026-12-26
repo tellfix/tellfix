@@ -107,6 +107,37 @@ describe("replay styles", () => {
     expect(rule).toMatch(/min-height:\s*24px;/);
   });
 
+  it("expand all interactive controls to at least 44px on coarse pointers", () => {
+    const coarse = css.split("@media (pointer: coarse)")[1]?.split("@media (forced-colors: active)")[0] ?? "";
+    expect(coarse).not.toBe("");
+
+    const rule = (selector: string) =>
+      coarse.match(new RegExp(`${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\{[^}]*\\}`))?.[0] ?? "";
+
+    expect(rule(".bb-replay__bar")).toMatch(/flex-wrap:\s*wrap;/);
+    expect(rule(".bb-replay__bar")).toMatch(/gap:\s*4px 8px;/);
+    expect(rule(".bb-replay__bar--markers")).toMatch(/padding-top:\s*8px;/);
+
+    expect(rule(".bb-replay__btn")).toMatch(/min-width:\s*44px;/);
+    expect(rule(".bb-replay__btn")).toMatch(/min-height:\s*44px;/);
+
+    expect(rule(".bb-replay__text-btn")).toMatch(/min-width:\s*44px;/);
+    expect(rule(".bb-replay__text-btn")).toMatch(/min-height:\s*44px;/);
+    expect(rule(".bb-replay__text-btn")).toMatch(/padding:\s*10px;/);
+
+    expect(rule(".bb-replay__range")).toMatch(/min-height:\s*44px;/);
+
+    expect(rule(".bb-replay__markers")).toMatch(/position:\s*relative;/);
+    expect(rule(".bb-replay__markers")).toMatch(/inset:\s*auto;/);
+    expect(rule(".bb-replay__markers")).toMatch(/height:\s*44px;/);
+
+    expect(rule(".bb-replay__marker")).toMatch(/height:\s*44px;/);
+
+    expect(rule(".bb-replay__retry")).toMatch(/min-width:\s*44px;/);
+    expect(rule(".bb-replay__retry")).toMatch(/min-height:\s*44px;/);
+    expect(rule(".bb-replay__retry")).toMatch(/padding:\s*10px 16px;/);
+  });
+
   it("keep error text at or above 4.5:1 contrast over both light and dark host pages", () => {
     const bg = declarations("--bb-replay-error-bg")[0]?.split(":").slice(1).join(":").trim() ?? "";
     const fg = declarations("--bb-replay-error-fg")[0]?.split(":").slice(1).join(":").trim() ?? "";

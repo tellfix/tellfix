@@ -6,6 +6,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent,
   type Ref,
@@ -30,8 +31,28 @@ const MIN_FRAME_H = 240;
 const MAX_FRAME_H = 560;
 /** Minimum pointer target width/spacing for timeline marker buttons (WCAG 2.2 SC 2.5.8). */
 const MARKER_TARGET_PX = 24;
+/** Minimum touch target width/spacing for timeline marker buttons on coarse pointers. */
+const COARSE_MARKER_TARGET_PX = 44;
 /** Fallback scrubber width when layout has not measured yet (e.g. jsdom). */
 const DEFAULT_SCRUBBER_WIDTH = 400;
+
+function getCoarsePointerQuery(): MediaQueryList | null {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return null;
+  return window.matchMedia("(pointer: coarse)");
+}
+
+function subscribeCoarsePointer(onChange: () => void): () => void {
+  const mq = getCoarsePointerQuery();
+  if (!mq) return () => {};
+  mq.addEventListener?.("change", onChange);
+  return () => mq.removeEventListener?.("change", onChange);
+}
+
+function getCoarsePointerSnapshot(): boolean {
+  return getCoarsePointerQuery()?.matches ?? false;
+}
+
+const getCoarsePointerServerSnapshot = () => false;
 
 /** A speed from outside the list (plain JS, a stale value) plays at 1x. */
 const toSpeed = (value: number | undefined): ReplaySpeed => SPEEDS.find((s) => s === value) ?? 1;
@@ -100,14 +121,15 @@ function markerTicks(markers: readonly SessionReplayMarker[] | undefined, total:
 }
 
 /**
- * The buttons over the ticks. The rail is cut into cells of at least 24px, and
- * the ticks in one cell share a button. A button reaches into an empty cell
- * beside it, so a lone tick near an edge can be hit from both sides; two never
- * meet there, as each takes at most half.
+ * The buttons over the ticks. The rail is cut into cells of at least `targetPx`
+ * (24px on fine pointers, 44px on coarse pointers), and the ticks in one cell
+ * share a button. A button reaches into an empty cell beside it, so a lone tick
+ * near an edge can be hit from both sides; two never meet there, as each takes
+ * at most half.
  */
-function markerTargets(ticks: readonly MarkerTick[], railWidthPx: number): MarkerTarget[] {
+function markerTargets(ticks: readonly MarkerTick[], railWidthPx: number, targetPx = MARKER_TARGET_PX): MarkerTarget[] {
   const width = railWidthPx > 0 ? railWidthPx : DEFAULT_SCRUBBER_WIDTH;
-  const count = Math.max(1, Math.floor(width / MARKER_TARGET_PX));
+  const count = Math.max(1, Math.floor(width / targetPx));
   const cell = width / count;
   const cells = new Map<number, MarkerTick[]>();
   for (const tick of ticks) {
@@ -118,7 +140,7 @@ function markerTargets(ticks: readonly MarkerTick[], railWidthPx: number): Marke
   }
   return [...cells].map(([i, inCell]) => {
     const px = (tick: MarkerTick | undefined) => ((tick?.pct ?? 0) / 100) * width;
-    const reach = MARKER_TARGET_PX / 2;
+    const reach = targetPx / 2;
     const left = cells.has(i - 1) ? i * cell : Math.min(i * cell, px(inCell[0]) - reach);
     const right = cells.has(i + 1) ? (i + 1) * cell : Math.max((i + 1) * cell, px(inCell.at(-1)) + reach);
     return { left, width: right - left, ticks: inCell };
@@ -243,6 +265,11 @@ export function SessionReplay({
   const timeRef = useRef(0);
   const [total, setTotal] = useState(0);
   const [scrubberWidth, setScrubberWidth] = useState(0);
+  const coarsePointer = useSyncExternalStore(
+    subscribeCoarsePointer,
+    getCoarsePointerSnapshot,
+    getCoarsePointerServerSnapshot,
+  );
 
   useEffect(() => {
     const el = scrubberRef.current;
@@ -260,8 +287,12 @@ export function SessionReplay({
     return () => window.removeEventListener("resize", syncWidth);
   }, []);
 
+  const markerTargetPx = coarsePointer ? COARSE_MARKER_TARGET_PX : MARKER_TARGET_PX;
   const ticks = useMemo(() => markerTicks(markers, total), [markers, total]);
-  const targets = useMemo(() => markerTargets(ticks, scrubberWidth), [ticks, scrubberWidth]);
+  const targets = useMemo(
+    () => markerTargets(ticks, scrubberWidth, markerTargetPx),
+    [ticks, scrubberWidth, markerTargetPx],
+  );
   const totalRef = useRef(0);
   const rangeRef = useRef<HTMLInputElement>(null);
   const clockRef = useRef<HTMLSpanElement>(null);
