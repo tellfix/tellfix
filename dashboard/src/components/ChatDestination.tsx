@@ -9,6 +9,7 @@ import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { LoadError } from "./ui/load-error";
 import { Loading } from "./ui/loading";
+import { StatusBanner } from "./ui/status-banner";
 
 // Settings → Destinations → Microsoft Teams and Discord: paste the URL a
 // channel gives for posting into it (a Teams workflow's, a Discord webhook's),
@@ -241,7 +242,7 @@ function AddChat({
           {busy ? "Adding…" : "Send reports here"}
         </Button>
       </div>
-      {error && <p className="text-xs text-error">{error}</p>}
+      {error && <StatusBanner className="text-xs">{error}</StatusBanner>}
     </form>
   );
 }
@@ -338,9 +339,9 @@ function ChatSettings({
           </Button>
         </div>
       </form>
-      {error && <p className="text-xs text-error">{error}</p>}
+      {error && <StatusBanner className="text-xs">{error}</StatusBanner>}
       {sent && (
-        <p className="text-xs text-default">
+        <StatusBanner variant="status" className="text-xs">
           Test report posted.{" "}
           {sent.url ? (
             <a href={sent.url} target="_blank" rel="noreferrer" className="text-emphasis underline underline-offset-4">
@@ -349,7 +350,7 @@ function ChatSettings({
           ) : (
             "Check the channel."
           )}
-        </p>
+        </StatusBanner>
       )}
     </div>
   );

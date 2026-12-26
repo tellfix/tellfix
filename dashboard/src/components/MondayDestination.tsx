@@ -16,6 +16,7 @@ import { OAuthDestinationCard, type OAuthSettingsRenderProps } from "./OAuthDest
 import { MondayMark } from "./ProviderMark";
 import { Loading } from "./ui/loading";
 import { Select } from "./ui/select";
+import { StatusBanner } from "./ui/status-banner";
 
 const selectClass = `${DESTINATION_SELECT_CLASS} mt-1`;
 
@@ -167,7 +168,7 @@ function ItemSettings(props: OAuthSettingsRenderProps<"monday">) {
     saveDestination(config);
   }
 
-  if (boards.error) return <p className="text-xs text-error">{boards.error}</p>;
+  if (boards.error) return <StatusBanner className="text-xs">{boards.error}</StatusBanner>;
   if (!boards.data) return <Loading />;
   if (boards.data.length === 0) {
     return (

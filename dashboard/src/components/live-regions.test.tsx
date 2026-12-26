@@ -10,20 +10,34 @@ import { rememberShare } from "../lib/ai-handoff";
 import { api } from "../lib/api";
 import { SharedReport } from "../pages/SharedReport";
 import { Tokens } from "../pages/Tokens";
+import { AsanaDestination } from "./AsanaDestination";
 import { AzureDevopsDestination } from "./AzureDevopsDestination";
+import { BasecampDestination } from "./BasecampDestination";
 import { BulkBar } from "./BulkBar";
+import { TeamsDestination } from "./ChatDestination";
+import { ClickupDestination } from "./ClickupDestination";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { ConsentActions } from "./ConsentPage";
 import { CsvImportWizard } from "./CsvImportWizard";
+import { TestReportLink } from "./DestinationControls";
 import { DomainsEditor } from "./DomainsEditor";
+import { GithubDestination } from "./GithubDestination";
+import { GitlabDestination } from "./GitlabDestination";
 import { IntercomDestination } from "./IntercomDestination";
 import { IssuePropertiesCard } from "./IssuePropertiesCard";
 import { ReporterCard } from "./IssueReporter";
 import { IssueTrail } from "./IssueTrail";
+import { JiraDestination } from "./JiraDestination";
+import { LinearDestination } from "./LinearDestination";
+import { MondayDestination } from "./MondayDestination";
+import { NotionDestination } from "./NotionDestination";
 import { ProjectTagsSettings } from "./ProjectTagsSettings";
 import { ShareLinkPopover } from "./ShareLinkPopover";
+import { ShortcutDestination } from "./ShortcutDestination";
 import { SlackDestination } from "./SlackDestination";
+import { TeamworkDestination } from "./TeamworkDestination";
 import { TrelloDestination } from "./TrelloDestination";
+import { WebhookDestination } from "./WebhookDestination";
 import { WrikeDestination } from "./WrikeDestination";
 import { ZendeskDestination } from "./ZendeskDestination";
 import { LiveAnnouncerProvider } from "./ui/live-announcer";
@@ -893,5 +907,807 @@ describe("dashboard live regions", () => {
     expect(loadAlert?.getAttribute("aria-live")).toBe("assertive");
     expect(loadAlert?.getAttribute("aria-atomic")).toBe("true");
     expect(loadAlert?.textContent).toBe("Could not fetch comments");
+  });
+
+  it("renders TestReportLink as polite role=status without moving focus", () => {
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+
+    act(() => {
+      root.render(
+        <div>
+          <button type="button">Send a test report</button>
+          <TestReportLink
+            sent={null}
+            draftKey="draft-1"
+            prefix="Test report created:"
+            linkText="issue #42"
+            suffix=". It's safe to close."
+          />
+        </div>,
+      );
+    });
+
+    const trigger = host.querySelector("button")!;
+    act(() => trigger.focus());
+    expect(host.querySelector('[role="status"]')).toBeNull();
+
+    act(() => {
+      root.render(
+        <div>
+          <button type="button">Send a test report</button>
+          <TestReportLink
+            sent={{ url: "https://github.com/acme/app/issues/42", draft: "draft-1" }}
+            draftKey="draft-1"
+            prefix="Test report created:"
+            linkText="issue #42"
+            suffix=". It's safe to close."
+          />
+        </div>,
+      );
+    });
+
+    const status = host.querySelector('p[role="status"]');
+    expect(status?.getAttribute("aria-live")).toBe("polite");
+    expect(status?.getAttribute("aria-atomic")).toBe("true");
+    expect(status?.textContent).toContain("Test report created:");
+    expect(status?.querySelector("a")?.getAttribute("href")).toBe("https://github.com/acme/app/issues/42");
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it("renders TokenDestinationCard disconnect errors as role=alert without moving focus and keeps needs_reauth non-live", async () => {
+    vi.spyOn(api, "listDestinations").mockResolvedValue([]);
+    vi.spyOn(api, "shortcutWorkflows").mockResolvedValue([]);
+    vi.spyOn(api, "shortcutGroups").mockResolvedValue([]);
+    vi.spyOn(api, "shortcutLabels").mockResolvedValue([]);
+    vi.spyOn(api, "shortcutWebhook").mockResolvedValue({
+      registered: true,
+      url: "https://tellfix.app/webhooks/shortcut",
+      secret: "whsec_1",
+    });
+    vi.spyOn(api, "deleteConnection").mockRejectedValue(new Error("Could not disconnect token"));
+    vi.spyOn(api, "getIntegrations").mockResolvedValue({
+      connections: [
+        {
+          id: "conn_sc",
+          provider: "shortcut",
+          label: "Acme Shortcut",
+          externalId: "sc_1",
+          status: "active",
+          usedByProjects: [{ id: "p1", name: "Acme" }],
+          createdAt: "2026-07-01T00:00:00.000Z",
+        },
+      ],
+      shortcut: { available: true },
+    } as unknown as Awaited<ReturnType<typeof api.getIntegrations>>);
+
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+
+    await act(async () => {
+      root.render(<ShortcutDestination projectId="p1" projectName="Acme" teamId="t1" teamName="Acme" />);
+      await new Promise((done) => setTimeout(done, 0));
+    });
+
+    const disconnectBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Disconnect")!;
+    act(() => disconnectBtn.click());
+
+    const confirmBtn = [...host.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Disconnect from team"),
+    )!;
+    await act(async () => {
+      confirmBtn.focus();
+      confirmBtn.click();
+      await Promise.resolve();
+    });
+
+    const alert = host.querySelector('p[role="alert"]');
+    expect(alert?.getAttribute("aria-live")).toBe("assertive");
+    expect(alert?.getAttribute("aria-atomic")).toBe("true");
+    expect(alert?.textContent).toBe("Could not disconnect token");
+    expect(document.activeElement).toBe(confirmBtn);
+
+    // Persisted needs_reauth warning remains non-live
+    vi.spyOn(api, "getIntegrations").mockResolvedValue({
+      connections: [
+        {
+          id: "conn_sc_reauth",
+          provider: "shortcut",
+          label: "Acme Shortcut",
+          externalId: "sc_1",
+          status: "needs_reauth",
+          usedByProjects: 1,
+          createdAt: "2026-07-01T00:00:00.000Z",
+        },
+      ],
+      shortcut: { available: true },
+    } as unknown as Awaited<ReturnType<typeof api.getIntegrations>>);
+
+    const reauthHost = document.body.appendChild(document.createElement("div"));
+    const reauthRoot = createRoot(reauthHost);
+    roots.push(reauthRoot);
+
+    await act(async () => {
+      reauthRoot.render(<ShortcutDestination projectId="p1" projectName="Acme" teamId="t1" teamName="Acme" />);
+      await new Promise((done) => setTimeout(done, 0));
+    });
+
+    expect(reauthHost.textContent).toContain("Shortcut rejected the token for Acme Shortcut");
+    expect(reauthHost.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("renders ChatDestination async errors as role=alert, test confirmations as role=status, and keeps gone non-live", async () => {
+    // 1. AddChat error
+    vi.spyOn(api, "getIntegrations").mockResolvedValue({
+      connections: [],
+      teams: { available: true },
+    } as unknown as Awaited<ReturnType<typeof api.getIntegrations>>);
+    vi.spyOn(api, "listDestinations").mockResolvedValue([]);
+    vi.spyOn(api, "addChatWebhook").mockRejectedValue(new Error("Invalid Teams URL"));
+
+    const addHost = document.body.appendChild(document.createElement("div"));
+    const addRoot = createRoot(addHost);
+    roots.push(addRoot);
+
+    await act(async () => {
+      addRoot.render(<TeamsDestination projectId="p1" teamId="t1" />);
+      await Promise.resolve();
+    });
+
+    const openBtn = [...addHost.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Add Microsoft Teams"),
+    )!;
+    act(() => openBtn.click());
+
+    const urlInput = addHost.querySelector<HTMLInputElement>('input[type="url"]')!;
+    const form = addHost.querySelector("form")!;
+    act(() => {
+      urlInput.focus();
+      setInputValue(urlInput, "https://example.com/hook");
+    });
+    await act(async () => {
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      await Promise.resolve();
+    });
+
+    const addAlert = addHost.querySelector('p[role="alert"]');
+    expect(addAlert?.getAttribute("aria-live")).toBe("assertive");
+    expect(addAlert?.getAttribute("aria-atomic")).toBe("true");
+    expect(addAlert?.textContent).toBe("Invalid Teams URL");
+    expect(document.activeElement).toBe(urlInput);
+
+    // 2. ChatSettings error + test confirmation
+    vi.spyOn(api, "getIntegrations").mockResolvedValue({
+      connections: [
+        {
+          id: "conn_teams",
+          provider: "teams",
+          label: "Engineering",
+          externalId: "teams_1",
+          status: "active",
+          usedByProjects: 1,
+          createdAt: "2026-07-01T00:00:00.000Z",
+        },
+      ],
+      teams: { available: true },
+    } as unknown as Awaited<ReturnType<typeof api.getIntegrations>>);
+    vi.spyOn(api, "listDestinations").mockResolvedValue([
+      {
+        id: "dst_teams",
+        projectId: "p1",
+        provider: "teams",
+        connectionId: "conn_teams",
+        enabled: true,
+        config: {},
+        createdAt: "2026-07-01T00:00:00.000Z",
+      },
+    ] as unknown as Awaited<ReturnType<typeof api.listDestinations>>);
+    vi.spyOn(api, "testDestination")
+      .mockRejectedValueOnce(new Error("Channel unreachable"))
+      .mockResolvedValueOnce({ externalId: "msg_1", url: "https://teams.microsoft.com/l/message/1" });
+
+    const settingsHost = document.body.appendChild(document.createElement("div"));
+    const settingsRoot = createRoot(settingsHost);
+    roots.push(settingsRoot);
+
+    await act(async () => {
+      settingsRoot.render(<TeamsDestination projectId="p1" teamId="t1" />);
+      await Promise.resolve();
+    });
+
+    const testBtn = [...settingsHost.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Send a test report"),
+    )!;
+    await act(async () => {
+      testBtn.focus();
+      testBtn.click();
+      await Promise.resolve();
+    });
+
+    const testAlert = settingsHost.querySelector('p[role="alert"]');
+    expect(testAlert?.getAttribute("aria-live")).toBe("assertive");
+    expect(testAlert?.getAttribute("aria-atomic")).toBe("true");
+    expect(testAlert?.textContent).toBe("Channel unreachable");
+    expect(document.activeElement).toBe(testBtn);
+
+    await act(async () => {
+      testBtn.click();
+      await Promise.resolve();
+    });
+
+    const testStatus = settingsHost.querySelector('p[role="status"]');
+    expect(testStatus?.getAttribute("aria-live")).toBe("polite");
+    expect(testStatus?.getAttribute("aria-atomic")).toBe("true");
+    expect(testStatus?.textContent).toContain("Test report posted.");
+    expect(document.activeElement).toBe(testBtn);
+
+    // 3. Persisted gone state stays non-live
+    vi.spyOn(api, "getIntegrations").mockResolvedValue({
+      connections: [
+        {
+          id: "conn_teams",
+          provider: "teams",
+          label: "Engineering",
+          externalId: "teams_1",
+          status: "needs_reauth",
+          usedByProjects: 1,
+          createdAt: "2026-07-01T00:00:00.000Z",
+        },
+      ],
+      teams: { available: true },
+    } as unknown as Awaited<ReturnType<typeof api.getIntegrations>>);
+
+    const goneHost = document.body.appendChild(document.createElement("div"));
+    const goneRoot = createRoot(goneHost);
+    roots.push(goneRoot);
+
+    await act(async () => {
+      goneRoot.render(<TeamsDestination projectId="p1" teamId="t1" />);
+      await Promise.resolve();
+    });
+
+    expect(goneHost.textContent).toContain("Teams answered that the workflow is gone");
+    expect(goneHost.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("renders WebhookDestination async errors as role=alert, test confirmations as role=status, and keeps gone/autoPaused non-live", async () => {
+    // 1. AddWebhook error
+    vi.spyOn(api, "getIntegrations").mockResolvedValue({
+      connections: [],
+      webhook: { available: true },
+    } as unknown as Awaited<ReturnType<typeof api.getIntegrations>>);
+    vi.spyOn(api, "listDestinations").mockResolvedValue([]);
+    vi.spyOn(api, "addWebhook").mockRejectedValue(new Error("Webhook URL must be HTTPS"));
+
+    const addHost = document.body.appendChild(document.createElement("div"));
+    const addRoot = createRoot(addHost);
+    roots.push(addRoot);
+
+    await act(async () => {
+      addRoot.render(<WebhookDestination projectId="p1" projectName="Acme" teamId="t1" />);
+      await Promise.resolve();
+    });
+
+    const addBtn = [...addHost.querySelectorAll("button")].find((b) => b.textContent?.includes("Add webhook"))!;
+    act(() => addBtn.click());
+
+    const urlInput = addHost.querySelector<HTMLInputElement>('input[type="url"]')!;
+    const form = addHost.querySelector("form")!;
+    act(() => {
+      urlInput.focus();
+      setInputValue(urlInput, "https://hooks.example.com/1");
+    });
+    await act(async () => {
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      await Promise.resolve();
+    });
+
+    const addAlert = addHost.querySelector('p[role="alert"]');
+    expect(addAlert?.getAttribute("aria-live")).toBe("assertive");
+    expect(addAlert?.getAttribute("aria-atomic")).toBe("true");
+    expect(addAlert?.textContent).toBe("Webhook URL must be HTTPS");
+    expect(document.activeElement).toBe(urlInput);
+
+    // 2. EndpointSettings error + test confirmation
+    vi.spyOn(api, "getIntegrations").mockResolvedValue({
+      connections: [
+        {
+          id: "conn_wh",
+          provider: "webhook",
+          label: "hooks.example.com",
+          externalId: "wh_1",
+          status: "active",
+          usedByProjects: 1,
+          createdAt: "2026-07-01T00:00:00.000Z",
+        },
+      ],
+      webhook: { available: true },
+    } as unknown as Awaited<ReturnType<typeof api.getIntegrations>>);
+    vi.spyOn(api, "listDestinations").mockResolvedValue([
+      {
+        id: "dst_wh",
+        projectId: "p1",
+        provider: "webhook",
+        connectionId: "conn_wh",
+        enabled: true,
+        config: { events: ["report.created"] },
+        createdAt: "2026-07-01T00:00:00.000Z",
+      },
+    ] as unknown as Awaited<ReturnType<typeof api.listDestinations>>);
+    vi.spyOn(api, "testDestination")
+      .mockRejectedValueOnce(new Error("Receiver timed out"))
+      .mockResolvedValueOnce({ externalId: "wh_evt_1", url: "" });
+
+    const epHost = document.body.appendChild(document.createElement("div"));
+    const epRoot = createRoot(epHost);
+    roots.push(epRoot);
+
+    await act(async () => {
+      epRoot.render(<WebhookDestination projectId="p1" projectName="Acme" teamId="t1" />);
+      await Promise.resolve();
+    });
+
+    const testBtn = [...epHost.querySelectorAll("button")].find((b) => b.textContent?.includes("Send a test report"))!;
+    await act(async () => {
+      testBtn.focus();
+      testBtn.click();
+      await Promise.resolve();
+    });
+
+    const epAlert = epHost.querySelector('p[role="alert"]');
+    expect(epAlert?.getAttribute("aria-live")).toBe("assertive");
+    expect(epAlert?.getAttribute("aria-atomic")).toBe("true");
+    expect(epAlert?.textContent).toBe("Receiver timed out");
+    expect(document.activeElement).toBe(testBtn);
+
+    await act(async () => {
+      testBtn.click();
+      await Promise.resolve();
+    });
+
+    const epStatus = epHost.querySelector('p[role="status"]');
+    expect(epStatus?.getAttribute("aria-live")).toBe("polite");
+    expect(epStatus?.getAttribute("aria-atomic")).toBe("true");
+    expect(epStatus?.textContent).toContain("Test report sent as wh_evt_1");
+    expect(document.activeElement).toBe(testBtn);
+
+    // 3. Persisted gone and autoPaused warnings stay non-live
+    vi.spyOn(api, "getIntegrations").mockResolvedValue({
+      connections: [
+        {
+          id: "conn_wh_gone",
+          provider: "webhook",
+          label: "gone.example.com",
+          externalId: "wh_gone",
+          status: "needs_reauth",
+          usedByProjects: 1,
+          createdAt: "2026-07-01T00:00:00.000Z",
+        },
+        {
+          id: "conn_wh_paused",
+          provider: "webhook",
+          label: "paused.example.com",
+          externalId: "wh_paused",
+          status: "active",
+          usedByProjects: 1,
+          createdAt: "2026-07-02T00:00:00.000Z",
+        },
+      ],
+      webhook: { available: true },
+    } as unknown as Awaited<ReturnType<typeof api.getIntegrations>>);
+    vi.spyOn(api, "listDestinations").mockResolvedValue([
+      {
+        id: "dst_wh_gone",
+        projectId: "p1",
+        provider: "webhook",
+        connectionId: "conn_wh_gone",
+        enabled: true,
+        config: { events: ["report.created"] },
+        createdAt: "2026-07-01T00:00:00.000Z",
+      },
+      {
+        id: "dst_wh_paused",
+        projectId: "p1",
+        provider: "webhook",
+        connectionId: "conn_wh_paused",
+        enabled: false,
+        autoPaused: {
+          at: "2026-07-03T12:00:00.000Z",
+          failures: 5,
+          lastError: "502 Bad Gateway",
+        },
+        config: {
+          events: ["issue.created"],
+        },
+        createdAt: "2026-07-02T00:00:00.000Z",
+      },
+    ] as unknown as Awaited<ReturnType<typeof api.listDestinations>>);
+
+    const persistedHost = document.body.appendChild(document.createElement("div"));
+    const persistedRoot = createRoot(persistedHost);
+    roots.push(persistedRoot);
+
+    await act(async () => {
+      persistedRoot.render(<WebhookDestination projectId="p1" projectName="Acme" teamId="t1" />);
+      await Promise.resolve();
+    });
+
+    expect(persistedHost.textContent).toContain("HTTP 410");
+    expect(persistedHost.textContent).toContain("502 Bad Gateway");
+    expect(persistedHost.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("renders GitlabDestination notices and async errors on StatusBanner while keeping needs_reauth non-live", async () => {
+    const originalSearch = window.location.search;
+    try {
+      // 1. OAuth notice (status) + connectError + TokenForm error
+      window.history.replaceState({}, "", "?gitlab=connected");
+      vi.spyOn(api, "getIntegrations").mockResolvedValue({
+        connections: [],
+        gitlab: { available: true, oauth: true, url: "https://gitlab.com" },
+      } as unknown as Awaited<ReturnType<typeof api.getIntegrations>>);
+      vi.spyOn(api, "listDestinations").mockResolvedValue([]);
+      vi.spyOn(api, "startGitlabInstall").mockRejectedValue(new Error("OAuth start failed"));
+      vi.spyOn(api, "connectGitlab").mockRejectedValue(new Error("Token lacks api scope"));
+
+      const host = document.body.appendChild(document.createElement("div"));
+      const root = createRoot(host);
+      roots.push(root);
+
+      await act(async () => {
+        root.render(
+          <MemoryRouter initialEntries={["/projects/p1/settings?gitlab=connected"]}>
+            <GitlabDestination projectId="p1" projectName="Acme" teamId="t1" teamName="Acme" />
+          </MemoryRouter>,
+        );
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      const notice = host.querySelector('p[role="status"]');
+      expect(notice?.getAttribute("aria-live")).toBe("polite");
+      expect(notice?.getAttribute("aria-atomic")).toBe("true");
+      expect(notice?.textContent).toContain("GitLab");
+
+      const connectBtn = [...host.querySelectorAll("button")].find((b) =>
+        b.textContent?.includes("Connect gitlab.com"),
+      )!;
+      await act(async () => {
+        connectBtn.click();
+        await Promise.resolve();
+      });
+      expect(host.querySelector('p[role="alert"]')?.textContent).toBe("OAuth start failed");
+
+      const ownServerBtn = [...host.querySelectorAll("button")].find((b) =>
+        b.textContent?.includes("Use your own GitLab server"),
+      )!;
+      act(() => ownServerBtn.click());
+      const [serverInput, tokenInput] = [...host.querySelectorAll<HTMLInputElement>("input")];
+      const tokenForm = host.querySelector("form")!;
+      act(() => {
+        setInputValue(serverInput!, "https://gitlab.example.com");
+        setInputValue(tokenInput!, "glpat-123");
+      });
+      await act(async () => {
+        tokenForm.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+        await Promise.resolve();
+      });
+      const alertsAfterToken = [...host.querySelectorAll('p[role="alert"]')].map((el) => el.textContent);
+      expect(alertsAfterToken).toContain("Token lacks api scope");
+
+      // 2. OAuth error notice
+      window.history.replaceState({}, "", "?gitlab=error");
+      const errNoticeHost = document.body.appendChild(document.createElement("div"));
+      const errNoticeRoot = createRoot(errNoticeHost);
+      roots.push(errNoticeRoot);
+      await act(async () => {
+        errNoticeRoot.render(
+          <MemoryRouter initialEntries={["/projects/p1/settings?gitlab=error"]}>
+            <GitlabDestination projectId="p1" projectName="Acme" teamId="t1" teamName="Acme" />
+          </MemoryRouter>,
+        );
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      const errNotice = errNoticeHost.querySelector('p[role="alert"]');
+      expect(errNotice?.getAttribute("aria-live")).toBe("assertive");
+      expect(errNotice?.textContent).toContain("GitLab");
+
+      // 3. Connected: listError + DestinationForm action error
+      window.history.replaceState({}, "", "/");
+      vi.spyOn(api, "getIntegrations").mockResolvedValue({
+        connections: [
+          {
+            id: "conn_gl",
+            provider: "gitlab",
+            label: "@ana on gitlab.com",
+            externalId: "gl_1",
+            status: "active",
+            usedByProjects: [{ id: "p1", name: "Acme" }],
+            createdAt: "2026-07-01T00:00:00.000Z",
+          },
+        ],
+        gitlab: { available: true, oauth: true, url: "https://gitlab.com" },
+      } as unknown as Awaited<ReturnType<typeof api.getIntegrations>>);
+      vi.spyOn(api, "listGitlabProjects").mockRejectedValue(new Error("GitLab projects unreachable"));
+      vi.spyOn(api, "deleteConnection").mockRejectedValue(new Error("GitLab disconnect failed"));
+
+      const connHost = document.body.appendChild(document.createElement("div"));
+      const connRoot = createRoot(connHost);
+      roots.push(connRoot);
+      await act(async () => {
+        connRoot.render(
+          <MemoryRouter>
+            <GitlabDestination projectId="p1" projectName="Acme" teamId="t1" teamName="Acme" />
+          </MemoryRouter>,
+        );
+        await new Promise((done) => setTimeout(done, 0));
+      });
+      expect(connHost.querySelector('p[role="alert"]')?.textContent).toBe("GitLab projects unreachable");
+
+      const disconnectBtn = [...connHost.querySelectorAll("button")].find(
+        (b) => b.textContent?.trim() === "Disconnect",
+      )!;
+      act(() => disconnectBtn.click());
+      const confirmBtn = [...connHost.querySelectorAll("button")].find((b) =>
+        b.textContent?.includes("Disconnect from team"),
+      )!;
+      await act(async () => {
+        confirmBtn.click();
+        await Promise.resolve();
+      });
+      const connAlerts = [...connHost.querySelectorAll('p[role="alert"]')].map((el) => el.textContent);
+      expect(connAlerts).toContain("GitLab disconnect failed");
+
+      // 4. Persisted needs_reauth stays non-live
+      vi.spyOn(api, "getIntegrations").mockResolvedValue({
+        connections: [
+          {
+            id: "conn_gl_reauth",
+            provider: "gitlab",
+            label: "@ana on gitlab.example.com",
+            externalId: "gl_2",
+            auth: "pat",
+            status: "needs_reauth",
+            usedByProjects: 1,
+            createdAt: "2026-07-01T00:00:00.000Z",
+          },
+        ],
+        gitlab: { available: true, oauth: true, url: "https://gitlab.com" },
+      } as unknown as Awaited<ReturnType<typeof api.getIntegrations>>);
+
+      const reauthHost = document.body.appendChild(document.createElement("div"));
+      const reauthRoot = createRoot(reauthHost);
+      roots.push(reauthRoot);
+      await act(async () => {
+        reauthRoot.render(
+          <MemoryRouter>
+            <GitlabDestination projectId="p1" projectName="Acme" teamId="t1" teamName="Acme" />
+          </MemoryRouter>,
+        );
+        await Promise.resolve();
+      });
+      expect(reauthHost.textContent).toContain("GitLab rejected the token");
+      expect(reauthHost.querySelector('[role="alert"]')).toBeNull();
+    } finally {
+      window.history.replaceState({}, "", originalSearch || "/");
+    }
+  });
+
+  it("renders ShortcutDestination token, workflow-load, and webhook-setup errors as role=alert", async () => {
+    vi.spyOn(api, "listDestinations").mockResolvedValue([]);
+
+    // 1. TokenForm error
+    vi.spyOn(api, "getIntegrations").mockResolvedValue({
+      connections: [],
+      shortcut: { available: true },
+    } as unknown as Awaited<ReturnType<typeof api.getIntegrations>>);
+    vi.spyOn(api, "connectShortcut").mockRejectedValue(new Error("Invalid Shortcut token"));
+
+    const tokenHost = document.body.appendChild(document.createElement("div"));
+    const tokenRoot = createRoot(tokenHost);
+    roots.push(tokenRoot);
+    await act(async () => {
+      tokenRoot.render(<ShortcutDestination projectId="p1" projectName="Acme" teamId="t1" teamName="Acme" />);
+      await Promise.resolve();
+    });
+
+    const tokenInput = tokenHost.querySelector<HTMLInputElement>('input[type="password"]')!;
+    const form = tokenHost.querySelector("form")!;
+    act(() => {
+      tokenInput.focus();
+      setInputValue(tokenInput, "sc-secret");
+    });
+    await act(async () => {
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      await Promise.resolve();
+    });
+    const tokenAlert = tokenHost.querySelector('p[role="alert"]');
+    expect(tokenAlert?.getAttribute("aria-live")).toBe("assertive");
+    expect(tokenAlert?.textContent).toBe("Invalid Shortcut token");
+    expect(document.activeElement).toBe(tokenInput);
+
+    // 2. Workflow load error
+    vi.spyOn(api, "getIntegrations").mockResolvedValue({
+      connections: [
+        {
+          id: "conn_sc",
+          provider: "shortcut",
+          label: "Acme Shortcut",
+          externalId: "sc_1",
+          status: "active",
+          usedByProjects: 1,
+          createdAt: "2026-07-01T00:00:00.000Z",
+        },
+      ],
+      shortcut: { available: true },
+    } as unknown as Awaited<ReturnType<typeof api.getIntegrations>>);
+    vi.spyOn(api, "shortcutWorkflows").mockRejectedValueOnce(new Error("Workflows unreachable"));
+    vi.spyOn(api, "shortcutGroups").mockResolvedValue([]);
+    vi.spyOn(api, "shortcutLabels").mockResolvedValue([]);
+    vi.spyOn(api, "shortcutWebhook").mockResolvedValue({
+      registered: true,
+      url: "https://tellfix.app/webhooks/shortcut",
+      secret: "whsec_1",
+    });
+
+    const wfHost = document.body.appendChild(document.createElement("div"));
+    const wfRoot = createRoot(wfHost);
+    roots.push(wfRoot);
+    await act(async () => {
+      wfRoot.render(<ShortcutDestination projectId="p1" projectName="Acme" teamId="t1" teamName="Acme" />);
+      await new Promise((done) => setTimeout(done, 0));
+    });
+    expect(wfHost.querySelector('p[role="alert"]')?.textContent).toBe("Workflows unreachable");
+
+    // 3. WebhookNote error
+    vi.spyOn(api, "shortcutWorkflows").mockResolvedValueOnce([
+      {
+        id: 1,
+        name: "Default",
+        defaultStateId: 10,
+        states: [
+          { id: 10, name: "To Do", type: "unstarted" },
+          { id: 20, name: "Done", type: "done" },
+        ],
+      },
+    ]);
+    vi.spyOn(api, "shortcutWebhook").mockRejectedValueOnce(new Error("Webhook lookup failed"));
+
+    const whHost = document.body.appendChild(document.createElement("div"));
+    const whRoot = createRoot(whHost);
+    roots.push(whRoot);
+    await act(async () => {
+      whRoot.render(<ShortcutDestination projectId="p1" projectName="Acme" teamId="t1" teamName="Acme" />);
+      await new Promise((done) => setTimeout(done, 0));
+    });
+    const whAlert = whHost.querySelector('p[role="alert"]');
+    expect(whAlert?.getAttribute("aria-live")).toBe("assertive");
+    expect(whAlert?.getAttribute("aria-atomic")).toBe("true");
+    expect(whAlert?.textContent).toBe("Webhook lookup failed");
+  });
+
+  it("renders async resource-load failures as role=alert across all nine OAuth destination cards and keeps Asana webhookMissing non-live", async () => {
+    const failing = async () => {
+      throw new Error("List unreachable");
+    };
+    vi.spyOn(api, "listDestinations").mockResolvedValue([]);
+    vi.spyOn(api, "listRepos").mockImplementation(failing);
+    vi.spyOn(api, "listLinearTeams").mockImplementation(failing);
+    vi.spyOn(api, "jiraProjects").mockImplementation(failing);
+    vi.spyOn(api, "asanaWorkspaces").mockImplementation(failing);
+    vi.spyOn(api, "clickupWorkspaces").mockImplementation(failing);
+    vi.spyOn(api, "notionDataSources").mockImplementation(failing);
+    vi.spyOn(api, "basecampAccounts").mockImplementation(failing);
+    vi.spyOn(api, "mondayBoards").mockImplementation(failing);
+    vi.spyOn(api, "teamworkProjects").mockImplementation(failing);
+
+    for (const [provider, Card] of [
+      ["github", GithubDestination],
+      ["linear", LinearDestination],
+      ["jira", JiraDestination],
+      ["asana", AsanaDestination],
+      ["clickup", ClickupDestination],
+      ["notion", NotionDestination],
+      ["basecamp", BasecampDestination],
+      ["monday", MondayDestination],
+      ["teamwork", TeamworkDestination],
+    ] as const) {
+      vi.spyOn(api, "getIntegrations").mockResolvedValue({
+        connections: [
+          {
+            id: `conn_${provider}`,
+            provider,
+            label: "Acme",
+            externalId: "acme",
+            status: "active",
+            usedByProjects: 1,
+            createdAt: "2026-07-01T00:00:00.000Z",
+          },
+        ],
+        github: { available: true },
+        linear: { available: true },
+        jira: { available: true },
+        asana: { available: true },
+        clickup: { available: true },
+        notion: { available: true },
+        basecamp: { available: true },
+        monday: { available: true },
+        teamwork: { available: true },
+      } as unknown as Awaited<ReturnType<typeof api.getIntegrations>>);
+
+      const cardHost = document.body.appendChild(document.createElement("div"));
+      const cardRoot = createRoot(cardHost);
+      roots.push(cardRoot);
+      await act(async () => {
+        cardRoot.render(
+          <MemoryRouter>
+            <Card projectId="p1" projectName="Acme" teamId="t1" teamName="Acme" />
+          </MemoryRouter>,
+        );
+      });
+      await act(async () => {
+        await new Promise((done) => setTimeout(done, 0));
+      });
+
+      const alert = cardHost.querySelector('p[role="alert"]');
+      expect([
+        provider,
+        alert?.getAttribute("aria-live"),
+        alert?.getAttribute("aria-atomic"),
+        alert?.textContent,
+      ]).toEqual([provider, "assertive", "true", "List unreachable"]);
+    }
+
+    // Persisted webhookMissing warning in AsanaDestination remains non-live
+    vi.spyOn(api, "getIntegrations").mockResolvedValue({
+      connections: [
+        {
+          id: "conn_asana_wh",
+          provider: "asana",
+          label: "Acme Asana",
+          externalId: "as_1",
+          status: "active",
+          usedByProjects: 1,
+          createdAt: "2026-07-01T00:00:00.000Z",
+        },
+      ],
+      asana: { available: true },
+    } as unknown as Awaited<ReturnType<typeof api.getIntegrations>>);
+    vi.spyOn(api, "listDestinations").mockResolvedValue([
+      {
+        id: "dst_asana",
+        projectId: "p1",
+        provider: "asana",
+        connectionId: "conn_asana_wh",
+        enabled: true,
+        config: {
+          workspace: { id: "ws_1", name: "Acme" },
+          project: { id: "pr_1", name: "Bugs" },
+          syncStatus: true,
+        },
+        createdAt: "2026-07-01T00:00:00.000Z",
+      },
+    ] as unknown as Awaited<ReturnType<typeof api.listDestinations>>);
+    vi.spyOn(api, "asanaWorkspaces").mockResolvedValue([{ id: "ws_1", name: "Acme" }]);
+    vi.spyOn(api, "asanaProjects").mockResolvedValue([{ id: "pr_1", name: "Bugs" }]);
+    vi.spyOn(api, "asanaSections").mockResolvedValue([{ id: "sec_1", name: "Inbox" }]);
+
+    const asanaHost = document.body.appendChild(document.createElement("div"));
+    const asanaRoot = createRoot(asanaHost);
+    roots.push(asanaRoot);
+    await act(async () => {
+      asanaRoot.render(
+        <MemoryRouter>
+          <AsanaDestination projectId="p1" projectName="Acme" teamId="t1" teamName="Acme" />
+        </MemoryRouter>,
+      );
+      await new Promise((done) => setTimeout(done, 0));
+    });
+
+    expect(asanaHost.textContent).toContain("Asana didn't let Tellfix add the webhook");
+    expect(asanaHost.querySelector('[role="alert"]')).toBeNull();
   });
 });
