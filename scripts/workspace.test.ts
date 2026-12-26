@@ -538,6 +538,17 @@ describe("steps that can't be taken back", () => {
             )
           : needed.some(waits);
       };
+      // A job that another label skips reports a check on the same commit, and
+      // GitHub shows the newest check of a name: a failure would read as
+      // skipped, which counts as passing. So it takes another name then. A
+      // matrix's skipped check already has one: it is never expanded.
+      const hidesResult = (job: WorkflowJobWiring): boolean =>
+        (job.if ?? "").includes(labelled) &&
+        job.id !== "scope" && // pr-gate fails with it
+        !/^ {4}strategy:/m.test(job.text) &&
+        !job.text.includes(
+          `    name: \${{ (github.event.action != 'labeled' || github.event.label.name == 'ci') && '${job.id}' || '${job.id} (other label)' }}`,
+        );
       return [
         // Without `labeled`, putting the label on would start nothing.
         ...(/^ {2}pull_request:\n {4}types: \[opened, synchronize, reopened, labeled\]$/m.test(source)
@@ -548,6 +559,7 @@ describe("steps that can't be taken back", () => {
         // and skip everything itself.
         ...(cancelsOlderRuns.test(source) ? [] : [`${file}: concurrency`]),
         ...jobs.filter((job) => !waits(job)).map((job) => `${file}: jobs.${job.id}`),
+        ...jobs.filter(hidesResult).map((job) => `${file}: jobs.${job.id} name`),
       ];
     });
     expect(offences).toEqual([]);

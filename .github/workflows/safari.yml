@@ -44,6 +44,9 @@ concurrency:
 
 jobs:
   safari:
+    # Another label skips this job. Under its own name, the skipped check would
+    # hide this commit's real result.
+    name: ${{ (github.event.action != 'labeled' || github.event.label.name == 'ci') && 'safari' || 'safari (other label)' }}
     if: ${{ github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'ci') && (github.event.action != 'labeled' || github.event.label.name == 'ci')) }}
     runs-on: macos-26
     timeout-minutes: 15
