@@ -1,6 +1,7 @@
 import type { Adapter } from "@auth/core/adapters";
 import type {
   ApiTokenKind,
+  AppInfo,
   BillingPeriod,
   CapturedMetadata,
   CommentVisibility,
@@ -13,6 +14,7 @@ import type {
   EmailCaptureMode,
   FeatureRequestMetadata,
   FeatureStatus,
+  Identity,
   Importance,
   InstallSignalOutcome,
   IntegrationProvider,
@@ -27,6 +29,7 @@ import type {
   PlanId,
   ProjectKey,
   Region,
+  ReportPlatform,
   SubscriptionStatus,
   TeamRole,
   TranscriptStatus,
@@ -303,6 +306,37 @@ export interface IssueSummaryRecord {
   crash: CrashSummary | null;
   consoleErrorCount: number;
   metadata: IssueSummaryMetadata;
+}
+
+/** Lean metadata projected for CSV export (`IssueStore.listExportRows`, `IssueStore.getExportRowsByIds`).
+ *  Omits heavy diagnostic arrays (`console`, `requests`, `actions`, `slowInteractions`, `sentry`, `consoleErrors`)
+ *  and environment fields not written to CSV. */
+export interface IssueExportMetadata {
+  url: string;
+  title: string;
+  platform?: ReportPlatform;
+  identity?: Identity;
+  app?: AppInfo;
+  userAgent?: string;
+  viewport?: CapturedMetadata["viewport"];
+}
+
+/** Projected row returned by `IssueStore.listExportRows` and `IssueStore.getExportRowsByIds`.
+ *  Contains only the fields read by CSV export and `issueTitle`, omitting embeddings,
+ *  transcripts, region, and full diagnostic metadata blobs. */
+export interface IssueExportRecord {
+  id: string;
+  projectId: string;
+  createdAt: Date;
+  status: IssueStatus;
+  priority: IssuePriority;
+  statusChangedAt: Date | null;
+  assigneeId: string | null;
+  kind: IssueKind;
+  text: string | null;
+  crash: CrashSummary | null;
+  consoleErrorCount: number;
+  metadata: IssueExportMetadata;
 }
 
 /** Projected row returned by `IssueStore.listFeatureRequests`. Carries only
@@ -726,6 +760,9 @@ export interface IssueStore {
   /** Same ordering, filtering, and keyset paging as `listForProject`, but
    *  projects only the lean summary fields needed by the dashboard list. */
   listSummariesForProject(projectId: string, filter?: IssueFilter & IssuePage): Promise<IssueSummaryRecord[]>;
+  /** Same ordering, filtering, and keyset paging as `listForProject`, but
+   *  projects only the lean fields needed for CSV export. */
+  listExportRows(projectId: string, filter?: IssueFilter & IssuePage): Promise<IssueExportRecord[]>;
   /** Newest first (with `id` tie-breaking) requests attached to `featureId`,
    *  projecting only the lean columns and JSONB subfields shown on a feature
    *  detail page. */
@@ -751,6 +788,9 @@ export interface IssueStore {
   /** The issues with these ids, in no particular order; ids with no issue
    *  are left out and a repeated id comes back once. */
   getMany(ids: readonly string[]): Promise<IssueRecord[]>;
+  /** Same lookup semantics as `getMany`, but projects only the lean fields
+   *  needed for CSV export. */
+  getExportRowsByIds(ids: readonly string[]): Promise<IssueExportRecord[]>;
   /** The project's issue imported from `source` with this id there. */
   findImported(projectId: string, source: string, importId: string): Promise<IssueRecord | null>;
   /** Existing issues in `projectId` matching any `(source, importId)` in `refs`,
