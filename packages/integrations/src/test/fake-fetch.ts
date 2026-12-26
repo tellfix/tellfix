@@ -1,13 +1,13 @@
 import type { FetchLike } from "../destination.ts";
 
-export interface RecordedCall {
+interface RecordedCall {
   url: string;
   method: string;
   headers: Record<string, string>;
   body: unknown;
 }
 
-export type QueuedResponse = { status: number; body?: unknown; headers?: Record<string, string> } | Error;
+type QueuedResponse = { status: number; body?: unknown; headers?: Record<string, string> } | Error;
 
 /** Records every call and answers from a queue; an `Error` entry is thrown. */
 export function fakeFetch(...queue: QueuedResponse[]): FetchLike & { calls: RecordedCall[] } {

@@ -66,7 +66,7 @@ export function teamworkApiBase(apiEndPoint: string, baseUrl?: string): string {
   return url.origin;
 }
 
-export interface TeamworkRequest {
+interface TeamworkRequest {
   method: "GET" | "POST" | "PUT" | "DELETE" | "PATCH";
   /** From the site's origin on (`/projects/api/v3/projects.json`), with its query. */
   path: string;
@@ -83,7 +83,7 @@ export interface TeamworkRequest {
   now?: () => number;
 }
 
-export interface TeamworkResponse {
+interface TeamworkResponse {
   status: number;
   body: unknown;
 }

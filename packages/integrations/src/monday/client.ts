@@ -18,7 +18,7 @@ export const MONDAY_API_URL = "https://api.monday.com/v2";
  */
 export const MONDAY_API_VERSION = "2026-10";
 
-export interface MondayRequest {
+interface MondayRequest {
   /** A GraphQL document. Values from elsewhere go in `variables`, never in it. */
   query: string;
   variables?: Record<string, unknown>;
@@ -30,13 +30,13 @@ export interface MondayRequest {
 }
 
 /** What monday answered: the HTTP status, `data`, and its errors, if any. */
-export interface MondayResponse {
+interface MondayResponse {
   status: number;
   data: Record<string, unknown> | null;
   errors: MondayError[];
 }
 
-export interface MondayError {
+interface MondayError {
   message: string;
   /** `extensions.code`, such as `UserUnauthorizedException`. */
   code?: string;
@@ -128,7 +128,7 @@ export async function mondayData(req: MondayRequest): Promise<Record<string, unk
   return dataOrThrow(res);
 }
 
-export function dataOrThrow(res: MondayResponse): Record<string, unknown> {
+function dataOrThrow(res: MondayResponse): Record<string, unknown> {
   const failed = failure(res);
   if (failed) throw new MondayApiError(failed.status, failed.error, failed.code);
   return res.data ?? {};

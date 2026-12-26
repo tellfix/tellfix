@@ -21,7 +21,7 @@ export const NOTION_APP_URL = "https://www.notion.so";
  */
 export const NOTION_VERSION = "2026-12-01";
 
-export interface NotionRequest {
+interface NotionRequest {
   method: "GET" | "POST" | "PATCH" | "DELETE";
   /** From the API's base on: `/users/me`. */
   path: string;
@@ -33,7 +33,7 @@ export interface NotionRequest {
   fetch?: FetchLike;
 }
 
-export interface NotionResponse {
+interface NotionResponse {
   status: number;
   body: unknown;
 }

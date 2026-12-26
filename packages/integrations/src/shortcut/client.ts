@@ -10,7 +10,7 @@ export const SHORTCUT_API_URL = "https://api.app.shortcut.com";
 /** Where people open stories. */
 export const SHORTCUT_APP_URL = "https://app.shortcut.com";
 
-export interface ShortcutRequest {
+interface ShortcutRequest {
   method: "GET" | "POST" | "PUT";
   /** From the host on: `/api/v3/stories`. */
   path: string;
@@ -22,7 +22,7 @@ export interface ShortcutRequest {
   fetch?: FetchLike;
 }
 
-export interface ShortcutResponse {
+interface ShortcutResponse {
   status: number;
   body: unknown;
 }

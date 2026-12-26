@@ -93,7 +93,7 @@ export function adoErrorMessage(status: number, body: unknown): string {
   return `Azure DevOps responded ${status}`;
 }
 
-export type AdoUrlSegment = string | { raw: string };
+type AdoUrlSegment = string | { raw: string };
 
 /** `{base}/{...segments}?{query}&api-version=7.1`, every string segment encoded;
  *  only explicit `{ raw }` entries (for static `_apis/...` paths) are left unencoded. */
