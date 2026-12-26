@@ -164,6 +164,36 @@ function tabsTriggerTargetOffences(name: string, text: string): string[] {
   });
 }
 
+/** Extract the combined contents of every `@layer base { ... }` block in a CSS file. */
+function baseLayerCss(cssText: string): string {
+  const stripped = cssText.replace(/\/\*[\s\S]*?\*\//g, "");
+  const blocks: string[] = [];
+  for (const match of stripped.matchAll(/@layer\s+base\s*\{/g)) {
+    let depth = 1;
+    let i = match.index + match[0].length;
+    const start = i;
+    while (i < stripped.length && depth > 0) {
+      if (stripped[i] === "{") depth += 1;
+      else if (stripped[i] === "}") depth -= 1;
+      i += 1;
+    }
+    if (depth === 0) blocks.push(stripped.slice(start, i - 1));
+  }
+  return blocks.join("\n");
+}
+
+function hasBaseLinkFocusRing(cssText: string): boolean {
+  const base = baseLayerCss(cssText);
+  const hasFocusOutline =
+    /a:focus-visible\s*\{[^{}]*outline\s*:[^;]*var\(--ring-focus\)/s.test(base) &&
+    /a:focus-visible\s*\{[^{}]*outline-offset\s*:[^;]*var\(--focus-ring-offset/s.test(base);
+  const hasForcedColors =
+    /@media\s*\(\s*forced-colors\s*:\s*active\s*\)\s*\{[\s\S]*?a:focus-visible\s*\{[^{}]*outline-color\s*:\s*Highlight\b/s.test(
+      base,
+    );
+  return hasFocusOutline && hasForcedColors;
+}
+
 describe("design rules", () => {
   it.each(RULES)("$rule", ({ pattern, only }) => {
     expect(offences(pattern, only)).toEqual([]);
@@ -238,6 +268,17 @@ describe("design rules", () => {
       <TabsTrigger value="f" className="h-auto px-0 text-xs">
       <TabsTrigger value="g">`;
     expect(tabsTriggerTargetOffences("s.tsx", sample)).toEqual(["s.tsx:2", "s.tsx:7"]);
+  });
+
+  it("links inherit the focus ring from @layer base in index.css", () => {
+    const indexCss = FILES.find((f) => f.name === "index.css")!.text;
+    expect(hasBaseLinkFocusRing(indexCss)).toBe(true);
+    // Placing the rule outside @layer base would outrank @layer utilities.
+    expect(
+      hasBaseLinkFocusRing(
+        "a:focus-visible { outline: 3px solid var(--ring-focus); outline-offset: var(--focus-ring-offset, 0px); } @media (forced-colors: active) { a:focus-visible { outline-color: Highlight; } }",
+      ),
+    ).toBe(false);
   });
 
   it("finds the source it checks", () => {

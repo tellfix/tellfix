@@ -62,7 +62,7 @@ function MobileTab({ to, active, label, preload }: { to: string; active: boolean
       onFocus={onIntent}
       className={cn(
         // inset focus ring: the scrolling tab row would clip one drawn outside
-        "shrink-0 rounded-md px-3 py-1.5 text-sm focus-visible:outline-offset-[-2px]",
+        "shrink-0 rounded-md px-3 py-1.5 text-sm focus-ring-inset",
         active ? "bg-interactive-hover text-emphasis" : "text-muted hover:text-emphasis",
       )}
     >
@@ -305,7 +305,7 @@ export function ProjectLayout() {
                   href={SUPPORT_URL}
                   target="_blank"
                   rel="noreferrer"
-                  className="shrink-0 rounded-md px-3 py-1.5 text-sm text-muted hover:text-emphasis focus-visible:outline-offset-[-2px]"
+                  className="shrink-0 rounded-md px-3 py-1.5 text-sm text-muted hover:text-emphasis focus-ring-inset"
                 >
                   Support
                 </a>
