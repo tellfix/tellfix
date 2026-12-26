@@ -168,6 +168,7 @@ export function StatusMenu({
   status,
   closeReason,
   onChange,
+  onPickDuplicate,
   disabled,
   label,
   shortcut,
@@ -175,6 +176,8 @@ export function StatusMenu({
   status?: IssueStatus;
   closeReason?: IssueCloseReason;
   onChange: (patch: IssueTriagePatch) => void;
+  /** Intercepts "Close as -> Duplicate" to prompt for a canonical target report. */
+  onPickDuplicate?: () => void;
   disabled?: boolean;
   /** Trigger text when there is no single current status (bulk edit). */
   label?: string;
@@ -204,7 +207,16 @@ export function StatusMenu({
       ))}
       <DropdownMenuLabel className="mt-2 text-xs text-muted">Close as</DropdownMenuLabel>
       {CLOSE_REASONS.map((r, i) => (
-        <DropdownMenuItem key={r.value} onSelect={() => onChange({ status: "closed", closeReason: r.value })}>
+        <DropdownMenuItem
+          key={r.value}
+          onSelect={() => {
+            if (r.value === "duplicate" && onPickDuplicate) {
+              onPickDuplicate();
+            } else {
+              onChange({ status: "closed", closeReason: r.value });
+            }
+          }}
+        >
           <StatusDot status="closed" />
           {r.label}
           <ItemEnd current={status === "closed" && closeReason === r.value} n={open.length + i + 1} />

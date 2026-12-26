@@ -31,6 +31,7 @@ import type {
 
 import { BulkBar } from "../components/BulkBar";
 import { ConfirmDialog } from "../components/ConfirmDialog";
+import { MergeReportDialog } from "../components/MergeReportDialog";
 import { EmptyState } from "../components/EmptyState";
 import { InstallSnippet } from "../components/InstallSnippet";
 import { LazyCsvImportWizard } from "../components/LazyCsvImportWizard";
@@ -775,6 +776,8 @@ export function Reports() {
   const [bulkState, setBulk] = useState<{ scope: string; busy: boolean; error: string | null } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [bulkDeleteError, setBulkDeleteError] = useState<string | null>(null);
+  const [mergeOpen, setMergeOpen] = useState(false);
+  const [bulkMergeError, setBulkMergeError] = useState<string | null>(null);
   const [exporting, setExporting] = useState<"listed" | "ticked" | null>(null);
   const [debouncedQuery, setDebouncedQuery] = useState(() => params.q.trim());
   // keyed by (scope, tab, q) so switching projects, tabs, or searches reads as
@@ -1838,8 +1841,8 @@ export function Reports() {
     );
   }
 
-  async function applyBulk(patch: IssueTriagePatch) {
-    if (bulk.busy || ticked.length === 0) return;
+  async function applyBulk(patch: IssueTriagePatch): Promise<string | null> {
+    if (bulk.busy || ticked.length === 0) return null;
     const applyScope = scope;
     const targetIds = [...ticked];
     const issueById = new Map((issues ?? []).map((i) => [i.id, i]));
@@ -1899,10 +1902,15 @@ export function Reports() {
     }
     if (error !== undefined) {
       showUpdated();
-      setBulk({ scope: applyScope, busy: false, error: isAuthRedirect(error) ? null : (error as Error).message });
-      return;
+      const errMsg = isAuthRedirect(error) ? null : (error as Error).message;
+      setBulk({ scope: applyScope, busy: false, error: errMsg });
+      return errMsg;
     }
     for (const id of targetIds) forgetIssue(id);
+    if (typeof patch.duplicateOf === "string") {
+      forgetIssue(patch.duplicateOf);
+      forgetIssueLists();
+    }
     showUpdated();
     anchorRef.current = null;
     setTicks({ scope: applyScope, ids: new Set() });
@@ -1933,13 +1941,32 @@ export function Reports() {
         }
       } finally {
         undoing = false;
+        if (typeof patch.duplicateOf === "string") {
+          forgetIssue(patch.duplicateOf);
+          forgetIssueLists();
+        }
         announceRestored(restored, new Map([...updated].map(([id, item]) => [id, item.status])));
       }
     };
     toast(describeBulkPatch(targetIds.length, patch), {
       action: { label: "Undo", onClick: () => void undo() },
     });
+    return null;
   }
+
+  const mergeProjectId = (() => {
+    if (project) return project.id;
+    if (ticked.length === 0) return null;
+    const issueById = new Map((issues ?? []).map((i) => [i.id, i]));
+    let common: string | null = null;
+    for (const id of ticked) {
+      const pid = issueById.get(id)?.projectId;
+      if (!pid) return null;
+      if (common === null) common = pid;
+      else if (common !== pid) return null;
+    }
+    return common;
+  })();
 
   const canDeleteTicked = (() => {
     if (!triageOn || ticked.length === 0) return false;
@@ -2433,6 +2460,14 @@ export function Reports() {
           members={project ? members : undefined}
           tags={project && collaborationOn ? projectTags : undefined}
           onApply={(patch) => void applyBulk(patch)}
+          onPickDuplicate={
+            mergeProjectId
+              ? () => {
+                  setBulkMergeError(null);
+                  setMergeOpen(true);
+                }
+              : undefined
+          }
           onExport={() => void exportReports("ticked")}
           exporting={exporting === "ticked"}
           exportDisabled={exporting !== null}
@@ -2447,6 +2482,42 @@ export function Reports() {
           onSelectAll={selectAll}
           onClear={() => setSelected(new Set())}
           returnFocus={firstTick}
+        />
+      )}
+      {mergeProjectId && (
+        <MergeReportDialog
+          open={mergeOpen}
+          projectId={mergeProjectId}
+          excludeIds={ticked}
+          sourceCount={ticked.length}
+          busy={bulk.busy}
+          error={bulkMergeError}
+          onCancel={() => {
+            setMergeOpen(false);
+            setBulkMergeError(null);
+          }}
+          onMerge={(target) => {
+            setBulkMergeError(null);
+            void applyBulk({ duplicateOf: target.id }).then((err) => {
+              if (err) {
+                setBulkMergeError(err);
+              } else {
+                setMergeOpen(false);
+                setBulkMergeError(null);
+              }
+            });
+          }}
+          onCloseWithoutLinking={() => {
+            setBulkMergeError(null);
+            void applyBulk({ status: "closed", closeReason: "duplicate" }).then((err) => {
+              if (err) {
+                setBulkMergeError(err);
+              } else {
+                setMergeOpen(false);
+                setBulkMergeError(null);
+              }
+            });
+          }}
         />
       )}
       <ConfirmDialog

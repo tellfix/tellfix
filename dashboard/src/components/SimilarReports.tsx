@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { Copy } from "lucide-react";
 import { toast } from "sonner";
-import type { Issue, IssueTriagePatch, SimilarIssue } from "@tellfix/shared";
+import type { Issue, IssueListItem, IssueTriagePatch, SimilarIssue } from "@tellfix/shared";
 
 import { api, isAuthRedirect } from "../lib/api";
 import { issueTitle } from "../lib/issue";
@@ -10,6 +10,7 @@ import { forgetMerge } from "../lib/issue-cache";
 import { reasonsLabel } from "../lib/similar";
 import { triageSnapshot, undoPatch } from "../lib/triage";
 import { Eyebrow } from "./Eyebrow";
+import { MergeReportDialog } from "./MergeReportDialog";
 import { Button } from "./ui/button";
 import { StatusBanner } from "./ui/status-banner";
 
@@ -27,6 +28,8 @@ export function SimilarReports({
   canMerge,
   busy,
   onMergeInto,
+  onOpenMergePicker,
+  onSimilarChange,
   onActivityChange,
 }: {
   issue: Issue;
@@ -35,7 +38,11 @@ export function SimilarReports({
   canMerge: boolean;
   busy: boolean;
   /** Merge this report into `target`: the pane's own triage change. */
-  onMergeInto: (target: Issue) => void;
+  onMergeInto: (target: IssueListItem) => void;
+  /** Opens the shared target report picker modal when provided by the parent pane. */
+  onOpenMergePicker?: () => void;
+  /** Reports loaded heuristic similar candidates to the parent pane. */
+  onSimilarChange?: (items: SimilarIssue[]) => void;
   /** Refresh the parent report's activity log after a child merge or unmerge. */
   onActivityChange?: () => void;
 }) {
@@ -45,6 +52,14 @@ export function SimilarReports({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
+  const [localPickerOpen, setLocalPickerOpen] = useState(false);
+  const onSimilarChangeRef = useRef(onSimilarChange);
+  useEffect(() => {
+    onSimilarChangeRef.current = onSimilarChange;
+  }, [onSimilarChange]);
+  useEffect(() => {
+    onSimilarChangeRef.current?.(similar);
+  }, [similar]);
   const { id, projectId } = issue;
 
   const reload = useCallback(() => {
@@ -60,6 +75,7 @@ export function SimilarReports({
       let err: string | null = null;
       if (similarRes.status === "fulfilled") {
         setSimilar(similarRes.value);
+        onSimilarChangeRef.current?.(similarRes.value);
       } else if (!isAuthRedirect(similarRes.reason)) {
         err = (similarRes.reason as Error)?.message || "Couldn't load similar reports.";
       }
@@ -161,10 +177,20 @@ export function SimilarReports({
     });
   }
 
-  if (similar.length === 0 && merged.length === 0 && !loadError) return null;
+  const canPickDuplicate = suggest && canMerge && !issue.duplicateOf;
+  if (similar.length === 0 && merged.length === 0 && !loadError && !canPickDuplicate) return null;
   const disabled = busy || merging;
+  const hasContentAbove = similar.length > 0 || merged.length > 0 || Boolean(loadError);
   return (
     <section className="mb-6 rounded-xl bg-elevated p-4" aria-label="Similar reports">
+      {!hasContentAbove && canPickDuplicate && (
+        <div>
+          <Eyebrow className="block pb-2">Duplicates</Eyebrow>
+          <p className="mb-3 text-xs text-muted">
+            Link this report to an existing canonical report to consolidate triage.
+          </p>
+        </div>
+      )}
       {similar.length > 0 && (
         <div>
           <Eyebrow className="flex items-center gap-1.5 pb-3">
@@ -250,6 +276,39 @@ export function SimilarReports({
       )}
 
       {actionError && <StatusBanner className="pt-2 text-xs">{actionError}</StatusBanner>}
+
+      {canPickDuplicate && (
+        <div className={hasContentAbove ? "mt-4" : undefined}>
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            disabled={disabled}
+            onClick={() => {
+              if (onOpenMergePicker) onOpenMergePicker();
+              else setLocalPickerOpen(true);
+            }}
+            className="w-full"
+          >
+            Merge into another report
+          </Button>
+        </div>
+      )}
+
+      {!onOpenMergePicker && (
+        <MergeReportDialog
+          open={localPickerOpen}
+          projectId={projectId}
+          excludeIds={[id]}
+          similarIssues={similar}
+          busy={disabled}
+          onCancel={() => setLocalPickerOpen(false)}
+          onMerge={(target) => {
+            setLocalPickerOpen(false);
+            onMergeInto(target);
+          }}
+        />
+      )}
     </section>
   );
 }

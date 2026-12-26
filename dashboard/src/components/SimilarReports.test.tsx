@@ -537,6 +537,111 @@ describe("IssueDetailPane duplicate grouping", () => {
     expect(header?.textContent).toContain("Checkout form freezes on invalid coupon");
   });
 
+  it("renders a Merge into another report button in the right rail when similar and merged lists are empty", async () => {
+    const current = makeIssue({ id: "iss-zero", text: "Checkout button freezes after coupon apply" });
+    const olderTarget = makeIssue({
+      id: "iss-old",
+      text: "Coupon code input locks checkout form on Safari",
+      status: "open",
+      mergedCount: 3,
+    });
+    const saved: Issue = {
+      ...current,
+      status: "closed",
+      closeReason: "duplicate",
+      duplicateOf: olderTarget.id,
+      duplicateTarget: {
+        id: olderTarget.id,
+        title: "Coupon code input locks checkout form on Safari",
+        status: olderTarget.status,
+      },
+    };
+
+    vi.spyOn(api, "listIssuesPage").mockResolvedValue({ issues: [current, olderTarget], next: null, total: 2 });
+    const triageSpy = vi.spyOn(api, "triageIssue").mockResolvedValue(saved);
+
+    const host = await mountPane(current, { similar: [], merged: [] });
+    const aside = host.querySelector("aside");
+    const mergeBtn = [...(aside?.querySelectorAll("button") ?? [])].find(
+      (b) => b.textContent === "Merge into another report",
+    );
+    expect(mergeBtn).toBeDefined();
+
+    await act(async () => {
+      mergeBtn?.click();
+      await Promise.resolve();
+    });
+    await flush();
+
+    const dialog = host.querySelector('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    const targetRow = [...(dialog?.querySelectorAll<HTMLButtonElement>("ul button") ?? [])].find((b) =>
+      b.textContent?.includes("Coupon code input locks checkout form on Safari"),
+    );
+    expect(targetRow).toBeDefined();
+
+    act(() => targetRow?.click());
+    const confirmBtn = [...(dialog?.querySelectorAll("button") ?? [])].find((b) => b.textContent === "Merge report");
+    await act(async () => {
+      confirmBtn?.click();
+      await Promise.resolve();
+    });
+    await flush();
+
+    expect(triageSpy).toHaveBeenCalledWith("iss-zero", { duplicateOf: "iss-old" });
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+    const header = host.querySelector("header");
+    expect(header?.textContent).toContain("Merged into");
+    expect(header?.textContent).toContain("Coupon code input locks checkout form on Safari");
+  });
+
+  it("opens MergeReportDialog from StatusMenu Close as Duplicate and supports Close without linking", async () => {
+    const current = makeIssue({ id: "iss-status", text: "Checkout submit hangs" });
+    const closedUnlinked: Issue = {
+      ...current,
+      status: "closed",
+      closeReason: "duplicate",
+      duplicateOf: undefined,
+    };
+
+    vi.spyOn(api, "listIssuesPage").mockResolvedValue({ issues: [current], next: null, total: 1 });
+    const triageSpy = vi.spyOn(api, "triageIssue").mockResolvedValue(closedUnlinked);
+
+    const host = await mountPane(current, { similar: [], merged: [] });
+    const statusTrigger = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Open"));
+    expect(statusTrigger).toBeDefined();
+
+    act(() => {
+      statusTrigger?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    await act(async () => {
+      [...document.querySelectorAll('[role^="menuitem"]')]
+        .find((item) => item.textContent?.includes("Duplicate"))
+        ?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      await Promise.resolve();
+    });
+    await flush();
+
+    // Selecting Duplicate opened the modal instead of closing immediately
+    expect(triageSpy).not.toHaveBeenCalled();
+    const dialog = host.querySelector('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+
+    const closeWithoutLinkingBtn = [...(dialog?.querySelectorAll("button") ?? [])].find(
+      (b) => b.textContent === "Close without linking",
+    );
+    expect(closeWithoutLinkingBtn).toBeDefined();
+    await act(async () => {
+      closeWithoutLinkingBtn?.click();
+      await Promise.resolve();
+    });
+    await flush();
+
+    expect(triageSpy).toHaveBeenCalledWith("iss-status", { status: "closed", closeReason: "duplicate" });
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+    expect(host.querySelector("header")?.querySelector('[aria-label="Merged report"]')).toBeNull();
+  });
+
   describe("merging a report opened from a list", () => {
     const current = makeIssue({ id: "iss-cur", text: "Checkout button disabled after promo error", status: "new" });
     const next = makeIssue({ id: "iss-next", text: "Chart labels overlap", status: "new" });
