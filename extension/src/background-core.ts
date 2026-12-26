@@ -45,7 +45,8 @@ interface Session {
   loginError?: string;
   projectsError?: string;
   /** By tab id (as a string): why the last keyboard shortcut failed on that
-   *  tab, until the popup reads it or open() succeeds. */
+   *  tab, until the popup reads it or open() succeeds. Only good while the
+   *  tab's "!" is on: the browser takes that off when the tab navigates. */
   commandErrors?: Record<string, string>;
   /** By tab id (as a string): the project the tab's reports go to, and the
    *  key the widget there was opened with. */
@@ -392,15 +393,20 @@ export function createBackground({
   }
 
   async function status(tabId: number, load = true): Promise<Status> {
-    // The popup is open, and says what a shortcut's "!" was about.
+    // The popup is open, and says what a shortcut's "!" was about. With the
+    // "!" gone the tab has navigated since, and the error was the last page's.
+    const marked = await ext.action.getBadgeText({ tabId }).then(
+      (text) => text !== "",
+      () => true,
+    );
     void badge(tabId, "");
     if (load) await loadMissing();
     const [
       { token: t, account, projects, destinations = {}, dashboard },
       { login, loginError, projectsError, commandErrors },
     ] = await Promise.all([saved(), current()]);
-    const commandError = commandErrors?.[String(tabId)] ?? null;
-    if (commandError !== null) await clearCommandError(tabId);
+    const commandError = (marked && commandErrors?.[String(tabId)]) || null;
+    await clearCommandError(tabId);
     const { url, origin } = await tabOrigin(tabId).catch(() => ({ url: undefined, origin: null }));
     const page = reportable(url);
     const probed = page.ok ? await probePageWidget(tabId) : { hasPageWidget: false, openTarget: null };

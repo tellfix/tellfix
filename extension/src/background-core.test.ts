@@ -147,6 +147,7 @@ function setup({
       setBadgeText: async ({ tabId, text }) => {
         badges.set(tabId, text);
       },
+      getBadgeText: async ({ tabId }) => badges.get(tabId) ?? "",
     },
     permissions,
     commands: {
@@ -1179,6 +1180,18 @@ describe("a shortcut", () => {
 
     // Tab 2 still receives its own error, then clears commandErrors completely.
     expect(((await askRestarted({ type: "status", tabId: 2 })) as Status).commandError).toBe(BUSY_MESSAGE);
+    expect(t.session.data.has("commandErrors")).toBe(false);
+  });
+
+  it("drops a shortcut's error once the tab has navigated, which takes its badge off", async () => {
+    const shop = tab(1, `${SITE}/doc.pdf`);
+    const t = setup({ tabs: [shop], page: { pageWidgetOpened: false, anyWidgetBusy: true } });
+    await t.background.handleCommand(EXTENSION_COMMANDS.openChooser, shop);
+    expect(t.session.data.get("commandErrors")).toEqual({ "1": BUSY_MESSAGE });
+
+    // The browser forgets a tab's own badge when the tab goes to another page.
+    t.badges.delete(1);
+    expect(((await t.popup({ type: "status", tabId: 1 })) as Status).commandError).toBeNull();
     expect(t.session.data.has("commandErrors")).toBe(false);
   });
 

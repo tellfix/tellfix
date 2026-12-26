@@ -318,7 +318,7 @@ function getInstance(root: HTMLElement): PopupInstance {
   statusNote.setAttribute("aria-live", "polite");
 
   const commandErrorTitle = el(doc, "span", { className: "command-error-title" }, "Shortcut failed");
-  const commandErrorDismiss = el(doc, "button", { className: "command-error-dismiss", type: "button" }, "Dismiss");
+  const commandErrorDismiss = el(doc, "button", { className: "link command-error-dismiss", type: "button" }, "Dismiss");
   const commandErrorHeader = el(
     doc,
     "div",
