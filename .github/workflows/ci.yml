@@ -6,7 +6,8 @@
 # A labelled pull request and every push to main run four jobs side by side once
 # `scope` has said what to check: lint and typecheck (one job that lists every
 # failure), the unit and integration tests over Postgres, the build, and the
-# browser tests over Postgres. A pull request checks only what it touched:
+# browser tests over Postgres, split over several machines (deploy-gate and
+# pr-gate wait for them all). A pull request checks only what it touched:
 # the packages it changed and the packages that depend on them (pnpm's
 # "...[HEAD^1]", against the main it would merge into), plus the packages
 # whose tests read the changed files without depending on them, and the
@@ -429,11 +430,18 @@ jobs:
       - run: composer lint
       - run: composer test
 
+  # Split over machines that each boot the whole app: e2e/shards.ts gives each
+  # its files, and scripts/workspace.test.ts checks that together they run all
+  # of them.
   e2e:
     needs: scope
     if: needs.scope.outputs.e2e == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ["1/4", "2/4", "3/4", "4/4"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -459,11 +467,13 @@ jobs:
         with:
           wait: "true"
       - run: pnpm -F @tellfix/e2e e2e
+        env:
+          E2E_SHARD: ${{ matrix.shard }}
       # every person's video, the traces and the backend's log, to see what failed
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: e2e-results
+          name: e2e-results-${{ strategy.job-index }}
           path: |
             e2e/test-results/
             e2e/playwright-report/

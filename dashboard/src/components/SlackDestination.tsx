@@ -1,23 +1,15 @@
 import { useEffect, useEffectEvent, useState } from "react";
-import type { ProjectDestination, SlackChannel } from "@tellfix/shared";
+import type { SlackChannel } from "@tellfix/shared";
 
 import { api, ApiError, isAuthRedirect } from "../lib/api";
-import {
-  SLACK_INSTALL_NOTICE,
-  slackChannelOptions,
-  slackInstallResult,
-  stopSendingConfirmationText,
-} from "../lib/integrations";
-import { useDestinationAction, type DestinationAction } from "../lib/use-destination-action";
+import { SLACK_INSTALL_NOTICE, slackChannelOptions, slackInstallResult } from "../lib/integrations";
+import { useDestinationSettings } from "../lib/use-destination-settings";
 import { DESTINATION_SELECT_CLASS, DestinationSettingsFooter, SendToggle } from "./DestinationControls";
-import { OAuthDestinationCard } from "./OAuthDestinationCard";
+import { OAuthDestinationCard, type OAuthSettingsRenderProps } from "./OAuthDestinationCard";
 import { SlackMark } from "./ProviderMark";
-import { Button } from "./ui/button";
 import { Select } from "./ui/select";
 import { Loading } from "./ui/loading";
 import { StatusBanner } from "./ui/status-banner";
-
-type SlackDestinationRecord = Extract<ProjectDestination, { provider: "slack" }>;
 
 /** Settings → Destinations → Slack: add our app to a workspace, then pick the
  *  channel reports post in. Saved means every new report is posted. */
@@ -36,6 +28,7 @@ export function SlackDestination({
     <OAuthDestinationCard
       provider="slack"
       projectId={projectId}
+      projectName={projectName}
       teamId={teamId}
       teamName={teamName}
       result={slackInstallResult}
@@ -51,44 +44,11 @@ export function SlackDestination({
       selectLabel="Slack workspace"
       addLabel="Add workspace"
       showStatusBadge
-      renderReauth={({ connection, busy, connecting, onConnect }) => (
-        <div className="space-y-3">
-          <p className="text-sm text-error">
-            Slack no longer accepts Tellfix in {connection.label}: the app was removed, or its access was revoked.
-            Reports aren't being posted. Connect Slack again; the channels you picked stay as they are.
-          </p>
-          <div className="flex justify-end">
-            <Button type="button" variant="outline" size="sm" disabled={busy || connecting} onClick={onConnect}>
-              <SlackMark className="size-4" /> {connecting ? "Connecting…" : "Reconnect Slack"}
-            </Button>
-          </div>
-        </div>
-      )}
-      renderSettings={({
-        connectionId,
-        destination,
-        pending,
-        setPending,
-        confirmingStop,
-        onRequestStop,
-        onCancelStop,
-        onChanged,
-      }) => (
-        <ChannelSettings
-          key={connectionId}
-          projectId={projectId}
-          projectName={projectName}
-          teamName={teamName}
-          connectionId={connectionId}
-          destination={destination}
-          pending={pending}
-          setPending={setPending}
-          confirmingStop={confirmingStop}
-          onRequestStop={onRequestStop}
-          onCancelStop={onCancelStop}
-          onChanged={onChanged}
-        />
-      )}
+      reauthMessage={(label) =>
+        `Slack no longer accepts Tellfix in ${label}: the app was removed, or its access was revoked. Reports aren't being posted. Connect Slack again; the channels you picked stay as they are.`
+      }
+      reauthLabel="Reconnect Slack"
+      renderSettings={(props) => <ChannelSettings {...props} />}
     />
   );
 }
@@ -96,32 +56,9 @@ export function SlackDestination({
 /** Feature requests go where bugs go. */
 const SAME_CHANNEL = "";
 
-function ChannelSettings({
-  projectId,
-  projectName,
-  teamName,
-  connectionId,
-  destination,
-  pending,
-  setPending,
-  confirmingStop,
-  onRequestStop,
-  onCancelStop,
-  onChanged,
-}: {
-  projectId: string;
-  projectName: string;
-  teamName: string;
-  connectionId: string;
-  destination: SlackDestinationRecord | null;
-  /** The card's: shared with its Disconnect. */
-  pending: DestinationAction | null;
-  setPending: (pending: DestinationAction | null) => void;
-  confirmingStop: boolean;
-  onRequestStop: () => void;
-  onCancelStop: () => void;
-  onChanged: () => void;
-}) {
+function ChannelSettings(props: OAuthSettingsRenderProps<"slack">) {
+  const { connectionId, destination, pending, onChanged } = props;
+  const busy = pending !== null;
   const saved = destination?.config;
   const [channels, setChannels] = useState<SlackChannel[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -129,11 +66,22 @@ function ChannelSettings({
   const [channel, setChannel] = useState(saved?.channel.id ?? "");
   const [featureChannel, setFeatureChannel] = useState(saved?.featureChannel?.id ?? SAME_CHANNEL);
   const [enabled, setEnabled] = useState(destination?.enabled ?? true);
-  const { busy, error, run } = useDestinationAction({ pending, setPending });
-  // The test report, with the form as it stood when sent: once the form is
-  // edited, "posted" no longer describes what Save would do.
-  const [sent, setSent] = useState<{ url: string; draft: string } | null>(null);
   const draftKey = JSON.stringify([channel, featureChannel]);
+  const options = channels ? slackChannelOptions(channels, [saved?.channel, saved?.featureChannel]) : [];
+  const picked = options.find((o) => o.value === channel);
+  const { save: saveDestination, footerProps } = useDestinationSettings({
+    ...props,
+    provider: "slack",
+    ready: Boolean(picked),
+    draftKey,
+    enabled,
+    flush: true,
+    leading: <SendToggle enabled={enabled} onChange={setEnabled} disabled={busy} />,
+    createLabel: picked ? `Send reports to ${picked.label}` : "Choose a channel",
+    testLinkPrefix: "Test report posted:",
+    testLinkText: "see it in Slack",
+    testLinkSuffix: ". It's safe to delete.",
+  });
 
   // Slack turned the token down just now: the card has more to say about
   // that than this list does.
@@ -162,21 +110,14 @@ function ChannelSettings({
 
   function save() {
     if (!channel) return;
-    void run("save", async () => {
-      await api.saveDestination(projectId, "slack", {
-        connectionId,
-        config: { channelId: channel, ...(featureChannel !== SAME_CHANNEL && { featureChannelId: featureChannel }) },
-        enabled,
-      });
-      onChanged();
+    saveDestination({
+      channelId: channel,
+      ...(featureChannel !== SAME_CHANNEL && { featureChannelId: featureChannel }),
     });
   }
 
   if (loadError) return <StatusBanner className="text-xs">{loadError}</StatusBanner>;
   if (!channels) return <Loading />;
-
-  const options = slackChannelOptions(channels, [saved?.channel, saved?.featureChannel]);
-  const picked = options.find((o) => o.value === channel);
 
   return (
     <form
@@ -224,38 +165,7 @@ function ChannelSettings({
         </button>
         .
       </p>
-      <DestinationSettingsFooter
-        flush
-        leading={<SendToggle enabled={enabled} onChange={setEnabled} disabled={busy} />}
-        saved={Boolean(destination)}
-        ready={Boolean(picked)}
-        busy={busy}
-        pending={pending}
-        createLabel={picked ? `Send reports to ${picked.label}` : "Choose a channel"}
-        onTest={() =>
-          void run("test", async () => {
-            const message = await api.testDestination(projectId, "slack");
-            setSent({ url: message.url, draft: draftKey });
-          })
-        }
-        confirmingStop={confirmingStop}
-        stopMessage={stopSendingConfirmationText({ projectName, teamName, provider: "slack" })}
-        onRequestStop={onRequestStop}
-        onConfirmStop={() =>
-          void run("stop", async () => {
-            await api.deleteDestination(projectId, "slack");
-            onCancelStop();
-            onChanged();
-          })
-        }
-        onCancelStop={onCancelStop}
-        error={error}
-        sent={sent}
-        draftKey={draftKey}
-        testLinkPrefix="Test report posted:"
-        testLinkText="see it in Slack"
-        testLinkSuffix=". It's safe to delete."
-      />
+      <DestinationSettingsFooter {...footerProps} />
     </form>
   );
 }

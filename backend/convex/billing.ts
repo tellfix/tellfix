@@ -81,7 +81,7 @@ export const claimTrialTranscription = serverMutation({
       .withIndex("by_email", (q) => q.eq("email", email.toLowerCase()))
       .unique();
     if (!row || row.transcriptionsUsed >= cap) return false;
-    await ctx.db.patch(row._id, { transcriptionsUsed: row.transcriptionsUsed + 1 });
+    await ctx.db.patch("trials", row._id, { transcriptionsUsed: row.transcriptionsUsed + 1 });
     return true;
   },
 });
@@ -94,7 +94,7 @@ export const releaseTrialTranscription = serverMutation({
       .withIndex("by_email", (q) => q.eq("email", email.toLowerCase()))
       .unique();
     if (!row || row.transcriptionsUsed <= 0) return;
-    await ctx.db.patch(row._id, { transcriptionsUsed: row.transcriptionsUsed - 1 });
+    await ctx.db.patch("trials", row._id, { transcriptionsUsed: row.transcriptionsUsed - 1 });
   },
 });
 
@@ -166,7 +166,7 @@ export const setSpendCap = serverMutation({
       .withIndex("by_user", (q) => q.eq("userId", userId))
       .unique();
     const updatedAt = Date.now();
-    if (row) await ctx.db.patch(row._id, { spendCapCents: cents, updatedAt });
+    if (row) await ctx.db.patch("billingSettings", row._id, { spendCapCents: cents, updatedAt });
     else await ctx.db.insert("billingSettings", { userId, spendCapCents: cents, updatedAt });
   },
 });
