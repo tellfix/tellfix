@@ -2,8 +2,15 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { Deps } from "../deps.ts";
 import { UnreadableCredentialsError, type SealedCredentials } from "../store/credentials.ts";
-import type { ConnectionRecord } from "../store/types.ts";
-import { handleReadFailure, openForSetter, openSyncCredentials } from "./status-sync.ts";
+import type { ConnectionRecord, DeliveryRecord, DestinationRecord } from "../store/types.ts";
+import {
+  handleReadFailure,
+  openForSetter,
+  openSyncCredentials,
+  pullStatus,
+  type StatusSync,
+  type SyncTarget,
+} from "./status-sync.ts";
 
 const sealed = "enc:v1:sealed" as SealedCredentials;
 const refreshed = "enc:v1:refreshed" as SealedCredentials;
@@ -157,5 +164,73 @@ describe("handleReadFailure", () => {
     await expect(
       handleReadFailure(deps, conn, { status: 500, error: "server" }, { permanent: "4xx", toError }),
     ).rejects.toThrow("transient");
+  });
+});
+
+describe("pullStatus with a delivery already looked up", () => {
+  const delivery = {
+    id: "del-1",
+    issueId: "issue-1",
+    destinationId: "dest-1",
+    provider: "asana",
+    status: "sent",
+    externalId: "task-1",
+    externalUrl: "https://app.asana.com/0/1/task-1",
+  } as DeliveryRecord;
+
+  const destination = {
+    id: "dest-1",
+    projectId: "proj-1",
+    connectionId: "conn-1",
+    provider: "asana",
+    config: { syncStatus: true },
+    enabled: true,
+  } as unknown as DestinationRecord;
+
+  function makeSyncDeps(target: SyncTarget) {
+    const findSentDelivery = vi.fn();
+    const findSentDeliveryByExternalId = vi.fn();
+    const deliveryTargets = vi.fn().mockResolvedValue([target]);
+    const getIssue = vi.fn().mockResolvedValue({ id: "issue-1", projectId: "proj-1", status: "new" });
+    const apply = vi.fn().mockResolvedValue([{ id: "issue-1", projectId: "proj-1", status: "resolved" }]);
+    const read = vi.fn().mockResolvedValue({ done: true });
+    const deps = {
+      store: {
+        integrations: { findSentDelivery, findSentDeliveryByExternalId, deliveryTargets },
+        issues: { get: getIssue },
+        triage: { apply },
+      },
+    } as unknown as Deps;
+    const sync: StatusSync = {
+      provider: "asana",
+      available: () => true,
+      setter: vi.fn().mockResolvedValue(null),
+      read,
+    };
+    return { deps, sync, findSentDelivery, findSentDeliveryByExternalId, deliveryTargets, read, apply };
+  }
+
+  it("skips the delivery lookup but reads the destination and connection as they are now", async () => {
+    const t = makeSyncDeps({ destination, connection: conn });
+    const moved = await pullStatus(t.deps, t.sync, { delivery, from: (c) => c.id === "conn-1" });
+    expect(moved).toEqual({ from: "new", issue: { id: "issue-1", projectId: "proj-1", status: "resolved" } });
+    expect(t.findSentDelivery).not.toHaveBeenCalled();
+    expect(t.findSentDeliveryByExternalId).not.toHaveBeenCalled();
+    expect(t.deliveryTargets).toHaveBeenCalledWith("proj-1", { includePaused: true });
+    expect(t.read).toHaveBeenCalledTimes(1);
+    expect(t.apply).toHaveBeenCalledWith(["issue-1"], { status: "resolved" }, null);
+  });
+
+  it("still enforces the syncStatus opt-out and from()", async () => {
+    const off = makeSyncDeps({
+      connection: conn,
+      destination: { ...destination, config: { syncStatus: false } } as unknown as DestinationRecord,
+    });
+    expect(await pullStatus(off.deps, off.sync, { delivery, from: () => true })).toBeNull();
+    expect(off.read).not.toHaveBeenCalled();
+
+    const on = makeSyncDeps({ destination, connection: conn });
+    expect(await pullStatus(on.deps, on.sync, { delivery, from: () => false })).toBeNull();
+    expect(on.read).not.toHaveBeenCalled();
   });
 });
