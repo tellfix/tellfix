@@ -812,6 +812,181 @@ function findWorkflowNpmInstallOffences(file: string, content: string): { checke
   return { checked, offences };
 }
 
+const PINNED_DOCKER_IMAGE = /^[^\s@]+@sha256:[0-9a-f]{64}$/;
+const DOCKER_RUN_VALUE_FLAGS = new Set([
+  "-c",
+  "-e",
+  "-h",
+  "-l",
+  "-m",
+  "-p",
+  "-u",
+  "-v",
+  "-w",
+  "--add-host",
+  "--cap-add",
+  "--cap-drop",
+  "--cidfile",
+  "--cpus",
+  "--device",
+  "--entrypoint",
+  "--env",
+  "--env-file",
+  "--gpus",
+  "--health-cmd",
+  "--health-interval",
+  "--health-retries",
+  "--health-start-period",
+  "--health-timeout",
+  "--hostname",
+  "--ipc",
+  "--label",
+  "--log-driver",
+  "--log-opt",
+  "--memory",
+  "--mount",
+  "--name",
+  "--network",
+  "--pid",
+  "--platform",
+  "--publish",
+  "--pull",
+  "--restart",
+  "--security-opt",
+  "--shm-size",
+  "--tmpfs",
+  "--ulimit",
+  "--user",
+  "--uts",
+  "--volume",
+  "--workdir",
+]);
+
+function joinContinuedLines(content: string): { lineNo: number; text: string }[] {
+  const result: { lineNo: number; text: string }[] = [];
+  let current: { lineNo: number; text: string } | undefined;
+
+  for (const [index, rawLine] of content.split("\n").entries()) {
+    const trimmedRight = rawLine.trimEnd();
+    const isComment = current === undefined && trimmedRight.trimStart().startsWith("#");
+    const continues = !isComment && trimmedRight.endsWith("\\");
+    const piece = continues ? trimmedRight.slice(0, -1) : trimmedRight;
+
+    if (current) {
+      current.text += ` ${piece.trimStart()}`;
+    } else {
+      current = { lineNo: index + 1, text: piece };
+    }
+
+    if (!continues) {
+      result.push(current);
+      current = undefined;
+    }
+  }
+  if (current) result.push(current);
+  return result;
+}
+
+function parseDockerfileFrom(argsText: string): { image?: string; alias?: string } {
+  const tokens = argsText
+    .replace(/\s+#.*$/, "")
+    .trim()
+    .split(/\s+/)
+    .filter((token) => token !== "");
+  let image: string | undefined;
+  let alias: string | undefined;
+
+  for (let i = 0; i < tokens.length; i += 1) {
+    const token = tokens[i] ?? "";
+    if (!image && !token.startsWith("--")) {
+      image = token;
+    } else if (token.toLowerCase() === "as" && tokens[i + 1]) {
+      alias = (tokens[i + 1] ?? "").toLowerCase();
+    }
+  }
+  return { image, alias };
+}
+
+function extractDockerRunImage(argsText: string): string | undefined {
+  const tokens = argsText
+    .trim()
+    .split(/\s+/)
+    .filter((token) => token !== "");
+
+  for (let i = 0; i < tokens.length; i += 1) {
+    const token = tokens[i] ?? "";
+    if (token === "--") return tokens[i + 1]?.replace(/^["']|["']$/g, "");
+    if (token.startsWith("-")) {
+      if (!token.includes("=") && DOCKER_RUN_VALUE_FLAGS.has(token)) {
+        i += 1;
+      }
+      continue;
+    }
+    if (/^["']?\$/.test(token)) continue;
+    return token.replace(/^["']|["']$/g, "");
+  }
+  return undefined;
+}
+
+function findDockerImageDigestOffences(file: string, content: string): { refs: string[]; offences: string[] } {
+  const refs: string[] = [];
+  const offences: string[] = [];
+
+  const checkImage = (lineNo: number, rawRef: string) => {
+    const ref = rawRef
+      .replace(/\s+#.*$/, "")
+      .trim()
+      .replace(/^["']|["']$/g, "");
+    if (ref === "" || ref.startsWith("tellfix-ci-")) return;
+    refs.push(ref);
+    if (!PINNED_DOCKER_IMAGE.test(ref)) {
+      offences.push(`${file}:${lineNo}: unpinned Docker image "${ref}"`);
+    }
+  };
+
+  if (/(?:^|\/)Dockerfile(?:\.[^/]+)?$/.test(file)) {
+    const stages = new Set<string>(["scratch"]);
+    for (const [index, rawLine] of content.split("\n").entries()) {
+      const match = /^\s*FROM\s+(.+)$/i.exec(rawLine);
+      if (!match?.[1]) continue;
+      const { image, alias } = parseDockerfileFrom(match[1]);
+      if (image && !stages.has(image.toLowerCase())) {
+        checkImage(index + 1, image);
+      }
+      if (alias) stages.add(alias);
+    }
+    return { refs, offences };
+  }
+
+  if (/(?:^|\/)(?:docker-)?compose(?:\.[^/]+)?\.ya?ml$/.test(file)) {
+    for (const [index, rawLine] of content.split("\n").entries()) {
+      const match = /^\s*image:\s*(.+)$/.exec(rawLine);
+      if (match?.[1]) checkImage(index + 1, match[1]);
+    }
+    return { refs, offences };
+  }
+
+  for (const { lineNo, text } of joinContinuedLines(content)) {
+    const trimmed = text.trim();
+    if (trimmed === "" || trimmed.startsWith("#")) continue;
+
+    // `container: node:24` is the short form of a job's `container.image`.
+    const imageMatch = /^\s*(?:image|container):\s*(.+)$/.exec(text);
+    if (imageMatch?.[1]) {
+      checkImage(lineNo, imageMatch[1]);
+      continue;
+    }
+
+    const command = trimmed.replace(/^(?:-\s+)?run:\s*["']?/, "");
+    const runMatch = /(?:^|(?:&&|\|\||[;|(`!]|\$\(|\b(?:if|then|do|else))\s*)docker\s+run\s+(.*)$/.exec(command);
+    if (!runMatch?.[1]) continue;
+    const image = extractDockerRunImage(runMatch[1]);
+    if (image) checkImage(lineNo, image);
+  }
+
+  return { refs, offences };
+}
+
 describe("GitHub Actions", () => {
   it("pins every external action to a 40-character commit SHA", () => {
     const files = execFileSync("git", ["ls-files", ".github/*.yml", ".github/*.yaml"], {
@@ -884,6 +1059,113 @@ describe("GitHub Actions", () => {
       findWorkflowNpmInstallOffences("test.yml", "npm install --global --ignore-scripts @tellfix/cli@1.2.3").offences,
     ).toEqual([]);
     expect(findWorkflowNpmInstallOffences("test.yml", "# npm install --global npm@^11.5.1").offences).toEqual([]);
+  });
+
+  it("pins every external Docker image to a SHA-256 digest and keeps postgres digests aligned", () => {
+    const files = execFileSync(
+      "git",
+      [
+        "ls-files",
+        "Dockerfile",
+        "**/Dockerfile",
+        "compose*.yml",
+        "compose*.yaml",
+        "**/docker-compose*.yml",
+        "**/docker-compose*.yaml",
+        ".github/*.yml",
+        ".github/*.yaml",
+      ],
+      {
+        cwd: fileURLToPath(ROOT),
+        encoding: "utf8",
+      },
+    )
+      .split("\n")
+      .filter((file) => file !== "");
+    expect(files).toEqual(
+      expect.arrayContaining([
+        "Dockerfile",
+        "compose.yaml",
+        "backend/docker-compose.yml",
+        ".github/actions/postgres/action.yml",
+        ".github/workflows/ci.yml",
+        ".github/workflows/cli-install.yml",
+      ]),
+    );
+
+    const refs: string[] = [];
+    const offences: string[] = [];
+    for (const file of files) {
+      const result = findDockerImageDigestOffences(file, read(file));
+      refs.push(...result.refs);
+      offences.push(...result.offences);
+    }
+    expect(refs.length).toBeGreaterThanOrEqual(8);
+    expect(offences).toEqual([]);
+
+    // Dependabot updates only the compose files' digest: copy it to the others.
+    const postgresRefs = refs.filter((ref) => ref.startsWith("postgres:17-alpine@"));
+    expect(postgresRefs.length).toBeGreaterThanOrEqual(4);
+    expect(new Set(postgresRefs).size).toBe(1);
+
+    const validDigest = `sha256:${"a".repeat(64)}`;
+    expect(findDockerImageDigestOffences("Dockerfile", "FROM node:24-slim AS base").offences).toEqual([
+      'Dockerfile:1: unpinned Docker image "node:24-slim"',
+    ]);
+    expect(findDockerImageDigestOffences("Dockerfile", "FROM node:24-slim@sha256:deadbeef AS base").offences).toEqual([
+      'Dockerfile:1: unpinned Docker image "node:24-slim@sha256:deadbeef"',
+    ]);
+    expect(
+      findDockerImageDigestOffences("Dockerfile", `FROM node:24-slim@${validDigest} AS base\nFROM base AS build`)
+        .offences,
+    ).toEqual([]);
+    expect(findDockerImageDigestOffences("compose.yaml", "  db:\n    image: postgres:17-alpine").offences).toEqual([
+      'compose.yaml:2: unpinned Docker image "postgres:17-alpine"',
+    ]);
+    expect(
+      findDockerImageDigestOffences("compose.yaml", `  db:\n    image: postgres:17-alpine@${validDigest}`).offences,
+    ).toEqual([]);
+    expect(
+      findDockerImageDigestOffences(".github/workflows/test.yml", 'docker run --rm "${docker_args[@]}" alpine:3 sh')
+        .offences,
+    ).toEqual(['.github/workflows/test.yml:1: unpinned Docker image "alpine:3"']);
+    for (const line of [
+      "      - run: docker run --rm alpine:3 sh",
+      "        run: docker run --rm alpine:3 sh",
+      "          if ! docker run --rm alpine:3 true; then",
+      "    container: alpine:3",
+      "          (docker run -d --name x \\\n            alpine:3 sleep 1 &)",
+    ]) {
+      expect(findDockerImageDigestOffences(".github/workflows/test.yml", line).offences).toEqual([
+        '.github/workflows/test.yml:1: unpinned Docker image "alpine:3"',
+      ]);
+    }
+    expect(
+      findDockerImageDigestOffences(
+        ".github/workflows/test.yml",
+        `docker run --rm --network ci -e FOO=1 tellfix-ci-api:test\ndocker run --rm alpine:3@${validDigest} sh`,
+      ).offences,
+    ).toEqual([]);
+  });
+
+  it("lets Dependabot update the pinned Docker images, but never to a new major", () => {
+    const updates = read(".github/dependabot.yml")
+      .replace(/^\s*#.*\n/gm, "")
+      .split(/^ {2}- (?=package-ecosystem: )/m)
+      .slice(1);
+    const update = (ecosystem: string) => {
+      const found = updates.filter((u) => u.startsWith(`package-ecosystem: ${ecosystem}\n`));
+      expect(found).toHaveLength(1);
+      return found[0] ?? "";
+    };
+    // `docker` fails on a directory with no Dockerfile and never reads a compose file.
+    expect(update("docker")).toContain("\n    directory: /\n");
+    expect(update("docker-compose")).toContain("\n    directories:\n      - /\n      - /backend\n");
+    for (const ecosystem of ["docker", "docker-compose"]) {
+      expect(update(ecosystem)).toContain(
+        '\n    ignore:\n      - dependency-name: "*"\n        update-types:\n          - version-update:semver-major\n',
+      );
+    }
   });
 
   it("sets a positive integer timeout-minutes on every runnable workflow job", () => {
