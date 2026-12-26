@@ -217,6 +217,68 @@ describe("SharedReport", () => {
     expect(bodyInput.value).toBe("");
   });
 
+  it("renders InlineRetryError when guest comments fail to load and recovers in place on Retry", async () => {
+    getSharedIssueMock.mockResolvedValue({
+      id: "iss_comments_retry",
+      projectName: "Acme Web",
+      createdAt: "2026-12-15T10:42:00Z",
+      status: "open",
+      priority: "high",
+      kind: "bug",
+      allowGuestComments: true,
+      text: "Checkout button freezes",
+      metadata: {
+        url: "https://app.acme.com/checkout",
+        title: "Checkout",
+        viewport: { width: 1440, height: 900 },
+        devicePixelRatio: 2,
+        userAgent: "Mozilla/5.0",
+        language: "en-US",
+        timezone: "UTC",
+        consoleErrors: [],
+      },
+    });
+    getSharedCommentsMock.mockRejectedValueOnce(new Error("Comments service unavailable")).mockResolvedValueOnce([
+      {
+        id: "c_retry",
+        body: "Recovered comment thread",
+        authorName: "Alex Rivera",
+        authorKind: "team",
+        createdAt: "2026-12-15T11:00:00Z",
+        updatedAt: "2026-12-15T11:00:00Z",
+      },
+    ]);
+
+    const host = renderAt("/share/tfs_comments_retry");
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const section = host.querySelector<HTMLElement>('section[aria-label="Comments"]');
+    expect(section).not.toBeNull();
+    const alert = section?.querySelector('[role="alert"]');
+    expect(alert?.getAttribute("aria-live")).toBe("assertive");
+    expect(alert?.textContent).toContain("Comments service unavailable");
+
+    const retryBtn = [...(section?.querySelectorAll("button") ?? [])].find((b) => b.textContent?.trim() === "Retry");
+    expect(retryBtn).toBeDefined();
+    act(() => {
+      retryBtn?.focus();
+    });
+    await act(async () => {
+      retryBtn?.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(getSharedIssueMock).toHaveBeenCalledTimes(1);
+    expect(getSharedCommentsMock).toHaveBeenCalledTimes(2);
+    expect(document.activeElement).toBe(section);
+    expect(section?.querySelector('[role="alert"]')).toBeNull();
+    expect(section?.textContent).toContain("Recovered comment thread");
+  });
+
   it("shows an unavailable state when the share link is invalid, expired, or revoked", async () => {
     getSharedIssueMock.mockRejectedValue(new MockApiError("Not found", 404));
 
