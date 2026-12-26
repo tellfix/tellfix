@@ -5,6 +5,7 @@ import type { FeatureStatus, PublicFeature, PublicPortal as PublicPortalData } f
 
 import { EmptyState } from "../components/EmptyState";
 import { FeatureStatusBadge } from "../components/FeatureStatusBadge";
+import { FormField } from "../components/ui/form-field";
 import { Input } from "../components/ui/input";
 import { Loading } from "../components/ui/loading";
 import { StatusBanner } from "../components/ui/status-banner";
@@ -59,10 +60,12 @@ function persistStoredEmail(value: string): void {
 
 const NotificationEmailSection = memo(function NotificationEmailSection({
   initialEmail,
+  error,
   onChange,
   onBlur,
 }: {
   initialEmail: string;
+  error: string | null;
   onChange: (next: string) => void;
   onBlur: () => void;
 }) {
@@ -70,29 +73,31 @@ const NotificationEmailSection = memo(function NotificationEmailSection({
 
   return (
     <section className="mt-6 rounded-xl bg-elevated px-4 py-3.5">
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <div className="min-w-0">
-          <label htmlFor="portal-voter-email" className="block text-sm font-bold text-emphasis">
-            Get notified when features ship
-          </label>
-          <p className="text-xs text-muted">
-            Optional. Add your email before upvoting to receive a one-time update when that feature ships.
-          </p>
-        </div>
-        <Input
-          id="portal-voter-email"
-          type="email"
-          value={email}
-          onChange={(e) => {
-            const next = e.target.value;
-            setEmail(next);
-            onChange(next);
-          }}
-          onBlur={onBlur}
-          placeholder="you@example.com"
-          className="w-full sm:w-64"
-        />
-      </div>
+      <FormField
+        id="portal-voter-email"
+        layout="inline"
+        label="Get notified when features ship"
+        labelClassName="font-bold"
+        hint="Optional. Add your email before upvoting to receive a one-time update when that feature ships."
+        error={error}
+      >
+        {(control) => (
+          <Input
+            {...control}
+            type="email"
+            autoComplete="email"
+            value={email}
+            onChange={(e) => {
+              const next = e.target.value;
+              setEmail(next);
+              onChange(next);
+            }}
+            onBlur={onBlur}
+            placeholder="you@example.com"
+            className="w-full sm:w-64"
+          />
+        )}
+      </FormField>
     </section>
   );
 });
@@ -227,6 +232,7 @@ export function PublicPortal() {
   const emailRef = useRef(initialEmail);
   const emailTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hasPendingEmailWriteRef = useRef(false);
+  const [emailError, setEmailError] = useState<string | null>(null);
   const [voteError, setVoteError] = useState<string | null>(null);
   const [pendingId, setPendingId] = useState<string | null>(null);
 
@@ -286,6 +292,7 @@ export function PublicPortal() {
   const handleEmailChange = useCallback((next: string) => {
     emailRef.current = next;
     hasPendingEmailWriteRef.current = true;
+    setEmailError((prev) => (prev === null ? prev : null));
     setVoteError((prev) => (prev === null ? prev : null));
     if (emailTimerRef.current !== null) {
       clearTimeout(emailTimerRef.current);
@@ -305,10 +312,12 @@ export function PublicPortal() {
       if (portalNotifies) flushEmailWrite();
       const trimmedEmail = portalNotifies ? emailRef.current.trim().toLowerCase() : "";
       if (trimmedEmail && !EMAIL_PATTERN.test(trimmedEmail)) {
-        setVoteError("Enter a valid email address or leave it blank to vote anonymously.");
+        setEmailError("Enter a valid email address or leave it blank to vote anonymously.");
+        setVoteError(null);
         return;
       }
       setPendingId(feature.id);
+      setEmailError(null);
       setVoteError(null);
       try {
         const updated = await api.votePublicFeature(slug, feature.id, {
@@ -470,7 +479,12 @@ export function PublicPortal() {
         </header>
 
         {portal.notifies && (
-          <NotificationEmailSection initialEmail={initialEmail} onChange={handleEmailChange} onBlur={flushEmailWrite} />
+          <NotificationEmailSection
+            initialEmail={initialEmail}
+            error={emailError}
+            onChange={handleEmailChange}
+            onBlur={flushEmailWrite}
+          />
         )}
 
         {voteError && <StatusBanner className="mt-4 text-sm">{voteError}</StatusBanner>}
