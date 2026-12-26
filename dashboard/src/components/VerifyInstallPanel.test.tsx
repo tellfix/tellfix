@@ -2,7 +2,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Issue, Project } from "@tellfix/shared";
+import type { Issue, Project, ProjectInstallStatus } from "@tellfix/shared";
 
 import { api } from "../lib/api";
 import { ConfirmProvider } from "./ConfirmProvider";
@@ -361,5 +361,190 @@ describe("VerifyInstallPanel", () => {
     const status = host.querySelector('div[role="status"]');
     expect(status?.getAttribute("aria-live")).toBe("polite");
     expect(status?.textContent).toContain("Added http://localhost:3000");
+  });
+
+  it("shows initial loading state while getInstallStatus is pending and transitions to verified", async () => {
+    let resolveStatus!: (value: ProjectInstallStatus) => void;
+    const pending = new Promise<ProjectInstallStatus>((resolve) => {
+      resolveStatus = resolve;
+    });
+    vi.spyOn(api, "getInstallStatus").mockReturnValueOnce(pending);
+
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <ConfirmProvider>
+            <VerifyInstallPanel project={makeProject()} pollIntervalMs={0} />
+          </ConfirmProvider>
+        </MemoryRouter>,
+      );
+    });
+
+    const loading = host.querySelector('[data-slot="loading"][role="status"]');
+    expect(loading?.textContent).toBe("Checking install status...");
+    const checkBtn = [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      b.textContent?.includes("Checking..."),
+    );
+    expect(checkBtn).toBeDefined();
+    expect(checkBtn?.disabled).toBe(true);
+
+    await act(async () => {
+      resolveStatus({
+        allowedOrigins: ["https://prod.acmestore.com"],
+        lastOk: { origin: "https://prod.acmestore.com", seenAt: recent(0) },
+        lastBlocked: null,
+      });
+      await pending;
+    });
+
+    expect(host.querySelector('[data-slot="loading"]')).toBeNull();
+    expect(host.textContent).toContain("Verified on https://prod.acmestore.com");
+    const enabledCheckBtn = [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      b.textContent?.includes("Check again"),
+    );
+    expect(enabledCheckBtn).toBeDefined();
+    expect(enabledCheckBtn?.disabled).toBe(false);
+  });
+
+  it("exits initial loading state and re-enables Check again when the initial check fails", async () => {
+    let rejectStatus!: (reason: Error) => void;
+    const pending = new Promise<ProjectInstallStatus>((_resolve, reject) => {
+      rejectStatus = reject;
+    });
+    vi.spyOn(api, "getInstallStatus").mockReturnValueOnce(pending);
+
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <ConfirmProvider>
+            <VerifyInstallPanel project={makeProject()} pollIntervalMs={0} />
+          </ConfirmProvider>
+        </MemoryRouter>,
+      );
+    });
+
+    expect(host.querySelector('[data-slot="loading"]')?.textContent).toBe("Checking install status...");
+
+    await act(async () => {
+      rejectStatus(new Error("Could not reach server"));
+      await pending.catch(() => {});
+    });
+
+    expect(host.querySelector('[data-slot="loading"]')).toBeNull();
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe("Could not reach server");
+    const checkBtn = [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      b.textContent?.includes("Check again"),
+    );
+    expect(checkBtn).toBeDefined();
+    expect(checkBtn?.disabled).toBe(false);
+  });
+
+  it("does not re-show initial loading or disable Check again during background polls", async () => {
+    vi.useFakeTimers();
+    try {
+      let resolvePoll!: (value: ProjectInstallStatus) => void;
+      const pendingPoll = new Promise<ProjectInstallStatus>((resolve) => {
+        resolvePoll = resolve;
+      });
+      const getStatus = vi
+        .spyOn(api, "getInstallStatus")
+        .mockResolvedValueOnce({
+          allowedOrigins: ["https://prod.acmestore.com"],
+          lastOk: { origin: "https://prod.acmestore.com", seenAt: "2026-07-01T00:00:00.000Z" },
+          lastBlocked: null,
+        })
+        .mockReturnValueOnce(pendingPoll);
+
+      const host = document.body.appendChild(document.createElement("div"));
+      const root = createRoot(host);
+      roots.push(root);
+      await act(async () => {
+        root.render(
+          <MemoryRouter>
+            <ConfirmProvider>
+              <VerifyInstallPanel project={makeProject()} pollIntervalMs={5000} />
+            </ConfirmProvider>
+          </MemoryRouter>,
+        );
+        await Promise.resolve();
+      });
+
+      expect(host.querySelector('[data-slot="loading"]')).toBeNull();
+      expect(host.textContent).toContain("Verified on https://prod.acmestore.com");
+
+      // Trigger background poll and keep it in flight.
+      await act(async () => {
+        vi.advanceTimersByTime(5000);
+        await Promise.resolve();
+      });
+
+      expect(getStatus).toHaveBeenCalledTimes(2);
+      expect(host.querySelector('[data-slot="loading"]')).toBeNull();
+      expect(host.textContent).not.toContain("Checking install status...");
+      expect(host.textContent).toContain("Verified on https://prod.acmestore.com");
+      const checkBtn = [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+        b.textContent?.includes("Check again"),
+      );
+      expect(checkBtn).toBeDefined();
+      expect(checkBtn?.disabled).toBe(false);
+
+      await act(async () => {
+        resolvePoll({
+          allowedOrigins: ["https://prod.acmestore.com"],
+          lastOk: { origin: "https://prod.acmestore.com", seenAt: "2026-07-01T00:00:05.000Z" },
+          lastBlocked: null,
+        });
+        await pendingPoll;
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows initial loading state again when switching projects", async () => {
+    let resolveSecond!: (value: ProjectInstallStatus) => void;
+    const pendingSecond = new Promise<ProjectInstallStatus>((resolve) => {
+      resolveSecond = resolve;
+    });
+    vi.spyOn(api, "getInstallStatus")
+      .mockResolvedValueOnce({
+        allowedOrigins: ["https://prod.acmestore.com"],
+        lastOk: { origin: "https://prod.acmestore.com", seenAt: recent(0) },
+        lastBlocked: null,
+      })
+      .mockReturnValueOnce(pendingSecond);
+
+    const { host, root } = await renderPanel(makeProject({ id: "p1" }));
+    expect(host.textContent).toContain("Verified on https://prod.acmestore.com");
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <ConfirmProvider>
+            <VerifyInstallPanel project={makeProject({ id: "p2" })} pollIntervalMs={0} />
+          </ConfirmProvider>
+        </MemoryRouter>,
+      );
+    });
+
+    expect(host.querySelector('[data-slot="loading"]')?.textContent).toBe("Checking install status...");
+    const checkBtn = [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      b.textContent?.includes("Checking..."),
+    );
+    expect(checkBtn?.disabled).toBe(true);
+
+    await act(async () => {
+      resolveSecond({ allowedOrigins: [], lastOk: null, lastBlocked: null });
+      await pendingSecond;
+    });
+
+    expect(host.querySelector('[data-slot="loading"]')).toBeNull();
+    expect(host.textContent).toContain("Waiting for the widget to load");
   });
 });
