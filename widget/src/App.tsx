@@ -738,6 +738,7 @@ export function App({
                 key={components.Composer ? reporterScope : draftScope}
                 screenshotUrl={report.screenshotUrl ?? undefined}
                 sessionReady={report.hasSession}
+                sessionSource={flow.sessionSource}
                 voiceCaptured={report.hasVoice}
                 voiceClip={report.voice ?? undefined}
                 onDeleteVoice={clearVoice}

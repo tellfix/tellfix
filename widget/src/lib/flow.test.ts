@@ -35,11 +35,15 @@ describe("reduceFlow", () => {
   it("stops a recording once, through stopping, onto the composer", () => {
     const rec = recording();
     const recordingFlow = run([{ type: "record", recording: rec }]);
+    expect(recordingFlow.sessionSource).toBe("recording");
     const stopping = reduceFlow(recordingFlow, { type: "stop", recording: rec });
     expect(stopping.step.name).toBe("stopping");
     // the cap and the click both asking
     expect(reduceFlow(stopping, { type: "stop", recording: rec })).toBe(stopping);
-    expect(reduceFlow(stopping, { type: "stopped", run: 0 }).step.name).toBe("composing");
+    const composing = reduceFlow(stopping, { type: "stopped", run: 0 });
+    expect(composing.step.name).toBe("composing");
+    expect(composing.sessionSource).toBe("recording");
+    expect(reduceFlow(composing, { type: "reset" }).sessionSource).toBeUndefined();
   });
 
   it("drops a result from a run the user has closed", () => {
@@ -194,16 +198,18 @@ describe("reduceFlow", () => {
 
   it("attaches a retroactive replay through attaching onto composing, and handles errors and stale runs", () => {
     const attaching = run([{ type: "attachReplay" }]);
-    expect(attaching).toMatchObject({ step: { name: "attaching" }, kind: "bug" });
+    expect(attaching).toMatchObject({ step: { name: "attaching" }, kind: "bug", sessionSource: "replay" });
     expect(canStart(attaching)).toBe(false);
 
     const composing = reduceFlow(attaching, { type: "attached", run: 0 });
     expect(composing.step.name).toBe("composing");
+    expect(composing.sessionSource).toBe("replay");
 
     const failed = reduceFlow(attaching, { type: "failed", run: 0, message: "Replay too large", retry: false });
     expect(failed.step).toEqual({ name: "error", message: "Replay too large", retry: false });
 
     const reopened = run([{ type: "reset" }, { type: "open" }], attaching);
+    expect(reopened.sessionSource).toBeUndefined();
     expect(reduceFlow(reopened, { type: "attached", run: 0 })).toBe(reopened);
   });
 });
