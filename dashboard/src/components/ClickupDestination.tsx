@@ -275,20 +275,21 @@ function TaskSettings(props: OAuthSettingsRenderProps<"clickup">) {
       )}
 
       <div className="pt-3">
-        <Checkbox checked={syncStatus} onChange={setSyncStatus} disabled={busy}>
+        <Checkbox
+          checked={syncStatus}
+          onChange={setSyncStatus}
+          disabled={busy}
+          description={
+            syncStatus
+              ? webhookMissing
+                ? "ClickUp didn't let Tellfix add the webhook that tells it when a task's status changes, so that side doesn't sync yet. Save again to retry."
+                : "Saving adds a webhook in ClickUp for this list, so ClickUp tells Tellfix when a task's status changes."
+              : undefined
+          }
+          descriptionClassName={webhookMissing ? "mt-2 text-xs text-error" : "mt-2 text-xs text-muted"}
+        >
           Move tasks and reports to done, and back, on both sides
         </Checkbox>
-        {syncStatus &&
-          (webhookMissing ? (
-            <p className="mt-2 text-xs text-error">
-              ClickUp didn't let Tellfix add the webhook that tells it when a task's status changes, so that side
-              doesn't sync yet. Save again to retry.
-            </p>
-          ) : (
-            <p className="mt-2 text-xs text-muted">
-              Saving adds a webhook in ClickUp for this list, so ClickUp tells Tellfix when a task's status changes.
-            </p>
-          ))}
       </div>
 
       <DestinationSettingsFooter {...footerProps} />

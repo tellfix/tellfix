@@ -530,12 +530,15 @@ function ProjectSettings({
             <Checkbox checked={confidential} onChange={setConfidential} disabled={busy}>
               File issues as confidential
             </Checkbox>
-            <Checkbox checked={syncStatus && canSync} onChange={setSyncStatus} disabled={busy || !canSync}>
+            <Checkbox
+              checked={syncStatus && canSync}
+              onChange={setSyncStatus}
+              disabled={busy || !canSync}
+              description={!canSync ? "Sync adds a webhook to the project, which only a Maintainer can do." : undefined}
+              descriptionClassName="mt-2 text-xs text-muted"
+            >
               Close and reopen issues on both sides
             </Checkbox>
-            {!canSync && (
-              <p className="text-xs text-muted">Sync adds a webhook to the project, which only a Maintainer can do.</p>
-            )}
           </div>
         }
         saved={Boolean(destination)}

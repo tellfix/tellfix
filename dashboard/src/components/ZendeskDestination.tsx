@@ -204,21 +204,21 @@ function TicketSettings(props: OAuthSettingsRenderProps<"zendesk">) {
       </p>
 
       <div className="pt-3">
-        <Checkbox checked={syncStatus} onChange={setSyncStatus} disabled={busy}>
+        <Checkbox
+          checked={syncStatus}
+          onChange={setSyncStatus}
+          disabled={busy}
+          description={
+            syncStatus && webhookMissing
+              ? "Zendesk didn't let Tellfix add the webhook and trigger that tell it when a ticket's status changes, so that side doesn't sync yet. It takes a Zendesk admin's sign-in. Save again to retry."
+              : syncStatus
+                ? "Tellfix adds a webhook and a trigger in Zendesk, so Zendesk tells Tellfix when a ticket's status changes. That takes a Zendesk admin's sign-in."
+                : "Tickets and reports stay where they are on each side."
+          }
+          descriptionClassName={syncStatus && webhookMissing ? "mt-2 text-xs text-error" : "mt-2 text-xs text-muted"}
+        >
           Solve tickets and resolve reports together, and reopen them together
         </Checkbox>
-        {syncStatus && webhookMissing ? (
-          <p className="mt-2 text-xs text-error">
-            Zendesk didn't let Tellfix add the webhook and trigger that tell it when a ticket's status changes, so that
-            side doesn't sync yet. It takes a Zendesk admin's sign-in. Save again to retry.
-          </p>
-        ) : (
-          <p className="mt-2 text-xs text-muted">
-            {syncStatus
-              ? "Tellfix adds a webhook and a trigger in Zendesk, so Zendesk tells Tellfix when a ticket's status changes. That takes a Zendesk admin's sign-in."
-              : "Tickets and reports stay where they are on each side."}
-          </p>
-        )}
       </div>
 
       <DestinationSettingsFooter {...footerProps} />

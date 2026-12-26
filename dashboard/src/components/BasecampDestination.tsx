@@ -240,21 +240,21 @@ function TodoSettings(props: OAuthSettingsRenderProps<"basecamp">) {
       </div>
 
       <div className="pt-3">
-        <Checkbox checked={syncStatus} onChange={setSyncStatus} disabled={busy}>
+        <Checkbox
+          checked={syncStatus}
+          onChange={setSyncStatus}
+          disabled={busy}
+          description={
+            syncStatus && webhookMissing
+              ? "Basecamp didn't let Tellfix add the webhook that tells it when a to-do is completed or uncompleted, so that side doesn't sync yet. Save again to retry."
+              : syncStatus
+                ? "Tellfix adds a webhook to the project, so Basecamp tells it when a to-do is completed or uncompleted."
+                : "To-dos and reports stay as they are on each side."
+          }
+          descriptionClassName={syncStatus && webhookMissing ? "mt-2 text-xs text-error" : "mt-2 text-xs text-muted"}
+        >
           Mark to-dos and reports done, and not done, on both sides
         </Checkbox>
-        {syncStatus && webhookMissing ? (
-          <p className="mt-2 text-xs text-error">
-            Basecamp didn't let Tellfix add the webhook that tells it when a to-do is completed or uncompleted, so that
-            side doesn't sync yet. Save again to retry.
-          </p>
-        ) : (
-          <p className="mt-2 text-xs text-muted">
-            {syncStatus
-              ? "Tellfix adds a webhook to the project, so Basecamp tells it when a to-do is completed or uncompleted."
-              : "To-dos and reports stay as they are on each side."}
-          </p>
-        )}
       </div>
 
       <DestinationSettingsFooter {...footerProps} />

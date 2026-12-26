@@ -316,12 +316,15 @@ export function ReviewLinks({
       </div>
 
       <div className="rounded-xl bg-elevated px-4 py-3.5">
-        <Checkbox checked={state.required} onChange={setRequired} disabled={!admin || busy !== null}>
+        <Checkbox
+          checked={state.required}
+          onChange={setRequired}
+          disabled={!admin || busy !== null}
+          description="Everyone else sees no widget, and reports without a working link are refused."
+          descriptionClassName="mt-1 pl-6 text-xs text-muted"
+        >
           Show the widget only to visitors with a review link
         </Checkbox>
-        <p className="mt-1 pl-6 text-xs text-muted">
-          Everyone else sees no widget, and reports without a working link are refused.
-        </p>
         {state.required && countActive() === 0 && (
           <StatusBanner className="mt-3 text-xs">
             No active review links exist. The widget is currently hidden for all visitors and all reports will be
