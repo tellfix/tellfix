@@ -113,6 +113,19 @@ describe("the widget's design rules", () => {
     expect(offenders(FOCUS_HIDDEN)).toEqual([]);
   });
 
+  it("does not wash out disabled controls with low-opacity modifiers below 60%", () => {
+    const allowedOpacity = (token: string): boolean => {
+      const value = token.slice("disabled:opacity-".length);
+      if (/^\d+$/.test(value)) return Number(value) >= 60;
+      const pct = /^\[(\d+(?:\.\d+)?)%\]$/.exec(value);
+      if (pct) return Number(pct[1]) >= 60;
+      const dec = /^\[(\d*\.?\d+)\]$/.exec(value);
+      if (dec) return Number(dec[1]) >= 0.6;
+      return false;
+    };
+    expect(badTokens(/\bdisabled:opacity-(?:\d+|\[[^\]]+\])/g, allowedOpacity)).toEqual([]);
+  });
+
   it("keeps every focus outline in forced-colors mode, in the Highlight colour", () => {
     const text = (name: string) => FILES.find((f) => f.name === name)!.lines.join("\n");
     const forced = /@media \(forced-colors: ?active\) ?\{[^@]*outline(?:-color)?: ?[^;]*Highlight/;
