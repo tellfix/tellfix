@@ -10,8 +10,10 @@ import { Lightbox } from "../components/Lightbox";
 import { ReportEnvironment, ReportHeaderMeta, ReportMediaColumn, ReportTranscript } from "../components/ReportContent";
 import { Button } from "../components/ui/button";
 import { InlineRetryError } from "../components/ui/inline-retry-error";
+import { useLiveAnnouncer } from "../components/ui/live-announcer-context";
 import { LoadError } from "../components/ui/load-error";
 import { Loading } from "../components/ui/loading";
+import { StatusBanner } from "../components/ui/status-banner";
 import { api, ApiError } from "../lib/api";
 import { getReportNoteDisplay, issueTitle } from "../lib/issue";
 import { useAppEvents } from "../lib/use-app-events";
@@ -48,6 +50,7 @@ function GuestHead() {
 }
 
 function GuestCommentsSection({ token }: { token: string }) {
+  const { announce } = useLiveAnnouncer();
   const [comments, setComments] = useState<SharedComment[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -115,6 +118,7 @@ function GuestCommentsSection({ token }: { token: string }) {
       });
       setComments((prev) => [...prev, created]);
       setBody("");
+      announce("Comment posted.", "polite");
     } catch (err) {
       setSubmitError((err as Error).message);
     } finally {
@@ -130,7 +134,7 @@ function GuestCommentsSection({ token }: { token: string }) {
       </div>
 
       {!loaded ? (
-        <p className="px-1 text-xs text-muted">Loading comments…</p>
+        <Loading label="Loading comments…" className="block px-1 text-xs" />
       ) : loadError ? (
         <InlineRetryError className="px-1" message={loadError} onRetry={retryComments} />
       ) : threads.length === 0 ? (
@@ -235,11 +239,7 @@ function GuestCommentsSection({ token }: { token: string }) {
             className="w-full resize-y rounded-lg border border-interactive bg-background p-2.5 text-sm text-emphasis focus-ring placeholder:text-muted"
           />
         </div>
-        {submitError && (
-          <p role="alert" className="text-xs text-error">
-            {submitError}
-          </p>
-        )}
+        {submitError && <StatusBanner className="text-xs">{submitError}</StatusBanner>}
         <div className="flex items-center justify-between gap-2">
           <span className="text-xs text-muted">Visible to anyone with this share link</span>
           <Button type="submit" size="sm" disabled={busy || !guestName.trim() || !body.trim()}>
