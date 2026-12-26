@@ -2183,7 +2183,7 @@ export function Reports() {
               aria-disabled={exporting !== null || nothingListed}
               title={nothingListed ? "No matching reports to export" : undefined}
               onClick={() => void exportReports("listed")}
-              className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs text-muted hover:bg-interactive-hover hover:text-emphasis focus-ring aria-disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs text-muted hover:bg-interactive-hover hover:text-emphasis focus-ring aria-disabled:cursor-not-allowed aria-disabled:bg-transparent aria-disabled:text-muted aria-disabled:hover:bg-transparent aria-disabled:hover:text-muted"
             >
               <Download className="size-3.5 shrink-0" aria-hidden />
               {exporting === "listed" ? (

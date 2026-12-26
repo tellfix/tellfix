@@ -67,7 +67,7 @@ export function Select({
         aria-invalid={ariaInvalid}
         className={cn(
           "flex min-h-6 items-center justify-between gap-2 text-left focus-ring open-ring data-[placeholder]:text-muted [&>span]:truncate",
-          "aria-invalid:border-error disabled:cursor-not-allowed disabled:opacity-50",
+          "aria-invalid:border-error disabled:cursor-not-allowed disabled:bg-elevated disabled:text-muted",
           "enabled:hover:bg-interactive-hover enabled:active:bg-interactive-hover data-[state=open]:bg-interactive-hover",
           className,
         )}
@@ -100,7 +100,7 @@ export function Select({
                 disabled={o.disabled}
                 className={cn(
                   "flex cursor-default select-none items-center justify-between gap-2.5 rounded-sm px-2.5 py-1.5 text-sm text-default forced-focus-ring focus-ring-inset",
-                  "data-[highlighted]:bg-interactive-hover data-[highlighted]:text-emphasis data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
+                  "data-[highlighted]:bg-interactive-hover data-[highlighted]:text-emphasis data-[disabled]:pointer-events-none data-[disabled]:text-muted",
                 )}
               >
                 <span className="min-w-0 truncate" title={o.label}>

@@ -178,7 +178,7 @@ export function IssuePropertiesCard({
                     disabled={busy}
                     onClick={() => toggleTag(tag.id)}
                     aria-label={`Remove tag ${tag.name}`}
-                    className="-my-1 -mr-2 -ml-1 inline-flex size-6 items-center rounded-sm pl-1 text-muted focus-ring focus-ring-inset hover:text-emphasis disabled:opacity-50"
+                    className="-my-1 -mr-2 -ml-1 inline-flex size-6 items-center rounded-sm pl-1 text-muted focus-ring focus-ring-inset enabled:hover:text-emphasis disabled:cursor-not-allowed disabled:text-muted"
                   >
                     <X className="size-3" />
                   </button>
@@ -193,7 +193,7 @@ export function IssuePropertiesCard({
                   setTagError(null);
                 }}
                 aria-expanded={popoverOpen}
-                className="inline-flex h-7 items-center gap-1 rounded-md border border-interactive px-2 text-xs text-muted focus-ring hover:bg-interactive-hover hover:text-emphasis disabled:opacity-50"
+                className="inline-flex h-7 items-center gap-1 rounded-md border border-interactive px-2 text-xs text-muted focus-ring enabled:hover:bg-interactive-hover enabled:hover:text-emphasis disabled:cursor-not-allowed disabled:border-default disabled:bg-elevated disabled:text-muted"
               >
                 <Plus className="size-3" aria-hidden />
                 {attached.length === 0 ? "Add tags" : "Add"}
@@ -287,7 +287,7 @@ export function IssuePropertiesCard({
                     // Not `disabled`, which would lose the focus if creating fails.
                     aria-disabled={creating}
                     onClick={(e) => void createAndAttach(e.detail === 0 ? e.currentTarget : undefined)}
-                    className="mt-1.5 flex w-full items-center gap-1.5 rounded-md bg-elevated px-2 py-1.5 text-left text-xs text-emphasis focus-ring hover:bg-interactive-hover disabled:opacity-50 aria-disabled:opacity-50"
+                    className="mt-1.5 flex w-full items-center gap-1.5 rounded-md bg-elevated px-2 py-1.5 text-left text-xs text-emphasis focus-ring enabled:hover:bg-interactive-hover disabled:cursor-not-allowed disabled:bg-elevated disabled:text-muted aria-disabled:cursor-not-allowed aria-disabled:bg-elevated aria-disabled:text-muted aria-disabled:hover:bg-elevated"
                   >
                     <Plus className="size-3.5 shrink-0" aria-hidden />
                     {creating ? "Creating…" : `Create "${search.trim()}"`}

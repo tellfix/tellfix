@@ -159,7 +159,7 @@ function Step({
   const box = "grid size-6 place-items-center rounded-md [&_svg]:size-4";
   if (!item) {
     return (
-      <button type="button" disabled aria-label={label} className={`${box} opacity-40`}>
+      <button type="button" disabled aria-label={label} className={`${box} cursor-not-allowed text-muted`}>
         {children}
       </button>
     );
@@ -864,7 +864,7 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
                   setConfirmDelete(true);
                 }}
                 aria-label="Delete report"
-                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-error bg-error px-2.5 text-xs text-error focus-ring hover:bg-error-hover disabled:opacity-50"
+                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-error bg-error px-2.5 text-xs text-error focus-ring enabled:hover:bg-error-hover disabled:cursor-not-allowed disabled:border-default disabled:bg-elevated disabled:text-muted"
               >
                 <Trash2 className="size-3.5" aria-hidden />
                 Delete
@@ -899,7 +899,7 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
                 type="button"
                 disabled={triage.busy}
                 onClick={() => void unmergeCurrent()}
-                className="hit-target-y shrink-0 rounded-sm text-xs text-muted focus-ring hover:text-emphasis disabled:opacity-50"
+                className="hit-target-y shrink-0 rounded-sm text-xs text-muted focus-ring enabled:hover:text-emphasis disabled:cursor-not-allowed disabled:text-muted"
               >
                 Unmerge
               </button>

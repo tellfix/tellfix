@@ -218,7 +218,7 @@ export function ProjectTagsSettings({ projectId, canManage }: { projectId: strin
                           setEditDescription(tag.description ?? "");
                         }}
                         aria-label={`Rename tag ${tag.name}`}
-                        className="rounded-md p-1.5 text-muted focus-ring hover:bg-interactive-hover hover:text-emphasis disabled:opacity-50"
+                        className="rounded-md p-1.5 text-muted focus-ring enabled:hover:bg-interactive-hover enabled:hover:text-emphasis disabled:cursor-not-allowed disabled:text-muted"
                       >
                         <Pencil className="size-3.5" />
                       </button>
@@ -227,7 +227,7 @@ export function ProjectTagsSettings({ projectId, canManage }: { projectId: strin
                         disabled={busy}
                         onClick={() => requestDeleteTag(tag)}
                         aria-label={`Delete tag ${tag.name}`}
-                        className="rounded-md p-1.5 text-muted focus-ring hover:bg-interactive-hover hover:text-error disabled:opacity-50"
+                        className="rounded-md p-1.5 text-muted focus-ring enabled:hover:bg-interactive-hover enabled:hover:text-error disabled:cursor-not-allowed disabled:text-muted"
                       >
                         <Trash2 className="size-3.5" />
                       </button>
