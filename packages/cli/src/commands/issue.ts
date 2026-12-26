@@ -1,12 +1,15 @@
-import type {
-  Delivery,
-  Issue,
-  IssueCloseReason,
-  IssueKind,
-  IssuePriority,
-  IssueStatus,
-  IssueTriagePatch,
-  SimilarIssue,
+import {
+  INTEGRATION_PROVIDERS,
+  ISSUE_CLOSE_REASONS,
+  ISSUE_KINDS,
+  ISSUE_PRIORITIES,
+  ISSUE_STATUSES,
+  type Delivery,
+  type Issue,
+  type IssueKind,
+  type IssueStatus,
+  type IssueTriagePatch,
+  type SimilarIssue,
 } from "@tellfix/shared";
 
 import { text, type Command, type Invocation } from "../command.ts";
@@ -20,32 +23,6 @@ import { placeName } from "../environment.ts";
 import { importIssues } from "./import.ts";
 import { projectId } from "./project.ts";
 
-const STATUSES: readonly IssueStatus[] = ["new", "open", "in_progress", "resolved", "closed"];
-const KINDS: readonly IssueKind[] = ["bug", "feature"];
-const PRIORITIES: readonly IssuePriority[] = ["none", "low", "medium", "high", "urgent"];
-const CLOSE_REASONS: readonly IssueCloseReason[] = ["wont_fix", "duplicate", "not_reproducible", "spam"];
-const PROVIDERS = [
-  "github",
-  "azure-devops",
-  "slack",
-  "linear",
-  "jira",
-  "webhook",
-  "teams",
-  "discord",
-  "shortcut",
-  "gitlab",
-  "clickup",
-  "trello",
-  "asana",
-  "notion",
-  "zendesk",
-  "intercom",
-  "monday",
-  "basecamp",
-  "wrike",
-  "teamwork",
-] as const;
 /** The API's limit on one bulk edit. */
 const MAX_BULK = 100;
 const DEFAULT_LIMIT = 30;
@@ -56,16 +33,16 @@ function statusesFrom(flag: string): IssueStatus[] {
     .split(",")
     .map((part) => part.trim().toLowerCase().replaceAll("-", "_"))
     .filter(Boolean);
-  const unknown = wanted.filter((status) => !STATUSES.some((known) => known === status));
+  const unknown = wanted.filter((status) => !ISSUE_STATUSES.some((known) => known === status));
   if (unknown.length > 0 || wanted.length === 0) {
-    throw usageError(`--status takes ${STATUSES.join(", ")}; got ${flag}`);
+    throw usageError(`--status takes ${ISSUE_STATUSES.join(", ")}; got ${flag}`);
   }
-  return STATUSES.filter((status) => wanted.includes(status));
+  return ISSUE_STATUSES.filter((status) => wanted.includes(status));
 }
 
 function kindFrom(flag: string): IssueKind {
-  const kind = KINDS.find((known) => known === flag.trim().toLowerCase());
-  if (!kind) throw usageError(`--kind takes ${KINDS.join(" or ")}; got ${flag}`);
+  const kind = ISSUE_KINDS.find((known) => known === flag.trim().toLowerCase());
+  if (!kind) throw usageError(`--kind takes ${ISSUE_KINDS.join(" or ")}; got ${flag}`);
   return kind;
 }
 
@@ -92,7 +69,7 @@ const list: Command = {
     "  -p, --project <id or name>  Which project (or set TELLFIX_PROJECT).",
     "                              Not needed when you have only one",
     "  -s, --status <list>         Only these, comma-separated:",
-    `                              ${STATUSES.join(", ")}`,
+    `                              ${ISSUE_STATUSES.join(", ")}`,
     "  -k, --kind <kind>           Only bug reports, or only feature requests",
     "  -a, --for-agent             Only the reports sent to a coding agent,",
     "                              such as comments left on the page",
@@ -256,14 +233,14 @@ function oneOf<T extends string>(flag: string, value: string, allowed: readonly 
 /** The change `issue update`'s flags ask for. A reason is what closes a
  *  report, so `--reason` alone means closed, and closed needs one. */
 function triagePatch(flags: { status?: string; priority?: string; reason?: string }): IssueTriagePatch {
-  const reason = flags.reason === undefined ? undefined : oneOf("reason", flags.reason, CLOSE_REASONS);
-  const status = flags.status === undefined ? reason && "closed" : oneOf("status", flags.status, STATUSES);
-  const priority = flags.priority === undefined ? undefined : oneOf("priority", flags.priority, PRIORITIES);
+  const reason = flags.reason === undefined ? undefined : oneOf("reason", flags.reason, ISSUE_CLOSE_REASONS);
+  const status = flags.status === undefined ? reason && "closed" : oneOf("status", flags.status, ISSUE_STATUSES);
+  const priority = flags.priority === undefined ? undefined : oneOf("priority", flags.priority, ISSUE_PRIORITIES);
   if (status === undefined && priority === undefined) {
     throw usageError("Nothing to change: pass --status, --priority or --reason");
   }
   if (status === "closed" && !reason) {
-    throw usageError(`Closing needs a reason: --reason ${CLOSE_REASONS.join(", ")}`);
+    throw usageError(`Closing needs a reason: --reason ${ISSUE_CLOSE_REASONS.join(", ")}`);
   }
   if (reason && status !== "closed") {
     throw usageError(`--reason goes with closing a report, not with --status ${status}`);
@@ -300,10 +277,10 @@ const update: Command = {
     reason: { type: "string" },
   },
   help: [
-    `  -s, --status <status>  ${STATUSES.join(", ")}`,
-    `  --priority <priority>  ${PRIORITIES.join(", ")}`,
+    `  -s, --status <status>  ${ISSUE_STATUSES.join(", ")}`,
+    `  --priority <priority>  ${ISSUE_PRIORITIES.join(", ")}`,
     "  --reason <reason>      Close the report, and say why:",
-    `                         ${CLOSE_REASONS.join(", ")}`,
+    `                         ${ISSUE_CLOSE_REASONS.join(", ")}`,
     "",
     `Several ids change together or not at all (up to ${MAX_BULK}). Each change is`,
     "recorded in the report's activity under your name.",
@@ -417,7 +394,7 @@ const send: Command = {
   usage: "<id> [--to <tracker>]",
   options: { to: { type: "string" } },
   help: [
-    `  --to <tracker>  Only this one: ${PROVIDERS.join(", ")}`,
+    `  --to <tracker>  Only this one: ${INTEGRATION_PROVIDERS.join(", ")}`,
     "",
     "Files the report in each tracker the project is set up to send to, or",
     "tries again one that failed. Prints where it landed. Exits 1 when a",
@@ -429,7 +406,7 @@ const send: Command = {
     const [id, ...extra] = invocation.args;
     if (!id || extra.length > 0) throw usageError("issue send takes one id", "Find it with `tellfix issue list`.");
     const to = text(invocation, "to");
-    const provider = to === undefined ? undefined : oneOf("to", to, PROVIDERS);
+    const provider = to === undefined ? undefined : oneOf("to", to, INTEGRATION_PROVIDERS);
 
     const all = await (await clientFor(invocation)).send<Delivery[]>(
       "POST",

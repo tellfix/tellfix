@@ -1,11 +1,16 @@
-import type {
-  Delivery,
-  ImportItem,
-  ImportResult,
-  Issue,
-  IssueTriagePatch,
-  Project,
-  SimilarIssue,
+import {
+  INTEGRATION_PROVIDERS,
+  ISSUE_CLOSE_REASONS,
+  ISSUE_KINDS,
+  ISSUE_PRIORITIES,
+  ISSUE_STATUSES,
+  type Delivery,
+  type ImportItem,
+  type ImportResult,
+  type Issue,
+  type IssueTriagePatch,
+  type Project,
+  type SimilarIssue,
 } from "@tellfix/shared";
 import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
@@ -46,32 +51,6 @@ export interface ToolContext {
    *  them out, and a tool whose API isn't there is not offered. */
   modules: { triage: boolean; integrations: boolean };
 }
-
-const STATUSES = ["new", "open", "in_progress", "resolved", "closed"] as const;
-const PRIORITIES = ["none", "low", "medium", "high", "urgent"] as const;
-const CLOSE_REASONS = ["wont_fix", "duplicate", "not_reproducible", "spam"] as const;
-const PROVIDERS = [
-  "github",
-  "azure-devops",
-  "slack",
-  "linear",
-  "jira",
-  "webhook",
-  "teams",
-  "discord",
-  "shortcut",
-  "gitlab",
-  "clickup",
-  "trello",
-  "asana",
-  "notion",
-  "zendesk",
-  "intercom",
-  "monday",
-  "basecamp",
-  "wrike",
-  "teamwork",
-] as const;
 
 /** The API's limit on one bulk edit, and on one import. */
 const MAX_BULK = 100;
@@ -225,10 +204,10 @@ export function createTellfixServer(ctx: ToolContext): McpServer {
           .optional()
           .describe("The project's id or name. Not needed when the account has only one project."),
         status: z
-          .array(z.enum(STATUSES))
+          .array(z.enum(ISSUE_STATUSES))
           .optional()
           .describe("Only reports with one of these statuses. Leave out for all."),
-        kind: z.enum(["bug", "feature"]).optional().describe("Only bug reports, or only feature requests."),
+        kind: z.enum(ISSUE_KINDS).optional().describe("Only bug reports, or only feature requests."),
         for_agent: z
           .boolean()
           .optional()
@@ -310,10 +289,10 @@ export function createTellfixServer(ctx: ToolContext): McpServer {
         description: `Change the status or priority of one or more reports (up to ${MAX_BULK}), close them with a reason, or merge them into another report as duplicates. Several change together or not at all, and each change is recorded in the report's activity under the account's name.`,
         inputSchema: z.object({
           ids: z.array(z.string().min(1)).min(1).max(MAX_BULK).describe("The reports' ids."),
-          status: z.enum(STATUSES).optional().describe("The new status. closed needs close_reason."),
-          priority: z.enum(PRIORITIES).optional().describe("The new priority."),
+          status: z.enum(ISSUE_STATUSES).optional().describe("The new status. closed needs close_reason."),
+          priority: z.enum(ISSUE_PRIORITIES).optional().describe("The new priority."),
           close_reason: z
-            .enum(CLOSE_REASONS)
+            .enum(ISSUE_CLOSE_REASONS)
             .optional()
             .describe("Why the reports are closed. Given alone, it closes them."),
           duplicate_of: z
@@ -347,7 +326,7 @@ export function createTellfixServer(ctx: ToolContext): McpServer {
             throw new ToolError("Nothing to change: pass status, priority or close_reason.");
           }
           if (nextStatus === "closed" && !reason) {
-            throw new ToolError(`Closing needs a close_reason: ${CLOSE_REASONS.join(", ")}.`);
+            throw new ToolError(`Closing needs a close_reason: ${ISSUE_CLOSE_REASONS.join(", ")}.`);
           }
           if (reason && nextStatus !== "closed") {
             throw new ToolError(`close_reason goes with closing a report, not with status ${nextStatus}.`);
@@ -389,7 +368,10 @@ export function createTellfixServer(ctx: ToolContext): McpServer {
           "File a report in the trackers its project sends to (GitHub, Azure DevOps, Linear, Shortcut, GitLab, Jira, ClickUp, Trello, Asana, Notion, Zendesk, Intercom, Monday.com, Basecamp, Wrike, Teamwork, Slack, Microsoft Teams, Discord, a webhook) now, or retry one that failed. Answers where it landed.",
         inputSchema: z.object({
           id: z.string().min(1).describe("The report's id."),
-          to: z.enum(PROVIDERS).optional().describe("Only this tracker. Leave out for every one the project sends to."),
+          to: z
+            .enum(INTEGRATION_PROVIDERS)
+            .optional()
+            .describe("Only this tracker. Leave out for every one the project sends to."),
         }),
         annotations: {
           title: "Send a report to a tracker",
@@ -460,10 +442,10 @@ export function createTellfixServer(ctx: ToolContext): McpServer {
                 .string()
                 .optional()
                 .describe("Its description: what the reporter wrote. Needs this, a title or both."),
-              kind: z.enum(["bug", "feature"]).optional().describe("A bug report or a feature request. Default bug."),
-              status: z.enum(STATUSES).optional().describe("Its status. Default new. closed needs close_reason."),
-              close_reason: z.enum(CLOSE_REASONS).optional().describe("Why it was closed."),
-              priority: z.enum(PRIORITIES).optional().describe("Its priority. Default none."),
+              kind: z.enum(ISSUE_KINDS).optional().describe("A bug report or a feature request. Default bug."),
+              status: z.enum(ISSUE_STATUSES).optional().describe("Its status. Default new. closed needs close_reason."),
+              close_reason: z.enum(ISSUE_CLOSE_REASONS).optional().describe("Why it was closed."),
+              priority: z.enum(ISSUE_PRIORITIES).optional().describe("Its priority. Default none."),
               page_url: z.string().optional().describe("The page it is about, an http(s) address."),
               reporter_name: z.string().optional().describe("Who reported it."),
               reporter_email: z.string().optional().describe("The reporter's email address."),

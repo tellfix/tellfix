@@ -19,7 +19,8 @@ export type TranscriptStatus = "pending" | "done" | "failed";
 
 /** Where an issue is in triage. Every report arrives as `new`; `closed` means
  *  it won't be acted on, with a `closeReason` saying why. */
-export type IssueStatus = "new" | "open" | "in_progress" | "resolved" | "closed";
+export const ISSUE_STATUSES = ["new", "open", "in_progress", "resolved", "closed"] as const;
+export type IssueStatus = (typeof ISSUE_STATUSES)[number];
 
 /** GET /api/projects/:id/issues/counts: how many of a project's reports match
  *  the list's filters, in each status and in all. */
@@ -29,9 +30,11 @@ export interface IssueCounts {
 }
 
 /** Linear's and GitHub Projects' scale, so it maps across without translation. */
-export type IssuePriority = "none" | "low" | "medium" | "high" | "urgent";
+export const ISSUE_PRIORITIES = ["none", "low", "medium", "high", "urgent"] as const;
+export type IssuePriority = (typeof ISSUE_PRIORITIES)[number];
 
-export type IssueCloseReason = "wont_fix" | "duplicate" | "not_reproducible" | "spam";
+export const ISSUE_CLOSE_REASONS = ["wont_fix", "duplicate", "not_reproducible", "spam"] as const;
+export type IssueCloseReason = (typeof ISSUE_CLOSE_REASONS)[number];
 
 /** The triage fields a Customer can change, all optional. A `closeReason`
  *  only goes with `status: "closed"`; leaving `closed` clears it. */

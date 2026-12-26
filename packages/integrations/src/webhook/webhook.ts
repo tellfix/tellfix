@@ -13,6 +13,7 @@ import type {
   RequestEntry,
   SentryEventSummary,
   SlowInteraction,
+  StatusSyncProvider,
   WebhookEventType,
 } from "@tellfix/shared";
 
@@ -56,24 +57,7 @@ export interface WebhookPayload {
  *  `jira`, `clickup`, `trello`, `asana`, `notion`, `zendesk`, `intercom`, `monday`, `basecamp`, `wrike`, `teamwork`): the item the report was filed as was closed or reopened there,
  *  and two-way sync followed it. */
 export interface WebhookActor {
-  type:
-    | "user"
-    | "github"
-    | "azure-devops"
-    | "linear"
-    | "shortcut"
-    | "gitlab"
-    | "jira"
-    | "clickup"
-    | "trello"
-    | "asana"
-    | "notion"
-    | "zendesk"
-    | "intercom"
-    | "monday"
-    | "basecamp"
-    | "wrike"
-    | "teamwork";
+  type: "user" | StatusSyncProvider;
   /** The member's Tellfix id; null for a tracker, or an Account since deleted. */
   id: string | null;
   name: string | null;

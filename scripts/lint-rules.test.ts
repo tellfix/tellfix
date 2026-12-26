@@ -48,7 +48,7 @@ const PROBES: Probe[] = [
   { dir: "backend/convex", code: `export const f = (db: any, id: any) => db.delete("users", id);`, fires: false },
   { dir: "packages/cli/src/commands", code: `import { readFileSync } from "node:fs";`, fires: true },
   { dir: "packages/cli/src/commands", code: `export const argv = process.argv;`, fires: true },
-  { dir: "packages/cli/src/commands", code: `import { x } from "@tellfix/shared";`, fires: true },
+  { dir: "packages/cli/src/commands", code: `import { INTEGRATION_PROVIDERS } from "@tellfix/shared";`, fires: false },
   { dir: "packages/cli/src/commands", code: `import type { Issue } from "@tellfix/shared";`, fires: false },
   { dir: "packages/core/src", code: `import { record } from "rrweb";`, fires: true },
   { dir: "packages/core/src", code: `import type { eventWithTime } from "rrweb";`, fires: false },
