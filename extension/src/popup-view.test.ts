@@ -619,6 +619,50 @@ describe("the popup", () => {
     expect(actions.open).toHaveBeenCalledWith("extension");
   });
 
+  it("shows pending label and status text only on the clicked capture button while disabling all capture controls", () => {
+    const readyStatus: Status = { ...signedIn, projectId: "p1" };
+    const { root, actions, buttonNamed } = draw(readyStatus);
+    const screenshotBtn = buttonNamed("Screenshot")!;
+    const recordBtn = buttonNamed("Record")!;
+    const reportBtn = buttonNamed("Report a bug on this page")!;
+    const statusNote = root.querySelector(".status-note")!;
+
+    drawPopup(root, readyStatus, actions, { pending: "open-screenshot" });
+    expect(screenshotBtn.textContent).toBe("Starting...");
+    expect(recordBtn.textContent).toBe("Record");
+    expect(reportBtn.textContent).toBe("Report a bug on this page");
+    expect(screenshotBtn.disabled).toBe(true);
+    expect(recordBtn.disabled).toBe(true);
+    expect(reportBtn.disabled).toBe(true);
+    expect(statusNote.textContent).toBe("Starting screenshot...");
+
+    drawPopup(root, readyStatus, actions, { pending: "open-record" });
+    expect(screenshotBtn.textContent).toBe("Screenshot");
+    expect(recordBtn.textContent).toBe("Starting...");
+    expect(reportBtn.textContent).toBe("Report a bug on this page");
+    expect(screenshotBtn.disabled).toBe(true);
+    expect(recordBtn.disabled).toBe(true);
+    expect(reportBtn.disabled).toBe(true);
+    expect(statusNote.textContent).toBe("Starting recording...");
+
+    drawPopup(root, readyStatus, actions, { pending: "open" });
+    expect(screenshotBtn.textContent).toBe("Screenshot");
+    expect(recordBtn.textContent).toBe("Record");
+    expect(reportBtn.textContent).toBe("Opening...");
+    expect(screenshotBtn.disabled).toBe(true);
+    expect(recordBtn.disabled).toBe(true);
+    expect(reportBtn.disabled).toBe(true);
+    expect(statusNote.textContent).toBe("Opening...");
+
+    drawPopup(root, readyStatus, actions, { pending: null });
+    expect(screenshotBtn.textContent).toBe("Screenshot");
+    expect(recordBtn.textContent).toBe("Record");
+    expect(reportBtn.textContent).toBe("Report a bug on this page");
+    expect(screenshotBtn.disabled).toBe(false);
+    expect(recordBtn.disabled).toBe(false);
+    expect(reportBtn.disabled).toBe(false);
+  });
+
   it("offers the site's logs from before the click as a checkbox, where they can be kept", () => {
     const checkbox = (root: HTMLElement) => root.querySelector<HTMLInputElement>('input[type="checkbox"]');
     const off = draw({ ...signedIn, projectId: "p1", autoCapture: false });
