@@ -10,6 +10,7 @@ import type { ProjectChange } from "../lib/useProject";
 import { useConfirm } from "./confirm-context";
 import { Button } from "./ui/button";
 import { useLiveAnnouncer } from "./ui/live-announcer-context";
+import { Loading } from "./ui/loading";
 import { StatusBanner } from "./ui/status-banner";
 
 const POLL_INTERVAL_MS = 5000;
@@ -108,6 +109,8 @@ function ProjectInstallPanel({
     }
   }
 
+  const initialLoading = status === null && error === null;
+  const busy = initialLoading || checking;
   const lastOk = status?.lastOk ?? null;
   const lastBlocked = status?.lastBlocked ?? null;
   // A ping turned away matters only while it is the latest word: once a page
@@ -156,14 +159,16 @@ function ProjectInstallPanel({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-sm font-bold text-emphasis">Verify install</h2>
         <div className="flex flex-wrap items-center gap-2">
-          <Button type="button" variant="secondary" size="sm" onClick={() => void checkAgain()} disabled={checking}>
+          <Button type="button" variant="secondary" size="sm" onClick={() => void checkAgain()} disabled={busy}>
             <RefreshCw aria-hidden className="h-3.5 w-3.5" />
-            {checking ? "Checking..." : "Check again"}
+            {busy ? "Checking..." : "Check again"}
           </Button>
         </div>
       </div>
 
-      <div className="mt-3 space-y-2.5 text-sm">
+      <div className="mt-3 min-h-6 space-y-2.5 text-sm">
+        {initialLoading && <Loading label="Checking install status..." className="block" />}
+
         {error && (
           <p role="alert" className="flex items-center gap-2 text-error">
             <AlertCircle aria-hidden className="h-4 w-4 shrink-0" />
