@@ -16,6 +16,12 @@ export interface IngestLimits {
   /** The structured `json` part. Optional so a full set of limits written
    *  before it existed still type-checks; absent means 2MB. */
   jsonBytes?: number;
+  /** Maximum number of user-uploaded file attachments. Absent means 5. */
+  maxAttachments?: number;
+  /** Maximum size of a single file attachment in bytes. Absent means 10MB. */
+  attachmentBytes?: number;
+  /** Maximum combined size of all file attachments in bytes. Absent means 25MB. */
+  attachmentsTotalBytes?: number;
   /** Optional ceiling on the entire multipart request body; when omitted,
    *  derived from the sum of part limits plus modest framing overhead. */
   totalBytes?: number;
@@ -27,9 +33,12 @@ export interface IngestLimits {
  *  UTF-8 encoded), plus at most 512 KB of opt-in request payloads (the
  *  widget's `PAYLOAD_BUDGET_BYTES`); this leaves room above that. */
 const DEFAULT_JSON_BYTES = 2 * 1024 * 1024;
+const DEFAULT_MAX_ATTACHMENTS = 5;
+const DEFAULT_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+const DEFAULT_ATTACHMENTS_TOTAL_BYTES = 25 * 1024 * 1024;
 
 /** Screenshot 5MB, video 50MB, session 15MB, audio 10MB, events and crash
- *  1MB each, structured `json` part 2MB. */
+ *  1MB each, structured `json` part 2MB, up to 5 attachments (10MB each, 25MB total). */
 export const DEFAULT_INGEST_LIMITS: IngestLimits = {
   screenshotBytes: 5 * 1024 * 1024,
   videoBytes: 50 * 1024 * 1024,
@@ -38,6 +47,9 @@ export const DEFAULT_INGEST_LIMITS: IngestLimits = {
   eventsBytes: 1024 * 1024,
   crashBytes: 1024 * 1024,
   jsonBytes: DEFAULT_JSON_BYTES,
+  maxAttachments: DEFAULT_MAX_ATTACHMENTS,
+  attachmentBytes: DEFAULT_ATTACHMENT_BYTES,
+  attachmentsTotalBytes: DEFAULT_ATTACHMENTS_TOTAL_BYTES,
 };
 
 /** Modest multipart framing overhead (boundaries, part headers, and small
@@ -59,6 +71,7 @@ export function maxIngestBodyBytes(limits: IngestLimits): number {
     limits.eventsBytes +
     limits.crashBytes +
     (limits.jsonBytes ?? DEFAULT_JSON_BYTES) +
+    (limits.attachmentsTotalBytes ?? DEFAULT_ATTACHMENTS_TOTAL_BYTES) +
     MULTIPART_OVERHEAD_BYTES
   );
 }
@@ -77,6 +90,18 @@ export interface IngestFiles {
   events?: File;
   /** A native app's last crash: a `CrashContext`, application/json. */
   crash?: File;
+  /** Supporting files attached by the reporter. */
+  attachments?: File[];
+}
+
+/** A validated user-uploaded file attachment with its sanitized filename,
+ *  safe canonical MIME type, and canonical file extension. */
+export interface ParsedAttachment {
+  file: File;
+  filename: string;
+  mime: string;
+  ext: string;
+  sizeBytes: number;
 }
 
 /** What to send back when an upload is rejected. */
@@ -129,6 +154,8 @@ export type IngestResult =
       events?: AppEventLog;
       /** The `crash` part, read and checked. */
       crash?: CrashContext;
+      /** Validated user-uploaded file attachments, when any were sent. */
+      attachments?: ParsedAttachment[];
       /** The whole multipart body, for parts the format does not define, such
        *  as the `context` part a host's own transport adds. The request body
        *  can only be read once, so it is handed back here. */
@@ -240,6 +267,36 @@ export async function parseIngest(request: Request, limits: IngestLimits): Promi
     crash = context;
   }
 
+  // --- user-uploaded supporting file attachments (optional) ---
+  const rawAttachments = form.getAll("attachments");
+  let parsedAttachments: ParsedAttachment[] | undefined;
+  if (rawAttachments.length > 0) {
+    const maxAttachments = limits.maxAttachments ?? DEFAULT_MAX_ATTACHMENTS;
+    const maxPerFile = limits.attachmentBytes ?? DEFAULT_ATTACHMENT_BYTES;
+    const maxTotal = limits.attachmentsTotalBytes ?? DEFAULT_ATTACHMENTS_TOTAL_BYTES;
+    if (rawAttachments.length > maxAttachments) {
+      return reject(400, `Too many attachments (maximum ${maxAttachments})`);
+    }
+    const validated: ParsedAttachment[] = [];
+    let totalSize = 0;
+    for (const part of rawAttachments) {
+      if (!(part instanceof File)) {
+        return reject(400, "attachments must be files");
+      }
+      if (part.size > maxPerFile) {
+        return reject(413, "Attachment too large");
+      }
+      totalSize += part.size;
+      if (totalSize > maxTotal) {
+        return reject(413, "Total attachments size too large");
+      }
+      const checked = await validateAttachment(part);
+      if (!checked.ok) return checked;
+      validated.push(checked.attachment);
+    }
+    parsedAttachments = validated;
+  }
+
   // A bug is normally shown with a capture, but if capture fails a note or
   // voice memo still gets through; a crash is its own capture, since the
   // screen it happened on is gone. A feature request is told: it needs words,
@@ -253,10 +310,19 @@ export async function parseIngest(request: Request, limits: IngestLimits): Promi
   return {
     ok: true,
     payload: feedback,
-    files: { screenshot, video, session, audio, events, crash: crashFile },
+    files: {
+      screenshot,
+      video,
+      session,
+      audio,
+      events,
+      crash: crashFile,
+      ...(parsedAttachments && { attachments: parsedAttachments.map((a) => a.file) }),
+    },
     ...(screenshotMime && { screenshotMime }),
     ...(eventLog && { events: eventLog }),
     ...(crash && { crash }),
+    ...(parsedAttachments && { attachments: parsedAttachments }),
     form,
   };
 }
@@ -294,4 +360,177 @@ function exceedsUtf8Bytes(text: string, maxBytes: number): boolean {
 
 function reject(status: 400 | 413, error: string): IngestRejection {
   return { ok: false, status, body: { error } };
+}
+
+/** Allowed attachment extensions mapped to their canonical safe MIME type. */
+const ALLOWED_ATTACHMENT_EXT: Record<string, string> = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  webp: "image/webp",
+  gif: "image/gif",
+  pdf: "application/pdf",
+  txt: "text/plain",
+  json: "application/json",
+  har: "application/json",
+  csv: "text/csv",
+  log: "text/plain",
+  zip: "application/zip",
+  doc: "application/msword",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  mp4: "video/mp4",
+};
+
+/** Active web content and executable MIME types that are always refused. */
+const BLOCKED_ATTACHMENT_MIMES = new Set<string>([
+  "text/html",
+  "application/xhtml+xml",
+  "image/svg+xml",
+  "text/javascript",
+  "application/javascript",
+  "application/x-javascript",
+  "text/ecmascript",
+  "application/ecmascript",
+  "application/x-msdownload",
+  "application/x-executable",
+  "application/x-dosexec",
+  "application/x-mach-binary",
+  "application/x-sh",
+  "application/x-shellscript",
+  "application/x-bat",
+  "application/x-msi",
+  "application/x-elf",
+  "application/vnd.microsoft.portable-executable",
+]);
+
+const IMAGE_ATTACHMENT_EXTS = new Set(["png", "jpg", "jpeg", "webp", "gif"]);
+const TEXT_ATTACHMENT_EXTS = new Set(["txt", "log", "csv", "json", "har"]);
+const ATTACHMENT_FILENAME_MAX = 200;
+
+function detectAttachmentImageMime(bytes: Uint8Array): RasterImageMime | "image/gif" | null {
+  const raster = detectRasterImageMime(bytes);
+  if (raster) return raster;
+  // GIF87a or GIF89a
+  if (
+    bytes.byteLength >= 6 &&
+    bytes[0] === 0x47 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x38 &&
+    (bytes[4] === 0x37 || bytes[4] === 0x39) &&
+    bytes[5] === 0x61
+  ) {
+    return "image/gif";
+  }
+  return null;
+}
+
+function hasExecutableMagicBytes(bytes: Uint8Array, allowMz: boolean): boolean {
+  // ELF: 7F 45 4C 46
+  if (bytes.byteLength >= 4 && bytes[0] === 0x7f && bytes[1] === 0x45 && bytes[2] === 0x4c && bytes[3] === 0x46) {
+    return true;
+  }
+  // Mach-O (32/64-bit, both endiannesses)
+  if (bytes.byteLength >= 4) {
+    const b0 = bytes[0];
+    const b1 = bytes[1];
+    const b2 = bytes[2];
+    const b3 = bytes[3];
+    if (
+      (b0 === 0xfe && b1 === 0xed && b2 === 0xfa && (b3 === 0xce || b3 === 0xcf)) ||
+      ((b0 === 0xce || b0 === 0xcf) && b1 === 0xfa && b2 === 0xed && b3 === 0xfe)
+    ) {
+      return true;
+    }
+  }
+  // PE/MZ: 4D 5A. For text extensions, only reject when binary bytes follow MZ
+  // so plain text logs starting with "MZ" are not false positives.
+  if (bytes.byteLength >= 2 && bytes[0] === 0x4d && bytes[1] === 0x5a) {
+    if (!allowMz) return true;
+    for (let i = 2; i < bytes.byteLength; i++) {
+      const b = bytes[i];
+      if (b !== undefined && (b === 0x00 || (b < 0x20 && b !== 0x09 && b !== 0x0a && b !== 0x0d) || b >= 0x7f)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function sanitizeAttachmentFilename(raw: string, ext: string): string {
+  const leaf = raw.replace(/^.*[/\\]/, "");
+  const cleaned = Array.from(leaf)
+    .filter((ch) => {
+      const code = ch.charCodeAt(0);
+      return code >= 0x20 && code !== 0x7f;
+    })
+    .join("")
+    .trim();
+  if (!cleaned) return `attachment.${ext}`;
+  if (cleaned.length <= ATTACHMENT_FILENAME_MAX) return cleaned;
+  const suffix = `.${ext}`;
+  const stemMax = Math.max(1, ATTACHMENT_FILENAME_MAX - suffix.length);
+  return `${cleaned.slice(0, stemMax)}${suffix}`;
+}
+
+async function validateAttachment(part: File): Promise<{ ok: true; attachment: ParsedAttachment } | IngestRejection> {
+  const declaredMime = part.type.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+  if (declaredMime && BLOCKED_ATTACHMENT_MIMES.has(declaredMime)) {
+    return reject(400, "Attachment file type is not allowed");
+  }
+
+  const rawName = part.name ?? "";
+  const dot = rawName.lastIndexOf(".");
+  const ext =
+    dot > 0
+      ? rawName
+          .slice(dot + 1)
+          .trim()
+          .toLowerCase()
+      : "";
+  const canonicalMime = ALLOWED_ATTACHMENT_EXT[ext];
+  if (!canonicalMime) {
+    return reject(400, "Attachment file type is not allowed");
+  }
+
+  const header = new Uint8Array(await part.slice(0, 12).arrayBuffer());
+  if (hasExecutableMagicBytes(header, TEXT_ATTACHMENT_EXTS.has(ext))) {
+    return reject(400, "Attachment file type is not allowed");
+  }
+
+  if (IMAGE_ATTACHMENT_EXTS.has(ext) || declaredMime.startsWith("image/")) {
+    const detected = detectAttachmentImageMime(header);
+    if (!detected) {
+      return reject(400, "Attachment image does not match its file type");
+    }
+    if (IMAGE_ATTACHMENT_EXTS.has(ext) && detected !== canonicalMime) {
+      return reject(400, "Attachment image does not match its file type");
+    }
+    const normalizedDeclared = declaredMime === "image/jpg" ? "image/jpeg" : declaredMime;
+    if (normalizedDeclared.startsWith("image/") && normalizedDeclared !== detected) {
+      return reject(400, "Attachment image does not match its file type");
+    }
+  } else if (ext === "pdf") {
+    const isPdf =
+      header.byteLength >= 5 &&
+      header[0] === 0x25 &&
+      header[1] === 0x50 &&
+      header[2] === 0x44 &&
+      header[3] === 0x46 &&
+      header[4] === 0x2d;
+    if (!isPdf) {
+      return reject(400, "Attachment PDF is invalid");
+    }
+  }
+
+  return {
+    ok: true,
+    attachment: {
+      file: part,
+      filename: sanitizeAttachmentFilename(rawName, ext),
+      mime: canonicalMime,
+      ext,
+      sizeBytes: part.size,
+    },
+  };
 }

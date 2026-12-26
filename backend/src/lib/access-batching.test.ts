@@ -78,6 +78,7 @@ function makeIssue(id: string, projectId: string): IssueRecord {
     audioMime: null,
     audioTranscript: null,
     audioTranscriptStatus: null,
+    attachments: null,
     region: null,
     metadata: {
       url: "https://app.acme.test",

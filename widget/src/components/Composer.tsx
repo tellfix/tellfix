@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { AttachmentPicker } from "./AttachmentPicker.tsx";
 import { CompactActionButton } from "./Buttons.tsx";
 import { type ComposerBaseProps, ComposerShell } from "./ComposerShell.tsx";
 import { ImageOff, Pencil, Play } from "./icons.tsx";
@@ -26,9 +27,10 @@ export interface ComposerProps extends ComposerBaseProps {
   voiceClip?: Blob;
   /** The user deleted `voiceClip`: leave it out of the report. */
   onDeleteVoice?: () => void;
-  /** Send the report with what the user typed, the voice note, and their
-   *  optional email and name. Send is held while a voice note is still recording. */
-  onSubmit: (text: string, audio: Blob | null, email?: string, name?: string) => void;
+  /** Send the report with what the user typed, the voice note, their optional
+   *  email and name, and any attached files. Send is held while a voice note is
+   *  still recording. */
+  onSubmit: (text: string, audio: Blob | null, email?: string, name?: string, attachments?: File[]) => void;
 }
 
 export function Composer({
@@ -60,6 +62,7 @@ export function Composer({
   );
   const [text, setText] = useState(initialText);
   const [audio, setAudio] = useState<Blob | null>(null);
+  const [attachments, setAttachments] = useState<File[]>([]);
   // The record flow already captures voice, so the composer only offers a mic
   // when there isn't one attached already, or plays back the one there is.
   const voiceDone = !!voiceCaptured;
@@ -84,7 +87,7 @@ export function Composer({
   };
 
   const draft = useComposerDraftState({
-    hasContent: text.trim().length > 0 || audio !== null,
+    hasContent: text.trim().length > 0 || audio !== null || attachments.length > 0,
     hasStandaloneContent: !!sessionReady || voiceDone,
     onDirtyChange,
     onCancel,
@@ -126,7 +129,8 @@ export function Composer({
         textareaRef.current?.focus();
       }}
       onSubmit={(trimmedEmail, trimmedName) => {
-        if (trimmedName) onSubmit(text, audio, trimmedEmail, trimmedName);
+        if (attachments.length > 0) onSubmit(text, audio, trimmedEmail, trimmedName, attachments);
+        else if (trimmedName) onSubmit(text, audio, trimmedEmail, trimmedName);
         else if (trimmedEmail) onSubmit(text, audio, trimmedEmail);
         else onSubmit(text, audio);
       }}
@@ -217,6 +221,14 @@ export function Composer({
           <Pencil className="h-3 w-3" /> Prefer to type?
         </CompactActionButton>
       )}
+
+      <AttachmentPicker
+        files={attachments}
+        onChange={(next) => {
+          setAttachments(next);
+          if (draft.showConfirm) draft.keepEditing();
+        }}
+      />
     </ComposerShell>
   );
 }

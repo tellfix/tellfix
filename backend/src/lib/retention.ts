@@ -51,6 +51,7 @@ export function issueFileKeys(issue: IssueRecord): string[] {
     issue.audioKey,
     issue.eventsKey,
     issue.crashKey,
+    ...(issue.attachments?.map((a) => a.key) ?? []),
   ].filter((key): key is string => key !== null);
 }
 

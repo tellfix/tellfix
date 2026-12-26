@@ -1,4 +1,4 @@
-import { mimeForKey } from "../storage/mime.ts";
+import { contentDispositionForKey, mimeForKey } from "../storage/mime.ts";
 import {
   type ByteRange,
   RangeNotSatisfiableError,
@@ -102,11 +102,13 @@ export async function fileResponse(
     return notFoundResponse();
   }
 
+  const disposition = contentDispositionForKey(key);
   const baseHeaders: Record<string, string> = {
     "Content-Type": mimeForKey(key),
     "Accept-Ranges": "bytes",
     // Stored bytes are user uploads: never let a browser sniff them into HTML.
     "X-Content-Type-Options": "nosniff",
+    ...(disposition && { "Content-Disposition": disposition }),
     ...options.headers,
   };
 
@@ -201,7 +203,13 @@ export async function protectedFile(
       headers: { "Content-Type": "application/json", ...extraHeaders },
     });
   }
-  const headers = new Headers({ ...extraHeaders, "Accept-Ranges": "bytes", "X-Content-Type-Options": "nosniff" });
+  const disposition = contentDispositionForKey(key);
+  const headers = new Headers({
+    ...extraHeaders,
+    "Accept-Ranges": "bytes",
+    "X-Content-Type-Options": "nosniff",
+    ...(disposition && { "Content-Disposition": disposition }),
+  });
   headers.set("Content-Type", mimeForKey(key));
   for (const name of ["content-length", "content-range"]) {
     const value = upstream.headers.get(name);

@@ -10,7 +10,14 @@ import {
   type IngestResult,
   type RasterImageMime,
 } from "@tellfix/server";
-import type { CapturedMetadata, FixedReportsAnswer, ProjectKey, Region, WidgetAccess } from "@tellfix/shared";
+import type {
+  CapturedMetadata,
+  FixedReportsAnswer,
+  ProjectKey,
+  Region,
+  StoredAttachment,
+  WidgetAccess,
+} from "@tellfix/shared";
 import { z } from "zod";
 
 import { deliverIssue } from "../integrations/dispatch.ts";
@@ -464,6 +471,7 @@ export async function acceptReport(
   let audioKey: string | null = null;
   let audioMime: string | null = null;
   let audioBytes: Uint8Array | null = null;
+  const attachments: StoredAttachment[] = [];
   try {
     if (screenshot) {
       const screenshotBytes = new Uint8Array(await screenshot.arrayBuffer());
@@ -521,6 +529,22 @@ export async function acceptReport(
       files.put(audioKey, audioBytes, resolvedMime);
     }
 
+    if (parsed.attachments) {
+      for (const att of parsed.attachments) {
+        const attachmentId = crypto.randomUUID();
+        const key = `${base}/attachments/${attachmentId}.${att.ext}`;
+        const bytes = new Uint8Array(await att.file.arrayBuffer());
+        files.put(key, bytes, att.mime);
+        attachments.push({
+          id: attachmentId,
+          key,
+          filename: att.filename,
+          mime: att.mime,
+          sizeBytes: bytes.byteLength,
+        });
+      }
+    }
+
     await files.settled();
   } catch (err) {
     await files.discard();
@@ -559,6 +583,7 @@ export async function acceptReport(
     audioMime,
     audioTranscriptStatus: willTranscribeAudio ? "pending" : null,
     videoTranscriptStatus: willTranscribeVideo ? "pending" : null,
+    attachments: attachments.length > 0 ? attachments : null,
     region: feedback.region ?? null,
     metadata,
   };

@@ -349,4 +349,134 @@ describe("parseIngest", () => {
       body: { error: "Missing screenshot, video, session, text or audio" },
     });
   });
+
+  describe("attachments", () => {
+    const GIF_MAGIC = [0x47, 0x49, 0x46, 0x38, 0x39, 0x61] as const;
+    const PDF_MAGIC = [0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37] as const;
+
+    function uploadWithAttachments(attachments: File[], json: unknown = payload) {
+      const fd = new FormData();
+      fd.append("json", JSON.stringify(json));
+      for (const file of attachments) fd.append("attachments", file);
+      return new Request("http://x/ingest", { method: "POST", body: fd });
+    }
+
+    it("parses valid raster image, PDF, text, and archive attachments", async () => {
+      const files = [
+        png(),
+        new File([new Uint8Array(GIF_MAGIC)], "anim.gif", { type: "image/gif" }),
+        new File([new Uint8Array(PDF_MAGIC)], "spec.pdf", { type: "application/pdf" }),
+        new File(['{"log":{}}'], "network.har", { type: "application/json" }),
+        new File(["a,b\n1,2\n"], "export.csv", { type: "text/csv" }),
+      ];
+      const result = await parse(uploadWithAttachments(files));
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.attachments).toHaveLength(5);
+      expect(result.files.attachments).toHaveLength(5);
+      expect(result.attachments?.map((a) => [a.filename, a.ext, a.mime])).toEqual([
+        ["s.png", "png", "image/png"],
+        ["anim.gif", "gif", "image/gif"],
+        ["spec.pdf", "pdf", "application/pdf"],
+        ["network.har", "har", "application/json"],
+        ["export.csv", "csv", "text/csv"],
+      ]);
+    });
+
+    it("rejects more than maxAttachments files with 400", async () => {
+      const six = Array.from({ length: 6 }, (_, i) => new File(["x"], `f${i}.txt`, { type: "text/plain" }));
+      expect(await parse(uploadWithAttachments(six))).toMatchObject({
+        ok: false,
+        status: 400,
+        body: { error: "Too many attachments (maximum 5)" },
+      });
+    });
+
+    it("rejects an attachment exceeding attachmentBytes with 413", async () => {
+      const big = new File([new Uint8Array(1024)], "big.txt", { type: "text/plain" });
+      expect(
+        await parse(uploadWithAttachments([big]), { ...DEFAULT_INGEST_LIMITS, attachmentBytes: 512 }),
+      ).toMatchObject({
+        ok: false,
+        status: 413,
+        body: { error: "Attachment too large" },
+      });
+    });
+
+    it("rejects attachments exceeding attachmentsTotalBytes with 413", async () => {
+      const a = new File([new Uint8Array(600)], "a.txt", { type: "text/plain" });
+      const b = new File([new Uint8Array(600)], "b.txt", { type: "text/plain" });
+      expect(
+        await parse(uploadWithAttachments([a, b]), {
+          ...DEFAULT_INGEST_LIMITS,
+          attachmentBytes: 1000,
+          attachmentsTotalBytes: 1000,
+        }),
+      ).toMatchObject({
+        ok: false,
+        status: 413,
+        body: { error: "Total attachments size too large" },
+      });
+    });
+
+    it("blocks active web content (HTML, SVG, JS) and executable extensions or MIME types", async () => {
+      const bad = [
+        new File(["<script>alert(1)</script>"], "evil.html", { type: "text/html" }),
+        new File(["<svg onload=alert(1)/>"], "icon.svg", { type: "image/svg+xml" }),
+        new File(["alert(1)"], "app.js", { type: "application/javascript" }),
+        new File(["hello"], "disguised.txt", { type: "text/html" }),
+        new File(["hello"], "disguised.txt", { type: "image/svg+xml" }),
+        new File(["#!/bin/sh"], "run.sh", { type: "application/x-sh" }),
+        new File(["bin"], "payload.exe", { type: "application/x-msdownload" }),
+      ];
+      for (const file of bad) {
+        const res = await parse(uploadWithAttachments([file]));
+        expect(res.ok).toBe(false);
+        if (!res.ok) expect(res.status).toBe(400);
+      }
+    });
+
+    it("rejects mismatched magic bytes for images, PDFs, and disguised executables", async () => {
+      const fakePng = new File(["<html>not a png</html>"], "fake.png", { type: "image/png" });
+      expect(await parse(uploadWithAttachments([fakePng]))).toMatchObject({
+        ok: false,
+        status: 400,
+        body: { error: "Attachment image does not match its file type" },
+      });
+
+      const fakePdf = new File(["not a pdf"], "fake.pdf", { type: "application/pdf" });
+      expect(await parse(uploadWithAttachments([fakePdf]))).toMatchObject({
+        ok: false,
+        status: 400,
+        body: { error: "Attachment PDF is invalid" },
+      });
+
+      // Windows PE executable ("MZ") disguised with a .txt extension
+      const peHeader = new Uint8Array([0x4d, 0x5a, 0x90, 0x00, 0x03, 0x00]);
+      const fakeTxtExe = new File([peHeader], "notes.txt", { type: "text/plain" });
+      expect(await parse(uploadWithAttachments([fakeTxtExe]))).toMatchObject({
+        ok: false,
+        status: 400,
+        body: { error: "Attachment file type is not allowed" },
+      });
+
+      // ELF binary disguised with a .log extension
+      const elfHeader = new Uint8Array([0x7f, 0x45, 0x4c, 0x46, 0x02, 0x01]);
+      const fakeLogElf = new File([elfHeader], "crash.log", { type: "text/plain" });
+      expect(await parse(uploadWithAttachments([fakeLogElf]))).toMatchObject({
+        ok: false,
+        status: 400,
+        body: { error: "Attachment file type is not allowed" },
+      });
+    });
+
+    it("sanitizes path traversal characters in attachment filenames", async () => {
+      const traversal = ["..", "..", "etc", "passwd.txt"].join("/");
+      const file = new File(["log"], traversal, { type: "text/plain" });
+      const result = await parse(uploadWithAttachments([file]));
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.attachments?.[0]?.filename).toBe("passwd.txt");
+    });
+  });
 });
