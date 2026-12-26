@@ -339,6 +339,24 @@ describe("guest report share links", () => {
     expect((await app.request(`/api/shared/${token}`)).status).toBe(200);
   });
 
+  it("is white-label on the plan that includes it, and Tellfix's on the others", async () => {
+    for (const [plan, whiteLabel] of [
+      ["starter", false],
+      ["team", false],
+      ["agency", true],
+    ] as const) {
+      const owner = await makeUser(undefined, { subscribed: false });
+      await subscribeUser(owner.id, "active", { plan });
+      const project = await makeProject(owner.id);
+      const issue = await makeIssue(project.id);
+      const cookie = await authCookie(owner.id);
+      const share = await createShare(cookie, issue.id);
+      const res = await app.request(`/api/shared/${share.token}`);
+      expect(res.status, plan).toBe(200);
+      expect(await res.json(), plan).toMatchObject({ whiteLabel });
+    }
+  });
+
   it("rate limits guests per IP", async () => {
     const { cookie, issueId } = await seedReport();
     const share = await createShare(cookie, issueId);

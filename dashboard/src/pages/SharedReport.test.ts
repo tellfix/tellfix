@@ -97,6 +97,7 @@ describe("SharedReport", () => {
       priority: "high",
       kind: "bug",
       allowGuestComments: false,
+      whiteLabel: false,
       text: "Checkout button freezes after applying promo code",
       session: { key: "session", url: "http://localhost:8787/api/shared/tfs_valid/files/session" },
       screenshot: { key: "screenshot", url: "http://localhost:8787/api/shared/tfs_valid/files/screenshot" },
@@ -144,6 +145,7 @@ describe("SharedReport", () => {
       priority: "high",
       kind: "bug",
       allowGuestComments: true,
+      whiteLabel: false,
       text: "Checkout button freezes",
       metadata: {
         url: "https://app.acme.com/checkout",
@@ -238,6 +240,7 @@ describe("SharedReport", () => {
       priority: "medium",
       kind: "bug",
       allowGuestComments: false,
+      whiteLabel: false,
       text: "Checkout button freezes after applying promo code",
       metadata: {
         url: "https://app.acme.com/checkout",
@@ -279,6 +282,7 @@ describe("SharedReport", () => {
       priority: "medium",
       kind: "bug",
       allowGuestComments: false,
+      whiteLabel: false,
       text: "Checkout recovered after reconnect",
       metadata: {
         url: "https://app.acme.com/checkout",
@@ -323,6 +327,7 @@ describe("SharedReport", () => {
         priority: "high",
         kind: "bug",
         allowGuestComments: false,
+        whiteLabel: false,
         text: "Checkout button freezes after applying promo code",
         session: { key: "session", url: "http://localhost:8787/api/shared/tfs_crash/files/session" },
         screenshot: { key: "screenshot", url: "http://localhost:8787/api/shared/tfs_crash/files/screenshot" },
@@ -405,6 +410,7 @@ describe("SharedReport", () => {
       priority: "medium",
       kind: "bug",
       allowGuestComments: false,
+      whiteLabel: false,
       text: multilineNote,
       metadata: {
         url: "https://app.acme.com/checkout",
@@ -446,6 +452,103 @@ describe("SharedReport", () => {
     expect(document.head.querySelector('meta[name="robots"]')?.getAttribute("content")).toBe("noindex, nofollow");
     expect(document.head.querySelector('meta[name="referrer"]')?.getAttribute("content")).toBe("no-referrer");
   });
+
+  it("omits Tellfix branding during loading, transient errors, and ready state on a white-label plan", async () => {
+    const whiteLabelIssue: SharedIssue = {
+      id: "iss_wl",
+      projectName: "Acme Web",
+      createdAt: "2026-12-15T10:42:00Z",
+      status: "open",
+      priority: "high",
+      kind: "bug",
+      allowGuestComments: false,
+      whiteLabel: true,
+      text: "Checkout button freezes after applying promo code",
+      metadata: {
+        url: "https://app.acme.com/checkout",
+        title: "Checkout",
+        viewport: { width: 1440, height: 900 },
+        devicePixelRatio: 2,
+        userAgent: "Mozilla/5.0",
+        language: "en-US",
+        timezone: "UTC",
+        consoleErrors: [],
+      },
+    };
+
+    getSharedIssueMock.mockResolvedValue(whiteLabelIssue);
+    const host = renderAt("/share/tfs_wl");
+
+    // Loading state: plan is still unknown, so no Tellfix branding on page or tab.
+    expect(host.innerHTML + document.title).not.toMatch(/tellfix/i);
+    expect(document.title).toBe("Shared report");
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // Ready state: project name replaces Tellfix logo/wordmark, tab title drops suffix.
+    expect(host.innerHTML + document.title).not.toMatch(/tellfix/i);
+    expect(host.querySelector('img[src="/assets/tellfix-logo.png"]')).toBeNull();
+    expect(host.querySelector("header span")?.textContent).toBe("Acme Web");
+    expect(document.title).toBe("Checkout button freezes after applying promo code");
+
+    // Transient 500 and 429 errors keep Tellfix branding suppressed.
+    for (const status of [500, 429] as const) {
+      getSharedIssueMock.mockRejectedValueOnce(new MockApiError("Transient error", status));
+      const failed = renderAt(`/share/tfs_wl_${status}`);
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(failed.querySelector('[role="alert"]')).not.toBeNull();
+      expect(failed.innerHTML + document.title).not.toMatch(/tellfix/i);
+      expect(document.title).toBe("Shared report");
+    }
+  });
+
+  it("keeps Tellfix branding when whiteLabel is false and on unavailable (404/410) states", async () => {
+    getSharedIssueMock.mockResolvedValue({
+      id: "iss_branded",
+      projectName: "Acme Web",
+      createdAt: "2026-12-15T10:42:00Z",
+      status: "open",
+      priority: "medium",
+      kind: "bug",
+      allowGuestComments: false,
+      whiteLabel: false,
+      text: "Checkout button freezes",
+      metadata: {
+        url: "https://app.acme.com/checkout",
+        title: "Checkout",
+        viewport: { width: 1440, height: 900 },
+        devicePixelRatio: 2,
+        userAgent: "Mozilla/5.0",
+        language: "en-US",
+        timezone: "UTC",
+        consoleErrors: [],
+      },
+    });
+
+    const host = renderAt("/share/tfs_branded");
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(host.querySelector('img[src="/assets/tellfix-logo.png"]')).not.toBeNull();
+    expect(host.querySelector("header span")?.textContent).toBe("tellfix");
+    expect(document.title).toBe("Checkout button freezes · Tellfix");
+
+    for (const status of [404, 410] as const) {
+      getSharedIssueMock.mockRejectedValueOnce(new MockApiError("Gone", status));
+      const unavailable = renderAt(`/share/tfs_missing_${status}`);
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(unavailable.querySelector('img[src="/assets/tellfix-logo.png"]')).not.toBeNull();
+      expect(unavailable.querySelector("main span")?.textContent).toBe("tellfix");
+      expect(document.title).toBe("Report unavailable · Tellfix");
+    }
+  });
 });
 
 const APP = {
@@ -463,6 +566,7 @@ async function renderSharedUrl(token: string, url: string, metadata: Partial<Sha
     priority: "medium",
     kind: "bug",
     allowGuestComments: false,
+    whiteLabel: false,
     text: "Something broke",
     metadata: {
       url,
@@ -557,6 +661,7 @@ describe("SharedReport screenshot sizing", () => {
       id: "iss_shot_sized",
       projectName: "Acme Web",
       allowGuestComments: false,
+      whiteLabel: false,
       createdAt: "2026-12-15T10:42:00Z",
       status: "open",
       priority: "medium",
@@ -600,6 +705,7 @@ describe("SharedReport screenshot sizing", () => {
       id: "iss_shot_unsized",
       projectName: "Acme Web",
       allowGuestComments: false,
+      whiteLabel: false,
       createdAt: "2026-12-15T10:42:00Z",
       status: "open",
       priority: "medium",

@@ -80,4 +80,6 @@ export type SharedIssue = Omit<
 > & {
   projectName: string;
   allowGuestComments: boolean;
+  /** The Team's plan has white-label branding: the page names the project, not Tellfix. */
+  whiteLabel: boolean;
 };
