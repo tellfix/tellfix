@@ -508,7 +508,7 @@ describe("steps that can't be taken back", () => {
   it("runs nothing on a pull request without the ci label", () => {
     const labelled = "contains(github.event.pull_request.labels.*.name, 'ci')";
     const cancelsOlderRuns =
-      /^concurrency:\n(?: {2}#.*\n)* {2}group: .*github\.ref \}\}.*labels\.\*\.name, 'ci'\) \}\}\n {2}cancel-in-progress: (?:true|\$\{\{ github\.event_name == 'pull_request' \}\})$/m;
+      /^concurrency:\n(?: {2}#.*\n)* {2}group: .*github\.ref \}\}.*labels\.\*\.name, 'ci'\) \}\}\n {2}cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}$/m;
     const files = execFileSync("git", ["ls-files", ".github/workflows/*.yml", ".github/workflows/*.yaml"], {
       cwd: fileURLToPath(ROOT),
       encoding: "utf8",
