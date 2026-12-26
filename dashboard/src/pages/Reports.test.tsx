@@ -947,6 +947,12 @@ describe("Reports", () => {
     );
     expect(host.textContent).not.toContain("Inbox zero");
     expect(host.textContent).not.toContain("No reports yet");
+
+    // What the failed project holds isn't known, so it can still be exported, uncounted.
+    const exportBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Export listed"));
+    expect(exportBtn?.textContent).toBe("Export listed");
+    expect(exportBtn?.getAttribute("aria-disabled")).toBe("false");
+    expect(exportBtn?.hasAttribute("title")).toBe(false);
   });
 
   it("shows a full-view LoadError with Try again when every project fails", async () => {
@@ -2079,6 +2085,34 @@ describe("Reports", () => {
     expect(downloadSpy).not.toHaveBeenCalled();
     expect(bulkExport?.textContent).toContain("Export 1 selected");
     expect(headerExport?.getAttribute("aria-disabled")).toBe("false");
+  });
+
+  it("doesn't say nothing matches while the list is still being read", async () => {
+    const { host, listPageSpy, navigate } = await mountReports(
+      [makeIssue(0, { id: "i1", status: "open" })],
+      makeProject("p1", "Acme App"),
+      "/projects/p1?tab=open",
+    );
+    listPageSpy.mockReturnValue(new Promise(() => {}));
+    await navigate("/projects/p1?tab=done");
+
+    const exportBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Export listed"));
+    expect(exportBtn?.textContent).toBe("Export listed");
+    expect(exportBtn?.getAttribute("aria-disabled")).toBe("false");
+    expect(exportBtn?.hasAttribute("title")).toBe(false);
+  });
+
+  it("calls the export filtered only when something is left out, not when it is only sorted", async () => {
+    const { host, navigate } = await mountReports(
+      [makeIssue(0, { id: "i1", status: "open", priority: "urgent" })],
+      makeProject("p1", "Acme App"),
+      "/projects/p1?tab=open&sort=priority",
+    );
+    const label = () =>
+      [...host.querySelectorAll("button")].find((b) => b.textContent?.startsWith("Export"))?.textContent;
+    expect(label()).toBe("Export listed (1)");
+    await navigate("/projects/p1?tab=open&sort=priority&priority=urgent");
+    expect(label()).toBe("Export filtered (1)");
   });
 
   it("merges exports across visible projects in the all-projects view and toasts on failure", async () => {

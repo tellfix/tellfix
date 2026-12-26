@@ -2008,14 +2008,16 @@ export function Reports() {
     toast(targetIds.length === 1 ? "Deleted 1 report" : `Deleted ${targetIds.length} reports`);
   }
 
-  const hasMatchingReports = (visible !== null && visible.length > 0) || (totalCount !== null && totalCount > 0);
-  const exportMatchCount =
-    totalCount !== null ? totalCount : countable !== null && visible !== null ? visible.length : null;
+  // Known to list nothing: not while it is being read, nor when a project's
+  // reports couldn't be, which an export may still find.
+  const nothingListed =
+    visible !== null && visible.length === 0 && !undecided && !hasMore && failedProjects.length === 0;
+  const exportMatchCount = failedProjects.length > 0 ? null : (totalCount ?? (countable && visible?.length) ?? null);
 
   /** Downloads what the list holds, loaded or not, or only the ticked reports. */
   async function exportReports(what: "listed" | "ticked") {
     if (exporting !== null) return;
-    if (what === "listed" && !hasMatchingReports) return;
+    if (what === "listed" && nothingListed) return;
     const jobs = new Map<string, ExportIssuesCsvOptions>();
     if (what === "listed") {
       for (const p of visibleProjects) {
@@ -2075,7 +2077,8 @@ export function Reports() {
     assigneeFilter !== "all" ||
     tagFilter !== "all" ||
     unresolvedOnly;
-  const hasActiveFilters = query.trim() !== "" || params.q !== "" || sort !== "newest" || hasOtherFilters;
+  const isNarrowed = query.trim() !== "" || params.q !== "" || hasOtherFilters;
+  const hasActiveFilters = isNarrowed || sort !== "newest";
 
   return (
     <div className="min-h-0 flex-1 lg:overflow-y-auto">
@@ -2177,8 +2180,8 @@ export function Reports() {
             <button
               type="button"
               // not `disabled`, which would drop the focus of whoever pressed it
-              aria-disabled={exporting !== null || !hasMatchingReports}
-              title={!hasMatchingReports ? "No matching reports to export" : undefined}
+              aria-disabled={exporting !== null || nothingListed}
+              title={nothingListed ? "No matching reports to export" : undefined}
               onClick={() => void exportReports("listed")}
               className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs text-muted hover:bg-interactive-hover hover:text-emphasis focus-ring aria-disabled:opacity-50"
             >
@@ -2187,7 +2190,7 @@ export function Reports() {
                 "Exporting…"
               ) : (
                 <span>
-                  {hasActiveFilters ? "Export filtered" : "Export listed"}
+                  {isNarrowed ? "Export filtered" : "Export listed"}
                   {exportMatchCount !== null && exportMatchCount > 0 && (
                     <>
                       {" "}
@@ -2372,7 +2375,7 @@ export function Reports() {
               />
             </>
           )}
-          {visible && visible.length === 0 && !undecided && !hasMore && failedProjects.length === 0 && (
+          {nothingListed && (
             <div className="flex flex-col items-center gap-3 pb-4 pt-10 text-center">
               <p className="text-sm text-muted">
                 {!project && scoped && scoped.length === 0 && hiddenProjects.size > 0
