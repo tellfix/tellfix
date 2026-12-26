@@ -1,6 +1,7 @@
 import { errorMessage, type DeliveryResult, type Destination, type FetchLike } from "../destination.ts";
 import { isRecord } from "../json.ts";
 import { renderTicket, renderTicketAsana, type Ticket, type TicketFiles, type UploadedFiles } from "../ticket.ts";
+import { uploadTicketFiles } from "../uploads.ts";
 import { ASANA_APP_URL, UPLOAD_TIMEOUT_MS, asanaErrorMessage, asanaRequest, dataOf, seg, str } from "./client.ts";
 
 export interface AsanaTasksOptions {
@@ -101,14 +102,11 @@ async function attach(
   taskId: string,
   ticket: Ticket,
 ): Promise<{ uploaded: UploadedFiles; imageGid?: string }> {
-  const uploaded: UploadedFiles = {};
-  const gids: Partial<Record<keyof TicketFiles, string>> = {};
-  for (const key of UPLOADS) {
-    const file = ticket.files?.[key];
-    if (!file) continue;
-    try {
+  const settled = await uploadTicketFiles({
+    files: ticket.files,
+    keys: UPLOADS,
+    upload: async ({ file, bytes }) => {
       const form = new FormData();
-      const bytes = await file.load();
       form.append("parent", taskId);
       form.append("file", new Blob([bytes as Uint8Array<ArrayBuffer>], { type: file.contentType }), file.name);
       const res = await asanaRequest({
@@ -121,14 +119,16 @@ async function attach(
         fetch: options.fetch,
       });
       const data = dataOf(res.body);
-      if ((res.status !== 200 && res.status !== 201) || !isRecord(data)) continue;
-      const gid = str(data.gid);
-      const url = str(data.permanent_url);
-      if (gid) gids[key] = gid;
-      if (url) uploaded[key] = url;
-    } catch {
-      // Keeps the public link.
-    }
+      if ((res.status !== 200 && res.status !== 201) || !isRecord(data)) return null;
+      return { gid: str(data.gid), url: str(data.permanent_url) };
+    },
+  });
+  const uploaded: UploadedFiles = {};
+  const gids: Partial<Record<keyof TicketFiles, string>> = {};
+  for (const entry of settled) {
+    if (!entry.ok || !entry.value) continue;
+    if (entry.value.gid) gids[entry.key] = entry.value.gid;
+    if (entry.value.url) uploaded[entry.key] = entry.value.url;
   }
   // The image the description shows is the crop when there is one.
   const imageGid = ticket.links.crop || ticket.files?.crop ? gids.crop : gids.screenshot;

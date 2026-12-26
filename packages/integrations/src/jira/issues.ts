@@ -7,6 +7,7 @@ import {
   type TokenSource,
 } from "../destination.ts";
 import { renderTicketAdf, type AdfRenderOptions, type Ticket, type TicketFiles } from "../ticket.ts";
+import { uploadTicketFiles } from "../uploads.ts";
 import {
   UPLOAD_TIMEOUT_MS,
   JiraApiError,
@@ -108,20 +109,24 @@ export function jiraIssues(options: JiraIssuesOptions): Destination {
       const issuePath = `issue/${encodeURIComponent(key)}`;
 
       // The files, now that there is an issue to attach them to.
-      const failed: Array<keyof TicketFiles> = [];
-      for (const { key: which, file } of files) {
-        try {
+      const settled = await uploadTicketFiles({
+        files: ticket.files,
+        keys: ATTACH,
+        upload: async ({ file, bytes }) => {
           const form = new FormData();
-          const bytes = await file.load();
           form.append("file", new Blob([bytes as Uint8Array<ArrayBuffer>], { type: file.contentType }), file.name);
           const up = await call("POST", `${issuePath}/attachments`, form, {
             headers: { "x-atlassian-token": "no-check" },
             timeoutMs: UPLOAD_TIMEOUT_MS,
           });
           if (up.status !== 200) throw new Error(jiraErrorMessage(up.status, up.body));
-        } catch (err) {
-          failed.push(which);
-          warn(`could not attach ${file.name} to ${key}: ${errorMessage(err)}`);
+        },
+      });
+      const failed: Array<keyof TicketFiles> = [];
+      for (const entry of settled) {
+        if (!entry.ok) {
+          failed.push(entry.key);
+          warn(`could not attach ${entry.file.name} to ${key}: ${errorMessage(entry.error)}`);
         }
       }
       // What says "attached" for a file that isn't goes back to its link.

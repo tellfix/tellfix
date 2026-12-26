@@ -3,6 +3,7 @@ import type { AzureDevopsStateCategory, AzureDevopsWorkItemState, Importance } f
 import { errorMessage, type DeliveryResult, type Destination, type FetchLike } from "../destination.ts";
 import { isRecord } from "../json.ts";
 import { renderTicketHtml, type HtmlRenderOptions, type Ticket, type TicketFile, type TicketFiles } from "../ticket.ts";
+import { uploadTicketFiles } from "../uploads.ts";
 import {
   AZURE_DEVOPS_URL,
   UPLOAD_TIMEOUT_MS,
@@ -141,11 +142,15 @@ async function createWorkItem(
   const uploaded: HtmlRenderOptions = {};
   const attached: Uploaded[] = [];
   if (!validateOnly) {
-    for (const key of UPLOADS) {
-      const file = await upload(ctx, ticket.files?.[key]);
-      if (!file) continue;
-      uploaded[key] = file.url;
-      attached.push(file);
+    const settled = await uploadTicketFiles({
+      files: ticket.files,
+      keys: UPLOADS,
+      upload: ({ file, bytes }) => upload(ctx, file, bytes),
+    });
+    for (const entry of settled) {
+      if (!entry.ok || !entry.value) continue;
+      uploaded[entry.key] = entry.value.url;
+      attached.push(entry.value);
     }
   }
   const rendered = renderTicketHtml(ticket, uploaded);
@@ -246,27 +251,21 @@ async function iterationPath(
 }
 
 /** Uploads one file. A failure is not fatal: that file falls back to its public link. */
-async function upload(ctx: Ctx, file: TicketFile | undefined): Promise<Uploaded | null> {
-  if (!file) return null;
-  try {
-    const bytes = await file.load();
-    const url = adoUrl(ctx.base, [ctx.options.organization, ctx.options.project, { raw: "_apis/wit/attachments" }], {
-      fileName: file.name,
-    });
-    const res = await adoRequest({
-      method: "POST",
-      url,
-      authorization: ctx.authorization,
-      body: bytes,
-      contentType: "application/octet-stream",
-      timeoutMs: UPLOAD_TIMEOUT_MS,
-      fetch: ctx.options.fetch,
-    });
-    const at = isRecord(res.body) ? str(res.body.url) : undefined;
-    return (res.status === 200 || res.status === 201) && at ? { url: at, name: file.name } : null;
-  } catch {
-    return null;
-  }
+async function upload(ctx: Ctx, file: TicketFile, bytes: Uint8Array): Promise<Uploaded | null> {
+  const url = adoUrl(ctx.base, [ctx.options.organization, ctx.options.project, { raw: "_apis/wit/attachments" }], {
+    fileName: file.name,
+  });
+  const res = await adoRequest({
+    method: "POST",
+    url,
+    authorization: ctx.authorization,
+    body: bytes,
+    contentType: "application/octet-stream",
+    timeoutMs: UPLOAD_TIMEOUT_MS,
+    fetch: ctx.options.fetch,
+  });
+  const at = isRecord(res.body) ? str(res.body.url) : undefined;
+  return (res.status === 200 || res.status === 201) && at ? { url: at, name: file.name } : null;
 }
 
 type PatchOp = { op: "add"; path: string; value: unknown };

@@ -1,6 +1,7 @@
 import { errorMessage, type DeliveryResult, type Destination, type FetchLike } from "../destination.ts";
 import { isRecord } from "../json.ts";
 import { renderTicket, type Ticket, type TicketFiles, type UploadedFiles } from "../ticket.ts";
+import { uploadTicketFiles } from "../uploads.ts";
 import { isDoneStatus } from "./catalog.ts";
 import { CLICKUP_APP_URL, UPLOAD_TIMEOUT_MS, clickupErrorMessage, clickupRequest, idOf, seg, str } from "./client.ts";
 
@@ -76,13 +77,11 @@ export function clickupTasks(options: ClickupTasksOptions): Destination {
 /** Uploads the ticket's files to the task, one request each; the links to
  *  ClickUp's copies of those that went up. */
 async function attach(options: ClickupTasksOptions, taskId: string, ticket: Ticket): Promise<UploadedFiles> {
-  const urls: UploadedFiles = {};
-  for (const key of UPLOADS) {
-    const file = ticket.files?.[key];
-    if (!file) continue;
-    try {
+  const settled = await uploadTicketFiles({
+    files: ticket.files,
+    keys: UPLOADS,
+    upload: async ({ file, bytes }) => {
       const form = new FormData();
-      const bytes = await file.load();
       form.append("attachment", new Blob([bytes as Uint8Array<ArrayBuffer>], { type: file.contentType }), file.name);
       const res = await clickupRequest({
         method: "POST",
@@ -93,12 +92,16 @@ async function attach(options: ClickupTasksOptions, taskId: string, ticket: Tick
         timeoutMs: UPLOAD_TIMEOUT_MS,
         fetch: options.fetch,
       });
-      const url =
-        res.status === 200 || res.status === 201 ? (isRecord(res.body) ? str(res.body.url) : undefined) : undefined;
-      if (url) urls[key] = url;
-    } catch {
-      // Keeps the public link.
-    }
+      return res.status === 200 || res.status === 201
+        ? isRecord(res.body)
+          ? str(res.body.url)
+          : undefined
+        : undefined;
+    },
+  });
+  const urls: UploadedFiles = {};
+  for (const entry of settled) {
+    if (entry.ok && entry.value) urls[entry.key] = entry.value;
   }
   return urls;
 }

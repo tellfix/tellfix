@@ -1,6 +1,7 @@
 import { errorMessage, type DeliveryResult, type Destination, type FetchLike } from "../destination.ts";
 import { isRecord } from "../json.ts";
 import { renderTicket, type Ticket, type TicketFiles, type UploadedFiles } from "../ticket.ts";
+import { uploadTicketFiles } from "../uploads.ts";
 import { trello } from "./catalog.ts";
 import { TRELLO_APP_URL, UPLOAD_TIMEOUT_MS, seg, str, trelloErrorMessage, trelloRequest } from "./client.ts";
 
@@ -104,18 +105,16 @@ function fit(body: string): string {
 /** Uploads the ticket's files to the card, one request each; the links to
  *  Trello's copies of those that went up. */
 async function attach(options: TrelloCardsOptions, cardId: string, ticket: Ticket): Promise<UploadedFiles> {
-  const urls: UploadedFiles = {};
   const cover: keyof TicketFiles | undefined = ticket.files?.screenshot
     ? "screenshot"
     : ticket.files?.crop
       ? "crop"
       : undefined;
-  for (const key of UPLOADS) {
-    const file = ticket.files?.[key];
-    if (!file) continue;
-    try {
+  const settled = await uploadTicketFiles({
+    files: ticket.files,
+    keys: UPLOADS,
+    upload: async ({ key, file, bytes }) => {
       const form = new FormData();
-      const bytes = await file.load();
       form.append("file", new Blob([bytes as Uint8Array<ArrayBuffer>], { type: file.contentType }), file.name);
       form.append("name", file.name);
       form.append("mimeType", file.contentType);
@@ -131,11 +130,12 @@ async function attach(options: TrelloCardsOptions, cardId: string, ticket: Ticke
       });
       // Trello's reference shows an array of one attachment; take either.
       const attachment = Array.isArray(res.body) ? res.body[0] : res.body;
-      const url = res.status === 200 && isRecord(attachment) ? str(attachment.url) : undefined;
-      if (url) urls[key] = url;
-    } catch {
-      // Keeps the public link.
-    }
+      return res.status === 200 && isRecord(attachment) ? str(attachment.url) : undefined;
+    },
+  });
+  const urls: UploadedFiles = {};
+  for (const entry of settled) {
+    if (entry.ok && entry.value) urls[entry.key] = entry.value;
   }
   return urls;
 }
