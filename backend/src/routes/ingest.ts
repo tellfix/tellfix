@@ -26,6 +26,7 @@ import { embedIssue } from "../lib/embeddings.ts";
 import { recordProjectInstallSignal } from "../lib/install-status.ts";
 import { sendIngestEmails } from "../lib/lifecycle-emails.ts";
 import { isOriginAllowed } from "../lib/origins.ts";
+import { publicFileUrl } from "../lib/public-files.ts";
 import { checkRateLimit, clientIp, createRateLimit, type RateCheck } from "../lib/rate-limit.ts";
 import { checkReview, reportReviewLink, stripReviewToken, touchLink, widgetAccess } from "../lib/review-links.ts";
 import { runInBackground } from "../runtime/background.ts";
@@ -215,9 +216,17 @@ ingest.post(
       project.widgetBrand == null
         ? null
         : widgetBrand(project, (await teamBenefits(c, project.teamId))?.branding ?? "powered-by");
+    const widgetLogoUrl = project.widgetLogoKey
+      ? publicFileUrl(c.get("deps").options, project.widgetLogoKey)
+      : undefined;
     return c.json<WidgetAccess>({
       ...widgetAccess(review, project.emailCapture, project.nameCapture),
       ...(brand !== null && { widgetBrand: brand }),
+      ...(project.widgetColor && { widgetColor: project.widgetColor }),
+      ...(project.widgetLauncherStyle &&
+        project.widgetLauncherStyle !== "circle" && { widgetLauncherStyle: project.widgetLauncherStyle }),
+      ...(project.widgetLauncherLabel && { widgetLauncherLabel: project.widgetLauncherLabel }),
+      ...(widgetLogoUrl && { widgetLogoUrl }),
     });
   },
 );

@@ -1,3 +1,5 @@
+import type { WidgetLauncherStyle } from "@tellfix/shared";
+import { applyBrandTokens, DEFAULT_LAUNCHER_LABEL } from "./branding.ts";
 import { launcherCss } from "./launcher-css.ts";
 import { loadCorner, saveCorner } from "./launcher-corner.ts";
 import { createLauncherDragController } from "./launcher-drag.ts";
@@ -27,6 +29,7 @@ export interface VanillaLauncherHandle {
   /** Where the user dragged it, or null for `position`. */
   corner(): Position | null;
   setStatus(status: LauncherStatus): void;
+  setBranding(branding: { color?: string; style?: WidgetLauncherStyle; label?: string }): void;
   show(): void;
   hide(): void;
   destroy(): void;
@@ -64,10 +67,14 @@ export function createVanillaLauncher({
 }: VanillaLauncherOptions): VanillaLauncherHandle {
   let styleEl: HTMLStyleElement | null = null;
   let buttonEl: HTMLButtonElement | null = null;
+  let labelEl: HTMLSpanElement | null = null;
   let statusEl: HTMLSpanElement | null = null;
   let visible = false;
   let busy = false;
   let destroyed = false;
+  let launcherStyle: WidgetLauncherStyle = "circle";
+  let launcherLabel: string | undefined;
+  let brandColor: string | undefined;
   let moved: Position | null = draggable ? loadCorner() : null;
   const activePosition = () => (draggable ? (moved ?? position) : position);
   const popover = createVanillaStatusPopover({
@@ -82,6 +89,27 @@ export function createVanillaLauncher({
     const corner = activePosition();
     buttonEl?.setAttribute("data-position", corner);
     popover.setPosition(corner);
+  };
+
+  const syncBranding = () => {
+    applyBrandTokens(container, brandColor);
+    if (!buttonEl) return;
+    const text = launcherLabel || DEFAULT_LAUNCHER_LABEL;
+    if (launcherStyle === "circle") {
+      buttonEl.removeAttribute("data-shape");
+      buttonEl.setAttribute("aria-label", text);
+      labelEl?.remove();
+      labelEl = null;
+    } else {
+      buttonEl.setAttribute("data-shape", launcherStyle);
+      buttonEl.removeAttribute("aria-label");
+      if (!labelEl) {
+        labelEl = document.createElement("span");
+        labelEl.setAttribute("data-tellfix-launcher-label", "");
+        buttonEl.appendChild(labelEl);
+      }
+      labelEl.textContent = text;
+    }
   };
 
   const drag = createLauncherDragController({
@@ -137,6 +165,7 @@ export function createVanillaLauncher({
       }
 
       buttonEl = btn;
+      syncBranding();
     }
     if (draggable && !statusEl) {
       statusEl = document.createElement("span");
@@ -157,6 +186,13 @@ export function createVanillaLauncher({
       }
       popover.setPosition(activePosition(), visible);
       popover.setStatus(next);
+    },
+    setBranding(branding) {
+      if (destroyed) return;
+      brandColor = branding.color;
+      launcherStyle = branding.style ?? "circle";
+      launcherLabel = branding.label;
+      syncBranding();
     },
     show() {
       if (destroyed || visible) return;
@@ -186,6 +222,7 @@ export function createVanillaLauncher({
       statusEl?.remove();
       styleEl?.remove();
       buttonEl = null;
+      labelEl = null;
       statusEl = null;
       styleEl = null;
       visible = false;

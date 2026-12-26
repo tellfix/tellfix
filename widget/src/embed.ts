@@ -17,6 +17,8 @@ import {
   type Trail,
   type Transport,
 } from "@tellfix/core";
+import type { WidgetAccess } from "@tellfix/shared";
+import { applyBrandTokens } from "./lib/branding.ts";
 import { readConfig, SCRIPT_SELECTOR, triggerAction, type WidgetConfig } from "./lib/config.ts";
 import { keepOnPage } from "./lib/keep-on-page.ts";
 import { loadApp } from "./lib/load-app.ts";
@@ -62,6 +64,8 @@ interface BootState {
   /** What asking which of this browser's reports are fixed found (null:
    *  none); undefined until asked. Handed to the UI, which shows the notice. */
   fixed?: FixedReports | null;
+  /** Resolved `/ingest/access` answer, handed off to `widget-app.js`. */
+  access?: WidgetAccess;
   releaseHost: () => void;
   stopTheme: () => void;
   stopOptIn: () => void;
@@ -137,7 +141,7 @@ function ensureApp(): void {
         // host, the opt-in choice and shortcut mode (held in memory where
         // storage is blocked) and a dragged launcher's corner are handed
         // over, not looked up again.
-        { host, optIn, shortcuts, corner: launcher?.corner() ?? null, fixed: state.fixed },
+        { host, optIn, shortcuts, corner: launcher?.corner() ?? null, fixed: state.fixed, access: state.access },
       );
 
       // The UI owns the host from here.
@@ -416,7 +420,19 @@ function boot() {
   void Promise.resolve()
     .then(() => transport.access?.())
     .then((access) => {
-      if (access) answered(access.show);
+      if (access) {
+        state.access = access;
+        if (launcher) {
+          launcher.setBranding({
+            color: access.widgetColor,
+            style: access.widgetLauncherStyle,
+            label: access.widgetLauncherLabel,
+          });
+        } else {
+          applyBrandTokens(host.container, access.widgetColor);
+        }
+        answered(access.show);
+      }
     })
     .catch(() => answered(true));
 
