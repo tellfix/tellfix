@@ -1,6 +1,6 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { createMemoryRouter, Outlet, RouterProvider } from "react-router";
+import { createMemoryRouter, MemoryRouter, Outlet, Route, RouterProvider, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { toast } from "sonner";
 import type { Feature, FeatureDetail, Project } from "@tellfix/shared";

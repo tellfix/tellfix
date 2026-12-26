@@ -333,6 +333,33 @@ describe("Feature unsaved description guard", () => {
     expect(pathname()).toBe("/projects/proj_1/features");
   });
 
+  it("leaves without discarding once a save in flight lands, and stays blocked if it fails", async () => {
+    const { host, pathname } = await mountFeature();
+    await editDescription(host, "Saved while leaving");
+    const backLink = host.querySelector<HTMLAnchorElement>('a[href="/projects/proj_1/features"]');
+
+    let failSave: (e: Error) => void = () => {};
+    updateFeatureMock.mockReturnValueOnce(new Promise((_, reject) => (failSave = reject)));
+    await act(async () => findButton(host, "Save description")?.click());
+    await act(async () => backLink?.click());
+    expect(host.querySelector('[role="dialog"]')).not.toBeNull();
+    await act(async () => failSave(new Error("Save failed")));
+    await flush();
+    expect(host.querySelector('[role="dialog"]')).not.toBeNull();
+    expect(pathname()).toBe("/projects/proj_1/features/feat_source");
+    await act(async () => findButton(host, "Keep editing")?.click());
+
+    let finishSave: (f: Feature) => void = () => {};
+    updateFeatureMock.mockReturnValueOnce(new Promise((resolve) => (finishSave = resolve)));
+    await act(async () => findButton(host, "Save description")?.click());
+    await act(async () => backLink?.click());
+    expect(host.querySelector('[role="dialog"]')).not.toBeNull();
+    await act(async () => finishSave({ ...SOURCE_FEATURE, description: "Saved while leaving" }));
+    await flush();
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+    expect(pathname()).toBe("/projects/proj_1/features");
+  });
+
   it("does not block same-location state updates while dirty", async () => {
     const { host, pathname, router } = await mountFeature();
     await editDescription(host, "Dirty draft");

@@ -111,6 +111,11 @@ function FeatureView({ featureId, project }: { featureId: string; project: Proje
   );
   const blocker = useBlocker(shouldBlock);
 
+  // A save that lands while the dialog is up leaves nothing to discard: carry on.
+  useEffect(() => {
+    if (blocker.state === "blocked" && !descriptionDirty) blocker.proceed();
+  }, [blocker, descriptionDirty]);
+
   useEffect(() => {
     if (!descriptionDirty) return;
     const onBeforeUnload = (e: BeforeUnloadEvent) => e.preventDefault();
