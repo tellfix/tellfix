@@ -27,6 +27,7 @@ import {
 } from "@tellfix/core";
 import { useDismissLayer } from "../lib/use-dismiss-layer.ts";
 import { useShortcutMode } from "../lib/shortcut-mode.ts";
+import { IconButton } from "./Buttons.tsx";
 
 /** Single-key shortcuts, the way every markup tool does it. Shown in the
  *  tooltip so they're discoverable without a legend. */
@@ -253,19 +254,21 @@ export function MarkupToolbar({
           capture-phase on `window`, so it still fires. */}
       <div
         onPointerDown={(e) => e.stopPropagation()}
-        className="pointer-events-auto flex max-w-full items-center gap-1 rounded-2xl bg-elevated p-1.5 shadow-3xl max-[32rem]:flex-wrap max-[32rem]:justify-center pointer-coarse:flex-wrap pointer-coarse:justify-center pointer-fine:max-[24rem]:gap-x-0 pointer-fine:max-[24rem]:[&>button]:min-w-8 pointer-fine:max-[24rem]:[&>button[aria-label]]:w-8"
+        className="pointer-events-auto flex max-w-full items-center gap-1 rounded-2xl bg-elevated p-1.5 shadow-3xl [&>button]:shrink max-[32rem]:flex-wrap max-[32rem]:justify-center pointer-coarse:flex-wrap pointer-coarse:justify-center pointer-fine:max-[24rem]:gap-x-0 pointer-fine:max-[24rem]:[&>button]:min-w-8 pointer-fine:max-[24rem]:[&>button[aria-label]]:w-8"
       >
         {/* Leaving is a corner action, not something competing with the tools -
             so it's an icon on the far left, opposite the one button that moves
             the flow forward. */}
         <IconButton
-          label="Cancel (Esc)"
-          autoFocusTarget
+          title="Cancel (Esc)"
+          aria-label="Cancel (Esc)"
+          data-autofocus=""
           onClick={() => {
             setPickerOpen(false);
             setShortcutsOpen(false);
             onCancel();
           }}
+          className="h-9 w-9 rounded-xl text-default hover:bg-interactive-hover hover:text-emphasis"
         >
           <X className="h-4 w-4" />
         </IconButton>
@@ -284,7 +287,7 @@ export function MarkupToolbar({
               aria-pressed={!disabled && t === tool}
               disabled={disabled}
               onClick={() => onTool(t)}
-              className={`flex h-9 w-9 pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] items-center justify-center rounded-xl focus-ring disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-default disabled:active:bg-transparent disabled:active:text-default ${
+              className={`flex h-9 w-9 pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] items-center justify-center rounded-xl focus-ring disabled:cursor-not-allowed disabled:opacity-60 disabled:bg-transparent disabled:text-muted disabled:hover:bg-transparent disabled:hover:text-muted disabled:active:bg-transparent disabled:active:text-muted ${
                 !disabled && t === tool
                   ? "bg-brand text-on-brand active:bg-brand-hover"
                   : "text-default hover:bg-interactive-hover hover:text-emphasis active:bg-interactive-hover active:text-emphasis"
@@ -312,7 +315,7 @@ export function MarkupToolbar({
             if (!showPicker) onPopoverOpen?.();
             setPickerOpen(!showPicker);
           }}
-          className="flex h-9 w-9 pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] items-center justify-center rounded-xl focus-ring hover:bg-interactive-hover active:bg-interactive-hover disabled:opacity-30 disabled:hover:bg-transparent disabled:active:bg-transparent"
+          className="flex h-9 w-9 pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] items-center justify-center rounded-xl focus-ring hover:bg-interactive-hover active:bg-interactive-hover disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-transparent disabled:active:bg-transparent"
         >
           <span className="h-5 w-5 rounded-full border border-default" style={{ background: color }} />
         </button>
@@ -320,13 +323,31 @@ export function MarkupToolbar({
         {/* The row break under 32rem: a full-width, zero-height flex item. */}
         <span aria-hidden="true" className="hidden basis-full max-[32rem]:block" />
 
-        <IconButton label="Undo (⌘Z)" disabled={disabled || !canUndo} onClick={onUndo}>
+        <IconButton
+          title="Undo (⌘Z)"
+          aria-label="Undo (⌘Z)"
+          disabled={disabled || !canUndo}
+          onClick={onUndo}
+          className="h-9 w-9 rounded-xl text-default hover:bg-interactive-hover hover:text-emphasis"
+        >
           <Undo2 className="h-4 w-4" />
         </IconButton>
-        <IconButton label="Redo (⇧⌘Z)" disabled={disabled || !canRedo || !onRedo} onClick={() => onRedo?.()}>
+        <IconButton
+          title="Redo (⇧⌘Z)"
+          aria-label="Redo (⇧⌘Z)"
+          disabled={disabled || !canRedo || !onRedo}
+          onClick={() => onRedo?.()}
+          className="h-9 w-9 rounded-xl text-default hover:bg-interactive-hover hover:text-emphasis"
+        >
           <Redo2 className="h-4 w-4" />
         </IconButton>
-        <IconButton label="Delete (⌫)" disabled={disabled || !canDelete} onClick={onDelete}>
+        <IconButton
+          title="Delete (⌫)"
+          aria-label="Delete (⌫)"
+          disabled={disabled || !canDelete}
+          onClick={onDelete}
+          className="h-9 w-9 rounded-xl text-default hover:bg-interactive-hover hover:text-emphasis"
+        >
           <Trash2 className="h-4 w-4" />
         </IconButton>
 
@@ -366,7 +387,7 @@ export function MarkupToolbar({
           type="button"
           disabled={doneDisabled}
           onClick={onDone}
-          className="flex h-9 pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] items-center gap-1.5 rounded-xl bg-brand px-4 text-sm font-bold text-on-brand shadow-button focus-ring hover:bg-brand-hover active:bg-brand-hover disabled:opacity-30 disabled:hover:bg-brand disabled:active:bg-brand"
+          className="flex h-9 pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] items-center gap-1.5 rounded-xl bg-brand px-4 text-sm font-bold text-on-brand shadow-button focus-ring hover:bg-brand-hover active:bg-brand-hover disabled:cursor-not-allowed disabled:bg-interactive disabled:text-muted disabled:shadow-none disabled:hover:bg-interactive disabled:active:bg-interactive"
         >
           Next
         </button>
@@ -377,31 +398,3 @@ export function MarkupToolbar({
 
 /** Space between groups of controls, where a rule used to be. */
 const Gap = () => <span aria-hidden="true" className="w-2 shrink-0 max-[32rem]:hidden" />;
-
-function IconButton({
-  label,
-  disabled,
-  autoFocusTarget,
-  onClick,
-  children,
-}: {
-  label: string;
-  disabled?: boolean;
-  autoFocusTarget?: boolean;
-  onClick: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      title={label}
-      aria-label={label}
-      disabled={disabled}
-      data-autofocus={autoFocusTarget ? "" : undefined}
-      onClick={onClick}
-      className="flex h-9 w-9 pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] items-center justify-center rounded-xl text-default focus-ring hover:bg-interactive-hover hover:text-emphasis active:bg-interactive-hover active:text-emphasis disabled:opacity-30 disabled:hover:bg-transparent disabled:active:bg-transparent"
-    >
-      {children}
-    </button>
-  );
-}
