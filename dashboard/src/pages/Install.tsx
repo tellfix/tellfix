@@ -1,5 +1,6 @@
 import { Link } from "react-router";
 
+import { ScrollRegion } from "../components/ScrollRegion";
 import { API_URL } from "../lib/authConfig";
 import { installTabs } from "../lib/snippet";
 
@@ -72,9 +73,9 @@ export function InstallIOS() {
         Replace <code>pk_YOUR_KEY</code> with the public key from project settings. If you restrict Apps, add the bundle
         ID of each build you want to test.
       </p>
-      <pre className="overflow-x-auto rounded-xl bg-elevated p-4 text-sm">
+      <ScrollRegion as="pre" label="iOS setup snippet" className="overflow-x-auto rounded-xl bg-elevated p-4 text-sm">
         <code>{snippet}</code>
-      </pre>
+      </ScrollRegion>
       <p>
         Shake the device or call <code>Tellfix.open()</code>. For a floating button use <code>.button</code>. For only
         your own control use <code>.manual</code>. In SwiftUI you can also place <code>TellfixButton()</code> in a view.
@@ -132,9 +133,13 @@ export function InstallAndroid() {
         Use the public key from Settings → Install. If you restrict apps, add each build’s application ID to Settings →
         Apps. Use an HTTPS endpoint reachable from the device.
       </p>
-      <pre className="overflow-x-auto rounded-xl bg-elevated p-4 text-sm">
+      <ScrollRegion
+        as="pre"
+        label="Android setup snippet"
+        className="overflow-x-auto rounded-xl bg-elevated p-4 text-sm"
+      >
         <code>{snippet}</code>
-      </pre>
+      </ScrollRegion>
       <p>
         Shake the device or call <code>Tellfix.open()</code>. Use <code>Trigger.BUTTON</code> for a floating button or{" "}
         <code>Trigger.MANUAL</code> for your own controls. In Compose, import <code>app.tellfix.compose.*</code> and add{" "}
@@ -212,9 +217,13 @@ function ReactNativeGuide({ expo }: { expo: boolean }) {
             For voice notes, add this entry to <code>expo.plugins</code> in app.json. Leave it out to skip microphone
             permissions.
           </p>
-          <pre className="overflow-x-auto rounded-xl bg-elevated p-4 text-sm">
+          <ScrollRegion
+            as="pre"
+            label="Expo voice notes plugin config"
+            className="overflow-x-auto rounded-xl bg-elevated p-4 text-sm"
+          >
             <code>{voicePlugin}</code>
-          </pre>
+          </ScrollRegion>
           <p>
             Run <code>npx expo install expo-dev-client</code>, <code>npx expo prebuild</code>, then{" "}
             <code>npx expo run:ios</code> or <code>npx expo run:android</code>.
@@ -236,9 +245,13 @@ function ReactNativeGuide({ expo }: { expo: boolean }) {
         Start once in your app entry point with the public key from Settings → Install. Check that your device can reach
         the endpoint. If you restrict apps, include your iOS bundle ID and Android package name.
       </p>
-      <pre className="overflow-x-auto rounded-xl bg-elevated p-4 text-sm">
+      <ScrollRegion
+        as="pre"
+        label={expo ? "Expo setup snippet" : "React Native setup snippet"}
+        className="overflow-x-auto rounded-xl bg-elevated p-4 text-sm"
+      >
         <code>{snippet}</code>
-      </pre>
+      </ScrollRegion>
       <p>
         Wrap private views in <code>TellfixMask</code>. JavaScript errors share the last 20 log entries. Pass{" "}
         <code>captureErrors: false</code> to disable automatic collection and <code>voiceNotes: false</code> to hide
@@ -282,9 +295,13 @@ export function InstallFlutter() {
         Use the public key from Settings → Install and your own root widget in place of MyApp. If you restrict apps,
         allow the package name and bundle ID in Settings → Apps.
       </p>
-      <pre className="overflow-x-auto rounded-xl bg-elevated p-4 text-sm">
+      <ScrollRegion
+        as="pre"
+        label="Flutter setup snippet"
+        className="overflow-x-auto rounded-xl bg-elevated p-4 text-sm"
+      >
         <code>{snippet}</code>
-      </pre>
+      </ScrollRegion>
       <p>
         Add <code>TellfixNavigatorObserver()</code> to your navigator or go_router observers for named routes. For
         optional voice notes add <code>NSMicrophoneUsageDescription</code> to Info.plist and declare{" "}
