@@ -246,6 +246,19 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       async isEmailUnsubscribed(projectId, email) {
         return convex.query(api.projects.isEmailUnsubscribed, { projectId, email });
       },
+      async listUnsubscribedEmails(projectId, emails) {
+        const unique = [...new Set(emails.map((email) => email.trim().toLowerCase()))];
+        const result = new Set<string>();
+        const CHUNK = 500;
+        for (let i = 0; i < unique.length; i += CHUNK) {
+          const found = await convex.query(api.projects.listUnsubscribedEmails, {
+            projectId,
+            emails: unique.slice(i, i + CHUNK),
+          });
+          for (const email of found) result.add(email);
+        }
+        return result;
+      },
       async unsubscribeEmail(projectId, email) {
         await convex.mutation(api.projects.unsubscribeEmail, { projectId, email });
       },
