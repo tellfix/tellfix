@@ -19,6 +19,7 @@ import type {
   IssueCommentRecord,
   IssueEventRecord,
   FeatureRecord,
+  FeatureRequestRecord,
   FeatureVoteRecord,
   IssueFilter,
   IssuePage,
@@ -245,6 +246,19 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       async isEmailUnsubscribed(projectId, email) {
         return convex.query(api.projects.isEmailUnsubscribed, { projectId, email });
       },
+      async listUnsubscribedEmails(projectId, emails) {
+        const unique = [...new Set(emails.map((email) => email.trim().toLowerCase()))];
+        const result = new Set<string>();
+        const CHUNK = 500;
+        for (let i = 0; i < unique.length; i += CHUNK) {
+          const found = await convex.query(api.projects.listUnsubscribedEmails, {
+            projectId,
+            emails: unique.slice(i, i + CHUNK),
+          });
+          for (const email of found) result.add(email);
+        }
+        return result;
+      },
       async unsubscribeEmail(projectId, email) {
         await convex.mutation(api.projects.unsubscribeEmail, { projectId, email });
       },
@@ -302,6 +316,24 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
               ...(i.metadata.app !== undefined && { app: i.metadata.app }),
               ...(i.metadata.device !== undefined && { device: i.metadata.device }),
               ...(i.metadata.forAgent === true && { forAgent: true }),
+            },
+          }),
+        );
+      },
+      async listFeatureRequests(projectId, { featureId, since, limit, after }) {
+        const { rows } = await readIssues(projectId, { featureId, since, limit, after });
+        return rows.map(
+          (i): FeatureRequestRecord => ({
+            id: i.id,
+            createdAt: i.createdAt,
+            importance: i.importance,
+            text: i.text,
+            audioTranscript: i.audioTranscript,
+            videoTranscript: i.videoTranscript,
+            hasAudio: i.audioKey !== null,
+            metadata: {
+              ...(i.metadata.identity !== undefined && { identity: i.metadata.identity }),
+              ...(i.metadata.fields !== undefined && { fields: i.metadata.fields }),
             },
           }),
         );
@@ -691,6 +723,13 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       async findSentDelivery(provider, externalUrl) {
         return maybe(await convex.query(api.integrations.findSentDelivery, { provider, externalUrl }), toDelivery);
       },
+      async findSentDeliveries(provider, externalUrls) {
+        const unique = [...new Set(externalUrls)];
+        if (unique.length === 0) return [];
+        return (await convex.query(api.integrations.findSentDeliveries, { provider, externalUrls: unique })).map(
+          toDelivery,
+        );
+      },
       async findSentDeliveryByExternalId(provider, externalId, destinationId) {
         return maybe(
           await convex.query(api.integrations.findSentDeliveryByExternalId, {
@@ -700,6 +739,17 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
           }),
           toDelivery,
         );
+      },
+      async findSentDeliveriesByExternalIds(provider, externalIds, destinationId) {
+        const unique = [...new Set(externalIds)];
+        if (unique.length === 0) return [];
+        return (
+          await convex.query(api.integrations.findSentDeliveriesByExternalIds, {
+            provider,
+            externalIds: unique,
+            ...(destinationId !== undefined && { destinationId }),
+          })
+        ).map(toDelivery);
       },
       async claimDelivery({ now, ...input }) {
         return maybe(
@@ -1264,13 +1314,18 @@ function toIssueEvent(row: Stamped<IssueEventRecord, "createdAt">): IssueEventRe
 }
 
 function toFeature(
-  row: Omit<Stamped<FeatureRecord, "createdAt" | "updatedAt">, "isPublic"> & { isPublic?: boolean },
+  row: Omit<Stamped<FeatureRecord, "createdAt" | "updatedAt">, "isPublic"> & {
+    isPublic?: boolean;
+    voteCount?: number;
+  },
 ): FeatureRecord {
+  const { voteCount, ...rest } = row;
+  void voteCount;
   return {
-    ...row,
-    isPublic: row.isPublic ?? false,
-    createdAt: new Date(row.createdAt),
-    updatedAt: new Date(row.updatedAt),
+    ...rest,
+    isPublic: rest.isPublic ?? false,
+    createdAt: new Date(rest.createdAt),
+    updatedAt: new Date(rest.updatedAt),
   };
 }
 

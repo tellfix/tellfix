@@ -1,26 +1,22 @@
 import { useCallback, useState } from "react";
-import type { DestinationInputs, ProjectDestination } from "@tellfix/shared";
+import type { DestinationInputs } from "@tellfix/shared";
 
 import { api } from "../lib/api";
 import {
   BASECAMP_INSTALL_NOTICE,
   basecampFeatureTodolist,
   basecampInstallResult,
-  stopSendingConfirmationText,
   syncsStatus,
 } from "../lib/integrations";
-import { useDestinationAction, type DestinationAction } from "../lib/use-destination-action";
+import { useDestinationSettings } from "../lib/use-destination-settings";
 import { usePick, usePickRejection } from "../lib/use-pick";
 import { Checkbox, DESTINATION_SELECT_CLASS, DestinationSettingsFooter } from "./DestinationControls";
-import { OAuthDestinationCard } from "./OAuthDestinationCard";
+import { OAuthDestinationCard, type OAuthSettingsRenderProps } from "./OAuthDestinationCard";
 import { BasecampMark } from "./ProviderMark";
-import { Button } from "./ui/button";
 import { Loading } from "./ui/loading";
 import { Select } from "./ui/select";
 
 const selectClass = `${DESTINATION_SELECT_CLASS} mt-1`;
-
-type BasecampDestinationRecord = Extract<ProjectDestination, { provider: "basecamp" }>;
 
 /** No list picked for feature requests: they go where bugs go. */
 const SAME_LIST = "";
@@ -44,6 +40,7 @@ export function BasecampDestination({
     <OAuthDestinationCard
       provider="basecamp"
       projectId={projectId}
+      projectName={projectName}
       teamId={teamId}
       teamName={teamName}
       result={basecampInstallResult}
@@ -60,74 +57,17 @@ export function BasecampDestination({
       addLabel="Add account"
       showAdd={false}
       showStatusBadge
-      renderReauth={({ connection, busy, connecting, onConnect }) => (
-        <div className="space-y-3">
-          <p className="text-sm text-error">
-            Basecamp no longer accepts Tellfix for {connection.label}: its access was revoked or has lapsed. Reports
-            aren't being sent. Connect Basecamp again; the project and to-do lists you picked stay as they are.
-          </p>
-          <div className="flex justify-end">
-            <Button type="button" variant="outline" size="sm" disabled={busy || connecting} onClick={onConnect}>
-              <BasecampMark className="size-4" /> {connecting ? "Connecting…" : "Reconnect Basecamp"}
-            </Button>
-          </div>
-        </div>
-      )}
-      renderSettings={({
-        connectionId,
-        destination,
-        pending,
-        setPending,
-        confirmingStop,
-        onRequestStop,
-        onCancelStop,
-        onChanged,
-      }) => (
-        <TodoSettings
-          key={connectionId}
-          projectId={projectId}
-          projectName={projectName}
-          teamName={teamName}
-          connectionId={connectionId}
-          destination={destination}
-          pending={pending}
-          setPending={setPending}
-          confirmingStop={confirmingStop}
-          onRequestStop={onRequestStop}
-          onCancelStop={onCancelStop}
-          onChanged={onChanged}
-        />
-      )}
+      reauthMessage={(label) =>
+        `Basecamp no longer accepts Tellfix for ${label}: its access was revoked or has lapsed. Reports aren't being sent. Connect Basecamp again; the project and to-do lists you picked stay as they are.`
+      }
+      reauthLabel="Reconnect Basecamp"
+      renderSettings={(props) => <TodoSettings {...props} />}
     />
   );
 }
 
-function TodoSettings({
-  projectId,
-  projectName,
-  teamName,
-  connectionId: conn,
-  destination,
-  pending,
-  setPending,
-  confirmingStop,
-  onRequestStop,
-  onCancelStop,
-  onChanged,
-}: {
-  projectId: string;
-  projectName: string;
-  teamName: string;
-  connectionId: string;
-  destination: BasecampDestinationRecord | null;
-  /** The card's: shared with its Disconnect. */
-  pending: DestinationAction | null;
-  setPending: (pending: DestinationAction | null) => void;
-  confirmingStop: boolean;
-  onRequestStop: () => void;
-  onCancelStop: () => void;
-  onChanged: () => void;
-}) {
+function TodoSettings(props: OAuthSettingsRenderProps<"basecamp">) {
+  const { connectionId: conn, destination, onChanged } = props;
   const saved = destination?.config;
   const [accountId, setAccountId] = useState(saved?.account.id ?? "");
   const [basecampProjectId, setBasecampProjectId] = useState(saved?.project.id ?? "");
@@ -137,10 +77,6 @@ function TodoSettings({
     saved ? (saved.featureTodolist?.id ?? SAME_LIST) : null,
   );
   const [syncStatus, setSyncStatus] = useState(syncsStatus(saved));
-  const { busy, error, run } = useDestinationAction({ pending, setPending });
-  // The test report, with the form as it stood when sent: once the form is
-  // edited, "created" no longer describes what Save would do.
-  const [sent, setSent] = useState<{ url: string; draft: string } | null>(null);
 
   const accounts = usePick(useCallback(() => api.basecampAccounts(conn), [conn]));
   // The account picked, while the sign-in still reaches it; only one account:
@@ -183,6 +119,20 @@ function TodoSettings({
   const loadError = accounts.error ?? projects.error ?? lists.error;
   // Saved to sync, but Basecamp wouldn't add the webhook that says when a to-do changes.
   const webhookMissing = !!destination && syncsStatus(saved) && !saved?.webhook;
+  const {
+    busy,
+    save: saveDestination,
+    footerProps,
+  } = useDestinationSettings({
+    ...props,
+    provider: "basecamp",
+    ready,
+    draftKey,
+    loadError,
+    createLabel: "Send reports to Basecamp",
+    testLinkText: "see the to-do in Basecamp",
+    testLinkSuffix: ". It's safe to delete.",
+  });
 
   function save() {
     if (!ready) return;
@@ -193,12 +143,8 @@ function TodoSettings({
       ...(featureTodolist !== SAME_LIST && featureTodolist !== todolist && { featureTodolistId: featureTodolist }),
       syncStatus,
     };
-    void run("save", async () => {
-      setSent(null);
-      // Every new report is sent once saved: there's no paused state here.
-      await api.saveDestination(projectId, "basecamp", { connectionId: conn, config, enabled: true });
-      onChanged();
-    });
+    // Every new report is sent once saved: there's no paused state here.
+    saveDestination(config);
   }
 
   if (accounts.error) return <p className="text-xs text-error">{accounts.error}</p>;
@@ -311,37 +257,7 @@ function TodoSettings({
         )}
       </div>
 
-      <DestinationSettingsFooter
-        saved={Boolean(destination)}
-        ready={ready}
-        busy={busy}
-        pending={pending}
-        createLabel="Send reports to Basecamp"
-        onTest={() =>
-          void run("test", async () => {
-            setSent(null);
-            const todo = await api.testDestination(projectId, "basecamp");
-            setSent({ url: todo.url, draft: draftKey });
-          })
-        }
-        confirmingStop={confirmingStop}
-        stopMessage={stopSendingConfirmationText({ projectName, teamName, provider: "basecamp" })}
-        onRequestStop={onRequestStop}
-        onConfirmStop={() =>
-          void run("stop", async () => {
-            setSent(null);
-            await api.deleteDestination(projectId, "basecamp");
-            onCancelStop();
-            onChanged();
-          })
-        }
-        onCancelStop={onCancelStop}
-        error={error ?? loadError}
-        sent={sent}
-        draftKey={draftKey}
-        testLinkText="see the to-do in Basecamp"
-        testLinkSuffix=". It's safe to delete."
-      />
+      <DestinationSettingsFooter {...footerProps} />
     </form>
   );
 }

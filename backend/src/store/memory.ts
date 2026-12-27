@@ -6,6 +6,7 @@ import { PortalSlugConflictError } from "./portal-slug.ts";
 import { TagConflictError } from "./tag-conflict.ts";
 import type {
   FeatureRecord,
+  FeatureRequestRecord,
   FeatureVoteRecord,
   IdempotencyKey,
   IssueCommentRecord,
@@ -181,6 +182,14 @@ export function createMemoryStore(): Store {
       async isEmailUnsubscribed(projectId, email) {
         return unsubscribes.has(unsubKey(projectId, email));
       },
+      async listUnsubscribedEmails(projectId, emails) {
+        const result = new Set<string>();
+        for (const email of emails) {
+          const normalized = email.trim().toLowerCase();
+          if (unsubscribes.has(unsubKey(projectId, normalized))) result.add(normalized);
+        }
+        return result;
+      },
       async unsubscribeEmail(projectId, email) {
         unsubscribes.add(unsubKey(projectId, email));
       },
@@ -249,6 +258,23 @@ export function createMemoryStore(): Store {
               ...(i.metadata.app !== undefined && { app: structuredClone(i.metadata.app) }),
               ...(i.metadata.device !== undefined && { device: structuredClone(i.metadata.device) }),
               ...(i.metadata.forAgent === true && { forAgent: true }),
+            },
+          }),
+        );
+      },
+      async listFeatureRequests(projectId, { featureId, since, limit, after }) {
+        return pageIssues(projectId, { featureId, since, limit, after }).map(
+          (i): FeatureRequestRecord => ({
+            id: i.id,
+            createdAt: new Date(i.createdAt),
+            importance: i.importance,
+            text: i.text,
+            audioTranscript: i.audioTranscript,
+            videoTranscript: i.videoTranscript,
+            hasAudio: i.audioKey !== null,
+            metadata: {
+              ...(i.metadata.identity !== undefined && { identity: structuredClone(i.metadata.identity) }),
+              ...(i.metadata.fields !== undefined && { fields: structuredClone(i.metadata.fields) }),
             },
           }),
         );

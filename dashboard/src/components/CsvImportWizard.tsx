@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useBlocker } from "react-router";
-import { AlertCircle, ArrowLeft, ArrowRight, CheckCircle2, FileSpreadsheet, RotateCcw, Upload } from "lucide-react";
+import { ArrowLeft, ArrowRight, CircleAlert, CircleCheck, FileSpreadsheet, RotateCcw, Upload } from "lucide-react";
 import {
   chunkImportItems,
   csvRowsToImport,
@@ -20,14 +20,20 @@ import type { ImportOutcome } from "@tellfix/shared";
 
 import { api, isAuthRedirect } from "../lib/api";
 import { cn } from "../lib/utils";
+import { ScrollRegion } from "./ScrollRegion";
 import { Button } from "./ui/button";
 import { FormField } from "./ui/form-field";
 import { Input } from "./ui/input";
+import { useLiveAnnouncer } from "./ui/live-announcer-context";
 import { Select, type SelectOption } from "./ui/select";
 import { StatusBanner } from "./ui/status-banner";
 
 type CsvFormat = "bugherd" | "markerio" | "csv";
 type WizardStep = 1 | 2 | 3 | 4;
+type FailedOutcome = Extract<ImportOutcome, { status: "failed" }>;
+
+/** The most batches sent at once, when their order doesn't matter. */
+const IMPORT_CONCURRENCY = 4;
 
 const FORMAT_LABELS: Record<CsvFormat, string> = {
   bugherd: "BugHerd",
@@ -73,6 +79,8 @@ const STEPS: ReadonlyArray<{ step: WizardStep; label: string }> = [
 ];
 
 const SAMPLE_PREVIEW_LIMIT = 10;
+const PROGRESS_ANNOUNCE_INTERVAL_MS = 3_000;
+const PROGRESS_MILESTONE_STEP = 25;
 
 /** The reports a run has just added, and how many of them are feature requests. */
 interface CsvImported {
@@ -143,6 +151,7 @@ export function CsvImportWizard({
   onRunningChange,
   onViewReports,
 }: CsvImportWizardProps) {
+  const { announce } = useLiveAnnouncer();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const [step, setStep] = useState<WizardStep>(1);
@@ -170,8 +179,9 @@ export function CsvImportWizard({
   const [completedBatches, setCompletedBatches] = useState(0);
   const [processedItems, setProcessedItems] = useState(0);
   const [totalItems, setTotalItems] = useState(0);
-  const [outcomes, setOutcomes] = useState<ImportOutcome[]>([]);
-  const [nextBatchIndex, setNextBatchIndex] = useState(0);
+  const [counts, setCounts] = useState({ created: 0, skipped: 0 });
+  const [serverFailed, setServerFailed] = useState<FailedOutcome[]>([]);
+  const [pendingBatchIndices, setPendingBatchIndices] = useState<number[]>([]);
   const [activeBatches, setActiveBatches] = useState<ReturnType<typeof chunkImportItems>>([]);
 
   const headers = useMemo(() => rows?.[0] ?? [], [rows]);
@@ -221,13 +231,19 @@ export function CsvImportWizard({
     [parsed],
   );
 
+  // Sent one batch at a time, as the server goes by the order they reach it:
+  // it keeps the first row with an id, dates rows without a date as they
+  // arrive, and sends reports to the trackers batch by batch.
+  const inOrder = deliver || repeatedIds > 0 || (parsed?.items.some((item) => !item.createdAt) ?? false);
+
   // A run outlives a render, so it calls the handler the parent gave last.
   const onImportedRef = useRef(onImported);
   useEffect(() => {
     onImportedRef.current = onImported;
   }, [onImported]);
 
-  // Leaving the page stops a run after the batch it is on.
+  // Leaving the page stops a run after the batches it is on: the server
+  // finishes those either way, so they are waited for and counted.
   const left = useRef(false);
   useEffect(() => {
     left.current = false;
@@ -269,8 +285,9 @@ export function CsvImportWizard({
     setCompletedBatches(0);
     setProcessedItems(0);
     setTotalItems(0);
-    setOutcomes([]);
-    setNextBatchIndex(0);
+    setCounts({ created: 0, skipped: 0 });
+    setServerFailed([]);
+    setPendingBatchIndices([]);
     setActiveBatches([]);
     if (fileInputRef.current) fileInputRef.current.value = "";
   }
@@ -311,7 +328,9 @@ export function CsvImportWizard({
       setAssignments(defaultColumnAssignments(headerRow, nextFormat));
       setDone(false);
       setRunError(null);
-      setOutcomes([]);
+      setCounts({ created: 0, skipped: 0 });
+      setServerFailed([]);
+      setPendingBatchIndices([]);
     } catch (err) {
       const message = err instanceof ImportFileError ? err.message : "Could not read this CSV file.";
       setUploadError(message);
@@ -345,91 +364,140 @@ export function CsvImportWizard({
 
   async function runBatches(
     batches: ReturnType<typeof chunkImportItems>,
-    startAt: number,
-    existingOutcomes: ImportOutcome[],
-    existingProcessed: number,
+    batchIndices: readonly number[],
+    initialTotals: { created: number; skipped: number; serverFailed: number },
   ) {
     setRunning(true);
     onRunningChange?.(true);
     setRunError(null);
-    const added: CsvImported = { created: 0, features: 0 };
-    const stop = () => {
-      setRunning(false);
-      onRunningChange?.(false);
-      if (added.created > 0) onImportedRef.current?.(added);
-    };
-    const allOutcomes = [...existingOutcomes];
-    let processed = existingProcessed;
-    let offset = 0;
-    for (let i = 0; i < startAt; i++) {
-      offset += batches[i]?.length ?? 0;
-    }
 
-    for (let batchIndex = startAt; batchIndex < batches.length; batchIndex++) {
-      const batch = batches[batchIndex];
-      if (!batch) continue;
-      const batchOffset = offset;
-      try {
-        const answer = await api.importIssues(projectId, {
-          items: batch,
-          ...(deliver && { deliver: true }),
-        });
-        for (const outcome of answer.results) {
-          if (outcome.status !== "created") continue;
-          added.created += 1;
-          if (batch[outcome.index]?.kind === "feature") added.features += 1;
+    const added: CsvImported = { created: 0, features: 0 };
+    const queue = [...batchIndices];
+    const unsent = new Set(batchIndices);
+    let redirected = false;
+    const failures: Array<{ batchIndex: number; message: string }> = [];
+
+    const totalBatchItems = batches.reduce((sum, batch) => sum + batch.length, 0);
+    const pendingItems = batchIndices.reduce((sum, idx) => sum + (batches[idx]?.length ?? 0), 0);
+    let completed = batches.length - batchIndices.length;
+    let processed = totalBatchItems - pendingItems;
+    let runCreated = initialTotals.created;
+    let runSkipped = initialTotals.skipped;
+    let runServerFailed = initialTotals.serverFailed;
+    let lastAnnouncedAt = Date.now();
+    let lastAnnouncedMilestone =
+      totalBatchItems > 0 ? Math.floor((processed / totalBatchItems) * (100 / PROGRESS_MILESTONE_STEP)) : 0;
+
+    announce(`Importing batch ${Math.min(completed + 1, batches.length)} of ${batches.length}…`, "polite");
+
+    async function sendBatch(batchIndex: number) {
+      const batch = batches[batchIndex] ?? [];
+      const answer = await api.importIssues(projectId, { items: batch, ...(deliver && { deliver: true }) });
+      unsent.delete(batchIndex);
+
+      const offset = batches.slice(0, batchIndex).reduce((sum, earlier) => sum + earlier.length, 0);
+      const failed: FailedOutcome[] = [];
+      let created = 0;
+      for (const outcome of answer.results) {
+        if (outcome.status === "failed") failed.push({ ...outcome, index: outcome.index + offset });
+        if (outcome.status !== "created") continue;
+        created += 1;
+        if (batch[outcome.index]?.kind === "feature") added.features += 1;
+      }
+      added.created += created;
+      const skipped = answer.results.length - created - failed.length;
+      runCreated += created;
+      runSkipped += skipped;
+      runServerFailed += failed.length;
+      completed += 1;
+      processed += batch.length;
+
+      setCounts((prev) => ({ created: prev.created + created, skipped: prev.skipped + skipped }));
+      // Batches finish in any order; the rows are listed in the file's.
+      if (failed.length > 0) setServerFailed((prev) => [...prev, ...failed].sort((a, b) => a.index - b.index));
+      setCompletedBatches((prev) => prev + 1);
+      setProcessedItems((prev) => prev + batch.length);
+
+      if (!left.current && !redirected && failures.length === 0 && completed < batches.length) {
+        const now = Date.now();
+        const pct = totalBatchItems > 0 ? Math.round((processed / totalBatchItems) * 100) : 0;
+        const milestone = Math.floor(pct / PROGRESS_MILESTONE_STEP);
+        if (milestone > lastAnnouncedMilestone || now - lastAnnouncedAt >= PROGRESS_ANNOUNCE_INTERVAL_MS) {
+          lastAnnouncedAt = now;
+          lastAnnouncedMilestone = milestone;
+          announce(`Imported ${completed} of ${batches.length} batches (${pct}%).`, "polite");
         }
-        const numbered = answer.results.map((outcome) => ({ ...outcome, index: outcome.index + batchOffset }));
-        allOutcomes.push(...numbered);
-        offset += batch.length;
-        processed += batch.length;
-        setOutcomes([...allOutcomes]);
-        setCompletedBatches(batchIndex + 1);
-        setProcessedItems(processed);
-        setNextBatchIndex(batchIndex + 1);
-        if (left.current) {
-          stop();
-          return;
-        }
-      } catch (err) {
-        stop();
-        if (isAuthRedirect(err)) return;
-        const message = err instanceof Error ? err.message : "Network error while importing batch.";
-        setRunError(
-          `Batch ${batchIndex + 1} of ${batches.length} failed: ${message}. Click Retry remaining to continue without duplicating already imported reports.`,
-        );
-        return;
       }
     }
 
-    setDone(true);
-    stop();
+    async function worker() {
+      while (!left.current && !redirected && failures.length === 0) {
+        const batchIndex = queue.shift();
+        if (batchIndex === undefined) return;
+        try {
+          await sendBatch(batchIndex);
+        } catch (err) {
+          if (isAuthRedirect(err)) redirected = true;
+          else {
+            const message = err instanceof Error ? err.message : "Network error while importing batch.";
+            failures.push({ batchIndex, message });
+          }
+        }
+      }
+    }
+
+    const atOnce = inOrder ? 1 : IMPORT_CONCURRENCY;
+    await Promise.all(Array.from({ length: Math.min(atOnce, queue.length) }, worker));
+
+    setRunning(false);
+    onRunningChange?.(false);
+    if (added.created > 0) onImportedRef.current?.(added);
+    if (left.current || redirected) return;
+
+    setPendingBatchIndices([...unsent]);
+    const [failure] = failures;
+    if (failure) {
+      setRunError(
+        `Batch ${failure.batchIndex + 1} of ${batches.length} failed: ${failure.message}. Click Retry remaining to continue without duplicating already imported reports.`,
+      );
+    } else {
+      const totalFailed = runServerFailed + (parsed?.problems.length ?? 0);
+      setDone(true);
+      announce(`Import complete: ${runCreated} created, ${runSkipped} skipped, ${totalFailed} failed.`, "polite");
+    }
   }
 
   function startImport() {
     if (!parsed || parsed.items.length === 0) return;
     const batches = chunkImportItems(parsed.items);
+    const allIndices = batches.map((_, i) => i);
     setStep(4);
     setActiveBatches(batches);
     setTotalBatches(batches.length);
     setCompletedBatches(0);
     setProcessedItems(0);
     setTotalItems(parsed.items.length);
-    setOutcomes([]);
-    setNextBatchIndex(0);
+    setCounts({ created: 0, skipped: 0 });
+    setServerFailed([]);
+    setPendingBatchIndices(allIndices);
     setDone(false);
     setRunError(null);
-    void runBatches(batches, 0, [], 0);
+    void runBatches(batches, allIndices, { created: 0, skipped: 0, serverFailed: 0 });
   }
 
   function retryRemaining() {
-    if (running || activeBatches.length === 0 || nextBatchIndex >= activeBatches.length) return;
-    void runBatches(activeBatches, nextBatchIndex, outcomes, processedItems);
+    if (running || activeBatches.length === 0 || pendingBatchIndices.length === 0) return;
+    // The button goes away with the error: keep the keyboard here.
+    panelRef.current?.focus();
+    void runBatches(activeBatches, pendingBatchIndices, {
+      created: counts.created,
+      skipped: counts.skipped,
+      serverFailed: serverFailed.length,
+    });
   }
 
-  const createdCount = outcomes.filter((o) => o.status === "created").length;
-  const skippedCount = outcomes.filter((o) => o.status === "skipped").length;
-  const serverFailed = outcomes.filter((o): o is Extract<ImportOutcome, { status: "failed" }> => o.status === "failed");
+  const createdCount = counts.created;
+  const skippedCount = counts.skipped;
   const clientProblems: readonly Problem[] = parsed?.problems ?? [];
   const totalFailedCount = serverFailed.length + clientProblems.length;
 
@@ -546,7 +614,7 @@ export function CsvImportWizard({
                   </div>
                   {detectedFormat ? (
                     <span className="inline-flex items-center gap-1.5 rounded-lg bg-elevated px-2.5 py-1 text-xs font-bold text-emphasis">
-                      <CheckCircle2 aria-hidden className="size-3.5" />
+                      <CircleCheck aria-hidden className="size-3.5" />
                       Detected {FORMAT_LABELS[detectedFormat]} export
                     </span>
                   ) : (
@@ -741,7 +809,7 @@ export function CsvImportWizard({
                 <p className="text-xs font-bold text-emphasis">
                   Sample rows ({Math.min(parsed.items.length, SAMPLE_PREVIEW_LIMIT)} of {parsed.items.length})
                 </p>
-                <div className="overflow-x-auto rounded-xl bg-background p-2">
+                <ScrollRegion label="Sample rows" className="overflow-x-auto rounded-xl bg-background p-2">
                   <table className="w-full text-left text-xs">
                     <thead>
                       <tr className="text-muted">
@@ -771,7 +839,7 @@ export function CsvImportWizard({
                       ))}
                     </tbody>
                   </table>
-                </div>
+                </ScrollRegion>
               </div>
             )}
 
@@ -800,19 +868,24 @@ export function CsvImportWizard({
             {parsed.problems.length > 0 && (
               <div className="space-y-2 rounded-xl bg-background p-4">
                 <div className="flex items-center gap-2 text-xs font-bold text-error">
-                  <AlertCircle aria-hidden className="size-4 shrink-0" />
+                  <CircleAlert aria-hidden className="size-4 shrink-0" />
                   <span>
                     {parsed.problems.length} {parsed.problems.length === 1 ? "row cannot" : "rows cannot"} be imported
                     (1-based spreadsheet row numbers)
                   </span>
                 </div>
-                <ul className="max-h-40 space-y-1 overflow-y-auto text-xs text-default">
-                  {parsed.problems.map((problem) => (
-                    <li key={`${problem.row}:${problem.error}`}>
-                      <span className="font-bold text-emphasis">Row {problem.row}:</span> {problem.error}
-                    </li>
-                  ))}
-                </ul>
+                <ScrollRegion
+                  label="Rows that cannot be imported"
+                  className="-mx-2 max-h-40 overflow-y-auto rounded-lg px-2"
+                >
+                  <ul className="space-y-1 text-xs text-default">
+                    {parsed.problems.map((problem) => (
+                      <li key={`${problem.row}:${problem.error}`}>
+                        <span className="font-bold text-emphasis">Row {problem.row}:</span> {problem.error}
+                      </li>
+                    ))}
+                  </ul>
+                </ScrollRegion>
               </div>
             )}
 
@@ -872,8 +945,8 @@ export function CsvImportWizard({
               </div>
               {totalBatches > 1 && (
                 <p className="text-xs text-muted">
-                  Sent in sequential batches of up to {IMPORT_BATCH_MAX} reports ({completedBatches} of {totalBatches}{" "}
-                  batches completed).
+                  Sent in batches of up to {IMPORT_BATCH_MAX} reports ({completedBatches} of {totalBatches} batches
+                  completed).
                 </p>
               )}
             </div>
@@ -893,7 +966,7 @@ export function CsvImportWizard({
               </div>
             )}
 
-            {(done || outcomes.length > 0) && (
+            {(done || processedItems > 0) && (
               <div className="grid grid-cols-3 gap-3">
                 <div className="rounded-xl bg-background px-3.5 py-3">
                   <p className="text-xs text-muted">Created</p>
@@ -915,19 +988,21 @@ export function CsvImportWizard({
             {done && totalFailedCount > 0 && (
               <div className="space-y-2 rounded-xl bg-background p-4">
                 <p className="text-xs font-bold text-error">Rows not imported ({totalFailedCount})</p>
-                <ul className="max-h-48 space-y-1 overflow-y-auto text-xs text-default">
-                  {clientProblems.map((problem) => (
-                    <li key={`client-${problem.row}-${problem.error}`}>
-                      <span className="font-bold text-emphasis">Row {problem.row}:</span> {problem.error}
-                    </li>
-                  ))}
-                  {serverFailed.map((item) => (
-                    <li key={`server-${item.index}-${item.error}`}>
-                      <span className="font-bold text-emphasis">{item.originalId ?? `#${item.index + 1}`}:</span>{" "}
-                      {item.error}
-                    </li>
-                  ))}
-                </ul>
+                <ScrollRegion label="Rows not imported" className="-mx-2 max-h-48 overflow-y-auto rounded-lg px-2">
+                  <ul className="space-y-1 text-xs text-default">
+                    {clientProblems.map((problem) => (
+                      <li key={`client-${problem.row}-${problem.error}`}>
+                        <span className="font-bold text-emphasis">Row {problem.row}:</span> {problem.error}
+                      </li>
+                    ))}
+                    {serverFailed.map((item) => (
+                      <li key={`server-${item.index}-${item.error}`}>
+                        <span className="font-bold text-emphasis">{item.originalId ?? `#${item.index + 1}`}:</span>{" "}
+                        {item.error}
+                      </li>
+                    ))}
+                  </ul>
+                </ScrollRegion>
               </div>
             )}
 
