@@ -1,6 +1,6 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { Link, MemoryRouter, Outlet, Route, Routes } from "react-router";
+import { createMemoryRouter, Link, MemoryRouter, Outlet, Route, RouterProvider, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   ApiToken,
@@ -242,15 +242,16 @@ describe("inline LoadError and Try again across dashboard views", () => {
       .mockResolvedValueOnce(detail);
     vi.spyOn(api, "listFeatures").mockResolvedValue([]);
 
-    const host = mount(
-      <MemoryRouter initialEntries={["/projects/p1/features/f1"]}>
-        <Routes>
-          <Route element={<ProjectOutletProvider project={project} />}>
-            <Route path="/projects/:projectId/features/:featureId" element={<FeaturePage />} />
-          </Route>
-        </Routes>
-      </MemoryRouter>,
+    const router = createMemoryRouter(
+      [
+        {
+          element: <ProjectOutletProvider project={project} />,
+          children: [{ path: "/projects/:projectId/features/:featureId", element: <FeaturePage /> }],
+        },
+      ],
+      { initialEntries: ["/projects/p1/features/f1"] },
     );
+    const host = mount(<RouterProvider router={router} />);
     await flush();
 
     expect(host.querySelector('[role="alert"]')?.textContent).toContain("Feature failed");
