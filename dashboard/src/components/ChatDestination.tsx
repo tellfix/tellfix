@@ -1,11 +1,11 @@
-import { useState, type ComponentType, type ReactNode } from "react";
+import { useRef, useState, type ComponentType, type ReactNode } from "react";
 import type { IntegrationConnection, ProjectDestination } from "@tellfix/shared";
 
 import { api, isAuthRedirect } from "../lib/api";
 import { removeChatDestinationConfirmationText } from "../lib/integrations";
 import { useDestinationAction } from "../lib/use-destination-action";
 import { useDestinationData } from "../lib/use-destination-data";
-import { DisconnectButton, InlineConfirm, SendTest, SendToggle } from "./DestinationControls";
+import { DisconnectButton, InertDimmedSection, InlineConfirm, SendTest, SendToggle } from "./DestinationControls";
 import { DiscordMark, TeamsMark } from "./ProviderMark";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
@@ -272,6 +272,7 @@ function ChatSettings({
   const [enabled, setEnabled] = useState(destination.enabled);
   const { busy, pending, error, run } = useDestinationAction();
   const [confirmingRemove, setConfirmingRemove] = useState(false);
+  const removeRef = useRef<HTMLButtonElement>(null);
   const [sent, setSent] = useState<{ url?: string } | null>(null);
   const gone = connection.status === "needs_reauth";
 
@@ -290,6 +291,7 @@ function ChatSettings({
         )}
         <span className="flex-1" />
         <DisconnectButton
+          ref={removeRef}
           disabled={busy}
           label="Remove"
           armed={confirmingRemove}
@@ -315,13 +317,11 @@ function ChatSettings({
             })
           }
           onCancel={() => setConfirmingRemove(false)}
+          returnFocusRef={removeRef}
         />
       )}
 
-      <div
-        className={`space-y-3 ${confirmingRemove ? "pointer-events-none select-none opacity-60" : ""}`}
-        aria-hidden={confirmingRemove || undefined}
-      >
+      <InertDimmedSection inactive={confirmingRemove} className="space-y-3">
         {gone && <p className="text-sm text-error">{copy.gone}</p>}
 
         <form
@@ -351,7 +351,7 @@ function ChatSettings({
             </Button>
           </div>
         </form>
-      </div>
+      </InertDimmedSection>
       {error && <StatusBanner className="text-xs">{error}</StatusBanner>}
       {sent && (
         <StatusBanner variant="status" className="text-xs">

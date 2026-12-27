@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Webhook } from "lucide-react";
 import type { IntegrationConnection, ProjectDestination, WebhookEndpoint, WebhookEventType } from "@tellfix/shared";
 
@@ -17,6 +17,7 @@ import {
   Checkbox,
   DestinationStatusBadge,
   DisconnectButton,
+  InertDimmedSection,
   InlineConfirm,
   SendTest,
   SendToggle,
@@ -232,6 +233,7 @@ function EndpointSettings({
   const [events, setEvents] = useState<WebhookEventType[]>(savedEvents);
   const { busy, pending, error, run } = useDestinationAction();
   const [confirmingRemove, setConfirmingRemove] = useState(false);
+  const removeRef = useRef<HTMLButtonElement>(null);
   const [endpoint, setEndpoint] = useState<WebhookEndpoint | null>(added);
   const [sent, setSent] = useState<string | null>(null);
   const gone = connection.status === "needs_reauth";
@@ -257,6 +259,7 @@ function EndpointSettings({
         />
         <span className="flex-1" />
         <DisconnectButton
+          ref={removeRef}
           disabled={busy}
           label="Remove"
           armed={confirmingRemove}
@@ -278,13 +281,11 @@ function EndpointSettings({
             })
           }
           onCancel={() => setConfirmingRemove(false)}
+          returnFocusRef={removeRef}
         />
       )}
 
-      <div
-        className={`space-y-3 ${confirmingRemove ? "pointer-events-none select-none opacity-60" : ""}`}
-        aria-hidden={confirmingRemove || undefined}
-      >
+      <InertDimmedSection inactive={confirmingRemove} className="space-y-3">
         {gone && (
           <p className="text-sm text-error">
             The webhook answered that its URL is gone (HTTP 410), as Make does for a webhook that isn't connected to any
@@ -434,7 +435,7 @@ function EndpointSettings({
           </div>
         </form>
         {events.length === 0 && <p className="text-xs text-error">Pick at least one event.</p>}
-      </div>
+      </InertDimmedSection>
       {error && <StatusBanner className="text-xs">{error}</StatusBanner>}
       {sent && (
         <StatusBanner variant="status" className="text-xs">
