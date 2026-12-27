@@ -100,6 +100,12 @@ const RULES: Array<{ rule: string; pattern: RegExp; only?: (name: string) => boo
     rule: "disabled states use semantic tokens, not opacity",
     pattern: /\b(?:disabled|aria-disabled|data-\[disabled\]):opacity-/g,
   },
+  // hover-only media queries must also require a fine pointer so touch devices
+  // that claim (hover: hover) do not get sticky hover states or hidden controls
+  {
+    rule: "hover media queries also require (pointer: fine)",
+    pattern: /\[@media\s*\(\s*hover\s*:\s*hover\s*\)\]/g,
+  },
 ];
 
 /** A braced JSX attribute: braces nest up to five deep. */
@@ -244,6 +250,13 @@ describe("design rules", () => {
       <TabsTrigger value="f" className="h-auto px-0 text-xs">
       <TabsTrigger value="g">`;
     expect(tabsTriggerTargetOffences("s.tsx", sample)).toEqual(["s.tsx:2", "s.tsx:7"]);
+  });
+
+  it("gates hover: utilities to fine pointers", () => {
+    const indexCss = FILES.find((f) => f.name === "index.css")!.text;
+    expect(indexCss).toMatch(
+      /@custom-variant hover\s*\{\s*@media\s*\(hover:\s*hover\)\s*and\s*\(pointer:\s*fine\)\s*\{\s*&:hover\s*\{\s*@slot;\s*\}\s*\}\s*\}/,
+    );
   });
 
   it("finds the source it checks", () => {

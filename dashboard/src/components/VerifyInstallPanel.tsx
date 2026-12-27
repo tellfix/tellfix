@@ -1,4 +1,4 @@
-import { AlertCircle, CheckCircle2, Radio, RefreshCw, Send, ShieldCheck } from "lucide-react";
+import { CircleAlert, CircleCheck, Radio, RefreshCw, Send, ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import type { Issue, Project, ProjectInstallStatus } from "@tellfix/shared";
@@ -166,7 +166,7 @@ function ProjectInstallPanel({
       <div className="mt-3 space-y-2.5 text-sm">
         {error && (
           <p role="alert" className="flex items-center gap-2 text-error">
-            <AlertCircle aria-hidden className="h-4 w-4 shrink-0" />
+            <CircleAlert aria-hidden className="h-4 w-4 shrink-0" />
             <span>{error}</span>
           </p>
         )}
@@ -183,7 +183,7 @@ function ProjectInstallPanel({
 
         {!error && lastOk && (
           <div className="flex items-center gap-2 text-default">
-            <CheckCircle2 aria-hidden className="h-4 w-4 shrink-0 text-emphasis" />
+            <CircleCheck aria-hidden className="h-4 w-4 shrink-0 text-emphasis" />
             <span>
               {lastOk.origin
                 ? `Verified on ${lastOk.origin} - ${timeAgo(lastOk.seenAt)}`
@@ -194,7 +194,7 @@ function ProjectInstallPanel({
 
         {!error && blocked && nowAllowed && blockedOrigin && (
           <StatusBanner variant="status" as="div" className="flex items-center gap-2">
-            <CheckCircle2 aria-hidden className="h-4 w-4 shrink-0 text-emphasis" />
+            <CircleCheck aria-hidden className="h-4 w-4 shrink-0 text-emphasis" />
             <span>Added {blockedOrigin}. Reload your app to confirm the connection.</span>
           </StatusBanner>
         )}
@@ -202,7 +202,7 @@ function ProjectInstallPanel({
         {!error && blocked && !nowAllowed && (
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div role="alert" className="flex items-center gap-2 text-error">
-              <AlertCircle aria-hidden className="h-4 w-4 shrink-0" />
+              <CircleAlert aria-hidden className="h-4 w-4 shrink-0" />
               <span>
                 {blockedOrigin
                   ? `Origin not allowed: ${blockedOrigin} - ${timeAgo(blocked.seenAt)}`
@@ -250,7 +250,7 @@ function ProjectInstallPanel({
               className="flex flex-wrap items-center justify-between gap-2 text-xs"
             >
               <span className="flex items-center gap-1.5">
-                <CheckCircle2 aria-hidden className="h-3.5 w-3.5 shrink-0 text-emphasis" />
+                <CircleCheck aria-hidden className="h-3.5 w-3.5 shrink-0 text-emphasis" />
                 <span>Sample report created.</span>
               </span>
               <Link

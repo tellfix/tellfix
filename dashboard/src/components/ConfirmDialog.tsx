@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, type ReactNode } from "react";
-import { AlertCircle, Trash2 } from "lucide-react";
+import { CircleAlert, Trash2 } from "lucide-react";
 
 import type { ConfirmTone } from "./confirm-context";
 import { Button } from "./ui/button";
@@ -105,7 +105,7 @@ export function ConfirmDialog({
 
   const isDestructive = tone === "destructive";
   const resolvedIcon =
-    icon === undefined ? isDestructive ? <Trash2 className="size-4" /> : <AlertCircle className="size-4" /> : icon;
+    icon === undefined ? isDestructive ? <Trash2 className="size-4" /> : <CircleAlert className="size-4" /> : icon;
 
   return (
     <div
