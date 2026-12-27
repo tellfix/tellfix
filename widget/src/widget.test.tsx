@@ -2776,4 +2776,211 @@ describe("TellfixWidget discard confirmation and local draft recovery", () => {
     expect(shadow()?.querySelector("a")).toBeNull();
     expect(findButton("Close")).toBeDefined();
   });
+
+  it("retries a failed screenshot from Composer without losing typed text, and handles repeated failure", async () => {
+    const origCreateUrl = URL.createObjectURL;
+    const origRevokeUrl = URL.revokeObjectURL;
+    const origGetContext = HTMLCanvasElement.prototype.getContext;
+    const origToBlob = HTMLCanvasElement.prototype.toBlob;
+    let urlCount = 0;
+    URL.createObjectURL = () => `blob:retry-bug-${++urlCount}`;
+    URL.revokeObjectURL = () => {};
+    HTMLCanvasElement.prototype.getContext = (() => ({
+      save: () => {},
+      restore: () => {},
+      fillRect: () => {},
+      drawImage: () => {},
+    })) as unknown as typeof HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.toBlob = function (cb) {
+      cb(new Blob(["png"], { type: "image/png" }));
+    };
+
+    let attempt = 0;
+    const sent: Report[] = [];
+    const sendTransport: Transport = {
+      send: async (report) => {
+        sent.push(report);
+        return { id: "bug-retry-1" };
+      },
+    };
+
+    try {
+      act(() => {
+        root.render(
+          <TellfixProvider
+            transport={sendTransport}
+            loader={{
+              rasteriser: async () => ({
+                domToCanvas: (async () => {
+                  attempt += 1;
+                  if (attempt <= 2) throw new Error("restricted page");
+                  return document.createElement("canvas");
+                }) as never,
+              }),
+              recorder: () => Promise.reject(new Error("unused")),
+            }}
+          >
+            <TellfixWidget />
+          </TellfixProvider>,
+        );
+      });
+      await uiReady();
+      act(() => findButton("Send feedback")?.click());
+      await uiReady();
+      act(() => findButton("Screenshot")?.click());
+
+      // Wait for initial capture failure in MarkupOverlay, then continue to Composer
+      await eventually(() => {
+        expect(findButton("Continue without screenshot")).toBeDefined();
+      });
+      act(() => findButton("Continue without screenshot")?.click());
+
+      // Composer shows CaptureFailedNotice with Retry capture; type a note
+      await eventually(() => {
+        expect(findButton("Retry capture")).toBeDefined();
+      });
+      const textarea = shadow()?.querySelector<HTMLTextAreaElement>("textarea");
+      expect(textarea).not.toBeNull();
+      if (textarea) act(() => typeInto(textarea, "Checkout button freezes on click"));
+      expect(
+        Array.from(shadow()?.querySelectorAll('[role="alert"]') ?? []).some((el) =>
+          el.textContent?.includes("Couldn't grab the screenshot - your note still gets through."),
+        ),
+      ).toBe(true);
+
+      // First retry fails again: returns to failed notice and preserves typed note
+      act(() => findButton("Retry capture")?.click());
+      await eventually(() => {
+        expect(attempt).toBe(2);
+        expect(findButton("Retry capture")).toBeDefined();
+      });
+      expect(shadow()?.querySelector<HTMLTextAreaElement>("textarea")?.value).toBe("Checkout button freezes on click");
+
+      // Second retry succeeds: screenshot preview and Edit markup appear, typed note preserved
+      act(() => findButton("Retry capture")?.click());
+      await eventually(() => {
+        expect(shadow()?.querySelector('img[alt="Captured screenshot"]')).not.toBeNull();
+      });
+      expect(findButton("Edit markup")).toBeDefined();
+      expect(shadow()?.querySelector<HTMLTextAreaElement>("textarea")?.value).toBe("Checkout button freezes on click");
+
+      // Submitting sends the preserved text and recovered screenshot
+      await act(async () => {
+        findButton("Send")?.click();
+        await Promise.resolve();
+      });
+      await eventually(() => expect(sent).toHaveLength(1));
+      expect(sent[0]?.text).toBe("Checkout button freezes on click");
+      expect(sent[0]?.screenshot).toBeDefined();
+    } finally {
+      URL.createObjectURL = origCreateUrl;
+      URL.revokeObjectURL = origRevokeUrl;
+      HTMLCanvasElement.prototype.getContext = origGetContext;
+      HTMLCanvasElement.prototype.toBlob = origToBlob;
+    }
+  });
+
+  it("retries or dismisses a failed screenshot from FeatureComposer without losing text or importance", async () => {
+    const origCreateUrl = URL.createObjectURL;
+    const origRevokeUrl = URL.revokeObjectURL;
+    const origGetContext = HTMLCanvasElement.prototype.getContext;
+    const origToBlob = HTMLCanvasElement.prototype.toBlob;
+    let urlCount = 0;
+    URL.createObjectURL = () => `blob:retry-feat-${++urlCount}`;
+    URL.revokeObjectURL = () => {};
+    HTMLCanvasElement.prototype.getContext = (() => ({
+      save: () => {},
+      restore: () => {},
+      fillRect: () => {},
+      drawImage: () => {},
+    })) as unknown as typeof HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.toBlob = function (cb) {
+      cb(new Blob(["png"], { type: "image/png" }));
+    };
+
+    let shouldFail = true;
+    try {
+      act(() => {
+        root.render(
+          <TellfixProvider
+            transport={transport}
+            loader={{
+              rasteriser: async () => ({
+                domToCanvas: (async () => {
+                  if (shouldFail) throw new Error("blocked");
+                  return document.createElement("canvas");
+                }) as never,
+              }),
+              recorder: () => Promise.reject(new Error("unused")),
+            }}
+          >
+            <TellfixWidget />
+          </TellfixProvider>,
+        );
+      });
+      await uiReady();
+      act(() => findButton("Send feedback")?.click());
+      await uiReady();
+      act(() => findButton("Suggest a feature")?.click());
+
+      // Fill out idea and importance
+      const textarea = shadow()?.querySelector<HTMLTextAreaElement>("textarea");
+      expect(textarea).not.toBeNull();
+      if (textarea) act(() => typeInto(textarea, "Export reports as CSV"));
+      act(() => findButton("Important")?.click());
+      expect(findButton("Important")?.getAttribute("aria-pressed")).toBe("true");
+
+      // Attach screenshot -> fails -> continue without screenshot back to FeatureComposer
+      act(() => findButton("Add a screenshot")?.click());
+      await eventually(() => {
+        expect(findButton("Continue without screenshot")).toBeDefined();
+      });
+      act(() => findButton("Continue without screenshot")?.click());
+
+      await eventually(() => {
+        expect(findButton("Retry capture")).toBeDefined();
+      });
+      expect(
+        Array.from(shadow()?.querySelectorAll('[role="alert"]') ?? []).some((el) =>
+          el.textContent?.includes("Couldn't grab the screenshot - your idea still gets through."),
+        ),
+      ).toBe(true);
+      expect(findButton("Remove")).toBeDefined();
+
+      // Clicking Remove clears the alert and restores Add a screenshot without losing draft
+      act(() => findButton("Remove")?.click());
+      expect(
+        Array.from(shadow()?.querySelectorAll('[role="alert"]') ?? []).some((el) =>
+          el.textContent?.includes("Couldn't grab the screenshot"),
+        ),
+      ).toBe(false);
+      expect(findButton("Add a screenshot")).toBeDefined();
+      expect(shadow()?.querySelector<HTMLTextAreaElement>("textarea")?.value).toBe("Export reports as CSV");
+      expect(findButton("Important")?.getAttribute("aria-pressed")).toBe("true");
+
+      // Trigger another failed capture, then retry successfully in place
+      act(() => findButton("Add a screenshot")?.click());
+      await eventually(() => {
+        expect(findButton("Continue without screenshot")).toBeDefined();
+      });
+      act(() => findButton("Continue without screenshot")?.click());
+      await eventually(() => {
+        expect(findButton("Retry capture")).toBeDefined();
+      });
+
+      shouldFail = false;
+      act(() => findButton("Retry capture")?.click());
+      await eventually(() => {
+        expect(shadow()?.querySelector('img[alt="Attached screenshot"]')).not.toBeNull();
+      });
+      expect(findButton("Edit markup")).toBeDefined();
+      expect(shadow()?.querySelector<HTMLTextAreaElement>("textarea")?.value).toBe("Export reports as CSV");
+      expect(findButton("Important")?.getAttribute("aria-pressed")).toBe("true");
+    } finally {
+      URL.createObjectURL = origCreateUrl;
+      URL.revokeObjectURL = origRevokeUrl;
+      HTMLCanvasElement.prototype.getContext = origGetContext;
+      HTMLCanvasElement.prototype.toBlob = origToBlob;
+    }
+  });
 });

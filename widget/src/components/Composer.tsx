@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { CompactActionButton } from "./Buttons.tsx";
+import { CaptureFailedNotice } from "./CaptureFailedNotice.tsx";
 import { type ComposerBaseProps, ComposerShell } from "./ComposerShell.tsx";
-import { ImageOff, Pencil } from "./icons.tsx";
+import { Pencil } from "./icons.tsx";
 import { useLiveAnnouncer } from "../lib/live-announcer-context.ts";
 import { VoiceNote, type VoiceNoteErrorKind } from "./VoiceNote.tsx";
 import { loadStoredDraft, saveStoredDraft } from "../lib/draft-storage.ts";
@@ -42,6 +43,7 @@ export function Composer({
   onDeleteVoice,
   capturePending,
   captureFailed,
+  onRetryCapture,
   position,
   onCancel,
   onEditMarkup,
@@ -140,14 +142,11 @@ export function Composer({
           <span className="text-xs text-muted">Grabbing the screenshot…</span>
         </div>
       ) : captureFailed ? (
-        <p
-          role="alert"
-          aria-live="assertive"
-          className="mb-3 flex items-center gap-2 rounded-lg bg-background p-3 text-xs text-default"
-        >
-          <ImageOff className="h-3.5 w-3.5 shrink-0" /> Couldn&apos;t grab the screenshot - your note still gets
-          through.
-        </p>
+        <CaptureFailedNotice
+          className="mb-3"
+          message="Couldn't grab the screenshot - your note still gets through."
+          onRetry={onRetryCapture}
+        />
       ) : sessionReady && screenshotUrl ? (
         <>
           <div className="mb-3 overflow-hidden rounded-lg">

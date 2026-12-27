@@ -745,6 +745,7 @@ export function App({
                 onDeleteVoice={clearVoice}
                 capturePending={report.screenshotPending}
                 captureFailed={report.screenshotFailed}
+                onRetryCapture={!report.hasSession ? retryCapture : undefined}
                 position={corner}
                 onCancel={requestDismiss}
                 onEditMarkup={!report.hasSession ? editMarkup : undefined}
@@ -772,6 +773,7 @@ export function App({
                 screenshotUrl={report.screenshotUrl ?? undefined}
                 capturePending={report.screenshotPending}
                 captureFailed={report.screenshotFailed}
+                onRetryCapture={retryCapture}
                 position={corner}
                 onScreenshot={startMarkup}
                 onEditMarkup={editMarkup}

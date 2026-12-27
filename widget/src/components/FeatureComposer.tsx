@@ -1,8 +1,9 @@
 import { useRef, useState } from "react";
 import type { Importance } from "@tellfix/core";
 import { CompactActionButton } from "./Buttons.tsx";
+import { CaptureFailedNotice } from "./CaptureFailedNotice.tsx";
 import { type ComposerBaseProps, ComposerShell } from "./ComposerShell.tsx";
-import { Camera, ImageOff, Pencil } from "./icons.tsx";
+import { Camera, Pencil } from "./icons.tsx";
 import { VoiceNote } from "./VoiceNote.tsx";
 import { loadStoredDraft, saveStoredDraft } from "../lib/draft-storage.ts";
 import { useComposerDraftState } from "../lib/use-composer-draft.ts";
@@ -42,6 +43,7 @@ export function FeatureComposer({
   screenshotUrl,
   capturePending,
   captureFailed,
+  onRetryCapture,
   position,
   onScreenshot,
   onEditMarkup,
@@ -158,14 +160,12 @@ export function FeatureComposer({
       </div>
 
       {captureFailed ? (
-        <p
-          role="alert"
-          aria-live="assertive"
-          className="mt-3 flex items-center gap-2 rounded-lg bg-background p-2 text-xs text-default"
-        >
-          <ImageOff className="h-3.5 w-3.5 shrink-0" /> Couldn&apos;t grab the screenshot - your idea still gets
-          through.
-        </p>
+        <CaptureFailedNotice
+          className="mt-3"
+          message="Couldn't grab the screenshot - your idea still gets through."
+          onRetry={onRetryCapture}
+          onDismiss={onRemoveScreenshot}
+        />
       ) : hasShot ? (
         <div className="mt-3 flex items-center gap-2.5">
           {screenshotUrl ? (
