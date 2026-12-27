@@ -6,7 +6,7 @@ import type { AppInfo, CapturedMetadata, DeviceInfo, NetworkState } from "@tellf
 // they say the same thing. Like timeline.ts this needs no Node.
 
 /** One row: a label and its value, with a link when the value has one. */
-export interface EnvironmentRow {
+interface EnvironmentRow {
   label: string;
   text: string;
   /** Only ever the report's own `url`, and only when it isn't empty. */
@@ -27,7 +27,7 @@ export function isAppReport(metadata: Pick<CapturedMetadata, "platform">): boole
 }
 
 /** `Acme 2.3.0 (45), com.acme.app`. */
-export function appSummary(app: AppInfo): string {
+function appSummary(app: AppInfo): string {
   return `${app.name ? `${app.name} ` : ""}${app.version} (${app.build}), ${app.id}`;
 }
 
@@ -41,7 +41,7 @@ export function deviceSummary(device: DeviceInfo): string {
 }
 
 /** `Wi-Fi`, `Cellular`; undefined when the SDK didn't say. */
-export function networkLabel(device: DeviceInfo | undefined): string | undefined {
+function networkLabel(device: DeviceInfo | undefined): string | undefined {
   return device?.network && NETWORK[device.network];
 }
 

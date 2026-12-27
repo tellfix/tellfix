@@ -601,6 +601,109 @@ describe("destination card inline confirmations and per-action busy state", () =
   });
 
   it.each([
+    {
+      name: "TeamsDestination",
+      Component: TeamsDestination,
+      provider: "teams" as const,
+      label: "Teams workflow",
+      confirmLabel: "Remove Microsoft Teams",
+    },
+    {
+      name: "DiscordDestination",
+      Component: DiscordDestination,
+      provider: "discord" as const,
+      label: "Discord webhook",
+      confirmLabel: "Remove Discord",
+    },
+  ])(
+    "$name gates Remove behind inline confirmation, dismisses on Cancel/Escape, keeps errors outside dimmed form, and shows Removing… while keeping Save unchanged",
+    async ({ Component, provider, label, confirmLabel }) => {
+      const conn: IntegrationConnection = {
+        id: `${provider}-1`,
+        provider,
+        externalId: `${provider}_1`,
+        label,
+        auth: "secret",
+        status: "active",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        usedByProjects: [{ id: "p1", name: "Web App" }],
+      };
+      const dest: ProjectDestination = {
+        id: `d-${provider}`,
+        projectId: "p1",
+        connectionId: conn.id,
+        provider,
+        config: {},
+        enabled: true,
+        createdAt: "2026-01-01T00:00:00.000Z",
+      };
+
+      vi.spyOn(api, "getIntegrations").mockResolvedValue({
+        ...makeState([conn]),
+        [provider]: { available: true },
+      });
+      vi.spyOn(api, "listDestinations").mockResolvedValue([dest]);
+      const removeGate = deferred<{ ok: true }>();
+      const deleteConn = vi
+        .spyOn(api, "deleteConnection")
+        .mockRejectedValueOnce(new Error("Could not remove destination"))
+        .mockReturnValueOnce(removeGate.promise);
+
+      const { host, button, findButton, click } = mount(
+        createElement(Component, {
+          projectId: "p1",
+          projectName: "Web App",
+          teamId: "t1",
+        }),
+      );
+      await flush();
+
+      await click("Remove");
+      expect(deleteConn).not.toHaveBeenCalled();
+      const alert = host.querySelector('[role="alert"]');
+      expect(alert?.textContent).toContain(label);
+      expect(alert?.textContent).toContain("Web App");
+      expect(alert?.textContent).toContain("encrypted webhook URL");
+      expect(host.querySelector("form")?.closest('[aria-hidden="true"]')).not.toBeNull();
+
+      await click("Cancel");
+      expect(deleteConn).not.toHaveBeenCalled();
+      expect(host.querySelector('[role="alert"]')).toBeNull();
+      expect(host.querySelector("form")?.closest('[aria-hidden="true"]')).toBeNull();
+
+      await click("Remove");
+      await act(async () => {
+        host
+          .querySelector('[role="alert"]')
+          ?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      });
+      expect(deleteConn).not.toHaveBeenCalled();
+      expect(host.querySelector('[role="alert"]')).toBeNull();
+
+      await click("Remove");
+      await click(confirmLabel);
+      await flush();
+      expect(deleteConn).toHaveBeenCalledWith(conn.id);
+      // Failed removal keeps InlineConfirm open and renders the error outside the dimmed wrapper.
+      expect(host.querySelector('[role="alert"]')).not.toBeNull();
+      const errorEl = [...host.querySelectorAll("p")].find((p) => p.textContent === "Could not remove destination");
+      expect(errorEl).toBeDefined();
+      expect(errorEl?.closest('[aria-hidden="true"]')).toBeNull();
+
+      await click(confirmLabel);
+      expect(deleteConn).toHaveBeenCalledTimes(2);
+      expect(findButton("Removing…")).not.toBeNull();
+      expect(button("Save").disabled).toBe(true);
+      expect(findButton("Working…")).toBeNull();
+
+      await act(async () => {
+        removeGate.resolve({ ok: true });
+      });
+      await flush();
+    },
+  );
+
+  it.each([
     [
       "GithubDestination",
       () =>
@@ -1951,5 +2054,189 @@ describe("migrated OAuth destination cards", () => {
     });
     expect(startZendesk).toHaveBeenCalledWith("p1", "acme");
     expect(findButton("Connecting…")).not.toBeNull();
+  });
+
+  it("SlackDestination renders InlineRetryError on channel load failure, recovers on Retry, and preserves needs_reauth", async () => {
+    const activeConn: IntegrationConnection = {
+      id: "sl-retry",
+      provider: "slack",
+      externalId: "T_RETRY",
+      label: "Acme Slack",
+      auth: "oauth",
+      status: "active",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      usedByProjects: [],
+    };
+    vi.spyOn(api, "getIntegrations").mockResolvedValue(makeState([activeConn]));
+    vi.spyOn(api, "listDestinations").mockResolvedValue([]);
+    const listChannels = vi
+      .spyOn(api, "listSlackChannels")
+      .mockRejectedValueOnce(new Error("Slack API timeout"))
+      .mockResolvedValueOnce([{ id: "C1", name: "bug-reports", private: false, member: true }]);
+
+    const { host, button } = mount(
+      createElement(SlackDestination, {
+        projectId: "p1",
+        projectName: "Web App",
+        teamId: "t1",
+        teamName: "Acme Team",
+      }),
+    );
+    await flush();
+
+    const alert = host.querySelector('[role="alert"]');
+    expect(alert?.getAttribute("aria-live")).toBe("assertive");
+    expect(alert?.textContent).toContain("Slack API timeout");
+
+    const retryBtn = button("Retry");
+    act(() => retryBtn.focus());
+    await act(async () => {
+      retryBtn.click();
+    });
+    await flush();
+
+    expect(listChannels).toHaveBeenCalledTimes(2);
+    expect(host.contains(document.activeElement)).toBe(true);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.querySelector('[role="combobox"][aria-label="Channel"]')).not.toBeNull();
+
+    // needs_reauth still refreshes the parent card into the reconnect UI
+    const getIntegrations = vi
+      .spyOn(api, "getIntegrations")
+      .mockReset()
+      .mockResolvedValueOnce(makeState([activeConn]))
+      .mockResolvedValueOnce(makeState([{ ...activeConn, status: "needs_reauth" }]));
+    vi.spyOn(api, "listSlackChannels").mockRejectedValueOnce(
+      new ApiError("Token revoked", 401, { code: "needs_reauth" }),
+    );
+
+    const reauthCard = mount(
+      createElement(SlackDestination, {
+        projectId: "p1",
+        projectName: "Web App",
+        teamId: "t1",
+        teamName: "Acme Team",
+      }),
+    );
+    await flush();
+    await flush();
+
+    expect(getIntegrations).toHaveBeenCalledTimes(2);
+    expect(reauthCard.findButton("Reconnect Slack")).not.toBeNull();
+  });
+
+  it("LinearDestination renders InlineRetryError for team list and team detail failures, retries the failed fetch, and preserves needs_reauth", async () => {
+    const activeConn: IntegrationConnection = {
+      id: "lin-retry",
+      provider: "linear",
+      externalId: "org-retry",
+      label: "Acme Linear",
+      auth: "oauth",
+      status: "active",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      usedByProjects: [],
+    };
+    const teamDetail = {
+      id: "lt-1",
+      name: "Engineering",
+      key: "ENG",
+      projects: [],
+      labels: [],
+      states: [],
+    };
+
+    // 1. listLinearTeams fails then recovers on Retry
+    vi.spyOn(api, "getIntegrations").mockResolvedValue(makeState([activeConn]));
+    vi.spyOn(api, "listDestinations").mockResolvedValue([]);
+    const listTeams = vi
+      .spyOn(api, "listLinearTeams")
+      .mockRejectedValueOnce(new Error("Linear teams unavailable"))
+      .mockResolvedValueOnce([{ id: "lt-1", name: "Engineering", key: "ENG" }]);
+    const getTeam = vi.spyOn(api, "getLinearTeam").mockResolvedValue(teamDetail);
+
+    const teamsCard = mount(
+      createElement(LinearDestination, {
+        projectId: "p1",
+        projectName: "Web App",
+        teamId: "t1",
+        teamName: "Acme Team",
+      }),
+    );
+    await flush();
+
+    const teamsAlert = teamsCard.host.querySelector('[role="alert"]');
+    expect(teamsAlert?.getAttribute("aria-live")).toBe("assertive");
+    expect(teamsAlert?.textContent).toContain("Linear teams unavailable");
+
+    const retryTeams = teamsCard.button("Retry");
+    act(() => retryTeams.focus());
+    await act(async () => {
+      retryTeams.click();
+    });
+    await flush();
+    await flush();
+
+    expect(listTeams).toHaveBeenCalledTimes(2);
+    expect(getTeam).toHaveBeenCalledTimes(1);
+    expect(teamsCard.host.contains(document.activeElement)).toBe(true);
+    expect(teamsCard.host.querySelector('[role="alert"]')).toBeNull();
+    expect(teamsCard.host.querySelector('[role="combobox"][aria-label="Team"]')).not.toBeNull();
+
+    // 2. getLinearTeam fails then recovers on Retry without re-fetching listLinearTeams
+    listTeams.mockReset().mockResolvedValue([{ id: "lt-1", name: "Engineering", key: "ENG" }]);
+    getTeam
+      .mockReset()
+      .mockRejectedValueOnce(new Error("Linear team details unavailable"))
+      .mockResolvedValueOnce(teamDetail);
+
+    const detailCard = mount(
+      createElement(LinearDestination, {
+        projectId: "p1",
+        projectName: "Web App",
+        teamId: "t1",
+        teamName: "Acme Team",
+      }),
+    );
+    await flush();
+    await flush();
+
+    const detailAlert = detailCard.host.querySelector('[role="alert"]');
+    expect(detailAlert?.getAttribute("aria-live")).toBe("assertive");
+    expect(detailAlert?.textContent).toContain("Linear team details unavailable");
+
+    const retryDetail = detailCard.button("Retry");
+    act(() => retryDetail.focus());
+    await act(async () => {
+      retryDetail.click();
+    });
+    await flush();
+
+    expect(listTeams).toHaveBeenCalledTimes(1);
+    expect(getTeam).toHaveBeenCalledTimes(2);
+    expect(detailCard.host.contains(document.activeElement)).toBe(true);
+    expect(detailCard.host.querySelector('[role="alert"]')).toBeNull();
+    expect(detailCard.host.textContent).toContain("Feature requests");
+
+    // 3. needs_reauth still refreshes the parent card into the reconnect UI
+    const getIntegrations = vi
+      .spyOn(api, "getIntegrations")
+      .mockReset()
+      .mockResolvedValueOnce(makeState([activeConn]))
+      .mockResolvedValueOnce(makeState([{ ...activeConn, status: "needs_reauth" }]));
+    listTeams.mockReset().mockRejectedValueOnce(new ApiError("Token expired", 401, { code: "needs_reauth" }));
+
+    const reauthCard = mount(
+      createElement(LinearDestination, {
+        projectId: "p1",
+        projectName: "Web App",
+        teamId: "t1",
+        teamName: "Acme Team",
+      }),
+    );
+    await flush();
+    await flush();
+
+    expect(getIntegrations).toHaveBeenCalledTimes(2);
+    expect(reauthCard.findButton("Reconnect Linear")).not.toBeNull();
   });
 });

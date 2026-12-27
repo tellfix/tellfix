@@ -84,7 +84,7 @@ export function memoryHitCounter(maxEntries = DEFAULT_MAX_RATE_LIMIT_ENTRIES): H
 
 export type RateCheck = { limited: false } | { limited: true; retryAfterSeconds: number };
 
-export type BatchRateClaim =
+type BatchRateClaim =
   | { allowed: number; limited: false }
   | { allowed: number; limited: true; retryAfterSeconds: number };
 
