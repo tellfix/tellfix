@@ -68,7 +68,7 @@ test("a Customer triages reports from the Inbox to Done", async ({ browser }, te
     await page.keyboard.press("j");
     expect(await focusedRow()).toContain("Chart labels overlap");
     await page.keyboard.press("x");
-    await expect(page.getByText("1 selected")).toBeVisible();
+    await expect(page.getByText("1 selected", { exact: true })).toBeVisible();
     await page.keyboard.press("x");
     await expect(page.getByRole("toolbar", { includeHidden: true })).toHaveAttribute("data-state", "closed");
     await page.keyboard.press("Enter");
@@ -125,7 +125,7 @@ test("a Customer triages reports from the Inbox to Done", async ({ browser }, te
     await ada.say("ticks two reports and resolves them in one go");
     await page.getByRole("checkbox", { name: /Chart labels overlap/ }).check();
     await page.getByRole("checkbox", { name: /Typo in the onboarding/ }).check();
-    await expect(page.getByText("2 selected")).toBeVisible();
+    await expect(page.getByText("2 selected", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Set status" }).click();
     await page.getByRole("menuitem", { name: "Resolved" }).click();
     await expect(tab(page, "Inbox")).toHaveText("Inbox 1");
