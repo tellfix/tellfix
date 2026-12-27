@@ -874,7 +874,10 @@ export function CsvImportWizard({
                     (1-based spreadsheet row numbers)
                   </span>
                 </div>
-                <ScrollRegion label="Rows that cannot be imported" className="max-h-40 overflow-y-auto">
+                <ScrollRegion
+                  label="Rows that cannot be imported"
+                  className="-mx-2 max-h-40 overflow-y-auto rounded-lg px-2"
+                >
                   <ul className="space-y-1 text-xs text-default">
                     {parsed.problems.map((problem) => (
                       <li key={`${problem.row}:${problem.error}`}>
@@ -985,7 +988,7 @@ export function CsvImportWizard({
             {done && totalFailedCount > 0 && (
               <div className="space-y-2 rounded-xl bg-background p-4">
                 <p className="text-xs font-bold text-error">Rows not imported ({totalFailedCount})</p>
-                <ScrollRegion label="Rows not imported" className="max-h-48 overflow-y-auto">
+                <ScrollRegion label="Rows not imported" className="-mx-2 max-h-48 overflow-y-auto rounded-lg px-2">
                   <ul className="space-y-1 text-xs text-default">
                     {clientProblems.map((problem) => (
                       <li key={`client-${problem.row}-${problem.error}`}>
