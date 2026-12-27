@@ -280,7 +280,7 @@ export function InstallIOS() {
           . If you restrict Apps, add the bundle ID of each build you want to test.
         </p>
       )}
-      <CodePane file="App.swift" code={snippet} ariaLabel="iOS install snippet">
+      <CodePane file="App.swift" code={snippet} ariaLabel="iOS setup snippet">
         <CopyButton text={snippet} label="Copy snippet" />
       </CodePane>
       <p>
@@ -354,7 +354,7 @@ export function InstallAndroid() {
           from the device.
         </p>
       )}
-      <CodePane file="Application.kt" code={snippet} ariaLabel="Android install snippet">
+      <CodePane file="Application.kt" code={snippet} ariaLabel="Android setup snippet">
         <CopyButton text={snippet} label="Copy snippet" />
       </CodePane>
       <p>
@@ -433,7 +433,7 @@ function ReactNativeGuide({ expo }: { expo: boolean }) {
             For voice notes, add this entry to <code>expo.plugins</code> in app.json. Leave it out to skip microphone
             permissions.
           </p>
-          <CodePane file="app.json" code={voicePlugin} ariaLabel="Expo voice notes plugin configuration">
+          <CodePane file="app.json" code={voicePlugin} ariaLabel="Expo voice notes plugin config">
             <CopyButton text={voicePlugin} label="Copy snippet" />
           </CodePane>
           <p>
@@ -472,11 +472,7 @@ function ReactNativeGuide({ expo }: { expo: boolean }) {
           package name.
         </p>
       )}
-      <CodePane
-        file="App.tsx"
-        code={snippet}
-        ariaLabel={expo ? "Expo install snippet" : "React Native install snippet"}
-      >
+      <CodePane file="App.tsx" code={snippet} ariaLabel={expo ? "Expo setup snippet" : "React Native setup snippet"}>
         <CopyButton text={snippet} label="Copy snippet" />
       </CodePane>
       <p>
@@ -536,7 +532,7 @@ export function InstallFlutter() {
           Settings → Apps.
         </p>
       )}
-      <CodePane file="lib/main.dart" code={snippet} ariaLabel="Flutter install snippet">
+      <CodePane file="lib/main.dart" code={snippet} ariaLabel="Flutter setup snippet">
         <CopyButton text={snippet} label="Copy snippet" />
       </CodePane>
       <p>

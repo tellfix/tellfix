@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 
 import { cn } from "../lib/utils";
+import { ScrollRegion } from "./ScrollRegion";
 
 export interface CodePaneProps {
   file: string;
@@ -20,18 +21,16 @@ export function CodePane({ file, code, ariaLabel, wrap = false, children }: Code
         <span className="text-xs text-muted">{file}</span>
         {children}
       </div>
-      <pre
-        // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- scrollable code region needs keyboard focus
-        tabIndex={0}
-        role="region"
-        aria-label={ariaLabel ?? `${file} code snippet`}
+      <ScrollRegion
+        as="pre"
+        label={ariaLabel ?? `${file} code snippet`}
         className={cn(
-          "overflow-x-auto p-3 text-xs leading-relaxed text-default focus-ring focus-ring-inset",
+          "overflow-x-auto p-3 text-xs leading-relaxed text-default",
           wrap && "whitespace-pre-wrap break-all",
         )}
       >
         <code>{code}</code>
-      </pre>
+      </ScrollRegion>
     </div>
   );
 }

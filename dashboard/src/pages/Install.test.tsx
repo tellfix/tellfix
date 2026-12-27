@@ -1,6 +1,6 @@
-import { act } from "react";
+import { act, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { createMemoryRouter, RouterProvider, type InitialEntry } from "react-router";
+import { createMemoryRouter, MemoryRouter, RouterProvider, type InitialEntry } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project } from "@tellfix/shared";
 
@@ -136,13 +136,9 @@ describe("Install pages", () => {
       const current = nav?.querySelector('a[aria-current="page"]');
       expect(current?.textContent).toBe(activeLabel);
 
-      // Accessible copyable code panes with fallback pk_YOUR_KEY
-      const regions = [...host.querySelectorAll<HTMLElement>('pre[role="region"]')];
-      expect(regions).toHaveLength(expectedPanes);
-      for (const region of regions) {
-        expect(region.getAttribute("tabindex")).toBe("0");
-        expect(region.getAttribute("aria-label")).toBeTruthy();
-      }
+      // Copyable code panes with fallback pk_YOUR_KEY
+      const codeBlocks = [...host.querySelectorAll<HTMLElement>("pre")];
+      expect(codeBlocks).toHaveLength(expectedPanes);
       const copyButtons = [...host.querySelectorAll<HTMLButtonElement>('button[aria-label="Copy snippet"]')];
       expect(copyButtons).toHaveLength(expectedPanes);
       if (expectedPanes > 0) {
@@ -175,8 +171,8 @@ describe("Install pages", () => {
     expect(host.querySelector('header a[href="/projects/p-ios/settings?tab=install"]')?.textContent).toBe(
       "Back to Settings",
     );
-    expect(host.querySelector('pre[role="region"]')?.textContent).toContain("pk_live_9f4a2c8e1b");
-    expect(host.querySelector('pre[role="region"]')?.textContent).not.toContain("pk_YOUR_KEY");
+    expect(host.querySelector("pre")?.textContent).toContain("pk_live_9f4a2c8e1b");
+    expect(host.querySelector("pre")?.textContent).not.toContain("pk_YOUR_KEY");
     expect(listProjects).not.toHaveBeenCalled();
 
     // Switch to Android via platform nav bar
@@ -191,7 +187,7 @@ describe("Install pages", () => {
 
     expect(router.state.location.pathname).toBe("/install/android");
     expect(router.state.location.search).toBe("?project=p-ios");
-    expect(host.querySelector('pre[role="region"]')?.textContent).toContain("pk_live_9f4a2c8e1b");
+    expect(host.querySelector("pre")?.textContent).toContain("pk_live_9f4a2c8e1b");
     expect(host.querySelector('header a[href="/projects/p-ios/settings?tab=install"]')?.textContent).toBe(
       "Back to Settings",
     );
@@ -216,7 +212,7 @@ describe("Install pages", () => {
     setCachedProjects([ACME_IOS]);
     const listProjects = vi.spyOn(api, "listProjects").mockResolvedValue([ACME_IOS]);
     const first = mountInstall("/install/flutter?project=p-ios");
-    expect(first.host.querySelector('pre[role="region"]')?.textContent).toContain("pk_live_9f4a2c8e1b");
+    expect(first.host.querySelector("pre")?.textContent).toContain("pk_live_9f4a2c8e1b");
     expect(first.host.querySelector("header")?.textContent).toContain("Acme iOS");
     expect(listProjects).not.toHaveBeenCalled();
 
@@ -225,7 +221,7 @@ describe("Install pages", () => {
     const second = mountInstall("/install/ios?project=p-ios");
     await flush();
     expect(listProjects).toHaveBeenCalledWith({ redirects: false });
-    expect(second.host.querySelector('pre[role="region"]')?.textContent).toContain("pk_live_9f4a2c8e1b");
+    expect(second.host.querySelector("pre")?.textContent).toContain("pk_live_9f4a2c8e1b");
     expect(second.host.querySelector("header")?.textContent).toContain("Acme iOS");
   });
 
@@ -260,4 +256,51 @@ describe("Install pages", () => {
     const signedInView = mountInstall("/install?project=p-ios");
     expect(signedInView.host.querySelector('main a[href="/projects/p-ios/settings?tab=install"]')).not.toBeNull();
   });
+});
+
+async function renderGuide(element: ReactElement, scrollWidth: number) {
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(320);
+  vi.spyOn(Element.prototype, "scrollWidth", "get").mockReturnValue(scrollWidth);
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  roots.push(root);
+  await act(async () => {
+    root.render(
+      <LiveAnnouncerProvider>
+        <MemoryRouter>{element}</MemoryRouter>
+      </LiveAnnouncerProvider>,
+    );
+  });
+  return [...host.querySelectorAll("pre")].map((el) => ({
+    tabindex: el.getAttribute("tabindex"),
+    role: el.getAttribute("role"),
+    label: el.getAttribute("aria-label"),
+  }));
+}
+
+describe("Install guides ScrollRegion", () => {
+  const cases: Array<{ name: string; element: ReactElement; labels: string[] }> = [
+    { name: "iOS", element: <InstallIOS />, labels: ["iOS setup snippet"] },
+    { name: "Android", element: <InstallAndroid />, labels: ["Android setup snippet"] },
+    {
+      name: "Expo",
+      element: <InstallExpo />,
+      labels: ["Expo voice notes plugin config", "Expo setup snippet"],
+    },
+    { name: "React Native", element: <InstallReactNative />, labels: ["React Native setup snippet"] },
+    { name: "Flutter", element: <InstallFlutter />, labels: ["Flutter setup snippet"] },
+  ];
+
+  it.each(cases)("exposes named keyboard tab stops when $name snippet blocks overflow", async ({ element, labels }) => {
+    const blocks = await renderGuide(element, 640);
+    expect(blocks).toEqual(labels.map((label) => ({ tabindex: "0", role: "group", label })));
+  });
+
+  it.each(cases)(
+    "omits keyboard tab stops when $name snippet blocks fit without scrolling",
+    async ({ element, labels }) => {
+      const blocks = await renderGuide(element, 320);
+      expect(blocks).toEqual(labels.map(() => ({ tabindex: null, role: null, label: null })));
+    },
+  );
 });
