@@ -43,6 +43,9 @@ are the ones `readConfig()` reads) and the site's test of the zip it builds
   `TELLFIX_VERSION`, `Stable tag:` in `readme.txt`, add a changelog entry,
   merge, then tag main: `git tag wordpress-v1.0.1 && git push origin wordpress-v1.0.1`.
   `.github/workflows/wordpress.yml` commits trunk and `tags/<version>` to SVN.
+- That job attests each file it ships, so a file from WordPress.org can be
+  checked: `gh attestation verify tellfix.php --repo tellfix/tellfix`. The zip
+  itself has no attestation, since WordPress.org builds it.
 - Directory art (`icon-256x256.png`, `banner-772x250.png`,
   `banner-1544x500.png`, `screenshot-1.png`...) goes in `.wordpress-org/`,
   which the release job syncs to SVN's `assets/`.
