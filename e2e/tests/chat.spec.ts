@@ -146,9 +146,10 @@ async function postsIn(
     await expect(confirm).toContainText(`Remove ${p.name} ${p.label} from`);
     await card.screenshot({ path: testInfo.outputPath(`${p.chat}-remove.png`) });
 
-    // Backing out keeps it.
+    // Backing out keeps it, and puts the focus back on Remove.
     await page.keyboard.press("Escape");
     await expect(confirm).toHaveCount(0);
+    await expect(remove).toBeFocused();
     await page.reload();
     await expect(card.getByText(p.label)).toBeVisible();
 
