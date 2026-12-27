@@ -1,9 +1,11 @@
-import { useState, type ComponentType, type ReactNode } from "react";
+import { useRef, useState, type ComponentType, type ReactNode } from "react";
 import type { IntegrationConnection, ProjectDestination } from "@tellfix/shared";
 
 import { api, isAuthRedirect } from "../lib/api";
+import { removeChatDestinationConfirmationText } from "../lib/integrations";
+import { useDestinationAction } from "../lib/use-destination-action";
 import { useDestinationData } from "../lib/use-destination-data";
-import { SendTest, SendToggle } from "./DestinationControls";
+import { DisconnectButton, InertDimmedSection, InlineConfirm, SendTest, SendToggle } from "./DestinationControls";
 import { DiscordMark, TeamsMark } from "./ProviderMark";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
@@ -78,21 +80,23 @@ interface Loaded {
   connection: IntegrationConnection | null;
 }
 
-export function TeamsDestination(props: { projectId: string; teamId: string }) {
+export function TeamsDestination(props: { projectId: string; projectName?: string; teamId: string }) {
   return <ChatDestination provider="teams" {...props} />;
 }
 
-export function DiscordDestination(props: { projectId: string; teamId: string }) {
+export function DiscordDestination(props: { projectId: string; projectName?: string; teamId: string }) {
   return <ChatDestination provider="discord" {...props} />;
 }
 
 function ChatDestination({
   provider,
   projectId,
+  projectName,
   teamId,
 }: {
   provider: ChatProvider;
   projectId: string;
+  projectName?: string;
   teamId: string;
 }) {
   const { data, error, reload, retry } = useDestinationData(teamId, projectId);
@@ -120,6 +124,7 @@ function ChatDestination({
           key={loaded.destination.id}
           provider={provider}
           projectId={projectId}
+          projectName={projectName}
           destination={loaded.destination}
           connection={loaded.connection}
           onChanged={reload}
@@ -249,12 +254,14 @@ function AddChat({
 function ChatSettings({
   provider,
   projectId,
+  projectName,
   destination,
   connection,
   onChanged,
 }: {
   provider: ChatProvider;
   projectId: string;
+  projectName?: string;
   destination: ChatDestinationRecord;
   connection: IntegrationConnection;
   onChanged: () => void;
@@ -262,22 +269,11 @@ function ChatSettings({
   const copy = COPY[provider];
   const { Mark } = copy;
   const [enabled, setEnabled] = useState(destination.enabled);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { busy, pending, error, run } = useDestinationAction();
+  const [confirmingRemove, setConfirmingRemove] = useState(false);
+  const removeRef = useRef<HTMLButtonElement>(null);
   const [sent, setSent] = useState<{ url?: string } | null>(null);
   const gone = connection.status === "needs_reauth";
-
-  async function run(action: () => Promise<void>) {
-    setBusy(true);
-    setError(null);
-    try {
-      await action();
-    } catch (e) {
-      if (!isAuthRedirect(e)) setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
 
   return (
     <div className="space-y-3">
@@ -293,51 +289,68 @@ function ChatSettings({
           <span className="text-xs text-default">{destination.enabled ? "Sending" : "Paused"}</span>
         )}
         <span className="flex-1" />
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
+        <DisconnectButton
+          ref={removeRef}
           disabled={busy}
-          className="text-error hover:text-error"
-          onClick={() =>
-            void run(async () => {
+          label="Remove"
+          armed={confirmingRemove}
+          onDisconnect={() => setConfirmingRemove(true)}
+        />
+      </div>
+
+      {confirmingRemove && (
+        <InlineConfirm
+          message={removeChatDestinationConfirmationText({
+            provider,
+            label: connection.label,
+            projectName,
+          })}
+          confirmLabel={`Remove ${copy.name}`}
+          busyLabel="Removing…"
+          busy={pending === "disconnect"}
+          onConfirm={() =>
+            void run("disconnect", async () => {
               await api.deleteConnection(connection.id);
+              setConfirmingRemove(false);
               onChanged();
             })
           }
+          onCancel={() => setConfirmingRemove(false)}
+          returnFocusRef={removeRef}
+        />
+      )}
+
+      <InertDimmedSection inactive={confirmingRemove} className="space-y-3">
+        {gone && <p className="text-sm text-error">{copy.gone}</p>}
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void run("save", async () => {
+              await api.saveDestination(projectId, provider, { connectionId: connection.id, config: {}, enabled });
+              onChanged();
+            });
+          }}
+          className="flex flex-wrap items-center justify-between gap-2"
         >
-          Remove
-        </Button>
-      </div>
-
-      {gone && <p className="text-sm text-error">{copy.gone}</p>}
-
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          void run(async () => {
-            await api.saveDestination(projectId, provider, { connectionId: connection.id, config: {}, enabled });
-            onChanged();
-          });
-        }}
-        className="flex flex-wrap items-center justify-between gap-2"
-      >
-        <SendToggle enabled={enabled} onChange={setEnabled} disabled={busy} />
-        <div className="flex items-center gap-2">
-          <SendTest
-            disabled={busy || gone}
-            onTest={() =>
-              void run(async () => {
-                const result = await api.testDestination(projectId, provider);
-                setSent({ ...(result.url && { url: result.url }) });
-              })
-            }
-          />
-          <Button type="submit" variant="outline" size="sm" disabled={busy || enabled === destination.enabled}>
-            {busy ? "Working…" : "Save"}
-          </Button>
-        </div>
-      </form>
+          <SendToggle enabled={enabled} onChange={setEnabled} disabled={busy} />
+          <div className="flex items-center gap-2">
+            <SendTest
+              disabled={busy || gone}
+              pending={pending === "test"}
+              onTest={() =>
+                void run("test", async () => {
+                  const result = await api.testDestination(projectId, provider);
+                  setSent({ ...(result.url && { url: result.url }) });
+                })
+              }
+            />
+            <Button type="submit" variant="outline" size="sm" disabled={busy || enabled === destination.enabled}>
+              {pending === "save" ? "Saving…" : "Save"}
+            </Button>
+          </div>
+        </form>
+      </InertDimmedSection>
       {error && <p className="text-xs text-error">{error}</p>}
       {sent && (
         <p className="text-xs text-default">
