@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import type { DestinationInputs, ProjectDestination } from "@tellfix/shared";
+import type { DestinationInputs } from "@tellfix/shared";
 
 import { api } from "../lib/api";
 import {
@@ -9,22 +9,18 @@ import {
   clickupListLabel,
   isClickupDone,
   parseLabels,
-  stopSendingConfirmationText,
   syncsStatus,
 } from "../lib/integrations";
-import { useDestinationAction, type DestinationAction } from "../lib/use-destination-action";
+import { useDestinationSettings } from "../lib/use-destination-settings";
 import { usePick, usePickRejection } from "../lib/use-pick";
 import { Checkbox, DESTINATION_SELECT_CLASS, DestinationSettingsFooter } from "./DestinationControls";
-import { OAuthDestinationCard } from "./OAuthDestinationCard";
+import { OAuthDestinationCard, type OAuthSettingsRenderProps } from "./OAuthDestinationCard";
 import { ClickupMark } from "./ProviderMark";
-import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Loading } from "./ui/loading";
 import { Select } from "./ui/select";
 
 const selectClass = `${DESTINATION_SELECT_CLASS} mt-1`;
-
-type ClickupDestinationRecord = Extract<ProjectDestination, { provider: "clickup" }>;
 
 /** Tags in the space offered as a click, past which the rest are typed. */
 const TAG_SUGGESTIONS = 12;
@@ -49,6 +45,7 @@ export function ClickupDestination({
     <OAuthDestinationCard
       provider="clickup"
       projectId={projectId}
+      projectName={projectName}
       teamId={teamId}
       teamName={teamName}
       result={clickupInstallResult}
@@ -64,74 +61,17 @@ export function ClickupDestination({
       selectLabel="ClickUp account"
       addLabel="Add Workspace"
       showStatusBadge
-      renderReauth={({ connection, busy, connecting, onConnect }) => (
-        <div className="space-y-3">
-          <p className="text-sm text-error">
-            ClickUp no longer accepts Tellfix for {connection.label}: its access was revoked. Reports aren't being sent.
-            Connect ClickUp again; the list you picked stays as it is.
-          </p>
-          <div className="flex justify-end">
-            <Button type="button" variant="outline" size="sm" disabled={busy || connecting} onClick={onConnect}>
-              <ClickupMark className="size-4" /> {connecting ? "Connecting…" : "Reconnect ClickUp"}
-            </Button>
-          </div>
-        </div>
-      )}
-      renderSettings={({
-        connectionId,
-        destination,
-        pending,
-        setPending,
-        confirmingStop,
-        onRequestStop,
-        onCancelStop,
-        onChanged,
-      }) => (
-        <TaskSettings
-          key={connectionId}
-          projectId={projectId}
-          projectName={projectName}
-          teamName={teamName}
-          connectionId={connectionId}
-          destination={destination}
-          pending={pending}
-          setPending={setPending}
-          confirmingStop={confirmingStop}
-          onRequestStop={onRequestStop}
-          onCancelStop={onCancelStop}
-          onChanged={onChanged}
-        />
-      )}
+      reauthMessage={(label) =>
+        `ClickUp no longer accepts Tellfix for ${label}: its access was revoked. Reports aren't being sent. Connect ClickUp again; the list you picked stays as it is.`
+      }
+      reauthLabel="Reconnect ClickUp"
+      renderSettings={(props) => <TaskSettings {...props} />}
     />
   );
 }
 
-function TaskSettings({
-  projectId,
-  projectName,
-  teamName,
-  connectionId: conn,
-  destination,
-  pending,
-  setPending,
-  confirmingStop,
-  onRequestStop,
-  onCancelStop,
-  onChanged,
-}: {
-  projectId: string;
-  projectName: string;
-  teamName: string;
-  connectionId: string;
-  destination: ClickupDestinationRecord | null;
-  /** The card's: shared with its Disconnect. */
-  pending: DestinationAction | null;
-  setPending: (pending: DestinationAction | null) => void;
-  confirmingStop: boolean;
-  onRequestStop: () => void;
-  onCancelStop: () => void;
-  onChanged: () => void;
-}) {
+function TaskSettings(props: OAuthSettingsRenderProps<"clickup">) {
+  const { connectionId: conn, destination, onChanged } = props;
   const saved = destination?.config;
   const [workspaceId, setWorkspaceId] = useState(saved?.workspace.id ?? "");
   const [spaceId, setSpaceId] = useState(saved?.space.id ?? "");
@@ -140,10 +80,6 @@ function TaskSettings({
   const [doneStatus, setDoneStatus] = useState(saved?.doneStatus ?? "");
   const [tags, setTags] = useState((saved?.tags ?? ["tellfix"]).join(", "));
   const [syncStatus, setSyncStatus] = useState(syncsStatus(saved));
-  const { busy, error, run } = useDestinationAction({ pending, setPending });
-  // The test report, with the form as it stood when sent: once the form is
-  // edited, "created" no longer describes what Save would do.
-  const [sent, setSent] = useState<{ url: string; draft: string } | null>(null);
   const draftKey = JSON.stringify([workspaceId, spaceId, listId, status, doneStatus, tags, syncStatus]);
 
   const workspaces = usePick(useCallback(() => api.clickupWorkspaces(conn), [conn]));
@@ -182,6 +118,20 @@ function TaskSettings({
   const ready = !!(workspace && space && listId && done && list.data?.id === listId);
   const loadError = workspaces.error ?? spaces.error ?? lists.error ?? list.error;
   const webhookMissing = !!destination && syncsStatus(saved) && !saved?.webhook;
+  const {
+    busy,
+    save: saveDestination,
+    footerProps,
+  } = useDestinationSettings({
+    ...props,
+    provider: "clickup",
+    ready,
+    draftKey,
+    loadError,
+    createLabel: "Send reports to ClickUp",
+    testLinkText: "see the task in ClickUp",
+    testLinkSuffix: ". It's safe to delete.",
+  });
 
   function save() {
     if (!ready || !done || !list.data) return;
@@ -196,12 +146,8 @@ function TaskSettings({
       tags: picked,
       syncStatus,
     };
-    void run("save", async () => {
-      setSent(null);
-      // Every new report is sent once saved: there's no paused state here.
-      await api.saveDestination(projectId, "clickup", { connectionId: conn, config, enabled: true });
-      onChanged();
-    });
+    // Every new report is sent once saved: there's no paused state here.
+    saveDestination(config);
   }
 
   function toggleTag(name: string) {
@@ -345,37 +291,7 @@ function TaskSettings({
           ))}
       </div>
 
-      <DestinationSettingsFooter
-        saved={Boolean(destination)}
-        ready={ready}
-        busy={busy}
-        pending={pending}
-        createLabel="Send reports to ClickUp"
-        onTest={() =>
-          void run("test", async () => {
-            setSent(null);
-            const task = await api.testDestination(projectId, "clickup");
-            setSent({ url: task.url, draft: draftKey });
-          })
-        }
-        confirmingStop={confirmingStop}
-        stopMessage={stopSendingConfirmationText({ projectName, teamName, provider: "clickup" })}
-        onRequestStop={onRequestStop}
-        onConfirmStop={() =>
-          void run("stop", async () => {
-            setSent(null);
-            await api.deleteDestination(projectId, "clickup");
-            onCancelStop();
-            onChanged();
-          })
-        }
-        onCancelStop={onCancelStop}
-        error={error ?? loadError}
-        sent={sent}
-        draftKey={draftKey}
-        testLinkText="see the task in ClickUp"
-        testLinkSuffix=". It's safe to delete."
-      />
+      <DestinationSettingsFooter {...footerProps} />
     </form>
   );
 }

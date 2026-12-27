@@ -216,7 +216,12 @@ describe("GET /api/projects/:id/issues/export.csv", () => {
     expect(rows[1]?.[16]).toMatch(new RegExp(`/projects/${project.id}/issues/${ids[1]}$`));
 
     expect((await post({ ids: [] })).status).toBe(400);
-    expect((await post({ ids: Array.from({ length: 2000 }, () => crypto.randomUUID()) })).status).toBe(200);
+    expect((await post({ ids: Array.from({ length: 2000 }, () => crypto.randomUUID()) })).status).toBe(204);
+
+    const empty = await app.request(`/api/projects/${project.id}/issues/export.csv?kind=feature`, {
+      headers: { cookie: await authCookie(me.id) },
+    });
+    expect(empty.status).toBe(204);
   });
 
   it("still has the database while the file is being read, on a host that closes it after the response", async () => {

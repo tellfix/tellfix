@@ -23,7 +23,7 @@ export const COMMAND_MODES: Record<ExtensionCommand, StartMode | undefined> = {
   [EXTENSION_COMMANDS.startRecording]: "record",
 };
 
-export interface ManifestOptions {
+interface ManifestOptions {
   browser: Browser;
   version: string;
   /** The Tellfix the extension talks to: the one origin it may reach. */
