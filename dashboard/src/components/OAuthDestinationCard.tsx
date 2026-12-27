@@ -1,11 +1,16 @@
-import { Fragment, useState, type ReactNode } from "react";
+import { Fragment, useRef, useState, type ReactNode } from "react";
 import type { IntegrationConnection, IntegrationsState, ProjectDestination } from "@tellfix/shared";
 
 import { api } from "../lib/api";
 import { disconnectConfirmationText, pickConnectionId } from "../lib/integrations";
 import { useDestinationAction, type DestinationAction } from "../lib/use-destination-action";
 import { useInstallCard, type InstallProvider } from "../lib/use-install-card";
-import { DestinationStatusBadge, InlineConfirm, OAuthConnectionHeader } from "./DestinationControls";
+import {
+  DestinationStatusBadge,
+  InertDimmedSection,
+  InlineConfirm,
+  OAuthConnectionHeader,
+} from "./DestinationControls";
 import { Button } from "./ui/button";
 import { LoadError } from "./ui/load-error";
 import { Loading } from "./ui/loading";
@@ -238,6 +243,7 @@ function OAuthConnectionShell<P extends InstallProvider>({
   // not run at once.
   const { busy, pending, setPending, error, run } = useDestinationAction();
   const [confirmAction, setConfirmAction] = useState<"disconnect" | "stop" | null>(null);
+  const disconnectRef = useRef<HTMLButtonElement>(null);
 
   const rejected = Boolean(reauthMessage && connection?.status === "needs_reauth");
   const saved = destinationRecord?.connectionId === connectionId ? destination : null;
@@ -279,6 +285,7 @@ function OAuthConnectionShell<P extends InstallProvider>({
         onConnect={onConnect}
         onDisconnect={() => setConfirmAction("disconnect")}
         disconnectArmed={confirmAction === "disconnect"}
+        disconnectRef={disconnectRef}
       />
 
       {confirmAction === "disconnect" && connection && (
@@ -294,13 +301,11 @@ function OAuthConnectionShell<P extends InstallProvider>({
           busy={pending === "disconnect"}
           onConfirm={() => void runAndRefresh("disconnect", () => api.deleteConnection(connectionId))}
           onCancel={() => setConfirmAction(null)}
+          returnFocusRef={disconnectRef}
         />
       )}
 
-      <div
-        className={confirmAction === "disconnect" ? "pointer-events-none select-none opacity-40" : undefined}
-        aria-hidden={confirmAction === "disconnect" || undefined}
-      >
+      <InertDimmedSection inactive={confirmAction === "disconnect"}>
         {rejected && connection && reauthMessage ? (
           <div className="space-y-3">
             <p className="text-sm text-error">{reauthMessage(connection.label)}</p>
@@ -338,7 +343,7 @@ function OAuthConnectionShell<P extends InstallProvider>({
             })}
           </Fragment>
         )}
-      </div>
+      </InertDimmedSection>
       {error && <StatusBanner className="text-xs">{error}</StatusBanner>}
     </div>
   );

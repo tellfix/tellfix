@@ -83,7 +83,7 @@ export function PriorityIcon({
 }
 
 const trigger =
-  "flex h-7 items-center gap-1.5 rounded-md border border-interactive px-2 text-xs text-emphasis hover:bg-interactive-hover data-[state=open]:bg-interactive-hover disabled:opacity-50";
+  "flex h-7 items-center gap-1.5 rounded-md border border-interactive px-2 text-xs text-emphasis enabled:hover:bg-interactive-hover data-[state=open]:bg-interactive-hover disabled:cursor-not-allowed disabled:border-default disabled:bg-elevated disabled:text-muted";
 
 /**
  * A triage picker: a trigger that says what it does and its key on hover, the

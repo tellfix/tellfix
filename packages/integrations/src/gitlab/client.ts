@@ -20,7 +20,7 @@ export class GitlabApiError extends Error {
   }
 }
 
-export interface GitlabRequest {
+interface GitlabRequest {
   method: "GET" | "POST" | "PUT" | "DELETE";
   /** The server's address, without `/api/v4`: https://gitlab.com, or a
    *  customer's own (https://gitlab.acme.com, or with a path under it). */
