@@ -11,7 +11,7 @@ export const CLICKUP_API_URL = "https://api.clickup.com";
 /** Where people approve the app and open tasks. */
 export const CLICKUP_APP_URL = "https://app.clickup.com";
 
-export interface ClickupRequest {
+interface ClickupRequest {
   method: "GET" | "POST" | "PUT" | "DELETE";
   /** From the host on: `/api/v2/team`. */
   path: string;
@@ -24,7 +24,7 @@ export interface ClickupRequest {
   fetch?: FetchLike;
 }
 
-export interface ClickupResponse {
+interface ClickupResponse {
   status: number;
   body: unknown;
 }

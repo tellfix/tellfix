@@ -14,7 +14,7 @@ export interface ProjectMemory {
 
 export const EMPTY_MEMORY: ProjectMemory = { byOrigin: {} };
 
-export type PickReason = "remembered" | "allowed-origin" | "last" | "only";
+type PickReason = "remembered" | "allowed-origin" | "last" | "only";
 
 /** The project for a page at `origin` (null for a page with no origin), and
  *  why; null when there is nothing to go on and the person has to pick. */
