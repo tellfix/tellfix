@@ -140,7 +140,20 @@ async function postsIn(
   });
 
   await test.step("remove it", async () => {
-    await card.getByRole("button", { name: "Remove" }).click();
+    const remove = card.getByRole("button", { name: "Remove", exact: true });
+    const confirm = card.getByRole("alert");
+    await remove.click();
+    await expect(confirm).toContainText(`Remove ${p.name} ${p.label} from`);
+    await card.screenshot({ path: testInfo.outputPath(`${p.chat}-remove.png`) });
+
+    // Backing out keeps it.
+    await page.keyboard.press("Escape");
+    await expect(confirm).toHaveCount(0);
+    await page.reload();
+    await expect(card.getByText(p.label)).toBeVisible();
+
+    await remove.click();
+    await confirm.getByRole("button", { name: `Remove ${p.name}`, exact: true }).click();
     await expect(page.getByRole("button", { name: p.name, exact: true })).toBeVisible();
   });
 
