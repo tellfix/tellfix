@@ -1,6 +1,6 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MemoryRouter, Outlet, Route, Routes } from "react-router";
+import { createMemoryRouter, MemoryRouter, Outlet, Route, RouterProvider, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BackendModule, FeatureDetail, Issue, Project } from "@tellfix/shared";
 
@@ -18,14 +18,16 @@ vi.mock("@hono/auth-js/react", () => ({
 import { DomainsEditor } from "../DomainsEditor";
 import { ProjectSwitcher } from "../ProjectSwitcher";
 import { SentryOrgEditor } from "../SentryOrgEditor";
-import { api } from "../../lib/api";
+import { api, ApiError } from "../../lib/api";
 import { EVERY_MODULE, ModulesContext } from "../../lib/modules";
 import type { ProjectOutletContext } from "../../lib/useProject";
 import { FeaturePage } from "../../pages/Feature";
 import { Features } from "../../pages/Features";
 import { Home } from "../../pages/Home";
 import { Login } from "../../pages/Login";
+import { PublicPortal } from "../../pages/PublicPortal";
 import { Settings } from "../../pages/Settings";
+import { SharedReport } from "../../pages/SharedReport";
 import { Team } from "../../pages/Team";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -357,16 +359,18 @@ describe("dashboard form accessibility", () => {
     };
 
     const { host, root } = mountHost();
+    const router = createMemoryRouter(
+      [
+        {
+          path: "/projects/:projectId",
+          element: <Outlet context={context} />,
+          children: [{ path: "features/:featureId", element: <FeaturePage /> }],
+        },
+      ],
+      { initialEntries: ["/projects/p1/features/f1"] },
+    );
     act(() => {
-      root.render(
-        <MemoryRouter initialEntries={["/projects/p1/features/f1"]}>
-          <Routes>
-            <Route path="/projects/:projectId" element={<Outlet context={context} />}>
-              <Route path="features/:featureId" element={<FeaturePage />} />
-            </Route>
-          </Routes>
-        </MemoryRouter>,
-      );
+      root.render(<RouterProvider router={router} />);
     });
     await flush();
 
@@ -495,5 +499,169 @@ describe("dashboard form accessibility", () => {
     const alert = describedElement(emailInput!);
     expect(alert?.getAttribute("role")).toBe("alert");
     expect(alert?.textContent).toContain("Ask a team admin to invite you");
+  });
+
+  it("wires autoComplete, hint, and invalid email error linking on PublicPortal.tsx without conflating API vote errors", async () => {
+    localStorage.clear();
+    vi.spyOn(api, "getPublicPortal").mockResolvedValue({
+      projectName: "Acme Web",
+      slug: "acme-web",
+      showDeclined: false,
+      notifies: true,
+      whiteLabel: false,
+      features: [
+        {
+          id: "f1",
+          title: "Dark mode",
+          description: "System-aware dark theme",
+          status: "planned",
+          requestCount: 3,
+          voteCount: 5,
+          demandCount: 8,
+          voted: false,
+          createdAt: "2026-06-01T00:00:00.000Z",
+          updatedAt: "2026-07-02T00:00:00.000Z",
+        },
+      ],
+    });
+    const voteSpy = vi
+      .spyOn(api, "votePublicFeature")
+      .mockRejectedValue(new ApiError("Too many requests", 429, { error: "Too many requests" }));
+
+    const { host, root } = mountHost();
+    act(() => {
+      root.render(
+        <MemoryRouter initialEntries={["/p/acme-web/features"]}>
+          <Routes>
+            <Route path="/p/:slug/features" element={<PublicPortal />} />
+          </Routes>
+        </MemoryRouter>,
+      );
+    });
+    await flush();
+
+    const emailInput = host.querySelector<HTMLInputElement>("#portal-voter-email");
+    expect(emailInput).not.toBeNull();
+    if (!emailInput) return;
+
+    expect(emailInput.getAttribute("autocomplete")).toBe("email");
+    expect(labelForControl(host, emailInput)?.textContent).toBe("Get notified when features ship");
+    expect(emailInput.hasAttribute("aria-invalid")).toBe(false);
+
+    const restDescribedBy = (emailInput.getAttribute("aria-describedby") ?? "").split(/\s+/).filter(Boolean);
+    expect(restDescribedBy).toHaveLength(1);
+    const hintEl = document.getElementById(restDescribedBy[0] ?? "");
+    expect(hintEl?.textContent).toContain("Optional. Add your email before upvoting");
+
+    // Enter invalid email and click upvote: should mark field invalid and link both hint + error
+    await act(async () => {
+      setInputValue(emailInput, "not-an-email");
+    });
+    const upvoteBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Upvote Dark mode"]');
+    expect(upvoteBtn).not.toBeNull();
+    await act(async () => {
+      upvoteBtn?.click();
+    });
+    await flush();
+
+    expect(voteSpy).not.toHaveBeenCalled();
+    expect(emailInput.getAttribute("aria-invalid")).toBe("true");
+    const invalidDescribedBy = (emailInput.getAttribute("aria-describedby") ?? "").split(/\s+/).filter(Boolean);
+    expect(invalidDescribedBy).toHaveLength(2);
+    expect(invalidDescribedBy[0]).toBe(hintEl?.id);
+    const errorEl = document.getElementById(invalidDescribedBy[1] ?? "");
+    expect(errorEl?.getAttribute("role")).toBe("alert");
+    expect(errorEl?.getAttribute("aria-live")).toBe("assertive");
+    expect(errorEl?.textContent).toContain("Enter a valid email address");
+
+    // Editing the input clears the field error and persists valid email to localStorage
+    await act(async () => {
+      setInputValue(emailInput, "visitor@example.com");
+    });
+    expect(emailInput.hasAttribute("aria-invalid")).toBe(false);
+    expect(emailInput.getAttribute("aria-describedby")).toBe(hintEl?.id);
+    expect(localStorage.getItem("tellfix:portal-email")).toBe("visitor@example.com");
+
+    // API rate-limit error renders in page-level StatusBanner without marking #portal-voter-email invalid
+    await act(async () => {
+      upvoteBtn?.click();
+    });
+    await flush();
+
+    expect(voteSpy).toHaveBeenCalledTimes(1);
+    expect(emailInput.hasAttribute("aria-invalid")).toBe(false);
+    expect(emailInput.getAttribute("aria-describedby")).toBe(hintEl?.id);
+    const pageAlert = host.querySelector('[role="alert"]');
+    expect(pageAlert).not.toBeNull();
+    expect(pageAlert?.textContent).toContain("voting too quickly");
+  });
+
+  it("uses FormField, Input with autoComplete, and StatusBanner for guest comments in SharedReport.tsx", async () => {
+    vi.spyOn(api, "getSharedIssue").mockResolvedValue({
+      id: "iss_guest_a11y",
+      projectName: "Acme Web",
+      createdAt: "2026-12-15T10:42:00Z",
+      status: "open",
+      priority: "high",
+      kind: "bug",
+      allowGuestComments: true,
+      text: "Checkout button freezes",
+      metadata: {
+        url: "https://app.acme.com/checkout",
+        title: "Checkout",
+        viewport: { width: 1440, height: 900 },
+        devicePixelRatio: 2,
+        userAgent: "Mozilla/5.0",
+        language: "en-US",
+        timezone: "UTC",
+        consoleErrors: [],
+      },
+    });
+    vi.spyOn(api, "getSharedComments").mockResolvedValue([]);
+    vi.spyOn(api, "createSharedComment").mockRejectedValue(new Error("Could not post comment"));
+
+    const { host, root } = mountHost();
+    act(() => {
+      root.render(
+        <MemoryRouter initialEntries={["/share/tfs_guest_a11y"]}>
+          <Routes>
+            <Route path="/share/:token" element={<SharedReport />} />
+          </Routes>
+        </MemoryRouter>,
+      );
+    });
+    await flush();
+    await flush();
+
+    const nameInput = host.querySelector<HTMLInputElement>("#guest-comment-name");
+    const emailInput = host.querySelector<HTMLInputElement>("#guest-comment-email");
+    const bodyInput = host.querySelector<HTMLTextAreaElement>("#guest-comment-body");
+    expect(nameInput).not.toBeNull();
+    expect(emailInput).not.toBeNull();
+    expect(bodyInput).not.toBeNull();
+    if (!nameInput || !emailInput || !bodyInput) return;
+
+    expect(nameInput.getAttribute("data-slot")).toBe("input");
+    expect(nameInput.getAttribute("autocomplete")).toBe("name");
+    expect(labelForControl(host, nameInput)?.textContent).toBe("Your name");
+
+    expect(emailInput.getAttribute("data-slot")).toBe("input");
+    expect(emailInput.getAttribute("autocomplete")).toBe("email");
+    expect(labelForControl(host, emailInput)?.textContent).toBe("Email (optional)");
+
+    await act(async () => {
+      setInputValue(nameInput, "Jane Doe");
+      setInputValue(bodyInput, "Reproduced on Safari");
+    });
+    await act(async () => {
+      nameInput.closest("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await flush();
+
+    const alert = host.querySelector('[role="alert"]');
+    expect(alert).not.toBeNull();
+    expect(alert?.getAttribute("aria-live")).toBe("assertive");
+    expect(alert?.getAttribute("aria-atomic")).toBe("true");
+    expect(alert?.textContent).toBe("Could not post comment");
   });
 });

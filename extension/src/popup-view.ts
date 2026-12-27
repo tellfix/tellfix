@@ -16,6 +16,8 @@ export type PendingAction =
   | "choose-project"
   | "toggle-auto-capture"
   | "open"
+  | "open-screenshot"
+  | "open-record"
   | "open-dashboard";
 
 export interface PopupActions {
@@ -181,6 +183,10 @@ function pendingStatusText(pending: PendingAction | null | undefined): string | 
       return "Saving...";
     case "open":
       return "Opening...";
+    case "open-screenshot":
+      return "Starting screenshot...";
+    case "open-record":
+      return "Starting recording...";
     case "open-dashboard":
       return "Opening dashboard...";
     default:
@@ -473,7 +479,7 @@ function mountReady(inst: PopupInstance): ReadyRefs {
     el(doc, "div", { className: "select-wrap" }, select, chevron),
   );
 
-  const reason = el(doc, "p", { className: "muted" });
+  const reason = el(doc, "p", { className: "muted", id: "action-reason" });
   const screenshotBtn = button(doc, "Screenshot", "primary", () => inst.actions.open(inst.destination, "screenshot"));
   const recordBtn = button(doc, "Record", "primary", () => inst.actions.open(inst.destination, "record"));
   const captureActions = el(doc, "div", { className: "capture-actions" }, screenshotBtn, recordBtn);
@@ -722,6 +728,8 @@ export function drawPopup(
     const canDirectCapture = !canUsePageWidget || destination === "extension";
     const captureDisabled = busy || !status.page.ok || (destination === "extension" && !activeProjectId);
 
+    setText(refs.screenshotBtn, pending === "open-screenshot" ? "Starting..." : "Screenshot");
+    setText(refs.recordBtn, pending === "open-record" ? "Starting..." : "Record");
     refs.screenshotBtn.disabled = captureDisabled;
     refs.recordBtn.disabled = captureDisabled;
     if (canDirectCapture) {
@@ -732,12 +740,27 @@ export function drawPopup(
       if (refs.reportBtn.className !== "primary") refs.reportBtn.className = "primary";
     }
 
-    if (!status.page.ok) {
-      setText(refs.reason, status.page.reason);
+    const needsProject = status.page.ok && destination === "extension" && !activeProjectId;
+    const reasonText = !status.page.ok
+      ? status.page.reason
+      : needsProject
+        ? "Choose a project above to capture or report on this page."
+        : null;
+
+    if (reasonText) {
+      setText(refs.reason, reasonText);
       const anchor = refs.captureActions.parentNode === inst.view ? refs.captureActions : refs.reportBtn;
       if (refs.reason.parentNode !== inst.view) inst.view.insertBefore(refs.reason, anchor);
     } else if (refs.reason.parentNode) {
       refs.reason.remove();
+    }
+
+    if (needsProject) {
+      if (refs.select.getAttribute("aria-describedby") !== refs.reason.id) {
+        refs.select.setAttribute("aria-describedby", refs.reason.id);
+      }
+    } else if (refs.select.hasAttribute("aria-describedby")) {
+      refs.select.removeAttribute("aria-describedby");
     }
 
     let reportLabel = "Report a bug on this page";
