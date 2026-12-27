@@ -58,11 +58,14 @@ function GuestCommentsSection({ token }: { token: string }) {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const sectionRef = useRef<HTMLElement>(null);
+  const bodyRef = useRef<HTMLTextAreaElement>(null);
   const [guestName, setGuestName] = useState("");
   const [guestEmail, setGuestEmail] = useState("");
   const [body, setBody] = useState("");
+  const [replyState, setReplyState] = useState<{ token: string; id: string; authorName: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const replyTarget = replyState?.token === token ? replyState : null;
 
   useEffect(() => {
     let cancelled = false;
@@ -92,6 +95,16 @@ function GuestCommentsSection({ token }: { token: string }) {
     setAttempt((n) => n + 1);
   }
 
+  function startReply(root: SharedComment) {
+    setReplyState({ token, id: root.id, authorName: root.authorName });
+    bodyRef.current?.focus();
+  }
+
+  function cancelReply() {
+    setReplyState(null);
+    bodyRef.current?.focus();
+  }
+
   const threads = useMemo(() => {
     const roots = comments.filter((c) => !c.parentCommentId);
     const repliesByParent = new Map<string, SharedComment[]>();
@@ -110,6 +123,7 @@ function GuestCommentsSection({ token }: { token: string }) {
     const trimmedBody = body.trim();
     const trimmedEmail = guestEmail.trim();
     if (!trimmedName || !trimmedBody || busy) return;
+    const targetId = replyTarget?.id ?? null;
     setBusy(true);
     setSubmitError(null);
     try {
@@ -117,10 +131,12 @@ function GuestCommentsSection({ token }: { token: string }) {
         guestName: trimmedName,
         ...(trimmedEmail && { guestEmail: trimmedEmail }),
         body: trimmedBody,
+        ...(targetId && { parentCommentId: targetId }),
       });
       setComments((prev) => [...prev, created]);
       setBody("");
-      announce("Comment posted.", "polite");
+      setReplyState(null);
+      announce(targetId ? "Reply posted." : "Comment posted.", "polite");
     } catch (err) {
       setSubmitError((err as Error).message);
     } finally {
@@ -186,12 +202,47 @@ function GuestCommentsSection({ token }: { token: string }) {
                   ))}
                 </div>
               )}
+              <div className="flex items-center">
+                <button
+                  type="button"
+                  onClick={() => startReply(root)}
+                  disabled={busy}
+                  aria-label={`Reply to ${root.authorName}`}
+                  className="-ml-2 min-h-6 rounded-md px-2 py-1 text-xs font-bold text-muted hover:bg-interactive-hover hover:text-emphasis active:bg-interactive-hover disabled:opacity-60 focus-ring"
+                >
+                  Reply
+                </button>
+              </div>
             </div>
           ))}
         </div>
       )}
 
-      <form onSubmit={(e) => void handleSubmit(e)} className="rounded-xl bg-elevated p-4 space-y-3">
+      <form
+        onSubmit={(e) => void handleSubmit(e)}
+        onKeyDown={(e) => {
+          if (e.key === "Escape" && replyTarget && !busy) {
+            e.preventDefault();
+            cancelReply();
+          }
+        }}
+        className="rounded-xl bg-elevated p-4 space-y-3"
+      >
+        {replyTarget && (
+          <div className="flex items-center justify-between gap-2 rounded-lg bg-background px-3 py-2">
+            <span className="min-w-0 truncate text-xs text-default" title={replyTarget.authorName}>
+              Replying to <span className="font-bold text-emphasis">{replyTarget.authorName}</span>
+            </span>
+            <button
+              type="button"
+              onClick={cancelReply}
+              disabled={busy}
+              className="-mr-1 min-h-6 shrink-0 rounded-md px-2 py-1 text-xs font-bold text-muted hover:bg-interactive-hover hover:text-emphasis active:bg-interactive-hover disabled:opacity-60 focus-ring"
+            >
+              Cancel
+            </button>
+          </div>
+        )}
         <div className="grid gap-3 sm:grid-cols-2">
           <FormField
             id="guest-comment-name"
@@ -240,6 +291,7 @@ function GuestCommentsSection({ token }: { token: string }) {
             Comment
           </label>
           <textarea
+            ref={bodyRef}
             id="guest-comment-body"
             required
             maxLength={4000}
@@ -247,7 +299,7 @@ function GuestCommentsSection({ token }: { token: string }) {
             value={body}
             onChange={(e) => setBody(e.target.value)}
             disabled={busy}
-            placeholder="Add a reply or extra details…"
+            placeholder={replyTarget ? "Write a reply…" : "Add a comment or extra details…"}
             className="w-full resize-y rounded-lg border border-interactive bg-background p-2.5 text-sm text-emphasis focus-ring placeholder:text-muted"
           />
         </div>
@@ -255,7 +307,7 @@ function GuestCommentsSection({ token }: { token: string }) {
         <div className="flex items-center justify-between gap-2">
           <span className="text-xs text-muted">Visible to anyone with this share link</span>
           <Button type="submit" size="sm" disabled={busy || !guestName.trim() || !body.trim()}>
-            {busy ? "Posting…" : "Post comment"}
+            {busy ? "Posting…" : replyTarget ? "Post reply" : "Post comment"}
           </Button>
         </div>
       </form>

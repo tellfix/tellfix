@@ -1,13 +1,18 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MemoryRouter, Route, Routes } from "react-router";
+import { Link, MemoryRouter, Route, Routes } from "react-router";
 import type { SharedComment, SharedIssue } from "@tellfix/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const getSharedIssueMock = vi.fn<(token: string) => Promise<SharedIssue>>();
 const getSharedCommentsMock = vi.fn<(token: string) => Promise<SharedComment[]>>();
 const createSharedCommentMock =
-  vi.fn<(token: string, input: { guestName: string; guestEmail?: string; body: string }) => Promise<SharedComment>>();
+  vi.fn<
+    (
+      token: string,
+      input: { guestName: string; guestEmail?: string; body: string; parentCommentId?: string | null },
+    ) => Promise<SharedComment>
+  >();
 let capturedReplayCredentials: RequestCredentials | undefined;
 let replayError: Error | null = null;
 
@@ -39,8 +44,10 @@ vi.mock("../lib/api", () => ({
   api: {
     getSharedIssue: (token: string) => getSharedIssueMock(token),
     getSharedComments: (token: string) => getSharedCommentsMock(token),
-    createSharedComment: (token: string, input: { guestName: string; guestEmail?: string; body: string }) =>
-      createSharedCommentMock(token, input),
+    createSharedComment: (
+      token: string,
+      input: { guestName: string; guestEmail?: string; body: string; parentCommentId?: string | null },
+    ) => createSharedCommentMock(token, input),
   },
   fileText: vi.fn(),
 }));
@@ -215,6 +222,278 @@ describe("SharedReport", () => {
     expect(section.textContent).toContain("Safari 18 on macOS");
     expect(section.textContent).toContain("Guest");
     expect(bodyInput.value).toBe("");
+  });
+
+  it("targets a root thread for inline reply, submits parentCommentId, and hides Reply on nested replies", async () => {
+    getSharedIssueMock.mockResolvedValue({
+      id: "iss_thread_reply",
+      projectName: "Acme Web",
+      createdAt: "2026-12-15T10:42:00Z",
+      status: "open",
+      priority: "high",
+      kind: "bug",
+      allowGuestComments: true,
+      text: "Checkout button freezes",
+      metadata: {
+        url: "https://app.acme.com/checkout",
+        title: "Checkout",
+        viewport: { width: 1440, height: 900 },
+        devicePixelRatio: 2,
+        userAgent: "Mozilla/5.0",
+        language: "en-US",
+        timezone: "UTC",
+        consoleErrors: [],
+      },
+    });
+    getSharedCommentsMock.mockResolvedValue([
+      {
+        id: "c_root",
+        body: "Thanks for reporting, can you share which browser you used?",
+        authorName: "Alex Rivera",
+        authorKind: "team",
+        createdAt: "2026-12-15T11:00:00Z",
+        updatedAt: "2026-12-15T11:00:00Z",
+      },
+      {
+        id: "c_nested",
+        parentCommentId: "c_root",
+        body: "Safari 18 on macOS",
+        authorName: "Pat",
+        authorKind: "guest",
+        createdAt: "2026-12-15T11:05:00Z",
+        updatedAt: "2026-12-15T11:05:00Z",
+      },
+    ]);
+    createSharedCommentMock.mockResolvedValue({
+      id: "c_nested_2",
+      parentCommentId: "c_root",
+      body: "Also happens in Private Browsing",
+      authorName: "Pat",
+      authorKind: "guest",
+      createdAt: "2026-12-15T11:10:00Z",
+      updatedAt: "2026-12-15T11:10:00Z",
+    });
+
+    const host = renderAt("/share/tfs_thread_reply");
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const section = host.querySelector('section[aria-label="Comments"]')!;
+    const replyButtons = [...section.querySelectorAll("button")].filter((b) => b.textContent?.trim() === "Reply");
+    // Only the root thread renders a Reply button; the nested reply does not.
+    expect(replyButtons).toHaveLength(1);
+
+    const bodyInput = section.querySelector<HTMLTextAreaElement>('textarea[id="guest-comment-body"]')!;
+    const submitBtn = section.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    expect(bodyInput.placeholder).toBe("Add a comment or extra details…");
+    expect(submitBtn.textContent?.trim()).toBe("Post comment");
+
+    act(() => {
+      replyButtons[0]?.click();
+    });
+
+    expect(document.activeElement).toBe(bodyInput);
+    expect(section.textContent).toContain("Replying to Alex Rivera");
+    const bannerLabel = [...section.querySelectorAll("span")].find((s) =>
+      s.textContent?.includes("Replying to Alex Rivera"),
+    );
+    expect(bannerLabel?.getAttribute("title")).toBe("Alex Rivera");
+    expect(bodyInput.placeholder).toBe("Write a reply…");
+    expect(submitBtn.textContent?.trim()).toBe("Post reply");
+
+    const nameInput = section.querySelector<HTMLInputElement>('input[id="guest-comment-name"]')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(nameInput, "Pat");
+      nameInput.dispatchEvent(new Event("input", { bubbles: true }));
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(
+        bodyInput,
+        "Also happens in Private Browsing",
+      );
+      bodyInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    await act(async () => {
+      submitBtn.click();
+    });
+
+    expect(createSharedCommentMock).toHaveBeenCalledWith("tfs_thread_reply", {
+      guestName: "Pat",
+      body: "Also happens in Private Browsing",
+      parentCommentId: "c_root",
+    });
+    expect(section.textContent).toContain("Also happens in Private Browsing");
+    expect(section.textContent).not.toContain("Replying to Alex Rivera");
+    expect(bodyInput.placeholder).toBe("Add a comment or extra details…");
+    expect(submitBtn.textContent?.trim()).toBe("Post comment");
+    expect(bodyInput.value).toBe("");
+    // Still only one Reply button (the newly posted nested reply has no Reply button).
+    expect([...section.querySelectorAll("button")].filter((b) => b.textContent?.trim() === "Reply")).toHaveLength(1);
+  });
+
+  it("clears the active reply target via Cancel and Escape and preserves draft on submit error", async () => {
+    getSharedIssueMock.mockResolvedValue({
+      id: "iss_reply_cancel",
+      projectName: "Acme Web",
+      createdAt: "2026-12-15T10:42:00Z",
+      status: "open",
+      priority: "high",
+      kind: "bug",
+      allowGuestComments: true,
+      text: "Checkout button freezes",
+      metadata: {
+        url: "https://app.acme.com/checkout",
+        title: "Checkout",
+        viewport: { width: 1440, height: 900 },
+        devicePixelRatio: 2,
+        userAgent: "Mozilla/5.0",
+        language: "en-US",
+        timezone: "UTC",
+        consoleErrors: [],
+      },
+    });
+    getSharedCommentsMock.mockResolvedValue([
+      {
+        id: "c_root",
+        body: "Can you reproduce this?",
+        authorName: "Alex Rivera",
+        authorKind: "team",
+        createdAt: "2026-12-15T11:00:00Z",
+        updatedAt: "2026-12-15T11:00:00Z",
+      },
+    ]);
+    createSharedCommentMock.mockRejectedValueOnce(new MockApiError("Parent comment not found", 404));
+
+    const host = renderAt("/share/tfs_reply_cancel");
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const section = host.querySelector('section[aria-label="Comments"]')!;
+    const replyBtn = [...section.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Reply")!;
+    const bodyInput = section.querySelector<HTMLTextAreaElement>('textarea[id="guest-comment-body"]')!;
+    const nameInput = section.querySelector<HTMLInputElement>('input[id="guest-comment-name"]')!;
+    const submitBtn = section.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+
+    // Cancel button clears reply target and restores focus to textarea.
+    act(() => {
+      replyBtn.click();
+    });
+    expect(section.textContent).toContain("Replying to Alex Rivera");
+    const cancelBtn = [...section.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Cancel")!;
+    act(() => {
+      cancelBtn.click();
+    });
+    expect(section.textContent).not.toContain("Replying to Alex Rivera");
+    expect(document.activeElement).toBe(bodyInput);
+    expect(bodyInput.placeholder).toBe("Add a comment or extra details…");
+    expect(submitBtn.textContent?.trim()).toBe("Post comment");
+
+    // Escape key inside the composer also clears reply target.
+    act(() => {
+      replyBtn.click();
+    });
+    expect(section.textContent).toContain("Replying to Alex Rivera");
+    act(() => {
+      bodyInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(section.textContent).not.toContain("Replying to Alex Rivera");
+
+    // Submit failure (e.g. 404 deleted parent) keeps submitError visible and preserves draft text.
+    act(() => {
+      replyBtn.click();
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(nameInput, "Pat");
+      nameInput.dispatchEvent(new Event("input", { bubbles: true }));
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(
+        bodyInput,
+        "Draft that must stay",
+      );
+      bodyInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      submitBtn.click();
+    });
+    expect(section.textContent).toContain("Parent comment not found");
+    expect(bodyInput.value).toBe("Draft that must stay");
+  });
+
+  it("resets the active reply target when the share token changes", async () => {
+    const makeIssue = (id: string): SharedIssue => ({
+      id,
+      projectName: "Acme Web",
+      createdAt: "2026-12-15T10:42:00Z",
+      status: "open",
+      priority: "high",
+      kind: "bug",
+      allowGuestComments: true,
+      text: "Checkout button freezes",
+      metadata: {
+        url: "https://app.acme.com/checkout",
+        title: "Checkout",
+        viewport: { width: 1440, height: 900 },
+        devicePixelRatio: 2,
+        userAgent: "Mozilla/5.0",
+        language: "en-US",
+        timezone: "UTC",
+        consoleErrors: [],
+      },
+    });
+    getSharedIssueMock.mockImplementation((tok) => Promise.resolve(makeIssue(`iss_${tok}`)));
+    getSharedCommentsMock.mockImplementation((tok) =>
+      Promise.resolve([
+        {
+          id: `c_${tok}`,
+          body: `Comment on ${tok}`,
+          authorName: tok === "tfs_first" ? "Alex Rivera" : "Sam Lee",
+          authorKind: "team",
+          createdAt: "2026-12-15T11:00:00Z",
+          updatedAt: "2026-12-15T11:00:00Z",
+        },
+      ]),
+    );
+
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    roots.push(root);
+    act(() => {
+      root.render(
+        createElement(
+          MemoryRouter,
+          { initialEntries: ["/share/tfs_first"] },
+          createElement(Link, { to: "/share/tfs_second", id: "switch-share" }, "Next report"),
+          createElement(
+            Routes,
+            null,
+            createElement(Route, { path: "/share/:token", element: createElement(SharedReport) }),
+          ),
+        ),
+      );
+    });
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const sectionFirst = host.querySelector('section[aria-label="Comments"]')!;
+    const replyBtn = [...sectionFirst.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Reply")!;
+    act(() => {
+      replyBtn.click();
+    });
+    expect(sectionFirst.textContent).toContain("Replying to Alex Rivera");
+
+    await act(async () => {
+      host.querySelector<HTMLAnchorElement>("#switch-share")?.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const sectionSecond = host.querySelector('section[aria-label="Comments"]')!;
+    expect(sectionSecond.textContent).toContain("Sam Lee");
+    expect(sectionSecond.textContent).not.toContain("Replying to Alex Rivera");
   });
 
   it("renders InlineRetryError when guest comments fail to load and recovers in place on Retry", async () => {
