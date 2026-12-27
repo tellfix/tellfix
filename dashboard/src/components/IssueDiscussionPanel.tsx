@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Check, CircleCheck, MessageSquare, Pencil, RotateCcw, Send, Trash2 } from "lucide-react";
 import type {
   CommentVisibility,
@@ -294,6 +294,22 @@ function publicReplyHint(
   return `Public. ${email} ${link}${trackerNote}`;
 }
 
+/** A browser drops focus from a control disabled while it saves. Name the
+ *  control as the save starts and it gets focus back once `busy` clears,
+ *  unless the person has gone on to something else. */
+function useRefocusAfterSave(busy: boolean) {
+  const controlRef = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (busy) return;
+    const control = controlRef.current;
+    controlRef.current = null;
+    if (control?.isConnected && document.activeElement === document.body) control.focus();
+  }, [busy]);
+  return useCallback((control: HTMLElement | null | undefined) => {
+    controlRef.current = control ?? null;
+  }, []);
+}
+
 /**
  * Lower right-rail tabbed panel for IssueDetailPane:
  * - Discussion tab: 1-level threaded comments, internal/public visibility, @mention autocomplete, resolve/reopen, edit/delete.
@@ -365,6 +381,7 @@ export function IssueDiscussionPanel({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editBody, setEditBody] = useState("");
   const [busy, setBusy] = useState(false);
+  const refocusAfterSave = useRefocusAfterSave(busy);
   const [error, setError] = useState<string | null>(null);
 
   const [audience, setAudience] = useState<Audience>(undefined);
@@ -593,6 +610,7 @@ export function IssueDiscussionPanel({
     if (!body || busy) return;
     // The first comment changes the default tab. Keep the tab we posted from.
     setManualTab(effectiveTab);
+    refocusAfterSave(composerRef.current);
     setBusy(true);
     setError(null);
     try {
@@ -618,6 +636,7 @@ export function IssueDiscussionPanel({
   async function postReply(parentId: string) {
     const body = (replyDrafts[parentId] ?? "").trim();
     if (!body || busy) return;
+    refocusAfterSave(replyInputRefs.current[parentId]);
     setBusy(true);
     setError(null);
     try {
@@ -639,8 +658,9 @@ export function IssueDiscussionPanel({
     }
   }
 
-  async function toggleResolve(comment: IssueComment) {
+  async function toggleResolve(comment: IssueComment, button: HTMLButtonElement) {
     if (busy) return;
+    refocusAfterSave(button);
     setBusy(true);
     setError(null);
     try {
@@ -815,7 +835,7 @@ export function IssueDiscussionPanel({
                           <button
                             type="button"
                             disabled={busy}
-                            onClick={() => void toggleResolve(root)}
+                            onClick={(e) => void toggleResolve(root, e.currentTarget)}
                             aria-label={resolved ? "Reopen thread" : "Resolve thread"}
                             className="inline-flex min-h-6 items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted focus-ring enabled:hover:bg-interactive-hover enabled:hover:text-emphasis disabled:cursor-not-allowed disabled:text-muted disabled:opacity-60"
                           >

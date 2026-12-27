@@ -1331,6 +1331,59 @@ describe("IssueDiscussionPanel live-region announcements", () => {
     expect(polite()).toBe("Comment deleted");
   });
 
+  it("gives focus back to what was disabled while it saved, unless it has moved on", async () => {
+    const pending: Array<(comment: IssueComment) => void> = [];
+    const later = () => new Promise<IssueComment>((resolve) => pending.push(resolve));
+    vi.spyOn(api, "createIssueComment").mockImplementation(later);
+    vi.spyOn(api, "resolveIssueComment").mockImplementation(later);
+
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    act(() => root.render(<LivePanelHarness initialComments={[ROOT_COMMENT]} />));
+
+    const composer = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="New comment"]');
+    const reply = host.querySelector<HTMLInputElement>('input[aria-label="Reply to thread"]');
+    const resolve = host.querySelector<HTMLButtonElement>('button[aria-label="Resolve thread"]');
+    if (!composer?.form || !reply?.form || !resolve) throw new Error("Controls missing");
+
+    // jsdom leaves focus on a disabled control, and won't blur() it either.
+    const elsewhere = host.appendChild(document.createElement("button"));
+    /** Starts a save, drops focus as a browser does, and lets the save through. */
+    const save = async (control: HTMLElement, start: () => void, saved: IssueComment, movedTo?: HTMLElement) => {
+      act(() => control.focus());
+      await act(async () => start());
+      expect(control.matches(":disabled")).toBe(true);
+      act(() => {
+        elsewhere.focus();
+        elsewhere.blur();
+      });
+      expect(document.activeElement).toBe(document.body);
+      act(() => movedTo?.focus());
+      await act(async () => pending.shift()?.(saved));
+      await flush();
+    };
+    const submit = (form: HTMLFormElement) => () =>
+      void form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+
+    setFieldValue(composer, "On it");
+    await save(composer, submit(composer.form), { ...ROOT_COMMENT, id: "c_a", body: "On it" });
+    expect(document.activeElement).toBe(composer);
+
+    setFieldValue(reply, "Found it");
+    await save(reply, submit(reply.form), { ...REPLY_COMMENT, id: "c_b", body: "Found it" });
+    expect(document.activeElement).toBe(reply);
+
+    await save(resolve, () => resolve.click(), { ...ROOT_COMMENT, resolvedAt: "2026-07-01T04:00:00.000Z" });
+    expect(document.activeElement).toBe(resolve);
+
+    const tab = host.querySelector<HTMLButtonElement>('[role="tab"]');
+    if (!tab) throw new Error("Tab missing");
+    setFieldValue(composer, "One more");
+    await save(composer, submit(composer.form), { ...ROOT_COMMENT, id: "c_c", body: "One more" }, tab);
+    expect(document.activeElement).toBe(tab);
+  });
+
   it("announces Thread deleted when deleting a root comment with replies, and does not announce politely on failure", async () => {
     vi.spyOn(api, "resolveIssueComment").mockRejectedValueOnce(new Error("Resolve failed"));
     vi.spyOn(api, "deleteIssueComment").mockResolvedValueOnce({ ok: true });
