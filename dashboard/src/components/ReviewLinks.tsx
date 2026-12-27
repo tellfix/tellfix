@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import type { CreatedReviewLink, ReviewLink, ReviewLinks as ReviewLinksState } from "@tellfix/shared";
 
 import { useConfirm } from "./confirm-context";
@@ -6,6 +6,7 @@ import { CopyButton } from "./CopyButton";
 import { Checkbox } from "./DestinationControls";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
+import { FormField } from "./ui/form-field";
 import { Input } from "./ui/input";
 import { LoadError } from "./ui/load-error";
 import { Loading } from "./ui/loading";
@@ -42,13 +43,21 @@ function NewLinkShown({ link, allowedOrigins }: { link: CreatedReviewLink; allow
         Copy the link for {link.name} now. It is not shown again. Anyone who opens it reports as {link.name}, so send it
         to them only.
       </StatusBanner>
-      <Input
-        value={page}
-        onChange={(e) => setPage(e.target.value)}
-        placeholder="https://staging.client.com/"
-        aria-label="Page the link opens"
-      />
-      {wildcardHint && <p className="text-xs text-muted">Wildcard origins like *.myapp.com cannot be used directly.</p>}
+      <FormField
+        label="Page the link opens"
+        labelClassName="mb-1 text-xs text-muted"
+        hint={wildcardHint ? "Wildcard origins like *.myapp.com cannot be used directly." : undefined}
+      >
+        {(control) => (
+          <Input
+            {...control}
+            value={page}
+            onChange={(e) => setPage(e.target.value)}
+            placeholder="https://staging.client.com/"
+            aria-label="Page the link opens"
+          />
+        )}
+      </FormField>
       <div className="flex items-center justify-between gap-3 rounded-lg bg-interactive-hover px-3 py-2">
         <code
           className={`truncate text-xs ${url ? "text-default" : "text-muted"}`}
@@ -78,6 +87,7 @@ function NewLink({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [created, setCreated] = useState<CreatedReviewLink | null>(null);
+  const errorId = useId();
 
   async function create(e: React.SubmitEvent) {
     e.preventDefault();
@@ -106,40 +116,80 @@ function NewLink({
     <div className="rounded-xl bg-elevated px-4 py-3.5">
       <form onSubmit={create} className="space-y-2">
         <div className="flex flex-col gap-2 sm:flex-row">
-          <Input
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="Who it's for - e.g. Dana at Client Co"
-            maxLength={100}
-            disabled={busy}
-            aria-label="Reviewer name"
-          />
-          <Input
-            type="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            placeholder="Email (optional)"
-            maxLength={254}
-            disabled={busy}
-            aria-label="Reviewer email"
-          />
+          <FormField
+            label="Reviewer name"
+            labelClassName="mb-1 text-xs text-muted"
+            invalid={Boolean(error)}
+            describedBy={error ? errorId : undefined}
+            className="min-w-0 flex-1"
+          >
+            {(control) => (
+              <Input
+                {...control}
+                value={name}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  setError(null);
+                }}
+                placeholder="Who it's for - e.g. Dana at Client Co"
+                maxLength={100}
+                disabled={busy}
+                aria-label="Reviewer name"
+              />
+            )}
+          </FormField>
+          <FormField
+            label="Reviewer email (optional)"
+            labelClassName="mb-1 text-xs text-muted"
+            invalid={Boolean(error)}
+            describedBy={error ? errorId : undefined}
+            className="min-w-0 flex-1"
+          >
+            {(control) => (
+              <Input
+                {...control}
+                type="email"
+                value={email}
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                  setError(null);
+                }}
+                placeholder="dana@client.com"
+                maxLength={254}
+                disabled={busy}
+                aria-label="Reviewer email"
+              />
+            )}
+          </FormField>
         </div>
-        <div className="flex flex-col gap-2 sm:flex-row sm:justify-end">
-          <Select
-            value={expiry}
-            onValueChange={setExpiry}
-            disabled={busy}
-            aria-label="Expires"
-            align="end"
-            className={SELECT_CLASS}
-            options={REVIEW_EXPIRY_OPTIONS}
-          />
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-end">
+          <FormField label="Expires" labelClassName="mb-1 text-xs text-muted" describedBy={error ? errorId : undefined}>
+            {(control, ids) => (
+              <Select
+                {...control}
+                aria-labelledby={ids.labelId}
+                value={expiry}
+                onValueChange={(next) => {
+                  setExpiry(next);
+                  setError(null);
+                }}
+                disabled={busy}
+                align="end"
+                className={SELECT_CLASS}
+                options={REVIEW_EXPIRY_OPTIONS}
+              />
+            )}
+          </FormField>
           <Button type="submit" disabled={busy || !name.trim()}>
             {busy ? "Creating…" : "Create link"}
           </Button>
         </div>
       </form>
-      {error && <StatusBanner className="mt-2 text-xs">{error}</StatusBanner>}
+      {error && (
+        <StatusBanner id={errorId} className="mt-2 text-xs">
+          {error}
+        </StatusBanner>
+      )}
       {created && <NewLinkShown key={created.id} link={created} allowedOrigins={allowedOrigins} />}
     </div>
   );

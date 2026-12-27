@@ -8,9 +8,11 @@ import { BillingShell } from "../components/BillingShell";
 import { Eyebrow } from "../components/Eyebrow";
 
 import { Button } from "../components/ui/button";
+import { FormField } from "../components/ui/form-field";
 import { Input } from "../components/ui/input";
 import { Loading } from "../components/ui/loading";
 import { RadioGroup, RadioGroupItem } from "../components/ui/radio-group";
+import { StatusBanner } from "../components/ui/status-banner";
 import { track } from "../lib/analytics";
 import { api, isAuthRedirect } from "../lib/api";
 import {
@@ -313,30 +315,36 @@ function SpendCapSection({ subscription }: { subscription: Subscription }) {
               ? `Overage stops being billed at ${formatUsd(saved * 12)} over your billing year (${formatUsd(saved)} a month). Reports past it are still saved.`
               : `Overage stops being billed at ${formatUsd(saved)} a month. Reports past it are still saved.`}
         </p>
-        <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end">
-          <label className="flex flex-col gap-1 text-sm text-muted">
-            Cap on extra reports, in USD a month.
-            <Input
-              inputMode="decimal"
-              value={value}
-              placeholder="No cap"
-              onChange={(e) => setValue(e.target.value)}
-              className="w-40"
-            />
-          </label>
-          <Button type="submit" variant="secondary" disabled={status.kind === "saving"}>
-            {status.kind === "saving" ? "Saving…" : "Save cap"}
-          </Button>
-        </div>
+        <FormField
+          label="Cap on extra reports, in USD a month."
+          labelClassName="text-muted"
+          error={status.kind === "error" ? status.error : null}
+          errorClassName="mt-3 text-sm"
+          className="mt-4"
+        >
+          {(control) => (
+            <div className="mt-1 flex flex-col gap-3 sm:flex-row sm:items-center">
+              <Input
+                {...control}
+                inputMode="decimal"
+                value={value}
+                placeholder="No cap"
+                onChange={(e) => {
+                  setValue(e.target.value);
+                  if (status.kind === "error") setStatus({ kind: "idle" });
+                }}
+                className="w-40"
+              />
+              <Button type="submit" variant="secondary" disabled={status.kind === "saving"}>
+                {status.kind === "saving" ? "Saving…" : "Save cap"}
+              </Button>
+            </div>
+          )}
+        </FormField>
         {status.kind === "saved" && (
-          <p role="status" className="mt-3 text-sm text-muted">
+          <StatusBanner variant="status" className="mt-3 text-sm text-muted">
             Saved.
-          </p>
-        )}
-        {status.kind === "error" && (
-          <p role="alert" className="mt-3 text-sm text-error">
-            {status.error}
-          </p>
+          </StatusBanner>
         )}
       </form>
     </section>

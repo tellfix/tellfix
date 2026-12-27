@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import type { ApiToken, CreatedApiToken } from "@tellfix/shared";
 
 import { useConfirm } from "../components/confirm-context";
@@ -6,6 +6,7 @@ import { CopyButton } from "../components/CopyButton";
 import { SettingsListCard, SettingsPage, SettingsSection, StandaloneSettingsShell } from "../components/SettingsLayout";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
+import { FormField } from "../components/ui/form-field";
 import { Input } from "../components/ui/input";
 import { Select } from "../components/ui/select";
 import { StatusBanner } from "../components/ui/status-banner";
@@ -27,6 +28,7 @@ function NewToken({ onCreated }: { onCreated: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [created, setCreated] = useState<CreatedApiToken | null>(null);
+  const errorId = useId();
 
   async function create(e: React.SubmitEvent) {
     e.preventDefault();
@@ -46,29 +48,55 @@ function NewToken({ onCreated }: { onCreated: () => void }) {
 
   return (
     <div className="rounded-xl bg-elevated px-4 py-3.5">
-      <form onSubmit={create} className="flex flex-col gap-2 sm:flex-row">
-        <Input
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          placeholder="What it's for - e.g. GitHub Actions"
-          maxLength={100}
-          disabled={busy}
-          aria-label="Token name"
-        />
-        <Select
-          value={expiry}
-          onValueChange={setExpiry}
-          disabled={busy}
-          aria-label="Expires"
-          align="end"
-          className="h-10 rounded-lg border border-interactive px-3 text-sm text-emphasis sm:w-36"
-          options={EXPIRY_OPTIONS}
-        />
+      <form onSubmit={create} className="flex flex-col gap-2 sm:flex-row sm:items-end">
+        <FormField
+          label="Token name"
+          labelClassName="mb-1 text-xs text-muted"
+          invalid={Boolean(error)}
+          describedBy={error ? errorId : undefined}
+          className="min-w-0 flex-1"
+        >
+          {(control) => (
+            <Input
+              {...control}
+              value={name}
+              onChange={(e) => {
+                setName(e.target.value);
+                setError(null);
+              }}
+              placeholder="What it's for - e.g. GitHub Actions"
+              maxLength={100}
+              disabled={busy}
+              aria-label="Token name"
+            />
+          )}
+        </FormField>
+        <FormField label="Expires" labelClassName="mb-1 text-xs text-muted" describedBy={error ? errorId : undefined}>
+          {(control, ids) => (
+            <Select
+              {...control}
+              aria-labelledby={ids.labelId}
+              value={expiry}
+              onValueChange={(next) => {
+                setExpiry(next);
+                setError(null);
+              }}
+              disabled={busy}
+              align="end"
+              className="h-10 rounded-lg border border-interactive px-3 text-sm text-emphasis sm:w-36"
+              options={EXPIRY_OPTIONS}
+            />
+          )}
+        </FormField>
         <Button type="submit" disabled={busy || !name.trim()}>
           {busy ? "Creating…" : "Create token"}
         </Button>
       </form>
-      {error && <StatusBanner className="mt-2 text-xs">{error}</StatusBanner>}
+      {error && (
+        <StatusBanner id={errorId} className="mt-2 text-xs">
+          {error}
+        </StatusBanner>
+      )}
       {created && (
         <div className="mt-3 space-y-2">
           <StatusBanner variant="status" className="text-sm">
