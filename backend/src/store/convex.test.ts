@@ -214,3 +214,34 @@ it("bounds bytes even for a small number of large filtered reports and merged co
     new Map([["parent", 30]]),
   );
 });
+
+it("batches listUnsubscribedEmails into one RPC per 500 unique addresses and skips empty input", async () => {
+  const t = convexTest(schema, modules);
+  const client = caller(t);
+  const query = vi.spyOn(client, "query");
+  const { projects } = createConvexStore(client);
+  const { id: projectId } = await projects.create({
+    teamId: "t",
+    name: "Unsub batch",
+    key: generateProjectKey(),
+    allowedOrigins: [],
+  });
+  await projects.unsubscribeEmail(projectId, "u0@example.com");
+  await projects.unsubscribeEmail(projectId, "u500@example.com");
+
+  query.mockClear();
+  expect(await projects.listUnsubscribedEmails(projectId, [])).toEqual(new Set());
+  expect(query).toHaveBeenCalledTimes(0);
+
+  const first500 = Array.from({ length: 500 }, (_, i) => `u${i}@example.com`);
+  expect(await projects.listUnsubscribedEmails(projectId, [...first500, "U0@EXAMPLE.COM"])).toEqual(
+    new Set(["u0@example.com"]),
+  );
+  expect(query).toHaveBeenCalledTimes(1);
+
+  query.mockClear();
+  expect(await projects.listUnsubscribedEmails(projectId, [...first500, "u500@example.com"])).toEqual(
+    new Set(["u0@example.com", "u500@example.com"]),
+  );
+  expect(query).toHaveBeenCalledTimes(2);
+});

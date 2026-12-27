@@ -274,16 +274,23 @@ export async function sendFeatureShippedEmails(
       );
     }
     const recipients = [...all.filter((r) => r.issueIds.length > 0), ...waiting.slice(0, room)];
+    if (recipients.length === 0) return;
+
+    const unsubscribed = await deps.store.projects.listUnsubscribedEmails(
+      project.id,
+      recipients.map((r) => r.email),
+    );
+    const eligible = recipients.filter((to) => !unsubscribed.has(to.email));
+    if (eligible.length === 0) return;
 
     const replyTo = replyToFor(deps, project);
     // The title can be a reporter's own words, so it is named only once the
     // team has published it.
     const title = project.portalEnabled && feature.isPublic ? feature.title : undefined;
-    for (let i = 0; i < recipients.length; i += SHIPPED_EMAIL_BATCH) {
+    for (let i = 0; i < eligible.length; i += SHIPPED_EMAIL_BATCH) {
       await Promise.all(
-        recipients.slice(i, i + SHIPPED_EMAIL_BATCH).map(async (to) => {
+        eligible.slice(i, i + SHIPPED_EMAIL_BATCH).map(async (to) => {
           try {
-            if (await deps.store.projects.isEmailUnsubscribed(project.id, to.email)) return;
             const rendered = reporterShippedEmail({
               projectName: project.name,
               featureTitle: title,
