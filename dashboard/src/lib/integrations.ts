@@ -226,7 +226,7 @@ export const CLICKUP_INSTALL_NOTICE: Record<ClickupInstallResult, { text: string
   error: { text: "ClickUp didn't connect. Try again.", error: true },
 };
 
-export type TrelloInstallResult = "connected" | "cancelled" | "error";
+type TrelloInstallResult = "connected" | "cancelled" | "error";
 
 const TRELLO_INSTALL_RESULTS: readonly string[] = ["connected", "cancelled", "error"];
 
@@ -243,7 +243,7 @@ export const TRELLO_INSTALL_NOTICE: Record<TrelloInstallResult, { text: string; 
   error: { text: "Trello didn't connect. Try again.", error: true },
 };
 
-export type AsanaInstallResult = "connected" | "cancelled" | "error";
+type AsanaInstallResult = "connected" | "cancelled" | "error";
 
 const ASANA_INSTALL_RESULTS: readonly string[] = ["connected", "cancelled", "error"];
 
@@ -266,7 +266,7 @@ export function asanaFeatureSection<T extends { id: string; name: string }>(sect
   return sections.find((s) => /\b(feature|idea|wish)/i.test(s.name));
 }
 
-export type MondayInstallResult = "connected" | "cancelled" | "error";
+type MondayInstallResult = "connected" | "cancelled" | "error";
 
 const MONDAY_INSTALL_RESULTS: readonly string[] = ["connected", "cancelled", "error"];
 
@@ -300,8 +300,8 @@ export function mondaySuggestedStatus(column: MondayStatusColumn | undefined): {
   return { doneId: done?.id ?? null, openId: open?.id ?? null };
 }
 
-export type ZendeskInstallResult = "connected" | "cancelled" | "error";
-export type IntercomInstallResult = ZendeskInstallResult;
+type ZendeskInstallResult = "connected" | "cancelled" | "error";
+type IntercomInstallResult = ZendeskInstallResult;
 
 const SUPPORT_INSTALL_RESULTS: readonly string[] = ["connected", "cancelled", "error"];
 
@@ -381,7 +381,7 @@ export const BASECAMP_INSTALL_NOTICE: Record<BasecampInstallResult, { text: stri
  *  for them, as Asana's sections are. */
 export const basecampFeatureTodolist = asanaFeatureSection;
 
-export type WrikeInstallResult = "connected" | "cancelled" | "error";
+type WrikeInstallResult = "connected" | "cancelled" | "error";
 
 const WRIKE_INSTALL_RESULTS: readonly string[] = ["connected", "cancelled", "error"];
 
@@ -407,7 +407,7 @@ export function wrikeFolderLabel(folder: { name: string; project: boolean }): st
   return folder.project ? `${folder.name} (project)` : folder.name;
 }
 
-export type NotionInstallResult = "connected" | "cancelled" | "error";
+type NotionInstallResult = "connected" | "cancelled" | "error";
 
 const NOTION_INSTALL_RESULTS: readonly string[] = ["connected", "cancelled", "error"];
 
@@ -490,7 +490,7 @@ export function clickupListLabel(list: ClickupList): string {
   return list.folder ? `${list.folder.name} / ${list.name}` : list.name;
 }
 
-export type GitlabInstallResult = "connected" | "cancelled" | "error";
+type GitlabInstallResult = "connected" | "cancelled" | "error";
 
 const GITLAB_INSTALL_RESULTS: readonly string[] = ["connected", "cancelled", "error"];
 
@@ -807,7 +807,7 @@ export function isDeliveryInFlight(err: unknown): boolean {
   return err instanceof ApiError && err.status === 409 && err.body.code === "delivery_in_flight";
 }
 
-export type TeamworkInstallResult = "connected" | "cancelled" | "error";
+type TeamworkInstallResult = "connected" | "cancelled" | "error";
 
 const TEAMWORK_INSTALL_RESULTS: readonly string[] = ["connected", "cancelled", "error"];
 
