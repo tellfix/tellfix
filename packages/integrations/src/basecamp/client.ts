@@ -24,7 +24,7 @@ const RETRY_AFTER_MAX_S = 10;
 /** How many times one request waits out a 429. */
 const RETRIES = 2;
 
-export interface BasecampRequest {
+interface BasecampRequest {
   method: "GET" | "POST" | "PUT" | "DELETE";
   /** From the account's base on (`/projects.json`), or a whole URL on the
    *  same host (a `Link` header's next page). */
@@ -42,7 +42,7 @@ export interface BasecampRequest {
   sleep?: (ms: number) => Promise<void>;
 }
 
-export interface BasecampResponse {
+interface BasecampResponse {
   status: number;
   body: unknown;
   headers: Headers;
@@ -60,7 +60,7 @@ export class BasecampApiError extends Error {
 }
 
 /** The account's API base: `https://3.basecampapi.com/<account id>`. */
-export function accountBase(accountId: string, apiUrl = BASECAMP_API_URL): string {
+function accountBase(accountId: string, apiUrl = BASECAMP_API_URL): string {
   return `${apiUrl}/${seg(accountId)}`;
 }
 

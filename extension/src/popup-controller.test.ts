@@ -550,6 +550,85 @@ describe("popup controller", () => {
     controller.dispose();
   });
 
+  it("updates only the clicked capture button label and footer status while open is pending, and restores on failure", async () => {
+    const root = document.body.appendChild(document.createElement("main"));
+    let openDeferred = deferred<{ opened: "extension" }>();
+    const send = vi.fn(async (message: PopupMessage) => {
+      if (message.type === "status") return { ...baseStatus, hasPageWidget: false };
+      if (message.type === "open") return openDeferred.promise;
+      return null;
+    });
+    const controller = createPopupController({
+      root,
+      tabId: 4,
+      send: send as <T>(m: PopupMessage) => Promise<T>,
+      openTab: vi.fn(async () => undefined),
+      close: vi.fn(),
+      closeDelayMs: 0,
+    });
+
+    try {
+      await controller.refresh();
+      const screenshotBtn = [...root.querySelectorAll("button")].find((b) => b.textContent === "Screenshot")!;
+      const recordBtn = [...root.querySelectorAll("button")].find((b) => b.textContent === "Record")!;
+      const reportBtn = [...root.querySelectorAll("button")].find(
+        (b) => b.textContent === "Report a bug on this page",
+      )!;
+
+      // Screenshot pending
+      screenshotBtn.focus();
+      screenshotBtn.click();
+      recordBtn.click(); // ignored while busy
+      expect(send.mock.calls.filter(([m]) => m.type === "open")).toHaveLength(1);
+      expect(screenshotBtn.textContent).toBe("Starting...");
+      expect(recordBtn.textContent).toBe("Record");
+      expect(reportBtn.textContent).toBe("Report a bug on this page");
+      expect(screenshotBtn.disabled).toBe(true);
+      expect(recordBtn.disabled).toBe(true);
+      expect(reportBtn.disabled).toBe(true);
+      expect(root.querySelector(".status-note")?.textContent).toBe("Starting screenshot...");
+
+      // Error restores default labels and re-enables controls
+      openDeferred.reject(new Error("Could not inject widget"));
+      await vi.waitFor(() => {
+        expect(root.querySelector('[role="alert"]')?.textContent).toBe("Could not inject widget");
+        expect(screenshotBtn.disabled).toBe(false);
+      });
+      expect(screenshotBtn.textContent).toBe("Screenshot");
+      expect(recordBtn.textContent).toBe("Record");
+      expect(reportBtn.textContent).toBe("Report a bug on this page");
+
+      // Record pending
+      openDeferred = deferred<{ opened: "extension" }>();
+      recordBtn.click();
+      expect(screenshotBtn.textContent).toBe("Screenshot");
+      expect(recordBtn.textContent).toBe("Starting...");
+      expect(reportBtn.textContent).toBe("Report a bug on this page");
+      expect(screenshotBtn.disabled).toBe(true);
+      expect(recordBtn.disabled).toBe(true);
+      expect(reportBtn.disabled).toBe(true);
+      expect(root.querySelector(".status-note")?.textContent).toBe("Starting recording...");
+      openDeferred.resolve({ opened: "extension" });
+      await vi.waitFor(() => expect(root.querySelector(".status-note")?.textContent).toBe("Recording started"));
+
+      // Report pending
+      openDeferred = deferred<{ opened: "extension" }>();
+      reportBtn.click();
+      expect(screenshotBtn.textContent).toBe("Screenshot");
+      expect(recordBtn.textContent).toBe("Record");
+      expect(reportBtn.textContent).toBe("Opening...");
+      expect(screenshotBtn.disabled).toBe(true);
+      expect(recordBtn.disabled).toBe(true);
+      expect(reportBtn.disabled).toBe(true);
+      expect(root.querySelector(".status-note")?.textContent).toBe("Opening...");
+      openDeferred.resolve({ opened: "extension" });
+      await vi.waitFor(() => expect(root.querySelector(".status-note")?.textContent).toBe("Widget opened"));
+    } finally {
+      controller.dispose();
+      root.remove();
+    }
+  });
+
   it("requests origin permission before enabling auto-capture and handles denial", async () => {
     const root = document.createElement("main");
     let autoCapture = false;
