@@ -16,7 +16,7 @@ export function isSentryOrgSlug(value: string): boolean {
  *  organization's slug, which a DSN doesn't hold (only its number), so with
  *  no slug known there are none. Nor for a Sentry the customer runs on its own
  *  servers, whose address Tellfix doesn't know. */
-export interface SentryLinks {
+interface SentryLinks {
   event?: string;
   replay?: string;
   trace?: string;
@@ -58,7 +58,7 @@ function safeSentryUrl(url: string | undefined): string | undefined {
 }
 
 /** One line of a report's Sentry side: a label, the id, and where it opens. */
-export interface SentryRow {
+interface SentryRow {
   label: "Sentry event" | "Sentry replay" | "Sentry trace";
   id: string;
   url?: string;
