@@ -19,13 +19,13 @@ describe("widget shared button primitives", () => {
 });
 
 describe("pre-hydration launcher CSS pressed states", () => {
-  it("pairs launcher and status action :hover selectors with :active", () => {
-    expect(launcherCss).toContain("[data-tellfix-launcher]:hover,[data-tellfix-launcher]:active");
+  it("defines ungated :active rules for launcher and status action buttons", () => {
+    expect(launcherCss).toContain("\n[data-tellfix-launcher]:active{background-color:var(--bg-brand-hover)}");
     expect(launcherCss).toContain(
-      '[data-tellfix-status] button[data-tellfix-action="retry"]:hover,[data-tellfix-status] button[data-tellfix-action="retry"]:active',
+      '\n[data-tellfix-status] button[data-tellfix-action="retry"]:active{color:var(--text-default)}',
     );
     expect(launcherCss).toContain(
-      '[data-tellfix-status] button[data-tellfix-action="dismiss"]:hover,[data-tellfix-status] button[data-tellfix-action="dismiss"]:active',
+      '\n[data-tellfix-status] button[data-tellfix-action="dismiss"]:active{color:var(--text-emphasis)}',
     );
   });
 });
