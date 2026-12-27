@@ -157,7 +157,7 @@ export function ConfirmDialog({
               type="button"
               disabled={busy}
               onClick={onConfirm}
-              className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-error bg-error px-3 text-sm text-error focus-ring hover:bg-error-hover disabled:pointer-events-none disabled:opacity-50"
+              className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-error bg-error px-3 text-sm text-error focus-ring enabled:hover:bg-error-hover disabled:pointer-events-none disabled:border-default disabled:bg-elevated disabled:text-muted"
             >
               {busy ? busyLabel : confirmLabel}
             </button>

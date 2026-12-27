@@ -189,7 +189,7 @@ export function neutralizeMarkdownMentions(body: string): string {
   return out;
 }
 
-export interface CommentSync {
+interface CommentSync {
   provider: CommentSyncProvider;
   available(deps: Deps): boolean;
   post(
@@ -220,7 +220,7 @@ export function sanitizeSyncError(raw: string): string {
 
 /** The destination a delivery went through, when it belongs to `provider` and
  *  has `syncComments: true` (opt-in; absent means off). */
-export function syncingComments(
+function syncingComments(
   provider: IntegrationProvider,
   targets: SyncTarget[],
   destinationId: string,
@@ -238,7 +238,7 @@ function formatMarkdownComment(authorName: string, body: string, commentId: stri
   return `**${safeAuthor}** (via Tellfix):\n\n${safeBody}\n\n<!-- tellfix:comment:${commentId} -->`;
 }
 
-export const githubCommentSync: CommentSync = {
+const githubCommentSync: CommentSync = {
   provider: "github",
   available: (deps) => deps.integrations.configured("github"),
   async post(deps, target, { externalUrl }, { id, body, authorName }) {
@@ -253,7 +253,7 @@ export const githubCommentSync: CommentSync = {
   },
 };
 
-export const linearCommentSync: CommentSync = {
+const linearCommentSync: CommentSync = {
   provider: "linear",
   available: (deps) => deps.integrations.configured("linear"),
   async post(deps, target, { externalId }, { id, body, authorName }) {
@@ -299,7 +299,7 @@ export const linearCommentSync: CommentSync = {
   },
 };
 
-export const jiraCommentSync: CommentSync = {
+const jiraCommentSync: CommentSync = {
   provider: "jira",
   available: (deps) => deps.integrations.configured("jira"),
   async post(deps, target, { externalUrl }, { body, authorName }) {
@@ -356,7 +356,7 @@ const COMMENT_SYNCS: readonly CommentSync[] = [githubCommentSync, linearCommentS
  * comment ID for deduplication. Skips destinations already marked `synced`.
  * Never throws: failures are persisted and logged.
  */
-export async function pushComment(
+async function pushComment(
   deps: Deps,
   sync: CommentSync,
   issue: IssueRecord,
@@ -537,7 +537,7 @@ async function matchOutboundEcho(deps: Deps, issueId: string, body: string): Pro
  * connection, and `(provider, destinationId, externalCommentId)` has not already been
  * recorded. Returns the created comment, or null when skipped or deduplicated.
  */
-export async function pullComment(
+async function pullComment(
   deps: Deps,
   provider: CommentSyncProvider,
   event: ({ externalId: string; destinationId?: string } | { externalUrls: readonly string[] }) & {
