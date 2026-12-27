@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useBlocker } from "react-router";
-import { AlertCircle, ArrowLeft, ArrowRight, CheckCircle2, FileSpreadsheet, RotateCcw, Upload } from "lucide-react";
+import { ArrowLeft, ArrowRight, CircleAlert, CircleCheck, FileSpreadsheet, RotateCcw, Upload } from "lucide-react";
 import {
   chunkImportItems,
   csvRowsToImport,
@@ -613,7 +613,7 @@ export function CsvImportWizard({
                   </div>
                   {detectedFormat ? (
                     <span className="inline-flex items-center gap-1.5 rounded-lg bg-elevated px-2.5 py-1 text-xs font-bold text-emphasis">
-                      <CheckCircle2 aria-hidden className="size-3.5" />
+                      <CircleCheck aria-hidden className="size-3.5" />
                       Detected {FORMAT_LABELS[detectedFormat]} export
                     </span>
                   ) : (
@@ -867,7 +867,7 @@ export function CsvImportWizard({
             {parsed.problems.length > 0 && (
               <div className="space-y-2 rounded-xl bg-background p-4">
                 <div className="flex items-center gap-2 text-xs font-bold text-error">
-                  <AlertCircle aria-hidden className="size-4 shrink-0" />
+                  <CircleAlert aria-hidden className="size-4 shrink-0" />
                   <span>
                     {parsed.problems.length} {parsed.problems.length === 1 ? "row cannot" : "rows cannot"} be imported
                     (1-based spreadsheet row numbers)
