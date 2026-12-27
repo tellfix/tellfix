@@ -1,11 +1,11 @@
-import { Fragment, useState, type ReactNode } from "react";
+import { Fragment, useRef, useState, type ReactNode } from "react";
 import type { IntegrationConnection, IntegrationsState, ProjectDestination } from "@tellfix/shared";
 
 import { api } from "../lib/api";
 import { disconnectConfirmationText } from "../lib/integrations";
 import { useDestinationAction, type DestinationAction } from "../lib/use-destination-action";
 import { useDestinationData } from "../lib/use-destination-data";
-import { DestinationStatusBadge, DisconnectButton, InlineConfirm } from "./DestinationControls";
+import { DestinationStatusBadge, DisconnectButton, InertDimmedSection, InlineConfirm } from "./DestinationControls";
 import { Button } from "./ui/button";
 import { LoadError } from "./ui/load-error";
 import { Loading } from "./ui/loading";
@@ -56,6 +56,7 @@ export function TokenDestinationCard<P extends TokenDestinationProvider>({
   // not run at once.
   const { busy, pending, setPending, error: disconnectError, run } = useDestinationAction();
   const [confirmAction, setConfirmAction] = useState<"disconnect" | "stop" | null>(null);
+  const disconnectRef = useRef<HTMLButtonElement>(null);
 
   const destination =
     data?.destinations.find((d): d is Extract<ProjectDestination, { provider: P }> => d.provider === provider) ?? null;
@@ -95,6 +96,7 @@ export function TokenDestinationCard<P extends TokenDestinationProvider>({
               {changingToken ? "Cancel" : "Change token"}
             </Button>
             <DisconnectButton
+              ref={disconnectRef}
               disabled={busy}
               armed={confirmAction === "disconnect"}
               onDisconnect={() => {
@@ -127,16 +129,14 @@ export function TokenDestinationCard<P extends TokenDestinationProvider>({
               })
             }
             onCancel={() => setConfirmAction(null)}
+            returnFocusRef={disconnectRef}
           />
         </div>
       )}
 
       {disconnectError && <p className="mt-2 text-xs text-error">{disconnectError}</p>}
 
-      <div
-        className={`mt-3 ${confirmAction === "disconnect" ? "pointer-events-none select-none opacity-40" : ""}`}
-        aria-hidden={confirmAction === "disconnect" || undefined}
-      >
+      <InertDimmedSection inactive={confirmAction === "disconnect"} className="mt-3">
         {error ? (
           <LoadError variant="inline" compact message={error} onRetry={retry} />
         ) : !data ? (
@@ -164,7 +164,7 @@ export function TokenDestinationCard<P extends TokenDestinationProvider>({
             })}
           </Fragment>
         )}
-      </div>
+      </InertDimmedSection>
     </div>
   );
 }
