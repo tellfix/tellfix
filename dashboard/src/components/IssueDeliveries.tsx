@@ -15,6 +15,7 @@ import { useLoaded } from "../lib/use-loaded";
 import { ProviderMark } from "./ProviderMark";
 import { Button } from "./ui/button";
 import { InlineRetryError } from "./ui/inline-retry-error";
+import { useLiveAnnouncer } from "./ui/live-announcer-context";
 import { StatusBanner } from "./ui/status-banner";
 
 const TONE = { ok: "text-default", error: "text-error", muted: "text-muted" } as const;
@@ -54,6 +55,7 @@ export function IssueDeliveries({
   onChange: (next: Delivery[]) => void;
   onDestinationsChange?: (destinations: ProjectDestination[]) => void;
 }) {
+  const { announce } = useLiveAnnouncer();
   const loadDestinations = useCallback(() => api.listDestinations(projectId), [projectId]);
   const {
     data: loadedDestinations,
@@ -95,7 +97,21 @@ export function IssueDeliveries({
     setError(null);
     setNotice(null);
     try {
-      onChange(await api.sendIssue(issueId, provider, destinationId));
+      const next = await api.sendIssue(issueId, provider, destinationId);
+      onChange(next);
+      const target = provider ? PROVIDER_NAME[provider] : null;
+      const delivered = destinationId
+        ? next.find((d) => d.destinationId === destinationId)
+        : provider
+          ? next.find((d) => d.provider === provider)
+          : undefined;
+      if (delivered?.status === "failed") {
+        announce(target ? `Delivery to ${target} failed` : "Delivery failed", "polite");
+      } else if (delivered?.status === "pending") {
+        announce(target ? `Sending to ${target}` : "Delivery started", "polite");
+      } else {
+        announce(target ? `Sent to ${target}` : "Delivery sent", "polite");
+      }
     } catch (e) {
       if (isAuthRedirect(e)) return;
       if (isDeliveryInFlight(e)) {
@@ -212,9 +228,17 @@ export function IssueDeliveries({
           </Button>
         );
       })}
-      {retrying && <span className="text-muted">Loading destinations...</span>}
+      {retrying && (
+        <StatusBanner variant="status" as="span" className="text-muted">
+          Loading destinations...
+        </StatusBanner>
+      )}
       {error && <StatusBanner as="span">{error}</StatusBanner>}
-      {notice && <span className="text-muted">{notice}</span>}
+      {notice && (
+        <StatusBanner variant="status" as="span" className="text-muted">
+          {notice}
+        </StatusBanner>
+      )}
       {loadError && (
         <InlineRetryError
           message={`Could not load destinations: ${loadError}`}
