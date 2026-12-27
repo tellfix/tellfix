@@ -494,7 +494,7 @@ export function RecordOverlay({
                   : "Voice on - click to mute"
             }
             aria-pressed={!muted && micOn}
-            className={`flex h-8 pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] items-center gap-1.5 rounded-md px-2.5 text-xs focus-ring disabled:cursor-not-allowed disabled:bg-transparent disabled:text-muted disabled:hover:bg-transparent disabled:hover:text-muted ${
+            className={`flex h-8 pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] items-center gap-1.5 rounded-md px-2.5 text-xs focus-ring disabled:cursor-not-allowed disabled:opacity-60 disabled:bg-transparent disabled:text-muted disabled:hover:bg-transparent disabled:hover:text-muted ${
               micOn && !muted
                 ? "bg-interactive-hover text-emphasis"
                 : "text-muted hover:bg-interactive-hover hover:text-emphasis"

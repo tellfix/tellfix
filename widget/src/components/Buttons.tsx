@@ -2,8 +2,10 @@ import type { ComponentProps } from "react";
 
 type IconButtonProps = ComponentProps<"button">;
 
+/** Muted text alone is a shade off the enabled icons (nothing in light), so a
+ *  disabled button with no fill of its own dims too. */
 const DISABLED_CLASSES =
-  "disabled:cursor-not-allowed disabled:bg-transparent disabled:text-muted disabled:hover:bg-transparent disabled:hover:text-muted";
+  "disabled:cursor-not-allowed disabled:opacity-60 disabled:bg-transparent disabled:text-muted disabled:hover:bg-transparent disabled:hover:text-muted";
 
 function defaultRadius(className?: string): string {
   return className && /\brounded(?:-[\w[\]-]+)?\b/.test(className) ? "" : " rounded-md";

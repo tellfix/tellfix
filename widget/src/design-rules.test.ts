@@ -126,6 +126,10 @@ describe("the widget's design rules", () => {
     expect(badTokens(/\bdisabled:opacity-(?:\d+|\[[^\]]+\])/g, allowedOpacity)).toEqual([]);
   });
 
+  it("dims a disabled button that has no fill, since muted text alone looks enabled", () => {
+    expect(offenders(/^(?!.*\bdisabled:opacity-).*\bdisabled:bg-transparent\b/)).toEqual([]);
+  });
+
   it("keeps every focus outline in forced-colors mode, in the Highlight colour", () => {
     const text = (name: string) => FILES.find((f) => f.name === name)!.lines.join("\n");
     const forced = /@media \(forced-colors: ?active\) ?\{[^@]*outline(?:-color)?: ?[^;]*Highlight/;
