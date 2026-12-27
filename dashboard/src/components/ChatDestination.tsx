@@ -318,7 +318,7 @@ function ChatSettings({
       )}
 
       <div
-        className={`space-y-3 ${confirmingRemove ? "pointer-events-none select-none opacity-40" : ""}`}
+        className={`space-y-3 ${confirmingRemove ? "pointer-events-none select-none opacity-60" : ""}`}
         aria-hidden={confirmingRemove || undefined}
       >
         {gone && <p className="text-sm text-error">{copy.gone}</p>}
