@@ -12,14 +12,14 @@ export const WEBHOOK_SYNC_CONCURRENCY = 5;
 
 /** How long a webhook handler waits for sync work before answering 200 and
  *  finishing the rest in the background. */
-export const WEBHOOK_RESPONSE_BUDGET_MS = 4_000;
+const WEBHOOK_RESPONSE_BUDGET_MS = 4_000;
 
 /** The waits before items that failed after the 200 are tried again. The
  *  tracker won't send them again, so nothing else would. A Worker is stopped
  *  30 seconds after it answers, so only the first two are sure to fit there. */
-export const WEBHOOK_LATE_RETRY_MS: readonly number[] = [5_000, 15_000, 60_000];
+const WEBHOOK_LATE_RETRY_MS: readonly number[] = [5_000, 15_000, 60_000];
 
-export type WebhookBudgetOutcome = "ok" | "failed" | "late";
+type WebhookBudgetOutcome = "ok" | "failed" | "late";
 
 /**
  * Triggers the post-move side effects (push to other trackers, outbound
