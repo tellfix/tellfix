@@ -145,4 +145,58 @@ describe("FormField", () => {
     expect(trigger?.getAttribute("aria-describedby")).toBe(alert?.id);
     expect(trigger?.getAttribute("aria-invalid")).toBe("true");
   });
+
+  it("renders label and hint beside the control in inline layout while keeping aria-describedby and error wiring", () => {
+    const { host, root } = mount();
+
+    act(() => {
+      root.render(
+        <FormField
+          id="voter-email"
+          layout="inline"
+          label="Get notified"
+          hint="Optional email for shipping updates"
+          error={null}
+        >
+          {(control) => <Input {...control} type="email" autoComplete="email" />}
+        </FormField>,
+      );
+    });
+
+    const row = host.querySelector(".sm\\:flex-row");
+    const label = host.querySelector("label");
+    const hint = host.querySelector("#voter-email-hint");
+    const input = host.querySelector<HTMLInputElement>("#voter-email");
+
+    expect(row).not.toBeNull();
+    expect(label?.htmlFor).toBe("voter-email");
+    expect(label?.parentElement).toBe(hint?.parentElement);
+    expect(row?.contains(label)).toBe(true);
+    expect(row?.contains(input)).toBe(true);
+    expect(input?.getAttribute("aria-describedby")).toBe("voter-email-hint");
+    expect(input?.hasAttribute("aria-invalid")).toBe(false);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+
+    act(() => {
+      root.render(
+        <FormField
+          id="voter-email"
+          layout="inline"
+          label="Get notified"
+          hint="Optional email for shipping updates"
+          error="Enter a valid email address"
+        >
+          {(control) => <Input {...control} type="email" autoComplete="email" />}
+        </FormField>,
+      );
+    });
+
+    const alert = host.querySelector('[role="alert"]');
+    expect(alert).not.toBeNull();
+    expect(alert?.id).toBe("voter-email-error");
+    expect(alert?.textContent).toBe("Enter a valid email address");
+    expect(row?.contains(alert)).toBe(false);
+    expect(input?.getAttribute("aria-invalid")).toBe("true");
+    expect(input?.getAttribute("aria-describedby")).toBe("voter-email-hint voter-email-error");
+  });
 });

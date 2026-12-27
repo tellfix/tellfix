@@ -37,7 +37,7 @@ export type ContentMessage =
   | { type: "report"; key: string; report: WireReport };
 
 /** A sign-in in progress, as the popup shows it. */
-export interface LoginView {
+interface LoginView {
   userCode: string;
   verificationUrl: string;
 }
