@@ -96,7 +96,7 @@ function pageSentry(): SentrySdk | undefined {
 }
 
 /** The SDK `source` stands for, if any: itself, or `window.Sentry` for `true`. */
-export function sentrySdk(source: SentrySource): SentrySdk | undefined {
+function sentrySdk(source: SentrySource): SentrySdk | undefined {
   if (source === true) return pageSentry();
   if (source === false || !isSdk(source)) return undefined;
   return source;

@@ -1599,6 +1599,21 @@ jobs:
       expect(setupGradle?.with.get("cache-disabled"), `jetbrains.yml: jobs.${job.id}`).toBe("true");
     }
   });
+
+  it("checks pnpm-lock.yaml on every CI setup run, even when node_modules comes from cache", () => {
+    const steps = read(".github/actions/setup/action.yml")
+      .split(/^ {4}- /m)
+      .slice(1);
+    const installs = steps.filter((step) => /\brun:.*\bpnpm install\b/.test(step));
+    expect(installs).toHaveLength(1);
+    expect(installs[0]).toMatch(/^\s*run: pnpm install --frozen-lockfile$/m);
+    expect(installs[0]).not.toMatch(/^\s*if:/m);
+
+    // After a node_modules hit the store is empty, and setup-node would save it that way.
+    const setupNode = steps.find((step) => step.includes("actions/setup-node@"));
+    expect(setupNode).toBeDefined();
+    expect(setupNode).not.toMatch(/^\s*cache:/m);
+  });
 });
 
 describe("typecheck", () => {
