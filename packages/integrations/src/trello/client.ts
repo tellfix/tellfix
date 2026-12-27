@@ -11,7 +11,7 @@ export const TRELLO_API_URL = "https://api.trello.com";
 /** Where people open boards and cards. */
 export const TRELLO_APP_URL = "https://trello.com";
 
-export interface TrelloRequest {
+interface TrelloRequest {
   method: "GET" | "POST" | "PUT" | "DELETE";
   /** From the host on: `/1/members/me`. */
   path: string;
@@ -23,7 +23,7 @@ export interface TrelloRequest {
   fetch?: FetchLike;
 }
 
-export interface TrelloResponse {
+interface TrelloResponse {
   status: number;
   body: unknown;
 }
