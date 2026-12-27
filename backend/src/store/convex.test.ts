@@ -245,3 +245,277 @@ it("batches listUnsubscribedEmails into one RPC per 500 unique addresses and ski
   );
   expect(query).toHaveBeenCalledTimes(2);
 });
+
+it("deletes a project larger than one transaction across bounded mutations without leaving orphans", async () => {
+  const t = convexTest({ schema, modules, transactionLimits: true });
+  const client = caller(t);
+  const mutation = vi.spyOn(client, "mutation");
+  const { projects, features } = createConvexStore(client);
+
+  const { id: projectId } = await projects.create({
+    teamId: "t",
+    name: "Huge project",
+    key: generateProjectKey(),
+    allowedOrigins: [],
+  });
+  const { id: otherProjectId } = await projects.create({
+    teamId: "t",
+    name: "Other project",
+    key: generateProjectKey(),
+    allowedOrigins: [],
+  });
+
+  const template = issueInput(projectId);
+  const otherTemplate = issueInput(otherProjectId);
+  const feature = await features.create({ projectId, title: "Feature", description: null });
+  const otherFeature = await features.create({ projectId: otherProjectId, title: "Other", description: null });
+
+  // Seed 35 large issues (~21 MiB total) to exceed Convex's 16 MiB per-transaction read limit,
+  // plus rows across every dependent table and a single issue with >256 comments/events to test mid-issue resume.
+  const payload = "x".repeat(600_000);
+  for (let batch = 0; batch < 7; batch++) {
+    await t.run(async ({ db }) => {
+      for (let i = 0; i < 5; i++) {
+        const index = batch * 5 + i;
+        const issueId = `big-${index}`;
+        const docId = await db.insert("issues", {
+          ...template,
+          id: issueId,
+          createdAt: 1000 + index,
+          featureId: feature.id,
+          duplicateOf: index > 0 && index <= 5 ? "big-0" : null,
+          videoTranscript: null,
+          audioTranscript: payload,
+        });
+        await db.insert("issueSearch", {
+          issue: docId,
+          projectId,
+          createdAt: 1000 + index,
+          id: issueId,
+          terms: "abc",
+        });
+      }
+    });
+  }
+
+  await t.run(async ({ db }) => {
+    const destId = "dest-1";
+    await db.insert("destinations", {
+      id: destId,
+      projectId,
+      connectionId: "conn-1",
+      provider: "github",
+      config: { owner: "o", repo: "r", labels: [] },
+      enabled: true,
+      createdAt: 1,
+      updatedAt: 1,
+    });
+    await db.insert("projectTags", {
+      id: "tag-1",
+      projectId,
+      name: "Bug",
+      slug: "bug",
+      description: null,
+      createdAt: 1,
+    });
+    await db.insert("projectTags", {
+      id: "tag-orphan-link",
+      projectId,
+      name: "Orphan",
+      slug: "orphan",
+      description: null,
+      createdAt: 1,
+    });
+    await db.insert("issueTags", { issueId: "big-0", tagId: "tag-1", createdAt: 1 });
+    await db.insert("issueTags", { issueId: "non-existent-issue", tagId: "tag-orphan-link", createdAt: 1 });
+
+    await db.insert("deliveries", {
+      id: "del-issue",
+      issueId: "big-0",
+      destinationId: destId,
+      provider: "github",
+      status: "sent",
+      externalId: "1",
+      externalUrl: "https://example.com/1",
+      error: null,
+      attempts: 1,
+      createdAt: 1,
+      updatedAt: 1,
+    });
+    // Delivery referencing this project's destination from an issue in another project:
+    // destination deletion must clear destinationId to null while keeping the delivery.
+    await db.insert("deliveries", {
+      id: "del-other-issue",
+      issueId: "other-issue",
+      destinationId: destId,
+      provider: "github",
+      status: "sent",
+      externalId: "2",
+      externalUrl: "https://example.com/2",
+      error: null,
+      attempts: 1,
+      createdAt: 1,
+      updatedAt: 1,
+    });
+    await db.insert("issueCommentLinks", {
+      commentId: null,
+      provider: "github",
+      destinationId: destId,
+      externalCommentId: "ext-dest-only",
+      createdAt: 1,
+    });
+
+    await db.insert("issueShares", {
+      id: "share-1",
+      issueId: "big-0",
+      tokenHash: "hash-1",
+      includeReporter: false,
+      createdBy: null,
+      createdAt: 1,
+      expiresAt: null,
+      revokedAt: null,
+    });
+    await db.insert("featureVotes", {
+      id: "vote-1",
+      featureId: feature.id,
+      projectId,
+      voterHash: "v1",
+      voterEmail: null,
+      createdAt: 1,
+    });
+    await db.insert("ingestKeys", {
+      projectId,
+      key: "idem-1",
+      issueId: "big-0",
+      createdAt: 1,
+    });
+    await db.insert("shopifyShops", {
+      shop: "store.myshopify.com",
+      credentials: null,
+      scopes: "read_products",
+      tokenHash: null,
+      projectId,
+      installedAt: 1,
+      uninstalledAt: null,
+    });
+    await db.insert("reviewLinks", {
+      id: "rl-1",
+      projectId,
+      name: "Review",
+      email: null,
+      tokenHash: "rl-hash-1",
+      createdBy: null,
+      createdAt: 1,
+      expiresAt: null,
+      revokedAt: null,
+      lastUsedAt: null,
+    });
+    await db.insert("emailUnsubscribes", {
+      projectId,
+      email: "unsub@example.com",
+      createdAt: 1,
+    });
+
+    // Seed an unaffected project's issue & children to verify deletion stays scoped.
+    const otherDocId = await db.insert("issues", {
+      ...otherTemplate,
+      id: "other-issue",
+      createdAt: 2000,
+      featureId: otherFeature.id,
+      duplicateOf: "big-0",
+      videoTranscript: null,
+      audioTranscript: null,
+    });
+    await db.insert("issueSearch", {
+      issue: otherDocId,
+      projectId: otherProjectId,
+      createdAt: 2000,
+      id: "other-issue",
+      terms: "xyz",
+    });
+  });
+
+  // Seed 300 events and 300 comments (with mentions and links) on big-0 so a single issue spans multiple batches.
+  await t.run(async ({ db }) => {
+    for (let i = 0; i < 300; i++) {
+      await db.insert("issueEvents", {
+        id: `ev-${i}`,
+        issueId: "big-0",
+        actorId: null,
+        kind: "status",
+        from: "new",
+        to: "open",
+        createdAt: i,
+      });
+      const commentId = `c-${i}`;
+      await db.insert("issueComments", {
+        id: commentId,
+        projectId,
+        issueId: "big-0",
+        authorId: null,
+        parentCommentId: null,
+        body: `comment ${i}`,
+        resolvedAt: null,
+        resolvedBy: null,
+        createdAt: i,
+        updatedAt: i,
+      });
+      if (i < 5) {
+        await db.insert("commentMentions", {
+          commentId,
+          mentionedUserId: "u1",
+          createdAt: i,
+        });
+        await db.insert("issueCommentLinks", {
+          commentId,
+          provider: "github",
+          destinationId: "dest-1",
+          externalCommentId: `ext-c-${i}`,
+          createdAt: i,
+        });
+      }
+    }
+  });
+
+  mutation.mockClear();
+  await projects.delete(projectId);
+
+  expect(mutation.mock.calls.length).toBeGreaterThan(1);
+  expect(await projects.get(projectId)).toBeNull();
+  expect(await projects.get(otherProjectId)).not.toBeNull();
+
+  // Verify zero orphaned rows remain for the deleted project and unaffected records stay intact.
+  await t.run(async ({ db }) => {
+    expect(
+      await db
+        .query("issues")
+        .withIndex("by_project", (q) => q.eq("projectId", projectId))
+        .collect(),
+    ).toEqual([]);
+    expect(await db.query("issueSearch").collect()).toMatchObject([{ projectId: otherProjectId, id: "other-issue" }]);
+    expect(await db.query("issueEvents").collect()).toEqual([]);
+    expect(await db.query("issueShares").collect()).toEqual([]);
+    expect(await db.query("issueTags").collect()).toEqual([]);
+    expect(await db.query("issueComments").collect()).toEqual([]);
+    expect(await db.query("commentMentions").collect()).toEqual([]);
+    expect(await db.query("issueCommentLinks").collect()).toEqual([]);
+    expect(await db.query("projectTags").collect()).toEqual([]);
+    expect(await db.query("featureVotes").collect()).toEqual([]);
+    expect(await db.query("features").collect()).toMatchObject([{ projectId: otherProjectId }]);
+    expect(await db.query("destinations").collect()).toEqual([]);
+    expect(await db.query("ingestKeys").collect()).toEqual([]);
+    expect(await db.query("reviewLinks").collect()).toEqual([]);
+    expect(await db.query("emailUnsubscribes").collect()).toEqual([]);
+    expect(await db.query("shopifyShops").collect()).toMatchObject([{ shop: "store.myshopify.com", projectId: null }]);
+    expect(await db.query("deliveries").collect()).toMatchObject([{ id: "del-other-issue", destinationId: null }]);
+    // Cross-project duplicateOf reference cleared to null while the other project's issue survives.
+    const otherIssue = await db
+      .query("issues")
+      .withIndex("with_id", (q) => q.eq("id", "other-issue"))
+      .unique();
+    expect(otherIssue?.duplicateOf).toBeNull();
+  });
+
+  // Deleting a missing project is a fast no-op returning { done: true }.
+  expect(await client.mutation(api.projects.remove, { id: "missing-project" })).toEqual({ done: true });
+}, 30000);
