@@ -4,7 +4,7 @@
 #   web     - Caddy serving dashboard + widget.js, proxying the API
 # Built and wired together by compose.yaml at the repo root.
 
-FROM node:24-slim AS base
+FROM node:24-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS base
 ENV PNPM_HOME=/pnpm
 ENV PATH=$PNPM_HOME:$PATH
 RUN corepack enable
@@ -36,7 +36,7 @@ FROM build AS migrate
 WORKDIR /app/backend
 CMD ["pnpm", "db:migrate"]
 
-FROM node:24-slim AS api
+FROM node:24-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS api
 ENV NODE_ENV=production
 ENV PORT=8787
 WORKDIR /app/backend
@@ -51,7 +51,7 @@ HEALTHCHECK --interval=10s --timeout=5s --retries=5 \
   CMD node -e "fetch('http://localhost:'+process.env.PORT+'/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
 CMD ["node", "dist/index.js"]
 
-FROM caddy:2.10-alpine AS web
+FROM caddy:2.10-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d AS web
 COPY deploy/Caddyfile /etc/caddy/Caddyfile
 COPY --from=build /app/dashboard/dist /srv/app
 # The script tag's files: widget.js loads widget-app.js on first open, and
