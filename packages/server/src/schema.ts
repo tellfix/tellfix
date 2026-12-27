@@ -36,7 +36,7 @@ export const METADATA_LIMITS = {
 
 /** `text` cut to `max` UTF-16 units, without splitting an emoji: half a pair
  *  is text a database's JSON rejects. */
-export function cutText(text: string, max: number): string {
+function cutText(text: string, max: number): string {
   if (text.length <= max) return text;
   const code = text.charCodeAt(max - 1);
   return text.slice(0, code >= 0xd800 && code <= 0xdbff ? max - 1 : max);
@@ -135,7 +135,7 @@ export const slowInteractionSchema = z.object({
  *  more is cut to fit, never a reason to refuse the report. */
 export const ACTION_LIMITS = { entries: 100, target: 1_000, label: 200, url: 2_000 } as const;
 
-export const actionEntrySchema = z.object({
+const actionEntrySchema = z.object({
   at: z.number(),
   type: z.enum(["click", "input", "navigate"]),
   target: clipped(ACTION_LIMITS.target).optional(),
@@ -172,7 +172,7 @@ export const sdkInfoSchema = z.object({
 });
 
 /** A comment on the live page. The widget cuts its quote at 500 characters. */
-export const pageCommentSchema = z.object({
+const pageCommentSchema = z.object({
   quote: z.string().max(2_000).optional(),
   element: z.string().max(200).optional(),
 });
@@ -181,7 +181,7 @@ export const pageCommentSchema = z.object({
 const sentryId = z.string().regex(/^[0-9a-f]{32}$/);
 const numericId = z.string().regex(/^\d{1,20}$/);
 
-export const sentryContextSchema = z.object({
+const sentryContextSchema = z.object({
   eventId: sentryId.optional(),
   replayId: sentryId.optional(),
   traceId: sentryId.optional(),
