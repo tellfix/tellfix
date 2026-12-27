@@ -379,7 +379,7 @@ export function ProjectSwitcher({
                       <button
                         type="submit"
                         disabled={busy || !name.trim()}
-                        className="h-8 w-full rounded-md bg-brand text-sm text-on-brand focus-ring enabled:hover:bg-brand-hover disabled:pointer-events-none disabled:border disabled:border-default disabled:bg-elevated disabled:text-muted"
+                        className="h-8 w-full rounded-md bg-brand text-sm text-on-brand focus-ring enabled:hover:bg-brand-hover disabled:pointer-events-none disabled:inset-ring disabled:inset-ring-(--border-default) disabled:bg-elevated disabled:text-muted"
                       >
                         {busy ? "Creating…" : "Create project"}
                       </button>

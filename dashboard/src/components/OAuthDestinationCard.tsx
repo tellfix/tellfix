@@ -298,7 +298,7 @@ function OAuthConnectionShell<P extends InstallProvider>({
       )}
 
       <div
-        className={confirmAction === "disconnect" ? "pointer-events-none select-none text-muted" : undefined}
+        className={confirmAction === "disconnect" ? "pointer-events-none select-none opacity-60" : undefined}
         aria-hidden={confirmAction === "disconnect" || undefined}
       >
         {rejected && connection && reauthMessage ? (

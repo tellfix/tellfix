@@ -163,7 +163,7 @@ export function NotificationsEditor({
               <RadioGroupItem
                 key={option.value}
                 value={option.value}
-                className="rounded-md px-3 py-1 text-xs text-muted enabled:hover:text-emphasis data-[state=checked]:bg-brand data-[state=checked]:font-bold data-[state=checked]:text-on-brand data-[state=checked]:enabled:hover:text-on-brand disabled:data-[state=checked]:bg-elevated disabled:data-[state=checked]:text-muted aria-disabled:data-[state=checked]:bg-elevated aria-disabled:data-[state=checked]:text-muted aria-disabled:hover:text-muted"
+                className="rounded-md px-3 py-1 text-xs text-muted hover:text-emphasis data-[state=checked]:bg-brand data-[state=checked]:font-bold data-[state=checked]:text-on-brand data-[state=checked]:hover:text-on-brand"
               >
                 {option.label}
               </RadioGroupItem>
@@ -312,7 +312,7 @@ export function NotificationsEditor({
                     aria-label={`Remove ${email}`}
                     aria-disabled={anyPending}
                     onClick={() => void removeEmail(email)}
-                    className="rounded-md p-1 text-muted focus-ring hover:bg-interactive-hover hover:text-error aria-disabled:pointer-events-none aria-disabled:bg-transparent aria-disabled:text-muted"
+                    className="rounded-md p-1 text-muted focus-ring hover:bg-interactive-hover hover:text-error aria-disabled:pointer-events-none aria-disabled:bg-transparent aria-disabled:text-muted aria-disabled:opacity-60"
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>

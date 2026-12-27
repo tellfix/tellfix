@@ -90,7 +90,7 @@ function UpvoteButton({
       aria-label={feature.voted ? `Remove vote for ${feature.title}` : `Upvote ${feature.title}`}
       onClick={() => onVote(feature)}
       className={cn(
-        "flex w-14 shrink-0 flex-col items-center justify-center rounded-lg py-1.5 text-xs focus-ring disabled:cursor-not-allowed disabled:border disabled:border-default disabled:bg-elevated disabled:text-muted",
+        "flex w-14 shrink-0 flex-col items-center justify-center rounded-lg py-1.5 text-xs focus-ring disabled:cursor-not-allowed disabled:inset-ring disabled:inset-ring-(--border-default) disabled:bg-elevated disabled:text-muted",
         feature.voted
           ? "bg-brand font-bold text-on-brand"
           : "bg-background text-emphasis enabled:hover:bg-interactive-hover",

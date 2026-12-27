@@ -178,7 +178,7 @@ export function IssuePropertiesCard({
                     disabled={busy}
                     onClick={() => toggleTag(tag.id)}
                     aria-label={`Remove tag ${tag.name}`}
-                    className="-my-1 -mr-2 -ml-1 inline-flex size-6 items-center rounded-sm pl-1 text-muted focus-ring focus-ring-inset enabled:hover:text-emphasis disabled:cursor-not-allowed disabled:text-muted"
+                    className="-my-1 -mr-2 -ml-1 inline-flex size-6 items-center rounded-sm pl-1 text-muted focus-ring focus-ring-inset enabled:hover:text-emphasis disabled:cursor-not-allowed disabled:text-muted disabled:opacity-60"
                   >
                     <X className="size-3" />
                   </button>
@@ -193,7 +193,7 @@ export function IssuePropertiesCard({
                   setTagError(null);
                 }}
                 aria-expanded={popoverOpen}
-                className="inline-flex h-7 items-center gap-1 rounded-md border border-interactive px-2 text-xs text-muted focus-ring enabled:hover:bg-interactive-hover enabled:hover:text-emphasis disabled:cursor-not-allowed disabled:border-default disabled:bg-elevated disabled:text-muted"
+                className="inline-flex h-7 items-center gap-1 rounded-md border border-interactive px-2 text-xs text-muted focus-ring enabled:hover:bg-interactive-hover enabled:hover:text-emphasis disabled:cursor-not-allowed disabled:border-default disabled:bg-elevated disabled:text-muted disabled:opacity-60"
               >
                 <Plus className="size-3" aria-hidden />
                 {attached.length === 0 ? "Add tags" : "Add"}

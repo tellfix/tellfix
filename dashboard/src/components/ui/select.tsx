@@ -100,7 +100,7 @@ export function Select({
                 disabled={o.disabled}
                 className={cn(
                   "flex cursor-default select-none items-center justify-between gap-2.5 rounded-sm px-2.5 py-1.5 text-sm text-default forced-focus-ring focus-ring-inset",
-                  "data-[highlighted]:bg-interactive-hover data-[highlighted]:text-emphasis data-[disabled]:pointer-events-none data-[disabled]:text-muted",
+                  "data-[highlighted]:bg-interactive-hover data-[highlighted]:text-emphasis data-[disabled]:pointer-events-none data-[disabled]:text-muted data-[disabled]:opacity-60",
                 )}
               >
                 <span className="min-w-0 truncate" title={o.label}>

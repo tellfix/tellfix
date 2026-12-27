@@ -281,7 +281,7 @@ function EndpointSettings({
       )}
 
       <div
-        className={`space-y-3 ${confirmingRemove ? "pointer-events-none select-none text-muted" : ""}`}
+        className={`space-y-3 ${confirmingRemove ? "pointer-events-none select-none opacity-60" : ""}`}
         aria-hidden={confirmingRemove || undefined}
       >
         {gone && (

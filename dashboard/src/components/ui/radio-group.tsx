@@ -174,7 +174,7 @@ function RadioGroupItem({
       onClick={handleClick}
       onKeyDown={handleKeyDown}
       className={cn(
-        "focus-ring disabled:cursor-not-allowed disabled:text-muted aria-disabled:cursor-not-allowed aria-disabled:text-muted",
+        "focus-ring disabled:cursor-not-allowed disabled:opacity-60 aria-disabled:cursor-not-allowed aria-disabled:opacity-60",
         className,
       )}
       {...props}

@@ -10,11 +10,11 @@ const buttonVariants = cva(
     variants: {
       variant: {
         default:
-          "bg-brand text-on-brand shadow-button hover:bg-brand-hover active:bg-brand-hover disabled:border disabled:border-default disabled:bg-elevated disabled:text-muted disabled:shadow-none aria-disabled:border aria-disabled:border-default aria-disabled:bg-elevated aria-disabled:text-muted aria-disabled:shadow-none",
+          "bg-brand text-on-brand shadow-button hover:bg-brand-hover active:bg-brand-hover disabled:inset-ring disabled:inset-ring-(--border-default) disabled:bg-elevated disabled:text-muted disabled:shadow-none aria-disabled:inset-ring aria-disabled:inset-ring-(--border-default) aria-disabled:bg-elevated aria-disabled:text-muted aria-disabled:shadow-none",
         secondary:
           "bg-elevated text-emphasis border border-default hover:bg-interactive-hover active:bg-interactive-hover disabled:border-default disabled:bg-elevated disabled:text-muted aria-disabled:border-default aria-disabled:bg-elevated aria-disabled:text-muted",
         ghost:
-          "hover:bg-interactive-hover hover:text-emphasis active:bg-interactive-hover disabled:bg-transparent disabled:text-muted aria-disabled:bg-transparent aria-disabled:text-muted",
+          "hover:bg-interactive-hover hover:text-emphasis active:bg-interactive-hover disabled:bg-transparent disabled:text-muted disabled:opacity-60 aria-disabled:bg-transparent aria-disabled:text-muted aria-disabled:opacity-60",
         outline:
           "border border-default bg-transparent hover:bg-interactive-hover hover:text-emphasis active:bg-interactive-hover disabled:border-default disabled:bg-elevated disabled:text-muted aria-disabled:border-default aria-disabled:bg-elevated aria-disabled:text-muted",
         link: "text-emphasis underline underline-offset-4 hover:opacity-80 active:opacity-80 disabled:text-muted disabled:no-underline aria-disabled:text-muted aria-disabled:no-underline",

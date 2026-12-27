@@ -60,7 +60,7 @@ function RequestRow({
           type="button"
           disabled={busy}
           onClick={onRemove}
-          className="rounded-sm text-muted focus-ring enabled:hover:text-emphasis disabled:cursor-not-allowed disabled:text-muted"
+          className="rounded-sm text-muted focus-ring enabled:hover:text-emphasis disabled:cursor-not-allowed disabled:text-muted disabled:opacity-60"
         >
           Not this feature
         </button>

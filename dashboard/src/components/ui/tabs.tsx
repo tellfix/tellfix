@@ -42,7 +42,7 @@ function TabsTrigger({
       className={cn(
         "bold-width h-7 rounded-md px-2.5 text-xs text-muted focus-ring enabled:hover:bg-interactive-hover enabled:hover:text-default",
         "data-[state=active]:bg-interactive-hover data-[state=active]:font-bold data-[state=active]:text-emphasis",
-        "disabled:pointer-events-none disabled:bg-transparent disabled:text-muted",
+        "disabled:pointer-events-none disabled:bg-transparent disabled:text-muted disabled:opacity-60",
         className,
       )}
       onMouseDown={(e) => {

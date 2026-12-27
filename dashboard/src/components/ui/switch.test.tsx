@@ -131,39 +131,24 @@ describe("Switch", () => {
     expect(document.activeElement).toBe(el);
   });
 
-  it("uses full-opacity bg-control-off track and bg-elevated thumb when checked and disabled or busy", () => {
+  it("keeps the on track while disabled or busy, dimmed, so on and off still look different", () => {
     for (const props of [{ disabled: true }, { busy: true }]) {
-      const host = mount(<Switch checked {...props} onCheckedChange={vi.fn()} aria-label="Toggle" />);
-      const el = getSwitch(host);
-      const thumb = el.querySelector("span");
-
-      const trackClasses = el.className.split(/\s+/);
-      expect(trackClasses).toEqual(
-        expect.arrayContaining([
-          "justify-end",
-          "bg-control-off",
-          "disabled:cursor-not-allowed",
-          "aria-disabled:cursor-not-allowed",
-        ]),
-      );
-      expect(trackClasses).not.toContain("bg-brand");
-      expect(trackClasses.filter((name) => /^(?:disabled|aria-disabled):opacity-/.test(name))).toEqual([]);
-
-      const thumbClasses = thumb?.className.split(/\s+/) ?? [];
-      expect(thumbClasses).toContain("bg-elevated");
-      expect(thumbClasses).not.toContain("bg-background");
+      const trackOf = (checked: boolean) =>
+        getSwitch(
+          mount(<Switch checked={checked} {...props} onCheckedChange={vi.fn()} aria-label="Toggle" />),
+        ).className.split(/\s+/);
+      const dimmed = [
+        "disabled:cursor-not-allowed",
+        "disabled:opacity-60",
+        "aria-disabled:cursor-not-allowed",
+        "aria-disabled:opacity-60",
+      ];
+      const on = trackOf(true);
+      expect(on).toEqual(expect.arrayContaining(["justify-end", "bg-brand", ...dimmed]));
+      expect(on).not.toContain("bg-control-off");
+      const off = trackOf(false);
+      expect(off).toEqual(expect.arrayContaining(["justify-start", "bg-control-off", ...dimmed]));
+      expect(off).not.toContain("bg-brand");
     }
-  });
-
-  it("keeps full-opacity bg-control-off track and bg-background thumb when unchecked and disabled", () => {
-    const host = mount(<Switch checked={false} disabled onCheckedChange={vi.fn()} aria-label="Toggle" />);
-    const el = getSwitch(host);
-    const thumb = el.querySelector("span");
-
-    const trackClasses = el.className.split(/\s+/);
-    expect(trackClasses).toEqual(
-      expect.arrayContaining(["justify-start", "bg-control-off", "disabled:cursor-not-allowed"]),
-    );
-    expect(thumb?.className.split(/\s+/)).toContain("bg-background");
   });
 });

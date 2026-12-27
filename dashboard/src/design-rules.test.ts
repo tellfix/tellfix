@@ -94,11 +94,17 @@ const RULES: Array<{ rule: string; pattern: RegExp; only?: (name: string) => boo
     pattern:
       /\boutline-none\b|\boutline-0\b|\[outline:\s*none\]|\b(?:focus|focus-visible|focus-within):(?:ring-(?!0\b)|shadow-)|\bdata-\[state=open\]:ring-(?!0\b)/g,
   },
-  // disabled controls use full-opacity semantic tokens rather than element alpha,
-  // which drops text and switch contrast below WCAG 2.2 AA thresholds
+  // the widget's floor too: a disabled control stays readable
   {
-    rule: "disabled states use semantic tokens, not opacity",
-    pattern: /\b(?:disabled|aria-disabled|data-\[disabled\]):opacity-/g,
+    rule: "disabled controls dim to 60% at the lowest",
+    pattern: /(?<![\w-])(?:disabled|aria-disabled|data-\[disabled\]):opacity-(?!(?:[6-9]\d|100)(?![\w.%-]))[^\s"'`]*/g,
+  },
+  // muted text alone is a shade off a control that rests muted or default
+  // (nothing in light), so it would look ready to press
+  {
+    rule: "a disabled control with no fill, or that rests muted, dims too",
+    pattern:
+      /^(?!.*disabled\]?:opacity-)(?:.*(?:disabled:bg-transparent|data-\[disabled\]:text-muted)|(?=.*(?<![\w:\]-])text-(?:muted|default)(?![\w-])).*disabled:text-muted).*/g,
   },
   // hover-only media queries must also require a fine pointer so touch devices
   // that claim (hover: hover) do not get sticky hover states or hidden controls
@@ -430,7 +436,6 @@ describe("semantic token contrast (WCAG 2.2 AA)", () => {
         ["--bg-control-off", "--bg-background"],
         ["--bg-control-off", "--bg-elevated"],
         ["--bg-background", "--bg-control-off"],
-        ["--bg-elevated", "--bg-control-off"],
       ].map(([fg, bg]) => [theme, fg!, bg!] as const),
     ),
   )("%s: %s on %s >= 3:1", (theme, fg, bg) => {

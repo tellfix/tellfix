@@ -20,7 +20,7 @@ function ToggleGroupItem({ className, ...props }: React.ComponentProps<typeof To
       className={cn(
         "rounded-md px-3 py-1 text-xs text-muted focus-ring enabled:hover:text-emphasis",
         "data-[state=on]:bg-interactive-hover data-[state=on]:text-emphasis",
-        "disabled:pointer-events-none disabled:bg-transparent disabled:text-muted",
+        "disabled:pointer-events-none disabled:bg-transparent disabled:text-muted disabled:opacity-60",
         className,
       )}
       {...props}

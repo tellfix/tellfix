@@ -31,8 +31,6 @@ function Switch({
     onCheckedChange(!checked);
   }
 
-  const inactive = disabled || busy;
-
   return (
     <button
       type="button"
@@ -44,19 +42,13 @@ function Switch({
       aria-disabled={busy || undefined}
       onClick={handleClick}
       className={cn(
-        "hit-target-y-sm flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 focus-ring disabled:cursor-not-allowed aria-disabled:cursor-not-allowed forced-colors:border forced-colors:p-px forced-colors:after:-inset-y-[3px]",
-        checked ? (inactive ? "justify-end bg-control-off" : "justify-end bg-brand") : "justify-start bg-control-off",
+        "hit-target-y-sm flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 focus-ring disabled:cursor-not-allowed disabled:opacity-60 aria-disabled:cursor-not-allowed aria-disabled:opacity-60 forced-colors:border forced-colors:p-px forced-colors:after:-inset-y-[3px]",
+        checked ? "justify-end bg-brand" : "justify-start bg-control-off",
         className,
       )}
       {...props}
     >
-      <span
-        aria-hidden
-        className={cn(
-          "block h-4 w-4 rounded-full forced-colors:bg-[ButtonText]",
-          checked && inactive ? "bg-elevated" : "bg-background",
-        )}
-      />
+      <span aria-hidden className="block h-4 w-4 rounded-full bg-background forced-colors:bg-[ButtonText]" />
     </button>
   );
 }

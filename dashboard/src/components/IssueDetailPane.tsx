@@ -159,7 +159,7 @@ function Step({
   const box = "grid size-6 place-items-center rounded-md [&_svg]:size-4";
   if (!item) {
     return (
-      <button type="button" disabled aria-label={label} className={`${box} cursor-not-allowed text-muted`}>
+      <button type="button" disabled aria-label={label} className={`${box} cursor-not-allowed opacity-60`}>
         {children}
       </button>
     );
@@ -899,7 +899,7 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
                 type="button"
                 disabled={triage.busy}
                 onClick={() => void unmergeCurrent()}
-                className="hit-target-y shrink-0 rounded-sm text-xs text-muted focus-ring enabled:hover:text-emphasis disabled:cursor-not-allowed disabled:text-muted"
+                className="hit-target-y shrink-0 rounded-sm text-xs text-muted focus-ring enabled:hover:text-emphasis disabled:cursor-not-allowed disabled:text-muted disabled:opacity-60"
               >
                 Unmerge
               </button>
