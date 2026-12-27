@@ -1,7 +1,6 @@
-import { useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { useSession } from "@hono/auth-js/react";
-import type { DeviceGrant } from "@tellfix/shared";
 
 import { ConsentActions, ConsentMessage, ConsentRow, ConsentShell } from "../components/ConsentPage";
 import { Button } from "../components/ui/button";
@@ -10,13 +9,12 @@ import { Loading } from "../components/ui/loading";
 import { StatusBanner } from "../components/ui/status-banner";
 import { ApiError, api, isAuthRedirect } from "../lib/api";
 import { fromBrowserExtension, shopifyStoreOf, typedUserCode, userCodeFrom } from "../lib/cli-login";
+import { errorMessage, useConsentLoader } from "../lib/use-consent-loader";
 import { timeAgo } from "../lib/utils";
 
-type State =
-  | { kind: "loading" }
-  | { kind: "ready"; grant: DeviceGrant }
-  | { kind: "gone" }
-  | { kind: "failed"; message: string };
+function isNotFound(e: unknown): boolean {
+  return e instanceof ApiError && e.status === 404;
+}
 
 /** `/cli` - where `tellfix login` sends its person: type the code the
  *  terminal shows (or arrive with it in `?code=`), see what is asking, and
@@ -82,48 +80,26 @@ function CodeForm({ mistyped, onCode }: { mistyped: boolean; onCode: (code: stri
 
 function Answer({ code, onRetype }: { code: string; onRetype: () => void }) {
   const { data: session } = useSession();
-  const [state, setState] = useState<State>({ kind: "loading" });
-  const [attempt, setAttempt] = useState(0);
+  const load = useCallback(() => api.getCliLogin(code), [code]);
+  const { state, retry, setReady, setGone } = useConsentLoader({ load, isGone: isNotFound });
   const [busy, setBusy] = useState<"approve" | "deny" | null>(null);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    api
-      .getCliLogin(code)
-      .then((grant) => {
-        if (!cancelled) setState({ kind: "ready", grant });
-      })
-      .catch((e: unknown) => {
-        if (cancelled || isAuthRedirect(e)) return;
-        if (e instanceof ApiError && e.status === 404) setState({ kind: "gone" });
-        else setState({ kind: "failed", message: (e as Error).message });
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [code, attempt]);
-
-  const retry = () => {
-    setState({ kind: "loading" });
-    setAttempt((n) => n + 1);
-  };
 
   async function answer(decision: "approve" | "deny") {
     setBusy(decision);
     setError(null);
     try {
-      setState({ kind: "ready", grant: await api.answerCliLogin(code, decision) });
+      setReady(await api.answerCliLogin(code, decision));
     } catch (e) {
       if (isAuthRedirect(e)) return;
-      if (e instanceof ApiError && e.status === 404) setState({ kind: "gone" });
+      if (isNotFound(e)) setGone();
       else if (e instanceof ApiError && e.body.code === "already_answered") {
         // Answered in another tab, or by a second press: show how it ended.
         await api
           .getCliLogin(code)
-          .then((grant) => setState({ kind: "ready", grant }))
-          .catch(() => setState({ kind: "gone" }));
-      } else setError((e as Error).message);
+          .then(setReady)
+          .catch(() => setGone());
+      } else setError(errorMessage(e));
     } finally {
       setBusy(null);
     }
@@ -161,7 +137,7 @@ function Answer({ code, onRetype }: { code: string; onRetype: () => void }) {
     );
   }
 
-  const { grant } = state;
+  const grant = state.data;
   const extension = fromBrowserExtension(grant.clientName);
   const shop = shopifyStoreOf(grant.clientName);
 
