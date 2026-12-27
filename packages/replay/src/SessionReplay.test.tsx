@@ -860,4 +860,258 @@ describe("SessionReplay", () => {
     expect(clock.textContent).toBe("0:00 / 0:05");
     expect(scrubber.getAttribute("aria-valuetext")).toBe("0:00 of 0:05");
   });
+
+  describe("fullscreen and expanded overlay", () => {
+    const fsButton = () =>
+      container.querySelector<HTMLButtonElement>(
+        'button[aria-label="Enter fullscreen"], button[aria-label="Exit fullscreen"]',
+      );
+
+    function mockFullscreenApi(opts: { enabled: boolean; reject?: boolean }) {
+      let current: Element | null = null;
+      const enter = (el: Element) => {
+        current = el;
+        document.dispatchEvent(new Event("fullscreenchange"));
+      };
+      const requestFullscreen = vi.fn(function (this: Element) {
+        if (opts.reject) return Promise.reject(new Error("Fullscreen disallowed"));
+        enter(this);
+        return Promise.resolve();
+      });
+      const exitFullscreen = vi.fn(() => {
+        current = null;
+        document.dispatchEvent(new Event("fullscreenchange"));
+        return Promise.resolve();
+      });
+      Object.defineProperty(document, "fullscreenEnabled", { configurable: true, get: () => opts.enabled });
+      Object.defineProperty(document, "fullscreenElement", { configurable: true, get: () => current });
+      Object.defineProperty(document, "exitFullscreen", { configurable: true, value: exitFullscreen });
+      Object.defineProperty(HTMLElement.prototype, "requestFullscreen", {
+        configurable: true,
+        value: requestFullscreen,
+      });
+      return {
+        requestFullscreen,
+        exitFullscreen,
+        restore() {
+          delete (document as unknown as Record<string, unknown>).fullscreenEnabled;
+          delete (document as unknown as Record<string, unknown>).fullscreenElement;
+          delete (document as unknown as Record<string, unknown>).exitFullscreen;
+          delete (HTMLElement.prototype as unknown as Record<string, unknown>).requestFullscreen;
+        },
+      };
+    }
+
+    it("enters and exits native fullscreen via the button, syncing fullscreenchange without remounting", async () => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => new Response(log)),
+      );
+      const fs = mockFullscreenApi({ enabled: true });
+      const handle = createRef<SessionReplayHandle>();
+      replayers.totalTime = 10000;
+      try {
+        act(() => root.render(<SessionReplay ref={handle} url="/a.json" vw={1440} vh={900} />));
+        await settle();
+        act(() => handle.current?.seek(4200));
+
+        const player = container.querySelector<HTMLDivElement>(".bb-replay");
+        const frame = container.querySelector<HTMLDivElement>(".bb-replay__frame");
+        const btn = fsButton();
+        expect(btn?.getAttribute("aria-label")).toBe("Enter fullscreen");
+        expect(btn?.getAttribute("aria-pressed")).toBe("false");
+        expect(frame?.style.aspectRatio).toBe("1440 / 900");
+
+        act(() => btn?.click());
+        expect(fs.requestFullscreen).toHaveBeenCalledTimes(1);
+        expect(fs.requestFullscreen.mock.instances[0]).toBe(player);
+        expect(btn?.getAttribute("aria-label")).toBe("Exit fullscreen");
+        expect(btn?.getAttribute("aria-pressed")).toBe("true");
+        expect(player?.classList.contains("bb-replay--expanded")).toBe(false);
+        expect(frame?.style.aspectRatio).toBe("");
+        expect(replayers.created).toBe(1);
+        expect(range()?.value).toBe("4200");
+
+        act(() => btn?.click());
+        expect(fs.exitFullscreen).toHaveBeenCalledTimes(1);
+        expect(btn?.getAttribute("aria-label")).toBe("Enter fullscreen");
+        expect(btn?.getAttribute("aria-pressed")).toBe("false");
+        expect(frame?.style.aspectRatio).toBe("1440 / 900");
+        expect(replayers.created).toBe(1);
+        expect(range()?.value).toBe("4200");
+        expect(document.activeElement).toBe(btn);
+      } finally {
+        fs.restore();
+      }
+    });
+
+    it("falls back to an in-viewport overlay when fullscreenEnabled is false, locks scroll, and exits on Escape", async () => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => new Response(log)),
+      );
+      const fs = mockFullscreenApi({ enabled: false });
+      const handle = createRef<SessionReplayHandle>();
+      replayers.totalTime = 10000;
+      document.body.style.overflow = "auto";
+      try {
+        act(() => root.render(<SessionReplay ref={handle} url="/a.json" vw={1440} vh={900} />));
+        await settle();
+        act(() => handle.current?.seek(3500));
+
+        const player = container.querySelector<HTMLDivElement>(".bb-replay");
+        const btn = fsButton();
+        act(() => btn?.click());
+
+        expect(fs.requestFullscreen).not.toHaveBeenCalled();
+        expect(player?.classList.contains("bb-replay--expanded")).toBe(true);
+        expect(btn?.getAttribute("aria-label")).toBe("Exit fullscreen");
+        expect(btn?.getAttribute("aria-pressed")).toBe("true");
+        expect(document.body.style.overflow).toBe("hidden");
+        expect(replayers.created).toBe(1);
+
+        // Move focus elsewhere, then exit with Escape: scroll and toggle focus restore
+        player?.focus();
+        const escEv = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+        act(() => {
+          window.dispatchEvent(escEv);
+        });
+        expect(escEv.defaultPrevented).toBe(true);
+        expect(player?.classList.contains("bb-replay--expanded")).toBe(false);
+        expect(btn?.getAttribute("aria-label")).toBe("Enter fullscreen");
+        expect(btn?.getAttribute("aria-pressed")).toBe("false");
+        expect(document.body.style.overflow).toBe("auto");
+        expect(document.activeElement).toBe(btn);
+        expect(range()?.value).toBe("3500");
+        expect(replayers.created).toBe(1);
+      } finally {
+        document.body.style.overflow = "";
+        fs.restore();
+      }
+    });
+
+    it("falls back to the in-viewport overlay when requestFullscreen rejects", async () => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => new Response(log)),
+      );
+      const fs = mockFullscreenApi({ enabled: true, reject: true });
+      try {
+        act(() => root.render(<SessionReplay url="/a.json" vw={1440} vh={900} />));
+        await settle();
+
+        const player = container.querySelector<HTMLDivElement>(".bb-replay");
+        const btn = fsButton();
+        act(() => btn?.click());
+        await settle();
+
+        expect(fs.requestFullscreen).toHaveBeenCalledTimes(1);
+        expect(player?.classList.contains("bb-replay--expanded")).toBe(true);
+        expect(btn?.getAttribute("aria-label")).toBe("Exit fullscreen");
+        expect(btn?.getAttribute("aria-pressed")).toBe("true");
+        expect(document.body.style.overflow).toBe("hidden");
+
+        act(() => btn?.click());
+        expect(player?.classList.contains("bb-replay--expanded")).toBe(false);
+        expect(document.body.style.overflow).toBe("");
+      } finally {
+        document.body.style.overflow = "";
+        fs.restore();
+      }
+    });
+
+    it("toggles expansion with the f key on the player while ignoring editable fields and modifiers", async () => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => new Response(log)),
+      );
+      const fs = mockFullscreenApi({ enabled: false });
+      try {
+        act(() => root.render(<SessionReplay url="/a.json" vw={1440} vh={900} />));
+        await settle();
+
+        const player = container.querySelector<HTMLDivElement>(".bb-replay");
+        const btn = fsButton();
+
+        // Modifier + f is ignored
+        const modEv = new KeyboardEvent("keydown", { key: "f", ctrlKey: true, bubbles: true, cancelable: true });
+        act(() => {
+          player?.dispatchEvent(modEv);
+        });
+        expect(modEv.defaultPrevented).toBe(false);
+        expect(player?.classList.contains("bb-replay--expanded")).toBe(false);
+
+        // Plain f toggles overlay on
+        const enterEv = new KeyboardEvent("keydown", { key: "f", bubbles: true, cancelable: true });
+        act(() => {
+          player?.dispatchEvent(enterEv);
+        });
+        expect(enterEv.defaultPrevented).toBe(true);
+        expect(player?.classList.contains("bb-replay--expanded")).toBe(true);
+        expect(btn?.getAttribute("aria-pressed")).toBe("true");
+
+        // F toggles overlay off
+        const exitEv = new KeyboardEvent("keydown", { key: "F", bubbles: true, cancelable: true });
+        act(() => {
+          player?.dispatchEvent(exitEv);
+        });
+        expect(exitEv.defaultPrevented).toBe(true);
+        expect(player?.classList.contains("bb-replay--expanded")).toBe(false);
+        expect(btn?.getAttribute("aria-pressed")).toBe("false");
+
+        // Typing f in an editable field does not toggle expansion
+        const input = document.createElement("input");
+        player?.appendChild(input);
+        try {
+          const inputEv = new KeyboardEvent("keydown", { key: "f", bubbles: true, cancelable: true });
+          act(() => {
+            input.dispatchEvent(inputEv);
+          });
+          expect(inputEv.defaultPrevented).toBe(false);
+          expect(player?.classList.contains("bb-replay--expanded")).toBe(false);
+        } finally {
+          input.remove();
+        }
+      } finally {
+        document.body.style.overflow = "";
+        fs.restore();
+      }
+    });
+
+    it("unclamps syncLayout above 560px when expanded without remounting the replayer", async () => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => new Response(log)),
+      );
+      const fs = mockFullscreenApi({ enabled: false });
+      try {
+        act(() => root.render(<SessionReplay url="/a.json" vw={1440} vh={900} />));
+        const frame = container.querySelector<HTMLDivElement>(".bb-replay__frame");
+        let frameHeight = 560;
+        if (frame) {
+          Object.defineProperty(frame, "clientWidth", { configurable: true, get: () => 1440 });
+          Object.defineProperty(frame, "clientHeight", { configurable: true, get: () => frameHeight });
+        }
+        await settle();
+
+        expect(replayers.created).toBe(1);
+        expect(replayers.last?.wrapper.style.transform).toBe(`scale(${560 / 900}) translate(-50%, -50%)`);
+
+        // Expanding removes the 560px cap and rescales to fill the full stage height
+        frameHeight = 900;
+        act(() => fsButton()?.click());
+        expect(replayers.created).toBe(1);
+        expect(replayers.last?.wrapper.style.transform).toBe("scale(1) translate(-50%, -50%)");
+
+        // Exiting returns to the inline 560px height
+        frameHeight = 560;
+        act(() => fsButton()?.click());
+        expect(replayers.created).toBe(1);
+        expect(replayers.last?.wrapper.style.transform).toBe(`scale(${560 / 900}) translate(-50%, -50%)`);
+      } finally {
+        document.body.style.overflow = "";
+        fs.restore();
+      }
+    });
+  });
 });

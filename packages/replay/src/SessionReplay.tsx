@@ -10,7 +10,7 @@ import {
   type PointerEvent,
   type Ref,
 } from "react";
-import { Pause, Play, Volume2, VolumeX } from "lucide-react";
+import { Maximize2, Minimize2, Pause, Play, Volume2, VolumeX } from "lucide-react";
 import type { Replayer } from "@rrweb/replay";
 
 import { formatClock } from "./format.ts";
@@ -193,10 +193,13 @@ export function SessionReplay({
   markers,
   defaultSpeed = 1,
 }: SessionReplayProps) {
+  const rootRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const scrubberRef = useRef<HTMLDivElement>(null);
+  const fullscreenBtnRef = useRef<HTMLButtonElement>(null);
   const replayerRef = useRef<Replayer | null>(null);
+  const syncLayoutRef = useRef<(() => void) | null>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
   const audioOffsetRef = useRef(0);
   const onMetaRef = useRef(onMeta);
@@ -240,6 +243,11 @@ export function SessionReplay({
   const scrubRef = useRef<{ at: number } | null>(null);
   const running = playing && !scrubbing;
   const [muted, setMuted] = useState(false);
+  const [nativeFullscreen, setNativeFullscreen] = useState(false);
+  const [overlay, setOverlay] = useState(false);
+  const overlayActive = overlay && error === null;
+  const expanded = (nativeFullscreen && error === null) || overlayActive;
+  const expandedRef = useRef(expanded);
   const timeRef = useRef(0);
   const [total, setTotal] = useState(0);
   const [scrubberWidth, setScrubberWidth] = useState(0);
@@ -317,8 +325,8 @@ export function SessionReplay({
     // "ResizeObserver loop completed with undelivered notifications".
     const syncLayout = () => {
       const width = el.clientWidth || 640;
-      const height =
-        el.clientHeight || Math.min(MAX_FRAME_H, Math.max(MIN_FRAME_H, Math.round(width * (vh / Math.max(vw, 1)))));
+      const aspectHeight = Math.max(MIN_FRAME_H, Math.round(width * (vh / Math.max(vw, 1))));
+      const height = el.clientHeight || (expandedRef.current ? aspectHeight : Math.min(MAX_FRAME_H, aspectHeight));
 
       const r = replayerRef.current;
       if (!r) return;
@@ -333,6 +341,7 @@ export function SessionReplay({
       wrapper.style.transform = `scale(${scale}) translate(-50%, -50%)`;
     };
 
+    syncLayoutRef.current = syncLayout;
     syncLayout();
 
     let disconnectObserver: () => void;
@@ -398,6 +407,7 @@ export function SessionReplay({
 
     return () => {
       cancelled = true;
+      syncLayoutRef.current = null;
       disconnectObserver();
       try {
         replayerRef.current?.pause();
@@ -513,6 +523,90 @@ export function SessionReplay({
     if (audioRef.current) audioRef.current.muted = next;
   }, [muted]);
 
+  useEffect(() => {
+    let wasActive = false;
+    const onFullscreenChange = () => {
+      const active = rootRef.current !== null && document.fullscreenElement === rootRef.current;
+      setNativeFullscreen(active);
+      if (wasActive && !active) {
+        const btn = fullscreenBtnRef.current;
+        if (btn && btn.isConnected) btn.focus();
+      }
+      wasActive = active;
+    };
+    document.addEventListener("fullscreenchange", onFullscreenChange);
+    return () => document.removeEventListener("fullscreenchange", onFullscreenChange);
+  }, []);
+
+  useEffect(() => {
+    if (!overlayActive) return;
+    const btn = fullscreenBtnRef.current;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setOverlay(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.body.style.overflow = prevOverflow;
+      if (btn && btn.isConnected) btn.focus();
+    };
+  }, [overlayActive]);
+
+  useEffect(() => {
+    if (error === null) return;
+    if (rootRef.current !== null && document.fullscreenElement === rootRef.current) {
+      try {
+        void document.exitFullscreen?.()?.catch(() => {});
+      } catch {
+        /* ignore exit errors when already leaving fullscreen */
+      }
+    }
+  }, [error]);
+
+  useLayoutEffect(() => {
+    expandedRef.current = expanded;
+    syncLayoutRef.current?.();
+  }, [expanded]);
+
+  const toggleExpanded = useCallback(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    if (overlayActive) {
+      setOverlay(false);
+      return;
+    }
+    if (nativeFullscreen || document.fullscreenElement === el) {
+      try {
+        const result = document.exitFullscreen?.();
+        if (result && typeof result.catch === "function") {
+          void result.catch(() => {});
+        }
+      } catch {
+        setNativeFullscreen(false);
+      }
+      return;
+    }
+    if (document.fullscreenEnabled && typeof el.requestFullscreen === "function") {
+      try {
+        const result = el.requestFullscreen();
+        if (result && typeof result.catch === "function") {
+          void result.catch(() => {
+            setOverlay(true);
+          });
+        }
+      } catch {
+        setOverlay(true);
+      }
+      return;
+    }
+    setOverlay(true);
+  }, [overlayActive, nativeFullscreen]);
+
   const onKeyDown = useCallback(
     (e: ReactKeyboardEvent<HTMLDivElement>) => {
       if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
@@ -544,6 +638,11 @@ export function SessionReplay({
         toggleMute();
         return;
       }
+      if (e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        toggleExpanded();
+        return;
+      }
       if (e.key === "[") {
         e.preventDefault();
         if (ready) stepSpeed(-1);
@@ -554,7 +653,7 @@ export function SessionReplay({
         if (ready) stepSpeed(1);
       }
     },
-    [ready, toggle, seek, total, audioUrl, toggleMute, stepSpeed],
+    [ready, toggle, seek, total, audioUrl, toggleMute, toggleExpanded, stepSpeed],
   );
 
   const startScrub = useCallback(
@@ -593,7 +692,7 @@ export function SessionReplay({
     };
   }, [scrubbing, playing, total]);
 
-  const classes = className ? `bb-replay ${className}` : "bb-replay";
+  const classes = ["bb-replay", overlayActive ? "bb-replay--expanded" : "", className ?? ""].filter(Boolean).join(" ");
 
   // The player stays mounted, hidden, under an error: its frame is where the
   // next `url` loads into.
@@ -610,6 +709,7 @@ export function SessionReplay({
         </div>
       )}
       <div
+        ref={rootRef}
         className={classes}
         hidden={error !== null}
         // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- focusable media player region for scoped keyboard shortcuts
@@ -621,7 +721,7 @@ export function SessionReplay({
         <div
           ref={frameRef}
           className="bb-replay__frame"
-          style={{ aspectRatio: `${Math.max(vw, 1)} / ${Math.max(vh, 1)}` }}
+          style={expanded ? undefined : { aspectRatio: `${Math.max(vw, 1)} / ${Math.max(vh, 1)}` }}
           aria-busy={!ready}
         >
           <div ref={stageRef} className="bb-replay__stage" />
@@ -720,6 +820,16 @@ export function SessionReplay({
               </audio>
             </>
           )}
+          <button
+            ref={fullscreenBtnRef}
+            type="button"
+            onClick={toggleExpanded}
+            aria-label={expanded ? "Exit fullscreen" : "Enter fullscreen"}
+            aria-pressed={expanded}
+            className="bb-replay__btn"
+          >
+            {expanded ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+          </button>
         </div>
       </div>
     </>
