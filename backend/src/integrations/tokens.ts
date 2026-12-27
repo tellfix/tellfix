@@ -1,6 +1,7 @@
 import type { IntegrationProvider } from "@tellfix/shared";
 
 import {
+  asSealedCredentials,
   connectionContext,
   openCredentials,
   sealCredentials,
@@ -49,6 +50,40 @@ export function sealToken(encryptionKey: string, conn: ConnectionIdentity, token
 export function openToken(encryptionKey: string, conn: ConnectionRecord): Promise<string> {
   if (!conn.credentials) throw new UnreadableCredentialsError("the connection has no token");
   return openCredentials(conn.credentials, { key: encryptionKey, context: connectionContext(conn) });
+}
+
+/** Ties a sealed webhook secret to its connection and project: it won't open
+ *  for any other. */
+function secretContext(conn: ConnectionIdentity, projectId: string): string {
+  return `webhook:${connectionContext(conn)}:${projectId}`;
+}
+
+/** Seals a webhook's signing secret for one connection's destination in one project. */
+export function sealWebhookSecret(
+  settings: { encryptionKey: string },
+  conn: ConnectionIdentity,
+  projectId: string,
+  secret: string,
+): Promise<string> {
+  return sealCredentials(secret, { key: settings.encryptionKey, context: secretContext(conn, projectId) });
+}
+
+/** A destination webhook's signing secret. Throws `UnreadableCredentialsError`
+ *  when there is none, or none this key opens. */
+export function openWebhookSecret(
+  settings: { encryptionKey: string },
+  conn: ConnectionIdentity,
+  projectId: string,
+  webhook: { secret?: string },
+): Promise<string> {
+  if (!webhook.secret) throw new UnreadableCredentialsError("the webhook has no secret");
+  let sealed: SealedCredentials;
+  try {
+    sealed = asSealedCredentials(webhook.secret);
+  } catch (err) {
+    throw new UnreadableCredentialsError("the webhook's secret isn't sealed", { cause: err });
+  }
+  return openCredentials(sealed, { key: settings.encryptionKey, context: secretContext(conn, projectId) });
 }
 
 /**

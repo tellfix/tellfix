@@ -640,4 +640,71 @@ describe("CsvImportWizard", () => {
     expect(host.querySelector('[role="alert"]')).toBeNull();
     expect(onImported).toHaveBeenCalledExactlyOnceWith({ created: 100, features: 0 });
   });
+
+  it("exposes named ScrollRegion tab stops for overflowing preview and error containers, and omits them when content fits", async () => {
+    const csv = [
+      "Local Task ID,Description,Status,Priority",
+      "101,Logo is blurry,To Do,Critical",
+      ",Missing ID row,To Do,Low",
+    ].join("\n");
+
+    const run = async (overflowing: boolean) => {
+      vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(300);
+      vi.spyOn(Element.prototype, "scrollWidth", "get").mockReturnValue(overflowing ? 600 : 300);
+      vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(120);
+      vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(overflowing ? 300 : 120);
+      vi.spyOn(api, "importIssues").mockResolvedValue({
+        created: 0,
+        skipped: 0,
+        failed: 1,
+        results: [
+          {
+            index: 0,
+            source: "bugherd",
+            originalId: "101",
+            status: "failed",
+            error: "title: too long",
+          },
+        ],
+      });
+
+      const { host } = await renderWizard();
+      await uploadCsv(host, "bugherd-tasks.csv", csv);
+      await toPreview(host);
+
+      const sampleRegion = host.querySelector("table")?.parentElement;
+      const problemsList = host.querySelector("ul");
+      const problemsRegion = problemsList?.parentElement;
+
+      const attrState = (el: Element | null | undefined) => [
+        el?.getAttribute("tabindex") ?? null,
+        el?.getAttribute("role") ?? null,
+        el?.getAttribute("aria-label") ?? null,
+      ];
+
+      expect(attrState(sampleRegion)).toEqual(overflowing ? ["0", "group", "Sample rows"] : [null, null, null]);
+      expect(attrState(problemsRegion)).toEqual(
+        overflowing ? ["0", "group", "Rows that cannot be imported"] : [null, null, null],
+      );
+      expect(problemsList?.getAttribute("role")).toBeNull();
+      expect(problemsList?.getAttribute("tabindex")).toBeNull();
+
+      await act(async () => {
+        buttonByText(host, "Import 1 report")?.click();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      const failedList = host.querySelector("ul");
+      const failedRegion = failedList?.parentElement;
+      expect(attrState(failedRegion)).toEqual(overflowing ? ["0", "group", "Rows not imported"] : [null, null, null]);
+      expect(failedList?.getAttribute("role")).toBeNull();
+      expect(failedList?.getAttribute("tabindex")).toBeNull();
+
+      vi.restoreAllMocks();
+    };
+
+    await run(true);
+    await run(false);
+  });
 });
