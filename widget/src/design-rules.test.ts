@@ -123,7 +123,61 @@ describe("the widget's design rules", () => {
     }
     expect(text("lib/launcher-css.ts")).toMatch(forced);
   });
+
+  it("gates hover: utilities to fine pointers and bans bare [@media(hover:hover)]", () => {
+    const indexCss = FILES.find((f) => f.name === "index.css")!.lines.join("\n");
+    expect(indexCss).toMatch(
+      /@custom-variant hover\s*\{\s*@media\s*\(hover:\s*hover\)\s*and\s*\(pointer:\s*fine\)\s*\{\s*&:hover\s*\{\s*@slot;\s*\}\s*\}\s*\}/,
+    );
+    expect(offenders(/\[@media\s*\(\s*hover\s*:\s*hover\s*\)\]/)).toEqual([]);
+  });
+
+  it("wraps every :hover rule in launcher-css.ts with @media (hover: hover) and (pointer: fine)", () => {
+    const launcher = FILES.find((f) => f.name === "lib/launcher-css.ts")!.lines.join("\n");
+    const cssText = /export const launcherCss = `([\s\S]*?)`;/.exec(launcher)?.[1] ?? "";
+    expect(cssText).toContain(":hover");
+    expect(unguardedHoverRules(cssText)).toEqual([]);
+  });
+
+  it("rejects unguarded :hover rules in launcher CSS", () => {
+    const sample = `
+      [data-tellfix-launcher]:hover{background-color:var(--bg-brand-hover)}
+      @media (hover: hover) and (pointer: fine){[data-tellfix-status] button:hover{color:var(--text-default)}}
+      @media (hover:hover) and (pointer:fine){[data-tellfix-status] span:hover{color:var(--text-default)}}
+      @media (hover: hover){[data-tellfix-status] a:hover{color:var(--text-emphasis)}}
+    `;
+    expect(unguardedHoverRules(sample)).toEqual(["[data-tellfix-launcher]:hover", "[data-tellfix-status] a:hover"]);
+  });
 });
+
+/** Every CSS rule selector containing `:hover` that is not inside `@media (hover: hover) and (pointer: fine)`. */
+function unguardedHoverRules(cssText: string): string[] {
+  const stripped = cssText.replace(/\/\*[\s\S]*?\*\//g, "");
+  const fineHoverMedia = /^@media\s*\(\s*hover\s*:\s*hover\s*\)\s*and\s*\(\s*pointer\s*:\s*fine\s*\)$/;
+  const stack: boolean[] = [];
+  const found: string[] = [];
+  let header = "";
+
+  for (const ch of stripped) {
+    if (ch === "{") {
+      const trimmed = header.trim();
+      const inFineHover = stack.some(Boolean);
+      if (!trimmed.startsWith("@") && trimmed.includes(":hover") && !inFineHover) {
+        found.push(trimmed);
+      }
+      stack.push(fineHoverMedia.test(trimmed));
+      header = "";
+    } else if (ch === "}") {
+      stack.pop();
+      header = "";
+    } else if (ch === ";") {
+      header = "";
+    } else {
+      header += ch;
+    }
+  }
+  return found;
+}
 
 type Theme = "light" | "dark";
 type Rgba = { r: number; g: number; b: number; a: number };
