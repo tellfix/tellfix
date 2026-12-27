@@ -1341,3 +1341,123 @@ describe("IssueDetailPane screenshot sizing", () => {
     expect(fullImg?.getAttribute("height")).toBeNull();
   });
 });
+
+describe("IssueDetailPane screen recording sizing", () => {
+  it("reserves guarded landscape and portrait dimensions and releases them on error", async () => {
+    const landscapeId = "iss_video_landscape";
+    linkIds.push(landscapeId);
+    vi.spyOn(api, "getIssue").mockResolvedValue(
+      makeIssue(landscapeId, {
+        video: { key: "video.mp4", url: "https://cdn.example.com/landscape.mp4", mime: "video/mp4" },
+      }),
+    );
+
+    const landscapeHost = renderPane(landscapeId);
+    await flush();
+
+    const landscapeVideo = landscapeHost.querySelector<HTMLVideoElement>("video");
+    if (!landscapeVideo) throw new Error("Missing landscape recording");
+    expect(landscapeVideo.getAttribute("width")).toBe("1280");
+    expect(landscapeVideo.getAttribute("height")).toBe("720");
+    expect(landscapeVideo.className).toBe("block h-auto w-full rounded-xl bg-elevated");
+
+    act(() => {
+      landscapeVideo.dispatchEvent(new Event("error"));
+    });
+    expect(landscapeVideo.hasAttribute("width")).toBe(false);
+    expect(landscapeVideo.hasAttribute("height")).toBe(false);
+
+    const portraitId = "iss_video_portrait";
+    linkIds.push(portraitId);
+    const base = makeIssue(portraitId);
+    vi.spyOn(api, "getIssue").mockResolvedValue(
+      makeIssue(portraitId, {
+        video: { key: "portrait.mp4", url: "https://cdn.example.com/portrait.mp4", mime: "video/mp4" },
+        metadata: { ...base.metadata, viewport: { width: 390, height: 844 } },
+      }),
+    );
+
+    const portraitHost = renderPane(portraitId);
+    await flush();
+
+    const portraitVideo = portraitHost.querySelector<HTMLVideoElement>("video");
+    if (!portraitVideo) throw new Error("Missing portrait recording");
+    expect(portraitVideo.getAttribute("width")).toBe("390");
+    expect(portraitVideo.getAttribute("height")).toBe("844");
+    expect(portraitVideo.className).toBe("block h-auto w-full rounded-xl bg-elevated");
+  });
+
+  it("omits width and height on screen recordings when viewport is zero", async () => {
+    const id = "iss_video_unsized";
+    linkIds.push(id);
+    const base = makeIssue(id);
+    vi.spyOn(api, "getIssue").mockResolvedValue(
+      makeIssue(id, {
+        video: { key: "video.mp4", url: "https://cdn.example.com/video.mp4", mime: "video/mp4" },
+        metadata: { ...base.metadata, viewport: { width: 0, height: 0 } },
+      }),
+    );
+
+    const host = renderPane(id);
+    await flush();
+
+    const video = host.querySelector<HTMLVideoElement>("video");
+    if (!video) throw new Error("Missing recording");
+    expect(video.getAttribute("width")).toBeNull();
+    expect(video.getAttribute("height")).toBeNull();
+    expect(video.className).toBe("block h-auto w-full rounded-xl bg-elevated");
+  });
+
+  it("keeps the same video node mounted when appEvents transitions from loading to ready", async () => {
+    const id = "iss_video_events_transition";
+    linkIds.push(id);
+    const base = makeIssue(id);
+    let resolveEvents!: (res: Response) => void;
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(
+      () =>
+        new Promise<Response>((resolve) => {
+          resolveEvents = resolve;
+        }),
+    );
+    vi.spyOn(api, "getIssue").mockResolvedValue(
+      makeIssue(id, {
+        video: { key: "clip.mp4", url: "https://cdn.example.com/clip.mp4", mime: "video/mp4" },
+        events: { key: "events.json", url: "https://cdn.example.com/events.json" },
+        metadata: { ...base.metadata, viewport: { width: 390, height: 844 } },
+      }),
+    );
+
+    const host = renderPane(id);
+    await flush();
+
+    expect(fetchSpy).toHaveBeenCalledWith("https://cdn.example.com/events.json", expect.any(Object));
+    const videoBefore = host.querySelector<HTMLVideoElement>("video");
+    if (!videoBefore) throw new Error("Missing recording");
+    expect(videoBefore.getAttribute("width")).toBe("390");
+    expect(videoBefore.getAttribute("height")).toBe("844");
+    expect(host.textContent).not.toContain("taps marked");
+
+    Object.defineProperty(videoBefore, "duration", { value: 30, configurable: true });
+    videoBefore.currentTime = 18.2;
+
+    await act(async () => {
+      resolveEvents(
+        new Response(
+          JSON.stringify([
+            { type: "screen", name: "Cart", at: 11900 },
+            { type: "tap", x: 195, y: 422, at: 12000, id: "checkout" },
+          ]),
+        ),
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await flush();
+
+    const videoAfter = host.querySelector<HTMLVideoElement>("video");
+    expect(videoAfter).toBe(videoBefore);
+    expect(videoAfter?.currentTime).toBe(18.2);
+    expect(host.textContent).toContain("taps marked");
+    expect(videoAfter?.parentElement?.textContent).toContain("Cart");
+  });
+});
