@@ -19,40 +19,19 @@ import {
   provideEnvironmentInitializer,
   type EnvironmentProviders,
 } from "@angular/core";
-import type { Identity, ReportField, SentrySource } from "@tellfix/core";
+import type { Identity, ReportField } from "@tellfix/core";
+import {
+  read,
+  syncFields,
+  syncIdentity,
+  type BoundOptions,
+  type DistributiveOmit,
+  type Live,
+  type TellfixControls,
+  type TellfixHandle,
+} from "@tellfix/core/bindings";
 
-/** The widget `init()` puts on the page. */
-export interface TellfixHandle<Mode extends string = string> {
-  open(): void;
-  start(mode: Mode): void;
-  close(): void;
-  identify(identity: Identity | null): void;
-  setFields(fields: ReportField[]): void;
-  /** Opt this user in (with `optIn`, our button shows) or out. */
-  enable(): void;
-  disable(): void;
-  isEnabled(): boolean;
-  setSentry(source: SentrySource): void;
-  destroy(): void;
-}
-
-/** The page's widget: the handle's calls, less `destroy()`, which belongs to
- *  the app. Until `provideTellfix()` has started it, and on the server, they
- *  do nothing. */
-export type TellfixControls<Mode extends string = string> = Omit<TellfixHandle<Mode>, "destroy">;
-
-/** The options this binding reads itself. `init()` takes the rest as they are. */
-export interface BoundOptions {
-  identity?: Identity;
-  fields?: ReportField[];
-}
-
-/** Omit for each member of a union, so a union of options (a project key or
- *  a transport) stays one. */
-type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
-
-/** A value, or a function that reads signals: the widget follows every change. */
-export type Live<T> = T | (() => T);
+export type { BoundOptions, Live, TellfixControls, TellfixHandle } from "@tellfix/core/bindings";
 
 /** What `provideTellfix()` takes: what `init()` takes, with `identity` and
  *  `fields` able to follow signals. */
@@ -71,12 +50,6 @@ export interface AngularBindings<Options extends BoundOptions, Mode extends stri
   provideTellfix: (options: AngularOptions<Options> | (() => AngularOptions<Options>)) => EnvironmentProviders;
   injectTellfix: () => TellfixControls<Mode>;
 }
-
-const read = <T>(value: Live<T>): T => (typeof value === "function" ? (value as () => T)() : value);
-
-/** Identity and fields are plain data: a function that builds them afresh on
- *  each call still has the same ones when nothing in them changed. */
-const same = (a: unknown, b: unknown): boolean => a === b || JSON.stringify(a) === JSON.stringify(b);
 
 /**
  * Angular bindings over the web SDK. `init` puts the widget on the page, and
@@ -111,10 +84,12 @@ export function bindAngular<Options extends BoundOptions, Mode extends string>(
       provideEnvironmentInitializer(() => {
         if (!isPlatformBrowser(inject(PLATFORM_ID))) return;
         const { identity, fields, ...rest } = typeof options === "function" ? options() : options;
+        const initialIdentity = read(identity) ?? undefined;
+        const initialFields = read(fields);
         const handle = init({
           ...rest,
-          identity: read(identity) ?? undefined,
-          fields: read(fields),
+          identity: initialIdentity,
+          fields: initialFields,
         } as unknown as Options);
         inject(DestroyRef).onDestroy(() => handle.destroy());
 
@@ -122,22 +97,15 @@ export function bindAngular<Options extends BoundOptions, Mode extends string>(
         // after. They run their first time later, so they compare with what
         // init() was given rather than skip that run.
         if (typeof identity === "function") {
-          let last = read(identity) ?? null;
+          let last = initialIdentity ?? null;
           effect(() => {
-            const now = identity() ?? null;
-            if (same(now, last)) return;
-            if (now) handle.identify(now);
-            else if (last) handle.identify(null);
-            last = now;
+            last = syncIdentity(handle, identity(), last);
           });
         }
         if (typeof fields === "function") {
-          let last = read(fields);
+          let last = initialFields;
           effect(() => {
-            const now = fields();
-            if (same(now, last)) return;
-            last = now;
-            handle.setFields(now ?? []);
+            last = syncFields(handle, fields(), last);
           });
         }
       }),
