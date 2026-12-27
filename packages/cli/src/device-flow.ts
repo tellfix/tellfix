@@ -10,7 +10,7 @@ import type { DeviceAuthorization } from "@tellfix/shared";
 // nothing but what it is given, so it needs no Node and no editor.
 
 /** `fetch`, as much of it as a login uses. */
-export type DeviceFlowFetch = (input: string, init?: RequestInit) => Promise<Response>;
+type DeviceFlowFetch = (input: string, init?: RequestInit) => Promise<Response>;
 
 /** What a login needs from where it runs. */
 export interface DeviceFlowDeps {

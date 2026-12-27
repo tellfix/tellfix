@@ -618,10 +618,14 @@ function teamOf({ team, role }: TeamAccess): ProjectTeam {
 }
 
 async function csvResponse(c: Context<AppEnv>, project: ProjectRecord, rows: ReturnType<typeof exportMatching>) {
+  const stream = await streamExport(c, project, rows);
+  if (!stream) {
+    return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
+  }
   const headers = {
     "Content-Type": "text/csv; charset=utf-8",
     "Content-Disposition": csvDisposition(project.name),
     "Cache-Control": "no-store",
   };
-  return untilBodyEnds(c, new Response(await streamExport(c, project, rows), { headers }));
+  return untilBodyEnds(c, new Response(stream, { headers }));
 }

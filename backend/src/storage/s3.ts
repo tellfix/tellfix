@@ -5,7 +5,7 @@ import { contentDispositionForKey, mimeForKey, safeStorageContentType } from "./
 import { mapBounded, type Storage } from "./types.ts";
 
 /** Default maximum number of concurrent per-key DELETE requests in flight. */
-export const DELETE_CONCURRENCY = 20;
+const DELETE_CONCURRENCY = 20;
 
 export interface S3Options {
   bucket: string;

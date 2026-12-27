@@ -220,11 +220,11 @@ export function App({
   /** Whether the report holds work of the user's that a close would lose:
    *  words or a voice note in the form, marks, a recording, a screenshot
    *  they attached to a feature request. A bug report's screenshot alone
-   *  doesn't count: the flow took it. Not while sending, nor for comments,
-   *  which close as before. */
+   *  doesn't count: the flow took it. Not while sending. */
   const holdsWork = useCallback(() => {
     const f = flowRef.current;
-    if (f.comment || f.step.name === "submitting" || !formMounted(f)) return false;
+    if (f.step.name === "submitting" || !formMounted(f)) return false;
+    if (f.comment) return formDirty.current;
     const s = draft.getState();
     return (
       formDirty.current ||
@@ -461,7 +461,10 @@ export function App({
       const mode = ui.takeStart();
       // The last report is sent, and only its thanks are still up.
       if (flowRef.current.step.name === "done") clear();
-      if (!mode) return void dispatch({ type: "open" });
+      if (!mode) {
+        if (flowRef.current.step.name === "error" && flowRef.current.step.retry) setConfirmingDiscard(false);
+        return void dispatch({ type: "open" });
+      }
       if (!canStart(flowRef.current)) return;
       if (mode === "screenshot") startMarkup();
       else if (mode === "feature") startFeature();
@@ -720,6 +723,7 @@ export function App({
                 onUnpick={unpickComment}
                 onSubmit={sendComment}
                 onCancel={reset}
+                onDirtyChange={setFormDirty}
                 emailMode={effectiveEmailMode}
                 defaultEmail={savedEmail}
                 showName={effectiveNameCapture}
@@ -735,6 +739,7 @@ export function App({
                 key={components.Composer ? reporterScope : draftScope}
                 screenshotUrl={report.screenshotUrl ?? undefined}
                 sessionReady={report.hasSession}
+                sessionSource={flow.sessionSource}
                 voiceCaptured={report.hasVoice}
                 voiceClip={report.voice ?? undefined}
                 onDeleteVoice={clearVoice}
