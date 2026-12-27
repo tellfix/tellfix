@@ -172,6 +172,27 @@ describe("ShareLinkPopover", () => {
     );
     if (!reporterToggle) throw new Error("Include reporter toggle not found");
     if (!guestCommentsToggle) throw new Error("Allow guest comments toggle not found");
+
+    const reporterLabelId = reporterToggle.getAttribute("aria-labelledby");
+    const reporterDescId = reporterToggle.getAttribute("aria-describedby");
+    expect(reporterToggle.getAttribute("aria-label")).toBeNull();
+    expect(reporterLabelId).toBeTruthy();
+    expect(reporterDescId).toBeTruthy();
+    expect(document.getElementById(reporterLabelId!)?.textContent).toBe("Include reporter details");
+    expect(document.getElementById(reporterDescId!)?.textContent).toBe(
+      "Their identity, custom fields, and request headers and bodies. Hidden by default.",
+    );
+
+    const guestLabelId = guestCommentsToggle.getAttribute("aria-labelledby");
+    const guestDescId = guestCommentsToggle.getAttribute("aria-describedby");
+    expect(guestCommentsToggle.getAttribute("aria-label")).toBeNull();
+    expect(guestLabelId).toBeTruthy();
+    expect(guestDescId).toBeTruthy();
+    expect(document.getElementById(guestLabelId!)?.textContent).toBe("Allow guest comments");
+    expect(document.getElementById(guestDescId!)?.textContent).toBe(
+      "Let anyone with this link read public replies and post comments. Off by default.",
+    );
+
     expect(reporterToggle.getAttribute("aria-checked")).toBe("false");
     expect(guestCommentsToggle.getAttribute("aria-checked")).toBe("false");
     await act(async () => {
