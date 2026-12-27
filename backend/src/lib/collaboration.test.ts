@@ -2,7 +2,12 @@ import { describe, expect, it } from "vitest";
 
 import type { Deps } from "../deps.ts";
 import type { DeliveryRecord, TeamMemberProfile } from "../store/types.ts";
-import { deliveriesForIssues, resolveMentionedUserIds, withoutMemberEmails } from "./collaboration.ts";
+import {
+  deliveriesForIssues,
+  loadCollaborationUsers,
+  resolveMentionedUserIds,
+  withoutMemberEmails,
+} from "./collaboration.ts";
 
 function member(userId: string, email: string, name: string | null = null): TeamMemberProfile {
   return { teamId: "t", userId, role: "member", createdAt: new Date(0), email, name, image: null };
@@ -81,5 +86,85 @@ describe("withoutMemberEmails", () => {
     const text = "@bobby @bob.b @bob+x help@bob";
     expect(withoutMemberEmails(text, members)).toBe(text);
     expect(withoutMemberEmails("@bob stone", [bob, stone])).toBe("@Bob Stone stone");
+  });
+});
+
+describe("loadCollaborationUsers", () => {
+  it("returns an empty map without querying store when no non-empty IDs are given", async () => {
+    let called = false;
+    const store = {
+      teams: {
+        members: async () => {
+          called = true;
+          return [];
+        },
+      },
+      auth: {
+        adapter: () => ({
+          getUser: async () => {
+            called = true;
+            return null;
+          },
+        }),
+      },
+    } as unknown as Deps["store"];
+    expect((await loadCollaborationUsers(store, [null, undefined, ""], ["t1"])).size).toBe(0);
+    expect(called).toBe(false);
+  });
+
+  it("queries unique teams first and falls back to store.auth for former members", async () => {
+    const teamCalls: string[] = [];
+    const authCalls: string[] = [];
+    const store = {
+      teams: {
+        members: async (tid: string) => {
+          teamCalls.push(tid);
+          return tid === "t1"
+            ? [{ ...bob, image: "https://img/bob.png" }, member("u_extra", "extra@acme.test", "Ignored")]
+            : [bo];
+        },
+      },
+      auth: {
+        adapter: () => ({
+          getUser: async (id: string) => {
+            authCalls.push(id);
+            return id === "u_former" ? { id, email: "former@acme.test", name: "Former", image: null } : null;
+          },
+        }),
+      },
+    } as unknown as Deps["store"];
+
+    const users = await loadCollaborationUsers(
+      store,
+      ["u_bob", "u_bo", "u_former", "u_gone", "u_bob"],
+      ["t1", "t2", "t1"],
+    );
+    expect(teamCalls).toEqual(["t1", "t2"]);
+    expect(authCalls.sort()).toEqual(["u_former", "u_gone"]);
+    expect(users.get("u_bob")).toEqual({
+      id: "u_bob",
+      email: "bob@acme.test",
+      name: "Bob Stone",
+      image: "https://img/bob.png",
+    });
+    expect(users.get("u_bo")).toEqual({ id: "u_bo", email: "bo@acme.test" });
+    expect(users.get("u_former")).toEqual({ id: "u_former", email: "former@acme.test", name: "Former" });
+    expect(users.has("u_extra")).toBe(false);
+    expect(users.has("u_gone")).toBe(false);
+  });
+
+  it("handles missing store.teams and missing store.auth gracefully", async () => {
+    const authOnly = {
+      auth: { adapter: () => ({ getUser: async (id: string) => ({ id, email: "a@acme.test", name: "Auth" }) }) },
+    } as unknown as Deps["store"];
+    expect((await loadCollaborationUsers(authOnly, ["u_a"], ["t1"])).get("u_a")).toEqual({
+      id: "u_a",
+      email: "a@acme.test",
+      name: "Auth",
+    });
+    const teamsOnly = { teams: { members: async () => [bob] } } as unknown as Deps["store"];
+    const found = await loadCollaborationUsers(teamsOnly, ["u_bob", "u_missing"], ["t1"]);
+    expect(found.get("u_bob")?.name).toBe("Bob Stone");
+    expect(found.has("u_missing")).toBe(false);
   });
 });

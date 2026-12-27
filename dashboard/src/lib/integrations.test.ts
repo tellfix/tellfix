@@ -64,6 +64,7 @@ import {
   isDeliveryInFlight,
   pickConnectionId,
   providerList,
+  removeChatDestinationConfirmationText,
   removeWebhookConfirmationText,
   shortcutDoneState,
   shortcutStartState,
@@ -720,6 +721,25 @@ describe("confirmation copy helpers", () => {
       }),
     ).toBe(
       "Remove webhook hooks.zapier.com from Web App? Reports will stop being sent, and the endpoint URL and signing secret are permanently deleted and cannot be recovered.",
+    );
+
+    expect(
+      removeChatDestinationConfirmationText({
+        provider: "teams",
+        label: "Teams workflow",
+        projectName: "Web App",
+      }),
+    ).toBe(
+      "Remove Microsoft Teams Teams workflow from Web App? Reports will stop being sent, and the encrypted webhook URL is permanently deleted and cannot be recovered.",
+    );
+
+    expect(
+      removeChatDestinationConfirmationText({
+        provider: "discord",
+        label: "Discord webhook",
+      }),
+    ).toBe(
+      "Remove Discord Discord webhook? Reports will stop being sent, and the encrypted webhook URL is permanently deleted and cannot be recovered.",
     );
   });
 });
