@@ -380,7 +380,7 @@ function EndpointSettings({
         ) : (
           <button
             type="button"
-            className="rounded-sm text-sm text-emphasis underline underline-offset-4 focus-ring disabled:opacity-50"
+            className="rounded-sm text-sm text-emphasis underline underline-offset-4 focus-ring disabled:cursor-not-allowed disabled:text-muted disabled:no-underline"
             disabled={busy}
             onClick={() => void run("reveal", async () => setEndpoint(await api.getWebhook(connection.id)))}
           >

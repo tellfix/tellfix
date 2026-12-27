@@ -40,7 +40,7 @@ export function InertDimmedSection({
   children?: ReactNode;
 }) {
   return (
-    <div className={cn(className, inactive && "select-none opacity-40") || undefined} inert={inactive}>
+    <div className={cn(className, inactive && "select-none opacity-60") || undefined} inert={inactive}>
       {children}
     </div>
   );

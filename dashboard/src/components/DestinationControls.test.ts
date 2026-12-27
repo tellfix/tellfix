@@ -71,7 +71,7 @@ describe("DestinationControls primitives", () => {
     expect(inactiveDiv.getAttribute("aria-hidden")).toBeNull();
     expect(inactiveDiv.className).toContain("mt-3");
     expect(inactiveDiv.className).toContain("select-none");
-    expect(inactiveDiv.className).toContain("opacity-40");
+    expect(inactiveDiv.className).toContain("opacity-60");
     expect(inactiveDiv.className).not.toContain("pointer-events-none");
   });
 
