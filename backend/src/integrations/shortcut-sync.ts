@@ -9,6 +9,7 @@ import {
 import type { IssueStatus, ShortcutDestinationConfig } from "@tellfix/shared";
 
 import type { Deps } from "../deps.ts";
+import type { DeliveryRecord } from "../store/types.ts";
 import { apiUrlOf, openShortcut, shortcutCatalogFor, type ShortcutCredentials } from "./shortcut.ts";
 import {
   handleReadFailure,
@@ -111,10 +112,10 @@ export const shortcutSync: StatusSync = {
  *  answers 500. */
 export function pullStatusFromShortcut(
   deps: Deps,
-  event: { connectionId: string; storyUrls: readonly string[] },
+  event: { connectionId: string } & ({ storyUrls: readonly string[] } | { delivery: DeliveryRecord }),
 ): Promise<IssueStatusMove | null> {
   return pullStatus(deps, shortcutSync, {
-    externalUrls: event.storyUrls,
+    ...("delivery" in event ? { delivery: event.delivery } : { externalUrls: event.storyUrls }),
     from: (conn) => conn.id === event.connectionId,
   });
 }

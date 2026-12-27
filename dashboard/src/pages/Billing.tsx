@@ -36,8 +36,11 @@ import {
 } from "../lib/billing-copy";
 import { usePageRestore } from "../lib/use-page-restore";
 import {
+  DEFAULT_BILLING_PERIOD,
+  EVERY_PLAN_INCLUDES,
+  FEATURED_PLAN_LABEL,
   PLAN_OPTIONS,
-  annualSavingsPercent,
+  annualSavingsLabel,
   displayPriceCents,
   formatUsd,
   planHighlights,
@@ -353,7 +356,7 @@ export function Billing() {
     // price here rather than the monthly one, which would read as a bait and
     // switch.
     const requested = params.get("period");
-    const period: BillingPeriod = isPeriod(requested) ? requested : "annual";
+    const period: BillingPeriod = isPeriod(requested) ? requested : DEFAULT_BILLING_PERIOD;
     // The plan they picked on the marketing page, if this is that arrival and
     // we have not already acted on it.
     const plan = PLAN_OPTIONS.find((p) => p.id === requestedPlan);
@@ -598,22 +601,24 @@ export function Billing() {
               <div key={plan.id} className="flex flex-col rounded-2xl bg-elevated p-6">
                 <div className="flex items-center justify-between gap-3">
                   <h2 className="text-sm font-bold text-emphasis">{plan.name}</h2>
-                  {/* Only a choice between plans has a most popular one. */}
-                  {plan.featured && PLAN_OPTIONS.length > 1 && <span className="text-xs text-muted">Most popular</span>}
+                  {/* Only a choice between plans has a recommended one. */}
+                  {plan.featured && PLAN_OPTIONS.length > 1 && (
+                    <span className="text-xs text-muted">{FEATURED_PLAN_LABEL}</span>
+                  )}
                 </div>
                 <p className="mt-1 text-sm text-muted">{plan.tagline}</p>
 
-                <div className="mt-5 flex items-end gap-1.5">
-                  <span className="text-2xl font-bold tracking-tight text-emphasis">
+                <div className="mt-5 flex items-baseline gap-1.5">
+                  <span className="text-2xl font-bold tracking-tight text-emphasis tabular-nums">
                     {formatUsd(displayPriceCents(plan, period))}
                   </span>
-                  <span className="mb-1 text-sm text-muted">
-                    / month,{" "}
-                    {period === "annual"
-                      ? `${formatUsd(plan.annualCents)} billed yearly, save ${annualSavingsPercent(plan)}%`
-                      : "billed monthly"}
-                  </span>
+                  <span className="text-sm text-muted">/ month</span>
                 </div>
+                <p className="mt-1 text-xs text-muted">
+                  {period === "annual"
+                    ? `${formatUsd(plan.annualCents)} billed yearly, ${annualSavingsLabel(plan)}`
+                    : "Billed monthly"}
+                </p>
 
                 <Button
                   className="mt-5 w-full"
@@ -634,7 +639,7 @@ export function Billing() {
                 </Button>
 
                 <ul className="mt-5 space-y-2">
-                  {planHighlights(plan).map((f) => (
+                  {planHighlights(plan, period).map((f) => (
                     <li key={f} className="text-sm text-emphasis">
                       {f}
                     </li>
@@ -645,16 +650,20 @@ export function Billing() {
                     </li>
                   ))}
                 </ul>
-                <ul className="mt-5 space-y-2">
-                  {plan.features.map((f) => (
-                    <li key={f} className="text-sm text-default">
-                      {f}
-                    </li>
-                  ))}
-                </ul>
               </div>
             ))}
           </div>
+
+          <section className="mt-5 rounded-2xl bg-interactive-hover p-6">
+            <h2 className="text-sm font-bold text-emphasis">Every plan includes</h2>
+            <ul className="mt-4 grid gap-x-6 gap-y-2 md:grid-cols-2">
+              {EVERY_PLAN_INCLUDES.map((f) => (
+                <li key={f} className="text-sm text-default">
+                  {f}
+                </li>
+              ))}
+            </ul>
+          </section>
 
           {error && (
             <p role="alert" className="mt-6 text-center text-sm text-error">
