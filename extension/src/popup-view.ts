@@ -16,6 +16,8 @@ export type PendingAction =
   | "choose-project"
   | "toggle-auto-capture"
   | "open"
+  | "open-screenshot"
+  | "open-record"
   | "open-dashboard";
 
 export interface PopupActions {
@@ -181,6 +183,10 @@ function pendingStatusText(pending: PendingAction | null | undefined): string | 
       return "Saving...";
     case "open":
       return "Opening...";
+    case "open-screenshot":
+      return "Starting screenshot...";
+    case "open-record":
+      return "Starting recording...";
     case "open-dashboard":
       return "Opening dashboard...";
     default:
@@ -722,6 +728,8 @@ export function drawPopup(
     const canDirectCapture = !canUsePageWidget || destination === "extension";
     const captureDisabled = busy || !status.page.ok || (destination === "extension" && !activeProjectId);
 
+    setText(refs.screenshotBtn, pending === "open-screenshot" ? "Starting..." : "Screenshot");
+    setText(refs.recordBtn, pending === "open-record" ? "Starting..." : "Record");
     refs.screenshotBtn.disabled = captureDisabled;
     refs.recordBtn.disabled = captureDisabled;
     if (canDirectCapture) {
