@@ -6,7 +6,7 @@ import { deliverIssue, takesNewReports } from "../integrations/dispatch.ts";
 import { pushStatusBatch, pushStatusEverywhere } from "../integrations/syncs.ts";
 import { sendIssueStatusEvents } from "../integrations/webhook-events.ts";
 import { issueAccess, issuesAccess, getAccessCache, inHistory } from "../lib/access.ts";
-import { deliveriesForIssues, enrichIssues, resolveTeamUsers } from "../lib/collaboration.ts";
+import { deliveriesForIssues, enrichIssues, loadCollaborationUsers } from "../lib/collaboration.ts";
 import { sendResolutionEmail } from "../lib/lifecycle-emails.ts";
 import { issueFileKeys } from "../lib/retention.ts";
 import { runInBackground } from "../runtime/background.ts";
@@ -422,7 +422,7 @@ export const triageRoute = new Hono<AppEnv>()
     }
     const targetIds = [...new Set(events.flatMap((e) => (e.kind === "duplicate_of" && e.to ? [e.to] : [])))];
     const [users, targetRows] = await Promise.all([
-      resolveTeamUsers(store, [access.project.teamId], userIds),
+      loadCollaborationUsers(store, userIds, [access.project.teamId]),
       targetIds.length > 0 ? store.issues.getMany(targetIds) : Promise.resolve([]),
     ]);
     const names = new Map<string, string>();

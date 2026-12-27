@@ -8,7 +8,7 @@ import type { Context } from "hono";
 import { hashToken } from "../auth/tokens.ts";
 import { inHistory, issueAccess, teamBenefits } from "../lib/access.ts";
 import { teamBenefitsFromOwners } from "../lib/billing.ts";
-import { resolveTeamUsers, sendGuestCommentNotification } from "../lib/collaboration.ts";
+import { loadCollaborationUsers, sendGuestCommentNotification } from "../lib/collaboration.ts";
 import { isValidEmail, normalizeEmail } from "../lib/email-validation.ts";
 import { protectedFile } from "../lib/file-response.ts";
 import { checkRateLimit, clientIp, ipNetwork, type RateRule } from "../lib/rate-limit.ts";
@@ -253,13 +253,13 @@ async function loadTeamDisplayNames(
   teamId: string,
   authorIds: Iterable<string | null>,
 ): Promise<Map<string, string>> {
-  const users = await resolveTeamUsers(store, [teamId], authorIds);
-  const map = new Map<string, string>();
+  const users = await loadCollaborationUsers(store, authorIds, [teamId]);
+  const names = new Map<string, string>();
   for (const [id, user] of users) {
     const name = user.name?.trim();
-    if (name) map.set(id, name);
+    if (name) names.set(id, name);
   }
-  return map;
+  return names;
 }
 
 function toSharedComment(row: IssueCommentRecord, teamNames: ReadonlyMap<string, string>): SharedComment {

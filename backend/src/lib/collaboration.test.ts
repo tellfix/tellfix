@@ -4,8 +4,8 @@ import type { Deps } from "../deps.ts";
 import type { DeliveryRecord, TeamMemberProfile } from "../store/types.ts";
 import {
   deliveriesForIssues,
+  loadCollaborationUsers,
   resolveMentionedUserIds,
-  resolveTeamUsers,
   withoutMemberEmails,
 } from "./collaboration.ts";
 
@@ -89,63 +89,71 @@ describe("withoutMemberEmails", () => {
   });
 });
 
-describe("resolveTeamUsers", () => {
-  it("returns an empty map immediately with zero store calls when no non-null user IDs exist", async () => {
-    const membersFn = vi.fn(async () => []);
-    const getUser = vi.fn(async () => null);
+describe("loadCollaborationUsers", () => {
+  it("returns an empty map without querying store when no non-empty IDs are given", async () => {
+    let called = false;
     const store = {
-      teams: { members: membersFn },
-      auth: { adapter: () => ({ getUser }) },
+      teams: {
+        members: async () => {
+          called = true;
+          return [];
+        },
+      },
+      auth: {
+        adapter: () => ({
+          getUser: async () => {
+            called = true;
+            return null;
+          },
+        }),
+      },
     } as unknown as Deps["store"];
-
-    const result = await resolveTeamUsers(store, ["t1"], [null, undefined, ""]);
-
-    expect(result.size).toBe(0);
-    expect(membersFn).not.toHaveBeenCalled();
-    expect(getUser).not.toHaveBeenCalled();
+    expect((await loadCollaborationUsers(store, [null, undefined, ""], ["t1"])).size).toBe(0);
+    expect(called).toBe(false);
   });
 
-  it("deduplicates teams and user IDs, fetches teams once in parallel, and skips getUser for current members", async () => {
-    const teamMembers: Record<string, TeamMemberProfile[]> = {
-      t1: [
-        {
-          teamId: "t1",
-          userId: "u1",
-          role: "owner",
-          createdAt: new Date(0),
-          email: "u1@acme.test",
-          name: "Alice",
-          image: "https://img/1",
-        },
-      ],
-      t2: [
-        {
-          teamId: "t2",
-          userId: "u2",
-          role: "member",
-          createdAt: new Date(0),
-          email: "u2@acme.test",
-          name: null,
-          image: null,
-        },
-      ],
-    };
-    const membersFn = vi.fn(async (tid: string) => teamMembers[tid] ?? []);
-    const getUser = vi.fn(async () => null);
+  it("queries unique teams first and falls back to store.auth for former members", async () => {
+    const teamCalls: string[] = [];
+    const authCalls: string[] = [];
     const store = {
-      teams: { members: membersFn },
-      auth: { adapter: () => ({ getUser }) },
+      teams: {
+        members: async (tid: string) => {
+          teamCalls.push(tid);
+          return tid === "t1"
+            ? [{ ...bob, image: "https://img/bob.png" }, member("u_extra", "extra@acme.test", "Ignored")]
+            : [bo];
+        },
+      },
+      auth: {
+        adapter: () => ({
+          getUser: async (id: string) => {
+            authCalls.push(id);
+            return id === "u_former" ? { id, email: "former@acme.test", name: "Former", image: null } : null;
+          },
+        }),
+      },
     } as unknown as Deps["store"];
 
-    const result = await resolveTeamUsers(store, ["t1", "t2", "t1"], ["u1", "u2", "u1", null]);
-
-    expect(membersFn).toHaveBeenCalledTimes(2);
-    expect(getUser).not.toHaveBeenCalled();
-    expect(result.get("u1")).toEqual({ id: "u1", email: "u1@acme.test", name: "Alice", image: "https://img/1" });
-    expect(result.get("u2")).toEqual({ id: "u2", email: "u2@acme.test", name: null, image: null });
+    const users = await loadCollaborationUsers(
+      store,
+      ["u_bob", "u_bo", "u_former", "u_gone", "u_bob"],
+      ["t1", "t2", "t1"],
+    );
+    expect(teamCalls).toEqual(["t1", "t2"]);
+    expect(authCalls.sort()).toEqual(["u_former", "u_gone"]);
+    expect(users.get("u_bob")).toEqual({
+      id: "u_bob",
+      email: "bob@acme.test",
+      name: "Bob Stone",
+      image: "https://img/bob.png",
+    });
+    expect(users.get("u_bo")).toEqual({ id: "u_bo", email: "bo@acme.test" });
+    expect(users.get("u_former")).toEqual({ id: "u_former", email: "former@acme.test", name: "Former" });
+    expect(users.has("u_extra")).toBe(false);
+    expect(users.has("u_gone")).toBe(false);
   });
 
-  it("falls back to bounded-concurrency getUser lookups for former members and omits deleted users", async () => {
+  it("bounds fallback getUser concurrency for former members and omits deleted users", async () => {
     let inFlight = 0;
     let maxInFlight = 0;
     const formerIds = Array.from({ length: 25 }, (_, i) => `former_${i}`);
@@ -162,37 +170,32 @@ describe("resolveTeamUsers", () => {
       auth: { adapter: () => ({ getUser }) },
     } as unknown as Deps["store"];
 
-    const result = await resolveTeamUsers(store, ["t"], [bob.userId, ...formerIds, "deleted_user", "former_0"]);
+    const result = await loadCollaborationUsers(store, [bob.userId, ...formerIds, "deleted_user", "former_0"], ["t"]);
 
     expect(getUser).toHaveBeenCalledTimes(26);
     expect(maxInFlight).toBeGreaterThan(1);
     expect(maxInFlight).toBeLessThanOrEqual(10);
-    expect(result.get(bob.userId)).toEqual({ id: bob.userId, email: bob.email, name: bob.name, image: null });
+    expect(result.get(bob.userId)).toEqual({ id: bob.userId, email: bob.email, name: bob.name });
     expect(result.get("former_24")).toEqual({
       id: "former_24",
       email: "former_24@acme.test",
       name: "Former former_24",
-      image: null,
     });
     expect(result.has("deleted_user")).toBe(false);
   });
 
-  it("skips team lookup and resolves unique users via bounded getUser when store.teams is undefined", async () => {
-    const getUser = vi.fn(async (id: string) => ({
-      id,
-      email: `${id}@acme.test`,
-      emailVerified: null,
-      name: `User ${id}`,
-      image: null,
-    }));
-    const store = {
-      auth: { adapter: () => ({ getUser }) },
+  it("handles missing store.teams and missing store.auth gracefully", async () => {
+    const authOnly = {
+      auth: { adapter: () => ({ getUser: async (id: string) => ({ id, email: "a@acme.test", name: "Auth" }) }) },
     } as unknown as Deps["store"];
-
-    const result = await resolveTeamUsers(store, ["t1"], ["u1", "u2", "u1"]);
-
-    expect(getUser).toHaveBeenCalledTimes(2);
-    expect(result.get("u1")?.name).toBe("User u1");
-    expect(result.get("u2")?.name).toBe("User u2");
+    expect((await loadCollaborationUsers(authOnly, ["u_a"], ["t1"])).get("u_a")).toEqual({
+      id: "u_a",
+      email: "a@acme.test",
+      name: "Auth",
+    });
+    const teamsOnly = { teams: { members: async () => [bob] } } as unknown as Deps["store"];
+    const found = await loadCollaborationUsers(teamsOnly, ["u_bob", "u_missing"], ["t1"]);
+    expect(found.get("u_bob")?.name).toBe("Bob Stone");
+    expect(found.has("u_missing")).toBe(false);
   });
 });

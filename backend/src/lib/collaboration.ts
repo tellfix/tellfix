@@ -167,22 +167,15 @@ export async function deliveriesForIssues(
 /** Max concurrent fallback `adapter.getUser` lookups for former team members. */
 const USER_LOOKUP_CONCURRENCY = 10;
 
-export interface ResolvedTeamUser {
-  id: string;
-  email: string;
-  name: string | null;
-  image: string | null;
-}
-
-/** Resolves user profiles for a set of user IDs by batch-fetching each unique
- *  team's members in parallel, then falling back to bounded-concurrency
- *  `adapter.getUser` calls for any remaining former or non-team members. */
-export async function resolveTeamUsers(
+/** Loads collaboration user profiles for the given IDs, querying current team
+ *  members first (concurrently per unique team) and falling back to
+ *  bounded-concurrency `store.auth` lookups for former members. */
+export async function loadCollaborationUsers(
   store: Deps["store"],
-  teamIds: Iterable<string> | undefined,
   userIds: Iterable<string | null | undefined>,
-): Promise<Map<string, ResolvedTeamUser>> {
-  const map = new Map<string, ResolvedTeamUser>();
+  teamIds?: Iterable<string>,
+): Promise<Map<string, IssueAssignee>> {
+  const map = new Map<string, IssueAssignee>();
   const wanted = new Set<string>();
   for (const id of userIds) if (id) wanted.add(id);
   if (wanted.size === 0) return map;
@@ -197,8 +190,8 @@ export async function resolveTeamUsers(
         map.set(m.userId, {
           id: m.userId,
           email: m.email,
-          name: m.name,
-          image: m.image,
+          ...(m.name && { name: m.name }),
+          ...(m.image && { image: m.image }),
         });
       }
     }
@@ -214,8 +207,8 @@ export async function resolveTeamUsers(
           map.set(id, {
             id: user.id,
             email: user.email,
-            name: user.name ?? null,
-            image: user.image ?? null,
+            ...(user.name && { name: user.name }),
+            ...(user.image && { image: user.image }),
           });
         }
       });
@@ -232,25 +225,15 @@ async function loadRowMeta(
 ) {
   const issueIds = rows.map((r) => r.id);
 
-  const [tagsMap, unresolvedMap, resolvedUsers] = await Promise.all([
+  const [tagsMap, unresolvedMap, assignees] = await Promise.all([
     store.collaboration ? store.collaboration.tagsForIssues(issueIds) : new Map<string, ProjectTagRecord[]>(),
     store.collaboration ? store.collaboration.unresolvedThreadCounts(issueIds) : new Map<string, number>(),
-    resolveTeamUsers(
+    loadCollaborationUsers(
       store,
-      teamIds,
       rows.map((r) => r.assigneeId),
+      teamIds,
     ),
   ]);
-
-  const assignees = new Map<string, IssueAssignee>();
-  for (const [id, user] of resolvedUsers) {
-    assignees.set(id, {
-      id: user.id,
-      email: user.email,
-      ...(user.name && { name: user.name }),
-      ...(user.image && { image: user.image }),
-    });
-  }
 
   return { tagsMap, unresolvedMap, assignees };
 }
