@@ -9,6 +9,7 @@ import {
   type UsageCursor,
   utcDayStart,
 } from "./lib/usageBuckets.ts";
+import { nullable } from "./validators.ts";
 
 /**
  * Moves projects and connections from Accounts to Teams, as drizzle/0012
@@ -168,5 +169,42 @@ export const usageBuckets = serverMutation({
       usageIndex: { cursor: nextCursor, cutoff },
     });
     return { done: nextCursor === null, added };
+  },
+});
+
+/**
+ * Populates the denormalized `voteCount` on existing features that lack it.
+ * One resumable batch per call; pass the returned `cursor` back until `done`
+ * is true. Safe to re-run: features that already have `voteCount` are skipped.
+ *
+ *   npx convex run migrations:featureVoteCounts '{"secret":"<TELLFIX_SERVER_SECRET>"}'
+ */
+export const featureVoteCounts = serverMutation({
+  args: {
+    cursor: v.optional(nullable(v.string())),
+    batchSize: v.optional(v.number()),
+  },
+  handler: async (ctx, { cursor = null, batchSize = 32 }) => {
+    const page = await ctx.db.query("features").paginate({ cursor, numItems: Math.max(1, Math.min(batchSize, 128)) });
+    let updated = 0;
+    let skipped = 0;
+    for (const feature of page.page) {
+      if (feature.voteCount !== undefined) {
+        skipped++;
+        continue;
+      }
+      const votes = await ctx.db
+        .query("featureVotes")
+        .withIndex("by_feature", (q) => q.eq("featureId", feature.id))
+        .collect();
+      await ctx.db.patch("features", feature._id, { voteCount: votes.length });
+      updated++;
+    }
+    return {
+      done: page.isDone,
+      cursor: page.isDone ? null : page.continueCursor,
+      updated,
+      skipped,
+    };
   },
 });
