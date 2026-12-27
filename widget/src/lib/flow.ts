@@ -38,6 +38,8 @@ export interface Flow {
   /** Comments sent since comment mode began. Each one is its own report,
    *  and the user stays in comment mode to pick the next thing. */
   commentsSent?: number;
+  /** How the attached session was captured: live recording or rolling replay buffer. */
+  sessionSource?: "recording" | "replay";
   /** Bumped by every reset. An async result carries the run it began in,
    *  and one from a run the user has since closed is dropped. */
   run: number;
@@ -121,7 +123,9 @@ export function reduceFlow(flow: Flow, action: FlowAction): Flow {
 
   switch (action.type) {
     case "open":
-      return step.name === "idle" ? to({ name: "choosing" }) : flow;
+      if (step.name === "idle") return to({ name: "choosing" });
+      if (step.name === "error" && step.retry) return to(form(flow));
+      return flow;
     case "mark":
       if (step.name === "composing") return to({ name: "marking", fromComposing: true });
       if (step.name === "requesting" && action.reEdit) return to({ name: "marking", reEdit: true });
@@ -141,13 +145,15 @@ export function reduceFlow(flow: Flow, action: FlowAction): Flow {
         ? to({ name: "requesting" })
         : flow;
     case "record":
-      return canStart(flow) ? to({ name: "recording", recording: action.recording }, "bug") : flow;
+      return canStart(flow)
+        ? { ...to({ name: "recording", recording: action.recording }, "bug"), sessionSource: "recording" }
+        : flow;
     case "stop":
       return step.name === "recording" && step.recording === action.recording ? to({ name: "stopping" }) : flow;
     case "stopped":
       return step.name === "stopping" ? to({ name: "composing" }) : flow;
     case "attachReplay":
-      return canStart(flow) ? to({ name: "attaching" }, "bug") : flow;
+      return canStart(flow) ? { ...to({ name: "attaching" }, "bug"), sessionSource: "replay" } : flow;
     case "attached":
       return step.name === "attaching" ? to({ name: "composing" }) : flow;
     case "submit":

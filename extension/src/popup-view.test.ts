@@ -705,4 +705,63 @@ describe("the popup", () => {
       for (const weight of weights) expect(["400", "700"]).toContain(weight);
     }
   });
+
+  it("shows inline project selection guidance linked via aria-describedby when no project is selected, and clears it once resolved", () => {
+    const { root, actions, buttonNamed } = draw(signedIn);
+    const select = root.querySelector<HTMLSelectElement>("#project")!;
+    const reason = root.querySelector<HTMLParagraphElement>("#action-reason")!;
+
+    expect(reason).not.toBeNull();
+    expect(reason.textContent).toBe("Choose a project above to capture or report on this page.");
+    expect(select.getAttribute("aria-describedby")).toBe(reason.id);
+    expect(buttonNamed("Screenshot")!.disabled).toBe(true);
+    expect(buttonNamed("Record")!.disabled).toBe(true);
+    expect(buttonNamed("Report a bug on this page")!.disabled).toBe(true);
+
+    // Selecting a project clears the guidance and removes aria-describedby.
+    drawPopup(root, { ...signedIn, projectId: "p1" }, actions);
+    expect(root.querySelector("#action-reason")).toBeNull();
+    expect(select.hasAttribute("aria-describedby")).toBe(false);
+    expect(buttonNamed("Screenshot")!.disabled).toBe(false);
+    expect(buttonNamed("Record")!.disabled).toBe(false);
+    expect(buttonNamed("Report a bug on this page")!.disabled).toBe(false);
+
+    // On an embedded-widget page with no project selected, guidance is hidden for the site's widget
+    // and shown only when switching to the extension destination.
+    const embedded: Status = { ...signedIn, hasPageWidget: true };
+    drawPopup(root, embedded, actions);
+    expect(root.querySelector("#action-reason")).toBeNull();
+    expect(select.hasAttribute("aria-describedby")).toBe(false);
+
+    drawPopup(root, embedded, actions, { destination: "extension" });
+    const extReason = root.querySelector<HTMLParagraphElement>("#action-reason")!;
+    expect(extReason).not.toBeNull();
+    expect(extReason.textContent).toBe("Choose a project above to capture or report on this page.");
+    expect(select.getAttribute("aria-describedby")).toBe(extReason.id);
+    expect(buttonNamed("Screenshot")!.disabled).toBe(true);
+    expect(buttonNamed("Record")!.disabled).toBe(true);
+    expect(buttonNamed("Report a bug on this page")!.disabled).toBe(true);
+
+    drawPopup(root, embedded, actions, { destination: "page" });
+    expect(root.querySelector("#action-reason")).toBeNull();
+    expect(select.hasAttribute("aria-describedby")).toBe(false);
+  });
+
+  it("prefers page.reason over missing-project guidance on non-reportable pages", () => {
+    const { root, buttonNamed } = draw({
+      ...signedIn,
+      projectId: null,
+      page: { ok: false, reason: "Not here." },
+    });
+    const select = root.querySelector<HTMLSelectElement>("#project")!;
+    const reason = root.querySelector<HTMLParagraphElement>("#action-reason")!;
+
+    expect(reason).not.toBeNull();
+    expect(reason.textContent).toBe("Not here.");
+    expect(root.textContent).not.toContain("Choose a project above");
+    expect(select.hasAttribute("aria-describedby")).toBe(false);
+    expect(buttonNamed("Screenshot")!.disabled).toBe(true);
+    expect(buttonNamed("Record")!.disabled).toBe(true);
+    expect(buttonNamed("Report a bug on this page")!.disabled).toBe(true);
+  });
 });

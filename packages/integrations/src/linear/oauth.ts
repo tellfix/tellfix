@@ -3,7 +3,7 @@ import { DEFAULT_TIMEOUT_MS } from "../http.ts";
 import { isRecord } from "../json.ts";
 import { LINEAR_API, LinearApiError, readJson, str } from "./client.ts";
 
-export const LINEAR_AUTHORIZE_URL = "https://linear.app/oauth/authorize";
+const LINEAR_AUTHORIZE_URL = "https://linear.app/oauth/authorize";
 
 /**
  * What a destination needs and no more: read teams, labels and states for the
