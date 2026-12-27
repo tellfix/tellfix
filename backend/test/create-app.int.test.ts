@@ -200,6 +200,7 @@ function projectsInMemory(): Store["projects"] {
     recordInstallSignal: async () => {},
     delete: async () => {},
     isEmailUnsubscribed: async () => false,
+    listUnsubscribedEmails: async () => new Set(),
     unsubscribeEmail: async () => {},
   };
 }

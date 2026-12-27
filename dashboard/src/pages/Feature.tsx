@@ -67,7 +67,7 @@ function RequestRow({
           type="button"
           disabled={busy}
           onClick={onRemove}
-          className="rounded-sm text-muted focus-ring hover:text-emphasis disabled:opacity-50"
+          className="rounded-sm text-muted focus-ring enabled:hover:text-emphasis disabled:cursor-not-allowed disabled:text-muted disabled:opacity-60"
         >
           Not this feature
         </button>
@@ -554,7 +554,7 @@ function FeatureView({ featureId, project }: { featureId: string; project: Proje
                                   type="button"
                                   disabled={commentBusy}
                                   onClick={() => setReplyTo(parent)}
-                                  className="rounded-sm text-xs text-muted focus-ring hover:text-emphasis disabled:opacity-50"
+                                  className="rounded-sm text-xs text-muted focus-ring hover:text-emphasis disabled:opacity-60"
                                 >
                                   Reply
                                 </button>
@@ -564,7 +564,7 @@ function FeatureView({ featureId, project }: { featureId: string; project: Proje
                                     disabled={commentBusy}
                                     aria-label={`Delete comment by ${parent.authorName}`}
                                     onClick={() => void handleDeleteComment(parent.id)}
-                                    className="inline-flex items-center gap-1 rounded-sm text-xs text-muted focus-ring hover:text-error disabled:opacity-50"
+                                    className="inline-flex items-center gap-1 rounded-sm text-xs text-muted focus-ring hover:text-error disabled:opacity-60"
                                   >
                                     <Trash2 className="h-3.5 w-3.5" aria-hidden />
                                     Delete
@@ -597,7 +597,7 @@ function FeatureView({ featureId, project }: { featureId: string; project: Proje
                                         disabled={commentBusy}
                                         aria-label={`Delete comment by ${reply.authorName}`}
                                         onClick={() => void handleDeleteComment(reply.id)}
-                                        className="ml-auto inline-flex items-center gap-1 rounded-sm text-xs text-muted focus-ring hover:text-error disabled:opacity-50"
+                                        className="ml-auto inline-flex items-center gap-1 rounded-sm text-xs text-muted focus-ring hover:text-error disabled:opacity-60"
                                       >
                                         <Trash2 className="h-3.5 w-3.5" aria-hidden />
                                         Delete

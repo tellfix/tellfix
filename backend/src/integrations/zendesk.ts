@@ -12,15 +12,9 @@ import {
 import type { DestinationInputs, ZendeskDestinationConfig, ZendeskWebhookRef } from "@tellfix/shared";
 
 import { sign } from "../lib/signed.ts";
-import {
-  asSealedCredentials,
-  connectionContext,
-  openCredentials,
-  sealCredentials,
-  UnreadableCredentialsError,
-} from "../store/credentials.ts";
+import { UnreadableCredentialsError } from "../store/credentials.ts";
 import type { ConnectionRecord, DestinationRecord, IntegrationStore, Store } from "../store/types.ts";
-import { openToken, unreadableDestination, type PreparedDestination } from "./tokens.ts";
+import { openToken, sealWebhookSecret, unreadableDestination, type PreparedDestination } from "./tokens.ts";
 import {
   createProjectWebhookRemover,
   errorText,
@@ -110,39 +104,6 @@ export async function zendeskPkce(secret: string, state: string): Promise<{ veri
 /** Where one destination's webhook sends ticket events. */
 function zendeskWebhookUrl(publicUrl: string, connectionId: string, projectId: string): string {
   return `${publicUrl}/webhooks/zendesk/${encodeURIComponent(connectionId)}/${encodeURIComponent(projectId)}`;
-}
-
-/** Ties a sealed webhook secret to its connection and project: it won't open
- *  for any other. */
-function secretContext(conn: Pick<ConnectionRecord, "teamId" | "provider" | "externalId">, projectId: string): string {
-  return `webhook:${connectionContext(conn)}:${projectId}`;
-}
-
-export function sealWebhookSecret(
-  settings: ZendeskSettings,
-  conn: Pick<ConnectionRecord, "teamId" | "provider" | "externalId">,
-  projectId: string,
-  secret: string,
-): Promise<string> {
-  return sealCredentials(secret, { key: settings.encryptionKey, context: secretContext(conn, projectId) });
-}
-
-/** A destination webhook's signing secret. Throws `UnreadableCredentialsError`
- *  when there is none, or none this key opens. */
-export function openWebhookSecret(
-  settings: ZendeskSettings,
-  conn: ConnectionRecord,
-  projectId: string,
-  webhook: ZendeskWebhookRef,
-): Promise<string> {
-  if (!webhook.secret) throw new UnreadableCredentialsError("the webhook has no secret");
-  let sealed;
-  try {
-    sealed = asSealedCredentials(webhook.secret);
-  } catch (err) {
-    throw new UnreadableCredentialsError("the webhook's secret isn't sealed", { cause: err });
-  }
-  return openCredentials(sealed, { key: settings.encryptionKey, context: secretContext(conn, projectId) });
 }
 
 /** A stored destination as the options `zendeskTickets()` takes. */
