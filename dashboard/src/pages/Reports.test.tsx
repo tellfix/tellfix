@@ -803,12 +803,12 @@ describe("Reports", () => {
     expect(rows[1]?.textContent).not.toContain("similar");
   });
 
-  it("guards hover-only checkbox hiding with @media (hover: hover) and reserves mobile bulk bar padding", async () => {
+  it("guards hover-only checkbox hiding with @media (hover: hover) and (pointer: fine) and reserves mobile bulk bar padding", async () => {
     const { host } = await mountReports([makeIssue(0)]);
     const checkbox = host.querySelector<HTMLInputElement>('input[type="checkbox"]');
     expect(checkbox).not.toBeNull();
     const classes = checkbox?.className.split(/\s+/) ?? [];
-    expect(classes).toContain("[@media(hover:hover)]:opacity-0");
+    expect(classes).toContain("[@media(hover:hover)_and_(pointer:fine)]:opacity-0");
     expect(classes).not.toContain("opacity-0");
 
     const listWrapper = host.querySelector("ul")?.parentElement;

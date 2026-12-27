@@ -289,7 +289,7 @@ function rank(t: Record<string, unknown>): number {
 
 /** A status's category key. Jira's own keys are `new`, `indeterminate` and
  *  `done`; the ids 2, 4 and 3 stand in when a key is missing. */
-export function categoryOf(status: Record<string, unknown>): JiraStatusCategory | undefined {
+function categoryOf(status: Record<string, unknown>): JiraStatusCategory | undefined {
   const cat = isRecord(status.statusCategory) ? status.statusCategory : undefined;
   if (!cat) return undefined;
   const key = str(cat.key)?.toLowerCase();
