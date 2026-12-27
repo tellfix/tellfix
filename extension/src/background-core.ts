@@ -65,7 +65,7 @@ interface OpenedTab {
   accountEmail?: string;
 }
 
-export interface BackgroundDeps {
+interface BackgroundDeps {
   ext: ExtensionApi;
   api: Api;
   /** The token's name in the dashboard, e.g. "Tellfix for Safari". */
