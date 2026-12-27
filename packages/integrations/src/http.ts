@@ -20,7 +20,7 @@ export async function readJson(res: Response): Promise<unknown> {
   }
 }
 
-export interface JsonRequestOptions {
+interface JsonRequestOptions {
   method: string;
   url: string;
   headers?: Record<string, string>;
@@ -34,7 +34,7 @@ export interface JsonRequestOptions {
   fetch?: FetchLike;
 }
 
-export interface JsonResponse {
+interface JsonResponse {
   status: number;
   body: unknown;
 }

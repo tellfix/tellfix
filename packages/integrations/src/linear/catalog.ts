@@ -106,7 +106,7 @@ const STATE_ORDER: Record<LinearStateType, number> = {
   canceled: 5,
 };
 
-export function isStateType(v: unknown): v is LinearStateType {
+function isStateType(v: unknown): v is LinearStateType {
   return typeof v === "string" && v in STATE_ORDER;
 }
 
