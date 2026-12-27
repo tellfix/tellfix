@@ -23,7 +23,7 @@ export function AppSteps({ loaded, crash }: { loaded: Loaded; crash: Issue["cras
   return (
     <figure>
       <div className="flex items-baseline justify-between px-1 pb-2">
-        <Eyebrow>Steps{steps.length > 0 && ` · ${steps.length}`}</Eyebrow>
+        <Eyebrow as="h2">Steps{steps.length > 0 && ` · ${steps.length}`}</Eyebrow>
         {steps.length > 0 && <CopyButton text={text} />}
       </div>
       {loaded.state === "loading" && <p className="px-1 text-xs text-muted">Loading the steps…</p>}
@@ -65,7 +65,9 @@ export function CrashBlock({ crash }: { crash: NonNullable<Issue["crash"]> }) {
   return (
     <figure>
       <div className="flex items-baseline justify-between px-1 pb-2">
-        <Eyebrow className="text-error">{kind}</Eyebrow>
+        <Eyebrow as="h2" className="text-error">
+          {kind}
+        </Eyebrow>
         <span className="text-xs text-muted">{agoText(crash.at)} before the report</span>
       </div>
       <div className="space-y-3 rounded-xl bg-error p-4">
