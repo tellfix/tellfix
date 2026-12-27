@@ -277,7 +277,7 @@ export function NotificationsEditor({
                   setMessage(e.target.value);
                   messageFeedback.clear();
                 }}
-                className="mt-2 block w-full resize-y rounded-md border border-interactive bg-background px-3 py-2 text-sm text-emphasis placeholder:text-muted focus-ring aria-invalid:border-error disabled:opacity-50"
+                className="mt-2 block w-full resize-y rounded-md border border-interactive bg-background px-3 py-2 text-sm text-emphasis placeholder:text-muted focus-ring aria-invalid:border-error disabled:cursor-not-allowed disabled:border-default disabled:bg-elevated disabled:text-muted"
               />
             )}
           </FormField>
@@ -312,7 +312,7 @@ export function NotificationsEditor({
                     aria-label={`Remove ${email}`}
                     aria-disabled={anyPending}
                     onClick={() => void removeEmail(email)}
-                    className="rounded-md p-1 text-muted focus-ring hover:bg-interactive-hover hover:text-error aria-disabled:pointer-events-none aria-disabled:opacity-50"
+                    className="rounded-md p-1 text-muted focus-ring hover:bg-interactive-hover hover:text-error aria-disabled:pointer-events-none aria-disabled:bg-transparent aria-disabled:text-muted aria-disabled:opacity-60"
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>

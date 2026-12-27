@@ -226,6 +226,24 @@ export const isEmailUnsubscribed = serverQuery({
   },
 });
 
+export const listUnsubscribedEmails = serverQuery({
+  args: { projectId: v.string(), emails: v.array(v.string()) },
+  handler: async (ctx, { projectId, emails }) => {
+    const unique = [...new Set(emails.map((email) => email.trim().toLowerCase()))];
+    if (unique.length === 0) return [];
+    const matches = await Promise.all(
+      unique.map(async (email) => {
+        const row = await ctx.db
+          .query("emailUnsubscribes")
+          .withIndex("by_project_email", (q) => q.eq("projectId", projectId).eq("email", email))
+          .unique();
+        return row ? email : null;
+      }),
+    );
+    return matches.filter((email): email is string => email !== null);
+  },
+});
+
 export const unsubscribeEmail = serverMutation({
   args: { projectId: v.string(), email: v.string() },
   handler: async (ctx, { projectId, email }) => {
