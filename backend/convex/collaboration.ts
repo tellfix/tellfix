@@ -125,24 +125,33 @@ export const tagsForIssues = serverQuery({
       description: string | null;
       createdAt: number;
     };
-    const tagCache = new Map<string, StrippedTag | null>();
+    const linkGroups = await Promise.all(
+      unique.map(async (issueId) => ({
+        issueId,
+        links: await ctx.db
+          .query("issueTags")
+          .withIndex("by_issue", (q) => q.eq("issueId", issueId))
+          .collect(),
+      })),
+    );
+    const distinctTagIds = [...new Set(linkGroups.flatMap(({ links }) => links.map((link) => link.tagId)))];
+    const tagRows = await Promise.all(
+      distinctTagIds.map((tagId) =>
+        ctx.db
+          .query("projectTags")
+          .withIndex("with_id", (q) => q.eq("id", tagId))
+          .unique(),
+      ),
+    );
+    const tagById = new Map<string, StrippedTag>();
+    for (const row of tagRows) {
+      if (row) tagById.set(row.id, strip(row));
+    }
     const out: Array<{ issueId: string; tags: StrippedTag[] }> = [];
-    for (const issueId of unique) {
-      const links = await ctx.db
-        .query("issueTags")
-        .withIndex("by_issue", (q) => q.eq("issueId", issueId))
-        .collect();
+    for (const { issueId, links } of linkGroups) {
       const tags: StrippedTag[] = [];
       for (const link of links) {
-        let tag = tagCache.get(link.tagId);
-        if (tag === undefined) {
-          const found = await ctx.db
-            .query("projectTags")
-            .withIndex("with_id", (q) => q.eq("id", link.tagId))
-            .unique();
-          tag = found ? strip(found) : null;
-          tagCache.set(link.tagId, tag);
-        }
+        const tag = tagById.get(link.tagId);
         if (tag) tags.push(tag);
       }
       tags.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
@@ -674,15 +683,20 @@ export const unresolvedThreadCounts = serverQuery({
   args: { issueIds: v.array(v.string()) },
   handler: async (ctx, { issueIds }) => {
     const unique = [...new Set(issueIds)];
-    const out: Array<{ issueId: string; count: number }> = [];
-    for (const issueId of unique) {
-      const comments = await ctx.db
-        .query("issueComments")
-        .withIndex("by_issue", (q) => q.eq("issueId", issueId))
-        .collect();
-      const n = comments.filter((c) => c.parentCommentId === null && c.resolvedAt === null).length;
-      if (n > 0) out.push({ issueId, count: n });
-    }
-    return out;
+    if (unique.length === 0) return [];
+    const counts = await Promise.all(
+      unique.map(async (issueId) => ({
+        issueId,
+        count: (
+          await ctx.db
+            .query("issueComments")
+            .withIndex("by_issue_open", (q) =>
+              q.eq("issueId", issueId).eq("parentCommentId", null).eq("resolvedAt", null),
+            )
+            .collect()
+        ).length,
+      })),
+    );
+    return counts.filter((entry) => entry.count > 0);
   },
 });
