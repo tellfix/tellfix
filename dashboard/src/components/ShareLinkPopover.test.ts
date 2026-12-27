@@ -533,4 +533,83 @@ describe("ShareLinkPopover", () => {
     expect(urlInput?.value).toBe("https://app.tellfix.dev/share/tfs_new123");
     expect(document.activeElement).toBe(urlInput);
   });
+
+  it("renders InlineRetryError when loading share state fails and recovers in place on Retry", async () => {
+    getIssueShareMock
+      .mockRejectedValueOnce(new Error("Share service unavailable"))
+      .mockResolvedValueOnce({ share: null });
+
+    const host = render("iss_retry");
+    const shareBtn = host.querySelector("button");
+    if (!shareBtn) throw new Error("Share button not found");
+
+    await act(async () => {
+      shareBtn.click();
+    });
+
+    const dialog = getDialog();
+    expect(dialog).not.toBeNull();
+    const alert = dialog?.querySelector('[role="alert"]');
+    expect(alert?.getAttribute("aria-live")).toBe("assertive");
+    expect(alert?.textContent).toContain("Share service unavailable");
+
+    // Settings controls stay disabled until share state loads
+    for (const toggle of dialog?.querySelectorAll<HTMLButtonElement>('button[role="switch"]') ?? []) {
+      expect(toggle.disabled).toBe(true);
+    }
+    const expiryTrigger = dialog?.querySelector<HTMLButtonElement>(
+      'button[role="combobox"][aria-label="Link expires"]',
+    );
+    expect(expiryTrigger?.disabled).toBe(true);
+
+    const retryBtn = Array.from(dialog?.querySelectorAll("button") ?? []).find(
+      (b) => b.textContent?.trim() === "Retry",
+    );
+    expect(retryBtn).toBeDefined();
+    act(() => {
+      retryBtn?.focus();
+    });
+    await act(async () => {
+      retryBtn?.click();
+    });
+
+    expect(getIssueShareMock).toHaveBeenCalledTimes(2);
+    expect(dialog?.contains(document.activeElement)).toBe(true);
+    expect(dialog?.querySelector('[role="alert"]')).toBeNull();
+    expect(dialog?.textContent).toContain("Create link");
+    for (const toggle of dialog?.querySelectorAll<HTMLButtonElement>('button[role="switch"]') ?? []) {
+      expect(toggle.disabled).toBe(false);
+    }
+    expect(expiryTrigger?.disabled).toBe(false);
+  });
+
+  it("renders mutation failures as an alert without a Retry button", async () => {
+    getIssueShareMock.mockResolvedValue({ share: null });
+    createIssueShareMock.mockRejectedValueOnce(new Error("Could not create link"));
+
+    const host = render("iss_mutation_err");
+    const shareBtn = host.querySelector("button");
+    if (!shareBtn) throw new Error("Share button not found");
+
+    await act(async () => {
+      shareBtn.click();
+    });
+
+    const dialog = getDialog();
+    const createBtn = Array.from(dialog?.querySelectorAll("button") ?? []).find((b) =>
+      b.textContent?.includes("Create link"),
+    );
+    expect(createBtn).toBeDefined();
+
+    await act(async () => {
+      createBtn?.click();
+    });
+
+    expect(createIssueShareMock).toHaveBeenCalledTimes(1);
+    const alert = dialog?.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain("Could not create link");
+    expect(Array.from(dialog?.querySelectorAll("button") ?? []).some((b) => b.textContent?.trim() === "Retry")).toBe(
+      false,
+    );
+  });
 });

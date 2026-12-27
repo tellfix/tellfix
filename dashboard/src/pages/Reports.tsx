@@ -523,7 +523,7 @@ const ReportListItem = memo(function ReportListItem({
               "size-3.5 accent-current",
               // shown on the row J/K is on too, for X to tick; touch devices keep boxes visible
               !anySelected &&
-                "[@media(hover:hover)]:opacity-0 group-hover/row:opacity-100 group-has-[a[data-row]:focus-visible]/row:opacity-100 focus-visible:opacity-100",
+                "[@media(hover:hover)_and_(pointer:fine)]:opacity-0 group-hover/row:opacity-100 group-has-[a[data-row]:focus-visible]/row:opacity-100 focus-visible:opacity-100",
             )}
           />
         </label>
