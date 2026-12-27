@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "react-router";
 import { MessageSquare } from "lucide-react";
 import type { SharedComment, SharedIssue } from "@tellfix/shared";
@@ -10,6 +10,7 @@ import { Lightbox } from "../components/Lightbox";
 import { ReportEnvironment, ReportHeaderMeta, ReportMediaColumn, ReportTranscript } from "../components/ReportContent";
 import { Button } from "../components/ui/button";
 import { FormField } from "../components/ui/form-field";
+import { InlineRetryError } from "../components/ui/inline-retry-error";
 import { Input } from "../components/ui/input";
 import { useLiveAnnouncer } from "../components/ui/live-announcer-context";
 import { LoadError } from "../components/ui/load-error";
@@ -18,6 +19,7 @@ import { StatusBanner } from "../components/ui/status-banner";
 import { api, ApiError } from "../lib/api";
 import { getReportNoteDisplay, issueTitle } from "../lib/issue";
 import { useAppEvents } from "../lib/use-app-events";
+import { useReplayTrailSync } from "../lib/use-replay-trail-sync";
 import { usePageTitle } from "../lib/page-title";
 import { cn, timeAgo } from "../lib/utils";
 
@@ -55,6 +57,8 @@ function GuestCommentsSection({ token }: { token: string }) {
   const [comments, setComments] = useState<SharedComment[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const sectionRef = useRef<HTMLElement>(null);
   const [guestName, setGuestName] = useState("");
   const [guestEmail, setGuestEmail] = useState("");
   const [body, setBody] = useState("");
@@ -79,7 +83,15 @@ function GuestCommentsSection({ token }: { token: string }) {
     return () => {
       cancelled = true;
     };
-  }, [token]);
+  }, [token, attempt]);
+
+  /** Retry goes away as it is pressed; keep focus on the comments section. */
+  function retryComments() {
+    sectionRef.current?.focus();
+    setLoadError(null);
+    setLoaded(false);
+    setAttempt((n) => n + 1);
+  }
 
   const threads = useMemo(() => {
     const roots = comments.filter((c) => !c.parentCommentId);
@@ -118,7 +130,7 @@ function GuestCommentsSection({ token }: { token: string }) {
   }
 
   return (
-    <section aria-label="Comments" className="space-y-4">
+    <section ref={sectionRef} tabIndex={-1} aria-label="Comments" className="space-y-4 focus-ring-none">
       <div className="flex items-baseline justify-between px-1">
         <Eyebrow as="h2">Comments</Eyebrow>
         {loaded && !loadError && <span className="text-xs text-muted tabular-nums">{comments.length}</span>}
@@ -127,7 +139,7 @@ function GuestCommentsSection({ token }: { token: string }) {
       {!loaded ? (
         <Loading label="Loading comments…" className="block px-1 text-xs" />
       ) : loadError ? (
-        <StatusBanner className="px-1 text-xs">{loadError}</StatusBanner>
+        <InlineRetryError className="px-1" message={loadError} onRetry={retryComments} />
       ) : threads.length === 0 ? (
         <div className="rounded-xl bg-elevated px-4 py-5 text-center">
           <MessageSquare className="mx-auto mb-1.5 size-4 text-muted" aria-hidden />
@@ -275,6 +287,8 @@ export function SharedReport() {
   usePageTitle(issue ? issueTitle(issue) : unavailable ? "Report unavailable" : null);
 
   const appEvents = useAppEvents(issue?.events, "omit");
+  const { replayRef, replayMeta, replayTime, replayMarkers, handleReplayMeta, handleReplayTime, seekReplayTo } =
+    useReplayTrailSync(token && issue ? `${token}:${issue.id}` : token, issue?.metadata);
 
   useEffect(() => {
     if (!token) return;
@@ -370,7 +384,16 @@ export function SharedReport() {
         </header>
 
         <div className="mt-6 grid gap-8 p-4 pt-6 sm:p-6 lg:grid-cols-[minmax(0,1.75fr)_minmax(260px,1fr)]">
-          <ReportMediaColumn issue={issue} appEvents={appEvents} onZoom={setZoomUrl} replayCredentials="omit">
+          <ReportMediaColumn
+            issue={issue}
+            appEvents={appEvents}
+            onZoom={setZoomUrl}
+            replayCredentials="omit"
+            replayRef={replayRef}
+            onReplayMeta={handleReplayMeta}
+            onReplayTimeChange={handleReplayTime}
+            replayMarkers={replayMarkers}
+          >
             {issue.allowGuestComments && token && <GuestCommentsSection token={token} />}
           </ReportMediaColumn>
 
@@ -383,7 +406,13 @@ export function SharedReport() {
 
             <ReportEnvironment issue={issue} wrap />
 
-            <IssueTrail metadata={m} />
+            <IssueTrail
+              metadata={m}
+              reportedAt={issue.createdAt}
+              replayStart={replayMeta?.startTime}
+              replayTime={replayMeta ? replayTime : undefined}
+              onSeek={replayMeta ? seekReplayTo : undefined}
+            />
           </aside>
         </div>
 

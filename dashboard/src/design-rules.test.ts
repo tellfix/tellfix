@@ -94,6 +94,24 @@ const RULES: Array<{ rule: string; pattern: RegExp; only?: (name: string) => boo
     pattern:
       /\boutline-none\b|\boutline-0\b|\[outline:\s*none\]|\b(?:focus|focus-visible|focus-within):(?:ring-(?!0\b)|shadow-)|\bdata-\[state=open\]:ring-(?!0\b)/g,
   },
+  // the widget's floor too: a disabled control stays readable
+  {
+    rule: "disabled controls dim to 60% at the lowest",
+    pattern: /(?<![\w-])(?:disabled|aria-disabled|data-\[disabled\]):opacity-(?!(?:[6-9]\d|100)(?![\w.%-]))[^\s"'`]*/g,
+  },
+  // muted text alone is a shade off a control that rests muted or default
+  // (nothing in light), so it would look ready to press
+  {
+    rule: "a disabled control with no fill, or that rests muted, dims too",
+    pattern:
+      /^(?!.*disabled\]?:opacity-)(?:.*(?:disabled:bg-transparent|data-\[disabled\]:text-muted)|(?=.*(?<![\w:\]-])text-(?:muted|default)(?![\w-])).*disabled:text-muted).*/g,
+  },
+  // hover-only media queries must also require a fine pointer so touch devices
+  // that claim (hover: hover) do not get sticky hover states or hidden controls
+  {
+    rule: "hover media queries also require (pointer: fine)",
+    pattern: /\[@media\s*\(\s*hover\s*:\s*hover\s*\)\]/g,
+  },
 ];
 
 /** A braced JSX attribute: braces nest up to five deep. */
@@ -238,6 +256,13 @@ describe("design rules", () => {
       <TabsTrigger value="f" className="h-auto px-0 text-xs">
       <TabsTrigger value="g">`;
     expect(tabsTriggerTargetOffences("s.tsx", sample)).toEqual(["s.tsx:2", "s.tsx:7"]);
+  });
+
+  it("gates hover: utilities to fine pointers", () => {
+    const indexCss = FILES.find((f) => f.name === "index.css")!.text;
+    expect(indexCss).toMatch(
+      /@custom-variant hover\s*\{\s*@media\s*\(hover:\s*hover\)\s*and\s*\(pointer:\s*fine\)\s*\{\s*&:hover\s*\{\s*@slot;\s*\}\s*\}\s*\}/,
+    );
   });
 
   it("finds the source it checks", () => {
