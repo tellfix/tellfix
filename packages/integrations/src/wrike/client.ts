@@ -46,7 +46,7 @@ export function wrikeApiBase(host: string, baseUrl?: string): string {
   return `https://${host}/api/v4`;
 }
 
-export interface WrikeRequest {
+interface WrikeRequest {
   method: "GET" | "POST" | "PUT" | "DELETE";
   /** From the API base on (`/spaces`), with its query. */
   path: string;
@@ -63,7 +63,7 @@ export interface WrikeRequest {
   sleep?: (ms: number) => Promise<void>;
 }
 
-export interface WrikeResponse {
+interface WrikeResponse {
   status: number;
   body: unknown;
 }

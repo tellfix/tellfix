@@ -130,4 +130,25 @@ describe("Switch", () => {
     expect(onCheckedChange).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(el);
   });
+
+  it("keeps the on track while disabled or busy, dimmed, so on and off still look different", () => {
+    for (const props of [{ disabled: true }, { busy: true }]) {
+      const trackOf = (checked: boolean) =>
+        getSwitch(
+          mount(<Switch checked={checked} {...props} onCheckedChange={vi.fn()} aria-label="Toggle" />),
+        ).className.split(/\s+/);
+      const dimmed = [
+        "disabled:cursor-not-allowed",
+        "disabled:opacity-60",
+        "aria-disabled:cursor-not-allowed",
+        "aria-disabled:opacity-60",
+      ];
+      const on = trackOf(true);
+      expect(on).toEqual(expect.arrayContaining(["justify-end", "bg-brand", ...dimmed]));
+      expect(on).not.toContain("bg-control-off");
+      const off = trackOf(false);
+      expect(off).toEqual(expect.arrayContaining(["justify-start", "bg-control-off", ...dimmed]));
+      expect(off).not.toContain("bg-brand");
+    }
+  });
 });
