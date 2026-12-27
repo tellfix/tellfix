@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { Check, CheckCircle2, MessageSquare, Pencil, RotateCcw, Send, Trash2 } from "lucide-react";
+import { Check, CircleCheck, MessageSquare, Pencil, RotateCcw, Send, Trash2 } from "lucide-react";
 import type {
   CommentVisibility,
   IntegrationProvider,
@@ -811,7 +811,7 @@ export function IssueDiscussionPanel({
                               </>
                             ) : (
                               <>
-                                <CheckCircle2 className="size-3" aria-hidden />
+                                <CircleCheck className="size-3" aria-hidden />
                                 Resolve
                               </>
                             )}
