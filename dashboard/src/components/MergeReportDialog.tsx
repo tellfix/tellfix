@@ -65,7 +65,7 @@ function CandidateRowItem({
         aria-pressed={active}
         onClick={() => onSelect(item.id)}
         className={cn(
-          "flex w-full flex-col gap-1 rounded-lg px-3 py-2.5 text-left focus-ring focus-ring-inset hover:bg-interactive-hover disabled:pointer-events-none disabled:opacity-50",
+          "flex w-full flex-col gap-1 rounded-lg px-3 py-2.5 text-left focus-ring focus-ring-inset hover:bg-interactive-hover disabled:pointer-events-none disabled:opacity-60",
           active && "bg-interactive-hover",
         )}
       >
@@ -369,7 +369,7 @@ function MergeReportDialogContent({
               type="button"
               disabled={busy}
               onClick={onCloseWithoutLinking}
-              className="rounded-md px-2 py-1 text-xs text-muted focus-ring hover:bg-interactive-hover hover:text-emphasis disabled:pointer-events-none disabled:opacity-50"
+              className="rounded-md px-2 py-1 text-xs text-muted focus-ring hover:bg-interactive-hover hover:text-emphasis disabled:pointer-events-none disabled:opacity-60"
             >
               Close without linking
             </button>
