@@ -175,21 +175,21 @@ export type AdfNode =
   | { type: "bulletList"; content: AdfListItem[] }
   | { type: "codeBlock"; content?: AdfText[] };
 
-export interface AdfListItem {
+interface AdfListItem {
   type: "listItem";
   content: AdfNode[];
 }
 
-export type AdfInline = AdfText | { type: "hardBreak" };
+type AdfInline = AdfText | { type: "hardBreak" };
 
-export interface AdfText {
+interface AdfText {
   type: "text";
   /** Never empty: Jira refuses an empty text node. */
   text: string;
   marks?: AdfMark[];
 }
 
-export type AdfMark = { type: "strong" } | { type: "code" } | { type: "link"; attrs: { href: string } };
+type AdfMark = { type: "strong" } | { type: "code" } | { type: "link"; attrs: { href: string } };
 
 /** The Jira form: the summary, the Description, and page, browser, viewport
  *  and locale on their own for the Environment field. */
@@ -204,7 +204,7 @@ export interface RenderedAdfTicket {
 export type AdfRenderOptions = Partial<Record<keyof TicketFiles, string>>;
 
 /** A `TextRun`: text Teams shows as it is, never as Markdown. */
-export interface AdaptiveTextRun {
+interface AdaptiveTextRun {
   type: "TextRun";
   text: string;
   weight?: "Bolder";
@@ -214,13 +214,13 @@ export interface AdaptiveTextRun {
   selectAction?: AdaptiveOpenUrl;
 }
 
-export interface AdaptiveOpenUrl {
+interface AdaptiveOpenUrl {
   type: "Action.OpenUrl";
   title?: string;
   url: string;
 }
 
-export type AdaptiveElement =
+type AdaptiveElement =
   | { type: "RichTextBlock"; inlines: AdaptiveTextRun[]; spacing?: "None" | "Small" | "Medium"; separator?: boolean }
   | { type: "Image"; url: string; altText: string; size: "Auto"; selectAction?: AdaptiveOpenUrl };
 
@@ -233,7 +233,7 @@ export interface AdaptiveCard {
   msteams: { width: "Full" };
 }
 
-export interface TeamsMessage {
+interface TeamsMessage {
   type: "message";
   attachments: Array<{
     contentType: "application/vnd.microsoft.card.adaptive";
@@ -284,9 +284,9 @@ const CONSOLE_ERRORS_MAX = 20;
  *  fine, are in Tellfix. */
 const FAILED_REQUESTS_MAX = 10;
 /** Steps a ticket lists: the last ones, nearest the bug. The rest are in Tellfix. */
-export const TICKET_STEPS_MAX = 10;
+const TICKET_STEPS_MAX = 10;
 /** Stack lines a ticket shows: enough for the frames that crashed. */
-export const TICKET_STACK_MAX = 10;
+const TICKET_STACK_MAX = 10;
 /** The widget keeps 10; a host could send more. */
 const SLOW_INTERACTIONS_MAX = 10;
 
@@ -2139,7 +2139,7 @@ function discordQuote(s: string): string {
  * links (`[text](url)`), mentions (`<@id>`, which `allowed_mentions` also
  * stops from pinging) and, at the start of a line, headings and lists.
  */
-export function escapeDiscord(s: string): string {
+function escapeDiscord(s: string): string {
   return s.replace(/[\\*_~`|<>[\]]/g, "\\$&").replace(/^(\s*)([#-])/gm, "$1\\$2");
 }
 
