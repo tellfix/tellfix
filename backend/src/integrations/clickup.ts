@@ -11,17 +11,11 @@ import {
   type ClickupCatalog,
   type ClickupTasksOptions,
 } from "@tellfix/integrations";
-import type { ClickupDestinationConfig, ClickupWebhookRef, DestinationInputs } from "@tellfix/shared";
+import type { ClickupDestinationConfig, DestinationInputs } from "@tellfix/shared";
 
-import {
-  asSealedCredentials,
-  connectionContext,
-  openCredentials,
-  sealCredentials,
-  UnreadableCredentialsError,
-} from "../store/credentials.ts";
+import { UnreadableCredentialsError } from "../store/credentials.ts";
 import type { ConnectionRecord, DestinationRecord, Store } from "../store/types.ts";
-import { openToken, reportUnreadableToken, unreadableToken } from "./tokens.ts";
+import { openToken, reportUnreadableToken, sealWebhookSecret, unreadableToken } from "./tokens.ts";
 import { createProjectWebhookRemover, errorText } from "./webhook-lifecycle.ts";
 
 // The backend's side of ClickUp: our OAuth app's settings, a connection's
@@ -86,40 +80,6 @@ function clickupWebhookUrl(publicUrl: string, connectionId: string, projectId: s
 /** What every webhook a connection made starts with, to find them again. */
 function clickupWebhookPrefix(publicUrl: string, connectionId: string): string {
   return `${publicUrl}/webhooks/clickup/${encodeURIComponent(connectionId)}/`;
-}
-
-/** Ties a sealed webhook secret to its connection and project: it won't open
- *  for any other. */
-function secretContext(conn: Pick<ConnectionRecord, "teamId" | "provider" | "externalId">, projectId: string): string {
-  return `webhook:${connectionContext(conn)}:${projectId}`;
-}
-
-/** Seals a webhook's signing secret for one connection's destination in one project. */
-export function sealWebhookSecret(
-  settings: ClickupSettings,
-  conn: Pick<ConnectionRecord, "teamId" | "provider" | "externalId">,
-  projectId: string,
-  secret: string,
-): Promise<string> {
-  return sealCredentials(secret, { key: settings.encryptionKey, context: secretContext(conn, projectId) });
-}
-
-/** A destination webhook's signing secret. Throws `UnreadableCredentialsError`
- *  when there is none, or none this key opens. */
-export function openWebhookSecret(
-  settings: ClickupSettings,
-  conn: ConnectionRecord,
-  projectId: string,
-  webhook: ClickupWebhookRef,
-): Promise<string> {
-  if (!webhook.secret) throw new UnreadableCredentialsError("the webhook has no secret");
-  let sealed;
-  try {
-    sealed = asSealedCredentials(webhook.secret);
-  } catch (err) {
-    throw new UnreadableCredentialsError("the webhook's secret isn't sealed", { cause: err });
-  }
-  return openCredentials(sealed, { key: settings.encryptionKey, context: secretContext(conn, projectId) });
 }
 
 /** A stored destination as the options `clickupTasks()` takes. */
