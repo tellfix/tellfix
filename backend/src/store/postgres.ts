@@ -691,6 +691,25 @@ export function createPostgresStore(db: DB): FullStore {
           .limit(1);
         return row !== undefined;
       },
+      async listUnsubscribedEmails(projectId, emails) {
+        const normalized = [...new Set(emails.map((email) => email.trim().toLowerCase()))];
+        const result = new Set<string>();
+        if (normalized.length === 0) return result;
+        const CHUNK = 500;
+        for (let i = 0; i < normalized.length; i += CHUNK) {
+          const rows = await db
+            .select({ email: emailUnsubscribes.email })
+            .from(emailUnsubscribes)
+            .where(
+              and(
+                eq(emailUnsubscribes.projectId, projectId),
+                inArray(emailUnsubscribes.email, normalized.slice(i, i + CHUNK)),
+              ),
+            );
+          for (const row of rows) result.add(row.email);
+        }
+        return result;
+      },
       async unsubscribeEmail(projectId, email) {
         await db
           .insert(emailUnsubscribes)
