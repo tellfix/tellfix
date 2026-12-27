@@ -6,6 +6,16 @@
 @import "./styles/tokens.css";
 
 @custom-variant dark (&:is(.dark *));
+/* Hover is for a mouse or trackpad. Tailwind's own hover: checks only
+   (hover: hover), which some Android phones claim, so a tapped control kept its
+   hover look until the next tap. */
+@custom-variant hover {
+  @media (hover: hover) and (pointer: fine) {
+    &:hover {
+      @slot;
+    }
+  }
+}
 
 /* ============================================================
    TELLFIX WIDGET - shadow-scoped design tokens
@@ -53,8 +63,8 @@
 
 @layer base {
   .bb-root {
-    /* No grey flash over a tapped control on iOS and Android: each one
-       answers the press with its own hover colour. Inherited, so set once. */
+    /* No grey tap flash over a tapped control on iOS and Android; hover stays
+       gated to fine pointers so taps don't stick. Inherited, so set once. */
     -webkit-tap-highlight-color: transparent;
   }
   /* A tap fires at once instead of waiting out a double-tap zoom, and a
