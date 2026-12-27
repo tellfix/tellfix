@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode, type RefObject } from "react";
 
 import { Button } from "./ui/button";
 
@@ -14,6 +14,7 @@ export function InlineConfirm({
   error,
   onConfirm,
   onCancel,
+  returnFocusRef,
 }: {
   message: ReactNode;
   confirmLabel: string;
@@ -25,17 +26,20 @@ export function InlineConfirm({
   error?: string | null;
   onConfirm: () => void;
   onCancel: () => void;
+  /** Explicit trigger element to focus on close (e.g. for Safari where mouse clicks do not focus buttons). */
+  returnFocusRef?: RefObject<HTMLElement | null>;
 }) {
   const cancelRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const returnTarget = returnFocusRef?.current ?? previous;
     cancelRef.current?.focus();
     return () => {
       // Only a focus that went with the strip: by now someone may be typing elsewhere.
-      if (document.activeElement === document.body && previous?.isConnected) previous.focus();
+      if (document.activeElement === document.body && returnTarget?.isConnected) returnTarget.focus();
     };
-  }, []);
+  }, [returnFocusRef]);
 
   return (
     <div
