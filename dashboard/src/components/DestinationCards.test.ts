@@ -694,12 +694,17 @@ describe("destination card inline confirmations and per-action busy state", () =
       expect(alert?.textContent).toContain(label);
       expect(alert?.textContent).toContain("Web App");
       expect(alert?.textContent).toContain("encrypted webhook URL");
-      expect(host.querySelector("form")?.closest('[aria-hidden="true"]')).not.toBeNull();
+      const inertBody = button("Save").closest("[inert]");
+      expect(inertBody).not.toBeNull();
+      expect(inertBody?.getAttribute("aria-hidden")).toBeNull();
+      expect(tabbableDescendants(inertBody!)).toHaveLength(0);
+      expect(document.activeElement).toBe(button("Cancel"));
 
       await click("Cancel");
       expect(deleteConn).not.toHaveBeenCalled();
       expect(host.querySelector('[role="alert"]')).toBeNull();
-      expect(host.querySelector("form")?.closest('[aria-hidden="true"]')).toBeNull();
+      expect(button("Save").closest("[inert]")).toBeNull();
+      expect(document.activeElement).toBe(button("Remove"));
 
       await click("Remove");
       await act(async () => {
@@ -718,7 +723,7 @@ describe("destination card inline confirmations and per-action busy state", () =
       expect(host.querySelector('[role="alert"]')).not.toBeNull();
       const errorEl = [...host.querySelectorAll("p")].find((p) => p.textContent === "Could not remove destination");
       expect(errorEl).toBeDefined();
-      expect(errorEl?.closest('[aria-hidden="true"]')).toBeNull();
+      expect(errorEl?.closest("[inert]")).toBeNull();
 
       await click(confirmLabel);
       expect(deleteConn).toHaveBeenCalledTimes(2);
