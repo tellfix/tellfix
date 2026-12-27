@@ -185,6 +185,7 @@ export function CsvImportWizard({
 
   const headers = useMemo(() => rows?.[0] ?? [], [rows]);
   const bodyRows = useMemo(() => (rows ? rows.slice(1) : []), [rows]);
+  const columnSamples = useMemo(() => headers.map((_, idx) => firstNonEmptyCell(bodyRows, idx)), [headers, bodyRows]);
 
   const normalizedSource = source.trim().toLowerCase();
   const sourceValid = normalizedSource !== "" && SOURCE_NAME_RE.test(normalizedSource);
@@ -211,8 +212,10 @@ export function CsvImportWizard({
     [headers, assignments],
   );
 
+  const needsParsed = step >= 3;
+
   const parsed: ParsedFile | null = useMemo(() => {
-    if (!rows || !mappingValid || !sourceValid) return null;
+    if (!needsParsed || !rows || !mappingValid || !sourceValid) return null;
     try {
       return csvRowsToImport(rows, {
         format,
@@ -222,7 +225,7 @@ export function CsvImportWizard({
     } catch {
       return null;
     }
-  }, [rows, mappingValid, sourceValid, format, normalizedSource, assignments]);
+  }, [needsParsed, rows, mappingValid, sourceValid, format, normalizedSource, assignments]);
 
   // Rows with an id an earlier row has: the server skips all but the first.
   const repeatedIds = useMemo(
@@ -230,10 +233,12 @@ export function CsvImportWizard({
     [parsed],
   );
 
+  const hasMissingCreatedAt = useMemo(() => parsed?.items.some((item) => !item.createdAt) ?? false, [parsed]);
+
   // Sent one batch at a time, as the server goes by the order they reach it:
   // it keeps the first row with an id, dates rows without a date as they
   // arrive, and sends reports to the trackers batch by batch.
-  const inOrder = deliver || repeatedIds > 0 || (parsed?.items.some((item) => !item.createdAt) ?? false);
+  const inOrder = deliver || repeatedIds > 0 || hasMissingCreatedAt;
 
   // A run outlives a render, so it calls the handler the parent gave last.
   const onImportedRef = useRef(onImported);
@@ -710,7 +715,7 @@ export function CsvImportWizard({
                 <tbody>
                   {headers.map((header, idx) => {
                     const displayHeader = header.trim() || `Column ${idx + 1}`;
-                    const sample = firstNonEmptyCell(bodyRows, idx);
+                    const sample = columnSamples[idx] ?? "";
                     return (
                       <tr key={`${idx}-${displayHeader}`}>
                         <td className="break-words px-3 py-2 font-bold text-emphasis">
