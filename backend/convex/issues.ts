@@ -278,6 +278,30 @@ export const relatedCounts = serverQuery({
   },
 });
 
+export const featureRecipientPage = serverQuery({
+  args: {
+    projectId: v.string(),
+    featureId: v.string(),
+    after: nullable(position),
+  },
+  handler: async (ctx, { projectId, featureId, after }) => {
+    const rows: { id: string; email: string }[] = [];
+    let bytes = 0;
+    let read = 0;
+    for await (const row of ordered(ctx, { projectId, featureId }, after ?? undefined)) {
+      const email = row.metadata.identity?.email;
+      if (typeof email === "string") {
+        rows.push({ id: row.id, email });
+      }
+      bytes += getDocumentSize(row);
+      if (++read >= 256 || bytes >= 4 * 1024 * 1024) {
+        return { rows, after: { createdAt: row.createdAt, id: row.id } };
+      }
+    }
+    return { rows, after: null };
+  },
+});
+
 export const get = serverQuery({
   args: { id: v.string() },
   handler: async (ctx, { id }) => {

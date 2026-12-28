@@ -1,4 +1,11 @@
 .git
+.github
+docs
+e2e
+extension
+integrations
+mobile
+scripts
 **/node_modules
 **/dist
 **/.env

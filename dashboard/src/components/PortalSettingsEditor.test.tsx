@@ -17,14 +17,22 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-function mount(name: string) {
+function getSwitchByLabel(host: HTMLElement, label: string): HTMLButtonElement | null {
+  return (
+    [...host.querySelectorAll<HTMLButtonElement>('button[role="switch"]')].find((el) => {
+      const labelId = el.getAttribute("aria-labelledby");
+      return labelId ? document.getElementById(labelId)?.textContent === label : false;
+    }) ?? null
+  );
+}
+
+function mount(name: string, admin = true) {
   const project = { id: "p1", name, portalEnabled: false, portalSlug: null, portalShowDeclined: false } as Project;
   const save = vi.spyOn(api, "updateProject").mockResolvedValue({ ...project, portalEnabled: true });
   const host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
-  act(() => root?.render(<PortalSettingsEditor project={project} admin onChange={() => {}} />));
-  const enable = () =>
-    act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Enable public voting portal"]')?.click());
+  act(() => root?.render(<PortalSettingsEditor project={project} admin={admin} onChange={() => {}} />));
+  const enable = () => act(async () => getSwitchByLabel(host, "Enable public voting portal")?.click());
   const type = (value: string) =>
     act(() => {
       const input = host.querySelector("input");
@@ -61,6 +69,38 @@ describe("PortalSettingsEditor slugs", () => {
 });
 
 describe("PortalSettingsEditor switches", () => {
+  it("link aria-labelledby and aria-describedby to visible label and description text", () => {
+    const { host } = mount("Acme");
+    const expected = [
+      [
+        "Enable public voting portal",
+        "Publish a guest-accessible roadmap and upvote board for features you mark public.",
+      ],
+      ["Show declined features on portal", "Off by default so the public roadmap focuses on open and shipped work."],
+    ] as const;
+
+    const switches = [...host.querySelectorAll<HTMLButtonElement>('button[role="switch"]')];
+    expect(switches).toHaveLength(expected.length);
+
+    for (const [label, description] of expected) {
+      const control = getSwitchByLabel(host, label);
+      expect(control).not.toBeNull();
+      expect(control?.getAttribute("aria-label")).toBeNull();
+      const descriptionId = control?.getAttribute("aria-describedby");
+      expect(descriptionId).toBeTruthy();
+      expect(document.getElementById(descriptionId!)?.textContent).toBe(description);
+    }
+  });
+
+  it("disable switches for non-admin users", () => {
+    const { host } = mount("Acme", false);
+    const switches = [...host.querySelectorAll<HTMLButtonElement>('button[role="switch"]')];
+    expect(switches).toHaveLength(2);
+    for (const control of switches) {
+      expect(control.disabled).toBe(true);
+    }
+  });
+
   it("keep the focus while a save is in flight, and refuse a second change", async () => {
     const { host, save } = mount("Acme");
     let finish = () => {};
@@ -70,7 +110,7 @@ describe("PortalSettingsEditor switches", () => {
           finish = () => resolve({ id: "p1", portalShowDeclined: true } as Project);
         }),
     );
-    const declined = host.querySelector<HTMLButtonElement>('[aria-label="Show declined features on portal"]');
+    const declined = getSwitchByLabel(host, "Show declined features on portal");
     if (!declined) throw new Error("no switch");
     declined.focus();
     await act(async () => declined.click());

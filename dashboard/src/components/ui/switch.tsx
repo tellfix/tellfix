@@ -1,4 +1,4 @@
-import type { ComponentProps, MouseEvent } from "react";
+import { useId, type ComponentProps, type MouseEvent, type ReactNode } from "react";
 
 import { cn } from "@/lib/utils";
 
@@ -53,4 +53,71 @@ function Switch({
   );
 }
 
-export { Switch };
+type SwitchRowDensity = "default" | "compact";
+
+interface SwitchRowProps {
+  label: ReactNode;
+  description?: ReactNode;
+  checked: boolean;
+  onCheckedChange: (checked: boolean) => void;
+  disabled?: boolean;
+  /** Refuses a change without `disabled`, which would drop the focus. */
+  busy?: boolean;
+  density?: SwitchRowDensity;
+  id?: string;
+  className?: string;
+}
+
+/**
+ * Shared labeled switch row. Generates unique IDs via `useId()` and wires the
+ * underlying `Switch` to its visible label (`aria-labelledby`) and optional
+ * explanatory description (`aria-describedby`).
+ */
+function SwitchRow({
+  label,
+  description,
+  checked,
+  onCheckedChange,
+  disabled = false,
+  busy = false,
+  density = "default",
+  id,
+  className,
+}: SwitchRowProps) {
+  const generatedId = useId();
+  const baseId = id ?? generatedId;
+  const labelId = `${baseId}-label`;
+  const descriptionId = `${baseId}-description`;
+
+  const hasDescription =
+    description !== undefined && description !== null && description !== false && description !== "";
+  const compact = density === "compact";
+
+  return (
+    <div
+      data-slot="switch-row"
+      className={cn("flex justify-between", compact ? "items-start gap-3" : "items-center gap-4", className)}
+    >
+      <div className="min-w-0">
+        <p id={labelId} className={cn(compact ? "text-xs" : "text-sm", "text-emphasis")}>
+          {label}
+        </p>
+        {hasDescription && (
+          <p id={descriptionId} className={cn("text-xs text-muted", !compact && "mt-0.5")}>
+            {description}
+          </p>
+        )}
+      </div>
+      <Switch
+        checked={checked}
+        disabled={disabled}
+        busy={busy}
+        aria-labelledby={labelId}
+        aria-describedby={hasDescription ? descriptionId : undefined}
+        onCheckedChange={onCheckedChange}
+      />
+    </div>
+  );
+}
+
+export { Switch, SwitchRow };
