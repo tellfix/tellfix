@@ -25,6 +25,7 @@ import { isValidEmail, normalizeEmail } from "./email-validation.ts";
 import { unsubscribeUrl } from "./lifecycle-emails.ts";
 import { checkRateLimit, type RateRule } from "./rate-limit.ts";
 import { reportLinks, toDuplicateTarget, toIssues, toIssueSummaries } from "./serialize.ts";
+import { mapBounded } from "../storage/types.ts";
 
 /** Normalizes a tag name into a URL-safe project-unique slug. */
 export function slugifyTag(name: string): string {
@@ -163,54 +164,75 @@ export async function deliveriesForIssues(
   return byIssue;
 }
 
+/** Max concurrent fallback `adapter.getUser` lookups for former team members. */
+const USER_LOOKUP_CONCURRENCY = 10;
+
+/** Loads collaboration user profiles for the given IDs, querying current team
+ *  members first (concurrently per unique team) and falling back to
+ *  bounded-concurrency `store.auth` lookups for former members. */
+export async function loadCollaborationUsers(
+  store: Deps["store"],
+  userIds: Iterable<string | null | undefined>,
+  teamIds?: Iterable<string>,
+): Promise<Map<string, IssueAssignee>> {
+  const map = new Map<string, IssueAssignee>();
+  const wanted = new Set<string>();
+  for (const id of userIds) if (id) wanted.add(id);
+  if (wanted.size === 0) return map;
+
+  const teams = store.teams;
+  if (teams && teamIds) {
+    const uniqueTeams = [...new Set([...teamIds].filter(Boolean))];
+    if (uniqueTeams.length > 0) {
+      const memberLists = await Promise.all(uniqueTeams.map((tid) => teams.members(tid)));
+      for (const m of memberLists.flat()) {
+        if (!wanted.has(m.userId) || map.has(m.userId)) continue;
+        map.set(m.userId, {
+          id: m.userId,
+          email: m.email,
+          ...(m.name && { name: m.name }),
+          ...(m.image && { image: m.image }),
+        });
+      }
+    }
+  }
+
+  const missing = [...wanted].filter((id) => !map.has(id));
+  if (missing.length > 0 && store.auth) {
+    const adapter = store.auth.adapter();
+    if (adapter.getUser) {
+      await mapBounded(missing, USER_LOOKUP_CONCURRENCY, async (id) => {
+        const user = await adapter.getUser?.(id);
+        if (user) {
+          map.set(id, {
+            id: user.id,
+            email: user.email,
+            ...(user.name && { name: user.name }),
+            ...(user.image && { image: user.image }),
+          });
+        }
+      });
+    }
+  }
+
+  return map;
+}
+
 async function loadRowMeta(
   store: Deps["store"],
   rows: readonly { id: string; assigneeId: string | null }[],
   teamIds?: readonly string[],
 ) {
   const issueIds = rows.map((r) => r.id);
-  const assigneeIds = [...new Set(rows.map((r) => r.assigneeId).filter((id): id is string => id !== null))];
 
   const [tagsMap, unresolvedMap, assignees] = await Promise.all([
     store.collaboration ? store.collaboration.tagsForIssues(issueIds) : new Map<string, ProjectTagRecord[]>(),
     store.collaboration ? store.collaboration.unresolvedThreadCounts(issueIds) : new Map<string, number>(),
-    (async () => {
-      const map = new Map<string, IssueAssignee>();
-      if (assigneeIds.length === 0) return map;
-      const assigneeSet = new Set(assigneeIds);
-      const teams = store.teams;
-      if (teams && teamIds && teamIds.length > 0) {
-        const uniqueTeams = [...new Set(teamIds)];
-        const memberLists = await Promise.all(uniqueTeams.map((tid) => teams.members(tid)));
-        for (const m of memberLists.flat()) {
-          if (!assigneeSet.has(m.userId)) continue;
-          map.set(m.userId, {
-            id: m.userId,
-            email: m.email,
-            ...(m.name && { name: m.name }),
-            ...(m.image && { image: m.image }),
-          });
-        }
-      }
-      const missing = assigneeIds.filter((id) => !map.has(id));
-      if (missing.length > 0 && store.auth) {
-        const adapter = store.auth.adapter();
-        await Promise.all(
-          missing.map(async (id) => {
-            const user = await adapter.getUser?.(id);
-            if (user) {
-              map.set(id, {
-                id: user.id,
-                email: user.email,
-                ...(user.name && { name: user.name }),
-                ...(user.image && { image: user.image }),
-              });
-            }
-          }),
-        );
-      }
-      return map;
-    })(),
+    loadCollaborationUsers(
+      store,
+      rows.map((r) => r.assigneeId),
+      teamIds,
+    ),
   ]);
 
   return { tagsMap, unresolvedMap, assignees };
