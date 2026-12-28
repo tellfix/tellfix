@@ -10,6 +10,7 @@ import {
   serverQuery,
   strip,
 } from "./lib/server.ts";
+import { emptyUsageIndex } from "./lib/usageBuckets.ts";
 import { emailCaptureMode, nullable } from "./validators.ts";
 
 // Store.projects. See src/store/types.ts for the contract.
@@ -98,6 +99,7 @@ export const create = serverMutation({
       createdAt: Date.now(),
       issueCount: 0,
       issueIndex: emptyIssueIndex(),
+      usageIndex: emptyUsageIndex(),
     };
     await ctx.db.insert("projects", record);
     return record;
@@ -458,6 +460,14 @@ export const remove = serverMutation({
       .withIndex("by_project_email", (q) => q.eq("projectId", id))) {
       budget.read(unsub);
       await ctx.db.delete("emailUnsubscribes", unsub._id);
+      budget.write();
+      if (budget.exhausted()) return { done: false };
+    }
+
+    budget.query();
+    for await (const bucket of ctx.db.query("usageBuckets").withIndex("by_project_day", (q) => q.eq("projectId", id))) {
+      budget.read(bucket);
+      await ctx.db.delete("usageBuckets", bucket._id);
       budget.write();
       if (budget.exhausted()) return { done: false };
     }
