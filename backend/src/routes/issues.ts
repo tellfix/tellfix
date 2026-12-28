@@ -1,6 +1,14 @@
 import { Hono, type Context } from "hono";
 import { z } from "zod";
-import type { IssueStatus, IssueTriagePatch, SimilarIssue } from "@tellfix/shared";
+import {
+  INTEGRATION_PROVIDERS,
+  ISSUE_CLOSE_REASONS,
+  ISSUE_PRIORITIES,
+  ISSUE_STATUSES,
+  type IssueStatus,
+  type IssueTriagePatch,
+  type SimilarIssue,
+} from "@tellfix/shared";
 
 import { deliverIssue, takesNewReports } from "../integrations/dispatch.ts";
 import { pushStatusBatch, pushStatusEverywhere } from "../integrations/syncs.ts";
@@ -23,39 +31,16 @@ const featureLink = z.object({ featureId: z.string().min(1).nullable() });
  *  destinations only, `destinationId` to that one (one webhook of several). */
 const sendSchema = z
   .object({
-    provider: z
-      .enum([
-        "github",
-        "azure-devops",
-        "slack",
-        "linear",
-        "jira",
-        "webhook",
-        "teams",
-        "discord",
-        "shortcut",
-        "gitlab",
-        "clickup",
-        "trello",
-        "asana",
-        "notion",
-        "zendesk",
-        "intercom",
-        "monday",
-        "basecamp",
-        "wrike",
-        "teamwork",
-      ])
-      .optional(),
+    provider: z.enum(INTEGRATION_PROVIDERS).optional(),
     destinationId: z.string().min(1).optional(),
   })
   .nullable();
 
 const triageSchema = z
   .object({
-    status: z.enum(["new", "open", "in_progress", "resolved", "closed"]).optional(),
-    priority: z.enum(["none", "low", "medium", "high", "urgent"]).optional(),
-    closeReason: z.enum(["wont_fix", "duplicate", "not_reproducible", "spam"]).nullable().optional(),
+    status: z.enum(ISSUE_STATUSES).optional(),
+    priority: z.enum(ISSUE_PRIORITIES).optional(),
+    closeReason: z.enum(ISSUE_CLOSE_REASONS).nullable().optional(),
     /** Merge into this report: closes as a duplicate pointing there. */
     duplicateOf: z.string().min(1).nullable().optional(),
     /** When resolving, set false to suppress the automated resolution email. */
