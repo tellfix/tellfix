@@ -12,7 +12,6 @@ import { FormField } from "../components/ui/form-field";
 import { Input } from "../components/ui/input";
 import { Loading } from "../components/ui/loading";
 import { RadioGroup, RadioGroupItem } from "../components/ui/radio-group";
-import { StatusBanner } from "../components/ui/status-banner";
 import { track } from "../lib/analytics";
 import { api, isAuthRedirect } from "../lib/api";
 import {
@@ -37,6 +36,7 @@ import {
   subscriptionStatusMessage,
 } from "../lib/billing-copy";
 import { usePageRestore } from "../lib/use-page-restore";
+import { useSaveFeedback } from "../lib/use-save-feedback";
 import {
   DEFAULT_BILLING_PERIOD,
   EVERY_PLAN_INCLUDES,
@@ -282,26 +282,20 @@ function ProjectsSection({ subscription }: { subscription: Subscription }) {
 function SpendCapSection({ subscription }: { subscription: Subscription }) {
   const [saved, setSaved] = useState(subscription.spendCapCents);
   const [value, setValue] = useState(saved === null ? "" : String(saved / 100));
-  const [status, setStatus] = useState<{ kind: "idle" | "saving" | "saved" } | { kind: "error"; error: string }>({
-    kind: "idle",
-  });
+  const feedback = useSaveFeedback();
 
   async function save(e: React.SubmitEvent) {
     e.preventDefault();
+    if (feedback.pending) return;
     const cents = parseSpendCap(value);
     if (cents === "invalid") {
-      setStatus({ kind: "error", error: "Enter an amount in dollars, up to $10,000, or leave it blank for no cap." });
+      feedback.fail("Enter an amount in dollars, up to $10,000, or leave it blank for no cap.");
       return;
     }
-    setStatus({ kind: "saving" });
-    try {
+    await feedback.run(async () => {
       const res = await api.setSpendCap(cents);
       setSaved(res.spendCapCents);
-      setStatus({ kind: "saved" });
-    } catch (err) {
-      if (isAuthRedirect(err)) return;
-      setStatus({ kind: "error", error: err instanceof Error ? err.message : "Could not save the spend cap" });
-    }
+    }, "Saved.");
   }
 
   return (
@@ -318,7 +312,7 @@ function SpendCapSection({ subscription }: { subscription: Subscription }) {
         <FormField
           label="Cap on extra reports, in USD a month."
           labelClassName="text-muted"
-          error={status.kind === "error" ? status.error : null}
+          error={feedback.error}
           errorClassName="mt-3 text-sm"
           className="mt-4"
         >
@@ -329,23 +323,20 @@ function SpendCapSection({ subscription }: { subscription: Subscription }) {
                 inputMode="decimal"
                 value={value}
                 placeholder="No cap"
+                readOnly={feedback.pending}
                 onChange={(e) => {
                   setValue(e.target.value);
-                  if (status.kind === "error") setStatus({ kind: "idle" });
+                  feedback.clear();
                 }}
                 className="w-40"
               />
-              <Button type="submit" variant="secondary" disabled={status.kind === "saving"}>
-                {status.kind === "saving" ? "Saving…" : "Save cap"}
+              <Button type="submit" variant="secondary" aria-disabled={feedback.pending}>
+                {feedback.pending ? "Saving…" : "Save cap"}
               </Button>
             </div>
           )}
         </FormField>
-        {status.kind === "saved" && (
-          <StatusBanner variant="status" className="mt-3 text-sm text-muted">
-            Saved.
-          </StatusBanner>
-        )}
+        {feedback.saved && <p className="mt-3 text-sm text-muted">{feedback.saved}</p>}
       </form>
     </section>
   );
