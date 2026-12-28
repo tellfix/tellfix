@@ -612,4 +612,120 @@ describe("ShareLinkPopover", () => {
       false,
     );
   });
+
+  it("preserves focus and blocks duplicate clicks on privacy switches while saving", async () => {
+    getIssueShareMock.mockResolvedValue({
+      share: {
+        id: "sh_busy",
+        issueId: "iss_busy",
+        includeReporter: false,
+        allowGuestComments: false,
+        createdAt: "2026-12-17T10:00:00Z",
+      },
+    });
+
+    let resolveReporter: ((res: { share: IssueShare }) => void) | null = null;
+    let resolveComments: ((res: { share: IssueShare }) => void) | null = null;
+    updateIssueShareMock
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveReporter = resolve;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveComments = resolve;
+          }),
+      );
+
+    const host = render("iss_busy");
+    const shareBtn = host.querySelector("button");
+    if (!shareBtn) throw new Error("Share button not found");
+
+    await act(async () => {
+      shareBtn.click();
+    });
+
+    const [reporterToggle, guestCommentsToggle] = Array.from(
+      document.body.querySelectorAll<HTMLButtonElement>('button[role="switch"]'),
+    );
+    if (!reporterToggle) throw new Error("Include reporter toggle not found");
+    if (!guestCommentsToggle) throw new Error("Allow guest comments toggle not found");
+
+    act(() => {
+      reporterToggle.focus();
+    });
+    expect(document.activeElement).toBe(reporterToggle);
+
+    await act(async () => {
+      reporterToggle.click();
+    });
+    expect(updateIssueShareMock).toHaveBeenCalledTimes(1);
+    expect(updateIssueShareMock).toHaveBeenLastCalledWith("iss_busy", { includeReporter: true });
+    expect(reporterToggle.disabled).toBe(false);
+    expect(reporterToggle.getAttribute("aria-disabled")).toBe("true");
+    expect(guestCommentsToggle.disabled).toBe(false);
+    expect(guestCommentsToggle.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(reporterToggle);
+
+    await act(async () => {
+      reporterToggle.click();
+      guestCommentsToggle.click();
+    });
+    expect(updateIssueShareMock).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(reporterToggle);
+
+    await act(async () => {
+      resolveReporter?.({
+        share: {
+          id: "sh_busy",
+          issueId: "iss_busy",
+          includeReporter: true,
+          allowGuestComments: false,
+          createdAt: "2026-12-17T10:00:00Z",
+        },
+      });
+    });
+    expect(reporterToggle.getAttribute("aria-disabled")).toBeNull();
+    expect(guestCommentsToggle.getAttribute("aria-disabled")).toBeNull();
+    expect(document.activeElement).toBe(reporterToggle);
+
+    act(() => {
+      guestCommentsToggle.focus();
+    });
+    expect(document.activeElement).toBe(guestCommentsToggle);
+
+    await act(async () => {
+      guestCommentsToggle.click();
+    });
+    expect(updateIssueShareMock).toHaveBeenCalledTimes(2);
+    expect(updateIssueShareMock).toHaveBeenLastCalledWith("iss_busy", { allowGuestComments: true });
+    expect(guestCommentsToggle.disabled).toBe(false);
+    expect(guestCommentsToggle.getAttribute("aria-disabled")).toBe("true");
+    expect(reporterToggle.disabled).toBe(false);
+    expect(reporterToggle.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(guestCommentsToggle);
+
+    await act(async () => {
+      guestCommentsToggle.click();
+    });
+    expect(updateIssueShareMock).toHaveBeenCalledTimes(2);
+    expect(document.activeElement).toBe(guestCommentsToggle);
+
+    await act(async () => {
+      resolveComments?.({
+        share: {
+          id: "sh_busy",
+          issueId: "iss_busy",
+          includeReporter: true,
+          allowGuestComments: true,
+          createdAt: "2026-12-17T10:00:00Z",
+        },
+      });
+    });
+    expect(guestCommentsToggle.getAttribute("aria-disabled")).toBeNull();
+    expect(document.activeElement).toBe(guestCommentsToggle);
+  });
 });
