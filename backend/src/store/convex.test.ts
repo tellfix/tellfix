@@ -541,3 +541,184 @@ it("batches listUnsubscribedEmails into one RPC per 500 unique addresses and ski
   );
   expect(query).toHaveBeenCalledTimes(2);
 });
+
+it("counts unresolved root threads across 100 issues without scanning large replies or resolved comments", async () => {
+  const t = convexTest({ schema, modules, transactionLimits: true });
+  const client = caller(t);
+  const { collaboration } = createConvexStore(client);
+  const issueIds = Array.from({ length: 100 }, (_, i) => `issue-${String(i).padStart(3, "0")}`);
+  const largeBody = "x".repeat(60_000);
+
+  // 100 issues x (2 large replies + 2 large resolved roots) = ~24 MiB of non-open
+  // comments, which exceeds Convex's 16 MiB transaction read limit if scanned via by_issue.
+  for (let start = 0; start < 100; start += 10) {
+    await t.run(async ({ db }) => {
+      for (let i = start; i < start + 10; i++) {
+        const issueId = issueIds[i]!;
+        const openCount = i % 3;
+        const parentId = openCount > 0 ? `open-${i}-0` : `resolved-${i}-0`;
+        for (let o = 0; o < openCount; o++) {
+          await db.insert("issueComments", {
+            id: `open-${i}-${o}`,
+            projectId: "proj-1",
+            issueId,
+            authorId: null,
+            parentCommentId: null,
+            body: "open root",
+            resolvedAt: null,
+            resolvedBy: null,
+            createdAt: 1 + o,
+            updatedAt: 1 + o,
+          });
+        }
+        for (let res = 0; res < 2; res++) {
+          await db.insert("issueComments", {
+            id: `resolved-${i}-${res}`,
+            projectId: "proj-1",
+            issueId,
+            authorId: null,
+            parentCommentId: null,
+            body: largeBody,
+            resolvedAt: 100,
+            resolvedBy: "user-1",
+            createdAt: 10 + res,
+            updatedAt: 10 + res,
+          });
+        }
+        for (let r = 0; r < 2; r++) {
+          await db.insert("issueComments", {
+            id: `reply-${i}-${r}`,
+            projectId: "proj-1",
+            issueId,
+            authorId: null,
+            parentCommentId: parentId,
+            body: largeBody,
+            resolvedAt: null,
+            resolvedBy: null,
+            createdAt: 20 + r,
+            updatedAt: 20 + r,
+          });
+        }
+      }
+    });
+  }
+
+  expect(await client.query(api.collaboration.unresolvedThreadCounts, { issueIds: [] })).toEqual([]);
+
+  // Include duplicate issue IDs to verify deduplication and first-seen ordering.
+  const withDuplicates = [issueIds[2]!, ...issueIds, issueIds[1]!, issueIds[0]!];
+  const raw = await client.query(api.collaboration.unresolvedThreadCounts, { issueIds: withDuplicates });
+  const expectedOrder = [...new Set(withDuplicates)]
+    .map((issueId) => ({ issueId, count: Number(issueId.slice(-3)) % 3 }))
+    .filter((entry) => entry.count > 0);
+  expect(raw).toEqual(expectedOrder);
+
+  const mapped = await collaboration.unresolvedThreadCounts(withDuplicates);
+  expect(mapped.size).toBe(expectedOrder.length);
+  expect(mapped.get("issue-000")).toBeUndefined();
+  expect(mapped.get("issue-001")).toBe(1);
+  expect(mapped.get("issue-002")).toBe(2);
+});
+
+it("loads tagsForIssues across 100 issues with deduplication, shared tags, orphaned tagIds, and deterministic sort", async () => {
+  const t = convexTest({ schema, modules, transactionLimits: true });
+  const client = caller(t);
+  const { collaboration } = createConvexStore(client);
+  const issueIds = Array.from({ length: 100 }, (_, i) => `issue-${String(i).padStart(3, "0")}`);
+
+  await t.run(async ({ db }) => {
+    // Two tags with the same name to verify secondary sort by id, plus distinct names.
+    const seedTags = [
+      { id: "tag-z", name: "Zeta", slug: "zeta" },
+      { id: "tag-a2", name: "Alpha", slug: "alpha-2" },
+      { id: "tag-a1", name: "Alpha", slug: "alpha-1" },
+      { id: "tag-m", name: "Mid", slug: "mid" },
+    ];
+    for (const tag of seedTags) {
+      await db.insert("projectTags", {
+        ...tag,
+        projectId: "proj-1",
+        description: null,
+        createdAt: 1,
+      });
+    }
+    for (let i = 0; i < 100; i++) {
+      const issueId = issueIds[i]!;
+      if (i === 0) {
+        // Only an orphaned tag link -> issue should be omitted from results.
+        await db.insert("issueTags", { issueId, tagId: "tag-orphaned", createdAt: 1 });
+        continue;
+      }
+      if (i === 1) {
+        // No tags at all -> issue should be omitted from results.
+        continue;
+      }
+      // Insert in unsorted order along with an orphaned tag reference.
+      await db.insert("issueTags", { issueId, tagId: "tag-z", createdAt: 1 });
+      await db.insert("issueTags", { issueId, tagId: "tag-orphaned", createdAt: 2 });
+      await db.insert("issueTags", { issueId, tagId: "tag-a2", createdAt: 3 });
+      await db.insert("issueTags", { issueId, tagId: "tag-a1", createdAt: 4 });
+      if (i % 2 === 0) {
+        await db.insert("issueTags", { issueId, tagId: "tag-m", createdAt: 5 });
+      }
+    }
+  });
+
+  expect(await client.query(api.collaboration.tagsForIssues, { issueIds: [] })).toEqual([]);
+
+  const withDuplicates = [issueIds[5]!, ...issueIds, issueIds[2]!, issueIds[0]!];
+  const raw = await client.query(api.collaboration.tagsForIssues, { issueIds: withDuplicates });
+  const expectedIds = [...new Set(withDuplicates)].filter((id) => id !== "issue-000" && id !== "issue-001");
+  expect(raw.map((r) => r.issueId)).toEqual(expectedIds);
+
+  const mapped = await collaboration.tagsForIssues(withDuplicates);
+  expect(mapped.size).toBe(98);
+  expect(mapped.get("issue-000")).toBeUndefined();
+  expect(mapped.get("issue-001")).toBeUndefined();
+  expect(mapped.get("issue-002")?.map((tag) => tag.id)).toEqual(["tag-a1", "tag-a2", "tag-m", "tag-z"]);
+  expect(mapped.get("issue-003")?.map((tag) => tag.id)).toEqual(["tag-a1", "tag-a2", "tag-z"]);
+});
+
+it("pages listFeatureRecipients across Convex transaction limits and projects only id and email", async () => {
+  const t = convexTest({ schema, modules, transactionLimits: true });
+  const client = caller(t);
+  const query = vi.spyOn(client, "query");
+  const { projects, features, issues } = createConvexStore(client);
+  const { id: projectId } = await projects.create({
+    teamId: "t",
+    name: "Recipients page",
+    key: generateProjectKey(),
+    allowedOrigins: [],
+  });
+  const feature = await features.create({ projectId, title: "Big feature", description: null });
+  const template = issueInput(projectId);
+  const at = new Date("2026-01-01").getTime();
+  const total = 300;
+  for (let start = 0; start < total; start += 100) {
+    await t.run(async ({ db }) => {
+      for (let i = start; i < start + 100; i++) {
+        const id = String(i).padStart(4, "0");
+        await db.insert("issues", {
+          ...template,
+          id,
+          createdAt: at,
+          featureId: feature.id,
+          audioTranscript: null,
+          videoTranscript: null,
+          metadata: {
+            ...template.metadata,
+            identity: i % 2 === 0 ? { email: `user${id}@example.com` } : undefined,
+          },
+        });
+      }
+    });
+  }
+
+  query.mockClear();
+  const recipients = await issues.listFeatureRecipients(projectId, feature.id);
+  expect(query.mock.calls.length).toBeGreaterThan(1);
+  expect(recipients).toHaveLength(total / 2);
+  expect(recipients[0]).toEqual({ id: "0298", email: "user0298@example.com" });
+  expect(recipients.at(-1)).toEqual({ id: "0000", email: "user0000@example.com" });
+  expect(Object.keys(recipients[0] ?? {}).sort()).toEqual(["email", "id"]);
+});
