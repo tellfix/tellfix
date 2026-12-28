@@ -63,6 +63,16 @@ function setInputValue(input: HTMLInputElement, value: string) {
   });
 }
 
+/** Finds a switch by its visible label referenced through aria-labelledby. */
+function getSwitchByLabel(host: HTMLElement, label: string): HTMLButtonElement | null {
+  return (
+    [...host.querySelectorAll<HTMLButtonElement>('button[role="switch"]')].find((el) => {
+      const labelId = el.getAttribute("aria-labelledby");
+      return labelId ? document.getElementById(labelId)?.textContent === label : false;
+    }) ?? null
+  );
+}
+
 /** Whether a section shows "Saved" beside its title. */
 function sectionSaved(host: HTMLElement, title: string): boolean {
   const heading = [...host.querySelectorAll("p")].find((p) => p.textContent === title);
@@ -148,9 +158,7 @@ describe("NotificationsEditor", () => {
     expect(onChange).toHaveBeenLastCalledWith({ id: "proj_1", emailCapture: "required" });
 
     // 2. Toggle switch
-    const receiptSwitch = host.querySelector<HTMLButtonElement>(
-      'button[role="switch"][aria-label="Send receipt email"]',
-    )!;
+    const receiptSwitch = getSwitchByLabel(host, "Send receipt email")!;
     expect(receiptSwitch.getAttribute("aria-checked")).toBe("true");
     await act(async () => receiptSwitch.click());
     expect(updateProjectMock).toHaveBeenCalledWith("proj_1", { sendReceiptEmail: false });
@@ -179,9 +187,7 @@ describe("NotificationsEditor", () => {
     updateProjectMock.mockImplementation(async (_id: string, patch: Partial<Project>) => ({ ...project, ...patch }));
     const host = mount(<NotificationsEditor project={project} admin onChange={() => {}} />);
 
-    const notice = host.querySelector<HTMLButtonElement>(
-      'button[role="switch"][aria-label="Show fixed notice in the widget"]',
-    )!;
+    const notice = getSwitchByLabel(host, "Show fixed notice in the widget")!;
     expect(notice.getAttribute("aria-checked")).toBe("false");
     await act(async () => notice.click());
     expect(updateProjectMock).toHaveBeenCalledWith("proj_1", { showFixedNotice: true });
@@ -229,9 +235,7 @@ describe("NotificationsEditor", () => {
     updateProjectMock.mockImplementation(async (_id: string, patch: Partial<Project>) => ({ ...project, ...patch }));
     const host = mount(<NotificationsEditor project={project} admin onChange={() => {}} />);
 
-    const nameSwitch = host.querySelector<HTMLButtonElement>(
-      'button[role="switch"][aria-label="Ask for visitor name (optional)"]',
-    )!;
+    const nameSwitch = getSwitchByLabel(host, "Ask for visitor name (optional)")!;
     expect(nameSwitch.getAttribute("aria-checked")).toBe("false");
     await act(async () => nameSwitch.click());
     expect(updateProjectMock).toHaveBeenCalledWith("proj_1", { nameCapture: true });
@@ -393,7 +397,7 @@ describe("NotificationsEditor", () => {
     updateProjectMock.mockRejectedValueOnce(new Error("Not your team"));
     updateProjectMock.mockImplementation(async (_id: string, patch: Partial<Project>) => ({ ...project, ...patch }));
     const host = mount(<LiveNotifications initial={project} />);
-    const button = host.querySelector<HTMLButtonElement>(`button[role="switch"][aria-label="${toggle}"]`)!;
+    const button = getSwitchByLabel(host, toggle)!;
 
     await act(async () => button.click());
     expect(host.querySelector('[role="alert"]')?.textContent).toBe("Not your team");
@@ -442,7 +446,7 @@ describe("NotificationsEditor", () => {
     const controls = [...host.querySelectorAll<HTMLButtonElement | HTMLInputElement>("button, input, textarea")];
     expect(controls.filter((control) => control.disabled)).toEqual([]);
     expect(reply.readOnly).toBe(true);
-    act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Send receipt email"]')!.click());
+    act(() => getSwitchByLabel(host, "Send receipt email")!.click());
     expect(updateProjectMock).toHaveBeenCalledTimes(1);
     await act(async () => answer());
     expect(reply.readOnly).toBe(false);
@@ -513,6 +517,35 @@ describe("NotificationsEditor", () => {
     await act(async () => saved({ ...project, emailCapture: "required" }));
     expect(document.activeElement).toBe(radios[2]);
     expect(radios.map((r) => r.getAttribute("aria-disabled"))).toEqual([null, null, null]);
+  });
+
+  it("links all four switches to their visible labels and descriptions and disables them for non-admins", () => {
+    const host = mount(<NotificationsEditor project={makeProject()} admin onChange={() => {}} />);
+    const expected = [
+      ["Ask for visitor name (optional)", "Show an optional name field for unauthenticated visitors"],
+      ["Send receipt email", "Confirm submission with a summary link"],
+      ["Email reporter when resolved", "Notify the visitor when an issue resolves or a requested feature ships"],
+      ["Show fixed notice in the widget", 'Say "Fixed since you reported it" on the reporter\'s next visit'],
+    ] as const;
+
+    const switches = [...host.querySelectorAll<HTMLButtonElement>('button[role="switch"]')];
+    expect(switches).toHaveLength(expected.length);
+
+    for (const [label, description] of expected) {
+      const control = getSwitchByLabel(host, label);
+      expect(control).not.toBeNull();
+      expect(control?.getAttribute("aria-label")).toBeNull();
+      const descriptionId = control?.getAttribute("aria-describedby");
+      expect(descriptionId).toBeTruthy();
+      expect(document.getElementById(descriptionId!)?.textContent).toBe(description);
+    }
+
+    const memberHost = mount(<NotificationsEditor project={makeProject()} admin={false} onChange={() => {}} />);
+    const memberSwitches = [...memberHost.querySelectorAll<HTMLButtonElement>('button[role="switch"]')];
+    expect(memberSwitches).toHaveLength(expected.length);
+    for (const control of memberSwitches) {
+      expect(control.disabled).toBe(true);
+    }
   });
 });
 

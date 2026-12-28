@@ -7,7 +7,7 @@ import { savedFields, type ProjectChange } from "../lib/useProject";
 import { CopyButton } from "./CopyButton";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
-import { Switch } from "./ui/switch";
+import { SwitchRow } from "./ui/switch";
 
 // The backend's rule (backend/src/store/portal-slug.ts).
 const SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{0,48}[a-z0-9]$/;
@@ -30,33 +30,6 @@ function portalUrlFor(slug: string): string {
   const path = `/p/${encodeURIComponent(slug)}/features`;
   if (typeof window === "undefined") return path;
   return `${window.location.origin}${path}`;
-}
-
-function ToggleRow({
-  label,
-  description,
-  checked,
-  disabled,
-  busy,
-  onChange,
-}: {
-  label: string;
-  description: string;
-  checked: boolean;
-  disabled: boolean;
-  /** Refuses a change without `disabled`, which would drop the focus. */
-  busy: boolean;
-  onChange: (next: boolean) => void;
-}) {
-  return (
-    <div className="flex items-center justify-between gap-4">
-      <div className="min-w-0">
-        <p className="text-sm text-emphasis">{label}</p>
-        <p className="mt-0.5 text-xs text-muted">{description}</p>
-      </div>
-      <Switch checked={checked} disabled={disabled} busy={busy} aria-label={label} onCheckedChange={onChange} />
-    </div>
-  );
 }
 
 /** Per-project opt-in public voting portal & roadmap settings editor. */
@@ -137,13 +110,13 @@ export function PortalSettingsEditor({
 
   return (
     <div className="space-y-5 rounded-xl bg-elevated p-5">
-      <ToggleRow
+      <SwitchRow
         label="Enable public voting portal"
         description="Publish a guest-accessible roadmap and upvote board for features you mark public."
         checked={project.portalEnabled}
         disabled={!admin}
         busy={saving}
-        onChange={toggleEnabled}
+        onCheckedChange={toggleEnabled}
       />
 
       <form onSubmit={saveSlug}>
@@ -193,13 +166,13 @@ export function PortalSettingsEditor({
         </div>
       )}
 
-      <ToggleRow
+      <SwitchRow
         label="Show declined features on portal"
         description="Off by default so the public roadmap focuses on open and shipped work."
         checked={project.portalShowDeclined}
         disabled={!admin}
         busy={saving}
-        onChange={(portalShowDeclined) => void patch({ portalShowDeclined })}
+        onCheckedChange={(portalShowDeclined) => void patch({ portalShowDeclined })}
       />
 
       {error && (
