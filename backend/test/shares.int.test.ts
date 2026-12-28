@@ -13,7 +13,16 @@ import { MAX_GUEST_COMMENTS, SHARED_RATE_LIMIT } from "../src/routes/shares.ts";
 import { getStorage } from "../src/storage/index.ts";
 import { getStore } from "../src/store/index.ts";
 import { requireModule } from "../src/store/modules.ts";
-import { authCookie, makeIssue, makeProject, makeUser, REPORT_METADATA, seedTrial, subscribeUser } from "./helpers.ts";
+import {
+  addMember,
+  authCookie,
+  makeIssue,
+  makeProject,
+  makeUser,
+  REPORT_METADATA,
+  seedTrial,
+  subscribeUser,
+} from "./helpers.ts";
 
 const DAY = 24 * 60 * 60_000;
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
@@ -729,6 +738,56 @@ describe("guest report share links", () => {
     });
     const [comment] = (await (await app.request(`/api/shared/${share.token}/comments`)).json()) as SharedComment[];
     expect(comment).toMatchObject({ authorKind: "team", authorName: "Team" });
+  });
+
+  it("falls back to Team for blank display names, resolves former members via auth, and never exposes emails", async () => {
+    const { cookie, issueId, project } = await seedReport();
+    const share = await createShare(cookie, issueId, { allowGuestComments: true });
+    const adapter = getStore().auth.adapter();
+    const blank = await adapter.createUser!({
+      id: crypto.randomUUID(),
+      email: "blank-secret@acme.test",
+      emailVerified: null,
+      name: "   ",
+    });
+    await addMember(project.teamId, blank.id, "member");
+    const former = await adapter.createUser!({
+      id: crypto.randomUUID(),
+      email: "former-secret@acme.test",
+      emailVerified: null,
+      name: "  Alex Former  ",
+    });
+    const collab = requireModule(getStore(), "collaboration");
+    await collab.createComment({
+      issueId,
+      authorId: blank.id,
+      parentCommentId: null,
+      visibility: "public",
+      body: "Blank name reply",
+      mentionedUserIds: [],
+    });
+    await collab.createComment({
+      issueId,
+      authorId: former.id,
+      parentCommentId: null,
+      visibility: "public",
+      body: "Former member reply",
+      mentionedUserIds: [],
+    });
+    const res = await app.request(`/api/shared/${share.token}/comments`);
+    expect(res.status).toBe(200);
+    const raw = await res.text();
+    expect(raw).not.toContain("blank-secret@acme.test");
+    expect(raw).not.toContain("former-secret@acme.test");
+    const comments = JSON.parse(raw) as SharedComment[];
+    expect(comments.find((c) => c.body === "Blank name reply")).toMatchObject({
+      authorKind: "team",
+      authorName: "Team",
+    });
+    expect(comments.find((c) => c.body === "Former member reply")).toMatchObject({
+      authorKind: "team",
+      authorName: "Alex Former",
+    });
   });
 
   it("answers 404 on the comment routes of an expired link, and of a Team without a plan", async () => {
