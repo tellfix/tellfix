@@ -20,6 +20,7 @@ import type { ImportOutcome } from "@tellfix/shared";
 
 import { api, isAuthRedirect } from "../lib/api";
 import { cn } from "../lib/utils";
+import { ScrollRegion } from "./ScrollRegion";
 import { Button } from "./ui/button";
 import { FormField } from "./ui/form-field";
 import { Input } from "./ui/input";
@@ -185,6 +186,7 @@ export function CsvImportWizard({
 
   const headers = useMemo(() => rows?.[0] ?? [], [rows]);
   const bodyRows = useMemo(() => (rows ? rows.slice(1) : []), [rows]);
+  const columnSamples = useMemo(() => headers.map((_, idx) => firstNonEmptyCell(bodyRows, idx)), [headers, bodyRows]);
 
   const normalizedSource = source.trim().toLowerCase();
   const sourceValid = normalizedSource !== "" && SOURCE_NAME_RE.test(normalizedSource);
@@ -211,8 +213,10 @@ export function CsvImportWizard({
     [headers, assignments],
   );
 
+  const needsParsed = step >= 3;
+
   const parsed: ParsedFile | null = useMemo(() => {
-    if (!rows || !mappingValid || !sourceValid) return null;
+    if (!needsParsed || !rows || !mappingValid || !sourceValid) return null;
     try {
       return csvRowsToImport(rows, {
         format,
@@ -222,7 +226,7 @@ export function CsvImportWizard({
     } catch {
       return null;
     }
-  }, [rows, mappingValid, sourceValid, format, normalizedSource, assignments]);
+  }, [needsParsed, rows, mappingValid, sourceValid, format, normalizedSource, assignments]);
 
   // Rows with an id an earlier row has: the server skips all but the first.
   const repeatedIds = useMemo(
@@ -230,10 +234,12 @@ export function CsvImportWizard({
     [parsed],
   );
 
+  const hasMissingCreatedAt = useMemo(() => parsed?.items.some((item) => !item.createdAt) ?? false, [parsed]);
+
   // Sent one batch at a time, as the server goes by the order they reach it:
   // it keeps the first row with an id, dates rows without a date as they
   // arrive, and sends reports to the trackers batch by batch.
-  const inOrder = deliver || repeatedIds > 0 || (parsed?.items.some((item) => !item.createdAt) ?? false);
+  const inOrder = deliver || repeatedIds > 0 || hasMissingCreatedAt;
 
   // A run outlives a render, so it calls the handler the parent gave last.
   const onImportedRef = useRef(onImported);
@@ -710,7 +716,7 @@ export function CsvImportWizard({
                 <tbody>
                   {headers.map((header, idx) => {
                     const displayHeader = header.trim() || `Column ${idx + 1}`;
-                    const sample = firstNonEmptyCell(bodyRows, idx);
+                    const sample = columnSamples[idx] ?? "";
                     return (
                       <tr key={`${idx}-${displayHeader}`}>
                         <td className="break-words px-3 py-2 font-bold text-emphasis">
@@ -808,7 +814,7 @@ export function CsvImportWizard({
                 <p className="text-xs font-bold text-emphasis">
                   Sample rows ({Math.min(parsed.items.length, SAMPLE_PREVIEW_LIMIT)} of {parsed.items.length})
                 </p>
-                <div className="overflow-x-auto rounded-xl bg-background p-2">
+                <ScrollRegion label="Sample rows" className="overflow-x-auto rounded-xl bg-background p-2">
                   <table className="w-full text-left text-xs">
                     <thead>
                       <tr className="text-muted">
@@ -838,7 +844,7 @@ export function CsvImportWizard({
                       ))}
                     </tbody>
                   </table>
-                </div>
+                </ScrollRegion>
               </div>
             )}
 
@@ -873,13 +879,18 @@ export function CsvImportWizard({
                     (1-based spreadsheet row numbers)
                   </span>
                 </div>
-                <ul className="max-h-40 space-y-1 overflow-y-auto text-xs text-default">
-                  {parsed.problems.map((problem) => (
-                    <li key={`${problem.row}:${problem.error}`}>
-                      <span className="font-bold text-emphasis">Row {problem.row}:</span> {problem.error}
-                    </li>
-                  ))}
-                </ul>
+                <ScrollRegion
+                  label="Rows that cannot be imported"
+                  className="-mx-2 max-h-40 overflow-y-auto rounded-lg px-2"
+                >
+                  <ul className="space-y-1 text-xs text-default">
+                    {parsed.problems.map((problem) => (
+                      <li key={`${problem.row}:${problem.error}`}>
+                        <span className="font-bold text-emphasis">Row {problem.row}:</span> {problem.error}
+                      </li>
+                    ))}
+                  </ul>
+                </ScrollRegion>
               </div>
             )}
 
@@ -982,19 +993,21 @@ export function CsvImportWizard({
             {done && totalFailedCount > 0 && (
               <div className="space-y-2 rounded-xl bg-background p-4">
                 <p className="text-xs font-bold text-error">Rows not imported ({totalFailedCount})</p>
-                <ul className="max-h-48 space-y-1 overflow-y-auto text-xs text-default">
-                  {clientProblems.map((problem) => (
-                    <li key={`client-${problem.row}-${problem.error}`}>
-                      <span className="font-bold text-emphasis">Row {problem.row}:</span> {problem.error}
-                    </li>
-                  ))}
-                  {serverFailed.map((item) => (
-                    <li key={`server-${item.index}-${item.error}`}>
-                      <span className="font-bold text-emphasis">{item.originalId ?? `#${item.index + 1}`}:</span>{" "}
-                      {item.error}
-                    </li>
-                  ))}
-                </ul>
+                <ScrollRegion label="Rows not imported" className="-mx-2 max-h-48 overflow-y-auto rounded-lg px-2">
+                  <ul className="space-y-1 text-xs text-default">
+                    {clientProblems.map((problem) => (
+                      <li key={`client-${problem.row}-${problem.error}`}>
+                        <span className="font-bold text-emphasis">Row {problem.row}:</span> {problem.error}
+                      </li>
+                    ))}
+                    {serverFailed.map((item) => (
+                      <li key={`server-${item.index}-${item.error}`}>
+                        <span className="font-bold text-emphasis">{item.originalId ?? `#${item.index + 1}`}:</span>{" "}
+                        {item.error}
+                      </li>
+                    ))}
+                  </ul>
+                </ScrollRegion>
               </div>
             )}
 

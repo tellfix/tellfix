@@ -392,7 +392,8 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
             label="Include reporter details"
             description="Their identity, custom fields, and request headers and bodies. Hidden by default."
             checked={includeReporter}
-            disabled={busy || !loaded}
+            disabled={!loaded}
+            busy={busy}
             onCheckedChange={() => void handleToggleReporter()}
           />
 
@@ -401,7 +402,8 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
             label="Allow guest comments"
             description="Let anyone with this link read public replies and post comments. Off by default."
             checked={allowGuestComments}
-            disabled={busy || !loaded}
+            disabled={!loaded}
+            busy={busy}
             onCheckedChange={() => void handleToggleGuestComments()}
           />
 
