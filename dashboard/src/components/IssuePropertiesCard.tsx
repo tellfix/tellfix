@@ -126,7 +126,9 @@ export function IssuePropertiesCard({
 
   return (
     <section aria-label="Properties" className="mb-6 rounded-xl bg-elevated p-4">
-      <Eyebrow className="mb-3 block">Properties</Eyebrow>
+      <Eyebrow as="h2" className="mb-3 block">
+        Properties
+      </Eyebrow>
       <div className="space-y-2.5">
         <Row label="Status">
           <div className="flex items-center gap-1.5">

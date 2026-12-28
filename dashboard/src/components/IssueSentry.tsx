@@ -16,7 +16,9 @@ export function IssueSentry({ issue }: { issue: Pick<Issue, "sentry" | "metadata
 
   return (
     <div className="mb-6">
-      <Eyebrow className="block px-1 pb-2">Sentry</Eyebrow>
+      <Eyebrow as="h2" className="block px-1 pb-2">
+        Sentry
+      </Eyebrow>
       <div className="space-y-2 rounded-xl bg-elevated p-4">
         {event && (
           <div className="pb-2">
