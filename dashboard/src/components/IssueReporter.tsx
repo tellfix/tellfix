@@ -49,7 +49,9 @@ export function ReporterCard({
 
   return (
     <div className="mb-6">
-      <Eyebrow className="block px-1 pb-2">Reported by</Eyebrow>
+      <Eyebrow as="h2" className="block px-1 pb-2">
+        Reported by
+      </Eyebrow>
       <div className="overflow-hidden rounded-xl bg-elevated">
         <div className="p-4">
           <div className="flex items-center gap-3">
