@@ -6,6 +6,7 @@ import { PortalSlugConflictError } from "./portal-slug.ts";
 import { TagConflictError } from "./tag-conflict.ts";
 import type {
   FeatureRecord,
+  FeatureRecipientRecord,
   FeatureRequestRecord,
   FeatureVoteRecord,
   IdempotencyKey,
@@ -282,6 +283,16 @@ export function createMemoryStore(): Store {
             },
           }),
         );
+      },
+      async listFeatureRecipients(projectId, featureId) {
+        const recipients: FeatureRecipientRecord[] = [];
+        for (const issue of pageIssues(projectId, { featureId })) {
+          const email = issue.metadata.identity?.email;
+          if (typeof email === "string") {
+            recipients.push({ id: issue.id, email });
+          }
+        }
+        return recipients;
       },
       async listSimilarityCandidates(projectId, { status, kind, limit, since } = {}) {
         const matches = memoryFilter({ status, kind, since });
