@@ -37,6 +37,7 @@ function makeIssue(id: string, projectId: string, overrides: Partial<IssueRecord
     audioMime: null,
     audioTranscript: null,
     audioTranscriptStatus: null,
+    attachments: null,
     region: null,
     metadata: {
       url: "https://app.acme.test",
