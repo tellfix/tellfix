@@ -14,8 +14,27 @@ FROM base AS build
 # Fetch against the lockfile alone so the dependency layer survives source edits.
 COPY pnpm-lock.yaml pnpm-workspace.yaml package.json ./
 RUN --mount=type=cache,id=pnpm,target=/pnpm/store pnpm fetch --frozen-lockfile
+# Copy workspace manifests before installing so source edits reuse the node_modules layer.
+COPY backend/package.json ./backend/package.json
+COPY dashboard/package.json ./dashboard/package.json
+COPY widget/package.json ./widget/package.json
+COPY packages/angular/package.json ./packages/angular/package.json
+COPY packages/cli/package.json ./packages/cli/package.json
+COPY packages/core/package.json ./packages/core/package.json
+COPY packages/import/package.json ./packages/import/package.json
+COPY packages/integrations/package.json ./packages/integrations/package.json
+COPY packages/pricing/package.json ./packages/pricing/package.json
+COPY packages/react/package.json ./packages/react/package.json
+COPY packages/replay/package.json ./packages/replay/package.json
+COPY packages/server/package.json ./packages/server/package.json
+COPY packages/shared/package.json ./packages/shared/package.json
+COPY packages/svelte/package.json ./packages/svelte/package.json
+COPY packages/vscode/package.json ./packages/vscode/package.json
+COPY packages/vue/package.json ./packages/vue/package.json
+COPY packages/web/package.json ./packages/web/package.json
+RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
+    pnpm install --frozen-lockfile --offline --ignore-scripts --filter "@tellfix/backend..." --filter "@tellfix/dashboard..." --filter "@tellfix/widget..."
 COPY . .
-RUN --mount=type=cache,id=pnpm,target=/pnpm/store pnpm install --frozen-lockfile --offline
 # Unset by default so the committed dashboard/.env.production applies;
 # compose.yaml passes it through to point the dashboard at another host.
 ARG VITE_API_URL
@@ -30,7 +49,7 @@ RUN pnpm --filter "@tellfix/backend..." --filter "@tellfix/dashboard..." --filte
 # Production-only node_modules for the API. dist is gitignored, so pnpm deploy
 # would skip it - it is copied from the build output separately below.
 RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
-    pnpm deploy --filter @tellfix/backend --prod --legacy /out
+    pnpm deploy --filter @tellfix/backend --prod --legacy --ignore-scripts /out
 
 FROM build AS migrate
 WORKDIR /app/backend

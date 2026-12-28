@@ -313,6 +313,7 @@ export default defineSchema({
   })
     .index("with_id", ["id"])
     .index("by_issue", ["issueId", "createdAt"])
+    .index("by_issue_open", ["issueId", "parentCommentId", "resolvedAt"])
     .index("by_parent", ["parentCommentId"])
     .index("by_project_open_issue", ["projectId", "parentCommentId", "resolvedAt", "issueId"]),
 
