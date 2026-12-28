@@ -27,6 +27,7 @@ import { isValidEmail, normalizeEmail } from "./email-validation.ts";
 import { unsubscribeUrl } from "./lifecycle-emails.ts";
 import { checkRateLimit, type RateRule } from "./rate-limit.ts";
 import { reportLinks, toDuplicateTarget, toIssues, toIssueSummaries } from "./serialize.ts";
+import { mapBounded } from "../storage/types.ts";
 
 /** Normalizes a tag name into a URL-safe project-unique slug. */
 export function slugifyTag(name: string): string {
@@ -182,13 +183,16 @@ export async function deliveriesForIssues(
   return byIssue;
 }
 
+/** Max concurrent fallback `adapter.getUser` lookups for former team members. */
+const USER_LOOKUP_CONCURRENCY = 10;
+
 /** Loads collaboration user profiles for the given IDs, querying current team
  *  members first (concurrently per unique team) and falling back to
- *  `store.auth` for former members. */
+ *  bounded-concurrency `store.auth` lookups for former members. */
 export async function loadCollaborationUsers(
   store: Deps["store"],
   userIds: Iterable<string | null | undefined>,
-  teamIds?: readonly string[],
+  teamIds?: Iterable<string>,
 ): Promise<Map<string, IssueAssignee>> {
   const map = new Map<string, IssueAssignee>();
   const wanted = new Set<string>();
@@ -196,25 +200,27 @@ export async function loadCollaborationUsers(
   if (wanted.size === 0) return map;
 
   const teams = store.teams;
-  if (teams && teamIds && teamIds.length > 0) {
-    const uniqueTeams = [...new Set(teamIds)];
-    const memberLists = await Promise.all(uniqueTeams.map((tid) => teams.members(tid)));
-    for (const m of memberLists.flat()) {
-      if (!wanted.has(m.userId)) continue;
-      map.set(m.userId, {
-        id: m.userId,
-        email: m.email,
-        ...(m.name && { name: m.name }),
-        ...(m.image && { image: m.image }),
-      });
+  if (teams && teamIds) {
+    const uniqueTeams = [...new Set([...teamIds].filter(Boolean))];
+    if (uniqueTeams.length > 0) {
+      const memberLists = await Promise.all(uniqueTeams.map((tid) => teams.members(tid)));
+      for (const m of memberLists.flat()) {
+        if (!wanted.has(m.userId) || map.has(m.userId)) continue;
+        map.set(m.userId, {
+          id: m.userId,
+          email: m.email,
+          ...(m.name && { name: m.name }),
+          ...(m.image && { image: m.image }),
+        });
+      }
     }
   }
 
   const missing = [...wanted].filter((id) => !map.has(id));
   if (missing.length > 0 && store.auth) {
     const adapter = store.auth.adapter();
-    await Promise.all(
-      missing.map(async (id) => {
+    if (adapter.getUser) {
+      await mapBounded(missing, USER_LOOKUP_CONCURRENCY, async (id) => {
         const user = await adapter.getUser?.(id);
         if (user) {
           map.set(id, {
@@ -224,8 +230,8 @@ export async function loadCollaborationUsers(
             ...(user.image && { image: user.image }),
           });
         }
-      }),
-    );
+      });
+    }
   }
 
   return map;

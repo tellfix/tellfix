@@ -62,9 +62,7 @@ export default defineSchema({
     scope: v.optional(v.string()),
     id_token: v.optional(v.string()),
     session_state: v.optional(v.string()),
-  })
-    .index("by_provider_account", ["provider", "providerAccountId"])
-    .index("by_user", ["userId"]),
+  }).index("by_provider_account", ["provider", "providerAccountId"]),
 
   verificationTokens: defineTable({
     identifier: v.string(),
@@ -298,6 +296,7 @@ export default defineSchema({
   })
     .index("with_id", ["id"])
     .index("by_issue", ["issueId", "createdAt"])
+    .index("by_issue_open", ["issueId", "parentCommentId", "resolvedAt"])
     .index("by_parent", ["parentCommentId"])
     .index("by_project_open_issue", ["projectId", "parentCommentId", "resolvedAt", "issueId"]),
 
@@ -333,10 +332,7 @@ export default defineSchema({
     commentId: v.string(),
     mentionedUserId: v.string(),
     createdAt: v.number(),
-  })
-    .index("by_comment", ["commentId"])
-    .index("by_user", ["mentionedUserId"])
-    .index("by_comment_user", ["commentId", "mentionedUserId"]),
+  }).index("by_comment", ["commentId"]),
 
   connections: defineTable({
     id: v.string(),
@@ -514,7 +510,6 @@ export default defineSchema({
     expiresAt: nullable(v.number()),
     revokedAt: nullable(v.number()),
   })
-    .index("with_id", ["id"])
     .index("by_hash", ["tokenHash"])
     .index("by_issue", ["issueId"]),
 

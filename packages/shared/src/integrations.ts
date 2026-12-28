@@ -1,48 +1,52 @@
-export type IntegrationProvider =
-  | "github"
-  | "azure-devops"
-  | "slack"
-  | "linear"
-  | "webhook"
-  | "teams"
-  | "discord"
-  | "shortcut"
-  | "gitlab"
-  | "jira"
-  | "clickup"
-  | "trello"
-  | "asana"
-  | "notion"
-  | "zendesk"
-  | "intercom"
-  | "monday"
-  | "basecamp"
-  | "wrike"
-  | "teamwork";
+export const INTEGRATION_PROVIDERS = [
+  "github",
+  "azure-devops",
+  "slack",
+  "linear",
+  "webhook",
+  "teams",
+  "discord",
+  "shortcut",
+  "gitlab",
+  "jira",
+  "clickup",
+  "trello",
+  "asana",
+  "notion",
+  "zendesk",
+  "intercom",
+  "monday",
+  "basecamp",
+  "wrike",
+  "teamwork",
+] as const;
+
+export type IntegrationProvider = (typeof INTEGRATION_PROVIDERS)[number];
 
 /** The trackers with two-way status sync: a report and the item it was sent
  *  as move between done and not done together. The backend's syncs
  *  (backend/src/integrations/syncs.ts) can only be for these, and the
  *  plan catalogue (@tellfix/pricing) says which tools sync from this list. */
-export type StatusSyncProvider = Extract<
-  IntegrationProvider,
-  | "github"
-  | "azure-devops"
-  | "linear"
-  | "shortcut"
-  | "gitlab"
-  | "jira"
-  | "clickup"
-  | "trello"
-  | "asana"
-  | "notion"
-  | "zendesk"
-  | "intercom"
-  | "monday"
-  | "basecamp"
-  | "wrike"
-  | "teamwork"
->;
+export const STATUS_SYNC_PROVIDERS = [
+  "github",
+  "azure-devops",
+  "linear",
+  "shortcut",
+  "gitlab",
+  "jira",
+  "clickup",
+  "trello",
+  "asana",
+  "notion",
+  "zendesk",
+  "intercom",
+  "monday",
+  "basecamp",
+  "wrike",
+  "teamwork",
+] as const satisfies readonly IntegrationProvider[];
+
+export type StatusSyncProvider = (typeof STATUS_SYNC_PROVIDERS)[number];
 
 /** The trackers with two-way comment sync. */
 export type CommentSyncProvider = Extract<IntegrationProvider, "github" | "linear" | "jira">;
