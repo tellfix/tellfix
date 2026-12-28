@@ -62,11 +62,3 @@ export async function adjustUsageBucket(
 ): Promise<void> {
   await adjustUsageBucketByDay(db, projectId, utcDayStart(createdAt), delta);
 }
-
-export async function deleteUsageBuckets(db: DatabaseWriter, projectId: string): Promise<void> {
-  const buckets = await db
-    .query("usageBuckets")
-    .withIndex("by_project_day", (q) => q.eq("projectId", projectId))
-    .collect();
-  for (const bucket of buckets) await db.delete("usageBuckets", bucket._id);
-}

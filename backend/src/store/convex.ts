@@ -273,7 +273,9 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
         });
       },
       async delete(id) {
-        await convex.mutation(api.projects.remove, { id });
+        while (!(await convex.mutation(api.projects.remove, { id })).done) {
+          // Each mutation deletes a bounded batch until the project row is removed.
+        }
       },
     },
 
