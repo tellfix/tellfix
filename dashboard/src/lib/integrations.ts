@@ -880,3 +880,17 @@ export function stopSendingConfirmationText({
 export function removeWebhookConfirmationText({ label, projectName }: { label: string; projectName: string }): string {
   return `Remove webhook ${label} from ${projectName}? Reports will stop being sent, and the endpoint URL and signing secret are permanently deleted and cannot be recovered.`;
 }
+
+/** Confirmation copy for permanently removing a project's Microsoft Teams or Discord destination. */
+export function removeChatDestinationConfirmationText({
+  provider,
+  label,
+  projectName,
+}: {
+  provider: "teams" | "discord";
+  label: string;
+  projectName?: string;
+}): string {
+  const scope = projectName ? ` from ${projectName}` : "";
+  return `Remove ${PROVIDER_NAME[provider]} ${label}${scope}? Reports will stop being sent, and the encrypted webhook URL is permanently deleted and cannot be recovered.`;
+}
