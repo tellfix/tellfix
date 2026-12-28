@@ -152,9 +152,11 @@ export function createPopupController({
           (result) => (result.enabled ? "Log capture on" : "Log capture off"),
         );
       },
-      open: (target, mode?: StartMode) =>
+      open: (target, mode?: StartMode) => {
+        const pendingAction: PendingAction =
+          mode === "screenshot" ? "open-screenshot" : mode === "record" ? "open-record" : "open";
         void run(
-          "open",
+          pendingAction,
           () => send<{ opened: OpenTarget }>({ type: "open", tabId, target, ...(mode && { mode }) }),
           (result) => {
             if (result.opened === "page") return "Opened site widget";
@@ -163,7 +165,8 @@ export function createPopupController({
             return "Widget opened";
           },
           { reload: false, closeAfter: true },
-        ),
+        );
+      },
       dismissCommandError: () => {
         if (commandError === null) return;
         commandError = null;
