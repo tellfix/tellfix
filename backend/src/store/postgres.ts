@@ -78,6 +78,7 @@ import {
 import type {
   CommentSyncRecord,
   DestinationRecord,
+  FeatureRecipientRecord,
   FeatureRequestRecord,
   FullStore,
   InviteAcceptance,
@@ -886,6 +887,22 @@ export function createPostgresStore(db: DB): FullStore {
             },
           }),
         );
+      },
+      async listFeatureRecipients(projectId, featureId): Promise<FeatureRecipientRecord[]> {
+        return db
+          .select({
+            id: issues.id,
+            email: sql<string>`${issues.metadata}->'identity'->>'email'`,
+          })
+          .from(issues)
+          .where(
+            and(
+              eq(issues.projectId, projectId),
+              eq(issues.featureId, featureId),
+              sql`${issues.metadata}->'identity'->>'email' is not null`,
+            ),
+          )
+          .orderBy(desc(issues.createdAt), desc(issues.id));
       },
       async listSimilarityCandidates(projectId, { status, kind, limit, since } = {}) {
         const query = db

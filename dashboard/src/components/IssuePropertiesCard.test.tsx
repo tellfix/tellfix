@@ -234,6 +234,65 @@ it("gives a tag's remove button a 24px target without widening the tag", () => {
   expect(remove?.className.split(/\s+/)).toEqual(expect.arrayContaining(["size-6", "-mr-2", "-ml-1", "-my-1"]));
 });
 
+it("exposes aria-pressed toggle state and decorative aria-hidden check icon on tag buttons", () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  roots.push(root);
+
+  function ToggleHarness() {
+    const [tags, setTags] = useState<ProjectTag[]>(TAGS.slice(0, 1));
+    return (
+      <TooltipProvider>
+        <MemoryRouter>
+          <IssuePropertiesCard
+            issue={makeIssue({ tags })}
+            projectId="p1"
+            members={[]}
+            projectTags={TAGS}
+            busy={false}
+            collaborationOn
+            canManageTags
+            onTriage={(patch) => {
+              if (patch.tagIds) {
+                setTags(TAGS.filter((t) => patch.tagIds?.includes(t.id)));
+              }
+            }}
+            onProjectTagCreated={() => {}}
+          />
+        </MemoryRouter>
+      </TooltipProvider>
+    );
+  }
+
+  act(() => root.render(<ToggleHarness />));
+  act(() => getTrigger(host).click());
+
+  const picker = getTagPicker();
+  expect(picker).not.toBeNull();
+  const findTagBtn = (name: string) =>
+    [...(picker?.querySelectorAll<HTMLButtonElement>("li button") ?? [])].find((b) => b.textContent?.trim() === name);
+
+  const checkoutBtn = findTagBtn("Checkout");
+  const mobileBtn = findTagBtn("Mobile");
+  expect(checkoutBtn?.getAttribute("aria-pressed")).toBe("true");
+  expect(mobileBtn?.getAttribute("aria-pressed")).toBe("false");
+
+  // Attached checkmark is purely decorative (aria-hidden="true", no aria-label)
+  expect(picker?.querySelector('[aria-label="Attached"]')).toBeNull();
+  const svgs = [...(checkoutBtn?.querySelectorAll("svg") ?? [])];
+  expect(svgs.length).toBe(2);
+  for (const svg of svgs) {
+    expect(svg.getAttribute("aria-hidden")).toBe("true");
+    expect(svg.hasAttribute("aria-label")).toBe(false);
+  }
+
+  // Toggling Mobile updates aria-pressed to "true" and toggling Checkout updates it to "false"
+  act(() => mobileBtn?.click());
+  expect(findTagBtn("Mobile")?.getAttribute("aria-pressed")).toBe("true");
+  act(() => checkoutBtn?.click());
+  expect(findTagBtn("Checkout")?.getAttribute("aria-pressed")).toBe("false");
+});
+
 const SAMPLE_TAG: ProjectTag = {
   id: "tag1",
   projectId: "p1",
