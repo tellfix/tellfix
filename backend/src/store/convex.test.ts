@@ -679,6 +679,50 @@ it("loads tagsForIssues across 100 issues with deduplication, shared tags, orpha
   expect(mapped.get("issue-003")?.map((tag) => tag.id)).toEqual(["tag-a1", "tag-a2", "tag-z"]);
 });
 
+it("pages listFeatureRecipients across Convex transaction limits and projects only id and email", async () => {
+  const t = convexTest({ schema, modules, transactionLimits: true });
+  const client = caller(t);
+  const query = vi.spyOn(client, "query");
+  const { projects, features, issues } = createConvexStore(client);
+  const { id: projectId } = await projects.create({
+    teamId: "t",
+    name: "Recipients page",
+    key: generateProjectKey(),
+    allowedOrigins: [],
+  });
+  const feature = await features.create({ projectId, title: "Big feature", description: null });
+  const template = issueInput(projectId);
+  const at = new Date("2026-01-01").getTime();
+  const total = 300;
+  for (let start = 0; start < total; start += 100) {
+    await t.run(async ({ db }) => {
+      for (let i = start; i < start + 100; i++) {
+        const id = String(i).padStart(4, "0");
+        await db.insert("issues", {
+          ...template,
+          id,
+          createdAt: at,
+          featureId: feature.id,
+          audioTranscript: null,
+          videoTranscript: null,
+          metadata: {
+            ...template.metadata,
+            identity: i % 2 === 0 ? { email: `user${id}@example.com` } : undefined,
+          },
+        });
+      }
+    });
+  }
+
+  query.mockClear();
+  const recipients = await issues.listFeatureRecipients(projectId, feature.id);
+  expect(query.mock.calls.length).toBeGreaterThan(1);
+  expect(recipients).toHaveLength(total / 2);
+  expect(recipients[0]).toEqual({ id: "0298", email: "user0298@example.com" });
+  expect(recipients.at(-1)).toEqual({ id: "0000", email: "user0000@example.com" });
+  expect(Object.keys(recipients[0] ?? {}).sort()).toEqual(["email", "id"]);
+});
+
 it("deletes a project larger than one transaction across bounded mutations without leaving orphans", async () => {
   const t = convexTest({ schema, modules, transactionLimits: true });
   const client = caller(t);
