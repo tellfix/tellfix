@@ -2,6 +2,7 @@ import { ConvexError, v } from "convex/values";
 
 import { deleteSearchEntry, emptyIssueIndex } from "./lib/issueIndex.ts";
 import { clearDuplicatesOf, newestFirst, removeDestination, serverMutation, serverQuery, strip } from "./lib/server.ts";
+import { deleteUsageBuckets, emptyUsageIndex } from "./lib/usageBuckets.ts";
 import { emailCaptureMode, nullable } from "./validators.ts";
 
 // Store.projects. See src/store/types.ts for the contract.
@@ -90,6 +91,7 @@ export const create = serverMutation({
       createdAt: Date.now(),
       issueCount: 0,
       issueIndex: emptyIssueIndex(),
+      usageIndex: emptyUsageIndex(),
     };
     await ctx.db.insert("projects", record);
     return record;
@@ -392,6 +394,7 @@ export const remove = serverMutation({
       .collect();
     for (const rule of rules) await ctx.db.delete("triageRules", rule._id);
 
+    await deleteUsageBuckets(ctx.db, id);
     await ctx.db.delete("projects", row._id);
   },
 });

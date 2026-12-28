@@ -750,4 +750,40 @@ describe("Billing page", () => {
     expect(host.textContent).toContain("180,000 reports a year, then $0.03 each");
     expect(host.textContent).toContain("$190 billed yearly, 2 months free");
   });
+
+  it("renders ActiveBilling section labels as h2 headings with the plan name as h3", async () => {
+    getBillingStateMock.mockResolvedValue({
+      trial: null,
+      exempt: false,
+      coveredByTeam: false,
+      hasAccess: true,
+      subscription: {
+        plan: "team",
+        period: "monthly",
+        status: "active",
+        ticketsPerPeriod: 5_000,
+        ticketsUsed: 10,
+        projectsUsed: 2,
+        projectLimit: 15,
+        overageCentsPerTicket: 4,
+        spendCapCents: null,
+        currentPeriodStart: "2026-12-15T00:00:00.000Z",
+        currentPeriodEnd: "2027-01-15T00:00:00.000Z",
+        hasAccess: true,
+      },
+    });
+    const host = await renderBilling();
+    const headings = [...host.querySelectorAll("h1, h2, h3, h4, h5, h6")].map((el) => [
+      el.tagName,
+      el.textContent?.trim(),
+    ]);
+    expect(headings).toEqual([
+      ["H1", "Billing"],
+      ["H2", "Current plan"],
+      ["H3", "Team · Monthly"],
+      ["H2", "Ticket usage"],
+      ["H2", "Projects"],
+      ["H2", "Monthly spend cap"],
+    ]);
+  });
 });
