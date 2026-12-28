@@ -20,16 +20,18 @@ async function choose(page: Page, name: RegExp) {
   await page.getByRole("button", { name }).first().tap();
 }
 
-/** The buttons of the bar `button` is in that are off screen or under 44px. */
-const badButtons = (button: Locator) =>
-  button.evaluate((el) =>
-    [...(el.parentElement?.querySelectorAll("button") ?? [])]
-      .filter((b) => {
-        const r = b.getBoundingClientRect();
-        const onScreen = r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight;
-        return !onScreen || r.width < 44 || r.height < 44;
-      })
-      .map((b) => b.getAttribute("aria-label") ?? b.textContent),
+/** The buttons of the bar `button` is in that are off screen or under `min` px. */
+const badButtons = (button: Locator, min = 44) =>
+  button.evaluate(
+    (el, min) =>
+      [...(el.parentElement?.querySelectorAll("button") ?? [])]
+        .filter((b) => {
+          const r = b.getBoundingClientRect();
+          const onScreen = r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight;
+          return !onScreen || r.width < min || r.height < min;
+        })
+        .map((b) => b.getAttribute("aria-label") ?? b.textContent),
+    min,
   );
 
 for (const viewport of SCREENS) {
@@ -59,3 +61,20 @@ for (const viewport of SCREENS) {
     });
   });
 }
+
+// Just too wide for the bar to wrap, where its buttons are at their narrowest.
+test.describe("with a mouse, at 520x600", () => {
+  test.use({ viewport: { width: 520, height: 600 }, hasTouch: false, isMobile: false });
+
+  test("the markup bar keeps every button at least 24px", async ({ page }) => {
+    await page.goto(`${WIDGET_URL}/tall.html`);
+    await page.getByRole("button", { name: "Send feedback" }).click();
+    await page
+      .getByRole("button", { name: /Full page/ })
+      .first()
+      .click();
+    const next = page.getByRole("button", { name: "Next", exact: true });
+    await expect(next).toBeEnabled({ timeout: 20_000 });
+    expect(await badButtons(next, 24)).toEqual([]);
+  });
+});

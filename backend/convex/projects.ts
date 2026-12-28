@@ -2,6 +2,7 @@ import { ConvexError, v } from "convex/values";
 
 import { deleteSearchEntry, emptyIssueIndex } from "./lib/issueIndex.ts";
 import { clearDuplicatesOf, newestFirst, removeDestination, serverMutation, serverQuery, strip } from "./lib/server.ts";
+import { deleteUsageBuckets, emptyUsageIndex } from "./lib/usageBuckets.ts";
 import { emailCaptureMode, nullable, widgetFormField } from "./validators.ts";
 
 // Store.projects. See src/store/types.ts for the contract.
@@ -93,6 +94,7 @@ export const create = serverMutation({
       createdAt: Date.now(),
       issueCount: 0,
       issueIndex: emptyIssueIndex(),
+      usageIndex: emptyUsageIndex(),
     };
     await ctx.db.insert("projects", record);
     return record;
@@ -229,6 +231,24 @@ export const isEmailUnsubscribed = serverQuery({
       .withIndex("by_project_email", (q) => q.eq("projectId", projectId).eq("email", normalized))
       .unique();
     return row !== null;
+  },
+});
+
+export const listUnsubscribedEmails = serverQuery({
+  args: { projectId: v.string(), emails: v.array(v.string()) },
+  handler: async (ctx, { projectId, emails }) => {
+    const unique = [...new Set(emails.map((email) => email.trim().toLowerCase()))];
+    if (unique.length === 0) return [];
+    const matches = await Promise.all(
+      unique.map(async (email) => {
+        const row = await ctx.db
+          .query("emailUnsubscribes")
+          .withIndex("by_project_email", (q) => q.eq("projectId", projectId).eq("email", email))
+          .unique();
+        return row ? email : null;
+      }),
+    );
+    return matches.filter((email): email is string => email !== null);
   },
 });
 
@@ -374,6 +394,7 @@ export const remove = serverMutation({
       .collect();
     for (const link of reviewLinks) await ctx.db.delete("reviewLinks", link._id);
 
+    await deleteUsageBuckets(ctx.db, id);
     await ctx.db.delete("projects", row._id);
   },
 });

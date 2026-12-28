@@ -340,7 +340,7 @@ export function WidgetFormFieldsEditor({
                             aria-label={`Move ${field.label.trim() || `field ${index + 1}`} up`}
                             aria-disabled={saving || index === 0}
                             onClick={() => moveField(index, index - 1)}
-                            className="rounded-md p-1 text-muted focus-ring hover:bg-interactive-hover hover:text-emphasis aria-disabled:opacity-30"
+                            className="rounded-md p-1 text-muted focus-ring hover:bg-interactive-hover hover:text-emphasis aria-disabled:opacity-60"
                           >
                             <ArrowUp className="h-3.5 w-3.5" />
                           </button>
@@ -355,7 +355,7 @@ export function WidgetFormFieldsEditor({
                               // React takes the row out of the page to move it down, and focus goes with it
                               focusNext.current = `field-down-${field.id}`;
                             }}
-                            className="rounded-md p-1 text-muted focus-ring hover:bg-interactive-hover hover:text-emphasis aria-disabled:opacity-30"
+                            className="rounded-md p-1 text-muted focus-ring hover:bg-interactive-hover hover:text-emphasis aria-disabled:opacity-60"
                           >
                             <ArrowDown className="h-3.5 w-3.5" />
                           </button>
@@ -373,7 +373,7 @@ export function WidgetFormFieldsEditor({
                         onClick={() => {
                           if (!saving) edit(isEditing ? null : field.id);
                         }}
-                        className="rounded-md p-1 text-muted focus-ring hover:bg-interactive-hover hover:text-emphasis aria-disabled:opacity-50"
+                        className="rounded-md p-1 text-muted focus-ring hover:bg-interactive-hover hover:text-emphasis aria-disabled:opacity-60"
                       >
                         {isEditing ? <Check className="h-3.5 w-3.5" /> : <Pencil className="h-3.5 w-3.5" />}
                       </button>
@@ -382,7 +382,7 @@ export function WidgetFormFieldsEditor({
                         aria-label={`Remove ${field.label.trim() || `field ${index + 1}`}`}
                         aria-disabled={saving}
                         onClick={() => removeField(field.id)}
-                        className="rounded-md p-1 text-muted focus-ring hover:bg-interactive-hover hover:text-error aria-disabled:opacity-50"
+                        className="rounded-md p-1 text-muted focus-ring hover:bg-interactive-hover hover:text-error aria-disabled:opacity-60"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>

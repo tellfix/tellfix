@@ -1282,6 +1282,36 @@ indexed candidates against the full text. Short or common search terms and
 other filters can still require multiple reads across the project. Each page
 runs in its own transaction, so ongoing edits can be visible between pages.
 
+**Ticket usage on existing Convex projects.** Billing usage is now summed from
+a daily count per project. New projects keep those counts from creation.
+Upgrade the API and Convex functions together, because the usage query's
+result changed. Usage stays exact for existing projects, but is counted from
+their reports, a bounded page at a time, until you run this from `backend/`
+for each one:
+
+```sh
+npx convex run --prod migrations:usageBuckets '{"secret":"<TELLFIX_SERVER_SECRET>","projectId":"<PROJECT_ID>"}'
+```
+
+Repeat until the result says `done: true`. Each call counts up to 64 reports
+and saves its progress. It is safe to interrupt, to run again, and to keep
+accepting and deleting reports meanwhile.
+
+**Feature vote counts on existing Convex deployments.** Each feature now
+stores its number of votes. Features from before the upgrade keep working:
+their votes are counted on every read until someone next votes on them. To
+store the count for all of them at once, run this from `backend/` after
+`npx convex deploy`:
+
+```sh
+npx convex run --prod migrations:featureVoteCounts '{"secret":"<TELLFIX_SERVER_SECRET>"}'
+```
+
+If the result says `done: false`, run it again with the `cursor` it returned
+added to the arguments, until it says `done: true`. If a call reads too much
+data (features with many thousands of votes), add a smaller `batchSize`, such
+as `1`. It is safe to interrupt and to run again.
+
 Run it locally first: `func start` in `backend/` after a build, with the same
 settings in a git-ignored `backend/local.settings.json`, against a local Convex
 deployment (`CONVEX_AGENT_MODE=anonymous npx convex dev`).

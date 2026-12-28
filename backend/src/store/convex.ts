@@ -19,6 +19,7 @@ import type {
   IssueCommentRecord,
   IssueEventRecord,
   FeatureRecord,
+  FeatureRecipientRecord,
   FeatureRequestRecord,
   FeatureVoteRecord,
   IssueFilter,
@@ -246,6 +247,19 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       async isEmailUnsubscribed(projectId, email) {
         return convex.query(api.projects.isEmailUnsubscribed, { projectId, email });
       },
+      async listUnsubscribedEmails(projectId, emails) {
+        const unique = [...new Set(emails.map((email) => email.trim().toLowerCase()))];
+        const result = new Set<string>();
+        const CHUNK = 500;
+        for (let i = 0; i < unique.length; i += CHUNK) {
+          const found = await convex.query(api.projects.listUnsubscribedEmails, {
+            projectId,
+            emails: unique.slice(i, i + CHUNK),
+          });
+          for (const email of found) result.add(email);
+        }
+        return result;
+      },
       async unsubscribeEmail(projectId, email) {
         await convex.mutation(api.projects.unsubscribeEmail, { projectId, email });
       },
@@ -324,6 +338,21 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
             },
           }),
         );
+      },
+      async listFeatureRecipients(projectId, featureId) {
+        type Page = FunctionReturnType<typeof api.issues.featureRecipientPage>;
+        const rows: FeatureRecipientRecord[] = [];
+        let after: Page["after"] = null;
+        do {
+          const page: Page = await convex.query(api.issues.featureRecipientPage, {
+            projectId,
+            featureId,
+            after,
+          });
+          rows.push(...page.rows);
+          after = page.after;
+        } while (after);
+        return rows;
       },
       async listSimilarityCandidates(projectId, options) {
         const { rows } = await readIssues(projectId, options, { unmergedOnly: true });
@@ -780,11 +809,22 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
         return (await convex.query(api.billing.subscriptionsForUsers, { userIds: [...userIds] })).map(toSubscription);
       },
       async countUsageForUser(userId, since, until) {
-        return convex.query(api.billing.countUsageForUser, {
+        const sinceMs = since.getTime();
+        const untilMs = until?.getTime();
+        if (untilMs !== undefined && untilMs <= sinceMs) return 0;
+        const first = await convex.query(api.billing.countUsageForUser, {
           userId,
-          since: since.getTime(),
-          ...(until ? { until: until.getTime() } : {}),
+          since: sinceMs,
+          ...(untilMs !== undefined ? { until: untilMs } : {}),
         });
+        let total = first.total;
+        let pending = first.pending;
+        while (pending.length > 0) {
+          const page = await convex.query(api.billing.countUsageScanPage, { tasks: pending });
+          total += page.count;
+          pending = page.pending;
+        }
+        return total;
       },
       async applySubscriptionEvent({ eventId, eventType, change }) {
         return convex.mutation(api.webhooks.applySubscriptionEvent, {
@@ -1304,13 +1344,18 @@ function toIssueEvent(row: Stamped<IssueEventRecord, "createdAt">): IssueEventRe
 }
 
 function toFeature(
-  row: Omit<Stamped<FeatureRecord, "createdAt" | "updatedAt">, "isPublic"> & { isPublic?: boolean },
+  row: Omit<Stamped<FeatureRecord, "createdAt" | "updatedAt">, "isPublic"> & {
+    isPublic?: boolean;
+    voteCount?: number;
+  },
 ): FeatureRecord {
+  const { voteCount, ...rest } = row;
+  void voteCount;
   return {
-    ...row,
-    isPublic: row.isPublic ?? false,
-    createdAt: new Date(row.createdAt),
-    updatedAt: new Date(row.updatedAt),
+    ...rest,
+    isPublic: rest.isPublic ?? false,
+    createdAt: new Date(rest.createdAt),
+    updatedAt: new Date(rest.updatedAt),
   };
 }
 
