@@ -185,7 +185,9 @@ export function SimilarReports({
     <section className="mb-6 rounded-xl bg-elevated p-4" aria-label="Similar reports">
       {!hasContentAbove && canPickDuplicate && (
         <div>
-          <Eyebrow className="block pb-2">Duplicates</Eyebrow>
+          <Eyebrow as="h2" className="block pb-2">
+            Duplicates
+          </Eyebrow>
           <p className="mb-3 text-xs text-muted">
             Link this report to an existing canonical report to consolidate triage.
           </p>
