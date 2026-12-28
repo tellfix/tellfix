@@ -41,7 +41,9 @@ export interface BulkUpdateIssueTagsPlan {
   events: IssueTagEvent[];
 }
 
-/** Orders tags by name, then id, matching Postgres's `ORDER BY name, id`. */
+/** Orders tags by name, then id, so every store writes the same activity text.
+ *  Postgres's own `ORDER BY name, id` follows the database's collation, which
+ *  can place upper and lower case differently. */
 export function compareTags(a: TagRef, b: TagRef): number {
   return a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
 }
