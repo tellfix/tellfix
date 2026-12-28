@@ -1,4 +1,4 @@
-import { act } from "react";
+import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Project } from "@tellfix/shared";
@@ -25,6 +25,15 @@ function mount(node: React.ReactElement) {
   roots.push(root);
   act(() => root.render(node));
   return host;
+}
+
+function setInputValue(input: HTMLInputElement, value: string) {
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+  act(() => {
+    setter?.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  });
 }
 
 afterEach(() => {
@@ -243,5 +252,170 @@ describe("DomainsEditor and AppsEditor target sizes", () => {
       allowedApps: ["com.acme.ios"],
     });
     expect(onChange).toHaveBeenCalledWith(["com.acme.ios"]);
+  });
+});
+
+describe("DomainsEditor add flow", () => {
+  it("preserves input during save and on failure, and clears after one-click retry succeeds", async () => {
+    let rejectFirst: ((err: Error) => void) | undefined;
+    updateProjectMock
+      .mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            rejectFirst = reject;
+          }),
+      )
+      .mockResolvedValueOnce({
+        allowedOrigins: ["https://app.example.com", "https://new.example.com"],
+      } as Partial<Project>);
+
+    function Harness() {
+      const [origins, setOrigins] = useState(["https://app.example.com"]);
+      return <DomainsEditor projectId="proj_1" origins={origins} onChange={setOrigins} />;
+    }
+
+    const host = mount(<Harness />);
+    const input = host.querySelector<HTMLInputElement>('input[placeholder^="myapp.com"]')!;
+    const addBtn = host.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+
+    setInputValue(input, "new.example.com");
+    expect(addBtn.disabled).toBe(false);
+
+    act(() => {
+      input.closest("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+
+    // While in flight: input stays visible with typed value, Add button disabled, duplicate submits ignored
+    expect(input.value).toBe("new.example.com");
+    expect(addBtn.disabled).toBe(true);
+    act(() => {
+      input.closest("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    expect(updateProjectMock).toHaveBeenCalledTimes(1);
+
+    // Reject -> error banner shown, input preserved, Add button re-enabled
+    await act(async () => {
+      rejectFirst?.(new Error("Network failure"));
+    });
+    expect(input.value).toBe("new.example.com");
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe("Network failure");
+    expect(addBtn.disabled).toBe(false);
+
+    // One-click retry succeeds -> chip appears, error clears, input clears
+    await act(async () => addBtn.click());
+    expect(updateProjectMock).toHaveBeenCalledTimes(2);
+    expect(updateProjectMock).toHaveBeenLastCalledWith("proj_1", {
+      allowedOrigins: ["https://app.example.com", "https://new.example.com"],
+    });
+    expect(host.textContent).toContain("new.example.com");
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(input.value).toBe("");
+    expect(addBtn.disabled).toBe(true);
+  });
+
+  it("clears both validation error and save error when editing input, and clears duplicate input without saving", async () => {
+    updateProjectMock.mockRejectedValueOnce(new Error("Save failed"));
+
+    const host = mount(<DomainsEditor projectId="proj_1" origins={["https://app.example.com"]} onChange={vi.fn()} />);
+    const input = host.querySelector<HTMLInputElement>('input[placeholder^="myapp.com"]')!;
+
+    // Validation error clears when user edits input
+    setInputValue(input, "not a domain");
+    await act(async () => {
+      input.closest("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    expect(host.textContent).toContain("Enter a domain like myapp.com");
+
+    setInputValue(input, "beta.example.com");
+    expect(host.textContent).not.toContain("Enter a domain like myapp.com");
+
+    // Save error clears when user edits input
+    await act(async () => {
+      input.closest("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe("Save failed");
+    expect(input.value).toBe("beta.example.com");
+
+    setInputValue(input, "gamma.example.com");
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+
+    // Duplicate domain clears input without calling updateProject
+    setInputValue(input, "app.example.com");
+    await act(async () => {
+      input.closest("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    expect(updateProjectMock).toHaveBeenCalledTimes(1);
+    expect(input.value).toBe("");
+  });
+});
+
+describe("AppsEditor add flow", () => {
+  it("preserves input during save and on failure, and clears after one-click retry succeeds", async () => {
+    let rejectFirst: ((err: Error) => void) | undefined;
+    updateProjectMock
+      .mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            rejectFirst = reject;
+          }),
+      )
+      .mockResolvedValueOnce({
+        allowedApps: ["com.acme.ios", "com.acme.android"],
+      } as Partial<Project>);
+
+    function Harness() {
+      const [apps, setApps] = useState(["com.acme.ios"]);
+      return <AppsEditor projectId="proj_1" apps={apps} onChange={setApps} />;
+    }
+
+    const host = mount(<Harness />);
+    const input = host.querySelector<HTMLInputElement>('input[aria-label="Bundle ID or package name"]')!;
+    const addBtn = host.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+
+    setInputValue(input, "com.acme.android");
+    expect(addBtn.disabled).toBe(false);
+
+    act(() => {
+      input.closest("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+
+    // While in flight: input stays visible with typed value, Add button disabled, duplicate submits ignored
+    expect(input.value).toBe("com.acme.android");
+    expect(addBtn.disabled).toBe(true);
+    act(() => {
+      input.closest("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    expect(updateProjectMock).toHaveBeenCalledTimes(1);
+
+    // Reject -> error banner shown, input preserved, Add button re-enabled
+    await act(async () => {
+      rejectFirst?.(new Error("Server error"));
+    });
+    expect(input.value).toBe("com.acme.android");
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe("Server error");
+    expect(addBtn.disabled).toBe(false);
+
+    // One-click retry succeeds -> chip appears, error clears, input clears
+    await act(async () => addBtn.click());
+    expect(updateProjectMock).toHaveBeenCalledTimes(2);
+    expect(updateProjectMock).toHaveBeenLastCalledWith("proj_1", {
+      allowedApps: ["com.acme.ios", "com.acme.android"],
+    });
+    expect(host.textContent).toContain("com.acme.android");
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(input.value).toBe("");
+    expect(addBtn.disabled).toBe(true);
+  });
+
+  it("clears duplicate app ID input without calling updateProject", async () => {
+    const host = mount(<AppsEditor projectId="proj_1" apps={["com.acme.ios"]} onChange={vi.fn()} />);
+    const input = host.querySelector<HTMLInputElement>('input[aria-label="Bundle ID or package name"]')!;
+
+    setInputValue(input, "com.acme.ios");
+    await act(async () => {
+      input.closest("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    expect(updateProjectMock).not.toHaveBeenCalled();
+    expect(input.value).toBe("");
   });
 });
