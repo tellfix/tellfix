@@ -18,6 +18,9 @@ import { clearBootCache, setCachedProjects } from "../lib/boot-cache";
 import { ALL_MODULES, ModulesContext } from "../lib/modules";
 import { ConsentShell } from "./ConsentPage";
 import { Eyebrow } from "./Eyebrow";
+import { ReporterCard } from "./IssueReporter";
+import { IssueSentry } from "./IssueSentry";
+import { IssueTrail } from "./IssueTrail";
 import { ProjectLayout } from "./ProjectLayout";
 import { SkipLink } from "./SkipLink";
 import { TooltipProvider } from "./ui/tooltip";
@@ -103,17 +106,49 @@ describe("accessibility shells and primitives", () => {
     }
   });
 
-  it("renders Eyebrow as span by default and supports h2 and h3", () => {
+  it("renders Eyebrow with explicit span, h2, and h3 elements", () => {
     const host = mount(
       <div>
-        <Eyebrow>Default</Eyebrow>
+        <Eyebrow as="span">Label</Eyebrow>
         <Eyebrow as="h2">Section</Eyebrow>
         <Eyebrow as="h3">Subsection</Eyebrow>
       </div>,
     );
-    expect(host.querySelector("span")?.textContent).toBe("Default");
-    expect(host.querySelector("h2")?.textContent).toBe("Section");
-    expect(host.querySelector("h3")?.textContent).toBe("Subsection");
+    const span = host.querySelector("span");
+    const h2 = host.querySelector("h2");
+    const h3 = host.querySelector("h3");
+    expect(span?.textContent).toBe("Label");
+    expect(h2?.textContent).toBe("Section");
+    expect(h3?.textContent).toBe("Subsection");
+    expect(h2?.tagName).toBe("H2");
+    expect(h3?.tagName).toBe("H3");
+    expect(host.querySelectorAll("h2, h3").length).toBe(2);
+  });
+
+  it("renders ReporterCard, IssueSentry, and legacy IssueTrail section labels as h2 headings", () => {
+    const metadata = {
+      url: "https://app.example.com/checkout",
+      title: "Checkout",
+      viewport: { width: 1280, height: 720 },
+      devicePixelRatio: 2,
+      userAgent: "Chrome",
+      language: "en-US",
+      timezone: "UTC",
+      consoleErrors: ["TypeError: cannot read property 'id' of undefined"],
+      sentry: { eventId: "evt_123" },
+    };
+    const host = mount(
+      <div>
+        <ReporterCard identity={{ name: "Ada Lovelace", email: "ada@example.com" }} fields={[]} />
+        <IssueSentry issue={{ metadata }} />
+        <IssueTrail metadata={metadata} />
+      </div>,
+    );
+    expect([...host.querySelectorAll("h2")].map((el) => el.textContent?.trim())).toEqual([
+      "Reported by",
+      "Sentry",
+      "Console errors · 1",
+    ]);
   });
 
   it("renders SkipLink first, labeled navs, and focusable main in ProjectLayout", () => {
