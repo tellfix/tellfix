@@ -89,7 +89,9 @@ export const issueIndex = serverMutation({
 /** One resumable batch per call to backfill daily `usageBuckets` for a project.
  *  Until the final batch (`cursor === null`), billing reads still scan `issues`
  *  through bounded pages. Concurrent writes at or after `cutoff` (or at/before
- *  `cursor`) update buckets immediately without drift. */
+ *  `cursor`) update buckets immediately without drift.
+ *
+ *    npx convex run migrations:usageBuckets '{"secret":"<TELLFIX_SERVER_SECRET>","projectId":"<PROJECT_ID>"}' */
 export const usageBuckets = serverMutation({
   args: { projectId: v.string() },
   handler: async (ctx, { projectId }) => {
