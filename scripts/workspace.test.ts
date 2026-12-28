@@ -155,8 +155,8 @@ describe("what each library may depend on", () => {
     };
     for (const [name, peers] of Object.entries(frameworks)) {
       const dir = `packages/${name}`;
-      // Only core, for its types: web bundles these packages, so depending
-      // on web would be a cycle.
+      // Only core, for its types and the helpers in core/bindings: web
+      // bundles these packages, so depending on web would be a cycle.
       expect(deps(dir), dir).toEqual(["@tellfix/core"]);
       expect(Object.keys(manifest(dir).peerDependencies ?? {}).toSorted(), dir).toEqual(peers);
       expect(read(`${dir}/src/index.ts`), dir).not.toMatch(/from "@tellfix\/web/);
