@@ -249,7 +249,7 @@ function InviteForm({ teamId, onInvited }: { teamId: string; onInvited: () => vo
               }}
               placeholder="teammate@company.com, alex@company.com&#10;Separate multiple addresses with commas, semicolons, or new lines"
               disabled={busy}
-              className="w-full min-w-0 rounded-lg border border-interactive bg-transparent px-3 py-2 text-sm text-emphasis placeholder:text-muted focus-ring aria-invalid:border-error disabled:pointer-events-none disabled:opacity-50"
+              className="w-full min-w-0 rounded-lg border border-interactive bg-transparent px-3 py-2 text-sm text-emphasis placeholder:text-muted focus-ring aria-invalid:border-error disabled:cursor-not-allowed disabled:border-default disabled:bg-elevated disabled:text-muted"
             />
           )}
         </FormField>

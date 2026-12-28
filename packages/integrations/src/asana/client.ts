@@ -12,7 +12,7 @@ export const ASANA_API_URL = "https://app.asana.com/api/1.0";
 /** Where people open tasks. */
 export const ASANA_APP_URL = "https://app.asana.com";
 
-export interface AsanaRequest {
+interface AsanaRequest {
   method: "GET" | "POST" | "PUT" | "DELETE";
   /** From the API's base on: `/users/me`. */
   path: string;
@@ -24,7 +24,7 @@ export interface AsanaRequest {
   fetch?: FetchLike;
 }
 
-export interface AsanaResponse {
+interface AsanaResponse {
   status: number;
   /** The whole body: `data` is in it. */
   body: unknown;

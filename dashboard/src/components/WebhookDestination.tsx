@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Webhook } from "lucide-react";
 import type { IntegrationConnection, ProjectDestination, WebhookEndpoint, WebhookEventType } from "@tellfix/shared";
 
@@ -17,6 +17,7 @@ import {
   Checkbox,
   DestinationStatusBadge,
   DisconnectButton,
+  InertDimmedSection,
   InlineConfirm,
   SendTest,
   SendToggle,
@@ -25,6 +26,7 @@ import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { LoadError } from "./ui/load-error";
 import { Loading } from "./ui/loading";
+import { StatusBanner } from "./ui/status-banner";
 
 type WebhookDestinationRecord = Extract<ProjectDestination, { provider: "webhook" }>;
 
@@ -196,7 +198,7 @@ function AddWebhook({
           {busy ? "Adding…" : "Send reports here"}
         </Button>
       </div>
-      {error && <p className="text-xs text-error">{error}</p>}
+      {error && <StatusBanner className="text-xs">{error}</StatusBanner>}
     </form>
   );
 }
@@ -231,6 +233,7 @@ function EndpointSettings({
   const [events, setEvents] = useState<WebhookEventType[]>(savedEvents);
   const { busy, pending, error, run } = useDestinationAction();
   const [confirmingRemove, setConfirmingRemove] = useState(false);
+  const removeRef = useRef<HTMLButtonElement>(null);
   const [endpoint, setEndpoint] = useState<WebhookEndpoint | null>(added);
   const [sent, setSent] = useState<string | null>(null);
   const gone = connection.status === "needs_reauth";
@@ -256,6 +259,7 @@ function EndpointSettings({
         />
         <span className="flex-1" />
         <DisconnectButton
+          ref={removeRef}
           disabled={busy}
           label="Remove"
           armed={confirmingRemove}
@@ -277,13 +281,11 @@ function EndpointSettings({
             })
           }
           onCancel={() => setConfirmingRemove(false)}
+          returnFocusRef={removeRef}
         />
       )}
 
-      <div
-        className={`space-y-3 ${confirmingRemove ? "pointer-events-none select-none opacity-40" : ""}`}
-        aria-hidden={confirmingRemove || undefined}
-      >
+      <InertDimmedSection inactive={confirmingRemove} className="space-y-3">
         {gone && (
           <p className="text-sm text-error">
             The webhook answered that its URL is gone (HTTP 410), as Make does for a webhook that isn't connected to any
@@ -379,7 +381,7 @@ function EndpointSettings({
         ) : (
           <button
             type="button"
-            className="rounded-sm text-sm text-emphasis underline underline-offset-4 focus-ring disabled:opacity-50"
+            className="rounded-sm text-sm text-emphasis underline underline-offset-4 focus-ring disabled:cursor-not-allowed disabled:text-muted disabled:no-underline"
             disabled={busy}
             onClick={() => void run("reveal", async () => setEndpoint(await api.getWebhook(connection.id)))}
           >
@@ -433,13 +435,13 @@ function EndpointSettings({
           </div>
         </form>
         {events.length === 0 && <p className="text-xs text-error">Pick at least one event.</p>}
-      </div>
-      {error && <p className="text-xs text-error">{error}</p>}
+      </InertDimmedSection>
+      {error && <StatusBanner className="text-xs">{error}</StatusBanner>}
       {sent && (
-        <p className="text-xs text-default">
+        <StatusBanner variant="status" className="text-xs">
           Test report sent as <span className="text-emphasis">{sent}</span>. Your automation can use it as sample data;
           it has <span className="text-emphasis">"test": true</span>.
-        </p>
+        </StatusBanner>
       )}
     </div>
   );
