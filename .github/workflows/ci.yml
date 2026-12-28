@@ -448,7 +448,7 @@ jobs:
         with:
           filter: blob:none
           persist-credentials: false
-      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
         with:
           php-version: ${{ matrix.php }}
           tools: composer:v2
@@ -783,7 +783,17 @@ jobs:
         run: |
           version=$(node -p "require('./packages/cli/package.json').version")
           status=$(curl --silent --output /dev/null --write-out '%{http_code}' --retry 3 --retry-all-errors "https://tellfix.app/cli/v$version/SHA256SUMS?run=$GITHUB_RUN_ID")
-          if [ "$status" = 404 ]; then echo "new=true" >> "$GITHUB_OUTPUT"; else echo "new=false" >> "$GITHUB_OUTPUT"; fi
+          if [ "$status" = 404 ]; then
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          elif [ "$status" = 200 ]; then
+            # Uploaded. Released once latest names this version, or a newer one.
+            latest=$(curl --fail --silent --show-error --retry 3 --retry-all-errors "https://tellfix.app/cli/latest?run=$GITHUB_RUN_ID")
+            newest=$(printf '%s\n%s\n' "$version" "$latest" | sort -V | tail -n 1)
+            if [ "$newest" = "$latest" ]; then echo "new=false" >> "$GITHUB_OUTPUT"; else echo "new=true" >> "$GITHUB_OUTPUT"; fi
+          else
+            echo "::error::Unexpected HTTP status $status checking https://tellfix.app/cli/v$version/SHA256SUMS"
+            exit 1
+          fi
       - uses: ./.github/actions/setup
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
