@@ -31,6 +31,7 @@ import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Loading } from "./ui/loading";
 import { Select } from "./ui/select";
+import { StatusBanner } from "./ui/status-banner";
 
 type ShortcutDestinationRecord = Extract<ProjectDestination, { provider: "shortcut" }>;
 
@@ -127,7 +128,7 @@ function TokenForm({
           {busy ? "Checking…" : reconnecting ? "Reconnect" : "Connect"}
         </Button>
       </div>
-      {error && <p className="text-xs text-error">{error}</p>}
+      {error && <StatusBanner className="text-xs">{error}</StatusBanner>}
     </form>
   );
 }
@@ -219,7 +220,7 @@ function StorySettings({
     });
   }
 
-  if (workflows.error) return <p className="text-xs text-error">{workflows.error}</p>;
+  if (workflows.error) return <StatusBanner className="text-xs">{workflows.error}</StatusBanner>;
   if (!workflows.data) return <Loading />;
   if (workflows.data.length === 0) {
     return <p className="text-sm text-muted">This workspace has no workflows. Add one in Shortcut, then come back.</p>;
@@ -355,7 +356,7 @@ function StorySettings({
 /** How Shortcut tells Tellfix a story moved: the webhook Tellfix added, or
  *  the one a workspace admin has to add by hand. */
 function WebhookNote({ setup, error }: { setup: ShortcutWebhookSetup | null; error: string | null }) {
-  if (error) return <p className="mt-2 text-xs text-error">{error}</p>;
+  if (error) return <StatusBanner className="mt-2 text-xs">{error}</StatusBanner>;
   if (!setup) return null;
   if (setup.registered) {
     return (
