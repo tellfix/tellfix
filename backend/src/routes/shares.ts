@@ -8,7 +8,7 @@ import type { Context } from "hono";
 import { hashToken } from "../auth/tokens.ts";
 import { inHistory, issueAccess, teamBenefits } from "../lib/access.ts";
 import { teamBenefitsFromOwners } from "../lib/billing.ts";
-import { sendGuestCommentNotification } from "../lib/collaboration.ts";
+import { loadCollaborationUsers, sendGuestCommentNotification } from "../lib/collaboration.ts";
 import { isValidEmail, normalizeEmail } from "../lib/email-validation.ts";
 import { protectedFile } from "../lib/file-response.ts";
 import { checkRateLimit, clientIp, ipNetwork, type RateRule } from "../lib/rate-limit.ts";
@@ -253,30 +253,13 @@ async function loadTeamDisplayNames(
   teamId: string,
   authorIds: Iterable<string | null>,
 ): Promise<Map<string, string>> {
-  const map = new Map<string, string>();
-  const wanted = new Set<string>();
-  for (const id of authorIds) if (id) wanted.add(id);
-  if (wanted.size === 0) return map;
-
-  if (store.teams) {
-    const members = await store.teams.members(teamId);
-    for (const m of members) {
-      if (wanted.has(m.userId) && m.name?.trim()) {
-        map.set(m.userId, m.name.trim());
-      }
-    }
+  const users = await loadCollaborationUsers(store, authorIds, [teamId]);
+  const names = new Map<string, string>();
+  for (const [id, user] of users) {
+    const name = user.name?.trim();
+    if (name) names.set(id, name);
   }
-  const missing = [...wanted].filter((id) => !map.has(id));
-  if (missing.length > 0 && store.auth) {
-    const adapter = store.auth.adapter();
-    await Promise.all(
-      missing.map(async (id) => {
-        const user = await adapter.getUser?.(id);
-        if (user?.name?.trim()) map.set(id, user.name.trim());
-      }),
-    );
-  }
-  return map;
+  return names;
 }
 
 function toSharedComment(row: IssueCommentRecord, teamNames: ReadonlyMap<string, string>): SharedComment {
