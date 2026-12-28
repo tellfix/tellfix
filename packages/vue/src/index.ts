@@ -7,35 +7,22 @@
 // Hosts import it from there (`@tellfix/web/vue`).
 
 import { defineComponent, onBeforeUnmount, onMounted, watch, type DefineComponent, type PropType } from "vue";
-import type { Identity, ReportField, SentrySource } from "@tellfix/core";
+import type { SentrySource } from "@tellfix/core";
+import {
+  syncFields,
+  syncIdentity,
+  type BoundOptions as CoreBoundOptions,
+  type TellfixControls,
+  type TellfixHandle,
+} from "@tellfix/core/bindings";
 
-/** The widget `init()` puts on the page. */
-export interface TellfixHandle<Mode extends string = string> {
-  open(): void;
-  start(mode: Mode): void;
-  close(): void;
-  identify(identity: Identity | null): void;
-  setFields(fields: ReportField[]): void;
-  /** Opt this user in (with `optIn`, our button shows) or out. */
-  enable(): void;
-  disable(): void;
-  isEnabled(): boolean;
-  setSentry(source: SentrySource): void;
-  destroy(): void;
-}
-
-/** The page's widget, from any component: the handle's calls, less `destroy()`,
- *  which belongs to `<Tellfix>`. Until a `<Tellfix>` has mounted, and on the
- *  server, they do nothing. */
-export type TellfixControls<Mode extends string = string> = Omit<TellfixHandle<Mode>, "destroy">;
+export type { TellfixControls, TellfixHandle } from "@tellfix/core/bindings";
 
 /** The options this binding reads itself. `init()` takes the rest as they are. */
-export interface BoundOptions {
+export interface BoundOptions extends CoreBoundOptions {
   projectKey?: string;
   endpoint?: string;
   transport?: unknown;
-  identity?: Identity;
-  fields?: ReportField[];
   sentry?: SentrySource;
 }
 
@@ -43,10 +30,6 @@ export interface BoundOptions {
  *  (`<Tellfix opt-in />`, which Vue passes as `""`) means true, as it does
  *  for any Vue boolean prop. */
 export type PropKind = "flag" | "value";
-
-/** Identity and fields are plain data: a template that writes them as an
- *  object literal makes new ones on every render, with nothing changed. */
-const same = (a: unknown, b: unknown): boolean => a === b || JSON.stringify(a) === JSON.stringify(b);
 
 /** `<Tellfix>`: every option `init()` takes, as a prop. */
 export type TellfixComponent<Options> = DefineComponent<Options>;
@@ -121,16 +104,14 @@ export function bindVue<Options extends BoundOptions, Mode extends string>(
       watch(
         () => props.identity,
         (now, before) => {
-          if (!handle || same(now, before)) return;
-          if (now) handle.identify(now);
-          else if (before) handle.identify(null);
+          if (handle) syncIdentity(handle, now, before);
         },
       );
       // The prop owns the fields: dropping it clears them.
       watch(
         () => props.fields,
         (now, before) => {
-          if (!same(now, before)) handle?.setFields(now ?? []);
+          if (handle) syncFields(handle, now, before);
         },
       );
 

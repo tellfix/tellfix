@@ -131,6 +131,52 @@ describe.skipIf(TEST_STORE !== "postgres")("Postgres store", () => {
     }
   });
 
+  it("listFeatureRecipients selects only id and reporter email in SQL", async () => {
+    const user = await makeUser("lean-recipients-sql@pg.test");
+    const project = await makeProject(user.id);
+    const feature = await getStore().features.create({
+      projectId: project.id,
+      title: "Lean Recipients SQL",
+      description: null,
+    });
+    const req = await makeIssue(project.id, {
+      kind: "feature",
+      text: "Notify me",
+      screenshotKey: null,
+      metadata: { ...REPORT_METADATA, identity: { email: "ada@example.com" } },
+    });
+    await getStore().features.attach(req.id, feature.id);
+
+    const queries: string[] = [];
+    const client = postgres(workerDatabaseUrl());
+    const loggedDb = drizzle(client, {
+      schema,
+      logger: {
+        logQuery(query) {
+          queries.push(query);
+        },
+      },
+    });
+    const store = createPostgresStore(loggedDb);
+
+    try {
+      const rows = await store.issues.listFeatureRecipients(project.id, feature.id);
+      expect(rows).toEqual([{ id: req.id, email: "ada@example.com" }]);
+      expect(queries).toHaveLength(1);
+      const sqlText = (queries[0] ?? "").toLowerCase();
+      expect(sqlText).toContain("identity");
+      expect(sqlText).toContain("email");
+      expect(sqlText).not.toContain('"embedding"');
+      expect(sqlText).not.toContain('"region"');
+      expect(sqlText).not.toContain('"crash"');
+      expect(sqlText).not.toContain('"screenshot_key"');
+      expect(sqlText).not.toContain('"text"');
+      expect(sqlText).not.toContain("select *");
+    } finally {
+      await client.end();
+    }
+  });
+
   it("runs a constant number of queries for bulk tag replacement and removal across 100 issues and 50 tags", async () => {
     const user = await makeUser("bulk-tags@pg.test");
     const project = await makeProject(user.id);
