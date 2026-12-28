@@ -17,3 +17,7 @@ export type * from "./review-links.ts";
 export type * from "./shares.ts";
 export type * from "./import.ts";
 export type * from "./shortcuts.ts";
+
+export { ISSUE_KINDS } from "./feedback.ts";
+export { ISSUE_CLOSE_REASONS, ISSUE_PRIORITIES, ISSUE_STATUSES } from "./issue.ts";
+export { INTEGRATION_PROVIDERS, STATUS_SYNC_PROVIDERS } from "./integrations.ts";
