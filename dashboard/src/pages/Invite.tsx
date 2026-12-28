@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { useSession } from "@hono/auth-js/react";
 import type { ReceivedInvite, ReceivedInviteLink } from "@tellfix/shared";
@@ -12,23 +12,21 @@ import { ApiError, api, isAuthRedirect } from "../lib/api";
 import { landingFor } from "../lib/invites";
 import { logout } from "../lib/logout";
 import { inviteExpired, ROLE_LABELS } from "../lib/team";
+import { errorMessage, useConsentLoader } from "../lib/use-consent-loader";
 
-type State =
-  | { kind: "loading" }
-  | { kind: "ready"; invite: ReceivedInvite }
-  | { kind: "wrong_account"; email: string | null }
-  | { kind: "gone"; message: string }
-  | { kind: "failed"; message: string };
-
-function errorMessage(e: unknown, fallback: string): string {
-  const msg = e instanceof Error ? e.message.trim() : typeof e === "string" ? e.trim() : "";
-  return msg || fallback;
-}
+type InviteExtra = { kind: "wrong_account"; email: string | null };
 
 /** Whether the invite itself is over (used, revoked, replaced, expired), so
  *  that trying again can't help. */
 function isOver(e: unknown): boolean {
   return e instanceof ApiError && (e.status === 404 || e.status === 410);
+}
+
+function mapInviteError(e: unknown): InviteExtra | null {
+  if (e instanceof ApiError && e.body.code === "wrong_account") {
+    return { kind: "wrong_account", email: e.body.email ?? null };
+  }
+  return null;
 }
 
 /** False once the view has gone: a late answer must not take the user from
@@ -42,6 +40,30 @@ function useMounted() {
     };
   }, []);
   return mounted;
+}
+
+function useAcceptInvite(runAccept: () => Promise<{ teamId: string }>, onGone: (message: string) => void) {
+  const navigate = useNavigate();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const mounted = useMounted();
+
+  async function accept() {
+    setBusy(true);
+    setError(null);
+    try {
+      const { teamId } = await runAccept();
+      const target = await landingFor(teamId);
+      if (mounted.current) navigate(target, { replace: true });
+    } catch (e) {
+      const message = errorMessage(e, "Something went wrong");
+      if (isOver(e)) onGone(message);
+      else if (!isAuthRedirect(e)) setError(message);
+      setBusy(false);
+    }
+  }
+
+  return { busy, error, accept };
 }
 
 function LoadFailed({ title, message, onRetry }: { title: string; message: string; onRetry: () => void }) {
@@ -72,54 +94,14 @@ export function Invite() {
 
 function InviteView({ inviteId }: { inviteId: string }) {
   const { data: session } = useSession();
-  const navigate = useNavigate();
-  const [state, setState] = useState<State>({ kind: "loading" });
-  const [attempt, setAttempt] = useState(0);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const mounted = useMounted();
-
-  useEffect(() => {
-    let cancelled = false;
-    api
-      .getInvite(inviteId)
-      .then((invite) => {
-        if (!cancelled) setState({ kind: "ready", invite });
-      })
-      .catch((e: unknown) => {
-        if (cancelled || isAuthRedirect(e)) return;
-        if (e instanceof ApiError && e.body.code === "wrong_account") {
-          setState({ kind: "wrong_account", email: e.body.email ?? null });
-        } else if (isOver(e)) {
-          setState({ kind: "gone", message: errorMessage(e, "This invite was used, revoked or replaced") });
-        } else {
-          setState({ kind: "failed", message: errorMessage(e, "Something went wrong") });
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [inviteId, attempt]);
-
-  const retry = () => {
-    setState({ kind: "loading" });
-    setAttempt((n) => n + 1);
-  };
-
-  async function accept() {
-    setBusy(true);
-    setError(null);
-    try {
-      const { teamId } = await api.acceptInvite(inviteId);
-      const target = await landingFor(teamId);
-      if (mounted.current) navigate(target, { replace: true });
-    } catch (e) {
-      const message = errorMessage(e, "Something went wrong");
-      if (isOver(e)) setState({ kind: "gone", message });
-      else if (!isAuthRedirect(e)) setError(message);
-      setBusy(false);
-    }
-  }
+  const load = useCallback(() => api.getInvite(inviteId), [inviteId]);
+  const { state, retry, setGone } = useConsentLoader<ReceivedInvite, InviteExtra>({
+    load,
+    isGone: isOver,
+    goneFallback: "This invite was used, revoked or replaced",
+    mapError: mapInviteError,
+  });
+  const { busy, error, accept } = useAcceptInvite(() => api.acceptInvite(inviteId), setGone);
 
   const me = session?.user?.email;
 
@@ -128,20 +110,19 @@ function InviteView({ inviteId }: { inviteId: string }) {
       {state.kind === "loading" && <Loading />}
 
       {state.kind === "ready" &&
-        (inviteExpired(state.invite.expiresAt) ? (
+        (inviteExpired(state.data.expiresAt) ? (
           <ConsentMessage title="This invite has expired">
-            Ask {state.invite.invitedBy ?? "the person who invited you"} to send a new one.
+            Ask {state.data.invitedBy ?? "the person who invited you"} to send a new one.
           </ConsentMessage>
         ) : (
           <>
-            <h1 className="text-lg font-bold tracking-tight text-emphasis">Join {state.invite.teamName}</h1>
+            <h1 className="text-lg font-bold tracking-tight text-emphasis">Join {state.data.teamName}</h1>
             <p className="mt-2 text-sm text-muted">
-              {state.invite.invitedBy ? `${state.invite.invitedBy} invited you` : "You're invited"} as{" "}
-              {ROLE_LABELS[state.invite.role].toLowerCase()}. You'll see the team's projects and the reports they
-              receive.
+              {state.data.invitedBy ? `${state.data.invitedBy} invited you` : "You're invited"} as{" "}
+              {ROLE_LABELS[state.data.role].toLowerCase()}. You'll see the team's projects and the reports they receive.
             </p>
             <Button className="mt-8 w-full" onClick={() => void accept()} disabled={busy}>
-              {busy ? "Joining…" : `Join ${state.invite.teamName}`}
+              {busy ? "Joining…" : `Join ${state.data.teamName}`}
             </Button>
             {error && <StatusBanner className="mt-3 text-sm">{error}</StatusBanner>}
           </>
@@ -174,12 +155,6 @@ function InviteView({ inviteId }: { inviteId: string }) {
   );
 }
 
-type JoinLinkState =
-  | { kind: "loading" }
-  | { kind: "ready"; link: ReceivedInviteLink }
-  | { kind: "gone"; message: string }
-  | { kind: "failed"; message: string };
-
 /** `/join/:token` - a shareable team invite link. Any signed-in account can
  *  accept; existing members are redirected straight to the team's landing route. */
 export function JoinTeam() {
@@ -194,53 +169,24 @@ export function JoinTeam() {
 
 function JoinTeamView({ token }: { token: string }) {
   const navigate = useNavigate();
-  const [state, setState] = useState<JoinLinkState>({ kind: "loading" });
-  const [attempt, setAttempt] = useState(0);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const mounted = useMounted();
-
-  useEffect(() => {
-    let cancelled = false;
-    api
-      .getInviteLink(token)
-      .then(async (link) => {
-        if (cancelled) return;
-        if (link.alreadyMember) {
-          const target = await landingFor(link.teamId);
-          if (!cancelled) navigate(target, { replace: true });
-          return;
-        }
-        setState({ kind: "ready", link });
-      })
-      .catch((e: unknown) => {
-        if (cancelled || isAuthRedirect(e)) return;
-        setState({ kind: isOver(e) ? "gone" : "failed", message: errorMessage(e, "Something went wrong") });
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [token, navigate, attempt]);
-
-  const retry = () => {
-    setState({ kind: "loading" });
-    setAttempt((n) => n + 1);
-  };
-
-  async function accept() {
-    setBusy(true);
-    setError(null);
-    try {
-      const { teamId } = await api.acceptInviteLink(token);
-      const target = await landingFor(teamId);
-      if (mounted.current) navigate(target, { replace: true });
-    } catch (e) {
-      const message = errorMessage(e, "Something went wrong");
-      if (isOver(e)) setState({ kind: "gone", message });
-      else if (!isAuthRedirect(e)) setError(message);
-      setBusy(false);
-    }
-  }
+  const load = useCallback(
+    async (isCancelled: () => boolean) => {
+      const link = await api.getInviteLink(token);
+      if (isCancelled()) return undefined;
+      if (link.alreadyMember) {
+        const target = await landingFor(link.teamId);
+        if (!isCancelled()) navigate(target, { replace: true });
+        return undefined;
+      }
+      return link;
+    },
+    [token, navigate],
+  );
+  const { state, retry, setGone } = useConsentLoader<ReceivedInviteLink>({
+    load,
+    isGone: isOver,
+  });
+  const { busy, error, accept } = useAcceptInvite(() => api.acceptInviteLink(token), setGone);
 
   return (
     <>
@@ -248,13 +194,13 @@ function JoinTeamView({ token }: { token: string }) {
 
       {state.kind === "ready" && (
         <>
-          <h1 className="text-lg font-bold tracking-tight text-emphasis">Join {state.link.teamName}</h1>
+          <h1 className="text-lg font-bold tracking-tight text-emphasis">Join {state.data.teamName}</h1>
           <p className="mt-2 text-sm text-muted">
-            You're invited to join {state.link.teamName} as {ROLE_LABELS[state.link.role].toLowerCase()}. You'll see the
+            You're invited to join {state.data.teamName} as {ROLE_LABELS[state.data.role].toLowerCase()}. You'll see the
             team's projects and the reports they receive.
           </p>
           <Button className="mt-8 w-full" onClick={() => void accept()} disabled={busy}>
-            {busy ? "Joining…" : `Join ${state.link.teamName}`}
+            {busy ? "Joining…" : `Join ${state.data.teamName}`}
           </Button>
           {error && <StatusBanner className="mt-3 text-sm">{error}</StatusBanner>}
         </>
