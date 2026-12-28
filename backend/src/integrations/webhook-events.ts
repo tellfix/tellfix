@@ -7,7 +7,7 @@ import {
   type WebhookEventType,
   type WebhookMessage,
 } from "@tellfix/integrations";
-import type { Feature, FeatureStatus, IssueStatus } from "@tellfix/shared";
+import type { Feature, FeatureStatus, IssueStatus, StatusSyncProvider } from "@tellfix/shared";
 
 import type { Deps } from "../deps.ts";
 import { publicFileUrl } from "../lib/public-files.ts";
@@ -33,24 +33,7 @@ import { noteWebhookReport } from "./webhook-health.ts";
 // failures, another's, or a person) is dropped.
 
 /** Who made a change, as the caller knows it. */
-type ChangeActor =
-  | { type: "user"; id: string | null }
-  | { type: "github" }
-  | { type: "azure-devops" }
-  | { type: "linear" }
-  | { type: "shortcut" }
-  | { type: "gitlab" }
-  | { type: "jira" }
-  | { type: "clickup" }
-  | { type: "trello" }
-  | { type: "asana" }
-  | { type: "notion" }
-  | { type: "zendesk" }
-  | { type: "intercom" }
-  | { type: "monday" }
-  | { type: "basecamp" }
-  | { type: "wrike" }
-  | { type: "teamwork" };
+type ChangeActor = { type: "user"; id: string | null } | { [P in StatusSyncProvider]: { type: P } }[StatusSyncProvider];
 
 /** A report's status as it was, and the report after the change. */
 export interface IssueStatusMove {
