@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { Deps } from "../deps.ts";
 import type { DeliveryRecord, TeamMemberProfile } from "../store/types.ts";
@@ -151,6 +151,37 @@ describe("loadCollaborationUsers", () => {
     expect(users.get("u_former")).toEqual({ id: "u_former", email: "former@acme.test", name: "Former" });
     expect(users.has("u_extra")).toBe(false);
     expect(users.has("u_gone")).toBe(false);
+  });
+
+  it("bounds fallback getUser concurrency for former members and omits deleted users", async () => {
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const formerIds = Array.from({ length: 25 }, (_, i) => `former_${i}`);
+    const getUser = vi.fn(async (id: string) => {
+      inFlight++;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((r) => setTimeout(r, 2));
+      inFlight--;
+      if (id === "deleted_user") return null;
+      return { id, email: `${id}@acme.test`, emailVerified: null, name: `Former ${id}`, image: null };
+    });
+    const store = {
+      teams: { members: vi.fn(async () => [bob]) },
+      auth: { adapter: () => ({ getUser }) },
+    } as unknown as Deps["store"];
+
+    const result = await loadCollaborationUsers(store, [bob.userId, ...formerIds, "deleted_user", "former_0"], ["t"]);
+
+    expect(getUser).toHaveBeenCalledTimes(26);
+    expect(maxInFlight).toBeGreaterThan(1);
+    expect(maxInFlight).toBeLessThanOrEqual(10);
+    expect(result.get(bob.userId)).toEqual({ id: bob.userId, email: bob.email, name: bob.name });
+    expect(result.get("former_24")).toEqual({
+      id: "former_24",
+      email: "former_24@acme.test",
+      name: "Former former_24",
+    });
+    expect(result.has("deleted_user")).toBe(false);
   });
 
   it("handles missing store.teams and missing store.auth gracefully", async () => {
