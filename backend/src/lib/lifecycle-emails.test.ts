@@ -705,6 +705,63 @@ describe("email capture & lifecycle emails integration", () => {
       expect(warn).toHaveBeenCalled();
       warn.mockRestore();
     });
+
+    it("batches unsubscribe lookups once for multi-recipient fan-out and handles mixed case, empty, and all-unsubscribed lists", async () => {
+      const { store, project, vote, request, ship } = await shipped();
+      const singleSpy = vi.spyOn(store.projects, "isEmailUnsubscribed");
+      const batchSpy = vi.spyOn(store.projects, "listUnsubscribedEmails");
+
+      // Empty recipient list skips unsubscribe lookup entirely.
+      const emptyMailer = fakeEmailer();
+      await ship(emptyMailer.emailer);
+      expect(emptyMailer.sent).toHaveLength(0);
+      expect(singleSpy).not.toHaveBeenCalled();
+      expect(batchSpy).not.toHaveBeenCalled();
+
+      // Full unsubscribe case performs one batched lookup and sends nothing.
+      await vote("only-unsub", "  OnlyUnsub@Example.com ");
+      await store.projects.unsubscribeEmail(project.id, "onlyunsub@example.com");
+      const allUnsubMailer = fakeEmailer();
+      await ship(allUnsubMailer.emailer);
+      expect(allUnsubMailer.sent).toHaveLength(0);
+      expect(singleSpy).not.toHaveBeenCalled();
+      expect(batchSpy).toHaveBeenCalledTimes(1);
+
+      // Multi-recipient fan-out across reporters and voters performs one batched lookup.
+      batchSpy.mockClear();
+      await request("iss_r1", "Alice@Example.com");
+      await request("iss_r2", "Bob@Example.com");
+      for (let i = 0; i < 25; i++) {
+        await vote(`v${i}`, i % 5 === 0 ? `V${i}@Example.com` : `v${i}@example.com`);
+      }
+      await store.projects.unsubscribeEmail(project.id, "bob@example.com");
+      await store.projects.unsubscribeEmail(project.id, "v5@example.com");
+      await store.projects.unsubscribeEmail(project.id, "v20@example.com");
+
+      const { emailer, sent } = fakeEmailer();
+      await ship(emailer);
+      expect(singleSpy).not.toHaveBeenCalled();
+      expect(batchSpy).toHaveBeenCalledTimes(1);
+      expect(sent).toHaveLength(24);
+      expect(sent.map((m) => m.to)).not.toContain("bob@example.com");
+      expect(sent.map((m) => m.to)).not.toContain("v5@example.com");
+      expect(sent.map((m) => m.to)).not.toContain("v20@example.com");
+      expect(sent.map((m) => m.to)).not.toContain("onlyunsub@example.com");
+      expect(sent.map((m) => m.to)).toContain("alice@example.com");
+      expect(sent.map((m) => m.to)).toContain("v0@example.com");
+    });
+
+    it("logs and stays non-throwing when listUnsubscribedEmails fails", async () => {
+      const { store, vote, ship } = await shipped();
+      await vote("v1", "v1@example.com");
+      vi.spyOn(store.projects, "listUnsubscribedEmails").mockRejectedValueOnce(new Error("db offline"));
+      const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+      const { emailer, sent } = fakeEmailer();
+      await expect(ship(emailer)).resolves.toBeUndefined();
+      expect(sent).toHaveLength(0);
+      expect(errSpy).toHaveBeenCalled();
+      errSpy.mockRestore();
+    });
   });
 });
 

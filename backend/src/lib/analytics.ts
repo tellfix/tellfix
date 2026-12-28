@@ -289,11 +289,10 @@ export function computeAnalyticsFromRows(
         if (row.statusChangedAt !== null && row.statusChangedAt >= row.createdAt) {
           curDurations.push(row.statusChangedAt - row.createdAt);
         }
-        const inWindowResolved =
-          row.statusChangedAt !== null && row.statusChangedAt >= startMs && row.statusChangedAt <= endMs;
-        const resolvedPoint = inWindowResolved
-          ? seriesMap.get(bucketStartForTimestamp(row.statusChangedAt, window.granularity))
-          : undefined;
+        const resolvedPoint =
+          row.statusChangedAt !== null && row.statusChangedAt >= startMs && row.statusChangedAt <= endMs
+            ? seriesMap.get(bucketStartForTimestamp(row.statusChangedAt, window.granularity))
+            : undefined;
         if (resolvedPoint) resolvedPoint.resolved += 1;
       }
 

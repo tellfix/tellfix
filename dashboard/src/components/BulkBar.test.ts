@@ -202,4 +202,52 @@ describe("bulk bar", () => {
     act(() => deleteBtn?.click());
     expect(onDelete).toHaveBeenCalledTimes(1);
   });
+
+  it("labels the export button with the selected count and supports independent disabled state", () => {
+    const onExport = vi.fn();
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    const draw = (props: { count: number; exporting?: boolean; exportDisabled?: boolean }) =>
+      act(() =>
+        root.render(
+          createElement(
+            TooltipProvider,
+            null,
+            createElement(BulkBar, {
+              count: props.count,
+              busy: false,
+              error: null,
+              onApply: vi.fn(),
+              onExport,
+              exporting: props.exporting,
+              exportDisabled: props.exportDisabled,
+              onClear: vi.fn(),
+              returnFocus: () => null,
+            }),
+          ),
+        ),
+      );
+
+    draw({ count: 3 });
+    const exportBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Export 3 selected"));
+    expect(exportBtn).toBeDefined();
+    expect(exportBtn?.querySelector(".tabular-nums")?.textContent).toBe("3");
+    expect(exportBtn?.getAttribute("aria-disabled")).toBe("false");
+    act(() => exportBtn?.click());
+    expect(onExport).toHaveBeenCalledTimes(1);
+
+    // Blocked by another export without changing its label
+    onExport.mockClear();
+    draw({ count: 3, exporting: false, exportDisabled: true });
+    expect(exportBtn?.textContent).toContain("Export 3 selected");
+    expect(exportBtn?.getAttribute("aria-disabled")).toBe("true");
+    act(() => exportBtn?.click());
+    expect(onExport).not.toHaveBeenCalled();
+
+    // Active bulk export switches label to Exporting…
+    draw({ count: 3, exporting: true, exportDisabled: true });
+    expect(exportBtn?.textContent).toContain("Exporting…");
+    expect(exportBtn?.getAttribute("aria-disabled")).toBe("true");
+  });
 });
