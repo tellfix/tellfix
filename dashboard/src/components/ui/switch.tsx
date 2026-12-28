@@ -42,7 +42,7 @@ function Switch({
       aria-disabled={busy || undefined}
       onClick={handleClick}
       className={cn(
-        "hit-target-y-sm flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 focus-ring disabled:opacity-50 aria-disabled:opacity-50 forced-colors:border forced-colors:p-px forced-colors:after:-inset-y-[3px]",
+        "hit-target-y-sm flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 focus-ring disabled:cursor-not-allowed disabled:opacity-60 aria-disabled:cursor-not-allowed aria-disabled:opacity-60 forced-colors:border forced-colors:p-px forced-colors:after:-inset-y-[3px]",
         checked ? "justify-end bg-brand" : "justify-start bg-control-off",
         className,
       )}
