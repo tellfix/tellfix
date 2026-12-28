@@ -1,8 +1,16 @@
 import { ConvexError, v } from "convex/values";
 
-import { deleteSearchEntry, emptyIssueIndex } from "./lib/issueIndex.ts";
-import { clearDuplicatesOf, newestFirst, removeDestination, serverMutation, serverQuery, strip } from "./lib/server.ts";
-import { deleteUsageBuckets, emptyUsageIndex } from "./lib/usageBuckets.ts";
+import { emptyIssueIndex, searchEntry } from "./lib/issueIndex.ts";
+import {
+  clearDuplicatesOfBounded,
+  createMutationBudget,
+  newestFirst,
+  removeDestinationBounded,
+  serverMutation,
+  serverQuery,
+  strip,
+} from "./lib/server.ts";
+import { emptyUsageIndex } from "./lib/usageBuckets.ts";
 import { emailCaptureMode, nullable, widgetFormField } from "./validators.ts";
 
 // Store.projects. See src/store/types.ts for the contract.
@@ -289,112 +297,188 @@ export const recordInstallSignal = serverMutation({
 });
 
 /** Removes the project with its issues, their deliveries and events, and its
- *  destinations, and unsets it on any Shopify store that reported to it. */
+ *  destinations, and unsets it on any Shopify store that reported to it.
+ *  Runs in bounded, resumable batches; callers loop until `{ done: true }`. */
 export const remove = serverMutation({
   args: { id: v.string() },
-  handler: async (ctx, { id }) => {
+  handler: async (ctx, { id }): Promise<{ done: boolean }> => {
+    const budget = createMutationBudget();
+    budget.query();
     const row = await ctx.db
       .query("projects")
       .withIndex("with_id", (q) => q.eq("id", id))
       .unique();
-    if (!row) return;
+    if (!row) return { done: true };
+    budget.read(row);
 
-    const issues = await ctx.db
-      .query("issues")
-      .withIndex("by_project", (q) => q.eq("projectId", id))
-      .collect();
-    for (const issue of issues) {
-      const deliveries = await ctx.db
+    budget.query();
+    for await (const issue of ctx.db.query("issues").withIndex("by_project", (q) => q.eq("projectId", id))) {
+      budget.read(issue);
+
+      budget.query();
+      for await (const delivery of ctx.db
         .query("deliveries")
-        .withIndex("by_issue_destination", (q) => q.eq("issueId", issue.id))
-        .collect();
-      for (const delivery of deliveries) await ctx.db.delete("deliveries", delivery._id);
-      const events = await ctx.db
-        .query("issueEvents")
-        .withIndex("by_issue", (q) => q.eq("issueId", issue.id))
-        .collect();
-      for (const event of events) await ctx.db.delete("issueEvents", event._id);
-      const shares = await ctx.db
-        .query("issueShares")
-        .withIndex("by_issue", (q) => q.eq("issueId", issue.id))
-        .collect();
-      for (const share of shares) await ctx.db.delete("issueShares", share._id);
-      const tags = await ctx.db
-        .query("issueTags")
-        .withIndex("by_issue", (q) => q.eq("issueId", issue.id))
-        .collect();
-      for (const tag of tags) await ctx.db.delete("issueTags", tag._id);
-      const comments = await ctx.db
-        .query("issueComments")
-        .withIndex("by_issue", (q) => q.eq("issueId", issue.id))
-        .collect();
-      for (const comment of comments) {
-        const mentions = await ctx.db
-          .query("commentMentions")
-          .withIndex("by_comment", (q) => q.eq("commentId", comment.id))
-          .collect();
-        for (const m of mentions) await ctx.db.delete("commentMentions", m._id);
-        const links = await ctx.db
-          .query("issueCommentLinks")
-          .withIndex("by_comment", (q) => q.eq("commentId", comment.id))
-          .collect();
-        for (const l of links) await ctx.db.delete("issueCommentLinks", l._id);
-        await ctx.db.delete("issueComments", comment._id);
+        .withIndex("by_issue_destination", (q) => q.eq("issueId", issue.id))) {
+        budget.read(delivery);
+        await ctx.db.delete("deliveries", delivery._id);
+        budget.write();
+        if (budget.exhausted()) return { done: false };
       }
-      await clearDuplicatesOf(ctx.db, issue.id);
-      await deleteSearchEntry(ctx.db, issue._id);
+
+      budget.query();
+      for await (const event of ctx.db.query("issueEvents").withIndex("by_issue", (q) => q.eq("issueId", issue.id))) {
+        budget.read(event);
+        await ctx.db.delete("issueEvents", event._id);
+        budget.write();
+        if (budget.exhausted()) return { done: false };
+      }
+
+      budget.query();
+      for await (const share of ctx.db.query("issueShares").withIndex("by_issue", (q) => q.eq("issueId", issue.id))) {
+        budget.read(share);
+        await ctx.db.delete("issueShares", share._id);
+        budget.write();
+        if (budget.exhausted()) return { done: false };
+      }
+
+      budget.query();
+      for await (const tag of ctx.db.query("issueTags").withIndex("by_issue", (q) => q.eq("issueId", issue.id))) {
+        budget.read(tag);
+        await ctx.db.delete("issueTags", tag._id);
+        budget.write();
+        if (budget.exhausted()) return { done: false };
+      }
+
+      budget.query();
+      for await (const comment of ctx.db
+        .query("issueComments")
+        .withIndex("by_issue", (q) => q.eq("issueId", issue.id))) {
+        budget.read(comment);
+
+        budget.query();
+        for await (const mention of ctx.db
+          .query("commentMentions")
+          .withIndex("by_comment", (q) => q.eq("commentId", comment.id))) {
+          budget.read(mention);
+          await ctx.db.delete("commentMentions", mention._id);
+          budget.write();
+          if (budget.exhausted()) return { done: false };
+        }
+
+        budget.query();
+        for await (const link of ctx.db
+          .query("issueCommentLinks")
+          .withIndex("by_comment", (q) => q.eq("commentId", comment.id))) {
+          budget.read(link);
+          await ctx.db.delete("issueCommentLinks", link._id);
+          budget.write();
+          if (budget.exhausted()) return { done: false };
+        }
+
+        await ctx.db.delete("issueComments", comment._id);
+        budget.write();
+        if (budget.exhausted()) return { done: false };
+      }
+
+      if (!(await clearDuplicatesOfBounded(ctx.db, issue.id, budget))) return { done: false };
+
+      budget.query();
+      const entry = await searchEntry(ctx.db, issue._id);
+      if (entry) {
+        budget.read(entry);
+        await ctx.db.delete("issueSearch", entry._id);
+        budget.write();
+        if (budget.exhausted()) return { done: false };
+      }
+
       await ctx.db.delete("issues", issue._id);
+      budget.write();
+      if (budget.exhausted()) return { done: false };
     }
 
-    const projectTags = await ctx.db
-      .query("projectTags")
-      .withIndex("by_project", (q) => q.eq("projectId", id))
-      .collect();
-    for (const tag of projectTags) {
-      const links = await ctx.db
-        .query("issueTags")
-        .withIndex("by_tag", (q) => q.eq("tagId", tag.id))
-        .collect();
-      for (const link of links) await ctx.db.delete("issueTags", link._id);
+    budget.query();
+    for await (const tag of ctx.db.query("projectTags").withIndex("by_project", (q) => q.eq("projectId", id))) {
+      budget.read(tag);
+      budget.query();
+      for await (const link of ctx.db.query("issueTags").withIndex("by_tag", (q) => q.eq("tagId", tag.id))) {
+        budget.read(link);
+        await ctx.db.delete("issueTags", link._id);
+        budget.write();
+        if (budget.exhausted()) return { done: false };
+      }
       await ctx.db.delete("projectTags", tag._id);
+      budget.write();
+      if (budget.exhausted()) return { done: false };
     }
 
-    const featureVotes = await ctx.db
-      .query("featureVotes")
-      .withIndex("by_project", (q) => q.eq("projectId", id))
-      .collect();
-    for (const vote of featureVotes) await ctx.db.delete("featureVotes", vote._id);
+    budget.query();
+    for await (const vote of ctx.db.query("featureVotes").withIndex("by_project", (q) => q.eq("projectId", id))) {
+      budget.read(vote);
+      await ctx.db.delete("featureVotes", vote._id);
+      budget.write();
+      if (budget.exhausted()) return { done: false };
+    }
 
-    const features = await ctx.db
-      .query("features")
-      .withIndex("by_project", (q) => q.eq("projectId", id))
-      .collect();
-    for (const feature of features) await ctx.db.delete("features", feature._id);
+    budget.query();
+    for await (const feature of ctx.db.query("features").withIndex("by_project", (q) => q.eq("projectId", id))) {
+      budget.read(feature);
+      await ctx.db.delete("features", feature._id);
+      budget.write();
+      if (budget.exhausted()) return { done: false };
+    }
 
-    const destinations = await ctx.db
+    budget.query();
+    for await (const destination of ctx.db
       .query("destinations")
-      .withIndex("by_project_provider", (q) => q.eq("projectId", id))
-      .collect();
-    for (const destination of destinations) await removeDestination(ctx.db, destination.id);
+      .withIndex("by_project_provider", (q) => q.eq("projectId", id))) {
+      budget.read(destination);
+      if (!(await removeDestinationBounded(ctx.db, destination, budget))) return { done: false };
+    }
 
-    const keys = await ctx.db
-      .query("ingestKeys")
-      .withIndex("by_project_key", (q) => q.eq("projectId", id))
-      .collect();
-    for (const key of keys) await ctx.db.delete("ingestKeys", key._id);
+    budget.query();
+    for await (const key of ctx.db.query("ingestKeys").withIndex("by_project_key", (q) => q.eq("projectId", id))) {
+      budget.read(key);
+      await ctx.db.delete("ingestKeys", key._id);
+      budget.write();
+      if (budget.exhausted()) return { done: false };
+    }
+
     // A Shopify store reporting to it keeps its link, with no project.
-    const shops = await ctx.db
-      .query("shopifyShops")
-      .withIndex("by_project", (q) => q.eq("projectId", id))
-      .collect();
-    for (const shop of shops) await ctx.db.patch("shopifyShops", shop._id, { projectId: null });
-    const reviewLinks = await ctx.db
-      .query("reviewLinks")
-      .withIndex("by_project", (q) => q.eq("projectId", id))
-      .collect();
-    for (const link of reviewLinks) await ctx.db.delete("reviewLinks", link._id);
+    budget.query();
+    for await (const shop of ctx.db.query("shopifyShops").withIndex("by_project", (q) => q.eq("projectId", id))) {
+      budget.read(shop);
+      await ctx.db.patch("shopifyShops", shop._id, { projectId: null });
+      budget.write(shop);
+      if (budget.exhausted()) return { done: false };
+    }
 
-    await deleteUsageBuckets(ctx.db, id);
+    budget.query();
+    for await (const link of ctx.db.query("reviewLinks").withIndex("by_project", (q) => q.eq("projectId", id))) {
+      budget.read(link);
+      await ctx.db.delete("reviewLinks", link._id);
+      budget.write();
+      if (budget.exhausted()) return { done: false };
+    }
+
+    budget.query();
+    for await (const unsub of ctx.db
+      .query("emailUnsubscribes")
+      .withIndex("by_project_email", (q) => q.eq("projectId", id))) {
+      budget.read(unsub);
+      await ctx.db.delete("emailUnsubscribes", unsub._id);
+      budget.write();
+      if (budget.exhausted()) return { done: false };
+    }
+
+    budget.query();
+    for await (const bucket of ctx.db.query("usageBuckets").withIndex("by_project_day", (q) => q.eq("projectId", id))) {
+      budget.read(bucket);
+      await ctx.db.delete("usageBuckets", bucket._id);
+      budget.write();
+      if (budget.exhausted()) return { done: false };
+    }
+
     await ctx.db.delete("projects", row._id);
+    return { done: true };
   },
 });
