@@ -45,12 +45,13 @@ export function DomainsEditor({
     if (document.activeElement === document.body) inputRef.current?.focus();
   }, [saving]);
 
-  async function save(next: string[]) {
+  async function save(next: string[], onSuccess?: () => void) {
     setSaving(true);
     setError(null);
     try {
       const updated = await api.updateProject(projectId, { allowedOrigins: next });
       onChange(updated.allowedOrigins);
+      onSuccess?.();
     } catch (e) {
       if (!isAuthRedirect(e)) setError((e as Error).message);
     } finally {
@@ -59,6 +60,7 @@ export function DomainsEditor({
   }
 
   function add() {
+    if (saving) return;
     setError(null);
     const origin = normalizeOrigin(input);
     if (!origin) {
@@ -69,8 +71,7 @@ export function DomainsEditor({
       setInput("");
       return;
     }
-    setInput("");
-    void save([...origins, origin]);
+    void save([...origins, origin], () => setInput(""));
   }
 
   /** The list without `origin`. Localhost goes with the last domain: alone it
@@ -155,6 +156,7 @@ export function DomainsEditor({
                   onChange={(e) => {
                     setInput(e.target.value);
                     setDomainError(null);
+                    setError(null);
                   }}
                   placeholder="myapp.com or *.myapp.com"
                   disabled={saving}

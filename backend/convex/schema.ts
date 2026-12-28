@@ -171,6 +171,14 @@ export default defineSchema({
         cursor: nullable(v.string()),
       }),
     ),
+    // Missing before migrations:usageBuckets. A non-null cursor means daily
+    // usage buckets are still being backfilled for issues before `cutoff`.
+    usageIndex: v.optional(
+      v.object({
+        cursor: nullable(v.string()),
+        cutoff: v.number(),
+      }),
+    ),
     // How many of those are feature requests, kept the same way. Absent on
     // projects from before features: none of their issues were.
     featureRequestCount: v.optional(v.number()),
@@ -294,6 +302,7 @@ export default defineSchema({
   })
     .index("with_id", ["id"])
     .index("by_issue", ["issueId", "createdAt"])
+    .index("by_issue_open", ["issueId", "parentCommentId", "resolvedAt"])
     .index("by_parent", ["parentCommentId"])
     .index("by_project_open_issue", ["projectId", "parentCommentId", "resolvedAt", "issueId"]),
 
@@ -420,6 +429,14 @@ export default defineSchema({
     threshold: v.number(),
     sentAt: v.number(),
   }).index("by_user_period_threshold", ["userId", "periodStart", "threshold"]),
+
+  // Daily billable issue counts per project (UTC midnight buckets), maintained
+  // by issues.create / issues.removeMany and backfilled by migrations:usageBuckets.
+  usageBuckets: defineTable({
+    projectId: v.string(),
+    dayStart: v.number(),
+    count: v.number(),
+  }).index("by_project_day", ["projectId", "dayStart"]),
 
   webhookEvents: defineTable({
     id: v.string(),
