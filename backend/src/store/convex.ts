@@ -273,7 +273,9 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
         });
       },
       async delete(id) {
-        await convex.mutation(api.projects.remove, { id });
+        while (!(await convex.mutation(api.projects.remove, { id })).done) {
+          // Each mutation deletes a bounded batch until the project row is removed.
+        }
       },
     },
 
@@ -833,11 +835,22 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
         return (await convex.query(api.billing.subscriptionsForUsers, { userIds: [...userIds] })).map(toSubscription);
       },
       async countUsageForUser(userId, since, until) {
-        return convex.query(api.billing.countUsageForUser, {
+        const sinceMs = since.getTime();
+        const untilMs = until?.getTime();
+        if (untilMs !== undefined && untilMs <= sinceMs) return 0;
+        const first = await convex.query(api.billing.countUsageForUser, {
           userId,
-          since: since.getTime(),
-          ...(until ? { until: until.getTime() } : {}),
+          since: sinceMs,
+          ...(untilMs !== undefined ? { until: untilMs } : {}),
         });
+        let total = first.total;
+        let pending = first.pending;
+        while (pending.length > 0) {
+          const page = await convex.query(api.billing.countUsageScanPage, { tasks: pending });
+          total += page.count;
+          pending = page.pending;
+        }
+        return total;
       },
       async applySubscriptionEvent({ eventId, eventType, change }) {
         return convex.mutation(api.webhooks.applySubscriptionEvent, {
