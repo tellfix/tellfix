@@ -20,6 +20,7 @@ import type {
   IssueEventRecord,
   FeatureCommentRecord,
   FeatureRecord,
+  FeatureRecipientRecord,
   FeatureRequestRecord,
   FeatureVoteRecord,
   IssueFilter,
@@ -338,6 +339,21 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
             },
           }),
         );
+      },
+      async listFeatureRecipients(projectId, featureId) {
+        type Page = FunctionReturnType<typeof api.issues.featureRecipientPage>;
+        const rows: FeatureRecipientRecord[] = [];
+        let after: Page["after"] = null;
+        do {
+          const page: Page = await convex.query(api.issues.featureRecipientPage, {
+            projectId,
+            featureId,
+            after,
+          });
+          rows.push(...page.rows);
+          after = page.after;
+        } while (after);
+        return rows;
       },
       async listSimilarityCandidates(projectId, options) {
         const { rows } = await readIssues(projectId, options, { unmergedOnly: true });
