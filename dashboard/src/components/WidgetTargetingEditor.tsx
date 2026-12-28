@@ -354,13 +354,13 @@ export function WidgetTargetingEditor({
                 placeholder="/app/** or /dashboard/*"
                 disabled={feedback.pending}
                 aria-invalid={includeError ? true : undefined}
-                className="h-8 min-w-0 flex-1 rounded-md border border-interactive px-3 font-mono text-xs text-emphasis placeholder:font-sans placeholder:text-muted focus-ring aria-invalid:border-error disabled:opacity-50 sm:w-56 sm:flex-none"
+                className="h-8 min-w-0 flex-1 rounded-md border border-interactive px-3 font-mono text-xs text-emphasis placeholder:font-sans placeholder:text-muted focus-ring aria-invalid:border-error disabled:cursor-not-allowed disabled:border-default disabled:bg-elevated disabled:text-muted sm:w-56 sm:flex-none"
               />
               <button
                 type="button"
                 disabled={feedback.pending || !includeInput.trim()}
                 onClick={() => addPath("include")}
-                className="flex h-8 items-center gap-1.5 rounded-md border border-default px-3 text-xs text-default focus-ring enabled:hover:bg-interactive-hover enabled:hover:text-emphasis disabled:opacity-50"
+                className="flex h-8 items-center gap-1.5 rounded-md border border-default px-3 text-xs text-default focus-ring enabled:hover:bg-interactive-hover enabled:hover:text-emphasis disabled:cursor-not-allowed disabled:border-default disabled:bg-elevated disabled:text-muted disabled:opacity-60"
               >
                 <Plus className="size-3.5" /> Add
               </button>
@@ -418,13 +418,13 @@ export function WidgetTargetingEditor({
                 placeholder="/pricing or /checkout/**"
                 disabled={feedback.pending}
                 aria-invalid={excludeError ? true : undefined}
-                className="h-8 min-w-0 flex-1 rounded-md border border-interactive px-3 font-mono text-xs text-emphasis placeholder:font-sans placeholder:text-muted focus-ring aria-invalid:border-error disabled:opacity-50 sm:w-56 sm:flex-none"
+                className="h-8 min-w-0 flex-1 rounded-md border border-interactive px-3 font-mono text-xs text-emphasis placeholder:font-sans placeholder:text-muted focus-ring aria-invalid:border-error disabled:cursor-not-allowed disabled:border-default disabled:bg-elevated disabled:text-muted sm:w-56 sm:flex-none"
               />
               <button
                 type="button"
                 disabled={feedback.pending || !excludeInput.trim()}
                 onClick={() => addPath("exclude")}
-                className="flex h-8 items-center gap-1.5 rounded-md border border-default px-3 text-xs text-default focus-ring enabled:hover:bg-interactive-hover enabled:hover:text-emphasis disabled:opacity-50"
+                className="flex h-8 items-center gap-1.5 rounded-md border border-default px-3 text-xs text-default focus-ring enabled:hover:bg-interactive-hover enabled:hover:text-emphasis disabled:cursor-not-allowed disabled:border-default disabled:bg-elevated disabled:text-muted disabled:opacity-60"
               >
                 <Plus className="size-3.5" /> Add
               </button>
@@ -494,7 +494,7 @@ export function WidgetTargetingEditor({
                   onChange={(e) => updateSegment(rule.id, { field: e.target.value })}
                   placeholder="Field (e.g. plan)"
                   aria-label="Segment field"
-                  className="h-8 min-w-0 flex-1 rounded-md border border-interactive px-2.5 text-xs text-emphasis placeholder:text-muted focus-ring disabled:opacity-50"
+                  className="h-8 min-w-0 flex-1 rounded-md border border-interactive px-2.5 text-xs text-emphasis placeholder:text-muted focus-ring disabled:cursor-not-allowed disabled:border-default disabled:bg-elevated disabled:text-muted"
                 />
                 <Select
                   value={rule.operator}
@@ -504,7 +504,7 @@ export function WidgetTargetingEditor({
                   }
                   options={OPERATOR_OPTIONS}
                   aria-label="Segment operator"
-                  className="h-8 rounded-md border border-interactive bg-elevated px-2.5 text-xs text-emphasis disabled:opacity-50"
+                  className="h-8 rounded-md border border-interactive bg-elevated px-2.5 text-xs text-emphasis disabled:opacity-60"
                 />
                 <input
                   type="text"
@@ -513,7 +513,7 @@ export function WidgetTargetingEditor({
                   onChange={(e) => updateSegment(rule.id, { value: e.target.value })}
                   placeholder="Value (e.g. pro)"
                   aria-label="Segment value"
-                  className="h-8 min-w-0 flex-1 rounded-md border border-interactive px-2.5 text-xs text-emphasis placeholder:text-muted focus-ring disabled:opacity-50"
+                  className="h-8 min-w-0 flex-1 rounded-md border border-interactive px-2.5 text-xs text-emphasis placeholder:text-muted focus-ring disabled:cursor-not-allowed disabled:border-default disabled:bg-elevated disabled:text-muted"
                 />
                 <Button
                   type="button"
@@ -536,7 +536,7 @@ export function WidgetTargetingEditor({
             type="button"
             disabled={feedback.pending || draft.segments.length >= MAX_TARGETING_SEGMENTS}
             onClick={addSegment}
-            className="flex h-8 items-center gap-1.5 rounded-md border border-default px-3 text-xs text-default focus-ring enabled:hover:bg-interactive-hover enabled:hover:text-emphasis disabled:opacity-50"
+            className="flex h-8 items-center gap-1.5 rounded-md border border-default px-3 text-xs text-default focus-ring enabled:hover:bg-interactive-hover enabled:hover:text-emphasis disabled:cursor-not-allowed disabled:border-default disabled:bg-elevated disabled:text-muted disabled:opacity-60"
           >
             <Plus className="size-3.5" /> Add rule
           </button>
