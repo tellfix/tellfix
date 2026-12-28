@@ -42,6 +42,7 @@ it("shows the crash and steps, then overlays the current screen and unmasked tap
       ),
     );
     expect(host.textContent).toContain("frame 1");
+    expect([...host.querySelectorAll("h2")].map((el) => el.textContent?.trim())).toEqual(["Crash", "Steps · 5"]);
     expect(host.querySelector("ol")?.textContent).toContain("the app crashed");
     const video = host.querySelector("video");
     if (!video) throw new Error("Missing recording");
