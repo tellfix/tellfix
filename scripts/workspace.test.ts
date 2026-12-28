@@ -114,7 +114,7 @@ describe("publishing", () => {
 });
 
 describe("what each library may depend on", () => {
-  it("shared is types only and depends on nothing", () => {
+  it("shared has zero runtime dependencies", () => {
     expect(deps("packages/shared")).toEqual([]);
   });
 
@@ -195,8 +195,8 @@ describe("what each library may depend on", () => {
     ]);
   });
 
-  it("cli and integrations have no runtime dependencies beyond shared's types and the CLI's timeline, environment, crash and Sentry links", () => {
-    // The CLI is published, so shared (types only, erased by tsc) is a dev dependency.
+  it("cli and integrations have no runtime dependencies beyond shared and the CLI's timeline, environment, crash and Sentry links", () => {
+    // The CLI is published, so shared (bundled into dist/bin.js) is a dev dependency.
     expect(deps("packages/cli")).toEqual([]);
     expect(deps("packages/integrations").toSorted()).toEqual(["@tellfix/cli", "@tellfix/shared"]);
     // Integrations takes four Node-free modules from the CLI, so a ticket words a
@@ -239,7 +239,7 @@ describe("what each library may depend on", () => {
     ]);
   });
 
-  it("cli imports only bundled @tellfix/import at runtime and shared as types, so the published CLI never needs them", () => {
+  it("cli imports only bundled @tellfix/import and @tellfix/shared at runtime, so the published CLI never needs them", () => {
     const files = execFileSync("git", ["ls-files", "packages/cli/src/*.ts"], {
       cwd: fileURLToPath(ROOT),
       encoding: "utf8",
@@ -249,7 +249,7 @@ describe("what each library may depend on", () => {
     expect(files.length).toBeGreaterThan(10);
     const valueImports = files.flatMap((file) =>
       [...read(file).matchAll(/^(import|export)(?! type)[^;]*from "(@tellfix\/[^"]+)"/gm)]
-        .filter((m) => m[2] !== "@tellfix/import")
+        .filter((m) => m[2] !== "@tellfix/import" && m[2] !== "@tellfix/shared")
         .map((m) => `${file}: ${m[0]}`),
     );
     expect(valueImports).toEqual([]);
@@ -499,6 +499,69 @@ esac
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it("emits release-cli outputs.new for brand-new and resumed releases and gates cli-live on it", () => {
+    const jobs = parseWorkflowWiring(read(".github/workflows/ci.yml"));
+    const releaseCli = jobs.find((j) => j.id === "release-cli");
+    expect(releaseCli?.outputs.get("new")).toBe("${{ steps.version.outputs.new }}");
+
+    const script = releaseCli?.steps.find((step) => step.id === "version")?.run?.replace(/^[|>][+-]?\n/, "") ?? "";
+    expect(script.trim()).not.toBe("");
+    const { version } = manifest("packages/cli");
+    const dir = mkdtempSync(join(tmpdir(), "tellfix-release-cli-"));
+    try {
+      // tellfix.app, as curl sees it: SHA256SUMS' status, and what /cli/latest says ("" is an error).
+      writeFileSync(
+        join(dir, "curl"),
+        `#!/bin/sh
+for url; do :; done
+case "$url" in
+  "https://tellfix.app/cli/v${version}/SHA256SUMS?run=7") printf '%s' "$SUMS" ;;
+  "https://tellfix.app/cli/latest?run=7") [ -n "$LATEST" ] || exit 22; echo "$LATEST" ;;
+  *) echo "unexpected $url" >&2; exit 2 ;;
+esac
+`,
+        { mode: 0o755 },
+      );
+      const output = join(dir, "output");
+      const probe = (sums: string, latest: string) => {
+        writeFileSync(output, "");
+        // Actions runs a step's script with `bash -e`
+        const ran = spawnSync("bash", ["-e", "-c", script], {
+          cwd: fileURLToPath(ROOT),
+          env: {
+            PATH: `${dir}:${process.env.PATH}`,
+            GITHUB_OUTPUT: output,
+            GITHUB_RUN_ID: "7",
+            SUMS: sums,
+            LATEST: latest,
+          },
+          encoding: "utf8",
+        });
+        return ran.status === 0 ? readFileSync(output, "utf8").trim() : "failed";
+      };
+      expect(probe("404", "0.0.1")).toBe("new=true");
+      expect(probe("200", version)).toBe("new=false");
+      // a rerun of an older release
+      expect(probe("200", "999.0.0")).toBe("new=false");
+      // uploaded, but the release stopped before it moved latest
+      expect(probe("200", "0.0.1")).toBe("new=true");
+      // tellfix.app not answering is not an answer
+      expect(probe("503", version)).toBe("failed");
+      expect(probe("200", "")).toBe("failed");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+
+    const cliLive = jobs.find((j) => j.id === "cli-live");
+    expect(cliLive?.needs).toEqual(["release-cli"]);
+    const condition = cliLive?.if?.match(/\$\{\{(.+)\}\}/s)?.[1]?.trim();
+    expect(condition?.split(/\s*&&\s*/)).toEqual([
+      "!cancelled()",
+      "needs.release-cli.result == 'success'",
+      "(needs.release-cli.outputs.new == 'true' || github.event_name == 'workflow_dispatch')",
+    ]);
   });
 
   it("runs pr-gate on every labelled pull request and validates required and path-filtered job results", () => {
