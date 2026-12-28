@@ -14,7 +14,7 @@ import { pageOf, saidIn, STATUS_NAMES } from "./tree.ts";
 
 /** What the page shows besides the report itself, fetched by the extension
  *  because the webview carries no token. */
-export interface Extras {
+interface Extras {
   screenshot?: string;
   crop?: string;
   /** The timeline as lines, or null when there is none to read. */
@@ -55,7 +55,7 @@ export function imageUrl(bytes: Uint8Array | null): string | undefined {
 
 /** The report's timeline: the replay's steps with its console and requests
  *  merged in, or the trail alone when there is no replay. */
-export async function stepsOf(api: Api, issue: Issue): Promise<string[] | null> {
+async function stepsOf(api: Api, issue: Issue): Promise<string[] | null> {
   if (issue.session?.url) {
     try {
       const bytes = await api.file(issue.session.url);
@@ -177,7 +177,7 @@ ${body}
 }
 
 /** What the page's buttons ask for; anything else it posts is ignored. */
-export type DetailAction = "fix" | "status" | "dashboard";
+type DetailAction = "fix" | "status" | "dashboard";
 
 export function actionOf(message: unknown): DetailAction | null {
   if (typeof message !== "object" || message === null || !("action" in message)) return null;

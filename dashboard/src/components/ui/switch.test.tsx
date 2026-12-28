@@ -2,7 +2,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { Switch } from "./switch";
+import { Switch, SwitchRow } from "./switch";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -129,5 +129,152 @@ describe("Switch", () => {
     act(() => el.click());
     expect(onCheckedChange).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(el);
+  });
+
+  it("keeps the on track while disabled or busy, dimmed, so on and off still look different", () => {
+    for (const props of [{ disabled: true }, { busy: true }]) {
+      const trackOf = (checked: boolean) =>
+        getSwitch(
+          mount(<Switch checked={checked} {...props} onCheckedChange={vi.fn()} aria-label="Toggle" />),
+        ).className.split(/\s+/);
+      const dimmed = [
+        "disabled:cursor-not-allowed",
+        "disabled:opacity-60",
+        "aria-disabled:cursor-not-allowed",
+        "aria-disabled:opacity-60",
+      ];
+      const on = trackOf(true);
+      expect(on).toEqual(expect.arrayContaining(["justify-end", "bg-brand", ...dimmed]));
+      expect(on).not.toContain("bg-control-off");
+      const off = trackOf(false);
+      expect(off).toEqual(expect.arrayContaining(["justify-start", "bg-control-off", ...dimmed]));
+      expect(off).not.toContain("bg-brand");
+    }
+  });
+});
+
+describe("SwitchRow", () => {
+  it("links aria-labelledby to the visible label and aria-describedby to the description by default", () => {
+    const onCheckedChange = vi.fn();
+    const host = mount(
+      <SwitchRow
+        label="Enable public voting portal"
+        description="Publish a guest-accessible roadmap and upvote board for features you mark public."
+        checked={false}
+        onCheckedChange={onCheckedChange}
+      />,
+    );
+
+    const row = host.querySelector<HTMLDivElement>('[data-slot="switch-row"]');
+    const el = getSwitch(host);
+    const labelId = el.getAttribute("aria-labelledby");
+    const descriptionId = el.getAttribute("aria-describedby");
+
+    expect(labelId).toBeTruthy();
+    expect(descriptionId).toBeTruthy();
+    expect(el.getAttribute("aria-label")).toBeNull();
+
+    const labelEl = document.getElementById(labelId!);
+    const descriptionEl = document.getElementById(descriptionId!);
+    expect(labelEl?.textContent).toBe("Enable public voting portal");
+    expect(descriptionEl?.textContent).toBe(
+      "Publish a guest-accessible roadmap and upvote board for features you mark public.",
+    );
+
+    expect(row?.className.split(/\s+/)).toEqual(
+      expect.arrayContaining(["flex", "items-center", "justify-between", "gap-4"]),
+    );
+    expect(labelEl?.className.split(/\s+/)).toEqual(expect.arrayContaining(["text-sm", "text-emphasis"]));
+    expect(descriptionEl?.className.split(/\s+/)).toEqual(expect.arrayContaining(["mt-0.5", "text-xs", "text-muted"]));
+
+    act(() => el.click());
+    expect(onCheckedChange).toHaveBeenCalledWith(true);
+  });
+
+  it("supports compact density for popover layouts", () => {
+    const host = mount(
+      <SwitchRow
+        density="compact"
+        label="Include reporter details"
+        description="Their identity, custom fields, and request headers and bodies. Hidden by default."
+        checked
+        onCheckedChange={vi.fn()}
+      />,
+    );
+
+    const row = host.querySelector<HTMLDivElement>('[data-slot="switch-row"]');
+    const el = getSwitch(host);
+    const labelEl = document.getElementById(el.getAttribute("aria-labelledby") ?? "");
+    const descriptionEl = document.getElementById(el.getAttribute("aria-describedby") ?? "");
+
+    expect(row?.className.split(/\s+/)).toEqual(
+      expect.arrayContaining(["flex", "items-start", "justify-between", "gap-3"]),
+    );
+    expect(labelEl?.className.split(/\s+/)).toEqual(expect.arrayContaining(["text-xs", "text-emphasis"]));
+    expect(labelEl?.className.split(/\s+/)).not.toContain("text-sm");
+    expect(descriptionEl?.className.split(/\s+/)).toEqual(expect.arrayContaining(["text-xs", "text-muted"]));
+    expect(descriptionEl?.className.split(/\s+/)).not.toContain("mt-0.5");
+  });
+
+  it("omits description element and aria-describedby when description is omitted or empty", () => {
+    for (const description of [undefined, ""]) {
+      const host = mount(
+        <SwitchRow label="Send receipt email" description={description} checked={false} onCheckedChange={vi.fn()} />,
+      );
+      const el = getSwitch(host);
+      expect(el.getAttribute("aria-labelledby")).toBeTruthy();
+      expect(el.hasAttribute("aria-describedby")).toBe(false);
+      expect(host.querySelectorAll("p")).toHaveLength(1);
+    }
+  });
+
+  it("generates unique label and description IDs across multiple SwitchRow instances", () => {
+    const host = mount(
+      <div>
+        <SwitchRow label="First toggle" description="First description" checked={false} onCheckedChange={vi.fn()} />
+        <SwitchRow label="Second toggle" description="Second description" checked onCheckedChange={vi.fn()} />
+      </div>,
+    );
+
+    const switches = [...host.querySelectorAll<HTMLButtonElement>('button[role="switch"]')];
+    expect(switches).toHaveLength(2);
+    const ids = switches.flatMap((s) => [s.getAttribute("aria-labelledby"), s.getAttribute("aria-describedby")]);
+    expect(new Set(ids).size).toBe(4);
+  });
+
+  it("forwards disabled and busy (preserving focus) to the underlying Switch", () => {
+    const onCheckedChange = vi.fn();
+    const disabledHost = mount(
+      <SwitchRow
+        label="Disabled toggle"
+        description="Cannot be changed."
+        checked={false}
+        disabled
+        onCheckedChange={onCheckedChange}
+      />,
+    );
+    const disabledEl = getSwitch(disabledHost);
+    expect(disabledEl.disabled).toBe(true);
+    expect(disabledEl.getAttribute("aria-disabled")).toBeNull();
+    act(() => disabledEl.click());
+    expect(onCheckedChange).not.toHaveBeenCalled();
+
+    const busyHost = mount(
+      <SwitchRow
+        label="Busy toggle"
+        description="Saving in progress."
+        checked={false}
+        busy
+        onCheckedChange={onCheckedChange}
+      />,
+    );
+    const busyEl = getSwitch(busyHost);
+    expect(busyEl.disabled).toBe(false);
+    expect(busyEl.getAttribute("aria-disabled")).toBe("true");
+    act(() => busyEl.focus());
+    expect(document.activeElement).toBe(busyEl);
+    act(() => busyEl.click());
+    expect(onCheckedChange).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(busyEl);
   });
 });

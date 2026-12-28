@@ -10,7 +10,7 @@ import { CopyButton } from "./CopyButton";
 import { InlineConfirm } from "./InlineConfirm";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
-import { Switch } from "./ui/switch";
+import { SwitchRow } from "./ui/switch";
 
 // The backend's rule (backend/src/store/portal-slug.ts).
 const SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{0,48}[a-z0-9]$/;
@@ -43,38 +43,6 @@ function formatError(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-function ToggleRow({
-  label,
-  description,
-  checked,
-  disabled,
-  busy,
-  status,
-  onChange,
-}: {
-  label: string;
-  description: string;
-  checked: boolean;
-  disabled: boolean;
-  /** Refuses a change without `disabled`, which would drop keyboard focus. */
-  busy: boolean;
-  status: string | null;
-  onChange: (next: boolean) => void;
-}) {
-  return (
-    <div className="flex items-center justify-between gap-4">
-      <div className="min-w-0">
-        <div className="flex items-baseline gap-2">
-          <p className="text-sm text-emphasis">{label}</p>
-          {status && <span className="text-xs text-default">{status}</span>}
-        </div>
-        <p className="mt-0.5 text-xs text-muted">{description}</p>
-      </div>
-      <Switch checked={checked} disabled={disabled} busy={busy} aria-label={label} onCheckedChange={onChange} />
-    </div>
-  );
-}
-
 function publicCountSummary(count: number, portalEnabled: boolean): string {
   if (count === 0) {
     return portalEnabled
@@ -84,7 +52,6 @@ function publicCountSummary(count: number, portalEnabled: boolean): string {
   const noun = count === 1 ? "feature" : "features";
   return portalEnabled ? `${count} ${noun} published on portal` : `${count} ${noun} staged for portal`;
 }
-
 /** Per-project opt-in public voting portal & roadmap settings editor. */
 export function PortalSettingsEditor({
   project,
@@ -208,14 +175,14 @@ export function PortalSettingsEditor({
 
   return (
     <div className="space-y-5 rounded-xl bg-elevated p-5">
-      <ToggleRow
+      <SwitchRow
         label="Enable public voting portal"
         description="Publish a guest-accessible roadmap and upvote board for features you mark public."
         checked={project.portalEnabled}
         disabled={!admin}
         busy={anyPending}
         status={enabledFeedback.pending ? "Saving…" : enabledFeedback.saved}
-        onChange={toggleEnabled}
+        onCheckedChange={toggleEnabled}
       />
 
       <form onSubmit={saveSlug}>
@@ -300,14 +267,14 @@ export function PortalSettingsEditor({
         </p>
       </div>
 
-      <ToggleRow
+      <SwitchRow
         label="Show declined features on portal"
         description="Off by default so the public roadmap focuses on open and shipped work."
         checked={project.portalShowDeclined}
         disabled={!admin}
         busy={anyPending}
         status={declinedFeedback.pending ? "Saving…" : declinedFeedback.saved}
-        onChange={(portalShowDeclined) => void patch(declinedFeedback, { portalShowDeclined })}
+        onCheckedChange={(portalShowDeclined) => void patch(declinedFeedback, { portalShowDeclined })}
       />
 
       {topError && (

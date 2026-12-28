@@ -1,4 +1,11 @@
-import type { CapturedMetadata, IssueCounts, ProjectTeam } from "@tellfix/shared";
+import {
+  ISSUE_KINDS,
+  ISSUE_PRIORITIES,
+  ISSUE_STATUSES,
+  type CapturedMetadata,
+  type IssueCounts,
+  type ProjectTeam,
+} from "@tellfix/shared";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 
@@ -162,16 +169,16 @@ const issueBaseQuerySchema = z.object({
   status: z
     .string()
     .transform((s) => s.split(",").filter(Boolean))
-    .pipe(z.array(z.enum(["new", "open", "in_progress", "resolved", "closed"])))
+    .pipe(z.array(z.enum(ISSUE_STATUSES)))
     .optional(),
   priority: z
     .string()
     .transform((s) => s.split(",").filter(Boolean))
-    .pipe(z.array(z.enum(["urgent", "high", "medium", "low", "none"])))
+    .pipe(z.array(z.enum(ISSUE_PRIORITIES)))
     .optional(),
   filter: z.enum(["replay", "video", "errors", "crash", "failed_delivery"]).optional(),
   sort: z.enum(["newest", "priority"]).optional(),
-  kind: z.enum(["bug", "feature"]).optional(),
+  kind: z.enum(ISSUE_KINDS).optional(),
   /** `forAgent=true`: only the reports sent to a coding agent. */
   forAgent: z
     .enum(["true", "false"])
