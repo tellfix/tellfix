@@ -10,6 +10,7 @@ import { GithubMark } from "./GithubMark";
 import { Input } from "./ui/input";
 import { Select } from "./ui/select";
 import { Loading } from "./ui/loading";
+import { StatusBanner } from "./ui/status-banner";
 
 export function GithubDestination({
   projectId,
@@ -126,7 +127,7 @@ function RepoSettings(props: OAuthSettingsRenderProps<"github">) {
     });
   }
 
-  if (repoError) return <p className="text-xs text-error">{repoError}</p>;
+  if (repoError) return <StatusBanner className="text-xs">{repoError}</StatusBanner>;
   if (!repos) return <Loading />;
   if (repos.length === 0) {
     return (

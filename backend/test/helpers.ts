@@ -22,10 +22,7 @@ import type {
 } from "@tellfix/shared";
 
 import { hashToken, newToken } from "../src/auth/tokens.ts";
-import { sealWebhookSecret as sealAsanaWebhookSecret } from "../src/integrations/asana.ts";
 import { patExternalId } from "../src/integrations/azure-devops.ts";
-import { sealWebhookSecret } from "../src/integrations/clickup.ts";
-import { sealWebhookSecret as sealZendeskSecret } from "../src/integrations/zendesk.ts";
 import { gitlabExternalId, gitlabLabel, sealGitlabCredentials } from "../src/integrations/gitlab.ts";
 import { sealLinearTokens } from "../src/integrations/linear.ts";
 import { sealShortcut, type ShortcutCredentials } from "../src/integrations/shortcut.ts";
@@ -33,7 +30,7 @@ import { webhookKeyHash } from "../src/integrations/basecamp.ts";
 import { sealStoredTokens } from "../src/integrations/oauth-tokens.ts";
 import { sealWrikeTokens, webhookKeyHash as wrikeKeyHash } from "../src/integrations/wrike.ts";
 import { sealTeamworkGrant } from "../src/integrations/teamwork.ts";
-import { sealToken } from "../src/integrations/tokens.ts";
+import { sealToken, sealWebhookSecret } from "../src/integrations/tokens.ts";
 import { getStore, type NewIssue } from "../src/store/index.ts";
 import { testEnv } from "./env.ts";
 import { stored, testDeps } from "./harness.ts";
@@ -516,7 +513,7 @@ export async function makeClickupDestination(
   const webhook = over.webhook && {
     id: over.webhook.id,
     secret: await sealWebhookSecret(
-      { clientId: "", clientSecret: "", encryptionKey: testEnv.INTEGRATIONS_ENCRYPTION_KEY! },
+      { encryptionKey: testEnv.INTEGRATIONS_ENCRYPTION_KEY! },
       { teamId: conn.teamId, provider: "clickup", externalId: conn.externalId },
       projectId,
       over.webhook.secret,
@@ -566,8 +563,8 @@ export async function makeZendeskDestination(
   const webhook = over.webhook && {
     id: over.webhook.id,
     triggerId: over.webhook.triggerId,
-    secret: await sealZendeskSecret(
-      { clientId: "", clientSecret: "", encryptionKey: testEnv.INTEGRATIONS_ENCRYPTION_KEY! },
+    secret: await sealWebhookSecret(
+      { encryptionKey: testEnv.INTEGRATIONS_ENCRYPTION_KEY! },
       { teamId: conn.teamId, provider: "zendesk", externalId: conn.externalId },
       projectId,
       over.webhook.secret,
@@ -729,8 +726,8 @@ export async function makeAsanaDestination(
   const webhook = over.webhook && {
     id: over.webhook.id,
     key: over.webhook.key,
-    secret: await sealAsanaWebhookSecret(
-      { clientId: "", clientSecret: "", encryptionKey: testEnv.INTEGRATIONS_ENCRYPTION_KEY! },
+    secret: await sealWebhookSecret(
+      { encryptionKey: testEnv.INTEGRATIONS_ENCRYPTION_KEY! },
       { teamId: conn.teamId, provider: "asana", externalId: conn.externalId },
       projectId,
       over.webhook.secret,
