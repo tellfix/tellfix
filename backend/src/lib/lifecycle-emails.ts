@@ -242,7 +242,7 @@ export async function sendFeatureShippedEmails(
   if (!project.sendResolutionEmail) return;
   try {
     const [attached, votes] = await Promise.all([
-      deps.store.issues.listForProject(project.id, { featureId: feature.id }),
+      deps.store.issues.listFeatureRecipients(project.id, feature.id),
       deps.store.features?.listEmailVotes(feature.id) ?? [],
     ]);
     const byEmail = new Map<string, ShippedRecipient>();
@@ -256,7 +256,7 @@ export async function sendFeatureShippedEmails(
       byEmail.set(email, added);
       return added;
     };
-    for (const issue of attached) recipient(issue.metadata.identity?.email)?.issueIds.push(issue.id);
+    for (const issue of attached) recipient(issue.email)?.issueIds.push(issue.id);
     for (const vote of votes) {
       const voter = recipient(vote.voterEmail);
       if (!voter) continue;

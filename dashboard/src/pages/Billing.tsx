@@ -164,13 +164,15 @@ function ActiveBilling({ subscription }: { subscription: Subscription }) {
 
       <div className="mt-8 space-y-8">
         <section>
-          <Eyebrow className="block">Current plan</Eyebrow>
+          <Eyebrow as="h2" className="block">
+            Current plan
+          </Eyebrow>
           <div className="mt-3 rounded-xl bg-elevated p-6">
             <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
               <div>
-                <h2 className="text-lg font-bold tracking-tight text-emphasis">
+                <h3 className="text-lg font-bold tracking-tight text-emphasis">
                   {planDisplayName(subscription.plan)} · {periodLabel}
-                </h2>
+                </h3>
                 {plan && (
                   <p className="mt-1 text-sm text-default">
                     {historyLabel(plan)} · {brandingLabel(plan)}
@@ -200,7 +202,9 @@ function ActiveBilling({ subscription }: { subscription: Subscription }) {
         </section>
 
         <section>
-          <Eyebrow className="block">Ticket usage</Eyebrow>
+          <Eyebrow as="h2" className="block">
+            Ticket usage
+          </Eyebrow>
           <div className="mt-3 rounded-xl bg-elevated p-6">
             <div className="mb-4 flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between">
               <div className="text-2xl font-bold tracking-tight text-emphasis tabular-nums">
@@ -261,7 +265,9 @@ function ProjectsSection({ subscription }: { subscription: Subscription }) {
   const nudge = projectNudge(subscription, tierForProjects(projectsUsed));
   return (
     <section>
-      <Eyebrow className="block">Projects</Eyebrow>
+      <Eyebrow as="h2" className="block">
+        Projects
+      </Eyebrow>
       <div className="mt-3 rounded-xl bg-elevated p-6">
         <div className="text-2xl font-bold tracking-tight text-emphasis tabular-nums">
           {projectLimit === null
@@ -300,7 +306,9 @@ function SpendCapSection({ subscription }: { subscription: Subscription }) {
 
   return (
     <section>
-      <Eyebrow className="block">Monthly spend cap</Eyebrow>
+      <Eyebrow as="h2" className="block">
+        Monthly spend cap
+      </Eyebrow>
       <form className="mt-3 rounded-xl bg-elevated p-6" onSubmit={(e) => void save(e)}>
         <p className="text-sm text-default">
           {saved === null

@@ -828,7 +828,11 @@ describe("dashboard form accessibility", () => {
     expect(invalidDescribed[1]?.textContent).toContain("2 to 50");
 
     // Toggle failure renders StatusBanner without marking slug input invalid
-    const declinedSwitch = host.querySelector<HTMLButtonElement>('[aria-label="Show declined features on portal"]');
+    const declinedSwitch = [...host.querySelectorAll<HTMLButtonElement>('button[role="switch"]')].find((el) => {
+      const labelId = el.getAttribute("aria-labelledby");
+      return labelId ? document.getElementById(labelId)?.textContent === "Show declined features on portal" : false;
+    });
+    expect(declinedSwitch).toBeDefined();
     await act(async () => declinedSwitch?.click());
     await flush();
     expect(slugInput?.hasAttribute("aria-invalid")).toBe(false);
