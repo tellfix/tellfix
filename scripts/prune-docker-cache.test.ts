@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { selectCachesToPrune } from "./prune-docker-cache.mjs";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { deleteCache, selectCachesToPrune } from "./prune-docker-cache.mjs";
 
 const entry = (id: number, key: string, createdAt: string, lastAccessedAt = createdAt, sizeInBytes = 1024) => ({
   id,
@@ -54,5 +54,29 @@ describe("selectCachesToPrune", () => {
     expect(result.indexes).toEqual([]);
     expect(result.blobs).toEqual([]);
     expect(result.toDelete).toEqual([]);
+  });
+});
+
+describe("deleteCache", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  const respond = (status: number, body = "") =>
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(status === 204 ? null : body, { status }));
+
+  it("deletes by id, and treats an entry that is already gone as done", async () => {
+    const fetched = respond(204);
+    expect(await deleteCache("o/r", "t", 7)).toBe("deleted");
+    expect(String(fetched.mock.calls[0]?.[0])).toBe("https://api.github.com/repos/o/r/actions/caches/7");
+    respond(404);
+    expect(await deleteCache("o/r", "t", 7)).toBe("gone");
+  });
+
+  it("reports a rate limit, but fails on a token that may not delete", async () => {
+    respond(429);
+    expect(await deleteCache("o/r", "t", 7)).toBe("limited");
+    respond(403, "You have exceeded a secondary rate limit.");
+    expect(await deleteCache("o/r", "t", 7)).toBe("limited");
+    respond(403, "Resource not accessible by integration");
+    await expect(deleteCache("o/r", "t", 7)).rejects.toThrow("HTTP 403");
   });
 });

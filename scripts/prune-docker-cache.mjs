@@ -118,13 +118,14 @@ async function listCaches(repository, token, ref) {
 }
 
 /**
- * Deletes a single GitHub Actions cache entry by ID, ignoring 404 races.
+ * Deletes a single GitHub Actions cache entry by ID: "gone" if something else
+ * already did (404), "limited" if GitHub's rate limit refused the request.
  * @param {string} repository
  * @param {string} token
  * @param {number} id
- * @returns {Promise<boolean>}
+ * @returns {Promise<"deleted" | "gone" | "limited">}
  */
-async function deleteCache(repository, token, id) {
+export async function deleteCache(repository, token, id) {
   const res = await fetch(`https://api.github.com/repos/${repository}/actions/caches/${id}`, {
     method: "DELETE",
     headers: {
@@ -133,18 +134,19 @@ async function deleteCache(repository, token, id) {
       "X-GitHub-Api-Version": "2022-11-28",
     },
   });
-  if (res.status === 404) return false;
-  if (!res.ok) {
-    throw new Error(`Failed to delete Actions cache ${id}: HTTP ${res.status} ${await res.text()}`);
-  }
-  return true;
+  if (res.ok) return "deleted";
+  if (res.status === 404) return "gone";
+  const body = await res.text();
+  // A 403 is also how GitHub refuses a token without `actions: write`, which must still fail.
+  if (res.status === 429 || (res.status === 403 && /rate limit/i.test(body))) return "limited";
+  throw new Error(`Failed to delete Actions cache ${id}: HTTP ${res.status} ${body}`);
 }
 
 async function main() {
   const repository = process.env.GITHUB_REPOSITORY;
   const token = process.env.GITHUB_TOKEN;
   const ref = process.env.CACHE_REF ?? "refs/heads/main";
-  const keepRuns = Number.parseInt(process.env.KEEP_RUNS ?? String(DEFAULT_KEEP_RUNS), 10);
+  const keepRuns = Number(process.env.KEEP_RUNS ?? DEFAULT_KEEP_RUNS);
 
   if (!repository || !token) {
     throw new Error("GITHUB_REPOSITORY and GITHUB_TOKEN must be set");
@@ -159,7 +161,13 @@ async function main() {
   let deleted = 0;
   let freedBytes = 0;
   for (const entry of toDelete) {
-    if (await deleteCache(repository, token, entry.id)) {
+    const result = await deleteCache(repository, token, entry.id);
+    // Housekeeping shouldn't fail main: the next run picks up what is left.
+    if (result === "limited") {
+      console.log("::warning::GitHub's rate limit stopped the prune early; the next run continues it.");
+      break;
+    }
+    if (result === "deleted") {
       deleted += 1;
       freedBytes += entry.size_in_bytes ?? 0;
     }
