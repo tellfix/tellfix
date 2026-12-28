@@ -26,6 +26,7 @@ export function BulkBar({
   onApply,
   onExport,
   exporting = false,
+  exportDisabled = false,
   onDelete,
   onSelectAll,
   onClear,
@@ -43,6 +44,8 @@ export function BulkBar({
   /** Export only the selected reports as CSV. */
   onExport?: () => void;
   exporting?: boolean;
+  /** Disable export clicks without changing the button label (e.g. while another export runs). */
+  exportDisabled?: boolean;
   /** Permanent bulk deletion for team admins and owners. */
   onDelete?: () => void;
   onSelectAll?: () => void;
@@ -94,7 +97,7 @@ export function BulkBar({
             type="button"
             onClick={allSelected ? onClear : onSelectAll}
             disabled={busy}
-            className="order-1 shrink-0 whitespace-nowrap rounded-md px-2 py-1 text-xs text-muted focus-ring hover:bg-interactive-hover hover:text-emphasis disabled:opacity-50"
+            className="order-1 shrink-0 whitespace-nowrap rounded-md px-2 py-1 text-xs text-muted focus-ring enabled:hover:bg-interactive-hover enabled:hover:text-emphasis disabled:cursor-not-allowed disabled:text-muted disabled:opacity-60"
           >
             {allSelected ? "Deselect all" : "Select all"}
           </button>
@@ -111,14 +114,20 @@ export function BulkBar({
           {onExport && (
             <button
               type="button"
-              onClick={onExport}
+              onClick={exporting || exportDisabled ? undefined : onExport}
               disabled={busy || !open}
               // not `disabled`, which would drop the focus of whoever pressed it
-              aria-disabled={exporting}
-              className="flex h-7 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-xs text-emphasis focus-ring hover:bg-interactive-hover disabled:opacity-50 aria-disabled:opacity-50"
+              aria-disabled={exporting || exportDisabled}
+              className="flex h-7 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-xs text-emphasis focus-ring enabled:hover:bg-interactive-hover disabled:cursor-not-allowed disabled:text-muted aria-disabled:cursor-not-allowed aria-disabled:text-muted aria-disabled:hover:bg-transparent"
             >
               <Download aria-hidden className="size-3.5 shrink-0" />
-              {exporting ? "Exporting…" : "Export CSV"}
+              {exporting ? (
+                "Exporting…"
+              ) : (
+                <span>
+                  Export <span className="tabular-nums">{shown}</span> selected
+                </span>
+              )}
             </button>
           )}
           {onDelete && (
@@ -126,7 +135,7 @@ export function BulkBar({
               type="button"
               onClick={onDelete}
               disabled={busy || !open}
-              className="flex h-7 items-center gap-1.5 rounded-md border border-error bg-error px-2 text-xs text-error focus-ring hover:bg-error-hover disabled:opacity-50"
+              className="flex h-7 items-center gap-1.5 rounded-md border border-error bg-error px-2 text-xs text-error focus-ring enabled:hover:bg-error-hover disabled:cursor-not-allowed disabled:border-default disabled:bg-elevated disabled:text-muted"
             >
               <Trash2 aria-hidden className="size-3.5 shrink-0" />
               Delete
@@ -146,7 +155,7 @@ export function BulkBar({
           type="button"
           onClick={onClear}
           disabled={busy}
-          className="order-2 ml-auto shrink-0 whitespace-nowrap rounded-md px-2 py-1 text-xs text-muted focus-ring hover:bg-interactive-hover hover:text-emphasis disabled:opacity-50 sm:order-4"
+          className="order-2 ml-auto shrink-0 whitespace-nowrap rounded-md px-2 py-1 text-xs text-muted focus-ring enabled:hover:bg-interactive-hover enabled:hover:text-emphasis disabled:cursor-not-allowed disabled:text-muted disabled:opacity-60 sm:order-4"
         >
           Clear
         </button>

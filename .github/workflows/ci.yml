@@ -43,7 +43,7 @@ on:
 concurrency:
   # The label is in the group so that a push's run from before it was put on,
   # which skips everything, can't cancel the run the label started.
-  group: ci-${{ github.ref }}-${{ contains(github.event.pull_request.labels.*.name, 'ci') }}
+  group: ci-${{ github.ref }}-${{ contains(github.event.pull_request.labels.*.name, 'ci') && (github.event.action != 'labeled' || github.event.label.name == 'ci') }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -55,7 +55,7 @@ jobs:
   # all. A push to main, or a manual run, checks everything, but for the
   # frameworks test: a push runs it only when the push changed its files.
   scope:
-    if: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci') }}
+    if: ${{ github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'ci') && (github.event.action != 'labeled' || github.event.label.name == 'ci')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     # paths-filter lists a pull request's files through the API
@@ -79,6 +79,8 @@ jobs:
       # in `changes`: against the commit main was at before the push.
       - if: github.event_name == 'push'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - id: filter
         if: github.event_name != 'workflow_dispatch'
         uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4
@@ -220,6 +222,7 @@ jobs:
           filter: blob:none
           # HEAD^1, the main a pull request merges into, for pnpm to diff against
           fetch-depth: 2
+          persist-credentials: false
       - uses: ./.github/actions/setup
       - name: Format, lint, repo rules and typecheck
         env:
@@ -245,6 +248,7 @@ jobs:
         with:
           filter: blob:none
           fetch-depth: 2
+          persist-credentials: false
       # The backend's tests run against Postgres; they create tellfix_test in here.
       - uses: ./.github/actions/postgres
       - uses: ./.github/actions/setup
@@ -267,6 +271,7 @@ jobs:
         with:
           filter: blob:none
           fetch-depth: 2
+          persist-credentials: false
       - uses: ./.github/actions/setup
       # @tellfix/web bundles core, react, shared and the widget from their
       # builds, so when it builds they build first, changed or not.
@@ -297,6 +302,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           filter: blob:none
+          persist-credentials: false
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Validate Compose configuration
         run: |
@@ -351,7 +357,7 @@ jobs:
           docker network create tellfix-ci
           docker run -d --name db --network tellfix-ci \
             -e POSTGRES_USER=tellfix -e POSTGRES_PASSWORD=tellfix -e POSTGRES_DB=tellfix \
-            postgres:17-alpine
+            postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
           for _ in $(seq 30); do
             if docker exec db pg_isready -h 127.0.0.1 -U tellfix -d tellfix >/dev/null 2>&1; then
               break
@@ -413,7 +419,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           filter: blob:none
-      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+          persist-credentials: false
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
         with:
           php-version: ${{ matrix.php }}
           tools: composer:v2
@@ -446,6 +453,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           filter: blob:none
+          persist-credentials: false
       # The browser tests' backend recreates its own database in here on every run.
       - uses: ./.github/actions/postgres
       - uses: ./.github/actions/setup
@@ -492,6 +500,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           filter: blob:none
+          persist-credentials: false
       - uses: ./.github/actions/postgres
       - uses: ./.github/actions/setup
       - id: playwright
@@ -528,11 +537,15 @@ jobs:
 
   # Pull request gate: wait for every PR verification job and report a single
   # check on a pull request with the `ci` label, so docs-only PRs don't stall
-  # when path-filtered jobs skip. Without the label it is skipped, which GitHub
-  # counts as passing: requiring `pr-gate` would not make anyone run CI.
+  # when path-filtered jobs skip. Without the label it is skipped, and no
+  # check called `pr-gate` is reported.
   pr-gate:
+    # An expression, because GitHub never evaluates a skipped job's name. Adding
+    # another label skips this job, and that check would hide this commit's real
+    # result if both were called `pr-gate`.
+    name: ${{ github.event_name && 'pr-gate' }}
     needs: [scope, checks, test, build, docker, wordpress, e2e, frameworks]
-    if: ${{ !cancelled() && github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci') }}
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci') && (github.event.action != 'labeled' || github.event.label.name == 'ci') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -569,17 +582,18 @@ jobs:
           fi
           echo "All PR gate checks passed (scope=$SCOPE, checks=$CHECKS, test=$TEST, build=$BUILD, docker=$DOCKER, wordpress=$WORDPRESS, e2e=$E2E, frameworks=$FRAMEWORKS)."
 
-  # What a push to main changed, so the app deploys and the CLI releases only
-  # when they have to. A manual run on main does both.
+  # What a push to main changed, so the app deploys only when it has to.
+  # A manual run on main deploys it too.
   changes:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       app: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.app == 'true' }}
-      cli: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.cli == 'true' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - id: filter
         if: github.event_name == 'push'
         uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4
@@ -594,10 +608,42 @@ jobs:
               - packages/**
               - package.json
               - pnpm-lock.yaml
-            # the standalone CLI at tellfix.app/cli: released when its version is new
-            cli:
-              - .github/workflows/**
-              - packages/cli/**
+
+  # Whether tellfix.app lacks packages/cli's version, asked on every push to
+  # main rather than only on one that bumps it: a bump whose own run failed
+  # then goes out with the next green run. So does one that uploaded the version
+  # but stopped before moving /cli/latest to it. Cheap, and holds no secret.
+  cli-pending:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      pending: ${{ steps.pending.outputs.pending }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - id: pending
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT_NAME" = workflow_dispatch ]; then
+            echo "pending=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          version=$(node -p "require('./packages/cli/package.json').version")
+          status=$(curl --silent --output /dev/null --write-out '%{http_code}' --retry 3 --retry-all-errors "https://tellfix.app/cli/v$version/SHA256SUMS?run=$GITHUB_RUN_ID")
+          if [ "$status" = 404 ]; then
+            echo "pending=true" >> "$GITHUB_OUTPUT"
+          elif [ "$status" = 200 ]; then
+            # Uploaded. Released once latest names this version, or a newer one.
+            latest=$(curl --fail --silent --show-error --retry 3 --retry-all-errors "https://tellfix.app/cli/latest?run=$GITHUB_RUN_ID")
+            newest=$(printf '%s\n%s\n' "$version" "$latest" | sort -V | tail -n 1)
+            if [ "$newest" = "$latest" ]; then echo "pending=false" >> "$GITHUB_OUTPUT"; else echo "pending=true" >> "$GITHUB_OUTPUT"; fi
+          else
+            echo "::error::Unexpected HTTP status $status checking https://tellfix.app/cli/v$version/SHA256SUMS"
+            exit 1
+          fi
 
   # Production deploy gate: wait for the four core verification jobs to pass,
   # plus `frameworks` whenever it ran (accepting `skipped` when its files did
@@ -652,6 +698,8 @@ jobs:
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup
       # Migrations run before the code that needs them goes live, and a failed
       # one stops the deploy, so the Worker never runs against a schema behind
@@ -679,10 +727,10 @@ jobs:
   # release artifacts, then point /cli/latest at it
   # (packages/cli/scripts/release.mjs). A version already there is left alone.
   release-cli:
-    needs: [deploy-gate, changes]
+    needs: [deploy-gate, cli-pending]
     if: >-
-      ${{ !cancelled() && needs.deploy-gate.result == 'success' && needs.changes.result == 'success'
-      && needs.changes.outputs.cli == 'true' && vars.CLOUDFLARE_ACCOUNT_ID != '' }}
+      ${{ !cancelled() && needs.deploy-gate.result == 'success' && needs.cli-pending.result == 'success'
+      && needs.cli-pending.outputs.pending == 'true' && vars.CLOUDFLARE_ACCOUNT_ID != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -700,12 +748,24 @@ jobs:
       new: ${{ steps.version.outputs.new }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       # Whether tellfix.app already serves this version, before the release.
       - id: version
         run: |
           version=$(node -p "require('./packages/cli/package.json').version")
           status=$(curl --silent --output /dev/null --write-out '%{http_code}' --retry 3 --retry-all-errors "https://tellfix.app/cli/v$version/SHA256SUMS?run=$GITHUB_RUN_ID")
-          if [ "$status" = 404 ]; then echo "new=true" >> "$GITHUB_OUTPUT"; else echo "new=false" >> "$GITHUB_OUTPUT"; fi
+          if [ "$status" = 404 ]; then
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          elif [ "$status" = 200 ]; then
+            # Uploaded. Released once latest names this version, or a newer one.
+            latest=$(curl --fail --silent --show-error --retry 3 --retry-all-errors "https://tellfix.app/cli/latest?run=$GITHUB_RUN_ID")
+            newest=$(printf '%s\n%s\n' "$version" "$latest" | sort -V | tail -n 1)
+            if [ "$newest" = "$latest" ]; then echo "new=false" >> "$GITHUB_OUTPUT"; else echo "new=true" >> "$GITHUB_OUTPUT"; fi
+          else
+            echo "::error::Unexpected HTTP status $status checking https://tellfix.app/cli/v$version/SHA256SUMS"
+            exit 1
+          fi
       - uses: ./.github/actions/setup
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -782,6 +842,8 @@ jobs:
       pending: ${{ steps.pending.outputs.pending }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 24
@@ -814,6 +876,8 @@ jobs:
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup
       # Trusted publishing needs npm 11.5.1 or later; Node 24's own npm may be older.
       - name: npm 11.5.1 or later
