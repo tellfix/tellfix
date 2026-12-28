@@ -397,7 +397,8 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
             <Switch
               aria-label="Include reporter details"
               checked={includeReporter}
-              disabled={busy || !loaded}
+              disabled={!loaded}
+              busy={busy}
               onCheckedChange={() => void handleToggleReporter()}
             />
           </div>
@@ -412,7 +413,8 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
             <Switch
               aria-label="Allow guest comments"
               checked={allowGuestComments}
-              disabled={busy || !loaded}
+              disabled={!loaded}
+              busy={busy}
               onCheckedChange={() => void handleToggleGuestComments()}
             />
           </div>
