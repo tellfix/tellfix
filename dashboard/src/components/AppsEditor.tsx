@@ -22,12 +22,13 @@ export function AppsEditor({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function save(next: string[]) {
+  async function save(next: string[], onSuccess?: () => void) {
     setSaving(true);
     setError(null);
     try {
       const updated = await api.updateProject(projectId, { allowedApps: next });
       onChange(updated.allowedApps);
+      onSuccess?.();
     } catch (e) {
       if (!isAuthRedirect(e)) setError((e as Error).message);
     } finally {
@@ -36,13 +37,18 @@ export function AppsEditor({
   }
 
   function add() {
+    if (saving) return;
+    setError(null);
     const id = normalizeAppId(input);
     if (!id) {
       setError("Enter a bundle ID or package name like com.acme.app");
       return;
     }
-    setInput("");
-    if (!apps.includes(id)) void save([...apps, id]);
+    if (apps.includes(id)) {
+      setInput("");
+      return;
+    }
+    void save([...apps, id], () => setInput(""));
   }
 
   return (
