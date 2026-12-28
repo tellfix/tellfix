@@ -433,4 +433,9 @@ describe("IssuePropertiesCard and AssigneeMenu secondary states", () => {
     renderWith({ membersLoading: false, membersError: null, members: [SAMPLE_MEMBER] });
     expect(document.body.textContent).toContain("Sam Lee");
   });
+
+  it("renders the Properties section label as an h2 heading", () => {
+    const { host } = renderCard();
+    expect(host.querySelector("h2")?.textContent?.trim()).toBe("Properties");
+  });
 });
