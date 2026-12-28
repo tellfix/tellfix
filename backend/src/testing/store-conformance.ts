@@ -4364,6 +4364,43 @@ function collaborationTests(get: () => StoreWith<"collaboration">) {
     expect(map3.get(issue.id) ?? []).toEqual([]);
   });
 
+  it("replaces one issue's tags, skipping repeats and ids that are not tags", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const issue = await newIssue(store, project.id);
+    const newTag = (name: string) =>
+      store.collaboration.createTag({ projectId: project.id, name, slug: name.toLowerCase(), description: null });
+    const zebra = await newTag("Zebra");
+    const ios = await newTag("iOS");
+    const names = (tags: { name: string }[] | undefined) => (tags ?? []).map((t) => t.name).sort();
+    const attached = async () => names((await store.collaboration.tagsForIssues([issue.id])).get(issue.id));
+
+    const set = await store.collaboration.setIssueTags(issue.id, [zebra.id, ios.id, zebra.id], null);
+    expect(set.map((t) => t.name)).toEqual(["iOS", "Zebra"]);
+    expect(await attached()).toEqual(["Zebra", "iOS"]);
+
+    // the same tags in another order change nothing
+    const again = await store.collaboration.setIssueTags(issue.id, [ios.id, zebra.id], null);
+    expect(again.map((t) => t.name)).toEqual(["iOS", "Zebra"]);
+
+    // a tag deleted since the caller read it is left out
+    const kept = await store.collaboration.setIssueTags(issue.id, [ios.id, crypto.randomUUID()], null);
+    expect(kept.map((t) => t.name)).toEqual(["iOS"]);
+    expect(await attached()).toEqual(["iOS"]);
+
+    expect(await store.collaboration.setIssueTags(issue.id, [], null)).toEqual([]);
+    expect(await attached()).toEqual([]);
+
+    if (store.triage) {
+      const events = (await store.triage.listEvents(issue.id)).filter((e) => e.kind === "tags");
+      expect(events.map((e) => [e.from, e.to])).toEqual([
+        [null, "iOS, Zebra"],
+        ["iOS, Zebra", "iOS"],
+        ["iOS", null],
+      ]);
+    }
+  });
+
   it("supports bulk attach/detach of tags and filters issues by assigneeId and unresolved threads", async () => {
     const store = get();
     const project = await newProject(store);
