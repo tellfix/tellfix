@@ -167,7 +167,7 @@ export function SimilarReports({
     <section className="mb-6 rounded-xl bg-elevated p-4" aria-label="Similar reports">
       {similar.length > 0 && (
         <div>
-          <Eyebrow className="flex items-center gap-1.5 pb-3">
+          <Eyebrow as="h2" className="flex items-center gap-1.5 pb-3">
             <Copy className="h-3 w-3" aria-hidden />
             {similar.length} similar {similar.length === 1 ? "report" : "reports"}
           </Eyebrow>
@@ -207,7 +207,9 @@ export function SimilarReports({
 
       {merged.length > 0 && (
         <div className={similar.length > 0 ? "mt-5" : undefined}>
-          <Eyebrow className="block pb-2">Merged here · {merged.length}</Eyebrow>
+          <Eyebrow as="h2" className="block pb-2">
+            Merged here · {merged.length}
+          </Eyebrow>
           <ul className="space-y-2">
             {merged.map((other) => (
               <li key={other.id} className="flex items-center justify-between gap-2 text-xs">
