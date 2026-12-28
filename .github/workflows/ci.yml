@@ -13,10 +13,10 @@
 # whose tests read the changed files without depending on them, and the
 # browser tests only when the app or the CLI's installers changed. Root
 # config, the lockfile and the workflows reach everything, so a change to one
-# runs it all, and so does every push to main, except the frameworks test,
-# which installs eleven apps from npm and so runs only when what it installs
-# or the test itself changed, on a pull request or a push to main alike. A
-# manual run runs it too. A push to main that passes all four (and the
+# runs it all, and so does every push to main, except the frameworks test and
+# the self-hosted Docker build, which run only when their files (or `everything`
+# for Docker) changed, on a pull request or a push to main alike. A manual run
+# runs them too. A push to main that passes all four (and the
 # frameworks test when it runs) via `deploy-gate` then deploys what it changed
 # to Cloudflare: the app (dashboard, widget and API, the `brainbox` Worker,
 # after migrating its database), and releases the standalone CLI when its
@@ -52,8 +52,9 @@ permissions:
 jobs:
   # What a pull request touched, so each job below runs for that and no more.
   # pnpm reads the same diff to pick packages; this decides which jobs run at
-  # all. A push to main, or a manual run, checks everything, but for the
-  # frameworks test: a push runs it only when the push changed its files.
+  # all. A push to main, or a manual run, checks everything, except the
+  # frameworks test and the self-hosted Docker build: a push runs them only
+  # when the push changed their files (or `everything` for Docker).
   scope:
     if: ${{ github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'ci') && (github.event.action != 'labeled' || github.event.label.name == 'ci')) }}
     runs-on: ubuntu-latest
@@ -158,6 +159,7 @@ jobs:
               - deploy/Caddyfile
             # what the self-hosted Docker images package and how they build
             docker:
+              - .github/workflows/ci.yml
               - Dockerfile
               - .dockerignore
               - compose.yaml
@@ -181,7 +183,8 @@ jobs:
           CLI: ${{ steps.filter.outputs.cli == 'true' }}
           BACKEND: ${{ steps.filter.outputs.backend == 'true' }}
           WORDPRESS: ${{ steps.filter.outputs.wordpress == 'true' }}
-          DOCKER: ${{ steps.filter.outputs.docker == 'true' }}
+          # path-filtered on main like frameworks so unrelated docs/mobile commits don't churn BuildKit caches
+          DOCKER: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.everything == 'true' || steps.filter.outputs.docker == 'true' }}
         run: |
           if [ "$ALL" = true ]; then
             echo "packages=-r" >> "$GITHUB_OUTPUT"
@@ -189,7 +192,7 @@ jobs:
             echo "e2e=true" >> "$GITHUB_OUTPUT"
             echo "frameworks=$FRAMEWORKS" >> "$GITHUB_OUTPUT"
             echo "wordpress=true" >> "$GITHUB_OUTPUT"
-            echo "docker=true" >> "$GITHUB_OUTPUT"
+            echo "docker=$DOCKER" >> "$GITHUB_OUTPUT"
           else
             packages="--filter=...[HEAD^1]"
             [ "$WIDGET" = true ] && packages="$packages --filter=@tellfix/widget"
@@ -323,8 +326,8 @@ jobs:
             api.cache-from=type=gha,scope=docker-api
             web.cache-from=type=gha,scope=docker-web
             ${{ github.event_name != 'pull_request' && 'migrate.cache-to=type=gha,mode=max,scope=docker-migrate' || '' }}
-            ${{ github.event_name != 'pull_request' && 'api.cache-to=type=gha,mode=max,scope=docker-api' || '' }}
-            ${{ github.event_name != 'pull_request' && 'web.cache-to=type=gha,mode=max,scope=docker-web' || '' }}
+            ${{ github.event_name != 'pull_request' && 'api.cache-to=type=gha,mode=min,scope=docker-api' || '' }}
+            ${{ github.event_name != 'pull_request' && 'web.cache-to=type=gha,mode=min,scope=docker-web' || '' }}
             migrate.tags=tellfix-ci-migrate:test
             migrate.output=type=docker
             api.tags=tellfix-ci-api:test
@@ -399,6 +402,31 @@ jobs:
         run: |
           docker rm -f web api db 2>/dev/null || :
           docker network rm tellfix-ci 2>/dev/null || :
+
+  # Prune superseded BuildKit index-docker-* and unreferenced buildkit-blob-*
+  # entries on main so Docker builds don't evict shared CI caches. Runs in its
+  # own job so `actions: write` is never granted to pull requests.
+  prune-docker-cache:
+    needs: docker
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          filter: blob:none
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+      - name: Prune superseded BuildKit GHA caches
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: node scripts/prune-docker-cache.mjs
 
   # The WordPress plugin (integrations/wordpress) is PHP, outside pnpm: its
   # unit tests run under PHPUnit with Brain Monkey standing in for WordPress,

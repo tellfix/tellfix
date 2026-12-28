@@ -155,8 +155,8 @@ describe("what each library may depend on", () => {
     };
     for (const [name, peers] of Object.entries(frameworks)) {
       const dir = `packages/${name}`;
-      // Only core, for its types: web bundles these packages, so depending
-      // on web would be a cycle.
+      // Only core, for its types and the helpers in core/bindings: web
+      // bundles these packages, so depending on web would be a cycle.
       expect(deps(dir), dir).toEqual(["@tellfix/core"]);
       expect(Object.keys(manifest(dir).peerDependencies ?? {}).toSorted(), dir).toEqual(peers);
       expect(read(`${dir}/src/index.ts`), dir).not.toMatch(/from "@tellfix\/web/);
@@ -1743,6 +1743,93 @@ describe("Self-hosted support links", () => {
     expect(build).toMatch(/^ARG VITE_SUPPORT_URL=$/m);
     const args = read("compose.yaml").split("x-build: &build")[1]?.split("\n\n")[0];
     expect(args).toContain("    - VITE_SUPPORT_URL");
+  });
+});
+
+describe("Docker build caching", () => {
+  it("copies workspace package.json manifests and runs pnpm install before copying full source", () => {
+    const dockerfile = read("Dockerfile");
+    const buildStage = dockerfile.split(/^FROM base AS build$/m)[1]?.split(/^FROM /m)[0] ?? "";
+    expect(buildStage).not.toBe("");
+
+    const installAt = buildStage.search(/^\s*pnpm install --frozen-lockfile --offline\b/m);
+    const copyAllAt = buildStage.search(/^COPY \. \.$/m);
+    const buildAt = buildStage.indexOf('RUN pnpm --filter "@tellfix/backend..."');
+
+    expect(installAt).toBeGreaterThan(0);
+    expect(copyAllAt).toBeGreaterThan(installAt);
+    expect(buildAt).toBeGreaterThan(copyAllAt);
+
+    // Every Docker-relevant workspace manifest must be copied before pnpm install.
+    const beforeInstall = buildStage.slice(0, installAt);
+    const dockerWorkspaceDirs = [
+      "backend",
+      "dashboard",
+      "widget",
+      ...readdirSync(new URL("packages/", ROOT), { withFileTypes: true })
+        .filter((d) => d.isDirectory())
+        .map((d) => `packages/${d.name}`)
+        .toSorted(),
+    ];
+    for (const dir of dockerWorkspaceDirs) {
+      expect(beforeInstall, `${dir}/package.json`).toContain(`COPY ${dir}/package.json ./${dir}/package.json`);
+    }
+  });
+
+  it("excludes non-Docker directories from .dockerignore", () => {
+    const lines = new Set(
+      read(".dockerignore")
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter((line) => line !== "" && !line.startsWith("#")),
+    );
+    for (const dir of [".github", "docs", "e2e", "extension", "integrations", "mobile", "scripts"]) {
+      expect(lines.has(dir), `.dockerignore should exclude ${dir}`).toBe(true);
+    }
+  });
+
+  it("path-filters docker on main, bounds BuildKit GHA cache exports, and scopes actions: write to main pruning", () => {
+    const ci = read(".github/workflows/ci.yml");
+    const jobs = parseWorkflowWiring(ci);
+
+    // Workflow-level permissions stay read-only.
+    expect(ci).toMatch(/^permissions:\n {2}contents: read\n\njobs:/m);
+
+    // scope: docker filter includes ci.yml and pick follows the path-filtered pattern on main.
+    const scope = jobs.find((j) => j.id === "scope");
+    const dockerFilter = scope?.steps.find((s) => s.filters !== undefined)?.filters?.get("docker") ?? [];
+    expect(dockerFilter).toContain(".github/workflows/ci.yml");
+
+    const pick = scope?.steps.find((s) => s.id === "pick");
+    expect(pick?.env.get("DOCKER")).toBe(
+      "${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.everything == 'true' || steps.filter.outputs.docker == 'true' }}",
+    );
+    expect(pick?.run).not.toContain('echo "docker=true"');
+    expect(pick?.run?.match(/echo "docker=\$DOCKER"/g)).toHaveLength(2);
+
+    // docker job: mode=max on migrate only, mode=min on api and web, read-only on PRs, no write permissions.
+    const docker = jobs.find((j) => j.id === "docker");
+    expect(docker?.text).not.toContain("actions: write");
+    expect(docker?.text).toContain(
+      "github.event_name != 'pull_request' && 'migrate.cache-to=type=gha,mode=max,scope=docker-migrate'",
+    );
+    expect(docker?.text).toContain(
+      "github.event_name != 'pull_request' && 'api.cache-to=type=gha,mode=min,scope=docker-api'",
+    );
+    expect(docker?.text).toContain(
+      "github.event_name != 'pull_request' && 'web.cache-to=type=gha,mode=min,scope=docker-web'",
+    );
+
+    // prune-docker-cache: main-only, needs docker, only job with actions: write.
+    const prune = jobs.find((j) => j.id === "prune-docker-cache");
+    expect(prune?.needs).toEqual(["docker"]);
+    expect(prune?.if).toBe("github.event_name != 'pull_request' && github.ref == 'refs/heads/main'");
+    expect(prune?.text).toContain("actions: write");
+    expect(jobs.filter((j) => j.text.includes("actions: write")).map((j) => j.id)).toEqual(["prune-docker-cache"]);
+
+    // deploy-gate remains independent of docker and prune-docker-cache.
+    const deployGate = jobs.find((j) => j.id === "deploy-gate");
+    expect(deployGate?.needs).toEqual(["checks", "test", "build", "e2e", "frameworks"]);
   });
 });
 
