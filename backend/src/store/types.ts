@@ -322,6 +322,14 @@ export interface FeatureRequestRecord {
   metadata: FeatureRequestMetadata;
 }
 
+/** Projected row returned by `IssueStore.listFeatureRecipients`. Carries only
+ *  the issue id and raw reporter email needed to notify attached reporters
+ *  when a feature ships, omitting heavy columns and diagnostic logs. */
+export interface FeatureRecipientRecord {
+  id: string;
+  email: string;
+}
+
 /** Lean metadata projected for similarity matching (`IssueStore.listSimilarityCandidates`).
  *  Omits heavy log arrays (`console`, `requests`, `slowInteractions`) and environment fields. */
 export type SimilarityMetadata = Pick<CapturedMetadata, "url" | "selector" | "consoleErrors">;
@@ -748,6 +756,10 @@ export interface IssueStore {
     projectId: string,
     filter: { featureId: string; since?: number } & Pick<IssuePage, "limit" | "after">,
   ): Promise<FeatureRequestRecord[]>;
+  /** Newest first (with `id` tie-breaking) attached issues that carry a string
+   *  `metadata.identity.email`, projecting only `id` and the raw `email` for
+   *  feature-shipped notifications. */
+  listFeatureRecipients(projectId: string, featureId: string): Promise<FeatureRecipientRecord[]>;
   /** Newest unmerged issues matching `status`/`kind` up to `limit`, projecting
    *  only the `Comparable` columns and JSONB subfields used for duplicate detection. */
   listSimilarityCandidates(
