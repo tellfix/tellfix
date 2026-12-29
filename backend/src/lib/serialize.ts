@@ -527,6 +527,7 @@ export function toTicket(row: IssueRow, links: TicketLinkOptions, sentryOrg?: st
     kind: row.kind,
     importance: row.importance ?? undefined,
     status: row.status,
+    closeReason: row.closeReason,
     priority: row.priority,
     ...(links.assigneeName && { assigneeName: links.assigneeName }),
     text: row.text ?? undefined,

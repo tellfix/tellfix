@@ -1,6 +1,6 @@
 # The Slack app Tellfix posts reports as. Create it at
 # https://api.slack.com/apps → Create New App → From a manifest, after
-# replacing both URLs with your backend's PUBLIC_API_URL. The steps around it
+# replacing all three URLs with your backend's PUBLIC_API_URL. The steps around it
 # are in docs/self-hosting.md ("Slack").
 display_information:
   name: Tellfix

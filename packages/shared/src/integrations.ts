@@ -180,9 +180,10 @@ export interface SlackDestinationConfig {
   channel: SlackChannelRef;
   /** Where feature requests post instead. Absent: the same channel. */
   featureChannel?: SlackChannelRef;
-  /** Whether Slack alerts include interactive triage controls. Absent means on. */
+  /** Whether Slack alerts include interactive triage controls. Absent means
+   *  off: they need Interactivity turned on in the Slack app. */
   interactiveActions?: boolean;
-  /** Whether dashboard status changes and comments post thread replies. Absent means on. */
+  /** Whether triage changes and public replies post in the alert's thread. Absent means on. */
   threadUpdates?: boolean;
 }
 

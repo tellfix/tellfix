@@ -15,7 +15,8 @@ export interface SlackMessagesOptions {
   channel: string;
   /** Where feature requests post instead. Default: `channel`. */
   featureChannel?: string;
-  /** Include interactive triage controls on posted alerts. Default: `true`. */
+  /** Include interactive triage controls on posted alerts. Default: `false`,
+   *  as they only work once the Slack app has Interactivity turned on. */
   interactiveActions?: boolean;
   /** A bot token (`xoxb-...`) with `chat:write`, and `chat:write.public` to
    *  post in public channels the app hasn't been invited to. */
@@ -71,7 +72,7 @@ export function slackMessages(options: SlackMessagesOptions): Destination {
     kind: "slack",
     async deliver(ticket: Ticket): Promise<DeliveryResult> {
       const { text, blocks } = renderTicketBlocks(ticket, {
-        interactiveActions: options.interactiveActions !== false,
+        interactiveActions: options.interactiveActions === true,
         triageSummary: true,
       });
       const channel = ticket.kind === "feature" ? options.featureChannel || options.channel : options.channel;

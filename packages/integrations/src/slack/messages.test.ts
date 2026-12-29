@@ -164,16 +164,14 @@ describe("slackMessages", () => {
     expect(result).toMatchObject({ ok: true, url: link });
   });
 
-  it("includes interactive actions by default and omits them when interactiveActions is false", async () => {
+  it("includes interactive actions only when interactiveActions is on", async () => {
     const withActions = fakeFetch(posted, permalink);
-    await slackMessages({ channel: "C111", token: "t", fetch: withActions }).deliver(ticket);
+    await slackMessages({ channel: "C111", token: "t", interactiveActions: true, fetch: withActions }).deliver(ticket);
     const blocksOn = (withActions.calls[0]!.body as { blocks: Array<{ type: string }> }).blocks;
     expect(blocksOn.some((b) => b.type === "actions")).toBe(true);
 
     const withoutActions = fakeFetch(posted, permalink);
-    await slackMessages({ channel: "C111", token: "t", interactiveActions: false, fetch: withoutActions }).deliver(
-      ticket,
-    );
+    await slackMessages({ channel: "C111", token: "t", fetch: withoutActions }).deliver(ticket);
     const blocksOff = (withoutActions.calls[0]!.body as { blocks: Array<{ type: string }> }).blocks;
     expect(blocksOff.some((b) => b.type === "actions")).toBe(false);
     expect(JSON.stringify(blocksOff)).toContain("Status: New · Priority: None · Assignee: Unassigned");

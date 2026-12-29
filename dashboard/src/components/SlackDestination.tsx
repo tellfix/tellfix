@@ -66,7 +66,7 @@ function ChannelSettings(props: OAuthSettingsRenderProps<"slack">) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [channel, setChannel] = useState(saved?.channel.id ?? "");
   const [featureChannel, setFeatureChannel] = useState(saved?.featureChannel?.id ?? SAME_CHANNEL);
-  const [interactiveActions, setInteractiveActions] = useState(saved?.interactiveActions ?? true);
+  const [interactiveActions, setInteractiveActions] = useState(saved?.interactiveActions ?? false);
   const [threadUpdates, setThreadUpdates] = useState(saved?.threadUpdates ?? true);
   const [enabled, setEnabled] = useState(destination?.enabled ?? true);
   const draftKey = JSON.stringify([channel, featureChannel, interactiveActions, threadUpdates]);
@@ -185,7 +185,7 @@ function ChannelSettings(props: OAuthSettingsRenderProps<"slack">) {
               Interactive triage controls in Slack (status, priority, and open link)
             </Checkbox>
             <Checkbox checked={threadUpdates} onChange={setThreadUpdates} disabled={busy}>
-              Post thread updates for status changes and comments
+              Post thread updates for triage changes and public replies
             </Checkbox>
           </div>
           <DestinationSettingsFooter {...footerProps} />

@@ -3,10 +3,12 @@ import type {
   CrashSummary,
   Identity,
   Importance,
+  IssueCloseReason,
   IssueKind,
   IssuePriority,
   IssueSentry,
   IssueStatus,
+  IssueTriagePatch,
   Region,
 } from "@tellfix/shared";
 import { environmentRows, isAppReport, placeName } from "@tellfix/cli/src/environment.ts";
@@ -29,6 +31,8 @@ export interface Ticket {
   importance?: Importance;
   /** Current triage status, when known (used by Slack interactive cards). */
   status?: IssueStatus;
+  /** Why the report was closed, when `status` is `closed`. */
+  closeReason?: IssueCloseReason | null;
   /** Current triage priority, when known (used by Slack interactive cards). */
   priority?: IssuePriority;
   /** Display name of the current assignee (never an email). */
@@ -1537,6 +1541,14 @@ const SLACK_STATUS_LABELS: Record<IssueStatus, string> = {
   closed: "Closed",
 };
 
+/** The dashboard's words for each (dashboard/src/lib/triage.ts). */
+const SLACK_CLOSE_REASON_LABELS: Record<IssueCloseReason, string> = {
+  wont_fix: "Won't fix",
+  duplicate: "Duplicate",
+  not_reproducible: "Can't reproduce",
+  spam: "Spam",
+};
+
 const SLACK_PRIORITY_LABELS: Record<IssuePriority, string> = {
   none: "None",
   low: "Low",
@@ -1545,16 +1557,38 @@ const SLACK_PRIORITY_LABELS: Record<IssuePriority, string> = {
   urgent: "Urgent",
 };
 
-const SLACK_STATUS_ORDER: readonly IssueStatus[] = ["new", "open", "in_progress", "resolved", "closed"];
+type SlackStatusPatch = Pick<IssueTriagePatch, "status" | "closeReason">;
+
+/** What the Status menu offers. Closing needs a reason, so there is one
+ *  "Closed" choice per reason, as `closed:<reason>`. */
+const SLACK_STATUS_CHOICES: ReadonlyMap<string, SlackStatusPatch> = new Map<string, SlackStatusPatch>([
+  ["new", { status: "new" }],
+  ["open", { status: "open" }],
+  ["in_progress", { status: "in_progress" }],
+  ["resolved", { status: "resolved" }],
+  ["closed:wont_fix", { status: "closed", closeReason: "wont_fix" }],
+  ["closed:duplicate", { status: "closed", closeReason: "duplicate" }],
+  ["closed:not_reproducible", { status: "closed", closeReason: "not_reproducible" }],
+  ["closed:spam", { status: "closed", closeReason: "spam" }],
+]);
 const SLACK_PRIORITY_ORDER: readonly IssuePriority[] = ["none", "low", "medium", "high", "urgent"];
 
-export function slackStatusLabel(status: IssueStatus): string {
-  return SLACK_STATUS_LABELS[status];
+export function slackStatusLabel(status: IssueStatus, closeReason?: IssueCloseReason | null): string {
+  const label = SLACK_STATUS_LABELS[status];
+  return status === "closed" && closeReason ? `${label} (${SLACK_CLOSE_REASON_LABELS[closeReason]})` : label;
+}
+
+/** The triage change a picked Status option stands for; null for a value the
+ *  menu doesn't offer. */
+export function slackStatusPatch(value: string): SlackStatusPatch | null {
+  return SLACK_STATUS_CHOICES.get(value) ?? null;
 }
 
 export function slackPriorityLabel(priority: IssuePriority): string {
   return SLACK_PRIORITY_LABELS[priority];
 }
+
+type SlackTriageFields = Pick<Ticket, "status" | "closeReason" | "priority" | "assigneeName">;
 
 function slackPlainText(text: string): SlackPlainText {
   return { type: "plain_text", text };
@@ -1564,17 +1598,21 @@ function slackSelectOptions<T extends string>(values: readonly T[], labelOf: (v:
   return values.map((value) => ({ text: slackPlainText(labelOf(value)), value }));
 }
 
-function slackTriageSummary(ticket: Pick<Ticket, "status" | "priority" | "assigneeName">): string {
-  const status = slackStatusLabel(ticket.status ?? "new");
+function slackTriageSummary(ticket: SlackTriageFields): string {
+  const status = slackStatusLabel(ticket.status ?? "new", ticket.closeReason);
   const priority = slackPriorityLabel(ticket.priority ?? "none");
   const assignee = ticket.assigneeName?.trim() || "Unassigned";
   return `Status: ${escapeSlack(status)} · Priority: ${escapeSlack(priority)} · Assignee: ${escapeSlack(assignee)}`;
 }
 
-function slackTriageActions(ticket: Pick<Ticket, "status" | "priority">, dashboard: string): SlackBlock {
+function slackTriageActions(ticket: SlackTriageFields, dashboard: string): SlackBlock {
   const status: IssueStatus = ticket.status ?? "new";
   const priority: IssuePriority = ticket.priority ?? "none";
-  const statusOptions = slackSelectOptions(SLACK_STATUS_ORDER, slackStatusLabel);
+  const statusValue = status === "closed" ? `closed:${ticket.closeReason}` : status;
+  const statusOptions = [...SLACK_STATUS_CHOICES].map(([value, patch]) => ({
+    text: slackPlainText(slackStatusLabel(patch.status ?? "new", patch.closeReason)),
+    value,
+  }));
   const priorityOptions = slackSelectOptions(SLACK_PRIORITY_ORDER, slackPriorityLabel);
   const elements: SlackActionElement[] = [
     {
@@ -1582,7 +1620,7 @@ function slackTriageActions(ticket: Pick<Ticket, "status" | "priority">, dashboa
       action_id: SLACK_ACTION_SET_STATUS,
       placeholder: slackPlainText("Status"),
       options: statusOptions,
-      initial_option: statusOptions.find((o) => o.value === status),
+      initial_option: statusOptions.find((o) => o.value === statusValue),
     },
     {
       type: "static_select",
@@ -1608,7 +1646,7 @@ function slackBlocks(
   title: string,
   c: Content,
   dashboard: string,
-  ticket?: Pick<Ticket, "status" | "priority" | "assigneeName">,
+  ticket?: SlackTriageFields,
   options?: SlackRenderOptions,
 ): SlackBlock[] {
   // Slack decodes the three entities in plain text too, so the title is escaped like the rest.

@@ -764,6 +764,7 @@ describe("POST /webhooks/slack", () => {
 });
 
 describe("Slack interactive triage actions and thread updates", () => {
+  const INTERACTIVE = { config: { ...SLACK_CONFIG, interactiveActions: true } };
   const secret = testEnv.SLACK_SIGNING_SECRET!;
 
   function sendInteraction(payload: object, opts: { secret?: string; at?: number } = {}) {
@@ -786,11 +787,17 @@ describe("Slack interactive triage actions and thread updates", () => {
   const blockAction = (
     actionId: string,
     value: string,
-    { teamId = "T0ACME", channelId = "C0BUGS", ts = "1764547200.000101", userName = "Maya Chen" } = {},
+    {
+      teamId = "T0ACME",
+      userTeamId = "T0ACME" as string | undefined,
+      channelId = "C0BUGS",
+      ts = "1764547200.000101",
+      userName = "Maya Chen",
+    } = {},
   ) => ({
     type: "block_actions",
     team: { id: teamId },
-    user: { id: "U0MAYA", name: userName },
+    user: { id: "U0MAYA", name: userName, team_id: userTeamId },
     channel: { id: channelId },
     message: { ts },
     actions: [{ action_id: actionId, selected_option: { value } }],
@@ -830,7 +837,7 @@ describe("Slack interactive triage actions and thread updates", () => {
     fakeSlack();
     const { me, project } = await setup();
     const conn = await makeSlackConnection(me.id);
-    await makeSlackDestination(project.id, conn.id);
+    await makeSlackDestination(project.id, conn.id, INTERACTIVE);
     const issue = await makeIssue(project.id, { screenshotKey: null });
     await deliverIssue(testDeps, issue.id);
 
@@ -839,6 +846,14 @@ describe("Slack interactive triage actions and thread updates", () => {
 
     const wrongTeam = await sendInteraction(blockAction("tellfix_set_status", "in_progress", { teamId: "T0INTRUDER" }));
     expect(wrongTeam.status).toBe(403);
+
+    // In a Slack Connect channel `team` is still the app's workspace, and only
+    // the person's own team says they are from outside it.
+    const outsider = await sendInteraction(blockAction("tellfix_set_status", "resolved", { userTeamId: "T0OUTSIDE" }));
+    expect(outsider.status).toBe(403);
+    const { user, ...rest } = blockAction("tellfix_set_status", "resolved");
+    const unknown = await sendInteraction({ ...rest, user: { id: user.id, name: user.name } });
+    expect(unknown.status).toBe(403);
 
     const unchanged = await getStore().issues.get(issue.id);
     expect(unchanged?.status).toBe("new");
@@ -851,7 +866,7 @@ describe("Slack interactive triage actions and thread updates", () => {
     const ghConn = await makeConnection(me.id);
     await makeDestination(project.id, ghConn.id);
     const slackConn = await makeSlackConnection(me.id);
-    await makeSlackDestination(project.id, slackConn.id);
+    await makeSlackDestination(project.id, slackConn.id, INTERACTIVE);
     const issue = await makeIssue(project.id, { screenshotKey: null });
     await deliverIssue(testDeps, issue.id);
 
@@ -927,7 +942,7 @@ describe("Slack interactive triage actions and thread updates", () => {
     const commentRes = await app.request(`/api/issues/${issue1.id}/comments`, {
       method: "POST",
       headers,
-      body: JSON.stringify({ body: `Reproduced with @${me.email} <!channel>` }),
+      body: JSON.stringify({ body: `Reproduced with @${me.email} <!channel>`, visibility: "public" }),
     });
     expect(commentRes.status).toBe(201);
     await vi.waitFor(() => {
@@ -958,7 +973,7 @@ describe("Slack interactive triage actions and thread updates", () => {
     await app.request(`/api/issues/${issue.id}/comments`, {
       method: "POST",
       headers,
-      body: JSON.stringify({ body: "Quiet comment" }),
+      body: JSON.stringify({ body: "Quiet comment", visibility: "public" }),
     });
     await vi.waitFor(() => {
       expect(slack.updates()).toHaveLength(1);
@@ -966,5 +981,72 @@ describe("Slack interactive triage actions and thread updates", () => {
     // Allow any stray async reply a tick to settle before asserting none were posted.
     await new Promise((r) => setTimeout(r, 50));
     expect(slack.threadReplies()).toHaveLength(0);
+  });
+
+  it("closes from Slack with the reason picked, and refuses a value the menu doesn't offer", async () => {
+    const slack = fakeSlack();
+    const { me, project } = await setup();
+    const conn = await makeSlackConnection(me.id);
+    await makeSlackDestination(project.id, conn.id, INTERACTIVE);
+    const issue = await makeIssue(project.id, { screenshotKey: null });
+    await deliverIssue(testDeps, issue.id);
+
+    for (const value of ["closed", "closed:nope", "gone"]) {
+      expect((await sendInteraction(blockAction("tellfix_set_status", value))).status).toBe(400);
+    }
+    expect((await sendInteraction(blockAction("tellfix_set_priority", "critical"))).status).toBe(400);
+    expect(await getStore().issues.get(issue.id)).toMatchObject({ status: "new", priority: "none" });
+
+    const res = await sendInteraction(blockAction("tellfix_set_status", "closed:not_reproducible"));
+    expect(res.status).toBe(200);
+    expect(await getStore().issues.get(issue.id)).toMatchObject({ status: "closed", closeReason: "not_reproducible" });
+    await vi.waitFor(() => {
+      expect(slack.threadReplies()).toHaveLength(1);
+    });
+    expect(said(slack.updates()[0])).toContain("Status: Closed (Can't reproduce)");
+    // The menu shows the reason it was closed with.
+    const actions = slack.updates()[0]?.blocks.find((b) => b.type === "actions");
+    expect(actions).toMatchObject({
+      elements: [{ initial_option: { value: "closed:not_reproducible" } }, { initial_option: { value: "none" } }, {}],
+    });
+    expect(slack.threadReplies()[0]?.text).toBe(
+      "Maya Chen changed Status from New to Closed (Can't reproduce) via Slack.",
+    );
+  });
+
+  it("leaves the controls out, and ignores a click, until the destination turns them on", async () => {
+    const slack = fakeSlack();
+    const { me, project } = await setup();
+    const conn = await makeSlackConnection(me.id);
+    await makeSlackDestination(project.id, conn.id);
+    const issue = await makeIssue(project.id, { screenshotKey: null });
+    await deliverIssue(testDeps, issue.id);
+    expect(slack.messages()[0]?.blocks.some((b) => b.type === "actions")).toBe(false);
+
+    expect((await sendInteraction(blockAction("tellfix_set_status", "resolved"))).status).toBe(200);
+    expect((await getStore().issues.get(issue.id))?.status).toBe("new");
+  });
+
+  it("keeps internal comments out of Slack", async () => {
+    const slack = fakeSlack();
+    const { me, project, headers } = await setup();
+    const conn = await makeSlackConnection(me.id);
+    await makeSlackDestination(project.id, conn.id);
+    const issue = await makeIssue(project.id, { screenshotKey: null });
+    await deliverIssue(testDeps, issue.id);
+    const comment = (body: object) =>
+      app.request(`/api/issues/${issue.id}/comments`, { method: "POST", headers, body: JSON.stringify(body) });
+
+    expect((await comment({ body: "Internal by default" })).status).toBe(201);
+    expect((await comment({ body: "Team only", visibility: "internal" })).status).toBe(201);
+    // Sent last, so once it is there the others would have been too.
+    expect((await comment({ body: "Fixed, thanks", visibility: "public" })).status).toBe(201);
+    await vi.waitFor(() => {
+      expect(slack.threadReplies().map((r) => r.text)).toEqual([
+        expect.stringMatching(/commented in Tellfix: Fixed, thanks$/),
+      ]);
+    });
+    await new Promise((r) => setTimeout(r, 100));
+    expect(slack.threadReplies()).toHaveLength(1);
   });
 });

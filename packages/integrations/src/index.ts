@@ -26,6 +26,7 @@ export {
   SLACK_ACTION_SET_STATUS,
   slackPriorityLabel,
   slackStatusLabel,
+  slackStatusPatch,
   teamsMessage,
   type AdaptiveCard,
   type AdfDoc,

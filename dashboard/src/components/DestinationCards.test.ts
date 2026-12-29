@@ -378,7 +378,7 @@ describe("destination card inline confirmations and per-action busy state", () =
     expect(host.querySelector('[role="alert"]')).toBeNull();
   });
 
-  it("SlackDestination defaults interactiveActions and threadUpdates to checked and saves updated values", async () => {
+  it("SlackDestination defaults interactiveActions off and threadUpdates on, and saves updated values", async () => {
     const connections: IntegrationConnection[] = [
       {
         id: "sl-1",
@@ -423,16 +423,16 @@ describe("destination card inline confirmations and per-action busy state", () =
       box.closest("label")?.textContent?.includes("Interactive triage controls in Slack"),
     );
     const threadBox = checkboxes.find((box) =>
-      box.closest("label")?.textContent?.includes("Post thread updates for status changes and comments"),
+      box.closest("label")?.textContent?.includes("Post thread updates for triage changes and public replies"),
     );
-    expect(interactiveBox?.checked).toBe(true);
+    expect(interactiveBox?.checked).toBe(false);
     expect(threadBox?.checked).toBe(true);
 
     await act(async () => {
       interactiveBox?.click();
       threadBox?.click();
     });
-    expect(interactiveBox?.checked).toBe(false);
+    expect(interactiveBox?.checked).toBe(true);
     expect(threadBox?.checked).toBe(false);
 
     await click("Save");
@@ -440,7 +440,7 @@ describe("destination card inline confirmations and per-action busy state", () =
       connectionId: "sl-1",
       config: {
         channelId: "C1",
-        interactiveActions: false,
+        interactiveActions: true,
         threadUpdates: false,
       },
       enabled: true,

@@ -2,15 +2,15 @@ import {
   parseSlackExternalId,
   postSlackThreadReply,
   renderTicketBlocks,
-  SLACK_ACTION_OPEN_DASHBOARD,
   SLACK_ACTION_SET_PRIORITY,
   SLACK_ACTION_SET_STATUS,
   slackPriorityLabel,
   slackStatusLabel,
+  slackStatusPatch,
   updateSlackMessage,
   verifySlackSignature,
 } from "@tellfix/integrations";
-import type { IssuePriority, IssueStatus, IssueTriagePatch } from "@tellfix/shared";
+import { ISSUE_PRIORITIES, type IssueTriagePatch } from "@tellfix/shared";
 import type { Context } from "hono";
 import { z } from "zod";
 
@@ -36,13 +36,14 @@ import type { AppEnv } from "../types.ts";
 import type { SlackSettings } from "./slack.ts";
 import { pushStatusEverywhere } from "./syncs.ts";
 import { markConnectionRejected, openToken, reportUnreadableToken } from "./tokens.ts";
-import { sendIssueStatusEvents } from "./webhook-events.ts";
+import { pool, sendIssueStatusEvents, START_WITHIN_MS } from "./webhook-events.ts";
 
 const SLACK_URL = "https://slack.com";
 const COMMENT_EXCERPT_MAX = 500;
 
-const ISSUE_STATUSES = new Set<IssueStatus>(["new", "open", "in_progress", "resolved", "closed"]);
-const ISSUE_PRIORITIES = new Set<IssuePriority>(["none", "low", "medium", "high", "urgent"]);
+/** Slack takes about one message a second per channel, so a bulk change goes
+ *  out a few reports at a time. */
+const SLACK_CONCURRENCY = 3;
 
 type SlackDestination = Extract<DestinationRecord, { provider: "slack" }>;
 interface SlackTarget {
@@ -58,6 +59,8 @@ const slackInteractionSchema = z.object({
       id: z.string().optional(),
       name: z.string().optional(),
       username: z.string().optional(),
+      /** The person's own workspace: another one's in a Slack Connect channel. */
+      team_id: z.string().optional(),
     })
     .optional(),
   channel: z.object({ id: z.string().optional() }).optional(),
@@ -166,7 +169,7 @@ export async function refreshSlackMessage(
       project?.sentryOrg,
     );
     const { text, blocks } = renderTicketBlocks(ticket, {
-      interactiveActions: target.destination.config.interactiveActions !== false,
+      interactiveActions: target.destination.config.interactiveActions === true,
       triageSummary: true,
     });
     const res = await updateSlackMessage({
@@ -226,18 +229,19 @@ function describeTriageChanges(
   members: readonly TeamMemberProfile[],
   source: "Tellfix" | "Slack",
 ): string | null {
-  const statusChanged = before.status !== after.status;
+  const statusChanged = before.status !== after.status || before.closeReason !== after.closeReason;
   const priorityChanged = before.priority !== after.priority;
   const assigneeChanged = before.assigneeId !== after.assigneeId;
   if (!statusChanged && !priorityChanged && !assigneeChanged) return null;
 
   if (source === "Tellfix" && statusChanged && !priorityChanged && !assigneeChanged) {
-    return `Status updated to ${slackStatusLabel(after.status)} by ${actorName} in Tellfix.`;
+    return `Status updated to ${slackStatusLabel(after.status, after.closeReason)} by ${actorName} in Tellfix.`;
   }
 
   const parts: string[] = [];
   if (statusChanged) {
-    parts.push(`Status from ${slackStatusLabel(before.status)} to ${slackStatusLabel(after.status)}`);
+    const from = slackStatusLabel(before.status, before.closeReason);
+    parts.push(`Status from ${from} to ${slackStatusLabel(after.status, after.closeReason)}`);
   }
   if (priorityChanged) {
     parts.push(`Priority to ${slackPriorityLabel(after.priority)}`);
@@ -273,7 +277,10 @@ export async function notifySlackTriageBatch(
 
     const changed = moves.filter(
       ({ before, after }) =>
-        before.status !== after.status || before.priority !== after.priority || before.assigneeId !== after.assigneeId,
+        before.status !== after.status ||
+        before.closeReason !== after.closeReason ||
+        before.priority !== after.priority ||
+        before.assigneeId !== after.assigneeId,
     );
     if (changed.length === 0) return;
 
@@ -287,6 +294,7 @@ export async function notifySlackTriageBatch(
     const targetsByProject = new Map<string, SlackTarget[]>();
     const membersByTeam = new Map<string, TeamMemberProfile[]>();
     const projectsById = new Map<string, ProjectRecord>(opts.projects);
+    const tasks: Array<() => Promise<void>> = [];
 
     for (const { before, after } of changed) {
       const deliveries = (deliveriesMap.get(after.id) ?? []).filter(
@@ -329,11 +337,17 @@ export async function notifySlackTriageBatch(
       for (const delivery of deliveries) {
         const target = targets.find((t) => t.destination.id === delivery.destinationId);
         if (!target) continue;
-        await refreshSlackMessage(deps, after, target, delivery, { project, assigneeName });
-        if (replyText && target.destination.config.threadUpdates !== false) {
-          await postThreadUpdate(deps, target, delivery, replyText, after.id);
-        }
+        tasks.push(async () => {
+          await refreshSlackMessage(deps, after, target, delivery, { project, assigneeName });
+          if (replyText && target.destination.config.threadUpdates !== false) {
+            await postThreadUpdate(deps, target, delivery, replyText, after.id);
+          }
+        });
       }
+    }
+    const skipped = await pool(tasks, SLACK_CONCURRENCY, Date.now() + START_WITHIN_MS);
+    if (skipped > 0) {
+      console.warn(`[integrations] ${skipped} Slack alerts were not updated: out of time after the change`);
     }
   } catch (err) {
     console.error("[integrations] failed to notify Slack of triage update:", err);
@@ -359,12 +373,12 @@ export async function notifySlackTriageUpdate(
 }
 
 /** Posts a sanitized thread reply under the original Slack alert when a
- *  comment is added in the Tellfix dashboard. Never throws. */
+ *  public reply is added in Tellfix. The caller leaves out internal comments
+ *  and a guest thread's, which go to no integration. Never throws. */
 export async function notifySlackComment(
   deps: Deps,
   input: {
     issue: IssueRecord;
-    project: ProjectRecord;
     commentBody: string;
     /** Display name only (never an email). */
     authorName: string;
@@ -440,13 +454,8 @@ export async function handleSlackInteraction(c: Context<AppEnv>): Promise<Respon
   const action = (payload.actions ?? []).find(
     (a) => a.action_id === SLACK_ACTION_SET_STATUS || a.action_id === SLACK_ACTION_SET_PRIORITY,
   );
-  if (!action) {
-    // e.g. clicking the Open in Tellfix URL button (`SLACK_ACTION_OPEN_DASHBOARD`)
-    if ((payload.actions ?? []).some((a) => a.action_id === SLACK_ACTION_OPEN_DASHBOARD)) {
-      return c.json({ ok: true });
-    }
-    return c.json({ ok: true });
-  }
+  // The Open in Tellfix button sends one too; its link needs nothing from here.
+  if (!action) return c.json({ ok: true });
 
   const teamId = payload.team?.id;
   const channelId = payload.channel?.id ?? payload.container?.channel_id;
@@ -456,14 +465,14 @@ export async function handleSlackInteraction(c: Context<AppEnv>): Promise<Respon
     return c.json({ error: "Incomplete interaction payload" }, 400);
   }
 
-  const patch: IssueTriagePatch = {};
+  let patch: IssueTriagePatch | null;
   if (action.action_id === SLACK_ACTION_SET_STATUS) {
-    if (!ISSUE_STATUSES.has(selected as IssueStatus)) return c.json({ error: "Invalid status" }, 400);
-    patch.status = selected as IssueStatus;
-  } else if (action.action_id === SLACK_ACTION_SET_PRIORITY) {
-    if (!ISSUE_PRIORITIES.has(selected as IssuePriority)) return c.json({ error: "Invalid priority" }, 400);
-    patch.priority = selected as IssuePriority;
+    patch = slackStatusPatch(selected);
+  } else {
+    const priority = ISSUE_PRIORITIES.find((p) => p === selected);
+    patch = priority ? { priority } : null;
   }
+  if (!patch) return c.json({ error: "Invalid option" }, 400);
 
   const store = deps.store;
   const integrations = requireModule(store, "integrations");
@@ -482,8 +491,12 @@ export async function handleSlackInteraction(c: Context<AppEnv>): Promise<Respon
   if (target.connection.status !== "active" || target.connection.externalId !== teamId) {
     return c.json({ error: "Workspace mismatch" }, 403);
   }
+  // `team` is where the app is installed, whoever clicked. In a channel shared
+  // with another company (Slack Connect) its people see the menus too, and
+  // only `user.team_id` tells them apart.
+  if (payload.user?.team_id !== teamId) return c.json({ error: "Not a member of this workspace" }, 403);
 
-  if (target.destination.config.interactiveActions === false) {
+  if (target.destination.config.interactiveActions !== true) {
     return c.json({ ok: true });
   }
 
@@ -493,10 +506,8 @@ export async function handleSlackInteraction(c: Context<AppEnv>): Promise<Respon
   if (!updated) return c.json({ ok: true });
 
   const actorName = displayNameOnly(payload.user?.name ?? payload.user?.username, "A Slack user");
-  const statusChanged = issue.status !== updated.status;
-  const priorityChanged = issue.priority !== updated.priority;
 
-  if (statusChanged) {
+  if (issue.status !== updated.status) {
     const move = { from: issue.status, issue: updated };
     runInBackground(c, pushStatusEverywhere(deps, issue.status, updated, "slack"));
     runInBackground(c, sendIssueStatusEvents(deps, [move], { type: "user", id: null }));
@@ -510,7 +521,7 @@ export async function handleSlackInteraction(c: Context<AppEnv>): Promise<Respon
       const members = project ? await loadTeamMembers(deps, project.teamId) : [];
       const assigneeName = updated.assigneeId ? memberDisplayName(members, updated.assigneeId, "Assigned") : undefined;
       await refreshSlackMessage(deps, updated, target, delivery, { project, assigneeName });
-      if ((statusChanged || priorityChanged) && target.destination.config.threadUpdates !== false) {
+      if (target.destination.config.threadUpdates !== false) {
         const replyText = describeTriageChanges(issue, updated, actorName, members, "Slack");
         if (replyText) await postThreadUpdate(deps, target, delivery, replyText, updated.id);
       }
