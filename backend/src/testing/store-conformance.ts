@@ -5052,6 +5052,55 @@ function collaborationTests(get: () => StoreWith<"collaboration">) {
     expect(await store.collaboration.listComments(issue.id)).toEqual([]);
   });
 
+  it("shows saved views to who may see them, in a project and across All projects, and drops a project's with it", async () => {
+    const store = get();
+    const userId = async () => (store.auth ? (await newUser({ ...store, auth: store.auth })).id : `user-${unique()}`);
+    const [ada, ben] = [await userId(), await userId()];
+    const [team, otherTeam] = [await newTeamId(store), await newTeamId(store)];
+    const project = await newProject(store, team);
+    const { createSavedView, listSavedViews, countSavedViews } = store.collaboration;
+    const view = (name: string, over: Partial<Parameters<typeof createSavedView>[0]> = {}) =>
+      createSavedView({
+        projectId: null,
+        teamId: null,
+        createdBy: ada,
+        name,
+        visibility: "personal",
+        pinned: false,
+        filters: { filter: "errors", priorities: ["urgent"] },
+        ...over,
+      });
+    const names = async (scope: Parameters<typeof listSavedViews>[0]) =>
+      (await listSavedViews(scope)).map((row) => row.name).toSorted();
+
+    const own = await view("project own", { projectId: project.id, teamId: team });
+    const shared = await view("project team", { projectId: project.id, teamId: team, visibility: "team" });
+    await view("all own");
+    await view("all team", { teamId: team, visibility: "team" });
+    await view("all other team", { teamId: otherTeam, visibility: "team" });
+
+    const inProject = { projectId: project.id };
+    expect(await names({ ...inProject, userId: ada })).toEqual(["project own", "project team"]);
+    expect(await names({ ...inProject, userId: ben })).toEqual(["project team"]);
+    expect(await countSavedViews({ ...inProject, userId: ben, teamId: team })).toBe(1);
+
+    const across = { projectId: null };
+    expect(await names({ ...across, userId: ada, teamIds: [team, team] })).toEqual(["all own", "all team"]);
+    expect(await names({ ...across, userId: ben, teamIds: [team] })).toEqual(["all team"]);
+    expect(await names({ ...across, userId: ben, teamIds: [] })).toEqual([]);
+    expect(await countSavedViews({ ...across, userId: ada, teamId: team })).toBe(2);
+    expect(await countSavedViews({ ...across, userId: ada, teamId: null })).toBe(1);
+
+    const renamed = await store.collaboration.updateSavedView(own.id, { name: "renamed", pinned: true, filters: {} });
+    expect(renamed).toMatchObject({ name: "renamed", pinned: true, filters: {}, visibility: "personal" });
+    expect(await store.collaboration.deleteSavedView(own.id)).toBe(true);
+    expect(await store.collaboration.deleteSavedView(own.id)).toBe(false);
+
+    await store.projects.delete(project.id);
+    expect(await store.collaboration.getSavedView(shared.id)).toBeNull();
+    expect(await names({ ...across, userId: ada, teamIds: [team] })).toEqual(["all own", "all team"]);
+  });
+
   it("syncs external comments, deduplicates by provider and destinationId, and preserves tombstones on comment delete", async () => {
     const store = get();
     const project = await newProject(store);

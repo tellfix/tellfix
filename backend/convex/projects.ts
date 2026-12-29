@@ -455,6 +455,14 @@ export const remove = serverMutation({
     }
 
     budget.query();
+    for await (const view of ctx.db.query("savedViews").withIndex("by_project_creator", (q) => q.eq("projectId", id))) {
+      budget.read(view);
+      await ctx.db.delete("savedViews", view._id);
+      budget.write();
+      if (budget.exhausted()) return { done: false };
+    }
+
+    budget.query();
     for await (const vote of ctx.db.query("featureVotes").withIndex("by_project", (q) => q.eq("projectId", id))) {
       budget.read(vote);
       await ctx.db.delete("featureVotes", vote._id);
