@@ -28,6 +28,7 @@ import { Input } from "./ui/input";
 import { LoadError } from "./ui/load-error";
 import { Loading } from "./ui/loading";
 import { Select } from "./ui/select";
+import { StatusBanner } from "./ui/status-banner";
 
 const selectClass = DESTINATION_SELECT_CLASS;
 
@@ -75,9 +76,9 @@ export function GitlabDestination({
   return (
     <div className="rounded-xl bg-elevated px-4 py-3.5">
       {notice && (
-        <p className={`mb-3 text-xs ${GITLAB_INSTALL_NOTICE[notice].error ? "text-error" : "text-default"}`}>
+        <StatusBanner variant={GITLAB_INSTALL_NOTICE[notice].error ? "error" : "status"} className="mb-3 text-xs">
           {GITLAB_INSTALL_NOTICE[notice].text}
-        </p>
+        </StatusBanner>
       )}
       {error ? (
         <LoadError variant="inline" compact message={error} onRetry={retry} />
@@ -154,7 +155,7 @@ export function GitlabDestination({
           onChanged={reloaded}
         />
       )}
-      {connectError && <p className="mt-3 text-xs text-error">{connectError}</p>}
+      {connectError && <StatusBanner className="mt-3 text-xs">{connectError}</StatusBanner>}
     </div>
   );
 }
@@ -226,7 +227,7 @@ function TokenForm({
           {busy ? "Checking…" : knownServer ? "Reconnect" : "Connect"}
         </Button>
       </div>
-      {error && <p className="text-xs text-error">{error}</p>}
+      {error && <StatusBanner className="text-xs">{error}</StatusBanner>}
     </form>
   );
 }
@@ -394,7 +395,7 @@ function DestinationForm({
           />
         )
       )}
-      {error && <p className="text-xs text-error">{error}</p>}
+      {error && <StatusBanner className="text-xs">{error}</StatusBanner>}
     </div>
   );
 }
@@ -547,7 +548,7 @@ function ProjectSettings({
           />
         </label>
       </div>
-      {listError && <p className="text-xs text-error">{listError}</p>}
+      {listError && <StatusBanner className="text-xs">{listError}</StatusBanner>}
       <p className="text-xs text-muted">GitLab makes any label the project doesn't have yet.</p>
       <DestinationSettingsFooter
         flush

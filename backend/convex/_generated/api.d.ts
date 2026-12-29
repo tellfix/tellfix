@@ -17,6 +17,7 @@ import type * as integrations from "../integrations.js";
 import type * as issues from "../issues.js";
 import type * as lib_issueIndex from "../lib/issueIndex.js";
 import type * as lib_server from "../lib/server.js";
+import type * as lib_usageBuckets from "../lib/usageBuckets.js";
 import type * as migrations from "../migrations.js";
 import type * as projects from "../projects.js";
 import type * as rateLimits from "../rateLimits.js";
@@ -47,6 +48,7 @@ declare const fullApi: ApiFromModules<{
   issues: typeof issues;
   "lib/issueIndex": typeof lib_issueIndex;
   "lib/server": typeof lib_server;
+  "lib/usageBuckets": typeof lib_usageBuckets;
   migrations: typeof migrations;
   projects: typeof projects;
   rateLimits: typeof rateLimits;

@@ -19,6 +19,7 @@ import type {
   IssueCommentRecord,
   IssueEventRecord,
   FeatureRecord,
+  FeatureRecipientRecord,
   FeatureRequestRecord,
   FeatureVoteRecord,
   IssueFilter,
@@ -271,7 +272,9 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
         });
       },
       async delete(id) {
-        await convex.mutation(api.projects.remove, { id });
+        while (!(await convex.mutation(api.projects.remove, { id })).done) {
+          // Each mutation deletes a bounded batch until the project row is removed.
+        }
       },
     },
 
@@ -337,6 +340,21 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
             },
           }),
         );
+      },
+      async listFeatureRecipients(projectId, featureId) {
+        type Page = FunctionReturnType<typeof api.issues.featureRecipientPage>;
+        const rows: FeatureRecipientRecord[] = [];
+        let after: Page["after"] = null;
+        do {
+          const page: Page = await convex.query(api.issues.featureRecipientPage, {
+            projectId,
+            featureId,
+            after,
+          });
+          rows.push(...page.rows);
+          after = page.after;
+        } while (after);
+        return rows;
       },
       async listSimilarityCandidates(projectId, options) {
         const { rows } = await readIssues(projectId, options, { unmergedOnly: true });
@@ -793,11 +811,22 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
         return (await convex.query(api.billing.subscriptionsForUsers, { userIds: [...userIds] })).map(toSubscription);
       },
       async countUsageForUser(userId, since, until) {
-        return convex.query(api.billing.countUsageForUser, {
+        const sinceMs = since.getTime();
+        const untilMs = until?.getTime();
+        if (untilMs !== undefined && untilMs <= sinceMs) return 0;
+        const first = await convex.query(api.billing.countUsageForUser, {
           userId,
-          since: since.getTime(),
-          ...(until ? { until: until.getTime() } : {}),
+          since: sinceMs,
+          ...(untilMs !== undefined ? { until: untilMs } : {}),
         });
+        let total = first.total;
+        let pending = first.pending;
+        while (pending.length > 0) {
+          const page = await convex.query(api.billing.countUsageScanPage, { tasks: pending });
+          total += page.count;
+          pending = page.pending;
+        }
+        return total;
       },
       async applySubscriptionEvent({ eventId, eventType, change }) {
         return convex.mutation(api.webhooks.applySubscriptionEvent, {
@@ -1314,13 +1343,18 @@ function toIssueEvent(row: Stamped<IssueEventRecord, "createdAt">): IssueEventRe
 }
 
 function toFeature(
-  row: Omit<Stamped<FeatureRecord, "createdAt" | "updatedAt">, "isPublic"> & { isPublic?: boolean },
+  row: Omit<Stamped<FeatureRecord, "createdAt" | "updatedAt">, "isPublic"> & {
+    isPublic?: boolean;
+    voteCount?: number;
+  },
 ): FeatureRecord {
+  const { voteCount, ...rest } = row;
+  void voteCount;
   return {
-    ...row,
-    isPublic: row.isPublic ?? false,
-    createdAt: new Date(row.createdAt),
-    updatedAt: new Date(row.updatedAt),
+    ...rest,
+    isPublic: rest.isPublic ?? false,
+    createdAt: new Date(rest.createdAt),
+    updatedAt: new Date(rest.updatedAt),
   };
 }
 
