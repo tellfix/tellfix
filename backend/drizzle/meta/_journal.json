@@ -337,6 +337,13 @@
       "when": 1798026001000,
       "tag": "0047_portal_submissions_and_comments",
       "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1798043302272,
+      "tag": "0048_saved_views",
+      "breakpoints": true
     }
   ]
 }
