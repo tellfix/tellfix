@@ -65,7 +65,7 @@ function DropdownMenuCheckboxItem({
     >
       <span className="absolute left-2.5 grid size-4 place-items-center">
         <DropdownMenuPrimitive.ItemIndicator>
-          <CheckIcon className="size-3.5 text-muted" />
+          <CheckIcon aria-hidden="true" className="size-3.5 text-muted" />
         </DropdownMenuPrimitive.ItemIndicator>
       </span>
       {children}
@@ -94,7 +94,7 @@ function DropdownMenuRadioItem({
     >
       <span className="absolute left-2.5 grid size-4 place-items-center">
         <DropdownMenuPrimitive.ItemIndicator>
-          <CheckIcon className="size-3.5 text-emphasis" />
+          <CheckIcon aria-hidden="true" className="size-3.5 text-emphasis" />
         </DropdownMenuPrimitive.ItemIndicator>
       </span>
       {children}
