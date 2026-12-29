@@ -18,6 +18,8 @@ import type {
   DeviceGrantRecord,
   IssueCommentRecord,
   IssueEventRecord,
+  FeatureCommentRecord,
+  IssueExportRecord,
   FeatureRecord,
   FeatureRecipientRecord,
   FeatureRequestRecord,
@@ -30,6 +32,7 @@ import type {
   ProjectRecord,
   ProjectTagRecord,
   ReviewLinkRecord,
+  SavedViewRecord,
   FullStore,
   ShopifyShopRecord,
   SimilarityCandidate,
@@ -43,6 +46,31 @@ import type {
 } from "./types.ts";
 
 const PRIORITIES_BY_RANK: readonly IssuePriority[] = ["urgent", "high", "medium", "low", "none"];
+
+function toIssueExportRecord(i: IssueRecord): IssueExportRecord {
+  return {
+    id: i.id,
+    projectId: i.projectId,
+    createdAt: i.createdAt,
+    status: i.status,
+    priority: i.priority,
+    statusChangedAt: i.statusChangedAt,
+    assigneeId: i.assigneeId,
+    kind: i.kind,
+    text: i.text,
+    crash: i.crash,
+    consoleErrorCount: Array.isArray(i.metadata.consoleErrors) ? i.metadata.consoleErrors.length : 0,
+    metadata: {
+      url: i.metadata.url,
+      title: i.metadata.title,
+      ...(i.metadata.platform !== undefined && { platform: i.metadata.platform }),
+      ...(i.metadata.identity !== undefined && { identity: i.metadata.identity }),
+      ...(i.metadata.app !== undefined && { app: i.metadata.app }),
+      ...(i.metadata.userAgent !== undefined && { userAgent: i.metadata.userAgent }),
+      ...(i.metadata.viewport !== undefined && { viewport: i.metadata.viewport }),
+    },
+  };
+}
 
 /** The functions in convex/*.ts also do the cascades Postgres gets
  *  from foreign keys. Convex stores epoch milliseconds. Records leave
@@ -272,7 +300,9 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
         });
       },
       async delete(id) {
-        await convex.mutation(api.projects.remove, { id });
+        while (!(await convex.mutation(api.projects.remove, { id })).done) {
+          // Each mutation deletes a bounded batch until the project row is removed.
+        }
       },
     },
 
@@ -320,6 +350,10 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
             },
           }),
         );
+      },
+      async listExportRows(projectId, options) {
+        const { rows } = await readIssues(projectId, options);
+        return rows.map(toIssueExportRecord);
       },
       async listFeatureRequests(projectId, { featureId, since, limit, after }) {
         const { rows } = await readIssues(projectId, { featureId, since, limit, after });
@@ -387,6 +421,12 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       async getMany(ids) {
         if (ids.length === 0) return [];
         return (await convex.query(api.issues.getMany, { ids: [...ids] })).map(toIssue);
+      },
+      async getExportRowsByIds(ids) {
+        if (ids.length === 0) return [];
+        return (await convex.query(api.issues.getMany, { ids: [...new Set(ids)] })).map((doc) =>
+          toIssueExportRecord(toIssue(doc)),
+        );
       },
       async findImported(projectId, source, importId) {
         return maybe(await convex.query(api.issues.findImported, { projectId, source, importId }), toIssue);
@@ -596,6 +636,29 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
         const rows = await convex.query(api.collaboration.unresolvedThreadCounts, { issueIds: [...issueIds] });
         return new Map(rows.map((r) => [r.issueId, r.count]));
       },
+      async listSavedViews({ projectId, userId, teamIds }) {
+        const rows = await convex.query(api.collaboration.listSavedViews, {
+          projectId,
+          userId,
+          ...(teamIds && { teamIds: [...teamIds] }),
+        });
+        return rows.map(toSavedView);
+      },
+      async getSavedView(id) {
+        return maybe(await convex.query(api.collaboration.getSavedView, { id }), toSavedView);
+      },
+      async countSavedViews(scope) {
+        return convex.query(api.collaboration.countSavedViews, scope);
+      },
+      async createSavedView(input) {
+        return toSavedView(await convex.mutation(api.collaboration.createSavedView, input));
+      },
+      async updateSavedView(id, patch) {
+        return maybe(await convex.mutation(api.collaboration.updateSavedView, { id, ...patch }), toSavedView);
+      },
+      async deleteSavedView(id) {
+        return convex.mutation(api.collaboration.deleteSavedView, { id });
+      },
     },
 
     features: {
@@ -625,6 +688,7 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
           ...toFeature(row),
           requestCount: counts.get(row.id) ?? 0,
           voteCount: row.voteCount,
+          commentCount: row.commentCount,
           voted: row.voted,
         }));
       },
@@ -667,6 +731,28 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       async attachMany(issueIds, featureId) {
         if (issueIds.length === 0) return;
         await convex.mutation(api.issues.setFeatureMany, { ids: [...issueIds], featureId });
+      },
+      async listComments(featureId) {
+        return (await convex.query(api.features.listComments, { featureId })).map(toFeatureComment);
+      },
+      async getComment(id) {
+        return maybe(await convex.query(api.features.getComment, { id }), toFeatureComment);
+      },
+      async createComment(input) {
+        return toFeatureComment(
+          await convex.mutation(api.features.createComment, {
+            featureId: input.featureId,
+            projectId: input.projectId,
+            authorId: input.authorId,
+            guestName: input.guestName ?? null,
+            guestEmail: input.guestEmail ?? null,
+            parentCommentId: input.parentCommentId,
+            body: input.body,
+          }),
+        );
+      },
+      async deleteComment(id) {
+        return convex.mutation(api.features.deleteComment, { id });
       },
     },
 
@@ -809,11 +895,22 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
         return (await convex.query(api.billing.subscriptionsForUsers, { userIds: [...userIds] })).map(toSubscription);
       },
       async countUsageForUser(userId, since, until) {
-        return convex.query(api.billing.countUsageForUser, {
+        const sinceMs = since.getTime();
+        const untilMs = until?.getTime();
+        if (untilMs !== undefined && untilMs <= sinceMs) return 0;
+        const first = await convex.query(api.billing.countUsageForUser, {
           userId,
-          since: since.getTime(),
-          ...(until ? { until: until.getTime() } : {}),
+          since: sinceMs,
+          ...(untilMs !== undefined ? { until: untilMs } : {}),
         });
+        let total = first.total;
+        let pending = first.pending;
+        while (pending.length > 0) {
+          const page = await convex.query(api.billing.countUsageScanPage, { tasks: pending });
+          total += page.count;
+          pending = page.pending;
+        }
+        return total;
       },
       async applySubscriptionEvent({ eventId, eventType, change }) {
         return convex.mutation(api.webhooks.applySubscriptionEvent, {
@@ -1171,6 +1268,8 @@ function toProject(
       | "portalEnabled"
       | "portalSlug"
       | "portalShowDeclined"
+      | "portalAllowSubmissions"
+      | "portalAllowComments"
       | "installOkAt"
       | "installBlockedAt"
     >,
@@ -1192,6 +1291,8 @@ function toProject(
     portalEnabled?: boolean;
     portalSlug?: string | null;
     portalShowDeclined?: boolean;
+    portalAllowSubmissions?: boolean;
+    portalAllowComments?: boolean;
     installOkAt?: number | null;
     installBlockedAt?: number | null;
   },
@@ -1208,6 +1309,10 @@ function toProject(
     emailCapture: row.emailCapture ?? "off",
     nameCapture: row.nameCapture ?? false,
     widgetBrand: row.widgetBrand ?? null,
+    widgetColor: row.widgetColor ?? null,
+    widgetLauncherStyle: row.widgetLauncherStyle ?? "circle",
+    widgetLauncherLabel: row.widgetLauncherLabel ?? null,
+    widgetLogoKey: row.widgetLogoKey ?? null,
     sendReceiptEmail: row.sendReceiptEmail ?? false,
     sendResolutionEmail: row.sendResolutionEmail ?? false,
     replyToEmail: row.replyToEmail ?? null,
@@ -1217,6 +1322,8 @@ function toProject(
     portalEnabled: row.portalEnabled ?? false,
     portalSlug: row.portalSlug ?? null,
     portalShowDeclined: row.portalShowDeclined ?? false,
+    portalAllowSubmissions: row.portalAllowSubmissions ?? false,
+    portalAllowComments: row.portalAllowComments ?? false,
     installOkOrigin: row.installOkOrigin ?? null,
     installOkAt: row.installOkAt == null ? null : new Date(row.installOkAt),
     installBlockedOrigin: row.installBlockedOrigin ?? null,
@@ -1333,10 +1440,12 @@ function toFeature(
   row: Omit<Stamped<FeatureRecord, "createdAt" | "updatedAt">, "isPublic"> & {
     isPublic?: boolean;
     voteCount?: number;
+    commentCount?: number;
   },
 ): FeatureRecord {
-  const { voteCount, ...rest } = row;
+  const { voteCount, commentCount, ...rest } = row;
   void voteCount;
+  void commentCount;
   return {
     ...rest,
     isPublic: rest.isPublic ?? false,
@@ -1354,6 +1463,14 @@ function toFeatureVote(
     ...row,
     shippedEmailSentAt: row.shippedEmailSentAt == null ? null : new Date(row.shippedEmailSentAt),
     createdAt: new Date(row.createdAt),
+  };
+}
+
+function toFeatureComment(row: Stamped<FeatureCommentRecord, "createdAt" | "updatedAt">): FeatureCommentRecord {
+  return {
+    ...row,
+    createdAt: new Date(row.createdAt),
+    updatedAt: new Date(row.updatedAt),
   };
 }
 
@@ -1475,6 +1592,17 @@ function toIssueShare(
     createdAt: new Date(row.createdAt),
     expiresAt: date(row.expiresAt),
     revokedAt: date(row.revokedAt),
+  };
+}
+
+function toSavedView(
+  row: Stamped<Omit<SavedViewRecord, "filters">, "createdAt" | "updatedAt"> & { filters: unknown },
+): SavedViewRecord {
+  return {
+    ...row,
+    filters: (row.filters ?? {}) as SavedViewRecord["filters"],
+    createdAt: new Date(row.createdAt),
+    updatedAt: new Date(row.updatedAt),
   };
 }
 

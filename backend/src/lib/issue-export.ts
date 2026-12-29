@@ -1,7 +1,14 @@
 import type { IssueAssignee } from "@tellfix/shared";
 import type { Context } from "hono";
 
-import type { IssueCursor, IssueFilter, IssueRecord, ProjectRecord, ProjectTagRecord, Store } from "../store/types.ts";
+import type {
+  IssueCursor,
+  IssueExportRecord,
+  IssueFilter,
+  ProjectRecord,
+  ProjectTagRecord,
+  Store,
+} from "../store/types.ts";
 import type { AppEnv } from "../types.ts";
 import { CSV_BOM, CSV_HEADERS, formatCsvRow, issueToCsvRow } from "./csv.ts";
 import { priorityRank } from "./issue-search.ts";
@@ -9,7 +16,7 @@ import { priorityRank } from "./issue-search.ts";
 /** Reports read, and sent, at a time. */
 const BATCH_SIZE = 100;
 
-type Batches = AsyncGenerator<IssueRecord[], void, undefined>;
+type Batches = AsyncGenerator<IssueExportRecord[], void, undefined>;
 
 /** The reports the filter matches, in the list's order, a batch at a time. */
 export async function* exportMatching(
@@ -22,7 +29,7 @@ export async function* exportMatching(
   const sent = new Set<string>();
   let after: IssueCursor | undefined;
   for (;;) {
-    const page = await store.issues.listForProject(projectId, {
+    const page = await store.issues.listExportRows(projectId, {
       ...filter,
       limit: BATCH_SIZE,
       ...(after && { after }),
@@ -51,7 +58,7 @@ export async function* exportById(
   const wanted = [...new Set(ids)];
   for (let i = 0; i < wanted.length; i += BATCH_SIZE) {
     const batch = wanted.slice(i, i + BATCH_SIZE);
-    const found = new Map((await store.issues.getMany(batch)).map((row) => [row.id, row]));
+    const found = new Map((await store.issues.getExportRowsByIds(batch)).map((row) => [row.id, row]));
     yield batch.flatMap((id) => {
       const row = found.get(id);
       return row && row.projectId === projectId && (since === undefined || row.createdAt.getTime() >= since)
