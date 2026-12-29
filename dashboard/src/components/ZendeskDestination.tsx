@@ -107,7 +107,7 @@ function ConnectAccount({
         <ZendeskMark className="size-4 shrink-0" /> Zendesk: file every report as a ticket your support team answers.
       </p>
       <div className="flex flex-wrap items-end gap-2">
-        <label className="block min-w-0 flex-1 text-xs text-muted">
+        <label className="block min-w-48 flex-1 text-xs text-muted">
           Zendesk address
           <Input
             aria-label="Zendesk address"

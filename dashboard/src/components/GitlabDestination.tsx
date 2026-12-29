@@ -62,6 +62,8 @@ export function GitlabDestination({
     start: api.startGitlabInstall,
   });
   const [addingServer, setAddingServer] = useState(false);
+  // A token being checked connects even if its card is gone: no Cancel meanwhile.
+  const [checkingToken, setCheckingToken] = useState(false);
   // What the last save had to say (sync left off), kept across the reload it causes.
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
   const gitlab = loaded?.state.gitlab;
@@ -99,14 +101,14 @@ export function GitlabDestination({
             <p className="flex items-center gap-2 text-sm text-default">
               <GitlabMark className="size-4 shrink-0" /> GitLab: open an issue for every report.
             </p>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {onDismiss && !addingServer && (
                 <Button
                   type="button"
                   variant="ghost"
                   size="sm"
                   data-dismiss-card
-                  disabled={connecting}
+                  disabled={connecting || checkingToken}
                   onClick={onDismiss}
                 >
                   Cancel
@@ -121,6 +123,7 @@ export function GitlabDestination({
                 type="button"
                 variant={oauth ? "ghost" : "outline"}
                 size="sm"
+                disabled={checkingToken}
                 onClick={() => {
                   if (addingServer && onDismiss) {
                     onDismiss();
@@ -133,7 +136,7 @@ export function GitlabDestination({
               </Button>
             </div>
           </div>
-          {addingServer && <TokenForm teamId={teamId} onConnected={reloaded} />}
+          {addingServer && <TokenForm teamId={teamId} onConnected={reloaded} onBusyChange={setCheckingToken} />}
         </div>
       ) : (
         <DestinationForm
@@ -165,11 +168,14 @@ function TokenForm({
   teamId,
   server: knownServer,
   onConnected,
+  onBusyChange,
 }: {
   teamId: string;
   /** Set when reconnecting: the server the token was for, to start from. */
   server?: string;
   onConnected: () => void;
+  /** Told while a token is being checked, so the card can hold its Cancel. */
+  onBusyChange?: (busy: boolean) => void;
 }) {
   const [server, setServer] = useState(knownServer ?? "");
   const [token, setToken] = useState("");
@@ -179,6 +185,7 @@ function TokenForm({
   async function submit(e: React.SubmitEvent) {
     e.preventDefault();
     setBusy(true);
+    onBusyChange?.(true);
     setError(null);
     try {
       await api.connectGitlab(teamId, server, token);
@@ -187,6 +194,7 @@ function TokenForm({
       if (isAuthRedirect(err)) return;
       setError((err as Error).message);
       setBusy(false);
+      onBusyChange?.(false);
     }
   }
 

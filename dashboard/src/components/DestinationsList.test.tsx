@@ -233,6 +233,39 @@ describe("DestinationsList unconfigured card dismissal", () => {
     expect(document.activeElement).toBe(findButton("Microsoft Teams"));
   });
 
+  it.each([
+    { name: "Shortcut", method: "connectShortcut", open: null },
+    { name: "Azure DevOps", method: "connectAzureDevops", open: null },
+    { name: "GitLab", method: "connectGitlab", open: "Use your own GitLab server" },
+  ] as const)("holds Cancel on the $name card while its token is being checked", async ({ name, method, open }) => {
+    vi.spyOn(api, "getIntegrations").mockResolvedValue(makeAllAvailableState());
+    vi.spyOn(api, "listDestinations").mockResolvedValue([]);
+    let reject: (error: Error) => void = () => {};
+    vi.spyOn(api, method).mockImplementation(() => new Promise<never>((_, r) => (reject = r)));
+
+    const { button, group } = mountList();
+    await flush();
+    await act(async () => button(name).click());
+    await flush();
+    const card = await waitFor(() => group(name));
+    if (open) await act(async () => button(open, card).click());
+    const form = await waitFor(() => card.querySelector("form"));
+    expect(button("Cancel", card).disabled).toBe(false);
+
+    await act(async () => {
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    expect(button("Cancel", card).disabled).toBe(true);
+
+    // Rejected: nothing was connected, so the card can be dismissed again.
+    await act(async () => reject(new Error("That token was rejected.")));
+    expect(card.textContent).toContain("That token was rejected.");
+    expect(button("Cancel", card).disabled).toBe(false);
+    await act(async () => button("Cancel", card).click());
+    await flush();
+    expect(group(name)).toBeNull();
+  });
+
   it("keeps a configured Webhook card mounted when Cancel is clicked inside Add another webhook", async () => {
     const conn: IntegrationConnection = {
       id: "wh-1",
