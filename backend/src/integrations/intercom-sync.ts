@@ -5,20 +5,19 @@ import {
   setIntercomConversationOpen,
   type IntercomConversationRef,
 } from "@tellfix/integrations";
-import type { IntercomDestinationConfig, IssueStatus } from "@tellfix/shared";
+import type { IntercomDestinationConfig } from "@tellfix/shared";
 
 import type { Deps } from "../deps.ts";
 import { apiUrlOf, appUrlOf } from "./intercom.ts";
 import {
-  handleReadFailure,
-  isDone,
+  createStatusSync,
   openSyncCredentials,
   pullStatus,
   type SentItem,
   type StatusSync,
   type SyncTarget,
 } from "./status-sync.ts";
-import { markConnectionRejected, openToken } from "./tokens.ts";
+import { openToken } from "./tokens.ts";
 import type { IssueStatusMove } from "./webhook-events.ts";
 
 // Two-way status sync with Intercom, on the rules in status-sync.ts. A
@@ -49,37 +48,21 @@ async function opened(deps: Deps, target: SyncTarget, { externalUrl }: SentItem)
   };
 }
 
-export const intercomSync: StatusSync = {
+export const intercomSync: StatusSync = createStatusSync({
   provider: "intercom",
-  available: (deps) => deps.integrations.configured("intercom"),
-  async setter(deps, target, item) {
-    const o = await opened(deps, target, item);
-    if (!o) return null;
-    return async (status: IssueStatus) => {
-      const now = await getIntercomConversation(o.ref);
-      if (!now.ok) {
-        if (now.status === 401) await markConnectionRejected(deps.store.integrations, target.connection);
-        return { ok: false, error: now.error };
-      }
-      const done = isDone(status);
-      if ((now.conversation.state === "closed") === done) return { ok: true };
-      const moved = await setIntercomConversationOpen(o.ref, { open: !done, adminId: o.config.admin.id });
-      if (!moved.ok && moved.status === 401) await markConnectionRejected(deps.store.integrations, target.connection);
-      return moved.ok ? { ok: true } : { ok: false, error: moved.error };
-    };
+  open: opened,
+  fetch: (o) => getIntercomConversation(o.ref),
+  toSide: (_o, now) => ({ done: now.conversation.state === "closed" }),
+  write: async ({ ctx, item, done, check }) => {
+    if ((item.conversation.state === "closed") === done) return { ok: true };
+    return check(await setIntercomConversationOpen(ctx.ref, { open: !done, adminId: ctx.config.admin.id }));
   },
-  async read(deps, target, item) {
-    const o = await opened(deps, target, item);
-    if (!o) return null;
-    const now = await getIntercomConversation(o.ref);
-    if (now.ok) return { done: now.conversation.state === "closed" };
-    // Sending the event again won't bring back a token or a deleted conversation.
-    return handleReadFailure(deps, target.connection, now, {
-      permanent: "404",
-      toError: () => new Error(`could not read conversation ${o.ref.conversationId}: ${now.error}`),
-    });
+  // Sending the event again won't bring back a token or a deleted conversation.
+  readFailure: {
+    permanent: "404",
+    toError: (o, now) => new Error(`could not read conversation ${o.ref.conversationId}: ${now.error}`),
   },
-};
+});
 
 /** A conversation Tellfix filed was closed or reopened in `workspaceId`, as
  *  the app's webhook says: move its report to the side the conversation is
