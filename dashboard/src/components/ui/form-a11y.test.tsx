@@ -595,9 +595,11 @@ describe("dashboard form accessibility", () => {
     expect(errorEl?.getAttribute("aria-live")).toBe("assertive");
     expect(errorEl?.textContent).toContain("Enter a valid email address");
 
-    // Editing the input clears the field error and persists valid email to localStorage
+    // Editing the input clears the field error and persists valid email to localStorage on blur
     await act(async () => {
       setInputValue(emailInput, "visitor@example.com");
+      emailInput.focus();
+      emailInput.blur();
     });
     expect(emailInput.hasAttribute("aria-invalid")).toBe(false);
     expect(emailInput.getAttribute("aria-describedby")).toBe(hintEl?.id);
@@ -626,6 +628,7 @@ describe("dashboard form accessibility", () => {
       priority: "high",
       kind: "bug",
       allowGuestComments: true,
+      whiteLabel: false,
       text: "Checkout button freezes",
       metadata: {
         url: "https://app.acme.com/checkout",

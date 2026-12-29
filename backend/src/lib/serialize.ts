@@ -70,7 +70,7 @@ interface ToIssuesOptions {
 }
 
 /** One-line label for a report, as the dashboard titles it. */
-export function issueTitle(row: Pick<IssueRow, "text" | "metadata" | "crash">): string {
+export function issueTitle(row: Parameters<typeof sharedIssueTitle>[0]): string {
   return sharedIssueTitle(row);
 }
 
@@ -513,6 +513,8 @@ interface TicketLinkOptions {
   loadFile?: (key: string) => Promise<Uint8Array>;
   /** The steps the user took, read from the app's `events.json`. */
   steps?: TicketStep[];
+  /** Display name of the current assignee (never an email). */
+  assigneeName?: string;
 }
 
 export function toTicket(row: IssueRow, links: TicketLinkOptions, sentryOrg?: string | null): Ticket {
@@ -528,6 +530,10 @@ export function toTicket(row: IssueRow, links: TicketLinkOptions, sentryOrg?: st
     createdAt: row.createdAt.toISOString(),
     kind: row.kind,
     importance: row.importance ?? undefined,
+    status: row.status,
+    closeReason: row.closeReason,
+    priority: row.priority,
+    ...(links.assigneeName && { assigneeName: links.assigneeName }),
     text: row.text ?? undefined,
     transcript: row.audioTranscript ?? row.videoTranscript ?? undefined,
     metadata: row.metadata,
@@ -616,6 +622,7 @@ export function toSharedIssue(
   fileUrl: (kind: SharedFileKind) => string,
   includeReporter: boolean,
   allowGuestComments = false,
+  whiteLabel = false,
 ): SharedIssue {
   const file = (kind: SharedFileKind) => ({ key: kind, url: fileUrl(kind) });
   const sentry = issueSentry(row.metadata, project.sentryOrg);
@@ -638,6 +645,7 @@ export function toSharedIssue(
     id: row.id,
     projectName: project.name,
     allowGuestComments,
+    whiteLabel,
     createdAt: row.createdAt.toISOString(),
     status: row.status,
     priority: row.priority,

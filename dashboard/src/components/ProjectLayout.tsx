@@ -47,7 +47,7 @@ function NavItem({
     >
       {icon}
       <span className="flex-1">{label}</span>
-      {count !== undefined && <span className="text-xs text-muted">{count}</span>}
+      {count !== undefined && <span className="text-xs tabular-nums text-muted">{count}</span>}
     </Link>
   );
 }
