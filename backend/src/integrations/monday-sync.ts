@@ -5,22 +5,19 @@ import {
   setMondayItemStatus,
   type MondayItemRef,
 } from "@tellfix/integrations";
-import type { IssueStatus, MondayStatusMapping } from "@tellfix/shared";
+import type { MondayStatusMapping } from "@tellfix/shared";
 
 import type { Deps } from "../deps.ts";
 import type { SealedCredentials } from "../store/credentials.ts";
 import { apiUrlOf, isMondayId, mondayAccess } from "./monday.ts";
 import {
-  handleReadFailure,
-  isDone,
-  openForSetter,
+  createStatusSync,
   openSyncCredentials,
   pullStatus,
   type SentItem,
   type StatusSync,
   type SyncTarget,
 } from "./status-sync.ts";
-import { markConnectionRejected } from "./tokens.ts";
 import type { IssueStatusMove } from "./webhook-events.ts";
 
 // Two-way status sync with monday.com, on the rules in status-sync.ts. An
@@ -69,43 +66,32 @@ async function opened(deps: Deps, target: SyncTarget, { externalId, externalUrl 
   );
 }
 
-export const mondaySync: StatusSync = {
+export const mondaySync: StatusSync = createStatusSync({
   provider: "monday",
-  available: (deps) => deps.integrations.configured("monday"),
-  async setter(deps, target, item) {
-    const found = await openForSetter("monday", item, () => opened(deps, target, item));
-    if (!found) return null;
-    const { ref, status, credentials } = found;
-    return async (to: IssueStatus) => {
-      const now = await getMondayItemStatus(ref, status.column.id);
-      if (!now.ok) {
-        if (now.status === 401) await markConnectionRejected(deps.store.integrations, target.connection, credentials);
-        return { ok: false, error: now.error };
-      }
-      const done = isDone(to);
-      // Already on that side: nothing to send, which is also what keeps a
-      // change monday told us about from going back to it.
-      if ((now.labelId === status.done.id) === done) return { ok: true };
-      const set = await setMondayItemStatus(ref, status.column.id, done ? status.done.id : (status.open?.id ?? null));
-      if (!set.ok && set.status === 401)
-        await markConnectionRejected(deps.store.integrations, target.connection, credentials);
-      return set.ok ? { ok: true } : { ok: false, error: set.error };
-    };
+  open: opened,
+  wrapSetterOpen: true,
+  credentialsOf: (found) => found.credentials,
+  fetch: (found) => getMondayItemStatus(found.ref, found.status.column.id),
+  toSide: (found, now) => ({ done: now.labelId === found.status.done.id }),
+  write: async ({ ctx, item, done, check }) => {
+    // Already on that side: nothing to send, which is also what keeps a
+    // change monday told us about from going back to it.
+    if ((item.labelId === ctx.status.done.id) === done) return { ok: true };
+    return check(
+      await setMondayItemStatus(
+        ctx.ref,
+        ctx.status.column.id,
+        done ? ctx.status.done.id : (ctx.status.open?.id ?? null),
+      ),
+    );
   },
-  async read(deps, target, item) {
-    const found = await opened(deps, target, item);
-    if (!found) return null;
-    const now = await getMondayItemStatus(found.ref, found.status.column.id);
-    if (now.ok) return { done: now.labelId === found.status.done.id };
-    // Sending the event again won't bring back a token or a deleted item; a 500
-    // on a permanent 4xx would only have monday retry for half an hour.
-    return handleReadFailure(deps, target.connection, now, {
-      credentials: found.credentials,
-      permanent: "4xx",
-      toError: () => new Error(`could not read item ${found.ref.itemId}: ${now.error}`),
-    });
+  // Sending the event again won't bring back a token or a deleted item; a 500
+  // on a permanent 4xx would only have monday retry for half an hour.
+  readFailure: {
+    permanent: "4xx",
+    toError: (found, now) => new Error(`could not read item ${found.ref.itemId}: ${now.error}`),
   },
-};
+});
 
 /** An item Tellfix filed had its status changed, as the webhook of
  *  `connectionId` on `destinationId` says: move its report to the side the
