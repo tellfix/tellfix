@@ -330,6 +330,13 @@
       "when": 1798026000000,
       "tag": "0046_widget_visual_branding",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1798026001000,
+      "tag": "0047_portal_submissions_and_comments",
+      "breakpoints": true
     }
   ]
 }

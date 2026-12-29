@@ -27,7 +27,15 @@ function getSwitchByLabel(host: HTMLElement, label: string): HTMLButtonElement |
 }
 
 function mount(name: string, admin = true) {
-  const project = { id: "p1", name, portalEnabled: false, portalSlug: null, portalShowDeclined: false } as Project;
+  const project = {
+    id: "p1",
+    name,
+    portalEnabled: false,
+    portalSlug: null,
+    portalShowDeclined: false,
+    portalAllowSubmissions: false,
+    portalAllowComments: false,
+  } as Project;
   const save = vi.spyOn(api, "updateProject").mockResolvedValue({ ...project, portalEnabled: true });
   const host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
@@ -66,6 +74,37 @@ describe("PortalSettingsEditor slugs", () => {
       expect(save).toHaveBeenLastCalledWith("p1", { portalEnabled: true, portalSlug: good });
     }
   });
+
+  it("toggles guest idea submissions and public comments for admins and disables them for members", async () => {
+    const { host, save } = mount("Acme");
+    const subToggle = getSwitchByLabel(host, "Allow guest idea submissions");
+    const commentToggle = getSwitchByLabel(host, "Allow public comments");
+    expect(subToggle?.getAttribute("aria-checked")).toBe("false");
+    expect(commentToggle?.getAttribute("aria-checked")).toBe("false");
+
+    await act(async () => subToggle?.click());
+    expect(save).toHaveBeenLastCalledWith("p1", { portalAllowSubmissions: true });
+
+    await act(async () => commentToggle?.click());
+    expect(save).toHaveBeenLastCalledWith("p1", { portalAllowComments: true });
+
+    // Non-admin sees both toggles disabled
+    const memberHost = document.body.appendChild(document.createElement("div"));
+    const memberRoot = createRoot(memberHost);
+    const project = {
+      id: "p2",
+      name: "Acme",
+      portalEnabled: true,
+      portalSlug: "acme",
+      portalShowDeclined: false,
+      portalAllowSubmissions: false,
+      portalAllowComments: false,
+    } as Project;
+    act(() => memberRoot.render(<PortalSettingsEditor project={project} admin={false} onChange={() => {}} />));
+    expect(getSwitchByLabel(memberHost, "Allow guest idea submissions")?.disabled).toBe(true);
+    expect(getSwitchByLabel(memberHost, "Allow public comments")?.disabled).toBe(true);
+    act(() => memberRoot.unmount());
+  });
 });
 
 describe("PortalSettingsEditor switches", () => {
@@ -77,6 +116,11 @@ describe("PortalSettingsEditor switches", () => {
         "Publish a guest-accessible roadmap and upvote board for features you mark public.",
       ],
       ["Show declined features on portal", "Off by default so the public roadmap focuses on open and shipped work."],
+      [
+        "Allow guest idea submissions",
+        "Let visitors suggest new ideas on the public portal. Submissions stay in your private triage queue until an admin publishes them.",
+      ],
+      ["Allow public comments", "Let visitors read and post threaded comments on public features."],
     ] as const;
 
     const switches = [...host.querySelectorAll<HTMLButtonElement>('button[role="switch"]')];
@@ -95,7 +139,7 @@ describe("PortalSettingsEditor switches", () => {
   it("disable switches for non-admin users", () => {
     const { host } = mount("Acme", false);
     const switches = [...host.querySelectorAll<HTMLButtonElement>('button[role="switch"]')];
-    expect(switches).toHaveLength(2);
+    expect(switches).toHaveLength(4);
     for (const control of switches) {
       expect(control.disabled).toBe(true);
     }
