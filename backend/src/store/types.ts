@@ -35,6 +35,7 @@ import type {
   SubscriptionStatus,
   TeamRole,
   TranscriptStatus,
+  WidgetLauncherStyle,
 } from "@tellfix/shared";
 
 import type { SealedCredentials } from "./credentials.ts";
@@ -151,6 +152,14 @@ export interface ProjectRecord {
   nameCapture: boolean;
   /** Null for Tellfix, empty to hide, otherwise a plain-text brand name. */
   widgetBrand?: string | null;
+  /** 6-digit #RRGGBB accent color; null for default monochrome. */
+  widgetColor?: string | null;
+  /** Floating launcher shape; default "circle". */
+  widgetLauncherStyle?: WidgetLauncherStyle;
+  /** Custom launcher label (max 24 chars); null for default "Send feedback". */
+  widgetLauncherLabel?: string | null;
+  /** Storage key for the uploaded chooser logo; null when unset. */
+  widgetLogoKey?: string | null;
   /** Send an automated confirmation email to reporters who supply an email. */
   sendReceiptEmail: boolean;
   /** Send an automated update email to reporters when their issue resolves. */
@@ -202,6 +211,10 @@ type NewProject = Omit<
   | "aiKey"
   | "emailCapture"
   | "widgetBrand"
+  | "widgetColor"
+  | "widgetLauncherStyle"
+  | "widgetLauncherLabel"
+  | "widgetLogoKey"
   | "nameCapture"
   | "sendReceiptEmail"
   | "sendResolutionEmail"
@@ -656,6 +669,10 @@ interface ProjectStore {
       emailCapture?: EmailCaptureMode;
       nameCapture?: boolean;
       widgetBrand?: string | null;
+      widgetColor?: string | null;
+      widgetLauncherStyle?: WidgetLauncherStyle;
+      widgetLauncherLabel?: string | null;
+      widgetLogoKey?: string | null;
       sendReceiptEmail?: boolean;
       sendResolutionEmail?: boolean;
       /** null clears it. */

@@ -14,6 +14,9 @@ export type WidgetTheme = "dark" | "light" | "system";
 /** Whether the widget asks unauthenticated visitors for an email address. */
 export type EmailCaptureMode = "off" | "optional" | "required";
 
+/** Floating launcher button shape. */
+export type WidgetLauncherStyle = "circle" | "pill" | "tab";
+
 /** A customer's project as rendered in the dashboard. */
 export interface Project {
   id: string;
@@ -39,6 +42,14 @@ export interface Project {
    *  the plain text names the customer's brand. */
   widgetBrand?: string | null;
   widgetBranding?: "powered-by" | "removable" | "white-label";
+  /** Brand accent color as 6-digit #RRGGBB hex; null for default monochrome. */
+  widgetColor?: string | null;
+  /** Floating launcher shape: icon-only circle, rounded pill, or edge side-tab. */
+  widgetLauncherStyle?: WidgetLauncherStyle;
+  /** Custom launcher label (up to 24 chars); null for default "Send feedback". */
+  widgetLauncherLabel?: string | null;
+  /** Signed public URL for the uploaded chooser logo; null when unset. */
+  widgetLogoUrl?: string | null;
   /** Absent when the team has unrestricted history. */
   historyMonths?: number;
   /** Send an automated confirmation email to reporters who supply an email. */

@@ -855,7 +855,7 @@ describe("dashboard form accessibility", () => {
       root.render(<WidgetBrandingEditor project={project} admin onChange={vi.fn()} />);
     });
 
-    const brandInput = host.querySelector<HTMLInputElement>('input:not([type="checkbox"])');
+    const brandInput = host.querySelector<HTMLInputElement>('input[maxlength="60"]');
     expect(brandInput).not.toBeNull();
     const label = assertVisibleLabel(host, brandInput!, "Brand name");
     const restDescribed = describedElements(brandInput!);
