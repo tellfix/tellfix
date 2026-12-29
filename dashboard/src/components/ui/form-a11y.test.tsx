@@ -39,6 +39,9 @@ import { Team } from "../../pages/Team";
 import { Tokens } from "../../pages/Tokens";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+// jsdom has no matchMedia, which the public portal asks how wide the window is.
+window.matchMedia = () =>
+  ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} }) as unknown as MediaQueryList;
 
 const roots: Root[] = [];
 const FULL_MODULES: ReadonlySet<BackendModule> = new Set(EVERY_MODULE);
@@ -73,6 +76,8 @@ function makeProject(overrides: Partial<Project> = {}): Project {
     portalEnabled: false,
     portalSlug: null,
     portalShowDeclined: false,
+    portalAllowSubmissions: false,
+    portalAllowComments: false,
     team: { id: "t1", name: "Acme Team", role: "owner" },
     createdAt: "2026-07-01T00:00:00.000Z",
     ...overrides,
@@ -528,6 +533,8 @@ describe("dashboard form accessibility", () => {
       projectName: "Acme Web",
       slug: "acme-web",
       showDeclined: false,
+      allowSubmissions: false,
+      allowComments: false,
       notifies: true,
       whiteLabel: false,
       features: [
@@ -539,6 +546,7 @@ describe("dashboard form accessibility", () => {
           requestCount: 3,
           voteCount: 5,
           demandCount: 8,
+          commentCount: 0,
           voted: false,
           createdAt: "2026-06-01T00:00:00.000Z",
           updatedAt: "2026-07-02T00:00:00.000Z",

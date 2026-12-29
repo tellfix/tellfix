@@ -68,7 +68,13 @@ export function PortalSettingsEditor({
   }
 
   async function patch(
-    body: { portalEnabled?: boolean; portalSlug?: string | null; portalShowDeclined?: boolean },
+    body: {
+      portalEnabled?: boolean;
+      portalSlug?: string | null;
+      portalShowDeclined?: boolean;
+      portalAllowSubmissions?: boolean;
+      portalAllowComments?: boolean;
+    },
     source: "slug" | "toggle",
   ) {
     setSaving(true);
@@ -203,6 +209,24 @@ export function PortalSettingsEditor({
         disabled={!admin}
         busy={saving}
         onCheckedChange={(portalShowDeclined) => void patch({ portalShowDeclined }, "toggle")}
+      />
+
+      <SwitchRow
+        label="Allow guest idea submissions"
+        description="Let visitors suggest new ideas on the public portal. Submissions stay in your private triage queue until an admin publishes them."
+        checked={project.portalAllowSubmissions}
+        disabled={!admin}
+        busy={saving}
+        onCheckedChange={(portalAllowSubmissions) => void patch({ portalAllowSubmissions }, "toggle")}
+      />
+
+      <SwitchRow
+        label="Allow public comments"
+        description="Let visitors read and post threaded comments on public features."
+        checked={project.portalAllowComments}
+        disabled={!admin}
+        busy={saving}
+        onCheckedChange={(portalAllowComments) => void patch({ portalAllowComments }, "toggle")}
       />
 
       {toggleError && <StatusBanner className="text-xs">{toggleError}</StatusBanner>}
