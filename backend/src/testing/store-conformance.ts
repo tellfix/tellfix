@@ -462,6 +462,29 @@ function issueTests(get: () => Store) {
     }
   });
 
+  it("keeps the widget's visual branding, and clears it", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const unset = {
+      widgetColor: null,
+      widgetLauncherStyle: "circle",
+      widgetLauncherLabel: null,
+      widgetLogoKey: null,
+    } as const;
+    expect(await store.projects.getByKey(project.key)).toMatchObject(unset);
+    const branding = {
+      widgetColor: "#4F46E5",
+      widgetLauncherStyle: "pill",
+      widgetLauncherLabel: "Report a bug",
+      widgetLogoKey: `${project.id}/brand/logo.png`,
+    } as const;
+    await store.projects.update(project.id, branding);
+    await store.projects.update(project.id, { name: "Renamed" });
+    expect(await store.projects.getByKey(project.key)).toMatchObject(branding);
+    await store.projects.update(project.id, unset);
+    expect(await store.projects.getByKey(project.key)).toMatchObject(unset);
+  });
+
   it("reserves a reporter's resolution emails together and only releases the winning claim", async () => {
     const store = get();
     const project = await newProject(store);

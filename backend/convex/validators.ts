@@ -7,6 +7,8 @@ import { v, type Infer, type Validator } from "convex/values";
 
 export const nullable = <T extends Parameters<typeof v.union>[0]>(value: T) => v.union(value, v.null());
 
+export const widgetLauncherStyle = v.union(v.literal("circle"), v.literal("pill"), v.literal("tab"));
+
 export const componentInfo = v.object({
   stack: v.array(v.string()),
   source: v.optional(v.object({ file: v.string(), line: v.number(), column: v.optional(v.number()) })),
