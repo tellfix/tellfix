@@ -16,6 +16,7 @@ import type {
   CreatedIssueShare,
   CreatedReviewLink,
   CreatedTeamInviteLink,
+  CreateSavedViewInput,
   Delivery,
   DestinationInputs,
   DeviceGrant,
@@ -62,6 +63,7 @@ import type {
   ReorderTriageRulesInput,
   ReviewLink,
   ReviewLinks,
+  SavedView,
   SharedComment,
   SharedIssue,
   ProjectDestination,
@@ -97,6 +99,7 @@ import type {
   TeamInviteLink,
   TeamMember,
   TeamRole,
+  UpdateSavedViewInput,
   WebhookEndpoint,
   WidgetLauncherStyle,
 } from "@tellfix/shared";
@@ -524,6 +527,13 @@ export const api = {
     req<ProjectTag>(`/api/projects/${projectId}/tags/${tagId}`, { method: "PATCH", body: JSON.stringify(body) }),
   deleteProjectTag: (projectId: string, tagId: string) =>
     req<{ ok: boolean }>(`/api/projects/${projectId}/tags/${tagId}`, { method: "DELETE" }),
+  listSavedViews: (scopeId: string) => req<SavedView[]>(`/api/projects/${scopeId}/views`),
+  createSavedView: (scopeId: string, body: CreateSavedViewInput) =>
+    req<SavedView>(`/api/projects/${scopeId}/views`, { method: "POST", body: JSON.stringify(body) }),
+  updateSavedView: (scopeId: string, viewId: string, body: UpdateSavedViewInput) =>
+    req<SavedView>(`/api/projects/${scopeId}/views/${viewId}`, { method: "PATCH", body: JSON.stringify(body) }),
+  deleteSavedView: (scopeId: string, viewId: string) =>
+    req<{ ok: boolean }>(`/api/projects/${scopeId}/views/${viewId}`, { method: "DELETE" }),
   listTriageRules: (projectId: string) => req<TriageRule[]>(`/api/projects/${projectId}/triage-rules`),
   createTriageRule: (projectId: string, body: CreateTriageRuleInput) =>
     req<TriageRule>(`/api/projects/${projectId}/triage-rules`, { method: "POST", body: JSON.stringify(body) }),
