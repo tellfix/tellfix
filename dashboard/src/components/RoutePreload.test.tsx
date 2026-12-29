@@ -43,6 +43,8 @@ const PROJECT_1: Project = {
   portalEnabled: false,
   portalSlug: null,
   portalShowDeclined: false,
+  portalAllowSubmissions: false,
+  portalAllowComments: false,
   replyToEmail: null,
   showFixedNotice: false,
   resolutionMessage: null,

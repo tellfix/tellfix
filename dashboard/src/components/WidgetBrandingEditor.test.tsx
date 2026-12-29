@@ -34,6 +34,8 @@ function makeProject(overrides: Partial<Project> = {}): Project {
     portalEnabled: false,
     portalSlug: null,
     portalShowDeclined: false,
+    portalAllowSubmissions: false,
+    portalAllowComments: false,
     createdAt: "2026-01-01T00:00:00Z",
     team: { id: "team_1", name: "Acme", role: "owner" },
     ...overrides,

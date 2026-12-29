@@ -15,6 +15,7 @@ import type {
   ProjectDestination,
   ProjectTeam,
   PublicFeature,
+  PublicFeatureComment,
   ReviewLink,
   SharedIssue,
   Team,
@@ -35,6 +36,7 @@ import { mimeForKey } from "../storage/mime.ts";
 import type {
   ApiTokenRecord as ApiTokenRow,
   ConnectionRecord as ConnectionRow,
+  FeatureCommentRecord as FeatureCommentRow,
   DeliveryRecord as DeliveryRow,
   DestinationRecord as DestinationRow,
   DeviceGrantRecord as DeviceGrantRow,
@@ -360,7 +362,7 @@ export function toFeatureRequest(row: FeatureRequestRow): FeatureRequest {
  *  never `projectId`, attached requests, or reporter metadata. */
 export function toPublicFeature(
   row: FeatureRow,
-  counts: { requestCount: number; voteCount: number; voted: boolean },
+  counts: { requestCount: number; voteCount: number; commentCount: number; voted: boolean },
 ): PublicFeature {
   return {
     id: row.id,
@@ -371,6 +373,7 @@ export function toPublicFeature(
     voteCount: counts.voteCount,
     demandCount: counts.requestCount + counts.voteCount,
     voted: counts.voted,
+    commentCount: counts.commentCount,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -401,6 +404,8 @@ export function toProject(row: ProjectRow, team: ProjectTeam, logoUrl?: string |
     portalEnabled: row.portalEnabled,
     portalSlug: row.portalSlug,
     portalShowDeclined: row.portalShowDeclined,
+    portalAllowSubmissions: row.portalAllowSubmissions,
+    portalAllowComments: row.portalAllowComments,
     aiKey: row.aiKey !== null,
     team,
     createdAt: row.createdAt.toISOString(),
@@ -699,5 +704,23 @@ export function toSharedIssue(
     ...(sentry && { sentry }),
     ...(row.importSource !== null &&
       row.importId !== null && { imported: { source: row.importSource, originalId: row.importId } }),
+  };
+}
+
+/** Public portal comment projection — never exposes guest emails or internal author IDs. */
+export function toPublicFeatureComment(
+  row: FeatureCommentRow,
+  teamNames: ReadonlyMap<string, string>,
+): PublicFeatureComment {
+  const isTeam = row.guestName === null;
+  const authorName = row.guestName ?? ((row.authorId !== null && teamNames.get(row.authorId)) || "Team");
+  return {
+    id: row.id,
+    ...(row.parentCommentId && { parentCommentId: row.parentCommentId }),
+    body: row.body,
+    authorName,
+    authorKind: isTeam ? "team" : "guest",
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
   };
 }
