@@ -812,12 +812,17 @@ describe("dashboard form accessibility", () => {
   });
 
   it("links slug hintAbove and separates slug errors from toggle errors in PortalSettingsEditor.tsx", async () => {
+    vi.spyOn(api, "listFeatures").mockResolvedValue([]);
     vi.spyOn(api, "updateProject").mockRejectedValue(new Error("Toggle save failed"));
     const project = makeProject({ portalEnabled: false, portalSlug: "acme-web", portalShowDeclined: false });
 
     const { host, root } = mountHost();
     act(() => {
-      root.render(<PortalSettingsEditor project={project} admin onChange={vi.fn()} />);
+      root.render(
+        <MemoryRouter>
+          <PortalSettingsEditor project={project} admin onChange={vi.fn()} />
+        </MemoryRouter>,
+      );
     });
 
     const slugInput = host.querySelector<HTMLInputElement>("#portal-slug-p1");
