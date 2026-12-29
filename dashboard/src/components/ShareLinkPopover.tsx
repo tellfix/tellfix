@@ -12,7 +12,7 @@ import { InlineRetryError } from "./ui/inline-retry-error";
 import { useLiveAnnouncer } from "./ui/live-announcer-context";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 import { Select } from "./ui/select";
-import { Switch } from "./ui/switch";
+import { SwitchRow } from "./ui/switch";
 
 const EXPIRY_OPTIONS = [
   { value: "7", label: "7 days" },
@@ -387,37 +387,25 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
             </Button>
           )}
 
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <p className="text-xs text-emphasis">Include reporter details</p>
-              <p className="text-xs text-muted">
-                Their identity, custom fields, and request headers and bodies. Hidden by default.
-              </p>
-            </div>
-            <Switch
-              aria-label="Include reporter details"
-              checked={includeReporter}
-              disabled={!loaded}
-              busy={busy}
-              onCheckedChange={() => void handleToggleReporter()}
-            />
-          </div>
+          <SwitchRow
+            density="compact"
+            label="Include reporter details"
+            description="Their identity, custom fields, and request headers and bodies. Hidden by default."
+            checked={includeReporter}
+            disabled={!loaded}
+            busy={busy}
+            onCheckedChange={() => void handleToggleReporter()}
+          />
 
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <p className="text-xs text-emphasis">Allow guest comments</p>
-              <p className="text-xs text-muted">
-                Let anyone with this link read public replies and post comments. Off by default.
-              </p>
-            </div>
-            <Switch
-              aria-label="Allow guest comments"
-              checked={allowGuestComments}
-              disabled={!loaded}
-              busy={busy}
-              onCheckedChange={() => void handleToggleGuestComments()}
-            />
-          </div>
+          <SwitchRow
+            density="compact"
+            label="Allow guest comments"
+            description="Let anyone with this link read public replies and post comments. Off by default."
+            checked={allowGuestComments}
+            disabled={!loaded}
+            busy={busy}
+            onCheckedChange={() => void handleToggleGuestComments()}
+          />
 
           <div className="flex items-center justify-between gap-3">
             <span className="text-xs text-muted">Link expires</span>
