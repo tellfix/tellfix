@@ -718,7 +718,7 @@ describe("widget keyboard accessibility and live regions", () => {
     });
     const polite = () => container.querySelector('[data-tellfix-live="polite"]')?.textContent?.trim() ?? "";
     const assertive = () => container.querySelector('[data-tellfix-live="assertive"]')?.textContent?.trim() ?? "";
-    expect(polite()).toBe("Freezing the page...");
+    expect(polite()).toBe("Freezing the page…");
 
     // Capture failure announces assertively once via LiveAnnouncer, with no duplicate visual role=alert
     act(() => {
@@ -744,7 +744,7 @@ describe("widget keyboard accessibility and live regions", () => {
     };
     renderCapture(true);
     expect(assertive()).toBe("");
-    expect(polite()).toBe("Freezing the page...");
+    expect(polite()).toBe("Freezing the page…");
     renderCapture(false);
     expect(polite()).toBe("");
     expect(container.querySelector('[data-tellfix-live="assertive"]')).toBe(liveAlert);
@@ -775,7 +775,7 @@ describe("widget keyboard accessibility and live regions", () => {
       act(() => {
         micBtn?.click();
       });
-      expect(polite()).toBe("Waiting for the microphone...");
+      expect(polite()).toBe("Waiting for the microphone…");
     } finally {
       spy.mockRestore();
     }

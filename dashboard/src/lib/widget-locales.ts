@@ -6,7 +6,7 @@ export interface WidgetLocaleOption {
 }
 
 export const WIDGET_LOCALE_OPTIONS: readonly WidgetLocaleOption[] = [
-  { value: "auto", label: "Auto-detect (browser)" },
+  { value: "auto", label: "Auto-detect" },
   { value: "en", label: "English (en)" },
   { value: "es", label: "Español (es)" },
   { value: "fr", label: "Français (fr)" },
@@ -50,7 +50,7 @@ export const WIDGET_PREVIEW_STRINGS: Readonly<Record<WidgetLocale, WidgetPreview
   en: {
     panelTitle: "Send feedback",
     screenshotLabel: "Screenshot",
-    screenshotDescription: "Mark up the page, then tell us",
+    screenshotDescription: "Mark up the page, then talk it through",
     recordLabel: "Record",
     recordDescription: "Capture your actions · voice optional",
     commentLabel: "Comment",

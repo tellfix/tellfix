@@ -1,24 +1,18 @@
-import type { Position } from "../position.ts";
+import type { ShortcutMode } from "@tellfix/core";
+import type { LauncherMessages } from "./launcher-messages.ts";
 
 /** Complete typed message catalog for all user-facing strings in the Tellfix widget. */
-export interface WidgetMessages {
+export interface WidgetMessages extends LauncherMessages {
   // Shared / Overrides
   panelTitle: string;
   screenshotLabel: string;
   submitLabel: string;
   confirmationMessage: string;
   close: string;
-  dismiss: string;
   discard: string;
   keepEditing: string;
   discardDraft: string;
   discardDraftBody: string;
-
-  // Launcher
-  launcherLabel: string;
-  /** `{corner}` placeholder is replaced with the localized corner label. */
-  launcherMoved: string;
-  corners: Readonly<Record<Position, string>>;
 
   // Chooser
   screenshotDescription: string;
@@ -103,7 +97,6 @@ export interface WidgetMessages {
   linkCopiedAnnouncement: string;
   copyLinkFailed: string;
   somethingWentWrong: string;
-  tryAgain: string;
   recordingFailed: string;
   couldntStartRecording: string;
   couldntAttachReplay: string;
@@ -134,6 +127,132 @@ export interface WidgetMessages {
   dialogFeedbackSent: string;
   dialogError: string;
   dialogFeedback: string;
+
+  // Colours of the markup palette, by hex value, and the shortcut modes
+  colors: Readonly<Record<string, string>>;
+  shortcutModes: Readonly<Record<ShortcutMode, string>>;
+
+  // Voice note
+  voiceWaiting: string;
+  voiceWaitingCancel: string;
+  voiceRecord: string;
+  voiceStop: string;
+  voicePlay: string;
+  voicePause: string;
+  voiceDelete: string;
+  voiceStarted: string;
+  voiceStopped: string;
+  voiceStoppedAtLimit: string;
+  voiceNoAudio: string;
+  voiceFailed: string;
+  voiceMicBlocked: string;
+  voicePlaybackUnavailable: string;
+
+  // Comment mode
+  commentPrompt: string;
+  commentKeysHint: string;
+  commentDraftKept: string;
+  commentPickSomething: string;
+  commentPickNext: string;
+  commentOrDone: string;
+  commentSent: string;
+  commentSentOne: string;
+  commentSentMany: string;
+  commentDone: string;
+  commentDoneLabel: string;
+  commentStop: string;
+  commentDiscardDraft: string;
+  commentKeepDraft: string;
+  commentTitle: string;
+  /** `{name}` is the words of what was picked. */
+  commentOn: string;
+  commentPickElse: string;
+  commentDropVoice: string;
+  keep: string;
+  drop: string;
+  commentQuotedText: string;
+  commentAriaLabel: string;
+  commentPlaceholder: string;
+  commentVoicePrompt: string;
+  commentContentRequired: string;
+  commentSubmit: string;
+  commentNumber: string;
+  commentClose: string;
+  commentText: string;
+  commentSentStatus: string;
+  commentRemovePin: string;
+
+  // Recording bar
+  recording: string;
+  recordingPaused: string;
+  recordingStarted: string;
+  recordingEndingSoon: string;
+  recordingEndingSoonStatus: string;
+  recordingVoiceOn: string;
+  recordingVoiceOff: string;
+  recordingVoiceOnHint: string;
+  recordingVoiceOffHint: string;
+  recordingNoMic: string;
+  recordingUsePage: string;
+  recordingUndoMark: string;
+  recordingClearMarks: string;
+  recordingRemoveMark: string;
+  recordingPause: string;
+  recordingResume: string;
+  recordingPauseLabel: string;
+  recordingResumeLabel: string;
+  recordingDiscardLabel: string;
+  recordingDiscardConfirm: string;
+  recordingStop: string;
+
+  // Markup canvas
+  markupHint: string;
+  markupFreezing: string;
+  markupCaptureFailed: string;
+  markupRetryCapture: string;
+  markupContinueWithout: string;
+  markupDiscardMarks: string;
+  markupDiscardChanges: string;
+  markupCropTopLeft: string;
+  markupCropTopRight: string;
+  markupCropBottomLeft: string;
+  markupCropBottomRight: string;
+  noteLabel: string;
+  notePlaceholder: string;
+
+  // Drawing, as read to screen readers
+  canvasMarkup: string;
+  canvasRecording: string;
+  canvasTool: string;
+  canvasCornersHint: string;
+  canvasEndpointsHint: string;
+  canvasTextHint: string;
+  canvasCropHint: string;
+  canvasSelectHint: string;
+  arrowStartSet: string;
+  shapeStartSet: string;
+  cropStartSet: string;
+  placementCancelled: string;
+  textInputOpened: string;
+  cropUpdated: string;
+  cropCleared: string;
+  cropUndone: string;
+  cropRedone: string;
+  markUndone: string;
+  markRedone: string;
+  marksCleared: string;
+  marksGroup: string;
+  markBox: string;
+  markArrow: string;
+  markDrawing: string;
+  markBlur: string;
+  markText: string;
+  markCreated: string;
+  markAdded: string;
+  markDeleted: string;
+  markDeletedAny: string;
+  markSelected: string;
+  markDeselected: string;
 }
 
 /** Replace `{key}` placeholders in a catalog message. */

@@ -7,7 +7,7 @@ import { useMultibandVolume } from "../lib/use-multiband.ts";
 import { fmtDuration } from "../lib/time.ts";
 import { BarRow } from "./BarVisualizer.tsx";
 import { IconButton } from "./Buttons.tsx";
-import { useWidgetMessages } from "../lib/i18n/context.ts";
+import { useLatestMessages, useWidgetMessages } from "../lib/i18n/context.ts";
 import { FormHiddenContext } from "../lib/use-dismiss-layer.ts";
 
 /** Bars in the meter. More, thinner bars read as a waveform; a couple of dozen
@@ -87,6 +87,7 @@ export function VoiceNote({
   onDeleteClip,
 }: VoiceNoteProps) {
   const m = useWidgetMessages();
+  const latest = useLatestMessages();
   const resolvedPrompt = prompt ?? m.voicePrompt;
   const [phase, setPhase] = useState<Phase>("idle");
   /** The `clip` the user deleted (weakly: the draft lets go of it), and the
@@ -140,7 +141,7 @@ export function VoiceNote({
     try {
       const blob = await rec.stop();
       if (blob.size === 0) {
-        const message = "No audio recorded - try again";
+        const message = latest.current.voiceNoAudio;
         envelopeRef.current = [];
         setEnvelope([]);
         setSecs(0);
@@ -156,12 +157,12 @@ export function VoiceNote({
       setPhase("recorded");
       onChange(blob);
     } catch {
-      const message = "Recording failed - try again";
+      const message = latest.current.voiceFailed;
       setErr(message);
       setPhase("idle");
       onErrorRef.current?.(message, "clip");
     }
-  }, [onChange]);
+  }, [onChange, latest]);
 
   const start = async () => {
     // A ref, not `phase`: two clicks can land before a render shows the
@@ -190,7 +191,7 @@ export function VoiceNote({
     } catch {
       if (!wanted()) return;
       requestRef.current = 0;
-      const message = "Mic blocked - allow microphone access, or type instead";
+      const message = m.voiceMicBlocked;
       setErr(message);
       setPhase("idle");
       onErrorRef.current?.(message, "mic");
@@ -230,7 +231,7 @@ export function VoiceNote({
     if (el.paused) {
       // A failure from an earlier try goes once playback works.
       setErr("");
-      void el.play().catch(() => setErr("Playback unavailable"));
+      void el.play().catch(() => setErr(m.voicePlaybackUnavailable));
     } else el.pause();
   };
 
@@ -332,26 +333,20 @@ export function VoiceNote({
       autoStoppedRef.current = false;
       return;
     }
-    if (shown === "requesting") return announce("Waiting for the microphone...", "polite");
-    if (shown === "recording") return announce("Recording started", "polite");
+    if (shown === "requesting") return announce(latest.current.voiceWaiting, "polite");
+    if (shown === "recording") return announce(latest.current.voiceStarted, "polite");
     if (shown === "recorded" && (prev === "recording" || prev === "stopping")) {
       const wasAutoStopped = autoStoppedRef.current;
       autoStoppedRef.current = false;
-      return announce(wasAutoStopped ? "Recording stopped: maximum duration reached" : "Recording stopped", "polite");
+      return announce(wasAutoStopped ? latest.current.voiceStoppedAtLimit : latest.current.voiceStopped, "polite");
     }
     return undefined;
-  }, [shown, announce]);
+  }, [shown, announce, latest]);
 
   const recorded = shown === "recorded";
   const live = shown === "recording" || shown === "stopping";
   const label =
-    shown === "requesting"
-      ? "Waiting for the microphone - click to cancel"
-      : recorded
-        ? playing
-          ? "Pause"
-          : "Play voice note"
-        : "Record a voice note";
+    shown === "requesting" ? m.voiceWaitingCancel : recorded ? (playing ? m.voicePause : m.voicePlay) : m.voiceRecord;
 
   return (
     <div className="flex flex-col gap-1.5 px-3 py-2.5">
@@ -369,7 +364,7 @@ export function VoiceNote({
           }
           disabled={shown === "stopping"}
           data-autofocus={autoFocus ? "" : undefined}
-          aria-label={live ? "Stop recording" : label}
+          aria-label={live ? m.voiceStop : label}
           className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full focus-ring disabled:opacity-60 ${
             live
               ? "bg-error text-error ring-2 ring-error focus-visible:ring-0"
@@ -400,7 +395,7 @@ export function VoiceNote({
           // off, and so does the wait for the permission prompt: static words
           // in place of a spinner.
           <span
-            title={err ? undefined : shown === "requesting" ? "Waiting for the microphone…" : resolvedPrompt}
+            title={err ? undefined : shown === "requesting" ? m.voiceWaiting : resolvedPrompt}
             className={`min-w-0 flex-1 text-left text-sm ${err ? "leading-snug" : "truncate"}`}
           >
             {err ? (
@@ -408,7 +403,7 @@ export function VoiceNote({
                 {err}
               </span>
             ) : shown === "requesting" ? (
-              <span className="text-muted">Waiting for the microphone…</span>
+              <span className="text-muted">{m.voiceWaiting}</span>
             ) : (
               <span className="text-emphasis">{resolvedPrompt}</span>
             )}
@@ -424,7 +419,7 @@ export function VoiceNote({
         )}
 
         {recorded && (
-          <IconButton onClick={discard} aria-label="Delete voice note" className="-mr-1 text-muted hover:text-error">
+          <IconButton onClick={discard} aria-label={m.voiceDelete} className="-mr-1 text-muted hover:text-error">
             <Trash2 className="h-4 w-4" />
           </IconButton>
         )}

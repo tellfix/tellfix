@@ -241,7 +241,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
 ```
 
 A server component can pass only plain values: `projectKey`, `endpoint`,
-`identity`, `fields`, `trigger`, `position`, `theme`, `featureRequests`, `draggable`,
+`identity`, `fields`, `trigger`, `position`, `theme`, `locale`, `featureRequests`, `draggable`,
 `optIn`, `optInLink`, `privacy`. The ones that are functions or components (`beforeSend`,
 `onSubmitted`, `components`, `transport`, `loader`) need a client component:
 put `<Tellfix />` in a file of yours that starts with `"use client"` and pass

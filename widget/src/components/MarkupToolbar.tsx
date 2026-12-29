@@ -16,10 +16,8 @@ import {
   X,
 } from "./icons.tsx";
 import {
-  colorName,
   MARK_COLORS,
   SHORTCUT_MODES,
-  SHORTCUT_MODE_LABELS,
   formatAriaKeyShortcuts,
   formatShortcutHint,
   type ShortcutMode,
@@ -28,6 +26,7 @@ import {
 import { useDismissLayer } from "../lib/use-dismiss-layer.ts";
 import { useWidgetMessages } from "../lib/i18n/context.ts";
 import { formatMessage } from "../lib/i18n/types.ts";
+import { colorLabel, toolLabels } from "../lib/mark-label.ts";
 import { useShortcutMode } from "../lib/shortcut-mode.ts";
 import { IconButton } from "./Buttons.tsx";
 
@@ -97,15 +96,7 @@ export function MarkupToolbar({
   onDone,
 }: MarkupToolbarProps) {
   const m = useWidgetMessages();
-  const toolLabels: Record<Tool, string> = {
-    select: m.toolSelect,
-    box: m.toolBox,
-    arrow: m.toolArrow,
-    pen: m.toolDraw,
-    text: m.toolText,
-    blur: m.toolBlur,
-    crop: m.toolCrop,
-  };
+  const labels = toolLabels(m);
   const [storedMode, setStoredMode, hostOff] = useShortcutMode();
   // The host's off wins over a mode handed in, and leaves no choice to show.
   const shortcutMode = hostOff ? "off" : (controlledShortcutMode ?? storedMode);
@@ -179,8 +170,8 @@ export function MarkupToolbar({
   }, [showPicker, shortcutsOpen]);
 
   const colorHint = formatShortcutHint("c", shortcutMode);
-  const colorTitle = formatMessage(m.colorLabel, { color: colorName(color) });
-  const shortcutsLabel = formatMessage(m.shortcutsLabel, { mode: SHORTCUT_MODE_LABELS[shortcutMode] });
+  const colorTitle = formatMessage(m.colorLabel, { color: colorLabel(color, m) });
+  const shortcutsLabel = formatMessage(m.shortcutsLabel, { mode: m.shortcutModes[shortcutMode] });
 
   return (
     // Centred with flex rather than `left-1/2 -translate-x-1/2`: transforms are
@@ -206,7 +197,7 @@ export function MarkupToolbar({
           className="pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-1 rounded-xl bg-elevated p-1.5 shadow-3xl"
         >
           {MARK_COLORS.map((c) => {
-            const name = colorName(c);
+            const name = colorLabel(c, m);
             return (
               <button
                 key={c}
@@ -237,24 +228,24 @@ export function MarkupToolbar({
           onKeyDown={moveInShortcutsMenu}
           className="pointer-events-auto flex min-w-36 max-w-full flex-col gap-0.5 rounded-xl bg-elevated p-1.5 shadow-3xl"
         >
-          {SHORTCUT_MODES.map((m) => (
+          {SHORTCUT_MODES.map((mode) => (
             <button
-              key={m}
+              key={mode}
               type="button"
               role="menuitemradio"
-              aria-checked={m === shortcutMode}
-              tabIndex={m === shortcutMode ? 0 : -1}
+              aria-checked={mode === shortcutMode}
+              tabIndex={mode === shortcutMode ? 0 : -1}
               onClick={() => {
-                onShortcutMode(m);
+                onShortcutMode(mode);
                 setShortcutsOpen(false);
                 shortcutsToggleRef.current?.focus();
               }}
               className={`flex items-center justify-between gap-2 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-left text-xs pointer-coarse:min-h-[44px] focus-ring hover:bg-interactive-hover ${
-                m === shortcutMode ? "bg-interactive-hover text-emphasis" : "text-default"
+                mode === shortcutMode ? "bg-interactive-hover text-emphasis" : "text-default"
               }`}
             >
-              <span>{SHORTCUT_MODE_LABELS[m]}</span>
-              {m === shortcutMode && <Check className="h-3.5 w-3.5 shrink-0" />}
+              <span>{m.shortcutModes[mode]}</span>
+              {mode === shortcutMode && <Check className="h-3.5 w-3.5 shrink-0" />}
             </button>
           ))}
         </div>
@@ -289,7 +280,7 @@ export function MarkupToolbar({
         <Gap />
 
         {TOOLS.map(({ tool: t, key, Icon }) => {
-          const label = toolLabels[t];
+          const label = labels[t];
           const hint = formatShortcutHint(key, shortcutMode);
           return (
             <button

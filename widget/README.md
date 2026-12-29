@@ -29,6 +29,7 @@ For a page with no build step. Paste before `</body>`:
 | `data-position` | `bottom-right`, `bottom-left`, `top-right`, `top-left` | `bottom-right` |
 | `data-draggable` | `off` keeps our button where `data-position` puts it. On, the visitor can move it to another corner, and that corner is remembered on your site | on |
 | `data-theme` | `dark`, `light`, or `system` to follow the visitor's OS | `dark` |
+| `data-locale` | The widget's language: `en`, `es`, `fr`, `de`, `pt`, `ja`, `nl`, `it`, or `auto` to follow the page's `<html lang>`, then the visitor's browser. Wins over the project's setting in the dashboard | the project's setting |
 | `data-feature-requests` | `off` hides "Suggest a feature" in the chooser | on |
 | `data-comments-for-agent` | `off` leaves comments unmarked for coding agents | on |
 | `data-network` | Set to `off` to exclude the page's requests from bug reports | on |
@@ -266,7 +267,7 @@ import { TellfixWidget, useTellfixWidget } from "@tellfix/widget";
 
 <TellfixProvider transport={transport} identity={user}>
   <App />
-  <TellfixWidget />                         {/* trigger="floating" | "manual", position, theme, featureRequests, draggable, commentsForAgent */}
+  <TellfixWidget />                         {/* trigger="floating" | "manual", position, theme, locale, featureRequests, draggable, commentsForAgent */}
 </TellfixProvider>
 
 function ReportProblemButton() {

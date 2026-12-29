@@ -3,7 +3,6 @@ import {
   clampOffset,
   isArrowDirection,
   nearestCorner,
-  POSITION_LABELS,
   type Insets,
   type Position,
 } from "./position.ts";
@@ -52,7 +51,8 @@ interface LauncherDragOptions {
   onOffsetChange: (offset: { dx: number; dy: number } | null) => void;
   onMove: (corner: Position) => void;
   onAnnounce: (message: string) => void;
-  formatAnnouncement?: (corner: Position) => string;
+  /** The words for a move to `corner`. */
+  formatAnnouncement: (corner: Position) => string;
 }
 
 export interface LauncherDragController {
@@ -185,7 +185,7 @@ export function createLauncherDragController({
       const current = getPosition();
       const next = adjacentCorner(current, e.key);
       if (next === current) return;
-      onAnnounce(formatAnnouncement ? formatAnnouncement(next) : `Feedback button moved to ${POSITION_LABELS[next]}`);
+      onAnnounce(formatAnnouncement(next));
       onMove(next);
     },
 

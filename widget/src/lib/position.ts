@@ -71,13 +71,6 @@ export function popoverFitClass(): string {
 
 export const POSITIONS: readonly Position[] = ["bottom-right", "bottom-left", "top-right", "top-left"];
 
-export const POSITION_LABELS: Readonly<Record<Position, string>> = {
-  "top-left": "Top left",
-  "top-right": "Top right",
-  "bottom-left": "Bottom left",
-  "bottom-right": "Bottom right",
-};
-
 type ArrowDirection = "ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight";
 
 export const isArrowDirection = (key: string): key is ArrowDirection =>

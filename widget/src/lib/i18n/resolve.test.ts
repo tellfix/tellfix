@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { EN_MESSAGES } from "./en.ts";
 import { LOCALE_CATALOGS } from "./locales.ts";
-import { detectLocale, normalizeLocale, resolveLocale, resolveMessages, SUPPORTED_LOCALES } from "./resolve.ts";
+import { detectLocale, normalizeLocale, resolveLocale, SUPPORTED_LOCALES } from "./locale.ts";
+import { resolveMessages } from "./resolve.ts";
 
 describe("widget i18n resolution", () => {
   it("normalizes region tags and underscores to supported base locales", () => {

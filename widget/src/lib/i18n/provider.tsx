@@ -1,7 +1,8 @@
 import { useMemo, type ReactNode } from "react";
 import type { WidgetCopyOverrides } from "@tellfix/shared";
 import { WidgetI18nContext } from "./context.ts";
-import { resolveLocale, resolveMessages } from "./resolve.ts";
+import { resolveLocale } from "./locale.ts";
+import { resolveMessages } from "./resolve.ts";
 
 export function WidgetI18nProvider({
   locale,

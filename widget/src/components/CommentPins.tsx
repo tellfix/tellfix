@@ -3,6 +3,8 @@ import { boxOf, onScreen, placePopover, useViewportTick, type Rect } from "../li
 import { popoverFitClass } from "../lib/position.ts";
 import { pageOf, pinElement, visibleName, type CommentPin } from "../lib/comment-pins.ts";
 import { getTabbableElements, useFocusTrap } from "../lib/modal-focus.ts";
+import { useWidgetMessages } from "../lib/i18n/context.ts";
+import { formatMessage } from "../lib/i18n/types.ts";
 import { useDismissLayer } from "../lib/use-dismiss-layer.ts";
 import { CompactActionButton } from "./Buttons.tsx";
 import { PanelHeader } from "./PanelHeader.tsx";
@@ -16,6 +18,7 @@ const CARD = { width: 288, height: 180 };
  *  their elements as the page scrolls, resizes or re-renders, and hide while
  *  those are off screen. Clicking one shows its comment. */
 export function CommentPins({ pins, onRemove }: { pins: readonly CommentPin[]; onRemove: (id: string) => void }) {
+  const m = useWidgetMessages();
   // A timer too, for layout that moves without a scroll or resize.
   useViewportTick(1000, pins.length > 0);
   const [open, setOpen] = useState<string | null>(null);
@@ -77,7 +80,7 @@ export function CommentPins({ pins, onRemove }: { pins: readonly CommentPin[]; o
                 else buttons.current.delete(pin.id);
               }}
               aria-expanded={expanded}
-              aria-label={`Comment ${n}: ${pin.text}`}
+              aria-label={`${formatMessage(m.commentNumber, { n })}: ${pin.text}`}
               title={pin.text}
               onClick={() => toggle(pin.id)}
               className="fixed z-[2147483645] flex h-6 w-6 items-center justify-center rounded-full border-2 border-default bg-brand text-xs font-bold text-on-brand shadow-3xl focus-ring hover:bg-brand-hover pointer-coarse:before:absolute pointer-coarse:before:-inset-[12px] pointer-coarse:before:content-['']"
@@ -124,6 +127,7 @@ function PinCard({
   /** Where focus goes when the card closes, asked as it closes. */
   restoreFocus: () => HTMLElement | null;
 }) {
+  const m = useWidgetMessages();
   const title = useId();
   const ref = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState(CARD);
@@ -172,31 +176,34 @@ function PinCard({
       style={at}
     >
       <PanelHeader
-        title={`Comment ${n}`}
+        title={formatMessage(m.commentNumber, { n })}
         titleId={title}
         onClose={() => onClose(true)}
-        closeLabel="Close comment"
+        closeLabel={m.commentClose}
         closeAutoFocus
         className="mb-2"
       />
       {pin.comment.quote ? (
-        <ScrollRegion label="Quoted text" className="mb-2 max-h-16 overflow-y-auto rounded-lg bg-background p-2">
+        <ScrollRegion
+          label={m.commentQuotedText}
+          className="mb-2 max-h-16 overflow-y-auto rounded-lg bg-background p-2"
+        >
           <blockquote className="text-xs text-default [overflow-wrap:anywhere]">
             &ldquo;{pin.comment.quote}&rdquo;
           </blockquote>
         </ScrollRegion>
       ) : (
-        visibleName(pin.comment.element) && (
-          <p className="mb-2 text-xs text-muted [overflow-wrap:anywhere]">{visibleName(pin.comment.element)}</p>
+        visibleName(pin.comment.element, m) && (
+          <p className="mb-2 text-xs text-muted [overflow-wrap:anywhere]">{visibleName(pin.comment.element, m)}</p>
         )
       )}
-      <ScrollRegion label="Comment text" className="max-h-32 overflow-y-auto rounded-lg">
+      <ScrollRegion label={m.commentText} className="max-h-32 overflow-y-auto rounded-lg">
         <p className="text-sm text-emphasis [overflow-wrap:anywhere] whitespace-pre-wrap">{pin.text}</p>
       </ScrollRegion>
       <div className="mt-3 flex items-center justify-between gap-2">
-        <span className="text-xs text-muted">Sent</span>
+        <span className="text-xs text-muted">{m.commentSentStatus}</span>
         <CompactActionButton onClick={onRemove} className="text-muted hover:text-emphasis">
-          Remove pin
+          {m.commentRemovePin}
         </CompactActionButton>
       </div>
     </div>

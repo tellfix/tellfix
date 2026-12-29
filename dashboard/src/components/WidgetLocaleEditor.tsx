@@ -91,7 +91,8 @@ export function WidgetLocaleEditor({
               className="w-full rounded-lg border border-default bg-background px-3 py-2 text-sm text-emphasis"
             />
             <p className="mt-1.5 text-xs text-muted">
-              Auto-detect follows the visitor&apos;s browser, or lock a language for every visitor.
+              Auto-detect follows the page&apos;s language, then the visitor&apos;s browser. Or lock one language for
+              everyone.
             </p>
           </div>
 

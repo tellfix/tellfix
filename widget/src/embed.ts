@@ -20,6 +20,7 @@ import {
 import type { WidgetAccess } from "@tellfix/shared";
 import { applyBrandTokens } from "./lib/branding.ts";
 import { readConfig, SCRIPT_SELECTOR, triggerAction, type WidgetConfig } from "./lib/config.ts";
+import { launcherMessages } from "./lib/i18n/launcher-messages.ts";
 import { keepOnPage } from "./lib/keep-on-page.ts";
 import { loadApp } from "./lib/load-app.ts";
 import { siblingScriptLoader } from "./lib/load-capture.ts";
@@ -324,6 +325,7 @@ function boot() {
           position: config.position,
           draggable: config.draggable,
           onClick: () => api.open(),
+          messages: launcherMessages(config.locale),
         })
       : null;
 
@@ -334,6 +336,7 @@ function boot() {
         position: config.position,
         aboveLauncher: false,
       });
+  status?.setMessages(launcherMessages(config.locale));
 
   const syncLauncher = () => {
     if (!launcher || widget || !booted) return;
@@ -423,6 +426,7 @@ function boot() {
     .then((access) => {
       if (access) {
         state.access = access;
+        (launcher ?? status)?.setMessages(launcherMessages(config.locale ?? access.widgetLocale, access.widgetCopy));
         if (launcher) {
           launcher.setBranding({
             color: access.widgetColor,

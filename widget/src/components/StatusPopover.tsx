@@ -1,6 +1,7 @@
 import { PureComponent, useEffect, useRef, useState, type ReactNode } from "react";
 import type { Position } from "../lib/position.ts";
-import { ERROR_TEXT, LOADING_DELAY_MS, LOADING_TEXT, RELOAD_TEXT, returnFocus } from "../lib/vanilla-status.ts";
+import { useWidgetMessages } from "../lib/i18n/context.ts";
+import { LOADING_DELAY_MS, returnFocus } from "../lib/vanilla-status.ts";
 
 // Corner status popovers and error boundary for `<TellfixWidget />` while
 // `./widget-ui.tsx` (and the full Tailwind stylesheet) is loading or failed.
@@ -12,6 +13,7 @@ interface LoadingStatusPopoverProps {
 }
 
 export function LoadingStatusPopover({ position, aboveLauncher }: LoadingStatusPopoverProps) {
+  const m = useWidgetMessages();
   const [visible, setVisible] = useState(false);
 
   useEffect(() => {
@@ -28,7 +30,7 @@ export function LoadingStatusPopover({ position, aboveLauncher }: LoadingStatusP
       data-above-launcher={aboveLauncher ? "true" : undefined}
     >
       <p role="status" aria-live="polite">
-        {LOADING_TEXT}
+        {m.opening}
       </p>
     </div>
   );
@@ -43,6 +45,7 @@ interface ErrorStatusPopoverProps {
 }
 
 export function ErrorStatusPopover({ position, aboveLauncher, onRetry, onDismiss }: ErrorStatusPopoverProps) {
+  const m = useWidgetMessages();
   const ref = useRef<HTMLDivElement>(null);
   const focused = useRef(false);
 
@@ -87,16 +90,16 @@ export function ErrorStatusPopover({ position, aboveLauncher, onRetry, onDismiss
           <path d="M18 6 6 18" />
           <path d="m6 6 12 12" />
         </svg>
-        <span>{onRetry ? ERROR_TEXT : RELOAD_TEXT}</span>
+        <span>{onRetry ? m.loadFailed : m.loadFailedReload}</span>
       </p>
       <div data-tellfix-status-actions="">
         {onRetry && (
           <button type="button" data-tellfix-action="retry" onClick={onRetry}>
-            Try again
+            {m.tryAgain}
           </button>
         )}
         <button type="button" data-tellfix-action="dismiss" onClick={onDismiss}>
-          Dismiss
+          {m.dismiss}
         </button>
       </div>
     </div>

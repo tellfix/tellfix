@@ -62,6 +62,7 @@ describe("createLauncherDragController", () => {
     const controller = createLauncherDragController({
       isEnabled: () => isEnabled,
       getPosition: () => pos,
+      formatAnnouncement: (corner) => `Moved to ${corner}`,
       onOffsetChange,
       onMove,
       onAnnounce,
@@ -216,7 +217,7 @@ describe("createLauncherDragController", () => {
     controller.onKeyDown({ key: "ArrowLeft", altKey: false, ctrlKey: false, metaKey: false, preventDefault });
     expect(preventDefault).toHaveBeenCalledTimes(1);
     expect(onMove).toHaveBeenCalledWith("bottom-left");
-    expect(onAnnounce).toHaveBeenCalledWith("Feedback button moved to Bottom left");
+    expect(onAnnounce).toHaveBeenCalledWith("Moved to bottom-left");
 
     // Already at left edge: prevents default but does not move or announce again
     onMove.mockClear();

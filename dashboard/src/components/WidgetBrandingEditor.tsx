@@ -1,13 +1,9 @@
 import type { Project, WidgetLauncherStyle } from "@tellfix/shared";
-import {
-  computeBrandPalette,
-  DEFAULT_LAUNCHER_LABEL,
-  HEX_COLOR_RE,
-  LAUNCHER_LABEL_MAX,
-} from "@tellfix/widget/branding";
+import { computeBrandPalette, HEX_COLOR_RE, LAUNCHER_LABEL_MAX } from "@tellfix/widget/branding";
 import { Camera, Lightbulb, MessageSquarePlus, Upload, Video, X } from "lucide-react";
 import { useId, useRef, useState } from "react";
 import { api, isAuthRedirect } from "../lib/api";
+import { resolvePreviewLocale, WIDGET_PREVIEW_STRINGS } from "../lib/widget-locales";
 import { savedFields, type ProjectChange } from "../lib/useProject";
 import { cn } from "../lib/utils";
 import { Button } from "./ui/button";
@@ -210,7 +206,11 @@ export function WidgetBrandingEditor({
   const previewTitleColor = previewDark ? "#EEEEEE" : "#202020";
   const previewBodyColor = previewDark ? "#B4B4B4" : "#646464";
   const previewMutedColor = previewDark ? "#7B7B7B" : "#838383";
-  const previewLauncherText = trimmedLabel || DEFAULT_LAUNCHER_LABEL;
+  // Without a label of its own the button says the panel's title, in the project's language.
+  const defaultLauncherLabel =
+    project.widgetCopy?.panelTitle ||
+    WIDGET_PREVIEW_STRINGS[resolvePreviewLocale(project.widgetLocale ?? "en")].panelTitle;
+  const previewLauncherText = trimmedLabel || defaultLauncherLabel;
   const effectiveFooter = poweredByOnly ? "Powered by Tellfix" : brand === null ? "Powered by Tellfix" : brand.trim();
 
   return (
@@ -348,7 +348,7 @@ export function WidgetBrandingEditor({
                 id={labelFieldId}
                 value={launcherLabel}
                 maxLength={LAUNCHER_LABEL_MAX}
-                placeholder={DEFAULT_LAUNCHER_LABEL}
+                placeholder={defaultLauncherLabel}
                 disabled={saving}
                 onChange={(event) => {
                   setLauncherLabel(event.target.value);
