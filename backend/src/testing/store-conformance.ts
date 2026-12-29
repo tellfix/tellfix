@@ -324,6 +324,18 @@ function projectTests(get: () => Store) {
     expect(await store.projects.update(crypto.randomUUID(), { name: "x" })).toBeNull();
   });
 
+  it("keeps the widget's language and words, English and none unless given, and clears words again", async () => {
+    const store = get();
+    const project = await newProject(store);
+    expect(project).toMatchObject({ widgetLocale: "en", widgetCopy: {} });
+    const words = { panelTitle: "Un souci ?", confirmationMessage: "Merci !" };
+    const french = await store.projects.update(project.id, { widgetLocale: "fr", widgetCopy: words });
+    expect(french).toEqual({ ...project, widgetLocale: "fr", widgetCopy: words });
+    expect(await store.projects.getByKey(project.key)).toEqual(french);
+    // The words are replaced whole, not merged, and the language stays.
+    expect(await store.projects.update(project.id, { widgetCopy: {} })).toEqual({ ...project, widgetLocale: "fr" });
+  });
+
   it("keeps a project's apps, none unless given, and updates them alone", async () => {
     const store = get();
     const project = await newProject(store);
