@@ -57,6 +57,24 @@ function launch(draggable = true) {
 }
 
 describe("widget.js's own launcher", () => {
+  it("takes the project's colour, shape and label, and gives them up again", () => {
+    launch();
+    expect(button().getAttribute("aria-label")).toBe("Send feedback");
+
+    handle!.setBranding({ color: "#FACC15", style: "tab", label: "Report a bug" });
+    expect(button().getAttribute("data-shape")).toBe("tab");
+    expect(button().textContent).toBe("Report a bug");
+    expect(button().hasAttribute("aria-label")).toBe(false);
+    expect(container.querySelector("style[data-tellfix-brand-style]")?.textContent).toContain("--bg-brand:#FACC15");
+
+    // an icon alone: the label is its accessible name
+    handle!.setBranding({ label: "Report a bug" });
+    expect(button().hasAttribute("data-shape")).toBe(false);
+    expect(button().textContent).toBe("");
+    expect(button().getAttribute("aria-label")).toBe("Report a bug");
+    expect(container.querySelector("style[data-tellfix-brand-style]")).toBeNull();
+  });
+
   it("opens on a click, and on a press that moves less than the threshold", () => {
     const onClick = launch();
     button().click();
