@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 
 import { pushCommentEverywhere, retryCommentSync } from "../integrations/comment-sync.ts";
+import { notifySlackComment } from "../integrations/slack-updates.ts";
 import { issueAccess, projectAccess } from "../lib/access.ts";
 import {
   loadCollaborationUsers,
@@ -223,6 +224,15 @@ export const issueCommentsRoute = new Hono<AppEnv>()
       // Never expose a teammate's email address to external trackers when they have no display name.
       const externalAuthorName = author?.name?.trim() || "A teammate";
       runInBackground(c, pushCommentEverywhere(deps, access.issue, created, externalAuthorName));
+      runInBackground(
+        c,
+        notifySlackComment(deps, {
+          issue: access.issue,
+          commentBody: created.body,
+          authorName: externalAuthorName,
+          members,
+        }),
+      );
     }
 
     return c.json(toIssueComment(created, users), 201);
