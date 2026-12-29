@@ -199,4 +199,65 @@ describe("FormField", () => {
     expect(input?.getAttribute("aria-invalid")).toBe("true");
     expect(input?.getAttribute("aria-describedby")).toBe("voter-email-hint voter-email-error");
   });
+
+  it("sets aria-invalid without rendering a StatusBanner when invalid is true without error", () => {
+    const { host, root } = mount();
+
+    act(() => {
+      root.render(
+        <FormField label="Max uses" invalid>
+          {(control) => <Input {...control} />}
+        </FormField>,
+      );
+    });
+
+    const input = host.querySelector("input");
+    expect(input?.getAttribute("aria-invalid")).toBe("true");
+    expect(input?.hasAttribute("aria-describedby")).toBe(false);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("wires external describedBy alone and merges it with hint and error ids while ignoring blank values", () => {
+    const { host, root } = mount();
+
+    act(() => {
+      root.render(
+        <FormField id="token-name" label="Token name" invalid describedBy="shared-form-error">
+          {(control) => <Input {...control} />}
+        </FormField>,
+      );
+    });
+
+    const input = host.querySelector<HTMLInputElement>("#token-name");
+    expect(input?.getAttribute("aria-invalid")).toBe("true");
+    expect(input?.getAttribute("aria-describedby")).toBe("shared-form-error");
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+
+    act(() => {
+      root.render(
+        <FormField
+          id="token-name"
+          label="Token name"
+          hint="Used for CI"
+          error="Name required"
+          describedBy="  shared-form-error  "
+        >
+          {(control) => <Input {...control} />}
+        </FormField>,
+      );
+    });
+
+    expect(input?.getAttribute("aria-describedby")).toBe("token-name-hint token-name-error shared-form-error");
+
+    act(() => {
+      root.render(
+        <FormField id="token-name" label="Token name" describedBy="   ">
+          {(control) => <Input {...control} />}
+        </FormField>,
+      );
+    });
+
+    expect(input?.hasAttribute("aria-invalid")).toBe(false);
+    expect(input?.hasAttribute("aria-describedby")).toBe(false);
+  });
 });

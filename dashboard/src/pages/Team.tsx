@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router";
 import { useSession } from "@hono/auth-js/react";
 import type {
@@ -329,6 +329,7 @@ function ShareableInviteLinks({
   const [created, setCreated] = useState<CreatedTeamInviteLink | null>(null);
   const [pendingRevoke, setPendingRevoke] = useState<TeamInviteLink | null>(null);
   const [revokeError, setRevokeError] = useState<string | null>(null);
+  const errorId = useId();
   // Revoked since, or stopped by a removal: no longer worth copying.
   const shown = links.some((l) => l.id === created?.id && inviteLinkStatus(l) !== "active") ? null : created;
 
@@ -377,35 +378,61 @@ function ShareableInviteLinks({
   return (
     <div className="space-y-2.5">
       <div className="rounded-xl bg-elevated px-4 py-3.5">
-        <form onSubmit={create} className="flex flex-col gap-2 sm:flex-row sm:items-center">
-          <Select
-            value={expiry}
-            onValueChange={setExpiry}
-            disabled={creating}
-            aria-label="Link expiry"
-            align="start"
-            className={formSelectClass}
-            options={[...INVITE_LINK_EXPIRY_OPTIONS]}
-          />
-          <Input
-            type="number"
-            min={1}
-            max={1000}
-            value={maxUsesInput}
-            onChange={(e) => {
-              setMaxUsesInput(e.target.value);
-              setError(null);
-            }}
-            placeholder="Max uses (optional)"
-            aria-label="Max uses"
-            disabled={creating}
-            className="sm:w-44"
-          />
+        <form onSubmit={create} className="flex flex-col gap-2 sm:flex-row sm:items-end">
+          <FormField
+            label="Link expiry"
+            labelClassName="mb-1 text-xs text-muted"
+            describedBy={error ? errorId : undefined}
+          >
+            {(control, ids) => (
+              <Select
+                {...control}
+                aria-labelledby={ids.labelId}
+                value={expiry}
+                onValueChange={(next) => {
+                  setExpiry(next);
+                  setError(null);
+                }}
+                disabled={creating}
+                align="start"
+                className={`${formSelectClass} w-full sm:w-auto`}
+                options={[...INVITE_LINK_EXPIRY_OPTIONS]}
+              />
+            )}
+          </FormField>
+          <FormField
+            label="Max uses"
+            labelClassName="mb-1 text-xs text-muted"
+            invalid={Boolean(error)}
+            describedBy={error ? errorId : undefined}
+          >
+            {(control) => (
+              <Input
+                {...control}
+                type="number"
+                min={1}
+                max={1000}
+                value={maxUsesInput}
+                onChange={(e) => {
+                  setMaxUsesInput(e.target.value);
+                  setError(null);
+                }}
+                placeholder="Optional"
+                aria-label="Max uses"
+                disabled={creating}
+                className="sm:w-44"
+              />
+            )}
+          </FormField>
           <Button type="submit" disabled={creating} className="sm:ml-auto">
             {creating ? "Creating…" : "Create link"}
           </Button>
         </form>
-        {error && <StatusBanner className="mt-2.5 text-xs">{error}</StatusBanner>}
+        {error && (
+          <StatusBanner id={errorId} className="mt-2.5 text-xs">
+            {error}
+          </StatusBanner>
+        )}
         {shown && (
           <div className="mt-3 space-y-2">
             <StatusBanner variant="status" className="text-sm">
