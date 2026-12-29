@@ -6,7 +6,7 @@
 
    Most tokens reference Radix steps that already flip with the
    theme, so they need no dark override. Only theme-ASYMMETRIC
-   roles (background, brand, on-brand) are redefined
+   roles (background, muted, error, brand, on-brand) are redefined
    under .dark.
    ============================================================ */
 
@@ -30,7 +30,7 @@
   /* text */
   --text-emphasis: var(--gray-12);
   --text-default: var(--gray-11);
-  --text-muted: var(--gray-10);
+  --text-muted: #6a6a6a;
   --text-on-brand: #ffffff;
 
   /* borders */
@@ -53,7 +53,7 @@
   --bg-error-hover: var(--red-a5);
   --border-error: var(--red-a6);
   --border-error-subtle: var(--red-a4);
-  --text-error: var(--red-a11);
+  --text-error: var(--red-a12);
   --ring-error: var(--red-a7);
 
   /* No warning, success, info or link colours: success and info read as
@@ -62,10 +62,12 @@
 
 .dark {
   --bg-background: #000000;
+  --text-muted: #909090;
   --text-on-brand: #000000;
   --bg-brand: #ffffff;
   --bg-brand-hover: var(--gray-12);
   --ring-brand: var(--gray-a4);
+  --text-error: var(--red-a11);
 }
 
 /* ---- surfaces ---- */

@@ -11,9 +11,11 @@ Setting up the Linear app on your own deployment: below, and the env table in
 - **Connecting.** A Team admin presses Connect Linear in a project's settings
   (Settings → Destinations). Tellfix sends them to Linear's consent screen with
   OAuth 2.0 as an **app actor** (`actor=app`), so issues are created by the
-  Tellfix app rather than by the person who connected it. Scopes: `read` and
-  `issues:create`. The connection is one Linear workspace (organization id)
-  per Tellfix Team; a Team can connect several.
+  Tellfix app rather than by the person who connected it. Scopes: `read`,
+  `issues:create`, and `comments:create` (connections created before comment
+  sync need to reconnect to grant `comments:create`). The connection is one
+  Linear workspace (organization id) per Tellfix Team; a Team can connect
+  several.
 - **Tokens.** Linear's access tokens last 24 hours and come with a refresh
   token that is replaced on every use. Both are sealed together with
   `INTEGRATIONS_ENCRYPTION_KEY`, refreshed five minutes before they expire,
@@ -65,9 +67,10 @@ dashboard).
    `<PUBLIC_API_URL>/api/integrations/linear/callback`. Turn on **Public** to
    let workspaces other than yours connect.
 2. Turn on **Webhooks** for the app: URL `<PUBLIC_API_URL>/webhooks/linear`,
-   with the **Issues** data-change events. Linear creates that webhook in each
-   workspace that authorizes the app, and sends the `OAuthApp` revoked event
-   to it.
+   with the **Issues** and **Comments** data-change events. Linear creates that
+   webhook in each workspace that authorizes the app, and sends the `OAuthApp`
+   revoked event to it. Without the **Comments** event, inbound comment sync
+   from Linear does nothing.
 3. Set `LINEAR_CLIENT_ID`, `LINEAR_CLIENT_SECRET`, `LINEAR_WEBHOOK_SECRET`
    (the webhook's signing secret) and `INTEGRATIONS_ENCRYPTION_KEY` on the
    backend, and deploy. Without the client id and secret, or the key, the
@@ -91,5 +94,7 @@ reach it), and has a Revoke button.
 - Uploading the screenshot through Linear's file API: the description links
   to it, as the GitHub issue does, and Linear copies the image into its own
   storage when it saves the issue.
-- Priority, assignee, cycle or estimate on new issues, and syncing comments.
+- Priority, assignee, cycle or estimate on new issues, and syncing comment edits
+  or deletions (two-way comment sync is opt-in per destination and syncs new
+  comments only).
 - Pickers list the first 250 labels and 100 projects and states of a team.

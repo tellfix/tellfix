@@ -5,7 +5,7 @@ import type { IssueKind } from "@tellfix/shared";
 
 import { escapeHtml, renderCtaButton, renderEmailLayout, type RenderedEmail } from "./layout.ts";
 
-export interface TeamAlertEmailInput {
+interface TeamAlertEmailInput {
   projectName: string;
   issueId: string;
   kind: IssueKind;

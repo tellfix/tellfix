@@ -21,7 +21,7 @@ export const save = serverMutation({
       .unique();
     if (existing) {
       await ctx.storage.delete(existing.storageId);
-      await ctx.db.patch(existing._id, { storageId });
+      await ctx.db.patch("files", existing._id, { storageId });
       return;
     }
     await ctx.db.insert("files", { key, storageId });
@@ -66,7 +66,7 @@ export const remove = serverMutation({
         .unique();
       if (!file) continue;
       await ctx.storage.delete(file.storageId);
-      await ctx.db.delete(file._id);
+      await ctx.db.delete("files", file._id);
     }
   },
 });

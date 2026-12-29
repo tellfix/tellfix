@@ -275,6 +275,10 @@ describe("saving a Shortcut destination", () => {
     const conn = await makeShortcutConnection(me.id);
     const res = await put(headers, project.id, conn.id, input);
     expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({
+      error: "Shortcut rejected the token. Connect Shortcut again.",
+      code: "needs_reauth",
+    });
     expect((await getStore().integrations.getConnection(conn.id))?.status).toBe("needs_reauth");
   });
 });

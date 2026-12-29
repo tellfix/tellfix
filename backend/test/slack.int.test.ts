@@ -414,7 +414,10 @@ describe("saving a Slack destination", () => {
 
     const res = await save(project.id, headers, { connectionId: conn.id, config: { channelId: "C0BUGS" } });
     expect(res.status).toBe(409);
-    expect(await res.json()).toMatchObject({ code: "needs_reauth" });
+    expect(await res.json()).toEqual({
+      error: "Slack rejected the token. Connect Slack again.",
+      code: "needs_reauth",
+    });
     expect((await getStore().integrations.getConnection(conn.id))?.status).toBe("needs_reauth");
     expect(await stored.destinations()).toEqual([]);
   });

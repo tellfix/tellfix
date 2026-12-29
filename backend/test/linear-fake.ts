@@ -95,7 +95,7 @@ export function fakeLinear(
           access_token: LINEAR_TOKEN,
           token_type: "Bearer",
           expires_in: 86399,
-          scope: "read issues:create",
+          scope: "read issues:create comments:create",
           refresh_token: LINEAR_REFRESH,
           ...opts.tokens,
         },
@@ -111,7 +111,7 @@ export function fakeLinear(
           access_token: access,
           token_type: "Bearer",
           expires_in: 86399,
-          scope: "read issues:create",
+          scope: "read issues:create comments:create",
           refresh_token: `lin_refresh_${n}`,
         },
       ];

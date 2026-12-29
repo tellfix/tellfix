@@ -5,6 +5,7 @@ import type {
   DeviceGrant,
   DuplicateTarget,
   Feature,
+  FeatureRequest,
   IntegrationConnection,
   Issue,
   IssueEvent,
@@ -38,6 +39,7 @@ import type {
   DeviceGrantRecord as DeviceGrantRow,
   IssueEventRecord as IssueEventRow,
   FeatureRecord as FeatureRow,
+  FeatureRequestRecord as FeatureRequestRow,
   IssueRecord as IssueRow,
   IssueShareRecord as IssueShareRow,
   IssueSummaryRecord as IssueSummaryRow,
@@ -57,7 +59,7 @@ export function reportLinks(deps: Deps, limited: boolean): FileLinks {
   return limited ? { presignGet: async (key) => `${deps.options.publicUrl}/api/files/${key}` } : deps.storage;
 }
 
-export interface ToIssuesOptions {
+interface ToIssuesOptions {
   /** The project's Sentry organization (or a per-row lookup for cross-project
    *  batches), for links to each report's Sentry ids. */
   sentryOrg?: string | null | ((row: IssueRow) => string | null | undefined);
@@ -317,6 +319,21 @@ export function toFeature(row: FeatureRow, requestCount: number, voteCount = 0):
     voteCount,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+/** Map a projected feature-request row → lean `FeatureRequest` without
+ *  presigning any storage URLs. */
+export function toFeatureRequest(row: FeatureRequestRow): FeatureRequest {
+  return {
+    id: row.id,
+    createdAt: row.createdAt.toISOString(),
+    ...(row.importance !== null && { importance: row.importance }),
+    ...(row.text !== null && { text: row.text }),
+    ...(row.audioTranscript !== null && { audioTranscript: row.audioTranscript }),
+    ...(row.videoTranscript !== null && { videoTranscript: row.videoTranscript }),
+    hasAudio: row.hasAudio,
+    metadata: row.metadata,
   };
 }
 

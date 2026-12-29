@@ -52,7 +52,7 @@ export interface ComposerBaseProps {
   onConfirmDiscard?: () => void;
 }
 
-export interface ComposerShellProps {
+interface ComposerShellProps {
   title: string;
   submitLabel: string;
   position: Position;

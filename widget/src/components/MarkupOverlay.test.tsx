@@ -1147,6 +1147,55 @@ describe("MarkupOverlay", () => {
     expect(onDone).toHaveBeenCalledWith([], { x: 20, y: 30, width: 240, height: 180 });
   });
 
+  it("moves a crop corner by how far its handle is dragged, wherever the handle was taken hold of", () => {
+    const onDone = vi.fn();
+    act(() => {
+      root.render(<MarkupOverlay onDone={onDone} onCancel={() => {}} />);
+    });
+    const surface = container.firstElementChild;
+    if (!surface) throw new Error("surface missing");
+    const finger = { id: 1, primary: true, kind: "touch" };
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "x" }));
+    });
+    pointerAs(surface, "pointerdown", finger, 100, 100);
+    pointerAs(surface, "pointermove", finger, 300, 250);
+    pointerAs(surface, "pointerup", finger, 300, 250);
+    const handle = (corner: string) => {
+      const el = surface.querySelector(`[data-crop-handle="${corner}"]`);
+      if (!el) throw new Error(`no ${corner} handle`);
+      return el;
+    };
+    const cropBox = () => {
+      const rect = surface.querySelector('g[data-tellfix-crop-box="true"] rect');
+      return ["x", "y", "width", "height"].map((a) => Number(rect?.getAttribute(a)));
+    };
+
+    // A press near the edge of the 44px target, let go without moving.
+    pointerAs(handle("se"), "pointerdown", finger, 320, 270);
+    pointerAs(surface, "pointerup", finger, 320, 270);
+    expect(cropBox()).toEqual([100, 100, 200, 150]);
+
+    // Off-centre drags move each corner by the drag, not to the finger.
+    pointerAs(handle("se"), "pointerdown", finger, 320, 270);
+    pointerAs(surface, "pointermove", finger, 330, 290);
+    expect(cropBox()).toEqual([100, 100, 210, 170]);
+    pointerAs(surface, "pointerup", finger, 330, 290);
+    pointerAs(handle("nw"), "pointerdown", finger, 85, 90);
+    pointerAs(surface, "pointermove", finger, 95, 95);
+    pointerAs(surface, "pointerup", finger, 95, 95);
+    expect(cropBox()).toEqual([110, 105, 200, 165]);
+
+    // The still press left no step: two undos are back at the crop as drawn.
+    for (let i = 0; i < 2; i++) {
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "z", metaKey: true }));
+      });
+    }
+    act(() => next()?.click());
+    expect(onDone).toHaveBeenCalledWith([], { x: 100, y: 100, width: 200, height: 150 });
+  });
+
   it("supports keyboard reticle placement for the crop tool", () => {
     const onDone = vi.fn();
     act(() => {
@@ -1231,6 +1280,22 @@ describe("MarkupOverlay", () => {
       const { scroller } = mountPage();
       const stage = scroller.firstElementChild as HTMLElement;
       expect([stage.style.width, stage.style.height]).toEqual(["1000px", "5000px"]);
+    });
+
+    it("leaves room under the page for a toolbar that wraps onto more rows", () => {
+      const rect = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+        const isBar = this.parentElement?.hasAttribute("data-tellfix-dock") && !this.nextElementSibling;
+        if (isBar) return new DOMRect(8, 620, 374, 156);
+        return this.getAttribute("role") === "application" ? new DOMRect(0, 0, 390, 800) : new DOMRect();
+      });
+      try {
+        const { scroller } = mountPage();
+        expect(scroller.style.paddingBottom).toBe("180px");
+        press(window, "PageDown");
+        expect(scroller.scrollTop).toBe(620);
+      } finally {
+        rect.mockRestore();
+      }
     });
 
     it("draws nothing and holds Next while the page is still being captured", () => {

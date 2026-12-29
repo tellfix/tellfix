@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { VoiceNotePhase } from "../components/VoiceNote.tsx";
 
-export interface UseComposerDraftOptions {
+interface UseComposerDraftOptions {
   hasContent: boolean;
   hasStandaloneContent: boolean;
   onDirtyChange?: (dirty: boolean) => void;

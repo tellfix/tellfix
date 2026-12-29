@@ -16,7 +16,7 @@ import type { IssueRecord, Store } from "../store/types.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-export interface RetentionOptions {
+interface RetentionOptions {
   /** Reports created more than this many days ago are deleted. 0 (or less)
    *  keeps every report. */
   days: number;
@@ -109,7 +109,7 @@ export async function purgeExpiredReports(
   return { status: "purged", before, reports, files, more };
 }
 
-export interface WebhookEventRetentionOptions {
+interface WebhookEventRetentionOptions {
   /** Event ids received more than this many days ago are deleted. 0 (or
    *  less) keeps them all. */
   days: number;
@@ -126,7 +126,7 @@ export interface WebhookEventRetentionOptions {
   log?: (line: string) => void;
 }
 
-export type WebhookEventRetentionOutcome =
+type WebhookEventRetentionOutcome =
   | { status: "off" }
   /** The store has no `retention` module. */
   | { status: "unsupported"; reason: string }

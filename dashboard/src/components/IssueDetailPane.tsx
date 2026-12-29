@@ -4,29 +4,30 @@ import { useSession } from "@hono/auth-js/react";
 import { ArrowLeft, Check, ChevronDown, ChevronUp, GitMerge, Inbox, RotateCcw, Sparkles, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import type {
+  Delivery,
   DuplicateTarget,
+  IntegrationProvider,
   Issue,
   IssueComment,
   IssueEvent,
   IssueTriagePatch,
+  ProjectDestination,
   ProjectTag,
   TeamMember,
 } from "@tellfix/shared";
-import type { SessionReplayHandle, SessionReplayMarker, SessionReplayMeta } from "@tellfix/replay";
-import { requestAddress, requestFailed } from "@tellfix/cli/src/timeline.ts";
 
 import { api, ApiError, isAuthRedirect } from "../lib/api";
 import { cachedShareUrl, formatAiHandoff, rememberShare } from "../lib/ai-handoff";
 import { consumeBootIssue, forgetIssueLists } from "../lib/boot-cache";
 import { useFlash } from "../lib/flash";
-import { cachedIssue, forgetIssue, prefetchIssue } from "../lib/issue-cache";
+import { syncsComments } from "../lib/integrations";
+import { cachedIssue, forgetIssue, forgetMerge, prefetchIssue } from "../lib/issue-cache";
 import { formatAriaKeyShortcuts, formatShortcutHint, notForShortcuts, shortcutKey, useShortcutMode } from "../lib/keys";
-import { trailCursor, trailTimes } from "../lib/trail";
 import { getReportNoteDisplay, issueTitle } from "../lib/issue";
 import { requestGate } from "../lib/latest";
 import { readFeaturesBack } from "../lib/feature";
 import { afterTriage, issuePath, position, readQueue, type Queue, type QueueItem } from "../lib/queue";
-import { applyTriage, revertTriage, statusLabel, TRIAGE_TABS, undoPatch } from "../lib/triage";
+import { applyTriage, revertTriage, statusLabel, TRIAGE_TABS, triageSnapshot, undoPatch } from "../lib/triage";
 import { canAdmin } from "../lib/team";
 import { useProject } from "../lib/useProject";
 import { usePageTitle } from "../lib/page-title";
@@ -34,6 +35,7 @@ import { cn } from "../lib/utils";
 import { useModules } from "../lib/modules";
 import { useAppEvents } from "../lib/use-app-events";
 import { useLoaded } from "../lib/use-loaded";
+import { useReplayTrailSync } from "../lib/use-replay-trail-sync";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { IssueDeliveries } from "./IssueDeliveries";
 import { IssueDiscussionPanel } from "./IssueDiscussionPanel";
@@ -155,7 +157,7 @@ function Step({
   const box = "grid size-6 place-items-center rounded-md [&_svg]:size-4";
   if (!item) {
     return (
-      <button type="button" disabled aria-label={label} className={`${box} opacity-40`}>
+      <button type="button" disabled aria-label={label} className={`${box} cursor-not-allowed opacity-60`}>
         {children}
       </button>
     );
@@ -175,14 +177,7 @@ function Step({
   );
 }
 
-/** Drops what is cached of two reports a merge (or its undo) changed, and of
- *  the lists they are on, so the next screen to show them reads them again. */
-function forgetMerge(id: string, targetId: string): void {
-  forgetIssue(id);
-  forgetIssue(targetId);
-  forgetIssueLists();
-}
-
+const EMPTY_DELIVERIES: Delivery[] = [];
 const EMPTY_EVENTS: readonly IssueEvent[] = [];
 const EMPTY_COMMENTS: readonly IssueComment[] = [];
 const EMPTY_TAGS: readonly ProjectTag[] = [];
@@ -200,6 +195,18 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
     hasIssueRef.current = issue !== null;
   }, [issue]);
   const [zoomUrl, setZoomUrl] = useState<string | null>(null);
+  const [destinations, setDestinations] = useState<ProjectDestination[]>([]);
+  const commentSyncProviders = useMemo(() => {
+    const providers: IntegrationProvider[] = [];
+    for (const d of issue?.deliveries ?? EMPTY_DELIVERIES) {
+      if (d.status !== "sent" || !d.destinationId) continue;
+      const dest = destinations.find((x) => x.id === d.destinationId);
+      if (dest && "syncComments" in dest.config && syncsComments(dest.config) && !providers.includes(d.provider)) {
+        providers.push(d.provider);
+      }
+    }
+    return providers;
+  }, [issue?.deliveries, destinations]);
   const { data: session } = useSession();
   const currentUserId = session?.user?.id;
   const [triage, setTriage] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null });
@@ -243,70 +250,8 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
   // brings a fresh link to the same file.
   const appEvents = useAppEvents(issue?.events);
 
-  const replayRef = useRef<SessionReplayHandle>(null);
-  const [replayState, setReplayState] = useState<{
-    issueId: string;
-    meta: SessionReplayMeta | null;
-    time: number;
-  }>({ issueId, meta: null, time: 0 });
-  const replayMeta = replayState.issueId === issueId ? replayState.meta : null;
-  const replayTime = replayState.issueId === issueId ? replayState.time : 0;
-
-  // Playback reports its clock every frame; the trail only needs to hear when
-  // the clock passes one of its entries, so only that is kept in state.
-  const replayTrailTimes = useMemo(() => (issue ? trailTimes(issue.metadata) : []), [issue]);
-  const handleReplayMeta = useCallback(
-    (meta: SessionReplayMeta) => {
-      setReplayState((prev) => ({
-        issueId,
-        meta,
-        time: trailCursor(replayTrailTimes, meta.startTime, prev.issueId === issueId ? prev.time : 0),
-      }));
-    },
-    [issueId, replayTrailTimes],
-  );
-  const handleReplayTime = useCallback(
-    (time: number) => {
-      setReplayState((prev) => {
-        const meta = prev.issueId === issueId ? prev.meta : null;
-        const next = meta ? trailCursor(replayTrailTimes, meta.startTime, time) : time;
-        if (prev.issueId === issueId && prev.time === next) return prev;
-        return { issueId, meta, time: next };
-      });
-    },
-    [issueId, replayTrailTimes],
-  );
-
-  // None at all when nothing failed; an empty list until the recording says
-  // when it began, so the player keeps their row from the start.
-  const replayMarkers = useMemo<SessionReplayMarker[] | undefined>(() => {
-    if (!issue) return undefined;
-    const meta = issue.metadata;
-    const failures = [
-      ...(meta.requests ?? []).filter(requestFailed).map((req) => ({
-        at: req.at,
-        label: `${req.method} ${requestAddress(req.url, meta.url)} (${req.status ?? `failed: ${req.failed}`})`,
-      })),
-      ...(meta.console ?? [])
-        .filter((entry) => entry.level === "error")
-        .map((entry) => ({ at: entry.at, label: entry.text.slice(0, 120) })),
-    ];
-    if (failures.length === 0) return undefined;
-    if (!replayMeta) return [];
-    return failures.map(({ at, label }) => ({
-      at: Math.max(0, Math.min(at - replayMeta.startTime, replayMeta.totalTime)),
-      label,
-      tone: "error",
-    }));
-  }, [issue, replayMeta]);
-
-  const seekReplayTo = useCallback(
-    (atEpochMs: number) => {
-      if (!replayMeta) return;
-      replayRef.current?.seek(Math.max(0, atEpochMs - replayMeta.startTime));
-    },
-    [replayMeta],
-  );
+  const { replayRef, replayMeta, replayTime, replayMarkers, handleReplayMeta, handleReplayTime, seekReplayTo } =
+    useReplayTrailSync(issueId, issue?.metadata);
 
   const navigate = useNavigate();
   const state = useLocation().state;
@@ -362,15 +307,7 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
   const changeTriage = useCallback(
     async (patch: IssueTriagePatch, optimistic?: { duplicateTarget?: DuplicateTarget }): Promise<boolean> => {
       if (!issue || triage.busy) return false;
-      const before = {
-        status: issue.status,
-        priority: issue.priority,
-        closeReason: issue.closeReason,
-        duplicateOf: issue.duplicateOf,
-        duplicateTarget: issue.duplicateTarget,
-        assigneeId: issue.assigneeId,
-        assignee: issue.assignee,
-      };
+      const before = triageSnapshot(issue);
       triageInFlight.current = true;
       updateIssue((prev) => ({
         ...applyTriage(prev, patch),
@@ -404,35 +341,34 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
   }, [changeTriage]);
 
   /**
-   * Accept or Resolve. Opened from a list, that is the decision on this report,
-   * so the screen moves straight on to the next one while the change saves,
-   * and says what it did, with an Undo that puts it back and returns here.
-   * Opened on its own, the change is made in place.
+   * Applies a triage patch and advances the queue when opened from a list
+   * (or returns to the list on the last item), with an Undo toast and error rollback.
+   * Returns `false` when the change should be made in place instead.
    */
-  const quickTriage = useCallback(
-    (patch: IssueTriagePatch) => {
-      if (!issue || triage.busy || leaving.current) return;
-      if (!queue || !at) {
-        void changeTriage(patch);
-        return;
-      }
-      const here = { id: issue.id, projectId: issue.projectId };
-      const before = {
-        status: issue.status,
-        priority: issue.priority,
-        closeReason: issue.closeReason,
-        duplicateOf: issue.duplicateOf,
-        duplicateTarget: issue.duplicateTarget,
-      };
-      const title = issueTitle(issue);
-      const verb = patch.status === "open" ? "Accepted" : "Resolved";
+  const triageAndAdvance = useCallback(
+    ({
+      patch,
+      duplicateTarget,
+      toastTitle,
+      toastDescription,
+      errorTitle,
+      onUndoSuccess,
+    }: {
+      patch: IssueTriagePatch;
+      duplicateTarget?: DuplicateTarget;
+      toastTitle: string;
+      toastDescription: string;
+      errorTitle: string;
+      onUndoSuccess?: () => void;
+    }): boolean => {
+      if (!issue || !queue || !at) return false;
       // on the All tab, say, the report stays in the list: step past it
       const stays = TRIAGE_TABS.find((t) => t.key === queue.tab)?.match(applyTriage(issue, patch)) ?? false;
       const onward = afterTriage(queue, issue.id, stays);
-      if (!onward && stays) {
-        void changeTriage(patch);
-        return;
-      }
+      if (!onward && stays) return false;
+
+      const here = { id: issue.id, projectId: issue.projectId };
+      const before = triageSnapshot(issue);
       const returnHere = () => navigate(issuePath(here), { state: { queue } });
       const backToList = () => navigate(queue.back, { state: { tab: queue.tab, from: here.id } });
 
@@ -445,7 +381,10 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
         // the last one: the list it goes back to reads the change, so show it
         // here and go once it has landed - unless they have gone elsewhere
         triageInFlight.current = true;
-        updateIssue((prev) => applyTriage(prev, patch));
+        updateIssue((prev) => ({
+          ...applyTriage(prev, patch),
+          ...(duplicateTarget && { duplicateTarget }),
+        }));
         setTriage({ busy: true, error: null });
         void saving
           .then(() => {
@@ -457,8 +396,8 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
           });
       }
 
-      const id = toast(verb, {
-        description: title,
+      const id = toast(toastTitle, {
+        description: toastDescription,
         action: {
           label: "Undo",
           onClick: () => {
@@ -466,7 +405,8 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
               () =>
                 api.triageIssue(here.id, undoPatch(before, patch)).then(
                   () => {
-                    forgetIssue(here.id);
+                    if (onUndoSuccess) onUndoSuccess();
+                    else forgetIssue(here.id);
                     returnHere();
                   },
                   (e: unknown) => {
@@ -486,14 +426,75 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
           setTriage({ busy: false, error: (e as Error).message });
         }
         // the same toast, so its Undo can't be pressed on a change that didn't happen
-        toast.error(`Couldn't mark it ${verb.toLowerCase()}`, {
+        toast.error(errorTitle, {
           id,
-          description: `${title}. ${(e as Error).message}`,
+          description: `${toastDescription}. ${(e as Error).message}`,
           action: onward ? { label: "Open", onClick: returnHere } : undefined,
         });
       });
+      return true;
     },
-    [issue, triage.busy, queue, at, changeTriage, navigate, updateIssue],
+    [issue, queue, at, navigate, updateIssue],
+  );
+
+  /** Applies an in-place merge or unmerge change, drops merge caches, and offers Undo. */
+  const changeMergeInPlace = useCallback(
+    async ({
+      patch,
+      targetId,
+      duplicateTarget,
+      toastTitle,
+      toastDescription,
+    }: {
+      patch: IssueTriagePatch;
+      targetId: string;
+      duplicateTarget?: DuplicateTarget;
+      toastTitle: string;
+      toastDescription: string;
+    }) => {
+      if (!issue) return;
+      const undo = undoPatch(triageSnapshot(issue), patch);
+      const ok = await changeTriage(patch, duplicateTarget ? { duplicateTarget } : undefined);
+      if (!ok) return;
+      forgetMerge(issue.id, targetId);
+      toast(toastTitle, {
+        description: toastDescription,
+        action: {
+          label: "Undo",
+          onClick: () => {
+            void latestChangeTriage.current(undo).then((undone) => {
+              if (undone) forgetMerge(issue.id, targetId);
+            });
+          },
+        },
+      });
+    },
+    [issue, changeTriage],
+  );
+
+  /**
+   * Accept or Resolve. Opened from a list, that is the decision on this report,
+   * so the screen moves straight on to the next one while the change saves,
+   * and says what it did, with an Undo that puts it back and returns here.
+   * Opened on its own, the change is made in place.
+   */
+  const quickTriage = useCallback(
+    (patch: IssueTriagePatch) => {
+      if (!issue || triage.busy || leaving.current) return;
+      const verb = patch.status === "open" ? "Accepted" : "Resolved";
+      if (
+        triageAndAdvance({
+          patch,
+          toastTitle: verb,
+          toastDescription: issueTitle(issue),
+          errorTitle: `Couldn't mark it ${verb.toLowerCase()}`,
+        })
+      ) {
+        return;
+      }
+      void changeTriage(patch);
+    },
+    [issue, triage.busy, triageAndAdvance, changeTriage],
   );
 
   /** Merge this report into `target`: advances the triage queue when opened
@@ -503,129 +504,40 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
       if (!issue || triage.busy || leaving.current) return;
       const patch: IssueTriagePatch = { duplicateOf: target.id };
       const targetTitle = issueTitle(target);
-      const before = {
-        status: issue.status,
-        priority: issue.priority,
-        closeReason: issue.closeReason,
-        duplicateOf: issue.duplicateOf,
-        duplicateTarget: issue.duplicateTarget,
-      };
-      const undo = undoPatch(before, patch);
-
-      if (queue && at) {
-        const stays = TRIAGE_TABS.find((t) => t.key === queue.tab)?.match(applyTriage(issue, patch)) ?? false;
-        const onward = afterTriage(queue, issue.id, stays);
-        if (onward || !stays) {
-          const here = { id: issue.id, projectId: issue.projectId };
-          const returnHere = () => navigate(issuePath(here), { state: { queue } });
-          const backToList = () => navigate(queue.back, { state: { tab: queue.tab, from: here.id } });
-          forgetIssue(here.id);
-          const saving = api.triageIssue(here.id, patch);
-          if (onward) {
-            leaving.current = true;
-            navigate(issuePath(onward.item), { state: { queue: onward.queue } });
-          } else {
-            triageInFlight.current = true;
-            updateIssue((prev) => ({
-              ...applyTriage(prev, patch),
-              duplicateTarget: { id: target.id, title: targetTitle, status: target.status },
-            }));
-            setTriage({ busy: true, error: null });
-            void saving
-              .then(() => {
-                if (mounted.current) backToList();
-              })
-              .catch(() => undefined)
-              .finally(() => {
-                triageInFlight.current = false;
-              });
-          }
-
-          const toastId = toast("Merged into report", {
-            description: targetTitle,
-            action: {
-              label: "Undo",
-              onClick: () => {
-                void saving.then(
-                  () =>
-                    api.triageIssue(here.id, undo).then(
-                      () => {
-                        forgetMerge(here.id, target.id);
-                        returnHere();
-                      },
-                      (e: unknown) => {
-                        if (!isAuthRedirect(e)) toast.error("Couldn't undo", { description: (e as Error).message });
-                      },
-                    ),
-                  () => undefined,
-                );
-              },
-            },
-          });
-          saving.catch((e: unknown) => {
-            if (isAuthRedirect(e)) return;
-            if (!onward) {
-              updateIssue((prev) => revertTriage(prev, before, patch));
-              setTriage({ busy: false, error: (e as Error).message });
-            }
-            toast.error("Couldn't merge report", {
-              id: toastId,
-              description: `${targetTitle}. ${(e as Error).message}`,
-              action: onward ? { label: "Open", onClick: returnHere } : undefined,
-            });
-          });
-          return;
-        }
+      const duplicateTarget: DuplicateTarget = { id: target.id, title: targetTitle, status: target.status };
+      if (
+        triageAndAdvance({
+          patch,
+          duplicateTarget,
+          toastTitle: "Merged into report",
+          toastDescription: targetTitle,
+          errorTitle: "Couldn't merge report",
+          onUndoSuccess: () => forgetMerge(issue.id, target.id),
+        })
+      ) {
+        return;
       }
-
-      const ok = await changeTriage(patch, {
-        duplicateTarget: { id: target.id, title: targetTitle, status: target.status },
-      });
-      if (!ok) return;
-      forgetMerge(issue.id, target.id);
-      toast("Merged into report", {
-        description: targetTitle,
-        action: {
-          label: "Undo",
-          onClick: () => {
-            void latestChangeTriage.current(undo).then((undone) => {
-              if (undone) forgetMerge(issue.id, target.id);
-            });
-          },
-        },
+      await changeMergeInPlace({
+        patch,
+        targetId: target.id,
+        duplicateTarget,
+        toastTitle: "Merged into report",
+        toastDescription: targetTitle,
       });
     },
-    [issue, triage.busy, queue, at, changeTriage, navigate, updateIssue],
+    [issue, triage.busy, triageAndAdvance, changeMergeInPlace],
   );
 
   /** Clear this report's duplicate link in place, with an Undo toast. */
   const unmergeCurrent = useCallback(async () => {
     if (!issue || !issue.duplicateOf || triage.busy) return;
-    const patch: IssueTriagePatch = { status: "open" };
-    const before = {
-      status: issue.status,
-      priority: issue.priority,
-      closeReason: issue.closeReason,
-      duplicateOf: issue.duplicateOf,
-      duplicateTarget: issue.duplicateTarget,
-    };
-    const prevTargetTitle = issue.duplicateTarget?.title ?? "another report";
-    const was = issue.duplicateOf;
-    const ok = await changeTriage(patch);
-    if (!ok) return;
-    forgetMerge(issue.id, was);
-    toast("Unmerged report", {
-      description: prevTargetTitle,
-      action: {
-        label: "Undo",
-        onClick: () => {
-          void latestChangeTriage.current(undoPatch(before, patch)).then((undone) => {
-            if (undone) forgetMerge(issue.id, was);
-          });
-        },
-      },
+    await changeMergeInPlace({
+      patch: { status: "open" },
+      targetId: issue.duplicateOf,
+      toastTitle: "Unmerged report",
+      toastDescription: issue.duplicateTarget?.title ?? "another report",
     });
-  }, [issue, triage.busy, changeTriage]);
+  }, [issue, triage.busy, changeMergeInPlace]);
 
   /** Permanently deletes this report and all attached media, then advances
    *  the queue or returns to the report list. */
@@ -888,7 +800,7 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
                   setConfirmDelete(true);
                 }}
                 aria-label="Delete report"
-                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-error bg-error px-2.5 text-xs text-error focus-ring hover:bg-error-hover disabled:opacity-50"
+                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-error bg-error px-2.5 text-xs text-error focus-ring enabled:hover:bg-error-hover disabled:cursor-not-allowed disabled:border-default disabled:bg-elevated disabled:text-muted"
               >
                 <Trash2 className="size-3.5" aria-hidden />
                 Delete
@@ -923,7 +835,7 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
                 type="button"
                 disabled={triage.busy}
                 onClick={() => void unmergeCurrent()}
-                className="shrink-0 rounded-sm text-xs text-muted focus-ring hover:text-emphasis disabled:opacity-50"
+                className="hit-target-y shrink-0 rounded-sm text-xs text-muted focus-ring enabled:hover:text-emphasis disabled:cursor-not-allowed disabled:text-muted disabled:opacity-60"
               >
                 Unmerge
               </button>
@@ -941,8 +853,9 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
           <IssueDeliveries
             issueId={issue.id}
             projectId={projectId}
-            deliveries={issue.deliveries ?? []}
+            deliveries={issue.deliveries ?? EMPTY_DELIVERIES}
             onChange={(deliveries) => updateIssue((prev) => ({ ...prev, deliveries }))}
+            onDestinationsChange={setDestinations}
           />
         )}
       </header>
@@ -1018,6 +931,7 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
             currentUserId={currentUserId}
             teamAdmin={teamAdmin}
             collaborationOn={triageOn && collaborationOn}
+            commentSyncProviders={commentSyncProviders}
             onCommentsChange={(next) => {
               // Not loaded yet: `next` holds only what was just posted. Ask again,
               // or it would pass for the whole discussion.

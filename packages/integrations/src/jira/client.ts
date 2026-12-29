@@ -22,7 +22,7 @@ export class JiraApiError extends Error {
   }
 }
 
-export interface JiraRequest {
+interface JiraRequest {
   method: "GET" | "POST" | "PUT" | "DELETE";
   url: string;
   token: TokenSource;
@@ -33,7 +33,7 @@ export interface JiraRequest {
   fetch?: FetchLike;
 }
 
-export interface JiraResponse {
+interface JiraResponse {
   status: number;
   body: unknown;
 }

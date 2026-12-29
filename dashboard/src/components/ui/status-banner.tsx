@@ -2,10 +2,10 @@ import type { HTMLAttributes, ReactNode } from "react";
 
 import { cn } from "@/lib/utils";
 
-export type StatusBannerVariant = "error" | "status";
-export type StatusBannerElement = "p" | "span" | "div";
+type StatusBannerVariant = "error" | "status";
+type StatusBannerElement = "p" | "span" | "div";
 
-export interface StatusBannerProps extends HTMLAttributes<HTMLElement> {
+interface StatusBannerProps extends HTMLAttributes<HTMLElement> {
   variant?: StatusBannerVariant;
   as?: StatusBannerElement;
   children?: ReactNode;

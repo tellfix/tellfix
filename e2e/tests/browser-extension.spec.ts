@@ -216,6 +216,29 @@ async function reportBug(browser: "Chrome" | "Safari") {
     await send(shop, "Pay now does nothing");
   });
 
+  await test.step("the confirmation copies and opens the report's dashboard page", async () => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: SITE });
+    const link = shop.getByRole("link", { name: "Open report" });
+    const href = await link.getAttribute("href");
+    expect(href).toMatch(new RegExp(`^${DASHBOARD_URL}/projects/${projectId}/issues/[0-9a-f-]+$`));
+    // nothing in the card runs out of it, a finger's larger targets included
+    const spill = await link.evaluate((el) => {
+      const row = el.parentElement!;
+      return row.scrollWidth - row.clientWidth;
+    });
+    expect(spill).toBeLessThanOrEqual(0);
+    await shop.getByRole("button", { name: "Copy link" }).click();
+    await expect(shop.getByRole("button", { name: "Copied" })).toBeVisible();
+    expect(await shop.evaluate(() => navigator.clipboard.readText())).toBe(href);
+
+    const opened = context.waitForEvent("page");
+    await link.click();
+    const report = await opened;
+    await expect(report).toHaveURL(href!);
+    await expect(report.getByText("Pay now does nothing").first()).toBeVisible();
+    await report.close();
+  });
+
   await test.step("the report is in the project, from the extension, signed by Lee", async () => {
     const res = await context.request.get(`${API_URL}/api/projects/${projectId}/issues`);
     expect(res.status()).toBe(200);

@@ -535,13 +535,33 @@ describe("saving a Basecamp destination", () => {
     ]);
   });
 
+  it("removes the webhook it just made when the destination can't be saved", async () => {
+    const bc = fakeBasecamp();
+    const { me, project, headers } = await setup();
+    const conn = await makeBasecampConnection(me.id);
+    const failing = vi
+      .spyOn(getStore().integrations, "saveDestination")
+      .mockRejectedValueOnce(new Error("database went away"));
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const res = await put(headers, project.id, conn.id, input);
+    expect(res.status).toBe(500);
+    expect(bc.calls.some((c) => c.method === "POST" && c.path.endsWith("/webhooks.json"))).toBe(true);
+    expect(bc.calls.some((c) => c.method === "DELETE" && c.path.includes("/webhooks/"))).toBe(true);
+    expect(bc.hooks.size).toBe(0);
+    failing.mockRestore();
+    error.mockRestore();
+  });
+
   it("marks the connection when its token is rejected on save", async () => {
     fakeBasecamp({ rejectAll: true });
     const { me, project, headers } = await setup();
     const conn = await makeBasecampConnection(me.id);
     const res = await put(headers, project.id, conn.id, input);
     expect(res.status).toBe(409);
-    expect(await res.json()).toMatchObject({ code: "needs_reauth" });
+    expect(await res.json()).toEqual({
+      error: "Basecamp rejected the connection. Connect Basecamp again.",
+      code: "needs_reauth",
+    });
     expect((await getStore().integrations.getConnection(conn.id))?.status).toBe("needs_reauth");
   });
 });

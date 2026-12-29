@@ -481,6 +481,9 @@ function failure(
   };
 }
 
+/** What a GitLab hook is removed through: a destination, or a config made for one. */
+type HookOwner = DestinationRecord | { provider: "gitlab"; connectionId: string; config: GitlabDestinationConfig };
+
 /**
  * Removes the webhook a GitLab destination made, when it has one: it is
  * being removed, or moved to another project or connection. Never throws: a
@@ -490,7 +493,7 @@ function failure(
 export async function removeGitlabHook(
   settings: GitlabSettings | null,
   store: CredentialStore,
-  dest: DestinationRecord | undefined,
+  dest: HookOwner | undefined,
   keepHookId?: number,
 ): Promise<void> {
   if (!settings || dest?.provider !== "gitlab") return;

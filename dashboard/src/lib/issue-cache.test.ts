@@ -2,8 +2,14 @@ import type { Issue } from "@tellfix/shared";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const getIssue = vi.fn<(id: string) => Promise<Issue>>();
+const forgetBootIssue = vi.fn<(id: string) => void>();
+const forgetIssueLists = vi.fn<() => void>();
 vi.mock("./api", () => ({ api: { getIssue: (id: string) => getIssue(id) } }));
-const { cachedIssue, forgetIssue, prefetchIssue } = await import("./issue-cache");
+vi.mock("./boot-cache", () => ({
+  forgetBootIssue: (id: string) => forgetBootIssue(id),
+  forgetIssueLists: () => forgetIssueLists(),
+}));
+const { cachedIssue, forgetIssue, forgetMerge, prefetchIssue } = await import("./issue-cache");
 
 const issue = (id: string) => ({ id }) as Issue;
 const settle = () => new Promise((r) => setTimeout(r, 0));
@@ -13,6 +19,8 @@ beforeEach(() => {
   getIssue.mockImplementation((id) => Promise.resolve(issue(id)));
   forgetIssue("a");
   forgetIssue("b");
+  forgetBootIssue.mockClear();
+  forgetIssueLists.mockClear();
 });
 
 describe("issue cache", () => {
@@ -46,6 +54,23 @@ describe("issue cache", () => {
     await settle();
     forgetIssue("a");
     expect(cachedIssue("a", 1)).toBeUndefined();
+    expect(forgetBootIssue).toHaveBeenCalledWith("a");
+  });
+
+  it("forgets both merged reports and all cached issue lists", async () => {
+    prefetchIssue("a", 0);
+    prefetchIssue("b", 0);
+    await settle();
+    expect(cachedIssue("a", 1)).toEqual(issue("a"));
+    expect(cachedIssue("b", 1)).toEqual(issue("b"));
+
+    forgetMerge("a", "b");
+
+    expect(cachedIssue("a", 1)).toBeUndefined();
+    expect(cachedIssue("b", 1)).toBeUndefined();
+    expect(forgetBootIssue).toHaveBeenCalledWith("a");
+    expect(forgetBootIssue).toHaveBeenCalledWith("b");
+    expect(forgetIssueLists).toHaveBeenCalledTimes(1);
   });
 
   it("doesn't keep a failed prefetch", async () => {

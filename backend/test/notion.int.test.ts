@@ -383,7 +383,10 @@ describe("saving a Notion destination", () => {
     const conn = await makeNotionConnection(me.id);
     const res = await put(headers, project.id, conn.id, input);
     expect(res.status).toBe(409);
-    expect(await res.json()).toMatchObject({ code: "needs_reauth" });
+    expect(await res.json()).toEqual({
+      error: "Notion rejected the connection. Connect Notion again.",
+      code: "needs_reauth",
+    });
     expect((await getStore().integrations.getConnection(conn.id))?.status).toBe("needs_reauth");
   });
 });

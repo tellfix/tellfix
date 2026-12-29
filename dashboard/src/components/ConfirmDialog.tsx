@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, type ReactNode } from "react";
-import { AlertCircle, Trash2 } from "lucide-react";
+import { CircleAlert, Trash2 } from "lucide-react";
 
 import type { ConfirmTone } from "./confirm-context";
 import { Button } from "./ui/button";
@@ -8,7 +8,7 @@ import { StatusBanner } from "./ui/status-banner";
 const FOCUSABLE =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
-export interface ConfirmDialogProps {
+interface ConfirmDialogProps {
   open: boolean;
   title: string;
   description: string;
@@ -105,7 +105,7 @@ export function ConfirmDialog({
 
   const isDestructive = tone === "destructive";
   const resolvedIcon =
-    icon === undefined ? isDestructive ? <Trash2 className="size-4" /> : <AlertCircle className="size-4" /> : icon;
+    icon === undefined ? isDestructive ? <Trash2 className="size-4" /> : <CircleAlert className="size-4" /> : icon;
 
   return (
     <div
@@ -157,7 +157,7 @@ export function ConfirmDialog({
               type="button"
               disabled={busy}
               onClick={onConfirm}
-              className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-error bg-error px-3 text-sm text-error focus-ring hover:bg-error-hover disabled:pointer-events-none disabled:opacity-50"
+              className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-error bg-error px-3 text-sm text-error focus-ring enabled:hover:bg-error-hover disabled:pointer-events-none disabled:border-default disabled:bg-elevated disabled:text-muted"
             >
               {busy ? busyLabel : confirmLabel}
             </button>

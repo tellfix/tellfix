@@ -244,7 +244,12 @@ describe("Intercom pickers and saving", () => {
     expect((await put(headers, project.id, conn.id, {})).status).toBe(422);
     vi.unstubAllGlobals();
     fakeIntercom({ rejectAll: true });
-    expect((await put(headers, project.id, conn.id, {})).status).toBe(409);
+    const rejected = await put(headers, project.id, conn.id, {});
+    expect(rejected.status).toBe(409);
+    expect(await rejected.json()).toEqual({
+      error: "Intercom rejected the token. Connect Intercom again.",
+      code: "needs_reauth",
+    });
     expect((await getStore().integrations.getConnection(conn.id))?.status).toBe("needs_reauth");
   });
 });

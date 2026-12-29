@@ -272,7 +272,7 @@ export const CLOUD_ENDPOINT = "https://app.tellfix.app/ingest";
 
 export type CmsProvider = "gtm" | "shopify" | "wordpress" | "segment";
 
-export interface CmsProviderTab {
+interface CmsProviderTab {
   id: CmsProvider;
   label: string;
   file: string;

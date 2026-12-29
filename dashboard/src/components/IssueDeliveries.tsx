@@ -1,13 +1,20 @@
-import { useCallback, useRef, useState } from "react";
-import { ExternalLink, RotateCw } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ExternalLink, MessageSquare, RotateCw } from "lucide-react";
 import type { Delivery, IntegrationProvider, ProjectDestination } from "@tellfix/shared";
 
 import { api, isAuthRedirect } from "../lib/api";
-import { deliveryLabel, isDeliveryInFlight, PROVIDER_NAME, unsentDestinations } from "../lib/integrations";
+import {
+  deliveryLabel,
+  isDeliveryInFlight,
+  PROVIDER_NAME,
+  syncsComments,
+  unsentDestinations,
+} from "../lib/integrations";
 import { useLoaded } from "../lib/use-loaded";
 import { ProviderMark } from "./ProviderMark";
 import { Button } from "./ui/button";
 import { InlineRetryError } from "./ui/inline-retry-error";
+import { useLiveAnnouncer } from "./ui/live-announcer-context";
 import { StatusBanner } from "./ui/status-banner";
 
 const TONE = { ok: "text-default", error: "text-error", muted: "text-muted" } as const;
@@ -18,12 +25,15 @@ export function IssueDeliveries({
   projectId,
   deliveries,
   onChange,
+  onDestinationsChange,
 }: {
   issueId: string;
   projectId: string;
   deliveries: Delivery[];
   onChange: (next: Delivery[]) => void;
+  onDestinationsChange?: (destinations: ProjectDestination[]) => void;
 }) {
+  const { announce } = useLiveAnnouncer();
   const loadDestinations = useCallback(() => api.listDestinations(projectId), [projectId]);
   const {
     data: loadedDestinations,
@@ -49,6 +59,9 @@ export function IssueDeliveries({
   const [error, setError] = useState<string | null>(null);
   // Not an error: a send already running, explained in the backend's words.
   const [notice, setNotice] = useState<string | null>(null);
+  useEffect(() => {
+    onDestinationsChange?.(loadedDestinations ?? EMPTY_DESTINATIONS);
+  }, [loadedDestinations, onDestinationsChange]);
 
   async function send(provider?: IntegrationProvider, destinationId?: string, fromButton = false) {
     setBusy(true);
@@ -56,7 +69,21 @@ export function IssueDeliveries({
     setError(null);
     setNotice(null);
     try {
-      onChange(await api.sendIssue(issueId, provider, destinationId));
+      const next = await api.sendIssue(issueId, provider, destinationId);
+      onChange(next);
+      const target = provider ? PROVIDER_NAME[provider] : null;
+      const delivered = destinationId
+        ? next.find((d) => d.destinationId === destinationId)
+        : provider
+          ? next.find((d) => d.provider === provider)
+          : undefined;
+      if (delivered?.status === "failed") {
+        announce(target ? `Delivery to ${target} failed` : "Delivery failed", "polite");
+      } else if (delivered?.status === "pending") {
+        announce(target ? `Sending to ${target}` : "Delivery started", "polite");
+      } else {
+        announce(target ? `Sent to ${target}` : "Delivery sent", "polite");
+      }
     } catch (e) {
       if (isAuthRedirect(e)) return;
       if (isDeliveryInFlight(e)) {
@@ -83,6 +110,9 @@ export function IssueDeliveries({
     <div ref={rowRef} tabIndex={-1} className="mt-3 flex flex-wrap items-center gap-2 text-xs focus-ring">
       {deliveries.map((d) => {
         const label = deliveryLabel(d, endpointOf(d));
+        const dest = d.destinationId ? destinations.find((x) => x.id === d.destinationId) : undefined;
+        const commentsSynced =
+          d.status === "sent" && dest !== undefined && "syncComments" in dest.config && syncsComments(dest.config);
         return (
           <span key={d.id} className={`flex min-w-0 items-center gap-1.5 ${TONE[label.tone]}`}>
             <ProviderMark provider={d.provider} className="size-3.5 shrink-0" />
@@ -98,6 +128,15 @@ export function IssueDeliveries({
             ) : (
               <span className="truncate" title={label.text}>
                 {label.text}
+              </span>
+            )}
+            {commentsSynced && (
+              <span
+                className="inline-flex items-center gap-1 text-muted"
+                title={`Comments synced with ${PROVIDER_NAME[d.provider]}`}
+              >
+                <MessageSquare className="size-3 shrink-0" aria-hidden />
+                <span>Comments synced</span>
               </span>
             )}
             {/* One whose destination was removed has nowhere to go again. */}
@@ -133,9 +172,17 @@ export function IssueDeliveries({
           </Button>
         );
       })}
-      {retrying && <span className="text-muted">Loading destinations...</span>}
+      {retrying && (
+        <StatusBanner variant="status" as="span" className="text-muted">
+          Loading destinations...
+        </StatusBanner>
+      )}
       {error && <StatusBanner as="span">{error}</StatusBanner>}
-      {notice && <span className="text-muted">{notice}</span>}
+      {notice && (
+        <StatusBanner variant="status" as="span" className="text-muted">
+          {notice}
+        </StatusBanner>
+      )}
       {loadError && (
         <InlineRetryError
           message={`Could not load destinations: ${loadError}`}

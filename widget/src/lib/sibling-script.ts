@@ -33,7 +33,7 @@ const ownScript: HTMLScriptElement | null =
   (document.currentScript as HTMLScriptElement | null) ?? document.querySelector<HTMLScriptElement>(SCRIPT_SELECTOR);
 
 /** The URL of the script tag that loaded the widget, captured at eval time. */
-export const ownScriptSrc: string = ownScript?.src ?? "";
+const ownScriptSrc: string = ownScript?.src ?? "";
 
 /** The tag's nonce, for a CSP that allows scripts by nonce. The browser
  *  hides it from the attribute once the page has loaded; the property keeps

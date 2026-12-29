@@ -19,7 +19,7 @@ describe("jira webhooks", () => {
     expect(jiraProjectsJql(["10002", "10001", "10002", "WEB"])).toBe("project IN (10001, 10002)");
   });
 
-  it("registers one webhook for issue updates and returns its id", async () => {
+  it("registers one webhook for issue updates and comments and returns its id", async () => {
     const fetch = fakeFetch({ status: 200, body: { webhookRegistrationResult: [{ createdWebhookId: 1000 }] } });
     const made = await registerJiraWebhook({
       ...call,
@@ -33,7 +33,7 @@ describe("jira webhooks", () => {
       method: "POST",
       body: {
         url: "https://app.tellfix.app/webhooks/jira",
-        webhooks: [{ events: ["jira:issue_updated"], jqlFilter: "project IN (1)" }],
+        webhooks: [{ events: ["jira:issue_updated", "comment_created"], jqlFilter: "project IN (1)" }],
       },
     });
   });

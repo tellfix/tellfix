@@ -236,6 +236,7 @@ export async function prepareLinearDestination(
       bug,
       feature,
       ...(input.syncStatus !== undefined && { syncStatus: input.syncStatus }),
+      ...(input.syncComments !== undefined && { syncComments: input.syncComments }),
     },
   };
 }

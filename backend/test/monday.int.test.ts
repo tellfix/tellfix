@@ -516,13 +516,33 @@ describe("saving a monday.com destination", () => {
     expect(await stored.destinations()).toEqual([]);
   });
 
+  it("removes the webhook it just made when the destination can't be saved", async () => {
+    const mon = fakeMonday();
+    const { me, project, headers } = await setup();
+    const conn = await makeMondayConnection(me.id);
+    const failing = vi
+      .spyOn(getStore().integrations, "saveDestination")
+      .mockRejectedValueOnce(new Error("database went away"));
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const res = await put(headers, project.id, conn.id, input);
+    expect(res.status).toBe(500);
+    expect(mon.calls.some((c) => (c.body as { query?: string }).query?.includes("create_webhook"))).toBe(true);
+    expect(mon.calls.some((c) => (c.body as { query?: string }).query?.includes("delete_webhook"))).toBe(true);
+    expect(mon.hooks.size).toBe(0);
+    failing.mockRestore();
+    error.mockRestore();
+  });
+
   it("marks the connection when its token is rejected on save", async () => {
     fakeMonday({ rejectAll: true });
     const { me, project, headers } = await setup();
     const conn = await makeMondayConnection(me.id);
     const res = await put(headers, project.id, conn.id, input);
     expect(res.status).toBe(409);
-    expect(await res.json()).toMatchObject({ code: "needs_reauth" });
+    expect(await res.json()).toEqual({
+      error: "Monday.com rejected the connection. Connect Monday.com again.",
+      code: "needs_reauth",
+    });
     expect((await getStore().integrations.getConnection(conn.id))?.status).toBe("needs_reauth");
   });
 });

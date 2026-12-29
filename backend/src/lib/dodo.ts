@@ -13,7 +13,7 @@ export interface DodoSettings {
   products: Partial<Record<PlanPeriod, string>>;
 }
 
-export type PlanPeriod = `${PlanId}:${BillingPeriod}`;
+type PlanPeriod = `${PlanId}:${BillingPeriod}`;
 
 /** The event name each billable report is sent to Dodo as. The meter on every
  *  product counts events with this name (see the PR for #422). */
