@@ -395,7 +395,7 @@ function ShareableInviteLinks({
                 }}
                 disabled={creating}
                 align="start"
-                className={formSelectClass}
+                className={`${formSelectClass} w-full sm:w-auto`}
                 options={[...INVITE_LINK_EXPIRY_OPTIONS]}
               />
             )}

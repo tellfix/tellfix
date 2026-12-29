@@ -783,6 +783,8 @@ describe("dashboard form accessibility", () => {
     const expiryTrigger = linkForm.querySelector<HTMLButtonElement>('button[role="combobox"]');
     expect(expiryTrigger).not.toBeNull();
     assertVisibleLabel(host, expiryTrigger!, "Link expiry");
+    // Full width when the form stacks on a phone, like the fields around it
+    expect(expiryTrigger!.className.split(" ")).toContain("w-full");
 
     await act(async () => setInputValue(maxUsesInput!, "1001"));
     await act(async () => {
@@ -939,6 +941,8 @@ describe("dashboard form accessibility", () => {
     const expiryTrigger = form.querySelector<HTMLButtonElement>('button[role="combobox"]');
     expect(expiryTrigger).not.toBeNull();
     assertVisibleLabel(host, expiryTrigger!, "Expires");
+    // Full width when the form stacks on a phone, like the fields around it
+    expect(expiryTrigger!.className.split(" ")).toContain("w-full");
 
     await act(async () => setInputValue(tokenInput!, "CI runner"));
     await act(async () => {
@@ -1050,6 +1054,8 @@ describe("dashboard form accessibility", () => {
     assertVisibleLabel(host, nameInput, "Reviewer name");
     assertVisibleLabel(host, emailInput, "Reviewer email (optional)");
     assertVisibleLabel(host, expiryTrigger, "Expires");
+    // Full width when the form stacks on a phone, like the fields around it
+    expect(expiryTrigger.className.split(" ")).toContain("w-full");
 
     // Failed submit sets aria-invalid and links single StatusBanner
     await act(async () => setInputValue(nameInput, "Dana"));

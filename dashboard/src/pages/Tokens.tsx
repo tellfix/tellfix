@@ -83,7 +83,7 @@ function NewToken({ onCreated }: { onCreated: () => void }) {
               }}
               disabled={busy}
               align="end"
-              className="h-10 rounded-lg border border-interactive px-3 text-sm text-emphasis sm:w-36"
+              className="h-10 w-full rounded-lg border border-interactive px-3 text-sm text-emphasis sm:w-36"
               options={EXPIRY_OPTIONS}
             />
           )}
