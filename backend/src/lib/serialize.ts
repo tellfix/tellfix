@@ -623,6 +623,7 @@ export function toSharedIssue(
   fileUrl: (kind: SharedFileKind) => string,
   includeReporter: boolean,
   allowGuestComments = false,
+  whiteLabel = false,
   attachmentUrl?: (attachmentId: string) => string,
 ): SharedIssue {
   const file = (kind: SharedFileKind) => ({ key: kind, url: fileUrl(kind) });
@@ -646,6 +647,7 @@ export function toSharedIssue(
     id: row.id,
     projectName: project.name,
     allowGuestComments,
+    whiteLabel,
     createdAt: row.createdAt.toISOString(),
     status: row.status,
     priority: row.priority,

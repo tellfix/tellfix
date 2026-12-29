@@ -297,6 +297,7 @@ describe("toIssue", () => {
       (part) => `/api/share/tok/files/${part}`,
       false,
       false,
+      false,
       (id) => `/api/share/tok/files/attachments/${id}`,
     );
     expect(shared.attachments).toEqual([

@@ -205,7 +205,12 @@ async function liveShare(c: Context<AppEnv>, token: string) {
     // A lapsed plan or history window locks the report for the Team, and so for its guests.
     const benefits = teamBenefitsFromOwners(deps, resolved.owners, now);
     if (!benefits || !inHistory(resolved.issue, benefits.since)) return null;
-    return { share: resolved.share, issue: resolved.issue, project: resolved.project };
+    return {
+      share: resolved.share,
+      issue: resolved.issue,
+      project: resolved.project,
+      whiteLabel: benefits.branding === "white-label",
+    };
   }
   const share = await shares.findByTokenHash(tokenHash);
   if (!share || !shareWorks(share, now)) return null;
@@ -216,7 +221,7 @@ async function liveShare(c: Context<AppEnv>, token: string) {
   // A lapsed plan locks the report for the Team, and so for its guests.
   const benefits = await teamBenefits(c, project.teamId);
   if (!benefits || !inHistory(issue, benefits.since)) return null;
-  return { share, issue, project };
+  return { share, issue, project, whiteLabel: benefits.branding === "white-label" };
 }
 
 async function limited(c: Context<AppEnv>, kind: "report" | "files" | "commentWrite"): Promise<Response | null> {
@@ -314,6 +319,7 @@ export const sharedRoute = new Hono<AppEnv>()
       fileUrl,
       live.share.includeReporter,
       live.share.allowGuestComments,
+      live.whiteLabel,
       attachmentUrl,
     );
     if (wantsMarkdown(c.req.query("format"), c.req.header("accept"))) {
