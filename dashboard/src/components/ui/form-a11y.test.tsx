@@ -39,6 +39,9 @@ import { Team } from "../../pages/Team";
 import { Tokens } from "../../pages/Tokens";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+// jsdom has no matchMedia, which the public portal asks how wide the window is.
+window.matchMedia = () =>
+  ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} }) as unknown as MediaQueryList;
 
 const roots: Root[] = [];
 const FULL_MODULES: ReadonlySet<BackendModule> = new Set(EVERY_MODULE);

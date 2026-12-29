@@ -19,6 +19,8 @@ import { FilterToggleGroup, FilterToggleItem } from "../components/ui/toggle-gro
 import { ApiError, api } from "../lib/api";
 import { FEATURE_FILTERS, type FeatureFilterKey, isOpen, ROADMAP_STATUSES } from "../lib/feature";
 import { usePageTitle } from "../lib/page-title";
+import { useMediaQuery } from "../lib/use-media-query";
+import { useModalFocus } from "../lib/use-modal-focus";
 import { cn, timeAgo } from "../lib/utils";
 
 const VOTER_STORAGE_KEY = "tellfix:portal-voter";
@@ -27,8 +29,8 @@ const NAME_STORAGE_KEY = "tellfix:portal-name";
 const EMAIL_STORAGE_DEBOUNCE_MS = 300;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const EMPTY_FEATURES: PublicFeature[] = [];
-const FOCUSABLE =
-  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+/** Where the voting list has room for a feature's comments beside it (Tailwind's `lg`). */
+const WIDE = "(min-width: 1024px)";
 
 type PortalView = "voting" | "roadmap";
 type SortMode = "demand" | "recent";
@@ -298,7 +300,6 @@ function SuggestIdeaModal({
   const titleId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
   const titleInputRef = useRef<HTMLInputElement>(null);
-  const onCloseRef = useRef(onClose);
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [guestName, setGuestName] = useState(() => readStoredValue(NAME_STORAGE_KEY));
@@ -306,56 +307,14 @@ function SuggestIdeaModal({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submitted, setSubmitted] = useState(false);
-  const submittingRef = useRef(false);
 
-  useEffect(() => {
-    onCloseRef.current = onClose;
-    submittingRef.current = submitting;
-  }, [onClose, submitting]);
-
-  useEffect(() => {
-    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    titleInputRef.current?.focus();
-
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        if (!submittingRef.current) onCloseRef.current();
-        return;
-      }
-      if (e.key !== "Tab") return;
-      const dialog = dialogRef.current;
-      if (!dialog) return;
-      const focusables = Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE));
-      if (focusables.length === 0) {
-        e.preventDefault();
-        dialog.focus();
-        return;
-      }
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-      if (!first || !last) return;
-      const active = document.activeElement;
-      if (e.shiftKey) {
-        if (active === first || !dialog.contains(active)) {
-          e.preventDefault();
-          last.focus();
-        }
-      } else if (active === last || !dialog.contains(active)) {
-        e.preventDefault();
-        first.focus();
-      }
-    };
-
-    window.addEventListener("keydown", onKey, true);
-    document.body.style.overflow = "hidden";
-    return () => {
-      window.removeEventListener("keydown", onKey, true);
-      document.body.style.overflow = "";
-      if (previous && previous.isConnected) previous.focus();
-    };
-  }, []);
+  useModalFocus({
+    dialogRef,
+    initialRef: titleInputRef,
+    onEscape: () => {
+      if (!submitting) onClose();
+    },
+  });
 
   async function handleSubmit(e: React.SubmitEvent) {
     e.preventDefault();
@@ -571,6 +530,10 @@ function FeatureDetailDrawer({
   const [posting, setPosting] = useState(false);
   const [postError, setPostError] = useState<string | null>(null);
   const bodyInputRef = useRef<HTMLTextAreaElement>(null);
+  const panelRef = useRef<HTMLElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
+
+  useModalFocus({ active: asDialog, dialogRef: panelRef, initialRef: closeRef, onEscape: onClose });
 
   useEffect(() => {
     let cancelled = false;
@@ -592,7 +555,9 @@ function FeatureDetailDrawer({
     };
   }, [slug, feature.id]);
 
+  // Beside the list it is no modal: Escape closes it, and Tab goes on past it.
   useEffect(() => {
+    if (asDialog) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
@@ -601,7 +566,7 @@ function FeatureDetailDrawer({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [asDialog, onClose]);
 
   async function handleSubmit(e: React.SubmitEvent) {
     e.preventDefault();
@@ -644,11 +609,13 @@ function FeatureDetailDrawer({
 
   const content = (
     <aside
+      ref={panelRef}
+      tabIndex={-1}
       aria-labelledby={titleId}
       role={asDialog ? "dialog" : "region"}
       aria-modal={asDialog ? true : undefined}
       className={cn(
-        "flex flex-col rounded-xl bg-elevated p-5",
+        "flex flex-col rounded-xl bg-elevated p-5 focus-ring-none",
         asDialog ? "w-full max-w-[440px] max-h-[90vh] overflow-y-auto shadow-3xl" : "lg:sticky lg:top-6",
       )}
     >
@@ -657,6 +624,7 @@ function FeatureDetailDrawer({
           <div className="flex items-center gap-2">
             <FeatureStatusBadge status={feature.status} />
             <button
+              ref={closeRef}
               type="button"
               onClick={onClose}
               aria-label="Close feature details"
@@ -840,6 +808,7 @@ export function PublicPortal() {
   const [pendingId, setPendingId] = useState<string | null>(null);
   const [suggestOpen, setSuggestOpen] = useState(false);
   const [selectedFeatureId, setSelectedFeatureId] = useState<string | null>(null);
+  const wide = useMediaQuery(WIDE);
 
   const current = slug && result?.slug === slug ? result : null;
   const portal = current?.portal ?? null;
@@ -1205,7 +1174,7 @@ export function PublicPortal() {
                     onVote={handleVote}
                     onClose={() => setSelectedFeatureId(null)}
                     onCommentAdded={handleCommentAdded}
-                    asDialog={false}
+                    asDialog={!wide}
                   />
                 )}
               </div>

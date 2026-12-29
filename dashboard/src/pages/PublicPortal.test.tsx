@@ -107,7 +107,20 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
+/** jsdom has no matchMedia; the portal asks it whether there is room beside the list. */
+let screenWide = true;
+window.matchMedia = () =>
+  ({
+    matches: screenWide,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }) as unknown as MediaQueryList;
+
 describe("PublicPortal", () => {
+  beforeEach(() => {
+    screenWide = true;
+  });
+
   it("renders voting list sorted by demand, filters by status, switches to roadmap view, and submits upvotes with optional email", async () => {
     vi.spyOn(api, "getPublicPortal").mockResolvedValue(SAMPLE_PORTAL);
     const voteSpy = vi.spyOn(api, "votePublicFeature").mockResolvedValue({
@@ -379,6 +392,56 @@ describe("PublicPortal", () => {
     });
     expect(host.textContent).toContain("Count me in!");
     expect(host.textContent).toContain("3 comments");
+  });
+
+  it("shows comments beside the list when wide, and in a modal that keeps the keyboard when not or on the roadmap", async () => {
+    vi.spyOn(api, "getPublicPortal").mockResolvedValue({ ...SAMPLE_PORTAL, allowComments: true });
+    vi.spyOn(api, "listPublicFeatureComments").mockResolvedValue([]);
+    const button = (host: HTMLElement, text: string) =>
+      [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === text)!;
+    const press = (key: string, shiftKey = false) =>
+      act(() => {
+        document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key, shiftKey, bubbles: true }));
+      });
+    const openFirst = async (host: HTMLElement) => {
+      const trigger = button(host, "0 comments");
+      trigger.focus();
+      act(() => trigger.click());
+      await flush();
+      return trigger;
+    };
+
+    const desktop = mountPortal();
+    await flush();
+    await openFirst(desktop);
+    expect(desktop.querySelector('[role="region"]')).not.toBeNull();
+    expect(desktop.querySelector('[role="dialog"]')).toBeNull();
+    press("Escape");
+    expect(desktop.querySelector('[role="region"]')).toBeNull();
+
+    const checkModal = async (host: HTMLElement) => {
+      const trigger = await openFirst(host);
+      const dialog = host.querySelector<HTMLElement>('[role="dialog"]')!;
+      expect(dialog.getAttribute("aria-modal")).toBe("true");
+      const close = dialog.querySelector<HTMLElement>('[aria-label="Close feature details"]')!;
+      expect(document.activeElement).toBe(close);
+      press("Tab", true);
+      expect(document.activeElement).not.toBe(close);
+      expect(dialog.contains(document.activeElement)).toBe(true);
+      press("Tab");
+      expect(document.activeElement).toBe(close);
+      press("Escape");
+      expect(host.querySelector('[role="dialog"]')).toBeNull();
+      expect(document.activeElement).toBe(trigger);
+    };
+
+    act(() => button(desktop, "Roadmap").click());
+    await checkModal(desktop);
+
+    screenWide = false;
+    const phone = mountPortal();
+    await flush();
+    await checkModal(phone);
   });
 
   it("isolates email typing from feature rows, debounces storage writes, flushes on immediate vote, and only re-renders the voted row", async () => {

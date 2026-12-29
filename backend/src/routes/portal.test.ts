@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { PublicPortal, PublicVoteResult } from "@tellfix/shared";
 
 import { createApp } from "../create-app.ts";
@@ -500,5 +500,81 @@ describe("public voting portal routes", () => {
     const listed = (await listRes.json()) as Array<{ id: string }>;
     expect(listed.map((c) => c.id)).toEqual([first.id, reply.id]);
     expect(JSON.stringify(listed)).not.toContain("maya@secret.example");
+  });
+
+  it("keeps an idea as any report is kept: the team's alert goes out, from the portal", async () => {
+    const sent: { to: string; subject: string; text: string }[] = [];
+    const { store } = await seed({ portalAllowSubmissions: true, teamAlertEmails: ["team@acme.test"] });
+    const app = createApp({
+      store,
+      storage,
+      emailer: {
+        send: async (email) => {
+          sent.push(email);
+          return { id: "msg_1" };
+        },
+      },
+      options: baseOptions,
+      auth: authOptions,
+    });
+    const res = await app.request("/api/portal/acme-app/submissions", {
+      method: "POST",
+      headers: { "content-type": "application/json", "user-agent": "x".repeat(5000) },
+      body: JSON.stringify({ title: "Offline mode", guestName: "Maya" }),
+    });
+    expect(res.status).toBe(201);
+    await vi.waitFor(() => expect(sent.map((email) => email.to)).toEqual(["team@acme.test"]));
+    expect(sent[0]!.text).toContain("Offline mode");
+    expect(sent[0]!.text).toContain("Maya");
+    const project = await store.projects.getByPortalSlug("acme-app");
+    const [idea] = await store.issues.listForProject(project!.id, { kind: "feature", featureId: null });
+    expect(idea!.metadata.userAgent).toHaveLength(1000);
+  });
+
+  it("lets no one network, and no refused request, use up a project's ideas or comments for the day", async () => {
+    const { app, publicFeature } = await seed({ portalAllowSubmissions: true, portalAllowComments: true });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      for (const [path, body, day] of [
+        ["submissions", { title: "Idea" }, "submitIpDay"],
+        [`features/${publicFeature.id}/comments`, { guestName: "Maya", body: "Hello" }, "commentIpDay"],
+      ] as const) {
+        const post = (ip: string, sent: unknown) =>
+          app.request(`/api/portal/acme-app/${path}`, {
+            method: "POST",
+            headers: { "content-type": "application/json", "x-forwarded-for": ip },
+            body: JSON.stringify(sent),
+          });
+        // Refused bodies, from enough networks to spend the whole project's day
+        for (let i = 0; i < 101; i++) expect((await post(`10.1.0.${i + 1}`, {})).status).toBe(400);
+        // One network, a minute apart each time so only the day's rule can stop it
+        for (let i = 0; i < PORTAL_RATE_LIMIT[day].max; i++) {
+          vi.setSystemTime(new Date(Date.now() + 61_000));
+          expect((await post("192.0.2.1", body)).status).toBe(201);
+        }
+        vi.setSystemTime(new Date(Date.now() + 61_000));
+        const over = await post("192.0.2.1", body);
+        expect(over.status).toBe(429);
+        expect(Number(over.headers.get("retry-after"))).toBeGreaterThan(60 * 60);
+        expect((await post("198.51.100.7", body)).status).toBe(201);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("says nothing of earlier comments once they are off, and keeps no commenter's email", async () => {
+    const { app, store, project, publicFeature, read } = await seed({ portalAllowComments: true });
+    const posted = await app.request(`/api/portal/acme-app/features/${publicFeature.id}/comments`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ guestName: "Maya", guestEmail: "maya@example.com", body: "Hello" }),
+    });
+    expect(posted.status).toBe(201);
+    expect((await store.features.listComments(publicFeature.id)).map((row) => row.guestEmail)).toEqual([null]);
+    expect(((await (await read()).json()) as PublicPortal).features[0]!.commentCount).toBe(1);
+
+    await store.projects.update(project.id, { portalAllowComments: false });
+    expect(((await (await read()).json()) as PublicPortal).features[0]!.commentCount).toBe(0);
   });
 });

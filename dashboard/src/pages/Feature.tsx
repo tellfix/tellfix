@@ -171,12 +171,10 @@ function FeatureView({ featureId, project }: { featureId: string; project: Proje
   useEffect(() => {
     if (!showPublicComments) return;
     let cancelled = false;
-    if (typeof api.listFeatureComments !== "function") return;
-    const req = api.listFeatureComments(featureId);
-    if (!req || typeof req.then !== "function") return;
-    req
+    api
+      .listFeatureComments(featureId)
       .then((loaded) => {
-        if (!cancelled && Array.isArray(loaded)) {
+        if (!cancelled) {
           setComments(loaded);
           setCommentsError(null);
         }

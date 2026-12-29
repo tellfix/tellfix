@@ -5,6 +5,7 @@ import type {
   PublicSubmissionResult,
   PublicVoteResult,
 } from "@tellfix/shared";
+import { METADATA_LIMITS } from "@tellfix/server";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
@@ -16,6 +17,7 @@ import { checkRateLimit, clientIp, ipNetwork, type RateRule } from "../lib/rate-
 import { toPublicFeature, toPublicFeatureComment } from "../lib/serialize.ts";
 import { requireModule } from "../store/modules.ts";
 import type { AppEnv } from "../types.ts";
+import { acceptReport } from "./ingest.ts";
 import { guestCommentSchema, loadTeamDisplayNames, singleLine } from "./shares.ts";
 
 // Public per-project voting portal and roadmap, mounted at `/api/portal`
@@ -41,9 +43,11 @@ export const PORTAL_RATE_LIMIT: Record<
   | "voteProject"
   | "newVotes"
   | "submitIp"
+  | "submitIpDay"
   | "submitProject"
   | "submitProjectDay"
   | "commentIp"
+  | "commentIpDay"
   | "commentProject"
   | "commentProjectDay",
   RateRule
@@ -55,9 +59,13 @@ export const PORTAL_RATE_LIMIT: Record<
   /** New votes on one feature. Room for an office behind one address. */
   newVotes: { max: 20, windowMs: DAY_MS },
   submitIp: { max: 10, windowMs: 60_000 },
+  /** A day's ideas from one network: a fifth of the project's. */
+  submitIpDay: { max: 20, windowMs: DAY_MS },
   submitProject: { max: 30, windowMs: 60_000 },
   submitProjectDay: { max: 100, windowMs: DAY_MS },
   commentIp: { max: 10, windowMs: 60_000 },
+  /** A day's comments from one network: a fifth of the project's. */
+  commentIpDay: { max: 20, windowMs: DAY_MS },
   commentProject: { max: 30, windowMs: 60_000 },
   commentProjectDay: { max: 100, windowMs: DAY_MS },
 };
@@ -181,7 +189,10 @@ export const portalRoute = new Hono<AppEnv>()
       allowComments: project.portalAllowComments,
       notifies: project.sendResolutionEmail,
       whiteLabel,
-      features: visible.map((row) => toPublicFeature(row, row)),
+      // With comments off, how many were left before says nothing either.
+      features: visible.map((row) =>
+        toPublicFeature(row, project.portalAllowComments ? row : { ...row, commentCount: 0 }),
+      ),
     });
   })
   .post(
@@ -199,17 +210,15 @@ export const portalRoute = new Hono<AppEnv>()
         return c.json({ error: "Idea submissions are disabled for this portal" }, 403);
       }
 
-      const projectMinute = await rateLimit(c, `portal:submitProject:${project.id}`, PORTAL_RATE_LIMIT.submitProject);
-      if (projectMinute) return projectMinute;
-      const projectDay = await rateLimit(
-        c,
-        `portal:submitProjectDay:${project.id}`,
-        PORTAL_RATE_LIMIT.submitProjectDay,
-      );
-      if (projectDay) return projectDay;
-
       const parsed = submissionSchema.safeParse(await c.req.json().catch(() => null));
       if (!parsed.success) return c.json({ error: "Invalid body", issues: parsed.error.issues }, 400);
+
+      // Only an idea that would be kept spends these.
+      const spent =
+        (await limitByNetwork(c, `submitIpDay:${project.id}`, PORTAL_RATE_LIMIT.submitIpDay)) ??
+        (await rateLimit(c, `portal:submitProject:${project.id}`, PORTAL_RATE_LIMIT.submitProject)) ??
+        (await rateLimit(c, `portal:submitProjectDay:${project.id}`, PORTAL_RATE_LIMIT.submitProjectDay));
+      if (spent) return spent;
 
       const { title, description, guestName, guestEmail } = parsed.data;
       const normalizedEmail = guestEmail ? normalizeEmail(guestEmail) : null;
@@ -221,37 +230,31 @@ export const portalRoute = new Hono<AppEnv>()
             }
           : undefined;
 
-      // Stored as an unattached feature request in the team's private triage queue.
-      // It stays off the public portal until an admin publishes or attaches it.
+      // Kept like any other feature request, so it is counted, alerts the team
+      // and reaches its trackers. It stays unattached, and off the public
+      // portal, until the team publishes it.
       const portalUrl = `${c.get("deps").options.dashboardOrigin.replace(/\/$/, "")}/p/${encodeURIComponent(live.slug)}/features`;
       const metadata: CapturedMetadata = {
         url: portalUrl,
         title: `${project.name} · Public portal`,
         viewport: { width: 0, height: 0 },
         devicePixelRatio: 1,
-        userAgent: c.req.header("user-agent") ?? "",
+        userAgent: (c.req.header("user-agent") ?? "").slice(0, METADATA_LIMITS.userAgent),
         language: "",
         timezone: "",
         consoleErrors: [],
         ...(identity && { identity }),
       };
-      await c.get("store").issues.create({
-        id: crypto.randomUUID(),
-        projectId: project.id,
-        kind: "feature",
-        importance: null,
-        text: description ? `${title}\n\n${description}` : title,
-        screenshotKey: null,
-        cropKey: null,
-        videoKey: null,
-        videoMime: null,
-        videoTranscriptStatus: null,
-        sessionKey: null,
-        audioKey: null,
-        audioMime: null,
-        audioTranscriptStatus: null,
-        region: null,
-        metadata,
+      await acceptReport(c, project, {
+        ok: true,
+        payload: {
+          projectKey: project.key,
+          kind: "feature",
+          text: description ? `${title}\n\n${description}` : title,
+          metadata,
+        },
+        files: {},
+        form: new FormData(),
       });
 
       return c.json<PublicSubmissionResult>({ submitted: true }, 201);
@@ -307,15 +310,6 @@ export const portalRoute = new Hono<AppEnv>()
         return c.json({ error: "Public comments are disabled for this portal" }, 403);
       }
 
-      const projectMinute = await rateLimit(c, `portal:commentProject:${project.id}`, PORTAL_RATE_LIMIT.commentProject);
-      if (projectMinute) return projectMinute;
-      const projectDay = await rateLimit(
-        c,
-        `portal:commentProjectDay:${project.id}`,
-        PORTAL_RATE_LIMIT.commentProjectDay,
-      );
-      if (projectDay) return projectDay;
-
       const store = c.get("store");
       const features = requireModule(store, "features");
       const feature = await features.get(c.req.param("id"));
@@ -347,13 +341,20 @@ export const portalRoute = new Hono<AppEnv>()
         return c.json({ error: "This feature can't take any more guest comments" }, 403);
       }
 
-      const guestEmail = parsed.data.guestEmail ? normalizeEmail(parsed.data.guestEmail) : null;
+      // Only a comment that would be kept spends these.
+      const spent =
+        (await limitByNetwork(c, `commentIpDay:${project.id}`, PORTAL_RATE_LIMIT.commentIpDay)) ??
+        (await rateLimit(c, `portal:commentProject:${project.id}`, PORTAL_RATE_LIMIT.commentProject)) ??
+        (await rateLimit(c, `portal:commentProjectDay:${project.id}`, PORTAL_RATE_LIMIT.commentProjectDay));
+      if (spent) return spent;
+
       const created = await features.createComment({
         featureId: feature.id,
         projectId: project.id,
         authorId: null,
         guestName: parsed.data.guestName,
-        guestEmail,
+        // Nothing writes to a commenter, so an address sent along is not kept.
+        guestEmail: null,
         parentCommentId,
         body: parsed.data.body,
       });

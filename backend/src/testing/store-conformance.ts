@@ -2652,6 +2652,9 @@ function featureTests(get: () => StoreWith<"features">) {
     // Deleting a parent comment cascades to its replies
     await store.features.deleteComment(guest.id);
     expect(await store.features.listComments(target.id)).toEqual([]);
+    const listedLast = await store.features.listPublicForProject(project.id);
+    expect(listedLast.find((f) => f.id === target.id)?.commentCount).toBe(0);
+    expect(await store.features.deleteComment(guest.id)).toBe(false);
   });
 
   it("lists only published features to the public, and starts every feature private", async () => {

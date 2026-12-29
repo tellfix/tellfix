@@ -1416,10 +1416,12 @@ function toFeature(
   row: Omit<Stamped<FeatureRecord, "createdAt" | "updatedAt">, "isPublic"> & {
     isPublic?: boolean;
     voteCount?: number;
+    commentCount?: number;
   },
 ): FeatureRecord {
-  const { voteCount, ...rest } = row;
+  const { voteCount, commentCount, ...rest } = row;
   void voteCount;
+  void commentCount;
   return {
     ...rest,
     isPublic: rest.isPublic ?? false,
