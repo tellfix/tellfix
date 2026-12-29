@@ -7,7 +7,7 @@ import { drawPopup, showPopupError, type PendingAction, type PopupActions } from
 // inline status feedback. Written against callbacks so tests can drive it
 // without a browser; popup.ts wires it to the real WebExtension APIs.
 
-export interface PopupControllerDeps {
+interface PopupControllerDeps {
   root: HTMLElement;
   tabId: number;
   send: <T>(message: PopupMessage) => Promise<T>;
@@ -39,6 +39,7 @@ export function createPopupController({
   let status: Status | null = null;
   let error: string | null = null;
   let errorSeq = 0;
+  let commandError: string | null = null;
   let pending: PendingAction | null = null;
   let notice: string | null = null;
   let destination: OpenTarget | undefined;
@@ -57,7 +58,7 @@ export function createPopupController({
       return;
     }
     const current = status;
-    const snapshot = JSON.stringify({ status: current, error, errorSeq, pending, notice, destination });
+    const snapshot = JSON.stringify({ status: current, error, errorSeq, commandError, pending, notice, destination });
     if (snapshot === lastSnapshot) return;
     lastSnapshot = snapshot;
 
@@ -116,6 +117,7 @@ export function createPopupController({
         if (pending !== null) return;
         destination = next;
         error = null;
+        commandError = null;
         render();
         root.querySelector<HTMLInputElement>(`input[name="destination"][value="${next}"]`)?.focus();
         // Kept for this site, so the next popup starts on the same choice.
@@ -150,9 +152,11 @@ export function createPopupController({
           (result) => (result.enabled ? "Log capture on" : "Log capture off"),
         );
       },
-      open: (target, mode?: StartMode) =>
+      open: (target, mode?: StartMode) => {
+        const pendingAction: PendingAction =
+          mode === "screenshot" ? "open-screenshot" : mode === "record" ? "open-record" : "open";
         void run(
-          "open",
+          pendingAction,
           () => send<{ opened: OpenTarget }>({ type: "open", tabId, target, ...(mode && { mode }) }),
           (result) => {
             if (result.opened === "page") return "Opened site widget";
@@ -161,9 +165,15 @@ export function createPopupController({
             return "Widget opened";
           },
           { reload: false, closeAfter: true },
-        ),
+        );
+      },
+      dismissCommandError: () => {
+        if (commandError === null) return;
+        commandError = null;
+        render();
+      },
     };
-    drawPopup(root, current, actions, { error, pending, notice, destination, errorSeq });
+    drawPopup(root, current, actions, { error, commandError, pending, notice, destination, errorSeq });
   }
 
   function schedulePoll(): void {
@@ -189,6 +199,7 @@ export function createPopupController({
       lastSnapshot = null;
       // After an action (including sign-out) the previous account and controls may be stale.
       status = null;
+      commandError = null;
       notice = null;
       showPopupError(
         root,
@@ -199,6 +210,7 @@ export function createPopupController({
     }
     if (ask !== asked) return;
     status = next;
+    if (next.commandError) commandError = next.commandError;
     if (!status.hasPageWidget || !status.page.ok) {
       destination = undefined;
     }
@@ -219,6 +231,7 @@ export function createPopupController({
     asked++;
     pending = action;
     error = null;
+    commandError = null;
     notice = null;
     render();
     try {

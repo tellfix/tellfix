@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react-router";
 import { Download, ExternalLink, Globe, Lightbulb, Lock, Plus } from "lucide-react";
+import { toast } from "sonner";
 import type { Feature, IssueListItem, Project } from "@tellfix/shared";
 
 import { EmptyState } from "../components/EmptyState";
@@ -47,7 +48,7 @@ function Demand({ requestCount, voteCount }: { requestCount: number; voteCount: 
   const label = voteCount > 0 ? "demand" : count === 1 ? "request" : "requests";
   return (
     <span className="flex w-14 shrink-0 flex-col items-center py-1">
-      <span className="text-sm font-bold leading-tight text-emphasis">{count}</span>
+      <span className="text-sm font-bold leading-tight tabular-nums text-emphasis">{count}</span>
       <span className="text-xs text-muted">{label}</span>
     </span>
   );
@@ -146,7 +147,7 @@ function WaitingRow({
                   <span className="truncate" title={feature.title}>
                     {feature.title}
                   </span>
-                  <span className="ml-auto pl-3 text-xs text-muted">{totalDemand(feature)}</span>
+                  <span className="ml-auto pl-3 text-xs tabular-nums text-muted">{totalDemand(feature)}</span>
                 </DropdownMenuItem>
               ))}
             </DropdownMenuContent>
@@ -329,16 +330,25 @@ function FeaturesBoard({ project }: { project: Project }) {
     }
   }
 
+  const hasRequests =
+    data !== null &&
+    !loadError &&
+    (data.waiting.length > 0 || data.waitingNext !== null || data.features.some((f) => f.requestCount > 0));
+
   /** The requests themselves, not the features they are grouped into. */
   async function exportRequests() {
-    if (exporting) return;
+    if (exporting || !hasRequests) return;
     setExporting(true);
-    setError(null);
     try {
-      const { blob, filename } = await api.exportIssuesCsv(projectId, { kind: "feature" });
-      triggerCsvDownload(blob, filename);
+      const file = await api.exportIssuesCsv(projectId, { kind: "feature" });
+      if (!file) {
+        toast("No feature requests to export");
+        return;
+      }
+      triggerCsvDownload(file.blob, file.filename);
+      toast("Exported CSV");
     } catch (e) {
-      if (!isAuthRedirect(e)) setError((e as Error).message);
+      if (!isAuthRedirect(e)) toast.error("Couldn't export", { description: (e as Error).message });
     } finally {
       setExporting(false);
     }
@@ -364,9 +374,17 @@ function FeaturesBoard({ project }: { project: Project }) {
                 </a>
               </Button>
             )}
-            <Button size="sm" variant="ghost" aria-disabled={exporting} onClick={() => void exportRequests()}>
-              <Download /> {exporting ? "Exporting…" : "Export requests"}
-            </Button>
+            {hasRequests && (
+              <Button
+                size="sm"
+                variant="ghost"
+                aria-disabled={exporting}
+                title="Export all feature requests across all statuses as CSV"
+                onClick={() => void exportRequests()}
+              >
+                <Download /> {exporting ? "Exporting…" : "Export all requests"}
+              </Button>
+            )}
             <Button
               size="sm"
               variant="secondary"

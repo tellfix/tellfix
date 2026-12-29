@@ -6,11 +6,11 @@ import type { Importance, IssueKind } from "@tellfix/shared";
  *  memory. `sessionStorage` is the host page's, so each draft is named by a
  *  scope (the project key) and the page it was typed on, and comes back only
  *  there. */
-export const DRAFT_STORAGE_PREFIX = "tellfix:draft:";
+const DRAFT_STORAGE_PREFIX = "tellfix:draft:";
 
-export const draftStorageKey = (scope: string) => `${DRAFT_STORAGE_PREFIX}${scope}`;
+const draftStorageKey = (scope: string) => `${DRAFT_STORAGE_PREFIX}${scope}`;
 
-export interface StoredDraft {
+interface StoredDraft {
   kind: IssueKind;
   text: string;
   importance?: Importance;

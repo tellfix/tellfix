@@ -7,7 +7,7 @@ import { cn } from "../lib/utils";
 import { Button } from "./ui/button";
 import { Loading } from "./ui/loading";
 
-export interface ErrorBoundaryProps {
+interface ErrorBoundaryProps {
   children: ReactNode;
   fallback?: (error: Error, reset: () => void) => ReactNode;
   variant?: "page" | "inline";

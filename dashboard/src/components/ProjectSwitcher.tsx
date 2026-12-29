@@ -316,7 +316,7 @@ export function ProjectSwitcher({
                         value={effectiveTeamId}
                         onValueChange={setSelectedTeamId}
                         disabled={busy}
-                        className="h-8 w-full min-w-0 rounded-md border border-interactive bg-transparent px-2.5 text-sm text-emphasis focus-ring disabled:opacity-50"
+                        className="h-8 w-full min-w-0 rounded-md border border-interactive bg-transparent px-2.5 text-sm text-emphasis"
                         options={manageableTeams.map((t) => ({ value: t.id, label: t.name }))}
                       />
                     )}
@@ -379,7 +379,7 @@ export function ProjectSwitcher({
                       <button
                         type="submit"
                         disabled={busy || !name.trim()}
-                        className="h-8 w-full rounded-md bg-brand text-sm text-on-brand focus-ring hover:bg-brand-hover disabled:pointer-events-none disabled:opacity-50"
+                        className="h-8 w-full rounded-md bg-brand text-sm text-on-brand focus-ring enabled:hover:bg-brand-hover disabled:pointer-events-none disabled:inset-ring disabled:inset-ring-(--border-default) disabled:bg-elevated disabled:text-muted"
                       >
                         {busy ? "Creating…" : "Create project"}
                       </button>

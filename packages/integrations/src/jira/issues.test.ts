@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import { fakeFetch } from "../test/fake-fetch.ts";
 import type { Ticket } from "../ticket.ts";
 import {
+  createJiraIssueComment,
+  extractJiraCommentText,
   getJiraIssueState,
   jiraIssues,
   jiraLabels,
@@ -243,5 +245,71 @@ describe("transitionJiraIssue", () => {
       status: 400,
       error: "resolution: Resolution is required.",
     });
+  });
+});
+
+describe("createJiraIssueComment", () => {
+  it("posts an ADF comment and returns its id", async () => {
+    const fetch = fakeFetch({ status: 201, body: { id: "10500" } });
+    expect(
+      await createJiraIssueComment({
+        cloudId: "cloud-1",
+        key: "WEB-7",
+        body: "Line one\n\nLine two",
+        token: "t",
+        fetch,
+      }),
+    ).toEqual({ ok: true, id: "10500" });
+    expect(fetch.calls[0]).toMatchObject({
+      url: `${base}/issue/WEB-7/comment`,
+      method: "POST",
+      body: {
+        body: {
+          type: "doc",
+          version: 1,
+          content: [
+            { type: "paragraph", content: [{ type: "text", text: "Line one" }] },
+            { type: "paragraph", content: [{ type: "text", text: "Line two" }] },
+          ],
+        },
+      },
+    });
+  });
+
+  it("returns Jira's error as data", async () => {
+    const fetch = fakeFetch({ status: 403, body: { errorMessages: ["No permission"] } });
+    expect(await createJiraIssueComment({ cloudId: "cloud-1", key: "WEB-7", body: "Hi", token: "t", fetch })).toEqual({
+      ok: false,
+      status: 403,
+      error: "No permission",
+    });
+  });
+});
+
+describe("extractJiraCommentText", () => {
+  it("handles plain strings and ADF documents", () => {
+    expect(extractJiraCommentText("  Plain comment  ")).toBe("Plain comment");
+    expect(extractJiraCommentText(null)).toBe("");
+    expect(
+      extractJiraCommentText({
+        type: "doc",
+        version: 1,
+        content: [
+          {
+            type: "paragraph",
+            content: [
+              { type: "text", text: "Hello " },
+              { type: "mention", attrs: { text: "@alice" } },
+              { type: "hardBreak" },
+              { type: "text", text: "next line" },
+            ],
+          },
+          {
+            type: "paragraph",
+            content: [{ type: "inlineCard", attrs: { url: "https://example.com" } }],
+          },
+        ],
+      }),
+    ).toBe("Hello @alice\nnext line\nhttps://example.com");
   });
 });

@@ -80,7 +80,7 @@ export const applySubscriptionEvent = serverMutation({
 
     if (write.kind === "update" && existing) {
       const { currentPeriodEnd, lastEventAt, ...values } = write.values;
-      await ctx.db.patch(existing._id, {
+      await ctx.db.patch("subscriptions", existing._id, {
         ...values,
         currentPeriodEnd: currentPeriodEnd?.getTime() ?? null,
         lastEventAt: lastEventAt?.getTime() ?? null,
@@ -95,7 +95,7 @@ export const applySubscriptionEvent = serverMutation({
       };
       // An Account re-subscribing already has a row: the rule said this
       // subscription takes its place.
-      if (existing) await ctx.db.patch(existing._id, values);
+      if (existing) await ctx.db.patch("subscriptions", existing._id, values);
       else await ctx.db.insert("subscriptions", { ...values, id: crypto.randomUUID(), createdAt: now });
     }
     return "applied" as const;
@@ -145,7 +145,7 @@ export const removeOld = serverMutation({
       .query("webhookEvents")
       .withIndex("by_received", (q) => q.lt("receivedAt", before))
       .take(limit);
-    for (const event of old) await ctx.db.delete(event._id);
+    for (const event of old) await ctx.db.delete("webhookEvents", event._id);
     return old.length;
   },
 });

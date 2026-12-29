@@ -8,6 +8,7 @@ import { BillingShell } from "../components/BillingShell";
 import { Eyebrow } from "../components/Eyebrow";
 
 import { Button } from "../components/ui/button";
+import { FormField } from "../components/ui/form-field";
 import { Input } from "../components/ui/input";
 import { Loading } from "../components/ui/loading";
 import { RadioGroup, RadioGroupItem } from "../components/ui/radio-group";
@@ -35,9 +36,13 @@ import {
   subscriptionStatusMessage,
 } from "../lib/billing-copy";
 import { usePageRestore } from "../lib/use-page-restore";
+import { useSaveFeedback } from "../lib/use-save-feedback";
 import {
+  DEFAULT_BILLING_PERIOD,
+  EVERY_PLAN_INCLUDES,
+  FEATURED_PLAN_LABEL,
   PLAN_OPTIONS,
-  annualSavingsPercent,
+  annualSavingsLabel,
   displayPriceCents,
   formatUsd,
   planHighlights,
@@ -159,13 +164,15 @@ function ActiveBilling({ subscription }: { subscription: Subscription }) {
 
       <div className="mt-8 space-y-8">
         <section>
-          <Eyebrow className="block">Current plan</Eyebrow>
+          <Eyebrow as="h2" className="block">
+            Current plan
+          </Eyebrow>
           <div className="mt-3 rounded-xl bg-elevated p-6">
             <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
               <div>
-                <h2 className="text-lg font-bold tracking-tight text-emphasis">
+                <h3 className="text-lg font-bold tracking-tight text-emphasis">
                   {planDisplayName(subscription.plan)} · {periodLabel}
-                </h2>
+                </h3>
                 {plan && (
                   <p className="mt-1 text-sm text-default">
                     {historyLabel(plan)} · {brandingLabel(plan)}
@@ -195,7 +202,9 @@ function ActiveBilling({ subscription }: { subscription: Subscription }) {
         </section>
 
         <section>
-          <Eyebrow className="block">Ticket usage</Eyebrow>
+          <Eyebrow as="h2" className="block">
+            Ticket usage
+          </Eyebrow>
           <div className="mt-3 rounded-xl bg-elevated p-6">
             <div className="mb-4 flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between">
               <div className="text-2xl font-bold tracking-tight text-emphasis tabular-nums">
@@ -256,7 +265,9 @@ function ProjectsSection({ subscription }: { subscription: Subscription }) {
   const nudge = projectNudge(subscription, tierForProjects(projectsUsed));
   return (
     <section>
-      <Eyebrow className="block">Projects</Eyebrow>
+      <Eyebrow as="h2" className="block">
+        Projects
+      </Eyebrow>
       <div className="mt-3 rounded-xl bg-elevated p-6">
         <div className="text-2xl font-bold tracking-tight text-emphasis tabular-nums">
           {projectLimit === null
@@ -277,31 +288,27 @@ function ProjectsSection({ subscription }: { subscription: Subscription }) {
 function SpendCapSection({ subscription }: { subscription: Subscription }) {
   const [saved, setSaved] = useState(subscription.spendCapCents);
   const [value, setValue] = useState(saved === null ? "" : String(saved / 100));
-  const [status, setStatus] = useState<{ kind: "idle" | "saving" | "saved" } | { kind: "error"; error: string }>({
-    kind: "idle",
-  });
+  const feedback = useSaveFeedback();
 
   async function save(e: React.SubmitEvent) {
     e.preventDefault();
+    if (feedback.pending) return;
     const cents = parseSpendCap(value);
     if (cents === "invalid") {
-      setStatus({ kind: "error", error: "Enter an amount in dollars, up to $10,000, or leave it blank for no cap." });
+      feedback.fail("Enter an amount in dollars, up to $10,000, or leave it blank for no cap.");
       return;
     }
-    setStatus({ kind: "saving" });
-    try {
+    await feedback.run(async () => {
       const res = await api.setSpendCap(cents);
       setSaved(res.spendCapCents);
-      setStatus({ kind: "saved" });
-    } catch (err) {
-      if (isAuthRedirect(err)) return;
-      setStatus({ kind: "error", error: err instanceof Error ? err.message : "Could not save the spend cap" });
-    }
+    }, "Saved.");
   }
 
   return (
     <section>
-      <Eyebrow className="block">Monthly spend cap</Eyebrow>
+      <Eyebrow as="h2" className="block">
+        Monthly spend cap
+      </Eyebrow>
       <form className="mt-3 rounded-xl bg-elevated p-6" onSubmit={(e) => void save(e)}>
         <p className="text-sm text-default">
           {saved === null
@@ -310,31 +317,34 @@ function SpendCapSection({ subscription }: { subscription: Subscription }) {
               ? `Overage stops being billed at ${formatUsd(saved * 12)} over your billing year (${formatUsd(saved)} a month). Reports past it are still saved.`
               : `Overage stops being billed at ${formatUsd(saved)} a month. Reports past it are still saved.`}
         </p>
-        <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end">
-          <label className="flex flex-col gap-1 text-sm text-muted">
-            Cap on extra reports, in USD a month.
-            <Input
-              inputMode="decimal"
-              value={value}
-              placeholder="No cap"
-              onChange={(e) => setValue(e.target.value)}
-              className="w-40"
-            />
-          </label>
-          <Button type="submit" variant="secondary" disabled={status.kind === "saving"}>
-            {status.kind === "saving" ? "Saving…" : "Save cap"}
-          </Button>
-        </div>
-        {status.kind === "saved" && (
-          <p role="status" className="mt-3 text-sm text-muted">
-            Saved.
-          </p>
-        )}
-        {status.kind === "error" && (
-          <p role="alert" className="mt-3 text-sm text-error">
-            {status.error}
-          </p>
-        )}
+        <FormField
+          label="Cap on extra reports, in USD a month."
+          labelClassName="text-muted"
+          error={feedback.error}
+          errorClassName="mt-3 text-sm"
+          className="mt-4"
+        >
+          {(control) => (
+            <div className="mt-1 flex flex-col gap-3 sm:flex-row sm:items-center">
+              <Input
+                {...control}
+                inputMode="decimal"
+                value={value}
+                placeholder="No cap"
+                readOnly={feedback.pending}
+                onChange={(e) => {
+                  setValue(e.target.value);
+                  feedback.clear();
+                }}
+                className="w-40"
+              />
+              <Button type="submit" variant="secondary" aria-disabled={feedback.pending}>
+                {feedback.pending ? "Saving…" : "Save cap"}
+              </Button>
+            </div>
+          )}
+        </FormField>
+        {feedback.saved && <p className="mt-3 text-sm text-muted">{feedback.saved}</p>}
       </form>
     </section>
   );
@@ -353,7 +363,7 @@ export function Billing() {
     // price here rather than the monthly one, which would read as a bait and
     // switch.
     const requested = params.get("period");
-    const period: BillingPeriod = isPeriod(requested) ? requested : "annual";
+    const period: BillingPeriod = isPeriod(requested) ? requested : DEFAULT_BILLING_PERIOD;
     // The plan they picked on the marketing page, if this is that arrival and
     // we have not already acted on it.
     const plan = PLAN_OPTIONS.find((p) => p.id === requestedPlan);
@@ -598,22 +608,24 @@ export function Billing() {
               <div key={plan.id} className="flex flex-col rounded-2xl bg-elevated p-6">
                 <div className="flex items-center justify-between gap-3">
                   <h2 className="text-sm font-bold text-emphasis">{plan.name}</h2>
-                  {/* Only a choice between plans has a most popular one. */}
-                  {plan.featured && PLAN_OPTIONS.length > 1 && <span className="text-xs text-muted">Most popular</span>}
+                  {/* Only a choice between plans has a recommended one. */}
+                  {plan.featured && PLAN_OPTIONS.length > 1 && (
+                    <span className="text-xs text-muted">{FEATURED_PLAN_LABEL}</span>
+                  )}
                 </div>
                 <p className="mt-1 text-sm text-muted">{plan.tagline}</p>
 
-                <div className="mt-5 flex items-end gap-1.5">
-                  <span className="text-2xl font-bold tracking-tight text-emphasis">
+                <div className="mt-5 flex items-baseline gap-1.5">
+                  <span className="text-2xl font-bold tracking-tight text-emphasis tabular-nums">
                     {formatUsd(displayPriceCents(plan, period))}
                   </span>
-                  <span className="mb-1 text-sm text-muted">
-                    / month,{" "}
-                    {period === "annual"
-                      ? `${formatUsd(plan.annualCents)} billed yearly, save ${annualSavingsPercent(plan)}%`
-                      : "billed monthly"}
-                  </span>
+                  <span className="text-sm text-muted">/ month</span>
                 </div>
+                <p className="mt-1 text-xs text-muted">
+                  {period === "annual"
+                    ? `${formatUsd(plan.annualCents)} billed yearly, ${annualSavingsLabel(plan)}`
+                    : "Billed monthly"}
+                </p>
 
                 <Button
                   className="mt-5 w-full"
@@ -634,7 +646,7 @@ export function Billing() {
                 </Button>
 
                 <ul className="mt-5 space-y-2">
-                  {planHighlights(plan).map((f) => (
+                  {planHighlights(plan, period).map((f) => (
                     <li key={f} className="text-sm text-emphasis">
                       {f}
                     </li>
@@ -645,16 +657,20 @@ export function Billing() {
                     </li>
                   ))}
                 </ul>
-                <ul className="mt-5 space-y-2">
-                  {plan.features.map((f) => (
-                    <li key={f} className="text-sm text-default">
-                      {f}
-                    </li>
-                  ))}
-                </ul>
               </div>
             ))}
           </div>
+
+          <section className="mt-5 rounded-2xl bg-interactive-hover p-6">
+            <h2 className="text-sm font-bold text-emphasis">Every plan includes</h2>
+            <ul className="mt-4 grid gap-x-6 gap-y-2 md:grid-cols-2">
+              {EVERY_PLAN_INCLUDES.map((f) => (
+                <li key={f} className="text-sm text-default">
+                  {f}
+                </li>
+              ))}
+            </ul>
+          </section>
 
           {error && (
             <p role="alert" className="mt-6 text-center text-sm text-error">

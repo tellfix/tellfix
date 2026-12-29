@@ -11,19 +11,13 @@ import {
   type AsanaTasksOptions,
   type OAuth2Client,
 } from "@tellfix/integrations";
-import type { AsanaDestinationConfig, AsanaWebhookRef, DestinationInputs } from "@tellfix/shared";
+import type { AsanaDestinationConfig, DestinationInputs } from "@tellfix/shared";
 
 import { sign } from "../lib/signed.ts";
-import {
-  asSealedCredentials,
-  connectionContext,
-  openCredentials,
-  sealCredentials,
-  UnreadableCredentialsError,
-} from "../store/credentials.ts";
+import { UnreadableCredentialsError } from "../store/credentials.ts";
 import type { ConnectionRecord, DestinationRecord, IntegrationStore, Store } from "../store/types.ts";
 import { freshAccess, sealStoredTokens, type FreshAccess, type OAuthTokenSet } from "./oauth-tokens.ts";
-import { unreadableDestination, type PreparedDestination } from "./tokens.ts";
+import { sealWebhookSecret, unreadableDestination, type PreparedDestination } from "./tokens.ts";
 import { createProjectWebhookRemover, errorText, resyncStoredConnectionWebhooks } from "./webhook-lifecycle.ts";
 
 // The backend's side of Asana: our OAuth app's settings, a connection's
@@ -187,40 +181,6 @@ export function staleWebhookKey(key: string, current?: string, now = Date.now())
   if (!Number.isFinite(made)) return true;
   if (current !== undefined && made < madeAt(current)) return true;
   return made < now - SAVING_MS;
-}
-
-/** Ties a sealed webhook secret to its connection and project: it won't open
- *  for any other. */
-function secretContext(conn: Pick<ConnectionRecord, "teamId" | "provider" | "externalId">, projectId: string): string {
-  return `webhook:${connectionContext(conn)}:${projectId}`;
-}
-
-/** Seals a webhook's secret for one connection's destination in one project. */
-export function sealWebhookSecret(
-  settings: AsanaSettings,
-  conn: Pick<ConnectionRecord, "teamId" | "provider" | "externalId">,
-  projectId: string,
-  secret: string,
-): Promise<string> {
-  return sealCredentials(secret, { key: settings.encryptionKey, context: secretContext(conn, projectId) });
-}
-
-/** A destination webhook's secret. Throws `UnreadableCredentialsError` when
- *  there is none, or none this key opens. */
-export function openWebhookSecret(
-  settings: AsanaSettings,
-  conn: ConnectionRecord,
-  projectId: string,
-  webhook: AsanaWebhookRef,
-): Promise<string> {
-  if (!webhook.secret) throw new UnreadableCredentialsError("the webhook has no secret");
-  let sealed;
-  try {
-    sealed = asSealedCredentials(webhook.secret);
-  } catch (err) {
-    throw new UnreadableCredentialsError("the webhook's secret isn't sealed", { cause: err });
-  }
-  return openCredentials(sealed, { key: settings.encryptionKey, context: secretContext(conn, projectId) });
 }
 
 /** A stored destination as the options `asanaTasks()` takes. */

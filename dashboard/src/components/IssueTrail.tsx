@@ -146,7 +146,7 @@ function RequestDetails({ row }: { row: RequestRow }) {
               <TabsTrigger
                 key={key}
                 value={key}
-                className="h-auto rounded-none border-b-2 border-transparent px-0 pb-1 text-xs text-muted hover:bg-transparent hover:text-emphasis data-[state=active]:border-current data-[state=active]:bg-transparent data-[state=active]:font-bold data-[state=active]:text-emphasis"
+                className="relative h-auto rounded-none border-b-2 border-transparent px-0 pb-1 text-xs text-muted before:absolute before:-inset-y-0.5 before:inset-x-0 before:content-[''] hover:bg-transparent hover:text-emphasis data-[state=active]:border-current data-[state=active]:bg-transparent data-[state=active]:font-bold data-[state=active]:text-emphasis"
               >
                 {label}
               </TabsTrigger>
@@ -288,7 +288,7 @@ export function IssueTrail({ metadata, reportedAt, replayStart, replayTime, onSe
     if (errors.length === 0) return null;
     return (
       <div className="mt-6">
-        <Eyebrow className="block px-1 pb-2 text-error">
+        <Eyebrow as="h2" className="block px-1 pb-2 text-error">
           {logsLabel(metadata)} · {errors.length}
         </Eyebrow>
         <ul className="space-y-2 rounded-lg bg-error p-3">

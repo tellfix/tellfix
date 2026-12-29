@@ -10,6 +10,7 @@ import { FormField } from "./ui/form-field";
 import { Input } from "./ui/input";
 import { RadioGroup, RadioGroupItem } from "./ui/radio-group";
 import { StatusBanner } from "./ui/status-banner";
+import { SwitchRow } from "./ui/switch";
 
 const MAX_TEAM_ALERT_EMAILS = 20;
 /** The backend's limit (RESOLUTION_MESSAGE_MAX). */
@@ -170,13 +171,13 @@ export function NotificationsEditor({
           </RadioGroup>
         </div>
 
-        <ToggleRow
+        <SwitchRow
           label="Ask for visitor name (optional)"
           description="Show an optional name field for unauthenticated visitors"
           checked={project.nameCapture}
           disabled={!admin}
           busy={anyPending}
-          onChange={(nameCapture) => void patch(captureFeedback, { nameCapture })}
+          onCheckedChange={(nameCapture) => void patch(captureFeedback, { nameCapture })}
         />
 
         {captureFeedback.error && <StatusBanner className="text-xs">{captureFeedback.error}</StatusBanner>}
@@ -188,22 +189,22 @@ export function NotificationsEditor({
 
         {reporterFeedback.error && <StatusBanner className="text-xs">{reporterFeedback.error}</StatusBanner>}
 
-        <ToggleRow
+        <SwitchRow
           label="Send receipt email"
           description="Confirm submission with a summary link"
           checked={project.sendReceiptEmail}
           disabled={!admin}
           busy={anyPending}
-          onChange={(sendReceiptEmail) => void patch(reporterFeedback, { sendReceiptEmail })}
+          onCheckedChange={(sendReceiptEmail) => void patch(reporterFeedback, { sendReceiptEmail })}
         />
 
-        <ToggleRow
+        <SwitchRow
           label="Email reporter when resolved"
           description="Notify the visitor when an issue resolves or a requested feature ships"
           checked={project.sendResolutionEmail}
           disabled={!admin}
           busy={anyPending}
-          onChange={(sendResolutionEmail) => void patch(reporterFeedback, { sendResolutionEmail })}
+          onCheckedChange={(sendResolutionEmail) => void patch(reporterFeedback, { sendResolutionEmail })}
         />
 
         <form noValidate onSubmit={saveReplyTo}>
@@ -239,13 +240,13 @@ export function NotificationsEditor({
           </FormField>
         </form>
 
-        <ToggleRow
+        <SwitchRow
           label="Show fixed notice in the widget"
           description={'Say "Fixed since you reported it" on the reporter\'s next visit'}
           checked={project.showFixedNotice}
           disabled={!admin}
           busy={anyPending}
-          onChange={(showFixedNotice) => void patch(reporterFeedback, { showFixedNotice })}
+          onCheckedChange={(showFixedNotice) => void patch(reporterFeedback, { showFixedNotice })}
         />
 
         <form
@@ -276,7 +277,7 @@ export function NotificationsEditor({
                   setMessage(e.target.value);
                   messageFeedback.clear();
                 }}
-                className="mt-2 block w-full resize-y rounded-md border border-interactive bg-background px-3 py-2 text-sm text-emphasis placeholder:text-muted focus-ring aria-invalid:border-error disabled:opacity-50"
+                className="mt-2 block w-full resize-y rounded-md border border-interactive bg-background px-3 py-2 text-sm text-emphasis placeholder:text-muted focus-ring aria-invalid:border-error disabled:cursor-not-allowed disabled:border-default disabled:bg-elevated disabled:text-muted"
               />
             )}
           </FormField>
@@ -311,7 +312,7 @@ export function NotificationsEditor({
                     aria-label={`Remove ${email}`}
                     aria-disabled={anyPending}
                     onClick={() => void removeEmail(email)}
-                    className="rounded-md p-1 text-muted focus-ring hover:bg-interactive-hover hover:text-error aria-disabled:pointer-events-none aria-disabled:opacity-50"
+                    className="rounded-md p-1 text-muted focus-ring hover:bg-interactive-hover hover:text-error aria-disabled:pointer-events-none aria-disabled:bg-transparent aria-disabled:text-muted aria-disabled:opacity-60"
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>
@@ -374,46 +375,6 @@ function SectionTitle({ title, saved }: { title: string; saved: string | null })
     <div className="flex items-baseline gap-2">
       <p className="text-sm font-bold text-emphasis">{title}</p>
       {saved && <span className="text-xs text-default">{saved}</span>}
-    </div>
-  );
-}
-
-function ToggleRow({
-  label,
-  description,
-  checked,
-  disabled,
-  busy,
-  onChange,
-}: {
-  label: string;
-  description: string;
-  checked: boolean;
-  disabled: boolean;
-  /** Refuses a change without `disabled`, which would drop the focus. */
-  busy: boolean;
-  onChange: (next: boolean) => void;
-}) {
-  return (
-    <div className="flex items-center justify-between gap-4">
-      <div className="min-w-0">
-        <p className="text-sm text-emphasis">{label}</p>
-        <p className="mt-0.5 text-xs text-muted">{description}</p>
-      </div>
-      <button
-        type="button"
-        role="switch"
-        aria-checked={checked}
-        aria-label={label}
-        disabled={disabled}
-        aria-disabled={busy || undefined}
-        onClick={() => !busy && onChange(!checked)}
-        className={`flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 focus-ring disabled:opacity-50 aria-disabled:opacity-50 ${
-          checked ? "justify-end bg-brand" : "justify-start bg-interactive-hover"
-        }`}
-      >
-        <span aria-hidden className={`block h-4 w-4 rounded-full ${checked ? "bg-background" : "bg-elevated"}`} />
-      </button>
     </div>
   );
 }

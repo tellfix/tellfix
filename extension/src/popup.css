@@ -127,6 +127,41 @@ p {
   margin-top: 0;
 }
 
+.command-error {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px;
+  margin-bottom: 12px;
+  background: var(--bg);
+  border: 1px solid var(--error);
+  border-left-width: 4px;
+  border-radius: 10px;
+  color: var(--error);
+}
+
+.command-error-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.command-error-title {
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 16px;
+  color: var(--error);
+}
+
+.command-error-message {
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 18px;
+  color: var(--error);
+  overflow-wrap: anywhere;
+}
+
 .code {
   font-size: 20px;
   font-weight: 700;
@@ -167,8 +202,10 @@ p {
     border-color 150ms ease;
 }
 
-.radio-option:hover:not(.is-selected):not(.is-disabled) {
-  background: var(--surface);
+@media (hover: hover) {
+  .radio-option:hover:not(.is-selected):not(.is-disabled) {
+    background: var(--surface);
+  }
 }
 
 .radio-option.is-selected {
@@ -328,8 +365,10 @@ button.primary {
     opacity 150ms ease;
 }
 
-button.primary:hover:not(:disabled) {
-  background: var(--accent-hover);
+@media (hover: hover) {
+  button.primary:hover:not(:disabled) {
+    background: var(--accent-hover);
+  }
 }
 
 button.secondary {
@@ -346,13 +385,14 @@ button.secondary {
     opacity 150ms ease;
 }
 
-button.secondary:hover:not(:disabled) {
-  background: var(--surface);
+@media (hover: hover) {
+  button.secondary:hover:not(:disabled) {
+    background: var(--surface);
+  }
 }
 
 button.primary:disabled,
-button.secondary:disabled,
-button.link:disabled {
+button.secondary:disabled {
   opacity: 0.5;
   cursor: default;
 }
@@ -371,13 +411,18 @@ button.link {
   font-weight: 500;
   text-decoration: underline;
   text-underline-offset: 3px;
-  transition:
-    color 150ms ease,
-    opacity 150ms ease;
+  transition: color 150ms ease;
 }
 
-button.link:hover:not(:disabled) {
-  color: var(--text);
+@media (hover: hover) {
+  button.link:hover:not(:disabled) {
+    color: var(--text);
+  }
+}
+
+button.link:disabled {
+  text-decoration: none;
+  cursor: default;
 }
 
 .capture-actions {
@@ -473,5 +518,17 @@ footer.is-empty {
   footer,
   .footer-actions {
     flex-wrap: wrap;
+  }
+}
+
+@media (forced-colors: active) {
+  h1:focus-visible,
+  .radio-option:has(input:focus-visible),
+  select:focus-visible,
+  button.primary:focus-visible,
+  button.secondary:focus-visible,
+  button.link:focus-visible,
+  .check-row input:focus-visible {
+    outline-color: Highlight;
   }
 }

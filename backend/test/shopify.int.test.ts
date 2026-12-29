@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/create-app.ts";
 import type { EmailMessage } from "../src/email/types.ts";
 import { fromEnv } from "../src/from-env.ts";
-import { openGrant, signQuery, signSessionToken, webhookHmac } from "../src/lib/shopify.ts";
+import { openGrant } from "../src/lib/shopify.ts";
 import { getStore } from "../src/store/index.ts";
 import { testEnv } from "./env.ts";
 import {
@@ -15,7 +15,7 @@ import {
   REPORT_METADATA,
   subscribeUser,
 } from "./helpers.ts";
-import { fakeShopify, PRIMARY_DOMAIN, SHOP } from "./shopify-fake.ts";
+import { fakeShopify, PRIMARY_DOMAIN, SHOP, signQuery, signSessionToken, webhookHmac } from "./shopify-fake.ts";
 
 // A new app per test. Rate limits are counted in the store, which each test
 // starts empty, so every test here can start logins for the one shop.

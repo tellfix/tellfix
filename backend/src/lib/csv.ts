@@ -65,7 +65,7 @@ export function csvDisposition(projectName: string, now: Date = new Date()): str
   return `attachment; filename="${ascii}"${full === ascii ? "" : `; filename*=UTF-8''${encodeURIComponent(full)}`}`;
 }
 
-export interface CsvRowContext {
+interface CsvRowContext {
   projectName: string;
   /** The report's page in the dashboard: unlike a file's own link it doesn't
    *  expire, and it asks who is opening it. */

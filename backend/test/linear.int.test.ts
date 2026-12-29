@@ -109,7 +109,7 @@ describe("connecting Linear", () => {
       client_id: testEnv.LINEAR_CLIENT_ID,
       redirect_uri: CALLBACK,
       response_type: "code",
-      scope: "read,issues:create",
+      scope: "read,issues:create,comments:create",
       actor: "app",
     });
     expect(url.toString()).not.toContain(testEnv.LINEAR_CLIENT_SECRET);

@@ -28,7 +28,7 @@ import { LoadError } from "./ui/load-error";
 
 /** Structural subset of report fields shared by authenticated `Issue` and
  *  read-only guest `SharedIssue` payloads. */
-export type ReportIssue = Pick<
+type ReportIssue = Pick<
   Issue,
   | "createdAt"
   | "kind"
@@ -44,6 +44,8 @@ export type ReportIssue = Pick<
   | "metadata"
   | "imported"
 >;
+
+const EMPTY_EVENTS: readonly unknown[] = [];
 
 function renderReplayFallback(error: Error, reset: () => void) {
   return <LoadError variant="inline" message={`Session replay failed: ${error.message}`} onRetry={reset} />;
@@ -167,7 +169,7 @@ export function ReportHeaderMeta({
   );
 }
 
-export interface ReportMediaColumnProps {
+interface ReportMediaColumnProps {
   issue: ReportIssue;
   appEvents: AppEventsLoad | null;
   onZoom: (url: string) => void;
@@ -217,11 +219,11 @@ export function ReportMediaColumn({
       {issue.crash && <CrashBlock crash={issue.crash} />}
       {issue.video?.url && (
         <Figure label="Screen recording" aside={appEvents?.state === "ready" ? "taps marked" : undefined}>
-          {appEvents?.state === "ready" ? (
-            <VideoWithTaps url={issue.video.url} events={appEvents.events} viewport={m.viewport} />
-          ) : (
-            <video controls src={issue.video.url} className="w-full rounded-xl" />
-          )}
+          <VideoWithTaps
+            url={issue.video.url}
+            events={appEvents?.state === "ready" ? appEvents.events : EMPTY_EVENTS}
+            viewport={m.viewport}
+          />
         </Figure>
       )}
       {issue.crop?.url && (

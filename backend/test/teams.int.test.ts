@@ -613,6 +613,121 @@ describe("invite email limits", () => {
     const { results } = (await res.json()) as BatchInviteResponse;
     expect(results.map((r) => r.status)).toEqual(["invited", "failed", "invited"]);
   });
+
+  it("splits partial team quota mid-batch while preserving input order", async () => {
+    const { admin, member, teamId } = await team();
+    const now = new Date();
+    await getStore().rateLimits.hit(`invite:team:${teamId}`, INVITES_PER_TEAM.windowMs, now, INVITES_PER_TEAM.max - 2);
+
+    const res = await as(admin, `/api/teams/${teamId}/invites/batch`, {
+      method: "POST",
+      ...json({
+        emails: [
+          "first@example.com",
+          member.email,
+          "second@example.com",
+          "not-an-email",
+          "third@example.com",
+          "fourth@example.com",
+        ],
+      }),
+    });
+    expect(res.status).toBe(200);
+    const { results } = (await res.json()) as BatchInviteResponse;
+    expect(results.map((r) => [r.email, r.status])).toEqual([
+      ["first@example.com", "invited"],
+      [member.email.toLowerCase(), "already_member"],
+      ["second@example.com", "invited"],
+      ["not-an-email", "invalid"],
+      ["third@example.com", "limit_reached"],
+      ["fourth@example.com", "limit_reached"],
+    ]);
+  });
+
+  it("preserves input order under out-of-order concurrent sends and keeps empty strings un-deduplicated", async () => {
+    const { admin, member, teamId } = await team();
+    const { teams } = getStore();
+    const create = teams.createInvite.bind(teams);
+    const delays: Record<string, number> = {
+      "slow@example.com": 40,
+      "medium@example.com": 20,
+      "fast@example.com": 0,
+    };
+    const delayed = vi.spyOn(teams, "createInvite").mockImplementation(async (input) => {
+      const ms = delays[input.email] ?? 0;
+      if (ms > 0) await new Promise((resolve) => setTimeout(resolve, ms));
+      return create(input);
+    });
+    const res = await as(admin, `/api/teams/${teamId}/invites/batch`, {
+      method: "POST",
+      ...json({
+        emails: ["", "slow@example.com", "   ", "medium@example.com", member.email, "fast@example.com"],
+      }),
+    });
+    delayed.mockRestore();
+    expect(res.status).toBe(200);
+    const { results } = (await res.json()) as BatchInviteResponse;
+    expect(results.map((r) => [r.email, r.status])).toEqual([
+      ["", "invalid"],
+      ["slow@example.com", "invited"],
+      ["", "invalid"],
+      ["medium@example.com", "invited"],
+      [member.email.toLowerCase(), "already_member"],
+      ["fast@example.com", "invited"],
+    ]);
+  });
+
+  it("prefetches members and claims team rate limit once instead of per-address membership lookups", async () => {
+    const { admin, member, teamId } = await team();
+    const store = getStore();
+    const authAdapter = store.auth.adapter();
+    const getUserByEmail = vi.spyOn(authAdapter, "getUserByEmail" as never);
+    const adapterSpy = vi.spyOn(store.auth, "adapter").mockReturnValue(authAdapter);
+    const membersSpy = vi.spyOn(store.teams, "members");
+    const membershipSpy = vi.spyOn(store.teams, "membership");
+    const listInvitesSpy = vi.spyOn(store.teams, "listInvites");
+    const hitSpy = vi.spyOn(store.rateLimits, "hit");
+
+    try {
+      const res = await as(admin, `/api/teams/${teamId}/invites/batch`, {
+        method: "POST",
+        ...json({
+          emails: [
+            member.email,
+            "one@example.com",
+            "two@example.com",
+            "three@example.com",
+            "four@example.com",
+            "five@example.com",
+          ],
+        }),
+      });
+      expect(res.status).toBe(200);
+      const { results } = (await res.json()) as BatchInviteResponse;
+      expect(results.map((r) => r.status)).toEqual([
+        "already_member",
+        "invited",
+        "invited",
+        "invited",
+        "invited",
+        "invited",
+      ]);
+
+      expect(membersSpy).toHaveBeenCalledTimes(1);
+      expect(listInvitesSpy).toHaveBeenCalledTimes(1);
+      expect(getUserByEmail).not.toHaveBeenCalled();
+      // Only the caller's own teamAccess check calls teams.membership.
+      expect(membershipSpy).toHaveBeenCalledTimes(1);
+      expect(membershipSpy).toHaveBeenCalledWith(teamId, admin.id);
+
+      const teamHits = hitSpy.mock.calls.filter(([key]) => key === `invite:team:${teamId}`);
+      expect(teamHits).toHaveLength(1);
+      expect(teamHits[0]?.[3]).toBe(5);
+    } finally {
+      adapterSpy.mockRestore();
+      vi.restoreAllMocks();
+    }
+  });
 });
 
 describe("shareable team invite links", () => {

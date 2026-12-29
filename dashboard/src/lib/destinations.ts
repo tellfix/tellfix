@@ -45,7 +45,7 @@ const OAUTH_PROVIDERS = [
   "wrike",
   "teamwork",
 ] as const;
-export type OAuthCallbackProvider = (typeof OAUTH_PROVIDERS)[number];
+type OAuthCallbackProvider = (typeof OAUTH_PROVIDERS)[number];
 
 /** Returns the provider that just redirected back from OAuth, if any. */
 export function oauthCallbackProvider(params: URLSearchParams): OAuthCallbackProvider | null {
@@ -108,9 +108,9 @@ export function isProviderAvailable(provider: IntegrationProvider, state: Integr
   }
 }
 
-export type DestinationSummaryStatus = "Sending" | "Paused" | "Not configured";
+type DestinationSummaryStatus = "Sending" | "Paused" | "Not configured";
 
-export interface DestinationSummary {
+interface DestinationSummary {
   target: string | null;
   status: DestinationSummaryStatus;
 }

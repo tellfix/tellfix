@@ -22,6 +22,7 @@ import { useKeyboardReticle } from "../lib/use-keyboard-reticle.ts";
 import { describeMark } from "../lib/mark-label.ts";
 import { useStatus } from "../lib/use-status.ts";
 import { fmtDuration } from "../lib/time.ts";
+import { IconButton } from "./Buttons.tsx";
 import { DiscardStrip } from "./DiscardStrip.tsx";
 import { KeyboardReticle } from "./KeyboardReticle.tsx";
 import { useLiveAnnouncer } from "../lib/live-announcer-context.ts";
@@ -420,7 +421,7 @@ export function RecordOverlay({
                 aria-label="Remove mark"
                 onPointerDown={(e) => e.stopPropagation()}
                 onClick={() => remove(m.id)}
-                className="pointer-events-auto absolute flex h-[24px] w-[24px] items-center justify-center rounded-full border border-default bg-elevated text-emphasis shadow-3xl focus-ring hover:bg-interactive-hover"
+                className="pointer-events-auto absolute flex h-[24px] w-[24px] items-center justify-center rounded-full border border-default bg-elevated text-emphasis shadow-3xl focus-ring hover:bg-interactive-hover pointer-coarse:before:absolute pointer-coarse:before:-inset-[11px] pointer-coarse:before:content-['']"
                 style={{ left, top }}
               >
                 <X className="h-3 w-3" />
@@ -436,8 +437,9 @@ export function RecordOverlay({
           launcher, which sits in the customer's page; this doesn't. On a phone
           the bar is wider than the screen, so under 37rem it wraps onto two
           rows, without the gaps between groups, rather than pushing the clock
-          and Stop off the edges. Squared off, not a pill, since it holds words;
-          no border, its shadow sets it off the page. */}
+          and Stop off the edges. Under a finger its buttons are 44px, so there
+          it wraps at any width it doesn't fit. Squared off, not a pill, since it
+          holds words; no border, its shadow sets it off the page. */}
       <div className="pointer-events-none fixed inset-x-0 bottom-[calc(1.5rem+env(safe-area-inset-bottom,0px))] z-[2147483647] flex flex-col items-center gap-2">
         {confirmDiscard && onCancel && (
           <DiscardStrip
@@ -453,7 +455,7 @@ export function RecordOverlay({
         <div
           onPointerDown={(e) => e.stopPropagation()}
           ref={barRef}
-          className="pointer-events-auto flex items-center gap-1 rounded-2xl bg-elevated px-3 py-2 shadow-3xl max-[37rem]:max-w-[calc(100%-1rem)] max-[37rem]:flex-wrap max-[37rem]:justify-center"
+          className="pointer-events-auto flex items-center gap-1 rounded-2xl bg-elevated px-3 py-2 shadow-3xl max-[37rem]:max-w-[calc(100%-1rem)] max-[37rem]:flex-wrap max-[37rem]:justify-center pointer-coarse:max-w-[calc(100%-1rem)] pointer-coarse:flex-wrap pointer-coarse:justify-center"
         >
           {/* Capture status in one group: the dot, the clock and whether voice is
             going in all answer the same question - "what is being recorded right
@@ -492,7 +494,7 @@ export function RecordOverlay({
                   : "Voice on - click to mute"
             }
             aria-pressed={!muted && micOn}
-            className={`flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs focus-ring disabled:opacity-40 ${
+            className={`flex h-8 pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] items-center gap-1.5 rounded-md px-2.5 text-xs focus-ring disabled:cursor-not-allowed disabled:opacity-60 disabled:bg-transparent disabled:text-muted disabled:hover:bg-transparent disabled:hover:text-muted ${
               micOn && !muted
                 ? "bg-interactive-hover text-emphasis"
                 : "text-muted hover:bg-interactive-hover hover:text-emphasis"
@@ -538,15 +540,27 @@ export function RecordOverlay({
             title={`Colour: ${colorName(color)}`}
             aria-label={`Colour: ${colorName(color)}`}
             onClick={() => setColor(nextColor)}
-            className="flex h-8 w-8 items-center justify-center rounded-full focus-ring hover:bg-interactive-hover"
+            className="flex h-8 w-8 pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] items-center justify-center rounded-full focus-ring hover:bg-interactive-hover"
           >
             <span className="h-4 w-4 rounded-full border border-default" style={{ background: color }} />
           </button>
 
-          <IconButton label="Undo last mark" disabled={onPage === 0} onClick={undo}>
+          <IconButton
+            title="Undo last mark"
+            aria-label="Undo last mark"
+            disabled={onPage === 0}
+            onClick={undo}
+            className="h-8 w-8 rounded-full text-default hover:bg-interactive-hover hover:text-emphasis"
+          >
             <Undo2 className="h-4 w-4" />
           </IconButton>
-          <IconButton label="Clear all marks" disabled={onPage === 0} onClick={clearAll}>
+          <IconButton
+            title="Clear all marks"
+            aria-label="Clear all marks"
+            disabled={onPage === 0}
+            onClick={clearAll}
+            className="h-8 w-8 rounded-full text-default hover:bg-interactive-hover hover:text-emphasis"
+          >
             <Trash2 className="h-4 w-4" />
           </IconButton>
 
@@ -558,7 +572,7 @@ export function RecordOverlay({
               onClick={onPauseToggle}
               aria-label={paused ? "Resume recording" : "Pause recording"}
               title={paused ? "Resume recording" : "Pause recording"}
-              className="ml-1 flex items-center gap-1.5 rounded-md border border-default px-2.5 py-1 text-xs text-default focus-ring hover:bg-interactive-hover hover:text-emphasis"
+              className="ml-1 flex min-h-[24px] min-w-[24px] pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] items-center gap-1.5 rounded-md border border-default px-2.5 py-1 text-xs text-default focus-ring hover:bg-interactive-hover hover:text-emphasis"
             >
               {paused ? <Play className="h-3 w-3" /> : <Pause className="h-3 w-3" />}
               {paused ? "Resume" : "Pause"}
@@ -572,7 +586,7 @@ export function RecordOverlay({
               title="Discard recording"
               aria-label="Discard recording"
               onClick={requestDiscard}
-              className="ml-1 flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted focus-ring hover:bg-interactive-hover hover:text-emphasis"
+              className="ml-1 flex min-h-[24px] min-w-[24px] pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] items-center gap-1 rounded-md px-2 py-1 text-xs text-muted focus-ring hover:bg-interactive-hover hover:text-emphasis"
             >
               <X className="h-3.5 w-3.5" />
               Discard
@@ -582,7 +596,7 @@ export function RecordOverlay({
           <button
             type="button"
             onClick={onStop}
-            className="ml-1 flex items-center gap-1.5 rounded-md bg-brand px-3 py-1 text-xs font-bold text-on-brand focus-ring hover:bg-brand-hover"
+            className="ml-1 flex min-h-[24px] min-w-[24px] pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] items-center gap-1.5 rounded-md bg-brand px-3 py-1 text-xs font-bold text-on-brand focus-ring hover:bg-brand-hover"
           >
             <Square className="h-3 w-3" /> Stop
           </button>
@@ -615,34 +629,9 @@ function ToolButton({
       aria-label={label}
       aria-pressed={active}
       onClick={onClick}
-      className={`flex h-8 w-8 items-center justify-center rounded-full focus-ring ${
+      className={`flex h-8 w-8 pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] items-center justify-center rounded-full focus-ring ${
         active ? "bg-brand text-on-brand" : "text-default hover:bg-interactive-hover hover:text-emphasis"
       }`}
-    >
-      {children}
-    </button>
-  );
-}
-
-function IconButton({
-  label,
-  disabled,
-  onClick,
-  children,
-}: {
-  label: string;
-  disabled: boolean;
-  onClick: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      title={label}
-      aria-label={label}
-      disabled={disabled}
-      onClick={onClick}
-      className="flex h-8 w-8 items-center justify-center rounded-full text-default focus-ring hover:bg-interactive-hover hover:text-emphasis disabled:opacity-30 disabled:hover:bg-transparent"
     >
       {children}
     </button>

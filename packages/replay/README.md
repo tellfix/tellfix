@@ -60,7 +60,7 @@ inside it.
   --bb-replay-accent: #fff;
   --bb-replay-accent-hover: #d4d4d4;
   --bb-replay-accent-fg: #000;
-  --bb-replay-error-bg: rgba(239, 68, 68, 0.1);
+  --bb-replay-error-bg: #211010;
   --bb-replay-error-fg: #f87171;
   --bb-replay-radius: 12px;
 }

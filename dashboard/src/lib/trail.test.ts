@@ -6,7 +6,6 @@ import {
   buildCurl,
   consoleRows,
   formatPayload,
-  othersLabel,
   relativeClock,
   requestRows,
   slowInteractionRows,
@@ -47,8 +46,6 @@ describe("consoleRows", () => {
       { at: T0, level: "warn", text: "Stock is low", repeats: 3 },
       { at: T0 + 2, level: "log", text: "cart saved", repeats: 1 },
     ]);
-    expect(othersLabel(others)).toBe("Console messages");
-    expect(othersLabel(others.slice(0, 1))).toBe("Console warnings");
   });
 
   it("shows an older report's error list, and errors the trail didn't keep", () => {

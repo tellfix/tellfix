@@ -77,8 +77,8 @@ const bundledLoader: CaptureLoader = {
  *  person to the project they chose. */
 export const extensionTransport: Transport = {
   async send(report) {
-    const { id } = await ask({ type: "report", report });
-    return { id };
+    const { id, url } = await ask({ type: "report", report });
+    return url ? { id, url } : { id };
   },
 };
 

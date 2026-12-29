@@ -1,11 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  captureUrl,
   loadRecordCapture,
   loadScreenshotCapture,
-  RECORD_FILE,
   RECORD_GLOBAL,
-  SCREENSHOT_FILE,
   SCREENSHOT_GLOBAL,
   siblingScriptLoader,
 } from "./load-capture.ts";
@@ -17,17 +14,6 @@ afterEach(() => {
   document.head.innerHTML = "";
   delete published[SCREENSHOT_GLOBAL];
   delete published[RECORD_GLOBAL];
-});
-
-describe("captureUrl", () => {
-  it("sits beside the widget.js that loaded us, query and all dropped", () => {
-    expect(captureUrl(SCREENSHOT_FILE, "https://app.tellfix.app/widget.js?v=3")).toBe(
-      "https://app.tellfix.app/widget-capture-screenshot.js",
-    );
-    expect(captureUrl(RECORD_FILE, "https://cdn.test/tellfix/1.2/widget.js")).toBe(
-      "https://cdn.test/tellfix/1.2/widget-capture-record.js",
-    );
-  });
 });
 
 describe("loadScreenshotCapture", () => {

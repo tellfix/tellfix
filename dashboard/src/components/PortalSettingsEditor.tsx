@@ -6,7 +6,10 @@ import { ApiError, api, isAuthRedirect } from "../lib/api";
 import { savedFields, type ProjectChange } from "../lib/useProject";
 import { CopyButton } from "./CopyButton";
 import { Button } from "./ui/button";
+import { FormField } from "./ui/form-field";
 import { Input } from "./ui/input";
+import { StatusBanner } from "./ui/status-banner";
+import { SwitchRow } from "./ui/switch";
 
 // The backend's rule (backend/src/store/portal-slug.ts).
 const SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{0,48}[a-z0-9]$/;
@@ -31,42 +34,6 @@ function portalUrlFor(slug: string): string {
   return `${window.location.origin}${path}`;
 }
 
-function ToggleRow({
-  label,
-  description,
-  checked,
-  disabled,
-  onChange,
-}: {
-  label: string;
-  description: string;
-  checked: boolean;
-  disabled: boolean;
-  onChange: (next: boolean) => void;
-}) {
-  return (
-    <div className="flex items-center justify-between gap-4">
-      <div className="min-w-0">
-        <p className="text-sm text-emphasis">{label}</p>
-        <p className="mt-0.5 text-xs text-muted">{description}</p>
-      </div>
-      <button
-        type="button"
-        role="switch"
-        aria-checked={checked}
-        aria-label={label}
-        disabled={disabled}
-        onClick={() => onChange(!checked)}
-        className={`flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 focus-ring disabled:opacity-50 ${
-          checked ? "justify-end bg-brand" : "justify-start bg-interactive-hover"
-        }`}
-      >
-        <span aria-hidden className={`block h-4 w-4 rounded-full ${checked ? "bg-background" : "bg-elevated"}`} />
-      </button>
-    </div>
-  );
-}
-
 /** Per-project opt-in public voting portal & roadmap settings editor. */
 export function PortalSettingsEditor({
   project,
@@ -79,7 +46,8 @@ export function PortalSettingsEditor({
 }) {
   const [slug, setSlug] = useState(project.portalSlug ?? suggestSlug(project.name));
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [slugError, setSlugError] = useState<string | null>(null);
+  const [toggleError, setToggleError] = useState<string | null>(null);
 
   const normalizedDraft = slug.trim().toLowerCase();
   const slugDirty = normalizedDraft !== (project.portalSlug ?? "");
@@ -93,9 +61,19 @@ export function PortalSettingsEditor({
     return (err as Error).message;
   }
 
-  async function patch(body: { portalEnabled?: boolean; portalSlug?: string | null; portalShowDeclined?: boolean }) {
+  function isSlugApiError(err: unknown): boolean {
+    return (
+      err instanceof ApiError && (err.body.code === "portal_slug_taken" || err.body.code === "portal_slug_required")
+    );
+  }
+
+  async function patch(
+    body: { portalEnabled?: boolean; portalSlug?: string | null; portalShowDeclined?: boolean },
+    source: "slug" | "toggle",
+  ) {
     setSaving(true);
-    setError(null);
+    setSlugError(null);
+    setToggleError(null);
     try {
       const updated = await api.updateProject(project.id, body);
       onChange(savedFields(updated, body));
@@ -103,7 +81,11 @@ export function PortalSettingsEditor({
         setSlug(updated.portalSlug ?? "");
       }
     } catch (err) {
-      if (!isAuthRedirect(err)) setError(formatError(err));
+      if (!isAuthRedirect(err)) {
+        const message = formatError(err);
+        if (source === "slug" || isSlugApiError(err)) setSlugError(message);
+        else setToggleError(message);
+      }
     } finally {
       setSaving(false);
     }
@@ -111,74 +93,88 @@ export function PortalSettingsEditor({
 
   function toggleEnabled(next: boolean) {
     if (!next) {
-      void patch({ portalEnabled: false });
+      void patch({ portalEnabled: false }, "toggle");
       return;
     }
     const candidate = normalizedDraft || project.portalSlug || "";
     if (!candidate) {
-      setError("Choose a portal slug before enabling the public portal.");
+      setToggleError(null);
+      setSlugError("Choose a portal slug before enabling the public portal.");
       return;
     }
     if (!SLUG_PATTERN.test(candidate)) {
-      setError(SLUG_RULE);
+      setToggleError(null);
+      setSlugError(SLUG_RULE);
       return;
     }
-    void patch({ portalEnabled: true, portalSlug: candidate });
+    void patch({ portalEnabled: true, portalSlug: candidate }, "toggle");
   }
 
   function saveSlug(e: React.SubmitEvent) {
     e.preventDefault();
     if (!normalizedDraft) {
       if (project.portalEnabled) {
-        setError("Disable the public portal before clearing its slug.");
+        setToggleError(null);
+        setSlugError("Disable the public portal before clearing its slug.");
         return;
       }
-      void patch({ portalSlug: null });
+      void patch({ portalSlug: null }, "slug");
       return;
     }
     if (!SLUG_PATTERN.test(normalizedDraft)) {
-      setError(SLUG_RULE);
+      setToggleError(null);
+      setSlugError(SLUG_RULE);
       return;
     }
-    void patch({ portalSlug: normalizedDraft });
+    void patch({ portalSlug: normalizedDraft }, "slug");
   }
 
   return (
     <div className="space-y-5 rounded-xl bg-elevated p-5">
-      <ToggleRow
+      <SwitchRow
         label="Enable public voting portal"
         description="Publish a guest-accessible roadmap and upvote board for features you mark public."
         checked={project.portalEnabled}
-        disabled={!admin || saving}
-        onChange={toggleEnabled}
+        disabled={!admin}
+        busy={saving}
+        onCheckedChange={toggleEnabled}
       />
 
       <form onSubmit={saveSlug}>
-        <label className="block text-sm text-emphasis" htmlFor={`portal-slug-${project.id}`}>
-          Portal URL slug
-        </label>
-        <p className="mt-0.5 text-xs text-muted">
-          Guests visit <code>/p/{normalizedDraft || "your-slug"}/features</code>. Only features marked public appear.
-        </p>
-        <div className="mt-2 flex items-center gap-2">
-          <Input
-            id={`portal-slug-${project.id}`}
-            value={slug}
-            disabled={!admin || saving}
-            maxLength={SLUG_MAX}
-            onChange={(e) => {
-              setSlug(e.target.value.toLowerCase());
-              setError(null);
-            }}
-            placeholder="acme-app"
-            className="flex-1"
-          />
-          {admin && (
-            <Button type="submit" variant="outline" size="sm" disabled={saving || !slugDirty}>
-              Save slug
-            </Button>
+        <FormField
+          id={`portal-slug-${project.id}`}
+          label="Portal URL slug"
+          hint={
+            <>
+              Guests visit <code>/p/{normalizedDraft || "your-slug"}/features</code>. Only features marked public
+              appear.
+            </>
+          }
+          hintAbove
+          error={slugError}
+        >
+          {(control) => (
+            <div className="mt-2 flex items-center gap-2">
+              <Input
+                {...control}
+                value={slug}
+                disabled={!admin || saving}
+                maxLength={SLUG_MAX}
+                onChange={(e) => {
+                  setSlug(e.target.value.toLowerCase());
+                  setSlugError(null);
+                }}
+                placeholder="acme-app"
+                className="flex-1"
+              />
+              {admin && (
+                <Button type="submit" variant="outline" size="sm" disabled={saving || !slugDirty}>
+                  Save slug
+                </Button>
+              )}
+            </div>
           )}
-        </div>
+        </FormField>
       </form>
 
       {activeUrl && (
@@ -192,7 +188,7 @@ export function PortalSettingsEditor({
               href={`/p/${encodeURIComponent(project.portalSlug ?? "")}/features`}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1 text-xs text-emphasis underline underline-offset-4 focus-ring"
+              className="hit-target-y inline-flex items-center gap-1 text-xs text-emphasis underline underline-offset-4 focus-ring"
             >
               Open <ExternalLink className="h-3.5 w-3.5" />
             </a>
@@ -200,19 +196,16 @@ export function PortalSettingsEditor({
         </div>
       )}
 
-      <ToggleRow
+      <SwitchRow
         label="Show declined features on portal"
         description="Off by default so the public roadmap focuses on open and shipped work."
         checked={project.portalShowDeclined}
-        disabled={!admin || saving}
-        onChange={(portalShowDeclined) => void patch({ portalShowDeclined })}
+        disabled={!admin}
+        busy={saving}
+        onCheckedChange={(portalShowDeclined) => void patch({ portalShowDeclined }, "toggle")}
       />
 
-      {error && (
-        <p role="alert" className="text-xs text-error">
-          {error}
-        </p>
-      )}
+      {toggleError && <StatusBanner className="text-xs">{toggleError}</StatusBanner>}
     </div>
   );
 }

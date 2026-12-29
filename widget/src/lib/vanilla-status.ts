@@ -26,7 +26,7 @@ export type LauncherStatus =
   | { kind: "loading" }
   | { kind: "error"; onRetry: () => void; onDismiss: () => void };
 
-export interface VanillaStatusPopoverOptions {
+interface VanillaStatusPopoverOptions {
   container: HTMLElement;
   position: Position;
   aboveLauncher: boolean;

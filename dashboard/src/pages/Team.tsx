@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router";
 import { useSession } from "@hono/auth-js/react";
 import type {
@@ -49,11 +49,9 @@ import { LAST_PROJECT_KEY, useProject } from "../lib/useProject";
 import { usePageTitle } from "../lib/page-title";
 import { LOCALHOST_ORIGIN, normalizeOrigin, timeAgo, userInitial } from "../lib/utils";
 
-const selectClass =
-  "h-8 rounded-md border border-interactive px-2 text-xs text-emphasis focus-ring disabled:opacity-50 data-[state=open]:ring-[3px] data-[state=open]:ring-focus";
+const selectClass = "h-8 rounded-md border border-interactive px-2 text-xs text-emphasis";
 
-const formSelectClass =
-  "h-10 rounded-lg border border-interactive px-3 text-sm text-emphasis focus-ring data-[state=open]:ring-[3px] data-[state=open]:ring-focus";
+const formSelectClass = "h-10 rounded-lg border border-interactive px-3 text-sm text-emphasis";
 
 const LINK_BADGE_VARIANTS = {
   active: "default",
@@ -251,7 +249,7 @@ function InviteForm({ teamId, onInvited }: { teamId: string; onInvited: () => vo
               }}
               placeholder="teammate@company.com, alex@company.com&#10;Separate multiple addresses with commas, semicolons, or new lines"
               disabled={busy}
-              className="w-full min-w-0 rounded-lg border border-interactive bg-transparent px-3 py-2 text-sm text-emphasis placeholder:text-muted focus-ring aria-invalid:border-error disabled:pointer-events-none disabled:opacity-50"
+              className="w-full min-w-0 rounded-lg border border-interactive bg-transparent px-3 py-2 text-sm text-emphasis placeholder:text-muted focus-ring aria-invalid:border-error disabled:cursor-not-allowed disabled:border-default disabled:bg-elevated disabled:text-muted"
             />
           )}
         </FormField>
@@ -285,45 +283,67 @@ function InviteForm({ teamId, onInvited }: { teamId: string; onInvited: () => vo
   );
 }
 
+function inviteLinkUsage(link: TeamInviteLink): string {
+  return link.maxUses === null
+    ? `${link.useCount} ${link.useCount === 1 ? "use" : "uses"}`
+    : `${link.useCount} / ${link.maxUses} uses`;
+}
+
+function inviteLinkExpiry(link: TeamInviteLink): string {
+  if (!link.expiresAt) return "no expiry";
+  const date = new Date(link.expiresAt).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  return inviteExpired(link.expiresAt) ? `expired ${date}` : `expires ${date}`;
+}
+
 function inviteLinkDetail(link: TeamInviteLink): string {
-  const uses =
-    link.maxUses === null
-      ? `${link.useCount} ${link.useCount === 1 ? "use" : "uses"}`
-      : `${link.useCount} / ${link.maxUses} uses`;
-  const parts = [`created ${timeAgo(link.createdAt)}`, uses];
-  if (link.expiresAt) {
-    const date = new Date(link.expiresAt).toLocaleDateString("en-US", { month: "short", day: "numeric" });
-    parts.push(inviteExpired(link.expiresAt) ? `expired ${date}` : `expires ${date}`);
-  } else {
-    parts.push("no expiry");
-  }
-  return parts.join(" · ");
+  return [`created ${timeAgo(link.createdAt)}`, inviteLinkUsage(link), inviteLinkExpiry(link)].join(" · ");
 }
 
 function ShareableInviteLinks({
   teamId,
+  teamName,
   links,
   loadError,
+  actionError,
   busy,
   onRetry,
   onCreated,
   onRevoke,
+  onActionError,
 }: {
   teamId: string;
+  teamName: string;
   links: TeamInviteLink[];
   loadError: string | null;
+  actionError: string | null;
   busy: string | null;
   onRetry: () => void;
   onCreated: () => void;
-  onRevoke: (linkId: string) => void;
+  onRevoke: (linkId: string) => Promise<void>;
+  onActionError: (error: string | null) => void;
 }) {
   const [expiry, setExpiry] = useState<string>(DEFAULT_INVITE_LINK_EXPIRY);
   const [maxUsesInput, setMaxUsesInput] = useState("");
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [created, setCreated] = useState<CreatedTeamInviteLink | null>(null);
+  const [pendingRevoke, setPendingRevoke] = useState<TeamInviteLink | null>(null);
+  const [revokeError, setRevokeError] = useState<string | null>(null);
+  const errorId = useId();
   // Revoked since, or stopped by a removal: no longer worth copying.
   const shown = links.some((l) => l.id === created?.id && inviteLinkStatus(l) !== "active") ? null : created;
+
+  async function confirmRevokeLink() {
+    if (!pendingRevoke) return;
+    const target = pendingRevoke;
+    setRevokeError(null);
+    try {
+      await onRevoke(target.id);
+      setPendingRevoke(null);
+    } catch (err) {
+      if (!isAuthRedirect(err)) setRevokeError((err as Error).message);
+    }
+  }
 
   async function create(e: React.SubmitEvent) {
     e.preventDefault();
@@ -339,6 +359,7 @@ function ShareableInviteLinks({
     }
     setCreating(true);
     setError(null);
+    onActionError(null);
     try {
       const next = await api.createTeamInviteLink(teamId, {
         expiresInDays: expiresInDays(expiry),
@@ -357,35 +378,61 @@ function ShareableInviteLinks({
   return (
     <div className="space-y-2.5">
       <div className="rounded-xl bg-elevated px-4 py-3.5">
-        <form onSubmit={create} className="flex flex-col gap-2 sm:flex-row sm:items-center">
-          <Select
-            value={expiry}
-            onValueChange={setExpiry}
-            disabled={creating}
-            aria-label="Link expiry"
-            align="start"
-            className={formSelectClass}
-            options={[...INVITE_LINK_EXPIRY_OPTIONS]}
-          />
-          <Input
-            type="number"
-            min={1}
-            max={1000}
-            value={maxUsesInput}
-            onChange={(e) => {
-              setMaxUsesInput(e.target.value);
-              setError(null);
-            }}
-            placeholder="Max uses (optional)"
-            aria-label="Max uses"
-            disabled={creating}
-            className="sm:w-44"
-          />
+        <form onSubmit={create} className="flex flex-col gap-2 sm:flex-row sm:items-end">
+          <FormField
+            label="Link expiry"
+            labelClassName="mb-1 text-xs text-muted"
+            describedBy={error ? errorId : undefined}
+          >
+            {(control, ids) => (
+              <Select
+                {...control}
+                aria-labelledby={ids.labelId}
+                value={expiry}
+                onValueChange={(next) => {
+                  setExpiry(next);
+                  setError(null);
+                }}
+                disabled={creating}
+                align="start"
+                className={`${formSelectClass} w-full sm:w-auto`}
+                options={[...INVITE_LINK_EXPIRY_OPTIONS]}
+              />
+            )}
+          </FormField>
+          <FormField
+            label="Max uses"
+            labelClassName="mb-1 text-xs text-muted"
+            invalid={Boolean(error)}
+            describedBy={error ? errorId : undefined}
+          >
+            {(control) => (
+              <Input
+                {...control}
+                type="number"
+                min={1}
+                max={1000}
+                value={maxUsesInput}
+                onChange={(e) => {
+                  setMaxUsesInput(e.target.value);
+                  setError(null);
+                }}
+                placeholder="Optional"
+                aria-label="Max uses"
+                disabled={creating}
+                className="sm:w-44"
+              />
+            )}
+          </FormField>
           <Button type="submit" disabled={creating} className="sm:ml-auto">
             {creating ? "Creating…" : "Create link"}
           </Button>
         </form>
-        {error && <StatusBanner className="mt-2.5 text-xs">{error}</StatusBanner>}
+        {error && (
+          <StatusBanner id={errorId} className="mt-2.5 text-xs">
+            {error}
+          </StatusBanner>
+        )}
         {shown && (
           <div className="mt-3 space-y-2">
             <StatusBanner variant="status" className="text-sm">
@@ -403,7 +450,7 @@ function ShareableInviteLinks({
       </div>
 
       {(links.length > 0 || loadError) && (
-        <SettingsListCard error={loadError} onRetry={onRetry}>
+        <SettingsListCard error={loadError} onRetry={onRetry} actionError={pendingRevoke ? null : actionError}>
           {links.map((link) => {
             const status = inviteLinkStatus(link);
             const title = `${ROLE_LABELS[link.role]} link`;
@@ -414,18 +461,21 @@ function ShareableInviteLinks({
                   <span className="block truncate text-sm text-emphasis" title={title}>
                     {title}
                   </span>
-                  <span className="block truncate text-xs text-muted" title={detail}>
+                  <span className="block truncate text-xs tabular-nums text-muted" title={detail}>
                     {detail}
                   </span>
                 </span>
                 <Badge variant={LINK_BADGE_VARIANTS[status]}>{INVITE_LINK_STATUS_LABELS[status]}</Badge>
-                {status !== "revoked" && (
+                {status === "active" && (
                   <Button
                     variant="ghost"
                     size="sm"
                     disabled={busy !== null}
                     className="text-error hover:text-error"
-                    onClick={() => onRevoke(link.id)}
+                    onClick={() => {
+                      setRevokeError(null);
+                      setPendingRevoke(link);
+                    }}
                   >
                     Revoke
                   </Button>
@@ -435,6 +485,26 @@ function ShareableInviteLinks({
           })}
         </SettingsListCard>
       )}
+
+      <ConfirmDialog
+        open={pendingRevoke !== null}
+        title="Revoke shareable link?"
+        description={
+          pendingRevoke
+            ? `Anyone using this ${ROLE_LABELS[pendingRevoke.role]} link (${inviteLinkUsage(pendingRevoke)}, ${inviteLinkExpiry(pendingRevoke)}) will no longer be able to join ${teamName}. This cannot be undone.`
+            : ""
+        }
+        confirmLabel="Revoke link"
+        busyLabel="Revoking…"
+        busy={pendingRevoke !== null && busy === `revoke-link:${pendingRevoke.id}`}
+        error={revokeError}
+        onCancel={() => {
+          if (revokeError) onActionError(revokeError);
+          setPendingRevoke(null);
+          setRevokeError(null);
+        }}
+        onConfirm={() => void confirmRevokeLink()}
+      />
     </div>
   );
 }
@@ -551,6 +621,8 @@ function TeamProjectForm({ teamId, onCreated }: { teamId: string; onCreated: (pr
   );
 }
 
+type ActionSection = "links" | "members" | "invites";
+
 /** The Team page, for whichever Team it is given. */
 function TeamSettings({
   team,
@@ -574,7 +646,11 @@ function TeamSettings({
   const [inviteLinks, setInviteLinks] = useState<TeamInviteLink[]>([]);
   const [linksError, setLinksError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [actionErrors, setActionErrors] = useState<Record<ActionSection, string | null>>({
+    links: null,
+    members: null,
+    invites: null,
+  });
   const [busy, setBusy] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
   const [pendingRevoke, setPendingRevoke] = useState<TeamInvite | null>(null);
@@ -616,14 +692,29 @@ function TeamSettings({
 
   const myEmail = session?.user?.email?.toLowerCase();
 
-  async function run(key: string, action: () => Promise<unknown>) {
+  function setSectionError(section: ActionSection, message: string | null) {
+    setActionErrors((prev) => ({ ...prev, [section]: message }));
+  }
+
+  async function run(section: ActionSection, key: string, action: () => Promise<unknown>) {
     setBusy(key);
-    setActionError(null);
+    setSectionError(section, null);
     try {
       await action();
       setReload((n) => n + 1);
     } catch (err) {
-      if (!isAuthRedirect(err)) setActionError((err as Error).message);
+      if (!isAuthRedirect(err)) setSectionError(section, (err as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function revokeInviteLink(linkId: string) {
+    setBusy(`revoke-link:${linkId}`);
+    setSectionError("links", null);
+    try {
+      await api.revokeTeamInviteLink(teamId, linkId);
+      setReload((n) => n + 1);
     } finally {
       setBusy(null);
     }
@@ -638,7 +729,7 @@ function TeamSettings({
       tone: "destructive",
       onConfirm: async () => {
         setBusy(`remove:${userId}`);
-        setActionError(null);
+        setSectionError("members", null);
         try {
           await api.removeMember(teamId, userId);
           localStorage.removeItem(LAST_PROJECT_KEY);
@@ -662,7 +753,7 @@ function TeamSettings({
       busyLabel: "Removing…",
       tone: "destructive",
       onConfirm: async () => {
-        setActionError(null);
+        setSectionError("members", null);
         await api.removeMember(teamId, member.userId);
         setReload((n) => n + 1);
       },
@@ -674,6 +765,7 @@ function TeamSettings({
     const target = pendingRevoke;
     setBusy(`revoke:${target.id}`);
     setRevokeError(null);
+    setSectionError("invites", null);
     try {
       await api.revokeInvite(teamId, target.id);
       setPendingRevoke(null);
@@ -699,7 +791,13 @@ function TeamSettings({
           label="Invite"
           hint={`Paste one or more addresses. They join when they sign in with the address you invite. ${ROLE_LABELS.member}: ${ROLE_HINTS.member.toLowerCase()}. ${ROLE_LABELS.admin}: ${ROLE_HINTS.admin.toLowerCase()}.`}
         >
-          <InviteForm teamId={teamId} onInvited={() => setReload((n) => n + 1)} />
+          <InviteForm
+            teamId={teamId}
+            onInvited={() => {
+              setSectionError("invites", null);
+              setReload((n) => n + 1);
+            }}
+          />
         </SettingsSection>
       )}
 
@@ -710,15 +808,18 @@ function TeamSettings({
         >
           <ShareableInviteLinks
             teamId={teamId}
+            teamName={team.name}
             links={inviteLinks}
             loadError={linksError}
+            actionError={actionErrors.links}
             busy={busy}
             onRetry={() => {
               setLinksError(null);
               setReload((n) => n + 1);
             }}
             onCreated={() => setReload((n) => n + 1)}
-            onRevoke={(linkId) => void run(`revoke-link:${linkId}`, () => api.revokeTeamInviteLink(teamId, linkId))}
+            onRevoke={revokeInviteLink}
+            onActionError={(msg) => setSectionError("links", msg)}
           />
         </SettingsSection>
       )}
@@ -734,7 +835,7 @@ function TeamSettings({
             setError(null);
             setReload((n) => n + 1);
           }}
-          actionError={actionError}
+          actionError={actionErrors.members}
         >
           {members?.map((m) => {
             const self = m.email.toLowerCase() === myEmail;
@@ -764,7 +865,8 @@ function TeamSettings({
                     align="end"
                     onValueChange={(v) => {
                       const next = roles.find((r) => r === v);
-                      if (next) void run(`role:${m.userId}`, () => api.setMemberRole(teamId, m.userId, next));
+                      if (next)
+                        void run("members", `role:${m.userId}`, () => api.setMemberRole(teamId, m.userId, next));
                     }}
                     className={selectClass}
                     options={roles.map((r: TeamRole) => ({ value: r, label: ROLE_LABELS[r] }))}
@@ -797,7 +899,7 @@ function TeamSettings({
 
       {admin && invites.length > 0 && (
         <SettingsSection label="Pending invites" hint="Waiting for these addresses to sign in and accept.">
-          <SettingsListCard>
+          <SettingsListCard actionError={actionErrors.invites}>
             {invites.map((invite) => {
               const expired = inviteExpired(invite.expiresAt);
               return (
@@ -820,7 +922,9 @@ function TeamSettings({
                     size="sm"
                     disabled={busy !== null}
                     onClick={() =>
-                      void run(`resend:${invite.id}`, () => api.createInvite(teamId, invite.email, invite.role))
+                      void run("invites", `resend:${invite.id}`, () =>
+                        api.createInvite(teamId, invite.email, invite.role),
+                      )
                     }
                   >
                     {expired ? "Renew" : "Resend"}

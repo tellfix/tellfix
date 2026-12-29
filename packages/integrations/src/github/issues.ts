@@ -146,3 +146,35 @@ export async function getGithubIssueState(
     issue: { state: "closed", reason: typeof body.state_reason === "string" ? body.state_reason : null },
   };
 }
+
+/** Posts a comment on one issue. Returns the created comment's id. */
+export async function createGithubIssueComment(
+  options: IssueCallOptions,
+  body: string,
+): Promise<{ ok: true; id: string } | CallFailure> {
+  let token: string;
+  try {
+    token = await resolveToken(options.token);
+  } catch (err) {
+    return { ok: false, error: `token: ${errorMessage(err)}` };
+  }
+  let res;
+  try {
+    res = await githubRequest({
+      method: "POST",
+      path: `/repos/${encodeURIComponent(options.owner)}/${encodeURIComponent(options.repo)}/issues/${options.number}/comments`,
+      token,
+      body: { body },
+      apiUrl: options.apiUrl,
+      fetch: options.fetch,
+    });
+  } catch (err) {
+    return { ok: false, error: errorMessage(err) };
+  }
+  if (res.status !== 201) return { ok: false, status: res.status, error: githubErrorMessage(res.status, res.body) };
+  const id = isRecord(res.body) ? res.body.id : undefined;
+  if (typeof id !== "number" && typeof id !== "string") {
+    return { ok: false, status: res.status, error: "GitHub returned an unexpected comment body" };
+  }
+  return { ok: true, id: String(id) };
+}

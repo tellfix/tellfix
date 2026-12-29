@@ -12,7 +12,6 @@ import {
   recordBillableReport,
   releaseTranscriptionSlot,
   subtractBillingCycle,
-  teamHasAccess,
   teamsWithAccess,
   userCoveredByTeam,
   userHasAccess,
@@ -293,13 +292,13 @@ describe("billingStateFor", () => {
   });
 });
 
-describe("teamsWithAccess & teamHasAccess", () => {
+describe("teamsWithAccess", () => {
   it("resolves multiple teams in one ownersForTeams call and one subscriptionsForUsers call, never calling members or subscriptionFor", async () => {
     const members = vi.fn(() => {
-      throw new Error("teamHasAccess must not call teams.members");
+      throw new Error("teamsWithAccess must not call teams.members");
     });
     const subscriptionFor = vi.fn(() => {
-      throw new Error("teamHasAccess must not call billing.subscriptionFor");
+      throw new Error("teamsWithAccess must not call billing.subscriptionFor");
     });
     const ownersForTeams = vi.fn().mockResolvedValue([
       { teamId: "t1", userId: "o1", email: "o1@acme.test" },
@@ -351,27 +350,6 @@ describe("teamsWithAccess & teamHasAccess", () => {
     expect(await teamsWithAccess(deps, ["t1", "t2"])).toEqual(new Set(["t1", "t2"]));
     expect(subscriptionsForUsers).not.toHaveBeenCalled();
     expect(billing.store.trialsForEmails).not.toHaveBeenCalled();
-  });
-
-  it("regression: teamHasAccess never calls teams.members or subscriptionFor", async () => {
-    const members = vi.fn();
-    const subscriptionFor = vi.fn();
-    const ownersForTeams = vi.fn().mockResolvedValue([
-      { teamId: "t1", userId: "o1", email: "o1@acme.test" },
-      { teamId: "t1", userId: "o2", email: "o2@acme.test" },
-    ]);
-    const subscriptionsForUsers = vi.fn().mockResolvedValue([makeSubscription({ userId: "o2", status: "active" })]);
-    const billing = makeBilling({ subscriptionFor, subscriptionsForUsers });
-    const deps = {
-      billing,
-      store: { teams: { members, ownersForTeams } },
-    } as unknown as Deps;
-
-    expect(await teamHasAccess(deps, "t1")).toBe(true);
-    expect(members).not.toHaveBeenCalled();
-    expect(subscriptionFor).not.toHaveBeenCalled();
-    expect(ownersForTeams).toHaveBeenCalledTimes(1);
-    expect(subscriptionsForUsers).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -494,7 +472,7 @@ describe("batched team access matches the per-team rule it replaced", () => {
     expect(legacy).toEqual(expected);
 
     expect(await teamsWithAccess(deps, teamIds, NOW)).toEqual(expected);
-    for (const id of teamIds) expect(await teamHasAccess(deps, id, NOW), id).toBe(expected.has(id));
+    for (const id of teamIds) expect((await teamsWithAccess(deps, [id], NOW)).has(id), id).toBe(expected.has(id));
     // Any subset, in any order, with repeats, answers the same.
     expect(await teamsWithAccess(deps, ["t_none", "t_coowners", "t_none", "t_missing"], NOW)).toEqual(
       new Set(["t_coowners"]),
