@@ -21,6 +21,7 @@ import {
   teamRole,
   waitlistEmailStatus,
   webhookAutoPause,
+  widgetLauncherStyle,
 } from "./validators.ts";
 
 const statusCounts = v.object({
@@ -60,9 +61,7 @@ export default defineSchema({
     scope: v.optional(v.string()),
     id_token: v.optional(v.string()),
     session_state: v.optional(v.string()),
-  })
-    .index("by_provider_account", ["provider", "providerAccountId"])
-    .index("by_user", ["userId"]),
+  }).index("by_provider_account", ["provider", "providerAccountId"]),
 
   verificationTokens: defineTable({
     identifier: v.string(),
@@ -165,6 +164,10 @@ export default defineSchema({
         confirmationMessage: v.optional(v.string()),
       }),
     ),
+    widgetColor: v.optional(nullable(v.string())),
+    widgetLauncherStyle: v.optional(widgetLauncherStyle),
+    widgetLauncherLabel: v.optional(nullable(v.string())),
+    widgetLogoKey: v.optional(nullable(v.string())),
     sendReceiptEmail: v.optional(v.boolean()),
     sendResolutionEmail: v.optional(v.boolean()),
     replyToEmail: v.optional(nullable(v.string())),
@@ -192,6 +195,14 @@ export default defineSchema({
         feature: statusCounts,
         oldest: v.optional(nullable(v.number())),
         cursor: nullable(v.string()),
+      }),
+    ),
+    // Missing before migrations:usageBuckets. A non-null cursor means daily
+    // usage buckets are still being backfilled for issues before `cutoff`.
+    usageIndex: v.optional(
+      v.object({
+        cursor: nullable(v.string()),
+        cutoff: v.number(),
       }),
     ),
     // How many of those are feature requests, kept the same way. Absent on
@@ -317,6 +328,7 @@ export default defineSchema({
   })
     .index("with_id", ["id"])
     .index("by_issue", ["issueId", "createdAt"])
+    .index("by_issue_open", ["issueId", "parentCommentId", "resolvedAt"])
     .index("by_parent", ["parentCommentId"])
     .index("by_project_open_issue", ["projectId", "parentCommentId", "resolvedAt", "issueId"]),
 
@@ -337,10 +349,7 @@ export default defineSchema({
     commentId: v.string(),
     mentionedUserId: v.string(),
     createdAt: v.number(),
-  })
-    .index("by_comment", ["commentId"])
-    .index("by_user", ["mentionedUserId"])
-    .index("by_comment_user", ["commentId", "mentionedUserId"]),
+  }).index("by_comment", ["commentId"]),
 
   connections: defineTable({
     id: v.string(),
@@ -447,6 +456,14 @@ export default defineSchema({
     sentAt: v.number(),
   }).index("by_user_period_threshold", ["userId", "periodStart", "threshold"]),
 
+  // Daily billable issue counts per project (UTC midnight buckets), maintained
+  // by issues.create / issues.removeMany and backfilled by migrations:usageBuckets.
+  usageBuckets: defineTable({
+    projectId: v.string(),
+    dayStart: v.number(),
+    count: v.number(),
+  }).index("by_project_day", ["projectId", "dayStart"]),
+
   webhookEvents: defineTable({
     id: v.string(),
     type: v.string(),
@@ -518,7 +535,6 @@ export default defineSchema({
     expiresAt: nullable(v.number()),
     revokedAt: nullable(v.number()),
   })
-    .index("with_id", ["id"])
     .index("by_hash", ["tokenHash"])
     .index("by_issue", ["issueId"]),
 

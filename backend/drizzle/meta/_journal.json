@@ -327,8 +327,15 @@
     {
       "idx": 46,
       "version": "7",
+      "when": 1798026000000,
+      "tag": "0046_widget_visual_branding",
+      "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
       "when": 1798050000000,
-      "tag": "0046_widget_locale_and_copy",
+      "tag": "0047_widget_locale_and_copy",
       "breakpoints": true
     }
   ]

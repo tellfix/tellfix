@@ -1,5 +1,11 @@
 import { boolean, index, jsonb, pgTable, primaryKey, text, timestamp } from "drizzle-orm/pg-core";
-import type { EmailCaptureMode, ProjectKey, WidgetCopyOverrides, WidgetLocaleSetting } from "@tellfix/shared";
+import type {
+  EmailCaptureMode,
+  ProjectKey,
+  WidgetCopyOverrides,
+  WidgetLauncherStyle,
+  WidgetLocaleSetting,
+} from "@tellfix/shared";
 
 import type { SealedCredentials } from "../../store/credentials.ts";
 
@@ -37,6 +43,10 @@ export const projects = pgTable(
     widgetLocale: text("widget_locale").$type<WidgetLocaleSetting>().notNull().default("en"),
     // Optional plain-text copy overrides for key visitor-facing widget labels.
     widgetCopy: jsonb("widget_copy").$type<WidgetCopyOverrides>().notNull().default({}),
+    widgetColor: text("widget_color"),
+    widgetLauncherStyle: text("widget_launcher_style").$type<WidgetLauncherStyle>().notNull().default("circle"),
+    widgetLauncherLabel: text("widget_launcher_label"),
+    widgetLogoKey: text("widget_logo_key"),
     // Whether the widget asks unauthenticated visitors for an optional name.
     nameCapture: boolean("name_capture").notNull().default(false),
     // Automated confirmation email sent to reporters who supply an email.

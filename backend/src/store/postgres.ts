@@ -1,4 +1,15 @@
-import type { AppInfo, DeviceInfo, Identity, ReportField, ReportPlatform } from "@tellfix/shared";
+import type {
+  AppInfo,
+  CapturedMetadata,
+  CrashSummary,
+  DeviceInfo,
+  Identity,
+  IssueKind,
+  IssuePriority,
+  IssueStatus,
+  ReportField,
+  ReportPlatform,
+} from "@tellfix/shared";
 import { DrizzleAdapter } from "@auth/drizzle-adapter";
 import {
   and,
@@ -62,6 +73,7 @@ import {
 } from "../db/schema/index.ts";
 import { cursorPriorityRank, noStatusCounts, priorityRank, searchTerms } from "../lib/issue-search.ts";
 import { leaseCutoff, SCHEDULED_RETRIES } from "./delivery-rules.ts";
+import { planBulkSetIssueTags, planBulkUpdateIssueTags, planSetIssueTags } from "./issue-tags.ts";
 import { InvalidAssigneeError, planTriageWrite } from "./issue-triage.ts";
 import { PortalSlugConflictError } from "./portal-slug.ts";
 import { planSubscriptionWrite } from "./subscription-write.ts";
@@ -75,12 +87,14 @@ import {
 } from "./webhook-health.ts";
 import type {
   DestinationRecord,
+  FeatureRecipientRecord,
   FeatureRequestRecord,
   FullStore,
   InviteAcceptance,
   InviteLinkAcceptance,
   IssueContentFilter,
   IssueCursor,
+  IssueExportRecord,
   IssueFilter,
   IssueSort,
   IssueSummaryRecord,
@@ -112,6 +126,72 @@ const issueHaystack = sql`lower(concat_ws(' ',
  *  so `ORDER BY weight DESC, created_at DESC, id DESC` and `(weight, created_at, id) < (...)`
  *  use a single backward index scan with no sort node. */
 const issuePriorityWeight = sql<number>`(case ${issues.priority} when 'urgent' then 4 when 'high' then 3 when 'medium' then 2 when 'low' then 1 else 0 end)`;
+
+/** Explicit lean column & JSONB projection for CSV export queries (`listExportRows`, `getExportRowsByIds`). */
+const issueExportColumns = {
+  id: issues.id,
+  projectId: issues.projectId,
+  createdAt: issues.createdAt,
+  status: issues.status,
+  priority: issues.priority,
+  statusChangedAt: issues.statusChangedAt,
+  assigneeId: issues.assigneeId,
+  kind: issues.kind,
+  text: issues.text,
+  crash: issues.crash,
+  consoleErrorCount: sql<number>`case when jsonb_typeof(${issues.metadata}->'consoleErrors') = 'array' then jsonb_array_length(${issues.metadata}->'consoleErrors') else 0 end::int`,
+  metaUrl: sql<string>`coalesce(${issues.metadata}->>'url', '')`,
+  metaTitle: sql<string>`coalesce(${issues.metadata}->>'title', '')`,
+  metaPlatform: sql<ReportPlatform | null>`${issues.metadata}->>'platform'`,
+  metaIdentity: sql<Identity | null>`${issues.metadata}->'identity'`,
+  metaApp: sql<AppInfo | null>`${issues.metadata}->'app'`,
+  metaUserAgent: sql<string | null>`${issues.metadata}->>'userAgent'`,
+  metaViewport: sql<CapturedMetadata["viewport"] | null>`${issues.metadata}->'viewport'`,
+};
+
+function toIssueExportRecord(r: {
+  id: string;
+  projectId: string;
+  createdAt: Date;
+  status: IssueStatus;
+  priority: IssuePriority;
+  statusChangedAt: Date | null;
+  assigneeId: string | null;
+  kind: IssueKind;
+  text: string | null;
+  crash: CrashSummary | null;
+  consoleErrorCount: number;
+  metaUrl: string;
+  metaTitle: string;
+  metaPlatform: ReportPlatform | null;
+  metaIdentity: Identity | null;
+  metaApp: AppInfo | null;
+  metaUserAgent: string | null;
+  metaViewport: CapturedMetadata["viewport"] | null;
+}): IssueExportRecord {
+  return {
+    id: r.id,
+    projectId: r.projectId,
+    createdAt: r.createdAt,
+    status: r.status,
+    priority: r.priority,
+    statusChangedAt: r.statusChangedAt,
+    assigneeId: r.assigneeId,
+    kind: r.kind,
+    text: r.text,
+    crash: r.crash,
+    consoleErrorCount: r.consoleErrorCount,
+    metadata: {
+      url: r.metaUrl,
+      title: r.metaTitle,
+      ...(r.metaPlatform !== null && { platform: r.metaPlatform }),
+      ...(r.metaIdentity !== null && { identity: r.metaIdentity }),
+      ...(r.metaApp !== null && { app: r.metaApp }),
+      ...(r.metaUserAgent !== null && { userAgent: r.metaUserAgent }),
+      ...(r.metaViewport !== null && { viewport: r.metaViewport }),
+    },
+  };
+}
 
 function contentFilterWhere(filter?: IssueContentFilter): SQL | undefined {
   switch (filter) {
@@ -287,6 +367,26 @@ const PRUNE_RATE_LIMITS_EVERY = 100;
  *  id order, as `triage.apply` does, so two bulk edits can't deadlock. */
 async function lockIssues(tx: Tx, ids: string[]): Promise<void> {
   await tx.select({ id: issues.id }).from(issues).where(inArray(issues.id, ids)).orderBy(asc(issues.id)).for("update");
+}
+
+/** Loads and groups existing tags by issue id inside a tag-write transaction. */
+async function loadIssueTagsByIssue(
+  tx: Tx,
+  issueIds: string[],
+): Promise<Map<string, Array<typeof projectTags.$inferSelect>>> {
+  const rows = await tx
+    .select({ issueId: issueTags.issueId, tag: projectTags })
+    .from(issueTags)
+    .innerJoin(projectTags, eq(projectTags.id, issueTags.tagId))
+    .where(inArray(issueTags.issueId, issueIds))
+    .orderBy(asc(projectTags.name), asc(projectTags.id));
+  const byIssue = new Map<string, Array<typeof projectTags.$inferSelect>>();
+  for (const row of rows) {
+    const list = byIssue.get(row.issueId);
+    if (list) list.push(row.tag);
+    else byIssue.set(row.issueId, [row.tag]);
+  }
+  return byIssue;
 }
 
 export function createPostgresStore(db: DB): FullStore {
@@ -662,6 +762,10 @@ export function createPostgresStore(db: DB): FullStore {
               ...(patch.widgetBrand !== undefined && { widgetBrand: patch.widgetBrand }),
               ...(patch.widgetLocale !== undefined && { widgetLocale: patch.widgetLocale }),
               ...(patch.widgetCopy !== undefined && { widgetCopy: patch.widgetCopy }),
+              ...(patch.widgetColor !== undefined && { widgetColor: patch.widgetColor }),
+              ...(patch.widgetLauncherStyle !== undefined && { widgetLauncherStyle: patch.widgetLauncherStyle }),
+              ...(patch.widgetLauncherLabel !== undefined && { widgetLauncherLabel: patch.widgetLauncherLabel }),
+              ...(patch.widgetLogoKey !== undefined && { widgetLogoKey: patch.widgetLogoKey }),
               ...(patch.nameCapture !== undefined && { nameCapture: patch.nameCapture }),
               ...(patch.sendReceiptEmail !== undefined && { sendReceiptEmail: patch.sendReceiptEmail }),
               ...(patch.sendResolutionEmail !== undefined && { sendResolutionEmail: patch.sendResolutionEmail }),
@@ -832,6 +936,20 @@ export function createPostgresStore(db: DB): FullStore {
           }),
         );
       },
+      async listExportRows(projectId, { limit, sort, after, ...filter } = {}) {
+        const start = issuesAfter(projectId, after, sort);
+        const orderBy =
+          sort === "priority"
+            ? [desc(issuePriorityWeight), desc(issues.createdAt), desc(issues.id)]
+            : [desc(issues.createdAt), desc(issues.id)];
+        const query = db
+          .select(issueExportColumns)
+          .from(issues)
+          .where(and(issuesWhere(projectId, filter), start))
+          .orderBy(...orderBy);
+        const rows = await (limit === undefined ? query : query.limit(limit));
+        return rows.map(toIssueExportRecord);
+      },
       async listFeatureRequests(projectId, { featureId, since, limit, after }) {
         const start = issuesAfter(projectId, after);
         const query = db
@@ -865,6 +983,22 @@ export function createPostgresStore(db: DB): FullStore {
             },
           }),
         );
+      },
+      async listFeatureRecipients(projectId, featureId): Promise<FeatureRecipientRecord[]> {
+        return db
+          .select({
+            id: issues.id,
+            email: sql<string>`${issues.metadata}->'identity'->>'email'`,
+          })
+          .from(issues)
+          .where(
+            and(
+              eq(issues.projectId, projectId),
+              eq(issues.featureId, featureId),
+              sql`${issues.metadata}->'identity'->>'email' is not null`,
+            ),
+          )
+          .orderBy(desc(issues.createdAt), desc(issues.id));
       },
       async listSimilarityCandidates(projectId, { status, kind, limit, since } = {}) {
         const query = db
@@ -941,6 +1075,14 @@ export function createPostgresStore(db: DB): FullStore {
           .select()
           .from(issues)
           .where(inArray(issues.id, [...new Set(ids)]));
+      },
+      async getExportRowsByIds(ids) {
+        if (ids.length === 0) return [];
+        const rows = await db
+          .select(issueExportColumns)
+          .from(issues)
+          .where(inArray(issues.id, [...new Set(ids)]));
+        return rows.map(toIssueExportRecord);
       },
       async findImported(projectId, source, importId) {
         const [row] = await db
@@ -1268,30 +1410,24 @@ export function createPostgresStore(db: DB): FullStore {
             .innerJoin(projectTags, eq(projectTags.id, issueTags.tagId))
             .where(eq(issueTags.issueId, issueId))
             .orderBy(asc(projectTags.name), asc(projectTags.id));
-          const beforeIds = beforeRows.map((r) => r.tag.id).sort();
-          const afterIds = [...unique].sort();
-          if (beforeIds.length === afterIds.length && beforeIds.every((id, i) => id === afterIds[i])) {
-            return beforeRows.map((r) => r.tag);
+          const beforeTags = beforeRows.map((r) => r.tag);
+          const tagsById = new Map(beforeTags.map((t) => [t.id, t]));
+          const missingIds = unique.filter((id) => !tagsById.has(id));
+          if (missingIds.length > 0) {
+            const loaded = await tx.select().from(projectTags).where(inArray(projectTags.id, missingIds));
+            for (const tag of loaded) tagsById.set(tag.id, tag);
           }
+          const plan = planSetIssueTags({ issueId, beforeTags, tagIds: unique, tagsById, actorId });
+          if (!plan.changed) return plan.afterTags;
+
           await tx.delete(issueTags).where(eq(issueTags.issueId, issueId));
-          if (unique.length > 0) {
-            await tx
-              .insert(issueTags)
-              .values(unique.map((tagId) => ({ issueId, tagId })))
-              .onConflictDoNothing();
+          if (plan.inserts.length > 0) {
+            await tx.insert(issueTags).values(plan.inserts).onConflictDoNothing();
           }
-          const afterRows =
-            unique.length === 0
-              ? []
-              : await tx
-                  .select()
-                  .from(projectTags)
-                  .where(inArray(projectTags.id, unique))
-                  .orderBy(asc(projectTags.name), asc(projectTags.id));
-          const fromVal = beforeRows.length > 0 ? beforeRows.map((r) => r.tag.name).join(", ") : null;
-          const toVal = afterRows.length > 0 ? afterRows.map((r) => r.name).join(", ") : null;
-          await tx.insert(issueEvents).values({ issueId, actorId, kind: "tags", from: fromVal, to: toVal });
-          return afterRows;
+          if (plan.event) {
+            await tx.insert(issueEvents).values(plan.event);
+          }
+          return plan.afterTags;
         });
       },
       async bulkSetIssueTags(issueIds, tagIds, actorId) {
@@ -1300,18 +1436,7 @@ export function createPostgresStore(db: DB): FullStore {
         const uniqueTags = [...new Set(tagIds)];
         await db.transaction(async (tx) => {
           await lockIssues(tx, uniqueIssues);
-          const existing = await tx
-            .select({ issueId: issueTags.issueId, tag: projectTags })
-            .from(issueTags)
-            .innerJoin(projectTags, eq(projectTags.id, issueTags.tagId))
-            .where(inArray(issueTags.issueId, uniqueIssues))
-            .orderBy(asc(projectTags.name), asc(projectTags.id));
-          const byIssue = new Map<string, Array<typeof projectTags.$inferSelect>>();
-          for (const row of existing) {
-            const list = byIssue.get(row.issueId);
-            if (list) list.push(row.tag);
-            else byIssue.set(row.issueId, [row.tag]);
-          }
+          const byIssue = await loadIssueTagsByIssue(tx, uniqueIssues);
           const targetTags =
             uniqueTags.length > 0
               ? await tx
@@ -1320,44 +1445,18 @@ export function createPostgresStore(db: DB): FullStore {
                   .where(inArray(projectTags.id, uniqueTags))
                   .orderBy(asc(projectTags.name), asc(projectTags.id))
               : [];
-          const afterIds = targetTags.map((t) => t.id).sort();
-          const toVal = targetTags.length > 0 ? targetTags.map((t) => t.name).join(", ") : null;
-
-          const changedIssueIds: string[] = [];
-          const inserts: Array<{ issueId: string; tagId: string }> = [];
-          const events: Array<{
-            issueId: string;
-            actorId: string | null;
-            kind: "tags";
-            from: string | null;
-            to: string | null;
-          }> = [];
-
-          for (const issueId of uniqueIssues) {
-            const before = byIssue.get(issueId) ?? [];
-            const beforeIds = before.map((t) => t.id).sort();
-            if (beforeIds.length === afterIds.length && beforeIds.every((id, i) => id === afterIds[i])) {
-              continue;
-            }
-            changedIssueIds.push(issueId);
-            for (const tag of targetTags) {
-              inserts.push({ issueId, tagId: tag.id });
-            }
-            events.push({
-              issueId,
-              actorId,
-              kind: "tags",
-              from: before.length > 0 ? before.map((t) => t.name).join(", ") : null,
-              to: toVal,
-            });
+          const plan = planBulkSetIssueTags({
+            issueIds: uniqueIssues,
+            beforeByIssue: byIssue,
+            targetTags,
+            actorId,
+          });
+          if (plan.changedIssueIds.length === 0) return;
+          await tx.delete(issueTags).where(inArray(issueTags.issueId, plan.changedIssueIds));
+          if (plan.inserts.length > 0) {
+            await tx.insert(issueTags).values(plan.inserts).onConflictDoNothing();
           }
-
-          if (changedIssueIds.length === 0) return;
-          await tx.delete(issueTags).where(inArray(issueTags.issueId, changedIssueIds));
-          if (inserts.length > 0) {
-            await tx.insert(issueTags).values(inserts).onConflictDoNothing();
-          }
-          await tx.insert(issueEvents).values(events);
+          await tx.insert(issueEvents).values(plan.events);
         });
       },
       async bulkUpdateIssueTags(issueIds, { addTagIds = [], removeTagIds = [] }, actorId) {
@@ -1367,74 +1466,30 @@ export function createPostgresStore(db: DB): FullStore {
         if (uniqueIssues.length === 0 || (toAdd.length === 0 && toRemove.size === 0)) return;
         await db.transaction(async (tx) => {
           await lockIssues(tx, uniqueIssues);
-          const existing = await tx
-            .select({ issueId: issueTags.issueId, tag: projectTags })
-            .from(issueTags)
-            .innerJoin(projectTags, eq(projectTags.id, issueTags.tagId))
-            .where(inArray(issueTags.issueId, uniqueIssues))
-            .orderBy(asc(projectTags.name), asc(projectTags.id));
-          const byIssue = new Map<string, Array<typeof projectTags.$inferSelect>>();
-          for (const row of existing) {
-            const list = byIssue.get(row.issueId);
-            if (list) list.push(row.tag);
-            else byIssue.set(row.issueId, [row.tag]);
-          }
+          const byIssue = await loadIssueTagsByIssue(tx, uniqueIssues);
           const addedTags =
             toAdd.length > 0 ? await tx.select().from(projectTags).where(inArray(projectTags.id, toAdd)) : [];
           const addedById = new Map(addedTags.map((t) => [t.id, t]));
-          const events: Array<{
-            issueId: string;
-            actorId: string | null;
-            kind: "tags";
-            from: string | null;
-            to: string | null;
-          }> = [];
-          const inserts: Array<{ issueId: string; tagId: string }> = [];
-          const removes: Array<{ issueId: string; tagId: string }> = [];
-
-          for (const issueId of uniqueIssues) {
-            const before = byIssue.get(issueId) ?? [];
-            const nextMap = new Map(before.map((t) => [t.id, t]));
-            let changed = false;
-            for (const tagId of toRemove) {
-              if (nextMap.delete(tagId)) {
-                removes.push({ issueId, tagId });
-                changed = true;
-              }
-            }
-            for (const tagId of toAdd) {
-              const tag = addedById.get(tagId);
-              if (tag && !nextMap.has(tagId)) {
-                nextMap.set(tagId, tag);
-                inserts.push({ issueId, tagId });
-                changed = true;
-              }
-            }
-            if (changed) {
-              const after = [...nextMap.values()].sort(
-                (a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id),
-              );
-              events.push({
-                issueId,
-                actorId,
-                kind: "tags",
-                from: before.length > 0 ? before.map((t) => t.name).join(", ") : null,
-                to: after.length > 0 ? after.map((t) => t.name).join(", ") : null,
-              });
-            }
-          }
-          if (removes.length > 0) {
-            const removeIssueIds = [...new Set(removes.map((r) => r.issueId))];
-            const removeTagIds = [...new Set(removes.map((r) => r.tagId))];
+          const plan = planBulkUpdateIssueTags({
+            issueIds: uniqueIssues,
+            beforeByIssue: byIssue,
+            addTagIds: toAdd,
+            removeTagIds: [...toRemove],
+            addedById,
+            actorId,
+          });
+          if (plan.removes.length > 0) {
+            const removeIssueIds = [...new Set(plan.removes.map((r) => r.issueId))];
+            const removeTagIds = [...new Set(plan.removes.map((r) => r.tagId))];
             await tx
               .delete(issueTags)
               .where(and(inArray(issueTags.issueId, removeIssueIds), inArray(issueTags.tagId, removeTagIds)));
           }
-          if (inserts.length > 0) {
-            await tx.insert(issueTags).values(inserts).onConflictDoNothing();
+          if (plan.inserts.length > 0) {
+            await tx.insert(issueTags).values(plan.inserts).onConflictDoNothing();
           }
-          if (events.length > 0) {
-            await tx.insert(issueEvents).values(events);
+          if (plan.events.length > 0) {
+            await tx.insert(issueEvents).values(plan.events);
           }
         });
       },

@@ -47,6 +47,8 @@ export interface ChooserProps {
   caption?: string;
   /** Undefined shows Tellfix, empty hides the footer, otherwise plain text. */
   widgetBrand?: string;
+  /** Optional company logo URL shown in the chooser header (up to 24px tall). */
+  widgetLogoUrl?: string;
 }
 
 export function Chooser({
@@ -64,11 +66,12 @@ export function Chooser({
   shortcuts = false,
   caption,
   widgetBrand,
+  widgetLogoUrl,
 }: ChooserProps) {
   const m = useWidgetMessages();
   return (
     <div className={`${panelClass(position)} w-72 rounded-2xl bg-elevated p-4 shadow-3xl`}>
-      <PanelHeader title={m.panelTitle} onClose={onCancel} />
+      <PanelHeader title={m.panelTitle} logoUrl={widgetLogoUrl} onClose={onCancel} />
       {caption && (
         <p title={caption} className="-mt-2 mb-3 truncate text-xs text-muted">
           {caption}

@@ -83,6 +83,12 @@ describe("toProject", () => {
       portalEnabled: false,
       portalSlug: null,
       portalShowDeclined: false,
+      widgetLocale: "en",
+      widgetCopy: {},
+      widgetColor: null,
+      widgetLauncherStyle: "circle",
+      widgetLauncherLabel: null,
+      widgetLogoUrl: null,
       team,
       createdAt: "2024-01-01T00:00:00.000Z",
     });

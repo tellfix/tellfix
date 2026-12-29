@@ -1,6 +1,7 @@
 import type { Adapter } from "@auth/core/adapters";
 import type {
   ApiTokenKind,
+  AppInfo,
   BillingPeriod,
   CapturedMetadata,
   CommentVisibility,
@@ -13,6 +14,7 @@ import type {
   EmailCaptureMode,
   FeatureRequestMetadata,
   FeatureStatus,
+  Identity,
   Importance,
   InstallSignalOutcome,
   IntegrationProvider,
@@ -27,10 +29,12 @@ import type {
   PlanId,
   ProjectKey,
   Region,
+  ReportPlatform,
   SubscriptionStatus,
   TeamRole,
   TranscriptStatus,
   WidgetCopyOverrides,
+  WidgetLauncherStyle,
   WidgetLocaleSetting,
 } from "@tellfix/shared";
 
@@ -152,6 +156,14 @@ export interface ProjectRecord {
   widgetLocale?: WidgetLocaleSetting;
   /** Optional plain-text overrides for key widget labels. */
   widgetCopy?: WidgetCopyOverrides;
+  /** 6-digit #RRGGBB accent color; null for default monochrome. */
+  widgetColor?: string | null;
+  /** Floating launcher shape; default "circle". */
+  widgetLauncherStyle?: WidgetLauncherStyle;
+  /** Custom launcher label (max 24 chars); null for default "Send feedback". */
+  widgetLauncherLabel?: string | null;
+  /** Storage key for the uploaded chooser logo; null when unset. */
+  widgetLogoKey?: string | null;
   /** Send an automated confirmation email to reporters who supply an email. */
   sendReceiptEmail: boolean;
   /** Send an automated update email to reporters when their issue resolves. */
@@ -205,6 +217,10 @@ type NewProject = Omit<
   | "widgetBrand"
   | "widgetLocale"
   | "widgetCopy"
+  | "widgetColor"
+  | "widgetLauncherStyle"
+  | "widgetLauncherLabel"
+  | "widgetLogoKey"
   | "nameCapture"
   | "sendReceiptEmail"
   | "sendResolutionEmail"
@@ -313,6 +329,37 @@ export interface IssueSummaryRecord {
   metadata: IssueSummaryMetadata;
 }
 
+/** Lean metadata projected for CSV export (`IssueStore.listExportRows`, `IssueStore.getExportRowsByIds`).
+ *  Omits heavy diagnostic arrays (`console`, `requests`, `actions`, `slowInteractions`, `sentry`, `consoleErrors`)
+ *  and environment fields not written to CSV. */
+export interface IssueExportMetadata {
+  url: string;
+  title: string;
+  platform?: ReportPlatform;
+  identity?: Identity;
+  app?: AppInfo;
+  userAgent?: string;
+  viewport?: CapturedMetadata["viewport"];
+}
+
+/** Projected row returned by `IssueStore.listExportRows` and `IssueStore.getExportRowsByIds`.
+ *  Contains only the fields read by CSV export and `issueTitle`, omitting embeddings,
+ *  transcripts, region, and full diagnostic metadata blobs. */
+export interface IssueExportRecord {
+  id: string;
+  projectId: string;
+  createdAt: Date;
+  status: IssueStatus;
+  priority: IssuePriority;
+  statusChangedAt: Date | null;
+  assigneeId: string | null;
+  kind: IssueKind;
+  text: string | null;
+  crash: CrashSummary | null;
+  consoleErrorCount: number;
+  metadata: IssueExportMetadata;
+}
+
 /** Projected row returned by `IssueStore.listFeatureRequests`. Carries only
  *  the fields rendered in a feature's request list, omitting embeddings,
  *  region, diagnostic logs, and attachment keys. */
@@ -325,6 +372,14 @@ export interface FeatureRequestRecord {
   videoTranscript: string | null;
   hasAudio: boolean;
   metadata: FeatureRequestMetadata;
+}
+
+/** Projected row returned by `IssueStore.listFeatureRecipients`. Carries only
+ *  the issue id and raw reporter email needed to notify attached reporters
+ *  when a feature ships, omitting heavy columns and diagnostic logs. */
+export interface FeatureRecipientRecord {
+  id: string;
+  email: string;
 }
 
 /** Lean metadata projected for similarity matching (`IssueStore.listSimilarityCandidates`).
@@ -622,6 +677,10 @@ interface ProjectStore {
       widgetBrand?: string | null;
       widgetLocale?: WidgetLocaleSetting;
       widgetCopy?: WidgetCopyOverrides;
+      widgetColor?: string | null;
+      widgetLauncherStyle?: WidgetLauncherStyle;
+      widgetLauncherLabel?: string | null;
+      widgetLogoKey?: string | null;
       sendReceiptEmail?: boolean;
       sendResolutionEmail?: boolean;
       /** null clears it. */
@@ -739,6 +798,9 @@ export interface IssueStore {
   /** Same ordering, filtering, and keyset paging as `listForProject`, but
    *  projects only the lean summary fields needed by the dashboard list. */
   listSummariesForProject(projectId: string, filter?: IssueFilter & IssuePage): Promise<IssueSummaryRecord[]>;
+  /** Same ordering, filtering, and keyset paging as `listForProject`, but
+   *  projects only the lean fields needed for CSV export. */
+  listExportRows(projectId: string, filter?: IssueFilter & IssuePage): Promise<IssueExportRecord[]>;
   /** Newest first (with `id` tie-breaking) requests attached to `featureId`,
    *  projecting only the lean columns and JSONB subfields shown on a feature
    *  detail page. */
@@ -746,6 +808,10 @@ export interface IssueStore {
     projectId: string,
     filter: { featureId: string; since?: number } & Pick<IssuePage, "limit" | "after">,
   ): Promise<FeatureRequestRecord[]>;
+  /** Newest first (with `id` tie-breaking) attached issues that carry a string
+   *  `metadata.identity.email`, projecting only `id` and the raw `email` for
+   *  feature-shipped notifications. */
+  listFeatureRecipients(projectId: string, featureId: string): Promise<FeatureRecipientRecord[]>;
   /** Newest unmerged issues matching `status`/`kind` up to `limit`, projecting
    *  only the `Comparable` columns and JSONB subfields used for duplicate detection. */
   listSimilarityCandidates(
@@ -764,6 +830,9 @@ export interface IssueStore {
   /** The issues with these ids, in no particular order; ids with no issue
    *  are left out and a repeated id comes back once. */
   getMany(ids: readonly string[]): Promise<IssueRecord[]>;
+  /** Same lookup semantics as `getMany`, but projects only the lean fields
+   *  needed for CSV export. */
+  getExportRowsByIds(ids: readonly string[]): Promise<IssueExportRecord[]>;
   /** The project's issue imported from `source` with this id there. */
   findImported(projectId: string, source: string, importId: string): Promise<IssueRecord | null>;
   /** Existing issues in `projectId` matching any `(source, importId)` in `refs`,
