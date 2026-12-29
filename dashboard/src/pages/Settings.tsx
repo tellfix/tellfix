@@ -21,7 +21,6 @@ import { Button } from "../components/ui/button";
 import { FormField } from "../components/ui/form-field";
 import { Input } from "../components/ui/input";
 import { Loading } from "../components/ui/loading";
-import { StatusBanner } from "../components/ui/status-banner";
 import { api, isAuthRedirect } from "../lib/api";
 import { forgetIssueLists } from "../lib/boot-cache";
 import { oauthCallbackProvider, withoutOauthParams } from "../lib/destinations";
@@ -69,28 +68,32 @@ function ProjectName({
   }
 
   return (
-    <div>
-      <form onSubmit={save} className="flex items-center gap-2">
-        <Input
-          value={value}
-          onChange={(e) => {
-            setValue(e.target.value);
-            feedback.clear();
-          }}
-          maxLength={100}
-          readOnly={feedback.pending}
-          aria-label="Project name"
-        />
-        <Button
-          type="submit"
-          variant="secondary"
-          aria-disabled={feedback.pending || !value.trim() || value.trim() === project.name}
-        >
-          {saveLabel(feedback)}
-        </Button>
-      </form>
-      {feedback.error && <StatusBanner className="mt-2 text-xs">{feedback.error}</StatusBanner>}
-    </div>
+    <form onSubmit={save}>
+      <FormField label="Project name" labelClassName="mb-1.5 text-xs text-muted" error={feedback.error}>
+        {(control) => (
+          <div className="flex items-center gap-2">
+            <Input
+              {...control}
+              value={value}
+              onChange={(e) => {
+                setValue(e.target.value);
+                feedback.clear();
+              }}
+              maxLength={100}
+              readOnly={feedback.pending}
+              aria-label="Project name"
+            />
+            <Button
+              type="submit"
+              variant="secondary"
+              aria-disabled={feedback.pending || !value.trim() || value.trim() === project.name}
+            >
+              {saveLabel(feedback)}
+            </Button>
+          </div>
+        )}
+      </FormField>
+    </form>
   );
 }
 
