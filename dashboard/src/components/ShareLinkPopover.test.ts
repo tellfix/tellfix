@@ -172,6 +172,27 @@ describe("ShareLinkPopover", () => {
     );
     if (!reporterToggle) throw new Error("Include reporter toggle not found");
     if (!guestCommentsToggle) throw new Error("Allow guest comments toggle not found");
+
+    const reporterLabelId = reporterToggle.getAttribute("aria-labelledby");
+    const reporterDescId = reporterToggle.getAttribute("aria-describedby");
+    expect(reporterToggle.getAttribute("aria-label")).toBeNull();
+    expect(reporterLabelId).toBeTruthy();
+    expect(reporterDescId).toBeTruthy();
+    expect(document.getElementById(reporterLabelId!)?.textContent).toBe("Include reporter details");
+    expect(document.getElementById(reporterDescId!)?.textContent).toBe(
+      "Their identity, custom fields, and request headers and bodies. Hidden by default.",
+    );
+
+    const guestLabelId = guestCommentsToggle.getAttribute("aria-labelledby");
+    const guestDescId = guestCommentsToggle.getAttribute("aria-describedby");
+    expect(guestCommentsToggle.getAttribute("aria-label")).toBeNull();
+    expect(guestLabelId).toBeTruthy();
+    expect(guestDescId).toBeTruthy();
+    expect(document.getElementById(guestLabelId!)?.textContent).toBe("Allow guest comments");
+    expect(document.getElementById(guestDescId!)?.textContent).toBe(
+      "Let anyone with this link read public replies and post comments. Off by default.",
+    );
+
     expect(reporterToggle.getAttribute("aria-checked")).toBe("false");
     expect(guestCommentsToggle.getAttribute("aria-checked")).toBe("false");
     await act(async () => {
@@ -532,5 +553,200 @@ describe("ShareLinkPopover", () => {
     const urlInput = document.body.querySelector<HTMLInputElement>('input[aria-label="Guest share link URL"]');
     expect(urlInput?.value).toBe("https://app.tellfix.dev/share/tfs_new123");
     expect(document.activeElement).toBe(urlInput);
+  });
+
+  it("renders InlineRetryError when loading share state fails and recovers in place on Retry", async () => {
+    getIssueShareMock
+      .mockRejectedValueOnce(new Error("Share service unavailable"))
+      .mockResolvedValueOnce({ share: null });
+
+    const host = render("iss_retry");
+    const shareBtn = host.querySelector("button");
+    if (!shareBtn) throw new Error("Share button not found");
+
+    await act(async () => {
+      shareBtn.click();
+    });
+
+    const dialog = getDialog();
+    expect(dialog).not.toBeNull();
+    const alert = dialog?.querySelector('[role="alert"]');
+    expect(alert?.getAttribute("aria-live")).toBe("assertive");
+    expect(alert?.textContent).toContain("Share service unavailable");
+
+    // Settings controls stay disabled until share state loads
+    for (const toggle of dialog?.querySelectorAll<HTMLButtonElement>('button[role="switch"]') ?? []) {
+      expect(toggle.disabled).toBe(true);
+    }
+    const expiryTrigger = dialog?.querySelector<HTMLButtonElement>(
+      'button[role="combobox"][aria-label="Link expires"]',
+    );
+    expect(expiryTrigger?.disabled).toBe(true);
+
+    const retryBtn = Array.from(dialog?.querySelectorAll("button") ?? []).find(
+      (b) => b.textContent?.trim() === "Retry",
+    );
+    expect(retryBtn).toBeDefined();
+    act(() => {
+      retryBtn?.focus();
+    });
+    await act(async () => {
+      retryBtn?.click();
+    });
+
+    expect(getIssueShareMock).toHaveBeenCalledTimes(2);
+    expect(dialog?.contains(document.activeElement)).toBe(true);
+    expect(dialog?.querySelector('[role="alert"]')).toBeNull();
+    expect(dialog?.textContent).toContain("Create link");
+    for (const toggle of dialog?.querySelectorAll<HTMLButtonElement>('button[role="switch"]') ?? []) {
+      expect(toggle.disabled).toBe(false);
+    }
+    expect(expiryTrigger?.disabled).toBe(false);
+  });
+
+  it("renders mutation failures as an alert without a Retry button", async () => {
+    getIssueShareMock.mockResolvedValue({ share: null });
+    createIssueShareMock.mockRejectedValueOnce(new Error("Could not create link"));
+
+    const host = render("iss_mutation_err");
+    const shareBtn = host.querySelector("button");
+    if (!shareBtn) throw new Error("Share button not found");
+
+    await act(async () => {
+      shareBtn.click();
+    });
+
+    const dialog = getDialog();
+    const createBtn = Array.from(dialog?.querySelectorAll("button") ?? []).find((b) =>
+      b.textContent?.includes("Create link"),
+    );
+    expect(createBtn).toBeDefined();
+
+    await act(async () => {
+      createBtn?.click();
+    });
+
+    expect(createIssueShareMock).toHaveBeenCalledTimes(1);
+    const alert = dialog?.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain("Could not create link");
+    expect(Array.from(dialog?.querySelectorAll("button") ?? []).some((b) => b.textContent?.trim() === "Retry")).toBe(
+      false,
+    );
+  });
+
+  it("preserves focus and blocks duplicate clicks on privacy switches while saving", async () => {
+    getIssueShareMock.mockResolvedValue({
+      share: {
+        id: "sh_busy",
+        issueId: "iss_busy",
+        includeReporter: false,
+        allowGuestComments: false,
+        createdAt: "2026-12-17T10:00:00Z",
+      },
+    });
+
+    let resolveReporter: ((res: { share: IssueShare }) => void) | null = null;
+    let resolveComments: ((res: { share: IssueShare }) => void) | null = null;
+    updateIssueShareMock
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveReporter = resolve;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveComments = resolve;
+          }),
+      );
+
+    const host = render("iss_busy");
+    const shareBtn = host.querySelector("button");
+    if (!shareBtn) throw new Error("Share button not found");
+
+    await act(async () => {
+      shareBtn.click();
+    });
+
+    const [reporterToggle, guestCommentsToggle] = Array.from(
+      document.body.querySelectorAll<HTMLButtonElement>('button[role="switch"]'),
+    );
+    if (!reporterToggle) throw new Error("Include reporter toggle not found");
+    if (!guestCommentsToggle) throw new Error("Allow guest comments toggle not found");
+
+    act(() => {
+      reporterToggle.focus();
+    });
+    expect(document.activeElement).toBe(reporterToggle);
+
+    await act(async () => {
+      reporterToggle.click();
+    });
+    expect(updateIssueShareMock).toHaveBeenCalledTimes(1);
+    expect(updateIssueShareMock).toHaveBeenLastCalledWith("iss_busy", { includeReporter: true });
+    expect(reporterToggle.disabled).toBe(false);
+    expect(reporterToggle.getAttribute("aria-disabled")).toBe("true");
+    expect(guestCommentsToggle.disabled).toBe(false);
+    expect(guestCommentsToggle.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(reporterToggle);
+
+    await act(async () => {
+      reporterToggle.click();
+      guestCommentsToggle.click();
+    });
+    expect(updateIssueShareMock).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(reporterToggle);
+
+    await act(async () => {
+      resolveReporter?.({
+        share: {
+          id: "sh_busy",
+          issueId: "iss_busy",
+          includeReporter: true,
+          allowGuestComments: false,
+          createdAt: "2026-12-17T10:00:00Z",
+        },
+      });
+    });
+    expect(reporterToggle.getAttribute("aria-disabled")).toBeNull();
+    expect(guestCommentsToggle.getAttribute("aria-disabled")).toBeNull();
+    expect(document.activeElement).toBe(reporterToggle);
+
+    act(() => {
+      guestCommentsToggle.focus();
+    });
+    expect(document.activeElement).toBe(guestCommentsToggle);
+
+    await act(async () => {
+      guestCommentsToggle.click();
+    });
+    expect(updateIssueShareMock).toHaveBeenCalledTimes(2);
+    expect(updateIssueShareMock).toHaveBeenLastCalledWith("iss_busy", { allowGuestComments: true });
+    expect(guestCommentsToggle.disabled).toBe(false);
+    expect(guestCommentsToggle.getAttribute("aria-disabled")).toBe("true");
+    expect(reporterToggle.disabled).toBe(false);
+    expect(reporterToggle.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(guestCommentsToggle);
+
+    await act(async () => {
+      guestCommentsToggle.click();
+    });
+    expect(updateIssueShareMock).toHaveBeenCalledTimes(2);
+    expect(document.activeElement).toBe(guestCommentsToggle);
+
+    await act(async () => {
+      resolveComments?.({
+        share: {
+          id: "sh_busy",
+          issueId: "iss_busy",
+          includeReporter: true,
+          allowGuestComments: true,
+          createdAt: "2026-12-17T10:00:00Z",
+        },
+      });
+    });
+    expect(guestCommentsToggle.getAttribute("aria-disabled")).toBeNull();
+    expect(document.activeElement).toBe(guestCommentsToggle);
   });
 });

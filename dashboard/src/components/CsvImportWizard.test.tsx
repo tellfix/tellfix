@@ -2,6 +2,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { createMemoryRouter } from "react-router";
 import { RouterProvider } from "react-router/dom";
+import * as importPkg from "@tellfix/import";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { api, AuthRedirectError } from "../lib/api";
@@ -639,5 +640,142 @@ describe("CsvImportWizard", () => {
     expect(importSpy).toHaveBeenCalledTimes(4);
     expect(host.querySelector('[role="alert"]')).toBeNull();
     expect(onImported).toHaveBeenCalledExactlyOnceWith({ created: 100, features: 0 });
+  });
+
+  it("exposes named ScrollRegion tab stops for overflowing preview and error containers, and omits them when content fits", async () => {
+    const csv = [
+      "Local Task ID,Description,Status,Priority",
+      "101,Logo is blurry,To Do,Critical",
+      ",Missing ID row,To Do,Low",
+    ].join("\n");
+
+    const run = async (overflowing: boolean) => {
+      vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(300);
+      vi.spyOn(Element.prototype, "scrollWidth", "get").mockReturnValue(overflowing ? 600 : 300);
+      vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(120);
+      vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(overflowing ? 300 : 120);
+      vi.spyOn(api, "importIssues").mockResolvedValue({
+        created: 0,
+        skipped: 0,
+        failed: 1,
+        results: [
+          {
+            index: 0,
+            source: "bugherd",
+            originalId: "101",
+            status: "failed",
+            error: "title: too long",
+          },
+        ],
+      });
+
+      const { host } = await renderWizard();
+      await uploadCsv(host, "bugherd-tasks.csv", csv);
+      await toPreview(host);
+
+      const sampleRegion = host.querySelector("table")?.parentElement;
+      const problemsList = host.querySelector("ul");
+      const problemsRegion = problemsList?.parentElement;
+
+      const attrState = (el: Element | null | undefined) => [
+        el?.getAttribute("tabindex") ?? null,
+        el?.getAttribute("role") ?? null,
+        el?.getAttribute("aria-label") ?? null,
+      ];
+
+      expect(attrState(sampleRegion)).toEqual(overflowing ? ["0", "group", "Sample rows"] : [null, null, null]);
+      expect(attrState(problemsRegion)).toEqual(
+        overflowing ? ["0", "group", "Rows that cannot be imported"] : [null, null, null],
+      );
+      expect(problemsList?.getAttribute("role")).toBeNull();
+      expect(problemsList?.getAttribute("tabindex")).toBeNull();
+
+      await act(async () => {
+        buttonByText(host, "Import 1 report")?.click();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      const failedList = host.querySelector("ul");
+      const failedRegion = failedList?.parentElement;
+      expect(attrState(failedRegion)).toEqual(overflowing ? ["0", "group", "Rows not imported"] : [null, null, null]);
+      expect(failedList?.getAttribute("role")).toBeNull();
+      expect(failedList?.getAttribute("tabindex")).toBeNull();
+
+      vi.restoreAllMocks();
+    };
+
+    await run(true);
+    await run(false);
+  });
+
+  it("defers csvRowsToImport until Step 3 and skips reparsing or rescanning items during Step 4 batch updates", async () => {
+    const parseSpy = vi.spyOn(importPkg, "csvRowsToImport");
+    const importSpy = vi.spyOn(api, "importIssues").mockImplementation(async (_id, body) => allCreated(body.items));
+
+    const { host } = await renderWizard();
+    await uploadCsv(host, "marker-250.csv", markerRows(250));
+    expect(parseSpy).not.toHaveBeenCalled();
+
+    // Step 1 source edits do not trigger parsing
+    const sourceInput = host.querySelector<HTMLInputElement>("#csv-import-source");
+    expect(sourceInput).toBeTruthy();
+    await act(async () => {
+      if (sourceInput) setInputValue(sourceInput, "markerio-a");
+    });
+    await act(async () => {
+      if (sourceInput) setInputValue(sourceInput, "markerio");
+    });
+    expect(parseSpy).not.toHaveBeenCalled();
+
+    // Step 2 mapping edits do not trigger parsing
+    await act(async () => buttonByText(host, "Map columns")?.click());
+    expect(parseSpy).not.toHaveBeenCalled();
+    pickSelectOption(host, "Map column Created At", "Skip column");
+    pickSelectOption(host, "Map column Created At", "Created at");
+    expect(parseSpy).not.toHaveBeenCalled();
+
+    // Entering Step 3 parses once
+    await act(async () => buttonByText(host, "Preview import")?.click());
+    expect(parseSpy).toHaveBeenCalledTimes(1);
+
+    const parsedResult = parseSpy.mock.results[0];
+    expect(parsedResult?.type).toBe("return");
+    const parsedItems = parsedResult?.type === "return" ? (parsedResult.value as importPkg.ParsedFile).items : [];
+    const someSpy = vi.spyOn(parsedItems, "some");
+
+    // Step 3 -> Step 4 and multiple batch progress updates do not reparse or rescan items
+    await act(async () => {
+      buttonByText(host, "Import 250 reports")?.click();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(importSpy).toHaveBeenCalledTimes(3);
+    expect(host.textContent).toContain("Import complete");
+    expect(parseSpy).toHaveBeenCalledTimes(1);
+    expect(someSpy).not.toHaveBeenCalled();
+  });
+
+  it("recomputes parsed rows after returning from Step 3 to Step 2 and editing mappings", async () => {
+    const parseSpy = vi.spyOn(importPkg, "csvRowsToImport");
+    const { host } = await renderWizard();
+    await uploadCsv(host, "marker-export.csv", "Issue ID,Title,Notes\nMK-1,Initial title,Updated from notes\n");
+    expect(parseSpy).not.toHaveBeenCalled();
+
+    await toPreview(host);
+    expect(parseSpy).toHaveBeenCalledTimes(1);
+    expect(host.textContent).toContain("Initial title");
+
+    // Return to Step 2 and edit mappings without reparsing yet
+    await act(async () => buttonByText(host, "Back to mapping")?.click());
+    pickSelectOption(host, "Map column Notes", "Title");
+    expect(parseSpy).toHaveBeenCalledTimes(1);
+
+    // Re-entering Step 3 recomputes parsed with the updated mapping
+    await act(async () => buttonByText(host, "Preview import")?.click());
+    expect(parseSpy).toHaveBeenCalledTimes(2);
+    expect(host.textContent).toContain("Updated from notes");
   });
 });

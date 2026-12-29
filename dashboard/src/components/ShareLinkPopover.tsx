@@ -8,10 +8,11 @@ import { useFlash } from "../lib/flash";
 import { useConfirm } from "./confirm-context";
 import { InlineConfirm } from "./InlineConfirm";
 import { Button } from "./ui/button";
+import { InlineRetryError } from "./ui/inline-retry-error";
 import { useLiveAnnouncer } from "./ui/live-announcer-context";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 import { Select } from "./ui/select";
-import { Switch } from "./ui/switch";
+import { SwitchRow } from "./ui/switch";
 
 const EXPIRY_OPTIONS = [
   { value: "7", label: "7 days" },
@@ -52,12 +53,15 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
   const [allowGuestComments, setAllowGuestComments] = useState(false);
   const [expiry, setExpiry] = useState<string>(DEFAULT_EXPIRY);
   const [busy, setBusy] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [confirmReplace, setConfirmReplace] = useState(false);
   const [replacing, setReplacing] = useState(false);
   const [replaceError, setReplaceError] = useState<string | null>(null);
   // Which opening of the popover this is: an answer to an earlier one has no strip to show in.
   const opening = useRef(0);
+  const popoverRef = useRef<HTMLDivElement>(null);
   const urlRef = useRef<HTMLInputElement>(null);
   const replaced = useRef(false);
   const [copied, flashCopied] = useFlash(1500);
@@ -72,6 +76,7 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
       .getIssueShare(issueId)
       .then(({ share: current }) => {
         if (cancelled) return;
+        setLoadError(null);
         setError(null);
         setShare(current);
         setLoaded(true);
@@ -82,14 +87,21 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
       })
       .catch((err: Error) => {
         if (!cancelled && !isAuthRedirect(err)) {
-          setError(err.message);
+          setLoadError(err.message);
           setLoaded(false);
         }
       });
     return () => {
       cancelled = true;
     };
-  }, [open, issueId]);
+  }, [open, issueId, loadAttempt]);
+
+  /** Retry goes away as it is pressed; keep focus inside the popover. */
+  function retryLoad() {
+    popoverRef.current?.focus();
+    setLoadError(null);
+    setLoadAttempt((n) => n + 1);
+  }
 
   // The question went with the link it replaced; the new link takes the focus.
   useEffect(() => {
@@ -102,6 +114,7 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
     opening.current += 1;
     if (next) {
       setLoaded(false);
+      setLoadError(null);
       setError(null);
     }
     setConfirmReplace(false);
@@ -262,6 +275,7 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
       </PopoverTrigger>
 
       <PopoverContent
+        ref={popoverRef}
         align="end"
         sideOffset={8}
         aria-label="Guest share link"
@@ -288,7 +302,9 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
           </div>
 
           {!loaded ? (
-            error ? null : (
+            loadError ? (
+              <InlineRetryError message={loadError} onRetry={retryLoad} />
+            ) : (
               <p className="text-xs text-muted">Loading…</p>
             )
           ) : share ? (
@@ -371,35 +387,25 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
             </Button>
           )}
 
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <p className="text-xs text-emphasis">Include reporter details</p>
-              <p className="text-xs text-muted">
-                Their identity, custom fields, and request headers and bodies. Hidden by default.
-              </p>
-            </div>
-            <Switch
-              aria-label="Include reporter details"
-              checked={includeReporter}
-              disabled={busy || !loaded}
-              onCheckedChange={() => void handleToggleReporter()}
-            />
-          </div>
+          <SwitchRow
+            density="compact"
+            label="Include reporter details"
+            description="Their identity, custom fields, and request headers and bodies. Hidden by default."
+            checked={includeReporter}
+            disabled={!loaded}
+            busy={busy}
+            onCheckedChange={() => void handleToggleReporter()}
+          />
 
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <p className="text-xs text-emphasis">Allow guest comments</p>
-              <p className="text-xs text-muted">
-                Let anyone with this link read public replies and post comments. Off by default.
-              </p>
-            </div>
-            <Switch
-              aria-label="Allow guest comments"
-              checked={allowGuestComments}
-              disabled={busy || !loaded}
-              onCheckedChange={() => void handleToggleGuestComments()}
-            />
-          </div>
+          <SwitchRow
+            density="compact"
+            label="Allow guest comments"
+            description="Let anyone with this link read public replies and post comments. Off by default."
+            checked={allowGuestComments}
+            disabled={!loaded}
+            busy={busy}
+            onCheckedChange={() => void handleToggleGuestComments()}
+          />
 
           <div className="flex items-center justify-between gap-3">
             <span className="text-xs text-muted">Link expires</span>
@@ -426,7 +432,7 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
                 type="button"
                 disabled={busy}
                 onClick={handleRevoke}
-                className="hit-target-y rounded-sm text-xs text-error focus-ring hover:underline underline-offset-4 disabled:opacity-50"
+                className="hit-target-y rounded-sm text-xs text-error focus-ring enabled:hover:underline underline-offset-4 disabled:cursor-not-allowed disabled:text-muted"
               >
                 Revoke link
               </button>

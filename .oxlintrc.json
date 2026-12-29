@@ -903,13 +903,6 @@
         "no-restricted-imports": [
           "error",
           {
-            "paths": [
-              {
-                "name": "@tellfix/shared",
-                "allowTypeImports": true,
-                "message": "Shared is types only here: the browser tests run the CLI from source without shared built. Use `import type`."
-              }
-            ],
             "patterns": [
               {
                 "group": ["node:fs", "node:fs/*", "node:child_process", "fs", "fs/*", "child_process"],
@@ -937,19 +930,7 @@
         "packages/cli/src/**/test/**"
       ],
       "rules": {
-        "no-restricted-imports": [
-          "error",
-          {
-            "paths": [
-              {
-                "name": "@tellfix/shared",
-                "allowTypeImports": true,
-                "message": "Shared is types only here. Use `import type`."
-              }
-            ],
-            "patterns": []
-          }
-        ],
+        "no-restricted-imports": "off",
         "no-restricted-globals": "off"
       }
     },

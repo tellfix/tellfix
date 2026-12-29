@@ -128,7 +128,7 @@ function Chip({ error, children }: { error?: boolean; children: React.ReactNode 
   return (
     <span
       className={cn(
-        "inline-flex shrink-0 items-center gap-1 text-xs leading-none",
+        "inline-flex shrink-0 items-center gap-1 text-xs leading-none tabular-nums",
         error ? "text-error" : "text-muted",
       )}
     >
@@ -523,7 +523,7 @@ const ReportListItem = memo(function ReportListItem({
               "size-3.5 accent-current",
               // shown on the row J/K is on too, for X to tick; touch devices keep boxes visible
               !anySelected &&
-                "[@media(hover:hover)]:opacity-0 group-hover/row:opacity-100 group-has-[a[data-row]:focus-visible]/row:opacity-100 focus-visible:opacity-100",
+                "[@media(hover:hover)_and_(pointer:fine)]:opacity-0 group-hover/row:opacity-100 group-has-[a[data-row]:focus-visible]/row:opacity-100 focus-visible:opacity-100",
             )}
           />
         </label>
@@ -2183,7 +2183,7 @@ export function Reports() {
               aria-disabled={exporting !== null || nothingListed}
               title={nothingListed ? "No matching reports to export" : undefined}
               onClick={() => void exportReports("listed")}
-              className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs text-muted hover:bg-interactive-hover hover:text-emphasis focus-ring aria-disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs text-muted hover:bg-interactive-hover hover:text-emphasis focus-ring aria-disabled:cursor-not-allowed aria-disabled:bg-transparent aria-disabled:text-muted aria-disabled:opacity-60 aria-disabled:hover:bg-transparent aria-disabled:hover:text-muted"
             >
               <Download className="size-3.5 shrink-0" aria-hidden />
               {exporting === "listed" ? (
@@ -2229,7 +2229,7 @@ export function Reports() {
                 >
                   {tabCounts ? (
                     <>
-                      {t.label} <span className="text-xs">{tabCounts[t.key]}</span>
+                      {t.label} <span className="text-xs tabular-nums">{tabCounts[t.key]}</span>
                     </>
                   ) : (
                     t.label
@@ -2411,7 +2411,7 @@ export function Reports() {
                 </p>
               ) : (
                 <>
-                  <p className="text-xs text-muted" role="status">
+                  <p className="text-xs tabular-nums text-muted" role="status">
                     Showing {visible.length}
                     {totalCount !== null ? ` of ${totalCount}` : ""} reports
                   </p>

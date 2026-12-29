@@ -4,11 +4,11 @@ import { cn } from "../lib/utils";
 
 /** A section label: small and quiet, in the sentence case it is written in. */
 export function Eyebrow({
-  as: Tag = "span",
+  as: Tag,
   children,
   className,
 }: {
-  as?: "h2" | "h3" | "span";
+  as: "h2" | "h3" | "span";
   children: ReactNode;
   className?: string;
 }) {
