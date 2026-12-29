@@ -529,6 +529,9 @@ export const featureFields = {
   // counting votes never scans featureVotes. Absent on features from before
   // migrations:featureVoteCounts.
   voteCount: v.optional(v.number()),
+  // Kept up to date by features.createComment, deleteComment and merge, so the
+  // public portal never reads every comment to count them. Absent means none.
+  commentCount: v.optional(v.number()),
   createdAt: v.number(),
   updatedAt: v.number(),
 };
