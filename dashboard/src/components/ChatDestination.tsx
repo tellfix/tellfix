@@ -5,6 +5,7 @@ import { api, isAuthRedirect } from "../lib/api";
 import { removeChatDestinationConfirmationText } from "../lib/integrations";
 import { useDestinationAction } from "../lib/use-destination-action";
 import { useDestinationData } from "../lib/use-destination-data";
+import { useDestinationDismiss } from "../lib/use-destination-dismiss";
 import { DisconnectButton, InertDimmedSection, InlineConfirm, SendTest, SendToggle } from "./DestinationControls";
 import { DiscordMark, TeamsMark } from "./ProviderMark";
 import { Button } from "./ui/button";
@@ -100,6 +101,7 @@ function ChatDestination({
   projectName?: string;
   teamId: string;
 }) {
+  const onDismiss = useDestinationDismiss();
   const { data, error, reload, retry } = useDestinationData(teamId, projectId);
   const copy = COPY[provider];
 
@@ -119,7 +121,14 @@ function ChatDestination({
       ) : !loaded ? (
         <Loading />
       ) : !loaded.available ? (
-        <p className="text-sm text-muted">{copy.name} isn't set up on this deployment.</p>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="text-sm text-muted">{copy.name} isn't set up on this deployment.</p>
+          {onDismiss && (
+            <Button type="button" variant="ghost" size="sm" data-dismiss-card onClick={onDismiss}>
+              Cancel
+            </Button>
+          )}
+        </div>
       ) : loaded.destination && loaded.connection ? (
         <ChatSettings
           key={loaded.destination.id}
@@ -131,7 +140,7 @@ function ChatDestination({
           onChanged={reload}
         />
       ) : (
-        <AddChat provider={provider} projectId={projectId} teamId={teamId} onAdded={reload} />
+        <AddChat provider={provider} projectId={projectId} teamId={teamId} onDismiss={onDismiss} onAdded={reload} />
       )}
     </div>
   );
@@ -141,11 +150,13 @@ function AddChat({
   provider,
   projectId,
   teamId,
+  onDismiss,
   onAdded,
 }: {
   provider: ChatProvider;
   projectId: string;
   teamId: string;
+  onDismiss?: () => void;
   onAdded: () => void;
 }) {
   const copy = COPY[provider];
@@ -178,13 +189,20 @@ function AddChat({
 
   if (!open) {
     return (
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="flex min-w-0 items-center gap-2 text-sm text-default">
           <Mark className="size-4 shrink-0" /> {copy.name}: {copy.pitch}
         </p>
-        <Button type="button" variant="outline" size="sm" onClick={() => setOpen(true)}>
-          <Mark className="size-4" /> Add {copy.name}
-        </Button>
+        <div className="flex shrink-0 items-center gap-2">
+          {onDismiss && (
+            <Button type="button" variant="ghost" size="sm" data-dismiss-card onClick={onDismiss}>
+              Cancel
+            </Button>
+          )}
+          <Button type="button" variant="outline" size="sm" onClick={() => setOpen(true)}>
+            <Mark className="size-4" /> Add {copy.name}
+          </Button>
+        </div>
       </div>
     );
   }
@@ -235,7 +253,19 @@ function AddChat({
       </label>
       {splitFeatures && field("URL for feature requests", featureUrl, setFeatureUrl)}
       <div className="flex items-center justify-end gap-2">
-        <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => setOpen(false)}>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          disabled={busy}
+          onClick={() => {
+            if (onDismiss) {
+              onDismiss();
+            } else {
+              setOpen(false);
+            }
+          }}
+        >
           Cancel
         </Button>
         <Button

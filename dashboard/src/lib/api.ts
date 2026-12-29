@@ -53,7 +53,9 @@ import type {
   Project,
   ProjectInstallStatus,
   ProjectTag,
+  PublicFeatureComment,
   PublicPortal,
+  PublicSubmissionResult,
   PublicVoteResult,
   PublicReplyAudience,
   ReviewLink,
@@ -92,6 +94,7 @@ import type {
   TeamMember,
   TeamRole,
   WebhookEndpoint,
+  WidgetLauncherStyle,
 } from "@tellfix/shared";
 
 import { API_URL } from "./authConfig";
@@ -374,6 +377,39 @@ export const api = {
       },
       { redirects: false },
     ),
+  submitPortalIdea: (
+    slug: string,
+    body: { title: string; description?: string | null; guestName?: string | null; guestEmail?: string | null },
+  ) =>
+    req<PublicSubmissionResult>(
+      `/api/portal/${encodeURIComponent(slug)}/submissions`,
+      {
+        method: "POST",
+        credentials: "omit",
+        body: JSON.stringify(body),
+      },
+      { redirects: false },
+    ),
+  listPublicFeatureComments: (slug: string, featureId: string) =>
+    req<PublicFeatureComment[]>(
+      `/api/portal/${encodeURIComponent(slug)}/features/${encodeURIComponent(featureId)}/comments`,
+      { credentials: "omit" },
+      { redirects: false },
+    ),
+  createPublicFeatureComment: (
+    slug: string,
+    featureId: string,
+    body: { guestName: string; guestEmail?: string | null; body: string; parentCommentId?: string | null },
+  ) =>
+    req<PublicFeatureComment>(
+      `/api/portal/${encodeURIComponent(slug)}/features/${encodeURIComponent(featureId)}/comments`,
+      {
+        method: "POST",
+        credentials: "omit",
+        body: JSON.stringify(body),
+      },
+      { redirects: false },
+    ),
   /** Public comments on a shared report when guest comments are enabled. */
   getSharedComments: (token: string) =>
     req<SharedComment[]>(
@@ -414,6 +450,9 @@ export const api = {
       emailCapture?: EmailCaptureMode;
       nameCapture?: boolean;
       widgetBrand?: string | null;
+      widgetColor?: string | null;
+      widgetLauncherStyle?: WidgetLauncherStyle;
+      widgetLauncherLabel?: string | null;
       sendReceiptEmail?: boolean;
       sendResolutionEmail?: boolean;
       replyToEmail?: string | null;
@@ -423,9 +462,27 @@ export const api = {
       portalEnabled?: boolean;
       portalSlug?: string | null;
       portalShowDeclined?: boolean;
+      portalAllowSubmissions?: boolean;
+      portalAllowComments?: boolean;
     },
   ) => req<Project>(`/api/projects/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   deleteProject: (id: string) => req<{ ok: boolean }>(`/api/projects/${id}`, { method: "DELETE" }),
+  uploadProjectLogo: async (id: string, file: File): Promise<Project> => {
+    const form = new FormData();
+    form.append("file", file);
+    const res = await fetch(`${API_URL}/api/projects/${id}/logo`, {
+      method: "POST",
+      credentials: "include",
+      body: form,
+    });
+    handleAuthStatus(res.status);
+    if (!res.ok) {
+      const body = (await res.json().catch(() => null)) as ApiErrorBody | null;
+      throw new ApiError(body?.error ?? `HTTP ${res.status}`, res.status, body ?? {});
+    }
+    return res.json() as Promise<Project>;
+  },
+  deleteProjectLogo: (id: string) => req<Project>(`/api/projects/${id}/logo`, { method: "DELETE" }),
   listIssuesPage,
   exportIssuesCsv,
   /** How many of a project's reports are in each status, and in all, with the
@@ -511,6 +568,11 @@ export const api = {
   /** Fold a duplicate into `into`; its requests move over and it is gone. */
   mergeFeature: (id: string, into: string) =>
     req<Feature>(`/api/features/${id}/merge`, { method: "POST", body: JSON.stringify({ into }) }),
+  listFeatureComments: (id: string) => req<PublicFeatureComment[]>(`/api/features/${id}/comments`),
+  createFeatureComment: (id: string, body: { body: string; parentCommentId?: string | null }) =>
+    req<PublicFeatureComment>(`/api/features/${id}/comments`, { method: "POST", body: JSON.stringify(body) }),
+  deleteFeatureComment: (id: string, commentId: string) =>
+    req<{ ok: boolean }>(`/api/features/${id}/comments/${commentId}`, { method: "DELETE" }),
 
   getIntegrations: (teamId: string) => req<IntegrationsState>(`/api/integrations?teamId=${encodeURIComponent(teamId)}`),
   /** Returns the GitHub App install url to send the browser to. */
