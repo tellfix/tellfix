@@ -1,5 +1,5 @@
 import { boolean, index, jsonb, pgTable, primaryKey, text, timestamp } from "drizzle-orm/pg-core";
-import type { EmailCaptureMode, ProjectKey, WidgetFormField } from "@tellfix/shared";
+import type { EmailCaptureMode, ProjectKey, WidgetFormField, WidgetLauncherStyle } from "@tellfix/shared";
 
 import type { SealedCredentials } from "../../store/credentials.ts";
 
@@ -33,6 +33,10 @@ export const projects = pgTable(
     // Whether the widget asks unauthenticated visitors for an email address.
     emailCapture: text("email_capture").$type<EmailCaptureMode>().notNull().default("off"),
     widgetBrand: text("widget_brand"),
+    widgetColor: text("widget_color"),
+    widgetLauncherStyle: text("widget_launcher_style").$type<WidgetLauncherStyle>().notNull().default("circle"),
+    widgetLauncherLabel: text("widget_launcher_label"),
+    widgetLogoKey: text("widget_logo_key"),
     // Whether the widget asks unauthenticated visitors for an optional name.
     nameCapture: boolean("name_capture").notNull().default(false),
     // Project-configured custom widget form fields (max 10).

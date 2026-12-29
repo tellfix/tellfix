@@ -1,4 +1,4 @@
-import type { EmailCaptureMode, WidgetFormField } from "./project.ts";
+import type { EmailCaptureMode, WidgetFormField, WidgetLauncherStyle } from "./project.ts";
 
 // Review links: a project's way to let someone without an account, such as an
 // agency's client, send reports as themselves. Each link is a secret made for
@@ -66,4 +66,12 @@ export interface WidgetAccess {
   widgetBrand?: string;
   /** Project-configured custom form fields; omitted when none are configured. */
   formFields?: WidgetFormField[];
+  /** 6-digit #RRGGBB accent color; omitted for default monochrome. */
+  widgetColor?: string;
+  /** Floating launcher shape; omitted for default "circle". */
+  widgetLauncherStyle?: WidgetLauncherStyle;
+  /** Custom launcher label (up to 24 chars); omitted for default "Send feedback". */
+  widgetLauncherLabel?: string;
+  /** Signed immutable public URL for the chooser logo; omitted when unset. */
+  widgetLogoUrl?: string;
 }

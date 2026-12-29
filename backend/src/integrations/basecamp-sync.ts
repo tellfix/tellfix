@@ -5,22 +5,17 @@ import {
   setBasecampTodoCompleted,
   type BasecampTodoRef,
 } from "@tellfix/integrations";
-import type { IssueStatus } from "@tellfix/shared";
-
 import type { Deps } from "../deps.ts";
 import type { SealedCredentials } from "../store/credentials.ts";
 import { apiUrlOf, basecampAccess, isBasecampId } from "./basecamp.ts";
 import {
-  handleReadFailure,
-  isDone,
-  openForSetter,
+  createStatusSync,
   openSyncCredentials,
   pullStatus,
   type SentItem,
   type StatusSync,
   type SyncTarget,
 } from "./status-sync.ts";
-import { markConnectionRejected } from "./tokens.ts";
 import type { IssueStatusMove } from "./webhook-events.ts";
 
 // Two-way status sync with Basecamp, on the rules in status-sync.ts. A
@@ -64,44 +59,26 @@ async function opened(deps: Deps, target: SyncTarget, { externalId, externalUrl 
   );
 }
 
-export const basecampSync: StatusSync = {
+export const basecampSync: StatusSync = createStatusSync({
   provider: "basecamp",
-  available: (deps) => deps.integrations.configured("basecamp"),
-  async setter(deps, target, item) {
-    const o = await openForSetter("basecamp", item, () => opened(deps, target, item));
-    if (!o) return null;
-    const { ref: todo, credentials } = o;
-    return async (status: IssueStatus) => {
-      const now = await getBasecampTodo(todo);
-      if (!now.ok) {
-        if (now.status === 401) await markConnectionRejected(deps.store.integrations, target.connection, credentials);
-        return { ok: false, error: now.error };
-      }
-      const done = isDone(status);
-      // Already on that side: nothing to send, which is also what keeps a
-      // change Basecamp told us about from going back to it.
-      if (now.completed === done) return { ok: true };
-      const set = await setBasecampTodoCompleted(todo, done);
-      if (!set.ok && set.status === 401)
-        await markConnectionRejected(deps.store.integrations, target.connection, credentials);
-      return set.ok ? { ok: true } : { ok: false, error: set.error };
-    };
+  open: opened,
+  wrapSetterOpen: true,
+  credentialsOf: (o) => o.credentials,
+  fetch: (o) => getBasecampTodo(o.ref),
+  toSide: (_o, now) => ({ done: now.completed }),
+  write: async ({ ctx, item, done, check }) => {
+    // Already on that side: nothing to send, which is also what keeps a
+    // change Basecamp told us about from going back to it.
+    if (item.completed === done) return { ok: true };
+    return check(await setBasecampTodoCompleted(ctx.ref, done));
   },
-  async read(deps, target, item) {
-    const o = await opened(deps, target, item);
-    if (!o) return null;
-    const ref = o.ref;
-    const now = await getBasecampTodo(ref);
-    if (now.ok) return { done: now.completed };
-    // Sending the event again won't bring back a token or a deleted to-do, and
-    // a 500 on a permanent 4xx would only have Basecamp retry and turn off the webhook.
-    return handleReadFailure(deps, target.connection, now, {
-      credentials: o.credentials,
-      permanent: "4xx",
-      toError: () => new Error(`could not read to-do ${ref.todoId}: ${now.error}`),
-    });
+  // Sending the event again won't bring back a token or a deleted to-do, and
+  // a 500 on a permanent 4xx would only have Basecamp retry and turn off the webhook.
+  readFailure: {
+    permanent: "4xx",
+    toError: (o, now) => new Error(`could not read to-do ${o.ref.todoId}: ${now.error}`),
   },
-};
+});
 
 /** A to-do Tellfix filed was completed or uncompleted, as the webhook of
  *  `connectionId` on `destinationId` says: move its report to the side the

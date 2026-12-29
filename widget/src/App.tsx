@@ -12,7 +12,7 @@ import {
   type SubmitInput,
 } from "@tellfix/core";
 import { useDraft } from "@tellfix/react";
-import type { EmailCaptureMode, TriggerMode, WidgetFormField } from "@tellfix/shared";
+import type { EmailCaptureMode, TriggerMode, WidgetFormField, WidgetLauncherStyle } from "@tellfix/shared";
 import { loadReporterEmail, loadReporterName, saveReporterEmail, saveReporterName } from "./lib/email.ts";
 import {
   canStart,
@@ -61,6 +61,9 @@ export function App({
   nameCapture = false,
   formFields,
   widgetBrand,
+  widgetLauncherStyle,
+  widgetLauncherLabel,
+  widgetLogoUrl,
   accessPending = false,
   reviewerEmail,
   reviewerName,
@@ -96,6 +99,9 @@ export function App({
   /** Project-configured custom form fields for bug and feature composers. */
   formFields?: WidgetFormField[];
   widgetBrand?: string;
+  widgetLauncherStyle?: WidgetLauncherStyle;
+  widgetLauncherLabel?: string;
+  widgetLogoUrl?: string;
   /** A pending review link may still identify the reporter. */
   accessPending?: boolean;
   /** Verified email from a review link, when present (suppresses prompt). */
@@ -646,7 +652,13 @@ export function App({
       />
       <ModalDismissLayer active={modalDismissible} onDismiss={onModalDismiss} />
       {trigger === "floating" && (step.name === "idle" || parked) && (
-        <Launcher position={corner} onClick={ui.open} onMove={movable ? moveLauncher : undefined} />
+        <Launcher
+          position={corner}
+          onClick={ui.open}
+          onMove={movable ? moveLauncher : undefined}
+          launcherStyle={widgetLauncherStyle}
+          launcherLabel={widgetLauncherLabel}
+        />
       )}
       {/* Under every panel, and gone while the page is a frozen screenshot.
           After the launcher, so an open card lies over it: the launcher would
@@ -668,6 +680,7 @@ export function App({
       {step.name === "choosing" && (
         <Chooser
           widgetBrand={widgetBrand}
+          widgetLogoUrl={widgetLogoUrl}
           position={corner}
           canRecord={canSessionRecord()}
           onScreenshot={startMarkup}
