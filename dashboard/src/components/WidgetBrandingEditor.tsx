@@ -3,7 +3,9 @@ import { useState } from "react";
 import { api, isAuthRedirect } from "../lib/api";
 import { savedFields, type ProjectChange } from "../lib/useProject";
 import { Button } from "./ui/button";
+import { FormField } from "./ui/form-field";
 import { Input } from "./ui/input";
+import { StatusBanner } from "./ui/status-banner";
 
 export function WidgetBrandingEditor({
   project,
@@ -18,6 +20,7 @@ export function WidgetBrandingEditor({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
   const custom = project.widgetBranding === "white-label";
+  const showBrandInput = custom && brand !== null;
   const value = brand === null ? null : brand.trim();
 
   async function save() {
@@ -51,22 +54,29 @@ export function WidgetBrandingEditor({
               type="checkbox"
               checked={brand === null}
               disabled={!admin || saving}
-              onChange={(event) => setBrand(event.target.checked ? null : (project.widgetBrand ?? ""))}
+              onChange={(event) => {
+                setBrand(event.target.checked ? null : (project.widgetBrand ?? ""));
+                setError(undefined);
+              }}
             />
             Show “Powered by Tellfix”
           </label>
-          {custom && brand !== null && (
-            <label className="block">
-              Brand name
-              <Input
-                className="mt-1"
-                value={brand}
-                maxLength={60}
-                disabled={!admin || saving}
-                onChange={(event) => setBrand(event.target.value)}
-              />
-              <span className="mt-1 block text-xs text-muted">Leave blank to hide the footer.</span>
-            </label>
+          {showBrandInput && (
+            <FormField label="Brand name" hint="Leave blank to hide the footer." error={error ?? null}>
+              {(control) => (
+                <Input
+                  {...control}
+                  className="mt-1"
+                  value={brand}
+                  maxLength={60}
+                  disabled={!admin || saving}
+                  onChange={(event) => {
+                    setBrand(event.target.value);
+                    setError(undefined);
+                  }}
+                />
+              )}
+            </FormField>
           )}
           {admin ? (
             <Button type="submit" disabled={saving || value === (project.widgetBrand ?? null)}>
@@ -75,11 +85,7 @@ export function WidgetBrandingEditor({
           ) : (
             <p className="text-xs text-muted">Team admins can change the footer.</p>
           )}
-          {error && (
-            <p role="alert" className="text-xs text-error">
-              {error}
-            </p>
-          )}
+          {!showBrandInput && error && <StatusBanner className="text-xs">{error}</StatusBanner>}
         </form>
       )}
     </div>

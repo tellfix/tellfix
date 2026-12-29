@@ -9,7 +9,9 @@ import { savedFields, type ProjectChange } from "../lib/useProject";
 import { CopyButton } from "./CopyButton";
 import { InlineConfirm } from "./InlineConfirm";
 import { Button } from "./ui/button";
+import { FormField } from "./ui/form-field";
 import { Input } from "./ui/input";
+import { StatusBanner } from "./ui/status-banner";
 import { SwitchRow } from "./ui/switch";
 
 // The backend's rule (backend/src/store/portal-slug.ts).
@@ -52,6 +54,10 @@ function publicCountSummary(count: number, portalEnabled: boolean): string {
   const noun = count === 1 ? "feature" : "features";
   return portalEnabled ? `${count} ${noun} published on portal` : `${count} ${noun} staged for portal`;
 }
+function isSlugApiError(err: unknown): boolean {
+  return err instanceof ApiError && (err.body.code === "portal_slug_taken" || err.body.code === "portal_slug_required");
+}
+
 /** Per-project opt-in public voting portal & roadmap settings editor. */
 export function PortalSettingsEditor({
   project,
@@ -102,6 +108,10 @@ export function PortalSettingsEditor({
     onSuccess?: (updated: Project) => void,
   ): Promise<boolean> {
     if (anyPending) return false;
+    if (feedback !== enabledFeedback) enabledFeedback.clear();
+    if (feedback !== slugFeedback) slugFeedback.clear();
+    if (feedback !== declinedFeedback) declinedFeedback.clear();
+    let routedToSlug = false;
     const updated = await feedback.run(async () => {
       try {
         const result = await api.updateProject(project.id, body);
@@ -113,26 +123,36 @@ export function PortalSettingsEditor({
         return result;
       } catch (err) {
         if (isAuthRedirect(err)) throw err;
-        throw new Error(formatError(err), { cause: err });
+        const message = formatError(err);
+        if (feedback !== slugFeedback && isSlugApiError(err)) {
+          routedToSlug = true;
+          slugFeedback.fail(message);
+          throw err;
+        }
+        throw new Error(message, { cause: err });
       }
     });
+    if (routedToSlug) feedback.clear();
     return updated !== undefined;
   }
 
   function toggleEnabled(next: boolean) {
     setConfirmSlug(null);
     slugFeedback.clear();
+    declinedFeedback.clear();
     if (!next) {
       void patch(enabledFeedback, { portalEnabled: false });
       return;
     }
     const candidate = normalizedDraft || project.portalSlug || "";
     if (!candidate) {
-      enabledFeedback.fail("Choose a portal slug before enabling the public portal.");
+      enabledFeedback.clear();
+      slugFeedback.fail("Choose a portal slug before enabling the public portal.");
       return;
     }
     if (!SLUG_PATTERN.test(candidate)) {
-      enabledFeedback.fail(SLUG_RULE);
+      enabledFeedback.clear();
+      slugFeedback.fail(SLUG_RULE);
       return;
     }
     void patch(enabledFeedback, { portalEnabled: true, portalSlug: candidate });
@@ -171,7 +191,8 @@ export function PortalSettingsEditor({
     if (saved) setConfirmSlug(null);
   }
 
-  const topError = enabledFeedback.error ?? (confirmSlug ? null : slugFeedback.error) ?? declinedFeedback.error;
+  const slugError = confirmSlug ? null : slugFeedback.error;
+  const toggleError = enabledFeedback.error ?? declinedFeedback.error;
 
   return (
     <div className="space-y-5 rounded-xl bg-elevated p-5">
@@ -186,34 +207,43 @@ export function PortalSettingsEditor({
       />
 
       <form onSubmit={saveSlug}>
-        <label className="block text-sm text-emphasis" htmlFor={`portal-slug-${project.id}`}>
-          Portal URL slug
-        </label>
-        <p className="mt-0.5 text-xs text-muted">
-          Guests visit <code>/p/{normalizedDraft || "your-slug"}/features</code>. Only features marked public appear.
-        </p>
-        <div className="mt-2 flex items-center gap-2">
-          <Input
-            id={`portal-slug-${project.id}`}
-            value={slug}
-            disabled={!admin}
-            readOnly={anyPending}
-            maxLength={SLUG_MAX}
-            onChange={(e) => {
-              setSlug(e.target.value.toLowerCase());
-              setConfirmSlug(null);
-              slugFeedback.clear();
-              enabledFeedback.clear();
-            }}
-            placeholder="acme-app"
-            className="flex-1"
-          />
-          {admin && (
-            <Button type="submit" variant="outline" size="sm" aria-disabled={anyPending || !slugDirty}>
-              {saveLabel(slugFeedback, "Save slug")}
-            </Button>
+        <FormField
+          id={`portal-slug-${project.id}`}
+          label="Portal URL slug"
+          hint={
+            <>
+              Guests visit <code>/p/{normalizedDraft || "your-slug"}/features</code>. Only features marked public
+              appear.
+            </>
+          }
+          hintAbove
+          error={slugError}
+        >
+          {(control) => (
+            <div className="mt-2 flex items-center gap-2">
+              <Input
+                {...control}
+                value={slug}
+                disabled={!admin}
+                readOnly={anyPending}
+                maxLength={SLUG_MAX}
+                onChange={(e) => {
+                  setSlug(e.target.value.toLowerCase());
+                  setConfirmSlug(null);
+                  slugFeedback.clear();
+                  enabledFeedback.clear();
+                }}
+                placeholder="acme-app"
+                className="flex-1"
+              />
+              {admin && (
+                <Button type="submit" variant="outline" size="sm" aria-disabled={anyPending || !slugDirty}>
+                  {saveLabel(slugFeedback, "Save slug")}
+                </Button>
+              )}
+            </div>
           )}
-        </div>
+        </FormField>
       </form>
 
       {confirmSlug && project.portalSlug && (
@@ -277,11 +307,7 @@ export function PortalSettingsEditor({
         onCheckedChange={(portalShowDeclined) => void patch(declinedFeedback, { portalShowDeclined })}
       />
 
-      {topError && (
-        <p role="alert" className="text-xs text-error">
-          {topError}
-        </p>
-      )}
+      {toggleError && <StatusBanner className="text-xs">{toggleError}</StatusBanner>}
     </div>
   );
 }
