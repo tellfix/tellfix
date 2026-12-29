@@ -46,6 +46,8 @@ function makeProject(over: Partial<Project> = {}): Project {
     portalEnabled: false,
     portalSlug: null,
     portalShowDeclined: false,
+    portalAllowSubmissions: false,
+    portalAllowComments: false,
     widgetLocale: "en",
     widgetCopy: {},
     team: { id: "team_1", name: "Core", role: "owner" },
