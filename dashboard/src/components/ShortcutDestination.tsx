@@ -65,8 +65,8 @@ export function ShortcutDestination({
       reauthMessage={(label) =>
         `Shortcut rejected the token for ${label}: it was revoked, or its member left the workspace. Reports aren't being sent. Paste a new one; the settings below stay as they are.`
       }
-      renderTokenForm={({ connection, onConnected }) => (
-        <TokenForm teamId={teamId} replaces={connection?.id} onConnected={onConnected} />
+      renderTokenForm={({ connection, onConnected, onBusyChange }) => (
+        <TokenForm teamId={teamId} replaces={connection?.id} onConnected={onConnected} onBusyChange={onBusyChange} />
       )}
       renderSettings={(props) => (
         <StorySettings projectId={projectId} projectName={projectName} teamName={teamName} {...props} />
@@ -79,11 +79,14 @@ function TokenForm({
   teamId,
   replaces,
   onConnected,
+  onBusyChange,
 }: {
   teamId: string;
   /** The connection a new token is for, when there is one. */
   replaces: string | undefined;
   onConnected: () => void;
+  /** Told while a token is being checked, so the card can hold its Cancel. */
+  onBusyChange?: (busy: boolean) => void;
 }) {
   const reconnecting = replaces !== undefined;
   const [token, setToken] = useState("");
@@ -93,6 +96,7 @@ function TokenForm({
   async function connect(e: React.SubmitEvent) {
     e.preventDefault();
     setBusy(true);
+    onBusyChange?.(true);
     setError(null);
     try {
       await api.connectShortcut(teamId, token, replaces);
@@ -101,6 +105,7 @@ function TokenForm({
       if (isAuthRedirect(err)) return;
       setError((err as Error).message);
       setBusy(false);
+      onBusyChange?.(false);
     }
   }
 
