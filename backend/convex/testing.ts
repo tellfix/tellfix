@@ -25,6 +25,7 @@ const TABLES: TableNames[] = [
   "issueSearch",
   "issueEvents",
   "projectTags",
+  "savedViews",
   "issueTags",
   "issueComments",
   "issueCommentLinks",
