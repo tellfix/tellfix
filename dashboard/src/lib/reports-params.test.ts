@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 
-import { parseHide, parseReportsParams, priorityFilterLabel, updateReportsParams } from "./reports-params";
+import {
+  parseHide,
+  parseReportsParams,
+  parseSavedViewFilters,
+  priorityFilterLabel,
+  reportsStateMatchesFilters,
+  savedViewFiltersFromState,
+  savedViewFiltersToSearchParams,
+  updateReportsParams,
+} from "./reports-params";
 
 describe("reports-params", () => {
   it("parses valid URL params and ignores unknown tokens", () => {
@@ -89,5 +98,72 @@ describe("reports-params", () => {
     const valid = new Set(["p1", "p2"]);
     expect([...parseHide("p1,stale,p2, ", valid)]).toEqual(["p1", "p2"]);
     expect([...parseHide("stale_only", valid)]).toEqual([]);
+  });
+
+  it("round-trips all 9 ReportsQueryState fields through SavedViewFilters and URLSearchParams", () => {
+    const state = {
+      tab: "open" as const,
+      filter: "errors" as const,
+      priorities: new Set(["low", "urgent"] as const),
+      sort: "priority" as const,
+      q: "checkout",
+      hide: new Set(["p3", "p1"]),
+      assignee: "u1",
+      tag: "tag_checkout",
+      unresolved: true,
+    };
+    const filters = savedViewFiltersFromState(state);
+    expect(filters).toEqual({
+      tab: "open",
+      filter: "errors",
+      priorities: ["urgent", "low"],
+      sort: "priority",
+      q: "checkout",
+      hide: ["p1", "p3"],
+      assignee: "u1",
+      tag: "tag_checkout",
+      unresolved: true,
+    });
+
+    const params = savedViewFiltersToSearchParams(filters, "view_123");
+    expect(params.get("view")).toBe("view_123");
+    const parsed = parseReportsParams(params);
+    expect(reportsStateMatchesFilters(parsed, filters)).toBe(true);
+    expect(reportsStateMatchesFilters({ ...parsed, sort: "newest" }, filters)).toBe(false);
+  });
+
+  it("omits default values in savedViewFiltersFromState and falls back cleanly on unknown tokens", () => {
+    const defaults = parseReportsParams(new URLSearchParams(""));
+    expect(savedViewFiltersFromState(defaults)).toEqual({});
+
+    const parsed = parseSavedViewFilters({
+      tab: "inbox",
+      filter: "errors",
+      priorities: ["urgent"],
+      sort: "priority",
+      q: "crash",
+      hide: ["p1", "p_deleted"],
+      assignee: "u_removed",
+      tag: "tag_deleted",
+      unresolved: true,
+    });
+    expect(parsed.tab).toBe("inbox");
+    expect(parsed.filter).toBe("errors");
+    expect([...parsed.priorities]).toEqual(["urgent"]);
+    expect(parsed.sort).toBe("priority");
+    expect(parsed.q).toBe("crash");
+    expect([...parsed.hide]).toEqual(["p1", "p_deleted"]);
+    expect(parsed.assignee).toBe("u_removed");
+    expect(parsed.tag).toBe("tag_deleted");
+    expect(parsed.unresolved).toBe(true);
+
+    // Filtering out deleted projects during comparison prevents false Modified indicators
+    const liveState = { ...parsed, hide: new Set(["p1"]) };
+    expect(
+      reportsStateMatchesFilters(liveState, savedViewFiltersFromState(parsed), {
+        isAllProjects: true,
+        validProjectIds: new Set(["p1", "p2"]),
+      }),
+    ).toBe(true);
   });
 });

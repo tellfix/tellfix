@@ -1074,6 +1074,20 @@ it("deletes a project larger than one transaction across bounded mutations witho
       email: "unsub@example.com",
       createdAt: 1,
     });
+    for (const viewProjectId of [projectId, otherProjectId]) {
+      await db.insert("savedViews", {
+        id: `view-${viewProjectId}`,
+        projectId: viewProjectId,
+        teamId: "t",
+        createdBy: "u1",
+        name: "Urgent",
+        visibility: "team",
+        pinned: true,
+        filters: {},
+        createdAt: 1,
+        updatedAt: 1,
+      });
+    }
     await db.insert("usageBuckets", {
       projectId,
       dayStart: 86_400_000,
@@ -1169,6 +1183,7 @@ it("deletes a project larger than one transaction across bounded mutations witho
     expect(await db.query("commentMentions").collect()).toEqual([]);
     expect(await db.query("issueCommentLinks").collect()).toEqual([]);
     expect(await db.query("projectTags").collect()).toEqual([]);
+    expect(await db.query("savedViews").collect()).toMatchObject([{ projectId: otherProjectId }]);
     expect(await db.query("featureVotes").collect()).toEqual([]);
     expect(await db.query("features").collect()).toMatchObject([{ projectId: otherProjectId }]);
     expect(await db.query("destinations").collect()).toEqual([]);
