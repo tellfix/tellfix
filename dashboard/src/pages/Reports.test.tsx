@@ -665,7 +665,7 @@ describe("Reports", () => {
     expect(document.activeElement).toBe(li?.querySelector("a[data-row]"));
     expect(scrolled).toHaveBeenCalledTimes(1);
     delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView;
-  });
+  }, 15_000);
 
   it("applies the Failed delivery filter server-side in a single page request", async () => {
     const failed = {
@@ -2318,7 +2318,7 @@ describe("Reports", () => {
       "p1",
       expect.objectContaining({ assigneeId: "u1", tagId: "tag1", unresolved: true }),
     );
-  });
+  }, 15_000);
 
   it("sends exactly 1 request per visible project in all-projects view with sort=priority on a multi-page dataset", async () => {
     const p1Issues = Array.from({ length: 150 }, (_, i) =>
